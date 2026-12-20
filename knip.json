@@ -14,8 +14,18 @@
       "ignoreDependencies": ["tree-sitter-rust"]
     },
     "apps/web": {
-      "entry": ["generate.ts", "src/client.ts", "src/site.css"],
-      "project": ["src/**/*.{ts,css}", "scripts/**/*.ts", "*.ts"],
+      "entry": [
+        "generate.ts",
+        "src/client.ts",
+        "src/site.css",
+        "worker/index.ts"
+      ],
+      "project": [
+        "src/**/*.{ts,css}",
+        "scripts/**/*.ts",
+        "worker/**/*.ts",
+        "*.ts"
+      ],
       "ignoreDependencies": ["@effect/language-service"]
     }
   }

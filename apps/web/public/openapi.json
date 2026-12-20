@@ -1,0 +1,254 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Proofseam Public API",
+    "version": "1.0.0",
+    "summary": "Read-only recordings, search, and MCP discovery for Proofseam.",
+    "description": "Public read-only API serving recorded Lean 4 specification-drift examples produced by Proofseam CLI 1.0.0 and Lean 4.36.0, along with documentation search and status metadata. No authentication is required.",
+    "license": {
+      "name": "Apache-2.0",
+      "url": "https://github.com/birbprophet/proofseam/blob/main/LICENSE"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://www.proofseam.com",
+      "description": "Production read-only edge API"
+    }
+  ],
+  "paths": {
+    "/api/status": {
+      "get": {
+        "operationId": "getStatus",
+        "summary": "Service and toolchain metadata",
+        "responses": {
+          "200": {
+            "description": "Current Proofseam site status and discovery links",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": { "type": "string" },
+                    "version": { "type": "string" },
+                    "toolchain": { "type": "string" },
+                    "license": { "type": "string" },
+                    "repository": { "type": "string", "format": "uri" },
+                    "examplesCount": { "type": "integer" }
+                  },
+                  "required": [
+                    "name",
+                    "version",
+                    "toolchain",
+                    "license",
+                    "repository",
+                    "examplesCount"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/examples": {
+      "get": {
+        "operationId": "listExamples",
+        "summary": "List recorded Lean specification-drift examples",
+        "responses": {
+          "200": {
+            "description": "Summary list of all recorded examples",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "examples": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": { "type": "string" },
+                          "chapter": { "type": "string" },
+                          "label": { "type": "string" },
+                          "verdict": { "type": "string" },
+                          "blocking": { "type": "boolean" },
+                          "exitCode": { "type": "integer" },
+                          "url": { "type": "string", "format": "uri" }
+                        },
+                        "required": [
+                          "key",
+                          "chapter",
+                          "label",
+                          "verdict",
+                          "blocking",
+                          "exitCode",
+                          "url"
+                        ]
+                      }
+                    }
+                  },
+                  "required": ["examples"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/examples/{key}": {
+      "get": {
+        "operationId": "getExample",
+        "summary": "Fetch one recorded Lean specification-drift case",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "base",
+                "onlyif",
+                "if",
+                "limit0",
+                "limit1",
+                "limit2",
+                "step0",
+                "step1",
+                "step2"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Full recorded Lean files, CLI exit code, and JSON verdict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "key": { "type": "string" },
+                    "chapter": { "type": "string" },
+                    "label": { "type": "string" },
+                    "code": { "type": "integer" },
+                    "base": { "type": "string" },
+                    "head": { "type": "string" },
+                    "result": { "type": "object" }
+                  },
+                  "required": [
+                    "key",
+                    "chapter",
+                    "label",
+                    "code",
+                    "base",
+                    "head",
+                    "result"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown example key"
+          }
+        }
+      }
+    },
+    "/api/search": {
+      "get": {
+        "operationId": "searchProofseam",
+        "summary": "Search recorded examples and documentation",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching documentation pages and recorded examples",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "query": { "type": "string" },
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "title": { "type": "string" },
+                          "url": { "type": "string", "format": "uri" },
+                          "kind": { "type": "string" },
+                          "snippet": { "type": "string" }
+                        },
+                        "required": ["title", "url", "kind", "snippet"]
+                      }
+                    }
+                  },
+                  "required": ["query", "results"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/.well-known/search": {
+      "get": {
+        "operationId": "searchForAgents",
+        "summary": "Agent-oriented search over Proofseam docs and recorded examples",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Search results as Markdown or JSON",
+            "content": {
+              "text/markdown": { "schema": { "type": "string" } },
+              "application/json": { "schema": { "type": "object" } }
+            }
+          }
+        }
+      }
+    },
+    "/mcp": {
+      "post": {
+        "operationId": "mcpEndpoint",
+        "summary": "Read-only Streamable HTTP MCP JSON-RPC 2.0 endpoint",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "jsonrpc": { "const": "2.0" },
+                  "id": {},
+                  "method": { "type": "string" },
+                  "params": { "type": "object" }
+                },
+                "required": ["jsonrpc", "method"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON-RPC 2.0 response"
+          }
+        }
+      }
+    }
+  }
+}

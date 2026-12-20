@@ -10,6 +10,6 @@
     "noEmit": true,
     "types": ["node", "vite/client", "@cloudflare/workers-types"]
   },
-  "include": ["alchemy.run.ts"],
+  "include": ["alchemy.run.ts", "apps/web/worker/**/*.ts"],
   "exclude": ["node_modules", "apps/web/dist"]
 }

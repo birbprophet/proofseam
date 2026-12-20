@@ -7,6 +7,7 @@ import { HtmlHydrate } from "effect/ui/html";
 import promptText from "./agent.txt?raw";
 import { LabView, groups, labels } from "./lab.ts";
 import records from "./records.json" with { type: "json" };
+import { registerWebMcpTools } from "./webmcp.ts";
 
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined)
@@ -57,9 +58,10 @@ let warm: Plane[] = [],
   H: number,
   P: number,
   shore: number,
-  sky: Plane,
-  ridges: Plane[],
-  front: Plane,
+  sky: Plane | undefined,
+  ridges: Plane[] = [],
+  front: Plane | undefined,
+  buildSeq = 0,
   moonX: number,
   moonY: number,
   moonR: number,
@@ -152,23 +154,27 @@ function dot(a: Plane, x: number, y: number, z: number) {
       )
     ];
 }
-function build() {
+const yieldTask = () => Effect.runPromise(Effect.yieldNow);
+async function build() {
+  const token = ++buildSeq;
   seed = 73 + chapter * 13;
   stars = [];
   spark = [];
-  P = max(1.38, hero.clientWidth / 875);
+  const narrow = hero.clientWidth < 660;
+  P = max(narrow ? 1.8 : 1.38, hero.clientWidth / 875);
   W = cv.width = Math.round(hero.clientWidth / P);
   H = cv.height = Math.round(hero.clientHeight / P);
-  let narrow = hero.clientWidth < 660;
   shore = floor(H * 0.692);
   moonX = floor(W * 0.5);
   moonY = shore - floor(H * 0.145);
   moonR = floor(min(W, H) * 0.071);
-  sky = layer();
-  start(sky);
-  ridges = [];
-  front = layer();
-  for (let y = -24; y <= shore + 24; y++)
+  const nextSky = layer();
+  start(nextSky);
+  const nextRidges: Plane[] = [];
+  const nextFront = layer();
+  const nextWarm: Plane[] = [];
+  const rowChunk = narrow ? 36 : 48;
+  for (let y = -24; y <= shore + 24; y++) {
     for (let x = -24; x < W + 24; x++) {
       let u = x / W,
         v = y / H,
@@ -181,28 +187,39 @@ function build() {
         mist * 2.1 +
         2.6 * exp(-d * d * 0.19) +
         f * 0.32;
-      dot(sky, x, y, z);
+      dot(nextSky, x, y, z);
       if (rand() < 0.00135 && d > 1.13) stars.push([x, y, rand() * 6, rand()]);
     }
-  finish(sky);
-  sky.font = "9px monospace";
+    if ((y + 24) % rowChunk === rowChunk - 1) {
+      await yieldTask();
+      if (token !== buildSeq) return;
+    }
+  }
+  finish(nextSky);
+  nextSky.font = "9px monospace";
   for (let row = 0; row < 11; row++) {
     let line = source[row % source.length],
       y = H * (0.018 + row * 0.034);
-    sky.fillStyle = ink[8];
-    sky.globalAlpha = 0.055 + rand() * 0.065;
-    sky.fillText(line, -rand() * 96 - 72, y);
-    sky.fillText(source[(row + 2) % source.length], W - 120 * rand(), y + 16);
+    nextSky.fillStyle = ink[8];
+    nextSky.globalAlpha = 0.055 + rand() * 0.065;
+    nextSky.fillText(line, -rand() * 96 - 72, y);
+    nextSky.fillText(
+      source[(row + 2) % source.length],
+      W - 120 * rand(),
+      y + 16
+    );
   }
-  sky.globalAlpha = 1;
-  sky.fillStyle = ink[12];
-  sky.beginPath();
-  sky.arc(moonX, moonY, moonR, 0, Math.PI * 2);
-  sky.fill();
+  nextSky.globalAlpha = 1;
+  nextSky.fillStyle = ink[12];
+  nextSky.beginPath();
+  nextSky.arc(moonX, moonY, moonR, 0, Math.PI * 2);
+  nextSky.fill();
+  await yieldTask();
+  if (token !== buildSeq) return;
   for (let l = 0; l < 4; l++) {
     let a = layer();
     start(a);
-    ridges.push(a);
+    nextRidges.push(a);
     let trees: [number, number, number][] = [];
     for (let x = -24; x < W + 24; x++) {
       let u = x / W,
@@ -237,20 +254,26 @@ function build() {
         let h = floor(rand() ** 3 * H * 0.034);
         trees.push([x, top + 2, h]);
       }
+      if ((x + 24) % 90 === 89) {
+        await yieldTask();
+        if (token !== buildSeq) return;
+      }
     }
     finish(a);
     for (let tree of trees) pine(a, ...tree, 1);
+    await yieldTask();
+    if (token !== buildSeq) return;
   }
   for (let x = -24; x < W + 24; x++) {
     let u = x / W,
       e = abs(u - 0.5),
       v = 1.045 - 0.275 * pow(e * 2, 3.3) + 0.05 * fb(u * 8, 10);
     let y = floor(v * H);
-    front.fillStyle = ink[0];
-    front.fillRect(x, y, 1, H + 24 - y);
+    nextFront.fillStyle = ink[0];
+    nextFront.fillRect(x, y, 1, H + 24 - y);
     if (rand() < 0.46)
       pine(
-        front,
+        nextFront,
         x,
         y + 1,
         floor((0.014 + rand() ** 4 * 0.29 * pow(e * 2, 3)) * H),
@@ -259,13 +282,13 @@ function build() {
   }
   if (chapter === 0)
     tower(
-      ridges[3],
+      nextRidges[3],
       floor(0.664 * W),
       shore + 1,
       Math.floor(min(W, H) * 0.155)
     );
   if (chapter === 1) {
-    let a = ridges[3],
+    let a = nextRidges[3],
       x = floor(0.67 * W);
     for (let i = -35; i <= 35; i++) {
       let y = shore - floor(8 + 6 * cos(i / 13));
@@ -275,7 +298,7 @@ function build() {
     }
   }
   if (chapter === 2) {
-    let a = ridges[3],
+    let a = nextRidges[3],
       x = floor(0.66 * W);
     for (let i = 0; i < 6; i++) {
       a.fillStyle = ink[0];
@@ -284,7 +307,16 @@ function build() {
       a.fillRect(x + i * 8 + 2, shore - 3 - i * 6, 3, 2);
     }
   }
-  warm = Arr.map([sky, ...ridges, front], recolor);
+  for (const plane of [nextSky, ...nextRidges, nextFront]) {
+    nextWarm.push(recolor(plane));
+    await yieldTask();
+    if (token !== buildSeq) return;
+  }
+  sky = nextSky;
+  ridges = nextRidges;
+  front = nextFront;
+  warm = nextWarm;
+  deep();
   draw();
 }
 function pine(a: Plane, x: number, y: number, h: number, c: number) {
@@ -353,6 +385,7 @@ function recolor(a: Plane) {
     idx = new Uint8Array(256);
   Arr.forEach(ink, (v, i) => (idx[parseInt(Str.slice(v, 1, 3), 16)] = i));
   for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] === 0) continue;
     let v = colors[idx[d[i]]];
     d[i] = v >> 16;
     d[i + 1] = (v >> 8) & 255;
@@ -391,6 +424,15 @@ function tower(a: Plane, x: number, y: number, h: number) {
   block(2, 52, 5, 2, 8);
 }
 function draw() {
+  if (
+    sky === undefined ||
+    ridges.length < 4 ||
+    front === undefined ||
+    warm.length < 6
+  )
+    return;
+  const currentSky = sky;
+  const currentFront = front;
   let dx = Math.round(X * 5),
     dy = Math.round(Y * 3),
     split = Math.round(W * ratio);
@@ -411,7 +453,7 @@ function draw() {
       );
     }
   }
-  plane(sky, 0, -24 - dx, -24 - dy + shift);
+  plane(currentSky, 0, -24 - dx, -24 - dy + shift);
   g.fillStyle = ink[11];
   g.font = "8px monospace";
   for (let [x, y, a, r] of stars) {
@@ -488,7 +530,7 @@ function draw() {
     }
   }
   g.globalAlpha = 1;
-  plane(front, 5, Math.round(X * 13) - 24, Math.round(Y * 6) - 24);
+  plane(currentFront, 5, Math.round(X * 13) - 24, Math.round(Y * 6) - 24);
 }
 const log = $("#history"),
   screenBox = $("#screen"),
@@ -579,7 +621,7 @@ function sync() {
   }
   refresh();
   if (changed) {
-    build();
+    void build();
     echo();
     waves();
     if (!paused)
@@ -780,6 +822,7 @@ const river = $<HTMLCanvasElement>("#river"),
   lake = $<HTMLCanvasElement>("#echo"),
   eg = required(lake.getContext("2d"));
 function deep() {
+  if (W === 0 || H === 0) return;
   river.width = river.clientWidth;
   river.height = river.clientHeight;
   lake.width = W;
@@ -788,6 +831,13 @@ function deep() {
   echo();
 }
 function echo() {
+  if (
+    cv.width === 0 ||
+    cv.height === 0 ||
+    lake.width === 0 ||
+    lake.height === 0
+  )
+    return;
   eg.globalAlpha = 0.4;
   eg.clearRect(0, 0, lake.width, lake.height);
   eg.drawImage(cv, 0, shore, W, H - shore, 0, 0, lake.width, lake.height);
@@ -868,21 +918,26 @@ function frame(now: number) {
 window.addEventListener("resize", () => {
   cancelAnimationFrame(resizeFrame);
   resizeFrame = requestAnimationFrame(() => {
-    build();
+    void build();
     deep();
   });
 });
-build();
 refresh();
 position(55);
 motion();
 run(cmd);
+registerWebMcpTools(keys);
+Effect.runFork(
+  Effect.yieldNow.pipe(
+    Effect.andThen(Effect.promise(() => build())),
+    Effect.tap(() => Effect.sync(() => requestAnimationFrame(frame)))
+  )
+);
 Effect.runFork(
   Effect.promise(() => document.fonts.ready).pipe(
     Effect.tap(() => Effect.sync(deep))
   )
 );
-requestAnimationFrame(frame);
 Effect.runFork(
   Effect.scoped(
     Effect.gen(function* () {

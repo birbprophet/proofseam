@@ -143,6 +143,8 @@ const Site = Html.component({
             ),
           h.div
             .attr("id", "screen")
+            .attr("role", "region")
+            .attr("aria-label", "Replay terminal")
             .attr("tabindex", "0")
             .children(
               h.div.attr("id", "history").attr("role", "log"),
@@ -152,6 +154,7 @@ const Site = Html.component({
                   h.label.attr("for", "line").children("❯"),
                   h.input
                     .attr("id", "line")
+                    .attr("aria-label", "Replay command")
                     .attr("placeholder", "help")
                     .attr("autocomplete", "off")
                     .attr("autocorrect", "off")
@@ -235,11 +238,23 @@ const Site = Html.component({
         .class("foot")
         .children(
           h.a.attr("href", "#top").children("Back to the lake ↑"),
-          h.a
-            .attr("href", "https://github.com/birbprophet/proofseam")
-            .attr("target", "_blank")
-            .attr("rel", "noopener")
-            .children("GitHub ↗")
+          h.nav
+            .class("foot-links")
+            .attr("aria-label", "Site")
+            .children(
+              h.a.attr("href", "/docs").children("Docs"),
+              h.a.attr("href", "/about").children("About"),
+              h.a.attr("href", "/pricing").children("Pricing"),
+              h.a.attr("href", "/privacy").children("Privacy"),
+              h.a.attr("href", "/contact").children("Contact"),
+              h.a.attr("href", "/llms.txt").children("llms.txt"),
+              h.a.attr("href", "/openapi.json").children("OpenAPI"),
+              h.a
+                .attr("href", "https://github.com/birbprophet/proofseam")
+                .attr("target", "_blank")
+                .attr("rel", "noopener")
+                .children("GitHub ↗")
+            )
         ),
       h.dialog.children(
         h.form

@@ -154,6 +154,14 @@
         ],
         "reason": "Repository does not commit editor-specific settings files."
       },
+      "no-template-style-tag": {
+        "files": [
+          "apps/web/src/pages.ts",
+          "apps/web/vite.config.ts",
+          "apps/web/worker/index.ts"
+        ],
+        "reason": "Inlines critical CSS into standalone subpages, the built index.html, and the HTML 404 page to eliminate render-blocking CSS round-trips."
+      },
       "repository-structure": {
         "files": [
           "apps/web/src/base.css",

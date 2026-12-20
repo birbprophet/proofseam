@@ -1,16 +1,19 @@
 @font-face {
   font-family: Space;
   font-weight: 400;
+  font-display: swap;
   src: url(/face0.woff2);
 }
 @font-face {
   font-family: Plex;
   font-weight: 400;
+  font-display: swap;
   src: url(/face1.woff2);
 }
 @font-face {
   font-family: Space;
   font-weight: 600;
+  font-display: swap;
   src: url(/face2.woff2);
 }
 * {
@@ -89,6 +92,12 @@ header {
   text-align: center;
   height: clamp(650px, 67vw, 980px);
   overflow: hidden;
+  background: radial-gradient(
+    circle at 50% 56%,
+    #1d428a 0%,
+    #0d1d42 36%,
+    #070d1b 78%
+  );
 }
 header canvas {
   position: absolute;
@@ -577,6 +586,19 @@ pre {
   padding: 24px 0;
   font-size: 14px;
   color: #adc4e8;
+  flex-wrap: wrap;
+  gap: 12px 22px;
+}
+.foot-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+}
+.foot a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
 }
 dialog {
   width: min(88%, 600px);
