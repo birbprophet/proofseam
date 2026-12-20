@@ -4,7 +4,6 @@ import { join } from "node:path";
 
 import { assert, it } from "@effect/vitest";
 import * as W from "@proofseam/witness";
-import { runCli } from "@proofseam/witness/cli";
 import * as E from "effect/Effect";
 
 import { F } from "./helpers.ts";
@@ -86,7 +85,7 @@ it.live(
         proseCases,
         ([title, body]) =>
           E.gen(function* () {
-            const cli = yield* runCli([
+            const cli = yield* W.runCli([
               bp,
               hp,
               "--gate",

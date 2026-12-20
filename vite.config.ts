@@ -2,9 +2,21 @@ import { availableParallelism } from "node:os";
 
 import { TimeSequencer } from "@milkenjoyer/ci-runtime/time-sequencer";
 import { fmt } from "@milkenjoyer/lint/fmt";
+import { lint } from "@milkenjoyer/lint/lint";
 import { defineConfig } from "vite-plus";
+import type { OxlintConfig } from "vite-plus/lint";
 
-import { ignores, proofseamLint } from "./lint/config.ts";
+const ignores = [
+  "**/dist/**",
+  "node_modules/**",
+  ".cache/**",
+  ".alchemy/**",
+  ".venv/**",
+  "rust/target/**",
+  "lean/.lake/**",
+];
+
+const proofseamLint: OxlintConfig = lint({ ignores });
 
 const fsModuleCachePath = process.env.VITEST_FS_MODULE_CACHE_PATH;
 

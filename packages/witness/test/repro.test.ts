@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import { assert, describe, it } from "@effect/vitest";
 import * as C from "@proofseam/contract";
 import * as W from "@proofseam/witness";
-import { runCli } from "@proofseam/witness/cli";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as R from "effect/Result";
@@ -419,7 +418,7 @@ describe("@proofseam/witness repro snippet emitter", () => {
           fs.writeFileSync(basePath, "def ok (x : Nat) : Prop := x < 5\n");
           fs.writeFileSync(headPath, "def ok (x : Nat) : Prop := x < 6\n");
 
-          const jsonRun = yield* runCli([
+          const jsonRun = yield* W.runCli([
             basePath,
             headPath,
             "--json",
@@ -439,7 +438,7 @@ describe("@proofseam/witness repro snippet emitter", () => {
             "spec-drift"
           );
 
-          const mdRun = yield* runCli([basePath, headPath, "--gate"]);
+          const mdRun = yield* W.runCli([basePath, headPath, "--gate"]);
           assert.strictEqual(mdRun.exitCode, 2);
           assert.include(mdRun.output, "#### Runnable repro snippets");
           assert.include(mdRun.output, snippet.source);

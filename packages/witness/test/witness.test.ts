@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 
 import { assert, describe, it } from "@effect/vitest";
 import * as W from "@proofseam/witness";
-import { runCli } from "@proofseam/witness/cli";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as E from "effect/Effect";
@@ -146,8 +145,8 @@ describe("@proofseam/witness sandbox & audit", () => {
     "explains PROOFSEAM_* codes and enforces monotonic baseline CLI",
     () =>
       E.gen(function* () {
-        const ex = yield* runCli(["explain", "PROOFSEAM_NONDETERMINISM"]);
-        const badEx = yield* E.exit(runCli(["explain", "BAD"]));
+        const ex = yield* W.runCli(["explain", "PROOFSEAM_NONDETERMINISM"]);
+        const badEx = yield* E.exit(W.runCli(["explain", "BAD"]));
         eq(
           `${ex.exitCode}/${Str.includes("Before:")(ex.output)}/${Exit.isFailure(badEx)}`,
           "0/true/true"
@@ -156,7 +155,7 @@ describe("@proofseam/witness sandbox & audit", () => {
         try {
           const w = (f: string, s: string) => fs.writeFileSync(join(dir, f), s);
           const c = (xs: ReadonlyArray<string>) =>
-            runCli(["analyze", "--cwd", dir, ...xs]);
+            W.runCli(["analyze", "--cwd", dir, ...xs]);
           w("a.lean", "theorem t : True := by sorry\n");
           w("b.ts", "export const now = () => Date.now();\n");
           const pv = yield* c(["--preview"]);
@@ -190,7 +189,7 @@ describe("@proofseam/witness sandbox & audit", () => {
           };
           const w = (f: string, s: string) => fs.writeFileSync(join(dir, f), s);
           const cli = (xs: ReadonlyArray<string>) =>
-            runCli(["analyze", "--cwd", dir, ...xs]);
+            W.runCli(["analyze", "--cwd", dir, ...xs]);
           w("a.lean", "theorem t : True := by sorry\n");
           w("b.ts", "export const now = () => Date.now();\n");
           const before = snapOf(dir);
@@ -239,7 +238,7 @@ describe("@proofseam/witness sandbox & audit", () => {
           eq(snapOf(dir), before);
           const missing = join(dir, "missing");
           const missCli = yield* E.exit(
-            runCli([
+            W.runCli([
               "analyze",
               "--cwd",
               missing,
@@ -316,7 +315,7 @@ describe("@proofseam/witness sandbox & audit", () => {
             );
             const malformed = snapOf(mdir);
             const badMalformedCli = yield* E.exit(
-              runCli([
+              W.runCli([
                 "analyze",
                 "--cwd",
                 mdir,
@@ -336,14 +335,14 @@ describe("@proofseam/witness sandbox & audit", () => {
                 fw(badMalformedApi, "Mutually exclusive") &&
                 snapOf(mdir) === malformed
             );
-            const pvMalformed = yield* runCli([
+            const pvMalformed = yield* W.runCli([
               "analyze",
               "--cwd",
               mdir,
               "--preview",
             ]);
             const chkMalformed = yield* E.exit(
-              runCli(["analyze", "--cwd", mdir])
+              W.runCli(["analyze", "--cwd", mdir])
             );
             eq(
               pvMalformed.exitCode === 0 &&
@@ -373,7 +372,7 @@ describe("@proofseam/witness sandbox & audit", () => {
             Exit.isFailure(x) &&
             x.cause.pipe(Cause.squash, (e) => Schema.is(W.AnalyzeError)(e));
           const cli = (xs: ReadonlyArray<string>) =>
-            runCli(["analyze", "--cwd", dir, ...xs]);
+            W.runCli(["analyze", "--cwd", dir, ...xs]);
           const forms: ReadonlyArray<ReadonlyArray<string>> = [
             ["--baseline", "init", "--baseline", "update"],
             ["--baseline-init", "--baseline-update"],
@@ -425,7 +424,7 @@ describe("@proofseam/witness sandbox & audit", () => {
           fs.writeFileSync(join(dir, "a.lean"), src);
           const bf = join(dir, "proofseam-baseline.json");
           const cli = (xs: ReadonlyArray<string>) =>
-            runCli(["analyze", "--cwd", dir, "--preview", ...xs]);
+            W.runCli(["analyze", "--cwd", dir, "--preview", ...xs]);
           const okForms: ReadonlyArray<ReadonlyArray<string>> = [
             ["--pr-body", ""],
             ["--pr-title", ""],
@@ -454,11 +453,11 @@ describe("@proofseam/witness sandbox & audit", () => {
           const badMode = yield* E.exit(cli(["--baseline", "-x"]));
           eq(fw(badMode, "Invalid --baseline: -x") && !fs.existsSync(bf));
           const badCwd = yield* E.exit(
-            runCli(["analyze", "--cwd", "--preview"])
+            W.runCli(["analyze", "--cwd", "--preview"])
           );
           eq(Exit.isFailure(badCwd) && fw(badCwd, "Unknown"));
           const missCwd = yield* E.exit(
-            runCli(["analyze", "--cwd", "-missing-psw83", "--preview"])
+            W.runCli(["analyze", "--cwd", "-missing-psw83", "--preview"])
           );
           eq(
             Exit.isFailure(missCwd) &&
@@ -466,7 +465,7 @@ describe("@proofseam/witness sandbox & audit", () => {
               !Str.includes("Unknown")(String(missCwd)) &&
               !fs.existsSync(bf)
           );
-          const sd = yield* runCli([
+          const sd = yield* W.runCli([
             "analyze",
             "--cwd",
             dir,

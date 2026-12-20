@@ -1,7 +1,7 @@
 {
   "workspaces": {
     ".": {
-      "project": ["tests/**/*.ts", "lint/**/*.ts", "*.ts"],
+      "project": ["tests/**/*.ts", "*.ts"],
       "ignoreBinaries": ["lake"],
       "ignoreDependencies": ["@milkenjoyer/standard", "effect-oxlint"],
       "entry": ["alchemy.run.ts"]

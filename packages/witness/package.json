@@ -12,9 +12,6 @@
     "url": "git+https://github.com/birbprophet/proofseam.git",
     "directory": "packages/witness"
   },
-  "bin": {
-    "proofseam-witness": "./dist/cli.mjs"
-  },
   "files": [
     "dist",
     "LICENSE"
@@ -26,25 +23,9 @@
       "types": "./dist/index.d.mts",
       "default": "./dist/index.mjs"
     },
-    "./cli": {
-      "types": "./dist/cli.d.mts",
-      "default": "./dist/cli.mjs"
-    },
-    "./control-matrix": {
-      "types": "./dist/control-matrix.d.mts",
-      "default": "./dist/control-matrix.mjs"
-    },
     "./stateful-drift": {
       "types": "./dist/stateful-drift.d.mts",
       "default": "./dist/stateful-drift.mjs"
-    },
-    "./backtest": {
-      "types": "./dist/backtest.d.mts",
-      "default": "./dist/backtest.mjs"
-    },
-    "./corpus-eval": {
-      "types": "./dist/corpus-eval.d.mts",
-      "default": "./dist/corpus-eval.mjs"
     }
   },
   "publishConfig": {
@@ -52,7 +33,7 @@
     "provenance": true
   },
   "scripts": {
-    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE','LICENSE')\" && vp pack src/index.ts src/cli.ts src/control-matrix.ts src/backtest.ts src/stateful-drift.ts src/corpus-eval.ts --dts --copy src/driver.lean"
+    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE','LICENSE')\" && vp pack src/index.ts src/stateful-drift.ts --dts --copy src/driver.lean"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
