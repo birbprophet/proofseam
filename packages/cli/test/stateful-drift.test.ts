@@ -1,5 +1,8 @@
 import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { expect, it } from "@effect/vitest";
 import { GateReport } from "@proofseam/cli";
@@ -195,4 +198,51 @@ it("fails closed when the configured solver timeout is invalid", () => {
     })
   );
   expect(invalid).toContain("PROOFSEAM_STATEFUL_DRIFT_TIMEOUT_MS");
+});
+it("resolves @milkenjoyer/formal from a hoisted node_modules layout", () => {
+  const repo = fileURLToPath(new URL("../../..", import.meta.url));
+  const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "ps-hoist-")));
+  const at = (rel: string) => join(repo, rel);
+  try {
+    const cliSrc = join(root, "node_modules/@proofseam/cli/src");
+    fs.mkdirSync(cliSrc, { recursive: true });
+    fs.copyFileSync(
+      at("packages/cli/src/stateful-drift.ts"),
+      join(cliSrc, "stateful-drift.ts")
+    );
+    fs.mkdirSync(join(root, "node_modules/@milkenjoyer"), { recursive: true });
+    fs.symlinkSync(
+      at("node_modules/@milkenjoyer/formal"),
+      join(root, "node_modules/@milkenjoyer/formal")
+    );
+    fs.symlinkSync(
+      at("node_modules/effect"),
+      join(root, "node_modules/effect")
+    );
+    fs.writeFileSync(
+      join(root, "tsconfig.json"),
+      `{"compilerOptions":{"paths":{"@proofseam/contract":["${at("packages/contract/src/index.ts")}"],"@proofseam/witness/stateful-drift":["${at("packages/witness/src/stateful-drift.ts")}"]}}}`
+    );
+    const runner = join(root, "run.ts");
+    fs.writeFileSync(
+      runner,
+      `import * as E from "effect/Effect";
+import { statefulDrift } from "./node_modules/@proofseam/cli/src/stateful-drift.ts";
+const count = { min: 0, max: 10 };
+const input = { kind: "migration", seamId: "record", base: { count, kind: ["a", "b"] }, head: { count, kind: ["a", "b"] } };
+const out = await E.runPromise(statefulDrift(input));
+console.log(JSON.stringify(out));
+`
+    );
+    const run = spawnSync("bun", [runner], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 60000,
+    });
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    const verdict = S.decodeSync(S.fromJsonString(C.GateVerdict))(run.stdout);
+    expect(verdict.verdict).toBe("PASS_SEALED");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

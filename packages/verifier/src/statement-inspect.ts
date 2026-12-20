@@ -183,6 +183,23 @@ const FORBIDDEN_IDENTS = new Set([
 
 const isIdentStart = (ch: string): boolean => /[\p{L}_#]/u.test(ch);
 const isIdentCont = (ch: string): boolean => /[\p{L}\p{N}_'!?]/u.test(ch);
+const GUIL_IDENT_RE = /^[\p{L}_][\p{L}\p{N}_'!?]*$/u;
+const checkIdentToken = (
+  tok: string,
+  path: string
+): StatementInspectParseError | undefined => {
+  const parts = Str.split(".")(tok);
+  let code: StatementInspectErrorCode | undefined;
+  if (tok === "opaque") code = "opaque-declaration";
+  else if (
+    FORBIDDEN_TOKENS.has(tok) ||
+    Arr.some(parts, (x) => FORBIDDEN_IDENTS.has(x))
+  )
+    code = "forbidden-syntax";
+  else if (Arr.some(parts, isForbiddenKernelAxiom)) code = "unexpected-axiom";
+  if (code === undefined) return undefined;
+  return parseErr(code, `Forbidden identifier ${tok} in ${path}`);
+};
 
 export const scanStatementSource = ({
   raw,
@@ -193,10 +210,6 @@ export const scanStatementSource = ({
 }): Result.Result<void, StatementInspectParseError> => {
   if (raw.length > 1_048_576 || Str.includes("\0")(raw))
     return Result.fail(parseErr("invalid-input", `Invalid file: ${path}`));
-  if (/[«»]/u.test(raw))
-    return Result.fail(
-      parseErr("forbidden-syntax", `Guillemet forbidden in ${path}`)
-    );
   let i = 0;
   let prevWasIdent = false;
   while (i < raw.length) {
@@ -290,6 +303,24 @@ export const scanStatementSource = ({
       prevWasIdent = false;
       continue;
     }
+    if (ch === "«") {
+      const rel = Str.indexOf("»")(Str.slice(i + 1)(raw));
+      const close = Option.isNone(rel) ? -1 : i + 1 + rel.value;
+      const body = close < 0 ? "" : Str.slice(i + 1, close)(raw);
+      if (close < 0 || !GUIL_IDENT_RE.test(body))
+        return Result.fail(
+          parseErr("forbidden-syntax", `Forbidden guillemet in ${path}`)
+        );
+      const err = checkIdentToken(body, path);
+      if (err !== undefined) return Result.fail(err);
+      i = close + 1;
+      prevWasIdent = true;
+      continue;
+    }
+    if (ch === "»")
+      return Result.fail(
+        parseErr("forbidden-syntax", `Guillemet forbidden in ${path}`)
+      );
     if (isIdentStart(ch)) {
       const start = i;
       i += 1;
@@ -306,31 +337,8 @@ export const scanStatementSource = ({
         break;
       }
       const tok = Str.slice(start, i)(raw);
-      if (tok === "opaque")
-        return Result.fail(
-          parseErr(
-            "opaque-declaration",
-            `Forbidden declaration token opaque in ${path}`
-          )
-        );
-      if (FORBIDDEN_TOKENS.has(tok))
-        return Result.fail(
-          parseErr("forbidden-syntax", `Forbidden token ${tok} in ${path}`)
-        );
-      const parts = Str.split(".")(tok);
-      for (const part of parts) {
-        if (FORBIDDEN_IDENTS.has(part))
-          return Result.fail(
-            parseErr(
-              "forbidden-syntax",
-              `Forbidden identifier ${tok} in ${path}`
-            )
-          );
-        if (isForbiddenKernelAxiom(part))
-          return Result.fail(
-            parseErr("unexpected-axiom", `Forbidden axiom ${tok} in ${path}`)
-          );
-      }
+      const err = checkIdentToken(tok, path);
+      if (err !== undefined) return Result.fail(err);
       prevWasIdent = true;
       continue;
     }

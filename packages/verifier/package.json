@@ -1,6 +1,6 @@
 {
   "name": "@proofseam/verifier",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Sandboxed Lean 4 verifier, warm zygote pool, vacuity gate, and independent kernel quorum.",
   "homepage": "https://github.com/birbprophet/proofseam#readme",
   "bugs": {

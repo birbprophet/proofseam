@@ -40,6 +40,7 @@ import {
   splitCsv,
   STD_AX,
   stdOk,
+  stdTransOk,
   TOOLCHAIN,
   under,
   type VerifyRequest,
@@ -54,7 +55,6 @@ const headerImports = (raw: string, path: string): Array<string> => {
   const fbd = (msg: string): never => fail({ msg, code: "forbidden-syntax" });
   if (raw.length > 1_048_576 || Str.includes("\0")(raw))
     fail({ msg: `Invalid file: ${path}` });
-  if (/[«»]/.test(raw)) fbd(`Guillemet forbidden in ${path}`);
   let i = 0;
   const at = (r: RegExp, p: number) => ((r.lastIndex = p), r.exec(raw));
   const next = () => {
@@ -70,7 +70,9 @@ const headerImports = (raw: string, path: string): Array<string> => {
       }
     }
     const m = at(HDR_TOK_RE, i);
-    return m ? ((i = HDR_TOK_RE.lastIndex), m[0]) : "";
+    const tok = m ? ((i = HDR_TOK_RE.lastIndex), m[0]) : "";
+    if (/[«»]/.test(tok)) fbd(`Guillemet forbidden in header of ${path}`);
+    return tok;
   };
   const imps: Array<string> = [];
   for (;;) {
@@ -124,6 +126,7 @@ export const scanClosure = ({
   const files: Array<Pair> = [];
   const digests: Array<string> = [hexHash(`tc:${TOOLCHAIN}`)];
   const [visiting, seen] = [mkSet(), mkSet()];
+  let stdRoot = false;
   const visit = (m: string) => {
     if (visiting.has(m)) impErr(`Cyclic import: ${m}`);
     if (seen.has(m)) return;
@@ -132,6 +135,7 @@ export const scanClosure = ({
     const text = readFileSync(realMod, "utf8");
     digests.push(hexHash(`mod:${m}\0${text}`));
     for (const imp of headerImports(text, realMod)) {
+      if (imp === "Std") stdRoot = true;
       const local = existsSync(modFile({ d: realProj, m: imp }));
       const root = Str.split(".")(imp)[0];
       if (RES_ROOTS.has(root) && local) impErr(`Shadowing forbidden: ${imp}`);
@@ -145,7 +149,7 @@ export const scanClosure = ({
   };
   visit(mod);
   const specHash = C.sha256Digest(Arr.join(sortStr(digests), "\n"));
-  return { closure: Arr.map(files, ([m]) => m), files, specHash };
+  return { closure: Arr.map(files, ([m]) => m), files, specHash, stdRoot };
 };
 
 type ProofZoneResult = Result.Result<void, ReadonlyArray<ProofZoneViolation>>;
@@ -288,7 +292,7 @@ export const auditReceipt = ({
   for (; i < lines.length; i += 1) {
     const m = modRe.exec(lines[i] ?? "")?.[1];
     if (m === undefined) break;
-    if (!closureSet.has(m) && stdOk(m)) continue;
+    if (!closureSet.has(m) && stdTransOk({ m, full: sc.stdRoot })) continue;
     if (!MOD_RE.test(m) || !closureSet.has(m))
       fail({ msg: `Unaudited olean: ${m}`, code: "unaudited-import" });
     seenMods.add(m);

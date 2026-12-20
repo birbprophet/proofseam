@@ -1,6 +1,6 @@
 {
   "name": "@proofseam/witness",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Lean 4 and Lake specification-drift differ and counterexample witness synthesizer.",
   "homepage": "https://github.com/birbprophet/proofseam#readme",
   "bugs": {

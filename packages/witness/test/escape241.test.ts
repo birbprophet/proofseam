@@ -166,6 +166,8 @@ const HEAD_ONLY: ReadonlyArray<readonly [string, string]> = [
     `import Lean\nopen Lean Elab Command in\nelab "zap" : command => logInfo "x"\n${F}`,
   ],
   ["a user macro", `${F}macro "m" : term => \`(1)\n`],
+  ["@[macro] attr", `${F}@[macro foo] def x := 1\n`],
+  ["@[command_elab] attr", `${F}@[command_elab foo] def x := 1\n`],
   ["a user syntax declaration", `import Lean\n${F}syntax "zz/" : term\n`],
   [
     "a kernel-skipping set_option",
@@ -260,6 +262,18 @@ describe("@proofseam/witness elaboration-escape blocklist #241", () => {
       const quiet = `${F}infixl:65 " +++ " => Nat.add\n@[simp] theorem f1 : f 1 = 2 := rfl\nset_option maxHeartbeats 400000 in\ntheorem t2 : 2 + 2 = 4 := by decide\n#check f\nnamespace A\nsection\nvariable (n : Nat)\ntheorem z : n + 0 = n := by omega\nend\nend A\nopen A in\ntheorem w : True := trivial\nstructure P where\n  v : Nat\nderiving Repr\ndef g (x : Nat) (h : x = x := by rfl) : Nat := x\nstructure Q where\n  a : Nat\n  h : a = a := by rfl\ndef q : Q := { a := g 1 }\ninductive C where\n  | a | b\nderiving BEq, Ord, DecidableEq\ntheorem s1 : f 1 = 2 := by simp! [f]\n`;
       const r = yield* run(F, quiet);
       assert.deepStrictEqual(escHits(r), []);
+    })
+  );
+});
+
+describe("@proofseam/witness Aeneas standard attributes", () => {
+  it.live("allows standard Aeneas attributes through the gate", () =>
+    E.gen(function* () {
+      const head = `${F}@[discriminant isize, global_simps, rust_loop, rust_loop_body, rust_trait_impl] def x := 1\n`;
+      const ex = yield* E.exit(run(F, head));
+      const msg = T.witnessErrMsg(ex);
+      assert.include(msg, "Lean failed (compile _PSMod):");
+      assert.include(msg, "Unknown attribute");
     })
   );
 });
