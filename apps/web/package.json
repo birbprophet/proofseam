@@ -6,9 +6,9 @@
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@effect/language-service": "catalog:",
     "@effect/platform-node": "catalog:",
     "@milkenjoyer/lint": "catalog:",
-    "@milkenjoyer/toolchain": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "tailwindcss": "catalog:",
     "vite-plus": "catalog:"

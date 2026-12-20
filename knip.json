@@ -14,8 +14,8 @@
       "ignoreDependencies": ["tree-sitter-rust"]
     },
     "apps/web": {
-      "entry": ["generate.ts", "src/client.ts", "verify.ts"],
-      "project": ["src/**/*.{ts,js}", "*.ts", "*.mjs"]
+      "entry": ["generate.ts", "src/client.ts", "src/site.css"],
+      "project": ["src/**/*.{ts,css}", "scripts/**/*.ts", "*.ts"]
     }
   }
 }
