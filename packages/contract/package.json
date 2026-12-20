@@ -1,0 +1,119 @@
+{
+  "name": "@proofseam/contract",
+  "version": "1.0.0",
+  "description": "Effect 4 schemas for Proofseam verification receipts, witnesses, and trust contracts.",
+  "homepage": "https://github.com/birbprophet/proofseam#readme",
+  "bugs": {
+    "url": "https://github.com/birbprophet/proofseam/issues"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/birbprophet/proofseam.git",
+    "directory": "packages/contract"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    },
+    "./anchor": {
+      "types": "./dist/anchor.d.mts",
+      "default": "./dist/anchor.mjs"
+    },
+    "./anti-theater": {
+      "types": "./dist/anti-theater.d.mts",
+      "default": "./dist/anti-theater.mjs"
+    },
+    "./assurance": {
+      "types": "./dist/assurance.d.mts",
+      "default": "./dist/assurance.mjs"
+    },
+    "./audit": {
+      "types": "./dist/audit.d.mts",
+      "default": "./dist/audit.mjs"
+    },
+    "./cegis": {
+      "types": "./dist/cegis.d.mts",
+      "default": "./dist/cegis.mjs"
+    },
+    "./config": {
+      "types": "./dist/config.d.mts",
+      "default": "./dist/config.mjs"
+    },
+    "./ir": {
+      "types": "./dist/ir.d.mts",
+      "default": "./dist/ir.mjs"
+    },
+    "./merkle": {
+      "types": "./dist/merkle.d.mts",
+      "default": "./dist/merkle.mjs"
+    },
+    "./proof": {
+      "types": "./dist/proof.d.mts",
+      "default": "./dist/proof.mjs"
+    },
+    "./quorum": {
+      "types": "./dist/quorum.d.mts",
+      "default": "./dist/quorum.mjs"
+    },
+    "./realization": {
+      "types": "./dist/realization.d.mts",
+      "default": "./dist/realization.mjs"
+    },
+    "./receipt": {
+      "types": "./dist/receipt.d.mts",
+      "default": "./dist/receipt.mjs"
+    },
+    "./rung": {
+      "types": "./dist/rung.d.mts",
+      "default": "./dist/rung.mjs"
+    },
+    "./seam": {
+      "types": "./dist/seam.d.mts",
+      "default": "./dist/seam.mjs"
+    },
+    "./trace-diff": {
+      "types": "./dist/trace-diff.d.mts",
+      "default": "./dist/trace-diff.mjs"
+    },
+    "./trajectory": {
+      "types": "./dist/trajectory.d.mts",
+      "default": "./dist/trajectory.mjs"
+    },
+    "./transcript": {
+      "types": "./dist/transcript.d.mts",
+      "default": "./dist/transcript.mjs"
+    },
+    "./trust": {
+      "types": "./dist/trust.d.mts",
+      "default": "./dist/trust.mjs"
+    },
+    "./wire": {
+      "types": "./dist/wire.d.mts",
+      "default": "./dist/wire.mjs"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE','LICENSE')\" && vp pack src/*.ts --dts"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:"
+  },
+  "engines": {
+    "node": ">=26.14.0"
+  }
+}
