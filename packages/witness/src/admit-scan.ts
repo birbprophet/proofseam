@@ -2,68 +2,82 @@ import * as Str from "effect/String";
 
 import type { LeanToken } from "./dx.ts";
 
-const TACTIC_COMBINATORS = new Set(
+const ALLOW_AFTER = new Set(
   Str.split(" ")(
-    "try repeat repeat' all_goals any_goals focus first iterate with_reducible"
+    "exact refine refine' apply rw cases rcases induction generalize specialize subst clear rename rename_i use exists " +
+      "existsi unfold change show calc from at using revert set have let suffices match with if fun λ intro rintro " +
+      "obtain fix choose apply_fun linear_combination convert interval_cases fin_cases exact_mod_cast do return pure bind " +
+      "theorem lemma def example abbrev opaque axiom inductive structure class instance namespace section end open " +
+      "variable universe attribute deriving mutual import module prelude private protected noncomputable partial unsafe " +
+      "macro syntax elab notation infix infixl infixr prefix postfix initialize builtin_initialize macro_rules " +
+      "elab_rules run_cmd run_elab run_meta set_option check reduce export include omit where"
   )
-);
-const TERM_INTRO = new Set(
-  Str.split(" ")(
-    "fun λ let have show exact refine apply rw simp simpa calc from match with ( [ , ⟨ + - * / ≤ ≥ ≠ ∧ ∨ → ↔ ∀ ∃ |"
-  )
-);
-const TERM_NEXT = new Set(
-  Str.split(" ")("= : . , ) ] + - * / < > ≤ ≥ ≠ ∧ ∨ → ↔ ⟩")
 );
 const CMD_START = new Set(
   Str.split(" ")(
-    "theorem lemma def example abbrev opaque axiom inductive structure class instance namespace section end " +
-      "variable universe attribute deriving mutual import module prelude private protected noncomputable partial unsafe"
+    "theorem lemma def example abbrev opaque axiom inductive structure class instance namespace section end import module prelude"
   )
 );
-const isArrow = (a: LeanToken | undefined, b: LeanToken | undefined): boolean =>
+const TERM_CHARS = new Set(Str.split(" ")("+ - * / = < ≤ ≥ ≠ ∧ ∨ → ↔ :"));
+const BINDER_CHARS = new Set(Str.split(" ")("∃ ∀ ⟨ [ ,"));
+const isArrow = (a?: LeanToken, b?: LeanToken): boolean =>
   a?.text === "=" &&
   b?.text === ">" &&
   a.line === b.line &&
   b.col === a.col + 1;
+const adjacent = (a: LeanToken | undefined, b: LeanToken): boolean =>
+  a !== undefined && a.line === b.line && b.col === a.col + a.text.length;
+const binderAhead = (tokens: ReadonlyArray<LeanToken>, i: number): boolean => {
+  const line = tokens[i]?.line;
+  const [n, n2, n3] = [tokens[i + 1], tokens[i + 2], tokens[i + 3]];
+  const same = (t: LeanToken | undefined) => t !== undefined && t.line === line;
+  return (
+    same(n) &&
+    (n?.text === ":" ||
+      n?.text === "," ||
+      isArrow(n, n2) ||
+      (n?.kind === "id" &&
+        same(n2) &&
+        (n2?.text === ":" || n2?.text === "," || isArrow(n2, n3))))
+  );
+};
 export const leanAdmitTacticLines = (
   tokens: ReadonlyArray<LeanToken>
 ): ReadonlySet<number> => {
   const lines = new Set<number>();
-  const blocks: Array<{ readonly depth: number; baseCol?: number }> = [];
-  const termLets: Array<number> = [];
-  const letSemi = new Set<number>();
+  const blocks: Array<{ baseCol?: number }> = [];
   let lambdaPending = 0;
   let lambdaArrowIndex = -1;
+  let termLetPending = 0;
+  const letSemi = new Set<number>();
   for (let i = 0; i < tokens.length; i += 1) {
     const tok = tokens[i];
     if (tok === undefined) continue;
     const prev = tokens[i - 1];
     const prev2 = tokens[i - 2];
     const prev3 = tokens[i - 3];
-    const next = tokens[i + 1];
-    const next2 = tokens[i + 2];
-    if (tok.text === ")" || tok.text === "]" || tok.text === "}")
-      while (
-        blocks.length > 0 &&
-        tok.depth <= (blocks[blocks.length - 1]?.depth ?? -1)
-      )
-        blocks.pop();
     const top = blocks[blocks.length - 1];
     if (top !== undefined) {
-      const base = top.baseCol;
-      if (
-        tok.lineStart &&
-        (base === undefined ||
-          tok.col < base ||
-          (tok.col === base && CMD_START.has(tok.text)))
-      ) {
-        if (base === undefined && !CMD_START.has(tok.text))
-          top.baseCol = tok.col;
-        else blocks.pop();
+      if (tok.lineStart) {
+        if (top.baseCol === undefined) {
+          if (CMD_START.has(tok.text)) blocks.pop();
+          else top.baseCol = tok.col;
+        } else if (
+          tok.col < top.baseCol ||
+          (tok.col === top.baseCol && CMD_START.has(tok.text))
+        )
+          blocks.pop();
       }
       const cur = blocks[blocks.length - 1];
       if (cur !== undefined && cur.baseCol === undefined) cur.baseCol = tok.col;
+    }
+    if (
+      tok.kind === "id" &&
+      (tok.text === "by" || tok.text === "decreasing_by")
+    ) {
+      termLetPending = 0;
+      blocks.push({});
+      continue;
     }
     if (tok.kind === "id" && (tok.text === "fun" || tok.text === "λ"))
       lambdaPending += 1;
@@ -75,80 +89,48 @@ export const leanAdmitTacticLines = (
       const termPrev =
         (prev !== undefined &&
           prev.text !== "|" &&
-          (TERM_INTRO.has(prev.text) || prev.text === "=")) ||
+          (ALLOW_AFTER.has(prev.text) ||
+            TERM_CHARS.has(prev.text) ||
+            BINDER_CHARS.has(prev.text) ||
+            prev.text === "(")) ||
         (prev?.text === ";" && letSemi.has(i - 1));
-      if (termPrev) termLets.push(tok.depth);
+      if (termPrev) termLetPending += 1;
     }
-    if (tok.text === ";" && termLets[termLets.length - 1] === tok.depth) {
-      termLets.pop();
+    if (tok.text === ";" && termLetPending > 0) {
+      termLetPending -= 1;
       letSemi.add(i);
     }
-    if (tok.kind === "id" && tok.text === "by") {
-      blocks.push({ depth: tok.depth });
-      continue;
-    }
-    if (tok.kind !== "id" || tok.text !== "admit" || blocks.length === 0)
-      continue;
-    if (prev?.kind === "id" && prev.text === "by") {
-      lines.add(tok.line);
-      continue;
-    }
-    if (prev?.text === ";") {
-      if (
-        !letSemi.has(i - 1) &&
-        (next === undefined || !TERM_NEXT.has(next.text))
-      )
+    if (tok.kind !== "id" || tok.text !== "admit") continue;
+    if (blocks.length === 0) {
+      if (prev?.text === "|" && prev2?.kind === "id" && prev2.text === "tactic")
         lines.add(tok.line);
       continue;
     }
-    if (prev?.text === "{") {
-      if (next?.text !== ":" && next?.text !== "," && next?.text !== "=")
-        lines.add(tok.line);
-      continue;
-    }
-    if (prev?.text === "·") {
-      if (prev2?.text !== "(" && prev2?.text !== "[" && prev2?.text !== ",")
-        lines.add(tok.line);
-      continue;
-    }
-    if (prev?.text === "|") {
-      if (!isArrow(next, next2)) lines.add(tok.line);
-      continue;
-    }
-    if (prev?.text === "(") {
-      const start =
-        prev2?.kind === "id" &&
-        (prev2.text === "by" || TACTIC_COMBINATORS.has(prev2.text));
-      if (
-        next?.text !== ":" &&
-        (start ||
-          prev2?.text === ";" ||
-          prev2?.text === "{" ||
-          prev2?.text === "·")
-      )
-        lines.add(tok.line);
-      continue;
-    }
-    if (isArrow(prev2, prev)) {
-      if (lambdaArrowIndex !== i - 1) lines.add(tok.line);
-      continue;
-    }
-    if (prev?.kind === "id" && TACTIC_COMBINATORS.has(prev.text)) {
-      lines.add(tok.line);
-      continue;
-    }
-    if (prev?.text === ">" && prev2?.text === ";" && prev3?.text === "<") {
-      lines.add(tok.line);
-      continue;
-    }
-    if (
-      tok.lineStart &&
-      !(prev !== undefined && TERM_INTRO.has(prev.text)) &&
-      prev?.text !== "=" &&
-      prev?.text !== ":" &&
-      (next === undefined || !TERM_NEXT.has(next.text))
-    )
-      lines.add(tok.line);
+    const prevArrow = isArrow(prev2, prev);
+    const openOk =
+      (prev2 !== undefined &&
+        (ALLOW_AFTER.has(prev2.text) ||
+          TERM_CHARS.has(prev2.text) ||
+          prev2.text === "," ||
+          prev2.text === "[" ||
+          prev2.text === "⟨")) ||
+      (prev2?.kind === "id" &&
+        !ALLOW_AFTER.has(prev2.text) &&
+        prev3?.kind === "id" &&
+        ALLOW_AFTER.has(prev3.text));
+    const allow =
+      binderAhead(tokens, i) ||
+      (prev !== undefined && ALLOW_AFTER.has(prev.text)) ||
+      (prevArrow && lambdaArrowIndex === i - 1) ||
+      (prev?.text === ">" &&
+        !prevArrow &&
+        !(prev2?.text === ";" && prev3?.text === "<")) ||
+      (prev !== undefined &&
+        (TERM_CHARS.has(prev.text) || BINDER_CHARS.has(prev.text))) ||
+      (prev?.text === "." && adjacent(prev, tok)) ||
+      (prev?.text === ";" && letSemi.has(i - 1)) ||
+      ((prev?.text === "(" || prev?.text === "{") && openOk);
+    if (!allow) lines.add(tok.line);
   }
   return lines;
 };

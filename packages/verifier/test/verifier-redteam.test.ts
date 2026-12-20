@@ -1,11 +1,7 @@
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import * as C from "@proofseam/contract";
-import * as V from "@proofseam/verifier";
 import * as Arr from "effect/Array";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Schema from "effect/Schema";
 
 import {
   cleanupVerifierHarness,
@@ -213,13 +209,7 @@ describe("@proofseam/verifier 18-fixture red-team & live Lean v4.36.0", () => {
       verifyTemp("aeneas_imp", [
         ["ps/aeneas_imp.lean", "import Aeneas\ntheorem t : True := trivial\n"],
       ]),
-      (ex) => {
-        if (Exit.isSuccess(ex)) return;
-        const err = Cause.squash(ex.cause);
-        if (!Schema.is(V.VerifierError)(err)) return assert.fail(String(err));
-        assert.notStrictEqual(err.code, UI, err.message);
-        assert.notInclude(err.message, "Unaudited import");
-      }
+      (ex) => failRe(ex, /unknown module prefix 'Aeneas'/, PF)
     )
   );
   it.live(

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, it } from "@effect/vitest";
@@ -210,16 +210,15 @@ it("resolves @milkenjoyer/formal from a hoisted node_modules layout", () => {
       at("packages/cli/src/stateful-drift.ts"),
       join(cliSrc, "stateful-drift.ts")
     );
-    for (const [rel, target] of [
-      [
-        "node_modules/@milkenjoyer/formal",
-        at("node_modules/@milkenjoyer/formal"),
-      ],
-      ["node_modules/effect", at("node_modules/effect")],
-    ] as const) {
-      fs.mkdirSync(dirname(join(root, rel)), { recursive: true });
-      fs.symlinkSync(target, join(root, rel));
-    }
+    fs.mkdirSync(join(root, "node_modules/@milkenjoyer"), { recursive: true });
+    fs.symlinkSync(
+      at("node_modules/@milkenjoyer/formal"),
+      join(root, "node_modules/@milkenjoyer/formal")
+    );
+    fs.symlinkSync(
+      at("node_modules/effect"),
+      join(root, "node_modules/effect")
+    );
     fs.writeFileSync(
       join(root, "tsconfig.json"),
       `{"compilerOptions":{"paths":{"@proofseam/contract":["${at("packages/contract/src/index.ts")}"],"@proofseam/witness/stateful-drift":["${at("packages/witness/src/stateful-drift.ts")}"]}}}`

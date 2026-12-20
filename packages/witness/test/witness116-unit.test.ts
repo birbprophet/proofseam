@@ -390,16 +390,12 @@ describe("Issue #116 unit checks", () => {
   it("flags admit only in tactic position", () => {
     const clean = A.join(
       [
-        "theorem exists_admit : ∃ admit ramp, admit = ramp := by",
-        "  intro h",
-        "  exact h",
-        "def fun_admit : Nat → Nat := fun admit => admit",
-        "def lam_admit : Nat → Nat := λ admit => admit",
-        "theorem let_admit : True := by",
-        "  exact let admit := True; admit",
-        "theorem tactic_scope : True := by",
-        "  intro admit",
-        "  exact admit",
+        "theorem exists_admit : ∃ admit ramp, admit + ramp = ramp + admit := by\n  intro h\n  exact h",
+        "def fun_admit : Nat → Nat := fun admit => admit\ndef lam_admit : Nat → Nat := λ admit => admit",
+        "def typed (admit : Nat) : Nat := admit\ndef implicit {admit : Nat} : Nat := admit",
+        "structure S where admit : Nat\ndef s : S := { admit := 1 }\ndef proj (x : S) : Nat := x .admit",
+        "theorem let_admit : True := by\n  exact let admit := True; admit",
+        "theorem tactic_scope : True := by\n  intro admit\n  exact admit",
       ],
       "\n"
     );
@@ -407,24 +403,30 @@ describe("Issue #116 unit checks", () => {
       W.collectDiagnostics({ source: clean, filename: "AdmitBound.lean" }),
       []
     );
+    const wrap = (s: string) => `theorem t : True := by\n${s}\n`;
+    const dec =
+      "def f : Nat → Nat | 0 => 0 | n + 1 => f (n + 1)\ndecreasing_by admit\n";
+    const closer =
+      "theorem t : True := absurd (rfl : 1 = 1) (by skip; admit)\n";
     const cases: ReadonlyArray<readonly [string, string, string]> = [
       ["by.lean", "theorem t : False := by admit\n", "1"],
       ["ln.lean", "theorem t : False := by\n  admit\n", "2"],
-      ["f.lean", "theorem t : True := by\n  first | admit | trivial\n", "2"],
+      ["f.lean", wrap("  first | admit | trivial"), "2"],
       ["p.lean", "theorem t : True := by (admit)\n", "1"],
-      ["a.lean", "theorem t : True := by\n  case _ => admit\n", "2"],
-      [
-        "s.lean",
-        "theorem t : True := by\n  have h : True := trivial; admit\n",
-        "2",
-      ],
-      [
-        "m.lean",
-        "theorem t : True := by\n  match () with\n  | () => admit\n",
-        "3",
-      ],
+      ["a.lean", wrap("  case _ => admit"), "2"],
+      ["s.lean", wrap("  have h : True := trivial; admit"), "2"],
+      ["m.lean", wrap("  match () with\n  | () => admit"), "3"],
       ["b.lean", "theorem t : True := by { admit }\n", "1"],
-      ["d.lean", "theorem t : True := by\n  · admit\n", "2"],
+      ["d.lean", wrap("  · admit"), "2"],
+      ["g.lean", dec, "2"],
+      ["i.lean", wrap("  simp\n  admit"), "3"],
+      ["j.lean", wrap("  simpa\n  admit"), "3"],
+      ["k.lean", closer, "1"],
+      ["l.lean", wrap("  if h : True then admit else admit"), "2"],
+      ["n.lean", wrap("  iterate 1 admit"), "2"],
+      ["o.lean", wrap("  foo in admit"), "2"],
+      ["q.lean", wrap("  stop admit"), "2"],
+      ["r.lean", wrap("  . admit"), "2"],
     ];
     for (const [filename, source, line] of cases)
       assert.deepStrictEqual(

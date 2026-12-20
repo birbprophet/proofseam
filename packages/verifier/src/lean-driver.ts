@@ -16,6 +16,7 @@ export const LEAN_FORBIDDEN_WORDS = Str.split(
 export const LEAN_INPUT_POLICY = `def K := ("declaration namespace section end open variable universe attribute moduleDoc eoi".splitOn " ", "inline reducible irreducible semireducible match_pattern".splitOn " ", "${Arr.join(DERIVED_CLASSES, " ")}".splitOn " ", "${LEAN_BAD_TOKENS}".splitOn " ", "${LEAN_BAD_IDENTS}".splitOn " ", "Lean.Parser.Term.quot Lean.Parser.Term.precheckedQuot Lean.Parser.Term.dynamicQuot Lean.Parser.Command.quot Lean.Parser.Tactic.quot Lean.Parser.Tactic.quotSeq Lean.Parser.Command.openScoped Lean.Parser.Term.openScoped Lean.Parser.Command.eraseAttr Lean.Parser.Tactic.config Lean.Parser.Tactic.valConfigItem".splitOn " ")
 def die (s : String) : IO α := throw <| IO.userError s
 def stdOk (m : Name) : Bool := (\`Init).isPrefixOf m || m == \`Std || (${DRV_STD} : List Name).any (·.isPrefixOf m)
+def stdTransOk (m : Name) : Bool := stdOk m || ((\`Std).isPrefixOf m && !((\`Std.Net).isPrefixOf m) && !((\`Std.Internal).isPrefixOf m))
 def guilCharOk (c : Char) : Bool := c.isAlphanum || c == '_' || c == '\\''
 def guilSegOk (s : String) : Bool := s.length >= 2 && s.front == '«' && s.back == '»' && let b := (s.drop 1).dropEnd 1; !b.isEmpty && b.all guilCharOk
 def guilOk (raw : String) : Bool := (raw.splitOn ".").all fun s => if s.contains '«' || s.contains '»' then guilSegOk s else true
@@ -414,14 +415,19 @@ def main (args : List String) : IO Unit := do
     IO.println s!"{n}:END"
   | "build" :: n :: mods =>
     let opts := Options.empty.setBool \`autoImplicit false |>.setBool \`relaxedAutoImplicit false |>.setBool \`warningAsError true |>.setBool \`Elab.async false
-    let mut built : List Name := []; let mut tot := 0
+    let mut built : List Name := []; let mut tot := 0; let mut stdFull := false
     for m in mods do
       let rel := m.replace "." "/"; let p := s!"{rel}.lean"; let src ← IO.FS.readFile p; let ic := Parser.mkInputContext src p; let (hdr, ps, msgs) ← Parser.parseHeader ic
       chkMsg msgs (msgs.hasErrors || ps.recovering) "header parse error"
       let hs := hdr.raw; if !hs[1]!.isNone then die "prelude forbidden"
-      for imp in hs[2]!.getArgs do let im := imp[4]!.getId; if !imp[1]!.isNone then die "meta import forbidden" else if !imp[4]!.isIdent || im.isAnonymous || !imp[5]!.isNone || (!stdOk im && !built.contains im) then die s!"unaudited import {im}"
+      for imp in hs[2]!.getArgs do
+        let im := imp[4]!.getId
+        if !imp[1]!.isNone then die "meta import forbidden"
+        else if !imp[4]!.isIdent || im.isAnonymous || !imp[5]!.isNone || (!stdOk im && !built.contains im) then die s!"unaudited import {im}"
+        if im == \`Std then stdFull := true
       let mut st : Std.HashSet Nat × Array String := (← chk ic hs {}, #[]); unsafe enableInitializersExecution
       let (env, msgs) ← processHeader hdr opts msgs ic (leakEnv := true) (mainModule := m.toName); chkMsg msgs msgs.hasErrors "import error"
+      for im in env.header.moduleNames do if !stdTransOk im && !built.contains im && !(stdFull && (\`Std).isPrefixOf im) then die s!"unaudited import {im}"
       let mut cs := Command.mkState env msgs opts; let mut ps := ps
       repeat
         let sc := cs.scopes.head!; let cpos := ps.pos; let (cmd, ps', msgs') := Parser.parseCommand ic { env := cs.env, options := sc.opts, currNamespace := sc.currNamespace, openDecls := sc.openDecls } ps cs.messages

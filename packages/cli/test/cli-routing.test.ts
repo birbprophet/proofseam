@@ -423,7 +423,7 @@ describe("@proofseam/cli package", () => {
         timeout: 60_000,
       });
       assert.strictEqual(version.status, 0, version.stderr);
-      assert.strictEqual(Str.trim(version.stdout), "1.0.0");
+      assert.strictEqual(Str.trim(version.stdout), "1.0.1");
     } finally {
       fs.rmSync(dist, { recursive: true, force: true });
     }

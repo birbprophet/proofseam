@@ -231,6 +231,7 @@ export const STD_AX = new Set<string>(C.STANDARD_KERNEL_AXIOMS);
 export const RES_ROOTS = w("Init Lean Std Lake");
 const STD_OK = sp("Std.Data Std.Do Std.WP Std.Tactic.Do Std.Internal.ForIn");
 const AENEAS_ROOTS = sp("Aeneas AeneasMeta");
+const STD_BLOCKED = sp("Std.Net Std.Internal");
 export const STD_ALLOWED = [...STD_OK, "Std", ...AENEAS_ROOTS];
 export const under = ({
   r,
@@ -245,6 +246,16 @@ export const stdOk = (m: string) =>
   m === "Std" ||
   Arr.some(STD_OK, (p) => under({ r: p, t: m, sep: "." })) ||
   Arr.some(AENEAS_ROOTS, (p) => under({ r: p, t: m, sep: "." }));
+export const stdTransOk = ({
+  m,
+  full = false,
+}: {
+  readonly m: string;
+  readonly full?: boolean | undefined;
+}) =>
+  stdOk(m) ||
+  (under({ r: "Std", t: m, sep: "." }) &&
+    (full || !Arr.some(STD_BLOCKED, (p) => under({ r: p, t: m, sep: "." }))));
 export const DRV_STD = `[${Arr.join(
   Arr.map([...STD_OK, ...AENEAS_ROOTS], (p) => `\`${p}`),
   ", "

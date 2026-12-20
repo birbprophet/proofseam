@@ -113,15 +113,17 @@ describe("proofseam analyze", () => {
       E.gen(function* () {
         const cleanRoot = tree({
           "lean/Bound.lean":
-            "theorem bound : ∃ admit ramp, admit = ramp := by\n  intro h\n  exact h\n",
+            "theorem bound : ∃ admit ramp, admit + ramp = ramp + admit := by\n  intro h\n  exact h\n",
         });
         const clean = yield* runCli(["analyze", "--cwd", cleanRoot, "--json"]);
         assert.strictEqual(clean.exitCode, 0, clean.output);
         const cleanRep = decodeReport(clean.output);
-        assert.isTrue(cleanRep.ok);
         assert.deepStrictEqual(cleanRep.findings, []);
         const dirtyRoot = tree({
           "lean/Tactic.lean": "theorem t : False := by admit\n",
+          "lean/Decreasing.lean":
+            "def f : Nat → Nat | 0 => 0 | n + 1 => f (n + 1)\ndecreasing_by admit\n",
+          "lean/Simp.lean": "theorem t : True := by\n  simp\n  admit\n",
         });
         const dirty = yield* runCli(["analyze", "--cwd", dirtyRoot, "--json"]);
         assert.strictEqual(dirty.exitCode, 2, dirty.output);
@@ -130,7 +132,11 @@ describe("proofseam analyze", () => {
             decodeReport(dirty.output).findings,
             (f) => `${f.file}:${String(f.line)}:${f.code}`
           ),
-          ["lean/Tactic.lean:1:PROOFSEAM_FORBIDDEN_SYNTAX"]
+          [
+            "lean/Decreasing.lean:2:PROOFSEAM_FORBIDDEN_SYNTAX",
+            "lean/Simp.lean:3:PROOFSEAM_FORBIDDEN_SYNTAX",
+            "lean/Tactic.lean:1:PROOFSEAM_FORBIDDEN_SYNTAX",
+          ]
         );
       }).pipe(E.provide(NodeServices.layer))
   );

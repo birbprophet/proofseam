@@ -113,7 +113,7 @@ describe("proofseam mcp diagnostics server", () => {
         assert.deepStrictEqual(init.result, {
           protocolVersion: MCP_PROTOCOL_VERSION,
           capabilities: { tools: {} },
-          serverInfo: { name: "proofseam", version: "1.0.0" },
+          serverInfo: { name: "proofseam", version: "1.0.1" },
         });
 
         const notif = yield* send({
