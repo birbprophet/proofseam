@@ -6,6 +6,7 @@ import { HtmlHydrate } from "effect/ui/html";
 
 import promptText from "./agent.txt?raw";
 import { LabView, groups, labels } from "./lab.ts";
+import { bindDisclosureMotion, bindRowFeedback, nudge } from "./motion.ts";
 import records from "./records.json" with { type: "json" };
 import { registerWebMcpTools } from "./webmcp.ts";
 
@@ -537,11 +538,16 @@ const log = $("#history"),
   line = $<HTMLInputElement>("#line"),
   hist: string[] = [];
 let pos = 0;
+let booted = false;
+const motionDisabled = () => paused || reduce.matches;
+const animate = (el: Element, y = 4, duration = 220, fromOpacity = 0.55) =>
+  nudge({ el, isDisabled: motionDisabled, y, duration, fromOpacity });
 function print(s: string, cls = "") {
   let d = document.createElement("div");
   d.className = cls;
   d.textContent = s;
   log.append(d);
+  if (booted) animate(d, 4, 180, 0);
   while (log.children.length > 100) log.firstChild?.remove();
   screenBox.scrollTop = screenBox.scrollHeight;
 }
@@ -610,6 +616,7 @@ function sync() {
   if (Option.isNone(chapterIndex)) return;
   const i = chapterIndex.value;
   const changed = i !== chapter;
+  const ruleChanged = k !== key;
   chapter = i;
   key = k;
   if (changed) {
@@ -624,14 +631,14 @@ function sync() {
     void build();
     echo();
     waves();
-    if (!paused)
-      $("#case .lab").animate(
-        [
-          { opacity: 0.45, transform: "translateY(5px)" },
-          { opacity: 1, transform: "none" },
-        ],
-        { duration: 230, easing: "ease-out" }
-      );
+    animate($("#case .lab"), 6, 240, 0.45);
+    animate($("#decision"), 5, 220, 0.5);
+    animate($("#reason"), 4, 220, 0.5);
+  } else if (ruleChanged) {
+    animate($("#explain"), 4, 190, 0.5);
+    animate($("#code"), 4, 210, 0.55);
+    animate($("#decision"), 4, 200, 0.55);
+    animate($("#reason"), 3, 200, 0.55);
   }
   run(cmd);
 }
@@ -796,13 +803,17 @@ $(".copy").onclick = () => {
     Effect.tryPromise(() => navigator.clipboard.writeText(promptText)).pipe(
       Effect.match({
         onSuccess: () => {
+          const copyBtn = $(".copy");
+          copyBtn.classList.add("copied");
           $(".copy span").textContent = "Prompt copied";
           const version = ++copyVersion;
           Effect.runFork(
             Effect.delay(
               Effect.sync(() => {
-                if (version === copyVersion)
+                if (version === copyVersion) {
+                  copyBtn.classList.remove("copied");
                   $(".copy span").textContent = "Copy agent prompt";
+                }
               }),
               1900
             )
@@ -926,6 +937,13 @@ refresh();
 position(55);
 motion();
 run(cmd);
+booted = true;
+bindDisclosureMotion({ elements: all("details"), isDisabled: motionDisabled });
+bindRowFeedback({
+  root: $("#lab-root"),
+  getExplain: () => $("#explain"),
+  isDisabled: motionDisabled,
+});
 registerWebMcpTools(keys);
 Effect.runFork(
   Effect.yieldNow.pipe(

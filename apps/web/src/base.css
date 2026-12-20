@@ -29,6 +29,10 @@ pre {
   margin: 0;
   padding: 0;
 }
+html {
+  scroll-behavior: smooth;
+  overflow-x: clip;
+}
 body {
   --bg: #070d1b;
   --paper: #f2f6ff;
@@ -37,6 +41,13 @@ body {
   --sun: #ffaf80;
   --line: #a6caff30;
   --mono: Plex, monospace;
+  --rail-max: 70rem;
+  --rail-pad: clamp(1.25rem, 4vw, 3rem);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 150ms;
+  --dur-mid: 210ms;
+  --dur-slow: 260ms;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--paper);
   font:
@@ -68,8 +79,11 @@ button {
 button,
 a {
   transition:
-    color 0.18s ease-out,
-    transform 0.18s ease-out;
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    opacity var(--dur-mid) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
 }
 button:hover,
 a:hover {
@@ -146,8 +160,11 @@ nav,
 .hint {
   justify-content: space-between;
 }
-nav {
-  padding: 25px 5%;
+header nav {
+  width: 100%;
+  max-width: var(--rail-max);
+  margin-inline: auto;
+  padding: 24px var(--rail-pad);
   font-size: 15px;
 }
 .links {
@@ -176,6 +193,7 @@ nav {
   top: 16%;
   left: 0;
   width: 100%;
+  padding-inline: var(--rail-pad);
   pointer-events: none;
 }
 h1 {
@@ -188,7 +206,7 @@ h1 {
 .hero p {
   font-size: clamp(16px, 1.45vw, 22px);
   max-width: 32em;
-  width: 90%;
+  width: 100%;
   margin: 18px auto 0;
   line-height: 1.4;
   color: #deebff;
@@ -231,6 +249,17 @@ h1 {
   width: 48px;
   height: 48px;
   box-shadow: 0 3px 20px #0005;
+  transition:
+    transform var(--dur-mid) var(--ease-out),
+    box-shadow var(--dur-mid) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+.swipe:hover .beam span {
+  transform: translate(-50%, -50%) scale(1.06);
+  box-shadow: 0 6px 26px #0007;
+}
+.swipe:active .beam span {
+  transform: translate(-50%, -50%) scale(0.95);
 }
 .swipe:focus-within span {
   outline: 3px solid #83c0ff;
@@ -239,8 +268,11 @@ h1 {
 .compare {
   position: absolute;
   bottom: 7%;
-  left: 6%;
-  right: 6%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: var(--rail-max);
+  padding-inline: var(--rail-pad);
   text-align: left;
   font: 14px/1.5 var(--mono);
 }
@@ -275,8 +307,10 @@ h1 {
   white-space: nowrap;
 }
 main {
-  width: min(89%, 1050px);
-  margin: auto;
+  width: 100%;
+  max-width: var(--rail-max);
+  margin-inline: auto;
+  padding-inline: var(--rail-pad);
 }
 section {
   padding: clamp(46px, 6.6vw, 92px) 0;
@@ -376,22 +410,40 @@ details {
   border-block: 1px solid var(--line);
 }
 summary {
-  padding: 20px 0;
+  position: relative;
+  padding: 20px 32px 20px 0;
   cursor: pointer;
   list-style: none;
   font-size: 19px;
   letter-spacing: -0.03em;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+summary:hover {
+  color: var(--ice);
 }
 summary::-webkit-details-marker {
   display: none;
 }
+summary:before,
 summary:after {
-  content: "+";
-  float: right;
-  color: var(--ice);
+  content: "";
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  width: 12px;
+  height: 1.5px;
+  background: var(--ice);
+  transform: translateY(-50%);
+  transition:
+    transform var(--dur-mid) var(--ease-out),
+    opacity var(--dur-mid) var(--ease-out);
+}
+summary:after {
+  transform: translateY(-50%) rotate(90deg);
 }
 details[open] summary:after {
-  content: "−";
+  transform: translateY(-50%) rotate(0deg);
+  opacity: 0;
 }
 .side {
   padding: 12px 0 30px;
@@ -439,7 +491,10 @@ details[open] summary:after {
   margin: 3% 0 0;
 }
 .check {
-  padding-top: 20px;
+  width: 100%;
+  max-width: var(--rail-max);
+  margin-inline: auto;
+  padding: 20px var(--rail-pad) clamp(46px, 6.6vw, 92px);
 }
 .check h2 {
   font-size: clamp(33px, 4vw, 56px);
@@ -546,7 +601,7 @@ pre {
 .endcap {
   position: relative;
   text-align: center;
-  padding: 66px 6% 76px;
+  padding: 66px var(--rail-pad) 76px;
   isolation: isolate;
   overflow: hidden;
 }
@@ -575,15 +630,37 @@ pre {
   min-width: 210px;
   height: 50px;
   font-weight: 600;
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    background-color var(--dur-mid) var(--ease-out),
+    color var(--dur-mid) var(--ease-out),
+    box-shadow var(--dur-mid) var(--ease-out);
+}
+.copy svg {
+  transition: transform var(--dur-mid) var(--ease-out);
 }
 .copy:hover {
   color: #173968;
-  background: white;
+  background: #fff;
+  box-shadow: 0 8px 24px #0004;
+  transform: translateY(-1px);
+}
+.copy:active {
+  transform: scale(0.97);
+}
+.copy.copied {
+  background: #b9f5de;
+  color: #052019;
+  box-shadow: 0 6px 22px #94eed330;
+}
+.copy.copied svg {
+  transform: scale(1.08);
 }
 .foot {
-  width: min(89%, 1050px);
-  margin: auto;
-  padding: 24px 0;
+  width: 100%;
+  max-width: var(--rail-max);
+  margin-inline: auto;
+  padding: 24px var(--rail-pad);
   font-size: 14px;
   color: #adc4e8;
   flex-wrap: wrap;
@@ -600,11 +677,26 @@ pre {
   align-items: center;
   min-height: 24px;
 }
+@keyframes surface-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
 dialog {
   width: min(88%, 600px);
   background: #09162b;
   border: 1px solid #7793b5;
+  border-radius: 8px;
+  padding: 20px;
   color: white;
+}
+dialog[open] {
+  animation: surface-in var(--dur-mid) var(--ease-out);
 }
 dialog textarea {
   display: block;

@@ -27,13 +27,11 @@
   .brand svg {
     width: 26px;
   }
-  nav {
-    padding: 14px 5%;
+  header nav {
+    padding: 14px var(--rail-pad);
   }
   .compare {
     bottom: 7.5%;
-    left: 5%;
-    right: 5%;
   }
   .compare small {
     font-size: 12px;
@@ -89,7 +87,7 @@
     font-size: 13px;
   }
   .endcap {
-    padding: 36px 6% 56px;
+    padding: 36px var(--rail-pad) 56px;
   }
   .lead {
     font-size: 16px;
@@ -110,12 +108,6 @@
     font-size: 16px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition: none;
-    animation: none;
-  }
-}
 #inspection {
   position: absolute;
   bottom: 15.3%;
@@ -126,8 +118,8 @@
   opacity: 0;
   white-space: nowrap;
   transition:
-    opacity 0.18s ease-out,
-    transform 0.22s ease-out;
+    opacity var(--dur-mid) var(--ease-out),
+    transform var(--dur-mid) var(--ease-out);
   background: #040b1ee8;
   padding: 6px 10px;
   border-radius: 3px;
@@ -138,7 +130,10 @@
   transform: translate(-50%, 0);
 }
 .compare button {
-  transition: opacity 0.18s ease-out;
+  transition:
+    opacity var(--dur-mid) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
 }
 .past #head,
 .future #base {
@@ -195,12 +190,43 @@
 .grid.head {
   font: 14px var(--mono);
 }
+.grid.test {
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+.grid.test:before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  background: var(--ice);
+  opacity: 0;
+  transform: scaleY(0.35);
+  transform-origin: center;
+  transition:
+    transform var(--dur-mid) var(--ease-out),
+    opacity var(--dur-mid) var(--ease-out);
+}
+.grid.test:hover {
+  background: #0e1c34;
+}
+.grid.test:active {
+  transform: scale(0.992);
+}
 .grid.test span:first-child:before {
   display: none;
 }
 .grid.test.active {
   background: #132441;
-  box-shadow: inset 3px 0 var(--ice);
+  box-shadow: none;
+}
+.grid.test.active:before {
+  opacity: 1;
+  transform: scaleY(1);
 }
 .test span:nth-child(3) {
   color: var(--ice);
@@ -228,6 +254,18 @@ legend {
   border: 1px solid #35496a;
   border-radius: 5px;
   font: 16px var(--mono);
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-mid) var(--ease-out),
+    border-color var(--dur-mid) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+#choices button:hover {
+  border-color: #5b7ca6;
+  background: #10203a;
+}
+#choices button:active {
+  transform: scale(0.97);
 }
 #choices [aria-pressed="true"] {
   border-color: var(--sun);
@@ -264,7 +302,7 @@ legend {
   background: #ffaf8010;
 }
 #lean p {
-  max-width: 72ch;
+  max-width: 65ch;
   font-size: 16px;
 }
 .check h2 {
@@ -373,26 +411,48 @@ legend {
   margin-top: 12px;
 }
 #chapters button {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   font-size: 17px;
   min-height: 62px;
   color: var(--dim);
-  border-bottom: 2px solid transparent;
+}
+#chapters button:after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--sun);
+  opacity: 0;
+  transform: scaleX(0.35);
+  transform-origin: center;
+  transition:
+    transform var(--dur-mid) var(--ease-out),
+    opacity var(--dur-mid) var(--ease-out);
 }
 #chapters svg {
   width: 24px;
   stroke: currentColor;
   stroke-width: 1.6;
   fill: none;
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-mid) var(--ease-out);
 }
 #chapters button[aria-pressed="true"] {
   color: var(--paper);
-  border-color: var(--sun);
+}
+#chapters button[aria-pressed="true"]:after {
+  opacity: 1;
+  transform: scaleX(1);
 }
 #chapters button[aria-pressed="true"] svg {
   color: var(--sun);
+  transform: translateY(-1px);
 }
 .lab {
   padding: 48px 0 10px;
@@ -599,6 +659,9 @@ legend {
   height: 3px;
   background: var(--line);
   bottom: 8px;
+  transition:
+    background-color var(--dur-mid) var(--ease-out),
+    opacity var(--dur-mid) var(--ease-out);
 }
 #ticks button:after {
   bottom: 2px;
@@ -647,7 +710,15 @@ nav a {
   min-height: 24px;
 }
 @media (prefers-reduced-motion: reduce) {
-  #page * {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after,
+  #page *,
+  #page *::before,
+  #page *::after {
     transition: none;
     animation: none;
   }
