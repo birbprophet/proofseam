@@ -450,7 +450,13 @@ const reapWorker = (target: UnreapedWorker) =>
       handleExited = Result.isSuccess(waited);
     }
     if (!handleExited) {
-      yield* target.handle.kill({ killSignal: "SIGKILL" }).pipe(Effect.result);
+      const killMs = yield* remaining;
+      if (killMs > 0) {
+        yield* timed(
+          target.handle.kill({ killSignal: "SIGKILL" }),
+          killMs
+        ).pipe(Effect.result);
+      }
       const left = yield* remaining;
       if (left > 0) {
         const waited = yield* timed(target.handle.exitStatus, left).pipe(

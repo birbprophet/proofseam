@@ -635,7 +635,10 @@ describe("Zygote pool concurrency bug-hunt (exploreAsyncInterleavings)", () => {
         const kill = () =>
           Effect.gen(function* () {
             worker.retired = true;
-            if (id === 1 && !allowExit) return;
+            if (id === 1 && !allowExit) {
+              yield* Deferred.await(exitDeferred);
+              return;
+            }
             yield* endWorker({ _tag: "Signaled", signal: "SIGKILL" });
           });
         if (id === 1) {
@@ -644,7 +647,13 @@ describe("Zygote pool concurrency bug-hunt (exploreAsyncInterleavings)", () => {
             return endWorker({ _tag: "Signaled", signal: "SIGKILL" });
           });
         }
-        yield* Effect.addFinalizer(() => kill());
+        yield* Effect.addFinalizer(() =>
+          id === 1 && !allowExit
+            ? Effect.sync(() => {
+                worker.retired = true;
+              })
+            : kill()
+        );
         yield* Queue.offer(stdout, ENCODER.encode('["ready","ok","4.36.0"]\n'));
         const stdin = Sink.forEach((chunk: Uint8Array) =>
           Effect.gen(function* () {
