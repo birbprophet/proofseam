@@ -1,0 +1,5 @@
+{
+  "cwd": ".",
+  "roots": ["src/seam.ts"],
+  "seamDependencies": { "require": true }
+}

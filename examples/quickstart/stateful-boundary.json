@@ -1,0 +1,6 @@
+{
+  "kind": "migration",
+  "seamId": "balance",
+  "base": { "balance": { "min": 0, "max": 100 } },
+  "head": { "balance": { "min": 0, "max": 101 } }
+}

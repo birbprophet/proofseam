@@ -1,0 +1,5 @@
+{
+  "cwd": ".",
+  "roots": ["src/risky-seam.ts"],
+  "seamDependencies": { "require": true }
+}
