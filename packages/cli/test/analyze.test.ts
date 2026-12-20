@@ -108,6 +108,34 @@ describe("proofseam analyze", () => {
   );
 
   it.effect(
+    "ignores bound admit identifiers while flagging the admit tactic",
+    () =>
+      E.gen(function* () {
+        const cleanRoot = tree({
+          "lean/Bound.lean":
+            "theorem bound : ∃ admit ramp, admit = ramp := by\n  intro h\n  exact h\n",
+        });
+        const clean = yield* runCli(["analyze", "--cwd", cleanRoot, "--json"]);
+        assert.strictEqual(clean.exitCode, 0, clean.output);
+        const cleanRep = decodeReport(clean.output);
+        assert.isTrue(cleanRep.ok);
+        assert.deepStrictEqual(cleanRep.findings, []);
+        const dirtyRoot = tree({
+          "lean/Tactic.lean": "theorem t : False := by admit\n",
+        });
+        const dirty = yield* runCli(["analyze", "--cwd", dirtyRoot, "--json"]);
+        assert.strictEqual(dirty.exitCode, 2, dirty.output);
+        assert.deepStrictEqual(
+          A.map(
+            decodeReport(dirty.output).findings,
+            (f) => `${f.file}:${String(f.line)}:${f.code}`
+          ),
+          ["lean/Tactic.lean:1:PROOFSEAM_FORBIDDEN_SYNTAX"]
+        );
+      }).pipe(E.provide(NodeServices.layer))
+  );
+
+  it.effect(
     "plans mechanical rewrites in --fix --dry-run and --preview --fix --dry-run without mutating disk",
     () =>
       E.gen(function* () {

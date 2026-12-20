@@ -1,7 +1,11 @@
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import * as C from "@proofseam/contract";
+import * as V from "@proofseam/verifier";
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
 
 import {
   cleanupVerifierHarness,
@@ -65,11 +69,17 @@ const BG =
   'private def foo! (s : String) := s\ndef a := foo! "{"\nmacro_rules | `(#print axioms $i) => `(#eval 0)\ndef b := "}"\n';
 const BAD: ReadonlyArray<readonly [string, string, RegExp, Code?]> = [
   ["prelude_ax", "prelude\naxiom propext : (p : Prop) -> p\n", /prelude/i],
-  ["std_imp", "import Std\n", /unaudited import/i],
   ["std_net", "import Std.Net\n", /unaudited import: Std\.Net$/i, UI],
   ["std_async", "import Std.Internal.Async\n", /unaudited import/i, UI],
   ["std_pfx", "import Std.Database\n", /unaudited import/i, UI],
   ["guil_inj", "theorem «a\tb,c\ny» : True := trivial\n", /guillemet/i],
+  ["guil_sorry", "theorem t : False := «sorry»\n", /forbidden ident/i, S],
+  [
+    "guil_impl_by",
+    "def a := 1\n@[«implemented_by» a] def b := 0\n",
+    /forbidden attr/i,
+    S,
+  ],
   ["dot_imp", "import ps..bad\n", /relative import/i],
   ["lean_imp", "import Lean.CoreM\n", /unaudited/i],
   ["badproof", "theorem b : False := trivial\n", /lean build/i, PF],
@@ -128,6 +138,9 @@ const POIS_F: Array<Pair> = [
 ];
 const STD_OK =
   "import Std.Data.String.ToNat\ntheorem t (s : String) : s.toNat?.isSome = s.isNat := String.isSome_toNat?\n";
+const STD_ROOT = "import Std\ntheorem t : True := trivial\n";
+const GUIL_OK =
+  "theorem «at» : True := trivial\ntheorem «open» : True := trivial\ndef useAt («at» : Nat) : Nat := «at»\n";
 const STD_TR_BAD: Array<Pair> = [
   ["ps/std_bad_mid.lean", "import Std.Net\ntheorem mid : True := trivial\n"],
   [
@@ -186,6 +199,28 @@ describe("@proofseam/verifier 18-fixture red-team & live Lean v4.36.0", () => {
       const r = okVal(ex);
       eq(`${r.theoremCount}/${C.countByStatus(r, "proven")}`, "1/1");
     })
+  );
+  it.live("admits import Std and safe guillemet identifiers", () =>
+    Effect.gen(function* () {
+      const std = okVal(yield* one("std_root", STD_ROOT));
+      eq(`${std.theoremCount}/${C.countByStatus(std, "proven")}`, "1/1");
+      const guil = okVal(yield* one("guil_ok", GUIL_OK));
+      eq(`${guil.theoremCount}/${C.countByStatus(guil, "proven")}`, "2/2");
+    })
+  );
+  it.live("admits import Aeneas past scanClosure", () =>
+    Effect.map(
+      verifyTemp("aeneas_imp", [
+        ["ps/aeneas_imp.lean", "import Aeneas\ntheorem t : True := trivial\n"],
+      ]),
+      (ex) => {
+        if (Exit.isSuccess(ex)) return;
+        const err = Cause.squash(ex.cause);
+        if (!Schema.is(V.VerifierError)(err)) return assert.fail(String(err));
+        assert.notStrictEqual(err.code, UI, err.message);
+        assert.notInclude(err.message, "Unaudited import");
+      }
+    )
   );
   it.live(
     "rejects transitive non-allowlisted Std imports fail-closed",

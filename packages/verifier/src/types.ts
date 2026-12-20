@@ -229,9 +229,9 @@ export const addSet = ({
 }) => m.get(k)?.add(v) ?? m.set(k, new Set([v]));
 export const STD_AX = new Set<string>(C.STANDARD_KERNEL_AXIOMS);
 export const RES_ROOTS = w("Init Lean Std Lake");
-export const STD_OK = sp(
-  "Std.Data Std.Do Std.WP Std.Tactic.Do Std.Internal.ForIn"
-);
+const STD_OK = sp("Std.Data Std.Do Std.WP Std.Tactic.Do Std.Internal.ForIn");
+const AENEAS_ROOTS = sp("Aeneas AeneasMeta");
+export const STD_ALLOWED = [...STD_OK, "Std", ...AENEAS_ROOTS];
 export const under = ({
   r,
   t,
@@ -242,9 +242,11 @@ export const under = ({
   readonly sep?: string;
 }) => t === r || Str.startsWith(`${r}${sep}`)(t);
 export const stdOk = (m: string) =>
-  Arr.some(STD_OK, (p) => under({ r: p, t: m, sep: "." }));
+  m === "Std" ||
+  Arr.some(STD_OK, (p) => under({ r: p, t: m, sep: "." })) ||
+  Arr.some(AENEAS_ROOTS, (p) => under({ r: p, t: m, sep: "." }));
 export const DRV_STD = `[${Arr.join(
-  Arr.map(STD_OK, (p) => `\`${p}`),
+  Arr.map([...STD_OK, ...AENEAS_ROOTS], (p) => `\`${p}`),
   ", "
 )}]`;
 export const badAx = isForbiddenKernelAxiom;

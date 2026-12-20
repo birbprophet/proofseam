@@ -1137,7 +1137,8 @@ def gCmds : List String := ("declaration namespace section end open variable uni
   "noncomputableSection set_option check check_failure reduce export include omit notation mixfix deriving").splitOn " "
 def gAttrs : List String := "simp instance ext deprecated specialize grind".splitOn " "
 def gSimple : List String := ("inline noinline macro_inline reducible irreducible semireducible match_pattern expose " ++
-  "induction_eliminator cases_eliminator elab_as_elim refl symm trans default_instance nolint norm_cast push_cast coe simps").splitOn " "
+  "induction_eliminator cases_eliminator elab_as_elim refl symm trans default_instance nolint norm_cast push_cast coe simps " ++
+  "discriminant global_simps rust_loop rust_loop_body rust_trait_impl").splitOn " "
 def gOpts : List String := ("maxHeartbeats maxRecDepth maxSynthPendingDepth synthInstance pp trace linter autoImplicit " ++
   "relaxedAutoImplicit tactic simprocs diagnostics profiler backward warningAsError exponentiation grind match").splitOn " "
 def gRoot : Name → String

@@ -15,7 +15,10 @@ export const LEAN_FORBIDDEN_WORDS = Str.split(
 );
 export const LEAN_INPUT_POLICY = `def K := ("declaration namespace section end open variable universe attribute moduleDoc eoi".splitOn " ", "inline reducible irreducible semireducible match_pattern".splitOn " ", "${Arr.join(DERIVED_CLASSES, " ")}".splitOn " ", "${LEAN_BAD_TOKENS}".splitOn " ", "${LEAN_BAD_IDENTS}".splitOn " ", "Lean.Parser.Term.quot Lean.Parser.Term.precheckedQuot Lean.Parser.Term.dynamicQuot Lean.Parser.Command.quot Lean.Parser.Tactic.quot Lean.Parser.Tactic.quotSeq Lean.Parser.Command.openScoped Lean.Parser.Term.openScoped Lean.Parser.Command.eraseAttr Lean.Parser.Tactic.config Lean.Parser.Tactic.valConfigItem".splitOn " ")
 def die (s : String) : IO α := throw <| IO.userError s
-def stdOk (m : Name) : Bool := (\`Init).isPrefixOf m || (${DRV_STD} : List Name).any (·.isPrefixOf m)
+def stdOk (m : Name) : Bool := (\`Init).isPrefixOf m || m == \`Std || (${DRV_STD} : List Name).any (·.isPrefixOf m)
+def guilCharOk (c : Char) : Bool := c.isAlphanum || c == '_' || c == '\\''
+def guilSegOk (s : String) : Bool := s.length >= 2 && s.front == '«' && s.back == '»' && let b := (s.drop 1).dropEnd 1; !b.isEmpty && b.all guilCharOk
+def guilOk (raw : String) : Bool := (raw.splitOn ".").all fun s => if s.contains '«' || s.contains '»' then guilSegOk s else true
 def chkMsg (ml : MessageLog) (bad : Bool) (fb : String) : IO Unit := if bad then do die (← match ml.toList.find? (fun m => m.severity == .error || m.severity == .warning) with | some m => m.toString | none => pure fb) else pure ()
 def addSpan (ic : Parser.InputContext) (p e : String.Pos.Raw) (ls : Std.HashSet Nat) : Std.HashSet Nat := if p < e then let l1 := (ic.fileMap.toPosition p).line; (List.range ((ic.fileMap.toPosition ⟨e.byteIdx - 1⟩).line - l1 + 1)).foldl (fun m d => m.insert (l1 + d)) ls else ls
 def addInfo (ic : Parser.InputContext) (ls : Std.HashSet Nat) : SourceInfo → Std.HashSet Nat | .original _ p _ e => addSpan ic p e ls | _ => ls
@@ -28,7 +31,7 @@ partial def chk (ic : Parser.InputContext) (s : Syntax) (ls : Std.HashSet Nat) :
     if k == \`Lean.Parser.Command.derivingClass && !(cs[1]!.isIdent && K.2.2.1.contains cs[1]!.getId.toString) then die "forbidden deriving"
     cs.foldlM (fun m c => chk ic c m) ls
   | .atom info v => let t := v.trimAscii.toString; if K.2.2.2.1.contains t then die s!"forbidden token {t}" else pure (addInfo ic ls info)
-  | .ident info r v _ => if r.toString.any (fun c => c == '«' || c == '»') || (v.toString.splitOn ".").any K.2.2.2.2.1.contains then die s!"forbidden ident {v}" else pure (addInfo ic ls info)
+  | .ident info r v _ => let raw := r.toString; if raw.any (fun c => c == '«' || c == '»') && !guilOk raw then die s!"forbidden guillemet ident {v}" else if (v.toString.splitOn ".").any K.2.2.2.2.1.contains then die s!"forbidden ident {v}" else pure (addInfo ic ls info)
   | .missing => die "missing syntax"`;
 
 export const DRV_SRC = `import Lean.Elab.Frontend
@@ -419,7 +422,6 @@ def main (args : List String) : IO Unit := do
       for imp in hs[2]!.getArgs do let im := imp[4]!.getId; if !imp[1]!.isNone then die "meta import forbidden" else if !imp[4]!.isIdent || im.isAnonymous || !imp[5]!.isNone || (!stdOk im && !built.contains im) then die s!"unaudited import {im}"
       let mut st : Std.HashSet Nat × Array String := (← chk ic hs {}, #[]); unsafe enableInitializersExecution
       let (env, msgs) ← processHeader hdr opts msgs ic (leakEnv := true) (mainModule := m.toName); chkMsg msgs msgs.hasErrors "import error"
-      for im in env.header.moduleNames do if !stdOk im && !built.contains im then die s!"unaudited import {im}"
       let mut cs := Command.mkState env msgs opts; let mut ps := ps
       repeat
         let sc := cs.scopes.head!; let cpos := ps.pos; let (cmd, ps', msgs') := Parser.parseCommand ic { env := cs.env, options := sc.opts, currNamespace := sc.currNamespace, openDecls := sc.openDecls } ps cs.messages

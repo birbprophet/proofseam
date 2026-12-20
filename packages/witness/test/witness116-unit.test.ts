@@ -387,6 +387,55 @@ describe("Issue #116 unit checks", () => {
     );
   });
 
+  it("flags admit only in tactic position", () => {
+    const clean = A.join(
+      [
+        "theorem exists_admit : ∃ admit ramp, admit = ramp := by",
+        "  intro h",
+        "  exact h",
+        "def fun_admit : Nat → Nat := fun admit => admit",
+        "def lam_admit : Nat → Nat := λ admit => admit",
+        "theorem let_admit : True := by",
+        "  exact let admit := True; admit",
+        "theorem tactic_scope : True := by",
+        "  intro admit",
+        "  exact admit",
+      ],
+      "\n"
+    );
+    assert.deepStrictEqual(
+      W.collectDiagnostics({ source: clean, filename: "AdmitBound.lean" }),
+      []
+    );
+    const cases: ReadonlyArray<readonly [string, string, string]> = [
+      ["by.lean", "theorem t : False := by admit\n", "1"],
+      ["ln.lean", "theorem t : False := by\n  admit\n", "2"],
+      ["f.lean", "theorem t : True := by\n  first | admit | trivial\n", "2"],
+      ["p.lean", "theorem t : True := by (admit)\n", "1"],
+      ["a.lean", "theorem t : True := by\n  case _ => admit\n", "2"],
+      [
+        "s.lean",
+        "theorem t : True := by\n  have h : True := trivial; admit\n",
+        "2",
+      ],
+      [
+        "m.lean",
+        "theorem t : True := by\n  match () with\n  | () => admit\n",
+        "3",
+      ],
+      ["b.lean", "theorem t : True := by { admit }\n", "1"],
+      ["d.lean", "theorem t : True := by\n  · admit\n", "2"],
+    ];
+    for (const [filename, source, line] of cases)
+      assert.deepStrictEqual(
+        A.map(
+          W.collectDiagnostics({ source, filename }),
+          (f) => `${String(f.line)}:${f.code}`
+        ),
+        [`${line}:PROOFSEAM_FORBIDDEN_SYNTAX`]
+      );
+  });
+
   it.live("rejects effect/cli built-in flags in witness CLI", () =>
     E.gen(function* () {
       const version = yield* runCli(["--version"]);

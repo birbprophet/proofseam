@@ -13,6 +13,8 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 import { parseSync } from "oxc-parser";
 
+import { leanAdmitTacticLines } from "./admit-scan.ts";
+
 const SKIP = /(?:^|[\\/])(?:\.git|\.lake|node_modules|dist)(?:[\\/]|$)/;
 const SKIP_DIRS = new Set([".git", ".lake", "node_modules", "dist"]);
 const SRC_RE = /\.(?:lean|[cm]?[jt]sx?)$/;
@@ -32,7 +34,7 @@ const NUM_Y =
 const ID_Y =
   /(?:«[^»\n]*»|[\p{L}_][\p{L}\p{N}_']*)(?:\.(?!r#*")(?:«[^»\n]*»|[\p{L}_][\p{L}\p{N}_']*))*/uy;
 
-interface LeanToken {
+export interface LeanToken {
   readonly text: string;
   readonly kind: "id" | "str" | "other";
   readonly lineStart: boolean;
@@ -347,13 +349,12 @@ export const collectDiagnostics = (i: {
   };
   if (Str.endsWith(".lean")(i.filename)) {
     const scan = scanLeanTokens(i.source);
+    const tacticAdmits = leanAdmitTacticLines(scan.tokens);
     for (const tok of scan.tokens) {
-      if (
-        tok.kind === "id" &&
-        (tok.text === "sorry" ||
-          tok.text === "admit" ||
-          tok.text === "debug.skipKernelTC")
-      )
+      if (tok.kind !== "id") continue;
+      if (tok.text === "sorry" || tok.text === "debug.skipKernelTC")
+        record(tok.line, "PROOFSEAM_FORBIDDEN_SYNTAX");
+      else if (tok.text === "admit" && tacticAdmits.has(tok.line))
         record(tok.line, "PROOFSEAM_FORBIDDEN_SYNTAX");
     }
     if (!scan.closed)

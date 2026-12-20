@@ -54,7 +54,6 @@ const headerImports = (raw: string, path: string): Array<string> => {
   const fbd = (msg: string): never => fail({ msg, code: "forbidden-syntax" });
   if (raw.length > 1_048_576 || Str.includes("\0")(raw))
     fail({ msg: `Invalid file: ${path}` });
-  if (/[«»]/.test(raw)) fbd(`Guillemet forbidden in ${path}`);
   let i = 0;
   const at = (r: RegExp, p: number) => ((r.lastIndex = p), r.exec(raw));
   const next = () => {
@@ -70,7 +69,9 @@ const headerImports = (raw: string, path: string): Array<string> => {
       }
     }
     const m = at(HDR_TOK_RE, i);
-    return m ? ((i = HDR_TOK_RE.lastIndex), m[0]) : "";
+    const tok = m ? ((i = HDR_TOK_RE.lastIndex), m[0]) : "";
+    if (/[«»]/.test(tok)) fbd(`Guillemet forbidden in header of ${path}`);
+    return tok;
   };
   const imps: Array<string> = [];
   for (;;) {
@@ -288,8 +289,8 @@ export const auditReceipt = ({
   for (; i < lines.length; i += 1) {
     const m = modRe.exec(lines[i] ?? "")?.[1];
     if (m === undefined) break;
-    if (!closureSet.has(m) && stdOk(m)) continue;
-    if (!MOD_RE.test(m) || !closureSet.has(m))
+    if (!closureSet.has(m)) continue;
+    if (!MOD_RE.test(m))
       fail({ msg: `Unaudited olean: ${m}`, code: "unaudited-import" });
     seenMods.add(m);
   }

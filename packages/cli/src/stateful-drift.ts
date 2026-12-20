@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import * as C from "@proofseam/contract";
 import * as W from "@proofseam/witness/stateful-drift";
@@ -71,6 +72,23 @@ const resolveSolverTimeoutMs = E.gen(function* () {
   return parsed;
 });
 
+const resolveFormalDir = () => {
+  let dir = import.meta.dirname;
+  for (;;) {
+    for (const rel of [
+      "node_modules/@milkenjoyer/formal/package.json",
+      "@milkenjoyer/formal/package.json",
+    ]) {
+      const pkg = join(dir, rel);
+      if (existsSync(pkg)) return dirname(realpathSync(pkg));
+    }
+    const parent = dirname(dir);
+    if (parent === dir)
+      throw new Error("Unable to resolve @milkenjoyer/formal");
+    dir = parent;
+  }
+};
+
 const solve = (
   constraints: string,
   count: number,
@@ -83,7 +101,7 @@ const solve = (
     "\n"
   );
   const run = spawnSync("bun", ["--no-install", "-e", solver], {
-    cwd: join(import.meta.dirname, "../node_modules/@milkenjoyer/formal"),
+    cwd: resolveFormalDir(),
     input: declarations + "\n" + constraints,
     encoding: "utf8",
     timeout: timeoutMs,
