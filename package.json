@@ -5,7 +5,8 @@
   "description": "Catch silent spec drift and weakened guarantees in Lean 4, Rust, and TypeScript.",
   "workspaces": {
     "packages": [
-      "packages/*"
+      "packages/*",
+      "apps/*"
     ],
     "catalog": {
       "@effect/platform-node": "4.2.1",
@@ -24,16 +25,28 @@
       "typescript": "7.0.2",
       "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
       "vite-plus": "1.9.0",
-      "vitest": "5.1.2"
+      "vitest": "5.1.2",
+      "@alchemy.run/cloudflare": "2.0.0-beta.88",
+      "@effect/platform-bun": "4.2.1",
+      "alchemy": "2.0.0-beta.88",
+      "@cloudflare/workers-types": "5.20261202.1",
+      "@tailwindcss/vite": "4.3.5",
+      "tailwindcss": "4.3.5"
     }
   },
   "type": "module",
   "scripts": {
     "prepare": "vp config --no-agent && effect-tsgo patch --oxlint --tsrs",
     "ready": "vp exec toolchain ready",
-    "semguard:check": "semguard check --no-server"
+    "semguard:check": "semguard check --no-server",
+    "web:build": "cd apps/web && node generate.ts && vp build",
+    "web:test": "node apps/web/verify.ts",
+    "web:check": "tsc -p tsconfig.website.json && tsc -p apps/web"
   },
   "devDependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@cloudflare/workers-types": "catalog:",
+    "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "@effect/tsgo": "catalog:",
     "@effect/vitest": "catalog:",
@@ -45,6 +58,7 @@
     "@proofseam/realize": "workspace:*",
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
+    "alchemy": "catalog:",
     "effect": "catalog:",
     "effect-oxlint": "0.5.1",
     "knip": "6.53.0",
@@ -96,6 +110,11 @@
             "@proofseam/verifier"
           ]
         },
+        "web": {
+          "packages": [
+            "@proofseam/web"
+          ]
+        },
         "witness": {
           "dependsOn": [
             "contract"
@@ -107,7 +126,8 @@
       },
       "layers": [
         [
-          "@proofseam/contract"
+          "@proofseam/contract",
+          "@proofseam/web"
         ],
         [
           "@proofseam/verifier",
@@ -134,6 +154,13 @@
         ],
         "reason": "Repository does not commit editor-specific settings files."
       },
+      "repository-structure": {
+        "files": [
+          "apps/web/src/base.css",
+          "apps/web/src/landscape.css"
+        ],
+        "reason": "The lake illustration, draggable split, type specimen and terminal share responsive selectors and canvas overlay states. Retain the approved artwork in these two dedicated stylesheets."
+      },
       "task-agents": {
         "files": [
           "AGENTS.md"
@@ -142,9 +169,17 @@
       },
       "verifier-wiring": {
         "files": [
-          "packages/cli/package.json"
+          "packages/cli/package.json",
+          "apps/web/package.json"
         ],
         "reason": "Repository verification runs through toolchain.manifest.json."
+      }
+    },
+    "versioning": {
+      "buildStamp": {
+        "files": [
+          "apps/web/generate.ts"
+        ]
       }
     }
   },
