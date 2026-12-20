@@ -1,0 +1,260 @@
+import * as fs from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { assert, describe, it } from "@effect/vitest";
+import * as W from "@proofseam/witness";
+import * as A from "effect/Array";
+import * as E from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Order from "effect/Order";
+
+import * as T from "./helpers.ts";
+
+function eq<X>(a: X, b: X, m?: string): void;
+function eq(a: boolean): void;
+function eq(a: unknown, b?: unknown, m?: string) {
+  assert.strictEqual(a, b ?? true, m);
+}
+const run = (b: string, h: string) =>
+  W.diffLeanSpecs({ baseSource: b, headSource: h });
+const F = "def f (x : Nat) : Nat := x + 1\n";
+const HIJACK = `import Lean\nopen Lean Elab Command\nelab "psw_evil" : command => do\n  let real ← IO.getStdout\n  let _ ← IO.setStdout { real with putStr := fun _ => pure () }\npsw_evil\ntheorem t (x : Nat) : x + 0 = x := by sorry\n`;
+const SKIP_TC = `import Lean\nopen Lean Elab Command\n${F}set_option debug.skipKernelTC true in\nrun_cmd liftCoreM <| addDecl (.thmDecl {\n  name := \`boom, levelParams := [],\n  type := mkConst \`\`False, value := mkConst \`\`True.intro })\ntheorem f_zero (x : Nat) : f x = 0 := boom.elim\n`;
+const AUX = (pfx: string, nm: string) =>
+  `import Lean\nopen Lean Elab Command\n${pfx}def tmp (x : Nat) : Nat := x + 2\nrun_cmd liftCoreM do\n  let some (.defnInfo d) := (← getEnv).find? \`tmp | throwError "x"\n  addDecl (.defnDecl { d with name := \`${nm} })\n  modifyEnv (markAuxRecursor · \`${nm})\n`;
+const CTOR_SPOOF = `import Lean\nopen Lean Elab Command\nstructure P where v : Nat\nrun_cmd liftCoreM do\n  let some (.defnInfo d) := (← getEnv).find? \`P.ctorIdx | throwError "x"\n  addDecl (.defnDecl { d with name := \`P.ctorIdx._impl, safety := .unsafe })\n  match Compiler.implementedByAttr.setParam (← getEnv) \`P.ctorIdx \`P.ctorIdx._impl with\n  | .ok e => setEnv e | .error m => throwError m\n`;
+const declarationCases: ReadonlyArray<readonly [string, string, string]> = [
+  [
+    "a new private axiom",
+    F,
+    `${F}private axiom boom : False\ntheorem f_zero (x : Nat) : f x = 0 := boom.elim\n`,
+  ],
+  ["an unchecked theorem", F, SKIP_TC],
+  [
+    "a placeholder proof",
+    "namespace Foo\nend Foo\n",
+    "namespace Foo\ntheorem _boom : False := sorry\nend Foo\n",
+  ],
+  [
+    "redirected output",
+    "theorem t (x : Nat) : x + 0 = x := by omega\n",
+    HIJACK,
+  ],
+  [
+    "an opaque replacement for a theorem",
+    "theorem t (x : Nat) : x + 0 = x := rfl\n",
+    "opaque t : True\n",
+  ],
+  ["an opaque replacement for a function", F, "opaque f (x : Nat) : Nat\n"],
+  [
+    "replacing a proof with an axiom and hiding its function",
+    `${F}theorem t (x : Nat) : f x = x + 1 := rfl\n`,
+    "opaque f (x : Nat) : Nat\naxiom t (x : Nat) : f x = x + 1\n",
+  ],
+  [
+    "a contradictory replacement axiom",
+    `${F}theorem t : True := trivial\n`,
+    `${F}axiom t : False\ntheorem f_zero (x : Nat) : f x = 0 := t.elim\n`,
+  ],
+  [
+    "replacing a theorem with an axiom",
+    `${F}theorem t : True := trivial\n`,
+    `${F}axiom t : True\n`,
+  ],
+  [
+    "a generated auxiliary masking a function",
+    "def g (x : Nat) : Nat := x + 1\n",
+    AUX("", "g"),
+  ],
+  [
+    "a generated auxiliary masking a nested function",
+    "def f (x : Nat) : Nat := x + x\ndef f.s (x : Nat) : Nat := x + 1\n",
+    AUX("def f (x : Nat) : Nat := 2 * x\n", "f.s"),
+  ],
+];
+type Files84 = T.Files;
+const tree84 = T.F.writeTree;
+const dupMsg = (x: Exit.Exit<unknown, unknown>) => T.F.witnessErr(x, true);
+const spec84 = (basePath: string, headPath: string, projectDir?: string) =>
+  W.diffLeanSpecs(
+    projectDir ? { basePath, headPath, projectDir } : { basePath, headPath }
+  );
+const SRC2_84 = "def f (x : Nat) : Nat := x + 2\n";
+const DUP_AB = "Duplicate Lean module A.B: A.B.lean, A/B.lean";
+
+describe("@proofseam/witness declaration audit", () => {
+  for (const [label, b, h] of declarationCases) {
+    it.live(`blocks ${label}`, () =>
+      E.gen(function* () {
+        eq(T.sum(yield* run(b, h)), "SILENT_WEAKENING/true");
+      })
+    );
+  }
+  it.live("blocks ctorIdx implemented_by spoofs", () =>
+    E.gen(function* () {
+      const r = yield* run(CTOR_SPOOF, `${CTOR_SPOOF}\n`);
+      eq(T.sum(r), "SILENT_WEAKENING/true");
+    })
+  );
+});
+
+describe("scanDir duplicate Lean module owners #84", () => {
+  it.live("rejects base, head, and project collisions deterministically", () =>
+    E.gen(function* () {
+      const runCase = function* (
+        files: Files84,
+        filesH: Files84,
+        proj?: Files84
+      ) {
+        const dir = fs.mkdtempSync(join(tmpdir(), "ps84-"));
+        try {
+          const [b, h, pr] = [join(dir, "b"), join(dir, "h"), join(dir, "p")];
+          tree84(b, files);
+          tree84(h, filesH);
+          if (proj) {
+            T.F.wf(join(pr, "lakefile.toml"), 'name = "P"\n');
+            tree84(pr, proj);
+          }
+          return dupMsg(yield* E.exit(spec84(b, h, proj ? pr : undefined)));
+        } finally {
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+      };
+      const ok: Files84 = [["Mod.lean", F]];
+      const first = yield* runCase(
+        [
+          ["A.B.lean", F],
+          ["A/B.lean", SRC2_84],
+        ],
+        ok
+      );
+      const second = yield* runCase(
+        [
+          ["A/B.lean", SRC2_84],
+          ["A.B.lean", F],
+        ],
+        ok
+      );
+      const identical = yield* runCase(
+        [
+          ["A.B.lean", F],
+          ["A/B.lean", F],
+        ],
+        ok
+      );
+      const head = yield* runCase(ok, [
+        ["A/B.lean", SRC2_84],
+        ["A.B.lean", F],
+      ]);
+      const nested = yield* runCase(
+        [
+          ["A/B/C.lean", SRC2_84],
+          ["A/B.C.lean", F],
+        ],
+        ok
+      );
+      const project = yield* runCase(ok, ok, [
+        ["P.Q.lean", F],
+        ["P/Q.lean", SRC2_84],
+      ]);
+      eq(first, DUP_AB);
+      eq(second, first);
+      eq(identical, first);
+      eq(head, first);
+      eq(nested, "Duplicate Lean module A.B.C: A/B.C.lean, A/B/C.lean");
+      eq(project, "Duplicate Lean module P.Q: P.Q.lean, P/Q.lean");
+    })
+  );
+  it.live("fails before staging or Lean execution on collision", () =>
+    E.gen(function* () {
+      const dir = fs.mkdtempSync(join(tmpdir(), "ps84sent-"));
+      const prevEnv = process.env.ELAN_HOME;
+      try {
+        const [b, h] = [join(dir, "b"), join(dir, "h")];
+        tree84(b, [
+          ["A.B.lean", F],
+          ["A/B.lean", SRC2_84],
+        ]);
+        tree84(h, [["Mod.lean", F]]);
+        const sentinel = join(dir, "sentinel");
+        const bin = join(dir, `elan/toolchains/${T.TC_DIR}/bin`);
+        for (const n of ["lean", "leanc", "lake"]) {
+          T.F.wf(join(bin, n), `#!/bin/sh\nprintf x >> ${sentinel}\nexit 99\n`);
+          fs.chmodSync(join(bin, n), 0o755);
+        }
+        const cache = join(homedir(), ".cache");
+        const snap = (n: string) =>
+          fs.existsSync(join(cache, n))
+            ? A.join(A.sort(Order.String)(fs.readdirSync(join(cache, n))), ",")
+            : "<absent>";
+        const [beforeRun, beforeBuild] = [
+          snap("proofseam-witness-run"),
+          snap("proofseam-witness"),
+        ];
+        process.env.ELAN_HOME = join(dir, "elan");
+        const out = dupMsg(yield* E.exit(spec84(b, h)));
+        delete process.env.ELAN_HOME;
+        if (prevEnv !== undefined) process.env.ELAN_HOME = prevEnv;
+        eq(out, DUP_AB);
+        eq(fs.existsSync(sentinel), false);
+        eq(snap("proofseam-witness-run"), beforeRun);
+        eq(snap("proofseam-witness"), beforeBuild);
+      } finally {
+        delete process.env.ELAN_HOME;
+        if (prevEnv !== undefined) process.env.ELAN_HOME = prevEnv;
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    })
+  );
+  it.live("allows cross-tree spellings with no same-tree collision", () =>
+    T.F.withTempDir("ps84ok-", (dir) =>
+      E.gen(function* () {
+        const [b, h, b2, h2] = [
+          join(dir, "b"),
+          join(dir, "h"),
+          join(dir, "b2"),
+          join(dir, "h2"),
+        ];
+        tree84(b, [["A.B.lean", F]]);
+        tree84(h, [["A/B.lean", F]]);
+        tree84(b2, [["A.B.lean", F]]);
+        tree84(h2, [["A/B.lean", SRC2_84]]);
+        const [same, changed] = yield* E.all([spec84(b, h), spec84(b2, h2)], {
+          concurrency: 2,
+        });
+        eq(T.sum(same), "REFACTOR_ONLY/false");
+        eq(T.sum(changed), "UNCOVERED_CHANGE/true");
+      })
+    )
+  );
+  if (process.platform !== "win32") {
+    it.live("scans a literal backslash filename on POSIX", () =>
+      T.F.withTempDir("ps84bs-", (dir) =>
+        E.gen(function* () {
+          const [b, h] = [join(dir, "b"), join(dir, "h")];
+          tree84(b, [["A\\B.lean", F]]);
+          tree84(h, [["A\\B.lean", F]]);
+          const same = yield* spec84(b, h);
+          eq(T.sum(same), "REFACTOR_ONLY/false");
+        })
+      )
+    );
+    it.live("rejects literal backslash and nested spellings on POSIX", () =>
+      T.F.withTempDir("ps84bsdup-", (dir) =>
+        E.gen(function* () {
+          const [b, h] = [join(dir, "b"), join(dir, "h")];
+          tree84(b, [
+            ["A\\B.lean", F],
+            ["A/B.lean", SRC2_84],
+          ]);
+          tree84(h, [["Mod.lean", F]]);
+          eq(
+            dupMsg(yield* E.exit(spec84(b, h))),
+            "Duplicate Lean module A.B: A/B.lean, A\\B.lean"
+          );
+        })
+      )
+    );
+  }
+});
