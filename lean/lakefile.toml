@@ -1,0 +1,23 @@
+name = "proofseam"
+version = "0.1.0"
+defaultTargets = ["proofseam"]
+
+[leanOptions]
+warningAsError = true
+autoImplicit = false
+relaxedAutoImplicit = false
+linter.unusedVariables = true
+weak.linter.unusedTactic = true
+weak.linter.unreachableTactic = true
+linter.unusedSimpArgs = true
+linter.deprecated = true
+weak.linter.hashCommand = true
+
+[[require]]
+name = "assay"
+git = "https://github.com/conao3/lean-leanassay"
+rev = "c389ff7ba9d3734f2771d0a64c3ec238ed9cb799"
+
+[[lean_lib]]
+name = "proofseam"
+globs = "proofseam.*"
