@@ -1,0 +1,198 @@
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+
+import { expect, it } from "@effect/vitest";
+import { GateReport } from "@proofseam/cli";
+import * as C from "@proofseam/contract";
+import * as S from "effect/Schema";
+
+const gate = (input: S.Json, code: number, env = process.env) => {
+  const run = spawnSync(
+    "bun",
+    [
+      join(import.meta.dirname, "../src/cli.ts"),
+      "gate",
+      "stateful-drift",
+      "--json",
+    ],
+    {
+      input: C.canonicalJson(input),
+      encoding: "utf8",
+      timeout: 60000,
+      env,
+    }
+  );
+  expect(run.status, run.stdout + run.stderr).toBe(code);
+  const report = S.decodeSync(S.fromJsonString(GateReport))(run.stdout);
+  expect(report).toMatchObject({
+    gate: "stateful-drift",
+    ok: code === 0,
+    error: null,
+  });
+  const verdict = S.decodeUnknownSync(C.GateVerdict)(report.verdict);
+  expect(C.gateExitCode(verdict)).toBe(code);
+  expect(
+    S.is(C.GateVerdict)({ ...verdict, verdictDigest: C.sha256Digest("") })
+  ).toBe(false);
+  return verdict;
+};
+const count = { min: 0, max: 1_000_000 };
+const base = { count, kind: ["a", "b"] };
+const record = { kind: "migration", seamId: "record", base, head: base };
+it("Z3 minimizes lost fields over the old domain", () => {
+  expect(gate({ ...record, head: { count } }, 3)).toMatchObject({
+    verdict: "BOUNDARY_CHANGE",
+    witnesses: [
+      {
+        property: "meaning-changed",
+        input: { count: 0, kind: "a" },
+        observed: { count: 0 },
+      },
+    ],
+  });
+});
+it("Z3 finds the first invalid input across a narrow gap at the upper bound", () => {
+  expect(
+    gate({ ...record, head: { ...base, count: { min: 0, max: 999_997 } } }, 3)
+  ).toMatchObject({
+    verdict: "BOUNDARY_CHANGE",
+    witnesses: [
+      { property: "invalid-v2", input: { count: 999_998, kind: "a" } },
+    ],
+  });
+});
+it("finds the newly accepted union member and minimizes independent fields", () => {
+  expect(
+    gate({ ...record, head: { ...base, kind: ["b", "c", "a"] } }, 3)
+  ).toMatchObject({
+    verdict: "BOUNDARY_CHANGE",
+    witnesses: [{ property: "widened-domain", input: { count: 0, kind: "c" } }],
+  });
+});
+it("distinguishes a bad migration under the same schema", () => {
+  expect(gate({ ...record, offset: { count: 1 } }, 2)).toMatchObject({
+    verdict: "IMPL_VIOLATION",
+    counterexample: {
+      property: "meaning-changed",
+      input: { count: 0, kind: "a" },
+      observed: { count: 1, kind: "a" },
+    },
+  });
+});
+it("seals a bounded identity migration", () => {
+  expect(
+    gate({ ...record, head: { count, kind: ["b", "a"] } }, 0)
+  ).toMatchObject({
+    verdict: "PASS_SEALED",
+    rung: "SMT-Bounded",
+  });
+});
+const machine = {
+  invariant: { min: 0, max: 1 },
+  transitions: [
+    { from: 0, to: 0, event: "wait" },
+    { from: 0, to: 1, event: "start" },
+  ],
+};
+const transitions = [
+  ...machine.transitions,
+  { from: 1, to: 2, event: "advance" },
+];
+const model = {
+  kind: "aggregate",
+  seamId: "lifecycle",
+  base: machine,
+  head: { ...machine, transitions },
+  initial: 0,
+  depth: 4,
+};
+const trace = { kind: "trace", initialState: 0, events: ["start", "advance"] };
+it("checks weakening with Z3 and Spock against the base predicate", () => {
+  expect(
+    gate({ ...model, head: { transitions, invariant: { min: 0, max: 2 } } }, 3)
+  ).toMatchObject({
+    verdict: "BOUNDARY_CHANGE",
+    witnesses: [{ ...trace, property: "weakened-invariant" }],
+  });
+});
+it("checks newly reachable invalid states with Z3 and Spock", () => {
+  expect(gate(model, 2)).toMatchObject({
+    verdict: "IMPL_VIOLATION",
+    counterexample: { ...trace, property: "newly-reachable-invalid-state" },
+  });
+});
+it("seals only within the requested depth", () => {
+  expect(gate({ ...model, depth: 1 }, 0)).toMatchObject({
+    verdict: "PASS_SEALED",
+    rung: "SMT-Bounded",
+  });
+});
+const reason = (v: C.GateVerdict) => {
+  expect(v.verdict).toBe("INFRA_ERROR");
+  return v.verdict === "INFRA_ERROR" ? v.reason : "";
+};
+it("refuses unchecked predicates and invalid arithmetic", () => {
+  expect(reason(gate({ ...model, expression: "unsupported" }, 1))).toContain(
+    "expression"
+  );
+  expect(reason(gate({ ...record, offset: { kind: 1 } }, 1))).toContain("kind");
+});
+it("fails closed if the model checker cannot start", () => {
+  const error = reason(
+    gate(model, 1, { ...process.env, SPOCK_BIN: "/missing/spock" })
+  );
+  expect(error).toContain("formal obstruction");
+  expect(error).toContain('"events":["start","advance"]');
+});
+const boundedBase = {
+  amount: { min: 0, max: 23 },
+  step: { min: 1, max: 3 },
+  stage: ["draft", "active", "done"],
+};
+const boundedHead = {
+  stage: ["done", "draft", "active"],
+  step: { min: 1, max: 3 },
+  amount: { min: 0, max: 23 },
+};
+const boundedMigration = {
+  kind: "migration",
+  seamId: "bounded-state",
+  base: boundedBase,
+  head: boundedHead,
+};
+it("seals a bounded three-field identity migration", () => {
+  expect(gate(boundedMigration, 0)).toMatchObject({
+    verdict: "PASS_SEALED",
+    rung: "SMT-Bounded",
+  });
+});
+it("rejects a drifted bounded three-field migration with a concrete witness", () => {
+  expect(gate({ ...boundedMigration, offset: { amount: 1 } }, 2)).toMatchObject(
+    {
+      verdict: "IMPL_VIOLATION",
+      counterexample: {
+        property: "meaning-changed",
+        input: { amount: 0, stage: "active", step: 1 },
+        observed: { amount: 1, stage: "active", step: 1 },
+      },
+    }
+  );
+});
+it("fails closed when the configured solver timeout expires", () => {
+  const timedOut = reason(
+    gate(record, 1, {
+      ...process.env,
+      PROOFSEAM_STATEFUL_DRIFT_TIMEOUT_MS: "1",
+    })
+  );
+  expect(timedOut).toContain("ETIMEDOUT");
+});
+it("fails closed when the configured solver timeout is invalid", () => {
+  const invalid = reason(
+    gate(record, 1, {
+      ...process.env,
+      PROOFSEAM_STATEFUL_DRIFT_TIMEOUT_MS: "0",
+    })
+  );
+  expect(invalid).toContain("PROOFSEAM_STATEFUL_DRIFT_TIMEOUT_MS");
+});

@@ -1,0 +1,58 @@
+{
+  "name": "@proofseam/cli",
+  "version": "1.0.0",
+  "description": "CLI and stdio MCP server for Proofseam spec-drift and verification checks.",
+  "homepage": "https://github.com/birbprophet/proofseam#readme",
+  "bugs": {
+    "url": "https://github.com/birbprophet/proofseam/issues"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/birbprophet/proofseam.git",
+    "directory": "packages/cli"
+  },
+  "bin": {
+    "proofseam": "./dist/cli.mjs"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    },
+    "./cli": {
+      "types": "./dist/cli.d.mts",
+      "default": "./dist/cli.mjs"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE','LICENSE')\" && vp pack"
+  },
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@milkenjoyer/formal": "catalog:",
+    "@proofseam/contract": "workspace:*",
+    "@proofseam/realize": "workspace:*",
+    "@proofseam/verifier": "workspace:*",
+    "@proofseam/witness": "workspace:*",
+    "effect": "catalog:",
+    "oxc-parser": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": ">=26.14.0"
+  }
+}
