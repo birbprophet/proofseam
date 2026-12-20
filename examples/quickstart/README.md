@@ -1,6 +1,6 @@
 # Proofseam quickstart
 
-Run these commands from `examples/quickstart` with Node 26 or newer. Each command uses `npx -y @proofseam/cli`, so there is nothing to install.
+Run these commands from `examples/quickstart` with Node 26 or newer. Each command uses `npx -y @proofseam/cli`; `witness` also requires the pinned Lean 4 toolchain (`leanprover/lean4:v4.36.0` via elan), and `gate stateful-drift` requires `bun` on `PATH`.
 
 ## 1. Catch a weakened Lean theorem
 
