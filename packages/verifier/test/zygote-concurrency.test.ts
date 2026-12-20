@@ -590,4 +590,144 @@ describe("Zygote pool concurrency bug-hunt (exploreAsyncInterleavings)", () => {
     );
     assert.isAbove(result.completed, 0);
   });
+
+  it("fails closed without respawning while a retired worker has not exited", async () => {
+    const scope = Scope.makeUnsafe();
+    const workers: Array<WorkerRecord> = [];
+    let allowExit = false;
+    let releaseFirstExit: Effect.Effect<void> = Effect.void;
+    let nextId = 0;
+    const spawner = CPS.make((command) =>
+      Effect.gen(function* () {
+        const isWorker =
+          command._tag === "StandardCommand" &&
+          command.options.additionalFds !== undefined;
+        if (!isWorker) return makeProbeFailHandle();
+        nextId += 1;
+        const id = nextId;
+        const worker: WorkerRecord = {
+          id,
+          pid: FAKE_PID_BASE + id,
+          requests: [],
+          active: new Set(),
+          maxConcurrent: 0,
+          retired: false,
+          dispatchedAfterRetire: false,
+          faulted: false,
+          exited: false,
+          wroteOkBeforeFault: false,
+        };
+        workers.push(worker);
+        const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+        const exitDeferred = yield* Deferred.make<CPS.ExitStatus>();
+        const runningRef = yield* Ref.make(true);
+        let ended = false;
+        let unrefed = false;
+        let pendingLine = "";
+        const endWorker = (status: CPS.ExitStatus) =>
+          Effect.gen(function* () {
+            if (ended) return;
+            ended = true;
+            worker.exited = true;
+            yield* Ref.set(runningRef, false);
+            yield* Deferred.succeed(exitDeferred, status);
+            yield* Queue.end(stdout);
+          });
+        const kill = () =>
+          Effect.gen(function* () {
+            worker.retired = true;
+            if (id === 1 && !allowExit) {
+              yield* Deferred.await(exitDeferred);
+              return;
+            }
+            yield* endWorker({ _tag: "Signaled", signal: "SIGKILL" });
+          });
+        if (id === 1) {
+          releaseFirstExit = Effect.suspend(() => {
+            allowExit = true;
+            return endWorker({ _tag: "Signaled", signal: "SIGKILL" });
+          });
+        }
+        yield* Effect.addFinalizer(() => (unrefed ? Effect.void : kill()));
+        yield* Queue.offer(stdout, ENCODER.encode('["ready","ok","4.36.0"]\n'));
+        const stdin = Sink.forEach((chunk: Uint8Array) =>
+          Effect.gen(function* () {
+            pendingLine += DECODER.decode(chunk, { stream: true });
+            const nl = Str.indexOf("\n")(pendingLine);
+            if (nl._tag === "None") return;
+            const line = Str.slice(0, nl.value)(pendingLine);
+            pendingLine = Str.slice(nl.value + 1)(pendingLine);
+            const { nonce } = decodeRequest(line);
+            if (worker.retired) worker.dispatchedAfterRetire = true;
+            worker.requests.push(nonce);
+            if (id === 1) {
+              worker.faulted = true;
+              yield* Queue.offer(
+                stdout,
+                ENCODER.encode(
+                  `${JSON.stringify([nonce, "escapeDetected", "bad"])}\n`
+                )
+              );
+            } else {
+              yield* Queue.offer(
+                stdout,
+                ENCODER.encode(`${JSON.stringify([nonce, "ok", "ok"])}\n`)
+              );
+            }
+          })
+        );
+        return CPS.makeHandle({
+          pid: CPS.ProcessId(FAKE_PARENT_BASE + id),
+          exitCode: Effect.map(Deferred.await(exitDeferred), (s) =>
+            CPS.ExitCode(s._tag === "Exited" ? s.code : 137)
+          ),
+          exitStatus: Deferred.await(exitDeferred),
+          isRunning: Ref.get(runningRef),
+          kill: () => kill(),
+          stdin,
+          stdout: Stream.fromQueue(stdout),
+          stderr: Stream.empty,
+          all: Stream.fromQueue(stdout),
+          getInputFd: () => Sink.drain,
+          getOutputFd: (fd) =>
+            fd === 4
+              ? Stream.make(
+                  ENCODER.encode(JSON.stringify({ "child-pid": worker.pid }))
+                )
+              : Stream.empty,
+          unref: Effect.sync(() => {
+            unrefed = true;
+            return Effect.sync(() => {
+              unrefed = false;
+            });
+          }),
+        });
+      })
+    );
+    try {
+      const pool = await Effect.runPromise(
+        makeZygotePool({ maxWorkers: 1, timeoutMs: 2500 }).pipe(
+          Scope.provide(scope),
+          Effect.provideService(CPS.ChildProcessSpawner, spawner)
+        )
+      );
+      const r1 = await Effect.runPromise(pool.run({ code: VALID_CODE }));
+      assert.strictEqual(r1.status, "escapeDetected");
+      assert.deepStrictEqual((await Effect.runPromise(pool.telemetry)).pids, [
+        FAKE_PID_BASE + 1,
+      ]);
+      const r2 = await Effect.runPromise(pool.run({ code: VALID_CODE }));
+      assert.strictEqual(r2.status, "crashed");
+      assert.lengthOf(workers, 1);
+      await Effect.runPromise(releaseFirstExit);
+      const r3 = await Effect.runPromise(pool.run({ code: VALID_CODE }));
+      assert.strictEqual(r3.status, "ok");
+      assert.lengthOf(workers, 2);
+      assert.isAbove(r3.generation, r1.generation);
+    } finally {
+      await Effect.runPromise(releaseFirstExit);
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
+    assertPoolInvariants(workers);
+  });
 });

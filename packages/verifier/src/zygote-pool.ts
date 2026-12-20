@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 
 import { sha256Digest, STANDARD_KERNEL_AXIOMS } from "@proofseam/contract";
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as WebCrypto from "effect/crypto/WebCrypto";
@@ -34,7 +35,6 @@ import {
   type MemCapError,
   type MemGuard,
   nodeProbeHost,
-  parseProcStatus,
   probeMemGuard,
   spawnOk,
   watchTree,
@@ -357,7 +357,135 @@ interface Runtime {
   readonly spawner: Spawner;
   readonly secureRandom: SecureRandom.SecureRandom["Service"];
 }
-const boot = (rt: Runtime, key: Key) =>
+const REAP_TIMEOUT_MS = 1000;
+const REAP_POLL_MS = 10;
+interface ProcStat {
+  readonly state: string;
+  readonly ppid: number;
+  readonly startTime: string;
+}
+interface UnreapedWorker {
+  readonly pid: number;
+  readonly startTime: string | undefined;
+  readonly handle: CPS.ChildProcessHandle;
+}
+const parseProcStat = (text: string): ProcStat | undefined => {
+  const end = Str.lastIndexOf(text, ")");
+  if (end._tag === "None") return undefined;
+  const fields = Str.split(/\s+/u)(Str.trim(Str.slice(text, end.value + 1)));
+  const state = fields[0];
+  const ppid = Number.parseInt(fields[1] ?? "", 10);
+  const startTime = fields[19];
+  if (
+    state === "" ||
+    !Number.isSafeInteger(ppid) ||
+    ppid < 0 ||
+    startTime === undefined ||
+    startTime === ""
+  )
+    return undefined;
+  return { state, ppid, startTime };
+};
+const readProcStat = (pid: number) => {
+  const raw = Result.try(() =>
+    readFileSync(`/proc/${String(pid)}/stat`, "utf8")
+  );
+  return Result.isSuccess(raw) ? parseProcStat(raw.success) : undefined;
+};
+const isDeadState = (state: string) =>
+  state === "Z" || state === "X" || state === "x";
+const isOwnedByParent = (stat: ProcStat, parentPid: number) => {
+  let cur: ProcStat | undefined = stat;
+  for (let depth = 0; depth < 4 && cur !== undefined; depth += 1) {
+    if (cur.ppid === parentPid) return true;
+    if (cur.ppid <= 1) return false;
+    cur = readProcStat(cur.ppid);
+  }
+  return false;
+};
+const readOwnedAlive = (pid: number, startTime: string) => {
+  const stat = readProcStat(pid);
+  if (stat === undefined || stat.startTime !== startTime) return undefined;
+  return !isDeadState(stat.state);
+};
+const pollChildReap = (
+  pid: number,
+  startTime: string,
+  deadline: number
+): Effect.Effect<boolean> =>
+  Effect.gen(function* () {
+    const stillAlive = readOwnedAlive(pid, startTime);
+    if (stillAlive !== true) return true;
+    Result.try(() => process.kill(pid, "SIGKILL"));
+    const now = yield* Clock.currentTimeMillis;
+    const left = deadline - now;
+    if (left <= 0) return false;
+    yield* Effect.sleep(Duration.millis(Math.min(REAP_POLL_MS, left)));
+    return yield* pollChildReap(pid, startTime, deadline);
+  });
+const waitForChildReap = (pid: number, startTime: string, timeoutMs: number) =>
+  Effect.flatMap(Clock.currentTimeMillis, (start) =>
+    pollChildReap(pid, startTime, start + timeoutMs)
+  );
+const reapWorker = (target: UnreapedWorker) =>
+  Effect.gen(function* () {
+    const start = yield* Clock.currentTimeMillis;
+    const deadline = start + REAP_TIMEOUT_MS;
+    const remaining = Effect.map(Clock.currentTimeMillis, (now) =>
+      Math.max(0, deadline - now)
+    );
+    const childAlive =
+      target.startTime !== undefined
+        ? readOwnedAlive(target.pid, target.startTime)
+        : undefined;
+    if (childAlive === true) {
+      Result.try(() => process.kill(target.pid, "SIGKILL"));
+    }
+    let handleExited = false;
+    if (childAlive === true) {
+      const waitMs = yield* remaining;
+      const graceMs = Math.floor(waitMs / 2);
+      if (graceMs > 0) {
+        const waited = yield* timed(target.handle.exitStatus, graceMs).pipe(
+          Effect.result
+        );
+        handleExited = Result.isSuccess(waited);
+      }
+    }
+    if (!handleExited) {
+      const killMs = yield* remaining;
+      if (killMs > 0) {
+        yield* timed(
+          target.handle.kill({ killSignal: "SIGKILL" }),
+          killMs
+        ).pipe(Effect.result);
+      }
+      const left = yield* remaining;
+      if (left > 0) {
+        const waited = yield* timed(target.handle.exitStatus, left).pipe(
+          Effect.result
+        );
+        handleExited = Result.isSuccess(waited);
+      } else {
+        const running = yield* target.handle.isRunning.pipe(
+          Effect.orElseSucceed(() => true)
+        );
+        handleExited = !running;
+      }
+    }
+    const leftForChild = yield* remaining;
+    const childExited =
+      target.startTime === undefined
+        ? true
+        : yield* waitForChildReap(target.pid, target.startTime, leftForChild);
+    return handleExited && childExited;
+  });
+
+const boot = (
+  rt: Runtime,
+  key: Key,
+  onUnreaped?: (target: UnreapedWorker) => void
+) =>
   Effect.gen(function* () {
     const h = yield* rt.spawner
       .spawn(command(rt.guard, rt.threads, key))
@@ -370,23 +498,19 @@ const boot = (rt: Runtime, key: Key) =>
     )(info).pipe(Effect.mapError(crash));
     const pid = meta["child-pid"];
     if (pid <= 1) return yield* Effect.fail(crash());
+    const initialStat = readProcStat(pid);
+    const startTime =
+      initialStat !== undefined && isOwnedByParent(initialStat, h.pid)
+        ? initialStat.startTime
+        : undefined;
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
-        const signaled = yield* Effect.try(() => {
-          const child = parseProcStatus(
-            readFileSync(`/proc/${String(pid)}/status`, "utf8")
-          );
-          if (child?.[1] !== h.pid) return false;
-          process.kill(pid, "SIGKILL");
-          return true;
-        }).pipe(Effect.result);
-        const childKilled = Result.isSuccess(signaled) && signaled.success;
-        if (childKilled) {
-          const waited = yield* timed(h.exitStatus, 1000).pipe(Effect.result);
-          if (Result.isSuccess(waited)) return;
+        const target: UnreapedWorker = { pid, startTime, handle: h };
+        const reaped = yield* reapWorker(target);
+        if (!reaped) {
+          yield* h.unref.pipe(Effect.result);
+          if (onUnreaped !== undefined) onUnreaped(target);
         }
-        yield* h.kill({ killSignal: "SIGKILL" }).pipe(Effect.result);
-        yield* timed(h.exitStatus, 1000).pipe(Effect.result);
       })
     );
     const oomEvents = cgroupEvents(pid);
@@ -426,12 +550,22 @@ interface Slot {
   generation: number;
   scope?: Scope.Closeable;
   worker?: Effect.Success<ReturnType<typeof boot>>;
+  unreaped?: UnreapedWorker;
 }
 const retire = (slot: Slot) =>
   Effect.gen(function* () {
+    const prevUnreaped = slot.unreaped;
     if (slot.scope) yield* Scope.close(slot.scope, Exit.void);
     delete slot.scope;
     delete slot.worker;
+    if (slot.unreaped !== undefined && slot.unreaped !== prevUnreaped)
+      return false;
+    if (slot.unreaped !== undefined) {
+      const reaped = yield* reapWorker(slot.unreaped);
+      if (!reaped) return false;
+      delete slot.unreaped;
+    }
+    return true;
   });
 const positive = (n: number) => Number.isSafeInteger(n) && n > 0;
 
@@ -470,6 +604,7 @@ export const makeZygotePool = (config: ZygoteConfig = {}) =>
         for (const s of slots) {
           delete s.scope;
           delete s.worker;
+          delete s.unreaped;
         }
       })
     );
@@ -482,16 +617,21 @@ export const makeZygotePool = (config: ZygoteConfig = {}) =>
     let snapshotKeyDigest = initial.digest;
     const samples: Array<number> = [];
     const scopeClosed = () => scope.state._tag === "Closed";
-    const ensure = (slot: Slot, key: Key) =>
+    const ensure = (slot: Slot, key: Key, onRetireFailed?: () => void) =>
       Effect.gen(function* () {
         if (scopeClosed()) return yield* Effect.fail(crash());
         if (slot.worker?.digest === key.digest) return slot.worker;
-        yield* retire(slot);
+        if (!(yield* retire(slot))) {
+          if (onRetireFailed !== undefined) onRetireFailed();
+          return yield* Effect.fail(crash());
+        }
         if (scopeClosed()) return yield* Effect.fail(crash());
         const start = performance.now();
         slot.scope = yield* Scope.fork(scope, "sequential");
         const worker = yield* Scope.provide(
-          boot({ guard, threads, spawner, secureRandom }, key),
+          boot({ guard, threads, spawner, secureRandom }, key, (target) => {
+            slot.unreaped = target;
+          }),
           slot.scope
         );
         if (scopeClosed()) {
@@ -522,12 +662,15 @@ export const makeZygotePool = (config: ZygoteConfig = {}) =>
         const ms = job.timeoutMs ?? timeoutMs;
         const key = snapshot({ ...config, ...job });
         let generation = 0;
+        let retireFailed = false;
         const work = gate.withPermits(1)(
           Effect.acquireUseRelease(
             Queue.take(idle),
             (slot) =>
               Effect.gen(function* () {
-                const worker = yield* ensure(slot, key);
+                const worker = yield* ensure(slot, key, () => {
+                  retireFailed = true;
+                });
                 generation = slot.generation;
                 const start = performance.now();
                 const result = yield* worker.send(job);
@@ -540,7 +683,7 @@ export const makeZygotePool = (config: ZygoteConfig = {}) =>
               Effect.gen(function* () {
                 if (Exit.isFailure(exit)) {
                   if (slot.worker) poisonedWorkers += 1;
-                  yield* retire(slot);
+                  if (!retireFailed) yield* retire(slot);
                 }
                 yield* Queue.offer(idle, slot);
               })
@@ -569,7 +712,10 @@ export const makeZygotePool = (config: ZygoteConfig = {}) =>
       respawns,
       poisonedWorkers,
       snapshotKeyDigest,
-      pids: Arr.flatMap(slots, (s) => (s.worker ? [s.worker.pid] : [])),
+      pids: Arr.flatMap(slots, (s) => {
+        const activePid = s.worker?.pid ?? s.unreaped?.pid;
+        return activePid === undefined ? [] : [activePid];
+      }),
     }));
     return { run, telemetry };
   });
