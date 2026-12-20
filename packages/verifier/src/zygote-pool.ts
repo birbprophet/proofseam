@@ -444,10 +444,13 @@ const reapWorker = (target: UnreapedWorker) =>
     let handleExited = false;
     if (childAlive === true) {
       const waitMs = yield* remaining;
-      const waited = yield* timed(target.handle.exitStatus, waitMs).pipe(
-        Effect.result
-      );
-      handleExited = Result.isSuccess(waited);
+      const graceMs = Math.floor(waitMs / 2);
+      if (graceMs > 0) {
+        const waited = yield* timed(target.handle.exitStatus, graceMs).pipe(
+          Effect.result
+        );
+        handleExited = Result.isSuccess(waited);
+      }
     }
     if (!handleExited) {
       const killMs = yield* remaining;
@@ -504,7 +507,10 @@ const boot = (
       Effect.gen(function* () {
         const target: UnreapedWorker = { pid, startTime, handle: h };
         const reaped = yield* reapWorker(target);
-        if (!reaped && onUnreaped !== undefined) onUnreaped(target);
+        if (!reaped) {
+          yield* h.unref.pipe(Effect.result);
+          if (onUnreaped !== undefined) onUnreaped(target);
+        }
       })
     );
     const oomEvents = cgroupEvents(pid);
