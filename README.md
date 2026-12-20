@@ -1,24 +1,28 @@
 # Proofseam
 
-Catch silent specification drift and weakened guarantees in Lean 4, Rust, and TypeScript—even when every proof compiles.
+Catch weakened proofs, spec drift, and unsafe boundaries in Lean 4, Rust, and TypeScript.
+
+A proof can compile and still stop proving what you think it proves. Proofseam diffs the guarantees themselves and gives you a concrete counterexample when something quietly gets weaker.
+
+[Visit website](https://www.proofseam.com)
 
 ## Use with your coding agent
 
-Paste this prompt into any coding agent:
+Paste this into any coding agent:
 
 ```text
-Read https://www.proofseam.com/llms.txt, then use Proofseam (`npx -y @proofseam/cli`) to audit this repository for silent spec drift, weakened guarantees, seam-boundary leaks, and unverified proof claims. Show me each finding with its witness or counterexample, and ask before you change any code.
+Read https://www.proofseam.com/llms.txt, then use Proofseam (`npx -y @proofseam/cli`) to check this repo for weakened proofs, spec drift, and unsafe boundaries. Show me each finding with its counterexample, and ask before you change any code.
 ```
 
-Or install the CLI directly:
+Or install the CLI yourself:
 
 ```sh
 npm install -g @proofseam/cli
 ```
 
-## How it works
+## Example
 
-Suppose a proof compiles, but the theorem quietly changed from an exact equality to a lower bound:
+Say `base.lean` proves `f x = x + 1`, and a later edit changes the theorem to `f x ≥ x`. Both files compile.
 
 ```sh
 dir=$(mktemp -d)
@@ -29,51 +33,36 @@ printf '%s\n' 'def f (x : Nat) := x + 1' \
 npx -y @proofseam/cli witness "$dir/base.lean" "$dir/head.lean" --gate
 ```
 
-Proofseam exits `2` with `SILENT_WEAKENING` and a discriminating witness showing that a weaker function (`f x = x`) now satisfies the theorem.
+Proofseam exits `2` with `SILENT_WEAKENING` and a concrete witness showing that `f x = x` now satisfies the new theorem even though it breaks the old one.
 
-Add `--json` for machine-readable output. With `--gate`, equivalent, added, and proved-stronger theorems pass; weaker, removed, uncovered, and unresolved changes exit `2`. Use `--immutability --gate` to require existing theorem statements and dependencies to keep their hashes. Without `--gate`, a completed comparison exits `0` even when drift is present—always read the report.
+## What it checks
+
+- **Lean 4:** diffs theorem statements and definitions (`witness`), kernel-checks modules (`verify`), and rejects forbidden proof syntax like `sorry`, `admit`, `unsafe`, or `implemented_by` (`analyze`).
+- **TypeScript & JavaScript:** flags `Date.now`, `Math.random`, `eval`, and `Function` (`analyze`), and checks transitive module imports at a boundary (`gate boundary`). Supports Effect 4 and `@alchemy.run/domain` state/migration checks (`gate stateful-drift`).
+- **Rust:** audits `#![no_std]` and `#![forbid(unsafe_code)]` crates (`realize audit`), and checks conformance vectors across native and `wasm32` (`realize verify`).
+- **Any other language:** compares black-box reference and candidate executables over JSONL traces (`trace-diff`).
 
 ## Common commands
 
 ```sh
 proofseam analyze --cwd . --json
-proofseam analyze --cwd . --fix --dry-run --json
+proofseam witness base.lean head.lean --gate --json
+proofseam verify My.Module --project path/to/lake-project --show --json
 proofseam gate boundary boundary.json --json
 proofseam gate stateful-drift stateful.json --json
-proofseam verify My.Module --project path/to/lake-project --show --json
+proofseam trace-diff --ref-cmd ./ref --port-cmd ./candidate --min-ticks 100 --max-ticks 100 --seed 1 --json
 ```
 
-`analyze --preview` is exploratory and exits `0` even with findings. Use plain `analyze` as a gate. `--fix --dry-run` previews narrow mechanical rewrites (`eval` string literals and single-return `Function` calls) and still exits `2` when findings remain unapplied. JSON input shapes are documented in [skills/proofseam/SKILL.md](skills/proofseam/SKILL.md).
+See [skills/proofseam/SKILL.md](skills/proofseam/SKILL.md) for JSON input shapes and full flag details.
 
-## Language support
+## Exit codes
 
-| Surface | What Proofseam checks | Boundary |
-| --- | --- | --- |
-| TypeScript & JavaScript | `analyze` flags nondeterminism (`Date.now`, `Math.random`) and unsafe code (`eval`, `Function`) across `.js`/`.ts`/`.jsx`/`.tsx` (including `c`/`m` variants). `gate boundary` walks transitive module dependencies. Supports Effect 4 and `@alchemy.run/domain` models. | Not a whole-program TypeScript prover. Boundary resolution infers `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.mjs`, `.cjs`; other extensions need an explicit specifier. |
-| Lean 4 | `witness` diffs Lean files or module trees; `verify` kernel-checks modules; `analyze` rejects forbidden proof syntax (`sorry`, `admit`, `unsafe`, `implemented_by`, etc.). | Lean 4 only. |
-| Rust | `realize audit` checks `#![no_std]`, `#![forbid(unsafe_code)]` crates; `realize verify` runs native conformance vectors and `wasm32` checks. | `analyze` does not scan `.rs`; `std` and `unsafe` Rust are outside the audit contract. |
-| Any other language | `trace-diff` compares black-box executable oracles via JSONL traces (`tick`, `state`, optional `events` and `actions`). | No source parsing, invariant inference, or built-in HTTP/WASM transport; wrap HTTP or WASM oracles as direct executables. |
+- `0`: passed (or completed in non-gating mode such as `analyze --preview` or `witness` without `--gate`).
+- `1`: usage, IO, schema, or tool error (`trace-diff` and `trace-audit` also return `1` on divergence).
+- `2`: finding or gate failure (in `gate stateful-drift`, means the implementation broke the contract).
+- `3`: `BOUNDARY_CHANGE` in `gate stateful-drift` (the schema or invariant itself changed; stop for human review).
 
-```sh
-proofseam trace-diff --ref-cmd ./reference-oracle --port-cmd ./candidate --min-ticks 100 --max-ticks 100 --seed 1 --json
-```
-
-Only `equivalent` exits `0`. Finite trace equivalence is differential evidence, not a proof of absence.
-
-## Evidence levels and exit codes
-
-Proofseam separates **Differential** (finite traces/vectors), **SMT-Bounded** (bounded state/migration checks), and **Kernel-Proven** (Lean kernel + independent kernel quorum) evidence. Lower evidence never upgrades to a higher level.
-
-Most commands return `0` on pass, `1` on usage/IO/schema/tool error, and `2` on a finding or gate refusal. Exceptions:
-
-- `gate stateful-drift`: `0` `PASS_SEALED`, `1` infra/input error, `2` `IMPL_VIOLATION` (fix code and add a regression test from the witness), `3` `BOUNDARY_CHANGE` (stop for human review).
-- `formal`: `1` findings/execution error, `2` usage error.
-- `trace-diff` and `trace-audit`: `1` divergence, refusal, or error.
-- `analyze --preview`, `witness` without `--gate`, and advisory `realize` exit `0` after a completed run even with findings.
-
-## MCP server (stdio)
-
-Works with any MCP client:
+## MCP server
 
 ```json
 {
@@ -86,7 +75,7 @@ Works with any MCP client:
 }
 ```
 
-Exposes `proofseam_explain`, `proofseam_analyze`, and `proofseam_gate_boundary` over JSON-RPC 2.0 stdio (`0` on clean EOF, `1` on error).
+Exposes `proofseam_explain`, `proofseam_analyze`, and `proofseam_gate_boundary` over stdio.
 
 ## Developing from source
 
@@ -97,4 +86,4 @@ vp install
 vp exec toolchain ready
 ```
 
-[Agent skill](skills/proofseam/SKILL.md) · [Trust model](trust.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE)
+[Website](https://www.proofseam.com) · [Agent skill](skills/proofseam/SKILL.md) · [Trust model](trust.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE)
