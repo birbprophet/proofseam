@@ -3,7 +3,8 @@
     ".": {
       "project": ["tests/**/*.ts", "lint/**/*.ts", "*.ts"],
       "ignoreBinaries": ["lake"],
-      "ignoreDependencies": ["@milkenjoyer/standard", "effect-oxlint"]
+      "ignoreDependencies": ["@milkenjoyer/standard", "effect-oxlint"],
+      "entry": ["alchemy.run.ts"]
     },
     "packages/*": {
       "project": ["src/**/*.ts!", "test/**/*.ts"]
@@ -11,6 +12,10 @@
     "packages/realize": {
       "project": ["src/**/*.ts!", "test/**/*.ts"],
       "ignoreDependencies": ["tree-sitter-rust"]
+    },
+    "apps/web": {
+      "entry": ["generate.ts", "src/client.ts", "verify.ts"],
+      "project": ["src/**/*.{ts,js}", "*.ts", "*.mjs"]
     }
   }
 }

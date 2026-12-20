@@ -10,3 +10,5 @@ lean/.lake/
 .env
 .env.*
 .proofseam/
+apps/web/index.html
+apps/web/public/llms.txt

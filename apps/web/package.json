@@ -1,0 +1,16 @@
+{
+  "name": "@proofseam/web",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@milkenjoyer/lint": "catalog:",
+    "@milkenjoyer/toolchain": "catalog:",
+    "@tailwindcss/vite": "catalog:",
+    "tailwindcss": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

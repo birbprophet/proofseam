@@ -7,7 +7,7 @@ Catch silent specification drift and weakened guarantees in Lean 4, Rust, and Ty
 Paste this prompt into any coding agent:
 
 ```text
-Read https://raw.githubusercontent.com/birbprophet/proofseam/main/skills/proofseam/SKILL.md, then use Proofseam (`npx -y @proofseam/cli`) to audit this repository for silent spec drift, weakened guarantees, seam-boundary leaks, and unverified proof claims. Show me each finding with its witness or counterexample, and ask before you change any code.
+Read https://www.proofseam.com/llms.txt, then use Proofseam (`npx -y @proofseam/cli`) to audit this repository for silent spec drift, weakened guarantees, seam-boundary leaks, and unverified proof claims. Show me each finding with its witness or counterexample, and ask before you change any code.
 ```
 
 Or install the CLI directly:
