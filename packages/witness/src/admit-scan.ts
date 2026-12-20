@@ -25,8 +25,12 @@ const isArrow = (a?: LeanToken, b?: LeanToken): boolean =>
   b?.text === ">" &&
   a.line === b.line &&
   b.col === a.col + 1;
+const arrowAt = (a?: LeanToken, b?: LeanToken): boolean =>
+  isArrow(a, b) || a?.text === "↦";
 const adjacent = (a: LeanToken | undefined, b: LeanToken): boolean =>
   a !== undefined && a.line === b.line && b.col === a.col + a.text.length;
+const sameLine = (a: LeanToken | undefined, b: LeanToken): boolean =>
+  a !== undefined && a.line === b.line;
 const binderAhead = (tokens: ReadonlyArray<LeanToken>, i: number): boolean => {
   const line = tokens[i]?.line;
   const [n, n2, n3] = [tokens[i + 1], tokens[i + 2], tokens[i + 3]];
@@ -35,10 +39,10 @@ const binderAhead = (tokens: ReadonlyArray<LeanToken>, i: number): boolean => {
     same(n) &&
     (n?.text === ":" ||
       n?.text === "," ||
-      isArrow(n, n2) ||
+      arrowAt(n, n2) ||
       (n?.kind === "id" &&
         same(n2) &&
-        (n2?.text === ":" || n2?.text === "," || isArrow(n2, n3))))
+        (n2?.text === ":" || n2?.text === "," || arrowAt(n2, n3))))
   );
 };
 export const leanAdmitTacticLines = (
@@ -81,19 +85,20 @@ export const leanAdmitTacticLines = (
     }
     if (tok.kind === "id" && (tok.text === "fun" || tok.text === "λ"))
       lambdaPending += 1;
-    else if (isArrow(prev, tok) && lambdaPending > 0) {
+    else if ((tok.text === "↦" || isArrow(prev, tok)) && lambdaPending > 0) {
       lambdaPending -= 1;
       lambdaArrowIndex = i;
     }
     if (tok.kind === "id" && tok.text === "let") {
       const termPrev =
-        (prev !== undefined &&
+        (sameLine(prev, tok) &&
+          prev !== undefined &&
           prev.text !== "|" &&
           (ALLOW_AFTER.has(prev.text) ||
             TERM_CHARS.has(prev.text) ||
             BINDER_CHARS.has(prev.text) ||
             prev.text === "(")) ||
-        (prev?.text === ";" && letSemi.has(i - 1));
+        (sameLine(prev, tok) && prev?.text === ";" && letSemi.has(i - 1));
       if (termPrev) termLetPending += 1;
     }
     if (tok.text === ";" && termLetPending > 0) {
@@ -106,29 +111,41 @@ export const leanAdmitTacticLines = (
         lines.add(tok.line);
       continue;
     }
-    const prevArrow = isArrow(prev2, prev);
+    const binderOk = binderAhead(tokens, i);
+    if (tok.lineStart && !binderOk) {
+      lines.add(tok.line);
+      continue;
+    }
+    const samePrev = sameLine(prev, tok);
+    const prevArrow = prev?.text === "↦" || isArrow(prev2, prev);
     const openOk =
-      (prev2 !== undefined &&
+      samePrev &&
+      ((prev2 !== undefined &&
+        sameLine(prev2, tok) &&
         (ALLOW_AFTER.has(prev2.text) ||
           TERM_CHARS.has(prev2.text) ||
           prev2.text === "," ||
           prev2.text === "[" ||
           prev2.text === "⟨")) ||
-      (prev2?.kind === "id" &&
-        !ALLOW_AFTER.has(prev2.text) &&
-        prev3?.kind === "id" &&
-        ALLOW_AFTER.has(prev3.text));
+        (prev2?.kind === "id" &&
+          sameLine(prev2, tok) &&
+          !ALLOW_AFTER.has(prev2.text) &&
+          prev3?.kind === "id" &&
+          sameLine(prev3, tok) &&
+          ALLOW_AFTER.has(prev3.text)));
     const allow =
-      binderAhead(tokens, i) ||
-      (prev !== undefined && ALLOW_AFTER.has(prev.text)) ||
-      (prevArrow && lambdaArrowIndex === i - 1) ||
-      (prev?.text === ">" &&
+      binderOk ||
+      (samePrev && prev !== undefined && ALLOW_AFTER.has(prev.text)) ||
+      (samePrev && prevArrow && lambdaArrowIndex === i - 1) ||
+      (samePrev &&
+        prev?.text === ">" &&
         !prevArrow &&
         !(prev2?.text === ";" && prev3?.text === "<")) ||
-      (prev !== undefined &&
+      (samePrev &&
+        prev !== undefined &&
         (TERM_CHARS.has(prev.text) || BINDER_CHARS.has(prev.text))) ||
       (prev?.text === "." && adjacent(prev, tok)) ||
-      (prev?.text === ";" && letSemi.has(i - 1)) ||
+      (samePrev && prev?.text === ";" && letSemi.has(i - 1)) ||
       ((prev?.text === "(" || prev?.text === "{") && openOk);
     if (!allow) lines.add(tok.line);
   }
