@@ -15,7 +15,8 @@
     },
     "apps/web": {
       "entry": ["generate.ts", "src/client.ts", "src/site.css"],
-      "project": ["src/**/*.{ts,css}", "scripts/**/*.ts", "*.ts"]
+      "project": ["src/**/*.{ts,css}", "scripts/**/*.ts", "*.ts"],
+      "ignoreDependencies": ["@effect/language-service"]
     }
   }
 }
