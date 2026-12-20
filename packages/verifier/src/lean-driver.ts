@@ -1,0 +1,437 @@
+import * as C from "@proofseam/contract";
+import * as Arr from "effect/Array";
+import * as Str from "effect/String";
+
+import { DERIVED_CLASSES, OLEAN_CHECKS, OLEAN_IMPORTS } from "./olean-audit.ts";
+import { DRV_STD } from "./types.ts";
+
+const LEAN_BAD_TOKENS =
+  "sorry admit unsafe partial opaque meta native_decide native bv_decide bv_decide? bv_decide_push bv_check include_str dbg_trace run_tac run_meta run_elab run_cmd println! panic! assert! debug_assert! unreachable! scoped set_option Macro.trace[";
+const LEAN_BAD_IDENTS =
+  "sorry sorryAx IO BaseIO EIO EST System Lean Lake Macro dbgTrace dbgTraceVal dbgTraceIfShared dbgStackTrace dbgStackTraceIf dbgSleep unsafeIO unsafeBaseIO unsafeEIO unsafeCast println panic ofReduceBool ofReduceNat trustCompiler native";
+export const LEAN_FORBIDDEN_WORDS = Str.split(
+  `${LEAN_BAD_TOKENS} ${LEAN_BAD_IDENTS}`,
+  " "
+);
+export const LEAN_INPUT_POLICY = `def K := ("declaration namespace section end open variable universe attribute moduleDoc eoi".splitOn " ", "inline reducible irreducible semireducible match_pattern".splitOn " ", "${Arr.join(DERIVED_CLASSES, " ")}".splitOn " ", "${LEAN_BAD_TOKENS}".splitOn " ", "${LEAN_BAD_IDENTS}".splitOn " ", "Lean.Parser.Term.quot Lean.Parser.Term.precheckedQuot Lean.Parser.Term.dynamicQuot Lean.Parser.Command.quot Lean.Parser.Tactic.quot Lean.Parser.Tactic.quotSeq Lean.Parser.Command.openScoped Lean.Parser.Term.openScoped Lean.Parser.Command.eraseAttr Lean.Parser.Tactic.config Lean.Parser.Tactic.valConfigItem".splitOn " ")
+def die (s : String) : IO α := throw <| IO.userError s
+def stdOk (m : Name) : Bool := (\`Init).isPrefixOf m || (${DRV_STD} : List Name).any (·.isPrefixOf m)
+def chkMsg (ml : MessageLog) (bad : Bool) (fb : String) : IO Unit := if bad then do die (← match ml.toList.find? (fun m => m.severity == .error || m.severity == .warning) with | some m => m.toString | none => pure fb) else pure ()
+def addSpan (ic : Parser.InputContext) (p e : String.Pos.Raw) (ls : Std.HashSet Nat) : Std.HashSet Nat := if p < e then let l1 := (ic.fileMap.toPosition p).line; (List.range ((ic.fileMap.toPosition ⟨e.byteIdx - 1⟩).line - l1 + 1)).foldl (fun m d => m.insert (l1 + d)) ls else ls
+def addInfo (ic : Parser.InputContext) (ls : Std.HashSet Nat) : SourceInfo → Std.HashSet Nat | .original _ p _ e => addSpan ic p e ls | _ => ls
+partial def chk (ic : Parser.InputContext) (s : Syntax) (ls : Std.HashSet Nat) : IO (Std.HashSet Nat) := match s with
+  | .node _ k cs => do
+    if k == \`Lean.Parser.Command.docComment || k == \`Lean.Parser.Command.moduleDoc then return ls
+    if k == strLitKind || k == charLitKind || k == interpolatedStrLitKind || k == numLitKind || k == scientificLitKind then return match s.getPos?, s.getTailPos? with | some p, some e => addSpan ic p e ls | _, _ => ls
+    if K.2.2.2.2.2.contains k.toString then die s!"forbidden syntax {k}"
+    if k == \`Lean.Parser.Term.attrInstance then let ak := cs[1]!.getKind.toString; if ak != "Lean.Parser.Attr.simp" && ak != "Lean.Parser.Attr.ext" && !(ak == "Lean.Parser.Attr.simple" && cs[1]![0]!.isIdent && K.2.1.contains cs[1]![0]!.getId.toString) then die s!"forbidden attr {ak}"
+    if k == \`Lean.Parser.Command.derivingClass && !(cs[1]!.isIdent && K.2.2.1.contains cs[1]!.getId.toString) then die "forbidden deriving"
+    cs.foldlM (fun m c => chk ic c m) ls
+  | .atom info v => let t := v.trimAscii.toString; if K.2.2.2.1.contains t then die s!"forbidden token {t}" else pure (addInfo ic ls info)
+  | .ident info r v _ => if r.toString.any (fun c => c == '«' || c == '»') || (v.toString.splitOn ".").any K.2.2.2.2.1.contains then die s!"forbidden ident {v}" else pure (addInfo ic ls info)
+  | .missing => die "missing syntax"`;
+
+export const DRV_SRC = `import Lean.Elab.Frontend
+import Lean.Elab.Tactic.Omega
+import Lean.Meta.Tactic.Contradiction
+import Lean.Meta.Tactic.Subst
+${OLEAN_IMPORTS}
+open Lean Elab
+${OLEAN_CHECKS}
+private local instance : MonadEnv (ReaderT Environment IO) := ⟨read, fun _ => pure ()⟩
+${LEAN_INPUT_POLICY}
+def declTag (d : Syntax) : String := match d.getKind with
+  | \`Lean.Parser.Command.definition => "def" | \`Lean.Parser.Command.structure => (match d[0]! with | .atom _ v => if v.trimAscii.toString == "class" then "class" else "structure" | _ => "structure")
+  | .str _ tag => if tag == "classInductive" then "inductive" else tag | _ => "def"
+partial def chkCmd (ic : Parser.InputContext) (c : Syntax) (st : Std.HashSet Nat × Array String) : IO (Std.HashSet Nat × Array String) := do
+  let ks := c.getKind.toString
+  if ks == "Lean.Parser.Command.in" then chkCmd ic c[2]! (← chkCmd ic c[0]! (← chk ic c[1]! st.1, st.2))
+  else if ks == "Lean.Parser.Command.mutual" then c[1]!.getArgs.foldlM (fun m d => chkCmd ic d m) (← chk ic c[2]! (← chk ic c[0]! st.1), st.2)
+  else if !ks.startsWith "Lean.Parser.Command." || !K.1.contains (ks.drop 20).toString then die s!"forbidden command {ks}"
+  else return (← chk ic c st.1, if ks == "Lean.Parser.Command.declaration" then st.2.push (declTag c[1]!) else st.2)
+def isIndAux (env : Environment) : Name → Bool
+  | .str p s =>
+    ("noConfusionType ctorIdx ctorElimType elim ofNat mk inj injEq sizeOf_spec _sizeOf_1 _sizeOf_inst _flat_ctor".splitOn " ").contains s &&
+      match env.find? p with
+      | some (.inductInfo _) => true
+      | some (.ctorInfo _) => true
+      | _ => false
+  | _ => false
+def isGenAux (env : Environment) (c : Name) : Bool :=
+  Meta.isMatcherCore env c || isAuxRecursor env c || env.isProjectionFn c ||
+  isNoConfusion env c ||
+  ((declRangeExt.find? env c).isNone &&
+    (isIndAux env c ||
+      match privateToUserName c with
+      | .str p "splitter" => Meta.isMatcherCore env p
+      | .str p "_impl" => isIndAux env p
+      | .str p s =>
+        (["_sunfold", "_unsafe_rec", "_f"].contains s) &&
+          env.constants.map₂.contains p &&
+            match env.find? p with
+              | some (.defnInfo _) => true
+              | some (.thmInfo _) => s == "_f"
+              | _ => false
+      | _ => false))
+def isVacuityExempt (env : Environment) (c : Name) : Meta.MetaM Bool := do
+  if Meta.isMatcherCore env c || isAuxRecursor env c || isNoConfusion env c then
+    return true
+  if (declRangeExt.find? env c).isSome then return false
+  if isIndAux env c then return true
+  match c with
+  | .str p _ => if isAuxRecursor env p || env.isProjectionFn p then return true
+  | _ => pure ()
+  try
+    return (← Meta.isEqnThm? c).isSome
+  catch _ => return false
+def withHeartbeatCap (cap : Nat) (m : Meta.MetaM α) : Meta.MetaM α :=
+  withCurrHeartbeats <|
+    withTheReader Core.Context (fun c => { c with maxHeartbeats := cap }) m
+def takeBudget (budget : IO.Ref Nat) : IO Bool := do
+  let rem ← budget.get
+  if rem == 0 then return false
+  budget.set (rem - 1)
+  return true
+def runMeta (env : Environment) (m : Meta.MetaM α) : IO α := do
+  match ← ((m.run {} {}).run { fileName := "", fileMap := default } { env }).toIO' with
+  | .ok ((v, _), _) => pure v
+  | .error e => die (← e.toMessageData.toString)
+def allowedVacuityAxioms : List Name := [\`propext, \`Classical.choice, \`Quot.sound]
+def proofUsesOnlyStd (env : Environment) (cSet : Std.HashSet Name) (e : Expr) : Bool := Id.run do
+  if e.hasSorry || e.hasExprMVar then return false
+  let mut seen : NameSet := {}
+  let mut todo := e.getUsedConstantsAsSet.toList
+  while let n :: rest := todo do
+    todo := rest
+    if seen.contains n then continue
+    seen := seen.insert n
+    match env.find? n with
+    | some (.axiomInfo _) =>
+      unless allowedVacuityAxioms.contains n do return false
+    | some ci =>
+      let refs :=
+        if cSet.contains n then ci.getUsedConstantsAsSet
+        else match ci with
+          | .thmInfo th => th.type.getUsedConstantsAsSet
+          | _ => ci.getUsedConstantsAsSet
+      todo := refs.toList ++ todo
+    | none => return false
+  return true
+def isKnownInhabited (env : Environment) (cSet : Std.HashSet Name) (xt : Expr) : Meta.MetaM Bool := do
+  tryCatchRuntimeEx
+    (withHeartbeatCap 20_000_000 do
+      if (← Meta.whnf xt).isSort then return true
+      if (← Meta.isProp xt) then return false
+      let cleanLctx := (← getLCtx).foldl (init := ({} : LocalContext)) fun acc d =>
+        if d.isImplementationDetail then acc
+        else if d.type.isSort then acc.addDecl d
+        else acc
+      Meta.withLCtx cleanLctx #[] do
+        try
+          let inhTy ← Meta.mkAppM \`Inhabited #[xt]
+          if let .some prf ← Meta.trySynthInstance inhTy then
+            let prf ← instantiateMVars prf
+            if proofUsesOnlyStd env cSet prf then return true
+        catch _ => pure ()
+        try
+          let neTy ← Meta.mkAppM \`Nonempty #[xt]
+          if let .some prf ← Meta.trySynthInstance neTy then
+            let prf ← instantiateMVars prf
+            if proofUsesOnlyStd env cSet prf then return true
+        catch _ => pure ()
+        return false)
+    (fun _ => return false)
+partial def isStructOrEmpty (env : Environment) (cSet : Std.HashSet Name) (ty : Expr) : Meta.MetaM Bool := do
+  if ← isKnownInhabited env cSet ty then return false
+  let some indName := ty.getAppFn.constName? | return false
+  let some (.inductInfo ind) := env.find? indName | return false
+  if ind.ctors.isEmpty then return true
+  if ind.ctors.length == 1 && ind.name != \`Nat && ind.name != \`Int && ind.name != \`Fin then
+    return indName == \`And || indName == \`Exists || indName == \`Subtype || indName == \`Prod || indName == \`Sigma || indName == \`PSigma || indName == \`PLift || indName == \`ULift || (getStructureInfo? env indName).isSome
+  if ind.ctors.length <= 8 then
+    let args := ty.getAppArgs
+    if args.size < ind.numParams then return false
+    let params := args.extract 0 ind.numParams
+    return ← ind.ctors.allM fun ctor => do
+      let cty ← Meta.inferType (mkAppN (mkConst ctor ty.getAppFn.constLevels!) params)
+      Meta.forallTelescopeReducing cty fun fields _ =>
+        fields.anyM fun f => do return !(← isKnownInhabited env cSet (← Meta.inferType f))
+  return false
+def vacFacts (g : MVarId) : Meta.MetaM (List Expr) := g.withContext do
+  let mut fs : List Expr := []
+  for decl in (← getLCtx) do
+    if decl.isImplementationDetail then continue
+    if (← Meta.isProp decl.type) then fs := decl.toExpr :: fs
+  return fs.reverse
+partial def splitAndRefute (env : Environment) (cSet : Std.HashSet Name) (budget : IO.Ref Nat) (used : Std.HashSet FVarId) (unfolded : Std.HashSet FVarId) (depth : Nat) (g : MVarId) : Meta.MetaM Bool := do
+  if !(← takeBudget budget) then return false
+  let saved ← saveState
+  try g.contradiction; return true catch _ => saved.restore
+  let facts ← vacFacts g
+  let saved2 ← saveState
+  try Elab.Tactic.Omega.omega facts g; return true catch _ => saved2.restore
+  if depth == 0 then return false
+  let lctx ← g.withContext getLCtx
+  for decl in lctx do
+    if (← budget.get) == 0 then return false
+    if decl.isImplementationDetail || used.contains decl.fvarId then continue
+    let used' := used.insert decl.fvarId
+    let rawTy := decl.type
+    if rawTy.isAppOfArity \`Not 1 && (rawTy.getArg! 0).isConstOf \`True then
+      let savedN ← saveState
+      try g.assign (mkApp decl.toExpr (mkConst \`True.intro)); return true catch _ => savedN.restore
+    if let .forallE _ d b _ := rawTy then
+      if d.isConstOf \`True && b.isConstOf \`False then
+        let savedN ← saveState
+        try g.assign (mkApp decl.toExpr (mkConst \`True.intro)); return true catch _ => savedN.restore
+      else if !(← g.withContext do Meta.isProp rawTy) && !b.hasLooseBVars then
+        let okB ← g.withContext do isKnownInhabited env cSet b
+        if !okB then
+          let savedA ← saveState
+          try
+            let okD ← g.withContext do isKnownInhabited env cSet d
+            if okD then
+              let inhTy ← g.withContext do Meta.mkAppM \`Inhabited #[d]
+              if let .some inhInst ← g.withContext do Meta.trySynthInstance inhTy then
+                let inhInst ← instantiateMVars inhInst
+                if proofUsesOnlyStd env cSet inhInst then
+                  let dVal ← g.withContext do Meta.mkAppOptM \`Inhabited.default #[some d, some inhInst]
+                  let res := mkApp decl.toExpr dVal
+                  let g' ← g.assert \`_app_res b res
+                  let (_, g'') ← g'.intro1
+                  if ← splitAndRefute env cSet budget used' unfolded (depth - 1) g'' then return true
+            savedA.restore
+          catch _ => savedA.restore
+    let ty ← g.withContext do Meta.whnfD rawTy
+    if ty.isAppOfArity \`Fin 1 then
+      let savedF ← saveState
+      try
+        let ltProof ← g.withContext do Meta.mkAppM \`Fin.isLt #[decl.toExpr]
+        let ltTy ← g.withContext do Meta.inferType ltProof
+        let g' ← g.assert \`_fin_lt ltTy ltProof
+        let (_, g'') ← g'.intro1
+        if ← splitAndRefute env cSet budget used' unfolded (depth - 1) g'' then return true
+        savedF.restore
+      catch _ => savedF.restore
+    if ty.isAppOfArity \`Quot 2 then
+      let savedQ ← saveState
+      try
+        let qArg := ty.getArg! 0
+        let indTerm ← g.withContext do
+          let motive ← Meta.mkLambdaFVars #[decl.toExpr] (mkConst \`False)
+          let step ← Meta.mkFreshExprMVar (mkForall \`_ .default qArg (mkConst \`False))
+          return (step, ← Meta.mkAppOptM \`Quot.ind #[qArg, ty.getArg! 1, some motive, some step, some decl.toExpr])
+        g.assign indTerm.2
+        let (_, g'') ← indTerm.1.mvarId!.intro1
+        if ← splitAndRefute env cSet budget used' unfolded (depth - 1) g'' then return true
+        savedQ.restore
+      catch _ => savedQ.restore
+    let doCases ← g.withContext do
+      if ty.isAppOfArity \`And 2 || ty.isAppOfArity \`Exists 2 || ty.isAppOfArity \`Or 2 then return true
+      isStructOrEmpty env cSet ty
+    if doCases then
+      let saved3 ← saveState
+      try
+        let subs ← g.cases decl.fvarId
+        if ← subs.toList.allM (fun s => splitAndRefute env cSet budget used' unfolded (depth - 1) s.mvarId) then return true
+        saved3.restore
+        return false
+      catch _ => saved3.restore
+    if ty.isAppOfArity \`Eq 3 && (ty.getArg! 1).isFVar then
+      let savedE ← saveState
+      try
+        let g' ← Meta.subst g decl.fvarId
+        if ← splitAndRefute env cSet budget used' unfolded (depth - 1) g' then return true
+        savedE.restore
+      catch _ => savedE.restore
+  if (← budget.get) == 0 then return false
+  let saved5 ← saveState
+  let mut changed := false
+  let mut unfolded' := unfolded
+  let mut g' := g
+  for decl in lctx do
+    if decl.isImplementationDetail || unfolded'.contains decl.fvarId then continue
+    let ty := decl.type
+    if let some fn := ty.getAppFn.constName? then
+      if cSet.contains fn then
+        if let some ty' ← g'.withContext do Meta.unfoldDefinition? ty then
+          if ty' != ty then
+            try
+              g' ← g'.replaceLocalDeclDefEq decl.fvarId ty'
+              unfolded' := unfolded'.insert decl.fvarId
+              changed := true
+            catch _ => pure ()
+  if changed then
+    try
+      if ← splitAndRefute env cSet budget used unfolded' (depth - 1) g' then return true
+      saved5.restore
+    catch _ => saved5.restore
+  return false
+def isVacuous (env : Environment) (cSet : Std.HashSet Name) (ci : ConstantInfo) : Meta.MetaM Bool := do
+  let budget ← IO.mkRef 32
+  tryCatchRuntimeEx
+    (withHeartbeatCap 50_000_000 <| Meta.withLCtx {} #[] do
+      let goal ← Meta.forallTelescopeReducing ci.type fun xs _ => Meta.mkForallFVars xs (mkConst \`False)
+      let m ← Meta.mkFreshExprMVar goal
+      let (_, g) ← m.mvarId!.intros
+      let ok ← splitAndRefute env cSet budget {} {} 10 g
+      if !ok then return false
+      let prf ← instantiateMVars m
+      return !prf.hasSorry && !prf.hasExprMVar)
+    (fun _ => return false)
+def buildWitnessType (xs : Array Expr) (hypIdxs : Array Nat) : Meta.MetaM Expr := do
+  let lastIdx := hypIdxs.back!
+  let lastT ← Meta.inferType xs[lastIdx]!
+  let mut acc ← if (← Meta.isProp lastT) then pure lastT else Meta.mkAppM \`Nonempty #[lastT]
+  let mut i := lastIdx
+  while i > 0 do
+    i := i - 1
+    let x := xs[i]!
+    let xt ← Meta.inferType x
+    let isC := hypIdxs.contains i
+    if isC then
+      if (← Meta.isProp xt) then
+        if acc.containsFVar x.fvarId! then
+          let lam ← Meta.mkLambdaFVars #[x] acc
+          acc ← Meta.mkAppM \`Exists #[lam]
+        else
+          acc ← Meta.mkAppM \`And #[xt, acc]
+      else if acc.containsFVar x.fvarId! then
+        let lam ← Meta.mkLambdaFVars #[x] acc
+        acc ← Meta.mkAppM \`Exists #[lam]
+      else
+        let ne ← Meta.mkAppM \`Nonempty #[xt]
+        acc ← Meta.mkAppM \`And #[ne, acc]
+    else if acc.containsFVar x.fvarId! then
+      let lam ← Meta.mkLambdaFVars #[x] acc
+      acc ← Meta.mkAppM \`Exists #[lam]
+  return acc
+def checkVacuity (env : Environment) (cSet : Std.HashSet Name) (c : Name) (ci : ConstantInfo) : Meta.MetaM (Nat × String × String) := do
+  Meta.forallTelescopeReducing ci.type fun xs _ => do
+    let mut hIdxs : Array Nat := #[]
+    for i in [:xs.size] do
+      let xt ← Meta.inferType xs[i]!
+      if !(← isKnownInhabited env cSet xt) then hIdxs := hIdxs.push i
+    if hIdxs.isEmpty then
+      return (0, "unconditioned", "")
+    let wt ← buildWitnessType xs hIdxs
+    let mut cands := [c.appendAfter "_nonvacuous", c.str "nonvacuous"]
+    if let some pInfo := env.getProjectionFnInfo? c then
+      if let some (.ctorInfo ctor) := env.find? pInfo.ctorName then
+        cands := cands ++ [ctor.induct.appendAfter "_nonvacuous", ctor.induct.str "nonvacuous"]
+    let mut found : Option Name := none
+    for wName in cands do
+      if found.isSome || !cSet.contains wName then continue
+      match env.find? wName with
+      | some (.thmInfo wi) =>
+        if wi.levelParams.length == ci.levelParams.length && proofUsesOnlyStd env cSet wi.value then
+          let wt' := wi.type.instantiateLevelParams wi.levelParams (ci.levelParams.map Level.param)
+          let ok ← Meta.withNewMCtxDepth (Meta.isDefEq wt' wt)
+          if ok then found := some wName
+      | _ => pure ()
+    if let some wName := found then return (hIdxs.size, "witnessed", wName.toString)
+    let vac ← isVacuous env cSet ci
+    return (hIdxs.size, if vac then "vacuous" else "unwitnessed", "")
+partial def countAndsM (e : Expr) : Meta.MetaM Nat := Meta.forallTelescopeReducing e fun _ b => do
+  let b ← Meta.whnf b; if b.isAppOfArity \`And 2 then return (← countAndsM b.appFn!.appArg!) + (← countAndsM b.appArg!) else pure 1
+def propParams (t : Expr) : Meta.MetaM Nat := Meta.forallTelescopeReducing t fun xs _ => do
+  let mut n := 0
+  for i in [:xs.size] do
+    let bt ← Meta.whnf (← Meta.inferType xs[i]!); let dep := (xs.extract 0 i).any fun p => bt.containsFVar p.fvarId!
+    if (← Meta.forallTelescopeReducing bt fun _ b => return (← Meta.whnf b) == .sort .zero) || ((← Meta.isProp bt) && (!dep || bt.isForall)) then n := n + 1
+  return n
+partial def normExpr (self : Name) : Expr → String
+  | .bvar i => s!"B{i}"
+  | .sort u => s!"S({u})"
+  | .const n ls => s!"C({if n == self then \`_self else n},{ls})"
+  | .app f a => s!"A({normExpr self f},{normExpr self a})"
+  | .lam _ t b _ => s!"L({normExpr self t},{normExpr self b})"
+  | .forallE _ t b _ => s!"F({normExpr self t},{normExpr self b})"
+  | .letE _ t v b _ => s!"E({normExpr self t},{normExpr self v},{normExpr self b})"
+  | .lit (.natVal n) => s!"N{n}"
+  | .lit (.strVal s) => s!"Q{s.toUTF8.toList}"
+  | .mdata _ e => normExpr self e
+  | .proj n i e => s!"P({n},{i},{normExpr self e})"
+  | _ => "?"
+def constKind : ConstantInfo → String
+  | .thmInfo _ => "theorem"
+  | .axiomInfo _ => "axiom"
+  | .opaqueInfo _ => "opaque"
+  | .inductInfo _ => "inductive"
+  | .defnInfo di =>
+    match di.hints with
+    | .abbrev => "abbrev"
+    | _ => "def"
+  | _ => "other"
+def main (args : List String) : IO Unit := do
+  initSearchPath (← findSysroot)
+  match args with
+  | "audit" :: n :: mods =>
+    let env := (← importModules (mods.toArray.map fun m => { module := m.toName, importAll := true }) {} (loadExts := false)).setExporting false
+    for ms in mods do
+      let file ← findOLean ms.toName
+      let data ← checkOleanFile ms file
+      checkDefinitions ms data (fun name => env.find? name)
+    unsafe enableInitializersExecution
+    let vacEnv := (← importModules (mods.toArray.map fun m => { module := m.toName, importAll := true }) {} (loadExts := true)).setExporting false
+    let modConsts ← mods.mapM fun ms => match env.getModuleIdx? ms.toName with | some idx => pure (ms, env.header.moduleData[idx.toNat]!.constNames) | none => die s!"missing {ms}"
+    let cSet : Std.HashSet Name := modConsts.foldl (fun s (_, cs) => cs.foldl (·.insert ·) s) {}
+    let refs (e : Expr) := String.intercalate "," (e.getUsedConstants.toList.filter cSet.contains |>.eraseDups |>.map toString)
+    IO.println s!"{n}:START:{Lean.versionString}"
+    for m in env.header.moduleNames do if !(\`Init).isPrefixOf m then IO.println s!"{n}:MOD:{m}"
+    for (ms, cs) in modConsts do
+      for c in cs do
+        let some ci := env.find? c | die s!"missing {c}"
+        let axs ← (Lean.collectAxioms (m := ReaderT Environment IO) c).run env
+        let k := constKind ci
+        let isPub := !c.isInternal && !isPrivateName c && !isIndAux env c
+        let m1 ←
+          if k == "axiom" then
+            runMeta env (countAndsM ci.type)
+          else if k == "theorem" && isPub then
+            runMeta env (propParams ci.type)
+          else
+            pure 0
+        let (tr, vr, body) := match ci with
+          | .thmInfo ti =>
+            if isPub then
+              (refs ti.type, refs ti.value, "")
+            else
+              ("", "", "")
+          | .defnInfo di =>
+            ("", refs di.value, s!"{normExpr c di.type}|{normExpr c di.value}")
+          | _ =>
+            ("", "", "")
+        IO.println s!"{n}:ROW:{ms}:{k}:{if isPub then 1 else 0}:{m1}:'{c}':'{privateToUserName c}':{tr}:{vr}:{String.intercalate "," (axs.map toString).toList}:{body}"
+        if k == "theorem" && isPub then
+          let (hCount, vStatus, wName) ← runMeta vacEnv do
+            if ← isVacuityExempt vacEnv c then pure (0, "unconditioned", "")
+            else checkVacuity vacEnv cSet c ci
+          IO.println s!"{n}:VAC:{c}:{hCount}:{vStatus}:{wName}"
+    IO.println s!"{n}:END"
+  | "build" :: n :: mods =>
+    let opts := Options.empty.setBool \`autoImplicit false |>.setBool \`relaxedAutoImplicit false |>.setBool \`warningAsError true |>.setBool \`Elab.async false
+    let mut built : List Name := []; let mut tot := 0
+    for m in mods do
+      let rel := m.replace "." "/"; let p := s!"{rel}.lean"; let src ← IO.FS.readFile p; let ic := Parser.mkInputContext src p; let (hdr, ps, msgs) ← Parser.parseHeader ic
+      chkMsg msgs (msgs.hasErrors || ps.recovering) "header parse error"
+      let hs := hdr.raw; if !hs[1]!.isNone then die "prelude forbidden"
+      for imp in hs[2]!.getArgs do let im := imp[4]!.getId; if !imp[1]!.isNone then die "meta import forbidden" else if !imp[4]!.isIdent || im.isAnonymous || !imp[5]!.isNone || (!stdOk im && !built.contains im) then die s!"unaudited import {im}"
+      let mut st : Std.HashSet Nat × Array String := (← chk ic hs {}, #[]); unsafe enableInitializersExecution
+      let (env, msgs) ← processHeader hdr opts msgs ic (leakEnv := true) (mainModule := m.toName); chkMsg msgs msgs.hasErrors "import error"
+      for im in env.header.moduleNames do if !stdOk im && !built.contains im then die s!"unaudited import {im}"
+      let mut cs := Command.mkState env msgs opts; let mut ps := ps
+      repeat
+        let sc := cs.scopes.head!; let cpos := ps.pos; let (cmd, ps', msgs') := Parser.parseCommand ic { env := cs.env, options := sc.opts, currNamespace := sc.currNamespace, openDecls := sc.openDecls } ps cs.messages
+        chkMsg msgs' (msgs'.hasErrors || ps'.recovering) "parse error"; st ← chkCmd ic cmd st
+        if tot + st.1.size > ${String(C.DEFAULT_DE_BRUIJN_BUDGET_LOC)} then die s!"TCB LOC {tot + st.1.size} exceeds budget"
+        ps := ps'; cs := { cs with messages := msgs' }; if cmd.isOfKind \`Lean.Parser.Command.eoi then break
+        match ← EIO.toIO' ((Command.elabCommandTopLevel cmd { cmdPos := cpos, fileName := p, fileMap := ic.fileMap, snap? := none, cancelTk? := none }).run cs) with | .error e => die (← e.toMessageData.toString) | .ok (_, cs') => cs := cs'
+        chkMsg cs.messages cs.messages.hasErrors "elab error"
+      chkMsg cs.messages (cs.messages.toList.any fun m => m.severity == .error || m.severity == .warning) "warning"
+      let auxs := cs.env.constants.map₂.toList.filterMap fun (c, _) => if isGenAux cs.env c then some c.toString else none
+      writeModule cs.env s!"{rel}.olean"; built := m.toName :: built; tot := tot + st.1.size
+      IO.println s!"{n}:MODLOC:{m}:{st.1.size}:{String.intercalate "," st.2.toList}:{String.intercalate "," auxs}"
+    IO.println s!"{n}:DRV:{Lean.versionString}:{tot}"
+  | _ => die "bad args"
+`;

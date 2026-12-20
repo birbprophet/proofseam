@@ -1,0 +1,990 @@
+import * as C from "@proofseam/contract";
+import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
+import * as Order from "effect/Order";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
+
+import { isForbiddenKernelAxiom } from "./verdict-axioms.ts";
+
+export const STATEMENT_INSPECT_SCHEMA_VERSION = "statement-inspect/1" as const;
+export const MAX_STATEMENT_CLOSURE_CONSTS = 4_096;
+
+export const StatementConstantKind = Schema.Literals([
+  "theorem",
+  "def",
+  "abbrev",
+  "opaque",
+  "axiom",
+  "inductive",
+  "constructor",
+  "recursor",
+  "quot",
+]);
+export type StatementConstantKind = typeof StatementConstantKind.Type;
+
+export const StatementSandboxTag = Schema.Literals([
+  "sandbox-exec",
+  "bwrap",
+  "none",
+]);
+export type StatementSandboxTag = typeof StatementSandboxTag.Type;
+
+export const StatementClosureEntry = Schema.Struct({
+  name: C.WellFormedString,
+  module: C.WellFormedString,
+  kind: StatementConstantKind,
+  levelParams: Schema.Array(Schema.String),
+  elaboratedType: Schema.String,
+  rawType: Schema.String,
+  elaboratedValue: Schema.NullOr(Schema.String),
+  rawValue: Schema.NullOr(Schema.String),
+  axioms: Schema.Array(Schema.String),
+  references: Schema.Array(Schema.String),
+});
+export type StatementClosureEntry = typeof StatementClosureEntry.Type;
+
+export const InspectedTheoremStatement = Schema.Struct({
+  name: C.WellFormedString,
+  module: C.WellFormedString,
+  levelParams: Schema.Array(Schema.String),
+  elaboratedType: Schema.String,
+  rawType: Schema.String,
+  statementHash: C.Sha256Digest,
+  transitiveClosureHash: C.Sha256Digest,
+  axioms: Schema.Array(Schema.String),
+  directReferences: Schema.Array(Schema.String),
+  closureNames: Schema.Array(Schema.String),
+});
+export type InspectedTheoremStatement = typeof InspectedTheoremStatement.Type;
+
+export const StatementInspectReport = Schema.Struct({
+  schemaVersion: Schema.Literal(STATEMENT_INSPECT_SCHEMA_VERSION),
+  moduleName: C.WellFormedString,
+  specHash: C.Sha256Digest,
+  toolchain: C.WellFormedString,
+  backend: Schema.Literal("lean4"),
+  zeroCache: Schema.Literal(true),
+  cacheBypassed: Schema.Literal(true),
+  cacheHits: Schema.Literal(0),
+  sandbox: StatementSandboxTag,
+  memGuard: Schema.String,
+  theorems: Schema.Array(InspectedTheoremStatement),
+  closure: Schema.Array(StatementClosureEntry),
+  reportDigest: C.Sha256Digest,
+});
+export type StatementInspectReport = typeof StatementInspectReport.Type;
+
+export const StatementInspectRequest = Schema.Struct({
+  moduleName: C.WellFormedString,
+  sourcePath: C.WellFormedString,
+  theorems: Schema.optionalKey(Schema.Array(C.WellFormedString)),
+  specHash: Schema.optionalKey(C.WellFormedString),
+});
+export type StatementInspectRequest = typeof StatementInspectRequest.Type;
+
+export const StatementInspectErrorCode = Schema.Literals([
+  "missing-theorem",
+  "forbidden-syntax",
+  "opaque-declaration",
+  "unexpected-axiom",
+  "unaudited-import",
+  "unresolved-dependency",
+  "budget-exceeded",
+  "spoofing",
+  "invalid-input",
+]);
+export type StatementInspectErrorCode = typeof StatementInspectErrorCode.Type;
+
+export class StatementInspectParseError extends Schema.TaggedError<
+  StatementInspectParseError,
+  { readonly brand: unique symbol }
+>()("StatementInspectParseError", {
+  code: StatementInspectErrorCode,
+  message: Schema.String,
+}) {}
+
+const parseErr = (code: StatementInspectErrorCode, message: string) =>
+  StatementInspectParseError.make({ code, message });
+
+const STD_AX = new Set<string>(C.STANDARD_KERNEL_AXIOMS);
+const FORBIDDEN_TOKENS = new Set([
+  "sorry",
+  "admit",
+  "unsafe",
+  "partial",
+  "opaque",
+  "meta",
+  "native_decide",
+  "bv_decide",
+  "bv_decide?",
+  "bv_decide_push",
+  "bv_check",
+  "include_str",
+  "dbg_trace",
+  "run_tac",
+  "run_meta",
+  "run_elab",
+  "run_cmd",
+  "elab",
+  "elab_rules",
+  "macro",
+  "macro_rules",
+  "syntax",
+  "notation",
+  "infix",
+  "infixl",
+  "infixr",
+  "prefix",
+  "postfix",
+  "initialize",
+  "builtin_initialize",
+  "implemented_by",
+  "extern",
+  "set_option",
+  "println!",
+  "panic!",
+  "assert!",
+  "debug_assert!",
+  "unreachable!",
+  "#eval",
+  "#print",
+  "#check",
+]);
+const FORBIDDEN_IDENTS = new Set([
+  "sorry",
+  "sorryAx",
+  "IO",
+  "BaseIO",
+  "EIO",
+  "EST",
+  "System",
+  "Lean",
+  "Lake",
+  "Macro",
+  "dbgTrace",
+  "dbgTraceVal",
+  "dbgTraceIfShared",
+  "dbgStackTrace",
+  "dbgStackTraceIf",
+  "dbgSleep",
+  "unsafeIO",
+  "unsafeBaseIO",
+  "unsafeEIO",
+  "unsafeCast",
+  "println",
+  "panic",
+  "ofReduceBool",
+  "ofReduceNat",
+  "trustCompiler",
+  "native",
+]);
+
+const isIdentStart = (ch: string): boolean => /[\p{L}_#]/u.test(ch);
+const isIdentCont = (ch: string): boolean => /[\p{L}\p{N}_'!?]/u.test(ch);
+
+export const scanStatementSource = ({
+  raw,
+  path,
+}: {
+  readonly raw: string;
+  readonly path: string;
+}): Result.Result<void, StatementInspectParseError> => {
+  if (raw.length > 1_048_576 || Str.includes("\0")(raw))
+    return Result.fail(parseErr("invalid-input", `Invalid file: ${path}`));
+  if (/[«»]/u.test(raw))
+    return Result.fail(
+      parseErr("forbidden-syntax", `Guillemet forbidden in ${path}`)
+    );
+  let i = 0;
+  let prevWasIdent = false;
+  while (i < raw.length) {
+    const ch = raw[i] ?? "";
+    const nx = raw[i + 1] ?? "";
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      i += 1;
+      prevWasIdent = false;
+      continue;
+    }
+    if (ch === "-" && nx === "-") {
+      while (i < raw.length && raw[i] !== "\n") i += 1;
+      prevWasIdent = false;
+      continue;
+    }
+    if (ch === "/" && nx === "-") {
+      let depth = 1;
+      i += 2;
+      while (i < raw.length && depth > 0) {
+        const c0 = raw[i] ?? "";
+        const c1 = raw[i + 1] ?? "";
+        if (c0 === "/" && c1 === "-") {
+          depth += 1;
+          i += 2;
+        } else if (c0 === "-" && c1 === "/") {
+          depth -= 1;
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      if (depth > 0)
+        return Result.fail(
+          parseErr("forbidden-syntax", `Unterminated block comment in ${path}`)
+        );
+      prevWasIdent = false;
+      continue;
+    }
+    if (ch === "r" && !prevWasIdent) {
+      let hashes = 0;
+      let j = i + 1;
+      while (j < raw.length && raw[j] === "#") {
+        hashes += 1;
+        j += 1;
+      }
+      if (raw[j] === '"') {
+        const closer = `"${Str.repeat(hashes)("#")}`;
+        const relEnd = Str.indexOf(closer)(Str.slice(j + 1)(raw));
+        if (Option.isNone(relEnd))
+          return Result.fail(
+            parseErr("forbidden-syntax", `Unterminated raw string in ${path}`)
+          );
+        i = j + 1 + relEnd.value + closer.length;
+        prevWasIdent = false;
+        continue;
+      }
+    }
+    if (ch === '"') {
+      i += 1;
+      let closed = false;
+      while (i < raw.length) {
+        const sc = raw[i] ?? "";
+        if (sc === "\\") {
+          i += 2;
+          continue;
+        }
+        i += 1;
+        if (sc === '"') {
+          closed = true;
+          break;
+        }
+      }
+      if (!closed)
+        return Result.fail(
+          parseErr("forbidden-syntax", `Unterminated string literal in ${path}`)
+        );
+      prevWasIdent = false;
+      continue;
+    }
+    if (ch === "'" && !prevWasIdent) {
+      i += 1;
+      while (i < raw.length) {
+        const cc = raw[i] ?? "";
+        if (cc === "\\") {
+          i += 2;
+          continue;
+        }
+        i += 1;
+        if (cc === "'") break;
+      }
+      prevWasIdent = false;
+      continue;
+    }
+    if (isIdentStart(ch)) {
+      const start = i;
+      i += 1;
+      while (i < raw.length) {
+        const cc = raw[i] ?? "";
+        if (isIdentCont(cc)) {
+          i += 1;
+          continue;
+        }
+        if (cc === "." && isIdentStart(raw[i + 1] ?? "")) {
+          i += 2;
+          continue;
+        }
+        break;
+      }
+      const tok = Str.slice(start, i)(raw);
+      if (tok === "opaque")
+        return Result.fail(
+          parseErr(
+            "opaque-declaration",
+            `Forbidden declaration token opaque in ${path}`
+          )
+        );
+      if (FORBIDDEN_TOKENS.has(tok))
+        return Result.fail(
+          parseErr("forbidden-syntax", `Forbidden token ${tok} in ${path}`)
+        );
+      const parts = Str.split(".")(tok);
+      for (const part of parts) {
+        if (FORBIDDEN_IDENTS.has(part))
+          return Result.fail(
+            parseErr(
+              "forbidden-syntax",
+              `Forbidden identifier ${tok} in ${path}`
+            )
+          );
+        if (isForbiddenKernelAxiom(part))
+          return Result.fail(
+            parseErr("unexpected-axiom", `Forbidden axiom ${tok} in ${path}`)
+          );
+      }
+      prevWasIdent = true;
+      continue;
+    }
+    i += 1;
+    prevWasIdent = false;
+  }
+  return Result.void;
+};
+
+const RawThmLine = Schema.Struct({
+  name: C.WellFormedString,
+  module: C.WellFormedString,
+  levelParams: Schema.Array(Schema.String),
+  elaboratedType: Schema.String,
+  rawType: Schema.String,
+  axioms: Schema.Array(Schema.String),
+  directReferences: Schema.Array(Schema.String),
+});
+type RawThmLine = typeof RawThmLine.Type;
+
+const decThm = Schema.decodeUnknownResult(Schema.fromJsonString(RawThmLine));
+const decDef = Schema.decodeUnknownResult(
+  Schema.fromJsonString(StatementClosureEntry)
+);
+
+const sortUnique = (xs: ReadonlyArray<string>): Array<string> => {
+  const sorted = Arr.sort(xs, Order.String);
+  const out: Array<string> = [];
+  for (const item of sorted) {
+    if (out.length === 0 || out[out.length - 1] !== item) out.push(item);
+  }
+  return out;
+};
+
+export const computeStatementHash = (input: {
+  readonly name: string;
+  readonly levelParams: ReadonlyArray<string>;
+  readonly rawType: string;
+}): C.Sha256Digest =>
+  C.sha256Digest(
+    C.canonicalJson({
+      schema: "statement-inspect-stmt/1",
+      name: input.name,
+      levelParams: [...input.levelParams],
+      rawType: input.rawType,
+    })
+  );
+
+export const computeTransitiveClosureHash = (input: {
+  readonly toolchain: string;
+  readonly name: string;
+  readonly levelParams: ReadonlyArray<string>;
+  readonly rawType: string;
+  readonly axioms: ReadonlyArray<string>;
+  readonly definitions: ReadonlyArray<StatementClosureEntry>;
+}): C.Sha256Digest => {
+  const defs = Arr.sortWith(input.definitions, (d) => d.name, Order.String);
+  return C.sha256Digest(
+    C.canonicalJson({
+      schema: "statement-inspect-closure/1",
+      toolchain: input.toolchain,
+      theorem: {
+        name: input.name,
+        levelParams: [...input.levelParams],
+        rawType: input.rawType,
+        axioms: sortUnique(input.axioms),
+      },
+      definitions: Arr.map(defs, (d) => ({
+        name: d.name,
+        module: d.module,
+        kind: d.kind,
+        levelParams: [...d.levelParams],
+        rawType: d.rawType,
+        rawValue: d.rawValue,
+        axioms: sortUnique(d.axioms),
+        references: sortUnique(d.references),
+      })),
+    })
+  );
+};
+
+export const computeStatementReportDigest = (input: {
+  readonly moduleName: string;
+  readonly specHash: C.Sha256Digest;
+  readonly toolchain: string;
+  readonly theorems: ReadonlyArray<InspectedTheoremStatement>;
+  readonly closure: ReadonlyArray<StatementClosureEntry>;
+}): C.Sha256Digest =>
+  C.sha256Digest(
+    C.canonicalJson({
+      schema: STATEMENT_INSPECT_SCHEMA_VERSION,
+      moduleName: input.moduleName,
+      specHash: input.specHash,
+      toolchain: input.toolchain,
+      theorems: Arr.map(
+        Arr.sortWith(input.theorems, (t) => t.name, Order.String),
+        (t) => ({
+          name: t.name,
+          statementHash: t.statementHash,
+          transitiveClosureHash: t.transitiveClosureHash,
+        })
+      ),
+      closureCount: input.closure.length,
+    })
+  );
+
+export const buildStatementInspectorSource = (
+  stdAllowedPrefixes: ReadonlyArray<string>
+): string => {
+  const stdList = Arr.join(
+    Arr.map(stdAllowedPrefixes, (p) => `\`${p}`),
+    ", "
+  );
+  return `import Lean.Environment
+import Lean.PrettyPrinter
+open Lean Meta
+
+private local instance : MonadEnv (ReaderT Environment IO) := ⟨read, fun _ => pure ()⟩
+
+def stdOk (m : Name) : Bool :=
+  (\`Init).isPrefixOf m || ([${stdList}] : List Name).any (·.isPrefixOf m)
+
+def isForbiddenAx (n : Name) : Bool :=
+  let s := n.toString
+  s == "sorryAx" || s == "Lean.ofReduceBool" || s == "Lean.ofReduceNat" ||
+    s == "Lean.trustCompiler" || (s.splitOn ".").contains "_native"
+
+def isIndAux (env : Environment) : Name → Bool
+  | .str p s =>
+    ("noConfusionType ctorIdx ctorElimType elim ofNat mk inj injEq sizeOf_spec _sizeOf_1 _sizeOf_inst _flat_ctor".splitOn " ").contains s &&
+      match env.find? p with
+      | some (.inductInfo _) => true
+      | some (.ctorInfo _) => true
+      | _ => false
+  | _ => false
+
+def dieCode (code : String) (msg : String) : IO α :=
+  throw <| IO.userError s!"{code} {msg}"
+
+def parseName (s : String) : Name :=
+  (s.splitOn ".").foldl (fun acc seg => Name.mkStr acc seg) Name.anonymous
+
+def constKind : ConstantInfo → String
+  | .thmInfo _ => "theorem"
+  | .defnInfo di => match di.hints with | .abbrev => "abbrev" | _ => "def"
+  | .opaqueInfo _ => "opaque"
+  | .axiomInfo _ => "axiom"
+  | .inductInfo _ => "inductive"
+  | .ctorInfo _ => "constructor"
+  | .recInfo _ => "recursor"
+  | .quotInfo _ => "quot"
+
+partial def normExpr : Expr → Except String String
+  | .bvar i => .ok s!"B{i}"
+  | .sort u => .ok s!"S({u})"
+  | .const n ls => .ok s!"C({n},{ls})"
+  | .app f a => do .ok s!"A({← normExpr f},{← normExpr a})"
+  | .lam _ t b _ => do .ok s!"L({← normExpr t},{← normExpr b})"
+  | .forallE _ t b _ => do .ok s!"F({← normExpr t},{← normExpr b})"
+  | .letE _ t v b _ => do .ok s!"E({← normExpr t},{← normExpr v},{← normExpr b})"
+  | .lit (.natVal n) => .ok s!"N{n}"
+  | .lit (.strVal s) => .ok s!"Q{s.toUTF8.toList}"
+  | .mdata _ e => normExpr e
+  | .proj n i e => do .ok s!"P({n},{i},{← normExpr e})"
+  | .fvar _ => .error "unexpected fvar in kernel expression"
+  | .mvar _ => .error "unexpected mvar in kernel expression"
+
+def ppExprFull (env : Environment) (e : Expr) : IO String := do
+  let opts := Options.empty
+    |>.setBool \`pp.all true
+    |>.setBool \`pp.notation false
+    |>.setBool \`pp.fullNames true
+    |>.setBool \`pp.explicit true
+    |>.setBool \`pp.universes true
+    |>.setBool \`pp.mvars false
+    |>.setBool \`pp.unicode.fun false
+    |>.setBool \`pp.proofs true
+    |>.setBool \`pp.deepTerms true
+  let m : MetaM String := do
+    let fmt ← ppExpr e
+    pure (fmt.pretty 100000)
+  match ← ((m.run {} {}).run { fileName := "", fileMap := default, options := opts } { env }).toIO' with
+  | .ok ((s, _), _) => pure s
+  | .error err => dieCode "process-failed" (← err.toMessageData.toString)
+
+def refsOf (env : Environment) (ci : ConstantInfo) : List Name :=
+  let raw := match ci with
+    | .defnInfo di => di.type.getUsedConstants ++ di.value.getUsedConstants
+    | .inductInfo ii =>
+      let ctorNames := ii.ctors.toArray
+      let ctorRefs := ii.ctors.foldl (fun acc ct =>
+        match env.find? ct with
+        | some cti => acc ++ cti.type.getUsedConstants
+        | none => acc) #[]
+      ii.type.getUsedConstants ++ ctorNames ++ ctorRefs
+    | .thmInfo ti => ti.type.getUsedConstants
+    | .opaqueInfo oi => oi.type.getUsedConstants
+    | _ => ci.type.getUsedConstants
+  raw.toList.eraseDups.mergeSort (fun a b => a.toString <= b.toString)
+
+def modOf (env : Environment) (fallback : Name) (c : Name) : String :=
+  match env.getModuleIdxFor? c with
+  | some idx => env.header.moduleNames[idx.toNat]!.toString
+  | none => fallback.toString
+
+def toJsonArr (xs : List String) : Json :=
+  Json.arr (xs.map Json.str).toArray
+
+def collectAx (env : Environment) (c : Name) : IO (List String) := do
+  let axs ← (Lean.collectAxioms (m := ReaderT Environment IO) c).run env
+  for ax in axs do
+    if isForbiddenAx ax then
+      dieCode "unexpected-axiom" s!"{c} depends on forbidden axiom {ax}"
+  pure ((axs.toList.map toString).eraseDups.mergeSort (· <= ·))
+
+def main (args : List String) : IO Unit := do
+  initSearchPath (← findSysroot)
+  let nonce :: targetStr :: modCountStr :: rest := args
+    | dieCode "invalid-input" "bad inspector arguments"
+  let some modCount := modCountStr.toNat?
+    | dieCode "invalid-input" "bad module count"
+  if rest.length < modCount then
+    dieCode "invalid-input" "truncated module list"
+  let mods := rest.take modCount
+  let requested := rest.drop modCount
+  let targetMod := parseName targetStr
+  let env := (← importModules (mods.toArray.map fun m => { module := parseName m, importAll := true }) {} (loadExts := false)).setExporting false
+  let modSet : NameSet := mods.foldl (fun s m => s.insert (parseName m)) {}
+  for m in env.header.moduleNames do
+    if !stdOk m && !modSet.contains m then
+      dieCode "unaudited-import" s!"unaudited module {m}"
+  for ms in mods do
+    let mn := parseName ms
+    let some idx := env.getModuleIdx? mn | dieCode "spoofing" s!"missing module {ms}"
+    for c in env.header.moduleData[idx.toNat]!.constNames do
+      let some ci := env.find? c | dieCode "unresolved-dependency" s!"missing local constant {c}"
+      match ci with
+      | .opaqueInfo _ => dieCode "opaque-declaration" s!"opaque declaration forbidden: {c}"
+      | _ => pure ()
+      if isExtern env c then
+        dieCode "forbidden-syntax" s!"extern declaration forbidden: {c}"
+  let some targetIdx := env.getModuleIdx? targetMod
+    | dieCode "spoofing" s!"missing target module {targetStr}"
+  let targetConsts := env.header.moduleData[targetIdx.toNat]!.constNames
+  let targetConstSet : NameSet := targetConsts.foldl (·.insert ·) {}
+  let targets : List Name ←
+    if requested.isEmpty then
+      let auto := targetConsts.toList.filter fun c =>
+        match env.find? c with
+        | some (.thmInfo _) => !c.isInternal && !isPrivateName c && !isIndAux env c
+        | _ => false
+      if auto.isEmpty then
+        dieCode "missing-theorem" s!"no public theorems found in {targetStr}"
+      pure (auto.mergeSort fun a b => a.toString <= b.toString)
+    else
+      requested.mapM fun r => do
+        let tn := parseName r
+        if !targetConstSet.contains tn then
+          dieCode "missing-theorem" s!"theorem {r} not found in {targetStr}"
+        match env.find? tn with
+        | some (.thmInfo _) => pure tn
+        | some _ => dieCode "missing-theorem" s!"declaration {r} in {targetStr} is not a theorem"
+        | none => dieCode "missing-theorem" s!"theorem {r} missing from environment"
+  let targets := targets.eraseDups.mergeSort fun a b => a.toString <= b.toString
+  IO.println s!"{nonce}:START:{Lean.versionString}"
+  for m in env.header.moduleNames do
+    if !(\`Init).isPrefixOf m then
+      IO.println s!"{nonce}:MOD:{m}"
+  let mut seen : NameSet := {}
+  let mut todo : List Name := []
+  for t in targets do
+    let some (.thmInfo ti) := env.find? t | dieCode "missing-theorem" s!"missing theorem {t}"
+    let axs ← collectAx env t
+    let directRefs := ti.type.getUsedConstants.toList.eraseDups.mergeSort fun a b => a.toString <= b.toString
+    let raw ← match normExpr ti.type with
+      | .ok r => pure r
+      | .error e => dieCode "spoofing" e
+    let pp ← ppExprFull env ti.type
+    let j := Json.mkObj [
+      ("name", Json.str t.toString),
+      ("module", Json.str targetStr),
+      ("levelParams", toJsonArr (ti.levelParams.map toString)),
+      ("elaboratedType", Json.str pp),
+      ("rawType", Json.str raw),
+      ("axioms", toJsonArr axs),
+      ("directReferences", toJsonArr (directRefs.map toString))
+    ]
+    IO.println s!"{nonce}:THM:{j.compress}"
+    for r in directRefs do
+      todo := r :: todo
+  let mut count := 0
+  while let c :: rest := todo do
+    todo := rest
+    if seen.contains c then continue
+    count := count + 1
+    if count > ${String(MAX_STATEMENT_CLOSURE_CONSTS)} then
+      dieCode "budget-exceeded" s!"statement transitive closure exceeds ${String(MAX_STATEMENT_CLOSURE_CONSTS)} constants"
+    seen := seen.insert c
+    let some ci := env.find? c
+      | dieCode "unresolved-dependency" s!"missing constant {c} in transitive closure"
+    let refs := refsOf env ci
+    for r in refs do
+      if !seen.contains r then
+        todo := r :: todo
+  let ordered := seen.toList.mergeSort fun a b => a.toString <= b.toString
+  for c in ordered do
+    let some ci := env.find? c
+      | dieCode "unresolved-dependency" s!"missing constant {c}"
+    let axs ← collectAx env c
+    let refs := refsOf env ci
+    let rawT ← match normExpr ci.type with
+      | .ok r => pure r
+      | .error e => dieCode "spoofing" e
+    let ppT ← ppExprFull env ci.type
+    let (ppV, rawV) ← match ci with
+      | .defnInfo di => do
+        let rv ← match normExpr di.value with
+          | .ok r => pure r
+          | .error e => dieCode "spoofing" e
+        let pv ← ppExprFull env di.value
+        pure (Json.str pv, Json.str rv)
+      | _ => pure (Json.null, Json.null)
+    let j := Json.mkObj [
+      ("name", Json.str c.toString),
+      ("module", Json.str (modOf env targetMod c)),
+      ("kind", Json.str (constKind ci)),
+      ("levelParams", toJsonArr (ci.levelParams.map toString)),
+      ("elaboratedType", Json.str ppT),
+      ("rawType", Json.str rawT),
+      ("elaboratedValue", ppV),
+      ("rawValue", rawV),
+      ("axioms", toJsonArr axs),
+      ("references", toJsonArr (refs.map toString))
+    ]
+    IO.println s!"{nonce}:DEF:{j.compress}"
+  IO.println s!"{nonce}:END"
+`;
+};
+
+const computeClosureForTheorem = (
+  directRefs: ReadonlyArray<string>,
+  byName: ReadonlyMap<string, StatementClosureEntry>
+): Result.Result<Array<StatementClosureEntry>, StatementInspectParseError> => {
+  const seen = new Set<string>();
+  const todo = [...directRefs];
+  const entries: Array<StatementClosureEntry> = [];
+  for (let i = 0; i < todo.length; i += 1) {
+    const name = todo[i] ?? "";
+    if (seen.has(name)) continue;
+    const entry = byName.get(name);
+    if (entry === undefined)
+      return Result.fail(
+        parseErr(
+          "spoofing",
+          `Statement closure missing referenced constant: ${name}`
+        )
+      );
+    seen.add(name);
+    entries.push(entry);
+    if (entries.length > MAX_STATEMENT_CLOSURE_CONSTS)
+      return Result.fail(
+        parseErr(
+          "budget-exceeded",
+          `Statement transitive closure exceeds ${String(MAX_STATEMENT_CLOSURE_CONSTS)} constants`
+        )
+      );
+    for (const ref of entry.references) {
+      if (!seen.has(ref)) todo.push(ref);
+    }
+  }
+  return Result.succeed(Arr.sortWith(entries, (e) => e.name, Order.String));
+};
+
+export interface ParseStatementInspectorInput {
+  readonly output: string;
+  readonly nonce: string;
+  readonly expectedVersion: string;
+  readonly toolchain: string;
+  readonly moduleName: string;
+  readonly specHash: C.Sha256Digest;
+  readonly closureModules: ReadonlyArray<string>;
+  readonly stdAllowedPrefixes: ReadonlyArray<string>;
+  readonly expectedAxioms?: ReadonlyArray<string> | undefined;
+  readonly requestedTheorems?: ReadonlyArray<string> | undefined;
+  readonly sandbox: StatementSandboxTag;
+  readonly memGuard: string;
+}
+
+const isStdAllowed = (m: string, prefixes: ReadonlyArray<string>): boolean =>
+  m === "Init" ||
+  Str.startsWith("Init.")(m) ||
+  Arr.some(prefixes, (p) => m === p || Str.startsWith(`${p}.`)(m));
+
+export const parseStatementInspectorOutput = (
+  input: ParseStatementInspectorInput
+): Result.Result<StatementInspectReport, StatementInspectParseError> => {
+  const norm = Str.replace(/\r\n?/gu, "\n")(input.output);
+  if (!Str.endsWith("\n")(norm))
+    return Result.fail(parseErr("spoofing", "Inspector output truncated"));
+  const lines = Str.split("\n")(Str.slice(0, -1)(norm));
+  if (
+    lines[0] !== `${input.nonce}:START:${input.expectedVersion}` ||
+    lines[lines.length - 1] !== `${input.nonce}:END`
+  )
+    return Result.fail(
+      parseErr("spoofing", "Inspector framing spoofing or version mismatch")
+    );
+  const closureSet = new Set(input.closureModules);
+  const seenMods = new Set<string>();
+  const rawThms: Array<RawThmLine> = [];
+  const seenThms = new Set<string>();
+  const defs = new Map<string, StatementClosureEntry>();
+  const modPrefix = `${input.nonce}:MOD:`;
+  const thmPrefix = `${input.nonce}:THM:`;
+  const defPrefix = `${input.nonce}:DEF:`;
+  const extraAx = new Set(
+    Arr.filter(input.expectedAxioms ?? [], (a) => !STD_AX.has(a))
+  );
+  const badAxioms = new Set<string>();
+  let phase: "mod" | "thm" | "def" = "mod";
+  for (let i = 1; i < lines.length - 1; i += 1) {
+    const line = lines[i] ?? "";
+    if (Str.startsWith(modPrefix)(line)) {
+      if (phase !== "mod")
+        return Result.fail(parseErr("spoofing", "Out-of-order MOD line"));
+      const mod = Str.slice(modPrefix.length)(line);
+      if (closureSet.has(mod)) {
+        seenMods.add(mod);
+      } else if (!isStdAllowed(mod, input.stdAllowedPrefixes)) {
+        return Result.fail(
+          parseErr("unaudited-import", `Unaudited module in closure: ${mod}`)
+        );
+      }
+      continue;
+    }
+    if (Str.startsWith(thmPrefix)(line)) {
+      if (phase === "def")
+        return Result.fail(parseErr("spoofing", "Out-of-order THM line"));
+      phase = "thm";
+      const parsed = decThm(Str.slice(thmPrefix.length)(line));
+      if (Result.isFailure(parsed))
+        return Result.fail(
+          parseErr(
+            "spoofing",
+            `Malformed THM payload: ${parsed.failure.message}`
+          )
+        );
+      const thm = parsed.success;
+      if (thm.module !== input.moduleName)
+        return Result.fail(
+          parseErr("spoofing", `Theorem module mismatch: ${thm.module}`)
+        );
+      if (seenThms.has(thm.name))
+        return Result.fail(
+          parseErr("spoofing", `Duplicate theorem entry: ${thm.name}`)
+        );
+      seenThms.add(thm.name);
+      for (const ax of thm.axioms) {
+        if (isForbiddenKernelAxiom(ax))
+          return Result.fail(
+            parseErr(
+              "unexpected-axiom",
+              `Theorem ${thm.name} depends on forbidden axiom ${ax}`
+            )
+          );
+        if (!STD_AX.has(ax) && !extraAx.has(ax)) badAxioms.add(ax);
+      }
+      rawThms.push({
+        ...thm,
+        axioms: sortUnique(thm.axioms),
+        directReferences: sortUnique(thm.directReferences),
+      });
+      continue;
+    }
+    if (Str.startsWith(defPrefix)(line)) {
+      phase = "def";
+      const parsed = decDef(Str.slice(defPrefix.length)(line));
+      if (Result.isFailure(parsed))
+        return Result.fail(
+          parseErr(
+            "spoofing",
+            `Malformed DEF payload: ${parsed.failure.message}`
+          )
+        );
+      const def = parsed.success;
+      if (defs.has(def.name))
+        return Result.fail(
+          parseErr("spoofing", `Duplicate closure entry: ${def.name}`)
+        );
+      if (def.kind === "opaque" && closureSet.has(def.module))
+        return Result.fail(
+          parseErr(
+            "opaque-declaration",
+            `Opaque declaration forbidden: ${def.name}`
+          )
+        );
+      for (const ax of def.axioms) {
+        if (isForbiddenKernelAxiom(ax))
+          return Result.fail(
+            parseErr(
+              "unexpected-axiom",
+              `Definition ${def.name} depends on forbidden axiom ${ax}`
+            )
+          );
+        if (!STD_AX.has(ax) && !extraAx.has(ax)) badAxioms.add(ax);
+      }
+      defs.set(def.name, {
+        ...def,
+        axioms: sortUnique(def.axioms),
+        references: sortUnique(def.references),
+      });
+      continue;
+    }
+    return Result.fail(
+      parseErr("spoofing", "Unexpected inspector output line")
+    );
+  }
+  if (seenMods.size !== closureSet.size)
+    return Result.fail(parseErr("spoofing", "Module closure mismatch"));
+  if (rawThms.length === 0)
+    return Result.fail(
+      parseErr(
+        "missing-theorem",
+        `No theorems returned for ${input.moduleName}`
+      )
+    );
+  if (input.requestedTheorems !== undefined) {
+    for (const reqName of input.requestedTheorems) {
+      if (!seenThms.has(reqName))
+        return Result.fail(
+          parseErr(
+            "missing-theorem",
+            `Requested theorem ${reqName} missing from inspector output`
+          )
+        );
+    }
+  }
+  if (badAxioms.size > 0)
+    return Result.fail(
+      parseErr(
+        "unexpected-axiom",
+        `Unexpected Lean axioms: ${Arr.join(Arr.sort([...badAxioms], Order.String), ", ")}`
+      )
+    );
+  if (defs.size > MAX_STATEMENT_CLOSURE_CONSTS)
+    return Result.fail(
+      parseErr(
+        "budget-exceeded",
+        `Statement transitive closure exceeds ${String(MAX_STATEMENT_CLOSURE_CONSTS)} constants`
+      )
+    );
+  const theorems: Array<InspectedTheoremStatement> = [];
+  for (const thm of Arr.sortWith(rawThms, (t) => t.name, Order.String)) {
+    const closureRes = computeClosureForTheorem(thm.directReferences, defs);
+    if (Result.isFailure(closureRes)) return Result.fail(closureRes.failure);
+    const closureDefs = closureRes.success;
+    const statementHash = computeStatementHash({
+      name: thm.name,
+      levelParams: thm.levelParams,
+      rawType: thm.rawType,
+    });
+    const transitiveClosureHash = computeTransitiveClosureHash({
+      toolchain: input.toolchain,
+      name: thm.name,
+      levelParams: thm.levelParams,
+      rawType: thm.rawType,
+      axioms: thm.axioms,
+      definitions: closureDefs,
+    });
+    theorems.push({
+      name: thm.name,
+      module: thm.module,
+      levelParams: [...thm.levelParams],
+      elaboratedType: thm.elaboratedType,
+      rawType: thm.rawType,
+      statementHash,
+      transitiveClosureHash,
+      axioms: [...thm.axioms],
+      directReferences: [...thm.directReferences],
+      closureNames: Arr.map(closureDefs, (d) => d.name),
+    });
+  }
+  const closure = Arr.sortWith([...defs.values()], (d) => d.name, Order.String);
+  const reportDigest = computeStatementReportDigest({
+    moduleName: input.moduleName,
+    specHash: input.specHash,
+    toolchain: input.toolchain,
+    theorems,
+    closure,
+  });
+  return Result.succeed({
+    schemaVersion: STATEMENT_INSPECT_SCHEMA_VERSION,
+    moduleName: input.moduleName,
+    specHash: input.specHash,
+    toolchain: input.toolchain,
+    backend: "lean4",
+    zeroCache: true,
+    cacheBypassed: true,
+    cacheHits: 0,
+    sandbox: input.sandbox,
+    memGuard: input.memGuard,
+    theorems,
+    closure,
+    reportDigest,
+  });
+};
+
+export const formatStatementInspectReport = (
+  report: StatementInspectReport
+): string => {
+  const lines: Array<string> = [
+    `verify --show: ${report.moduleName} (${String(report.theorems.length)} theorem${report.theorems.length === 1 ? "" : "s"}, ${String(report.closure.length)} closure defs)`,
+    `  toolchain: ${report.toolchain} | sandbox: ${report.sandbox} | mem: ${report.memGuard}`,
+    `  cacheBypassed: true | cacheHits: 0 | zeroCache: true`,
+    `  specHash: ${report.specHash}`,
+    `  reportDigest: ${report.reportDigest}`,
+  ];
+  for (const thm of report.theorems) {
+    const axText =
+      thm.axioms.length === 0 ? "none" : Arr.join(thm.axioms, ", ");
+    lines.push(
+      ``,
+      `theorem ${thm.name}`,
+      `  statementHash: ${thm.statementHash}`,
+      `  transitiveClosureHash: ${thm.transitiveClosureHash}`,
+      `  axioms: ${axText}`,
+      `  elaboratedType: ${thm.elaboratedType}`,
+      `  closure (${String(thm.closureNames.length)}): ${thm.closureNames.length === 0 ? "none" : Arr.join(thm.closureNames, ", ")}`
+    );
+  }
+  const localDefs = Arr.filter(
+    report.closure,
+    (d) => d.module === report.moduleName
+  );
+  const importedDefs = Arr.filter(
+    report.closure,
+    (d) => d.module !== report.moduleName
+  );
+  if (localDefs.length > 0) {
+    lines.push(``, `local closure definitions (${String(localDefs.length)}):`);
+    for (const d of localDefs) {
+      lines.push(`  ${d.kind} ${d.name} : ${d.elaboratedType}`);
+      if (d.elaboratedValue !== null) lines.push(`    := ${d.elaboratedValue}`);
+    }
+  }
+  if (importedDefs.length > 0) {
+    lines.push(
+      ``,
+      `imported closure definitions (${String(importedDefs.length)}):`
+    );
+    for (const d of importedDefs) {
+      lines.push(`  ${d.kind} ${d.name} (${d.module}) : ${d.elaboratedType}`);
+      if (d.elaboratedValue !== null) lines.push(`    := ${d.elaboratedValue}`);
+    }
+  }
+  return Arr.join(lines, "\n");
+};
