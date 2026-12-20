@@ -1,0 +1,32 @@
+{
+  "extends": "@milkenjoyer/lint/tsconfig.base.json",
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "types": ["node", "vite/client"],
+    "paths": {
+      "@proofseam/contract": ["./packages/contract/src/index.ts"],
+      "@proofseam/contract/*": ["./packages/contract/src/*.ts"],
+      "@proofseam/verifier": ["./packages/verifier/src/index.ts"],
+      "@proofseam/verifier/*": ["./packages/verifier/src/*.ts"],
+      "@proofseam/realize": ["./packages/realize/src/index.ts"],
+      "@proofseam/realize/*": ["./packages/realize/src/*.ts"],
+      "@proofseam/witness": ["./packages/witness/src/index.ts"],
+      "@proofseam/witness/*": ["./packages/witness/src/*.ts"],
+      "@proofseam/cli": ["./packages/cli/src/index.ts"],
+      "@proofseam/cli/*": ["./packages/cli/src/*.ts"]
+    }
+  },
+  "include": [
+    "vite.config.ts",
+    "lint/**/*.ts",
+    "tests/**/*.ts",
+    "packages/*/src/**/*.ts",
+    "packages/*/test/**/*.ts"
+  ]
+}

@@ -1,0 +1,167 @@
+name: aeneas-main
+run-name: "${{ github.event_name == 'schedule' && format('aeneas main schedule at {0}', github.sha) || format('aeneas main dispatch at {0}', github.sha) }}"
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: "17 6 * * *"
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  aeneas:
+    name: Aeneas and Charon heavy checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - name: Restrict automated runs to main
+        if: github.ref != 'refs/heads/main'
+        run: echo "::error::aeneas-main is only allowed on refs/heads/main" && exit 1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          fetch-tags: false
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
+        with:
+          node-version-file: .node-version
+          run-install: |
+            args: ["--frozen-lockfile"]
+      - name: Set Aeneas cache path
+        run: echo "PROOFSEAM_AENEAS_CACHE=$HOME/.cache/aeneas" >> "$GITHUB_ENV"
+      - name: Cache Charon and Aeneas
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/aeneas
+          key: aeneas-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain') }}-${{ hashFiles('.github/workflows/aeneas-main.yml') }}
+          restore-keys: |
+            aeneas-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain') }}-
+      - name: Cache Lean build artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: lean/.lake/build
+          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml') }}-${{ hashFiles('lean/**/*.lean') }}
+          restore-keys: |
+            lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml') }}-
+      - name: Cache Cargo and mold
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/proofseam/mold
+            ~/.cargo/bin/cargo-deny
+            ~/.cargo/bin/cargo-machete
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}-
+            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Install pinned Lean toolchain
+        run: |
+          set -euo pipefail
+          elan_home="${ELAN_HOME:-$HOME/.elan}"
+          if [ ! -x "$elan_home/bin/elan" ]; then
+            case "$(uname -s)-$(uname -m)" in
+              Linux-x86_64) triple=x86_64-unknown-linux-gnu; sha=0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2 ;;
+              Linux-aarch64) triple=aarch64-unknown-linux-gnu; sha=45cde3006f82f98804c94cf2ca4949d117060a5f3cc8afa62f523759947ee21f ;;
+              *) echo "Unsupported platform" >&2; exit 1 ;;
+            esac
+            tmp="$(mktemp -d)"
+            trap 'rm -rf "$tmp"' EXIT
+            curl -fsSL --retry 3 "https://github.com/leanprover/elan/releases/download/v4.4.0/elan-${triple}.tar.gz" -o "$tmp/elan.tar.gz"
+            echo "${sha}  $tmp/elan.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp/elan.tar.gz" -C "$tmp"
+            "$tmp/elan-init" -y --default-toolchain none --no-modify-path
+          fi
+          tc="$(tr -d '[:space:]' < lean/lean-toolchain)"
+          if ! "$elan_home/bin/elan" toolchain list | grep -Fxq "$tc"; then
+            "$elan_home/bin/elan" toolchain install "$tc"
+          fi
+          echo "$elan_home/bin" >> "$GITHUB_PATH"
+      - name: Install pinned Rust toolchain and Charon/Aeneas with Lean backend
+        run: |
+          set -euo pipefail
+          cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+          elan_home="${ELAN_HOME:-$HOME/.elan}"
+          mkdir -p "$cargo_bin"
+          tc="$(grep -E '^\s*channel\s*=' rust-toolchain.toml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          rustup toolchain install "$tc" --profile minimal --no-self-update --component rustfmt --component clippy --target wasm32-unknown-unknown
+          charon_rust="nightly-2026-11-25"
+          aeneas_ver="nightly-2026.12.13-b89ab1e"
+          charon_ver="nightly-2026.12.12"
+          rustup toolchain install "$charon_rust" --profile minimal --no-self-update --component rustc-dev --component llvm-tools --component rust-src
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64)
+              platform="linux-x64"
+              aeneas_file=aeneas-linux-x86_64.tar.gz
+              aeneas_sha=d661466249327c371c45b4f3e07acccc9e0df3242091f0b9a3576579726bf0f9
+              charon_file=charon-linux-x86_64.tar.gz
+              charon_sha=95887be1ad367ccac379b9e774e57f0e62bab6448909c87b4857997fc198ce0d
+              ;;
+            Linux-aarch64)
+              platform="linux-arm64"
+              aeneas_file=aeneas-linux-aarch64.tar.gz
+              aeneas_sha=ca7bb36244439fab3c9d2c04c80c027dd11dfb86756f2e9f8bfc93cb1a89c299
+              charon_file=charon-linux-aarch64.tar.gz
+              charon_sha=fae034e458c81e16c80c9935a164c5e55f60cfcf7a1347859a5c51a621e58669
+              ;;
+            *) echo "Unsupported platform" >&2; exit 1 ;;
+          esac
+          lean_tc="$(tr -d '[:space:]' < lean/lean-toolchain)"
+          cache_root="$HOME/.cache/aeneas"
+          install_dir="$cache_root/v1"
+          bin_dir="$install_dir/bin"
+          lean_dir="$install_dir/lake-packages/default/aeneas/backends/lean"
+          stamp_file="$install_dir/.proofseam-provision.json"
+          expected_stamp="{\"aeneas\":\"${aeneas_ver}\",\"charon\":\"${charon_ver}\",\"charonRust\":\"${charon_rust}\",\"lean\":\"${lean_tc}\",\"platform\":\"${platform}\"}"
+          if [ ! -f "$stamp_file" ] || [ "$(tr -d '\n' < "$stamp_file")" != "$expected_stamp" ] || [ ! -x "$bin_dir/charon" ] || [ ! -x "$bin_dir/charon-driver" ] || [ ! -x "$bin_dir/aeneas" ] || [ ! -f "$lean_dir/.lake/build/lib/lean/Aeneas.olean" ]; then
+            tmp="$(mktemp -d)"
+            trap 'rm -rf "$tmp"' EXIT
+            mkdir -p "$tmp/aeneas" "$tmp/charon" "$install_dir"
+            curl -fsSL --retry 3 "https://github.com/AeneasVerif/charon/releases/download/${charon_ver}/${charon_file}" -o "$tmp/charon.tar.gz"
+            echo "${charon_sha}  $tmp/charon.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp/charon.tar.gz" -C "$tmp/charon"
+            curl -fsSL --retry 3 "https://github.com/AeneasVerif/aeneas/releases/download/${aeneas_ver}/${aeneas_file}" -o "$tmp/aeneas.tar.gz"
+            echo "${aeneas_sha}  $tmp/aeneas.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp/aeneas.tar.gz" -C "$tmp/aeneas"
+            rm -rf "$bin_dir" "$install_dir/lake-packages"
+            mkdir -p "$bin_dir" "$(dirname "$lean_dir")"
+            mv "$tmp/aeneas/aeneas" "$bin_dir/aeneas"
+            if [ -d "$tmp/aeneas/libs" ]; then mv "$tmp/aeneas/libs" "$bin_dir/libs"; fi
+            for f in charon charon-driver rust-toolchain; do mv "$tmp/charon/$f" "$bin_dir/$f"; done
+            mv "$tmp/aeneas/backends/lean" "$lean_dir"
+            bundled_rust="$(grep -E '^channel\s*=' "$bin_dir/rust-toolchain" | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+            if [ "$bundled_rust" != "$charon_rust" ]; then
+              echo "Charon bundles Rust $bundled_rust, expected $charon_rust" >&2
+              exit 1
+            fi
+            (
+              cd "$lean_dir"
+              ELAN_TOOLCHAIN="$lean_tc" GIT_TERMINAL_PROMPT=0 "$elan_home/bin/lake" exe cache get
+              bundled_lean="$(tr -d '[:space:]' < "$lean_dir/lean-toolchain")"
+              if [ ! -f "$lean_dir/.lake/build/lib/lean/Aeneas.olean" ] || [ "$bundled_lean" != "$lean_tc" ]; then
+                ELAN_TOOLCHAIN="$lean_tc" GIT_TERMINAL_PROMPT=0 "$elan_home/bin/lake" build
+              fi
+            )
+            test -f "$lean_dir/.lake/build/lib/lean/Aeneas.olean"
+            printf '%s\n' "$expected_stamp" > "$stamp_file"
+          fi
+          echo "$cargo_bin" >> "$GITHUB_PATH"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+      - name: Prebuild Lean workspace
+        working-directory: lean
+        env:
+          LEAN_NUM_THREADS: "4"
+        run: lake build --wfail
+      - name: Run Aeneas and SDF checks
+        env:
+          VITEST_FS_MODULE_CACHE_PATH: ${{ runner.temp }}/vitest-aeneas-main-${{ github.run_id }}-${{ github.run_attempt }}
+        run: vp test run --project integration-realize-rust --project integration-sdf --maxWorkers=2

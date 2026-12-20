@@ -1,0 +1,16 @@
+{
+  "workspaces": {
+    ".": {
+      "project": ["tests/**/*.ts", "lint/**/*.ts", "*.ts"],
+      "ignoreBinaries": ["lake"],
+      "ignoreDependencies": ["@milkenjoyer/standard", "effect-oxlint"]
+    },
+    "packages/*": {
+      "project": ["src/**/*.ts!", "test/**/*.ts"]
+    },
+    "packages/realize": {
+      "project": ["src/**/*.ts!", "test/**/*.ts"],
+      "ignoreDependencies": ["tree-sitter-rust"]
+    }
+  }
+}

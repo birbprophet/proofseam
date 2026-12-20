@@ -1,0 +1,163 @@
+{
+  "name": "proofseam",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Catch silent spec drift and weakened guarantees in Lean 4, Rust, and TypeScript.",
+  "workspaces": {
+    "packages": [
+      "packages/*"
+    ],
+    "catalog": {
+      "@effect/platform-node": "4.2.1",
+      "@effect/tsgo": "0.76.2",
+      "@effect/vitest": "4.2.1",
+      "@milkenjoyer/ci-runtime": "0.13.0",
+      "@milkenjoyer/formal": "0.12.0",
+      "@milkenjoyer/lint": "0.14.0",
+      "@milkenjoyer/standard": "0.18.0",
+      "@milkenjoyer/toolchain": "0.71.0",
+      "@types/bun": "1.4.5",
+      "@types/node": "26.6.6",
+      "effect": "4.2.1",
+      "fast-check": "5.0.1",
+      "oxc-parser": "0.161.0",
+      "typescript": "7.0.2",
+      "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
+      "vite-plus": "1.9.0",
+      "vitest": "5.1.2"
+    }
+  },
+  "type": "module",
+  "scripts": {
+    "prepare": "vp config --no-agent && effect-tsgo patch --oxlint --tsrs",
+    "ready": "vp exec toolchain ready",
+    "semguard:check": "semguard check --no-server"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/tsgo": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@milkenjoyer/ci-runtime": "catalog:",
+    "@milkenjoyer/formal": "catalog:",
+    "@milkenjoyer/lint": "catalog:",
+    "@milkenjoyer/standard": "catalog:",
+    "@milkenjoyer/toolchain": "catalog:",
+    "@proofseam/realize": "workspace:*",
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
+    "effect": "catalog:",
+    "effect-oxlint": "0.5.1",
+    "knip": "6.53.0",
+    "oxc-parser": "catalog:",
+    "semguard": "0.11.0",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vite-plus": "catalog:",
+    "vitest": "catalog:"
+  },
+  "overrides": {
+    "@effect/platform-bun": "4.2.1",
+    "@effect/platform-node": "4.2.1",
+    "effect": "4.2.1",
+    "effect-oxlint": "0.5.1"
+  },
+  "standard": {
+    "architecture": {
+      "contexts": {
+        "cli": {
+          "dependsOn": [
+            "contract",
+            "realize",
+            "verifier",
+            "witness"
+          ],
+          "packages": [
+            "@proofseam/cli"
+          ]
+        },
+        "contract": {
+          "packages": [
+            "@proofseam/contract"
+          ]
+        },
+        "realize": {
+          "dependsOn": [
+            "contract"
+          ],
+          "packages": [
+            "@proofseam/realize"
+          ]
+        },
+        "verifier": {
+          "dependsOn": [
+            "contract"
+          ],
+          "packages": [
+            "@proofseam/verifier"
+          ]
+        },
+        "witness": {
+          "dependsOn": [
+            "contract"
+          ],
+          "packages": [
+            "@proofseam/witness"
+          ]
+        }
+      },
+      "layers": [
+        [
+          "@proofseam/contract"
+        ],
+        [
+          "@proofseam/verifier",
+          "@proofseam/realize",
+          "@proofseam/witness"
+        ],
+        [
+          "@proofseam/cli"
+        ]
+      ]
+    },
+    "exempt": {
+      "ci-hygiene": {
+        "files": [
+          ".github/workflows/aeneas-main.yml",
+          ".github/workflows/ready.yml",
+          ".github/workflows/release.yml"
+        ],
+        "reason": "Public OSS repository runs CI and OIDC npm releases on GitHub-hosted ubuntu-latest runners."
+      },
+      "deny-list": {
+        "files": [
+          ".claude/settings.json"
+        ],
+        "reason": "Repository does not commit editor-specific settings files."
+      },
+      "task-agents": {
+        "files": [
+          "AGENTS.md"
+        ],
+        "reason": "Repository uses standalone contributor instructions in AGENTS.md."
+      },
+      "verifier-wiring": {
+        "files": [
+          "packages/cli/package.json"
+        ],
+        "reason": "Repository verification runs through toolchain.manifest.json."
+      }
+    }
+  },
+  "devEngines": {
+    "packageManager": [
+      {
+        "name": "bun",
+        "version": "1.4.5",
+        "onFail": "download"
+      }
+    ]
+  },
+  "engines": {
+    "node": ">=26.14.0"
+  }
+}

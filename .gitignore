@@ -1,0 +1,12 @@
+node_modules/
+.cache/
+.alchemy/
+.venv/
+**/dist/
+packages/*/LICENSE
+rust/target/
+lean/.lake/
+*.DS_Store
+.env
+.env.*
+.proofseam/

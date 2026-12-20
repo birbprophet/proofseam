@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "lint": {
+    "steps": [
+      { "name": "check", "cmd": "vp", "args": ["check"] },
+      { "name": "no-comments", "cmd": "vp", "args": ["exec", "no-comments"] },
+      { "name": "knip", "cmd": "vp", "args": ["exec", "knip"] }
+    ]
+  },
+  "guard": {
+    "steps": [
+      { "name": "standard", "cmd": "vp", "args": ["exec", "standard"] },
+      { "name": "semguard", "cmd": "vp", "args": ["run", "semguard:check"] },
+      { "name": "guards", "cmd": "vp", "args": ["run", "guard:check"] }
+    ]
+  },
+  "verify": {
+    "steps": [
+      { "name": "formal", "cmd": "vp", "args": ["exec", "formal"] },
+      { "name": "rust-check", "cmd": "vp", "args": ["run", "rust:check"] },
+      { "name": "rust-test", "cmd": "vp", "args": ["run", "rust:test"] },
+      { "name": "lean-check", "cmd": "vp", "args": ["run", "lean:check"] },
+      {
+        "name": "tests",
+        "cmd": "vp",
+        "args": [
+          "test",
+          "run",
+          "--project",
+          "!integration-realize-rust",
+          "--project",
+          "!integration-sdf"
+        ]
+      }
+    ]
+  },
+  "ready": {
+    "steps": [
+      { "name": "lint", "cmd": "vp", "args": ["exec", "toolchain", "lint"] },
+      { "name": "guard", "cmd": "vp", "args": ["exec", "toolchain", "guard"] },
+      { "name": "verify", "cmd": "vp", "args": ["exec", "toolchain", "verify"] }
+    ]
+  }
+}

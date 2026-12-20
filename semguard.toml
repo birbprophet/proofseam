@@ -1,0 +1,9 @@
+[files]
+exclude = []
+
+[rules]
+packs = []
+dir = ".semguard/rules"
+warn = []
+deny = []
+off = []

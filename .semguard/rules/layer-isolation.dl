@@ -1,0 +1,101 @@
+source_file(File) :-
+  ts:file(File),
+  notMatchesRegex(File, "(^|/)tests/|[.]test[.]ts$|[.]fake[.]ts$").
+
+edge(From, To) :-
+  source_file(From),
+  ts:resolved(From, _, To),
+  source_file(To).
+
+reaches(From, To) :-
+  edge(From, To).
+
+reaches(From, To) :-
+  edge(From, Mid),
+  reaches(Mid, To).
+
+edge_line(From, To, Line) :-
+  ts:import(From, _, To, _, Line).
+
+has_import_line(From, To) :-
+  ts:import(From, _, To, _, _).
+
+edge_line(From, To, 1) :-
+  edge(From, To),
+  !has_import_line(From, To).
+
+reaches_via(From, To, To, Line) :-
+  edge(From, To),
+  edge_line(From, To, Line).
+
+reaches_via(From, Hop, To, Line) :-
+  edge(From, Hop),
+  reaches(Hop, To),
+  edge_line(From, Hop, Line).
+
+violation(File, Line, Via, Target, "@proofseam/contract", "packages/verifier/") :-
+  reaches_via(File, Via, Target, Line),
+  startsWith(File, "packages/contract/src/"),
+  startsWith(Target, "packages/verifier/").
+
+violation(File, Line, Via, Target, "@proofseam/contract", "packages/realize/") :-
+  reaches_via(File, Via, Target, Line),
+  startsWith(File, "packages/contract/src/"),
+  startsWith(Target, "packages/realize/").
+
+violation(File, Line, Via, Target, "@proofseam/contract", "packages/witness/") :-
+  reaches_via(File, Via, Target, Line),
+  startsWith(File, "packages/contract/src/"),
+  startsWith(Target, "packages/witness/").
+
+violation(File, Line, Via, Target, "@proofseam/contract", "packages/cli/") :-
+  reaches_via(File, Via, Target, Line),
+  startsWith(File, "packages/contract/src/"),
+  startsWith(Target, "packages/cli/").
+
+violation(File, Line, Via, Target, "@proofseam/verifier", "packages/realize/") :-
+  reaches_via(File, Via, Target, Line),
+  startsWith(File, "packages/verifier/src/"),
+  startsWith(Target, "packages/realize/").
+
+violation(File, Line, Via, Target, "@proofseam/verifier", "packages/witness/") :-
+  reaches_via(File, Via, Target, Line),
+  startsWith(File, "packages/verifier/src/"),
+  startsWith(Target, "packages/witness/").
+
+violation(File, Line, Via, Target, "@proofseam/verifier", "packages/cli/") :-
+  reaches_via(File, Via, Target, Line),
+  startsWith(File, "packages/verifier/src/"),
+  startsWith(Target, "packages/cli/").
+
+violation(File, Line, Via, Target, "@proofseam/realize", "packages/verifier/") :-
+  reaches_via(File, Via, Target, Line),
+  startsWith(File, "packages/realize/src/"),
+  startsWith(Target, "packages/verifier/").
+
+violation(File, Line, Via, Target, "@proofseam/realize", "packages/witness/") :-
+  reaches_via(File, Via, Target, Line),
+  startsWith(File, "packages/realize/src/"),
+  startsWith(Target, "packages/witness/").
+
+violation(File, Line, Via, Target, "@proofseam/realize", "packages/cli/") :-
+  reaches_via(File, Via, Target, Line),
+  startsWith(File, "packages/realize/src/"),
+  startsWith(Target, "packages/cli/").
+
+violation(File, Line, Via, Target, "@proofseam/witness", "packages/verifier/") :-
+  reaches_via(File, Via, Target, Line),
+  startsWith(File, "packages/witness/src/"),
+  startsWith(Target, "packages/verifier/").
+
+violation(File, Line, Via, Target, "@proofseam/witness", "packages/realize/") :-
+  reaches_via(File, Via, Target, Line),
+  startsWith(File, "packages/witness/src/"),
+  startsWith(Target, "packages/realize/").
+
+violation(File, Line, Via, Target, "@proofseam/witness", "packages/cli/") :-
+  reaches_via(File, Via, Target, Line),
+  startsWith(File, "packages/witness/src/"),
+  startsWith(Target, "packages/cli/").
+
+violation(File, Line, Via, Target, FromLayer, ToLayer)

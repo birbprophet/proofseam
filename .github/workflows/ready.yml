@@ -1,0 +1,265 @@
+name: ready
+run-name: "ready (${{ github.event_name }}) at ${{ github.event.pull_request.head.sha || github.sha }}"
+on:
+  pull_request: {}
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  static:
+    name: static
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          fetch-tags: false
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
+        with:
+          node-version-file: .node-version
+          run-install: |
+            args: ["--frozen-lockfile"]
+      - name: Lint phase
+        run: vp exec toolchain lint
+      - name: Semguard layer isolation
+        run: vp run semguard:check
+      - name: Guard phase
+        run: vp exec toolchain guard
+  shards:
+    name: shard (${{ matrix.shard.id }})
+    needs: [static]
+    if: needs.static.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: true
+      matrix:
+        shard:
+          - id: formal
+            formal: true
+          - id: lean-rust
+            lean: true
+            rust: true
+          - id: packages
+            lean: true
+            test_args: --project packages --project integration-realize --project integration-cli
+          - id: witness-1
+            lean: true
+            test_args: --project integration-witness --shard=1/2
+          - id: witness-2
+            lean: true
+            test_args: --project integration-witness --shard=2/2
+          - id: verifier-1
+            lean: true
+            test_args: --project integration-verifier --shard=1/2 --maxWorkers=1
+          - id: verifier-2
+            lean: true
+            test_args: --project integration-verifier --shard=2/2 --maxWorkers=1
+    env:
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          fetch-tags: false
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
+        with:
+          node-version-file: .node-version
+          run-install: |
+            args: ["--frozen-lockfile"]
+      - name: Cache Lean build artifacts
+        if: matrix.shard.id == 'lean-rust'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: lean/.lake/build
+          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml') }}-${{ hashFiles('lean/**/*.lean') }}
+          restore-keys: |
+            lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml') }}-
+      - name: Restore Lean build cache
+        if: matrix.shard.lean == true && matrix.shard.id != 'lean-rust'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: lean/.lake/build
+          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml') }}-${{ hashFiles('lean/**/*.lean') }}
+          restore-keys: |
+            lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml') }}-
+      - name: Cache Cargo and mold
+        if: matrix.shard.rust == true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/proofseam/mold
+            ~/.cargo/bin/cargo-deny
+            ~/.cargo/bin/cargo-machete
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}-
+            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Install pinned Lean toolchain
+        if: matrix.shard.lean == true
+        run: |
+          set -euo pipefail
+          elan_home="${ELAN_HOME:-$HOME/.elan}"
+          if [ ! -x "$elan_home/bin/elan" ]; then
+            case "$(uname -s)-$(uname -m)" in
+              Linux-x86_64) triple=x86_64-unknown-linux-gnu; sha=0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2 ;;
+              Linux-aarch64) triple=aarch64-unknown-linux-gnu; sha=45cde3006f82f98804c94cf2ca4949d117060a5f3cc8afa62f523759947ee21f ;;
+              Darwin-arm64) triple=aarch64-apple-darwin; sha=27af24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87 ;;
+              Darwin-x86_64) triple=x86_64-apple-darwin; sha=a5123096d662216ceaf69d68d6bbabb118c024d20d270bf0d639a830dd4ff97e ;;
+              *) echo "Unsupported platform" >&2; exit 1 ;;
+            esac
+            tmp="$(mktemp -d)"
+            trap 'rm -rf "$tmp"' EXIT
+            curl -fsSL --retry 3 "https://github.com/leanprover/elan/releases/download/v4.4.0/elan-${triple}.tar.gz" -o "$tmp/elan.tar.gz"
+            echo "${sha}  $tmp/elan.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp/elan.tar.gz" -C "$tmp"
+            "$tmp/elan-init" -y --default-toolchain none --no-modify-path
+          fi
+          tc="$(tr -d '[:space:]' < lean/lean-toolchain)"
+          if ! "$elan_home/bin/elan" toolchain list | grep -Fxq "$tc"; then
+            "$elan_home/bin/elan" toolchain install "$tc"
+          fi
+          echo "$elan_home/bin" >> "$GITHUB_PATH"
+      - name: Install pinned Rust toolchain and tools
+        if: matrix.shard.rust == true
+        run: |
+          set -euo pipefail
+          cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+          mkdir -p "$cargo_bin"
+          tc="$(grep -E '^\s*channel\s*=' rust-toolchain.toml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          rustup toolchain install "$tc" --profile minimal --no-self-update --component rustfmt --component clippy --target wasm32-unknown-unknown
+          if [ "$(uname -s)" = "Linux" ]; then
+            case "$(uname -m)" in
+              x86_64)
+                deny_sha=9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f
+                machete_sha=48200087f54c55aabcd4db4af1e25742b49846c02a1b1bfa134711945b35b2e9
+                mold_sha=4c999e19ffa31afa5aa429c679b665d5e2ca5a6b6832ad4b79668e8dcf3d8ec1
+                rust_triple=x86_64-unknown-linux-musl
+                mold_triple=x86_64-linux
+                ;;
+              aarch64)
+                mold_sha=c799b9ccae8728793da2186718fbe53b76400a9da396184fac0c64aa3298ec37
+                rust_triple=""
+                mold_triple=aarch64-linux
+                ;;
+              *) echo "Unsupported arch" >&2; exit 1 ;;
+            esac
+            tmp="$(mktemp -d)"
+            trap 'rm -rf "$tmp"' EXIT
+            if [ -n "$rust_triple" ] && [ ! -x "$cargo_bin/cargo-deny" ]; then
+              curl -fsSL --retry 3 "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-${rust_triple}.tar.gz" -o "$tmp/deny.tar.gz"
+              echo "${deny_sha}  $tmp/deny.tar.gz" | sha256sum -c -
+              tar -xzf "$tmp/deny.tar.gz" -C "$cargo_bin" --strip-components=1 "cargo-deny-0.20.2-${rust_triple}/cargo-deny"
+            fi
+            if [ -n "$rust_triple" ] && [ ! -x "$cargo_bin/cargo-machete" ]; then
+              curl -fsSL --retry 3 "https://github.com/bnjbvr/cargo-machete/releases/download/v0.9.2/cargo-machete-v0.9.2-${rust_triple}.tar.gz" -o "$tmp/machete.tar.gz"
+              echo "${machete_sha}  $tmp/machete.tar.gz" | sha256sum -c -
+              tar -xzf "$tmp/machete.tar.gz" -C "$cargo_bin" --strip-components=1 "cargo-machete-v0.9.2-${rust_triple}/cargo-machete"
+            fi
+            mold_dir="$HOME/.cache/proofseam/mold/2.40.4"
+            if [ ! -x "$mold_dir/bin/mold" ]; then
+              mkdir -p "$mold_dir"
+              curl -fsSL --retry 3 "https://github.com/rui314/mold/releases/download/v2.40.4/mold-2.40.4-${mold_triple}.tar.gz" -o "$tmp/mold.tar.gz"
+              echo "${mold_sha}  $tmp/mold.tar.gz" | sha256sum -c -
+              tar -xzf "$tmp/mold.tar.gz" -C "$mold_dir" --strip-components=1
+            fi
+            echo "$mold_dir/bin" >> "$GITHUB_PATH"
+            echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+          fi
+          echo "$cargo_bin" >> "$GITHUB_PATH"
+      - name: Prebuild Lean workspace
+        if: matrix.shard.lean == true
+        working-directory: lean
+        env:
+          LEAN_NUM_THREADS: "4"
+        run: lake build --wfail proofseam Assay
+      - name: Check formal models
+        if: matrix.shard.formal == true
+        run: |
+          set -euo pipefail
+          base="$(git merge-base "$BASE" HEAD 2>/dev/null || true)"
+          if [ -z "$base" ]; then
+            vp exec formal
+            exit 0
+          fi
+          diff_out="$(mktemp)"
+          trap 'rm -f "$diff_out"' EXIT
+          if ! git diff --name-only --no-renames -z "$base" HEAD > "$diff_out"; then
+            vp exec formal
+            exit 0
+          fi
+          args=()
+          use_full=0
+          while IFS= read -r -d '' file; do
+            [ -z "$file" ] && continue
+            lower="$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')"
+            case "$lower" in
+              formal|formal/*|specs.json)
+                use_full=1
+                ;;
+            esac
+            args+=(--changed "$file")
+          done < "$diff_out"
+          if [ "$use_full" -eq 1 ] || [ "${#args[@]}" -eq 0 ]; then
+            vp exec formal
+          else
+            vp exec formal "${args[@]}"
+          fi
+      - name: Check Lean and Rust
+        if: matrix.shard.id == 'lean-rust'
+        env:
+          PROOFSEAM_LEAN_PREBUILT: "1"
+        run: |
+          set -euo pipefail
+          vp run lean:check
+          vp run rust:check
+          vp run rust:test
+          vp test run --project integration-sdf
+      - name: Run shard tests
+        if: matrix.shard.test_args
+        env:
+          VITEST_FS_MODULE_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard.id }}
+        run: vp test run ${{ matrix.shard.test_args }} --reporter=default --reporter=github-actions
+  ready:
+    name: ready
+    needs: [static, shards]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    defaults: { run: { shell: bash } }
+    steps:
+      - name: Confirm all required checks passed
+        env:
+          STATIC_RESULT: ${{ needs.static.result }}
+          SHARDS_RESULT: ${{ needs.shards.result }}
+        run: |
+          set -euo pipefail
+          if [ "$STATIC_RESULT" != "success" ] || [ "$SHARDS_RESULT" != "success" ]; then
+            echo "::error::static=$STATIC_RESULT shards=$SHARDS_RESULT" >&2
+            exit 1
+          fi

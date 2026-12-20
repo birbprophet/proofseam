@@ -1,0 +1,242 @@
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "@effect/vitest";
+import * as Arr from "effect/Array";
+import * as Str from "effect/String";
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const LEAN_DIR = join(ROOT, "lean");
+const I64_MIN = -(1n << 63n);
+const I64_MAX = (1n << 63n) - 1n;
+const U64_MAX = (1n << 64n) - 1n;
+
+const I64_EDGES: ReadonlyArray<bigint> = [
+  I64_MIN,
+  I64_MIN + 1n,
+  ...Arr.map(
+    Str.split(" ")(
+      "-3037000500 -3037000499 -1000000 -1 0 1 1000000 3037000499 3037000500"
+    ),
+    BigInt
+  ),
+  I64_MAX - 1n,
+  I64_MAX,
+];
+
+const U64_EDGES: ReadonlyArray<bigint> = [
+  ...Arr.map(Str.split(" ")("0 1 3 4 15 16 4294967295 4294967296"), BigInt),
+  U64_MAX - 1n,
+  U64_MAX,
+];
+
+const nextRng = (s: { v: bigint }): bigint => {
+  let x = s.v;
+  x ^= (x << 13n) & U64_MAX;
+  x ^= x >> 7n;
+  x ^= (x << 17n) & U64_MAX;
+  s.v = x;
+  return x;
+};
+
+const rngI = (s: { v: bigint }, full: boolean): bigint => {
+  const u = nextRng(s);
+  if (!full) return (u % 2_000_001n) - 1_000_000n;
+  return u >= 1n << 63n ? u - (1n << 64n) : u;
+};
+
+const rngU = (s: { v: bigint }, full: boolean): bigint =>
+  full ? nextRng(s) : nextRng(s) % 1_000_000n;
+
+const buildSdfVectors = (): ReadonlyArray<string> => {
+  const rng = { v: 0x9e37_79b9_7f4a_7c15n };
+  const out: Array<string> = [
+    "nsq 2479700524 2479700524 2479700524",
+    "nsq 2479700525 2479700525 2479700525",
+    "sph 3 -4 12 9223372036854775821",
+    "sph 3 -4 12 9223372036854775822",
+    "sphsq 3037000500 0 0 3037000500",
+    `box ${String(I64_MIN)} 0 0 ${String(I64_MAX)} 0 0`,
+    "box 5 -6 2 2 2 2",
+    "box 1 1 1 2 3 4",
+    `plane ${String(I64_MAX)} 0 0 2 0 0 0`,
+    `plane ${String(I64_MIN)} 0 0 -1 0 0 0`,
+    "plane 2 3 4 0 1 0 -1",
+    `sun ${String(I64_MIN)} ${String(I64_MIN)} 8`,
+    `sun ${String(I64_MIN)} ${String(I64_MAX)} ${String(I64_MAX)}`,
+    "sun 10 14 16",
+    "sun 10 10 -4",
+    "sun 10 20 8",
+  ];
+  for (const x of I64_EDGES) {
+    const nx = -x === 1n << 63n ? I64_MIN : -x;
+    out.push(
+      `abs ${String(x)}`,
+      `neg ${String(x)} ${String(nx)} 0`,
+      `nsq ${String(x)} 0 0`,
+      `tr ${String(x)} 0 0 1 -1 ${String(x)}`,
+      `sub 0 ${String(x)}`,
+      `un ${String(x)} ${String(I64_MAX)}`,
+      `in ${String(x)} ${String(I64_MIN)}`
+    );
+  }
+  for (const n of U64_EDGES) {
+    out.push(
+      `isqrt ${String(n)}`,
+      `sphsq 3 -4 12 ${String(n)}`,
+      `sph 3 -4 12 ${String(n)}`
+    );
+  }
+  for (let i = 0; i < 20; i += 1) {
+    const f = i % 2 === 1;
+    const a = rngI(rng, f);
+    const b = rngI(rng, f);
+    const c = rngI(rng, f);
+    const d = rngI(rng, f);
+    const e = rngI(rng, f);
+    const g = rngI(rng, f);
+    const h = rngI(rng, f);
+    const r = rngU(rng, f);
+    out.push(
+      `abs ${String(a)}`,
+      `neg ${String(a)} ${String(b)} ${String(c)}`,
+      `tr ${String(a)} ${String(b)} ${String(c)} ${String(d)} ${String(e)} ${String(g)}`,
+      `isqrt ${String(r)}`,
+      `nsq ${String(a)} ${String(b)} ${String(c)}`,
+      `sphsq ${String(a)} ${String(b)} ${String(c)} ${String(r)}`,
+      `sph ${String(a)} ${String(b)} ${String(c)} ${String(r)}`,
+      `box ${String(a)} ${String(b)} ${String(c)} ${String(d)} ${String(e)} ${String(g)}`,
+      `plane ${String(a)} ${String(b)} ${String(c)} ${String(d)} ${String(e)} ${String(g)} ${String(h)}`,
+      `un ${String(a)} ${String(b)}`,
+      `in ${String(a)} ${String(b)}`,
+      `sub ${String(a)} ${String(b)}`,
+      `sun ${String(a)} ${String(b)} ${String(c)}`
+    );
+  }
+  return out;
+};
+
+const runCmd = (
+  cmd: string,
+  args: ReadonlyArray<string>,
+  opts: { cwd: string; env?: NodeJS.ProcessEnv; input?: string }
+): string => {
+  const res = spawnSync(cmd, [...args], { encoding: "utf8", ...opts });
+  if (res.error) throw res.error;
+  if (res.status !== 0) {
+    throw new Error(
+      `${cmd} failed (${String(res.status)}): ${res.stderr}${res.stdout}`
+    );
+  }
+  return res.stdout;
+};
+
+const leanEnv = (): NodeJS.ProcessEnv => ({
+  ...process.env,
+  ELAN_TOOLCHAIN: Str.trim(
+    fs.readFileSync(join(LEAN_DIR, "lean-toolchain"), "utf8")
+  ),
+  PATH: `${join(process.env["ELAN_HOME"] ?? join(homedir(), ".elan"), "bin")}${delimiter}${process.env["PATH"] ?? ""}`,
+});
+
+const leanEval = (vectors: ReadonlyArray<string>): string => {
+  const p = (s: string): string => (Str.startsWith("-")(s) ? `(${s})` : s);
+  const v = (a: ReadonlyArray<string>, i: number): string =>
+    `⟨${p(a[i] ?? "0")}, ${p(a[i + 1] ?? "0")}, ${p(a[i + 2] ?? "0")}⟩`;
+  const body = Arr.map(vectors, (line) => {
+    const [op, ...a] = Str.split(" ")(line);
+    const expr = new Map<string, string>([
+      ["abs", `fI (checkedAbs ${p(a[0] ?? "0")})`],
+      ["neg", `fV (checkedNeg ${v(a, 0)})`],
+      ["tr", `fV (checkedTranslate ${v(a, 0)} ${v(a, 3)})`],
+      ["isqrt", `s!"{isqrt ${a[0] ?? "0"}}"`],
+      ["nsq", `fN (checkedNormSq ${v(a, 0)})`],
+      ["sphsq", `fI (checkedSdSphereSq ${v(a, 0)} ${a[3] ?? "0"})`],
+      ["sph", `fI (checkedSdSphere ${v(a, 0)} ${a[3] ?? "0"})`],
+      ["box", `fI (checkedSdBox ${v(a, 0)} ${v(a, 3)})`],
+      ["plane", `fI (checkedSdPlane ${v(a, 0)} ${v(a, 3)} ${p(a[6] ?? "0")})`],
+      ["un", `s!"{opUnion ${p(a[0] ?? "0")} ${p(a[1] ?? "0")}}"`],
+      ["in", `s!"{opIntersect ${p(a[0] ?? "0")} ${p(a[1] ?? "0")}}"`],
+      ["sub", `fI (checkedOpSubtract ${p(a[0] ?? "0")} ${p(a[1] ?? "0")})`],
+      [
+        "sun",
+        `fI (checkedOpSmoothUnionApprox ${p(a[0] ?? "0")} ${p(a[1] ?? "0")} ${p(a[2] ?? "0")})`,
+      ],
+    ]);
+    const e = expr.get(op);
+    if (e === undefined) throw new Error(`unknown sdf op: ${op}`);
+    return e;
+  });
+  return Arr.join(
+    [
+      "import proofseam.sdf",
+      "open Proofseam.Sdf",
+      'def fI : Option Int → String | none => "none" | some n => s!"some {n}"',
+      'def fN : Option Nat → String | none => "none" | some n => s!"some {n}"',
+      'def fV : Option Vec3 → String | none => "none" | some p => s!"some {p.x} {p.y} {p.z}"',
+      `#eval (#[${Arr.join(body, ",\n")}] : Array String).forM IO.println`,
+    ],
+    "\n"
+  );
+};
+
+describe("SDF Rust-Lean mechanical equivalence", () => {
+  it("matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and PRNG vectors", () => {
+    const vectors = buildSdfVectors();
+    const rustOut = Str.split("\n")(
+      Str.trim(
+        runCmd(
+          "cargo",
+          [
+            "run",
+            "--quiet",
+            "--manifest-path",
+            join(ROOT, "rust", "Cargo.toml"),
+            "--example",
+            "sdf_eval",
+          ],
+          { cwd: ROOT, input: `${Arr.join(vectors, "\n")}\n` }
+        )
+      )
+    );
+    const env = leanEnv();
+    runCmd("lake", ["build", "proofseam.sdf"], { cwd: LEAN_DIR, env });
+    const leanOut = Str.split("\n")(
+      Str.trim(
+        runCmd("lake", ["env", "lean", "--stdin"], {
+          cwd: LEAN_DIR,
+          env,
+          input: leanEval(vectors),
+        })
+      )
+    );
+    expect(rustOut.length).toBe(vectors.length);
+    expect(leanOut.length).toBe(vectors.length);
+    const mismatches = Arr.flatMap(vectors, (vec, i) =>
+      rustOut[i] === leanOut[i]
+        ? []
+        : [`${vec}: rust=${rustOut[i] ?? ""} lean=${leanOut[i] ?? ""}`]
+    );
+    expect(vectors.length).toBeGreaterThanOrEqual(350);
+    expect(mismatches).toStrictEqual([]);
+  });
+
+  it("rejects trailing garbage tokens in sdf_eval", () => {
+    const res = spawnSync(
+      "cargo",
+      [
+        "run",
+        "--quiet",
+        "--manifest-path",
+        join(ROOT, "rust", "Cargo.toml"),
+        "--example",
+        "sdf_eval",
+      ],
+      { cwd: ROOT, encoding: "utf8", input: "abs -5 trailing\n" }
+    );
+    expect(res.status).not.toBe(0);
+  });
+});

@@ -1,0 +1,8 @@
+{
+  "files": [
+    {
+      "path": "packages/contract/src/semguard-canary.ts",
+      "content": "import { packageName } from \"../../cli/src/index.ts\";\n\nexport const canary = packageName;\n"
+    }
+  ]
+}

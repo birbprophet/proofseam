@@ -1,0 +1,98 @@
+type CandidateInit = 1..5;
+type CandidateNext = 1..4;
+
+struct State {
+    started: Bool,
+    candidates: Int,
+    rounds: Int,
+    sealed: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            started: false,
+            candidates: 0,
+            rounds: 0,
+            sealed: false,
+        }
+    }
+
+    action start(self, n: CandidateInit) -> State {
+        require(!self.started && n >= 1);
+        State {
+            started: true,
+            candidates: n,
+            rounds: 0,
+            sealed: false,
+        }
+    }
+
+    action narrow(self, remaining: CandidateNext) -> State {
+        require(self.started && !self.sealed && self.rounds < 3 && remaining >= 1 && remaining < self.candidates);
+        State {
+            started: self.started,
+            candidates: remaining,
+            rounds: self.rounds + 1,
+            sealed: false,
+        }
+    }
+
+    action seal(self) -> State {
+        require(self.started && !self.sealed && self.candidates == 1);
+        State {
+            started: self.started,
+            candidates: self.candidates,
+            rounds: self.rounds,
+            sealed: true,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any n: CandidateInit { self.start(n) },
+            any r: CandidateNext { self.narrow(r) },
+            self.seal(),
+        }
+    }
+
+    fn started_positive(self) -> Bool {
+        !self.started || self.candidates >= 1
+    }
+
+    fn sealed_unique(self) -> Bool {
+        !self.sealed || (self.started && self.candidates == 1)
+    }
+
+    fn rounds_non_negative(self) -> Bool {
+        self.rounds >= 0
+    }
+
+    fn rounds_within_cap(self) -> Bool {
+        self.rounds <= 3
+    }
+
+    fn sealed_permanent(self, next: State) -> Bool {
+        !self.sealed || (next.sealed && next.candidates == self.candidates && next.rounds == self.rounds)
+    }
+
+    fn monotone_candidates(self, next: State) -> Bool {
+        !self.started || next.candidates <= self.candidates
+    }
+}
+
+model seam_run {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::started_positive,
+        State::sealed_unique,
+        State::rounds_non_negative,
+        State::rounds_within_cap,
+    ];
+    step_properties = [
+        State::sealed_permanent,
+        State::monotone_candidates,
+    ];
+    deadlock = false;
+}

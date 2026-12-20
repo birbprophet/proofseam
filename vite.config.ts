@@ -1,0 +1,139 @@
+import { availableParallelism } from "node:os";
+
+import { TimeSequencer } from "@milkenjoyer/ci-runtime/time-sequencer";
+import { fmt } from "@milkenjoyer/lint/fmt";
+import { defineConfig } from "vite-plus";
+
+import { ignores, proofseamLint } from "./lint/config.ts";
+
+const fsModuleCachePath = process.env.VITEST_FS_MODULE_CACHE_PATH;
+
+export default defineConfig({
+  resolve: { tsconfigPaths: true },
+  test: {
+    forceRerunTriggers: [
+      "package.json",
+      "bun.lock",
+      "bunfig.toml",
+      "vite.config.ts",
+      "tsconfig.json",
+    ],
+    ...(fsModuleCachePath === undefined || fsModuleCachePath === ""
+      ? { fsModuleCache: false }
+      : { fsModuleCachePath }),
+    maxWorkers: Math.min(availableParallelism(), 4),
+    sequence: {
+      sequencer: TimeSequencer,
+    },
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "packages",
+          isolate: false,
+          include: ["packages/*/test/**/*.test.ts"],
+          exclude: [
+            "packages/{cli,realize,witness,verifier}/test/**/*.test.ts",
+          ],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "integration-realize",
+          include: ["packages/realize/test/**/*.test.ts"],
+          exclude: ["packages/realize/test/rust-realize*.test.ts"],
+          testTimeout: 30_000,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "integration-realize-rust",
+          include: ["packages/realize/test/rust-realize*.test.ts"],
+          fileParallelism: false,
+          hookTimeout: 30_000,
+          testTimeout: 30_000,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "integration-witness",
+          include: ["packages/witness/test/**/*.test.ts"],
+          testTimeout: 30_000,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "integration-verifier",
+          include: ["packages/verifier/test/**/*.test.ts"],
+          hookTimeout: 30_000,
+          maxConcurrency: 3,
+          testTimeout: 30_000,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "integration-cli",
+          include: ["packages/cli/test/**/*.test.ts"],
+          testTimeout: 30_000,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "integration-sdf",
+          include: ["tests/sdf-equiv.test.ts"],
+          fileParallelism: false,
+          testTimeout: 30_000,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "guards",
+          isolate: false,
+          include: ["tests/**/*.test.ts"],
+          exclude: ["tests/sdf-equiv.test.ts"],
+        },
+      },
+    ],
+  },
+  run: {
+    tasks: {
+      check: { command: "vp check", cache: false },
+      "test:all": { command: "vp test run", cache: false },
+      "guard:check": { command: "vp test run --project guards", cache: false },
+      "rust:check": {
+        command:
+          "cargo clippy --workspace --all-targets --all-features --manifest-path rust/Cargo.toml -- -D warnings && cargo deny --manifest-path rust/Cargo.toml --config deny.toml check bans licenses sources && cargo machete rust && cd rust && cargo fmt --check",
+        cache: false,
+      },
+      "rust:test": {
+        command: "cargo test --manifest-path rust/Cargo.toml",
+        cache: false,
+      },
+      "lean:check": {
+        command: "bun run tests/lean-check.ts",
+        cache: false,
+      },
+      verify: {
+        command: "vp exec toolchain verify",
+        cache: false,
+      },
+    },
+  },
+  staged: {
+    "*.{js,jsx,ts,tsx,cjs,mjs,cts,mts}": [
+      "vp fmt --no-error-on-unmatched-pattern",
+      "vp lint --no-error-on-unmatched-pattern",
+    ],
+    "*.{json,jsonc,css,html,md,toml}": "vp fmt --no-error-on-unmatched-pattern",
+    "*.rs": "rustfmt",
+  },
+  fmt: fmt({ ignores }),
+  lint: proofseamLint,
+});
