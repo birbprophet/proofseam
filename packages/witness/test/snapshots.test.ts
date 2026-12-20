@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
 import { sha256Digest } from "@proofseam/contract";
 import * as W from "@proofseam/witness";
-import { runCli } from "@proofseam/witness/cli";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as S from "effect/Schema";
@@ -44,7 +43,7 @@ it.live("keeps each source hash independent of its comparison partner", () =>
     assert.strictEqual(nonEmpty.baseHash, same.baseHash);
     assert.notStrictEqual(nonEmpty.headHash, same.headHash);
     assert.notStrictEqual(nonEmpty.headHash, extra.headHash);
-    const cliJson = yield* runCli([a, b, "--json"]);
+    const cliJson = yield* W.runCli([a, b, "--json"]);
     assert.strictEqual(cliJson.exitCode, 0);
     const decodedCli = yield* S.decodeEffect(S.fromJsonString(W.WitnessReport))(
       cliJson.output
@@ -131,8 +130,8 @@ it.live("filters existing entries without changing their direction", () =>
     );
     const [cliAll, cliAdded, cliRemoved, cliMissing, cliEmpty] = yield* E.all(
       [
-        runCli([basePath, headPath, "--immutability", "--gate", "--json"]),
-        runCli([
+        W.runCli([basePath, headPath, "--immutability", "--gate", "--json"]),
+        W.runCli([
           basePath,
           headPath,
           "--immutability",
@@ -141,7 +140,7 @@ it.live("filters existing entries without changing their direction", () =>
           "--gate",
           "--json",
         ]),
-        runCli([
+        W.runCli([
           basePath,
           headPath,
           "--immutability",
@@ -151,7 +150,7 @@ it.live("filters existing entries without changing their direction", () =>
           "--json",
         ]),
         E.exit(
-          runCli([
+          W.runCli([
             basePath,
             headPath,
             "--immutability",
@@ -162,7 +161,7 @@ it.live("filters existing entries without changing their direction", () =>
           ])
         ),
         E.exit(
-          runCli([
+          W.runCli([
             basePath,
             headPath,
             "--immutability",
@@ -194,7 +193,7 @@ it.live("filters existing entries without changing their direction", () =>
 it.live("shows gate usage without requiring source files", () =>
   E.gen(function* () {
     for (const args of [["--help"], ["analyze", "-h"], ["explain", "--help"]]) {
-      const help = yield* runCli(args);
+      const help = yield* W.runCli(args);
       assert.strictEqual(help.exitCode, 0);
       assert.include(help.output, "--gate");
     }

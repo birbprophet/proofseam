@@ -1,8 +1,7 @@
 import { NodeServices } from "@effect/platform-node";
 import { runFormalCli } from "@milkenjoyer/formal/cli";
 import * as R from "@proofseam/realize/cli";
-import { WitnessError } from "@proofseam/witness";
-import * as W from "@proofseam/witness/cli";
+import * as W from "@proofseam/witness";
 import * as Cause from "effect/Cause";
 import { Argument, CliError, CliOutput, Command, Flag } from "effect/cli";
 import * as E from "effect/Effect";
@@ -498,7 +497,7 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
         Option.isSome(hit)
           ? Exit.succeed({ output: B.formatCliExplain(hit.value), exitCode: 0 })
           : Exit.fail(
-              WitnessError.make({ message: `Unknown diagnostic: ${code}` })
+              W.WitnessError.make({ message: `Unknown diagnostic: ${code}` })
             ),
         "witness"
       );

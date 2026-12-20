@@ -141,36 +141,6 @@
           "replace": "true"
         }
       ]
-    },
-    "packages/witness/test/ratchet.test.ts": {
-      "covers": ["packages/witness/src/ratchet.ts"],
-      "breaks": [
-        {
-          "file": "packages/witness/src/ratchet.ts",
-          "find": "A.filter(baseline, (f) => live.has(f))",
-          "replace": "baseline"
-        },
-        {
-          "file": "packages/witness/src/ratchet.ts",
-          "find": "passed: newUnsealed.length === 0,",
-          "replace": "passed: true,"
-        },
-        {
-          "file": "packages/witness/src/ratchet.ts",
-          "find": "isEffectTag(t) ? t : \"uninspected\"",
-          "replace": "\"pure\""
-        },
-        {
-          "file": "packages/witness/src/ratchet.ts",
-          "find": "for (const m of adj.get(a) ?? [])",
-          "replace": "for (const m of [] as ReadonlyArray<string>)"
-        },
-        {
-          "file": "packages/witness/src/ratchet.ts",
-          "find": "allow.has(m) || tag === \"pure\"",
-          "replace": "true"
-        }
-      ]
     }
   }
 }

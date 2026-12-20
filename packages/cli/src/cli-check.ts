@@ -4,8 +4,7 @@ import * as path from "node:path";
 import { formal } from "@milkenjoyer/formal/cli";
 import * as C from "@proofseam/contract";
 import * as R from "@proofseam/realize/cli";
-import { parseToml } from "@proofseam/witness";
-import * as W from "@proofseam/witness/cli";
+import * as W from "@proofseam/witness";
 import * as A from "effect/Array";
 import * as Console from "effect/Console";
 import * as E from "effect/Effect";
@@ -73,7 +72,7 @@ export const loadConfig = E.fnUntraced(function* (
 });
 
 export const leanLibRoots = (lakefile: string): ReadonlyArray<string> => {
-  const parsed = parseToml(lakefile);
+  const parsed = W.parseToml(lakefile);
   if (Result.isFailure(parsed)) return [];
   const libs = parsed.success["lean_lib"];
   if (!A.isArray(libs)) return [];

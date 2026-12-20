@@ -24,7 +24,6 @@
   },
   "include": [
     "vite.config.ts",
-    "lint/**/*.ts",
     "tests/**/*.ts",
     "packages/*/src/**/*.ts",
     "packages/*/test/**/*.ts"

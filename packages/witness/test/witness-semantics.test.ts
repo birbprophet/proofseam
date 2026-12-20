@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 
 import { assert, describe, it } from "@effect/vitest";
 import * as W from "@proofseam/witness";
-import { runCli } from "@proofseam/witness/cli";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -174,9 +173,9 @@ describe("@proofseam/witness semantics & R8", () => {
         const [immOk, cliI, cliF, cliD, unsEx, sorEx] = yield* E.all(
           [
             immSrc(kB, kH),
-            runCli([ib, ih, "--immutability", "--gate", "--json"]),
-            runCli([ib, ib, "--immutability", "--theorem", "a"]),
-            runCli([lb, lh, "--project", LEAN, "--gate"]),
+            W.runCli([ib, ih, "--immutability", "--gate", "--json"]),
+            W.runCli([ib, ib, "--immutability", "--theorem", "a"]),
+            W.runCli([lb, lh, "--project", LEAN, "--gate"]),
             E.exit(immSrc(unsB, unsH)),
             E.exit(immSrc(sorB, sorH)),
           ],

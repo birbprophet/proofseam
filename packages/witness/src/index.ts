@@ -1,10 +1,14 @@
 import { availableParallelism } from "node:os";
 import * as p from "node:path";
 
+import { NodeServices } from "@effect/platform-node";
 import * as C from "@proofseam/contract";
 import * as A from "effect/Array";
+import { Argument, CliError, CliOutput, Command, Flag } from "effect/cli";
 import * as Clock from "effect/Clock";
 import * as E from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
 import * as S from "effect/Schema";
@@ -40,7 +44,7 @@ import {
   WitnessError,
   WitnessReport,
 } from "./core.ts";
-import { invalidSpecRoot } from "./dx.ts";
+import { invalidSpecRoot, resolveAnalyzeOperation, runAnalyze } from "./dx.ts";
 import {
   type AmbPlan,
   buildPlan,
@@ -325,16 +329,358 @@ export type {
   WitnessTranscriptBindingRefusal,
   WitnessTranscriptBindingVerdict,
 } from "./transcript-binding.ts";
-export {
-  decodeRatchetGateVerdict,
-  decodeSeamDepsVerdict,
-  EffectTag,
-  evaluateRatchetGate,
-  evaluateSeamDependencies,
-  RatchetGateVerdict,
-  ratchetUpdate,
-  reachableModules,
-  SeamDepsVerdict,
-  SeamDepsViolation,
-} from "./ratchet.ts";
-export type { EffectTags, ImportGraph, SeamDepsInput } from "./ratchet.ts";
+export const EffectTag = S.Literals([
+  "pure",
+  "floatArith",
+  "unsafeCode",
+  "ambientIO",
+  "uninspected",
+]);
+export type EffectTag = typeof EffectTag.Type;
+const isEffectTag = S.is(EffectTag);
+
+export type ImportGraph =
+  | ReadonlyMap<string, ReadonlyArray<string>>
+  | ReadonlyArray<readonly [string, ReadonlyArray<string>]>;
+export type EffectTags =
+  | ReadonlyMap<string, EffectTag>
+  | ReadonlyArray<readonly [string, EffectTag]>;
+
+export interface SeamDepsInput {
+  readonly graph: ImportGraph;
+  readonly allowlist: ReadonlyArray<string>;
+  readonly tags: EffectTags;
+  readonly roots: ReadonlyArray<string>;
+}
+
+const tagLookup = (tags: EffectTags) => {
+  const table = new Map<string, EffectTag>();
+  for (const [m, t] of tags) {
+    const norm: EffectTag = isEffectTag(t) ? t : "uninspected";
+    const prev = table.get(m);
+    if (prev === undefined) table.set(m, norm);
+    else if (prev !== norm) table.set(m, "uninspected");
+  }
+  return (m: string): EffectTag => table.get(m) ?? "uninspected";
+};
+
+const explore = (graph: ImportGraph, roots: ReadonlyArray<string>) => {
+  const adj = new Map<string, Array<string>>();
+  for (const [m, deps] of graph) adj.set(m, [...(adj.get(m) ?? []), ...deps]);
+  const parent = new Map<string, string | undefined>();
+  const order: Array<string> = [];
+  for (const r of roots)
+    if (!parent.has(r)) {
+      parent.set(r, undefined);
+      order.push(r);
+    }
+  for (let i = 0; i < order.length; i += 1) {
+    const a = order[i] ?? "";
+    for (const m of adj.get(a) ?? [])
+      if (!parent.has(m)) {
+        parent.set(m, a);
+        order.push(m);
+      }
+  }
+  const pathTo = (m: string): ReadonlyArray<string> => {
+    const chain: Array<string> = [];
+    for (let x: string | undefined = m; x !== undefined; x = parent.get(x))
+      chain.push(x);
+    return chain.reverse();
+  };
+  return { order, pathTo };
+};
+
+export const evaluateSeamDependencies = (input: SeamDepsInput) => {
+  const { order, pathTo } = explore(input.graph, input.roots);
+  const allow = new Set(input.allowlist);
+  const tagOf = tagLookup(input.tags);
+  const violations = A.flatMap(order, (m) => {
+    const tag = tagOf(m);
+    return allow.has(m) || tag === "pure"
+      ? []
+      : [{ module: m, tag, path: pathTo(m) }];
+  });
+  return { passed: violations.length === 0, reachable: order, violations };
+};
+
+const HELP = `proofseam-witness BASE HEAD [--project DIR] [--lean-path PATH] [--spec-root PREFIX] [--timeout MS] [--json] [--gate]
+  [--pr-title TEXT] [--pr-body TEXT] or --immutability [--theorem NAME]
+proofseam-witness analyze [--cwd DIR] [--preview | --baseline init|update]
+proofseam-witness explain CODE
+
+Use --base PATH and --head PATH in place of positional paths.
+Exit 0 on success, 1 on error, 2 on a blocked gate or failed analysis.`;
+
+const VALUE_FLAGS = new Set(
+  Str.split(" ")(
+    "--base --head --project --pr-title --pr-body --lean-path --theorem --spec-root --baseline --cwd --timeout"
+  )
+);
+const BOOL_FLAGS = new Set(
+  Str.split(" ")(
+    "--json --gate --immutability --preview --baseline-init --baseline-update"
+  )
+);
+const FREE_FLAGS = new Set(["--pr-title", "--pr-body"]);
+
+const fail = (message: string) => WitnessError.make({ message });
+const encW = S.encodeEffect(S.fromJsonString(WitnessReport));
+const encI = S.encodeEffect(S.fromJsonString(StatementImmutabilityReport));
+const toJ = <X>(f: (x: X) => E.Effect<string, S.SchemaError>, r: X) =>
+  f(r).pipe(E.mapError((e) => fail(String(e))));
+const fmtI = (r: StatementImmutabilityReport) => {
+  const hd = `### Proofseam Statement Immutability: \`${r.immutable ? "IMMUTABLE" : "VIOLATED"}\` (${r.immutable ? "PASS" : "BLOCK"})\nMode: \`${r.mode}\` | Toolchain: \`${r.toolchain}\` | Checked: \`${String(r.checkedCount)}\` | Elapsed: \`${String(r.durationMs)}ms\``;
+  if (r.violations.length === 0)
+    return `${hd}\n\nAll base theorem hashes match.`;
+  const row = (v: TheoremHashEntry) =>
+    `| \`${v.name}\` | \`${v.status}\` | \`${v.baseHash ?? "-"}\` | \`${v.headHash ?? "-"}\` |`;
+  return `${hd}\n\n| Theorem | Status | Base Hash | Head Hash |\n| --- | --- | --- | --- |\n${A.join(A.map(r.violations, row), "\n")}`;
+};
+
+export interface CliResult {
+  readonly output: string;
+  readonly exitCode: number;
+  readonly report?: WitnessReport | undefined;
+  readonly immutReport?: StatementImmutabilityReport | undefined;
+}
+
+const parseTimeout = (raw?: string): number | string | undefined => {
+  if (raw === undefined) return undefined;
+  if (!/^[1-9]\d*$/.test(raw)) return raw;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 && n <= MAX_TIMEOUT_MS ? n : raw;
+};
+
+const normalizeArgv = (
+  av: ReadonlyArray<string>
+): E.Effect<ReadonlyArray<string>, WitnessError> => {
+  const out: Array<string> = [];
+  for (let i = 0; i < av.length; i += 1) {
+    const a = av[i] ?? "";
+    if (a === "--") {
+      out.push(...av.slice(i));
+      break;
+    }
+    if (
+      a !== "-h" &&
+      a.length > 1 &&
+      Str.startsWith("-")(a) &&
+      !Str.startsWith("--")(a)
+    )
+      return E.fail(fail(`Unknown: ${a}`));
+    if (Str.startsWith("--")(a)) {
+      const eq = Str.indexOf("=")(a);
+      if (eq._tag === "Some") {
+        const k = Str.slice(0, eq.value)(a);
+        const v = Str.slice(eq.value + 1)(a);
+        if (!VALUE_FLAGS.has(k) || BOOL_FLAGS.has(k))
+          return E.fail(fail(`Unknown: ${a}`));
+        if (v === "" && !FREE_FLAGS.has(k) && k !== "--spec-root")
+          return E.fail(fail(`Unknown: ${a}`));
+        out.push(a);
+        continue;
+      }
+      if (VALUE_FLAGS.has(a)) {
+        const nx = av[i + 1];
+        if (nx === undefined) return E.fail(fail(`Unknown: ${a}`));
+        const free = FREE_FLAGS.has(a);
+        if (!free && Str.startsWith("--")(nx))
+          return E.fail(fail(`Unknown: ${a}`));
+        if (!free && a !== "--spec-root" && nx === "")
+          return E.fail(fail(`Unknown: ${a}`));
+        if (free || (Str.startsWith("-")(nx) && !Str.startsWith("--")(nx))) {
+          out.push(`${a}=${nx}`);
+          i += 1;
+          continue;
+        }
+        out.push(a, nx);
+        i += 1;
+        continue;
+      }
+      if (a !== "--help" && a !== "--version" && !BOOL_FLAGS.has(a))
+        return E.fail(fail(`Unknown: ${a}`));
+    }
+    out.push(a);
+  }
+  return E.succeed(out);
+};
+
+const SHARED_FLAGS = {
+  base: Flag.String("base").pipe(Flag.optional),
+  head: Flag.String("head").pipe(Flag.optional),
+  project: Flag.String("project").pipe(Flag.optional),
+  prTitle: Flag.String("pr-title").pipe(Flag.optional),
+  prBody: Flag.String("pr-body").pipe(Flag.optional),
+  leanPath: Flag.String("lean-path").pipe(Flag.atLeast(0)),
+  theorem: Flag.String("theorem").pipe(Flag.atLeast(0)),
+  specRoot: Flag.String("spec-root").pipe(Flag.atLeast(0)),
+  baseline: Flag.String("baseline").pipe(Flag.optional),
+  cwd: Flag.String("cwd").pipe(Flag.optional),
+  timeout: Flag.String("timeout").pipe(Flag.optional),
+  json: Flag.Boolean("json").pipe(Flag.withDefault(false)),
+  gate: Flag.Boolean("gate").pipe(Flag.withDefault(false)),
+  immutability: Flag.Boolean("immutability").pipe(Flag.withDefault(false)),
+  preview: Flag.Boolean("preview").pipe(Flag.withDefault(false)),
+  baselineInit: Flag.Boolean("baseline-init").pipe(Flag.withDefault(false)),
+  baselineUpdate: Flag.Boolean("baseline-update").pipe(Flag.withDefault(false)),
+} as const;
+
+const cliErrorText = (e: CliError.CliError): string => {
+  if (e._tag === "ShowHelp" && e.errors.length > 0)
+    return e.errors[0]?.message ?? e.message;
+  return e.message;
+};
+
+interface WitnessRunState {
+  result?: CliResult;
+  helpRequested: boolean;
+  versionRequested?: string;
+}
+
+export const runCli = E.fn("Witness.runCli")(function* (
+  av: ReadonlyArray<string>
+): E.fn.Return<CliResult, WitnessError> {
+  const norm = yield* normalizeArgv(av);
+  const state: WitnessRunState = {
+    helpRequested: false,
+  };
+
+  const rootParent = Command.make("proofseam-witness", {
+    baseArg: Argument.String("base").pipe(Argument.optional),
+    headArg: Argument.String("head").pipe(Argument.optional),
+  }).pipe(Command.withSharedFlags(SHARED_FLAGS));
+
+  const explainCmd = Command.make(
+    "explain",
+    {
+      code: Argument.String("code").pipe(Argument.optional),
+    },
+    (cfg) =>
+      E.gen(function* () {
+        const code = Option.getOrUndefined(cfg.code);
+        const rec = code ? C.explainDiagnostic(code) : undefined;
+        if (!rec || rec._tag === "None")
+          return yield* fail(`Unknown diagnostic: ${code ?? ""}`);
+        state.result = { output: C.formatExplain(rec.value), exitCode: 0 };
+      })
+  );
+
+  const analyzeCmd = Command.make("analyze", {}, () =>
+    E.gen(function* () {
+      const f = yield* rootParent;
+      const bmOpt = Option.getOrUndefined(f.baseline);
+      const count =
+        Number(bmOpt !== undefined) +
+        Number(f.baselineInit) +
+        Number(f.baselineUpdate);
+      if (count > 1) return yield* fail("Unknown: --baseline");
+      let bm = bmOpt;
+      if (bm === undefined && f.baselineInit) bm = "init";
+      else if (bm === undefined && f.baselineUpdate) bm = "update";
+      if (bm !== undefined && bm !== "init" && bm !== "update")
+        return yield* fail(`Invalid --baseline: ${bm}`);
+      const operation = yield* resolveAnalyzeOperation({
+        preview: f.preview,
+        baselineMode: bm,
+      }).pipe(E.mapError((e) => fail(e.message)));
+      state.result = yield* runAnalyze({
+        cwd: Option.getOrUndefined(f.cwd) ?? ".",
+        operation,
+      }).pipe(E.mapError((e) => fail(String(e))));
+    })
+  );
+
+  const rootCmd = rootParent.pipe(
+    Command.withHandler((cfg) =>
+      E.gen(function* () {
+        const timeoutMs = parseTimeout(Option.getOrUndefined(cfg.timeout));
+        if (typeof timeoutMs === "string")
+          return yield* fail(`Invalid --timeout: ${timeoutMs}`);
+        const badRoot = invalidSpecRoot(cfg.specRoot);
+        if (badRoot !== undefined)
+          return yield* fail(`Invalid --spec-root: ${badRoot}`);
+        const basePath =
+          Option.getOrUndefined(cfg.base) ?? Option.getOrUndefined(cfg.baseArg);
+        const headPath =
+          Option.getOrUndefined(cfg.head) ?? Option.getOrUndefined(cfg.headArg);
+        if (!basePath || !headPath) return yield* fail("Need --base --head");
+        const lps = A.flatMap(cfg.leanPath, (v) =>
+          A.filter(Str.split(p.delimiter)(v), Boolean)
+        );
+        const thms = A.flatMap(cfg.theorem, (v) =>
+          A.filter(Str.split(",")(v), Boolean)
+        );
+        if (cfg.theorem.length > 0 && thms.length === 0)
+          return yield* fail("Invalid --theorem");
+        const req = {
+          basePath,
+          headPath,
+          projectDir: Option.getOrUndefined(cfg.project),
+          leanPaths: lps.length > 0 ? lps : undefined,
+          specRoots: cfg.specRoot.length > 0 ? cfg.specRoot : undefined,
+          prTitle: Option.getOrUndefined(cfg.prTitle),
+          prBody: Option.getOrUndefined(cfg.prBody),
+          timeoutMs,
+        };
+        if (cfg.immutability) {
+          const t = thms.length > 0 ? thms : undefined;
+          const r = yield* verifyStatementImmutability({
+            ...req,
+            theorems: t,
+          });
+          const output = cfg.json ? yield* toJ(encI, r) : fmtI(r);
+          state.result = {
+            immutReport: r,
+            output,
+            exitCode: cfg.gate && !r.immutable ? 2 : 0,
+          };
+          return;
+        }
+        const report = yield* diffLeanSpecs(req);
+        const output = cfg.json
+          ? yield* toJ(encW, report)
+          : renderPrReport(report);
+        state.result = {
+          report,
+          output,
+          exitCode: cfg.gate && report.blocking ? 2 : 0,
+        };
+      })
+    ),
+    Command.withSubcommands([analyzeCmd, explainCmd])
+  );
+
+  yield* E.scoped(
+    E.gen(function* () {
+      const services = yield* Layer.build(NodeServices.layer);
+      yield* Command.runWith(rootCmd, {
+        version: "1.0.0",
+        renderErrors: false,
+      })(norm).pipe(
+        E.provideService(CliOutput.Presenter, {
+          present: (event) =>
+            E.sync(() => {
+              if (event._tag === "Help" && event.reason === "Requested")
+                state.helpRequested = true;
+              else if (event._tag === "Version")
+                state.versionRequested = event.version;
+            }),
+        }),
+        E.provide(services)
+      );
+    })
+  ).pipe(
+    E.mapError((e) => {
+      if (S.is(WitnessError)(e)) return e;
+      if (CliError.isCliError(e)) return fail(`Unknown: ${cliErrorText(e)}`);
+      return fail(String(e));
+    })
+  );
+
+  if (state.versionRequested !== undefined)
+    return { exitCode: 0, output: state.versionRequested };
+  if (state.helpRequested) return { exitCode: 0, output: HELP };
+  if (state.result === undefined) return yield* fail("Need --base --head");
+  return state.result;
+});

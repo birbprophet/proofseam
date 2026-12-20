@@ -258,3 +258,78 @@ describe("scanDir duplicate Lean module owners #84", () => {
     );
   }
 });
+
+describe("@proofseam/witness admit scan", () => {
+  it("flags admit only in tactic position", () => {
+    const clean = A.join(
+      [
+        "theorem exists_admit : ∃ admit ramp, admit + ramp = ramp + admit := by\n  intro h\n  exact h",
+        "def fun_admit : Nat → Nat := fun admit => admit\ndef lam_admit : Nat → Nat := λ admit => admit\ndef fat_admit : Nat → Nat := fun admit ↦ admit",
+        "def typed (admit : Nat) : Nat := admit\ndef implicit {admit : Nat} : Nat := admit",
+        "structure S where admit : Nat\ndef s : S := { admit := 1 }\ndef proj (x : S) : Nat := x .admit",
+        "theorem let_admit : True := by\n  exact let admit := True; admit",
+        "theorem tactic_scope : True := by\n  intro admit\n  exact admit",
+      ],
+      "\n"
+    );
+    assert.deepStrictEqual(
+      W.collectDiagnostics({ source: clean, filename: "AdmitBound.lean" }),
+      []
+    );
+    const wrap = (s: string) => `theorem t : True := by\n${s}\n`;
+    const dec =
+      "def f : Nat → Nat | 0 => 0 | n + 1 => f (n + 1)\ndecreasing_by admit\n";
+    const closer =
+      "theorem t : True := absurd (rfl : 1 = 1) (by skip; admit)\n";
+    const cases: ReadonlyArray<readonly [string, string, string]> = [
+      ["by.lean", "theorem t : False := by admit\n", "1"],
+      ["ln.lean", "theorem t : False := by\n  admit\n", "2"],
+      ["f.lean", wrap("  first | admit | trivial"), "2"],
+      ["p.lean", "theorem t : True := by (admit)\n", "1"],
+      ["a.lean", wrap("  case _ => admit"), "2"],
+      ["s.lean", wrap("  have h : True := trivial; admit"), "2"],
+      ["m.lean", wrap("  match () with\n  | () => admit"), "3"],
+      ["b.lean", "theorem t : True := by { admit }\n", "1"],
+      ["d.lean", wrap("  · admit"), "2"],
+      ["g.lean", dec, "2"],
+      ["i.lean", wrap("  simp\n  admit"), "3"],
+      ["j.lean", wrap("  simpa\n  admit"), "3"],
+      ["k.lean", closer, "1"],
+      ["l.lean", wrap("  if h : True then admit else admit"), "2"],
+      ["n.lean", wrap("  iterate 1 admit"), "2"],
+      ["o.lean", wrap("  foo in admit"), "2"],
+      ["q.lean", wrap("  stop admit"), "2"],
+      ["r.lean", wrap("  . admit"), "2"],
+      ["t.lean", wrap("  intro\n  admit"), "3"],
+      ["u.lean", wrap("  intro\n  (admit)"), "3"],
+      ["v.lean", wrap("  simp at *\n  admit"), "3"],
+      ["w.lean", wrap("  all_goals simp at *\n  admit"), "3"],
+      ["x.lean", wrap("  exact h\n  (admit)"), "3"],
+      [
+        "y.lean",
+        wrap("  have := fun x ↦ x\n  induction n with\n  | zero => admit"),
+        "4",
+      ],
+    ];
+    for (const [filename, source, line] of cases)
+      assert.deepStrictEqual(
+        A.map(
+          W.collectDiagnostics({ source, filename }),
+          (f) => `${String(f.line)}:${f.code}`
+        ),
+        [`${line}:PROOFSEAM_FORBIDDEN_SYNTAX`]
+      );
+  });
+});
+
+describe("@proofseam/witness Aeneas standard attributes", () => {
+  it.live("allows standard Aeneas attributes through the gate", () =>
+    E.gen(function* () {
+      const head = `${F}@[discriminant isize, global_simps, rust_loop, rust_loop_body, rust_trait_impl] def x := 1\n`;
+      const ex = yield* E.exit(run(F, head));
+      const msg = T.witnessErrMsg(ex);
+      assert.include(msg, "Lean failed (compile _PSMod):");
+      assert.include(msg, "Unknown attribute");
+    })
+  );
+});
