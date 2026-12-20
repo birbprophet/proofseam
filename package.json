@@ -154,6 +154,12 @@
         ],
         "reason": "Repository does not commit editor-specific settings files."
       },
+      "no-template-style-tag": {
+        "files": [
+          "apps/web/vite.config.ts"
+        ],
+        "reason": "Inlines the built Vite stylesheet into index.html to eliminate the render-blocking CSS round-trip."
+      },
       "repository-structure": {
         "files": [
           "apps/web/src/base.css",

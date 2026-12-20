@@ -12,3 +12,11 @@ lean/.lake/
 .proofseam/
 apps/web/index.html
 apps/web/public/llms.txt
+apps/web/public/llms-full.txt
+apps/web/public/skills/
+apps/web/public/.well-known/agent-skills/
+apps/web/public/docs/
+apps/web/public/about/
+apps/web/public/pricing/
+apps/web/public/privacy/
+apps/web/public/contact/

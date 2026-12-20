@@ -1,0 +1,32 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+  "name": "com.proofseam/replay",
+  "version": "1.0.0",
+  "title": "Proofseam",
+  "description": "Read-only replay of recorded Lean 4 specification-drift examples, assurance rungs, and documentation search. For local repo analysis, run the stdio MCP server via npx -y @proofseam/cli mcp.",
+  "websiteUrl": "https://www.proofseam.com",
+  "icons": [
+    {
+      "src": "https://www.proofseam.com/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://www.proofseam.com/mcp"
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@proofseam/cli",
+      "version": "1.0.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

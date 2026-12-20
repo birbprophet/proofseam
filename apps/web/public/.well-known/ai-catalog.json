@@ -1,0 +1,50 @@
+{
+  "specVersion": "0.9",
+  "host": {
+    "displayName": "Proofseam",
+    "identifier": "www.proofseam.com",
+    "documentationUrl": "https://www.proofseam.com/llms-full.txt"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:www.proofseam.com:replay:mcp",
+      "displayName": "Proofseam MCP Server",
+      "type": "application/mcp-server-card+json",
+      "url": "https://www.proofseam.com/.well-known/mcp/server-card.json",
+      "description": "Read-only Streamable HTTP MCP server exposing recorded Lean 4 spec-drift examples, assurance rungs, and docs search.",
+      "capabilities": [
+        "list_examples",
+        "get_example",
+        "search_proofseam",
+        "explain_assurance_rungs"
+      ],
+      "representativeQueries": [
+        "list Proofseam Lean specification-drift examples",
+        "show the SILENT_WEAKENING witness for onlyif",
+        "explain Proofseam assurance rungs and exit codes"
+      ]
+    },
+    {
+      "identifier": "urn:air:www.proofseam.com:proofseam:skill",
+      "displayName": "proofseam",
+      "type": "application/agent-skills+md",
+      "url": "https://www.proofseam.com/skills/proofseam/SKILL.md",
+      "description": "Hunt implementation bugs and specification drift with the Proofseam CLI or stdio MCP server while respecting fail-closed evidence boundaries.",
+      "capabilities": ["spec-drift-review", "lean-witness", "boundary-gate"]
+    },
+    {
+      "identifier": "urn:air:www.proofseam.com:replay:a2a",
+      "displayName": "Proofseam Agent Card",
+      "type": "application/a2a-agent-card+json",
+      "url": "https://www.proofseam.com/.well-known/agent-card.json",
+      "description": "A2A capability descriptor for Proofseam's read-only verification replay and docs."
+    },
+    {
+      "identifier": "urn:air:www.proofseam.com:api:openapi",
+      "displayName": "Proofseam Public API",
+      "type": "application/vnd.oai.openapi+json;version=3.1",
+      "url": "https://www.proofseam.com/openapi.json",
+      "description": "OpenAPI 3.1 specification for Proofseam's read-only replay and search endpoints."
+    }
+  ]
+}
