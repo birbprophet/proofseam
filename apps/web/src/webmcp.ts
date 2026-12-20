@@ -14,15 +14,24 @@ interface ModelContextTool {
   readonly execute: (input: Record<string, unknown>) => Promise<unknown>;
 }
 
+interface ModelContextContainer {
+  readonly registerTool?: (tool: ModelContextTool) => void;
+}
+
+interface DocumentWithModelContext extends Document {
+  readonly modelContext?: ModelContextContainer;
+}
+
 interface NavigatorWithModelContext extends Navigator {
-  readonly modelContext?: {
-    readonly registerTool?: (tool: ModelContextTool) => void;
-  };
+  readonly modelContext?: ModelContextContainer;
 }
 
 export const registerWebMcpTools = (keys: readonly (readonly Key[])[]) => {
+  const docWithModel: DocumentWithModelContext = document;
   const navWithModel: NavigatorWithModelContext = navigator;
-  const registerTool = navWithModel.modelContext?.registerTool;
+  const registerTool =
+    docWithModel.modelContext?.registerTool ??
+    navWithModel.modelContext?.registerTool;
   if (typeof registerTool !== "function") return;
   const flatKeys = keys.flat();
   registerTool({

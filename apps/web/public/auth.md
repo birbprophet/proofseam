@@ -1,4 +1,4 @@
-# Proofseam Authentication
+# Auth.md — Proofseam Authentication
 
 Proofseam's public website (`https://www.proofseam.com`), documentation, recorded Lean specification-drift API (`/api/*`), search endpoint (`/.well-known/search`), and read-only HTTP MCP server (`/mcp`) require **no authentication**.
 

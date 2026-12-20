@@ -339,7 +339,7 @@ const formatSearchMarkdown = (
   results: readonly SearchResult[]
 ): string => {
   const lines = [
-    `# Proofseam Search${query.length > 0 ? `: ${query}` : ""}`,
+    `# Search Results${query.length > 0 ? `: ${query}` : ""}`,
     "",
     `Found ${results.length} result${results.length === 1 ? "" : "s"}.`,
     "",
@@ -357,6 +357,12 @@ const MCP_TOOLS = [
     name: "list_examples",
     description:
       "List all recorded Lean 4 specification-drift examples with verdicts and CLI exit codes.",
+    annotations: {
+      readOnlyHint: true,
+      idempotentHint: true,
+      destructiveHint: false,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: "object",
       properties: {},
@@ -366,6 +372,12 @@ const MCP_TOOLS = [
     name: "get_example",
     description:
       "Fetch base.lean, head.lean, CLI exit code, and full JSON verdict for one recorded example.",
+    annotations: {
+      readOnlyHint: true,
+      idempotentHint: true,
+      destructiveHint: false,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: "object",
       properties: {
@@ -381,6 +393,12 @@ const MCP_TOOLS = [
   {
     name: "search_proofseam",
     description: "Search Proofseam documentation pages and recorded examples.",
+    annotations: {
+      readOnlyHint: true,
+      idempotentHint: true,
+      destructiveHint: false,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: "object",
       properties: {
@@ -396,6 +414,12 @@ const MCP_TOOLS = [
     name: "explain_assurance_rungs",
     description:
       "Explain Proofseam's Differential, SMT-Bounded, and Kernel-Proven assurance rungs.",
+    annotations: {
+      readOnlyHint: true,
+      idempotentHint: true,
+      destructiveHint: false,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: "object",
       properties: {},
@@ -629,9 +653,11 @@ const handleApi = (url: URL, request: Request): Response | undefined => {
     const q = url.searchParams.get("q") ?? "";
     const results = runSearch(q);
     if (wantsMarkdown(request.headers.get("Accept"))) {
-      return markdownResponse(formatSearchMarkdown(q, results));
+      return markdownResponse(formatSearchMarkdown(q, results), 200, {
+        "Accept-Query": "q",
+      });
     }
-    return jsonResponse({ query: q, results });
+    return jsonResponse({ query: q, results }, 200, { "Accept-Query": "q" });
   }
   return undefined;
 };
@@ -716,13 +742,17 @@ export default {
       });
     }
 
-    if (
-      path === "/llms.txt" ||
-      path === "/llms-full.txt" ||
-      path === "/auth.md"
-    ) {
+    if (path === "/llms.txt" || path === "/llms-full.txt") {
       return withHeaders(assetResponse, {
         "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "public, max-age=3600",
+        "Content-Signal": "search=yes, ai-input=yes, ai-train=yes",
+      });
+    }
+
+    if (path === "/auth.md") {
+      return withHeaders(assetResponse, {
+        "Content-Type": "text/markdown; charset=utf-8",
         "Cache-Control": "public, max-age=3600",
         "Content-Signal": "search=yes, ai-input=yes, ai-train=yes",
       });
