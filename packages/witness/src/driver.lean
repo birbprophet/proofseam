@@ -9,9 +9,7 @@ import Lean.Meta.Reduce
 import Lean.Replay
 import Lean.Util.CollectAxioms
 import Lean.Util.SCC
-
 open Lean Elab Meta
-
 def stdAx : List Name := [`propext, `Classical.choice, `Quot.sound]
 def badAx : List Name := [`sorryAx, `Lean.ofReduceBool, `Lean.ofReduceNat, `Lean.trustCompiler]
 def tacs : List String := [
@@ -31,7 +29,6 @@ def badExts : List String :=
    "termElabAttribute macroAttribute parserExtension simprocExtension dsimprocExtension " ++
    "sevalSimprocExtension delabAttribute appUnexpanderAttribute externAttr exportAttr " ++
    "metaExt Widget widget Formatter Parenthesizer derivingHandlers lintersExt").splitOn " "
-
 def runC (env : Environment) (m : CoreM α) : IO (α × Core.State) :=
   m.toIO { fileName := "w", fileMap := default, maxHeartbeats := 0 } { env }
 def cAx (env : Environment) (n : Name) : IO (Array Name) :=
@@ -160,7 +157,6 @@ partial def extractLits (x : Expr) (a : Array Nat := #[]) : Array Nat :=
   | .letE _ t v b _ => extractLits b (extractLits v (extractLits t a))
   | .mdata _ b | .proj _ _ b => extractLits b a
   | _ => a
-
 def tryPfRaw (goal : Expr) (tac : String) : MetaM (Option Expr) := do
   let env ← getEnv
   let sv := (← getThe Core.State).messages
@@ -294,7 +290,12 @@ partial def genVals (ty : Expr) (ls : Array Nat) (d : Nat := 2) : MetaM (Array E
   return #[]
 def evalProp (te? : Option Environment) (p : Expr) : MetaM (Option Bool) := do
   if te?.isNone then
-    try return some (← unsafe Meta.evalExpr Bool (mkConst ``Bool) (← mkDecide p))
+    try
+      let b ← unsafe Meta.evalExpr Bool (mkConst ``Bool) (← mkDecide p)
+      let goal := if b then p else mkApp (mkConst ``Not) p
+      match ← tryPfRaw goal "decide" with
+      | some pf => if ((← getEnv).toKernelEnv.addDeclCore 100000 10000 (.thmDecl { name := `_psw_boundary_cert, levelParams := [], type := goal, value := pf }) none matches .ok _) then return some b
+      | none => pure ()
     catch _ => pure ()
   if ← tryTacs te? p ["decide", "omega", "grind"] then return some true
   if ← tryTacs te? (mkApp (mkConst ``Not) p) ["decide", "omega", "grind"] then return some false
@@ -322,9 +323,11 @@ def evalDiff (te? : Option Environment) (eb eh : Expr) (full : Bool := false) :
     return none
   catch _ => return none
 def searchWit (xs : Array Expr) (ls : Array Nat)
-    (chk : Array Expr → MetaM (Option (String × String))) :
+    (chk : Array Expr → MetaM (Option (String × String))) (boundary : Bool := false) :
     MetaM (Option (String × String × String)) := do
-  let cols ← xs.mapM fun x => do genVals (← inferType x) ls
+  let cols ← xs.mapM fun x => do
+    let vs ← genVals (← inferType x) ls
+    return if boundary then vs.extract 0 3 else vs
   if cols.any Array.isEmpty then return none
   let tups : Array (Array Expr) := if cols.isEmpty then #[#[]] else Id.run do
     let b := cols.map (·[0]!)
@@ -344,6 +347,12 @@ def searchWit (xs : Array Expr) (ls : Array Nat)
         return s!"{n} = {(← ppExpr v).pretty.replace "\n" " "}"
       return some (if ps.isEmpty then "()" else String.intercalate ", " ps.toList, b, h)
   return none
+def searchWitPref (xs : Array Expr) (ls : Array Nat)
+    (chk : Array Expr → MetaM (Option (String × String))) :
+    MetaM (Option (String × String × String)) := do
+  match ← searchWit xs ls chk true with
+  | some r => return some r
+  | none => searchWit xs ls chk
 partial def peelMatch (b h : Expr)
     (k : Array Expr → Expr → Expr → Expr → Expr → MetaM α) : MetaM α := do
   let rec hypotheses (e acc : Expr) : MetaM (Expr × Expr) := do
@@ -418,7 +427,6 @@ def proveImpl (te? : Option Environment) (hasBv : Bool) (vfs : Array Expr) (uB u
       implies pd (imp cs cd)
     if direct then return true else chkGen src dst
   return (← chk uB uH, ← chk uH uB)
-
 def mkF (nm dk k d msg : String) (cov unf : Array String := #[]) (w : Option (String × String × String) := none) (target : Option Name := none)
     (orig : Option String := some "direct") (causes : Array String := #[]) (clauses : Array Json := #[]) : Json :=
   let b : List (String × Json) := [
@@ -489,7 +497,6 @@ def collectScope (sMs : Array Name) (env : Environment) : NameSet := Id.run do
     let m := env.header.moduleNames[i]!; let hitM := sMs.any (·.isPrefixOf m)
     for n in env.header.moduleData[i]!.constNames do if hitM || sMs.any (fun p => p.isPrefixOf n || p.isPrefixOf (privateToUserName n)) then out := out.insert n
   return out
-
 partial def tgtImps (sp : SearchPath) (tDir : String) (seen : NameSet) (ms : Array Name) : IO (Array Import) := do
   searchPathRef.set ([System.FilePath.mk tDir] ++ sp)
   let tPfx := stagePfx tDir
@@ -514,7 +521,6 @@ partial def tgtImps (sp : SearchPath) (tDir : String) (seen : NameSet) (ms : Arr
         impS := impS.insert x.module
         imps := imps.push { x with importAll := true }
   return imps
-
 def closed (env : Environment) (rs : Array Import) : Bool := Id.run do
   let ns := env.header.moduleNames
   let mut ix : NameMap Nat := {}
@@ -529,7 +535,6 @@ def closed (env : Environment) (rs : Array Import) : Bool := Id.run do
     | some i => q := q ++ env.header.moduleData[i]!.imports.map (·.module)
     | none => return false
   return vis.size == ns.size
-
 def auditRaw (sysLib : String) (sp : SearchPath) (tDir : String) (doneU : NameSet)
     (env : Environment) (pre : Option (Array Import × Environment)) : IO (Option String × Bool × NameSet × Bool) := do
   searchPathRef.set ([System.FilePath.mk tDir] ++ sp)
@@ -590,7 +595,6 @@ def auditRaw (sysLib : String) (sp : SearchPath) (tDir : String) (doneU : NameSe
     if !ok then return (some "kernel replay failed", extM, seenU, hasExt)
     for m in uNew do seenU := seenU.insert m
   return (none, extM, seenU, hasExt)
-
 structure MissMeta where
   name : Name
   val : TheoremVal
@@ -598,7 +602,6 @@ structure MissMeta where
   hasChDep : Bool
   hasSubj : Bool
   canonKey : Option String
-
 structure AddMeta where
   name : Name
   val : TheoremVal
@@ -606,7 +609,6 @@ structure AddMeta where
   target' : NameSet
   hasChDep : Bool
   canonKey : Option String
-
 def analyze (envB envH : Environment) (te? : Option Environment) (extM hasBv : Bool) (bSet hSet ch chT ch0 chT0 : NameSet) (bDefs hDefs bThms hThms bAux hN : Array Name)
     (covM : NameMap (Array String)) (bCovM : NameMap (Array Name)) (sActive : Bool) (scope : NameSet) : MetaM (Array Json) := do
   let mut fs : Array Json := #[]; let mut flagged : NameSet := {}; let mut eqD : NameSet := {}
@@ -764,7 +766,7 @@ def analyze (envB envH : Environment) (te? : Option Environment) (extM hasBv : B
             (·.map fun (b, h) => ("()", b, h)) <$> evalDiff te? uB uH true
           else forallTelescopeReducing db.type fun xs _ => do
             if ← xs.anyM fun x => do isProp (← inferType x) then return none
-            searchWit xs ls fun tup => do
+            searchWitPref xs ls fun tup => do
               evalDiff te? (← Core.betaReduce (mkAppN uB tup)) (← Core.betaReduce (mkAppN uH tup))
         let (k, dir) := if fwd && !bwd then ("SILENT_WEAKENING", "weaker")
           else (uk, if !fwd && bwd then "stronger" else "incomparable")
@@ -820,7 +822,7 @@ def analyze (envB envH : Environment) (te? : Option Environment) (extM hasBv : B
         | some false => ok := false
         | none => return none
       return some ok
-    let w ← searchWit dxs ls fun tup => do
+    let w ← searchWitPref dxs ls fun tup => do
       match ← allTrue bHs tup, ← allTrue hHs tup with
       | some true, some true =>
         match ← evalProp te? (bC.replaceFVars dxs tup), ← evalProp te? (hC.replaceFVars dxs tup) with
@@ -923,7 +925,7 @@ def analyze (envB envH : Environment) (te? : Option Environment) (extM hasBv : B
               (Expr.forallE .anonymous pb cb .default, Expr.forallE .anonymous ph ch .default, "")
             ] do
               if !hasVf p1 && !hasVf p2 then
-                if let some x ← searchWit dxs ls fun tup => do
+                if let some x ← searchWitPref dxs ls fun tup => do
                   match ← evalProp te? (p1.replaceFVars dxs tup), ← evalProp te? (p2.replaceFVars dxs tup) with
                   | some b, some h => return if b != h then some (s!"{tag}{b}", s!"{tag}{h}") else none
                   | _, _ => return none then return some x
@@ -1128,7 +1130,6 @@ def analyze (envB envH : Environment) (te? : Option Environment) (extM hasBv : B
           !ch.contains n.getPrefix && !ch.contains (auxOwner envB n))) then
       fs := fs.push (mkF n.toString "def" "SILENT_WEAKENING" "weaker" "generated aux changed")
   return fs
-
 def isBvName : Name → Bool
   | .str .anonymous s =>
     s == "BitVec" || s == "Bool" || s == "UInt8" || s == "UInt16" || s == "UInt32" ||
