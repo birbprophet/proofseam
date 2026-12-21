@@ -310,6 +310,7 @@ export {
   scheduleDag,
 } from "./dx.ts";
 export type { AnalyzeOperation, DagNode, RunAnalyzeInput } from "./dx.ts";
+export { parseJsSync } from "./js-parse.ts";
 export {
   bindWitnessTranscript,
   decodeWitnessTranscriptBinding,

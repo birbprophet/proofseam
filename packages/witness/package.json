@@ -36,10 +36,10 @@
     "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE','LICENSE')\" && vp pack src/index.ts src/stateful-drift.ts --dts --copy src/driver.lean"
   },
   "dependencies": {
+    "@babel/parser": "catalog:",
     "@effect/platform-node": "catalog:",
     "@proofseam/contract": "workspace:*",
     "effect": "catalog:",
-    "oxc-parser": "catalog:",
     "smol-toml": "1.9.1"
   },
   "devDependencies": {
