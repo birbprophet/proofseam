@@ -3,11 +3,7 @@
     ".": {
       "project": ["*.ts"],
       "ignoreBinaries": ["lake", "proofseam", "proofseam-witness"],
-      "ignoreDependencies": [
-        "@milkenjoyer/standard",
-        "@proofseam/core",
-        "effect-oxlint"
-      ],
+      "ignoreDependencies": ["@milkenjoyer/standard", "effect-oxlint"],
       "entry": ["alchemy.run.ts"]
     },
     "packages/*": {
