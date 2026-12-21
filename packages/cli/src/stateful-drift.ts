@@ -2,8 +2,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import * as C from "@proofseam/contract";
-import * as W from "@proofseam/witness/stateful-drift";
+import * as C from "@proofseam/core/contract";
+import * as W from "@proofseam/core/witness/stateful-drift";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";

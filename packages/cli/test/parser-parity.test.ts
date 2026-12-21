@@ -4,7 +4,7 @@ import {
   evaluateBoundaryGate,
   planSourceFixes,
 } from "@proofseam/cli";
-import * as W from "@proofseam/witness";
+import * as W from "@proofseam/core/witness";
 import * as A from "effect/Array";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";

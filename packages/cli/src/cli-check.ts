@@ -2,9 +2,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { formal } from "@milkenjoyer/formal/cli";
-import * as C from "@proofseam/contract";
-import * as R from "@proofseam/realize/cli";
-import * as W from "@proofseam/witness";
+import * as C from "@proofseam/core/contract";
+import * as R from "@proofseam/core/realize/cli";
+import * as W from "@proofseam/core/witness";
 import * as A from "effect/Array";
 import * as Console from "effect/Console";
 import * as E from "effect/Effect";

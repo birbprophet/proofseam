@@ -4,9 +4,8 @@
 
 Proofseam enforces a strict lower-triangular package dependency graph (`tests/axiom1.test.ts`):
 
-- `@proofseam/contract` has zero internal workspace dependencies.
-- `@proofseam/verifier`, `@proofseam/realize`, and `@proofseam/witness` depend only on `@proofseam/contract`.
-- `@proofseam/cli` composes the four packages above.
+- `@proofseam/core` has zero internal workspace dependencies. Its `contract` domain imports no internal domain, and its `verifier`, `realize`, and `witness` domains import `contract` only (with shared `packages/core/src/mem.ts` for `verifier` and `witness`).
+- `@proofseam/cli` imports only `@proofseam/core` and composes its domains.
 - `lean/` and `rust/` are standalone toolchain surfaces.
 
 Do not add reverse or cross-sibling workspace edges. Keep target-project assumptions and local machine paths out of the repository.

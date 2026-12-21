@@ -10,7 +10,7 @@ import {
   extractQualifiedRustFunctionNames,
   RustTargetFunction,
   validateRustSource,
-} from "@proofseam/realize";
+} from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
@@ -113,7 +113,7 @@ const validatePilot = (
 };
 
 describe("pilot-crate adversarial refusal matrix", () => {
-  it("audits rust/proofseam-core read-only via @proofseam/realize and cleans its temp staging dir", () => {
+  it("audits rust/proofseam-core read-only via @proofseam/core/realize and cleans its temp staging dir", () => {
     const before = Arr.sort(fs.readdirSync(CORE_CRATE), Order.String);
     const stageRoot = fs.mkdtempSync(join(tmpdir(), "proofseam-pilot-core-"));
     try {

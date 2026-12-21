@@ -1,5 +1,5 @@
-import * as C from "@proofseam/contract";
-import { parseJsSync } from "@proofseam/witness";
+import * as C from "@proofseam/core/contract";
+import { parseJsSync } from "@proofseam/core/witness";
 import * as A from "effect/Array";
 import * as Order from "effect/Order";
 import * as Rec from "effect/Record";

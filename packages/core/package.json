@@ -1,0 +1,94 @@
+{
+  "name": "@proofseam/core",
+  "version": "1.0.2",
+  "description": "Shared Effect 4 contracts, sandboxed Lean verifier, Rust realization auditor, and spec-drift witness toolkit.",
+  "homepage": "https://github.com/birbprophet/proofseam#readme",
+  "bugs": {
+    "url": "https://github.com/birbprophet/proofseam/issues"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/birbprophet/proofseam.git",
+    "directory": "packages/core"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    },
+    "./contract": {
+      "types": "./dist/contract/index.d.mts",
+      "default": "./dist/contract/index.mjs"
+    },
+    "./verifier": {
+      "types": "./dist/verifier/index.d.mts",
+      "default": "./dist/verifier/index.mjs"
+    },
+    "./verifier/nanoda-quorum": {
+      "types": "./dist/verifier/nanoda-quorum.d.mts",
+      "default": "./dist/verifier/nanoda-quorum.mjs"
+    },
+    "./verifier/statement-inspect": {
+      "types": "./dist/verifier/statement-inspect.d.mts",
+      "default": "./dist/verifier/statement-inspect.mjs"
+    },
+    "./verifier/vacuity-gate": {
+      "types": "./dist/verifier/vacuity-gate.d.mts",
+      "default": "./dist/verifier/vacuity-gate.mjs"
+    },
+    "./verifier/verdict-axioms": {
+      "types": "./dist/verifier/verdict-axioms.d.mts",
+      "default": "./dist/verifier/verdict-axioms.mjs"
+    },
+    "./realize": {
+      "types": "./dist/realize/index.d.mts",
+      "default": "./dist/realize/index.mjs"
+    },
+    "./realize/cli": {
+      "types": "./dist/realize/cli.d.mts",
+      "default": "./dist/realize/cli.mjs"
+    },
+    "./realize/rust-toolchain": {
+      "types": "./dist/realize/rust-toolchain.d.mts",
+      "default": "./dist/realize/rust-toolchain.mjs"
+    },
+    "./witness": {
+      "types": "./dist/witness/index.d.mts",
+      "default": "./dist/witness/index.mjs"
+    },
+    "./witness/stateful-drift": {
+      "types": "./dist/witness/stateful-drift.d.mts",
+      "default": "./dist/witness/stateful-drift.mjs"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE','LICENSE')\" && vp pack"
+  },
+  "dependencies": {
+    "@babel/parser": "catalog:",
+    "@effect/platform-node": "catalog:",
+    "effect": "catalog:",
+    "fast-check": "catalog:",
+    "smol-toml": "1.9.1",
+    "tree-sitter-rust": "0.24.0",
+    "web-tree-sitter": "0.27.3"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": ">=26.14.0"
+  }
+}

@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 
 import { assert, describe, it } from "@effect/vitest";
 import { USAGE, VERIFY_USAGE } from "@proofseam/cli";
-import { CrateAuditSummary, TRACE_DIFF_USAGE } from "@proofseam/realize/cli";
+import {
+  CrateAuditSummary,
+  TRACE_DIFF_USAGE,
+} from "@proofseam/core/realize/cli";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";

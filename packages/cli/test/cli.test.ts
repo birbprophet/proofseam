@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
 import { CheckReport, GateReport, leanLibRoots } from "@proofseam/cli";
-import * as C from "@proofseam/contract";
+import * as C from "@proofseam/core/contract";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Rec from "effect/Record";

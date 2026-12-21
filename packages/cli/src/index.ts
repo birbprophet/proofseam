@@ -1,7 +1,7 @@
 import { NodeServices } from "@effect/platform-node";
 import { runFormalCli } from "@milkenjoyer/formal/cli";
-import * as R from "@proofseam/realize/cli";
-import * as W from "@proofseam/witness";
+import * as R from "@proofseam/core/realize/cli";
+import * as W from "@proofseam/core/witness";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
 import { Argument, CliError, CliOutput, Command, Flag } from "effect/cli";

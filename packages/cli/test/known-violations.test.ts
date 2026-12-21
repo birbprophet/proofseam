@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import { join } from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
-import * as C from "@proofseam/contract";
+import * as C from "@proofseam/core/contract";
 import * as A from "effect/Array";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";

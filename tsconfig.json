@@ -10,14 +10,15 @@
     "resolveJsonModule": true,
     "types": ["node", "vite/client"],
     "paths": {
-      "@proofseam/contract": ["./packages/contract/src/index.ts"],
-      "@proofseam/contract/*": ["./packages/contract/src/*.ts"],
-      "@proofseam/verifier": ["./packages/verifier/src/index.ts"],
-      "@proofseam/verifier/*": ["./packages/verifier/src/*.ts"],
-      "@proofseam/realize": ["./packages/realize/src/index.ts"],
-      "@proofseam/realize/*": ["./packages/realize/src/*.ts"],
-      "@proofseam/witness": ["./packages/witness/src/index.ts"],
-      "@proofseam/witness/*": ["./packages/witness/src/*.ts"],
+      "@proofseam/core": ["./packages/core/src/index.ts"],
+      "@proofseam/core/contract": ["./packages/core/src/contract/index.ts"],
+      "@proofseam/core/contract/*": ["./packages/core/src/contract/*.ts"],
+      "@proofseam/core/verifier": ["./packages/core/src/verifier/index.ts"],
+      "@proofseam/core/verifier/*": ["./packages/core/src/verifier/*.ts"],
+      "@proofseam/core/realize": ["./packages/core/src/realize/index.ts"],
+      "@proofseam/core/realize/*": ["./packages/core/src/realize/*.ts"],
+      "@proofseam/core/witness": ["./packages/core/src/witness/index.ts"],
+      "@proofseam/core/witness/*": ["./packages/core/src/witness/*.ts"],
       "@proofseam/cli": ["./packages/cli/src/index.ts"],
       "@proofseam/cli/*": ["./packages/cli/src/*.ts"]
     }

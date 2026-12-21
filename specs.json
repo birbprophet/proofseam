@@ -1,142 +1,142 @@
 {
-  "critical": ["packages/contract/src/trajectory.ts"],
+  "critical": ["packages/core/src/contract/trajectory.ts"],
   "specs": {
     "formal/seam-run.spock": {
-      "covers": ["packages/contract/src/trajectory.ts"],
+      "covers": ["packages/core/src/contract/trajectory.ts"],
       "mode": "gate",
       "minStates": 10,
       "minStatesReason": "bounded model has only 15 reachable distinct states in exact exploration; floor 10 preserves at least two thirds of the exact state space",
       "designOnly": "bounded design model of the CEGIS narrowing and receipt sealing lifecycle enforced by trajectory/1",
       "twinTestRef": {
-        "path": "packages/contract/test/contract.test.ts",
+        "path": "packages/core/test/contract/contract.test.ts",
         "test": "enforces SeamIrModule, decimals, --compare, CEGIS, and trajectory/1"
       },
       "synced": {
-        "packages/contract/src/trajectory.ts": "0549dce20ae9b9c6fe2625bd0230a5da2787ce2c499ad1679b0880017d10d3ff"
+        "packages/core/src/contract/trajectory.ts": "0549dce20ae9b9c6fe2625bd0230a5da2787ce2c499ad1679b0880017d10d3ff"
       }
     }
   },
   "mbt": {
-    "packages/realize/test/vectors.test.ts": {
-      "covers": ["packages/realize/src/index.ts"],
+    "packages/core/test/realize/vectors.test.ts": {
+      "covers": ["packages/core/src/realize/index.ts"],
       "breaks": [
         {
-          "file": "packages/realize/src/index.ts",
+          "file": "packages/core/src/realize/index.ts",
           "find": "Arr.sort(vectors, vectorOrder)",
           "replace": "vectors"
         },
         {
-          "file": "packages/realize/src/index.ts",
+          "file": "packages/core/src/realize/index.ts",
           "find": "Arr.sort(vectors, vectorOrder)",
           "replace": "[]"
         }
       ]
     },
-    "packages/contract/test/anti-theater.test.ts": {
-      "covers": ["packages/contract/src/anti-theater.ts"],
+    "packages/core/test/contract/anti-theater.test.ts": {
+      "covers": ["packages/core/src/contract/anti-theater.ts"],
       "breaks": [
         {
-          "file": "packages/contract/src/anti-theater.ts",
+          "file": "packages/core/src/contract/anti-theater.ts",
           "find": "r.witness !== null && r.premise.includes(r.witness)",
           "replace": "true"
         },
         {
-          "file": "packages/contract/src/anti-theater.ts",
+          "file": "packages/core/src/contract/anti-theater.ts",
           "find": "r.kind === \"universal\"",
           "replace": "true"
         },
         {
-          "file": "packages/contract/src/anti-theater.ts",
+          "file": "packages/core/src/contract/anti-theater.ts",
           "find": "[l.sink, \"verified output reaches no live sink\"]",
           "replace": "[true, \"verified output reaches no live sink\"]"
         },
         {
-          "file": "packages/contract/src/anti-theater.ts",
+          "file": "packages/core/src/contract/anti-theater.ts",
           "find": "meetsPercent(k.mutantsKilled, k.mutantsTotal, k.minPct)",
           "replace": "true"
         },
         {
-          "file": "packages/contract/src/anti-theater.ts",
+          "file": "packages/core/src/contract/anti-theater.ts",
           "find": "(a) => a.active && !linked(r.ledger, a.id)",
           "replace": "() => false"
         },
         {
-          "file": "packages/contract/src/anti-theater.ts",
+          "file": "packages/core/src/contract/anti-theater.ts",
           "find": "[r.source === \"kernel\", \"verdict not from kernel replay\"]",
           "replace": "[true, \"verdict not from kernel replay\"]"
         },
         {
-          "file": "packages/contract/src/anti-theater.ts",
+          "file": "packages/core/src/contract/anti-theater.ts",
           "find": "r.headHash === r.baseHash",
           "replace": "true"
         }
       ]
     },
-    "packages/contract/test/quorum.test.ts": {
-      "covers": ["packages/contract/src/quorum.ts"],
+    "packages/core/test/contract/quorum.test.ts": {
+      "covers": ["packages/core/src/contract/quorum.ts"],
       "breaks": [
         {
-          "file": "packages/contract/src/quorum.ts",
+          "file": "packages/core/src/contract/quorum.ts",
           "find": "if (hasVote(required, results, \"reject\"))",
           "replace": "if (false)"
         },
         {
-          "file": "packages/contract/src/quorum.ts",
+          "file": "packages/core/src/contract/quorum.ts",
           "find": "!hasResult(results, c, \"timeout\")",
           "replace": "true"
         },
         {
-          "file": "packages/contract/src/quorum.ts",
+          "file": "packages/core/src/contract/quorum.ts",
           "find": "a.kernelId !== b.kernelId && a.kernelFamily !== b.kernelFamily",
           "replace": "a.kernelId !== b.kernelId"
         },
         {
-          "file": "packages/contract/src/quorum.ts",
+          "file": "packages/core/src/contract/quorum.ts",
           "find": "(a) => a.specHash !== q.specHash",
           "replace": "() => false"
         },
         {
-          "file": "packages/contract/src/quorum.ts",
+          "file": "packages/core/src/contract/quorum.ts",
           "find": "spec._tag === \"Some\" && spec.value.toolchain !== a.toolchain",
           "replace": "false"
         },
         {
-          "file": "packages/contract/src/quorum.ts",
+          "file": "packages/core/src/contract/quorum.ts",
           "find": "q.layers.mutantFloor <= score",
           "replace": "true"
         }
       ]
     },
-    "packages/contract/test/transcript.test.ts": {
-      "covers": ["packages/contract/src/transcript.ts"],
+    "packages/core/test/contract/transcript.test.ts": {
+      "covers": ["packages/core/src/contract/transcript.ts"],
       "breaks": [
         {
-          "file": "packages/contract/src/transcript.ts",
+          "file": "packages/core/src/contract/transcript.ts",
           "find": "e.source === \"kernel-verified\" && e.claimHash === claimHash",
           "replace": "e.claimHash === claimHash"
         },
         {
-          "file": "packages/contract/src/transcript.ts",
+          "file": "packages/core/src/contract/transcript.ts",
           "find": "(e) => e.source !== \"untrusted-ai\"",
           "replace": "() => true"
         },
         {
-          "file": "packages/contract/src/transcript.ts",
+          "file": "packages/core/src/contract/transcript.ts",
           "find": "first === undefined || first.prevHash === genesis",
           "replace": "true"
         },
         {
-          "file": "packages/contract/src/transcript.ts",
+          "file": "packages/core/src/contract/transcript.ts",
           "find": "e.payloadHash === sha256Digest(encodeTranscriptEvent(e.event))",
           "replace": "true"
         },
         {
-          "file": "packages/contract/src/transcript.ts",
+          "file": "packages/core/src/contract/transcript.ts",
           "find": "i === 0 ? true : e.prevHash === entries[i - 1]?.entryHash",
           "replace": "true"
         },
         {
-          "file": "packages/contract/src/transcript.ts",
+          "file": "packages/core/src/contract/transcript.ts",
           "find": "t.headHash === (t.entries.at(-1)?.entryHash ?? genesis)",
           "replace": "true"
         }

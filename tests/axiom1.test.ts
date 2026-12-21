@@ -21,6 +21,7 @@ const DepRecord = Schema.optionalKey(
 const ManifestSchema = Schema.fromJsonString(
   Schema.Struct({
     name: Schema.String,
+    version: Schema.optionalKey(Schema.String),
     dependencies: DepRecord,
     devDependencies: DepRecord,
     peerDependencies: DepRecord,
@@ -34,36 +35,36 @@ interface WorkspaceEntry {
 }
 const DERIVED_MAP: ReadonlyArray<WorkspaceEntry> = [
   {
-    path: "packages/contract",
-    name: "@proofseam/contract",
+    path: "packages/core",
+    name: "@proofseam/core",
     allowedInternalEdges: [],
-  },
-  {
-    path: "packages/verifier",
-    name: "@proofseam/verifier",
-    allowedInternalEdges: ["@proofseam/contract"],
-  },
-  {
-    path: "packages/realize",
-    name: "@proofseam/realize",
-    allowedInternalEdges: ["@proofseam/contract"],
-  },
-  {
-    path: "packages/witness",
-    name: "@proofseam/witness",
-    allowedInternalEdges: ["@proofseam/contract"],
   },
   {
     path: "packages/cli",
     name: "@proofseam/cli",
-    allowedInternalEdges: [
-      "@proofseam/contract",
-      "@proofseam/witness",
-      "@proofseam/realize",
-      "@proofseam/verifier",
-    ],
+    allowedInternalEdges: ["@proofseam/core"],
   },
 ];
+interface DomainEntry {
+  readonly domain: string;
+  readonly allowedDomains: ReadonlyArray<string>;
+  readonly allowedShared: ReadonlyArray<string>;
+}
+const CORE_DOMAINS: ReadonlyArray<DomainEntry> = [
+  { domain: "contract", allowedDomains: [], allowedShared: [] },
+  {
+    domain: "verifier",
+    allowedDomains: ["contract"],
+    allowedShared: ["mem.ts"],
+  },
+  { domain: "realize", allowedDomains: ["contract"], allowedShared: [] },
+  {
+    domain: "witness",
+    allowedDomains: ["contract"],
+    allowedShared: ["mem.ts"],
+  },
+];
+const CORE_SRC = join("packages", "core", "src");
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
@@ -157,6 +158,8 @@ const isOutside = (base: string, target: string): boolean => {
   const rel = relative(base, target);
   return rel === ".." || Str.startsWith(`..${sep}`)(rel) || isAbsolute(rel);
 };
+const isInside = (base: string, target: string): boolean =>
+  target === base || !isOutside(base, target);
 const staticSpecifiers = (
   parsed: ReturnType<typeof parseSync>
 ): ReadonlyArray<string> => [
@@ -172,6 +175,68 @@ const packageOfSpecifier = (specifier: string): string | null => {
   if (!Str.startsWith("@proofseam/")(specifier)) return null;
   const parts = Str.split("/")(specifier);
   return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : null;
+};
+const domainOf = (domain: string): DomainEntry | undefined => {
+  const found = Arr.findFirst(CORE_DOMAINS, (entry) => entry.domain === domain);
+  return found._tag === "Some" ? found.value : undefined;
+};
+const coreTargetPath = (coreSrc: string, specifier: string): string => {
+  if (specifier === "@proofseam/core") return join(coreSrc, "index.ts");
+  const rest = Str.slice("@proofseam/core/".length)(specifier);
+  const parts = Str.split("/")(rest);
+  const first = parts[0];
+  const tail = parts.slice(1);
+  if (tail.length === 0)
+    return domainOf(first) === undefined
+      ? join(coreSrc, `${first}.ts`)
+      : join(coreSrc, first, "index.ts");
+  const last = tail.at(-1) ?? "";
+  const leaf = Str.endsWith(".ts")(last) ? last : `${last}.ts`;
+  return join(coreSrc, first, ...tail.slice(0, -1), leaf);
+};
+const checkDomainTarget = (
+  coreSrc: string,
+  domain: DomainEntry,
+  target: string,
+  specifier: string
+): string | null => {
+  if (!isInside(coreSrc, target)) return null;
+  const rel = relative(coreSrc, target);
+  const first = Str.split(sep)(rel)[0];
+  if (domainOf(first) !== undefined) {
+    if (first === domain.domain) return null;
+    if (Arr.contains(domain.allowedDomains, first)) return null;
+    return `internal Axiom 1 violation @proofseam/core/${domain.domain} -> ${first} (${specifier})`;
+  }
+  if (Arr.contains(domain.allowedShared, rel)) return null;
+  return `internal Axiom 1 violation @proofseam/core/${domain.domain} -> ${rel} (${specifier})`;
+};
+const domainViolations = (
+  root: string,
+  file: string,
+  specifiers: ReadonlyArray<string>
+): Array<string> => {
+  const coreSrc = join(root, CORE_SRC);
+  if (!isInside(coreSrc, file)) return [];
+  const relFile = Str.split(sep)(relative(coreSrc, file));
+  const domain = domainOf(relFile[0]);
+  if (domain === undefined) return [];
+  const relRepoFile = relative(root, file);
+  const violations: Array<string> = [];
+  for (const specifier of specifiers) {
+    let target: string | null = null;
+    if (Str.startsWith(".")(specifier))
+      target = resolve(dirname(file), specifier);
+    else if (
+      specifier === "@proofseam/core" ||
+      Str.startsWith("@proofseam/core/")(specifier)
+    )
+      target = coreTargetPath(coreSrc, specifier);
+    if (target === null) continue;
+    const message = checkDomainTarget(coreSrc, domain, target, specifier);
+    if (message !== null) violations.push(`${relRepoFile}: ${message}`);
+  }
+  return violations;
 };
 
 const proofDeps = (record: Record<string, string> | undefined) =>
@@ -230,6 +295,8 @@ const collectViolations = (
         ...staticSpecifiers(parsed),
         ...ast.typeSpecifiers,
       ]);
+      if (!isTest)
+        violations.push(...domainViolations(root, file, [...specifiers]));
       for (const specifier of specifiers) {
         if (
           specifier === "module" ||
@@ -269,11 +336,14 @@ afterEach(() => {
 });
 type FixtureManifest = typeof ManifestSchema.Type;
 const CW = "workspace:*";
-const C = "@proofseam/contract";
-const V = "@proofseam/verifier";
-const W = "@proofseam/witness";
+const CORE = "@proofseam/core";
+const CLI = "@proofseam/cli";
 const wf = (root: string, rel: string, text: string) =>
   writeFileSync(join(root, rel), text);
+const wfile = (root: string, rel: string, text: string) => {
+  mk(join(root, dirname(rel)), { recursive: true });
+  wf(root, rel, text);
+};
 const imp = (name: string) => `import "${name}";\n`;
 const makeFixture = (): string => {
   const root = mt(join(tmpdir(), "ps86-axiom-"));
@@ -292,14 +362,16 @@ const makeFixture = (): string => {
   }
   return root;
 };
-const setWitness = (root: string, overrides: Partial<FixtureManifest>) => {
-  const manifest = {
-    name: W,
-    dependencies: { [C]: CW },
-    devDependencies: {},
-    ...overrides,
-  };
-  wf(root, "packages/witness/package.json", JSON.stringify(manifest));
+const setPackage = (
+  root: string,
+  path: string,
+  overrides: Partial<FixtureManifest>
+) => {
+  const base =
+    path === "packages/cli"
+      ? { name: CLI, dependencies: { [CORE]: CW }, devDependencies: {} }
+      : { name: CORE, dependencies: {}, devDependencies: {} };
+  wf(root, `${path}/package.json`, JSON.stringify({ ...base, ...overrides }));
 };
 const checkErrors = (root: string, sub: string) =>
   expect(Arr.join(collectViolations(root, DERIVED_MAP), "\n")).toContain(sub);
@@ -321,13 +393,55 @@ describe("MIT Axiomatic Design Axiom 1 boundary checks", () => {
     );
     expect(actualDirs).toStrictEqual(mappedDirs);
   });
+  it("declares 1.0.2 core with domain folders and zero internal workspace dependencies", () => {
+    const manifest = Schema.decodeSync(ManifestSchema)(
+      readFileSync(join(ROOT, "packages/core/package.json"), "utf8")
+    );
+    expect(manifest.name).toBe(CORE);
+    expect(manifest.version).toBe("1.0.2");
+    for (const field of [
+      "dependencies",
+      "devDependencies",
+      "peerDependencies",
+      "optionalDependencies",
+    ] as const)
+      expect(proofDeps(manifest[field])).toStrictEqual([]);
+    const domains = Arr.sort(
+      Arr.map(
+        Arr.filter(rd(join(ROOT, CORE_SRC), { withFileTypes: true }), (entry) =>
+          entry.isDirectory()
+        ),
+        (entry) => entry.name
+      ),
+      Order.String
+    );
+    expect(domains).toStrictEqual([
+      "contract",
+      "realize",
+      "verifier",
+      "witness",
+    ]);
+    for (const entry of CORE_DOMAINS)
+      expect(ex(join(ROOT, CORE_SRC, entry.domain, "index.ts"))).toBe(true);
+  });
   it("enforces the exact lower-triangular matrix", () => {
     expect(DERIVED_MAP.length).toBeGreaterThan(0);
     expect(collectViolations(ROOT, DERIVED_MAP)).toStrictEqual([]);
     const okRoot = makeFixture();
-    setWitness(okRoot, { devDependencies: { [V]: CW } });
-    wf(okRoot, "packages/witness/src/index.ts", imp(C));
-    wf(okRoot, "packages/witness/test/witness.test.ts", imp(V));
+    setPackage(okRoot, "packages/cli", {
+      devDependencies: { "@proofseam/legacy": CW },
+    });
+    wfile(okRoot, "packages/cli/test/cli.test.ts", imp("@proofseam/legacy"));
+    wfile(
+      okRoot,
+      "packages/core/src/verifier/index.ts",
+      `${imp("../contract/index.ts")}${imp("../mem.ts")}`
+    );
+    wfile(
+      okRoot,
+      "packages/core/src/witness/index.ts",
+      `${imp("../contract/index.ts")}${imp("../mem.ts")}`
+    );
     expect(collectViolations(okRoot, DERIVED_MAP)).toStrictEqual([]);
   });
   it("fails on dev-only, forbidden, peer and optional deps", () => {
@@ -335,28 +449,79 @@ describe("MIT Axiomatic Design Axiom 1 boundary checks", () => {
     const extra = Arr.map(
       fields,
       (f): [Partial<FixtureManifest>, string, string] => [
-        { [f]: { [V]: CW } },
+        { [f]: { "@proofseam/legacy": CW } },
         "export {};\n",
-        `forbids ${f} ${V}`,
+        `forbids ${f} @proofseam/legacy`,
       ]
     );
     const cases: Array<[Partial<FixtureManifest>, string, string]> = [
       [
-        { dependencies: {}, devDependencies: { [C]: CW } },
-        imp(C),
+        { dependencies: {}, devDependencies: { [CORE]: CW } },
+        imp(CORE),
         "not in dependencies",
       ],
       [
-        { dependencies: { [C]: CW, [V]: CW } },
-        imp(V),
-        `Axiom 1 violation ${W}`,
+        {
+          dependencies: { [CORE]: CW, "@proofseam/legacy": CW },
+        },
+        imp("@proofseam/legacy"),
+        `Axiom 1 violation ${CLI}`,
       ],
       ...extra,
     ];
     for (const [manifest, source, expected] of cases) {
       const root = makeFixture();
-      setWitness(root, manifest);
-      wf(root, "packages/witness/src/index.ts", source);
+      setPackage(root, "packages/cli", manifest);
+      wf(root, "packages/cli/src/index.ts", source);
+      checkErrors(root, expected);
+    }
+  });
+  it("fails on internal domain cross-imports and shared-module misuse", () => {
+    const cases: Array<[string, string, string]> = [
+      [
+        "packages/core/src/contract/bad.ts",
+        imp("../witness/index.ts"),
+        "internal Axiom 1 violation @proofseam/core/contract -> witness",
+      ],
+      [
+        "packages/core/src/contract/bad.ts",
+        imp("../mem.ts"),
+        "internal Axiom 1 violation @proofseam/core/contract -> mem.ts",
+      ],
+      [
+        "packages/core/src/verifier/bad.ts",
+        imp("../realize/index.ts"),
+        "internal Axiom 1 violation @proofseam/core/verifier -> realize",
+      ],
+      [
+        "packages/core/src/verifier/bad.ts",
+        imp("@proofseam/core/witness"),
+        "internal Axiom 1 violation @proofseam/core/verifier -> witness",
+      ],
+      [
+        "packages/core/src/realize/bad.ts",
+        imp("../witness/index.ts"),
+        "internal Axiom 1 violation @proofseam/core/realize -> witness",
+      ],
+      [
+        "packages/core/src/realize/bad.ts",
+        imp("../mem.ts"),
+        "internal Axiom 1 violation @proofseam/core/realize -> mem.ts",
+      ],
+      [
+        "packages/core/src/witness/bad.ts",
+        imp("../verifier/index.ts"),
+        "internal Axiom 1 violation @proofseam/core/witness -> verifier",
+      ],
+      [
+        "packages/core/src/contract/bad.ts",
+        imp(CORE),
+        "internal Axiom 1 violation @proofseam/core/contract -> index.ts",
+      ],
+    ];
+    for (const [path, source, expected] of cases) {
+      const root = makeFixture();
+      wfile(root, path, source);
       checkErrors(root, expected);
     }
   });

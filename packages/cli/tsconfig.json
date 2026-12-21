@@ -3,14 +3,15 @@
   "compilerOptions": {
     "types": ["bun", "node", "vite/client"],
     "paths": {
-      "@proofseam/contract": ["../contract/src/index.ts"],
-      "@proofseam/contract/*": ["../contract/src/*.ts"],
-      "@proofseam/verifier": ["../verifier/src/index.ts"],
-      "@proofseam/verifier/*": ["../verifier/src/*.ts"],
-      "@proofseam/realize": ["../realize/src/index.ts"],
-      "@proofseam/realize/*": ["../realize/src/*.ts"],
-      "@proofseam/witness": ["../witness/src/index.ts"],
-      "@proofseam/witness/*": ["../witness/src/*.ts"],
+      "@proofseam/core": ["../core/src/index.ts"],
+      "@proofseam/core/contract": ["../core/src/contract/index.ts"],
+      "@proofseam/core/contract/*": ["../core/src/contract/*.ts"],
+      "@proofseam/core/verifier": ["../core/src/verifier/index.ts"],
+      "@proofseam/core/verifier/*": ["../core/src/verifier/*.ts"],
+      "@proofseam/core/realize": ["../core/src/realize/index.ts"],
+      "@proofseam/core/realize/*": ["../core/src/realize/*.ts"],
+      "@proofseam/core/witness": ["../core/src/witness/index.ts"],
+      "@proofseam/core/witness/*": ["../core/src/witness/*.ts"],
       "@proofseam/cli": ["./src/index.ts"],
       "@proofseam/cli/cli": ["./src/cli.ts"]
     }
