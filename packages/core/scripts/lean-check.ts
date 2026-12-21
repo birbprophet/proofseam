@@ -14,6 +14,8 @@ import { delimiter, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as Arr from "effect/Array";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
 import { between } from "effect/Number";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -24,17 +26,22 @@ declare const Bun:
   | { readonly TOML: { readonly parse: (text: string) => unknown } }
   | undefined;
 
-const root = fileURLToPath(new URL("../", import.meta.url));
+const root = fileURLToPath(new URL("../../../", import.meta.url));
 const leanDir = join(root, "lean");
 const oleanRoot = join(leanDir, ".lake", "build", "lib", "lean");
 const leanToolchain = Str.trim(
   readFileSync(join(leanDir, "lean-toolchain"), "utf8")
 );
+const readEnv = (key: string): string | undefined =>
+  Effect.runSync(
+    Config.option(Config.String(key)).pipe(Effect.map(Option.getOrUndefined))
+  );
+
 const env = {
   ...process.env,
   ELAN_TOOLCHAIN: leanToolchain,
   LEAN_NUM_THREADS: "4",
-  PATH: `${join(process.env["ELAN_HOME"] ?? join(homedir(), ".elan"), "bin")}${delimiter}${process.env["PATH"] ?? ""}`,
+  PATH: `${join(readEnv("ELAN_HOME") ?? join(homedir(), ".elan"), "bin")}${delimiter}${readEnv("PATH") ?? ""}`,
 };
 
 const fail = (message: string): never => {
@@ -463,7 +470,7 @@ const buildArgs = [
   "--wfail",
   "proofseam",
   "Assay",
-  ...(process.env["PROOFSEAM_LEAN_PREBUILT"] === "1" ? ["--no-build"] : []),
+  ...(readEnv("PROOFSEAM_LEAN_PREBUILT") === "1" ? ["--no-build"] : []),
 ];
 const build = spawnSync("lake", buildArgs, {
   cwd: leanDir,

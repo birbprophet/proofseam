@@ -2,7 +2,7 @@
 
 ## Architecture boundaries
 
-Proofseam enforces a strict lower-triangular package dependency graph (`tests/axiom1.test.ts`):
+Proofseam enforces a strict lower-triangular package dependency graph (`.semguard/rules/layer-isolation.dl`):
 
 - `@proofseam/core` has zero internal workspace dependencies. Its `contract` domain imports no internal domain, and its `verifier`, `realize`, and `witness` domains import `contract` only (with shared `packages/core/src/mem.ts` for `verifier` and `witness`).
 - `@proofseam/cli` imports only `@proofseam/core` and composes its domains.

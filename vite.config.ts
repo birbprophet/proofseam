@@ -55,7 +55,10 @@ export default defineConfig({
         test: {
           name: "integration-realize",
           include: ["packages/core/test/realize/**/*.test.ts"],
-          exclude: ["packages/core/test/realize/rust-realize*.test.ts"],
+          exclude: [
+            "packages/core/test/realize/rust-realize*.test.ts",
+            "packages/core/test/realize/sdf-equiv.test.ts",
+          ],
           testTimeout: 30_000,
         },
       },
@@ -73,10 +76,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-witness",
-          include: [
-            "packages/core/test/witness/**/*.test.ts",
-            "tests/quickstart.test.ts",
-          ],
+          include: ["packages/core/test/witness/**/*.test.ts"],
           testTimeout: 30_000,
         },
       },
@@ -94,10 +94,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-cli",
-          include: [
-            "packages/cli/test/**/*.test.ts",
-            "tests/package-smoke.test.ts",
-          ],
+          include: ["packages/cli/test/**/*.test.ts"],
           testTimeout: 30_000,
         },
       },
@@ -105,22 +102,9 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-sdf",
-          include: ["tests/sdf-equiv.test.ts"],
+          include: ["packages/core/test/realize/sdf-equiv.test.ts"],
           fileParallelism: false,
           testTimeout: 30_000,
-        },
-      },
-      {
-        extends: true,
-        test: {
-          name: "guards",
-          isolate: false,
-          include: ["tests/**/*.test.ts"],
-          exclude: [
-            "tests/sdf-equiv.test.ts",
-            "tests/quickstart.test.ts",
-            "tests/package-smoke.test.ts",
-          ],
         },
       },
     ],
@@ -129,7 +113,6 @@ export default defineConfig({
     tasks: {
       check: { command: "vp check", cache: false },
       "test:all": { command: "vp test run", cache: false },
-      "guard:check": { command: "vp test run --project guards", cache: false },
       "rust:check": {
         command:
           "cargo clippy --workspace --all-targets --all-features --manifest-path rust/Cargo.toml -- -D warnings && cargo deny --manifest-path rust/Cargo.toml --config deny.toml check bans licenses sources && cargo machete rust && cd rust && cargo fmt --check",
@@ -140,7 +123,7 @@ export default defineConfig({
         cache: false,
       },
       "lean:check": {
-        command: "bun run tests/lean-check.ts",
+        command: "bun run packages/core/scripts/lean-check.ts",
         cache: false,
       },
       verify: {

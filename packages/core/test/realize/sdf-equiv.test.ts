@@ -8,7 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const LEAN_DIR = join(ROOT, "lean");
 const I64_MIN = -(1n << 63n);
 const I64_MAX = (1n << 63n) - 1n;
