@@ -650,7 +650,9 @@ function refresh() {
   fixed = same || key === "limit2";
   $("#base b").textContent = base;
   $("#after").textContent = labels[key];
-  $("#after").style.color = fixed ? "var(--color-ice)" : "var(--color-sun)";
+  $("#after").style.color = fixed
+    ? "var(--color-original)"
+    : "var(--color-revised)";
   $("#lean p").textContent = [
     "The table lets P and Q vary independently. Here, both a b computes a && b, so the two sides always agree. Lean accepts either implication.",
     "The slider tests possible outputs. The actual function never returns 8, so Lean accepts all three bounds.",
@@ -714,13 +716,13 @@ function run(s: string) {
     log.replaceChildren();
     return;
   }
-  print("❯ " + (s === cmd ? full : s), "text-chalk mt-3.5 first:mt-0");
+  print("❯ " + (s === cmd ? full : s), "text-ink mt-3.5 first:mt-0");
   let r = records[key],
     v = decode(r.stdout);
   if (s === cmd || s === full) {
     print(
       v.verdict + " · exit " + r.code,
-      r.code !== 0 ? "text-sun" : "text-mint"
+      r.code !== 0 ? "text-revised" : "text-pass"
     );
     print(
       "rule   " +
@@ -729,7 +731,7 @@ function run(s: string) {
         labels[key] +
         "\n" +
         (v.findings[0]?.detail || "No findings."),
-      "text-dim"
+      "text-ink-muted"
     );
   } else if (s === "json") print(pretty(r.stdout));
   else if (s === "cat head.lean" || s === "cat base.lean")
@@ -740,7 +742,7 @@ function run(s: string) {
     );
   else if (/^use (base|second|third)$/.test(s))
     choose(keys[chapter][["base", "second", "third"].indexOf(Str.slice(s, 4))]);
-  else print("Unknown replay command. Type help.", "text-sun");
+  else print("Unknown replay command. Type help.", "text-revised");
   screenBox.scrollTop = screenBox.scrollHeight;
 }
 $("#prompt").onsubmit = (e) => {

@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
 import { writeFileAtomic } from "@milkenjoyer/lint/fs-atomic";
@@ -8,16 +10,21 @@ import { Effect, Schema } from "effect";
 import * as Str from "effect/String";
 import { HtmlServer } from "effect/ui/html";
 
+import { BrandView } from "./src/brand.ts";
 import { LabView } from "./src/lab.ts";
 import {
   REPO_URL,
   SITE_URL,
   SUBPAGES,
+  SUBPAGE_CSS,
   renderLlmsTxt,
   renderSubpageHtml,
 } from "./src/pages.ts";
 import { SiteView } from "./src/site.ts";
+import { assertContrast, inlineTokens, token } from "./src/theme.ts";
 
+assertContrast();
+const themeColor = token("color-surface");
 const gitSha = Str.trim(
   execFileSync("git", ["rev-parse", "HEAD"], {
     encoding: "utf8",
@@ -83,7 +90,7 @@ const jsonLd = encodeJson({
 
 const rootClass = "overflow-x-clip motion-safe:scroll-smooth";
 const bodyClass =
-  "overflow-x-clip bg-night text-paper font-space text-17 leading-normal tracking-body scheme-dark selection:bg-pick motion-reduce:**:transition-none motion-reduce:**:animate-none motion-reduce:[&_::before]:transition-none motion-reduce:[&_::after]:transition-none";
+  "overflow-x-clip bg-surface text-ink font-space text-body leading-normal tracking-body scheme-dark selection:bg-selection motion-reduce:**:transition-none motion-reduce:**:animate-none motion-reduce:[&_::before]:transition-none motion-reduce:[&_::after]:transition-none";
 
 const writeOut = (path: string, content: string) =>
   Effect.runPromise(
@@ -92,7 +99,23 @@ const writeOut = (path: string, content: string) =>
 
 await writeOut(
   "index.html",
-  `<!doctype html><html lang="en" class="${rootClass}"><head><meta charset="utf-8"><meta name="x-build" content="${gitSha}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><meta name="description" content="${description}"><meta name="robots" content="index, follow"><meta name="theme-color" content="#070d1b"><meta name="agent:endpoint" content="${SITE_URL}/.well-known/search"><link rel="canonical" href="${SITE_URL}/"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="alternate" type="text/markdown" href="${SITE_URL}/" title="Markdown"><link rel="describedby" href="${SITE_URL}/llms.txt"><link rel="sitemap" type="application/xml" href="${SITE_URL}/sitemap.xml"><link rel="api-catalog" href="${SITE_URL}/.well-known/api-catalog"><link rel="preload" href="/face2.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/face0.woff2" as="font" type="font/woff2" crossorigin><meta property="og:type" content="website"><meta property="og:site_name" content="Proofseam"><meta property="og:title" content="${title}"><meta property="og:description" content="${description}"><meta property="og:url" content="${SITE_URL}/"><meta property="og:image" content="${SITE_URL}/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Proofseam: Compare Lean specifications"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${title}"><meta name="twitter:description" content="${description}"><meta name="twitter:image" content="${SITE_URL}/og.png"><script type="application/ld+json">${jsonLd}</script><link rel="stylesheet" href="/src/site.css"></head><body class="${bodyClass}">${Str.replace(html, '<div id="lab-root"></div>', '<div id="lab-root">' + lab.html + "</div>")}<script type="application/json" id="state">${HtmlServer.serializeState(lab.state)}</script><script type="module" src="/src/client.ts"></script></body></html>`
+  `<!doctype html><html lang="en" class="${rootClass}"><head><meta charset="utf-8"><meta name="x-build" content="${gitSha}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><meta name="description" content="${description}"><meta name="robots" content="index, follow"><meta name="theme-color" content="${themeColor}"><meta name="agent:endpoint" content="${SITE_URL}/.well-known/search"><link rel="canonical" href="${SITE_URL}/"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="alternate" type="text/markdown" href="${SITE_URL}/" title="Markdown"><link rel="describedby" href="${SITE_URL}/llms.txt"><link rel="sitemap" type="application/xml" href="${SITE_URL}/sitemap.xml"><link rel="api-catalog" href="${SITE_URL}/.well-known/api-catalog"><link rel="preload" href="/face2.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/face0.woff2" as="font" type="font/woff2" crossorigin><meta property="og:type" content="website"><meta property="og:site_name" content="Proofseam"><meta property="og:title" content="${title}"><meta property="og:description" content="${description}"><meta property="og:url" content="${SITE_URL}/"><meta property="og:image" content="${SITE_URL}/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Proofseam: Compare Lean specifications"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${title}"><meta name="twitter:description" content="${description}"><meta name="twitter:image" content="${SITE_URL}/og.png"><script type="application/ld+json">${jsonLd}</script><link rel="stylesheet" href="/src/site.css"></head><body class="${bodyClass}">${Str.replace(html, '<div id="lab-root"></div>', '<div id="lab-root">' + lab.html + "</div>")}<script type="application/json" id="state">${HtmlServer.serializeState(lab.state)}</script><script type="module" src="/src/client.ts"></script></body></html>`
+);
+
+const brand = await Effect.runPromise(
+  HtmlServer.renderToHtml(BrandView.component, {})
+);
+const brandCss = relative(
+  import.meta.dirname,
+  fileURLToPath(new URL("./src/brand.css", import.meta.url))
+);
+const brandTitle = "Brand system · Proofseam";
+const brandDescription =
+  "Proofseam voice, type scale, color roles, corner geometry and motion, with contrast ratios computed from the live tokens.";
+
+await writeOut(
+  "brand.html",
+  `<!doctype html><html lang="en" class="${rootClass}"><head><meta charset="utf-8"><meta name="x-build" content="${gitSha}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${brandTitle}</title><meta name="description" content="${brandDescription}"><meta name="robots" content="index, follow"><meta name="theme-color" content="${themeColor}"><link rel="canonical" href="${SITE_URL}/brand"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="preload" href="/face2.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/face0.woff2" as="font" type="font/woff2" crossorigin><meta property="og:type" content="website"><meta property="og:site_name" content="Proofseam"><meta property="og:title" content="${brandTitle}"><meta property="og:description" content="${brandDescription}"><meta property="og:url" content="${SITE_URL}/brand"><meta property="og:image" content="${SITE_URL}/og.png"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="/${brandCss}"></head><body class="${bodyClass}">${brand.html}</body></html>`
 );
 
 await writeOut("public/llms.txt", renderLlmsTxt());
@@ -256,10 +279,11 @@ await writeOut(
   }) + "\n"
 );
 
+const style = inlineTokens(SUBPAGE_CSS);
 for (const page of SUBPAGES) {
   mkdirSync(`public/${page.slug}`, { recursive: true });
   await writeOut(
     `public/${page.slug}/index.html`,
-    renderSubpageHtml({ page, buildSha: gitSha })
+    renderSubpageHtml({ page, buildSha: gitSha, style, themeColor })
   );
 }

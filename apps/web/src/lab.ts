@@ -44,14 +44,14 @@ function compare(m: typeof Model.Type, i: number) {
   return [i > 4, [i > 4, i >= 4, i === 5][choice]];
 }
 const truth = (b: boolean) => (b ? "True" : "False");
-const tab = `${press} group relative flex items-center gap-2.5 text-17 min-h-15.5 text-dim aria-pressed:text-paper after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-sun after:opacity-0 after:scale-x-35 after:origin-center after:transition after:duration-210 aria-pressed:after:opacity-100 aria-pressed:after:scale-x-100 max-phone:flex-col max-phone:gap-1.5 max-phone:py-2.5 max-phone:px-1.25 max-phone:text-14`;
+const tab = `${press} group relative flex items-center gap-2.5 text-body min-h-15.5 text-ink-muted aria-pressed:text-ink after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-revised after:opacity-0 after:scale-x-35 after:origin-center after:transition-compositor after:duration-state aria-pressed:after:opacity-100 aria-pressed:after:scale-x-100 max-phone:flex-col max-phone:gap-1.5 max-phone:py-2.5 max-phone:px-1.25 max-phone:text-label`;
 const tabIcon =
-  "w-6 stroke-current stroke-[1.6] fill-none transition duration-210 group-aria-pressed:text-sun group-aria-pressed:-translate-y-px max-phone:w-5";
-const choiceButton = `${press} min-h-11.5 border border-ridge rounded-control font-plex leading-[normal] text-choice hover:text-ice hover:border-crest hover:bg-dusk aria-pressed:border-sun aria-pressed:bg-ember aria-pressed:text-sun aria-pressed:hover:border-crest aria-pressed:hover:bg-dusk max-wide:text-15 max-phone:text-13 max-mini:px-0.5`;
+  "w-6 stroke-current stroke-[1.6] fill-none transition-compositor duration-state group-aria-pressed:text-revised group-aria-pressed:-translate-y-px max-phone:w-5";
+const choiceButton = `${press} min-h-11.5 border border-line-control rounded-control font-plex leading-[normal] text-ui hover:text-original hover:bg-surface-raised aria-pressed:border-revised aria-pressed:bg-revised-wash aria-pressed:text-revised max-phone:text-note max-mini:px-0.5`;
 const tableRow =
   "grid grid-cols-[1fr_1fr_1.25fr_1.25fr] items-center text-center border-b border-line font-plex leading-[normal]";
-const rowButton = `${press} ${tableRow} hover:text-ice w-full relative min-h-11.25 text-frost text-15 hover:bg-row-hover aria-pressed:bg-row-on active:scale-[0.992] before:absolute before:left-0 before:inset-y-1.5 before:w-0.75 before:bg-ice before:opacity-0 before:scale-y-35 before:origin-center before:transition before:duration-210 aria-pressed:before:opacity-100 aria-pressed:before:scale-y-100 max-phone:text-13`;
-const tick = `${press} flex-1 min-w-0 h-10.5 relative text-dim pb-2.5 hover:bg-lift hover:text-white aria-pressed:bg-lift aria-pressed:text-white before:absolute before:inset-x-0 before:h-0.75 before:bg-line before:bottom-2 before:transition before:duration-210 after:absolute after:inset-x-0 after:h-0.75 after:bg-line after:bottom-0.5 after:transition after:duration-210 data-[base=true]:before:bg-ice data-[head=true]:after:bg-sun`;
+const rowButton = `${press} ${tableRow} hover:text-original w-full relative min-h-11.25 text-ink text-ui hover:bg-surface-raised aria-pressed:bg-surface-active active:scale-[0.992] before:absolute before:left-0 before:inset-y-1.5 before:w-0.75 before:bg-original before:opacity-0 before:scale-y-35 before:origin-center before:transition-compositor before:duration-state aria-pressed:before:opacity-100 aria-pressed:before:scale-y-100 max-phone:text-note`;
+const tick = `${press} flex-1 min-w-0 h-10.5 relative text-ink-muted pb-2.5 hover:bg-surface-active hover:text-ink aria-pressed:bg-surface-active aria-pressed:text-ink before:absolute before:inset-x-0 before:h-0.75 before:bg-line before:bottom-2 before:transition-compositor before:duration-state after:absolute after:inset-x-0 after:h-0.75 after:bg-line after:bottom-0.5 after:transition-compositor after:duration-state data-[base=true]:before:bg-original data-[head=true]:after:bg-revised`;
 const walkButton = `${press} font-semibold min-h-11 whitespace-nowrap hover:underline hover:underline-offset-5`;
 const Lab = Html.component({
   name: "Lab",
@@ -187,7 +187,7 @@ const Lab = Html.component({
         .children(
           h.div.children(
             h.h2
-              .class(`${heading} text-lab max-tiny:text-27`)
+              .class(`${heading} text-heading`)
               .id("headline")
               .children(
                 [
@@ -198,7 +198,7 @@ const Lab = Html.component({
               ),
             h.p
               .class(
-                `${copyText} mt-4.5 mb-6 min-h-l45 max-w-[39ch] max-wide:mt-3 max-wide:mb-4.5 max-wide:min-h-l3 max-wide:max-w-[54ch] max-phone:min-h-l45 max-phone:text-16`
+                `${copyText} mt-4.5 mb-6 min-h-l45 max-w-[39ch] max-wide:mt-3 max-wide:mb-4.5 max-wide:min-h-l3 max-wide:max-w-[54ch] max-phone:min-h-l45`
               )
               .id("description")
               .children(
@@ -210,7 +210,7 @@ const Lab = Html.component({
               ),
             h.fieldset.class("border-0 m-0 p-0 min-w-0").children(
               h.legend
-                .class("p-0 mb-3 text-15 text-dim")
+                .class("p-0 mb-3 text-ui text-ink-muted")
                 .children("Head statement"),
               h.div
                 .id("choices")
@@ -231,7 +231,7 @@ const Lab = Html.component({
               ? h.div.id("proof").children(
                   h.div
                     .class(
-                      `${tableRow} min-h-8.5 text-dim text-14 max-phone:text-13`
+                      `${tableRow} min-h-8.5 text-ink-muted text-label max-phone:text-note`
                     )
                     .children(
                       h.span.children("P"),
@@ -255,8 +255,8 @@ const Lab = Html.component({
                                   [
                                     "",
                                     "",
-                                    "text-ice",
-                                    x === z ? "text-ice" : "text-sun",
+                                    "text-original",
+                                    x === z ? "text-original" : "text-revised",
                                   ][k]
                                 )
                                 .children(truth(v))
@@ -267,17 +267,19 @@ const Lab = Html.component({
                 )
               : h.div.id("numeric").children(
                   h.label
-                    .class("flex items-center justify-between h-11.25 text-16")
+                    .class(
+                      "flex items-center justify-between h-11.25 text-body"
+                    )
                     .attr("for", "value")
                     .children(
                       "Candidate output y ",
                       h.output
-                        .class(`${mono} text-26 text-sun`)
+                        .class(`${mono} text-subhead text-revised`)
                         .id("out")
                         .children(String(y))
                     ),
                   h.input
-                    .class(`${field} mt-2 w-full accent-sun h-7`)
+                    .class(`${field} mt-2 w-full accent-revised h-7`)
                     .attr("type", "range")
                     .attr("min", "0")
                     .attr("max", "12")
@@ -289,7 +291,7 @@ const Lab = Html.component({
                   h.div
                     .id("ticks")
                     .class(
-                      `flex justify-between gap-0.5 mb-2 ${mono} text-12 text-dim max-mini:text-11`
+                      `flex justify-between gap-0.5 mb-2 ${mono} text-note text-ink-muted`
                     )
                     .children(
                       ...Array.from({ length: 13 }, (_, i) => {
@@ -307,11 +309,11 @@ const Lab = Html.component({
                   ...Arr.map([a, b], (v, i) =>
                     h.div
                       .class(
-                        `flex items-center justify-between border-b border-line h-13.5 ${mono} text-14`
+                        `flex items-center justify-between border-b border-line h-13.5 ${mono} text-label`
                       )
                       .children(
                         h.span
-                          .class(i === 1 ? "text-sun" : "text-ice")
+                          .class(i === 1 ? "text-revised" : "text-original")
                           .children(i === 1 ? "Head" : "Base"),
                         h.code
                           .class("[font:inherit]")
@@ -328,14 +330,16 @@ const Lab = Html.component({
                           ),
                         h.b
                           .class(
-                            v ? "font-normal text-ice" : "font-normal text-sun"
+                            v
+                              ? "font-normal text-original"
+                              : "font-normal text-revised"
                           )
                           .children(truth(v))
                       )
                   )
                 ),
             h.p
-              .class(`${copyText} mt-4 min-h-l3 text-15 max-phone:min-h-l45`)
+              .class(`${copyText} mt-4 min-h-l3 text-ui max-phone:min-h-l45`)
               .id("explain")
               .attr("aria-live", "polite")
               .children(info)
@@ -344,16 +348,16 @@ const Lab = Html.component({
       h.div
         .id("walk")
         .class(
-          "flex items-center justify-between gap-3.5 mb-8 max-phone:text-14 max-phone:mb-5 max-mini:text-12 max-mini:gap-1"
+          "flex items-center justify-between gap-3.5 mb-8 max-phone:text-label max-phone:mb-5 max-mini:text-note max-mini:gap-1"
         )
         .children(
           h.button
-            .class(`${walkButton} text-ice`)
+            .class(`${walkButton} text-original`)
             .id("find")
             .on("click", select("find", 0))
             .children(fixed ? "Try a weaker rule" : difference),
           h.button
-            .class(`${walkButton} text-sun`)
+            .class(`${walkButton} text-revised`)
             .id("next")
             .on("click", select("next", 0))
             .children("Next · " + names[(chapter + 1) % 3] + " →")

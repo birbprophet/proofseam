@@ -1,4 +1,7 @@
-const EASE_OUT = "cubic-bezier(0.22, 1, 0.36, 1)";
+import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
+
+const NUDGE = "nudge";
 
 export interface NudgeOptions {
   readonly el: Element;
@@ -16,13 +19,20 @@ export const nudge = ({
   fromOpacity = 0.55,
 }: NudgeOptions) => {
   if (isDisabled()) return;
-  el.animate(
-    [
-      { opacity: fromOpacity, transform: `translateY(${y}px)` },
-      { opacity: 1, transform: "translateY(0)" },
-    ],
-    { duration, easing: EASE_OUT }
+  const running = Option.getOrUndefined(
+    Arr.findFirst(el.getAnimations(), ({ id }) => id === NUDGE)
   );
+  const style = getComputedStyle(el);
+  const from =
+    running === undefined
+      ? { opacity: fromOpacity, transform: `translateY(${y}px)` }
+      : { opacity: style.opacity, transform: style.transform };
+  running?.cancel();
+  el.animate([from, { opacity: 1, transform: "translateY(0)" }], {
+    id: NUDGE,
+    duration,
+    easing: style.getPropertyValue("--ease-settle"),
+  });
 };
 
 export interface DisclosureMotionOptions {

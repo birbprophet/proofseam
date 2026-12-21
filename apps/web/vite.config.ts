@@ -7,28 +7,34 @@ const inlineCssPlugin = (): Plugin => ({
   apply: "build",
   enforce: "post",
   generateBundle(_options, bundle) {
-    if (!("index.html" in bundle)) return;
-    const htmlChunk = bundle["index.html"];
-    if (htmlChunk.type !== "asset") return;
-    let html = String(htmlChunk.source);
     const linkPattern =
       /<link\s+rel="stylesheet"[^>]*href="\/(assets\/[^"]+\.css)"[^>]*>/g;
-    for (const match of html.matchAll(linkPattern)) {
-      const cssFile = match[1];
-      if (!(cssFile in bundle)) continue;
-      const cssChunk = bundle[cssFile];
-      if (cssChunk.type !== "asset") continue;
-      html = Str.replace(
-        match[0],
-        `<style>${Str.trim(String(cssChunk.source))}</style>`
-      )(html);
-      delete bundle[cssFile];
+    const inlined = new Set<string>();
+    for (const page of ["index.html", "brand.html"]) {
+      const htmlChunk = page in bundle ? bundle[page] : undefined;
+      if (htmlChunk?.type !== "asset")
+        throw new Error(`Missing built page ${page}`);
+      let html = String(htmlChunk.source);
+      for (const [tag, cssFile] of html.matchAll(linkPattern)) {
+        if (!(cssFile in bundle)) continue;
+        const cssChunk = bundle[cssFile];
+        if (cssChunk.type !== "asset") continue;
+        html = Str.replace(
+          tag,
+          `<style>${Str.trim(String(cssChunk.source))}</style>`
+        )(html);
+        inlined.add(cssFile);
+      }
+      htmlChunk.source = html;
     }
-    htmlChunk.source = html;
+    for (const cssFile of inlined) delete bundle[cssFile];
   },
 });
 
 export default defineConfig({
   plugins: [tailwindcss(), inlineCssPlugin()],
-  build: { assetsInlineLimit: 0 },
+  build: {
+    assetsInlineLimit: 0,
+    rolldownOptions: { input: ["index.html", "brand.html"] },
+  },
 });

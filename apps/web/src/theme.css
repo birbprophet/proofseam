@@ -1,0 +1,145 @@
+@custom-variant hover (&:hover);
+
+@font-face {
+  font-family: Space;
+  font-weight: 400;
+  font-display: swap;
+  src: url(/face0.woff2);
+}
+@font-face {
+  font-family: Plex;
+  font-weight: 400;
+  font-display: swap;
+  src: url(/face1.woff2);
+}
+@font-face {
+  font-family: Space;
+  font-weight: 600;
+  font-display: swap;
+  src: url(/face2.woff2);
+}
+
+@theme {
+  --breakpoint-wide: 851px;
+  --breakpoint-phone: 601px;
+  --breakpoint-tiny: 381px;
+  --breakpoint-mini: 366px;
+
+  --font-*: initial;
+  --font-space: Space, sans-serif;
+  --font-plex: Plex, monospace;
+
+  --color-*: initial;
+  --color-surface: #070d1b;
+  --color-surface-sunken: #030817;
+  --color-surface-raised: #101c31;
+  --color-surface-active: #1b2b4b;
+  --color-surface-inverse: #f2f6ff;
+  --color-surface-scrim: #040b1ee8;
+  --color-ink: #f2f6ff;
+  --color-ink-muted: #b1c3dc;
+  --color-ink-inverse: #0c1427;
+  --color-original: #99caff;
+  --color-original-wash: #99caff1a;
+  --color-revised: #ffaf80;
+  --color-revised-wash: #ffaf8026;
+  --color-pass: #94eed3;
+  --color-line: #a6caff30;
+  --color-line-control: #5b7ca6;
+  --color-focus: #f2f6ff;
+  --color-selection: #335f91;
+
+  --text-*: initial;
+  --text-display: clamp(32px, 17px + 4.5vw, 92px);
+  --text-title: clamp(32px, 20px + 3vw, 66px);
+  --text-heading: clamp(27px, 22px + 1.6vw, 46px);
+  --text-statement: clamp(18px, 13px + 1.35vw, 34px);
+  --text-lead: clamp(16px, 14px + 0.5vw, 22px);
+  --text-subhead: 21px;
+  --text-body: 17px;
+  --text-ui: 15px;
+  --text-label: 14px;
+  --text-note: 13px;
+  --text-code: clamp(11px, 8.5px + 0.65vw, 16px);
+
+  --tracking-*: initial;
+  --tracking-body: -0.015em;
+  --tracking-title: -0.067em;
+  --tracking-heading: -0.058em;
+  --tracking-brand: -0.06em;
+  --tracking-label: -0.03em;
+
+  --spacing-hero: clamp(650px, 67vw, 980px);
+  --spacing-stroke: 1.5px;
+  --spacing-gutter: clamp(1.25rem, 4vw, 3rem);
+  --spacing-tabs: clamp(18px, 5vw, 75px);
+  --spacing-tide: clamp(90px, 10vw, 140px);
+  --spacing-dialog: min(88%, 600px);
+  --spacing-l3: 3em;
+  --spacing-l45: 4.5em;
+  --spacing-term: 15.4em;
+  --spacing-term-sm: 18.5em;
+  --spacing-nest: 8px;
+  --spacing-seam: calc(var(--text-display) * 0.3);
+
+  --container-rail: 70rem;
+  --container-measure: 60ch;
+  --container-lede: 32em;
+  --container-lede-sm: 22em;
+
+  --radius-*: initial;
+  --radius-control: 4px;
+  --radius-panel: calc(var(--radius-control) + var(--spacing-nest));
+  --radius-frame: calc(var(--radius-panel) + var(--spacing-nest));
+
+  --shadow-*: initial;
+  --shadow-raised: 0 8px 28px #0004;
+  --text-shadow-lake: 0 1px 5px #050d23;
+
+  --background-image-lake: radial-gradient(
+    circle at 50% 56%,
+    #1d428a 0%,
+    #0d1d42 36%,
+    var(--color-surface) 78%
+  );
+  --background-image-lake-veil: linear-gradient(
+    #060c1bd9,
+    #060c1bd1 34%,
+    transparent 48%,
+    transparent 72%,
+    #070d1bde 88%,
+    var(--color-surface)
+  );
+  --background-image-beam: linear-gradient(
+    transparent,
+    var(--color-ink) 24%,
+    var(--color-ink) 85%,
+    transparent
+  );
+
+  --ease-*: initial;
+  --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-travel: cubic-bezier(0.65, 0, 0.35, 1);
+  --transition-property-compositor:
+    opacity, transform, translate, scale, rotate;
+  --default-transition-timing-function: var(--ease-settle);
+  --default-transition-duration: var(--transition-duration-press);
+  --transition-duration-press: 120ms;
+  --transition-duration-state: 210ms;
+  --transition-duration-travel: 520ms;
+
+  --animate-*: initial;
+  --animate-surface-in: surface-in var(--transition-duration-state)
+    var(--ease-settle);
+
+  @keyframes surface-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+}
