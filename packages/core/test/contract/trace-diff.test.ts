@@ -3,7 +3,8 @@ import * as C from "@proofseam/core/contract";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
-const h = C.sha256Digest;
+import { h } from "./helpers.ts";
+
 const body: C.TraceDiffReceiptBody = {
   schemaVersion: C.TRACE_DIFF_SCHEMA_VERSION,
   seamId: "seam:add",
@@ -55,17 +56,16 @@ describe("trace-diff schemas and JSON codec", () => {
       minimalPrefixLength: 1,
       message: "m",
     };
+    const seam = {
+      seamId: "s",
+      referenceEntrypoint: "r",
+      portEntrypoint: "p",
+      minTicks: 1,
+      tolerance: { mode: "exact" },
+    };
     const manifest = {
       schemaVersion: C.TRACE_SEAMS_SCHEMA_VERSION,
-      seams: [
-        {
-          seamId: "s",
-          referenceEntrypoint: "r",
-          portEntrypoint: "p",
-          minTicks: 1,
-          tolerance: { mode: "exact" },
-        },
-      ],
+      seams: [seam],
     };
     assert.isTrue(
       Result.isSuccess(C.decodeTraceSeamManifest(manifest)) &&
@@ -95,13 +95,7 @@ describe("trace-diff schemas and JSON codec", () => {
           reason: "empty-manifest",
           message: "m",
         }) &&
-        S.is(C.TraceSeamRequirement)({
-          seamId: "s",
-          referenceEntrypoint: "r",
-          portEntrypoint: "p",
-          minTicks: 1,
-          tolerance: { mode: "exact" },
-        }) &&
+        S.is(C.TraceSeamRequirement)(seam) &&
         S.is(C.TraceDiffVerdict)("incomplete") &&
         S.is(C.TraceDiffVerdict)("VACUOUS_CHECK") &&
         S.is(C.TracePrecision)("f64") &&

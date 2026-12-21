@@ -14,7 +14,6 @@ export { decodeProofseamConfig, explainDiagnostic } from "./text.ts";
 export { formatExplain, isSettledTrustStatus } from "./text.ts";
 export { makeBaselineManifest, ratchetBaseline, rungRank } from "./text.ts";
 export { satisfiesRung, sha256Digest } from "./text.ts";
-export type { DiagnosticFinding, DiscrepancyKind } from "./text.ts";
 export { AssumptionEntry, AssumptionKind } from "./receipt.ts";
 export { AssumptionsLedger, AssuranceArtifact } from "./receipt.ts";
 export { AssuranceManifest, AssuranceSource } from "./receipt.ts";
@@ -36,12 +35,10 @@ export { decideGate, differentialVectorsDigest } from "./receipt.ts";
 export { gateExitCode, makeAssumptionsLedger } from "./receipt.ts";
 export { makeAssuranceManifest, makeGateVerdict } from "./receipt.ts";
 export { makeIntentLedger, makeWitnessEnvelope } from "./receipt.ts";
-export { nonVacuityFailure } from "./receipt.ts";
-export { parseRealizationEvidence, receiptDigest } from "./receipt.ts";
-export { receiptDischargesAll, solidSpecHash } from "./receipt.ts";
-export { theoremSignatureDigest, withinAuditBudget } from "./receipt.ts";
-export type { GateEvidence, GateVerdictInput } from "./receipt.ts";
-export type { WitnessEnvelopeInput } from "./receipt.ts";
+export { nonVacuityFailure, parseRealizationEvidence } from "./receipt.ts";
+export { receiptDigest, receiptDischargesAll } from "./receipt.ts";
+export { solidSpecHash, theoremSignatureDigest } from "./receipt.ts";
+export { withinAuditBudget } from "./receipt.ts";
 export { TRACE_DIFF_SCHEMA_VERSION } from "./transcript.ts";
 export { TRACE_SEAMS_SCHEMA_VERSION } from "./transcript.ts";
 export { TRACE_VECTOR_SCHEMA_VERSION, TraceDiffReceipt } from "./transcript.ts";
@@ -61,11 +58,9 @@ export { decodeTraceSeamManifest } from "./transcript.ts";
 export { decodeWitnessTranscript, encodeTraceJson } from "./transcript.ts";
 export { encodeTranscriptEvent, lengthFrame } from "./transcript.ts";
 export { projectStatus, sealTraceDiffReceipt } from "./transcript.ts";
-export { stripUntrusted } from "./transcript.ts";
-export { sealWitnessTranscript } from "./transcript.ts";
+export { stripUntrusted, sealWitnessTranscript } from "./transcript.ts";
 export { traceDiffReceiptProblems } from "./transcript.ts";
 export { verifyWitnessTranscript } from "./transcript.ts";
-export type { TraceDiffReceiptBody } from "./transcript.ts";
 export { AntiTheaterReceipt, AntiTheaterVerdict } from "./anti-theater.ts";
 export { acceptAntiTheaterReceipt } from "./anti-theater.ts";
 export { decodeAntiTheaterReceipt } from "./anti-theater.ts";
@@ -75,11 +70,13 @@ export { QuorumKernelSpec, QuorumVerdict } from "./quorum.ts";
 export { decodeKernelQuorumInput, evalQuorum } from "./quorum.ts";
 export { evaluateKernelQuorum } from "./quorum.ts";
 export { CegisTrajectoryRecord } from "./trajectory.ts";
-export {
-  KNOWN_VIOLATIONS_SCHEMA_VERSION,
-  KnownViolationAnnotation,
-  KnownViolationEntry,
-  KnownViolationsManifest,
-  decodeKnownViolations,
-  decodeKnownViolationsJson,
-} from "./known-violations.ts";
+export { KNOWN_VIOLATIONS_SCHEMA_VERSION } from "./known-violations.ts";
+export { KnownViolationAnnotation } from "./known-violations.ts";
+export { KnownViolationEntry } from "./known-violations.ts";
+export { KnownViolationsManifest } from "./known-violations.ts";
+export { decodeKnownViolations } from "./known-violations.ts";
+export { decodeKnownViolationsJson } from "./known-violations.ts";
+export type { DiagnosticFinding, DiscrepancyKind } from "./text.ts";
+export type { GateEvidence, GateVerdictInput } from "./receipt.ts";
+export type { WitnessEnvelopeInput } from "./receipt.ts";
+export type { TraceDiffReceiptBody } from "./transcript.ts";

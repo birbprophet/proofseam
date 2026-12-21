@@ -10,21 +10,42 @@ import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
+
 declare global {
   interface String {
     isWellFormed(): boolean;
   }
 }
-const isWellFormed = (s: string): boolean => s.isWellFormed();
-const wf = isWellFormed;
-const wellFormed = S.makeFilter((s: string) => isWellFormed(s) || "bad UTF-16");
-export const WellFormedText = S.String.check(wellFormed);
-export const WellFormedString = S.NonEmptyString.check(wellFormed);
-const NE = WellFormedString;
-const Txt = WellFormedText;
-export const VerifierBackendKind = S.Literals(["lean4", "independent-kernel"]);
+const { Struct: St, Array: A, makeFilter: F, optionalKey: Opt } = S;
+const { Literal: L, Literals: Lit, Boolean: B, Union: U } = S;
+export const Nat = S.Int.check(S.isGreaterThanOrEqualTo(0));
+export const Pos = S.Int.check(S.isGreaterThanOrEqualTo(1));
+const Unit = S.Finite.check(S.isBetween({ minimum: 0, maximum: 1 }));
+export const strict = { onExcessProperty: "error" } as const;
+export const decodeStrict =
+  <A, I>(s: S.Codec<A, I>) =>
+  (x: unknown) =>
+    S.decodeUnknownResult(s)(x, strict);
+export const parseJson = S.decodeUnknownResult(S.fromJsonString(S.Unknown));
+export const isUnique = <T>(xs: ReadonlyArray<T>) =>
+  new Set(xs).size === xs.length;
+export const by = <T>(k: (a: T) => string) => Order.mapInput(Order.String, k);
+export const firstFailure = (ps: ReadonlyArray<readonly [boolean, string]>) => {
+  for (const [ok, reason] of ps) if (!ok) return reason;
+  return undefined;
+};
+const wf = (s: string) => s.isWellFormed();
+const wfF = F((s: string) => wf(s) || "bad UTF-16");
+export const WellFormedText = S.String.check(wfF);
+export const WellFormedString = S.NonEmptyString.check(wfF);
+const [NE, Txt] = [WellFormedString, WellFormedText];
+export const VerifierBackendKind = Lit(["lean4", "independent-kernel"]);
 export type VerifierBackendKind = typeof VerifierBackendKind.Type;
-const hashParts = (xs: ReadonlyArray<string>): Sha256Digest =>
+export const Sha256Digest = NE.check(S.isPattern(/^sha256:[0-9a-f]{64}$/));
+export type Sha256Digest = typeof Sha256Digest.Type;
+export const sha256Digest = (c: string | Uint8Array): Sha256Digest =>
+  `sha256:${createHash("sha256").update(c).digest("hex")}`;
+const hashParts = (xs: ReadonlyArray<string>) =>
   sha256Digest(
     Arr.join(
       Arr.map(xs, (p) => `${String(p.length)}:${p},`),
@@ -33,26 +54,18 @@ const hashParts = (xs: ReadonlyArray<string>): Sha256Digest =>
   );
 export const DepNodeId = NE.pipe(S.brand("DepNodeId"));
 export type DepNodeId = typeof DepNodeId.Type;
-export const Sha256Digest = NE.check(S.isPattern(/^sha256:[0-9a-f]{64}$/));
-export type Sha256Digest = typeof Sha256Digest.Type;
-export const sha256Digest = (content: string | Uint8Array): Sha256Digest =>
-  `sha256:${createHash("sha256").update(content).digest("hex")}`;
-export const DepNodeKind = S.Literals(["module", "theorem"]);
+export const DepNodeKind = Lit(["module", "theorem"]);
 export type DepNodeKind = typeof DepNodeKind.Type;
-export const DepNode = S.Struct({
+export const DepNode = St({
   id: DepNodeId,
   kind: DepNodeKind,
   contentHash: Sha256Digest,
-  deps: S.Array(DepNodeId),
+  deps: A(DepNodeId),
 }).check(
-  S.makeFilter(
-    (n) =>
-      (new Set(n.deps).size === n.deps.length && !Arr.contains(n.deps, n.id)) ||
-      "bad deps"
-  )
+  F((n) => (isUnique(n.deps) && !Arr.contains(n.deps, n.id)) || "bad deps")
 );
 export type DepNode = typeof DepNode.Type;
-export const ToolchainPin = S.Struct({
+export const ToolchainPin = St({
   toolchain: NE,
   backend: VerifierBackendKind,
   kernelVersion: NE,
@@ -63,7 +76,7 @@ const hashKey = (
   kind: DepNodeKind,
   ch: Sha256Digest,
   p: ToolchainPin
-): Sha256Digest =>
+) =>
   hashParts([
     "proofseam:merkle-cache/1",
     id,
@@ -73,15 +86,15 @@ const hashKey = (
     p.backend,
     p.kernelVersion,
   ]);
-export const MerkleCacheKey = S.Struct({
-  schemaVersion: S.Literal("merkle-cache/1"),
+export const MerkleCacheKey = St({
+  schemaVersion: L("merkle-cache/1"),
   targetId: DepNodeId,
   targetKind: DepNodeKind,
   closureHash: Sha256Digest,
   pin: ToolchainPin,
   cacheKey: Sha256Digest,
 }).check(
-  S.makeFilter(
+  F(
     (e) =>
       e.cacheKey === hashKey(e.targetId, e.targetKind, e.closureHash, e.pin) ||
       "mismatch"
@@ -106,7 +119,7 @@ type DagInput = {
 const resolveTargets = (
   { nodes, pin }: DagInput,
   targets: ReadonlyArray<DepNodeId>
-): Result.Result<ReadonlyMap<DepNodeId, MerkleCacheKey>, MerkleDagError> => {
+) => {
   if (!wf(pin.toolchain) || !wf(pin.kernelVersion)) return ill("pin");
   const byId = new Map<DepNodeId, DepNode>();
   for (const n of nodes) {
@@ -120,19 +133,18 @@ const resolveTargets = (
   for (const tid of targets) {
     if (!wf(tid)) return ill("targetId");
     const root = byId.get(tid);
-    if (root === undefined) return miss(tid);
+    if (!root) return miss(tid);
     if (!memo.has(tid)) {
       const work = [{ n: root, ds: depsOf(root), i: 0 }];
       const vis = new Map<DepNodeId, number>([[tid, 0]]);
       while (work.length > 0) {
         const top = work[work.length - 1];
-        if (top === undefined) break;
+        if (!top) break;
         if (top.i < top.ds.length) {
-          const d = top.ds[top.i];
-          top.i += 1;
+          const d = top.ds[top.i++];
           if (d === undefined || memo.has(d)) continue;
           const ch = byId.get(d);
-          if (ch === undefined) return miss(d);
+          if (!ch) return miss(d);
           const at0 = vis.get(d);
           if (at0 !== undefined)
             return fail({
@@ -145,7 +157,6 @@ const resolveTargets = (
           work.pop();
           const { n, ds } = top;
           vis.delete(n.id);
-          const ps = Arr.flatMap(ds, (d) => [d, memo.get(d) ?? ""]);
           memo.set(
             n.id,
             hashParts([
@@ -153,34 +164,33 @@ const resolveTargets = (
               n.id,
               n.kind,
               n.contentHash,
-              ...ps,
+              ...Arr.flatMap(ds, (d) => [d, memo.get(d) ?? ""]),
             ])
           );
         }
       }
     }
     const ch = memo.get(tid);
-    if (ch === undefined) return miss(tid);
-    const cacheKey = hashKey(root.id, root.kind, ch, pin);
+    if (!ch) return miss(tid);
     out.set(tid, {
       schemaVersion: "merkle-cache/1",
       targetId: root.id,
       targetKind: root.kind,
       closureHash: ch,
       pin,
-      cacheKey,
+      cacheKey: hashKey(root.id, root.kind, ch, pin),
     });
   }
   return Result.succeed(out);
 };
 export const computeMerkleCacheKey = (
-  input: DagInput & { readonly targetId: DepNodeId }
+  i: DagInput & { readonly targetId: DepNodeId }
 ): Result.Result<MerkleCacheKey, MerkleDagError> =>
-  Result.flatMap(resolveTargets(input, [input.targetId]), (m) => {
-    const key = m.get(input.targetId);
-    return key === undefined ? miss(input.targetId) : Result.succeed(key);
+  Result.flatMap(resolveTargets(i, [i.targetId]), (m) => {
+    const key = m.get(i.targetId);
+    return key === undefined ? miss(i.targetId) : Result.succeed(key);
   });
-export const TRUST_STATUSES = [
+const TRUST = [
   "unknown",
   "unreviewed",
   "agent-reviewed",
@@ -188,62 +198,59 @@ export const TRUST_STATUSES = [
   "enforced",
   "proved",
 ] as const;
-export const TrustStatus = S.Literals(TRUST_STATUSES);
+export const TrustStatus = Lit(TRUST);
 export type TrustStatus = typeof TrustStatus.Type;
-const TRUST_STATUS_RANK = {
-  unknown: 0,
-  unreviewed: 1,
-  "agent-reviewed": 2,
-  reviewed: 3,
-  enforced: 4,
-  proved: 5,
-} as const satisfies Record<TrustStatus, number>;
-export const isSettledTrustStatus = (status: TrustStatus): boolean =>
-  TRUST_STATUS_RANK[status] >= TRUST_STATUS_RANK.reviewed;
+export const isSettledTrustStatus = (s: TrustStatus) => TRUST.indexOf(s) >= 3;
 export const ASSURANCE_RUNGS = [
   "Differential",
   "SMT-Bounded",
   "Kernel-Proven",
 ] as const;
-export const AssuranceRung = S.Literals(ASSURANCE_RUNGS);
+export const AssuranceRung = Lit(ASSURANCE_RUNGS);
 export type AssuranceRung = typeof AssuranceRung.Type;
-const RUNG_RANK = {
-  Differential: 1,
-  "SMT-Bounded": 2,
-  "Kernel-Proven": 3,
-} as const satisfies Record<AssuranceRung, number>;
-export const rungRank = (rung: AssuranceRung): number => RUNG_RANK[rung];
+export const rungRank = (r: AssuranceRung) => ASSURANCE_RUNGS.indexOf(r) + 1;
 export const satisfiesRung: {
   (required: AssuranceRung): (actual: AssuranceRung) => boolean;
   (actual: AssuranceRung, required: AssuranceRung): boolean;
-} = dual(
-  2,
-  (actual: AssuranceRung, required: AssuranceRung): boolean =>
-    RUNG_RANK[actual] >= RUNG_RANK[required]
-);
+} = dual(2, (a: AssuranceRung, r: AssuranceRung) => rungRank(a) >= rungRank(r));
 const encodeJson = S.encodeSync(S.fromJsonString(S.Json));
 export const digestOf: {
   (parts: ReadonlyArray<S.Json>): (tag: string) => Sha256Digest;
   (tag: string, parts: ReadonlyArray<S.Json>): Sha256Digest;
-} = dual(2, (tag: string, parts: ReadonlyArray<S.Json>): Sha256Digest =>
+} = dual(2, (tag: string, parts: ReadonlyArray<S.Json>) =>
   sha256Digest(encodeJson([`proofseam:${tag}`, ...parts]))
 );
 export const strictlySorted: {
-  <A>(order: Order.Order<A>): (xs: ReadonlyArray<A>) => boolean;
-  <A>(xs: ReadonlyArray<A>, order: Order.Order<A>): boolean;
-} = dual(2, <A>(xs: ReadonlyArray<A>, order: Order.Order<A>): boolean =>
-  Arr.every(xs, (x, i) => i === 0 || order(xs[i - 1] ?? x, x) === -1)
+  <T>(order: Order.Order<T>): (xs: ReadonlyArray<T>) => boolean;
+  <T>(xs: ReadonlyArray<T>, order: Order.Order<T>): boolean;
+} = dual(2, <T>(xs: ReadonlyArray<T>, o: Order.Order<T>) =>
+  Arr.every(xs, (x, i) => i === 0 || o(xs[i - 1] ?? x, x) === -1)
 );
-export const strictlySortedStrings = (xs: ReadonlyArray<string>): boolean =>
+export const strictlySortedStrings = (xs: ReadonlyArray<string>) =>
   strictlySorted(xs, Order.String);
 export const meetsPercent: {
-  (denominator: number, minPercent: number): (numerator: number) => boolean;
-  (numerator: number, denominator: number, minPercent: number): boolean;
+  (d: number, minPct: number): (n: number) => boolean;
+  (n: number, d: number, minPct: number): boolean;
 } = dual(
   3,
-  (numerator: number, denominator: number, minPercent: number): boolean =>
-    BigInt(numerator) * 100n >= BigInt(denominator) * BigInt(minPercent)
+  (n: number, d: number, minPct: number) =>
+    BigInt(n) * 100n >= BigInt(d) * BigInt(minPct)
 );
+export const kit = {
+  uniqueBy: <T>(xs: ReadonlyArray<T>, k: (a: T) => string) =>
+    isUnique(Arr.map(xs, k)),
+  sortBy: <T>(xs: ReadonlyArray<T>, k: (a: T) => string) => Arr.sort(xs, by(k)),
+  keysSorted: <T>(xs: ReadonlyArray<T>, k: (a: T) => string) =>
+    strictlySortedStrings(Arr.map(xs, k)),
+  refusals: <K extends string>(
+    cs: ReadonlyArray<K>,
+    fn: (c: K) => string | undefined
+  ) =>
+    Arr.flatMap(cs, (check) => {
+      const reason = fn(check);
+      return reason === undefined ? [] : [{ check, reason }];
+    }),
+};
 export const PROOFSEAM_CONFIG_FILE = "proofseam.json";
 export const MAX_CRATE_FILE_BYTES = 2_097_152;
 const confined = (p: string) =>
@@ -252,83 +259,62 @@ const confined = (p: string) =>
   !Str.includes("\0")(p) &&
   !/^[A-Za-z]:/u.test(p) &&
   !Arr.contains(Str.split("/")(p), "..");
-export const RepoRelativePath = WellFormedString.check(
-  S.makeFilter((p: string) => confined(p) || "path escapes repo root")
+const RepoPath = NE.check(
+  F((p: string) => confined(p) || "path escapes repo root")
 ).pipe(S.brand("RepoRelativePath"));
-export type RepoRelativePath = typeof RepoRelativePath.Type;
-export const ProofseamMode = S.Literals(["advisory", "gate"]);
+export const ProofseamMode = Lit(["advisory", "gate"]);
 export type ProofseamMode = typeof ProofseamMode.Type;
-export const WitnessConfig = S.Struct({
-  specRoots: S.optionalKey(S.Array(RepoRelativePath)),
-  baseline: S.optionalKey(RepoRelativePath),
-  immutability: S.optionalKey(S.Boolean),
-  theorems: S.optionalKey(S.Array(WellFormedString)),
-});
-export type WitnessConfig = typeof WitnessConfig.Type;
-export const RealizeCrateConfig = S.Struct({
-  path: RepoRelativePath,
-  trimWorkspace: S.optionalKey(S.Boolean),
-  excludeCfgTest: S.optionalKey(S.Boolean),
-  maxFileBytes: S.optionalKey(
+const Crate = St({
+  path: RepoPath,
+  trimWorkspace: Opt(B),
+  excludeCfgTest: Opt(B),
+  maxFileBytes: Opt(
     S.Int.check(S.isBetween({ minimum: 1, maximum: MAX_CRATE_FILE_BYTES }))
   ),
 });
-export type RealizeCrateConfig = typeof RealizeCrateConfig.Type;
-export const RealizeConfig = S.Struct({
-  crates: S.Array(RealizeCrateConfig),
-});
-export type RealizeConfig = typeof RealizeConfig.Type;
-export const ProofseamConfig = S.Struct({
-  version: S.Literal(1),
+export const ProofseamConfig = St({
+  version: L(1),
   mode: ProofseamMode.pipe(
     S.withDecodingDefaultKey(Effect.succeed("advisory" as const))
   ),
-  witness: S.optionalKey(WitnessConfig),
-  realize: S.optionalKey(RealizeConfig),
+  witness: Opt(
+    St({
+      specRoots: Opt(A(RepoPath)),
+      baseline: Opt(RepoPath),
+      immutability: Opt(B),
+      theorems: Opt(A(NE)),
+    })
+  ),
+  realize: Opt(St({ crates: A(Crate) })),
 });
 export type ProofseamConfig = typeof ProofseamConfig.Type;
 export const ProofseamConfigJson = S.fromJsonString(ProofseamConfig);
 export const decodeProofseamConfig = (raw: string) =>
-  S.decodeResult(ProofseamConfigJson)(raw, {
-    onExcessProperty: "error",
-  });
-const NonNegativeInt = S.Int.check(S.isGreaterThanOrEqualTo(0));
-export const AuditSurfaceMetrics = S.Struct({
-  customDefCount: NonNegativeInt,
-  atomicAssumptionCount: NonNegativeInt,
-  internalAxiomViolations: S.Array(WellFormedString),
-  specAndAssumptionsLoc: NonNegativeInt,
-  proofMachineryLoc: NonNegativeInt,
+  S.decodeResult(ProofseamConfigJson)(raw, strict);
+export const AuditSurfaceMetrics = St({
+  customDefCount: Nat,
+  atomicAssumptionCount: Nat,
+  internalAxiomViolations: A(NE),
+  specAndAssumptionsLoc: Nat,
+  proofMachineryLoc: Nat,
 });
 export type AuditSurfaceMetrics = typeof AuditSurfaceMetrics.Type;
-export const CopyEnumStatus = S.Union([
-  S.Struct({
-    status: S.Literals(["compared", "support", "reached"]),
-  }),
-  S.Struct({
-    status: S.Literal("left-out"),
-    reason: WellFormedString,
-  }),
+export const CopyEnumStatus = U([
+  St({ status: Lit(["compared", "support", "reached"]) }),
+  St({ status: L("left-out"), reason: NE }),
 ]);
 export type CopyEnumStatus = typeof CopyEnumStatus.Type;
-export const CompiledDefKind = S.Literals([
-  "def",
-  "abbrev",
-  "instance",
-  "opaque",
-]);
-export type CompiledDefKind = typeof CompiledDefKind.Type;
-export const CompiledDefAuditEntry = S.Struct({
-  name: WellFormedString,
-  moduleName: WellFormedString,
-  kind: CompiledDefKind,
+export const CompiledDefAuditEntry = St({
+  name: NE,
+  moduleName: NE,
+  kind: Lit(["def", "abbrev", "instance", "opaque"]),
   bodyDigest: Sha256Digest,
-  referencedByTheorems: S.Array(WellFormedString),
+  referencedByTheorems: A(NE),
   copyStatus: CopyEnumStatus,
-  duplicateCopies: S.Array(WellFormedString),
+  duplicateCopies: A(NE),
 });
 export type CompiledDefAuditEntry = typeof CompiledDefAuditEntry.Type;
-export const ProofseamDiagnosticCode = S.Literals([
+export const ProofseamDiagnosticCode = Lit([
   "PROOFSEAM_FORBIDDEN_SYNTAX",
   "PROOFSEAM_UNEXPECTED_AXIOM",
   "PROOFSEAM_NONDETERMINISM",
@@ -336,9 +322,9 @@ export const ProofseamDiagnosticCode = S.Literals([
   "PROOFSEAM_BASELINE_REGRESSION",
 ]);
 export type ProofseamDiagnosticCode = typeof ProofseamDiagnosticCode.Type;
-export const RepairRecipe = S.Struct({
+export const RepairRecipe = St({
   code: ProofseamDiagnosticCode,
-  category: S.Literals(["verifier", "boundary", "baseline"]),
+  category: Lit(["verifier", "boundary", "baseline"]),
   title: NE,
   summary: NE,
   before: NE,
@@ -397,25 +383,25 @@ const RECIPES: ReadonlyArray<RepairRecipe> = [
 export const DIAGNOSTIC_REGISTRY: ReadonlyMap<
   ProofseamDiagnosticCode,
   RepairRecipe
-> = new Map(Arr.map(RECIPES, (rec) => [rec.code, rec] as const));
+> = new Map(Arr.map(RECIPES, (r) => [r.code, r] as const));
 export const explainDiagnostic = (code: string): Option.Option<RepairRecipe> =>
   S.is(ProofseamDiagnosticCode)(code)
     ? Option.fromNullishOr(DIAGNOSTIC_REGISTRY.get(code))
     : Option.none();
-export const formatExplain = (x: RepairRecipe): string =>
+export const formatExplain = (x: RepairRecipe) =>
   `${x.code} [${x.category}] - ${x.title}\n${x.summary}\nBefore: ${x.before}\nAfter:  ${x.after}`;
-const Entry = S.Struct({ file: NE, codes: S.Array(ProofseamDiagnosticCode) });
+const Entry = St({ file: NE, codes: A(ProofseamDiagnosticCode) });
 type BaselineEntry = typeof Entry.Type;
 const dOf = (es: ReadonlyArray<BaselineEntry>) =>
   digestOf("baseline/1", [Arr.map(es, (e) => [e.file, e.codes])]);
-export const BaselineManifest = S.Struct({
-  schemaVersion: S.Literal("proofseam-baseline/1"),
-  entries: S.Array(Entry),
+export const BaselineManifest = St({
+  schemaVersion: L("proofseam-baseline/1"),
+  entries: A(Entry),
   digest: Sha256Digest,
 }).check(
-  S.makeFilter(
+  F(
     (m) =>
-      (strictlySortedStrings(Arr.map(m.entries, (e) => e.file)) &&
+      (kit.keysSorted(m.entries, (e) => e.file) &&
         !Arr.some(
           m.entries,
           (e) => e.codes.length === 0 || !strictlySortedStrings(e.codes)
@@ -425,17 +411,21 @@ export const BaselineManifest = S.Struct({
   )
 );
 export type BaselineManifest = typeof BaselineManifest.Type;
+const addCodes = (
+  map: Map<string, Set<ProofseamDiagnosticCode>>,
+  file: string,
+  codes: ReadonlyArray<ProofseamDiagnosticCode>
+) => map.set(file, new Set([...(map.get(file) ?? []), ...codes]));
 export const makeBaselineManifest = (entries: ReadonlyArray<BaselineEntry>) => {
   const byF = new Map<string, Set<ProofseamDiagnosticCode>>();
   for (const e of entries)
-    if (e.codes.length > 0)
-      byF.set(e.file, new Set([...(byF.get(e.file) ?? []), ...e.codes]));
-  const norm = Arr.sort(
+    if (e.codes.length > 0) addCodes(byF, e.file, e.codes);
+  const norm = kit.sortBy(
     Arr.map([...byF.entries()], ([file, cs]) => ({
       file,
       codes: Arr.sort([...cs], Order.String),
     })),
-    Order.mapInput(Order.String, (e: BaselineEntry) => e.file)
+    (e) => e.file
   );
   return S.decodeResult(BaselineManifest)({
     schemaVersion: "proofseam-baseline/1" as const,
@@ -452,17 +442,15 @@ export const ratchetBaseline = (i: {
   );
   const foundMap = new Map<string, Set<ProofseamDiagnosticCode>>();
   const regressions: Array<DiagnosticFinding> = [];
-  const addedSet = new Set<string>();
+  const added = new Set<string>();
   for (const f of i.findings) {
-    foundMap.set(f.file, new Set([...(foundMap.get(f.file) ?? []), f.code]));
+    addCodes(foundMap, f.file, [f.code]);
     const allowed = baseMap.get(f.file);
-    if (!allowed) addedSet.add(f.file);
+    if (!allowed) added.add(f.file);
     if (!allowed?.has(f.code)) regressions.push(f);
   }
-  const [resolved, remaining] = [
-    [] as Array<string>,
-    [] as Array<BaselineEntry>,
-  ];
+  const resolved: Array<string> = [];
+  const remaining: Array<BaselineEntry> = [];
   for (const e of i.baseline.entries) {
     const kept = Arr.filter(
       e.codes,
@@ -474,16 +462,11 @@ export const ratchetBaseline = (i: {
   return {
     ok: regressions.length === 0,
     regressions,
-    addedUnsealed: Arr.sort([...addedSet], Order.String),
+    addedUnsealed: Arr.sort([...added], Order.String),
     resolved,
     next: makeBaselineManifest(remaining),
   };
 };
-const [St, A, F, U] = [S.Struct, S.Array, S.makeFilter, S.TaggedUnion];
-const N0 = S.Int.check(S.isGreaterThanOrEqualTo(0));
-const Unit = S.Finite.check(S.isBetween({ minimum: 0, maximum: 1 }));
-const IntS = S.String.check(S.isPattern(/^(?:0|-?[1-9][0-9]*)$/));
-const HexS = S.String.check(S.isPattern(/^(?:[0-9a-f]{2})*$/));
 type TV =
   | { readonly _tag: "none" }
   | { readonly _tag: "bool"; readonly value: boolean }
@@ -496,70 +479,68 @@ const recKey = F(
   (r: Record<string, TV>) => Arr.every(Rec.keys(r), isNE) || "k"
 );
 export const TaggedValue: S.Codec<TV> = S.suspend(() =>
-  U({
+  S.TaggedUnion({
     none: {},
-    bool: { value: S.Boolean },
-    int: { value: IntS },
+    bool: { value: B },
+    int: { value: S.String.check(S.isPattern(/^(?:0|-?[1-9][0-9]*)$/)) },
     str: { value: Txt },
-    bytes: { value: HexS },
+    bytes: { value: S.String.check(S.isPattern(/^(?:[0-9a-f]{2})*$/)) },
     list: { value: A(TaggedValue) },
     tuple: { value: A(TaggedValue) },
     struct: { value: S.Record(S.String, TaggedValue).check(recKey) },
     enum: { value: NE },
   })
 );
-export const WorkerRequest = U({
+export const WorkerRequest = S.TaggedUnion({
   echo: { value: TaggedValue },
   eval: { input: TaggedValue },
   check_q: { input: TaggedValue, output: TaggedValue },
 });
-export const WorkerReply = U({
+export const WorkerReply = S.TaggedUnion({
   ok: { value: TaggedValue },
   err: { code: NE, message: NE },
 });
 export const HarnessCheckReport = St({
-  preflight: S.Boolean,
-  codecEcho: S.Boolean,
-  determinism: S.Boolean,
-  fixtureCitation: S.Boolean,
-  targetInvocation: S.Boolean,
-  acceptanceRate: S.Boolean,
-  mutantKill: S.Boolean,
+  preflight: B,
+  codecEcho: B,
+  determinism: B,
+  fixtureCitation: B,
+  targetInvocation: B,
+  acceptanceRate: B,
+  mutantKill: B,
   failures: A(NE),
   acceptRate: Unit,
   mutantKillRate: S.NullOr(Unit),
-  plantedMutantsTotal: N0,
-  plantedMutantsKilled: N0,
-  durationMs: N0,
+  plantedMutantsTotal: Nat,
+  plantedMutantsKilled: Nat,
+  durationMs: Nat,
 }).check(
   F((r) => r.plantedMutantsKilled <= r.plantedMutantsTotal || "mutants")
 );
-const Kind = S.Literals([
+const Kind = Lit([
   "value_mismatch",
   "error_mismatch",
   "refusal_asymmetry",
   "postcondition_violation",
   "protocol_error",
 ]);
-export const DifferentialStatus = S.Literals(["conclusive", "inconclusive"]);
-export type DifferentialStatus = typeof DifferentialStatus.Type;
 export const DifferentialSummary = St({
-  total: N0,
-  accepted: N0,
-  agreed: N0,
-  discrepancies: N0,
-  inconclusive: S.optionalKey(N0),
-  status: S.optionalKey(DifferentialStatus),
+  total: Nat,
+  accepted: Nat,
+  agreed: Nat,
+  discrepancies: Nat,
+  inconclusive: Opt(Nat),
+  status: Opt(Lit(["conclusive", "inconclusive"])),
   acceptRate: Unit,
   mutantKillRate: S.NullOr(Unit),
-  durationMs: N0,
+  durationMs: Nat,
   counterexamples: A(
     St({
       kind: Kind,
       shrunk: TaggedValue,
       left: WorkerReply,
       right: WorkerReply,
-      steps: N0,
+      steps: Nat,
     })
   ),
 }).check(
