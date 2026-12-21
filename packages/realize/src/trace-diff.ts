@@ -227,6 +227,175 @@ const diffValues = (
     : mismatch(at, Option.some(ref), Option.some(port), "value differs");
 };
 
+export interface TracePrecedingAction {
+  readonly tick: number;
+  readonly index: number;
+  readonly value: unknown;
+}
+
+export interface TraceStateFieldDiff {
+  readonly path: string;
+  readonly fieldPath: string;
+  readonly kind: "value" | "length";
+  readonly message: string;
+  readonly refValue?: unknown;
+  readonly portValue?: unknown;
+  readonly ulpDelta?: number;
+  readonly absDelta?: number;
+}
+
+export interface TraceStateLocalization {
+  readonly tick: number;
+  readonly paths: ReadonlyArray<string>;
+  readonly fields: ReadonlyArray<TraceStateFieldDiff>;
+  readonly precedingAction?: TracePrecedingAction;
+}
+
+interface StateDiffSink {
+  readonly values: Array<TraceStateFieldDiff>;
+  readonly lengths: Array<TraceStateFieldDiff>;
+}
+
+const relativeStatePath = (at: string): string =>
+  Str.replace(/^state\.?/u, "")(at);
+
+const pushDiff = (
+  target: Array<TraceStateFieldDiff>,
+  fieldPath: string,
+  kind: TraceStateFieldDiff["kind"],
+  message: string,
+  ref?: unknown,
+  port?: unknown,
+  extra?: { readonly ulpDelta?: number; readonly absDelta?: number }
+): void => {
+  target.push({
+    path: relativeStatePath(fieldPath),
+    fieldPath,
+    kind,
+    message,
+    ...(ref === undefined ? {} : { refValue: ref }),
+    ...(port === undefined ? {} : { portValue: port }),
+    ...extra,
+  });
+};
+
+const collectStateDiffs = (
+  ref: unknown,
+  port: unknown,
+  at: string,
+  tol: TraceTolerance,
+  sink: StateDiffSink
+): void => {
+  if (typeof ref === "number" && typeof port === "number") {
+    const c = compareTraceNumbersImpl(
+      ref,
+      port,
+      toleranceAt({ tolerance: tol, fieldPath: at })
+    );
+    if (c.equal) return;
+    const { equal: _equal, ...deltas } = c;
+    pushDiff(
+      sink.values,
+      at,
+      "value",
+      "numeric value differs beyond tolerance",
+      ref,
+      port,
+      deltas
+    );
+    return;
+  }
+  const [rk, pk] = [kindOf(ref), kindOf(port)];
+  if (rk !== pk) {
+    pushDiff(
+      sink.values,
+      at,
+      "value",
+      `kind differs: reference ${rk}, port ${pk}`,
+      ref,
+      port
+    );
+    return;
+  }
+  if (Arr.isArray(ref) && Arr.isArray(port)) {
+    const n = Math.min(ref.length, port.length);
+    for (let i = 0; i < n; i += 1) {
+      collectStateDiffs(ref[i], port[i], `${at}[${String(i)}]`, tol, sink);
+    }
+    if (ref.length !== port.length) {
+      pushDiff(
+        sink.lengths,
+        childPath(at, "length"),
+        "length",
+        `array length differs: reference ${String(ref.length)}, port ${String(port.length)}`,
+        ref.length,
+        port.length
+      );
+    }
+    return;
+  }
+  if (isRecord(ref) && isRecord(port)) {
+    const keys = Arr.dedupe(
+      Arr.sort([...Rec.keys(ref), ...Rec.keys(port)], Order.String)
+    );
+    for (const k of keys) {
+      const [inRef, inPort] = [Rec.has(ref, k), Rec.has(port, k)];
+      if (!inRef || !inPort) {
+        pushDiff(
+          sink.values,
+          childPath(at, k),
+          "value",
+          `field missing in ${inRef ? "port" : "reference"}`,
+          inRef ? ref[k] : undefined,
+          inPort ? port[k] : undefined
+        );
+        continue;
+      }
+      collectStateDiffs(ref[k], port[k], childPath(at, k), tol, sink);
+    }
+    return;
+  }
+  if (ref !== port)
+    pushDiff(sink.values, at, "value", "value differs", ref, port);
+};
+
+const mismatchOfField = (f: TraceStateFieldDiff): Mismatch => ({
+  fieldPath: f.fieldPath,
+  refValue: f.refValue === undefined ? Option.none() : Option.some(f.refValue),
+  portValue:
+    f.portValue === undefined ? Option.none() : Option.some(f.portValue),
+  ...(f.ulpDelta === undefined ? {} : { ulpDelta: f.ulpDelta }),
+  ...(f.absDelta === undefined ? {} : { absDelta: f.absDelta }),
+  message: f.message,
+});
+
+const precedingActionOf = (step: TraceStep): TracePrecedingAction | null => {
+  const actions = step.actions;
+  if (actions === undefined) return null;
+  if (!Arr.isArray(actions))
+    return { tick: step.tick, index: -1, value: actions };
+  const index = actions.length - 1;
+  return index < 0 ? null : { tick: step.tick, index, value: actions[index] };
+};
+
+const localizeStateDivergence = (
+  ref: TraceStep,
+  port: TraceStep,
+  tolerance: TraceTolerance
+): TraceStateLocalization | null => {
+  const sink: StateDiffSink = { values: [], lengths: [] };
+  collectStateDiffs(ref.state, port.state, "state", tolerance, sink);
+  const fields = [...sink.values, ...sink.lengths];
+  if (fields.length === 0) return null;
+  const action = precedingActionOf(ref);
+  return {
+    tick: ref.tick,
+    paths: Arr.map(fields, (f) => f.path),
+    fields,
+    ...(action === null ? {} : { precedingAction: action }),
+  };
+};
+
 export interface TraceEntrypoint {
   readonly entrypoint: string;
   readonly digest: Sha256Digest;
@@ -243,9 +412,13 @@ export interface TraceDiffOptions {
   readonly prefixCap?: number;
 }
 
+export interface LocalizedTraceFailingVector extends TraceFailingVector {
+  readonly stateLocalization?: TraceStateLocalization;
+}
+
 export interface TraceDiffOutcome {
   readonly receipt: TraceDiffReceipt;
-  readonly vector: TraceFailingVector | null;
+  readonly vector: LocalizedTraceFailingVector | null;
 }
 
 const decodeStepWith = Schema.decodeUnknownResult(TraceStep);
@@ -292,11 +465,13 @@ const makeLockstep = (options: TraceDiffOptions): Lockstep => {
   let index = 0;
   let previousTick = -1;
   let divergence: TraceDivergence | null = null;
+  let stateLocalization: TraceStateLocalization | null = null;
 
   const diverge = (
     tick: number,
     phase: TraceDivergencePhase,
-    m: Mismatch
+    m: Mismatch,
+    loc: TraceStateLocalization | null = null
   ): false => {
     divergence = {
       tick,
@@ -315,6 +490,7 @@ const makeLockstep = (options: TraceDiffOptions): Lockstep => {
       minimalPrefixLength: index + 1,
       message: m.message,
     };
+    stateLocalization = loc;
     return false;
   };
 
@@ -373,15 +549,16 @@ const makeLockstep = (options: TraceDiffOptions): Lockstep => {
         portValue: Option.some(r.tick),
         message: "ticks are not strictly increasing",
       });
-    const sections = [
-      ["actions", r.actions, p.actions],
-      ["state", r.state, p.state],
-      ["events", r.events, p.events],
-    ] as const;
-    for (const [phase, a, b] of sections) {
-      const m = diffValues(a, b, phase, tolerance);
-      if (Option.isSome(m)) return diverge(r.tick, phase, m.value);
-    }
+    const actionDiff = diffValues(r.actions, p.actions, "actions", tolerance);
+    if (Option.isSome(actionDiff))
+      return diverge(r.tick, "actions", actionDiff.value);
+    const loc = localizeStateDivergence(r, p, tolerance);
+    const first = loc?.fields[0];
+    if (loc !== null && first !== undefined)
+      return diverge(r.tick, "state", mismatchOfField(first), loc);
+    const eventDiff = diffValues(r.events, p.events, "events", tolerance);
+    if (Option.isSome(eventDiff))
+      return diverge(r.tick, "events", eventDiff.value);
     previousTick = r.tick;
     index += 1;
     return index < limit;
@@ -406,7 +583,8 @@ const makeLockstep = (options: TraceDiffOptions): Lockstep => {
       firstDivergence: d,
       minimalPrefix: d === null ? [] : [...refWindow],
     });
-    const vector: TraceFailingVector | null =
+    const loc = stateLocalization;
+    const vector: LocalizedTraceFailingVector | null =
       d === null
         ? null
         : {
@@ -417,6 +595,7 @@ const makeLockstep = (options: TraceDiffOptions): Lockstep => {
             divergence: d,
             referenceSteps: [...refWindow],
             portSteps: [...portWindow],
+            ...(loc === null ? {} : { stateLocalization: loc }),
           };
     return { receipt, vector };
   };
