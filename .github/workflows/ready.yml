@@ -336,6 +336,17 @@ jobs:
             else process.stdout.write(payload);
           };
 
+          const hasTrackedSidecarSpecs = () => {
+            const tracked = execFileSync(
+              "git",
+              ["ls-tree", "-r", "-z", "--name-only", "HEAD"],
+              { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+            );
+            return tracked
+              .split("\0")
+              .some((f) => f.toLowerCase().endsWith(".spec.json"));
+          };
+
           const eventName = process.env.EVENT_NAME ?? "";
           const base = process.env.BASE ?? "";
           const canDiff =
@@ -352,7 +363,8 @@ jobs:
               if (
                 mergeBase.length === 0 ||
                 (eventName === "push" &&
-                  mergeBase.toLowerCase() !== base.toLowerCase())
+                  mergeBase.toLowerCase() !== base.toLowerCase()) ||
+                hasTrackedSidecarSpecs()
               ) {
                 emit(ALL_IDS);
               } else {

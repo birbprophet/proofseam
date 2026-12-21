@@ -207,6 +207,27 @@ describe("ready.yml affected-path matrix selector", () => {
     expect(pushScopedCli.hasShards).toBe("true");
     expect(pushScopedCli.ids).toStrictEqual(["packages", ...WITNESS_IDS]);
 
+    git(repo, ["checkout", "-q", "-B", "ci/diverged", baseSha]);
+    git(repo, ["clean", "-fdx"]);
+    writeRel(repo, "docs/diverged.md", "diverged\n");
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-q", "-m", "diverged"]);
+    const divergedSha = git(repo, ["rev-parse", "HEAD"]);
+
+    const pushDiverged = runSelector(
+      (dir) => writeRel(dir, "README.md", "doc\n"),
+      { EVENT_NAME: "push", BASE: divergedSha }
+    );
+    expect(pushDiverged.hasShards).toBe("true");
+    expect(pushDiverged.ids).toStrictEqual([...ALL_IDS]);
+
+    const prDiverged = runSelector(
+      (dir) => writeRel(dir, "README.md", "doc\n"),
+      { EVENT_NAME: "pull_request", BASE: divergedSha }
+    );
+    expect(prDiverged.hasShards).toBe("false");
+    expect(prDiverged.ids).toStrictEqual([]);
+
     git(repo, ["checkout", "-q", "--orphan", "ci/orphan"]);
     git(repo, ["clean", "-fdx"]);
     writeRel(repo, "README.md", "orphan\n");
@@ -360,9 +381,7 @@ describe("ready.yml affected-path matrix selector", () => {
       [["formal/README.md"], ["formal"]],
       [["specs.json"], ["formal"]],
       [["packages/core/src/realize/z.spock"], ["formal", "packages"]],
-      [["packages/core/src/realize/z.spec.json"], ["formal", "packages"]],
       [["docs/extra.spock"], ["formal"]],
-      [["docs/extra.SPEC.JSON"], ["formal"]],
       [
         ["lean/proofseam.lean"],
         ["lean-rust", "packages", ...WITNESS_IDS, ...VERIFIER_IDS],
@@ -538,6 +557,60 @@ describe("ready.yml affected-path matrix selector", () => {
       });
       expect(res.hasShards, label).toBe("true");
       expect(res.ids, label).toStrictEqual([...ALL_IDS]);
+    }
+  });
+
+  it("fails closed to all shards when HEAD tracks any *.spec.json sidecar manifest", () => {
+    for (const file of [
+      "sidecar.spec.json",
+      "formal/x.spec.json",
+      "packages/core/src/realize/z.spec.json",
+      "docs/extra.SPEC.JSON",
+    ]) {
+      const added = selectFiles([file]);
+      expect(added.hasShards, `added:${file}`).toBe("true");
+      expect(added.ids, `added:${file}`).toStrictEqual([...ALL_IDS]);
+    }
+
+    for (const sidecar of ["formal/x.spec.json", "docs/extra.SPEC.JSON"]) {
+      git(repo, ["checkout", "-q", "-B", "ci/sidecar-base", baseSha]);
+      git(repo, ["clean", "-fdx"]);
+      writeRel(
+        repo,
+        sidecar,
+        JSON.stringify({ covers: ["packages/core/src/realize/rust-crate.ts"] })
+      );
+      git(repo, ["add", "-A"]);
+      git(repo, ["commit", "-q", "-m", "track sidecar"]);
+      const sidecarBase = git(repo, ["rev-parse", "HEAD"]);
+
+      const prDoc = runSelectorAt(sidecarBase, (dir) =>
+        writeRel(dir, "docs/guide.md", "doc\n")
+      );
+      expect(prDoc.hasShards, `pr-doc:${sidecar}`).toBe("true");
+      expect(prDoc.ids, `pr-doc:${sidecar}`).toStrictEqual([...ALL_IDS]);
+
+      const prCovered = runSelectorAt(sidecarBase, (dir) =>
+        writeRel(dir, "packages/core/src/realize/rust-crate.ts", "x\n")
+      );
+      expect(prCovered.hasShards, `pr-covered:${sidecar}`).toBe("true");
+      expect(prCovered.ids, `pr-covered:${sidecar}`).toStrictEqual([
+        ...ALL_IDS,
+      ]);
+
+      const pushDoc = runSelectorAt(
+        sidecarBase,
+        (dir) => writeRel(dir, "docs/guide.md", "doc\n"),
+        { EVENT_NAME: "push", BASE: sidecarBase }
+      );
+      expect(pushDoc.hasShards, `push-doc:${sidecar}`).toBe("true");
+      expect(pushDoc.ids, `push-doc:${sidecar}`).toStrictEqual([...ALL_IDS]);
+
+      const removed = runSelectorAt(sidecarBase, (dir) => {
+        git(dir, ["rm", "-q", sidecar]);
+      });
+      expect(removed.hasShards, `removed:${sidecar}`).toBe("true");
+      expect(removed.ids, `removed:${sidecar}`).toStrictEqual(["formal"]);
     }
   });
 
