@@ -89,6 +89,22 @@ export const computeMutationLedgerDigest = ({
     ])
   );
 
+export const certifyMutationOutcome = ({
+  claims,
+  name,
+  verdict,
+}: {
+  readonly claims: ReadonlyArray<C.SurfaceClaim>;
+  readonly name: string;
+  readonly verdict: MutationOutcome;
+}): MutationOutcome => {
+  if (verdict !== "killed" && verdict !== "survived") return "error";
+  const claim = Arr.findFirst(claims, (c) => c.name === name);
+  if (claim._tag === "None") return "error";
+  const status = claim.value.status;
+  return status === "proven" || status === "inconclusive" ? verdict : "error";
+};
+
 export const evaluateVacuityGate = (
   ledger: MutationLedger & {
     readonly digest: C.Sha256Digest | undefined;
@@ -375,19 +391,83 @@ export const generateMutations = ({
 }: Target): ReadonlyArray<Mutant> => plan(source, target)?.mutants ?? [];
 
 const leaf = "first | decide | omega | (simp_all; done) | grind";
-const refuteWith = (depth: number): string =>
+const TYPE_BOUNDS = new Map<string, readonly [string, string]>([
+  ["UInt8", ["0", "255"]],
+  ["UInt16", ["0", "65535"]],
+  ["UInt32", ["0", "4294967295"]],
+  ["UInt64", ["0", "18446744073709551615"]],
+  ["USize", ["0", "65535"]],
+  ["Int8", ["-128", "127"]],
+  ["Int16", ["-32768", "32767"]],
+  ["Int32", ["-2147483648", "2147483647"]],
+  ["Int64", ["-9223372036854775808", "9223372036854775807"]],
+]);
+export const boundaryRefuteCandidates = (
+  statement: string
+): ReadonlyArray<string> => {
+  const tokens = tokenize(statement);
+  const texts = new Set(Arr.map(tokens, (t) => t.text));
+  const hasNat = Arr.some(
+    [...texts],
+    (t) => t === "Nat" || /^(?:UInt\d*|USize|Fin)$/.test(t)
+  );
+  const hasInt = Arr.some([...texts], (t) => t === "Int" || /^Int\d+$/.test(t));
+  const hasNum = Arr.some(tokens, (t) => /^\d+$/.test(t.text));
+  const hasBool = texts.has("Bool");
+  const hasProp = texts.has("Prop");
+  const hasList = texts.has("List");
+  const known = hasNat || hasInt || hasBool || hasProp || hasList;
+  const out: Array<string> = [];
+  const add = (term: string, cap = 12) => {
+    if (!out.includes(term) && out.length < cap) out.push(term);
+  };
+  if (hasNat || hasInt || hasNum || !known) {
+    add("0");
+    add("1");
+    add("-1");
+    add("2");
+    add("3");
+  }
+  for (const t of texts) {
+    const bounds = TYPE_BOUNDS.get(t);
+    if (bounds !== undefined) {
+      add(bounds[0]);
+      add(bounds[1]);
+    }
+  }
+  if (hasList || !known) {
+    add("[]");
+    add("[0]");
+    add("[1]");
+    if (hasInt) add("[-1]");
+    if (hasBool) {
+      add("[false]");
+      add("[true]");
+    }
+  }
+  if (hasBool || !known) {
+    add("false");
+    add("true");
+  }
+  if (hasProp || !known) {
+    add("True");
+    add("False");
+  }
+  return out.length > 0 ? out : ["0", "1", "True", "False"];
+};
+const refuteWith = (candidates: ReadonlyArray<string>, depth: number): string =>
   depth === 0
     ? leaf
-    : `first | ${leaf} | ` +
-      Arr.join(
+    : `first | ${Arr.join(
         Arr.map(
-          ["0", "1", "2", "3", "True", "False"],
+          candidates,
           (c) =>
-            `(refine Classical.not_forall.2 ⟨${c}, ?_⟩; ${refuteWith(depth - 1)})`
+            `(refine Classical.not_forall.2 ⟨${c}, ?_⟩; ${refuteWith(candidates, depth - 1)})`
         ),
         " | "
-      );
-const refute = refuteWith(2);
+      )} | ${leaf}`;
+const refute = (statement: string) =>
+  refuteWith(boundaryRefuteCandidates(statement), 2);
 const prove = `first | ${leaf} | (intros; ${leaf})`;
 
 const moduleName = "Gate";
@@ -441,13 +521,10 @@ export const runVacuityGate = Effect.fn("runVacuityGate")(function* ({
         got: ReadonlyArray<C.SurfaceClaim> | MutationOutcome,
         name: string,
         verdict: MutationOutcome
-      ): MutationOutcome => {
-        if (typeof got === "string") return got;
-        const ok = ["proven", "inconclusive"];
-        return Arr.some(got, (c) => c.name === name && ok.includes(c.status))
-          ? verdict
-          : "error";
-      };
+      ): MutationOutcome =>
+        typeof got === "string"
+          ? got
+          : certifyMutationOutcome({ claims: got, name, verdict });
       yield* fs.writeFileString(join(dir, sourcePath), source);
       const original = yield* backend.verifyModule(request);
       const p = plan(source, target);
@@ -470,7 +547,7 @@ export const runVacuityGate = Effect.fn("runVacuityGate")(function* ({
         Arr.join(lines, "") +
         Str.slice(p.site.end)(source);
       const kill = (i: number, m: Mutant) =>
-        `theorem vacuity_k${i} : ¬ (${m.statement}) := by ${refute}\n`;
+        `theorem vacuity_k${i} : ¬ (${m.statement}) := by ${refute(m.statement)}\n`;
       const batch = yield* claims(
         probe(Arr.map(p.mutants, (m, i) => kill(i, m)))
       );
