@@ -12,7 +12,7 @@ jobs:
     name: deploy
     if: github.ref == 'refs/heads/main'
     environment: production
-    runs-on: boat-small
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 15
@@ -37,6 +37,10 @@ jobs:
         run: |
           set -euo pipefail
           vp run web:check
+      - name: Test web package
+        run: |
+          set -euo pipefail
+          vp run web:test
       - name: Deploy apps/web
         env:
           CI: "true"
@@ -56,11 +60,11 @@ jobs:
       - name: Verify deployed site
         run: |
           set -euo pipefail
-          vp run web:test
           verify_url() {
             local url="$1"
             local expect_substring="$2"
             local attempt
+            local body
             for attempt in $(seq 1 12); do
               if body="$(curl -fsSL --max-time 15 "$url")"; then
                 if printf '%s' "$body" | grep -Fq "$expect_substring"; then
