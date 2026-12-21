@@ -1,18 +1,14 @@
 import * as Arr from "effect/Array";
 import * as S from "effect/Schema";
 
-import { meetsPercent } from "./internal.ts";
 import { SurfaceStatus } from "./receipt.ts";
+import { meetsPercent } from "./text.ts";
 
 const Nat = S.Int.check(S.isGreaterThanOrEqualTo(0));
 const Graph = S.Array(S.Tuple([Nat, Nat]));
 
 export const AntiTheaterTheoremKind = S.Literals(["universal", "groundRfl"]);
-export type AntiTheaterTheoremKind = typeof AntiTheaterTheoremKind.Type;
-
 export const AntiTheaterVerifierSource = S.Literals(["kernel", "static"]);
-export type AntiTheaterVerifierSource = typeof AntiTheaterVerifierSource.Type;
-
 export const AntiTheaterSurfaceC = S.Struct({
   productionEntries: S.Array(Nat),
   calls: Graph,
@@ -21,24 +17,17 @@ export const AntiTheaterSurfaceC = S.Struct({
   flows: Graph,
   liveSinks: S.Array(Nat),
 });
-export type AntiTheaterSurfaceC = typeof AntiTheaterSurfaceC.Type;
-
 export const AntiTheaterKillRatio = S.Struct({
   mutantsKilled: Nat,
   mutantsTotal: Nat,
   minPct: Nat,
 });
-export type AntiTheaterKillRatio = typeof AntiTheaterKillRatio.Type;
-
 export const AntiTheaterAssumption = S.Struct({ id: Nat, active: S.Boolean });
-export type AntiTheaterAssumption = typeof AntiTheaterAssumption.Type;
-
 export const AntiTheaterLedger = S.Struct({
   entries: S.Array(AntiTheaterAssumption),
   differentialWitnesses: S.Array(Nat),
   humanSignOffs: S.Array(Nat),
 });
-export type AntiTheaterLedger = typeof AntiTheaterLedger.Type;
 
 export const AntiTheaterReceipt = S.Struct({
   premise: S.Array(Nat),
@@ -71,26 +60,10 @@ const CHECKS = [
   "kernel-replay",
   "digest-integrity",
 ] as const;
-export const ANTI_THEATER_CHECKS = CHECKS;
-export const AntiTheaterCheckId = S.Literals(CHECKS);
-export type AntiTheaterCheckId = typeof AntiTheaterCheckId.Type;
-
-export const AntiTheaterCheckResult = S.Struct({
-  check: AntiTheaterCheckId,
-  passed: S.Boolean,
-  reason: S.String,
-});
-export type AntiTheaterCheckResult = typeof AntiTheaterCheckResult.Type;
-
-export const AntiTheaterRefusal = S.Struct({
-  check: AntiTheaterCheckId,
-  reason: S.String,
-});
-export type AntiTheaterRefusal = typeof AntiTheaterRefusal.Type;
-
+type CheckId = (typeof CHECKS)[number];
 export const AntiTheaterVerdict = S.Struct({
   accepted: S.Boolean,
-  refusals: S.Array(AntiTheaterRefusal),
+  refusals: S.Array(S.Struct({ check: S.Literals(CHECKS), reason: S.String })),
 }).check(
   S.makeFilter((v) =>
     v.accepted === (v.refusals.length === 0)
@@ -120,7 +93,7 @@ const reaches = (
   return false;
 };
 
-const live = (s: AntiTheaterSurfaceC) => ({
+const live = (s: typeof AntiTheaterSurfaceC.Type) => ({
   entry: Arr.some(s.productionEntries, (x) =>
     reaches(s.calls, x, s.verifiedFunction)
   ),
@@ -129,7 +102,9 @@ const live = (s: AntiTheaterSurfaceC) => ({
   ),
 });
 
-const floorFailure = (k: AntiTheaterKillRatio): string | undefined => {
+const floorFailure = (
+  k: typeof AntiTheaterKillRatio.Type
+): string | undefined => {
   if (k.mutantsTotal <= 0) return "zero mutants generated";
   if (k.mutantsKilled > k.mutantsTotal) return "killed exceeds total mutants";
   if (k.mutantsKilled <= 0) return "zero mutants killed";
@@ -138,7 +113,7 @@ const floorFailure = (k: AntiTheaterKillRatio): string | undefined => {
     : "kill ratio below floor";
 };
 
-const linked = (l: AntiTheaterLedger, id: number) =>
+const linked = (l: typeof AntiTheaterLedger.Type, id: number) =>
   l.differentialWitnesses.includes(id) || l.humanSignOffs.includes(id);
 
 const firstFailure = (
@@ -194,27 +169,14 @@ const failures = {
     ]),
   "digest-integrity": (r) =>
     firstFailure([[r.headHash === r.baseHash, "head hash differs from base"]]),
-} satisfies Record<
-  AntiTheaterCheckId,
-  (r: AntiTheaterReceipt) => string | undefined
->;
-
-export const evaluateAntiTheaterChecks = (
-  receipt: AntiTheaterReceipt
-): ReadonlyArray<AntiTheaterCheckResult> =>
-  Arr.map(CHECKS, (check) => {
-    const reason = failures[check](receipt);
-    return reason === undefined
-      ? { check, passed: true, reason: "ok" }
-      : { check, passed: false, reason };
-  });
+} satisfies Record<CheckId, (r: AntiTheaterReceipt) => string | undefined>;
 
 export const acceptAntiTheaterReceipt = (
   receipt: AntiTheaterReceipt
 ): AntiTheaterVerdict => {
-  const refusals = Arr.map(
-    Arr.filter(evaluateAntiTheaterChecks(receipt), (c) => !c.passed),
-    (c) => ({ check: c.check, reason: c.reason })
-  );
+  const refusals = Arr.flatMap(CHECKS, (check) => {
+    const reason = failures[check](receipt);
+    return reason === undefined ? [] : [{ check, reason }];
+  });
   return { accepted: refusals.length === 0, refusals };
 };

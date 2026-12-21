@@ -1,377 +1,77 @@
-export {
-  ANCHOR_RESULT_SCHEMA_VERSION,
-  AnchorCandidate,
-  AnchorProofMode,
-  AnchorRefusalReason,
-  anchorResultDigest,
-  AnchorVerificationResult,
-  CONTRACT_ANCHOR_SCHEMA_VERSION,
-  ContractAnchor,
-  contractAnchorDigest,
-  decodeAnchorCandidate,
-  decodeAnchorVerificationResult,
-  decodeContractAnchor,
-  guaranteeHashesMatch,
-  guaranteeStatementHash,
-  makeContractAnchor,
-  verifyContractAnchor,
-} from "./anchor.ts";
-export type { ContractAnchorInput } from "./anchor.ts";
-export {
-  acceptAntiTheaterReceipt,
-  ANTI_THEATER_CHECKS,
-  AntiTheaterAssumption,
-  AntiTheaterCheckId,
-  AntiTheaterCheckResult,
-  AntiTheaterKillRatio,
-  AntiTheaterLedger,
-  AntiTheaterReceipt,
-  AntiTheaterRefusal,
-  AntiTheaterSurfaceC,
-  AntiTheaterTheoremKind,
-  AntiTheaterVerdict,
-  AntiTheaterVerifierSource,
-  decodeAntiTheaterReceipt,
-  evaluateAntiTheaterChecks,
-} from "./anti-theater.ts";
-export {
-  BaselineManifest,
-  DIAGNOSTIC_REGISTRY,
-  explainDiagnostic,
-  formatExplain,
-  makeBaselineManifest,
-  ProofseamDiagnosticCode,
-  ratchetBaseline,
-  RepairRecipe,
-} from "./dx.ts";
-export type { DiagnosticFinding } from "./dx.ts";
-export {
-  decodeProofseamConfig,
-  MAX_CRATE_FILE_BYTES,
-  PROOFSEAM_CONFIG_FILE,
-  ProofseamConfig,
-  ProofseamConfigJson,
-  ProofseamMode,
-  RealizeConfig,
-  RealizeCrateConfig,
-  RepoRelativePath,
-  WitnessConfig,
-} from "./config.ts";
-export {
-  AuditSurfaceMetrics,
-  CompiledDefAuditEntry,
-  CompiledDefKind,
-  CopyEnumStatus,
-  DiscrepancyReason,
-  HarnessQualificationReport,
-  RefusalAsymmetry,
-} from "./audit.ts";
-export {
-  AssumptionEntry,
-  AssumptionKind,
-  AssumptionsLedger,
-  AssuranceArtifact,
-  AssuranceManifest,
-  AssuranceSource,
-  AssuranceStatus,
-  AssuranceTheorem,
-  checkReceiptEvidenceStructure,
-  computeLedgerTrustClosure,
-  conformanceVectorDigest,
-  DifferentialVectorDigest,
-  findIntentEntry,
-  IntentLedger,
-  IntentLedgerEntry,
-  makeAssumptionsLedger,
-  makeAssuranceManifest,
-  makeIntentLedger,
-  manifestRungCeiling,
-  receiptDigest,
-  solidSpecHash,
-  theoremSignatureDigest,
-} from "./assurance.ts";
-export type {
-  ComputeLedgerTrustClosureInput,
-  ReceiptStructureFailure,
-} from "./assurance.ts";
-export {
-  AiScaffoldSlotError,
-  CandidateProposer,
-  CegisCandidate,
-  isNonVacuous,
-  ProbePartition,
-  ProbeSynthesizer,
-  ProposeCandidatesRequest,
-  ProposeCandidatesResponse,
-  ProposedCandidate,
-  selectBestProbe,
-  SynthesizeProbesRequest,
-  SynthesizeProbesResponse,
-  VacuityFilter,
-  VacuityFilterRequest,
-  VacuityFilterResponse,
-  VacuityReport,
-} from "./cegis.ts";
-export {
-  CompareVerdict,
-  scalarJsonSchema,
-  SeamIrModule,
-  SeamScalarKind,
-  SeamScalarValue,
-  SeamType,
-  StatementChallenge,
-  TheoremSignature,
-} from "./ir.ts";
-export {
-  checkWatchedSpans,
-  formatProofBlock,
-  makeProofBlock,
-  makeRerunLedger,
-  makeRerunTargetPlan,
-  makeWatchedSpanSet,
-  pinWatchedSpan,
-  ProofBlock,
-  proofBlockFor,
-  recordRerun,
-  RerunAttempt,
-  RerunLedger,
-  RerunOutcome,
-  RerunTargetPlan,
-  RerunTargetRequirement,
-  verifyProofBlock,
-  WatchedSpan,
-  WatchedSpanObservation,
-  WatchedSpanSet,
-  watchedSpanDigest,
-} from "./proof.ts";
-export type { ProofBlockInput, RerunInput } from "./proof.ts";
-export {
-  computeMerkleCacheKey,
-  computeMerkleCacheKeys,
-  DepNode,
-  DepNodeId,
-  DepNodeKind,
-  MerkleCacheKey,
-  MerkleDagError,
-  Sha256Digest,
-  sha256Digest,
-  ToolchainPin,
-} from "./merkle.ts";
-export {
-  CaseId,
-  checkedDifferentialVectorsDigest,
-  ConformanceVector,
-  differentialVectorsDigest,
-  KernelAxiom,
-  parseRealizationEvidence,
-  RealizationEvidenceBinding,
-  RealizationKind,
-  RealizedArtifact,
-  STANDARD_KERNEL_AXIOMS,
-} from "./realization.ts";
-export {
-  decodeKernelQuorumInput,
-  encodeQuorumReceipt,
-  evalQuorum,
-  evaluateKernelQuorum,
-  evaluateQuorumChecks,
-  isUnanimous,
-  KernelAttestation,
-  KernelQuorumInput,
-  QUORUM_CHECKS,
-  QuorumCheckerResult,
-  QuorumCheckerVerdict,
-  QuorumCheckId,
-  QuorumCheckResult,
-  QuorumKernelSpec,
-  QuorumLayerChecks,
-  QuorumLayerVerdict,
-  QuorumOutcome,
-  QuorumPolicy,
-  QuorumReceipt,
-  quorumReceiptDigest,
-  QuorumRefusal,
-  QuorumVerdict,
-  threeLayerVerdict,
-} from "./quorum.ts";
-export {
-  CandidateId,
-  countByStatus,
-  CounterexampleProbe,
-  DEFAULT_DE_BRUIJN_BUDGET_LOC,
-  MAX_CEGIS_ROUNDS,
-  nonVacuityFailure,
-  NonVacuityMode,
-  ProbeId,
-  receiptDischargesAll,
-  ReceiptMode,
-  SurfaceClaim,
-  SurfaceStatus,
-  TheoremVacuityOutcome,
-  VacuityStatus,
-  VerificationReceipt,
-  VerifierBackendKind,
-  withinAuditBudget,
-} from "./receipt.ts";
-export {
-  ASSURANCE_RUNGS,
-  AssuranceRung,
-  RUNG_TRUST_FLOOR,
-  rungRank,
-  satisfiesRung,
-} from "./rung.ts";
-export {
-  canonicalJson,
-  decideGate,
-  GATE_EXIT_CODES,
-  gateExitCode,
-  GateVerdict,
-  gateVerdictDigest,
-  GateVerdictKind,
-  makeGateVerdict,
-  makeWitnessEnvelope,
-  MAX_BOUNDARY_WITNESSES,
-  WitnessEnvelope,
-  witnessEnvelopeDigest,
-} from "./seam.ts";
-export type {
-  GateEvidence,
-  GateVerdictInput,
-  WitnessEnvelopeInput,
-} from "./seam.ts";
-export { WellFormedString, WellFormedText } from "./text.ts";
-export {
-  computeTraceDiffReceiptDigest,
-  decodeTraceDiffReceipt,
-  decodeTraceJson,
-  decodeTraceSeamManifest,
-  encodeTraceJson,
-  reviveTraceValue,
-  sealTraceDiffReceipt,
-  TRACE_DIFF_SCHEMA_VERSION,
-  TRACE_SEAMS_SCHEMA_VERSION,
-  TRACE_VECTOR_SCHEMA_VERSION,
-  TraceDiffReceipt,
-  traceDiffReceiptProblems,
-  TraceDiffVerdict,
-  TraceDivergence,
-  TraceDivergencePhase,
-  TraceFailingVector,
-  TraceFieldTolerance,
-  TracePrecision,
-  TraceSeamAuditReport,
-  TraceSeamManifest,
-  TraceSeamRefusal,
-  TraceSeamRefusalReason,
-  TraceSeamRequirement,
-  TraceStep,
-  TraceTolerance,
-} from "./trace-diff.ts";
-export type { TraceDiffReceiptBody } from "./trace-diff.ts";
+export { ASSURANCE_RUNGS, AuditSurfaceMetrics } from "./text.ts";
+export { BaselineManifest, CompiledDefAuditEntry } from "./text.ts";
+export { CopyEnumStatus, DIAGNOSTIC_REGISTRY, DepNode } from "./text.ts";
+export { DepNodeId, DepNodeKind, DifferentialSummary } from "./text.ts";
+export { HarnessCheckReport, MAX_CRATE_FILE_BYTES } from "./text.ts";
+export { MerkleCacheKey, MerkleDagError } from "./text.ts";
+export { PROOFSEAM_CONFIG_FILE, ProofseamConfig } from "./text.ts";
+export { ProofseamConfigJson, ProofseamDiagnosticCode } from "./text.ts";
+export { ProofseamMode, RepairRecipe, Sha256Digest } from "./text.ts";
+export { TaggedValue, ToolchainPin, VerifierBackendKind } from "./text.ts";
+export { WellFormedString, WellFormedText, WorkerReply } from "./text.ts";
+export { WorkerRequest, computeMerkleCacheKey } from "./text.ts";
+export { decodeProofseamConfig, explainDiagnostic } from "./text.ts";
+export { formatExplain, isSettledTrustStatus } from "./text.ts";
+export { makeBaselineManifest, ratchetBaseline, rungRank } from "./text.ts";
+export { satisfiesRung, sha256Digest } from "./text.ts";
+export type { DiagnosticFinding, DiscrepancyKind } from "./text.ts";
+export { AssumptionEntry, AssumptionKind } from "./receipt.ts";
+export { AssumptionsLedger, AssuranceArtifact } from "./receipt.ts";
+export { AssuranceManifest, AssuranceSource } from "./receipt.ts";
+export { AssuranceStatus, AssuranceTheorem, CandidateId } from "./receipt.ts";
+export { CaseId, ConformanceVector } from "./receipt.ts";
+export { DEFAULT_DE_BRUIJN_BUDGET_LOC } from "./receipt.ts";
+export { DifferentialVectorDigest, GateVerdict } from "./receipt.ts";
+export { IntentLedger, KernelAxiom, NonVacuityMode } from "./receipt.ts";
+export { RealizationEvidenceBinding, RealizationKind } from "./receipt.ts";
+export { RealizedArtifact, STANDARD_KERNEL_AXIOMS } from "./receipt.ts";
+export { SurfaceClaim, SurfaceStatus, TheoremSignature } from "./receipt.ts";
+export { TheoremVacuityOutcome, VacuityReport } from "./receipt.ts";
+export { VacuityStatus, VerificationReceipt } from "./receipt.ts";
+export { WitnessEnvelope, canonicalJson } from "./receipt.ts";
+export { checkReceiptEvidenceStructure } from "./receipt.ts";
+export { checkedDifferentialVectorsDigest } from "./receipt.ts";
+export { conformanceVectorDigest, countByStatus } from "./receipt.ts";
+export { decideGate, differentialVectorsDigest } from "./receipt.ts";
+export { gateExitCode, makeAssumptionsLedger } from "./receipt.ts";
+export { makeAssuranceManifest, makeGateVerdict } from "./receipt.ts";
+export { makeIntentLedger, makeWitnessEnvelope } from "./receipt.ts";
+export { nonVacuityFailure } from "./receipt.ts";
+export { parseRealizationEvidence, receiptDigest } from "./receipt.ts";
+export { receiptDischargesAll, solidSpecHash } from "./receipt.ts";
+export { theoremSignatureDigest, withinAuditBudget } from "./receipt.ts";
+export type { GateEvidence, GateVerdictInput } from "./receipt.ts";
+export type { WitnessEnvelopeInput } from "./receipt.ts";
+export { TRACE_DIFF_SCHEMA_VERSION } from "./transcript.ts";
+export { TRACE_SEAMS_SCHEMA_VERSION } from "./transcript.ts";
+export { TRACE_VECTOR_SCHEMA_VERSION, TraceDiffReceipt } from "./transcript.ts";
+export { TraceDiffVerdict, TraceDivergence } from "./transcript.ts";
+export { TraceDivergencePhase, TraceFailingVector } from "./transcript.ts";
+export { TraceFieldTolerance, TracePrecision } from "./transcript.ts";
+export { TraceSeamAuditReport, TraceSeamRefusal } from "./transcript.ts";
+export { TraceSeamRefusalReason, TraceSeamRequirement } from "./transcript.ts";
+export { TraceStep, TraceTolerance } from "./transcript.ts";
+export { TranscriptChainEntry, TranscriptClaimStatus } from "./transcript.ts";
+export { TranscriptEvent, TranscriptEventSource } from "./transcript.ts";
+export { TranscriptHumanVerdict, TranscriptVerdict } from "./transcript.ts";
+export { WitnessTranscript, acknowledgedWitnesses } from "./transcript.ts";
+export { computeTraceDiffReceiptDigest } from "./transcript.ts";
+export { decodeTraceDiffReceipt, decodeTraceJson } from "./transcript.ts";
+export { decodeTraceSeamManifest } from "./transcript.ts";
+export { decodeWitnessTranscript, encodeTraceJson } from "./transcript.ts";
+export { encodeTranscriptEvent, lengthFrame } from "./transcript.ts";
+export { projectStatus, sealTraceDiffReceipt } from "./transcript.ts";
+export { stripUntrusted } from "./transcript.ts";
+export { sealWitnessTranscript } from "./transcript.ts";
+export { traceDiffReceiptProblems } from "./transcript.ts";
+export { verifyWitnessTranscript } from "./transcript.ts";
+export type { TraceDiffReceiptBody } from "./transcript.ts";
+export { AntiTheaterReceipt, AntiTheaterVerdict } from "./anti-theater.ts";
+export { acceptAntiTheaterReceipt } from "./anti-theater.ts";
+export { decodeAntiTheaterReceipt } from "./anti-theater.ts";
+export { KernelAttestation, KernelQuorumInput } from "./quorum.ts";
+export { QuorumCheckerResult, QuorumCheckerVerdict } from "./quorum.ts";
+export { QuorumKernelSpec, QuorumVerdict } from "./quorum.ts";
+export { decodeKernelQuorumInput, evalQuorum } from "./quorum.ts";
+export { evaluateKernelQuorum } from "./quorum.ts";
 export { CegisTrajectoryRecord } from "./trajectory.ts";
-export {
-  acknowledgedWitnesses,
-  chainHashes,
-  decodeWitnessTranscript,
-  encodeTranscript,
-  encodeTranscriptEvent,
-  evaluateTranscriptChecks,
-  lengthFrame,
-  projectStatus,
-  sealWitnessTranscript,
-  stripUntrusted,
-  TRANSCRIPT_CHECKS,
-  TRANSCRIPT_GENESIS,
-  TranscriptChainEntry,
-  TranscriptCheckId,
-  TranscriptCheckResult,
-  TranscriptClaimStatus,
-  TranscriptEvent,
-  TranscriptEventSource,
-  TranscriptHumanVerdict,
-  transcriptLinkHash,
-  TranscriptRefusal,
-  transcriptValidPrefix,
-  TranscriptVerdict,
-  TranscriptWitnessRecord,
-  verifyWitnessTranscript,
-  WitnessTranscript,
-} from "./transcript.ts";
-export type { TranscriptChainHash } from "./transcript.ts";
-export {
-  classifyCounterexample,
-  COUNTEREXAMPLE_TRIAGE_CATEGORIES,
-  CounterexampleFixAssessment,
-  CounterexampleFixKind,
-  CounterexampleFixRefusalCode,
-  CounterexampleFixVerdict,
-  type CounterexampleReplayStatus,
-  CounterexampleTriageCategory,
-  CounterexampleTriageEvidence,
-  CounterexampleTriageVerdict,
-  decodeCounterexampleTriageEvidence,
-  decodeCounterexampleTriageVerdict,
-  deriveTriageCategory,
-  evaluateCounterexampleFix,
-  TRIAGE_SCHEMA_VERSION,
-  triageVerdictDigest,
-} from "./triage.ts";
-export {
-  computeTrustClosure,
-  declaredPropNodeIds,
-  isSettledTrustStatus,
-  isTrustGraphClosed,
-  leastSettledTrustStatus,
-  makeTrustGraph,
-  meetTrustStatus,
-  mergeTrustGraphs,
-  ResolvedTrustNode,
-  resolveTrustNodes,
-  satisfiesTrustStatus,
-  SETTLED_TRUST_STATUSES,
-  TRUST_EDGE_KINDS,
-  TRUST_NODE_KINDS,
-  TRUST_STATUSES,
-  TrustClaimClosure,
-  TrustClosureReport,
-  trustClosureReportDigest,
-  TrustEdge,
-  TrustEdgeKind,
-  TrustGraph,
-  trustGraphDigest,
-  TrustNode,
-  TrustNodeKind,
-  TrustStatus,
-  trustStatusRank,
-  TrustUnsettledDependency,
-  UNSETTLED_TRUST_STATUSES,
-} from "./trust.ts";
-export type {
-  ComputeTrustClosureInput,
-  TrustGraphClosureCheckInput,
-  TrustGraphInput,
-} from "./trust.ts";
-export {
-  DifferentialStatus,
-  DifferentialSummary,
-  type DiscrepancyKind,
-  HarnessCheckReport,
-  TaggedValue,
-  WorkerReply,
-  WorkerRequest,
-} from "./wire.ts";
-export type {
-  CaseId as CaseIdType,
-  ConformanceVector as ConformanceVectorType,
-  RealizationKind as RealizationKindType,
-  RealizedArtifact as RealizedArtifactType,
-} from "./realization.ts";
-export type {
-  CandidateId as CandidateIdType,
-  CounterexampleProbe as CounterexampleProbeType,
-  ProbeId as ProbeIdType,
-  SurfaceClaim as SurfaceClaimType,
-  SurfaceStatus as SurfaceStatusType,
-  VerificationReceipt as VerificationReceiptType,
-  VerifierBackendKind as VerifierBackendKindType,
-} from "./receipt.ts";
