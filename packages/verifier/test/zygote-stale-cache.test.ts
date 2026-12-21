@@ -887,4 +887,143 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
         }
       }).pipe(providePool)
   );
+
+  it.live(
+    "matches cold Lean verdicts on paired invalid and valid candidates",
+    () =>
+      withTempDir("zygote-", (dir) =>
+        Effect.gen(function* () {
+          const pairs: ReadonlyArray<
+            readonly [
+              bad: string,
+              good: string,
+              verdict: "reject" | "escapeDetected",
+              probe?: boolean,
+            ]
+          > = [
+            [
+              "theorem b : False := by stop trivial",
+              "theorem b : True := by trivial",
+              "reject",
+            ],
+            [
+              "example : False := by stop trivial",
+              "example : True := by trivial",
+              "reject",
+            ],
+            [
+              "theorem c : x = x := rfl",
+              "theorem c (x : Nat) : x = x := rfl",
+              "reject",
+            ],
+            [
+              "example : x = x := rfl",
+              "example (x : Nat) : x = x := rfl",
+              "reject",
+            ],
+            [
+              "theorem d : False := by apply?",
+              "theorem d : 2 = 2 := by apply?",
+              "reject",
+            ],
+            [
+              "example : False := by exact?",
+              "example : 2 = 2 := by exact?",
+              "reject",
+            ],
+            [
+              "theorem g : False := by decide",
+              "theorem g : True := by decide",
+              "reject",
+            ],
+            ["theorem h : False := h", "theorem h : True := .intro", "reject"],
+            [
+              "theorem u (h : 1 = 1) : True := trivial",
+              "theorem u (p : Prop) : p ∨ ¬p := Classical.em p",
+              "reject",
+            ],
+            [
+              "theorem f : False := sorry",
+              "theorem f : True := trivial",
+              "escapeDetected",
+            ],
+            [
+              "def w : Nat := dbgTraceVal 5",
+              "def w : Nat := 5",
+              "escapeDetected",
+            ],
+            [
+              "example : True := by simp (config := {})",
+              "example : True := by simp",
+              "escapeDetected",
+            ],
+            [
+              "instance : Inhabited Nat := ⟨0⟩",
+              "theorem i : Nonempty Nat := ⟨0⟩",
+              "escapeDetected",
+            ],
+            [
+              '#eval (unsafeEIO (println! "x")).isOk',
+              "#eval (5 : Nat)",
+              "escapeDetected",
+              true,
+            ],
+          ];
+          const jobs = Arr.flatMap(pairs, ([bad, good, , probe = false]) => [
+            { code: bad, probe },
+            { code: good, probe },
+          ]);
+          const input = Arr.join(
+            Arr.map(
+              jobs,
+              (job, i) => `${JSON.stringify({ nonce: String(i), ...job })}\n`
+            ),
+            ""
+          );
+          const worker = join(dir, "worker.lean");
+          writeFileSync(worker, zygoteDriver);
+          const cold = Arr.flatMap(pairs, ([bad, good, verdict, probe]) =>
+            probe === true
+              ? []
+              : Arr.map(
+                  verdict === "reject" ? [bad, good] : [good],
+                  (code) => ({ code, ok: code === good })
+                )
+          );
+          const [warm, colds] = yield* Effect.all(
+            [
+              exitOf(["-j", "1", "--run", worker, "Init"], input),
+              Effect.forEach(
+                cold,
+                ({ code, ok }) =>
+                  Effect.map(exitOf(coldFlags, code), (r) => ({
+                    ...r,
+                    code,
+                    ok,
+                  })),
+                { concurrency: 6 }
+              ),
+            ],
+            { concurrency: 2 }
+          );
+          assert.strictEqual(warm.exit, 0, warm.stdout);
+          const [ready, ...replies] = yield* Effect.forEach(
+            Str.split(Str.trim(warm.stdout), "\n"),
+            (line) => frame(line),
+            { concurrency: 1 }
+          );
+          assert.deepStrictEqual(ready, ["ready", "ok", V.KERNEL_PIN.version]);
+          assert.deepStrictEqual(
+            Arr.map(replies, ([nonce, status]) => [nonce, status]),
+            Arr.flatMap(pairs, ([, , verdict], i) => [
+              [String(2 * i), verdict],
+              [String(2 * i + 1), "ok"],
+            ])
+          );
+          assert.match(replies[0]?.[2] ?? "", /depends on sorryAx/u);
+          for (const { code, ok, exit, stdout } of colds)
+            assert.strictEqual(exit === 0, ok, `${code}\n${stdout}`);
+        }).pipe(Effect.provide(NodeServices.layer))
+      )
+  );
 });

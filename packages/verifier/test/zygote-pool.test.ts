@@ -405,7 +405,9 @@ describe("Zygote pool concurrency bug-hunt (exploreAsyncInterleavings)", () => {
           const r2 = await runPool(pool, { code: VALID });
           await Effect.runPromise(close());
           assertPoolInvariants(workers);
-          if (workers[0]?.faulted === true) {
+          const w1 = workers[0];
+          assert.isDefined(w1);
+          if (w1.faulted) {
             assert.notStrictEqual(r1.status, "ok");
             assert.isAbove(r2.generation, r1.generation);
           }
