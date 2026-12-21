@@ -440,6 +440,24 @@ requireTool("lake");
 requireTool("leanchecker");
 requireTool("rustc");
 
+const expected = new Set(Arr.map(modules, ({ rel }) => `${rel}.olean`));
+if (existsSync(oleanRoot)) {
+  for (const file of walk(oleanRoot, ".olean")) {
+    const rel = Str.replaceAll("\\", "/")(relative(oleanRoot, file));
+    if (expected.has(rel)) continue;
+    const stem = Str.replace(/\.olean$/u, "")(rel);
+    for (const suffix of [
+      ".olean",
+      ".olean.hash",
+      ".ilean",
+      ".ilean.hash",
+      ".trace",
+    ]) {
+      rmSync(join(oleanRoot, `${stem}${suffix}`), { force: true });
+    }
+  }
+}
+
 const buildArgs = [
   "build",
   "--wfail",
@@ -468,7 +486,6 @@ const missing = Arr.map(
 if (missing.length > 0)
   fail(`lean:check: missing built modules ${Arr.join(missing, ", ")}`);
 
-const expected = new Set(Arr.map(modules, ({ rel }) => `${rel}.olean`));
 const stale = Arr.filter(
   Arr.map(walk(oleanRoot, ".olean"), (file) =>
     Str.replaceAll("\\", "/")(relative(oleanRoot, file))
