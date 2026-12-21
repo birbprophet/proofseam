@@ -20,6 +20,7 @@ import * as Cmd from "./cli-commands.ts";
 import * as Sh from "./cli-shared.ts";
 import * as Kv from "./known-violations.ts";
 import * as M from "./mcp.ts";
+import * as Tui from "./tui.ts";
 
 export {
   type AnalyzeBaselineSummary,
@@ -97,6 +98,7 @@ export {
   TierOutcome,
   TIERS,
   VERIFY_USAGE,
+  WATCH_USAGE,
 } from "./cli-shared.ts";
 export {
   callMcpTool,
@@ -109,12 +111,24 @@ export {
   type McpToolDefinition,
   runMcpServer,
 } from "./mcp.ts";
+export {
+  buildCheckSnapshot,
+  emptySnapshot,
+  inspectMerkleCache,
+  ProofseamWatchTui,
+  RunVerification,
+  shouldLaunchTui,
+  WatchEvents,
+  WatchMsg,
+  WatchSnapshot,
+} from "./tui.ts";
 
 export const packageName = "@proofseam/cli";
 export const USAGE = `proofseam <command> [...args]
 
 Commands:
-  check [--cwd DIR] [--config PATH] [--json]  run every enabled tier
+  check [--cwd DIR] [--config PATH] [--json] [--tui]  run every enabled tier
+  watch [--cwd DIR] [--config PATH] [--cache-dir DIR] [--json]  live watch TUI (non-TTY safe)
   analyze [--cwd DIR] [--preview] [--fix] [--dry-run] [--baseline init|update] [--json]  scan, fix, and ratchet seam diagnostics
   formal [--gpu] [--mutate]                  delegate to @milkenjoyer/formal
   realize audit|verify|trace-* ...           delegate to proofseam-realize
@@ -138,6 +152,7 @@ const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
   Sh.fail({ code, message });
 const SUB_USAGES = new Map([
   ["check", Sh.CHECK_USAGE],
+  ["watch", Sh.WATCH_USAGE],
   ["analyze", Sh.ANALYZE_USAGE],
   ["verify", Sh.VERIFY_USAGE],
   ["gate", Sh.GATE_USAGE],
@@ -171,28 +186,39 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
   const tokens = yield* Sh.validateCliTokens(av);
   const st: State = {};
   const g = O.getOrUndefined;
+  const runCheckCmd = (c: {
+    readonly cwd: O.Option<string>;
+    readonly config: O.Option<string>;
+    readonly json: boolean;
+  }) =>
+    E.gen(function* () {
+      const check = yield* Ch.runCheck({
+        cwd: g(c.cwd) ?? ".",
+        config: g(c.config),
+      });
+      const output = c.json
+        ? yield* Ch.encCheck(check).pipe(
+            E.mapError((e) => cf("encode", String(e)))
+          )
+        : Ch.renderCheck(check);
+      st.result = { output, exitCode: check.ok ? 0 : 2, check };
+    });
+  const checkFlags = {
+    cwd: optS("cwd"),
+    config: optS("config"),
+    json: boolF("json"),
+  };
   const rootCmd = Command.make("proofseam").pipe(
     Command.withSubcommands([
       Command.make("help", {}, () => put(st, { output: USAGE, exitCode: 0 })),
       Command.make("mcp", {}, () =>
         put(st, { output: Sh.MCP_USAGE, exitCode: 0 })
       ),
+      Command.make("check", { ...checkFlags, tui: boolF("tui") }, runCheckCmd),
       Command.make(
-        "check",
-        { cwd: optS("cwd"), config: optS("config"), json: boolF("json") },
-        (c) =>
-          E.gen(function* () {
-            const check = yield* Ch.runCheck({
-              cwd: g(c.cwd) ?? ".",
-              config: g(c.config),
-            });
-            const output = c.json
-              ? yield* Ch.encCheck(check).pipe(
-                  E.mapError((e) => cf("encode", String(e)))
-                )
-              : Ch.renderCheck(check);
-            st.result = { output, exitCode: check.ok ? 0 : 2, check };
-          })
+        "watch",
+        { ...checkFlags, cacheDir: optS("cache-dir") },
+        runCheckCmd
       ),
       Command.make(
         "verify",
@@ -367,8 +393,35 @@ const runFormal = (rest: ReadonlyArray<string>) =>
       })
   );
 
+const flagVal = (rest: ReadonlyArray<string>, name: string) => {
+  for (let i = 0; i < rest.length; i += 1) {
+    const a = rest[i] ?? "";
+    if (a === name) return rest[i + 1];
+    if (T.startsWith(`${name}=`)(a)) return T.slice(name.length + 1)(a);
+  }
+  return undefined;
+};
+
 export const main = async (av: ReadonlyArray<string>): Promise<number> => {
   const [cmd, ...rest] = av;
+  const wantsTui =
+    (cmd === "watch" || (cmd === "check" && A.contains(rest, "--tui"))) &&
+    !A.some(rest, (a) => a === "--help" || a === "-h") &&
+    Tui.shouldLaunchTui({
+      tui: true,
+      json: A.contains(rest, "--json"),
+      isTTY: process.stdout.isTTY === true,
+    }) &&
+    Exit.isSuccess(E.runSyncExit(Sh.validateCliTokens(av)));
+  if (wantsTui) {
+    const host = await import("./tui-host.ts");
+    return host.launchTui({
+      watch: cmd === "watch",
+      cwd: flagVal(rest, "--cwd") ?? ".",
+      config: flagVal(rest, "--config"),
+      cacheDir: flagVal(rest, "--cache-dir"),
+    });
+  }
   if (cmd === "formal") return E.runPromise(runFormal(rest));
   if (cmd === "realize") {
     const Rl = await import("@proofseam/core/realize/cli");

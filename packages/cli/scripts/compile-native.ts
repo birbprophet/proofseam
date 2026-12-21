@@ -49,6 +49,7 @@ const args = [
   "--compile",
   "--trim",
   "--minify",
+  "--external=@effect/ui-opentui/OpenTuiHost",
   ...assets.map((asset) => `--asset=${asset}`),
   "--outfile",
   outfile,

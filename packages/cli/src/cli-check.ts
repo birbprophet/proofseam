@@ -188,9 +188,15 @@ const runVerifier = (cwd: string) => {
   );
 };
 
+export interface TierProgressEvent {
+  readonly tier: Sh.Tier;
+  readonly status: "running" | "done";
+  readonly outcome?: Sh.TierOutcome | undefined;
+}
 export interface RunCheckInput {
   readonly cwd: string;
   readonly config?: string | undefined;
+  readonly onTier?: ((event: TierProgressEvent) => void) | undefined;
 }
 export const runCheck = E.fn("Proofseam.runCheck")(function* (
   input: RunCheckInput
@@ -216,22 +222,22 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
     verifier: lakefile,
   };
   const tiers: Array<Sh.TierOutcome> = [];
-  if (plan.formal) {
-    const t = yield* runFormal(cwd, rootSpecs);
-    tiers.push(t);
-  }
-  if (plan.witness && cfg !== undefined) {
-    const t = yield* runWitness(cwd, cfg);
-    tiers.push(t);
-  }
-  if (plan.realize && loaded !== undefined) {
-    const t = yield* runRealize(cwd, loaded.file);
-    tiers.push(t);
-  }
-  if (plan.verifier) {
-    const t = yield* runVerifier(cwd);
-    tiers.push(t);
-  }
+  const execTier = (
+    tier: Sh.Tier,
+    eff: E.Effect<Sh.TierOutcome, never, Sh.CliServices>
+  ) =>
+    E.gen(function* () {
+      input.onTier?.({ tier, status: "running" });
+      const t = yield* eff;
+      input.onTier?.({ tier, status: "done", outcome: t });
+      tiers.push(t);
+    });
+  if (plan.formal) yield* execTier("formal", runFormal(cwd, rootSpecs));
+  if (plan.witness && cfg !== undefined)
+    yield* execTier("witness", runWitness(cwd, cfg));
+  if (plan.realize && loaded !== undefined)
+    yield* execTier("realize", runRealize(cwd, loaded.file));
+  if (plan.verifier) yield* execTier("verifier", runVerifier(cwd));
   return {
     tool: "proofseam",
     command: "check",

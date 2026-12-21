@@ -37,9 +37,13 @@ export const MCP_USAGE = `proofseam mcp
 Run the Proofseam MCP JSON-RPC 2.0 diagnostics server over stdio.
 Exposes tools: proofseam_explain, proofseam_analyze, proofseam_gate_boundary.
 Exit 0 on clean EOF, 1 on usage or transport error.`;
-export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--json]
+export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--json] [--tui]
 Runs formal, witness, realize, and verifier tiers that are enabled for DIR.
+--tui opens the interactive terminal UI only when stdout is a TTY and --json is absent.
 Exit 0 when every enabled tier passes, 1 on usage or config error, 2 on a failed tier.`;
+export const WATCH_USAGE = `proofseam watch [--cwd DIR] [--config PATH] [--cache-dir DIR] [--json]
+Watches DIR and opens the interactive terminal UI when stdout is a TTY and --json is absent.
+In non-TTY or --json mode, runs a single check snapshot and exits fail-closed (0 pass, 1 error, 2 fail).`;
 export const VERIFY_USAGE = `proofseam verify MODULE [--project DIR] [--source PATH] [--cwd DIR]
   [--sandbox strict|auto|off] [--spec-hash HASH] [--show] [--theorem NAME]... [--json]
 MODULE is a dotted Lean module name inside --project (default lean).
@@ -238,7 +242,7 @@ export const verifyModules = (i: {
 const VAL_FLAGS = ws(
   "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem"
 );
-const BOOL_FLAGS = ws("--json --preview --fix --dry-run --show");
+const BOOL_FLAGS = ws("--json --preview --fix --dry-run --show --tui");
 export const validateCliTokens = (av: ReadonlyArray<string>) => {
   const out: Array<string> = [];
   const bad = (message: string) => E.fail(fail({ code: "usage", message }));
