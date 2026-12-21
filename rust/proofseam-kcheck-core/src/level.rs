@@ -1,3 +1,6 @@
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::{String, ToString};
+use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::table::{HashMixer, InternTable, can_allocate_id};
@@ -9,6 +12,66 @@ pub struct NameId(pub u32);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct LevelId(pub u32);
+
+#[derive(Clone, Debug)]
+pub struct NameTable {
+    names: Vec<String>,
+    by_name: BTreeMap<String, NameId>,
+}
+
+impl Default for NameTable {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl NameTable {
+    #[must_use]
+    pub fn new() -> Self {
+        let mut by_name = BTreeMap::new();
+        by_name.insert(String::new(), NameId(0));
+        Self {
+            names: vec![String::new()],
+            by_name,
+        }
+    }
+
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.names.len()
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
+    #[must_use]
+    pub fn get(&self, id: NameId) -> Option<&str> {
+        let idx = usize::try_from(id.0).ok()?;
+        self.names.get(idx).map(String::as_str)
+    }
+
+    #[must_use]
+    pub fn lookup(&self, name: &str) -> Option<NameId> {
+        self.by_name.get(name).copied()
+    }
+
+    pub fn intern(&mut self, name: &str) -> Option<NameId> {
+        if let Some(&existing) = self.by_name.get(name) {
+            return Some(existing);
+        }
+        if !can_allocate_id(self.names.len()) {
+            return None;
+        }
+        let raw = u32::try_from(self.names.len()).ok()?;
+        let id = NameId(raw);
+        let owned = name.to_string();
+        self.names.push(owned.clone());
+        self.by_name.insert(owned, id);
+        Some(id)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Level {
@@ -165,6 +228,135 @@ impl LevelArena {
             return true;
         }
         self.geq_diff(a, b, 0, MAX_LEQ_DEPTH) && self.geq_diff(b, a, 0, MAX_LEQ_DEPTH)
+    }
+
+    #[must_use]
+    pub fn is_zero_equiv(&mut self, id: LevelId) -> bool {
+        let zero = self.zero();
+        self.is_equiv(id, zero)
+    }
+
+    #[must_use]
+    pub fn all_params_declared(&self, id: LevelId, declared: &[NameId]) -> bool {
+        let mut stack = vec![id];
+        let mut visited = BTreeSet::new();
+        while let Some(cur) = stack.pop() {
+            if !visited.insert(cur) {
+                continue;
+            }
+            let Some(node) = self.get(cur) else {
+                return false;
+            };
+            match node {
+                Level::Zero => {}
+                Level::Param(name) => {
+                    if !declared.contains(&name) {
+                        return false;
+                    }
+                }
+                Level::Succ(inner) => stack.push(inner),
+                Level::Max(lhs, rhs) | Level::IMax(lhs, rhs) => {
+                    stack.push(lhs);
+                    stack.push(rhs);
+                }
+            }
+        }
+        true
+    }
+
+    pub fn subst_params(
+        &mut self,
+        id: LevelId,
+        params: &[NameId],
+        args: &[LevelId],
+    ) -> Option<LevelId> {
+        if params.len() != args.len() {
+            return None;
+        }
+        self.get(id)?;
+        if params.is_empty() {
+            return Some(id);
+        }
+        let mut memo: BTreeMap<LevelId, LevelId> = BTreeMap::new();
+        let mut stack: Vec<(LevelId, bool)> = vec![(id, false)];
+        while let Some((cur, expanded)) = stack.pop() {
+            if memo.contains_key(&cur) {
+                continue;
+            }
+            let node = self.get(cur)?;
+            match node {
+                Level::Zero => {
+                    memo.insert(cur, cur);
+                }
+                Level::Param(name) => {
+                    let mut mapped = cur;
+                    for (idx, &param) in params.iter().enumerate() {
+                        if param == name {
+                            mapped = *args.get(idx)?;
+                            break;
+                        }
+                    }
+                    memo.insert(cur, mapped);
+                }
+                Level::Succ(inner) => {
+                    if expanded {
+                        let s_inner = *memo.get(&inner)?;
+                        let res = if s_inner == inner {
+                            cur
+                        } else {
+                            self.succ(s_inner)?
+                        };
+                        memo.insert(cur, res);
+                    } else {
+                        stack.push((cur, true));
+                        if !memo.contains_key(&inner) {
+                            stack.push((inner, false));
+                        }
+                    }
+                }
+                Level::Max(lhs, rhs) => {
+                    if expanded {
+                        let a = *memo.get(&lhs)?;
+                        let b = *memo.get(&rhs)?;
+                        let res = if a == lhs && b == rhs {
+                            cur
+                        } else {
+                            self.mk_max(a, b)?
+                        };
+                        memo.insert(cur, res);
+                    } else {
+                        stack.push((cur, true));
+                        if !memo.contains_key(&rhs) {
+                            stack.push((rhs, false));
+                        }
+                        if !memo.contains_key(&lhs) {
+                            stack.push((lhs, false));
+                        }
+                    }
+                }
+                Level::IMax(lhs, rhs) => {
+                    if expanded {
+                        let a = *memo.get(&lhs)?;
+                        let b = *memo.get(&rhs)?;
+                        let res = if a == lhs && b == rhs {
+                            cur
+                        } else {
+                            self.mk_imax(a, b)?
+                        };
+                        memo.insert(cur, res);
+                    } else {
+                        stack.push((cur, true));
+                        if !memo.contains_key(&rhs) {
+                            stack.push((rhs, false));
+                        }
+                        if !memo.contains_key(&lhs) {
+                            stack.push((lhs, false));
+                        }
+                    }
+                }
+            }
+        }
+        memo.get(&id).copied()
     }
 
     fn mk_max_normalized(&mut self, lhs: LevelId, rhs: LevelId) -> Option<LevelId> {

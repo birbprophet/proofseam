@@ -1,3 +1,6 @@
+import proofseam.kcheck.defeq
+import proofseam.kcheck.subst
+
 namespace Proofseam.KCheck
 
 def standardAxioms : List String := ["propext", "Classical.choice", "Quot.sound"]
