@@ -128,7 +128,11 @@ describe("stitch-guard workflow", () => {
     git(repo, ["config", "user.name", "T"]);
     writeRel(repo, "apps/web/src/base.css", lines(20, "b"));
     writeRel(repo, "apps/web/src/pages.ts", lines(5, "p"));
-    writeRel(repo, "packages/core/src/contract/index.ts", "export const x = 1;\n");
+    writeRel(
+      repo,
+      "packages/core/src/contract/index.ts",
+      "export const x = 1;\n"
+    );
     writeRel(repo, "package.json", "{}\n");
     git(repo, ["add", "."]);
     git(repo, ["commit", "-q", "-m", "base"]);
