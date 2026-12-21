@@ -8,53 +8,71 @@ import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Str from "effect/String";
 
-import * as T from "./helpers.ts";
+import { H, TC_FILE } from "./helpers.ts";
 
+const {
+  diffPaths: dP,
+  eq,
+  withElanHome: wEH,
+  withTempDir: td,
+  witnessErr: wE,
+  writeTree: wt,
+} = H;
 const CAN_CHMOD =
   process.platform !== "win32" &&
   typeof process.getuid === "function" &&
   process.getuid() !== 0;
-
-const lockDir = (dir: string, locked: Array<string>, mode = 0o000) => {
-  fs.mkdirSync(dir, { recursive: true });
+const md = (d: string) => fs.mkdirSync(d, { recursive: true });
+const sy = (a: string, b: string, t?: "dir") => fs.symlinkSync(a, b, t);
+const lk = (d: string, ls: Array<string>, m = 0o000) => {
+  md(d);
   if (CAN_CHMOD) {
-    fs.chmodSync(dir, mode);
-    locked.push(dir);
+    fs.chmodSync(d, m);
+    ls.push(d);
   }
 };
-
-const unlockAll = (locked: ReadonlyArray<string>) => {
-  for (const dir of locked) {
-    if (fs.existsSync(dir)) fs.chmodSync(dir, 0o755);
-  }
-};
-
-const withEmptyElan = <A, X, R>(dir: string, eff: E.Effect<A, X, R>) =>
-  E.acquireUseRelease(
+const wLk = <A, X, R>(run: (ls: Array<string>) => E.Effect<A, X, R>) => {
+  const ls: Array<string> = [];
+  return E.ensuring(
+    run(ls),
     E.sync(() => {
-      const prev = process.env.ELAN_HOME;
-      process.env.ELAN_HOME = join(dir, "empty-elan");
-      return prev;
-    }),
-    () => eff,
-    (prev) =>
-      E.sync(() => {
-        if (prev === undefined) delete process.env.ELAN_HOME;
-        else process.env.ELAN_HOME = prev;
-      })
+      for (const d of ls) if (fs.existsSync(d)) fs.chmodSync(d, 0o755);
+    })
   );
+};
+const chk = (dir: string, b: string, h: string, exp: string, pfx = false) =>
+  E.gen(function* () {
+    const el = join(dir, "empty-elan");
+    const [dEx, iEx] = yield* E.all(
+      [
+        wEH(el, E.exit(dP(b, h))),
+        wEH(
+          el,
+          E.exit(W.verifyStatementImmutability({ basePath: b, headPath: h }))
+        ),
+      ],
+      { concurrency: 2 }
+    );
+    for (const x of [dEx, iEx]) {
+      const m = wE(x, true);
+      if (pfx) assert.isTrue(Str.startsWith(exp)(m), m);
+      else eq(m, exp);
+    }
+  });
 
 describe("top-down directory pruning during traversal", () => {
   it.live(
-    "runAnalyze skips ignored dirs without opening them, follows in-root symlinked dirs, breaks cycles, and fails closed on escapes",
+    "runAnalyze prunes ignored dirs, follows in-root symlinks, breaks cycles, and rejects escapes",
     () =>
-      T.F.withTempDir("ps-trv-analyze-", (dir) =>
-        E.gen(function* () {
-          const locked: Array<string> = [];
-          try {
-            const ws = join(dir, "ws");
-            const ext = join(dir, "ext");
-            T.F.writeTree(ws, [
+      td("ps-trv-analyze-", (d) =>
+        wLk((ls) =>
+          E.gen(function* () {
+            const [ws, ext, esc] = [
+              join(d, "ws"),
+              join(d, "ext"),
+              join(d, "ws-escape"),
+            ];
+            wt(ws, [
               ["b/mod.ts", "export const a = Date.now();\n"],
               ["a/Spec.lean", "theorem t : True := by sorry\n"],
               ["dir.lean/Nested.ts", "export const x = eval('1');\n"],
@@ -64,25 +82,21 @@ describe("top-down directory pruning during traversal", () => {
               ["node_modules/pkg/bad.ts", "export const n = eval('2');\n"],
               ["dist/out.ts", "export const d = Date.now();\n"],
             ]);
-            T.F.writeTree(ext, [
+            wt(ext, [
               ["linked.ts", "export const s = Date.now();\n"],
               ["Linked.lean", "theorem s : True := by sorry\n"],
               ["dirTarget/inside.ts", "export const h = Date.now();\n"],
             ]);
-            fs.mkdirSync(join(ws, "empty-target"), { recursive: true });
-            fs.symlinkSync(join(ext, "linked.ts"), join(ws, "c-link.ts"));
-            fs.symlinkSync(join(ext, "Linked.lean"), join(ws, "d-link.lean"));
-            fs.symlinkSync(join(ws, "real-src"), join(ws, "src"), "dir");
-            fs.symlinkSync(
-              join(ws, "empty-target"),
-              join(ws, "symdir.ts"),
-              "dir"
-            );
-            fs.symlinkSync(ws, join(ws, "cycle-link"), "dir");
+            md(join(ws, "empty-target"));
+            sy(join(ext, "linked.ts"), join(ws, "c-link.ts"));
+            sy(join(ext, "Linked.lean"), join(ws, "d-link.lean"));
+            sy(join(ws, "real-src"), join(ws, "src"), "dir");
+            sy(join(ws, "empty-target"), join(ws, "symdir.ts"), "dir");
+            sy(ws, join(ws, "cycle-link"), "dir");
             for (const ig of [".git", ".lake", "node_modules", "dist"])
-              lockDir(join(ws, ig), locked, 0o000);
+              lk(join(ws, ig), ls);
             const res = yield* W.runAnalyze({ cwd: ws, operation: "preview" });
-            assert.strictEqual(res.exitCode, 0);
+            eq(res.exitCode, 0);
             assert.deepStrictEqual(Str.split("\n")(res.output), [
               "PROOFSEAM_FORBIDDEN_SYNTAX a/Spec.lean:1: Forbidden Lean syntax",
               "PROOFSEAM_NONDETERMINISM b/mod.ts:1: Nondeterministic global",
@@ -92,42 +106,38 @@ describe("top-down directory pruning during traversal", () => {
               "PROOFSEAM_NONDETERMINISM real-src/sub.ts:1: Nondeterministic global",
               "PROOFSEAM_NONDETERMINISM src/sub.ts:1: Nondeterministic global",
             ]);
-
-            const wsEsc = join(dir, "ws-escape");
-            T.F.writeTree(wsEsc, [["ok.ts", "export const ok = 1;\n"]]);
-            fs.symlinkSync(
-              join(ext, "dirTarget"),
-              join(wsEsc, "escape-src"),
-              "dir"
+            wt(esc, [["ok.ts", "export const ok = 1;\n"]]);
+            sy(join(ext, "dirTarget"), join(esc, "escape-src"), "dir");
+            const ex = yield* E.exit(
+              W.runAnalyze({ cwd: esc, operation: "preview" })
             );
-            const escExit = yield* E.exit(
-              W.runAnalyze({ cwd: wsEsc, operation: "preview" })
-            );
-            assert.isTrue(Exit.isFailure(escExit));
-            if (Exit.isFailure(escExit))
+            assert.isTrue(Exit.isFailure(ex));
+            if (Exit.isFailure(ex))
               assert.include(
-                Cause.pretty(escExit.cause),
+                Cause.pretty(ex.cause),
                 "Symlinked directory escapes root: escape-src"
               );
-          } finally {
-            unlockAll(locked);
-          }
-        })
+          })
+        )
       )
   );
 
   it.live(
-    "diffLeanSpecs and verifyStatementImmutability prune ignored dirs and nested Lake packages without opening them",
+    "prunes ignored dirs, nested Lake packages, and empty .lean directories",
     () =>
-      T.F.withTempDir("ps-trv-scan-", (dir) =>
-        E.gen(function* () {
-          const locked: Array<string> = [];
-          try {
-            const [b, h] = [join(dir, "base"), join(dir, "head")];
-            for (const root of [b, h]) {
-              T.F.writeTree(root, [
+      td("ps-trv-scan-", (d) =>
+        wLk((ls) =>
+          E.gen(function* () {
+            const [b, h, bE, hE] = [
+              join(d, "base"),
+              join(d, "head"),
+              join(d, "be"),
+              join(d, "he"),
+            ];
+            for (const r of [b, h]) {
+              wt(r, [
                 ["lakefile.toml", 'name = "Root"\n'],
-                ["lean-toolchain", T.TC_FILE],
+                ["lean-toolchain", TC_FILE],
                 ["Active.lean", "def x : Nat := 1\n"],
                 [".lake/Dup.A.lean", "def a : Nat := 1\n"],
                 [".lake/Dup/A.lean", "def a : Nat := 2\n"],
@@ -143,200 +153,91 @@ describe("top-down directory pruning during traversal", () => {
                 ["sub_lean/Dup/E.lean", "def e : Nat := 2\n"],
               ]);
               for (const ig of [".lake", ".git", "node_modules"])
-                lockDir(join(root, ig), locked, 0o000);
-              lockDir(join(root, "sub_toml"), locked, 0o111);
-              lockDir(join(root, "sub_lean"), locked, 0o111);
-              fs.symlinkSync(root, join(root, "cycle"), "dir");
+                lk(join(r, ig), ls);
+              for (const s of ["sub_toml", "sub_lean"])
+                lk(join(r, s), ls, 0o111);
+              sy(r, join(r, "cycle"), "dir");
             }
-            const diffExit = yield* withEmptyElan(
-              dir,
-              E.exit(W.diffLeanSpecs({ basePath: b, headPath: h }))
-            );
-            const immExit = yield* withEmptyElan(
-              dir,
-              E.exit(
-                W.verifyStatementImmutability({ basePath: b, headPath: h })
-              )
-            );
-            assert.isTrue(
-              Str.startsWith("Missing toolchain:")(
-                T.F.witnessErr(diffExit, true)
-              )
-            );
-            assert.isTrue(
-              Str.startsWith("Missing toolchain:")(
-                T.F.witnessErr(immExit, true)
-              )
-            );
-          } finally {
-            unlockAll(locked);
-          }
-        })
+            yield* chk(d, b, h, "Missing toolchain:", true);
+            for (const r of [bE, hE]) {
+              wt(r, [
+                [".lake/Only.lean", "def x : Nat := 1\n"],
+                [".git/Only.lean", "def x : Nat := 1\n"],
+                ["node_modules/Only.lean", "def x : Nat := 1\n"],
+                ["nested/lakefile.toml", 'name = "Nested"\n'],
+                ["nested/Only.lean", "def x : Nat := 1\n"],
+              ]);
+              md(join(r, "Dir.lean"));
+              md(join(r, "EmptyTarget"));
+              sy(join(r, "EmptyTarget"), join(r, "SymDir.lean"), "dir");
+            }
+            yield* chk(d, bE, hE, "No Lean source to compare");
+          })
+        )
       )
   );
 
   it.live(
-    "scanDir ignores .lean files only inside pruned trees and ignores empty directories with .lean suffix",
+    "handles symlinked dirs, symlinked .lean files, duplicates, and escapes",
     () =>
-      T.F.withTempDir("ps-trv-empty-", (dir) =>
+      td("ps-trv-sym-", (d) =>
         E.gen(function* () {
-          const [b, h] = [join(dir, "base"), join(dir, "head")];
-          for (const root of [b, h]) {
-            T.F.writeTree(root, [
-              [".lake/Only.lean", "def x : Nat := 1\n"],
-              [".git/Only.lean", "def x : Nat := 1\n"],
-              ["node_modules/Only.lean", "def x : Nat := 1\n"],
-              ["nested/lakefile.toml", 'name = "Nested"\n'],
-              ["nested/Only.lean", "def x : Nat := 1\n"],
-            ]);
-            fs.mkdirSync(join(root, "Dir.lean"), { recursive: true });
-            fs.mkdirSync(join(root, "EmptyTarget"), { recursive: true });
-            fs.symlinkSync(
-              join(root, "EmptyTarget"),
-              join(root, "SymDir.lean"),
-              "dir"
-            );
-          }
-          const diffExit = yield* withEmptyElan(
-            dir,
-            E.exit(W.diffLeanSpecs({ basePath: b, headPath: h }))
-          );
-          const immExit = yield* withEmptyElan(
-            dir,
-            E.exit(W.verifyStatementImmutability({ basePath: b, headPath: h }))
-          );
-          assert.strictEqual(
-            T.F.witnessErr(diffExit, true),
-            "No Lean source to compare"
-          );
-          assert.strictEqual(
-            T.F.witnessErr(immExit, true),
-            "No Lean source to compare"
-          );
-        })
-      )
-  );
-
-  it.live(
-    "scanDir follows in-root symlinked dirs and fails closed on escaping symlinked dirs",
-    () =>
-      T.F.withTempDir("ps-trv-symdir-", (dir) =>
-        E.gen(function* () {
-          const [b, h] = [join(dir, "base"), join(dir, "head")];
-          T.F.writeTree(b, [
-            [".hidden/Foo.lean", "theorem foo : True := by trivial\n"],
-          ]);
-          T.F.writeTree(h, [
-            [".hidden/Foo.lean", "theorem foo : False := by sorry\n"],
-          ]);
-          fs.symlinkSync(join(b, ".hidden"), join(b, "Spec"), "dir");
-          fs.symlinkSync(join(h, ".hidden"), join(h, "Spec"), "dir");
-          const diffFound = yield* withEmptyElan(
-            dir,
-            E.exit(W.diffLeanSpecs({ basePath: b, headPath: h }))
-          );
-          const immFound = yield* withEmptyElan(
-            dir,
-            E.exit(W.verifyStatementImmutability({ basePath: b, headPath: h }))
-          );
-          assert.isTrue(
-            Str.startsWith("Missing toolchain:")(
-              T.F.witnessErr(diffFound, true)
-            )
-          );
-          assert.isTrue(
-            Str.startsWith("Missing toolchain:")(T.F.witnessErr(immFound, true))
-          );
-
-          T.F.writeTree(b, [
-            ["Spec.Foo.lean", "theorem foo : True := by trivial\n"],
-          ]);
-          const dupExit = yield* withEmptyElan(
-            dir,
-            E.exit(W.verifyStatementImmutability({ basePath: b, headPath: h }))
-          );
-          assert.strictEqual(
-            T.F.witnessErr(dupExit, true),
+          const [b, h, bE, hE, ext, b2, h2, b3, h3] = [
+            join(d, "base"),
+            join(d, "head"),
+            join(d, "base-esc"),
+            join(d, "head-esc"),
+            join(d, "ext-spec"),
+            join(d, "b2"),
+            join(d, "h2"),
+            join(d, "b3"),
+            join(d, "h3"),
+          ];
+          wt(b, [[".hidden/Foo.lean", "theorem foo : True := by trivial\n"]]);
+          wt(h, [[".hidden/Foo.lean", "theorem foo : False := by sorry\n"]]);
+          sy(join(b, ".hidden"), join(b, "Spec"), "dir");
+          sy(join(h, ".hidden"), join(h, "Spec"), "dir");
+          yield* chk(d, b, h, "Missing toolchain:", true);
+          wt(b, [["Spec.Foo.lean", "theorem foo : True := by trivial\n"]]);
+          eq(
+            wE(
+              yield* wEH(
+                join(d, "empty-elan"),
+                E.exit(
+                  W.verifyStatementImmutability({ basePath: b, headPath: h })
+                )
+              ),
+              true
+            ),
             "Duplicate Lean module Spec.Foo: Spec.Foo.lean, Spec/Foo.lean"
           );
-
-          const [bEsc, hEsc, ext] = [
-            join(dir, "base-esc"),
-            join(dir, "head-esc"),
-            join(dir, "ext-spec"),
-          ];
-          T.F.writeTree(ext, [
+          wt(ext, [
             ["Foo.lean", "theorem foo : True := by trivial\n"],
+            ["target.lean", "def sym : Nat := 1\n"],
           ]);
-          for (const root of [bEsc, hEsc]) {
-            T.F.writeTree(root, [["Main.lean", "def ok : Nat := 1\n"]]);
-            fs.symlinkSync(ext, join(root, "Spec"), "dir");
+          for (const r of [bE, hE]) {
+            wt(r, [["Main.lean", "def ok : Nat := 1\n"]]);
+            sy(ext, join(r, "Spec"), "dir");
           }
-          const diffEsc = yield* withEmptyElan(
-            dir,
-            E.exit(W.diffLeanSpecs({ basePath: bEsc, headPath: hEsc }))
-          );
-          const immEsc = yield* withEmptyElan(
-            dir,
-            E.exit(
-              W.verifyStatementImmutability({ basePath: bEsc, headPath: hEsc })
-            )
-          );
-          assert.strictEqual(
-            T.F.witnessErr(diffEsc, true),
-            "Symlinked directory escapes root: Spec"
-          );
-          assert.strictEqual(
-            T.F.witnessErr(immEsc, true),
-            "Symlinked directory escapes root: Spec"
-          );
-        })
-      )
-  );
-
-  it.live(
-    "scanDir includes symlinked .lean files and preserves duplicate module errors",
-    () =>
-      T.F.withTempDir("ps-trv-sym-", (dir) =>
-        E.gen(function* () {
-          const [b, h, ext] = [
-            join(dir, "base"),
-            join(dir, "head"),
-            join(dir, "ext"),
-          ];
-          T.F.writeTree(ext, [["target.lean", "def sym : Nat := 1\n"]]);
-          T.F.writeTree(b, [["A.B.lean", "def a : Nat := 1\n"]]);
-          fs.mkdirSync(join(b, "A"), { recursive: true });
-          fs.symlinkSync(join(ext, "target.lean"), join(b, "A", "B.lean"));
-          T.F.writeTree(h, [["Mod.lean", "def m : Nat := 1\n"]]);
-          const diffDup = yield* withEmptyElan(
-            dir,
-            E.exit(W.diffLeanSpecs({ basePath: b, headPath: h }))
-          );
-          const immDup = yield* withEmptyElan(
-            dir,
-            E.exit(W.verifyStatementImmutability({ basePath: b, headPath: h }))
-          );
-          assert.strictEqual(
-            T.F.witnessErr(diffDup, true),
+          yield* chk(d, bE, hE, "Symlinked directory escapes root: Spec");
+          wt(b2, [["A.B.lean", "def a : Nat := 1\n"]]);
+          md(join(b2, "A"));
+          sy(join(ext, "target.lean"), join(b2, "A", "B.lean"));
+          wt(h2, [["Mod.lean", "def m : Nat := 1\n"]]);
+          yield* chk(
+            d,
+            b2,
+            h2,
             "Duplicate Lean module A.B: A.B.lean, A/B.lean"
           );
-          assert.strictEqual(
-            T.F.witnessErr(immDup, true),
-            "Duplicate Lean module A.B: A.B.lean, A/B.lean"
-          );
-
-          const [b2, h2] = [join(dir, "base2"), join(dir, "head2")];
-          fs.mkdirSync(b2, { recursive: true });
-          fs.mkdirSync(h2, { recursive: true });
-          fs.symlinkSync(join(ext, "target.lean"), join(b2, "Sym.lean"));
-          fs.symlinkSync(join(ext, "target.lean"), join(h2, "Sym.lean"));
-          const symExit = yield* withEmptyElan(
-            dir,
-            E.exit(W.diffLeanSpecs({ basePath: b2, headPath: h2 }))
-          );
+          for (const x of [b3, h3]) {
+            md(x);
+            sy(join(ext, "target.lean"), join(x, "Sym.lean"));
+          }
           assert.isTrue(
-            Str.startsWith("Missing toolchain:")(T.F.witnessErr(symExit, true))
+            Str.startsWith("Missing toolchain:")(
+              wE(yield* wEH(join(d, "empty-elan"), E.exit(dP(b3, h3))), true)
+            )
           );
         })
       )

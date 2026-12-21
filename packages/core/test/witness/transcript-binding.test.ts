@@ -5,8 +5,10 @@ import * as Arr from "effect/Array";
 import * as E from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { H, must } from "./helpers.ts";
+
 const h = C.sha256Digest;
-const evidence = (
+const ev = (
   over: Partial<W.SpecDriftWitnessEvidence> = {}
 ): W.SpecDriftWitnessEvidence => ({
   baseSpecHash: h("base-spec"),
@@ -20,218 +22,145 @@ const evidence = (
   humanVerdict: "bug",
   ...over,
 });
-const replay = (
+const rp = (
   over: Partial<W.WitnessReplayAttestation> = {}
 ): W.WitnessReplayAttestation => ({
   source: "kernel-verified",
   status: "proven",
   ...over,
 });
-const bind = (ev = evidence(), rp = replay()) =>
-  W.bindWitnessTranscript({ evidence: ev, replay: rp });
-const checks = (verdict: W.WitnessTranscriptBindingVerdict) =>
-  Arr.map(verdict.refusals, (refusal) => refusal.check);
-const must = <T>(value: T | undefined): T => value ?? assert.fail("missing");
-const verify = (binding: W.WitnessTranscriptBinding) =>
-  W.verifyWitnessTranscriptBinding(binding);
+const bind = (e = ev(), r = rp()) =>
+  W.bindWitnessTranscript({ evidence: e, replay: r });
+const chk = (v: W.WitnessTranscriptBindingVerdict) =>
+  Arr.join(
+    Arr.map(v.refusals, (r) => r.check),
+    ","
+  );
+const ver = W.verifyWitnessTranscriptBinding;
+const OB = "obligation-binding,event-projection";
+const ED = "event-projection,decision-binding";
 
 describe("witness transcript binding", () => {
-  it("binds a valid acknowledged witness and replays it deterministically", () => {
-    const input = { evidence: evidence(), replay: replay() };
-    const first = W.bindWitnessTranscript(input);
-    assert.deepStrictEqual(first, W.bindWitnessTranscript(input));
-    assert.strictEqual(
-      first.claimHash,
-      W.witnessObligationHash(input.evidence)
+  it("binds valid witnesses, rejects weaker sources, tampering, and field mutations", () => {
+    const input = { evidence: ev(), replay: rp() };
+    const b0 = W.bindWitnessTranscript(input);
+    assert.deepStrictEqual(b0, W.bindWitnessTranscript(input));
+    H.eq(b0.claimHash, W.witnessObligationHash(input.evidence));
+    H.eq(
+      `${Arr.join(
+        Arr.map(b0.transcript.entries, (e) => e.event.source),
+        ","
+      )}/${b0.transcript.entries[0]?.event.verdict}`,
+      "human-acknowledged,kernel-verified/regression"
     );
-    assert.deepStrictEqual(
-      Arr.map(first.transcript.entries, (entry) => entry.event.source),
-      ["human-acknowledged", "kernel-verified"]
+    const v = ver(b0);
+    H.eq(
+      `${v.accepted}/${v.refusals.length}/${v.transcript?.status}/${v.transcript?.validPrefix}`,
+      "true/0/proven/2"
     );
-    assert.strictEqual(
-      first.transcript.entries[0]?.event.verdict,
-      "regression"
+    H.eq(
+      `${ver({}).accepted}/${ver(bind(ev({ humanVerdict: "intended" }))).accepted}`,
+      "false/true"
     );
-    const verdict = verify(first);
-    assert.isTrue(verdict.accepted);
-    assert.deepStrictEqual(verdict.refusals, []);
-    assert.strictEqual(verdict.transcript?.status, "proven");
-    assert.strictEqual(verdict.transcript?.validPrefix, 2);
-    assert.isFalse(W.verifyWitnessTranscriptBinding({}).accepted);
-    assert.isTrue(
-      verify(bind(evidence({ humanVerdict: "intended" }))).accepted
-    );
-  });
-
-  it("never lets weaker evidence replace human acknowledgement or kernel replay", () => {
-    const weak = [
+    for (const s of [
       "prose-mention",
       "untrusted-proposal",
       "untrusted-ai",
       "diagnostic-audit",
-    ] as const;
-    for (const source of weak) {
-      const ack = verify(bind(evidence({ source })));
-      assert.isFalse(ack.accepted, source);
-      assert.include(checks(ack), "acknowledgement-source", source);
-      const replayed = verify(bind(evidence(), replay({ source })));
-      assert.isFalse(replayed.accepted, source);
-      assert.include(checks(replayed), "replay-source", source);
+    ] as const) {
+      const [a, r] = [
+        ver(bind(ev({ source: s }))),
+        ver(bind(ev(), rp({ source: s }))),
+      ];
+      assert.isFalse(a.accepted || r.accepted, s);
+      assert.include(chk(a), "acknowledgement-source", s);
+      assert.include(chk(r), "replay-source", s);
     }
-    assert.isFalse(
-      verify(bind(evidence({ source: "kernel-verified" }))).accepted
-    );
-    assert.isFalse(
-      verify(bind(evidence(), replay({ source: "human-acknowledged" })))
-        .accepted
-    );
-    assert.isFalse(
-      verify(bind(evidence(), replay({ status: "refuted" }))).accepted
-    );
-  });
-
-  it("fails closed when any bound evidence field changes", () => {
-    const mutations: ReadonlyArray<
-      readonly [
-        string,
-        Partial<W.SpecDriftWitnessEvidence>,
-        ReadonlyArray<W.WitnessTranscriptBindingCheckId>,
-      ]
-    > = [
+    for (const b of [
+      bind(ev({ source: "kernel-verified" })),
+      bind(ev(), rp({ source: "human-acknowledged" })),
+      bind(ev(), rp({ status: "refuted" })),
+    ])
+      assert.isFalse(ver(b).accepted);
+    for (const [patch, exp] of [
       [
-        "source tag",
         { source: "diagnostic-audit" },
-        ["event-projection", "acknowledgement-source"],
+        "event-projection,acknowledgement-source",
       ],
-      [
-        "subject",
-        { subject: "Spec.g" },
-        ["obligation-binding", "event-projection"],
-      ],
-      [
-        "obligation",
-        { obligation: "SILENT_WEAKENING:weaker" },
-        ["obligation-binding", "event-projection"],
-      ],
-      [
-        "base spec hash",
-        { baseSpecHash: h("other-base") },
-        ["obligation-binding", "event-projection"],
-      ],
-      [
-        "head spec hash",
-        { headSpecHash: h("other-head") },
-        ["obligation-binding", "event-projection"],
-      ],
-      [
-        "concrete input",
-        { concreteInput: "1" },
-        ["event-projection", "decision-binding"],
-      ],
-      [
-        "base outcome",
-        { baseOutcome: "2" },
-        ["event-projection", "decision-binding"],
-      ],
-      [
-        "head outcome",
-        { headOutcome: "1" },
-        ["event-projection", "decision-binding"],
-      ],
-      [
-        "human verdict",
-        { humanVerdict: "intended" },
-        ["event-projection", "decision-binding"],
-      ],
-    ];
-    for (const [label, patch, expected] of mutations) {
-      const original = bind();
-      const verdict = verify({
-        ...original,
-        evidence: { ...original.evidence, ...patch },
-      });
-      assert.isFalse(verdict.accepted, label);
-      assert.deepStrictEqual(checks(verdict), expected, label);
+      [{ subject: "Spec.g" }, OB],
+      [{ obligation: "SILENT_WEAKENING:weaker" }, OB],
+      [{ baseSpecHash: h("other-base") }, OB],
+      [{ headSpecHash: h("other-head") }, OB],
+      [{ concreteInput: "1" }, ED],
+      [{ baseOutcome: "2" }, ED],
+      [{ headOutcome: "1" }, ED],
+      [{ humanVerdict: "intended" }, ED],
+    ] as const) {
+      const mv = ver({ ...b0, evidence: { ...b0.evidence, ...patch } });
+      H.eq(`${mv.accepted}/${chk(mv)}`, `false/${exp}`);
     }
-  });
-
-  it("rejects a re-sealed chain after transcript event tampering", () => {
-    const original = bind();
-    const events = Arr.map(original.transcript.entries, (entry, index) =>
-      index === 0 ? { ...entry.event, input: "1" } : entry.event
-    );
-    const transcript = C.sealWitnessTranscript({
-      claimHash: original.claimHash,
-      events,
+    const tx = C.sealWitnessTranscript({
+      claimHash: b0.claimHash,
+      events: Arr.map(b0.transcript.entries, (e, i) =>
+        i === 0 ? { ...e.event, input: "1" } : e.event
+      ),
     });
-    assert.isTrue(C.verifyWitnessTranscript(transcript).accepted);
-
-    const verdict = verify({ ...original, transcript });
-
-    assert.isFalse(verdict.accepted);
-    assert.deepStrictEqual(checks(verdict), [
-      "event-projection",
-      "decision-binding",
-    ]);
-    assert.isTrue(verdict.transcript?.accepted);
-  });
-
-  it("fails closed when a transcript event source tag changes", () => {
-    const original = bind();
-    const entries = Arr.map(original.transcript.entries, (entry, index) =>
-      index === 1
-        ? {
-            ...entry,
-            event: { ...entry.event, source: "human-acknowledged" as const },
-          }
-        : entry
+    const tam = ver({ ...b0, transcript: tx });
+    H.eq(
+      `${C.verifyWitnessTranscript(tx).accepted}/${tam.accepted}/${chk(tam)}/${tam.transcript?.accepted}`,
+      `true/false/${ED}/true`
     );
-    const verdict = verify({
-      ...original,
-      transcript: { ...original.transcript, entries },
+    const sp = ver({
+      ...b0,
+      transcript: {
+        ...b0.transcript,
+        entries: Arr.map(b0.transcript.entries, (e, i) =>
+          i === 1
+            ? {
+                ...e,
+                event: { ...e.event, source: "human-acknowledged" as const },
+              }
+            : e
+        ),
+      },
     });
-    assert.isFalse(verdict.accepted);
-    assert.include(checks(verdict), "event-projection");
-    assert.include(checks(verdict), "transcript-chain");
+    assert.isFalse(sp.accepted);
+    assert.include(chk(sp), "event-projection");
+    assert.include(chk(sp), "transcript-chain");
   });
 
   it.live(
     "traces an actual diffLeanSpecs witness through binding and replay",
     () =>
       E.gen(function* () {
-        const bound =
-          "theorem bound (x : Nat) : f x ≥ x := by unfold f; omega\n";
-        const report = yield* W.diffLeanSpecs({
-          baseSource: `def f (x : Nat) : Nat := x + 1\n${bound}`,
-          headSource: `def f (x : Nat) : Nat := x + 2\n${bound}`,
-        });
-        const finding = must(
+        const bd = "theorem bound (x : Nat) : f x ≥ x := by unfold f; omega\n";
+        const rep = yield* H.diff(
+          `def f (x : Nat) : Nat := x + 1\n${bd}`,
+          `def f (x : Nat) : Nat := x + 2\n${bd}`
+        );
+        const f = must(
           Option.getOrUndefined(
-            Arr.findFirst(report.findings, (x) => x.name === "f")
+            Arr.findFirst(rep.findings, (x) => x.name === "f")
           )
         );
-        const witness = must(finding.witness);
+        const w = must(f.witness);
         const input = {
-          evidence: evidence({
-            baseSpecHash: report.baseHash,
-            headSpecHash: report.headHash,
-            subject: finding.name,
-            obligation: `${finding.kind}:${finding.direction}`,
-            concreteInput: witness.input,
-            baseOutcome: witness.baseOutcome,
-            headOutcome: witness.headOutcome,
+          evidence: ev({
+            baseSpecHash: rep.baseHash,
+            headSpecHash: rep.headHash,
+            subject: f.name,
+            obligation: `${f.kind}:${f.direction}`,
+            concreteInput: w.input,
+            baseOutcome: w.baseOutcome,
+            headOutcome: w.headOutcome,
           }),
-          replay: replay(),
+          replay: rp(),
         };
-        const binding = W.bindWitnessTranscript(input);
-        assert.deepStrictEqual(binding, W.bindWitnessTranscript(input));
-        assert.isTrue(verify(binding).accepted);
-        assert.strictEqual(verify(binding).transcript?.status, "proven");
-        assert.isFalse(
-          verify({
-            ...binding,
-            evidence: { ...binding.evidence, subject: "other" },
-          }).accepted
+        const b = W.bindWitnessTranscript(input);
+        assert.deepStrictEqual(b, W.bindWitnessTranscript(input));
+        H.eq(
+          `${ver(b).accepted}/${ver(b).transcript?.status}/${ver({ ...b, evidence: { ...b.evidence, subject: "other" } }).accepted}`,
+          "true/proven/false"
         );
       })
   );
