@@ -107,6 +107,10 @@ describe("Assurance rungs and gate verdicts", () => {
       manifest: kernel,
       infraError: "sandbox-timeout",
     });
+    const vacuous = C.makeGateVerdict({
+      verdict: "VACUOUS_CHECK",
+      reason: "negative control passed",
+    });
     assert.deepStrictEqual(
       Arr.map([sealed, infra, violation, boundary], (v) => [
         v.verdict,
@@ -118,6 +122,11 @@ describe("Assurance rungs and gate verdicts", () => {
         ["IMPL_VIOLATION", 2],
         ["BOUNDARY_CHANGE", 3],
       ]
+    );
+    assert.isTrue(
+      Result.isSuccess(vacuous) &&
+        vacuous.success.verdict === "VACUOUS_CHECK" &&
+        C.gateExitCode(vacuous.success) === 2
     );
     assert.isTrue(
       boundary.verdict === "BOUNDARY_CHANGE" &&

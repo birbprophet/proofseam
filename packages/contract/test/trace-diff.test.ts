@@ -103,6 +103,7 @@ describe("trace-diff schemas and JSON codec", () => {
           tolerance: { mode: "exact" },
         }) &&
         S.is(C.TraceDiffVerdict)("incomplete") &&
+        S.is(C.TraceDiffVerdict)("VACUOUS_CHECK") &&
         S.is(C.TracePrecision)("f64") &&
         S.is(C.TraceDivergencePhase)("length") &&
         S.is(C.TraceDivergence)(divergence)

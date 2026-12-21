@@ -255,7 +255,8 @@ export const applyStatefulDriftKnownViolations = (input: {
   readonly manifest: C.KnownViolationsManifest;
 }) => {
   const { rawInput, verdict, manifest } = input;
-  if (verdict.verdict === "INFRA_ERROR") return undefined;
+  if (verdict.verdict === "INFRA_ERROR" || verdict.verdict === "VACUOUS_CHECK")
+    return undefined;
   const rawSeam =
     isRec(rawInput) && typeof rawInput.seamId === "string"
       ? rawInput.seamId
@@ -289,7 +290,8 @@ export const applyTraceDiffKnownViolations = (input: {
 }): R<Out> => {
   const { result, file, args } = input;
   const receipt = result.traceDiff;
-  if (receipt === undefined) return Result.succeed(result);
+  if (receipt === undefined || receipt.verdict === "VACUOUS_CHECK")
+    return Result.succeed(result);
   let cwd: string | undefined;
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i] ?? "";

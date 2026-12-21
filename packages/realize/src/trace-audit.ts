@@ -250,10 +250,10 @@ export const formatTraceDiffMarkdown = (r: TraceDiffReceipt): string => {
   const d = r.firstDivergence;
   const foot = `Receipt: \`${r.receiptDigest}\``;
   if (d === null) {
-    const why =
-      r.verdict === "equivalent"
-        ? "No divergence."
-        : `Only ${String(r.ticksChecked)} ticks were checked; ${String(r.expectedMinTicks)} are required.`;
+    let why = `Only ${String(r.ticksChecked)} ticks were checked; ${String(r.expectedMinTicks)} are required.`;
+    if (r.verdict === "equivalent") why = "No divergence.";
+    else if (r.verdict === "VACUOUS_CHECK")
+      why = "Negative control unexpectedly passed; the check is vacuous.";
     return Arr.join([head, meta, sides, why, foot], "\n\n");
   }
   const deltas = Arr.join(
