@@ -30,7 +30,6 @@ import {
   type MemGuard,
   watchTree,
 } from "./mem.ts";
-import { oleanFailure } from "./olean-audit.ts";
 import {
   type Args,
   canon,
@@ -49,6 +48,7 @@ import {
   type LeanDriverCache,
   mkErr,
   mkSet,
+  oleanFailure,
   type Pair,
   type ProcO,
   safe,
@@ -224,7 +224,7 @@ export const buildSandboxInvocation = (s: SandboxSpec) => {
   });
 };
 
-export const execP = ({
+export const execRaw = ({
   s,
   c0,
   a0,
@@ -239,20 +239,24 @@ export const execP = ({
 }) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const [stdin, forceKillAfter] = ["ignore", "2 seconds"] as const;
-      const call = { cmd: c0, args: a0, env: o.env };
       const [cmd, args, env] = g
-        ? guardCommand({ guard: g, ...call })
+        ? guardCommand({ guard: g, cmd: c0, args: a0, env: o.env })
         : [c0, a0, o.env];
-      const opts = { ...o, env, extendEnv: false, stdin };
-      const pOpts = { ...opts, forceKillAfter };
-      const h = yield* s.spawn(ChildProcess.make(cmd, [...args], pOpts));
+      const h = yield* s.spawn(
+        ChildProcess.make(cmd, [...args], {
+          ...o,
+          env,
+          extendEnv: false,
+          stdin: "ignore",
+          forceKillAfter: "2 seconds",
+        })
+      );
       const rd = (x: typeof h.stdout) =>
         x.pipe(Stream.decodeText, Stream.mkString);
       const work = Effect.all([rd(h.stdout), rd(h.stderr), h.exitStatus], {
         concurrency: "unbounded",
       });
-      const [out, err, st] = yield* g?.kind === "watchdog"
+      const [out, err, status] = yield* g?.kind === "watchdog"
         ? Effect.raceFirst(
             work,
             watchTree({
@@ -263,14 +267,20 @@ export const execP = ({
             })
           )
         : work;
-      if (st._tag === "Exited" && Number(st.code) === 0) return { out, err };
-      if (g !== undefined && capKilled({ guard: g, status: st }))
+      if (g !== undefined && capKilled({ guard: g, status }))
         return yield* memCapError({
           maxMiB: g.maxMiB,
           detail: "systemd SIGKILL",
         });
-      return yield* Effect.fail(Str.trim(`${out}\n${err}`) || st._tag);
+      return { out, err, status };
     })
+  );
+
+export const execP = (input: Parameters<typeof execRaw>[0]) =>
+  Effect.flatMap(execRaw(input), ({ out, err, status }) =>
+    status._tag === "Exited" && Number(status.code) === 0
+      ? Effect.succeed({ out, err })
+      : Effect.fail(Str.trim(`${out}\n${err}`) || status._tag)
   );
 
 export const resolveSb = ({

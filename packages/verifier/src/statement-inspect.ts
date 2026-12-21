@@ -6,7 +6,10 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
-import { isForbiddenKernelAxiom } from "./verdict-axioms.ts";
+import { badAx, joinCsv, sortStr, STD_AX } from "./types.ts";
+
+export { OLEAN_EXTENSIONS } from "./lean-driver.ts";
+export { OLEAN_CODES } from "./types.ts";
 
 export const STATEMENT_INSPECT_SCHEMA_VERSION = "statement-inspect/1" as const;
 export const MAX_STATEMENT_CLOSURE_CONSTS = 4_096;
@@ -108,7 +111,6 @@ export class StatementInspectParseError extends Schema.TaggedError<
 const parseErr = (code: StatementInspectErrorCode, message: string) =>
   StatementInspectParseError.make({ code, message });
 
-const STD_AX = new Set<string>(C.STANDARD_KERNEL_AXIOMS);
 const FORBIDDEN_TOKENS = new Set([
   "sorry",
   "admit",
@@ -181,8 +183,8 @@ const FORBIDDEN_IDENTS = new Set([
   "native",
 ]);
 
-const isIdentStart = (ch: string): boolean => /[\p{L}_#]/u.test(ch);
-const isIdentCont = (ch: string): boolean => /[\p{L}\p{N}_'!?]/u.test(ch);
+const isIdentStart = (ch: string) => /[\p{L}_#]/u.test(ch);
+const isIdentCont = (ch: string) => /[\p{L}\p{N}_'!?]/u.test(ch);
 const GUIL_IDENT_RE = /^[\p{L}_][\p{L}\p{N}_'!?]*$/u;
 const checkIdentToken = (
   tok: string,
@@ -196,9 +198,10 @@ const checkIdentToken = (
     Arr.some(parts, (x) => FORBIDDEN_IDENTS.has(x))
   )
     code = "forbidden-syntax";
-  else if (Arr.some(parts, isForbiddenKernelAxiom)) code = "unexpected-axiom";
-  if (code === undefined) return undefined;
-  return parseErr(code, `Forbidden identifier ${tok} in ${path}`);
+  else if (Arr.some(parts, badAx)) code = "unexpected-axiom";
+  return code === undefined
+    ? undefined
+    : parseErr(code, `Forbidden identifier ${tok} in ${path}`);
 };
 
 export const scanStatementSource = ({
@@ -213,8 +216,7 @@ export const scanStatementSource = ({
   let i = 0;
   let prevWasIdent = false;
   while (i < raw.length) {
-    const ch = raw[i] ?? "";
-    const nx = raw[i + 1] ?? "";
+    const [ch, nx] = [raw[i] ?? "", raw[i + 1] ?? ""];
     if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
       i += 1;
       prevWasIdent = false;
@@ -229,17 +231,14 @@ export const scanStatementSource = ({
       let depth = 1;
       i += 2;
       while (i < raw.length && depth > 0) {
-        const c0 = raw[i] ?? "";
-        const c1 = raw[i + 1] ?? "";
+        const [c0, c1] = [raw[i] ?? "", raw[i + 1] ?? ""];
         if (c0 === "/" && c1 === "-") {
           depth += 1;
           i += 2;
         } else if (c0 === "-" && c1 === "/") {
           depth -= 1;
           i += 2;
-        } else {
-          i += 1;
-        }
+        } else i += 1;
       }
       if (depth > 0)
         return Result.fail(
@@ -326,18 +325,11 @@ export const scanStatementSource = ({
       i += 1;
       while (i < raw.length) {
         const cc = raw[i] ?? "";
-        if (isIdentCont(cc)) {
-          i += 1;
-          continue;
-        }
-        if (cc === "." && isIdentStart(raw[i + 1] ?? "")) {
-          i += 2;
-          continue;
-        }
-        break;
+        if (isIdentCont(cc)) i += 1;
+        else if (cc === "." && isIdentStart(raw[i + 1] ?? "")) i += 2;
+        else break;
       }
-      const tok = Str.slice(start, i)(raw);
-      const err = checkIdentToken(tok, path);
+      const err = checkIdentToken(Str.slice(start, i)(raw), path);
       if (err !== undefined) return Result.fail(err);
       prevWasIdent = true;
       continue;
@@ -363,15 +355,7 @@ const decThm = Schema.decodeUnknownResult(Schema.fromJsonString(RawThmLine));
 const decDef = Schema.decodeUnknownResult(
   Schema.fromJsonString(StatementClosureEntry)
 );
-
-const sortUnique = (xs: ReadonlyArray<string>): Array<string> => {
-  const sorted = Arr.sort(xs, Order.String);
-  const out: Array<string> = [];
-  for (const item of sorted) {
-    if (out.length === 0 || out[out.length - 1] !== item) out.push(item);
-  }
-  return out;
-};
+const sortUnique = (xs: ReadonlyArray<string>) => Arr.dedupe(sortStr(xs));
 
 export const computeStatementHash = (input: {
   readonly name: string;
@@ -394,9 +378,8 @@ export const computeTransitiveClosureHash = (input: {
   readonly rawType: string;
   readonly axioms: ReadonlyArray<string>;
   readonly definitions: ReadonlyArray<StatementClosureEntry>;
-}): C.Sha256Digest => {
-  const defs = Arr.sortWith(input.definitions, (d) => d.name, Order.String);
-  return C.sha256Digest(
+}): C.Sha256Digest =>
+  C.sha256Digest(
     C.canonicalJson({
       schema: "statement-inspect-closure/1",
       toolchain: input.toolchain,
@@ -406,19 +389,21 @@ export const computeTransitiveClosureHash = (input: {
         rawType: input.rawType,
         axioms: sortUnique(input.axioms),
       },
-      definitions: Arr.map(defs, (d) => ({
-        name: d.name,
-        module: d.module,
-        kind: d.kind,
-        levelParams: [...d.levelParams],
-        rawType: d.rawType,
-        rawValue: d.rawValue,
-        axioms: sortUnique(d.axioms),
-        references: sortUnique(d.references),
-      })),
+      definitions: Arr.map(
+        Arr.sortWith(input.definitions, (d) => d.name, Order.String),
+        (d) => ({
+          name: d.name,
+          module: d.module,
+          kind: d.kind,
+          levelParams: [...d.levelParams],
+          rawType: d.rawType,
+          rawValue: d.rawValue,
+          axioms: sortUnique(d.axioms),
+          references: sortUnique(d.references),
+        })
+      ),
     })
   );
-};
 
 export const computeStatementReportDigest = (input: {
   readonly moduleName: string;
@@ -727,7 +712,7 @@ export interface ParseStatementInspectorInput {
   readonly memGuard: string;
 }
 
-const isStdAllowed = (m: string, prefixes: ReadonlyArray<string>): boolean =>
+const isStdAllowed = (m: string, prefixes: ReadonlyArray<string>) =>
   m === "Init" ||
   Str.startsWith("Init.")(m) ||
   Arr.some(prefixes, (p) => m === p || Str.startsWith(`${p}.`)(m));
@@ -751,13 +736,26 @@ export const parseStatementInspectorOutput = (
   const rawThms: Array<RawThmLine> = [];
   const seenThms = new Set<string>();
   const defs = new Map<string, StatementClosureEntry>();
-  const modPrefix = `${input.nonce}:MOD:`;
-  const thmPrefix = `${input.nonce}:THM:`;
-  const defPrefix = `${input.nonce}:DEF:`;
+  const [modPrefix, thmPrefix, defPrefix] = [
+    `${input.nonce}:MOD:`,
+    `${input.nonce}:THM:`,
+    `${input.nonce}:DEF:`,
+  ];
   const extraAx = new Set(
     Arr.filter(input.expectedAxioms ?? [], (a) => !STD_AX.has(a))
   );
   const badAxioms = new Set<string>();
+  const checkAxioms = (label: string, axs: ReadonlyArray<string>) => {
+    for (const ax of axs) {
+      if (badAx(ax))
+        return parseErr(
+          "unexpected-axiom",
+          `${label} depends on forbidden axiom ${ax}`
+        );
+      if (!STD_AX.has(ax) && !extraAx.has(ax)) badAxioms.add(ax);
+    }
+    return undefined;
+  };
   let phase: "mod" | "thm" | "def" = "mod";
   for (let i = 1; i < lines.length - 1; i += 1) {
     const line = lines[i] ?? "";
@@ -765,13 +763,11 @@ export const parseStatementInspectorOutput = (
       if (phase !== "mod")
         return Result.fail(parseErr("spoofing", "Out-of-order MOD line"));
       const mod = Str.slice(modPrefix.length)(line);
-      if (closureSet.has(mod)) {
-        seenMods.add(mod);
-      } else if (!isStdAllowed(mod, input.stdAllowedPrefixes)) {
+      if (closureSet.has(mod)) seenMods.add(mod);
+      else if (!isStdAllowed(mod, input.stdAllowedPrefixes))
         return Result.fail(
           parseErr("unaudited-import", `Unaudited module in closure: ${mod}`)
         );
-      }
       continue;
     }
     if (Str.startsWith(thmPrefix)(line)) {
@@ -796,16 +792,8 @@ export const parseStatementInspectorOutput = (
           parseErr("spoofing", `Duplicate theorem entry: ${thm.name}`)
         );
       seenThms.add(thm.name);
-      for (const ax of thm.axioms) {
-        if (isForbiddenKernelAxiom(ax))
-          return Result.fail(
-            parseErr(
-              "unexpected-axiom",
-              `Theorem ${thm.name} depends on forbidden axiom ${ax}`
-            )
-          );
-        if (!STD_AX.has(ax) && !extraAx.has(ax)) badAxioms.add(ax);
-      }
+      const axErrFound = checkAxioms(`Theorem ${thm.name}`, thm.axioms);
+      if (axErrFound !== undefined) return Result.fail(axErrFound);
       rawThms.push({
         ...thm,
         axioms: sortUnique(thm.axioms),
@@ -835,16 +823,8 @@ export const parseStatementInspectorOutput = (
             `Opaque declaration forbidden: ${def.name}`
           )
         );
-      for (const ax of def.axioms) {
-        if (isForbiddenKernelAxiom(ax))
-          return Result.fail(
-            parseErr(
-              "unexpected-axiom",
-              `Definition ${def.name} depends on forbidden axiom ${ax}`
-            )
-          );
-        if (!STD_AX.has(ax) && !extraAx.has(ax)) badAxioms.add(ax);
-      }
+      const axErrFound = checkAxioms(`Definition ${def.name}`, def.axioms);
+      if (axErrFound !== undefined) return Result.fail(axErrFound);
       defs.set(def.name, {
         ...def,
         axioms: sortUnique(def.axioms),
@@ -865,8 +845,8 @@ export const parseStatementInspectorOutput = (
         `No theorems returned for ${input.moduleName}`
       )
     );
-  if (input.requestedTheorems !== undefined) {
-    for (const reqName of input.requestedTheorems) {
+  if (input.requestedTheorems !== undefined)
+    for (const reqName of input.requestedTheorems)
       if (!seenThms.has(reqName))
         return Result.fail(
           parseErr(
@@ -874,13 +854,11 @@ export const parseStatementInspectorOutput = (
             `Requested theorem ${reqName} missing from inspector output`
           )
         );
-    }
-  }
   if (badAxioms.size > 0)
     return Result.fail(
       parseErr(
         "unexpected-axiom",
-        `Unexpected Lean axioms: ${Arr.join(Arr.sort([...badAxioms], Order.String), ", ")}`
+        `Unexpected Lean axioms: ${joinCsv(sortStr([...badAxioms]))}`
       )
     );
   if (defs.size > MAX_STATEMENT_CLOSURE_CONSTS)
@@ -895,40 +873,31 @@ export const parseStatementInspectorOutput = (
     const closureRes = computeClosureForTheorem(thm.directReferences, defs);
     if (Result.isFailure(closureRes)) return Result.fail(closureRes.failure);
     const closureDefs = closureRes.success;
-    const statementHash = computeStatementHash({
-      name: thm.name,
-      levelParams: thm.levelParams,
-      rawType: thm.rawType,
-    });
-    const transitiveClosureHash = computeTransitiveClosureHash({
-      toolchain: input.toolchain,
-      name: thm.name,
-      levelParams: thm.levelParams,
-      rawType: thm.rawType,
-      axioms: thm.axioms,
-      definitions: closureDefs,
-    });
     theorems.push({
       name: thm.name,
       module: thm.module,
       levelParams: [...thm.levelParams],
       elaboratedType: thm.elaboratedType,
       rawType: thm.rawType,
-      statementHash,
-      transitiveClosureHash,
+      statementHash: computeStatementHash({
+        name: thm.name,
+        levelParams: thm.levelParams,
+        rawType: thm.rawType,
+      }),
+      transitiveClosureHash: computeTransitiveClosureHash({
+        toolchain: input.toolchain,
+        name: thm.name,
+        levelParams: thm.levelParams,
+        rawType: thm.rawType,
+        axioms: thm.axioms,
+        definitions: closureDefs,
+      }),
       axioms: [...thm.axioms],
       directReferences: [...thm.directReferences],
       closureNames: Arr.map(closureDefs, (d) => d.name),
     });
   }
   const closure = Arr.sortWith([...defs.values()], (d) => d.name, Order.String);
-  const reportDigest = computeStatementReportDigest({
-    moduleName: input.moduleName,
-    specHash: input.specHash,
-    toolchain: input.toolchain,
-    theorems,
-    closure,
-  });
   return Result.succeed({
     schemaVersion: STATEMENT_INSPECT_SCHEMA_VERSION,
     moduleName: input.moduleName,
@@ -942,7 +911,13 @@ export const parseStatementInspectorOutput = (
     memGuard: input.memGuard,
     theorems,
     closure,
-    reportDigest,
+    reportDigest: computeStatementReportDigest({
+      moduleName: input.moduleName,
+      specHash: input.specHash,
+      toolchain: input.toolchain,
+      theorems,
+      closure,
+    }),
   });
 };
 
@@ -957,16 +932,14 @@ export const formatStatementInspectReport = (
     `  reportDigest: ${report.reportDigest}`,
   ];
   for (const thm of report.theorems) {
-    const axText =
-      thm.axioms.length === 0 ? "none" : Arr.join(thm.axioms, ", ");
     lines.push(
       ``,
       `theorem ${thm.name}`,
       `  statementHash: ${thm.statementHash}`,
       `  transitiveClosureHash: ${thm.transitiveClosureHash}`,
-      `  axioms: ${axText}`,
+      `  axioms: ${thm.axioms.length === 0 ? "none" : joinCsv(thm.axioms)}`,
       `  elaboratedType: ${thm.elaboratedType}`,
-      `  closure (${String(thm.closureNames.length)}): ${thm.closureNames.length === 0 ? "none" : Arr.join(thm.closureNames, ", ")}`
+      `  closure (${String(thm.closureNames.length)}): ${thm.closureNames.length === 0 ? "none" : joinCsv(thm.closureNames)}`
     );
   }
   const localDefs = Arr.filter(

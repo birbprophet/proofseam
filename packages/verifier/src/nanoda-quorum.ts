@@ -28,10 +28,13 @@ Object.freeze(NANODA_STRICT_AXIOM_CONFIG.permitted_axioms);
 export const formatNanodaAxiomConfig = () =>
   S.encodeSync(S.fromJsonString(NanodaAxiomConfig))(NANODA_STRICT_AXIOM_CONFIG);
 
-const permitted = (name: string) =>
-  Arr.some(NANODA_STRICT_AXIOM_CONFIG.permitted_axioms, (a) => a === name);
-
+const PERMITTED = new Set<string>(NANODA_STRICT_AXIOM_CONFIG.permitted_axioms);
+const permitted = (name: string) => PERMITTED.has(name);
+const canonical = S.encodeSync(S.fromJsonString(S.Json));
 const digest = (value: S.Json) => C.sha256Digest(canonical(value));
+const parse = S.decodeUnknownOption(S.fromJsonString(S.Json));
+const strict = { onExcessProperty: "error" } as const;
+const nat = S.Int.check(S.isGreaterThanOrEqualTo(0));
 
 const PINNED_AXIOMS = {
   propext: {
@@ -104,9 +107,6 @@ const RESERVED_KERNEL_NAMES = new Set<string>([
   "Nonempty.rec",
 ]);
 
-const distinct = (ids: ReadonlyArray<number>) =>
-  new Set(ids).size === ids.length;
-
 const lookupPin = <T>(
   table: Readonly<Record<string, T>>,
   key: string
@@ -170,10 +170,6 @@ const Header = S.Struct({
     }),
   }),
 });
-const nat = S.Int.check(S.isGreaterThanOrEqualTo(0));
-const strict = { onExcessProperty: "error" } as const;
-const parse = S.decodeUnknownOption(S.fromJsonString(S.Json));
-const canonical = S.encodeSync(S.fromJsonString(S.Json));
 
 type DeclEntry =
   | {
@@ -208,13 +204,26 @@ type DeclEntry =
       readonly blockDigest: C.Sha256Digest;
       readonly deps: ReadonlyArray<string>;
     };
+
 interface ExportIndex {
   readonly decls: Map<string, DeclEntry>;
   readonly theorems: Set<string>;
+  readonly axioms: Set<string>;
 }
+
 export type StatementCompareResult =
   | { readonly ok: true; readonly compared: ReadonlyArray<string> }
   | { readonly ok: false; readonly reason: string };
+
+const exprChildren = (node: ExprNode): ReadonlyArray<number> => {
+  if ("app" in node) return [node.app.fn, node.app.arg];
+  if ("lam" in node) return [node.lam.type, node.lam.body];
+  if ("forallE" in node) return [node.forallE.type, node.forallE.body];
+  if ("letE" in node) return [node.letE.type, node.letE.value, node.letE.body];
+  if ("proj" in node) return [node.proj.struct];
+  if ("mdata" in node) return [node.mdata.expr];
+  return [];
+};
 
 const makeReader = (collectIndex: boolean) => {
   const names = [""];
@@ -225,9 +234,10 @@ const makeReader = (collectIndex: boolean) => {
   const depths: number[] = [];
   const decls = new Map<string, DeclEntry>();
   const theorems = new Set<string>();
+  const axioms = new Set<string>();
+  const unique = new Set<string>();
   const depth = (i: number) => depths[i] ?? Infinity;
   let ended = false;
-  const unique = new Set<string>();
   const ref = (bound: () => number) =>
     nat.check(S.makeFilter((i) => i < bound()));
   const prefix = ref(() => names.length);
@@ -373,8 +383,7 @@ const makeReader = (collectIndex: boolean) => {
         memo.set(id, digest(["param", idx]));
       } else {
         const [a, b] = "max" in node ? node.max : node.imax;
-        const ha = memo.get(a);
-        const hb = memo.get(b);
+        const [ha, hb] = [memo.get(a), memo.get(b)];
         if (ha === undefined || hb === undefined) return undefined;
         memo.set(id, digest(["max" in node ? "max" : "imax", ha, hb]));
       }
@@ -385,7 +394,7 @@ const makeReader = (collectIndex: boolean) => {
     root: number,
     lp: ReadonlyArray<number>
   ): C.Sha256Digest | undefined => {
-    if (!distinct(lp)) return undefined;
+    if (new Set(lp).size !== lp.length) return undefined;
     const lm = new Map<number, C.Sha256Digest>();
     const memo = new Map<number, C.Sha256Digest>();
     const stack: Array<readonly [number, boolean]> = [[root, false]];
@@ -398,20 +407,7 @@ const makeReader = (collectIndex: boolean) => {
       if (node === undefined) return undefined;
       if (!expanded) {
         stack.push([id, true]);
-        if ("app" in node)
-          stack.push([node.app.fn, false], [node.app.arg, false]);
-        else if ("lam" in node)
-          stack.push([node.lam.type, false], [node.lam.body, false]);
-        else if ("forallE" in node)
-          stack.push([node.forallE.type, false], [node.forallE.body, false]);
-        else if ("letE" in node)
-          stack.push(
-            [node.letE.type, false],
-            [node.letE.value, false],
-            [node.letE.body, false]
-          );
-        else if ("proj" in node) stack.push([node.proj.struct, false]);
-        else if ("mdata" in node) stack.push([node.mdata.expr, false]);
+        for (const c of exprChildren(node)) stack.push([c, false]);
         continue;
       }
       if ("bvar" in node) memo.set(id, digest(["bvar", node.bvar]));
@@ -431,33 +427,30 @@ const makeReader = (collectIndex: boolean) => {
           us.push(hu);
         }
         memo.set(id, digest(["const", cname, us]));
-      } else if ("app" in node) {
-        const fn = memo.get(node.app.fn);
-        const arg = memo.get(node.app.arg);
-        if (fn === undefined || arg === undefined) return undefined;
-        memo.set(id, digest(["app", fn, arg]));
-      } else if ("lam" in node || "forallE" in node) {
-        const b = "lam" in node ? node.lam : node.forallE;
-        const t = memo.get(b.type);
-        const body = memo.get(b.body);
-        if (t === undefined || body === undefined) return undefined;
-        memo.set(id, digest(["lam" in node ? "lam" : "forallE", t, body]));
-      } else if ("letE" in node) {
-        const t = memo.get(node.letE.type);
-        const v = memo.get(node.letE.value);
-        const body = memo.get(node.letE.body);
-        if (t === undefined || v === undefined || body === undefined)
-          return undefined;
-        memo.set(id, digest(["letE", t, v, body, node.letE.nondep]));
       } else if ("proj" in node) {
-        const tn = names[node.proj.typeName];
-        const st = memo.get(node.proj.struct);
+        const [tn, st] = [
+          names[node.proj.typeName],
+          memo.get(node.proj.struct),
+        ];
         if (tn === undefined || st === undefined) return undefined;
         memo.set(id, digest(["proj", tn, node.proj.idx, st]));
-      } else {
+      } else if ("mdata" in node) {
         const inner = memo.get(node.mdata.expr);
         if (inner === undefined) return undefined;
         memo.set(id, inner);
+      } else {
+        const hs: Array<C.Sha256Digest> = [];
+        for (const c of exprChildren(node)) {
+          const h = memo.get(c);
+          if (h === undefined) return undefined;
+          hs.push(h);
+        }
+        let tag = "letE";
+        if ("app" in node) tag = "app";
+        else if ("lam" in node) tag = "lam";
+        else if ("forallE" in node) tag = "forallE";
+        const extra = "letE" in node ? [node.letE.nondep] : [];
+        memo.set(id, digest([tag, ...hs, ...extra]));
       }
     }
     return memo.get(root);
@@ -476,18 +469,12 @@ const makeReader = (collectIndex: boolean) => {
         const cname = names[node.const.name];
         if (cname === undefined) return undefined;
         out.add(cname);
-      } else if ("app" in node) stack.push(node.app.fn, node.app.arg);
-      else if ("lam" in node) stack.push(node.lam.type, node.lam.body);
-      else if ("forallE" in node)
-        stack.push(node.forallE.type, node.forallE.body);
-      else if ("letE" in node)
-        stack.push(node.letE.type, node.letE.value, node.letE.body);
-      else if ("proj" in node) {
+      } else if ("proj" in node) {
         const tn = names[node.proj.typeName];
         if (tn === undefined) return undefined;
         out.add(tn);
-        stack.push(node.proj.struct);
-      } else if ("mdata" in node) stack.push(node.mdata.expr);
+      }
+      for (const c of exprChildren(node)) stack.push(c);
     }
     return Arr.fromIterable(out);
   };
@@ -565,7 +552,6 @@ const makeReader = (collectIndex: boolean) => {
         RESERVED_KERNEL_NAMES.has(names[d.name] ?? "")
       );
       if (isReserved || collectIndex) {
-        const fpTypes: Array<S.Json> = [];
         const blockDeps = new Set<string>();
         const addDeps = (root: number) => {
           if (!collectIndex) return true;
@@ -574,6 +560,7 @@ const makeReader = (collectIndex: boolean) => {
           for (const d of ds) blockDeps.add(d);
           return true;
         };
+        const fpTypes: Array<S.Json> = [];
         for (const t of types) {
           const td = hashExpr(t.type, t.levelParams);
           if (td === undefined || !addDeps(t.type)) return false;
@@ -692,6 +679,7 @@ const makeReader = (collectIndex: boolean) => {
         td !== pin.typeDigest
       )
         return false;
+      axioms.add(aname);
       if (collectIndex) {
         const deps = collectDeps(a.type);
         if (deps === undefined) return false;
@@ -709,6 +697,7 @@ const makeReader = (collectIndex: boolean) => {
     if (RESERVED_KERNEL_NAMES.has(dname)) return false;
     Arr.forEach(d.all, (i) => references.add(i));
     if (!d.all.includes(d.name)) return false;
+    if ("thm" in row && dname !== "") theorems.add(dname);
     if (collectIndex) {
       const td = hashExpr(d.type, d.levelParams);
       const typeDeps = collectDeps(d.type);
@@ -717,14 +706,13 @@ const makeReader = (collectIndex: boolean) => {
         const vd = hashExpr(row.def.value, d.levelParams);
         const valDeps = collectDeps(row.def.value);
         if (vd === undefined || valDeps === undefined) return false;
-        const deps = Arr.fromIterable(new Set([...typeDeps, ...valDeps]));
         decls.set(dname, {
           kind: "def",
           levelParamCount: d.levelParams.length,
           typeDigest: td,
           valueDigest: vd,
           safety: row.def.safety,
-          deps,
+          deps: Arr.fromIterable(new Set([...typeDeps, ...valDeps])),
         });
       } else {
         decls.set(dname, {
@@ -733,14 +721,13 @@ const makeReader = (collectIndex: boolean) => {
           typeDigest: td,
           deps: typeDeps,
         });
-        theorems.add(dname);
       }
     }
     return declare(d.name);
   };
   return {
     read,
-    index: { decls, theorems },
+    index: { decls, theorems, axioms },
     complete: () =>
       ended &&
       declared.size > 0 &&
@@ -748,10 +735,13 @@ const makeReader = (collectIndex: boolean) => {
   };
 };
 
-const parseLeanExportArtifact = (
-  artifact: LeanExportArtifact,
-  collectIndex: boolean
-): ExportIndex | undefined => {
+export const parseLeanExportArtifact = ({
+  artifact,
+  collectIndex,
+}: {
+  readonly artifact: LeanExportArtifact;
+  readonly collectIndex: boolean;
+}): ExportIndex | undefined => {
   if (!S.is(LeanExportArtifact)(artifact)) return undefined;
   const { payload, expectedDigest } = artifact;
   if (
@@ -774,7 +764,8 @@ const parseLeanExportArtifact = (
 
 export const validateLeanExportArtifact = (
   artifact: LeanExportArtifact
-): boolean => parseLeanExportArtifact(artifact, false) !== undefined;
+): boolean =>
+  parseLeanExportArtifact({ artifact, collectIndex: false }) !== undefined;
 
 const entryJson = (name: string, e: DeclEntry): S.Json => {
   if (e.kind === "thm") return ["thm", name, e.levelParamCount, e.typeDigest];
@@ -808,9 +799,8 @@ const closureDigest = (
     visited.add(name);
     for (const dep of entry.deps) stack.push(dep);
   }
-  const sorted = Arr.sort(Arr.fromIterable(visited), Order.String);
   const rows: Array<S.Json> = [];
-  for (const name of sorted) {
+  for (const name of Arr.sort(Arr.fromIterable(visited), Order.String)) {
     const entry = index.decls.get(name);
     if (entry === undefined) return undefined;
     rows.push(entryJson(name, entry));
@@ -827,10 +817,16 @@ export const compareLeanExportStatements = ({
   readonly expected: LeanExportArtifact;
   readonly requiredClaims?: ReadonlyArray<string>;
 }): StatementCompareResult => {
-  const actualIdx = parseLeanExportArtifact(actual, true);
+  const actualIdx = parseLeanExportArtifact({
+    artifact: actual,
+    collectIndex: true,
+  });
   if (actualIdx === undefined)
     return { ok: false, reason: "invalid actual export artifact" };
-  const expectedIdx = parseLeanExportArtifact(expected, true);
+  const expectedIdx = parseLeanExportArtifact({
+    artifact: expected,
+    collectIndex: true,
+  });
   if (expectedIdx === undefined)
     return { ok: false, reason: "invalid compare export artifact" };
   const targets = Arr.sort(
@@ -849,8 +845,10 @@ export const compareLeanExportStatements = ({
       };
     if (!actualIdx.theorems.has(name))
       return { ok: false, reason: `missing theorem ${name} in export` };
-    const aDig = closureDigest(actualIdx, name);
-    const eDig = closureDigest(expectedIdx, name);
+    const [aDig, eDig] = [
+      closureDigest(actualIdx, name),
+      closureDigest(expectedIdx, name),
+    ];
     if (aDig === undefined || eDig === undefined || aDig !== eDig)
       return { ok: false, reason: `statement mismatch for ${name}` };
   }

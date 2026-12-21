@@ -20,8 +20,17 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import type { MemGuard } from "./mem.ts";
-import { OLEAN_CODES } from "./olean-audit.ts";
 import { isForbiddenKernelAxiom } from "./verdict-axioms.ts";
+export const OLEAN_CODES = [
+  "olean-extension",
+  "definition-choice",
+  "unresolved-dependency",
+] as const;
+
+export const oleanFailure = (message: string) =>
+  Arr.findFirst(OLEAN_CODES, (code) =>
+    Str.startsWith(`uncaught exception: ${code} `)(message)
+  );
 
 export const SandboxMode = Schema.Literals(["strict", "auto", "off"]);
 export type SandboxMode = typeof SandboxMode.Type;

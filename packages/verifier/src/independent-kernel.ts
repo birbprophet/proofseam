@@ -11,26 +11,43 @@ import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import type * as CPS from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
+import * as S from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Str from "effect/String";
 
 import * as Q from "./nanoda-quorum.ts";
 
+const STD_AX = new Set<string>(C.STANDARD_KERNEL_AXIOMS);
+const PERMITTED = new Set<string>(
+  Q.NANODA_STRICT_AXIOM_CONFIG.permitted_axioms
+);
+const isNN = (n: number) => Number.isSafeInteger(n) && n >= 0;
+const isPos = (n: number) => Number.isSafeInteger(n) && n > 0;
+const isWF = S.is(C.WellFormedString);
+const isExec = (p: string) => {
+  const st = statSync(p, { throwIfNoEntry: false });
+  return (
+    st !== undefined &&
+    st.isFile() &&
+    Result.isSuccess(Result.try(() => accessSync(p, constants.X_OK)))
+  );
+};
+type Report = typeof Q.NanodaReport.Type;
+
 export type IndependentKernelBinaryKind = "nanoda" | "con-leche" | "con-ron";
-interface Meta {
+interface CheckerMeta {
   readonly kernelId: string;
   readonly kernelFamily: string;
   readonly toolchain?: string | undefined;
   readonly tcbLoc: number;
 }
-export interface IndependentKernelBinaryChecker extends Meta {
+export interface IndependentKernelBinaryChecker extends CheckerMeta {
   readonly kind: IndependentKernelBinaryKind;
   readonly command: string;
   readonly requireCompare?: boolean | undefined;
   readonly jobs?: number | undefined;
 }
-export interface IndependentKernelWasmChecker extends Meta {
+export interface IndependentKernelWasmChecker extends CheckerMeta {
   readonly kind: "wasm";
   readonly replay: (
     artifact: Q.LeanExportArtifact
@@ -44,11 +61,11 @@ export interface IndependentKernelRunnerInput<Req> {
   readonly comparePath?: string | undefined;
   readonly timeoutMs: number;
 }
-export interface IndependentKernelCustomChecker<Req, Err> extends Meta {
+export interface IndependentKernelCustomChecker<Req, Err> extends CheckerMeta {
   readonly kind: "runner";
   readonly run: (
     input: IndependentKernelRunnerInput<Req>
-  ) => Effect.Effect<typeof Q.NanodaReport.Type, Err>;
+  ) => Effect.Effect<Report, Err>;
 }
 export type IndependentKernelChecker<Req, Err> =
   | IndependentKernelBinaryChecker
@@ -87,23 +104,21 @@ export type QuorumErrorCode =
   | "budget-exceeded"
   | "process-failed"
   | "timeout";
-type RunRaw = (
-  d: string,
-  cmd: string,
-  args: ReadonlyArray<string>,
-  env: Readonly<Record<string, string>>,
-  ms: number
-) => Effect.Effect<QuorumProcResult>;
-type RunFn<Err> = (
-  lbl: string,
-  cmd: string,
-  args: ReadonlyArray<string>
-) => Effect.Effect<{ readonly out: string; readonly err: string }, Err>;
-export interface QuorumStage<Report, Err> {
-  readonly report: Report;
+export interface QuorumStage<R, Err> {
+  readonly report: R;
   readonly leanBin: string;
-  readonly run: RunFn<Err>;
-  readonly runRaw: RunRaw;
+  readonly run: (
+    lbl: string,
+    cmd: string,
+    args: ReadonlyArray<string>
+  ) => Effect.Effect<{ readonly out: string; readonly err: string }, Err>;
+  readonly runRaw: (
+    d: string,
+    cmd: string,
+    args: ReadonlyArray<string>,
+    env: Readonly<Record<string, string>>,
+    ms: number
+  ) => Effect.Effect<QuorumProcResult>;
 }
 interface BaseCfg {
   readonly expectedAxioms?: ReadonlyArray<string> | undefined;
@@ -113,7 +128,7 @@ export interface QuorumHost<
   Cfg extends BaseCfg,
   Req extends { readonly moduleName: string },
   R extends C.VerificationReceipt,
-  Report extends { readonly receipt: R },
+  Rep extends { readonly receipt: R },
   Err,
   Id,
   Svc,
@@ -123,9 +138,9 @@ export interface QuorumHost<
   readonly defaultThreads: number;
   readonly makeError: (m: string, code: QuorumErrorCode, msg: string) => Err;
   readonly retagError: (err: Err) => Err;
-  readonly withReceipt: (report: Report, receipt: R) => Report;
+  readonly withReceipt: (report: Rep, receipt: R) => Rep;
   readonly makeService: (
-    audit: (req: Req) => Effect.Effect<Report, Err>,
+    audit: (req: Req) => Effect.Effect<Rep, Err>,
     verify: (req: Req) => Effect.Effect<R, Err>
   ) => Svc;
   readonly prepare: (
@@ -134,108 +149,43 @@ export interface QuorumHost<
     (
       req: Req,
       strict: boolean,
-      onStage: (s: QuorumStage<Report, Err>) => Effect.Effect<Report, Err>
-    ) => Effect.Effect<Report, Err>,
+      onStage: (s: QuorumStage<Rep, Err>) => Effect.Effect<Rep, Err>
+    ) => Effect.Effect<Rep, Err>,
     never,
     CPS.ChildProcessSpawner | FS.FileSystem | Scope.Scope
   >;
 }
 
 const BACKEND: C.VerifierBackendKind = "independent-kernel";
-const STD_AX = new Set<string>(C.STANDARD_KERNEL_AXIOMS);
-const PERMITTED = new Set<string>(
-  Q.NANODA_STRICT_AXIOM_CONFIG.permitted_axioms
-);
 const MIN_ENV = { PATH: "/usr/bin:/bin" };
-const encCfg = Schema.encodeSync(
-  Schema.fromJsonString(
-    Schema.Struct({
+const encCfg = S.encodeSync(
+  S.fromJsonString(
+    S.Struct({
       ...Q.NanodaAxiomConfig.fields,
-      export_file_path: Schema.String,
-      use_stdin: Schema.Literal(false),
-      nat_extension: Schema.Literal(true),
-      string_extension: Schema.Literal(true),
-      print_success_message: Schema.Literal(true),
-      num_threads: Schema.Int,
+      export_file_path: S.String,
+      use_stdin: S.Literal(false),
+      nat_extension: S.Literal(true),
+      string_extension: S.Literal(true),
+      print_success_message: S.Literal(true),
+      num_threads: S.Int,
     })
   )
 );
-const decJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
-const decStr = Schema.decodeUnknownOption(
-  Schema.Struct({
-    in: Schema.Int,
-    str: Schema.Struct({ pre: Schema.Int, str: Schema.String }),
-  })
-);
-const decNum = Schema.decodeUnknownOption(
-  Schema.Struct({
-    in: Schema.Int,
-    num: Schema.Struct({ pre: Schema.Int, i: Schema.Int }),
-  })
-);
-const decAx = Schema.decodeUnknownOption(
-  Schema.Struct({ axiom: Schema.Struct({ name: Schema.Int }) })
-);
-const decThm = Schema.decodeUnknownOption(
-  Schema.Struct({ thm: Schema.Struct({ name: Schema.Int }) })
-);
-const decOut = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      verdict: Schema.optionalKey(C.QuorumCheckerVerdict),
-      digest: Schema.optionalKey(C.Sha256Digest),
-      axioms: Schema.optionalKey(Schema.Array(C.WellFormedString)),
+const decOut = S.decodeUnknownOption(
+  S.fromJsonString(
+    S.Struct({
+      verdict: S.optionalKey(C.QuorumCheckerVerdict),
+      digest: S.optionalKey(C.Sha256Digest),
+      axioms: S.optionalKey(S.Array(C.WellFormedString)),
     })
   )
 );
-const isNN = (n: number) => Number.isSafeInteger(n) && n >= 0;
-const isPos = (n: number) => Number.isSafeInteger(n) && n > 0;
-const isWF = Schema.is(C.WellFormedString);
-const isExec = (p: string) => {
-  const st = statSync(p, { throwIfNoEntry: false });
-  return (
-    st !== undefined &&
-    st.isFile() &&
-    Result.isSuccess(Result.try(() => accessSync(p, constants.X_OK)))
-  );
-};
 const fbV = (
   kind: IndependentKernelBinaryKind,
   code: number
 ): C.QuorumCheckerVerdict => {
   if (code === 0) return "accept";
   return kind !== "nanoda" && code >= 3 ? "error" : "reject";
-};
-const extractExportDecls = (payload: string) => {
-  const names = [""];
-  const axioms = new Set<string>();
-  const theorems = new Set<string>();
-  const body = Str.endsWith("\n")(payload)
-    ? Str.slice(0, -1)(payload)
-    : payload;
-  for (const line of Str.split("\n")(body)) {
-    const j = decJson(line);
-    if (Option.isNone(j)) continue;
-    const [ns, nn, ax, th] = [
-      decStr(j.value),
-      decNum(j.value),
-      decAx(j.value),
-      decThm(j.value),
-    ];
-    if (Option.isSome(ns))
-      names[ns.value.in] = names[ns.value.str.pre]
-        ? `${names[ns.value.str.pre]}.${ns.value.str.str}`
-        : ns.value.str.str;
-    else if (Option.isSome(nn))
-      names[nn.value.in] = names[nn.value.num.pre]
-        ? `${names[nn.value.num.pre]}.${String(nn.value.num.i)}`
-        : String(nn.value.num.i);
-    else if (Option.isSome(ax) && names[ax.value.axiom.name])
-      axioms.add(names[ax.value.axiom.name] ?? "");
-    else if (Option.isSome(th) && names[th.value.thm.name])
-      theorems.add(names[th.value.thm.name] ?? "");
-  }
-  return { axioms: Arr.sort(Arr.fromIterable(axioms), Order.String), theorems };
 };
 const badCfg = (msg: string, code: QuorumErrorCode = "invalid-input") => ({
   ok: false as const,
@@ -329,7 +279,7 @@ const checkCfg = <Req, Err>(
     : { ok: true as const, budget, checkerTcbLoc: locMax, ms };
 };
 interface ExecOut {
-  readonly report: typeof Q.NanodaReport.Type;
+  readonly report: Report;
   readonly compareMatched: boolean;
   readonly detail: string;
 }
@@ -359,21 +309,23 @@ const parseOut = (
   kind: IndependentKernelBinaryKind,
   code: number,
   raw: string,
-  digest: C.Sha256Digest,
+  dig: C.Sha256Digest,
   axioms: ReadonlyArray<string>
 ) => {
   const fb = fbV(kind, code);
   const t = Str.trim(raw);
-  if (!Str.startsWith("{")(t) || !Str.endsWith("}")(t)) {
-    const verdict = kind === "nanoda" && code === 0 && t === "" ? "reject" : fb;
-    return { verdict, digest, axioms };
-  }
+  if (!Str.startsWith("{")(t) || !Str.endsWith("}")(t))
+    return {
+      verdict: kind === "nanoda" && code === 0 && t === "" ? "reject" : fb,
+      digest: dig,
+      axioms,
+    };
   const dec = decOut(t);
-  if (Option.isNone(dec)) return { verdict: "reject" as const, digest, axioms };
-  const verdict = code !== 0 ? fb : (dec.value.verdict ?? fb);
+  if (Option.isNone(dec))
+    return { verdict: "reject" as const, digest: dig, axioms };
   return {
-    verdict,
-    digest: dec.value.digest ?? digest,
+    verdict: code !== 0 ? fb : (dec.value.verdict ?? fb),
+    digest: dec.value.digest ?? dig,
     axioms: dec.value.axioms ?? axioms,
   };
 };
@@ -383,12 +335,12 @@ export const createIndependentKernelVerifierLayer =
     Cfg extends BaseCfg,
     Req extends { readonly moduleName: string },
     R extends C.VerificationReceipt,
-    Report extends { readonly receipt: R },
+    Rep extends { readonly receipt: R },
     Err,
     Id,
     Svc,
   >(
-    host: QuorumHost<Cfg, Req, R, Report, Err, Id, Svc>
+    host: QuorumHost<Cfg, Req, R, Rep, Err, Id, Svc>
   ) =>
   (
     cfg: Cfg & IndependentKernelOptions<Req, Err>
@@ -399,8 +351,8 @@ export const createIndependentKernelVerifierLayer =
         const fs = yield* FS.FileSystem;
         const runAudited = yield* host.prepare(cfg);
         const runMode =
-          (strict: boolean) =>
-          (req: Req): Effect.Effect<Report, Err> =>
+          (strictMode: boolean) =>
+          (req: Req): Effect.Effect<Rep, Err> =>
             Effect.gen(function* () {
               const m = req.moduleName;
               const vc = checkCfg(cfg);
@@ -408,8 +360,8 @@ export const createIndependentKernelVerifierLayer =
                 Effect.fail(host.makeError(m, c, msg));
               if (!vc.ok) return yield* fail(vc.code, vc.msg);
               const onStage = (
-                stage: QuorumStage<Report, Err>
-              ): Effect.Effect<Report, Err> =>
+                stage: QuorumStage<Rep, Err>
+              ): Effect.Effect<Rep, Err> =>
                 Effect.scoped(
                   Effect.gen(function* () {
                     const totalLoc =
@@ -477,13 +429,19 @@ export const createIndependentKernelVerifierLayer =
                       payload: exp.out,
                       expectedDigest: C.sha256Digest(exp.out),
                     };
-                    if (!Q.validateLeanExportArtifact(art))
+                    const expIdx = Q.parseLeanExportArtifact({
+                      artifact: art,
+                      collectIndex: false,
+                    });
+                    if (expIdx === undefined)
                       return yield* fail(
                         "spoofing",
                         "Corrupted or invalid lean4export artifact"
                       );
-                    const exported = extractExportDecls(art.payload);
-                    const ax = exported.axioms;
+                    const ax = Arr.sort(
+                      Arr.fromIterable(expIdx.axioms),
+                      Order.String
+                    );
                     if (Arr.some(ax, (a) => !PERMITTED.has(a)))
                       return yield* fail(
                         "unexpected-axiom",
@@ -491,7 +449,7 @@ export const createIndependentKernelVerifierLayer =
                       );
                     const missingClaims = Arr.filter(
                       stage.report.receipt.claims,
-                      (c) => !exported.theorems.has(c.name)
+                      (c) => !expIdx.theorems.has(c.name)
                     );
                     if (missingClaims.length > 0)
                       return yield* fail(
@@ -571,7 +529,7 @@ export const createIndependentKernelVerifierLayer =
                       cfg.checkers,
                       (ch, i): Effect.Effect<ExecOut, Err> =>
                         Effect.gen(function* () {
-                          const base = {
+                          const entryBase = {
                             kernelId: ch.kernelId,
                             digest: art.expectedDigest,
                             axioms: [...ax],
@@ -580,12 +538,12 @@ export const createIndependentKernelVerifierLayer =
                             const r = yield* Effect.result(ch.replay(art));
                             return r._tag === "Failure"
                               ? {
-                                  report: { ...base, verdict: "error" },
+                                  report: { ...entryBase, verdict: "error" },
                                   compareMatched: false,
                                   detail: "unavailable",
                                 }
                               : {
-                                  report: { ...base, verdict: r.success },
+                                  report: { ...entryBase, verdict: r.success },
                                   compareMatched: false,
                                   detail: r.success,
                                 };
@@ -603,7 +561,7 @@ export const createIndependentKernelVerifierLayer =
                             );
                             if (r._tag === "Failure")
                               return {
-                                report: { ...base, verdict: "error" },
+                                report: { ...entryBase, verdict: "error" },
                                 compareMatched: false,
                                 detail: "runner-failed",
                               };
@@ -640,13 +598,13 @@ export const createIndependentKernelVerifierLayer =
                             );
                           if (res._tag === "timeout")
                             return {
-                              report: { ...base, verdict: "timeout" },
+                              report: { ...entryBase, verdict: "timeout" },
                               compareMatched: false,
                               detail: "timeout",
                             };
                           if (res._tag === "spawn-error")
                             return {
-                              report: { ...base, verdict: "error" },
+                              report: { ...entryBase, verdict: "error" },
                               compareMatched: false,
                               detail: res.detail,
                             };
@@ -657,8 +615,6 @@ export const createIndependentKernelVerifierLayer =
                             art.expectedDigest,
                             ax
                           );
-                          const ranCompare =
-                            cmpPath !== undefined && ch.kind !== "nanoda";
                           return {
                             report: {
                               kernelId: ch.kernelId,
@@ -667,7 +623,9 @@ export const createIndependentKernelVerifierLayer =
                               axioms: [...p.axioms],
                             },
                             compareMatched:
-                              ranCompare && p.verdict === "accept",
+                              cmpPath !== undefined &&
+                              ch.kind !== "nanoda" &&
+                              p.verdict === "accept",
                             detail:
                               Str.trim(res.err || res.out) ||
                               `exit ${String(res.code)}`,
@@ -717,7 +675,7 @@ export const createIndependentKernelVerifierLayer =
                         ...c,
                         evidence: `${c.evidence}${suffix}`,
                       })),
-                      mode: strict ? "strict" : "diagnostic",
+                      mode: strictMode ? "strict" : "diagnostic",
                     });
                   })
                 ).pipe(
@@ -728,7 +686,7 @@ export const createIndependentKernelVerifierLayer =
                     )
                   )
                 );
-              return yield* runAudited(req, strict, onStage).pipe(
+              return yield* runAudited(req, strictMode, onStage).pipe(
                 Effect.mapError(host.retagError)
               );
             });
