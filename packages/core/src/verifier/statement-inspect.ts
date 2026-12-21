@@ -697,6 +697,11 @@ const computeClosureForTheorem = (
   return Result.succeed(Arr.sortWith(entries, (e) => e.name, Order.String));
 };
 
+export const statementClosure = (input: {
+  readonly directRefs: ReadonlyArray<string>;
+  readonly byName: ReadonlyMap<string, StatementClosureEntry>;
+}) => computeClosureForTheorem(input.directRefs, input.byName);
+
 export interface ParseStatementInspectorInput {
   readonly output: string;
   readonly nonce: string;

@@ -19,6 +19,7 @@ import proofseam.sdf
 import proofseam.specaudit
 import proofseam.strengthening
 import proofseam.transcript
+import proofseam.tsconformance
 import proofseam.vacuitygate
 import proofseam.verdictlattice
 import proofseam.zygotepool
