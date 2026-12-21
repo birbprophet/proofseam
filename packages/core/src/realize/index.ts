@@ -180,3 +180,4 @@ export {
   formatTraceDiffText,
   toleranceAtLeastAsStrict,
 } from "./trace-audit.ts";
+export { classifyRustProfile } from "./rust-syntax.ts";

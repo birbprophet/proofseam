@@ -1,7 +1,10 @@
 import { parse, type ParserOptions, type ParserPlugin } from "@babel/parser";
 import * as A from "effect/Array";
+import { dual } from "effect/Function";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
+
+import { OutsideProfileDiagnostic } from "../contract/index.ts";
 
 interface JsParseError {
   readonly message: string;
@@ -172,3 +175,105 @@ export const parseJsSync = (input: {
     };
   }
 };
+
+const builtinRows = new Map([
+  ["eval", "typescript.code"],
+  ["Function", "typescript.code"],
+  ["Proxy", "typescript.objects"],
+  ["Reflect", "typescript.objects"],
+]);
+const builtinName = (node: unknown): string | null => {
+  if (!isRec(node)) return null;
+  switch (node["type"]) {
+    case "Identifier":
+      return strProp(node, "name");
+    case "ParenthesizedExpression":
+    case "TSAsExpression":
+    case "TSNonNullExpression":
+    case "ChainExpression":
+      return builtinName(node["expression"]);
+    case "SequenceExpression":
+      return builtinName(arrayProp(node, "expressions").at(-1));
+    case "MemberExpression": {
+      const base = builtinName(node["object"]);
+      if (base === "globalThis" || base === "window" || base === "self")
+        return node["computed"] === true
+          ? literalString(node["property"])
+          : strProp(node["property"], "name");
+      return null;
+    }
+    default:
+      return null;
+  }
+};
+
+export const classifyTsProfile: {
+  (
+    filePath: string
+  ): (source: string) => ReadonlyArray<OutsideProfileDiagnostic>;
+  (source: string, filePath: string): ReadonlyArray<OutsideProfileDiagnostic>;
+} = dual(
+  2,
+  (
+    source: string,
+    filePath: string
+  ): ReadonlyArray<OutsideProfileDiagnostic> => {
+    const diagnostics: Array<OutsideProfileDiagnostic> = [];
+    const report = (pos: unknown, construct: string, profileRow: string) => {
+      const line =
+        isRec(pos) && typeof pos["line"] === "number" ? pos["line"] : 1;
+      const column =
+        isRec(pos) && typeof pos["column"] === "number" ? pos["column"] + 1 : 1;
+      diagnostics.push(
+        OutsideProfileDiagnostic.make({
+          file: filePath,
+          line,
+          column,
+          construct,
+          profileRow,
+        })
+      );
+    };
+    let parsed;
+    try {
+      parsed = parse(source, optionsFor(filePath));
+    } catch (error) {
+      report(
+        isRec(error) ? error["loc"] : undefined,
+        "syntax error",
+        "typescript.syntax"
+      );
+      return diagnostics;
+    }
+    for (const error of parsed.errors)
+      if (error.reasonCode !== "StrictWith")
+        report(error.loc, "syntax error", "typescript.syntax");
+    walkAst(parsed.program.body, (node) => {
+      const loc = node["loc"];
+      const pos = isRec(loc) ? loc["start"] : undefined;
+      const type = node["type"];
+      if (type === "WithStatement") report(pos, "with", "typescript.scope");
+      if (type === "UnaryExpression" && node["operator"] === "delete")
+        report(pos, "delete", "typescript.objects");
+      if (
+        type === "ImportExpression" ||
+        (type === "CallExpression" &&
+          strProp(node["callee"], "type") === "Import")
+      )
+        report(pos, "import()", "typescript.modules");
+      if (
+        type === "CallExpression" ||
+        type === "NewExpression" ||
+        type === "MemberExpression"
+      ) {
+        const name = builtinName(
+          type === "MemberExpression" ? node["object"] : node["callee"]
+        );
+        if (name === null) return;
+        const row = builtinRows.get(name);
+        if (row !== undefined) report(pos, name, row);
+      }
+    });
+    return diagnostics;
+  }
+);

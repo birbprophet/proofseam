@@ -21,6 +21,7 @@ import * as Sh from "./cli-shared.ts";
 import * as Env from "./env.ts";
 import * as Kv from "./known-violations.ts";
 import * as M from "./mcp.ts";
+import { runProfile } from "./profile.ts";
 import * as Tui from "./tui.ts";
 
 export {
@@ -140,7 +141,8 @@ export const packageName = "@proofseam/cli";
 export const USAGE = `proofseam <command> [...args]
 
 Commands:
-  check [--cwd DIR] [--config PATH] [--json] [--tui]  run every enabled tier
+  check [--cwd DIR] [--config PATH] [--json] [--tui] [--strict]  run every enabled tier
+  profile [PATH] [--json] [--strict]         list modeled fragments and scan Rust and JS/TS
   watch [--cwd DIR] [--config PATH] [--cache-dir DIR] [--json]  live watch TUI (non-TTY safe)
   analyze [--cwd DIR] [--preview] [--fix] [--dry-run] [--baseline init|update] [--json]  scan, fix, and ratchet seam diagnostics
   formal [--gpu] [--mutate]                  delegate to @milkenjoyer/formal
@@ -165,7 +167,15 @@ trace-diff and trace-audit exit 1 on a non-equivalent verdict or refused seam.`;
 const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
   Sh.fail({ code, message });
 const SUB_USAGES = new Map([
-  ["check", Sh.CHECK_USAGE],
+  [
+    "check",
+    `${Sh.CHECK_USAGE}
+--strict rejects UNDECIDED and OUTSIDE_PROFILE outcomes and runs without the TUI.`,
+  ],
+  [
+    "profile",
+    "proofseam profile [PATH] [--json] [--strict]\nScan Rust and JS/TS sources. Exit 2 under --strict for OUTSIDE_PROFILE.",
+  ],
   ["watch", Sh.WATCH_USAGE],
   ["analyze", Sh.ANALYZE_USAGE],
   ["verify", Sh.VERIFY_USAGE],
@@ -198,7 +208,15 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
   const first = av[0] ?? "";
   if (!BUILTINS.has(first))
     return yield* cf("usage", `Unknown command: ${first}\n${USAGE}`);
-  const tokens = yield* Sh.validateCliTokens(av);
+  const end = av.indexOf("--");
+  const strict =
+    (first === "check" || first === "profile") &&
+    A.contains(end < 0 ? av : av.slice(0, end), "--strict");
+  const tokens = yield* Sh.validateCliTokens(
+    strict
+      ? A.filter(av, (a, i) => a !== "--strict" || (end >= 0 && i > end))
+      : av
+  );
   const st: State = {};
   const g = O.getOrUndefined;
   const runCheckCmd = (c: {
@@ -208,6 +226,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
   }) =>
     E.gen(function* () {
       const check = yield* Ch.runCheck({
+        strict,
         cwd: g(c.cwd) ?? ".",
         config: g(c.config),
       });
@@ -231,6 +250,11 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
       ),
       Command.make("env", { cwd: optS("cwd"), json: boolF("json") }, (c) =>
         Env.executeEnv(c).pipe(E.tap(tap(st)))
+      ),
+      Command.make(
+        "profile",
+        { target: optA("path"), json: boolF("json") },
+        (c) => runProfile(g(c.target), c.json, strict).pipe(E.tap(tap(st)))
       ),
       Command.make("check", { ...checkFlags, tui: boolF("tui") }, runCheckCmd),
       Command.make(

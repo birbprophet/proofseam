@@ -3,9 +3,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as A from "effect/Array";
+import { dual } from "effect/Function";
 import * as O from "effect/Option";
 import * as S from "effect/String";
 import { Language, type Node, Parser, type Tree } from "web-tree-sitter";
+
+import { OutsideProfileDiagnostic } from "../contract/index.ts";
 
 export type RustNode = Node;
 type Span = readonly [number, number];
@@ -294,3 +297,69 @@ export const extractFunctionNamesAst = (i: {
       return out;
     },
   });
+
+const rustRows = new Map([
+  ["unsafe", "rust.memory"],
+  ["pointer_type", "rust.memory"],
+  ["async", "rust.execution"],
+  ["await", "rust.execution"],
+  ["extern_modifier", "rust.abi"],
+  ["dyn", "rust.types"],
+  ["union", "rust.types"],
+]);
+const rustLabels = new Map([
+  ["pointer_type", "raw pointer"],
+  ["extern_modifier", "extern"],
+]);
+const assembly = new Set(["asm", "global_asm", "naked_asm"]);
+
+export const classifyRustProfile: {
+  (
+    filePath: string
+  ): (source: string) => ReadonlyArray<OutsideProfileDiagnostic>;
+  (source: string, filePath: string): ReadonlyArray<OutsideProfileDiagnostic>;
+} = dual(
+  2,
+  (source: string, filePath: string): ReadonlyArray<OutsideProfileDiagnostic> =>
+    withRustTree({
+      src: source,
+      fn: ({ rootNode }) => {
+        const diagnostics: Array<OutsideProfileDiagnostic> = [];
+        const visit = (node: Node): void => {
+          const report = (construct: string, profileRow: string) => {
+            const { row, column } = node.startPosition;
+            diagnostics.push(
+              OutsideProfileDiagnostic.make({
+                file: filePath,
+                line: row + 1,
+                column: column + 1,
+                construct,
+                profileRow,
+              })
+            );
+          };
+          if (node.isError || node.isMissing)
+            report("syntax error", "rust.syntax");
+          else if (
+            node.type === "reference_expression" &&
+            A.some(node.children, (c) => c.type === "raw")
+          )
+            report("raw pointer", "rust.memory");
+          else if (node.type === "macro_invocation") {
+            const macro = node.childForFieldName("macro");
+            const name = unrawIdent(
+              (macro?.childForFieldName("name") ?? macro)?.text ?? ""
+            );
+            if (assembly.has(name)) report(`${name}!`, "rust.abi");
+          } else {
+            const row = rustRows.get(node.type);
+            if (row !== undefined)
+              report(rustLabels.get(node.type) ?? node.type, row);
+          }
+          for (const child of node.children) visit(child);
+        };
+        visit(rootNode);
+        return diagnostics;
+      },
+    })
+);

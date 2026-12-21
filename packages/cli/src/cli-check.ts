@@ -8,11 +8,13 @@ import * as A from "effect/Array";
 import * as Con from "effect/Console";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as T from "effect/String";
 
 import * as Sh from "./cli-shared.ts";
+import { outsideVerdict, scanProfile } from "./profile.ts";
 
 const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
   Sh.fail({ code, message });
@@ -193,14 +195,29 @@ export interface TierProgressEvent {
   readonly status: "running" | "done";
   readonly outcome?: Sh.TierOutcome | undefined;
 }
+const CheckReport = S.Struct({
+  ...Sh.CheckReport.fields,
+  verdicts: S.optionalKey(S.Array(C.ObligationVerdict)),
+});
+type CheckReport = typeof CheckReport.Type;
+
+const refused = (report: unknown): ReadonlyArray<C.ObligationVerdict> => {
+  if (S.is(C.ObligationVerdict)(report))
+    return C.gatePasses(report, true) ? [] : [report];
+  if (A.isArray(report)) return A.flatMap(report, refused);
+  if (Sh.isRec(report)) return A.flatMap(Rec.values(report), refused);
+  return [];
+};
+
 export interface RunCheckInput {
+  readonly strict?: boolean;
   readonly cwd: string;
   readonly config?: string | undefined;
   readonly onTier?: ((event: TierProgressEvent) => void) | undefined;
 }
 export const runCheck = E.fn("Proofseam.runCheck")(function* (
   input: RunCheckInput
-): E.fn.Return<Sh.CheckReport, Sh.ProofseamCliError, Sh.CliServices> {
+): E.fn.Return<CheckReport, Sh.ProofseamCliError, Sh.CliServices> {
   const rawCwd = path.resolve(input.cwd);
   if (!Sh.isDir(rawCwd)) return yield* cf("io", `Not a directory: ${rawCwd}`);
   const cwd = fs.realpathSync(rawCwd);
@@ -222,13 +239,25 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
     verifier: lakefile,
   };
   const tiers: Array<Sh.TierOutcome> = [];
+  const verdicts: Array<C.ObligationVerdict> = [];
   const execTier = (
     tier: Sh.Tier,
     eff: E.Effect<Sh.TierOutcome, never, Sh.CliServices>
   ) =>
     E.gen(function* () {
       input.onTier?.({ tier, status: "running" });
-      const t = yield* eff;
+      const result = yield* eff;
+      const rejected = input.strict ? refused(result.report) : [];
+      for (const verdict of rejected) verdicts.push(verdict);
+      const t =
+        input.strict &&
+        result.ok &&
+        (rejected.length > 0 ||
+          /^\s*(?:.*?:\s+)?(?:UNDECIDED|OUTSIDE_PROFILE)\b/mu.test(
+            result.summary
+          ))
+          ? { ...result, ok: false, exitCode: 2 }
+          : result;
       input.onTier?.({ tier, status: "done", outcome: t });
       tiers.push(t);
     });
@@ -238,24 +267,31 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
   if (plan.realize && loaded !== undefined)
     yield* execTier("realize", runRealize(cwd, loaded.file));
   if (plan.verifier) yield* execTier("verifier", runVerifier(cwd));
+  if (input.strict) {
+    for (const d of yield* scanProfile(cwd)) verdicts.push(outsideVerdict(d));
+    if (tiers.length === 0 && verdicts.length === 0)
+      verdicts.push({ kind: "undecided", reason: "missing-evidence" });
+  }
   return {
+    ...(verdicts.length > 0 ? { verdicts } : {}),
     tool: "proofseam",
     command: "check",
     mode: cfg?.mode ?? "advisory",
     config: loaded === undefined ? null : path.relative(cwd, loaded.file),
-    ok: A.every(tiers, (t) => t.ok),
+    ok: A.every(tiers, (t) => t.ok) && A.every(verdicts, C.gatePasses(true)),
     ran: A.filter(Sh.TIERS, (t) => plan[t]),
     skipped: A.filter(Sh.TIERS, (t) => !plan[t]),
     tiers,
   };
 });
-export const encCheck = S.encodeEffect(S.fromJsonString(Sh.CheckReport));
+export const encCheck = S.encodeEffect(S.fromJsonString(CheckReport));
 const fmtList = (xs: ReadonlyArray<string>) =>
   xs.length === 0 ? "-" : A.join(xs, ", ");
-export const renderCheck = (r: Sh.CheckReport) =>
+export const renderCheck = (r: CheckReport) =>
   A.join(
     [
       `proofseam check: ${r.ok ? "PASS" : "FAIL"} (mode: ${r.mode}, config: ${r.config ?? "none"})`,
+      ...A.map(r.verdicts ?? [], C.renderVerdict),
       ...A.map(r.tiers, (t) =>
         t.ok
           ? `  ${t.tier}: PASS`
