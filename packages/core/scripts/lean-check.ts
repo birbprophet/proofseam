@@ -251,7 +251,8 @@ const leanHeader = (source: string) => {
 const leanAntiSlopFindings = (
   file: string,
   source: string,
-  isRoot: boolean
+  isRoot: boolean,
+  forbidPlausible: boolean
 ): Array<string> => {
   const stripped = stripLeanStrings(Str.replaceAll(/[«»]/gu, "")(source));
   const rules = [...forbidden, leanImport];
@@ -279,6 +280,13 @@ const leanAntiSlopFindings = (
       return [
         `${file}:${String(lineAt(start))}: forbidden explicit Init import`,
       ];
+    if (
+      forbidPlausible &&
+      (name === "Plausible" || Str.startsWith("Plausible.")(name))
+    )
+      return [
+        `${file}:${String(lineAt(start))}: forbidden Plausible import in verified library`,
+      ];
     return [];
   });
   const rest = isRoot ? /\S/u.exec(Str.slice(end)(headerStripped)) : null;
@@ -291,6 +299,8 @@ const leanAntiSlopFindings = (
   return [...ruleHits, ...headerHits, ...rootHits];
 };
 
+const safeExeSrcDir = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+
 const Lakefile = Schema.Struct({
   lean_lib: Schema.optionalKey(
     Schema.Array(
@@ -300,12 +310,22 @@ const Lakefile = Schema.Struct({
       })
     )
   ),
+  lean_exe: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.optionalKey(Schema.NonEmptyString),
+        srcDir: Schema.optionalKey(Schema.NonEmptyString),
+        root: Schema.optionalKey(Schema.NonEmptyString),
+      })
+    )
+  ),
   leanOptions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
 });
 
 const parseLakefile = (text: string) => {
   const invalid = (error: string) => ({
     roots: [] as ReadonlyArray<string>,
+    exeSrcDirs: [] as ReadonlyArray<string>,
     options: {} as Readonly<Record<string, unknown>>,
     errors: [error] as ReadonlyArray<string>,
   });
@@ -319,19 +339,47 @@ const parseLakefile = (text: string) => {
   }
   const decoded = Schema.decodeUnknownOption(Lakefile)(parsed);
   if (Option.isNone(decoded))
-    return invalid("invalid [[lean_lib]] or leanOptions");
+    return invalid("invalid [[lean_lib]], [[lean_exe]], or leanOptions");
   const libs = decoded.value.lean_lib ?? [];
-  const roots = Arr.map(
+  const exes = decoded.value.lean_exe ?? [];
+  const rootGroups = Arr.map(
     libs,
     ({ name, roots: explicit }) =>
       explicit ?? (name === undefined ? [] : [name])
   );
+  const roots = Arr.flatten(rootGroups);
+  const exeErrors: Array<string> = [];
+  const exeSrcDirs: Array<string> = [];
+  for (const exe of exes) {
+    if (exe.srcDir === undefined || !safeExeSrcDir.test(exe.srcDir)) {
+      exeErrors.push(
+        `[[lean_exe]] ${exe.name ?? "<unnamed>"} requires isolated kebab-case srcDir`
+      );
+      continue;
+    }
+    if (
+      Arr.some(
+        roots,
+        (r) => r === exe.srcDir || Str.startsWith(`${exe.srcDir}.`)(r)
+      )
+    ) {
+      exeErrors.push(
+        `[[lean_exe]] ${exe.name ?? "<unnamed>"} srcDir overlaps [[lean_lib]] root ${exe.srcDir}`
+      );
+      continue;
+    }
+    exeSrcDirs.push(exe.srcDir);
+  }
   return {
-    roots: Arr.flatten(roots),
+    roots,
+    exeSrcDirs,
     options: decoded.value.leanOptions ?? {},
-    errors: Arr.some(roots, (names) => names.length === 0)
-      ? ["[[lean_lib]] without name or roots"]
-      : [],
+    errors: [
+      ...(Arr.some(rootGroups, (names) => names.length === 0)
+        ? ["[[lean_lib]] without name or roots"]
+        : []),
+      ...exeErrors,
+    ],
   };
 };
 
@@ -382,7 +430,12 @@ const capture = (
     child.stdin.end(input);
   });
 
-const sources = Arr.sort(
+const lakefile = parseLakefile(
+  readFileSync(join(leanDir, "lakefile.toml"), "utf8")
+);
+const libRoots = lakefile.roots;
+const exeSrcDirSet = new Set(lakefile.exeSrcDirs);
+const allSources = Arr.sort(
   Arr.filter(
     walk(leanDir, ".lean"),
     (file) =>
@@ -390,6 +443,12 @@ const sources = Arr.sort(
   ),
   Order.String
 );
+const isExeSource = (file: string): boolean => {
+  const parts = Str.split(/[\\/]/u)(relative(leanDir, file));
+  return parts.length > 1 && exeSrcDirSet.has(parts[0]);
+};
+const sources = Arr.filter(allSources, (file) => !isExeSource(file));
+const exeSources = Arr.filter(allSources, isExeSource);
 
 const modules = Arr.map(sources, (file) => {
   const rel = Str.replace(
@@ -403,18 +462,20 @@ const modules = Arr.map(sources, (file) => {
   };
 });
 
-const lakefile = parseLakefile(
-  readFileSync(join(leanDir, "lakefile.toml"), "utf8")
-);
-const libRoots = lakefile.roots;
 const violations: Array<string> = [
   ...Arr.flatMap(sources, (file, i) => {
     const rel = Str.replaceAll("\\", "/")(relative(root, file));
     return leanAntiSlopFindings(
       rel,
       readFileSync(file, "utf8"),
-      rootFile.test(rel) || Arr.contains(libRoots, modules[i]?.moduleName ?? "")
+      rootFile.test(rel) ||
+        Arr.contains(libRoots, modules[i]?.moduleName ?? ""),
+      true
     );
+  }),
+  ...Arr.flatMap(exeSources, (file) => {
+    const rel = Str.replaceAll("\\", "/")(relative(root, file));
+    return leanAntiSlopFindings(rel, readFileSync(file, "utf8"), false, false);
   }),
   ...Arr.map(lakefile.errors, (error) => `lean/lakefile.toml: ${error}`),
 ];
