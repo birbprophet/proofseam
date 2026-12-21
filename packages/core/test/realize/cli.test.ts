@@ -123,7 +123,14 @@ describe("proofseam-realize delegated CLI", () => {
     "self-audits rust/proofseam-core and reports verify rejections",
     () =>
       E.gen(function* () {
-        const av = ["audit", "rust/proofseam-core", "--cwd", REPO, "--json"];
+        const av = [
+          "audit",
+          "rust/proofseam-core",
+          "--cwd",
+          REPO,
+          "--trim-workspace",
+          "--json",
+        ];
         const self = yield* ok(av);
         const c = c0(self.output);
         eq(
@@ -138,12 +145,7 @@ describe("proofseam-realize delegated CLI", () => {
           [0, "rust/proofseam-core", "proofseam-core", "pass", "rust", []]
         );
         const st = c0(
-          (yield* ok([
-            ...av,
-            "--exclude-cfg-test",
-            "--trim-workspace",
-            "--gate",
-          ])).output
+          (yield* ok([...av, "--exclude-cfg-test", "--gate"])).output
         );
         assert.isFalse(A.some(st.functions, Str.includes("tests::")));
         yield* tmp({
