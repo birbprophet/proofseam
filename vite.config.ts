@@ -94,7 +94,10 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-cli",
-          include: ["packages/cli/test/**/*.test.ts"],
+          include: [
+            "packages/cli/test/**/*.test.ts",
+            "tests/package-smoke.test.ts",
+          ],
           testTimeout: 30_000,
         },
       },
@@ -113,7 +116,11 @@ export default defineConfig({
           name: "guards",
           isolate: false,
           include: ["tests/**/*.test.ts"],
-          exclude: ["tests/sdf-equiv.test.ts", "tests/quickstart.test.ts"],
+          exclude: [
+            "tests/sdf-equiv.test.ts",
+            "tests/quickstart.test.ts",
+            "tests/package-smoke.test.ts",
+          ],
         },
       },
     ],

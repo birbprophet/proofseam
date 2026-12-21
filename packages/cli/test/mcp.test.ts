@@ -53,7 +53,7 @@ describe("proofseam mcp server", () => {
         {
           protocolVersion: MCP_PROTOCOL_VERSION,
           capabilities: { tools: {} },
-          serverInfo: { name: "proofseam", version: "1.0.2" },
+          serverInfo: { name: "proofseam", version: "1.0.3" },
         }
       );
       H.eq(

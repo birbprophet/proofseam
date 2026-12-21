@@ -1,0 +1,243 @@
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "@effect/vitest";
+import * as Arr from "effect/Array";
+import * as Record from "effect/Record";
+import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const CORE_DIR = join(ROOT, "packages/core");
+const CLI_DIR = join(ROOT, "packages/cli");
+
+const ManifestSchema = Schema.Struct({
+  name: Schema.String,
+  version: Schema.String,
+  bin: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  exports: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  devDependencies: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.String)
+  ),
+  peerDependencies: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.String)
+  ),
+  optionalDependencies: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.String)
+  ),
+});
+
+const readManifest = (path: string) =>
+  Schema.decodeSync(Schema.fromJsonString(ManifestSchema))(
+    readFileSync(path, "utf8")
+  );
+
+const findUnresolvedProtocols = (
+  manifest: typeof ManifestSchema.Type
+): Array<string> => {
+  const sections = [
+    manifest.dependencies,
+    manifest.devDependencies,
+    manifest.peerDependencies,
+    manifest.optionalDependencies,
+  ];
+  const bad: Array<string> = [];
+  for (const section of sections) {
+    if (section === undefined) continue;
+    for (const [dep, spec] of Record.toEntries(section)) {
+      if (
+        Str.startsWith("workspace:")(spec) ||
+        Str.startsWith("catalog:")(spec)
+      ) {
+        bad.push(`${dep}@${spec}`);
+      }
+    }
+  }
+  return bad;
+};
+
+const packPackage = (cwd: string, destination: string): string => {
+  mkdirSync(destination, { recursive: true });
+  const packed = spawnSync(
+    "bun",
+    ["pm", "pack", "--cwd", cwd, "--destination", destination, "--quiet"],
+    { cwd: ROOT, encoding: "utf8", timeout: 120_000 }
+  );
+  if (packed.status !== 0) {
+    throw new Error(
+      `bun pm pack failed in ${cwd}: ${packed.stderr}${packed.stdout}`
+    );
+  }
+  const tgz = Arr.findFirst(readdirSync(destination), (f) =>
+    Str.endsWith(".tgz")(f)
+  );
+  if (tgz._tag === "None") {
+    throw new Error(`No .tgz produced in ${destination}`);
+  }
+  return join(destination, tgz.value);
+};
+
+const unpackTarball = (tgz: string, target: string) => {
+  mkdirSync(target, { recursive: true });
+  const extracted = spawnSync(
+    "tar",
+    ["-xzf", tgz, "-C", target, "--strip-components=1"],
+    { encoding: "utf8", timeout: 60_000 }
+  );
+  if (extracted.status !== 0) {
+    throw new Error(`tar extract failed for ${tgz}: ${extracted.stderr}`);
+  }
+};
+
+const linkExternalDep = (
+  dep: string,
+  searchRoots: ReadonlyArray<string>,
+  consumerNodeModules: string
+) => {
+  const dst = join(consumerNodeModules, dep);
+  if (existsSync(dst)) return;
+  try {
+    if (lstatSync(dst).isSymbolicLink()) return;
+  } catch {
+    void 0;
+  }
+  for (const base of searchRoots) {
+    const candidate = join(base, "node_modules", dep);
+    if (!existsSync(candidate)) continue;
+    mkdirSync(dirname(dst), { recursive: true });
+    symlinkSync(realpathSync(candidate), dst, "dir");
+    return;
+  }
+  throw new Error(`Unable to locate external dependency ${dep} for smoke test`);
+};
+
+const runNode = (args: ReadonlyArray<string>, cwd: string) =>
+  spawnSync("node", args, {
+    cwd,
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+
+describe("packed tarball consumer smoke test", () => {
+  it("packs @proofseam/core and @proofseam/cli with working node bins and assets", () => {
+    const work = mkdtempSync(join(tmpdir(), "proofseam-smoke-"));
+    try {
+      const coreTgz = packPackage(CORE_DIR, join(work, "tar-core"));
+      const cliTgz = packPackage(CLI_DIR, join(work, "tar-cli"));
+
+      const consumerDir = join(work, "consumer");
+      const consumerNodeModules = join(consumerDir, "node_modules");
+      const coreUnpacked = join(consumerNodeModules, "@proofseam/core");
+      const cliUnpacked = join(consumerNodeModules, "@proofseam/cli");
+      unpackTarball(coreTgz, coreUnpacked);
+      unpackTarball(cliTgz, cliUnpacked);
+
+      const coreManifest = readManifest(join(coreUnpacked, "package.json"));
+      const cliManifest = readManifest(join(cliUnpacked, "package.json"));
+
+      expect(coreManifest.name).toBe("@proofseam/core");
+      expect(cliManifest.name).toBe("@proofseam/cli");
+      expect(coreManifest.version).toBe(cliManifest.version);
+
+      expect(findUnresolvedProtocols(coreManifest)).toStrictEqual([]);
+      expect(findUnresolvedProtocols(cliManifest)).toStrictEqual([]);
+
+      expect(cliManifest.dependencies?.["@proofseam/core"]).toBe(
+        coreManifest.version
+      );
+
+      expect(cliManifest.bin).toStrictEqual({
+        proofseam: "./dist/cli.mjs",
+        "proofseam-witness": "./dist/witness-cli.mjs",
+      });
+      expect(cliManifest.exports?.["./witness-cli"]).toStrictEqual({
+        types: "./dist/witness-cli.d.mts",
+        default: "./dist/witness-cli.mjs",
+      });
+
+      for (const file of [
+        "LICENSE",
+        "dist/index.mjs",
+        "dist/index.d.mts",
+        "dist/cli.mjs",
+        "dist/cli.d.mts",
+        "dist/witness-cli.mjs",
+        "dist/witness-cli.d.mts",
+      ]) {
+        expect(existsSync(join(cliUnpacked, file)), `cli:${file}`).toBe(true);
+      }
+      expect(existsSync(join(cliUnpacked, "src"))).toBe(false);
+
+      expect(existsSync(join(coreUnpacked, "LICENSE"))).toBe(true);
+      expect(existsSync(join(coreUnpacked, "src"))).toBe(false);
+
+      const driverWitness = join(coreUnpacked, "dist/witness/driver.lean");
+      const driverRoot = join(coreUnpacked, "dist/driver.lean");
+      expect(existsSync(driverWitness)).toBe(true);
+      expect(existsSync(driverRoot)).toBe(true);
+
+      for (const [binName, relPath] of Record.toEntries(
+        cliManifest.bin ?? {}
+      )) {
+        const binPath = join(cliUnpacked, relPath);
+        expect(existsSync(binPath), binName).toBe(true);
+        const mode = statSync(binPath).mode;
+        expect((mode & 0o111) !== 0, `${binName} executable`).toBe(true);
+        const firstLine = Str.split("\n")(readFileSync(binPath, "utf8"))[0];
+        expect(firstLine, `${binName} shebang`).toBe("#!/usr/bin/env node");
+      }
+
+      const searchRoots = [CLI_DIR, CORE_DIR, ROOT];
+      for (const dep of Record.keys(coreManifest.dependencies ?? {})) {
+        linkExternalDep(dep, searchRoots, consumerNodeModules);
+      }
+      for (const dep of Record.keys(cliManifest.dependencies ?? {})) {
+        if (dep === "@proofseam/core") continue;
+        linkExternalDep(dep, searchRoots, consumerNodeModules);
+      }
+
+      const cliBin = join(cliUnpacked, cliManifest.bin?.proofseam ?? "");
+      const witnessBin = join(
+        cliUnpacked,
+        cliManifest.bin?.["proofseam-witness"] ?? ""
+      );
+
+      const cliHelp = runNode([cliBin, "--help"], consumerDir);
+      expect(cliHelp.status, cliHelp.stderr).toBe(0);
+      expect(Str.startsWith("proofseam <command>")(cliHelp.stdout)).toBe(true);
+
+      const cliVersion = runNode([cliBin, "--version"], consumerDir);
+      expect(cliVersion.status, cliVersion.stderr).toBe(0);
+      expect(Str.trim(cliVersion.stdout)).toBe(cliManifest.version);
+
+      const witnessHelp = runNode([witnessBin, "--help"], consumerDir);
+      expect(witnessHelp.status, witnessHelp.stderr).toBe(0);
+      expect(
+        Str.startsWith("proofseam-witness BASE HEAD")(witnessHelp.stdout)
+      ).toBe(true);
+
+      const witnessVersion = runNode([witnessBin, "--version"], consumerDir);
+      expect(witnessVersion.status, witnessVersion.stderr).toBe(0);
+      expect(Str.trim(witnessVersion.stdout)).toBe(cliManifest.version);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+      rmSync(join(CORE_DIR, "dist"), { recursive: true, force: true });
+      rmSync(join(CLI_DIR, "dist"), { recursive: true, force: true });
+    }
+  });
+});

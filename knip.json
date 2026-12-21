@@ -2,7 +2,7 @@
   "workspaces": {
     ".": {
       "project": ["tests/**/*.ts", "*.ts"],
-      "ignoreBinaries": ["lake"],
+      "ignoreBinaries": ["lake", "proofseam", "proofseam-witness"],
       "ignoreDependencies": ["@milkenjoyer/standard", "effect-oxlint"],
       "entry": ["alchemy.run.ts"]
     },

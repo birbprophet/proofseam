@@ -1,8 +1,3 @@
-import { spawnSync } from "node:child_process";
-import * as fs from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-
 import { assert, describe, it } from "@effect/vitest";
 import { USAGE, VERIFY_USAGE } from "@proofseam/cli";
 import {
@@ -16,7 +11,6 @@ import * as T from "effect/String";
 
 import * as H from "./cli-test-helpers.ts";
 
-const PKG = fileURLToPath(new URL("..", import.meta.url));
 const decAudit = H.decJson(CrateAuditSummary);
 
 describe("proofseam command routing", () => {
@@ -74,13 +68,13 @@ describe("proofseam command routing", () => {
 
   it.each([
     [["--help"], 0, `${USAGE}\n`, ""],
-    [["--version"], 0, "1.0.2\n", ""],
+    [["--version"], 0, "1.0.3\n", ""],
     [["bogus"], 1, "", null],
     [["formal", "--help"], 0, "usage: formal [--gpu]", ""],
     [["formal", "--unknown-flag"], 2, null, null],
     [["realize", "bogus"], 1, null, "realize: "],
     [["witness", "--help"], 0, "proofseam-witness BASE HEAD", ""],
-    [["witness", "--version"], 0, null, null],
+    [["witness", "--version"], 0, "1.0.3\n", ""],
     [["witness", "--bogus"], 1, null, "witness: "],
     [["witness", "--completions", "bash"], 1, null, "witness: "],
     [
@@ -110,39 +104,5 @@ describe("proofseam command routing", () => {
     });
     assert.strictEqual(r.status, 0, r.stderr);
     assert.strictEqual(decAudit(r.stdout).crates[0]?.verdict, "pass");
-  });
-
-  it("packs dist and LICENSE with a node shebang bin", () => {
-    const dist = join(PKG, "dist");
-    try {
-      const p = spawnSync("bun", ["run", "prepack"], {
-        cwd: PKG,
-        encoding: "utf8",
-        timeout: 120_000,
-      });
-      H.eq(p.status, 0, p.stderr);
-      const d = spawnSync(
-        "bun",
-        ["pm", "pack", "--dry-run", "--ignore-scripts"],
-        { cwd: PKG, encoding: "utf8", timeout: 120_000 }
-      );
-      const s = `${d.stdout}${d.stderr}`;
-      for (const f of [
-        "LICENSE",
-        "dist/index.mjs",
-        "dist/index.d.mts",
-        "dist/cli.mjs",
-        "dist/cli.d.mts",
-      ])
-        assert.isTrue(H.has({ s, sub: ` ${f}\n` }), f);
-      H.no(H.has({ s, sub: " src/" }));
-      const v = spawnSync("bun", [join(dist, "cli.mjs"), "--version"], {
-        encoding: "utf8",
-        timeout: 60_000,
-      });
-      assert.isTrue(v.status === 0 && T.trim(v.stdout) === "1.0.2", v.stderr);
-    } finally {
-      fs.rmSync(dist, { recursive: true, force: true });
-    }
   });
 });

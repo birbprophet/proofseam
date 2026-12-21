@@ -1,6 +1,6 @@
 {
   "name": "@proofseam/cli",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "CLI and stdio MCP server for Proofseam spec-drift and verification checks.",
   "homepage": "https://github.com/birbprophet/proofseam#readme",
   "bugs": {
@@ -13,7 +13,8 @@
     "directory": "packages/cli"
   },
   "bin": {
-    "proofseam": "./dist/cli.mjs"
+    "proofseam": "./dist/cli.mjs",
+    "proofseam-witness": "./dist/witness-cli.mjs"
   },
   "files": [
     "dist",
@@ -29,6 +30,10 @@
     "./cli": {
       "types": "./dist/cli.d.mts",
       "default": "./dist/cli.mjs"
+    },
+    "./witness-cli": {
+      "types": "./dist/witness-cli.d.mts",
+      "default": "./dist/witness-cli.mjs"
     }
   },
   "publishConfig": {
