@@ -18,6 +18,7 @@ import { CACHE_USAGE, executeCache } from "./cache.ts";
 import * as Ch from "./cli-check.ts";
 import * as Cmd from "./cli-commands.ts";
 import * as Sh from "./cli-shared.ts";
+import * as Env from "./env.ts";
 import * as Kv from "./known-violations.ts";
 import * as M from "./mcp.ts";
 import * as Tui from "./tui.ts";
@@ -101,6 +102,15 @@ export {
   WATCH_USAGE,
 } from "./cli-shared.ts";
 export {
+  ENV_USAGE,
+  EnvBinary,
+  EnvBinaryName,
+  EnvReport,
+  inspectEnv,
+  renderEnv,
+  shellQuote,
+} from "./env.ts";
+export {
   callMcpTool,
   handleMcpLine,
   handleMcpMessage,
@@ -142,6 +152,7 @@ Commands:
   gate anti-theater|transcript|quorum|boundary ...  validate a contract/boundary gate
   gate stateful-drift [INPUT] [--known-violations FILE]  check persisted states or bounded event traces
   cache key|put|get|verify ...               Merkle content-hash receipt cache
+  env [--cwd DIR] [--json]                   inspect pinned Lean/Cargo/kernel toolchain binaries
   mcp                                        run MCP JSON-RPC 2.0 diagnostics server on stdio
   help                                       print this help
 
@@ -160,6 +171,7 @@ const SUB_USAGES = new Map([
   ["verify", Sh.VERIFY_USAGE],
   ["gate", Sh.GATE_USAGE],
   ["cache", CACHE_USAGE],
+  ["env", Env.ENV_USAGE],
   ["mcp", Sh.MCP_USAGE],
 ]);
 const BUILTINS = new Set(["help", "--help", "-h", ...SUB_USAGES.keys()]);
@@ -216,6 +228,9 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
       Command.make("help", {}, () => put(st, { output: USAGE, exitCode: 0 })),
       Command.make("mcp", {}, () =>
         put(st, { output: Sh.MCP_USAGE, exitCode: 0 })
+      ),
+      Command.make("env", { cwd: optS("cwd"), json: boolF("json") }, (c) =>
+        Env.executeEnv(c).pipe(E.tap(tap(st)))
       ),
       Command.make("check", { ...checkFlags, tui: boolF("tui") }, runCheckCmd),
       Command.make(

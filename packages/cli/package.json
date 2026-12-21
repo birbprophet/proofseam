@@ -42,7 +42,7 @@
   },
   "scripts": {
     "compile:native": "bun run scripts/compile-native.ts",
-    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE','LICENSE')\" && vp pack"
+    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE','LICENSE')\" && vp pack && node -e \"const f=require('node:fs');f.mkdirSync('dist/skills/proofseam',{recursive:true});f.copyFileSync('../../skills/proofseam/SKILL.md','dist/skills/proofseam/SKILL.md');\""
   },
   "dependencies": {
     "@babel/parser": "catalog:",
