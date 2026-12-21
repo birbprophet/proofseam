@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::check::{KernelError, TypeChecker};
+use crate::check::{KernelError, TypeChecker, isolated};
 use crate::env::{Declaration, DeclarationHeader, Environment, RecursorRule};
 use crate::expr::{BinderInfo, Expr, ExprArena, ExprId};
 use crate::level::{LevelArena, LevelId, NameId, NameTable};
@@ -33,15 +33,33 @@ pub fn check_and_insert_inductive(
     exprs: &mut ExprArena,
     declarations: Vec<Declaration>,
 ) -> Result<()> {
-    let mut tc = TypeChecker::new(env, names, levels, exprs);
-    let block = Block::read(&mut tc, &declarations)?;
-    let mut family = block.open(&mut tc)?;
-    family.check_constructors(&mut tc, &block)?;
+    let primitive = isolated(names, levels, exprs, |names, levels, exprs| {
+        check_family(
+            &mut TypeChecker::new(env, names, levels, exprs),
+            &declarations,
+        )
+    })?;
+    for decl in declarations {
+        env.insert(decl)?;
+    }
+    if let Some(name) = primitive {
+        env.primitives.insert(name);
+    }
+    Ok(())
+}
+
+fn check_family(
+    tc: &mut TypeChecker<'_>,
+    declarations: &[Declaration],
+) -> Result<Option<&'static str>> {
+    let block = Block::read(tc, declarations)?;
+    let mut family = block.open(tc)?;
+    family.check_constructors(tc, &block)?;
     let rec = block
         .recs
         .first()
         .ok_or(InvalidInductive("missing recursors"))?;
-    let derived = family.derive(&mut tc, &block, &rec.header().level_params)?;
+    let derived = family.derive(tc, &block, &rec.header().level_params)?;
     require(
         derived.len() == block.recs.len(),
         "missing or extra recursor",
@@ -57,16 +75,13 @@ pub fn check_and_insert_inductive(
     let primitive = match block.all.as_slice() {
         [name] if name == "Nat" => Some("Nat"),
         [name] if name == "Bool" => Some("Bool"),
-        [name] if name == "Eq" && family.canonical_eq(&mut tc, &block)? => Some("Eq"),
+        [name] if name == "Eq" && family.canonical_eq(tc, &block)? => Some("Eq"),
+        [name] if name == "Iff" && family.canonical_iff(tc, &block)? => Some("Iff"),
+        [name] if name == "Nonempty" && family.canonical_nonempty(tc, &block)? => Some("Nonempty"),
         _ => None,
     };
-    for decl in declarations {
-        env.insert(decl)?;
-    }
-    if let Some(name) = primitive {
-        env.primitives.insert(name);
-    }
-    Ok(())
+    tc.finish()?;
+    Ok(primitive)
 }
 
 #[cfg(test)]
@@ -287,6 +302,25 @@ impl TypeChecker<'_> {
         self.exprs.fvar(id).ok_or(ArenaExhausted)
     }
 
+    fn binder_local(&mut self, mut domain: ExprId) -> Result<ExprId> {
+        loop {
+            let (head, args) = self.unwind_app(domain)?;
+            let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
+                break;
+            };
+            let inner = match (self.names.get(name), args.as_slice()) {
+                (Some("outParam" | "semiOutParam"), [inner])
+                | (Some("optParam" | "autoParam"), [inner, _]) => *inner,
+                _ => break,
+            };
+            if !self.is_def_eq(domain, inner)? {
+                break;
+            }
+            domain = inner;
+        }
+        self.local(domain)
+    }
+
     fn telescope(&mut self, mut ty: ExprId, arity: u32) -> Result<(Vec<ExprId>, ExprId)> {
         let mut vars = Vec::new();
         for _ in 0..arity {
@@ -295,30 +329,14 @@ impl TypeChecker<'_> {
             let Some(Expr::Forall { ty: dom, body, .. }) = self.exprs.get(ty) else {
                 return Err(InvalidInductive("truncated telescope"));
             };
-            let mut dom = dom;
-            loop {
-                let (head, args) = self.unwind_app(dom)?;
-                let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
-                    break;
-                };
-                let inner = match (self.names.get(name), args.as_slice()) {
-                    (Some("outParam" | "semiOutParam"), [inner])
-                    | (Some("optParam" | "autoParam"), [inner, _]) => *inner,
-                    _ => break,
-                };
-                if !self.is_def_eq(dom, inner)? {
-                    break;
-                }
-                dom = inner;
-            }
-            let var = self.local(dom)?;
+            let var = self.binder_local(dom)?;
             vars.push(var);
             ty = instantiate1(self.exprs, body, var)?;
         }
         Ok((vars, self.whnf(ty)?))
     }
 
-    fn bind(&mut self, vars: &[ExprId], body: ExprId, lambda: bool) -> Result<ExprId> {
+    pub(crate) fn bind(&mut self, vars: &[ExprId], body: ExprId, lambda: bool) -> Result<ExprId> {
         let mut fvars = Vec::with_capacity(vars.len());
         for &v in vars {
             let Some(Expr::FVar(f)) = self.exprs.get(v) else {
@@ -481,6 +499,55 @@ impl Family {
             && refl.result == [*a])
     }
 
+    fn canonical_iff(&self, tc: &mut TypeChecker<'_>, block: &Block<'_>) -> Result<bool> {
+        let ([], [a, b], [member]) = (
+            block.levels.as_slice(),
+            self.params.as_slice(),
+            self.members.as_slice(),
+        ) else {
+            return Ok(false);
+        };
+        let ([], [intro]) = (member.indices.as_slice(), member.cases.as_slice()) else {
+            return Ok(false);
+        };
+        let [forward, backward] = intro.fields.as_slice() else {
+            return Ok(false);
+        };
+        let zero = tc.levels.zero();
+        let prop = tc.exprs.sort(zero).ok_or(ArenaExhausted)?;
+        let left = tc.local(*a)?;
+        let right = tc.local(*b)?;
+        let left_to_right = tc.bind(&[left], *b, false)?;
+        let right_to_left = tc.bind(&[right], *a, false)?;
+        let forward = tc.infer_type(*forward)?;
+        let backward = tc.infer_type(*backward)?;
+        Ok(tc.levels.is_zero_equiv(self.level)
+            && tc.infer_type(*a)? == prop
+            && tc.infer_type(*b)? == prop
+            && tc.is_def_eq(forward, left_to_right)?
+            && tc.is_def_eq(backward, right_to_left)?)
+    }
+
+    fn canonical_nonempty(&self, tc: &mut TypeChecker<'_>, block: &Block<'_>) -> Result<bool> {
+        let ([u], [alpha], [member]) = (
+            block.levels.as_slice(),
+            self.params.as_slice(),
+            self.members.as_slice(),
+        ) else {
+            return Ok(false);
+        };
+        let ([], [intro]) = (member.indices.as_slice(), member.cases.as_slice()) else {
+            return Ok(false);
+        };
+        let [value] = intro.fields.as_slice() else {
+            return Ok(false);
+        };
+        let sort = tc.exprs.sort(*u).ok_or(ArenaExhausted)?;
+        Ok(tc.levels.is_zero_equiv(self.level)
+            && tc.infer_type(*alpha)? == sort
+            && tc.infer_type(*value)? == *alpha)
+    }
+
     fn check_primitive_shapes(&self, tc: &mut TypeChecker<'_>, block: &Block<'_>) -> Result<()> {
         for member in self.members.iter().take(block.types.len()) {
             if !matches!(member.name.as_str(), "Nat" | "Bool") {
@@ -605,7 +672,7 @@ impl Family {
         let mut ty = tc.whnf(domain)?;
         while let Some(Expr::Forall { ty: dom, body, .. }) = tc.exprs.get(ty) {
             tc.check_free(dom)?;
-            let v = tc.local(dom)?;
+            let v = tc.binder_local(dom)?;
             binders.push(v);
             let next = instantiate1(tc.exprs, body, v)?;
             ty = tc.whnf(next)?;

@@ -4,16 +4,14 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::env::{Declaration, EnvError, Environment, QuotKind, Safety};
-use crate::expr::{BinderInfo, Expr, ExprArena, ExprId, FVarId, Literal};
+use crate::expr::{BinderInfo, ConstArgsId, Expr, ExprArena, ExprId, FVarId, LitId, Literal};
 use crate::level::{LevelArena, LevelId, NameId, NameTable};
 use crate::policy::PolicyError;
 use crate::subst::{
-    LocalContext, SubstError, abstract_fvars, abstract1, check_expr_level_params,
-    instantiate_level_params, instantiate_rev, instantiate1,
+    LocalContext, SubstError, abstract_fvars, check_expr_level_params, instantiate_level_params,
+    instantiate_rev,
 };
-
-pub const DEFAULT_MAX_STEPS: u32 = 1_000_000;
-pub const DEFAULT_MAX_DEPTH: u32 = 512;
+use crate::table::{Cache, pair_key};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum KernelError {
@@ -64,6 +62,10 @@ pub enum KernelError {
     InvalidQuot {
         decl: String,
     },
+    InvalidStandardAxiom {
+        decl: String,
+    },
+    NatLimitExceeded,
     StepLimitExceeded,
     DepthLimitExceeded,
     ArenaExhausted,
@@ -81,7 +83,10 @@ impl From<EnvError> for KernelError {
 
 impl From<SubstError> for KernelError {
     fn from(value: SubstError) -> Self {
-        Self::Subst(value)
+        match value {
+            SubstError::WorkLimitExceeded => Self::StepLimitExceeded,
+            other => Self::Subst(other),
+        }
     }
 }
 
@@ -134,6 +139,10 @@ impl fmt::Display for KernelError {
             }
             Self::InvalidInductive(reason) => write!(f, "invalid inductive block: {reason}"),
             Self::InvalidQuot { decl } => write!(f, "invalid quotient declaration: {decl}"),
+            Self::InvalidStandardAxiom { decl } => {
+                write!(f, "standard axiom does not have its canonical type: {decl}")
+            }
+            Self::NatLimitExceeded => f.write_str("natural number size limit exceeded"),
             Self::StepLimitExceeded => f.write_str("kernel reduction step limit exceeded"),
             Self::DepthLimitExceeded => f.write_str("kernel recursion depth limit exceeded"),
             Self::ArenaExhausted => f.write_str("arena capacity exhausted"),
@@ -151,16 +160,28 @@ pub struct TypeChecker<'a> {
     pub(crate) exprs: &'a mut ExprArena,
     pub(crate) lctx: LocalContext,
     pub(crate) pending: BTreeMap<String, crate::env::DeclarationHeader>,
-    pub(crate) whnf_cache: BTreeMap<ExprId, ExprId>,
-    pub(crate) infer_cache: BTreeMap<ExprId, ExprId>,
-    pub(crate) eq_cache: BTreeSet<(ExprId, ExprId)>,
+    pub(crate) whnf_cache: Cache,
+    pub(crate) core_cache: Cache,
+    pub(crate) cheap_cache: Cache,
+    checked_types: Cache,
+    inferred_types: Cache,
+    pub(crate) equal: Cache,
+    pub(crate) unequal: Cache,
+    pub(crate) instances: Cache,
+    decl_index: Cache,
+    decls: Vec<Option<&'a Declaration>>,
     buffers: Vec<Vec<ExprId>>,
-    pub(crate) rec_instances: BTreeMap<(NameId, crate::expr::ConstArgsId, ExprId), ExprId>,
     pub(crate) checking_decl: bool,
-    pub(crate) steps: u32,
-    pub(crate) max_steps: u32,
+    pub(crate) steps: u64,
+    pub(crate) max_steps: u64,
     pub(crate) depth: u32,
     pub(crate) max_depth: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Mode {
+    Check,
+    Infer,
 }
 
 impl<'a> TypeChecker<'a> {
@@ -171,25 +192,9 @@ impl<'a> TypeChecker<'a> {
         levels: &'a mut LevelArena,
         exprs: &'a mut ExprArena,
     ) -> Self {
-        Self::with_limits(
-            env,
-            names,
-            levels,
-            exprs,
-            DEFAULT_MAX_STEPS,
-            DEFAULT_MAX_DEPTH,
-        )
-    }
-
-    #[must_use]
-    pub const fn with_limits(
-        env: &'a Environment,
-        names: &'a mut NameTable,
-        levels: &'a mut LevelArena,
-        exprs: &'a mut ExprArena,
-        max_steps: u32,
-        max_depth: u32,
-    ) -> Self {
+        let limits = env.limits();
+        levels.refuel(limits.max_steps);
+        exprs.refuel(limits.max_steps);
         Self {
             env,
             names,
@@ -197,16 +202,22 @@ impl<'a> TypeChecker<'a> {
             exprs,
             lctx: LocalContext::new(),
             pending: BTreeMap::new(),
-            whnf_cache: BTreeMap::new(),
-            infer_cache: BTreeMap::new(),
-            eq_cache: BTreeSet::new(),
+            whnf_cache: Cache::new(),
+            core_cache: Cache::new(),
+            cheap_cache: Cache::new(),
+            checked_types: Cache::new(),
+            inferred_types: Cache::new(),
+            equal: Cache::new(),
+            unequal: Cache::new(),
+            instances: Cache::new(),
+            decl_index: Cache::new(),
+            decls: Vec::new(),
             buffers: Vec::new(),
-            rec_instances: BTreeMap::new(),
             checking_decl: false,
             steps: 0,
-            max_steps,
+            max_steps: limits.max_steps,
             depth: 0,
-            max_depth,
+            max_depth: limits.max_depth,
         }
     }
 
@@ -215,7 +226,18 @@ impl<'a> TypeChecker<'a> {
         &self.lctx
     }
 
-    pub const fn lctx_mut(&mut self) -> &mut LocalContext {
+    pub fn lctx_mut(&mut self) -> &mut LocalContext {
+        for cache in [
+            &mut self.whnf_cache,
+            &mut self.core_cache,
+            &mut self.cheap_cache,
+            &mut self.checked_types,
+            &mut self.inferred_types,
+            &mut self.equal,
+            &mut self.unequal,
+        ] {
+            cache.clear();
+        }
         &mut self.lctx
     }
 
@@ -233,10 +255,14 @@ impl<'a> TypeChecker<'a> {
     }
 
     pub(crate) const fn tick(&mut self) -> Result<(), KernelError> {
-        if self.steps >= self.max_steps {
+        self.spend(1)
+    }
+
+    pub(crate) const fn spend(&mut self, cost: u64) -> Result<(), KernelError> {
+        self.steps = self.steps.saturating_add(cost);
+        if self.steps > self.max_steps || self.levels.exhausted() {
             return Err(KernelError::StepLimitExceeded);
         }
-        self.steps = self.steps.saturating_add(1);
         Ok(())
     }
 
@@ -252,26 +278,86 @@ impl<'a> TypeChecker<'a> {
         self.depth = self.depth.saturating_sub(1);
     }
 
+    pub(crate) fn decl(&mut self, name: NameId) -> Option<&'a Declaration> {
+        let key = u64::from(name.0);
+        if let Some(idx) = self.decl_index.get(key) {
+            return self.decls.get(usize::try_from(idx).ok()?).copied()?;
+        }
+        let found = self.names.get(name).and_then(|name| self.env.get(name));
+        if let Ok(idx) = u32::try_from(self.decls.len()) {
+            self.decls.push(found);
+            self.decl_index.insert(key, idx);
+        }
+        found
+    }
+
+    pub(crate) fn is_name(&self, name: NameId, expected: &str) -> bool {
+        self.names.get(name) == Some(expected)
+    }
+
+    pub(crate) fn instantiate_params(
+        &mut self,
+        expr: ExprId,
+        params: &[String],
+        levels: ConstArgsId,
+    ) -> Result<ExprId, KernelError> {
+        if params.is_empty() || !self.exprs.may_have_level_param(expr) {
+            return Ok(expr);
+        }
+        let key = pair_key(expr.0, levels.0);
+        if let Some(known) = self.instances.get(key) {
+            return Ok(ExprId(known));
+        }
+        let args = self
+            .exprs
+            .get_levels(levels)
+            .ok_or(KernelError::InvalidExpr)?
+            .to_vec();
+        let mut ids = Vec::with_capacity(params.len());
+        for param in params {
+            ids.push(
+                self.names
+                    .intern(param)
+                    .ok_or(KernelError::ArenaExhausted)?,
+            );
+        }
+        let value = instantiate_level_params(self.levels, self.exprs, expr, &ids, &args)?;
+        self.instances.insert(key, value.0);
+        Ok(value)
+    }
+
     pub fn infer_type(&mut self, expr: ExprId) -> Result<ExprId, KernelError> {
-        if !self.exprs.has_fvar(expr)
-            && let Some(&cached) = self.infer_cache.get(&expr)
+        self.infer(expr, Mode::Check)
+    }
+
+    pub(crate) fn infer_only(&mut self, expr: ExprId) -> Result<ExprId, KernelError> {
+        self.infer(expr, Mode::Infer)
+    }
+
+    pub(crate) fn infer(&mut self, expr: ExprId, mode: Mode) -> Result<ExprId, KernelError> {
+        let key = u64::from(expr.0);
+        if let Some(known) = self.checked_types.get(key) {
+            return Ok(ExprId(known));
+        }
+        if mode == Mode::Infer
+            && let Some(known) = self.inferred_types.get(key)
         {
-            return Ok(cached);
+            return Ok(ExprId(known));
         }
         self.enter_depth()?;
-        let res = self.infer_type_core(expr);
+        let result = self.infer_core(expr, mode);
         self.leave_depth();
-        let ty = res?;
-        if !self.exprs.has_fvar(expr) && !self.exprs.has_fvar(ty) {
-            self.infer_cache.insert(expr, ty);
+        let ty = result?;
+        match mode {
+            Mode::Check => self.checked_types.insert(key, ty.0),
+            Mode::Infer => self.inferred_types.insert(key, ty.0),
         }
         Ok(ty)
     }
 
-    fn infer_type_core(&mut self, expr: ExprId) -> Result<ExprId, KernelError> {
+    fn infer_core(&mut self, expr: ExprId, mode: Mode) -> Result<ExprId, KernelError> {
         self.tick()?;
-        let node = self.exprs.get(expr).ok_or(KernelError::InvalidExpr)?;
-        match node {
+        match self.exprs.get(expr).ok_or(KernelError::InvalidExpr)? {
             Expr::BVar(idx) => Err(KernelError::LooseBVar { idx }),
             Expr::FVar(fvar) => self
                 .lctx
@@ -283,10 +369,12 @@ impl<'a> TypeChecker<'a> {
                 self.exprs.sort(next).ok_or(KernelError::ArenaExhausted)
             }
             Expr::Const { name, levels } => self.infer_const(name, levels),
-            Expr::App { fn_expr, arg_expr } => self.infer_app(fn_expr, arg_expr),
-            Expr::Lam { .. } => self.infer_lam(expr),
-            Expr::Forall { .. } => self.infer_forall(expr),
-            Expr::Let { .. } => self.infer_let(expr),
+            Expr::App { .. } => {
+                self.with_app(expr, |tc, head, args| tc.infer_app(head, args, mode))
+            }
+            Expr::Lam { .. } => self.infer_lam(expr, mode),
+            Expr::Forall { .. } => self.infer_forall(expr, mode),
+            Expr::Let { .. } => self.infer_let(expr, mode),
             Expr::Lit(Literal::Nat(_)) => {
                 if !self.env.primitives.contains("Nat") {
                     return Err(KernelError::UnknownConst {
@@ -295,278 +383,237 @@ impl<'a> TypeChecker<'a> {
                 }
                 self.mk_const_expr("Nat", &[])
             }
-            Expr::Lit(Literal::Str(id)) => {
-                if !matches!(self.env.get("String"), Some(Declaration::Inductive { .. })) {
-                    return Err(KernelError::UnknownConst {
-                        name: String::from("String"),
-                    });
-                }
-                let expected = self.mk_const_expr("String", &[])?;
-                let expanded = self.expand_str_lit(id)?;
-                let actual = self.infer_type(expanded)?;
-                if !self.is_def_eq(expected, actual)? {
-                    return Err(KernelError::TypeMismatch { expected, actual });
-                }
-                Ok(expected)
-            }
+            Expr::Lit(Literal::Str(id)) => self.infer_str(id, mode),
             Expr::Proj {
                 type_name,
                 idx,
                 struct_expr,
-            } => self.infer_proj(type_name, idx, struct_expr),
-            Expr::MData { expr: inner } => self.infer_type(inner),
+            } => self.infer_proj(type_name, idx, struct_expr, mode),
+            Expr::MData { expr: inner } => self.infer(inner, mode),
         }
     }
 
-    fn infer_const(
-        &mut self,
-        name: NameId,
-        levels: crate::expr::ConstArgsId,
-    ) -> Result<ExprId, KernelError> {
+    fn infer_str(&mut self, id: LitId, mode: Mode) -> Result<ExprId, KernelError> {
+        if !matches!(self.env.get("String"), Some(Declaration::Inductive { .. })) {
+            return Err(KernelError::UnknownConst {
+                name: String::from("String"),
+            });
+        }
+        let expected = self.mk_const_expr("String", &[])?;
+        if mode == Mode::Check {
+            let expanded = self.expand_str_lit(id)?;
+            let actual = self.infer_type(expanded)?;
+            if !self.is_def_eq(expected, actual)? {
+                return Err(KernelError::TypeMismatch { expected, actual });
+            }
+        }
+        Ok(expected)
+    }
+
+    fn infer_const(&mut self, name: NameId, levels: ConstArgsId) -> Result<ExprId, KernelError> {
+        let env_header = self.decl(name).map(Declaration::header);
         let name_str = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
-        let header = self
-            .env
-            .get(name_str)
-            .map(Declaration::header)
-            .or_else(|| self.pending.get(name_str))
-            .ok_or_else(|| KernelError::UnknownConst {
-                name: String::from(name_str),
-            })?;
-        let lvl_args = self
+        let pending;
+        let header =
+            if let Some(header) = env_header {
+                header
+            } else {
+                pending = self.pending.get(name_str).cloned().ok_or_else(|| {
+                    KernelError::UnknownConst {
+                        name: String::from(name_str),
+                    }
+                })?;
+                &pending
+            };
+        let got = self
             .exprs
             .get_levels(levels)
             .ok_or(KernelError::InvalidExpr)?
-            .to_vec();
-        if lvl_args.len() != header.level_params.len() {
+            .len();
+        if got != header.level_params.len() {
             return Err(KernelError::LevelParamCountMismatch {
                 name: header.name.clone(),
                 expected: header.level_params.len(),
-                got: lvl_args.len(),
+                got,
             });
         }
-        let mut param_ids = Vec::with_capacity(header.level_params.len());
-        for param in &header.level_params {
-            param_ids.push(
-                self.names
-                    .intern(param)
-                    .ok_or(KernelError::ArenaExhausted)?,
-            );
-        }
-        Ok(instantiate_level_params(
-            self.levels,
-            self.exprs,
-            header.ty,
-            &param_ids,
-            &lvl_args,
-        )?)
+        self.instantiate_params(header.ty, &header.level_params, levels)
     }
 
-    fn infer_app(&mut self, fn_expr: ExprId, arg_expr: ExprId) -> Result<ExprId, KernelError> {
-        let fn_ty = self.infer_type(fn_expr)?;
-        let fn_ty_whnf = self.whnf(fn_ty)?;
-        let Expr::Forall {
-            ty: dom_ty,
-            body: cod_body,
-            ..
-        } = self.exprs.get(fn_ty_whnf).ok_or(KernelError::InvalidExpr)?
-        else {
-            return Err(KernelError::ExpectedFunction { expr: fn_expr });
-        };
-        let arg_ty = self.infer_type(arg_expr)?;
-        if !self.is_def_eq(arg_ty, dom_ty)? {
-            return Err(KernelError::TypeMismatch {
-                expected: dom_ty,
-                actual: arg_ty,
-            });
+    fn infer_app(
+        &mut self,
+        head: ExprId,
+        args: &[ExprId],
+        mode: Mode,
+    ) -> Result<ExprId, KernelError> {
+        let mut fn_ty = self.infer(head, mode)?;
+        let mut base = 0_usize;
+        for (pos, &arg) in args.iter().enumerate() {
+            let Some((dom, body)) = self.next_binder(fn_ty, args, &mut base, pos)? else {
+                return Err(KernelError::ExpectedFunction { expr: head });
+            };
+            if mode == Mode::Check {
+                let expected = self.apply_range(dom, args, base, pos)?;
+                let actual = self.infer_type(arg)?;
+                if !self.is_def_eq(actual, expected)? {
+                    return Err(KernelError::TypeMismatch { expected, actual });
+                }
+            }
+            fn_ty = body;
         }
-        Ok(instantiate1(self.exprs, cod_body, arg_expr)?)
+        self.apply_range(fn_ty, args, base, args.len())
     }
 
-    fn infer_lam(&mut self, expr: ExprId) -> Result<ExprId, KernelError> {
-        let saved_len = self.lctx.len();
+    fn apply_range(
+        &mut self,
+        body: ExprId,
+        args: &[ExprId],
+        base: usize,
+        end: usize,
+    ) -> Result<ExprId, KernelError> {
+        let applied = args.get(base..end).ok_or(KernelError::InvalidExpr)?;
+        Ok(instantiate_rev(self.exprs, body, applied)?)
+    }
+
+    fn next_binder(
+        &mut self,
+        ty: ExprId,
+        args: &[ExprId],
+        base: &mut usize,
+        pos: usize,
+    ) -> Result<Option<(ExprId, ExprId)>, KernelError> {
+        if let Some(Expr::Forall { ty, body, .. }) = self.exprs.get(ty) {
+            return Ok(Some((ty, body)));
+        }
+        let instance = self.apply_range(ty, args, *base, pos)?;
+        let pi = self.whnf(instance)?;
+        *base = pos;
+        Ok(match self.exprs.get(pi) {
+            Some(Expr::Forall { ty, body, .. }) => Some((ty, body)),
+            _ => None,
+        })
+    }
+
+    fn open_binder(
+        &mut self,
+        name: NameId,
+        ty: ExprId,
+        vars: &mut Vec<ExprId>,
+    ) -> Result<FVarId, KernelError> {
+        let fvar = self
+            .lctx
+            .push_cdecl(name, ty, BinderInfo::Default)
+            .ok_or(KernelError::ArenaExhausted)?;
+        vars.push(self.exprs.fvar(fvar).ok_or(KernelError::ArenaExhausted)?);
+        Ok(fvar)
+    }
+
+    pub(crate) fn scoped<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, KernelError>,
+    ) -> Result<T, KernelError> {
+        let saved = self.lctx.len();
+        let result = f(self);
+        self.lctx.truncate(saved);
+        result
+    }
+
+    fn infer_lam(&mut self, expr: ExprId, mode: Mode) -> Result<ExprId, KernelError> {
         let mut fvars: Vec<FVarId> = Vec::new();
-        let mut fvar_exprs: Vec<ExprId> = Vec::new();
+        let mut vars: Vec<ExprId> = Vec::new();
         let mut binders: Vec<(NameId, ExprId, BinderInfo)> = Vec::new();
-        let mut cur = expr;
-        let body_ty_res = loop {
-            match self.exprs.get(cur).ok_or(KernelError::InvalidExpr)? {
-                Expr::Lam {
-                    name,
-                    ty,
-                    body,
-                    binder_info,
-                } => {
-                    let ty_inst = match instantiate_rev(self.exprs, ty, &fvar_exprs) {
-                        Ok(id) => id,
-                        Err(err) => break Err(KernelError::Subst(err)),
-                    };
-                    if let Err(err) = self.ensure_sort_of(ty_inst) {
-                        break Err(err);
-                    }
-                    let Some(fvar) = self.lctx.push_cdecl(name, ty_inst, binder_info) else {
-                        break Err(KernelError::ArenaExhausted);
-                    };
-                    let Some(fvar_expr) = self.exprs.fvar(fvar) else {
-                        break Err(KernelError::ArenaExhausted);
-                    };
-                    fvars.push(fvar);
-                    fvar_exprs.push(fvar_expr);
-                    binders.push((name, ty_inst, binder_info));
-                    cur = body;
-                }
-                Expr::MData { expr: inner } => cur = inner,
-                _ => {
-                    let body_inst = match instantiate_rev(self.exprs, cur, &fvar_exprs) {
-                        Ok(id) => id,
-                        Err(err) => break Err(KernelError::Subst(err)),
-                    };
-                    break self.infer_type(body_inst);
-                }
-            }
-        };
-        self.lctx.truncate(saved_len);
-        let body_ty = body_ty_res?;
-        let mut acc = abstract_fvars(self.exprs, body_ty, &fvars)?;
-        let mut idx = binders.len();
-        while idx > 0 {
-            idx = idx.saturating_sub(1);
-            let &(name, ty_inst, binder_info) = binders.get(idx).ok_or(KernelError::InvalidExpr)?;
-            let prefix_fvars = fvars.get(..idx).unwrap_or(&[]);
-            let dom = abstract_fvars(self.exprs, ty_inst, prefix_fvars)?;
-            acc = self
-                .exprs
-                .forall(name, dom, acc, binder_info)
-                .ok_or(KernelError::ArenaExhausted)?;
-        }
-        Ok(acc)
-    }
-
-    fn infer_forall(&mut self, expr: ExprId) -> Result<ExprId, KernelError> {
-        let saved_len = self.lctx.len();
-        let mut dom_levels: Vec<LevelId> = Vec::new();
-        let mut fvar_exprs: Vec<ExprId> = Vec::new();
-        let mut cur = expr;
-        let body_level_res = loop {
-            match self.exprs.get(cur).ok_or(KernelError::InvalidExpr)? {
-                Expr::Forall {
-                    name,
-                    ty,
-                    body,
-                    binder_info,
-                } => {
-                    let ty_inst = match instantiate_rev(self.exprs, ty, &fvar_exprs) {
-                        Ok(id) => id,
-                        Err(err) => break Err(KernelError::Subst(err)),
-                    };
-                    let u = match self.ensure_sort_of(ty_inst) {
-                        Ok(lvl) => lvl,
-                        Err(err) => break Err(err),
-                    };
-                    dom_levels.push(u);
-                    let Some(fvar) = self.lctx.push_cdecl(name, ty_inst, binder_info) else {
-                        break Err(KernelError::ArenaExhausted);
-                    };
-                    let Some(fvar_expr) = self.exprs.fvar(fvar) else {
-                        break Err(KernelError::ArenaExhausted);
-                    };
-                    fvar_exprs.push(fvar_expr);
-                    cur = body;
-                }
-                Expr::MData { expr: inner } => cur = inner,
-                _ => {
-                    let body_inst = match instantiate_rev(self.exprs, cur, &fvar_exprs) {
-                        Ok(id) => id,
-                        Err(err) => break Err(KernelError::Subst(err)),
-                    };
-                    break self.ensure_sort_of(body_inst);
-                }
-            }
-        };
-        self.lctx.truncate(saved_len);
-        let mut result_level = body_level_res?;
-        for &u in dom_levels.iter().rev() {
-            result_level = self
-                .levels
-                .mk_imax(u, result_level)
-                .ok_or(KernelError::ArenaExhausted)?;
-        }
-        self.exprs
-            .sort(result_level)
-            .ok_or(KernelError::ArenaExhausted)
-    }
-
-    fn infer_let(&mut self, expr: ExprId) -> Result<ExprId, KernelError> {
-        let saved_len = self.lctx.len();
-        let mut fvars: Vec<FVarId> = Vec::new();
-        let mut fvar_exprs: Vec<ExprId> = Vec::new();
-        let mut vals: Vec<ExprId> = Vec::new();
-        let mut cur = expr;
-        let body_ty_res = loop {
-            match self.exprs.get(cur).ok_or(KernelError::InvalidExpr)? {
-                Expr::Let {
-                    name,
-                    ty,
-                    val,
-                    body,
-                    non_dep,
-                } => {
-                    let ty_inst = match instantiate_rev(self.exprs, ty, &fvar_exprs) {
-                        Ok(id) => id,
-                        Err(err) => break Err(KernelError::Subst(err)),
-                    };
-                    if let Err(err) = self.ensure_sort_of(ty_inst) {
-                        break Err(err);
-                    }
-                    let val_inst = match instantiate_rev(self.exprs, val, &fvar_exprs) {
-                        Ok(id) => id,
-                        Err(err) => break Err(KernelError::Subst(err)),
-                    };
-                    let val_ty = match self.infer_type(val_inst) {
-                        Ok(id) => id,
-                        Err(err) => break Err(err),
-                    };
-                    match self.is_def_eq(val_ty, ty_inst) {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            break Err(KernelError::TypeMismatch {
-                                expected: ty_inst,
-                                actual: val_ty,
-                            });
+        let body_ty = self.scoped(|tc| {
+            let mut cur = expr;
+            loop {
+                match tc.exprs.get(cur).ok_or(KernelError::InvalidExpr)? {
+                    Expr::Lam {
+                        name,
+                        ty,
+                        body,
+                        binder_info,
+                    } => {
+                        let dom = instantiate_rev(tc.exprs, ty, &vars)?;
+                        if mode == Mode::Check {
+                            tc.ensure_sort_of(dom)?;
                         }
-                        Err(err) => break Err(err),
+                        fvars.push(tc.open_binder(name, dom, &mut vars)?);
+                        binders.push((name, ty, binder_info));
+                        cur = body;
                     }
-                    let Some(fvar) = self.lctx.push_ldecl(name, ty_inst, val_inst, non_dep) else {
-                        break Err(KernelError::ArenaExhausted);
-                    };
-                    let Some(fvar_expr) = self.exprs.fvar(fvar) else {
-                        break Err(KernelError::ArenaExhausted);
-                    };
-                    fvars.push(fvar);
-                    fvar_exprs.push(fvar_expr);
-                    vals.push(val_inst);
-                    cur = body;
-                }
-                Expr::MData { expr: inner } => cur = inner,
-                _ => {
-                    let body_inst = match instantiate_rev(self.exprs, cur, &fvar_exprs) {
-                        Ok(id) => id,
-                        Err(err) => break Err(KernelError::Subst(err)),
-                    };
-                    break self.infer_type(body_inst);
+                    Expr::MData { expr: inner } => cur = inner,
+                    _ => {
+                        let body = instantiate_rev(tc.exprs, cur, &vars)?;
+                        return tc.infer(body, mode);
+                    }
                 }
             }
-        };
-        self.lctx.truncate(saved_len);
-        let mut acc = body_ty_res?;
-        let mut idx = fvars.len();
-        while idx > 0 {
-            idx = idx.saturating_sub(1);
-            let fvar = *fvars.get(idx).ok_or(KernelError::InvalidExpr)?;
-            let val = *vals.get(idx).ok_or(KernelError::InvalidExpr)?;
-            let abstracted = abstract1(self.exprs, acc, fvar)?;
-            acc = instantiate1(self.exprs, abstracted, val)?;
+        })?;
+        let mut result = abstract_fvars(self.exprs, body_ty, &fvars)?;
+        for &(name, dom, binder_info) in binders.iter().rev() {
+            result = self
+                .exprs
+                .forall(name, dom, result, binder_info)
+                .ok_or(KernelError::ArenaExhausted)?;
         }
-        Ok(acc)
+        Ok(result)
+    }
+
+    fn infer_forall(&mut self, expr: ExprId, mode: Mode) -> Result<ExprId, KernelError> {
+        let mut domains: Vec<LevelId> = Vec::new();
+        let mut result = self.scoped(|tc| {
+            let mut vars: Vec<ExprId> = Vec::new();
+            let mut cur = expr;
+            loop {
+                match tc.exprs.get(cur).ok_or(KernelError::InvalidExpr)? {
+                    Expr::Forall { name, ty, body, .. } => {
+                        let dom = instantiate_rev(tc.exprs, ty, &vars)?;
+                        domains.push(tc.sort_of(dom, mode)?);
+                        tc.open_binder(name, dom, &mut vars)?;
+                        cur = body;
+                    }
+                    Expr::MData { expr: inner } => cur = inner,
+                    _ => {
+                        let body = instantiate_rev(tc.exprs, cur, &vars)?;
+                        return tc.sort_of(body, mode);
+                    }
+                }
+            }
+        })?;
+        for &domain in domains.iter().rev() {
+            result = self
+                .levels
+                .mk_imax(domain, result)
+                .ok_or(KernelError::ArenaExhausted)?;
+        }
+        self.exprs.sort(result).ok_or(KernelError::ArenaExhausted)
+    }
+
+    fn infer_let(&mut self, expr: ExprId, mode: Mode) -> Result<ExprId, KernelError> {
+        self.with_buffer(|tc, values| {
+            let mut cur = expr;
+            loop {
+                match tc.exprs.get(cur).ok_or(KernelError::InvalidExpr)? {
+                    Expr::Let { ty, val, body, .. } => {
+                        let value = instantiate_rev(tc.exprs, val, values)?;
+                        if mode == Mode::Check {
+                            let expected = instantiate_rev(tc.exprs, ty, values)?;
+                            tc.ensure_sort_of(expected)?;
+                            let actual = tc.infer_type(value)?;
+                            if !tc.is_def_eq(actual, expected)? {
+                                return Err(KernelError::TypeMismatch { expected, actual });
+                            }
+                        }
+                        values.push(value);
+                        cur = body;
+                    }
+                    Expr::MData { expr: inner } => cur = inner,
+                    _ => {
+                        let body = instantiate_rev(tc.exprs, cur, values)?;
+                        return tc.infer(body, mode);
+                    }
+                }
+            }
+        })
     }
 
     pub(crate) fn infer_proj(
@@ -574,156 +621,137 @@ impl<'a> TypeChecker<'a> {
         type_name: NameId,
         idx: u32,
         struct_expr: ExprId,
+        mode: Mode,
     ) -> Result<ExprId, KernelError> {
-        let type_str = String::from(self.names.get(type_name).ok_or(KernelError::InvalidExpr)?);
-        let struct_ty = self.infer_type(struct_expr)?;
-        let struct_ty_whnf = self.whnf(struct_ty)?;
-        let (ctor_ty, ind_args) = self.resolve_proj_ctor_ty(&type_str, idx, struct_ty_whnf)?;
-        let mut cur_ty = self.apply_proj_params(ctor_ty, &ind_args, &type_str, idx)?;
-        let struct_is_prop = self.is_prop(struct_ty_whnf)?;
-        for field_idx in 0..idx {
-            cur_ty = self.whnf(cur_ty)?;
-            let Expr::Forall {
-                ty: field_ty, body, ..
-            } = self.exprs.get(cur_ty).ok_or(KernelError::InvalidExpr)?
-            else {
-                return Err(KernelError::InvalidProjection {
-                    type_name: type_str,
-                    idx,
-                });
+        let struct_ty = self.infer(struct_expr, mode)?;
+        let struct_ty = self.whnf(struct_ty)?;
+        let guarded = mode == Mode::Check && self.is_prop(struct_ty)?;
+        self.projection_type(type_name, idx, struct_expr, struct_ty, guarded)
+    }
+
+    pub(crate) fn guard_projection(
+        &mut self,
+        type_name: NameId,
+        idx: u32,
+        struct_expr: ExprId,
+    ) -> Result<(), KernelError> {
+        let Some(Declaration::Inductive { header, .. }) = self.decl(type_name) else {
+            return Ok(());
+        };
+        let mut sort = header.ty;
+        while let Some(Expr::Forall { body: next, .. } | Expr::MData { expr: next }) =
+            self.exprs.get(sort)
+        {
+            sort = next;
+        }
+        if matches!(self.exprs.get(sort), Some(Expr::Sort(level)) if self.levels.is_nonzero(level))
+        {
+            return Ok(());
+        }
+        let struct_ty = self.infer_only(struct_expr)?;
+        let struct_ty = self.whnf(struct_ty)?;
+        if self.is_prop(struct_ty)? {
+            self.projection_type(type_name, idx, struct_expr, struct_ty, true)?;
+        }
+        Ok(())
+    }
+
+    fn projection_type(
+        &mut self,
+        type_name: NameId,
+        idx: u32,
+        struct_expr: ExprId,
+        struct_ty: ExprId,
+        guarded: bool,
+    ) -> Result<ExprId, KernelError> {
+        let (mut ty, mut args) = self.projection_telescope(type_name, idx, struct_ty)?;
+        let mut fields = 0..=idx;
+        let params = args.len();
+        let mut base = 0_usize;
+        let mut pos = 0_usize;
+        loop {
+            let Some((dom, body)) = self.next_binder(ty, &args, &mut base, pos)? else {
+                return Err(self.invalid_projection(type_name, idx));
             };
-            if self.exprs.has_loose_bvar(body, 0) {
-                if struct_is_prop && !self.is_prop(field_ty)? {
-                    return Err(KernelError::InvalidProjection {
-                        type_name: type_str,
-                        idx,
-                    });
+            if pos >= params {
+                let field = fields.next().ok_or(KernelError::InvalidExpr)?;
+                if field == idx || (guarded && self.exprs.has_loose_bvar(body, 0)) {
+                    let dom = self.apply_range(dom, &args, base, pos)?;
+                    if guarded && !self.is_prop(dom)? {
+                        return Err(self.invalid_projection(type_name, idx));
+                    }
+                    if field == idx {
+                        return Ok(dom);
+                    }
                 }
-                let prev_proj = self
-                    .exprs
-                    .proj(type_name, field_idx, struct_expr)
-                    .ok_or(KernelError::ArenaExhausted)?;
-                cur_ty = instantiate1(self.exprs, body, prev_proj)?;
-            } else {
-                cur_ty = instantiate1(self.exprs, body, struct_expr)?;
+                args.push(
+                    self.exprs
+                        .proj(type_name, field, struct_expr)
+                        .ok_or(KernelError::ArenaExhausted)?,
+                );
             }
+            ty = body;
+            pos = pos.saturating_add(1);
         }
-        cur_ty = self.whnf(cur_ty)?;
-        let Expr::Forall { ty: target_ty, .. } =
-            self.exprs.get(cur_ty).ok_or(KernelError::InvalidExpr)?
-        else {
-            return Err(KernelError::InvalidProjection {
-                type_name: type_str,
-                idx,
-            });
-        };
-        if struct_is_prop && !self.is_prop(target_ty)? {
-            return Err(KernelError::InvalidProjection {
-                type_name: type_str,
-                idx,
-            });
-        }
-        Ok(target_ty)
     }
 
-    fn resolve_proj_ctor_ty(
-        &mut self,
-        type_str: &str,
-        idx: u32,
-        struct_ty_whnf: ExprId,
-    ) -> Result<(ExprId, Vec<ExprId>), KernelError> {
-        let invalid = || KernelError::InvalidProjection {
-            type_name: String::from(type_str),
+    fn invalid_projection(&self, type_name: NameId, idx: u32) -> KernelError {
+        KernelError::InvalidProjection {
+            type_name: String::from(self.names.get(type_name).unwrap_or_default()),
             idx,
-        };
-        let (ind_head, ind_args) = self.unwind_app(struct_ty_whnf)?;
-        let Expr::Const {
-            name: ind_name,
-            levels: ind_levels_id,
-        } = self.exprs.get(ind_head).ok_or(KernelError::InvalidExpr)?
-        else {
-            return Err(invalid());
-        };
-        if self.names.get(ind_name) != Some(type_str) {
-            return Err(invalid());
         }
-        let Some(Declaration::Inductive {
-            num_params,
-            num_indices,
-            ctors,
-            ..
-        }) = self.env.get(type_str)
-        else {
-            return Err(invalid());
-        };
-        let num_params_usize =
-            usize::try_from(*num_params).map_err(|_| KernelError::InvalidExpr)?;
-        if *num_indices != 0 || ctors.len() != 1 || ind_args.len() != num_params_usize {
-            return Err(invalid());
-        }
-        let ctor_name = ctors.first().ok_or_else(invalid)?;
-        let Some(Declaration::Constructor {
-            header: ctor_header,
-            num_fields,
-            ..
-        }) = self.env.get(ctor_name.as_str())
-        else {
-            return Err(invalid());
-        };
-        if idx >= *num_fields {
-            return Err(invalid());
-        }
-        let ind_levels = self
-            .exprs
-            .get_levels(ind_levels_id)
-            .ok_or(KernelError::InvalidExpr)?
-            .to_vec();
-        if ind_levels.len() != ctor_header.level_params.len() {
-            return Err(invalid());
-        }
-        let mut param_ids = Vec::with_capacity(ctor_header.level_params.len());
-        for p in &ctor_header.level_params {
-            param_ids.push(self.names.intern(p).ok_or(KernelError::ArenaExhausted)?);
-        }
-        let ctor_ty = instantiate_level_params(
-            self.levels,
-            self.exprs,
-            ctor_header.ty,
-            &param_ids,
-            &ind_levels,
-        )?;
-        Ok((ctor_ty, ind_args))
     }
 
-    fn apply_proj_params(
+    fn projection_telescope(
         &mut self,
-        mut ctor_ty: ExprId,
-        ind_args: &[ExprId],
-        type_str: &str,
+        type_name: NameId,
         idx: u32,
-    ) -> Result<ExprId, KernelError> {
-        for &param_arg in ind_args {
-            ctor_ty = self.whnf(ctor_ty)?;
-            let Expr::Forall { body, .. } =
-                self.exprs.get(ctor_ty).ok_or(KernelError::InvalidExpr)?
-            else {
-                return Err(KernelError::InvalidProjection {
-                    type_name: String::from(type_str),
-                    idx,
-                });
-            };
-            ctor_ty = instantiate1(self.exprs, body, param_arg)?;
+        struct_ty: ExprId,
+    ) -> Result<(ExprId, Vec<ExprId>), KernelError> {
+        let (head, args) = self.unwind_app(struct_ty)?;
+        if let Some(Expr::Const { name, levels }) = self.exprs.get(head)
+            && name == type_name
+            && let Some(Declaration::Inductive {
+                num_params,
+                num_indices: 0,
+                ctors,
+                ..
+            }) = self.decl(name)
+            && let [ctor] = ctors.as_slice()
+            && usize::try_from(*num_params).is_ok_and(|n| n == args.len())
+            && let Some(Declaration::Constructor {
+                header, num_fields, ..
+            }) = self.env.get(ctor)
+            && idx < *num_fields
+            && self
+                .exprs
+                .get_levels(levels)
+                .is_some_and(|args| args.len() == header.level_params.len())
+        {
+            let ty = self.instantiate_params(header.ty, &header.level_params, levels)?;
+            return Ok((ty, args));
         }
-        Ok(ctor_ty)
+        Err(self.invalid_projection(type_name, idx))
     }
 
     pub(crate) fn ensure_sort_of(&mut self, expr: ExprId) -> Result<LevelId, KernelError> {
-        let ty = self.infer_type(expr)?;
+        self.sort_of(expr, Mode::Check)
+    }
+
+    fn sort_of(&mut self, expr: ExprId, mode: Mode) -> Result<LevelId, KernelError> {
+        let ty = self.infer(expr, mode)?;
         let ty_whnf = self.whnf(ty)?;
         match self.exprs.get(ty_whnf).ok_or(KernelError::InvalidExpr)? {
             Expr::Sort(lvl) => Ok(lvl),
             _ => Err(KernelError::ExpectedSort { expr }),
         }
+    }
+
+    pub(crate) const fn finish(&self) -> Result<(), KernelError> {
+        if self.levels.exhausted() {
+            return Err(KernelError::StepLimitExceeded);
+        }
+        Ok(())
     }
 
     pub fn check_decl(&mut self, decl: &Declaration) -> Result<(), KernelError> {
@@ -734,7 +762,7 @@ impl<'a> TypeChecker<'a> {
                 ensure_safe(!*is_unsafe, &header.name)?;
                 self.env.policy().check_axiom(&header.name)?;
                 let _ = self.ensure_sort_of(header.ty)?;
-                Ok(())
+                self.check_standard_axiom(header)
             }
             Declaration::Definition { value, safety, .. } => {
                 ensure_safe(*safety == Safety::Safe, &header.name)?;
@@ -1088,6 +1116,121 @@ impl<'a> TypeChecker<'a> {
             .ok_or(KernelError::ArenaExhausted)
     }
 
+    fn check_standard_axiom(
+        &mut self,
+        header: &crate::env::DeclarationHeader,
+    ) -> Result<(), KernelError> {
+        let expected = match header.name.as_str() {
+            "propext" => self.propext_type(header)?,
+            "Classical.choice" => self.choice_type(header)?,
+            "Quot.sound" => self.quot_sound_type(header)?,
+            _ => return Ok(()),
+        };
+        if let Some(expected) = expected
+            && self.is_def_eq(header.ty, expected)?
+        {
+            return Ok(());
+        }
+        Err(KernelError::InvalidStandardAxiom {
+            decl: header.name.clone(),
+        })
+    }
+
+    fn axiom_level(
+        &mut self,
+        header: &crate::env::DeclarationHeader,
+    ) -> Result<Option<LevelId>, KernelError> {
+        let [param] = header.level_params.as_slice() else {
+            return Ok(None);
+        };
+        let id = self
+            .names
+            .intern(param)
+            .ok_or(KernelError::ArenaExhausted)?;
+        self.levels
+            .param(id)
+            .map(Some)
+            .ok_or(KernelError::ArenaExhausted)
+    }
+
+    fn propext_type(
+        &mut self,
+        header: &crate::env::DeclarationHeader,
+    ) -> Result<Option<ExprId>, KernelError> {
+        if !header.level_params.is_empty()
+            || !self.env.primitives.contains("Iff")
+            || !self.env.primitives.contains("Eq")
+        {
+            return Ok(None);
+        }
+        let zero = self.levels.zero();
+        let one = self.levels.succ(zero).ok_or(KernelError::ArenaExhausted)?;
+        let prop = self.exprs.sort(zero).ok_or(KernelError::ArenaExhausted)?;
+        let a = self.local(prop)?;
+        let b = self.local(prop)?;
+        let iff = self.mk_const_expr("Iff", &[])?;
+        let iff = self.mk_app2(iff, a, b)?;
+        let hypothesis = self.local(iff)?;
+        let eq = self.mk_const_expr("Eq", &[one])?;
+        let goal = self.rebuild_app(eq, &[prop, a, b])?;
+        self.bind(&[a, b, hypothesis], goal, false).map(Some)
+    }
+
+    fn choice_type(
+        &mut self,
+        header: &crate::env::DeclarationHeader,
+    ) -> Result<Option<ExprId>, KernelError> {
+        let Some(u) = self.axiom_level(header)? else {
+            return Ok(None);
+        };
+        if !self.env.primitives.contains("Nonempty") {
+            return Ok(None);
+        }
+        let sort = self.exprs.sort(u).ok_or(KernelError::ArenaExhausted)?;
+        let alpha = self.local(sort)?;
+        let nonempty = self.mk_const_expr("Nonempty", &[u])?;
+        let nonempty = self.rebuild_app(nonempty, &[alpha])?;
+        let hypothesis = self.local(nonempty)?;
+        self.bind(&[alpha, hypothesis], alpha, false).map(Some)
+    }
+
+    fn quot_sound_type(
+        &mut self,
+        header: &crate::env::DeclarationHeader,
+    ) -> Result<Option<ExprId>, KernelError> {
+        let Some(u) = self.axiom_level(header)? else {
+            return Ok(None);
+        };
+        if !self.env.primitives.contains("Eq")
+            || !self.env.has_quot("Quot", QuotKind::Type)
+            || !self.env.has_quot("Quot.mk", QuotKind::Ctor)
+        {
+            return Ok(None);
+        }
+        let sort = self.exprs.sort(u).ok_or(KernelError::ArenaExhausted)?;
+        let prop = self
+            .exprs
+            .sort(self.levels.zero())
+            .ok_or(KernelError::ArenaExhausted)?;
+        let alpha = self.local(sort)?;
+        let a = self.local(alpha)?;
+        let b = self.local(alpha)?;
+        let relation = self.bind(&[a, b], prop, false)?;
+        let rel = self.local(relation)?;
+        let related = self.mk_app2(rel, a, b)?;
+        let hypothesis = self.local(related)?;
+        let quot = self.mk_const_expr("Quot", &[u])?;
+        let quot = self.mk_app2(quot, alpha, rel)?;
+        let mk = self.mk_const_expr("Quot.mk", &[u])?;
+        let mk = self.mk_app2(mk, alpha, rel)?;
+        let left = self.exprs.app(mk, a).ok_or(KernelError::ArenaExhausted)?;
+        let right = self.exprs.app(mk, b).ok_or(KernelError::ArenaExhausted)?;
+        let eq = self.mk_const_expr("Eq", &[u])?;
+        let goal = self.rebuild_app(eq, &[quot, left, right])?;
+        self.bind(&[alpha, rel, a, b, hypothesis], goal, false)
+            .map(Some)
+    }
+
     fn mk_app2(&mut self, f: ExprId, a: ExprId, b: ExprId) -> Result<ExprId, KernelError> {
         let fa = self.exprs.app(f, a).ok_or(KernelError::ArenaExhausted)?;
         self.exprs.app(fa, b).ok_or(KernelError::ArenaExhausted)
@@ -1222,6 +1365,24 @@ fn ensure_safe(is_safe: bool, decl: &str) -> Result<(), KernelError> {
     }
 }
 
+pub(crate) fn isolated<T>(
+    names: &mut NameTable,
+    levels: &mut LevelArena,
+    exprs: &mut ExprArena,
+    f: impl FnOnce(&mut NameTable, &mut LevelArena, &mut ExprArena) -> Result<T, KernelError>,
+) -> Result<T, KernelError> {
+    let level_mark = levels.len();
+    let expr_mark = exprs.open_scope();
+    let result = f(names, levels, exprs);
+    exprs
+        .close_scope(expr_mark)
+        .ok_or(KernelError::InvalidExpr)?;
+    levels
+        .rollback(level_mark)
+        .ok_or(KernelError::InvalidExpr)?;
+    result
+}
+
 pub fn check_and_insert_decl(
     env: &mut Environment,
     names: &mut NameTable,
@@ -1229,9 +1390,12 @@ pub fn check_and_insert_decl(
     exprs: &mut ExprArena,
     decl: Declaration,
 ) -> Result<(), KernelError> {
-    let mut tc = TypeChecker::new(env, names, levels, exprs);
-    tc.check_decl(&decl)?;
-    let primitive = tc.certify_primitive(&decl).ok().flatten();
+    let primitive = isolated(names, levels, exprs, |names, levels, exprs| {
+        let mut tc = TypeChecker::new(env, names, levels, exprs);
+        tc.check_decl(&decl)?;
+        tc.finish()?;
+        Ok(tc.certify_primitive(&decl).ok().flatten())
+    })?;
     env.insert(decl)?;
     if let Some(name) = primitive {
         env.primitives.insert(name);
@@ -1251,6 +1415,7 @@ mod tests {
     use crate::expr::{BinderInfo, ExprArena};
     use crate::inductive::add_test_family;
     use crate::level::{LevelArena, NameId, NameTable};
+    use crate::limits::Limits;
     use crate::nat::Nat;
     use crate::policy::{AxiomPolicy, PolicyError};
 
@@ -2041,7 +2206,12 @@ mod tests {
 
     #[test]
     fn nested_app_limits_restore_depth_and_scratch() -> Result<(), KernelError> {
-        let env = Environment::default();
+        let limits = Limits {
+            max_steps: 12,
+            max_depth: 1,
+            max_nodes: 64,
+        };
+        let env = Environment::with_limits(AxiomPolicy::strict(), limits);
         let mut names = NameTable::new();
         let mut levels = LevelArena::new();
         let mut exprs = ExprArena::new();
@@ -2053,14 +2223,15 @@ mod tests {
             .lam(NameId(0), sort, var, BinderInfo::Default)
             .ok_or(KernelError::ArenaExhausted)?;
         let app = exprs.app(id, sort).ok_or(KernelError::ArenaExhausted)?;
-        let mut tc = TypeChecker::with_limits(&env, &mut names, &mut levels, &mut exprs, 12, 2);
+        let mut tc = TypeChecker::new(&env, &mut names, &mut levels, &mut exprs);
         assert_eq!(tc.whnf(app), Err(KernelError::DepthLimitExceeded));
         assert_eq!(tc.depth, 0);
         tc.max_depth = 10;
-        tc.max_steps = 2;
+        tc.max_steps = 1;
         assert_eq!(tc.whnf(app), Err(KernelError::StepLimitExceeded));
         assert_eq!(tc.depth, 0);
         tc.max_steps = 12;
+        tc.steps = 0;
         assert_eq!(tc.whnf(app)?, sort);
         Ok(())
     }

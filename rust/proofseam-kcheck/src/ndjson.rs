@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::fmt;
 use std::io::BufRead;
 
@@ -10,10 +11,18 @@ use proofseam_kcheck_core::env::{
 use proofseam_kcheck_core::expr::{BinderInfo, ExprArena, ExprId};
 use proofseam_kcheck_core::inductive::check_and_insert_inductive;
 use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
+use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
 use proofseam_kcheck_core::nat::Nat;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use crate::json::{JsonBuffers, JsonObject, JsonValue, parse_json};
+
+const MAX_LINE_BYTES: usize = 32 << 20;
+const MAX_NAT_DIGITS: usize = 1 << 20;
+const _: () = assert!(MAX_NAT_DIGITS * 4 <= MAX_NAT_BITS);
+const EXPR_LIMIT: &str = "expression limit exceeded";
+const LEVEL_LIMIT: &str = "universe level limit exceeded";
+const ANONYMOUS: NameId = NameId(0);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CheckErrorKind {
@@ -104,24 +113,28 @@ struct StreamState {
     exprs: ExprArena,
     env: Environment,
     parse_only: bool,
+    payload: Cell<usize>,
+    max_payload: usize,
     format_version: Option<String>,
     lean_version: Option<String>,
 }
 
 impl StreamState {
-    fn new(policy: AxiomPolicy, parse_only: bool) -> Self {
-        let levels = LevelArena::new();
+    fn new(policy: AxiomPolicy, limits: Limits, parse_only: bool) -> Self {
+        let levels = LevelArena::with_limits(limits);
         let zero = levels.zero();
         Self {
             name_ids: vec![NameId(0)],
-            names: NameTable::new(),
+            names: NameTable::with_max_bytes(payload_limit(limits.max_nodes)),
             level_ids: vec![zero],
             level_args: Vec::new(),
             expr_ids: Vec::new(),
             levels,
-            exprs: ExprArena::new(),
-            env: Environment::new(policy),
+            exprs: ExprArena::with_max_nodes(limits.max_nodes),
+            env: Environment::with_limits(policy, limits),
             parse_only,
+            payload: Cell::new(0),
+            max_payload: payload_limit(limits.max_nodes),
             format_version: None,
             lean_version: None,
         }
@@ -154,7 +167,9 @@ impl StreamState {
             ));
         }
         let meta = req_obj(obj, "meta", line_no)?;
+        expect_fields(meta, 3, "meta", line_no)?;
         let exporter = req_obj(meta, "exporter", line_no)?;
+        expect_fields(exporter, 2, "exporter", line_no)?;
         let exporter_name = req_str(exporter, "name", line_no)?;
         if exporter_name != "lean4export" {
             return Err(CheckError::parse(
@@ -165,13 +180,21 @@ impl StreamState {
         let _ = req_str(exporter, "version", line_no)?;
         let format = req_obj(meta, "format", line_no)?;
         let format_version = req_str(format, "version", line_no)?;
-        if format_version != "3.1.0" && format_version != "3.2.0" {
+        expect_fields(format, 1, "format", line_no)?;
+        if format_version == "3.2.0" {
+            return Err(CheckError::parse(
+                line_no,
+                "unsupported format version: 3.2.0 (its inductive flags cannot be validated)",
+            ));
+        }
+        if format_version != "3.1.0" {
             return Err(CheckError::parse(
                 line_no,
                 format!("unsupported format version: {format_version}"),
             ));
         }
         let lean = req_obj(meta, "lean", line_no)?;
+        expect_fields(lean, 2, "lean", line_no)?;
         let lean_version = req_str(lean, "version", line_no)?;
         let _ = req_str(lean, "githash", line_no)?;
         self.format_version = Some(format_version.to_string());
@@ -194,6 +217,7 @@ impl StreamState {
             let s_obj = str_val
                 .as_object()
                 .ok_or_else(|| CheckError::parse(line_no, "expected object for 'str'"))?;
+            expect_fields(s_obj, 2, "str", line_no)?;
             let pre_idx = req_usize(s_obj, "pre", line_no)?;
             let part = req_str(s_obj, "str", line_no)?;
             let pre = self.resolve_name_str_by_idx(pre_idx, line_no)?;
@@ -225,6 +249,7 @@ impl StreamState {
             let n_obj = num_val
                 .as_object()
                 .ok_or_else(|| CheckError::parse(line_no, "expected object for 'num'"))?;
+            expect_fields(n_obj, 2, "num", line_no)?;
             let pre_idx = req_usize(n_obj, "pre", line_no)?;
             let num = req_u64(n_obj, "i", line_no)?;
             let pre = self.resolve_name_str_by_idx(pre_idx, line_no)?;
@@ -242,7 +267,7 @@ impl StreamState {
         let interned = self
             .names
             .intern_name(full)
-            .ok_or_else(|| CheckError::parse(line_no, "name table exhausted"))?;
+            .ok_or_else(|| CheckError::parse(line_no, "name limit exceeded"))?;
         self.name_ids.push(interned);
         Ok(())
     }
@@ -262,22 +287,22 @@ impl StreamState {
             let inner = self.resolve_level_val(v, line_no)?;
             self.levels
                 .succ(inner)
-                .ok_or_else(|| CheckError::parse(line_no, "level arena exhausted"))?
+                .ok_or_else(|| CheckError::parse(line_no, LEVEL_LIMIT))?
         } else if let Some(v) = obj.get("param") {
             let name_id = self.resolve_name_id_val(v, line_no)?;
             self.levels
                 .param(name_id)
-                .ok_or_else(|| CheckError::parse(line_no, "level arena exhausted"))?
+                .ok_or_else(|| CheckError::parse(line_no, LEVEL_LIMIT))?
         } else if let Some(v) = obj.get("max") {
             let (a, b) = self.resolve_level_pair(v, line_no)?;
             self.levels
                 .max(a, b)
-                .ok_or_else(|| CheckError::parse(line_no, "level arena exhausted"))?
+                .ok_or_else(|| CheckError::parse(line_no, LEVEL_LIMIT))?
         } else if let Some(v) = obj.get("imax") {
             let (a, b) = self.resolve_level_pair(v, line_no)?;
             self.levels
                 .imax(a, b)
-                .ok_or_else(|| CheckError::parse(line_no, "level arena exhausted"))?
+                .ok_or_else(|| CheckError::parse(line_no, LEVEL_LIMIT))?
         } else {
             return Err(CheckError::parse(line_no, "unknown level record variant"));
         };
@@ -311,17 +336,17 @@ impl StreamState {
             return self
                 .exprs
                 .bvar(idx)
-                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+                .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
         }
         if let Some(v) = obj.get("sort") {
             let lvl = self.resolve_level_val(v, line_no)?;
             return self
                 .exprs
                 .sort(lvl)
-                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+                .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
         }
         if let Some(v) = obj.get("const") {
-            let c_obj = as_obj(v, line_no, "const")?;
+            let c_obj = record(v, 2, "const", line_no)?;
             let name_id = self.resolve_name_id_key(c_obj, "name", line_no)?;
             let us_arr = req_arr(c_obj, "us", line_no)?;
             self.level_args.clear();
@@ -331,16 +356,16 @@ impl StreamState {
             return self
                 .exprs
                 .const_expr(name_id, &self.level_args)
-                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+                .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
         }
         if let Some(v) = obj.get("app") {
-            let a_obj = as_obj(v, line_no, "app")?;
+            let a_obj = record(v, 2, "app", line_no)?;
             let fn_id = self.resolve_expr_key(a_obj, "fn", line_no)?;
             let arg_id = self.resolve_expr_key(a_obj, "arg", line_no)?;
             return self
                 .exprs
                 .app(fn_id, arg_id)
-                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+                .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
         }
         if let Some(v) = obj.get("lam") {
             return self.decode_binder(v, false, line_no);
@@ -349,37 +374,40 @@ impl StreamState {
             return self.decode_binder(v, true, line_no);
         }
         if let Some(v) = obj.get("letE") {
-            let l_obj = as_obj(v, line_no, "letE")?;
-            let name_id = self.resolve_prefix_id_key(l_obj, "name", line_no)?;
+            let l_obj = record(v, 5, "letE", line_no)?;
+            let _ = self.resolve_prefix_id_key(l_obj, "name", line_no)?;
             let ty_id = self.resolve_expr_key(l_obj, "type", line_no)?;
             let val_id = self.resolve_expr_key(l_obj, "value", line_no)?;
             let body_id = self.resolve_expr_key(l_obj, "body", line_no)?;
-            let non_dep = req_bool(l_obj, "nondep", line_no)?;
+            let _ = req_bool(l_obj, "nondep", line_no)?;
             return self
                 .exprs
-                .let_expr(name_id, ty_id, val_id, body_id, non_dep)
-                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+                .let_expr(ANONYMOUS, ty_id, val_id, body_id, false)
+                .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
         }
         if let Some(v) = obj.get("proj") {
-            let p_obj = as_obj(v, line_no, "proj")?;
+            let p_obj = record(v, 3, "proj", line_no)?;
             let type_name = self.resolve_name_id_key(p_obj, "typeName", line_no)?;
             let idx = req_u32(p_obj, "idx", line_no)?;
             let struct_id = self.resolve_expr_key(p_obj, "struct", line_no)?;
             return self
                 .exprs
                 .proj(type_name, idx, struct_id)
-                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+                .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
         }
         if let Some(v) = obj.get("natVal") {
             let raw = v
                 .as_str()
                 .ok_or_else(|| CheckError::parse(line_no, "expected string for 'natVal'"))?;
+            if raw.len() > MAX_NAT_DIGITS {
+                return Err(CheckError::parse(line_no, "natural literal limit exceeded"));
+            }
             let nat = Nat::parse_decimal_canonical(raw)
                 .map_err(|err| CheckError::parse(line_no, err.to_string()))?;
             return self
                 .exprs
                 .nat_lit(nat)
-                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+                .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
         }
         if let Some(v) = obj.get("strVal") {
             let raw = v
@@ -388,16 +416,12 @@ impl StreamState {
             return self
                 .exprs
                 .intern_str(Cow::Borrowed(raw))
-                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+                .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
         }
         if let Some(v) = obj.get("mdata") {
-            let m_obj = as_obj(v, line_no, "mdata")?;
+            let m_obj = record(v, 2, "mdata", line_no)?;
             let _ = req_obj(m_obj, "data", line_no)?;
-            let inner = self.resolve_expr_key(m_obj, "expr", line_no)?;
-            return self
-                .exprs
-                .mdata(inner)
-                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+            return self.resolve_expr_key(m_obj, "expr", line_no);
         }
         Err(CheckError::parse(line_no, "unknown expr record variant"))
     }
@@ -408,17 +432,18 @@ impl StreamState {
         is_forall: bool,
         line_no: usize,
     ) -> Result<ExprId, CheckError> {
-        let obj = as_obj(val, line_no, if is_forall { "forallE" } else { "lam" })?;
-        let name_id = self.resolve_prefix_id_key(obj, "name", line_no)?;
+        let obj = record(val, 4, if is_forall { "forallE" } else { "lam" }, line_no)?;
+        let _ = self.resolve_prefix_id_key(obj, "name", line_no)?;
         let ty_id = self.resolve_expr_key(obj, "type", line_no)?;
         let body_id = self.resolve_expr_key(obj, "body", line_no)?;
-        let binder_info = parse_binder_info(req_str(obj, "binderInfo", line_no)?, line_no)?;
+        check_binder_info(req_str(obj, "binderInfo", line_no)?, line_no)?;
+        let info = BinderInfo::Default;
         let created = if is_forall {
-            self.exprs.forall(name_id, ty_id, body_id, binder_info)
+            self.exprs.forall(ANONYMOUS, ty_id, body_id, info)
         } else {
-            self.exprs.lam(name_id, ty_id, body_id, binder_info)
+            self.exprs.lam(ANONYMOUS, ty_id, body_id, info)
         };
-        created.ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"))
+        created.ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT))
     }
 
     fn handle_decl(&mut self, line_no: usize, obj: &JsonObject<'_>) -> Result<(), CheckError> {
@@ -429,7 +454,7 @@ impl StreamState {
             ));
         }
         if let Some(v) = obj.get("axiom") {
-            let a = as_obj(v, line_no, "axiom")?;
+            let a = record(v, 4, "axiom", line_no)?;
             let header = self.parse_header(a, line_no)?;
             let is_unsafe = req_bool(a, "isUnsafe", line_no)?;
             if is_unsafe {
@@ -438,7 +463,7 @@ impl StreamState {
             return self.insert_decl(line_no, Declaration::Axiom { header, is_unsafe });
         }
         if let Some(v) = obj.get("def") {
-            let d = as_obj(v, line_no, "def")?;
+            let d = record(v, 7, "def", line_no)?;
             let header = self.parse_header(d, line_no)?;
             let value = self.resolve_closed_expr_key(d, "value", line_no)?;
             let hints = parse_hints(
@@ -463,14 +488,14 @@ impl StreamState {
             );
         }
         if let Some(v) = obj.get("thm") {
-            let t = as_obj(v, line_no, "thm")?;
+            let t = record(v, 5, "thm", line_no)?;
             let header = self.parse_header(t, line_no)?;
             let value = self.resolve_closed_expr_key(t, "value", line_no)?;
             let all = self.parse_name_list(t, "all", line_no)?;
             return self.insert_decl(line_no, Declaration::Theorem { header, value, all });
         }
         if let Some(v) = obj.get("opaque") {
-            let o = as_obj(v, line_no, "opaque")?;
+            let o = record(v, 6, "opaque", line_no)?;
             let header = self.parse_header(o, line_no)?;
             let value = self.resolve_closed_expr_key(o, "value", line_no)?;
             let is_unsafe = req_bool(o, "isUnsafe", line_no)?;
@@ -489,7 +514,7 @@ impl StreamState {
             );
         }
         if let Some(v) = obj.get("quot") {
-            let q = as_obj(v, line_no, "quot")?;
+            let q = record(v, 4, "quot", line_no)?;
             let header = self.parse_header(q, line_no)?;
             let kind = parse_quot_kind(req_str(q, "kind", line_no)?, line_no)?;
             return self.insert_decl(line_no, Declaration::Quot { header, kind });
@@ -501,7 +526,7 @@ impl StreamState {
     }
 
     fn handle_inductive(&mut self, val: &JsonValue<'_>, line_no: usize) -> Result<(), CheckError> {
-        let ind = as_obj(val, line_no, "inductive")?;
+        let ind = record(val, 3, "inductive", line_no)?;
         let types = req_arr(ind, "types", line_no)?;
         if types.is_empty() {
             return Err(CheckError::parse(
@@ -513,7 +538,7 @@ impl StreamState {
         let recs = req_arr(ind, "recs", line_no)?;
         let mut block = Vec::new();
         for entry in types {
-            let obj = as_obj(entry, line_no, "inductive.type")?;
+            let obj = record(entry, 11, "inductive.type", line_no)?;
             let header = self.parse_header(obj, line_no)?;
             let is_unsafe = req_bool(obj, "isUnsafe", line_no)?;
             if is_unsafe {
@@ -539,7 +564,7 @@ impl StreamState {
             });
         }
         for entry in ctors {
-            let obj = as_obj(entry, line_no, "inductive.ctor")?;
+            let obj = record(entry, 8, "inductive.ctor", line_no)?;
             let header = self.parse_header(obj, line_no)?;
             let is_unsafe = req_bool(obj, "isUnsafe", line_no)?;
             if is_unsafe {
@@ -569,7 +594,7 @@ impl StreamState {
                 &mut self.exprs,
                 block,
             )
-            .map_err(|err| CheckError::type_check(line_no, err.to_string()));
+            .map_err(|err| map_kernel_err(line_no, err));
         }
         for decl in block {
             self.insert_decl(line_no, decl)?;
@@ -582,7 +607,7 @@ impl StreamState {
         entry: &JsonValue<'_>,
         line_no: usize,
     ) -> Result<Declaration, CheckError> {
-        let obj = as_obj(entry, line_no, "inductive.rec")?;
+        let obj = record(entry, 11, "inductive.rec", line_no)?;
         let header = self.parse_header(obj, line_no)?;
         let is_unsafe = req_bool(obj, "isUnsafe", line_no)?;
         if is_unsafe {
@@ -597,7 +622,7 @@ impl StreamState {
         let rules_arr = req_arr(obj, "rules", line_no)?;
         let mut rules = Vec::with_capacity(rules_arr.len());
         for rule_val in rules_arr {
-            let r_obj = as_obj(rule_val, line_no, "recursor.rule")?;
+            let r_obj = record(rule_val, 3, "recursor.rule", line_no)?;
             let ctor = self.resolve_name_key(r_obj, "ctor", line_no)?;
             let nfields = req_u32(r_obj, "nfields", line_no)?;
             let rhs = self.resolve_closed_expr_key(r_obj, "rhs", line_no)?;
@@ -630,11 +655,7 @@ impl StreamState {
             &mut self.exprs,
             decl,
         )
-        .map_err(|err| match err {
-            KernelError::Policy(policy_err) => CheckError::policy(line_no, policy_err.to_string()),
-            KernelError::Env(env_err) => map_env_err(line_no, env_err),
-            other => CheckError::type_check(line_no, other.to_string()),
-        })
+        .map_err(|err| map_kernel_err(line_no, err))
     }
 
     fn resolve_name_str_by_idx(&self, idx: usize, line_no: usize) -> Result<&str, CheckError> {
@@ -712,6 +733,7 @@ impl StreamState {
                 .names
                 .get(name_id)
                 .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))?;
+            self.charge(name.len(), line_no)?;
             out.push(name.to_string());
         }
         Ok(out)
@@ -724,10 +746,21 @@ impl StreamState {
         line_no: usize,
     ) -> Result<String, CheckError> {
         let name_id = self.resolve_name_id_key(obj, key, line_no)?;
-        self.names
+        let name = self
+            .names
             .get(name_id)
-            .map(ToString::to_string)
-            .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))
+            .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))?;
+        self.charge(name.len(), line_no)?;
+        Ok(name.to_string())
+    }
+
+    fn charge(&self, bytes: usize, line_no: usize) -> Result<(), CheckError> {
+        let used = self.payload.get().saturating_add(bytes).saturating_add(24);
+        if used > self.max_payload {
+            return Err(CheckError::parse(line_no, "declaration limit exceeded"));
+        }
+        self.payload.set(used);
+        Ok(())
     }
 
     fn resolve_level_val(
@@ -810,6 +843,14 @@ impl StreamState {
     }
 }
 
+fn map_kernel_err(line_no: usize, err: KernelError) -> CheckError {
+    match err {
+        KernelError::Policy(err) => CheckError::policy(line_no, err.to_string()),
+        KernelError::Env(err) => map_env_err(line_no, err),
+        other => CheckError::type_check(line_no, other.to_string()),
+    }
+}
+
 fn map_env_err(line_no: usize, err: EnvError) -> CheckError {
     match err {
         EnvError::PolicyViolation(policy_err) => {
@@ -827,9 +868,10 @@ fn map_env_err(line_no: usize, err: EnvError) -> CheckError {
 pub fn check_ndjson_stream<R: BufRead>(
     mut reader: R,
     policy: AxiomPolicy,
+    limits: Limits,
     parse_only: bool,
 ) -> Result<StreamSummary, CheckError> {
-    let mut state = StreamState::new(policy, parse_only);
+    let mut state = StreamState::new(policy, limits, parse_only);
     let mut spill = Vec::with_capacity(256);
     let mut line_no = 1_usize;
     loop {
@@ -848,6 +890,9 @@ pub fn check_ndjson_stream<R: BufRead>(
         let mut buffers = JsonBuffers::default();
         let mut lines = buf.split(|&b| b == b'\n').peekable();
         while let Some(line) = lines.next() {
+            if spill.len().saturating_add(line.len()) > MAX_LINE_BYTES {
+                return Err(CheckError::parse(line_no, "line length limit exceeded"));
+            }
             if lines.peek().is_none() {
                 spill.extend_from_slice(line);
             } else {
@@ -884,12 +929,9 @@ fn handle_bytes<'a>(
     Ok(())
 }
 
-fn parse_binder_info(raw: &str, line_no: usize) -> Result<BinderInfo, CheckError> {
+fn check_binder_info(raw: &str, line_no: usize) -> Result<(), CheckError> {
     match raw {
-        "default" => Ok(BinderInfo::Default),
-        "implicit" => Ok(BinderInfo::Implicit),
-        "strictImplicit" => Ok(BinderInfo::StrictImplicit),
-        "instImplicit" => Ok(BinderInfo::InstImplicit),
+        "default" | "implicit" | "strictImplicit" | "instImplicit" => Ok(()),
         _ => Err(CheckError::parse(
             line_no,
             format!("invalid binderInfo: {raw}"),
@@ -928,18 +970,38 @@ fn parse_hints(val: &JsonValue<'_>, line_no: usize) -> Result<ReducibilityHint, 
         };
     }
     if let Some(obj) = val.as_object() {
+        expect_fields(obj, 1, "hints", line_no)?;
         return Ok(ReducibilityHint::Regular(req_u32(obj, "regular", line_no)?));
     }
     Err(CheckError::parse(line_no, "invalid 'hints' value"))
 }
 
-fn as_obj<'a>(
-    val: &'a JsonValue<'a>,
-    line_no: usize,
+fn expect_fields(
+    obj: &JsonObject<'_>,
+    count: usize,
     label: &str,
+    line_no: usize,
+) -> Result<(), CheckError> {
+    if obj.len() <= count {
+        return Ok(());
+    }
+    Err(CheckError::parse(
+        line_no,
+        format!("unexpected field in '{label}'"),
+    ))
+}
+
+fn record<'a>(
+    val: &'a JsonValue<'a>,
+    count: usize,
+    label: &str,
+    line_no: usize,
 ) -> Result<&'a JsonObject<'a>, CheckError> {
-    val.as_object()
-        .ok_or_else(|| CheckError::parse(line_no, format!("expected object for '{label}'")))
+    let obj = val
+        .as_object()
+        .ok_or_else(|| CheckError::parse(line_no, format!("expected object for '{label}'")))?;
+    expect_fields(obj, count, label, line_no)?;
+    Ok(obj)
 }
 
 fn as_u64(val: &JsonValue<'_>, line_no: usize, label: &str) -> Result<u64, CheckError> {
@@ -1039,9 +1101,9 @@ fn req_usize(obj: &JsonObject<'_>, key: &str, line_no: usize) -> Result<usize, C
 mod tests {
     use std::io::BufReader;
 
-    use super::{AxiomPolicy, CheckError, CheckErrorKind, check_ndjson_stream};
+    use super::{AxiomPolicy, CheckError, CheckErrorKind, Limits, check_ndjson_stream};
 
-    const META: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.2.0"},"format":{"version":"3.2.0"},"lean":{"version":"4","githash":"0"}}}"#;
+    const META: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"version":"4","githash":"0"}}}"#;
 
     #[test]
     fn every_buffer_boundary_preserves_strings_and_final_record() -> Result<(), CheckError> {
@@ -1056,7 +1118,8 @@ mod tests {
         .join("\r\n");
         for size in 1..=records.len() {
             let reader = BufReader::with_capacity(size, records.as_bytes());
-            let summary = check_ndjson_stream(reader, AxiomPolicy::strict(), false)?;
+            let summary =
+                check_ndjson_stream(reader, AxiomPolicy::strict(), Limits::DEFAULT, false)?;
             assert_eq!(summary.names_count, 1);
             assert_eq!(summary.exprs_count, 3);
         }
@@ -1072,13 +1135,23 @@ mod tests {
             r#"{"ie":0,"strVal":"\udc00"}"#,
         ] {
             let input = format!("{META}\n\n{bad}");
-            let result = check_ndjson_stream(input.as_bytes(), AxiomPolicy::strict(), false);
+            let result = check_ndjson_stream(
+                input.as_bytes(),
+                AxiomPolicy::strict(),
+                Limits::DEFAULT,
+                false,
+            );
             assert!(
                 matches!(result, Err(CheckError { kind: CheckErrorKind::Parse, line: 3, ref message }) if message.contains("duplicate key") || message.contains("surrogate"))
             );
         }
         let input = [META.as_bytes(), b"\n\xff"].concat();
-        let result = check_ndjson_stream(input.as_slice(), AxiomPolicy::strict(), false);
+        let result = check_ndjson_stream(
+            input.as_slice(),
+            AxiomPolicy::strict(),
+            Limits::DEFAULT,
+            false,
+        );
         assert!(matches!(
             result,
             Err(CheckError {

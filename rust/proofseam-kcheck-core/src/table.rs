@@ -1,3 +1,4 @@
+use alloc::vec;
 use alloc::vec::Vec;
 use core::borrow::Borrow;
 
@@ -61,9 +62,35 @@ impl InternTable {
         Self { slots: Vec::new() }
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.slots.truncate(256);
+    pub(crate) fn clear(&mut self, used: usize) {
+        if used == 0 {
+            return;
+        }
+        self.slots
+            .truncate(used.saturating_mul(4).next_power_of_two().max(64));
         self.slots.fill(EMPTY_SLOT);
+    }
+
+    pub(crate) fn rollback<T: Borrow<Q>, Q: Eq + ?Sized>(
+        &mut self,
+        items: &mut Vec<T>,
+        len: usize,
+        hash_of: impl Fn(&Q) -> u64,
+    ) -> Option<()> {
+        while items.len() > len {
+            let item = items.pop()?;
+            let id = u32::try_from(items.len()).ok()?;
+            let mask = self.slots.len().checked_sub(1)?;
+            let mut idx = hash_to_slot(hash_of(item.borrow()), mask);
+            while *self.slots.get(idx)? != id {
+                if *self.slots.get(idx)? == EMPTY_SLOT {
+                    return None;
+                }
+                idx = idx.wrapping_add(1) & mask;
+            }
+            *self.slots.get_mut(idx)? = EMPTY_SLOT;
+        }
+        Some(())
     }
 
     fn probe(slots: &[u32], hash: u64, matches: impl Fn(u32) -> bool) -> Option<Entry> {
@@ -123,13 +150,105 @@ impl InternTable {
 
     pub(crate) fn insert<T>(&mut self, slot: usize, items: &mut Vec<T>, value: T) -> Option<u32> {
         let id = u32::try_from(items.len()).ok()?;
+        self.occupy(slot, id)?;
+        items.push(value);
+        Some(id)
+    }
+
+    pub(crate) fn occupy(&mut self, slot: usize, id: u32) -> Option<()> {
         let dest = self.slots.get_mut(slot)?;
         if id == EMPTY_SLOT || *dest != EMPTY_SLOT {
             return None;
         }
-        items.push(value);
         *dest = id;
-        Some(id)
+        Some(())
+    }
+}
+
+pub fn pair_key(a: u32, b: u32) -> u64 {
+    u64::from(a).wrapping_shl(32) | u64::from(b)
+}
+
+const EMPTY_KEY: u64 = u64::MAX;
+const CACHE_LIMIT: usize = 1 << 21;
+
+#[derive(Clone, Debug, Default)]
+pub struct Cache {
+    slots: Vec<(u64, u32)>,
+    len: usize,
+}
+
+impl Cache {
+    pub(crate) const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+        }
+    }
+
+    fn slot(&self, key: u64) -> Option<(usize, bool)> {
+        let mask = self.slots.len().checked_sub(1)?;
+        let mut mixer = HashMixer::new(0);
+        mixer.mix_u64(key);
+        let mut idx = hash_to_slot(mixer.finish(), mask);
+        loop {
+            let &(found, _) = self.slots.get(idx)?;
+            if found == key {
+                return Some((idx, true));
+            }
+            if found == EMPTY_KEY {
+                return Some((idx, false));
+            }
+            idx = idx.wrapping_add(1) & mask;
+        }
+    }
+
+    pub(crate) fn get(&self, key: u64) -> Option<u32> {
+        let (idx, true) = self.slot(key)? else {
+            return None;
+        };
+        self.slots.get(idx).map(|&(_, value)| value)
+    }
+
+    pub(crate) fn insert(&mut self, key: u64, value: u32) {
+        if key == EMPTY_KEY {
+            return;
+        }
+        if self.len >= CACHE_LIMIT {
+            self.clear();
+        }
+        if self.len >= self.slots.len().wrapping_shr(1) {
+            let size = self.slots.len().saturating_mul(2).max(INITIAL_CAPACITY);
+            let old = core::mem::replace(&mut self.slots, vec![(EMPTY_KEY, 0); size]);
+            for entry in old {
+                if entry.0 != EMPTY_KEY {
+                    self.store(entry);
+                }
+            }
+        }
+        if self.store((key, value)) {
+            self.len = self.len.saturating_add(1);
+        }
+    }
+
+    fn store(&mut self, entry: (u64, u32)) -> bool {
+        let Some((idx, found)) = self.slot(entry.0) else {
+            return false;
+        };
+        if let Some(slot) = self.slots.get_mut(idx) {
+            *slot = entry;
+        }
+        !found
+    }
+
+    pub(crate) fn clear(&mut self) {
+        if self.len == 0 {
+            return;
+        }
+        let keep = self.len.saturating_mul(8).next_power_of_two();
+        self.slots.truncate(keep.min(1 << 16));
+        self.slots.fill((EMPTY_KEY, 0));
+        self.len = 0;
     }
 }
 
@@ -140,9 +259,10 @@ fn hash_to_slot(hash: u64, mask: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use alloc::collections::BTreeMap;
     use alloc::vec::Vec;
 
-    use super::{Entry, InternTable};
+    use super::{Cache, Entry, InternTable};
 
     #[test]
     fn colliding_ids_survive_wraparound_growth_and_reset() -> Result<(), &'static str> {
@@ -162,9 +282,54 @@ mod tests {
                     matches!(table.entry(&items, &key, |_| u64::MAX), Some(Entry::Occupied(id)) if id == key.1)
                 );
             }
+            table.clear(items.len());
             items.clear();
-            table.clear();
         }
         Ok(())
+    }
+    #[test]
+    fn rollback_restores_the_sequential_table_across_growth() -> Result<(), &'static str> {
+        for hash in [|_: &u32| 7_u64, |key: &u32| u64::from(*key)] {
+            for keep in [0_usize, 5, 40] {
+                let mut items = Vec::new();
+                let mut table = InternTable::new();
+                for key in 0..200_u32 {
+                    let Entry::Vacant(slot) = table.entry(&items, &key, hash).ok_or("probe")?
+                    else {
+                        return Err("false match");
+                    };
+                    table.insert(slot, &mut items, key).ok_or("insert")?;
+                }
+                table.rollback(&mut items, keep, hash).ok_or("rollback")?;
+                assert_eq!(items.len(), keep);
+                for key in 0..200_u32 {
+                    let present = matches!(
+                        table.entry(&items, &key, hash),
+                        Some(Entry::Occupied(id)) if id == key
+                    );
+                    assert_eq!(present, usize::try_from(key).is_ok_and(|key| key < keep));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cache_agrees_with_an_ordered_map() {
+        let mut cache = Cache::new();
+        let mut model = BTreeMap::new();
+        let mut state = 1_u64;
+        for step in 0..4_000_u32 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let key = state.wrapping_shr(52);
+            assert_eq!(cache.get(key), model.get(&key).copied());
+            cache.insert(key, step);
+            model.insert(key, step);
+        }
+        for (&key, &value) in &model {
+            assert_eq!(cache.get(key), Some(value));
+        }
     }
 }

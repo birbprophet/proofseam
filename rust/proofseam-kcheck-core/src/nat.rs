@@ -154,7 +154,8 @@ impl Nat {
         (quot, rem)
     }
 
-    fn bit_len(&self) -> usize {
+    #[must_use]
+    pub fn bit_len(&self) -> usize {
         let limbs = self.as_limbs();
         let Some(&top) = limbs.last() else {
             return 0;
