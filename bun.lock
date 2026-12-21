@@ -104,8 +104,8 @@
     "@milkenjoyer/ci-runtime": "0.16.3",
     "@milkenjoyer/formal": "0.13.1",
     "@milkenjoyer/lint": "0.20.0",
-    "@milkenjoyer/standard": "0.24.0",
-    "@milkenjoyer/toolchain": "0.74.5",
+    "@milkenjoyer/standard": "0.24.1",
+    "@milkenjoyer/toolchain": "0.74.6",
     "@tailwindcss/vite": "4.3.5",
     "@types/bun": "1.5.0",
     "@types/node": "26.6.12",
@@ -297,9 +297,9 @@
 
     "@milkenjoyer/lint": ["@milkenjoyer/lint@0.20.0", "", { "dependencies": { "@astrojs/compiler": "4.0.0", "@effect/platform-node": "4.2.1", "@effect/tsgo": "0.79.0", "@mpsuesser/oxlint-plugin-effect": "0.6.0", "effect": "4.2.1", "effect-oxlint": "0.5.1", "jsonc-parser": "3.3.1", "oxc-parser": "0.163.0", "postcss": "8.5.34", "resolve.exports": "2.0.4", "semguard": "0.11.0", "unbash": "6.0.5" }, "peerDependencies": { "knip": "6.57.0", "vite-plus": "1.11.1" }, "bin": { "size-guard": "src/size-guard-cli.ts", "no-comments": "src/no-comments-cli.ts" } }, "sha512-Sm0JrPU0HtHn/p6wqXbaBWF1YYx+/ozXEe7kX7zZqFcRbJGUblOys1NRWbMLqf/brRb8U6h2kbVKOs0beeOerg=="],
 
-    "@milkenjoyer/standard": ["@milkenjoyer/standard@0.24.0", "", { "dependencies": { "@actions/expressions": "0.3.62", "@effect/platform-node": "4.2.1", "@milkenjoyer/lint": "0.20.0", "effect": "4.2.1", "htmlparser2": "12.0.0", "oxc-parser": "0.163.0", "picomatch": "4.0.7", "semver": "7.8.6", "unbash": "6.0.5", "yaml": "2.9.1" }, "peerDependencies": { "knip": "6.57.0", "vite-plus": "1.11.1" }, "bin": { "seo-aeo": "src/seo-aeo-cli.ts", "standard": "src/standard.ts", "stitch-guard": "src/stitch-guard-cli.ts" } }, "sha512-SH8ojjz30yUSjTPUTVuorPebLRl3Kb+QiJlrPgoLBkd+stJF8NSslyQ3gS4+/wwGdSA6dp55Y3ak9HY34TtPxw=="],
+    "@milkenjoyer/standard": ["@milkenjoyer/standard@0.24.1", "", { "dependencies": { "@actions/expressions": "0.3.62", "@effect/platform-node": "4.2.1", "@milkenjoyer/lint": "0.20.0", "effect": "4.2.1", "htmlparser2": "12.0.0", "oxc-parser": "0.163.0", "picomatch": "4.0.7", "semver": "7.8.6", "unbash": "6.0.5", "yaml": "2.9.1" }, "peerDependencies": { "knip": "6.57.0", "vite-plus": "1.11.1" }, "bin": { "seo-aeo": "src/seo-aeo-cli.ts", "standard": "src/standard.ts", "stitch-guard": "src/stitch-guard-cli.ts" } }, "sha512-eh5TmAsxav7hgQFUSZRsnA2C1cuh0OFo9C2voKa6eIAEnoPuWGkXWsWRuQGU9h/pxY0+nHxNLL+kXmOARQt8OA=="],
 
-    "@milkenjoyer/toolchain": ["@milkenjoyer/toolchain@0.74.5", "", { "dependencies": { "@effect/platform-node": "4.2.1", "@milkenjoyer/ci-runtime": "0.16.3", "@milkenjoyer/formal": "0.13.1", "@milkenjoyer/lint": "0.20.0", "@milkenjoyer/standard": "0.24.0", "effect": "4.2.1", "oxc-parser": "0.163.0" }, "peerDependencies": { "@effect/vitest": "4.2.1", "knip": "6.57.0", "vite-plus": "1.11.1" }, "bin": { "formal": "src/formal.ts", "seo-aeo": "src/seo-aeo-cli.ts", "verdict": "src/verdict.ts", "standard": "src/standard.ts", "ci-budget": "src/ci-budget-cli.ts", "ci-result": "src/ci-result.ts", "toolchain": "src/toolchain-cli.ts", "size-guard": "src/size-guard-cli.ts", "no-comments": "src/no-comments-cli.ts", "stitch-guard": "src/stitch-guard-cli.ts", "train-project": "src/train-project-cli.ts" } }, "sha512-ye9q0kp+q/vjy83V2ErRu95YamjJjp3w1aZRSw7HOsYC9DcpEkWmZUQs/4Vdly3/CTMSMEmGQyWwiBlAcqZPhw=="],
+    "@milkenjoyer/toolchain": ["@milkenjoyer/toolchain@0.74.6", "", { "dependencies": { "@effect/platform-node": "4.2.1", "@milkenjoyer/ci-runtime": "0.16.3", "@milkenjoyer/formal": "0.13.1", "@milkenjoyer/lint": "0.20.0", "@milkenjoyer/standard": "0.24.1", "effect": "4.2.1", "oxc-parser": "0.163.0" }, "peerDependencies": { "@effect/vitest": "4.2.1", "knip": "6.57.0", "vite-plus": "1.11.1" }, "bin": { "formal": "src/formal.ts", "seo-aeo": "src/seo-aeo-cli.ts", "verdict": "src/verdict.ts", "standard": "src/standard.ts", "ci-budget": "src/ci-budget-cli.ts", "ci-result": "src/ci-result.ts", "toolchain": "src/toolchain-cli.ts", "size-guard": "src/size-guard-cli.ts", "no-comments": "src/no-comments-cli.ts", "stitch-guard": "src/stitch-guard-cli.ts", "train-project": "src/train-project-cli.ts" } }, "sha512-Dyc7juzIA2kOXt7/5XU2DgvQ0oiqYJqhcxuiE+G7XAupVXHgrA/4nK6R7OuiFUHISheaKGxpqK491Bz1UIy+Sg=="],
 
     "@mpsuesser/oxlint-plugin-effect": ["@mpsuesser/oxlint-plugin-effect@0.6.0", "", { "dependencies": { "@oxlint/plugins": "^1.85.0", "effect": "4.0.0", "effect-oxlint": "^0.4.0" } }, "sha512-q0QNOQxvOU/FLBsJI5qpAmnX7g8xzhfgKDzesDliqD1YIj18DBxal2x3IZIcjMupZf5uVhv8hu9p1p4PKF1teA=="],
 
