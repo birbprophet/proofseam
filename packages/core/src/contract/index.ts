@@ -54,7 +54,7 @@ export { TranscriptHumanVerdict, TranscriptVerdict } from "./transcript.ts";
 export { WitnessTranscript, acknowledgedWitnesses } from "./transcript.ts";
 export { computeTraceDiffReceiptDigest } from "./transcript.ts";
 export { decodeTraceDiffReceipt, decodeTraceJson } from "./transcript.ts";
-export { decodeTraceSeamManifest } from "./transcript.ts";
+export { decodeTraceSeamManifest, reviveTraceJson } from "./transcript.ts";
 export { decodeWitnessTranscript, encodeTraceJson } from "./transcript.ts";
 export { encodeTranscriptEvent, lengthFrame } from "./transcript.ts";
 export { projectStatus, sealTraceDiffReceipt } from "./transcript.ts";

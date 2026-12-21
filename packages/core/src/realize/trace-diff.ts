@@ -10,9 +10,11 @@ import * as Res from "effect/Result";
 import * as T from "effect/Schema";
 import * as S from "effect/String";
 
+import { bunParseJsonlExact } from "../bun-runtime.ts";
 import {
   decodeTraceJson,
   encodeTraceJson,
+  reviveTraceJson,
   sealTraceDiffReceipt,
   type Sha256Digest,
   sha256Digest,
@@ -462,10 +464,11 @@ export const parseTraceJsonl = (
   const ls = S.split(/\r?\n/u)(text);
   const body =
     ls.length > 0 && ls[ls.length - 1] === "" ? A.dropRight(ls, 1) : ls;
+  const fast = bunParseJsonlExact({ text, expectedCount: body.length });
   const out: Array<unknown> = [];
   for (const [i, line] of body.entries()) {
     const no = String(i + 1);
-    if (S.trim(line) === "")
+    if (fast === undefined && S.trim(line) === "")
       return Res.fail(err("parse", `line ${no}: blank line in trace`));
     const stripped = S.replaceAll(/"(?:[^"\\]|\\.)*"/gu, '""')(line);
     const toks = A.map(
@@ -485,7 +488,10 @@ export const parseTraceJsonl = (
           `line ${no}: integer ${lossy.value} exceeds 2^53 and would lose precision; encode it as {"$bigint":"${lossy.value}"}`
         )
       );
-    const p = decodeTraceJson(line);
+    const p =
+      fast !== undefined
+        ? Res.succeed(reviveTraceJson(fast[i]))
+        : decodeTraceJson(line);
     if (Res.isFailure(p))
       return Res.fail(err("parse", `line ${no}: ${p.failure}`));
     if (!isRec(p.success))

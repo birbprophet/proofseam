@@ -9,6 +9,7 @@ import * as Order from "effect/Order";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import { bunGlobFiles } from "../bun-runtime.ts";
 import * as C from "../contract/index.ts";
 import { type ProcResult, runProcSafe } from "./proc.ts";
 import { RUST_LEAN_TOOLCHAIN } from "./rust-guard.ts";
@@ -272,9 +273,15 @@ export const topoWaves = (i: {
 };
 
 export const listLeanFiles = (dir: string): Array<string> => {
+  if (!existsSync(dir)) return [];
+  const fast = bunGlobFiles({ pattern: "**/*.lean", cwd: dir });
+  if (fast !== undefined)
+    return A.sort(
+      A.map(fast, (rel) => join(dir, rel)),
+      Order.String
+    );
   const out: Array<string> = [];
   const walk = (d: string): void => {
-    if (!existsSync(d)) return;
     for (const e of A.sort(readdirSync(d), Order.String)) {
       const p = join(d, e);
       if (statSync(p).isDirectory()) walk(p);

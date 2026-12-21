@@ -7,6 +7,7 @@ import * as S from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Str from "effect/String";
 
+import { bunParseJsonlExact } from "../bun-runtime.ts";
 import * as C from "../contract/index.ts";
 
 export const NanodaAxiomConfig = S.Struct({
@@ -31,7 +32,7 @@ export const formatNanodaAxiomConfig = () =>
 
 const PERMITTED = new Set<string>(NANODA_STRICT_AXIOM_CONFIG.permitted_axioms);
 const permitted = (name: string) => PERMITTED.has(name);
-const canonical = S.encodeSync(S.fromJsonString(S.Json));
+const canonical = S.encodeSync(S.fromJsonString(S.Unknown));
 const digest = (value: S.Json) => C.sha256Digest(canonical(value));
 const parse = S.decodeUnknownOption(S.fromJsonString(S.Json));
 const strict = { onExcessProperty: "error" } as const;
@@ -751,14 +752,25 @@ export const parseLeanExportArtifact = ({
   )
     return undefined;
   const lines = Str.split(Str.slice(payload, 0, -1), "\n");
+  const fast = bunParseJsonlExact({
+    text: payload,
+    expectedCount: lines.length,
+  });
   const reader = makeReader(collectIndex);
   const ok =
     Arr.every(lines, (line, index) => {
-      const json = parse(line);
-      if (Option.isNone(json) || canonical(json.value) !== line) return false;
+      let value: unknown;
+      if (fast !== undefined) {
+        value = fast[index];
+        if (canonical(value) !== line) return false;
+      } else {
+        const json = parse(line);
+        if (Option.isNone(json) || canonical(json.value) !== line) return false;
+        value = json.value;
+      }
       if (index === 0)
-        return Option.isSome(S.decodeUnknownOption(Header, strict)(json.value));
-      return reader.read(json.value);
+        return Option.isSome(S.decodeUnknownOption(Header, strict)(value));
+      return reader.read(value);
     }) && reader.complete();
   return ok ? reader.index : undefined;
 };
