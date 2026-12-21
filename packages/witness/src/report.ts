@@ -207,10 +207,24 @@ export const renderPrReport = (r: WitnessReport): string => {
     else counts.introduced += 1;
   }
   const summary = `\n\nObligations: removed=${String(counts.removed)}, weakened=${String(counts.weakened)}, introduced=${String(counts.introduced)}, unresolved=${String(counts.unresolved)}. Disclosure (unmentioned): ${String(union.length)}.`;
-  const evOf = (f: DeclFinding) =>
-    f.witness
+  const clauseSummary = (f: DeclFinding) =>
+    !f.clauses || f.clauses.length === 0
+      ? ""
+      : `; clauses: ${A.join(
+          A.map(f.clauses, (c) => {
+            const w = c.witness
+              ? ` (\`${cl(c.witness.input)}\`: base=\`${cl(c.witness.baseOutcome)}\`, head=\`${cl(c.witness.headOutcome)}\`)`
+              : "";
+            return `[${String(c.index)}] ${c.direction}${w}`;
+          }),
+          ", "
+        )}`;
+  const evOf = (f: DeclFinding) => {
+    const base = f.witness
       ? `\`${cl(f.witness.input)}\`: base=\`${cl(f.witness.baseOutcome)}\`, head=\`${cl(f.witness.headOutcome)}\`${Str.trim(f.detail) ? `; ${cl(f.detail)}` : ""}`
       : cl(f.detail);
+    return `${base}${clauseSummary(f)}`;
+  };
   const row = (f: DeclFinding, ev: string) => {
     const to = renOf(f);
     const nm = to ? `\`${cl(f.name)}\` → \`${cl(to)}\`` : `\`${cl(f.name)}\``;

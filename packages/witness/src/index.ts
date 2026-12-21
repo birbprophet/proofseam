@@ -16,6 +16,7 @@ import * as Sem from "effect/Semaphore";
 import * as Str from "effect/String";
 
 import {
+  ClauseVerdict,
   DeclFinding,
   type DiffLeanSpecsInput,
   DriftKind,
@@ -259,6 +260,7 @@ export const verifyStatementImmutability = E.fn(
 });
 
 export {
+  ClauseVerdict,
   DeclFinding,
   DriftKind,
   effectiveBlocking,

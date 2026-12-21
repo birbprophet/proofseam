@@ -263,6 +263,14 @@ const Dir = S.Literals([
   "added",
   "unknown",
 ]);
+export const ClauseVerdict = S.Struct({
+  index: S.Int.check(S.isGreaterThanOrEqualTo(0)),
+  direction: S.Literals(["equivalent", "weaker", "stronger", "incomparable"]),
+  base: s,
+  head: s,
+  witness: S.optionalKey(Wit),
+});
+export type ClauseVerdict = typeof ClauseVerdict.Type;
 
 export const DeclFinding = S.Struct({
   name: s,
@@ -275,6 +283,7 @@ export const DeclFinding = S.Struct({
   detail: s,
   unmentioned: S.Boolean,
   witness: S.optionalKey(Wit),
+  clauses: S.optionalKey(S.Array(ClauseVerdict)),
   reproSnippet: S.optionalKey(WitnessReproSnippet),
   origin: S.optionalKey(S.Literals(["direct", "propagated"])),
   causedBy: S.optionalKey(sa),
