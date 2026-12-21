@@ -18,7 +18,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const RUST_WS = join(ROOT, "rust");
 const CORE_CRATE = join(RUST_WS, "proofseam-core");
 

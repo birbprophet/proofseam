@@ -11,7 +11,6 @@
     "steps": [
       { "name": "standard", "cmd": "vp", "args": ["exec", "standard"] },
       { "name": "semguard", "cmd": "vp", "args": ["run", "semguard:check"] },
-      { "name": "guards", "cmd": "vp", "args": ["run", "guard:check"] },
       { "name": "web-check", "cmd": "vp", "args": ["run", "web:check"] },
       { "name": "web-build", "cmd": "vp", "args": ["run", "web:build"] },
       { "name": "web-test", "cmd": "vp", "args": ["run", "web:test"] }

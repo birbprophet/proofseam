@@ -22,7 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { parseSync } from "oxc-parser";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const CLI_DIR = join(ROOT, "packages/cli");
 
 const ManifestSchema = Schema.Struct({
