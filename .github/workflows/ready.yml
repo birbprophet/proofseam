@@ -62,17 +62,17 @@ jobs:
             {
               id: "witness-1",
               lean: true,
-              test_args: "--project integration-witness --shard=1/3",
+              test_args: "--project integration-witness --shard=1/3 --maxWorkers=2",
             },
             {
               id: "witness-2",
               lean: true,
-              test_args: "--project integration-witness --shard=2/3",
+              test_args: "--project integration-witness --shard=2/3 --maxWorkers=2",
             },
             {
               id: "witness-3",
               lean: true,
-              test_args: "--project integration-witness --shard=3/3",
+              test_args: "--project integration-witness --shard=3/3 --maxWorkers=2",
             },
             {
               id: "verifier-1",

@@ -208,7 +208,7 @@ describe("ready.yml affected-path matrix selector", () => {
       const s = byId.get(`witness-${String(i)}`);
       expect(s?.lean).toBe(true);
       expect(s?.test_args).toBe(
-        `--project integration-witness --shard=${String(i)}/3`
+        `--project integration-witness --shard=${String(i)}/3 --maxWorkers=2`
       );
     }
     for (let i = 1; i <= 4; i += 1) {
