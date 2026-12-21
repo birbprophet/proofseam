@@ -13,6 +13,11 @@ export const canonicalizeVectors = (
 ): ReadonlyArray<ConformanceVector> => Arr.sort(vectors, vectorOrder);
 
 export {
+  CounterexampleReplayInput,
+  CounterexampleReplayVerdict,
+  replayCounterexample,
+} from "./counterexample-replay.ts";
+export {
   auditRustCrate,
   CrateAuditError,
   CrateAuditOptions,
