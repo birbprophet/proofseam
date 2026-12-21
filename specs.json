@@ -247,7 +247,7 @@
         },
         {
           "file": "packages/core/src/verifier/nanoda-quorum.ts",
-          "find": "new Set(Arr.map(required, (k) => k.kernelFamily)).size < 2",
+          "find": "new Set(Arr.map(required, (k) => k.kernelFamily)).size !== ids.length",
           "replace": "false"
         },
         {
