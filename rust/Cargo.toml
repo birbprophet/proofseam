@@ -1,5 +1,5 @@
 [workspace]
-members = ["proofseam-core"]
+members = ["proofseam-core", "proofseam-kcheck-core", "proofseam-kcheck"]
 resolver = "3"
 
 [workspace.package]
@@ -13,6 +13,7 @@ unused_must_use = "deny"
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
+missing_errors_doc = "allow"
 nursery = { level = "deny", priority = -1 }
 arithmetic_side_effects = "forbid"
 as_conversions = "forbid"

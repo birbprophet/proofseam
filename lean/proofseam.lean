@@ -4,6 +4,8 @@ import proofseam.cligate
 import proofseam.compare
 import proofseam.controlmatrix
 import proofseam.ir
+import proofseam.kcheck.Level
+import proofseam.kcheck.Policy
 import proofseam.merkle
 import proofseam.quorum
 import proofseam.ratchet
