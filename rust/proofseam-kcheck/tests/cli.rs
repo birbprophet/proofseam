@@ -36,8 +36,8 @@ fn valid_stream(format_version: &str) -> String {
         String::from("{\"in\":5,\"str\":{\"pre\":0,\"str\":\"myOpaque\"}}"),
         String::from("{\"in\":6,\"str\":{\"pre\":0,\"str\":\"Quot\"}}"),
         String::from("{\"in\":7,\"str\":{\"pre\":0,\"str\":\"MyInd\"}}"),
-        String::from("{\"in\":8,\"str\":{\"pre\":0,\"str\":\"mk\"}}"),
-        String::from("{\"in\":9,\"str\":{\"pre\":0,\"str\":\"rec\"}}"),
+        String::from("{\"in\":8,\"str\":{\"pre\":7,\"str\":\"mk\"}}"),
+        String::from("{\"in\":9,\"str\":{\"pre\":7,\"str\":\"rec\"}}"),
         String::from("{\"in\":10,\"str\":{\"pre\":0,\"str\":\"a\"}}"),
         String::from("{\"in\":11,\"str\":{\"pre\":0,\"str\":\"x\"}}"),
         String::from("{\"il\":1,\"param\":2}"),
@@ -79,6 +79,16 @@ fn valid_stream(format_version: &str) -> String {
             "{\"ie\":15,\"forallE\":{\"name\":10,\"type\":1,\"body\":14,\"binderInfo\":\"implicit\"}}",
         ),
         String::from("{\"ie\":16,\"const\":{\"name\":7,\"us\":[]}}"),
+        String::from(r#"{"ie":17,"const":{"name":8,"us":[]}}"#),
+        String::from(r#"{"ie":18,"forallE":{"name":0,"type":16,"body":1,"binderInfo":"default"}}"#),
+        String::from(r#"{"ie":19,"app":{"fn":3,"arg":17}}"#),
+        String::from(r#"{"ie":20,"bvar":2}"#),
+        String::from(r#"{"ie":21,"app":{"fn":20,"arg":3}}"#),
+        String::from(r#"{"ie":22,"forallE":{"name":0,"type":16,"body":21,"binderInfo":"default"}}"#),
+        String::from(r#"{"ie":23,"forallE":{"name":0,"type":19,"body":22,"binderInfo":"default"}}"#),
+        String::from(r#"{"ie":24,"forallE":{"name":0,"type":18,"body":23,"binderInfo":"default"}}"#),
+        String::from(r#"{"ie":25,"lam":{"name":0,"type":19,"body":3,"binderInfo":"default"}}"#),
+        String::from(r#"{"ie":26,"lam":{"name":0,"type":18,"body":25,"binderInfo":"default"}}"#),
         String::from("{\"axiom\":{\"name\":1,\"levelParams\":[],\"type\":9,\"isUnsafe\":false}}"),
         String::from(
             "{\"def\":{\"name\":3,\"levelParams\":[2],\"type\":6,\"value\":8,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[3]}}",
@@ -91,7 +101,7 @@ fn valid_stream(format_version: &str) -> String {
         ),
         String::from("{\"quot\":{\"name\":6,\"levelParams\":[2],\"type\":15,\"kind\":\"type\"}}"),
         String::from(
-            "{\"inductive\":{\"types\":[{\"name\":7,\"levelParams\":[],\"type\":2,\"isUnsafe\":false,\"numParams\":0,\"numIndices\":0,\"numNested\":0,\"all\":[7],\"ctors\":[8],\"isRec\":false,\"isReflexive\":false}],\"ctors\":[{\"name\":8,\"levelParams\":[],\"type\":16,\"isUnsafe\":false,\"induct\":7,\"cidx\":0,\"numParams\":0,\"numFields\":0}],\"recs\":[{\"name\":9,\"levelParams\":[2],\"type\":2,\"isUnsafe\":false,\"all\":[7],\"numParams\":0,\"numIndices\":0,\"numMotives\":1,\"numMinors\":1,\"k\":false,\"rules\":[{\"ctor\":8,\"nfields\":0,\"rhs\":8}]}]}}",
+            "{\"inductive\":{\"types\":[{\"name\":7,\"levelParams\":[],\"type\":2,\"isUnsafe\":false,\"numParams\":0,\"numIndices\":0,\"numNested\":0,\"all\":[7],\"ctors\":[8],\"isRec\":false,\"isReflexive\":false}],\"ctors\":[{\"name\":8,\"levelParams\":[],\"type\":16,\"isUnsafe\":false,\"induct\":7,\"cidx\":0,\"numParams\":0,\"numFields\":0}],\"recs\":[{\"name\":9,\"levelParams\":[2],\"type\":24,\"isUnsafe\":false,\"all\":[7],\"numParams\":0,\"numIndices\":0,\"numMotives\":1,\"numMinors\":1,\"k\":false,\"rules\":[{\"ctor\":8,\"nfields\":0,\"rhs\":26}]}]}}",
         ),
     ]
     .join("\n")
@@ -341,4 +351,226 @@ fn reads_from_file_path() -> Result<(), String> {
     );
     assert!(String::from_utf8_lossy(&out.stdout).contains("decls=8"));
     Ok(())
+}
+
+const FAMILIES: &str = include_str!("families.ndjson");
+
+fn reject(stream: &str, reason: &str) -> Result<(), String> {
+    let output = run_cli(&["--strict-axioms", "-"], stream)?;
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{message}");
+    assert!(message.contains(reason), "expected {reason}, got {message}");
+    Ok(())
+}
+
+fn altered(before: &str, after: &str, reason: &str) -> Result<(), String> {
+    assert_eq!(FAMILIES.matches(before).count(), 1);
+    let mut stream = String::new();
+    let mut changed = false;
+    for line in FAMILIES.lines() {
+        stream.push_str(&line.replace(before, after));
+        stream.push('\n');
+        changed |= line.contains(before);
+        if changed && (line.starts_with(r#"{"inductive":"#) || line.starts_with(r#"{"thm":"#)) {
+            break;
+        }
+    }
+    reject(&stream, reason)
+}
+
+#[test]
+fn accepts_lean_export_with_mutual_nested_higher_order_iota_eta_and_k() -> Result<(), String> {
+    let out = run_cli(&["--strict-axioms", "-"], FAMILIES)?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let summary = String::from_utf8_lossy(&out.stdout);
+    assert!(summary.contains("axioms=0 defs=7 thms=11"));
+    assert!(summary.contains("inductives=16 ctors=22 recs=17"));
+    Ok(())
+}
+
+#[test]
+fn rejects_large_elimination_of_or_and_exists() -> Result<(), String> {
+    altered(
+        r#""body":282,"name":11,"type":477"#,
+        r#""body":56,"name":11,"type":477"#,
+        "signature mismatch",
+    )?;
+    altered(
+        r#""body":282,"name":11,"type":521"#,
+        r#""body":56,"name":11,"type":521"#,
+        "signature mismatch",
+    )?;
+    altered(
+        r#""levelParams":[],"name":109,"numIndices""#,
+        r#""levelParams":[2],"name":109,"numIndices""#,
+        "forbidden large elimination",
+    )?;
+    altered(
+        r#""levelParams":[2],"name":116,"numIndices""#,
+        r#""levelParams":[9,2],"name":116,"numIndices""#,
+        "forbidden large elimination",
+    )
+}
+
+#[test]
+fn rejects_forged_motive_rule_index_and_recursive_call() -> Result<(), String> {
+    altered(
+        r#""type":107},{"all""#,
+        r#""type":57},{"all""#,
+        "signature mismatch",
+    )?;
+    altered(
+        r#""nfields":2,"rhs":55"#,
+        r#""nfields":1,"rhs":55"#,
+        "arity mismatch",
+    )?;
+    altered(
+        r#""ctor":5,"nfields":2,"rhs":55"#,
+        r#""ctor":4,"nfields":2,"rhs":55"#,
+        "rule constructor",
+    )?;
+    altered(r#""rhs":509"#, r#""rhs":504"#, "rule mismatch")?;
+    altered(
+        r#""name":19,"us":[1]},"ie":144"#,
+        r#""name":25,"us":[1]},"ie":144"#,
+        "rule mismatch",
+    )?;
+    altered(
+        r#""cidx":1,"induct":1,"#,
+        r#""cidx":0,"induct":1,"#,
+        "constructor metadata",
+    )?;
+    altered(
+        r#""numNested":1,"numParams":1"#,
+        r#""numNested":0,"numParams":1"#,
+        "unexpected nested",
+    )
+}
+
+#[test]
+fn rejects_k_transport_when_indices_are_not_definitionally_equal() -> Result<(), String> {
+    altered(
+        r#""arg":663,"fn":664"#,
+        r#""arg":8,"fn":664"#,
+        "type mismatch",
+    )?;
+    altered(
+        r#""k":true,"levelParams":[2,9]"#,
+        r#""k":false,"levelParams":[2,9]"#,
+        "recursor metadata",
+    )
+}
+
+#[test]
+fn rejects_nested_capture_and_negative_container_arguments() -> Result<(), String> {
+    let (prefix, rest) = FAMILIES
+        .split_once(r#"{"inductive":{"ctors":[{"cidx":0,"induct":15,"#)
+        .ok_or("missing Rose")?;
+    let block = rest
+        .lines()
+        .next()
+        .ok_or("missing constructor")?
+        .replace(r#""type":65}"#, r#""type":167}"#);
+    let captured = r#"{"ie":162,"letE":{"name":3,"type":6,"value":3,"body":8,"nondep":false}}
+{"ie":163,"app":{"fn":59,"arg":162}}
+{"ie":164,"app":{"fn":58,"arg":163}}
+{"ie":165,"forallE":{"name":3,"type":164,"body":62,"binderInfo":"default"}}
+{"ie":166,"forallE":{"name":3,"type":3,"body":165,"binderInfo":"default"}}
+{"ie":167,"forallE":{"name":3,"type":56,"body":166,"binderInfo":"implicit"}}"#;
+    let start = r#"{"inductive":{"ctors":[{"cidx":0,"induct":15,"#;
+    reject(
+        &format!("{prefix}{captured}\n{start}{block}"),
+        "captures a local field",
+    )?;
+    let negative = captured.replace(
+        r#"{"ie":163,"app":{"fn":59,"arg":162}}"#,
+        r#"{"ie":163,"forallE":{"name":3,"type":60,"body":8,"binderInfo":"default"}}"#,
+    );
+    reject(
+        &format!("{prefix}{negative}\n{start}{block}"),
+        "non-positive occurrence",
+    )
+}
+
+#[test]
+fn rejects_negative_bad_and_oversized_fields() -> Result<(), String> {
+    let input = valid_stream("3.2.0").replace("MyInd", "Bad");
+    let (prefix, block) = input
+        .split_once(r#"{"inductive":"#)
+        .ok_or("missing inductive")?;
+    let block = block
+        .replace(r#""type":16,"isUnsafe""#, r#""type":29,"isUnsafe""#)
+        .replace(r#""numFields":0"#, r#""numFields":1"#);
+    let prefix = prefix
+        .lines()
+        .filter(|s| !s.starts_with(r#"{"axiom":"#))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let bad = r#"{"ie":27,"forallE":{"name":0,"type":0,"body":3,"binderInfo":"default"}}
+{"ie":28,"forallE":{"name":0,"type":16,"body":27,"binderInfo":"default"}}
+{"ie":29,"forallE":{"name":0,"type":28,"body":16,"binderInfo":"default"}}"#;
+    let stream = format!("{prefix}\n{bad}\n{{\"inductive\":{block}");
+    reject(&stream, "non-positive occurrence")?;
+    reject(
+        &stream.replace(r#""type":28,"body":16"#, r#""type":2,"body":16"#),
+        "field universe",
+    )
+}
+
+#[test]
+fn rejects_unrelated_axiom_using_a_qualified_name_as_one_component() -> Result<(), String> {
+    let stream = [
+        meta_line("3.2.0"),
+        String::from(r#"{"in":1,"str":{"pre":0,"str":"Classical.choice"}}"#),
+        String::from(r#"{"ie":0,"sort":0}"#),
+        String::from(r#"{"axiom":{"name":1,"levelParams":[],"type":0,"isUnsafe":false}}"#),
+    ]
+    .join("\n");
+    let output = run_cli(&["-"], &stream)?;
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains(r"Classical\.choice"));
+    Ok(())
+}
+
+#[test]
+fn rejects_wrong_constructor_results_and_parameter_index_counts() -> Result<(), String> {
+    altered(
+        r#""body":163,"name":34,"type":162},"ie":164"#,
+        r#""body":162,"name":34,"type":162},"ie":164"#,
+        "wrong constructor result",
+    )?;
+    altered(
+        r#""name":42,"numIndices":0,"numNested""#,
+        r#""name":42,"numIndices":1,"numNested""#,
+        "truncated telescope",
+    )?;
+    altered(
+        r#""name":4,"numFields":0,"numParams":1"#,
+        r#""name":4,"numFields":0,"numParams":0"#,
+        "constructor metadata",
+    )?;
+    altered(
+        r#""name":25,"numIndices":0,"numMinors":3,"numMotives":2"#,
+        r#""name":25,"numIndices":0,"numMinors":3,"numMotives":1"#,
+        "recursor metadata",
+    )
+}
+
+#[test]
+fn rejects_forged_primitive_and_missing_recursor() -> Result<(), String> {
+    let stream = valid_stream("3.2.0")
+        .lines()
+        .filter(|s| !s.starts_with(r#"{"axiom":"#))
+        .collect::<Vec<_>>()
+        .join("\n");
+    reject(
+        &stream.replace("MyInd", "Nat"),
+        "invalid primitive constructors",
+    )?;
+    let (prefix, _) = stream.split_once(r#""recs":["#).ok_or("missing recursor")?;
+    reject(&format!("{prefix}\"recs\":[]}}}}"), "missing recursors")
 }

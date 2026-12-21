@@ -35,14 +35,15 @@ impl TypeChecker<'_> {
             return Ok(true);
         }
         let key = normalize_pair(t, s);
-        if self.eq_cache.contains(&key) {
+        let closed = !self.exprs.has_fvar(t) && !self.exprs.has_fvar(s);
+        if closed && self.eq_cache.contains(&key) {
             return Ok(true);
         }
         self.enter_depth()?;
         let res = self.is_def_eq_core(t, s);
         self.leave_depth();
         let eq = res?;
-        if eq {
+        if closed && eq {
             self.eq_cache.insert(key);
         }
         Ok(eq)
@@ -67,7 +68,7 @@ impl TypeChecker<'_> {
         if let Some(res) = self.quick_def_eq(t_n, s_n)? {
             return Ok(res);
         }
-        if let Some(res) = self.is_def_eq_proof_irrel(t_n, s_n)? {
+        if let Some(res) = self.is_def_eq_subsingleton(t_n, s_n)? {
             return Ok(res);
         }
         if let Some(res) = self.is_def_eq_lam_binding(t_n, s_n)? {
@@ -90,6 +91,9 @@ impl TypeChecker<'_> {
             return Ok(res);
         }
         if self.is_def_eq_neutral(t_final, s_final)? {
+            return Ok(true);
+        }
+        if self.structure_eta(t_final, s_final)? || self.structure_eta(s_final, t_final)? {
             return Ok(true);
         }
         self.is_def_eq_eta(t_final, s_final)
@@ -119,13 +123,24 @@ impl TypeChecker<'_> {
 
     fn is_def_eq_binding(
         &mut self,
+        t: ExprId,
+        s: ExprId,
+        is_forall: bool,
+    ) -> Result<bool, KernelError> {
+        let saved_len = self.lctx.len();
+        let result = self.compare_binders(t, s, is_forall);
+        self.lctx.truncate(saved_len);
+        result
+    }
+
+    fn compare_binders(
+        &mut self,
         mut t: ExprId,
         mut s: ExprId,
         is_forall: bool,
     ) -> Result<bool, KernelError> {
-        let saved_len = self.lctx.len();
         let mut fvar_exprs: Vec<ExprId> = Vec::new();
-        let result = loop {
+        loop {
             self.tick()?;
             let tn = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
             let sn = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
@@ -178,12 +193,14 @@ impl TypeChecker<'_> {
             fvar_exprs.push(fvar_expr);
             t = self.strip_mdata(b1)?;
             s = self.strip_mdata(b2)?;
-        };
-        self.lctx.truncate(saved_len);
-        result
+        }
     }
 
-    fn is_def_eq_proof_irrel(&mut self, t: ExprId, s: ExprId) -> Result<Option<bool>, KernelError> {
+    fn is_def_eq_subsingleton(
+        &mut self,
+        t: ExprId,
+        s: ExprId,
+    ) -> Result<Option<bool>, KernelError> {
         let tn = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
         let sn = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
         if matches!(tn, Expr::Sort(_) | Expr::Forall { .. })
@@ -193,7 +210,25 @@ impl TypeChecker<'_> {
         }
         let t_ty = self.infer_type(t)?;
         if !self.is_prop(t_ty)? {
-            return Ok(None);
+            let ty = self.whnf(t_ty)?;
+            let (head, _) = self.unwind_app(ty)?;
+            let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
+                return Ok(None);
+            };
+            let key = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
+            let Some(Declaration::Inductive {
+                is_rec: false,
+                num_indices: 0,
+                ctors,
+                ..
+            }) = self.env.get(key)
+            else {
+                return Ok(None);
+            };
+            if !matches!(ctors.as_slice(),[ctor] if matches!(self.env.get(ctor),Some(Declaration::Constructor {num_fields:0,..})))
+            {
+                return Ok(None);
+            }
         }
         let s_ty = self.infer_type(s)?;
         Ok(Some(self.is_def_eq(t_ty, s_ty)?))
@@ -466,6 +501,55 @@ impl TypeChecker<'_> {
             }
             _ => Ok(false),
         }
+    }
+
+    fn structure_eta(&mut self, value: ExprId, other: ExprId) -> Result<bool, KernelError> {
+        let (head, args) = self.unwind_app(value)?;
+        let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
+            return Ok(false);
+        };
+        let key = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
+        let Some(Declaration::Constructor {
+            induct,
+            num_params,
+            num_fields,
+            ..
+        }) = self.env.get(key)
+        else {
+            return Ok(false);
+        };
+        let Some(Declaration::Inductive {
+            num_indices: 0,
+            is_rec: false,
+            ctors,
+            ..
+        }) = self.env.get(induct)
+        else {
+            return Ok(false);
+        };
+        if ctors.len() != 1
+            || ctors.first().map(alloc::string::String::as_str) != Some(key)
+            || u32::try_from(args.len()).ok() != num_params.checked_add(*num_fields)
+        {
+            return Ok(false);
+        }
+        let name = self.names.lookup(induct).ok_or(KernelError::InvalidExpr)?;
+        let ty = self.infer_type(value)?;
+        let other_ty = self.infer_type(other)?;
+        if !self.is_def_eq(ty, other_ty)? || self.is_prop(ty)? {
+            return Ok(false);
+        }
+        let offset = usize::try_from(*num_params).map_err(|_| KernelError::InvalidExpr)?;
+        for (idx, &field) in (0..*num_fields).zip(args.iter().skip(offset)) {
+            let proj = self
+                .exprs
+                .proj(name, idx, other)
+                .ok_or(KernelError::ArenaExhausted)?;
+            if !self.is_def_eq(field, proj)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn is_def_eq_eta(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
