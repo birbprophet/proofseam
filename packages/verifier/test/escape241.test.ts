@@ -1,66 +1,37 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 
-import { NodeServices } from "@effect/platform-node";
-import { assert, describe, it } from "@effect/vitest";
+import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as V from "@proofseam/verifier";
 import * as Arr from "effect/Array";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import { ChildProcess } from "effect/process";
 import * as CPS from "effect/process/ChildProcessSpawner";
-import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
-type Code = V.VerifierDiagnosticCode;
+import {
+  cleanupVerifierHarness,
+  type Code,
+  DW,
+  isStr,
+  okVal,
+  vh,
+} from "./verifier-harness.ts";
+
+afterAll(cleanupVerifierHarness);
+
 type Cfg = Partial<V.Lean4VerifierConfig>;
 type SpL = Layer.Layer<CPS.ChildProcessSpawner, never, CPS.ChildProcessSpawner>;
 const S = "forbidden-syntax" as const;
-const DW = process.platform === "darwin";
-const LIN = process.platform === "linux";
-const REQ_SB =
-  DW ||
-  (LIN &&
-    (process.env.CI === "true" ||
-      process.env.PROOFSEAM_REQUIRE_SANDBOX === "1"));
-const MODE: V.SandboxMode = REQ_SB ? "strict" : "auto";
 const OK = "theorem t : True := trivial\n";
-const isStr = (a: unknown): a is string => typeof a === "string";
-
 const verify = (src: string, ov: Cfg = {}, sp?: SpL) =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => {
-      const d = mkdtempSync(join(tmpdir(), "ps241-"));
-      mkdirSync(join(d, "ps"));
-      writeFileSync(join(d, "ps", "m.lean"), src);
-      return d;
-    }),
-    (d) => {
-      const c = { projectDir: d, workspaceDir: d, sandboxMode: MODE, ...ov };
-      const l0 = V.makeLean4VerifierLayer(c);
-      const l = (sp ? l0.pipe(Layer.provide(sp)) : l0).pipe(
-        Layer.provide(NodeServices.layer)
-      );
-      const r = { moduleName: "ps.m", specHash: "unpinned" as const };
-      const eff = Effect.flatMap(V.VerifierBackend, (b) =>
-        b.verifyModule({ ...r, sourcePath: "ps/m.lean" })
-      );
-      return Effect.exit(eff.pipe(Effect.provide(l)));
-    },
-    (d) => Effect.sync(() => rmSync(d, { recursive: true, force: true }))
+  vh.verifyTemp(
+    "m",
+    [["ps/m.lean", src]],
+    sp === undefined ? { ov } : { ov, sp }
   );
-const failWith = (e: Exit.Exit<unknown, unknown>, re: RegExp, code: Code) => {
-  if (!Exit.isFailure(e)) return assert.fail("expected failure");
-  const err = Cause.squash(e.cause);
-  if (!Schema.is(V.VerifierError)(err)) return assert.fail(String(err));
-  assert.strictEqual(err.code, code, err.message);
-  assert.match(err.message, re);
-};
-const okVal = <A>(e: Exit.Exit<A, unknown>): A =>
-  Exit.isSuccess(e) ? e.value : assert.fail(String(Cause.squash(e.cause)));
+const failWith = (e: Parameters<typeof vh.failRe>[0], re: RegExp, code: Code) =>
+  vh.failRe(e, re, code);
 
 const ESCAPES: ReadonlyArray<readonly [string, string, Code, RegExp]> = [
   ["sorry", "theorem t : False := sorry\n", S, /sorry/],
@@ -145,19 +116,24 @@ describe("@proofseam/verifier lean -j thread bound and memory cap #241", () => {
           })
         )
       );
-      const ev =
-        okVal(yield* verify(OK, { timeoutMs: 300_000 }, cap)).claims[0]
-          ?.evidence ?? "";
-      assert.match(ev, DW ? /mem=watchdog; sandbox=/ : /mem=\w+; sandbox=/);
-      const runs = Arr.flatMap(seen, (argv) => {
-        const i = Arr.findFirstIndex(argv, Str.endsWith("/bin/lean"));
-        return i._tag === "None" ? [] : [argv.slice(i.value + 1)];
-      });
-      const j = ["-j", String(V.LEAN_THREADS)];
-      assert.isTrue(Arr.some(runs, Arr.contains("-c")), "driver compile");
-      assert.isTrue(Arr.some(runs, Arr.contains("--run")), "interpreted run");
-      for (const a of runs) assert.deepStrictEqual(a.slice(0, 2), j);
-      assert.isAtLeast(V.LEAN_THREADS, 1);
+      const driverCache = V.makeLeanDriverCache();
+      try {
+        const ev =
+          okVal(yield* verify(OK, { timeoutMs: 300_000, driverCache }, cap))
+            .claims[0]?.evidence ?? "";
+        assert.match(ev, DW ? /mem=watchdog; sandbox=/ : /mem=\w+; sandbox=/);
+        const runs = Arr.flatMap(seen, (argv) => {
+          const i = Arr.findFirstIndex(argv, Str.endsWith("/bin/lean"));
+          return i._tag === "None" ? [] : [argv.slice(i.value + 1)];
+        });
+        const j = ["-j", String(V.LEAN_THREADS)];
+        assert.isTrue(Arr.some(runs, Arr.contains("-c")), "driver compile");
+        assert.isTrue(Arr.some(runs, Arr.contains("--run")), "interpreted run");
+        for (const a of runs) assert.deepStrictEqual(a.slice(0, 2), j);
+        assert.isAtLeast(V.LEAN_THREADS, 1);
+      } finally {
+        driverCache.dispose();
+      }
     })
   );
   it.live("rejects a memory cap below the floor", () =>

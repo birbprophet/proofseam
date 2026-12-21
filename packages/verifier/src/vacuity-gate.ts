@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as C from "@proofseam/contract";
@@ -11,11 +11,9 @@ import * as FS from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Num from "effect/Number";
 import * as Option from "effect/Option";
-import { ChildProcess } from "effect/process";
 import * as CPS from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
-import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
 
 import {
@@ -26,17 +24,11 @@ import {
   VerifierBackend,
   VerifierError,
 } from "./index.ts";
-import {
-  capKilled,
-  guardCommand,
-  memCapError,
-  nodeProbeHost,
-  probeMemGuard,
-  spawnOk,
-  watchTree,
-} from "./mem.ts";
+import { prepareLeanEnv } from "./lean-audit.ts";
+import { nodeProbeHost, probeMemGuard, spawnOk } from "./mem.ts";
 import {
   buildSandboxInvocation,
+  execRaw,
   pickEnv,
   resolveBins,
   resolveSb,
@@ -728,15 +720,7 @@ export const runDefinitionHoleGate = Effect.fn("runDefinitionHoleGate")(
       host: nodeProbeHost(process.env),
       maxMiB: memoryMaxMiB,
     });
-    const abs = Str.startsWith("/")(lean);
-    const bD = abs ? dirname(lean) : join(eh, "bin");
-    const lp = Arr.join(Arr.dedupe([bD, "/usr/bin", "/bin"]), delimiter);
-    const sr = abs ? dirname(dirname(canon(lean))) : "";
-    const e0 = process.platform === "win32" ? env : { ...env, PATH: lp };
-    const e1 =
-      sr !== "" && existsSync(join(sr, "lib/lean"))
-        ? { ...e0, LEAN_SYSROOT: sr }
-        : e0;
+    const e1 = prepareLeanEnv({ lean, env, eh });
     const extraLeanPaths = [canon(assayLib), canon(plausibleLib)];
     return yield* Effect.scoped(
       Effect.gen(function* () {
@@ -763,63 +747,37 @@ export const runDefinitionHoleGate = Effect.fn("runDefinitionHoleGate")(
         const [rS, rT] = [realpathSync(dir), realpathSync(tmpDir)];
         const sEnv = { ...e1, LEAN_SRC_PATH: rS };
         const runLean = (lbl: string, args: ReadonlyArray<string>) =>
-          Effect.scoped(
-            Effect.gen(function* () {
-              const inv = s0[0]
-                ? buildSandboxInvocation({
-                    platform: s0[2],
-                    sandboxBin: s0[1],
-                    stageDir: rS,
-                    tmpDir: rT,
-                    writableStage: true,
-                    extraLeanPaths,
-                    elanHome: eh,
-                    env: sEnv,
-                    command: lean,
-                    args,
-                  })
-                : yield* failure("sandbox-unavailable", "OS sandbox required");
-              const [cmd, cmdArgs, cmdEnv] = guardCommand({
-                guard: mg,
-                cmd: inv.command,
-                args: inv.args,
-                env: inv.env,
-              });
-              const handle = yield* spawner.spawn(
-                ChildProcess.make(cmd, [...cmdArgs], {
-                  cwd: rS,
-                  env: cmdEnv,
-                  extendEnv: false,
-                  stdin: "ignore",
-                  forceKillAfter: "2 seconds",
-                })
+          Effect.gen(function* () {
+            if (!s0[0])
+              return yield* failure(
+                "sandbox-unavailable",
+                "OS sandbox required"
               );
-              const read = (stream: typeof handle.stdout) =>
-                stream.pipe(Stream.decodeText, Stream.mkString);
-              const work = Effect.all(
-                [read(handle.stdout), read(handle.stderr), handle.exitStatus],
-                { concurrency: "unbounded" }
-              );
-              const [out, err, status] = yield* mg.kind === "watchdog"
-                ? Effect.raceFirst(
-                    work,
-                    watchTree({
-                      spawner,
-                      platform: process.platform,
-                      pid: Number(handle.pid),
-                      maxMiB: mg.maxMiB,
-                    })
-                  )
-                : work;
-              if (capKilled({ guard: mg, status }))
-                return yield* memCapError({
-                  maxMiB: mg.maxMiB,
-                  detail: "systemd SIGKILL",
-                });
-              const code = status._tag === "Exited" ? Number(status.code) : -1;
-              return { out, err, code };
-            })
-          ).pipe(
+            const inv = buildSandboxInvocation({
+              platform: s0[2],
+              sandboxBin: s0[1],
+              stageDir: rS,
+              tmpDir: rT,
+              writableStage: true,
+              extraLeanPaths,
+              elanHome: eh,
+              env: sEnv,
+              command: lean,
+              args,
+            });
+            const { out, err, status } = yield* execRaw({
+              s: spawner,
+              c0: inv.command,
+              a0: inv.args,
+              o: { cwd: rS, env: inv.env },
+              g: mg,
+            });
+            return {
+              out,
+              err,
+              code: status._tag === "Exited" ? Number(status.code) : -1,
+            };
+          }).pipe(
             Effect.timeout(Duration.millis(timeoutMs)),
             Effect.mapError(wrapErr({ mod: "AssayProbe", lbl, ms: timeoutMs }))
           );

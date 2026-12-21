@@ -1,21 +1,18 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import * as P from "node:path";
 
 import * as C from "@proofseam/contract";
-import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FS from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { ChildProcess } from "effect/process";
 import * as CPS from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
 
 import {
@@ -24,22 +21,25 @@ import {
   type IndependentKernelOptions,
   type QuorumProcResult,
 } from "./independent-kernel.ts";
-import { auditReceipt, parseBuildOutput, scanClosure } from "./lean-audit.ts";
+import {
+  auditReceipt,
+  parseBuildOutput,
+  prepareLeanEnv,
+  scanClosure,
+} from "./lean-audit.ts";
 import { DRV_SRC } from "./lean-driver.ts";
 import {
-  capKilled,
-  guardCommand,
   MemCapError,
   type MemGuard,
   nodeProbeHost,
   probeMemGuard,
   spawnOk,
-  watchTree,
 } from "./mem.ts";
 import {
   buildSandboxInvocation,
   DRIVER_CACHES,
   execP,
+  execRaw,
   makeGetDrv,
   mkSbEnv,
   pickEnv,
@@ -50,7 +50,6 @@ import {
 import {
   type ActiveSandbox,
   type Args,
-  canon,
   type Cfg,
   DEFAULT_MEMORY_MAX_MIB,
   type EnvMap,
@@ -80,7 +79,7 @@ export class VerifierBackend extends Context.Service<
   VerifierBackendShape
 >()("@proofseam/verifier/VerifierBackend") {}
 
-export { OLEAN_CODES, OLEAN_EXTENSIONS } from "./olean-audit.ts";
+export { OLEAN_CODES, OLEAN_EXTENSIONS } from "./statement-inspect.ts";
 export {
   buildStatementInspectorSource,
   computeStatementHash,
@@ -146,8 +145,11 @@ export {
   watchTree,
 } from "./mem.ts";
 export type { MemGuard, ProbeHost, ProcRow, RunOk, RunOutcome } from "./mem.ts";
-export { auditOlean, inspectStatements } from "./inspect-olean.ts";
-export { auditProofZoneDeclarations } from "./lean-audit.ts";
+export {
+  auditOlean,
+  auditProofZoneDeclarations,
+  inspectStatements,
+} from "./lean-audit.ts";
 export { LEAN_FORBIDDEN_WORDS, LEAN_INPUT_POLICY } from "./lean-driver.ts";
 export { buildSandboxInvocation, makeLeanDriverCache } from "./sandbox.ts";
 export {
@@ -247,14 +249,7 @@ const makeLeanAudit = (
         return Effect.andThen(mk, fs.writeFileString(d, t));
       };
       yield* Effect.forEach(sc.files, put, { concurrency: 1 });
-      const abs = P.isAbsolute(lean);
-      const bD = abs ? P.dirname(lean) : P.join(eh, "bin");
-      const lp = Arr.join(Arr.dedupe([bD, "/usr/bin", "/bin"]), ":");
-      const pv = process.platform === "win32" ? env.PATH : lp;
-      const sr = abs ? P.dirname(P.dirname(canon(lean))) : "";
-      const e0 = pv !== undefined ? { ...env, PATH: pv } : env;
-      const hasSr = sr !== "" && existsSync(P.join(sr, "lib/lean"));
-      const e1 = hasSr ? { ...e0, LEAN_SYSROOT: sr } : e0;
+      const e1 = prepareLeanEnv({ lean, env, eh });
       const [rD, dBin] = yield* getDrv(spawner, fs, lean, e1);
       const [rS, rT] = [realpathSync(stg), realpathSync(tmpDir)];
       const sEnv = mkSbEnv({ e: e1, s: rS, t: rT });
@@ -464,57 +459,23 @@ export const makeIndependentKernelVerifierLayer =
                       args,
                     })
                   : { command, args, env };
-                const [cmd, finalArgs, finalEnv] = guardCommand({
-                  guard: stage.memGuard,
-                  cmd: inv.command,
-                  args: inv.args,
-                  env: inv.env,
-                });
-                const work = Effect.scoped(
-                  Effect.gen(function* () {
-                    const h = yield* spawner.spawn(
-                      ChildProcess.make(cmd, [...finalArgs], {
-                        cwd: stage.stageDir,
-                        env: finalEnv,
-                        extendEnv: false,
-                        stdin: "ignore",
-                        forceKillAfter: "2 seconds",
-                      })
-                    );
-                    const rd = (s: typeof h.stdout) =>
-                      s.pipe(Stream.decodeText, Stream.mkString);
-                    const all = Effect.all(
-                      [rd(h.stdout), rd(h.stderr), h.exitStatus],
-                      { concurrency: "unbounded" }
-                    );
-                    const [out, err, st] =
-                      stage.memGuard.kind === "watchdog"
-                        ? yield* Effect.raceFirst(
-                            all,
-                            watchTree({
-                              spawner,
-                              platform: process.platform,
-                              pid: Number(h.pid),
-                              maxMiB: stage.memGuard.maxMiB,
-                            })
-                          )
-                        : yield* all;
-                    if (capKilled({ guard: stage.memGuard, status: st }))
-                      return {
-                        _tag: "mem-cap" as const,
-                        detail: `memory cap ${String(stage.memGuard.maxMiB)} MiB exceeded`,
-                      };
-                    return st._tag === "Exited"
+                return execRaw({
+                  s: spawner,
+                  c0: inv.command,
+                  a0: inv.args,
+                  o: { cwd: stage.stageDir, env: inv.env },
+                  g: stage.memGuard,
+                }).pipe(
+                  Effect.map(({ out, err, status }): QuorumProcResult =>
+                    status._tag === "Exited"
                       ? {
-                          _tag: "exited" as const,
-                          code: Number(st.code),
+                          _tag: "exited",
+                          code: Number(status.code),
                           out,
                           err,
                         }
-                      : { _tag: "spawn-error" as const, detail: st._tag };
-                  })
-                );
-                return work.pipe(
+                      : { _tag: "spawn-error", detail: status._tag }
+                  ),
                   Effect.timeout(Duration.millis(timeoutMs)),
                   Effect.catchCause(
                     (cause): Effect.Effect<QuorumProcResult> => {

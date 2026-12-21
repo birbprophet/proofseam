@@ -260,19 +260,19 @@ const command = (guard: MemGuard, threads: number, key: Key) => {
   });
 };
 
+const readProc = (path: string) => {
+  const res = Result.try(() => readFileSync(path, "utf8"));
+  return Result.isSuccess(res) ? res.success : undefined;
+};
 const cgroupEvents = (pid: number) => {
-  const cg = Result.try(() =>
-    readFileSync(`/proc/${String(pid)}/cgroup`, "utf8")
-  );
-  if (!Result.isSuccess(cg)) return undefined;
-  const rel = /^\d*::(\/.*)$/mu.exec(cg.success)?.[1];
+  const cg = readProc(`/proc/${String(pid)}/cgroup`);
+  const rel = cg === undefined ? undefined : /^\d*::(\/.*)$/mu.exec(cg)?.[1];
   return rel === undefined ? undefined : `/sys/fs/cgroup${rel}/memory.events`;
 };
 const readOomKill = (eventsPath: string | undefined) => {
-  if (eventsPath === undefined) return undefined;
-  const text = Result.try(() => readFileSync(eventsPath, "utf8"));
-  if (!Result.isSuccess(text)) return undefined;
-  const hit = /^oom_kill\s+(\d+)/mu.exec(text.success)?.[1];
+  const text = eventsPath === undefined ? undefined : readProc(eventsPath);
+  const hit =
+    text === undefined ? undefined : /^oom_kill\s+(\d+)/mu.exec(text)?.[1];
   return hit === undefined ? undefined : Number.parseInt(hit, 10);
 };
 const listen = (
@@ -387,13 +387,9 @@ const parseProcStat = (text: string): ProcStat | undefined => {
   return { state, ppid, startTime };
 };
 const readProcStat = (pid: number) => {
-  const raw = Result.try(() =>
-    readFileSync(`/proc/${String(pid)}/stat`, "utf8")
-  );
-  return Result.isSuccess(raw) ? parseProcStat(raw.success) : undefined;
+  const raw = readProc(`/proc/${String(pid)}/stat`);
+  return raw === undefined ? undefined : parseProcStat(raw);
 };
-const isDeadState = (state: string) =>
-  state === "Z" || state === "X" || state === "x";
 const isOwnedByParent = (stat: ProcStat, parentPid: number) => {
   let cur: ProcStat | undefined = stat;
   for (let depth = 0; depth < 4 && cur !== undefined; depth += 1) {
@@ -406,7 +402,7 @@ const isOwnedByParent = (stat: ProcStat, parentPid: number) => {
 const readOwnedAlive = (pid: number, startTime: string) => {
   const stat = readProcStat(pid);
   if (stat === undefined || stat.startTime !== startTime) return undefined;
-  return !isDeadState(stat.state);
+  return stat.state !== "Z" && stat.state !== "X" && stat.state !== "x";
 };
 const pollChildReap = (
   pid: number,
@@ -414,23 +410,16 @@ const pollChildReap = (
   deadline: number
 ): Effect.Effect<boolean> =>
   Effect.gen(function* () {
-    const stillAlive = readOwnedAlive(pid, startTime);
-    if (stillAlive !== true) return true;
+    if (readOwnedAlive(pid, startTime) !== true) return true;
     Result.try(() => process.kill(pid, "SIGKILL"));
-    const now = yield* Clock.currentTimeMillis;
-    const left = deadline - now;
+    const left = deadline - (yield* Clock.currentTimeMillis);
     if (left <= 0) return false;
     yield* Effect.sleep(Duration.millis(Math.min(REAP_POLL_MS, left)));
     return yield* pollChildReap(pid, startTime, deadline);
   });
-const waitForChildReap = (pid: number, startTime: string, timeoutMs: number) =>
-  Effect.flatMap(Clock.currentTimeMillis, (start) =>
-    pollChildReap(pid, startTime, start + timeoutMs)
-  );
 const reapWorker = (target: UnreapedWorker) =>
   Effect.gen(function* () {
-    const start = yield* Clock.currentTimeMillis;
-    const deadline = start + REAP_TIMEOUT_MS;
+    const deadline = (yield* Clock.currentTimeMillis) + REAP_TIMEOUT_MS;
     const remaining = Effect.map(Clock.currentTimeMillis, (now) =>
       Math.max(0, deadline - now)
     );
@@ -438,13 +427,11 @@ const reapWorker = (target: UnreapedWorker) =>
       target.startTime !== undefined
         ? readOwnedAlive(target.pid, target.startTime)
         : undefined;
-    if (childAlive === true) {
+    if (childAlive === true)
       Result.try(() => process.kill(target.pid, "SIGKILL"));
-    }
     let handleExited = false;
     if (childAlive === true) {
-      const waitMs = yield* remaining;
-      const graceMs = Math.floor(waitMs / 2);
+      const graceMs = Math.floor((yield* remaining) / 2);
       if (graceMs > 0) {
         const waited = yield* timed(target.handle.exitStatus, graceMs).pipe(
           Effect.result
@@ -454,12 +441,11 @@ const reapWorker = (target: UnreapedWorker) =>
     }
     if (!handleExited) {
       const killMs = yield* remaining;
-      if (killMs > 0) {
+      if (killMs > 0)
         yield* timed(
           target.handle.kill({ killSignal: "SIGKILL" }),
           killMs
         ).pipe(Effect.result);
-      }
       const left = yield* remaining;
       if (left > 0) {
         const waited = yield* timed(target.handle.exitStatus, left).pipe(
@@ -477,7 +463,11 @@ const reapWorker = (target: UnreapedWorker) =>
     const childExited =
       target.startTime === undefined
         ? true
-        : yield* waitForChildReap(target.pid, target.startTime, leftForChild);
+        : yield* pollChildReap(
+            target.pid,
+            target.startTime,
+            (yield* Clock.currentTimeMillis) + leftForChild
+          );
     return handleExited && childExited;
   });
 
