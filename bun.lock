@@ -101,7 +101,7 @@
     "@effect/tsgo": "0.79.0",
     "@effect/ui-opentui": "4.2.1",
     "@effect/vitest": "4.2.1",
-    "@milkenjoyer/ci-runtime": "0.16.4",
+    "@milkenjoyer/ci-runtime": "0.16.5",
     "@milkenjoyer/formal": "0.13.1",
     "@milkenjoyer/lint": "0.20.1",
     "@milkenjoyer/standard": "0.24.2",
@@ -291,7 +291,7 @@
 
     "@leostera/semguard-win32-x64": ["@leostera/semguard-win32-x64@0.11.0", "", { "os": "win32", "cpu": "x64" }, "sha512-Nks8d68V4h4spAExeIb41O82JLG5gqPDxqYCLRC+MaszeJthY5xD5Phi6OE8YyD7v043TqBPaFIgaKXFeZyIqw=="],
 
-    "@milkenjoyer/ci-runtime": ["@milkenjoyer/ci-runtime@0.16.4", "", { "dependencies": { "@boatdev/sdk": "1.15.0", "@effect/platform-node": "4.2.1", "@milkenjoyer/lint": "0.20.1", "@octokit/rest": "22.0.1", "effect": "4.2.1", "oxc-parser": "0.163.0", "yaml": "2.9.1" }, "peerDependencies": { "vite-plus": "1.11.1" }, "bin": { "verdict": "src/verdict.ts", "ci-budget": "src/ci-budget-cli.ts", "ci-result": "src/ci-result.ts", "merge-gate": "src/merge-gate-cli.ts", "train-project": "src/train-project-cli.ts" } }, "sha512-lty4+B+Z4RcvdfmsBeRDFWf6q503t3YATKzhEHfGEJfQCQlgD8luFhkF2qdOiBDBGFU39pqYKYsOvITPHpQKAA=="],
+    "@milkenjoyer/ci-runtime": ["@milkenjoyer/ci-runtime@0.16.5", "", { "dependencies": { "@boatdev/sdk": "1.15.0", "@effect/platform-node": "4.2.1", "@milkenjoyer/lint": "0.20.1", "@octokit/rest": "22.0.1", "effect": "4.2.1", "oxc-parser": "0.163.0", "yaml": "2.9.1" }, "peerDependencies": { "vite-plus": "1.11.1" }, "bin": { "verdict": "src/verdict.ts", "ci-budget": "src/ci-budget-cli.ts", "ci-result": "src/ci-result.ts", "merge-gate": "src/merge-gate-cli.ts", "train-project": "src/train-project-cli.ts" } }, "sha512-quXDnJHuZhvdmIqW1mRPHchpBwP95Tx8BHdZPZUgereW17xrctfb/VzIwYQxgGt9QJxv1OXtQQoFPoSn3VC4Rw=="],
 
     "@milkenjoyer/formal": ["@milkenjoyer/formal@0.13.1", "", { "dependencies": { "@babel/parser": "8.1.9", "@effect/platform-node": "4.2.1", "effect": "4.2.1", "picomatch": "4.0.7", "spock-cli": "0.18.0", "z3-solver": "5.5.0" }, "peerDependencies": { "@effect/vitest": "4.2.1" }, "bin": { "formal": "src/formal.ts" } }, "sha512-fNdfzPf7izgBnnxs8gRh+Yi5RInrkhhYs1RvgetO7lVLya9FSqkOiM4uisw1yHPQEQLT6MnI6Rj+f+Jaj3g1TA=="],
 
@@ -988,6 +988,8 @@
     "@babel/code-frame/@babel/helper-validator-identifier": ["@babel/helper-validator-identifier@7.29.17", "", {}, "sha512-AG+olLB+teKhkQ2WYJeaZqJwNLjtWTz1waQIP/tEYITzVzpdHLP7IXx2c/bH2JTsNCgvWlkqdCv91xcb8lul8Q=="],
 
     "@img/sharp-wasm32/@emnapi/runtime": ["@emnapi/runtime@1.11.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA=="],
+
+    "@milkenjoyer/toolchain/@milkenjoyer/ci-runtime": ["@milkenjoyer/ci-runtime@0.16.4", "", { "dependencies": { "@boatdev/sdk": "1.15.0", "@effect/platform-node": "4.2.1", "@milkenjoyer/lint": "0.20.1", "@octokit/rest": "22.0.1", "effect": "4.2.1", "oxc-parser": "0.163.0", "yaml": "2.9.1" }, "peerDependencies": { "vite-plus": "1.11.1" }, "bin": { "verdict": "src/verdict.ts", "ci-budget": "src/ci-budget-cli.ts", "ci-result": "src/ci-result.ts", "merge-gate": "src/merge-gate-cli.ts", "train-project": "src/train-project-cli.ts" } }, "sha512-lty4+B+Z4RcvdfmsBeRDFWf6q503t3YATKzhEHfGEJfQCQlgD8luFhkF2qdOiBDBGFU39pqYKYsOvITPHpQKAA=="],
 
     "@mpsuesser/oxlint-plugin-effect/@oxlint/plugins": ["@oxlint/plugins@1.96.0", "", {}, "sha512-BeFxs0TMVwJgHRbGGRsnTqgCgs3nst0VcCirPJAlxxezvJekrL321ZIpyQ5TwP3QomZtYzeL494gys/kmeM1ZQ=="],
 
