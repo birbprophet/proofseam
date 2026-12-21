@@ -1,170 +1,143 @@
-import * as Arr from "effect/Array";
+import * as A from "effect/Array";
 import { dual } from "effect/Function";
-import * as Rec from "effect/Record";
-import * as Result from "effect/Result";
-import * as Str from "effect/String";
+import * as R from "effect/Record";
+import * as Res from "effect/Result";
+import * as S from "effect/String";
 
 import {
-  computeTraceDiffReceiptDigest,
-  decodeTraceDiffReceipt,
-  encodeTraceJson,
-  TRACE_SEAMS_SCHEMA_VERSION,
+  computeTraceDiffReceiptDigest as digestOf,
+  decodeTraceDiffReceipt as decRec,
+  encodeTraceJson as encJ,
+  TRACE_SEAMS_SCHEMA_VERSION as VER,
   type TraceDiffReceipt,
-  traceDiffReceiptProblems,
-  type TraceFieldTolerance,
-  type TraceSeamAuditReport,
-  type TraceSeamRefusal,
-  type TraceSeamRefusalReason,
-  type TraceSeamRequirement,
-  type TraceTolerance,
+  traceDiffReceiptProblems as probsOf,
+  type TraceFieldTolerance as FTol,
+  type TraceSeamAuditReport as Rep,
+  type TraceSeamRefusal as Ref,
+  type TraceSeamRefusalReason as Rsn,
+  type TraceSeamRequirement as Req,
+  type TraceTolerance as Tol,
 } from "../contract/index.ts";
 import { baseOf, toleranceAt } from "./trace-diff.ts";
 
-const MAX_RENDERED_VALUE = 160;
-const GLOBAL_SEAM = "*";
-
-const fieldAtLeastAsStrict = (
-  candidate: TraceFieldTolerance,
-  required: TraceFieldTolerance
-): boolean => {
-  if (candidate.mode === "exact") return true;
-  if (required.mode === "exact") return false;
-  if (candidate.mode === "ulp" && required.mode === "ulp")
+const fStrict = (c: FTol, r: FTol): boolean => {
+  if (c.mode === "exact") return true;
+  if (r.mode === "exact") return false;
+  if (c.mode === "ulp" && r.mode === "ulp")
     return (
-      (candidate.precision ?? "f64") === (required.precision ?? "f64") &&
-      candidate.maxUlps <= required.maxUlps
+      (c.precision ?? "f64") === (r.precision ?? "f64") &&
+      c.maxUlps <= r.maxUlps
     );
-  if (candidate.mode === "abs" && required.mode === "abs")
-    return candidate.epsilon <= required.epsilon;
-  return false;
+  return c.mode === "abs" && r.mode === "abs" && c.epsilon <= r.epsilon;
 };
-
-const toleranceAtLeastAsStrictImpl = (
-  candidate: TraceTolerance,
-  required: TraceTolerance
-): boolean => {
-  const prefixes = Arr.dedupe([
-    ...Rec.keys(candidate.fieldTolerances ?? {}),
-    ...Rec.keys(required.fieldTolerances ?? {}),
+const strictImpl = (c: Tol, r: Tol): boolean => {
+  const ps = A.dedupe([
+    ...R.keys(c.fieldTolerances ?? {}),
+    ...R.keys(r.fieldTolerances ?? {}),
   ]);
   return (
-    fieldAtLeastAsStrict(baseOf(candidate), baseOf(required)) &&
-    Arr.every(prefixes, (p) =>
-      fieldAtLeastAsStrict(
-        toleranceAt({ tolerance: candidate, fieldPath: p }),
-        toleranceAt({ tolerance: required, fieldPath: p })
+    fStrict(baseOf(c), baseOf(r)) &&
+    A.every(ps, (p) =>
+      fStrict(
+        toleranceAt({ tolerance: c, fieldPath: p }),
+        toleranceAt({ tolerance: r, fieldPath: p })
       )
     )
   );
 };
+const rf = (seamId: string, reason: Rsn, message: string): Ref => ({
+  seamId,
+  reason,
+  message,
+});
 
-const refusal = (
-  seamId: string,
-  reason: TraceSeamRefusalReason,
-  message: string
-): TraceSeamRefusal => ({ seamId, reason, message });
-
-const receiptRefusals = (
-  req: TraceSeamRequirement,
+const recRefusals = (
+  req: Req,
   r: TraceDiffReceipt,
   live: ReadonlyMap<string, string>
-): ReadonlyArray<TraceSeamRefusal> => {
-  const id = req.seamId;
-  const out: Array<TraceSeamRefusal> = [];
+) => {
+  const [id, out] = [req.seamId, [] as Array<Ref>];
   if (
     r.referenceEntrypoint !== req.referenceEntrypoint ||
     r.portEntrypoint !== req.portEntrypoint
   )
     out.push(
-      refusal(
+      rf(
         id,
         "entrypoint-mismatch",
         `receipt binds ${r.referenceEntrypoint} -> ${r.portEntrypoint}, manifest requires ${req.referenceEntrypoint} -> ${req.portEntrypoint}`
       )
     );
-  const checkDigest = (
-    entry: string,
-    digest: string,
-    reason: "stale-reference-digest" | "stale-port-digest"
-  ) => {
-    const now = live.get(entry);
+  for (const [ent, dig, rsn] of [
+    [req.referenceEntrypoint, r.referenceDigest, "stale-reference-digest"],
+    [req.portEntrypoint, r.portDigest, "stale-port-digest"],
+  ] as const) {
+    const now = live.get(ent);
     if (now === undefined)
       out.push(
-        refusal(
-          id,
-          "unbound-entrypoint",
-          `no live digest for entrypoint ${entry}`
-        )
+        rf(id, "unbound-entrypoint", `no live digest for entrypoint ${ent}`)
       );
-    else if (now !== digest)
-      out.push(
-        refusal(id, reason, `${entry} changed: receipt ${digest}, live ${now}`)
-      );
-  };
-  checkDigest(
-    req.referenceEntrypoint,
-    r.referenceDigest,
-    "stale-reference-digest"
-  );
-  checkDigest(req.portEntrypoint, r.portDigest, "stale-port-digest");
+    else if (now !== dig)
+      out.push(rf(id, rsn, `${ent} changed: receipt ${dig}, live ${now}`));
+  }
   if (r.verdict !== "equivalent")
     out.push(
-      refusal(id, "verdict-not-equivalent", `receipt verdict is ${r.verdict}`)
+      rf(id, "verdict-not-equivalent", `receipt verdict is ${r.verdict}`)
     );
   if (r.ticksChecked < req.minTicks)
     out.push(
-      refusal(
+      rf(
         id,
         "insufficient-ticks",
         `receipt checked ${String(r.ticksChecked)} ticks, manifest requires ${String(req.minTicks)}`
       )
     );
-  if (!toleranceAtLeastAsStrictImpl(r.tolerance, req.tolerance))
+  if (!strictImpl(r.tolerance, req.tolerance))
     out.push(
-      refusal(
+      rf(
         id,
         "tolerance-weakened",
-        `receipt tolerance ${encodeTraceJson(r.tolerance)} is weaker than ${encodeTraceJson(req.tolerance)}`
+        `receipt tolerance ${encJ(r.tolerance)} is weaker than ${encJ(req.tolerance)}`
       )
     );
   return out;
 };
 
-const auditTraceSeamCoverageImpl = (
-  requirements: ReadonlyArray<TraceSeamRequirement>,
+const auditImpl = (
+  reqs: ReadonlyArray<Req>,
   receipts: ReadonlyArray<unknown>,
   live: ReadonlyMap<string, string>
-): TraceSeamAuditReport => {
-  const refusals: Array<TraceSeamRefusal> = [];
-  if (requirements.length === 0)
+): Rep => {
+  const refusals: Array<Ref> = [];
+  if (reqs.length === 0)
     refusals.push(
-      refusal(GLOBAL_SEAM, "empty-manifest", "manifest declares no trace seams")
+      rf("*", "empty-manifest", "manifest declares no trace seams")
     );
   const seen = new Set<string>();
-  for (const req of requirements) {
+  for (const req of reqs) {
     if (seen.has(req.seamId))
       refusals.push(
-        refusal(req.seamId, "duplicate-seam", "seam declared more than once")
+        rf(req.seamId, "duplicate-seam", "seam declared more than once")
       );
     seen.add(req.seamId);
   }
   const intact: Array<TraceDiffReceipt> = [];
   for (const [i, raw] of receipts.entries()) {
-    const dec = decodeTraceDiffReceipt(raw);
-    if (Result.isFailure(dec)) {
+    const d = decRec(raw);
+    if (Res.isFailure(d)) {
       refusals.push(
-        refusal(
-          GLOBAL_SEAM,
+        rf(
+          "*",
           "malformed-receipt",
-          `receipt ${String(i)}: ${dec.failure.message}`
+          `receipt ${String(i)}: ${d.failure.message}`
         )
       );
       continue;
     }
-    const r = dec.success;
-    if (computeTraceDiffReceiptDigest(r) !== r.receiptDigest) {
+    const r = d.success;
+    if (digestOf(r) !== r.receiptDigest) {
       refusals.push(
-        refusal(
+        rf(
           r.seamId,
           "tampered-digest",
           `receipt ${String(i)} digest does not match its content`
@@ -172,91 +145,68 @@ const auditTraceSeamCoverageImpl = (
       );
       continue;
     }
-    const problems = traceDiffReceiptProblems(r);
-    if (problems.length > 0) {
-      refusals.push(
-        refusal(r.seamId, "inconsistent-receipt", Arr.join(problems, "; "))
-      );
-      continue;
-    }
-    intact.push(r);
+    const ps = probsOf(r);
+    if (ps.length > 0)
+      refusals.push(rf(r.seamId, "inconsistent-receipt", A.join(ps, "; ")));
+    else intact.push(r);
   }
   const passed: Array<string> = [];
-  for (const req of Arr.dedupeWith(
-    requirements,
-    (a, b) => a.seamId === b.seamId
-  )) {
-    const candidates = Arr.filter(intact, (r) => r.seamId === req.seamId);
-    if (candidates.length === 0) {
+  for (const req of A.dedupeWith(reqs, (a, b) => a.seamId === b.seamId)) {
+    const cs = A.filter(intact, (r) => r.seamId === req.seamId);
+    if (cs.length === 0) {
       refusals.push(
-        refusal(
-          req.seamId,
-          "missing-receipt",
-          "no intact receipt binds this seam"
-        )
+        rf(req.seamId, "missing-receipt", "no intact receipt binds this seam")
       );
       continue;
     }
-    const perReceipt = Arr.map(candidates, (r) =>
-      receiptRefusals(req, r, live)
-    );
-    if (Arr.some(perReceipt, (rs) => rs.length === 0)) passed.push(req.seamId);
+    const per = A.map(cs, (r) => recRefusals(req, r, live));
+    if (A.some(per, (rs) => rs.length === 0)) passed.push(req.seamId);
     else
       refusals.push(
-        ...Arr.dedupeWith(
-          Arr.flatten(perReceipt),
+        ...A.dedupeWith(
+          A.flatten(per),
           (a, b) => a.reason === b.reason && a.message === b.message
         )
       );
   }
   return {
-    schemaVersion: TRACE_SEAMS_SCHEMA_VERSION,
+    schemaVersion: VER,
     ok: refusals.length === 0,
-    seamsChecked: requirements.length,
+    seamsChecked: reqs.length,
     passedSeams: passed,
     refusals,
   };
 };
 
-const code = (raw: string): string =>
-  `\`${Str.replaceAll("|", "\\|")(Str.replaceAll("`", "'")(Str.replaceAll(/\r?\n/gu, " ")(raw)))}\``;
-
-const shortValue = (present: boolean, v: unknown): string => {
-  if (!present) return "(missing)";
-  const s = encodeTraceJson(v);
-  const clipped =
-    s.length > MAX_RENDERED_VALUE
-      ? `${Str.slice(0, MAX_RENDERED_VALUE)(s)}...`
-      : s;
-  return code(clipped);
+const code = (raw: string) =>
+  `\`${S.replaceAll("|", "\\|")(S.replaceAll("`", "'")(S.replaceAll(/\r?\n/gu, " ")(raw)))}\``;
+const sv = (v: unknown) => {
+  if (v === undefined) return "(missing)";
+  const s = encJ(v);
+  return code(s.length > 160 ? `${S.slice(0, 160)(s)}...` : s);
 };
-
-const describeBase = (t: TraceTolerance): string => {
-  if (t.mode === "exact") return "exact";
-  if (t.mode === "abs") return `abs:${String(t.epsilon)}`;
-  return `ulp:${String(t.maxUlps)}${t.precision === "f32" ? " (f32)" : ""}`;
-};
-
-const describeTolerance = (t: TraceTolerance): string => {
-  const n = Rec.keys(t.fieldTolerances ?? {}).length;
-  const base = describeBase(t);
-  return n === 0 ? base : `${base} + ${String(n)} field overrides`;
+const descTol = (t: Tol) => {
+  let b = "exact";
+  if (t.mode === "abs") b = `abs:${String(t.epsilon)}`;
+  else if (t.mode === "ulp")
+    b = `ulp:${String(t.maxUlps)}${t.precision === "f32" ? " (f32)" : ""}`;
+  const n = R.keys(t.fieldTolerances ?? {}).length;
+  return n === 0 ? b : `${b} + ${String(n)} field overrides`;
 };
 
 export const formatTraceDiffMarkdown = (r: TraceDiffReceipt): string => {
-  const head = `### Proofseam Trace Diff: \`${Str.toUpperCase(r.verdict)}\``;
-  const meta = `Seam: ${code(r.seamId)} | Ticks checked: \`${String(r.ticksChecked)}\` (min \`${String(r.expectedMinTicks)}\`) | Tolerance: \`${describeTolerance(r.tolerance)}\``;
+  const head = `### Proofseam Trace Diff: \`${S.toUpperCase(r.verdict)}\``;
+  const meta = `Seam: ${code(r.seamId)} | Ticks checked: \`${String(r.ticksChecked)}\` (min \`${String(r.expectedMinTicks)}\`) | Tolerance: \`${descTol(r.tolerance)}\``;
   const sides = `Reference: ${code(r.referenceEntrypoint)} (\`${r.referenceDigest}\`)\nPort: ${code(r.portEntrypoint)} (\`${r.portDigest}\`)`;
-  const d = r.firstDivergence;
-  const foot = `Receipt: \`${r.receiptDigest}\``;
-  if (d === null) {
+  const [d, foot] = [r.firstDivergence, `Receipt: \`${r.receiptDigest}\``];
+  if (!d) {
     let why = `Only ${String(r.ticksChecked)} ticks were checked; ${String(r.expectedMinTicks)} are required.`;
     if (r.verdict === "equivalent") why = "No divergence.";
     else if (r.verdict === "VACUOUS_CHECK")
       why = "Negative control unexpectedly passed; the check is vacuous.";
-    return Arr.join([head, meta, sides, why, foot], "\n\n");
+    return A.join([head, meta, sides, why, foot], "\n\n");
   }
-  const deltas = Arr.join(
+  const deltas = A.join(
     [
       ...(d.ulpDelta === undefined
         ? []
@@ -267,23 +217,13 @@ export const formatTraceDiffMarkdown = (r: TraceDiffReceipt): string => {
     ],
     " | "
   );
-  const table = Arr.join(
-    [
-      `| Side | Value |`,
-      `| --- | --- |`,
-      `| Reference | ${shortValue(d.refValue !== undefined, d.refValue)} |`,
-      `| Port | ${shortValue(d.portValue !== undefined, d.portValue)} |`,
-    ],
-    "\n"
-  );
-  const first = `**First divergence** at tick \`${String(d.tick)}\`, phase \`${d.phase}\`, field ${code(d.fieldPath)}\n${code(d.message)}`;
-  return Arr.join(
+  return A.join(
     [
       head,
       meta,
       sides,
-      first,
-      table,
+      `**First divergence** at tick \`${String(d.tick)}\`, phase \`${d.phase}\`, field ${code(d.fieldPath)}\n${code(d.message)}`,
+      `| Side | Value |\n| --- | --- |\n| Reference | ${sv(d.refValue)} |\n| Port | ${sv(d.portValue)} |`,
       ...(deltas === "" ? [] : [deltas]),
       `Minimal failing prefix: \`${String(d.minimalPrefixLength)}\` steps`,
       foot,
@@ -294,55 +234,54 @@ export const formatTraceDiffMarkdown = (r: TraceDiffReceipt): string => {
 
 export const formatTraceDiffText = (r: TraceDiffReceipt): string => {
   const d = r.firstDivergence;
-  const lines = [
-    `trace-diff: ${r.seamId} ${r.verdict} after ${String(r.ticksChecked)} ticks (min ${String(r.expectedMinTicks)}, tolerance ${describeTolerance(r.tolerance)})`,
-    ...(d === null
-      ? []
-      : [
-          `  first divergence: tick ${String(d.tick)} ${d.phase} ${d.fieldPath}`,
-          `  reference: ${d.refValue !== undefined ? encodeTraceJson(d.refValue) : "(missing)"}`,
-          `  port: ${d.portValue !== undefined ? encodeTraceJson(d.portValue) : "(missing)"}`,
-          `  ${d.message}`,
-        ]),
-    `receipt: ${r.receiptDigest}`,
-  ];
-  return Arr.join(lines, "\n");
+  return A.join(
+    [
+      `trace-diff: ${r.seamId} ${r.verdict} after ${String(r.ticksChecked)} ticks (min ${String(r.expectedMinTicks)}, tolerance ${descTol(r.tolerance)})`,
+      ...(d
+        ? [
+            `  first divergence: tick ${String(d.tick)} ${d.phase} ${d.fieldPath}`,
+            `  reference: ${d.refValue !== undefined ? encJ(d.refValue) : "(missing)"}`,
+            `  port: ${d.portValue !== undefined ? encJ(d.portValue) : "(missing)"}`,
+            `  ${d.message}`,
+          ]
+        : []),
+      `receipt: ${r.receiptDigest}`,
+    ],
+    "\n"
+  );
 };
 
-export const formatTraceAuditMarkdown = (a: TraceSeamAuditReport): string => {
+export const formatTraceAuditMarkdown = (a: Rep): string => {
   const head = `### Proofseam Trace Seams: \`${a.ok ? "PASS" : "REFUSED"}\`\nSeams: \`${String(a.seamsChecked)}\` | Passed: \`${String(a.passedSeams.length)}\``;
   if (a.refusals.length === 0) return head;
-  const rows = Arr.map(
+  const rows = A.map(
     a.refusals,
     (r) => `| ${code(r.seamId)} | \`${r.reason}\` | ${code(r.message)} |`
   );
-  return `${head}\n\n| Seam | Refusal | Detail |\n| --- | --- | --- |\n${Arr.join(rows, "\n")}`;
+  return `${head}\n\n| Seam | Refusal | Detail |\n| --- | --- | --- |\n${A.join(rows, "\n")}`;
 };
-
-export const formatTraceAuditText = (a: TraceSeamAuditReport): string =>
-  Arr.join(
+export const formatTraceAuditText = (a: Rep): string =>
+  A.join(
     [
       `trace-audit: ${a.ok ? "pass" : "refused"} (${String(a.passedSeams.length)}/${String(a.seamsChecked)} seams)`,
-      ...Arr.map(a.refusals, (r) => `  ${r.seamId}: ${r.reason}: ${r.message}`),
+      ...A.map(a.refusals, (r) => `  ${r.seamId}: ${r.reason}: ${r.message}`),
     ],
     "\n"
   );
 
 export const toleranceAtLeastAsStrict: {
-  (required: TraceTolerance): (candidate: TraceTolerance) => boolean;
-  (candidate: TraceTolerance, required: TraceTolerance): boolean;
-} = dual(2, toleranceAtLeastAsStrictImpl);
+  (required: Tol): (candidate: Tol) => boolean;
+  (candidate: Tol, required: Tol): boolean;
+} = dual(2, strictImpl);
 
 export const auditTraceSeamCoverage: {
   (
     receipts: ReadonlyArray<unknown>,
     live: ReadonlyMap<string, string>
-  ): (
-    requirements: ReadonlyArray<TraceSeamRequirement>
-  ) => TraceSeamAuditReport;
+  ): (requirements: ReadonlyArray<Req>) => Rep;
   (
-    requirements: ReadonlyArray<TraceSeamRequirement>,
+    requirements: ReadonlyArray<Req>,
     receipts: ReadonlyArray<unknown>,
     live: ReadonlyMap<string, string>
-  ): TraceSeamAuditReport;
-} = dual(3, auditTraceSeamCoverageImpl);
+  ): Rep;
+} = dual(3, auditImpl);

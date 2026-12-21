@@ -1,30 +1,17 @@
 import * as fs from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
-import {
-  auditTraceSeamCoverage,
-  bisectTrace,
-  compareTraceNumbers,
-  diffTrace,
-  diffTraceDetailed,
-  diffTraceJsonl,
-  formatTraceDiffMarkdown,
-  parseTraceJsonl,
-  runTraceDiffCommands,
-  splitCommand,
-  toleranceAtLeastAsStrict,
-  ulpDistance,
-} from "@proofseam/core/realize";
+import * as R from "@proofseam/core/realize";
 import { runCli } from "@proofseam/core/realize/cli";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Result from "effect/Result";
-import * as Str from "effect/String";
+import * as Res from "effect/Result";
+import * as S from "effect/String";
 
+import { withTempTreeAsync as tmp } from "./rust-crate-exec-test-helpers.ts";
 import {
   okOf,
   opts,
@@ -36,244 +23,175 @@ import {
   trace,
 } from "./trace-diff-test-helpers.ts";
 
-const replaceAt = <X>(xs: ReadonlyArray<X>, i: number, f: (x: X) => X) =>
+const { auditTraceSeamCoverage: aud, compareTraceNumbers: cmp } = R;
+const {
+  diffTrace: dt,
+  diffTraceDetailed: dd,
+  toleranceAtLeastAsStrict: st,
+} = R;
+const eq = <X>(a: X, b: X, msg?: string) => expect(a, msg).toStrictEqual(b);
+const is = (a: unknown, b: unknown) => expect(a).toBe(b);
+const repAt = <X>(xs: ReadonlyArray<X>, i: number, f: (x: X) => X) =>
   A.map(xs, (x, k) => (k === i ? f(x) : x));
-
-const roots: Array<string> = [];
-afterEach(() => {
-  for (const root of roots.splice(0))
-    fs.rmSync(root, { recursive: true, force: true });
-});
-
-const dir = () => {
-  const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "ps-trace-")));
-  roots.push(root);
-  return root;
-};
-
-const STEPPER = A.join(
-  [
-    "const args = process.argv.slice(2);",
-    "const flipAt = Number(args[0] ?? -1);",
-    "const n = Number(args[1] ?? 100);",
-    "const seed = Number(process.env.PROOFSEAM_TRACE_SEED ?? 0);",
-    "const out = [];",
-    "for (let t = 0; t < n; t += 1) {",
-    "  const yaw = t === flipAt ? -(0.1 + t / 7) : 0.1 + t / 7;",
-    "  out.push(JSON.stringify({ tick: t, actions: [{ yaw: 0.25 * t }, { yaw: -0.5 }, { yaw }], state: { score: t * 10 + seed } }));",
-    "}",
-    "process.stdout.write(out.join('\\n') + '\\n');",
-  ],
-  "\n"
-);
-
-const jsonl = (steps: ReadonlyArray<unknown>) =>
-  `${A.join(
-    A.map(steps, (s) => C.encodeTraceJson(s)),
-    "\n"
-  )}\n`;
-
-const exitValue = <X, Err>(x: Exit.Exit<X, Err>): X =>
+const jL = (xs: ReadonlyArray<unknown>) =>
+  `${A.join(A.map(xs, C.encodeTraceJson), "\n")}\n`;
+const rdJ = (p: string) => okOf(C.decodeTraceJson(fs.readFileSync(p, "utf8")));
+const ev = <X, Err>(x: Exit.Exit<X, Err>): X =>
   Exit.match(x, {
-    onFailure: (cause) => assert.fail(String(cause)),
+    onFailure: (c) => assert.fail(String(c)),
     onSuccess: (v) => v,
   });
+const cli = (av: ReadonlyArray<string>) => E.runPromiseExit(runCli(av));
+const flip47 = (n: number) =>
+  repAt(trace(n), 47, (s) => ({
+    ...s,
+    actions: repAt(s.actions, 2, (a) => ({ yaw: -a.yaw })),
+  }));
+const STEP = `const [f,n]=[Number(process.argv[2]??-1),Number(process.argv[3]??100)],seed=Number(process.env.PROOFSEAM_TRACE_SEED??0),out=[];for(let t=0;t<n;t+=1)out.push(JSON.stringify({tick:t,actions:[{yaw:.25*t},{yaw:-.5},{yaw:t===f?-(.1+t/7):.1+t/7}],state:{score:t*10+seed}}));process.stdout.write(out.join("\\n")+"\\n");`;
 
 describe("trace diff numeric comparison and tolerances", () => {
   it("compares exact, abs, ulp, f32, and per-field overrides", () => {
-    expect(compareTraceNumbers(0, -0, { mode: "exact" }).equal).toBe(false);
-    expect(compareTraceNumbers(0, -0, { mode: "ulp", maxUlps: 0 }).equal).toBe(
-      true
-    );
-    expect(compareTraceNumbers(Number.NaN, 1, { mode: "exact" }).equal).toBe(
-      false
-    );
-    expect(
-      compareTraceNumbers(Number.NaN, Number.NaN, { mode: "exact" }).equal
-    ).toBe(true);
-    expect(ulpDistance(1, 1.0000000000000002, "f64")).toBe(1n);
-    expect(ulpDistance(1, 1.0000001192092896, "f32")).toBe(1n);
-    expect(
-      compareTraceNumbers(1, 1.0000001192092896, {
-        mode: "ulp",
-        maxUlps: 0,
-        precision: "f32",
-      }).equal
-    ).toBe(false);
-    expect(
-      compareTraceNumbers(1.0000001192092896, 1, {
-        mode: "ulp",
-        maxUlps: 1,
-        precision: "f32",
-      }).equal
-    ).toBe(true);
-    expect(
-      compareTraceNumbers(1, 1.25, { mode: "abs", epsilon: 0.25 })
-    ).toStrictEqual({
+    const f32 = 1.0000001192092896;
+    const ex = { mode: "exact" } as const;
+    const u = (maxUlps: number, precision?: "f32" | "f64") =>
+      ({ mode: "ulp", maxUlps, ...(precision ? { precision } : {}) }) as const;
+    for (const [a, b, t, ok] of [
+      [0, -0, ex, false],
+      [0, -0, u(0), true],
+      [Number.NaN, 1, ex, false],
+      [Number.NaN, Number.NaN, ex, true],
+      [1, f32, u(0, "f32"), false],
+      [f32, 1, u(1, "f32"), true],
+    ] as const)
+      is(cmp(a, b, t).equal, ok);
+    expect(R.ulpDistance(1, 1.0000000000000002, "f64")).toBe(1n);
+    expect(R.ulpDistance(1, f32, "f32")).toBe(1n);
+    const abs = cmp(1, 1.25, { mode: "abs", epsilon: 0.25 });
+    expect(abs).toStrictEqual({
       equal: true,
-      ulpDelta: compareTraceNumbers(1, 1.25, { mode: "exact" }).ulpDelta,
+      ulpDelta: cmp(1, 1.25, ex).ulpDelta,
       absDelta: 0.25,
     });
-    expect(
-      toleranceAtLeastAsStrict({ mode: "exact" }, { mode: "ulp", maxUlps: 4 })
-    ).toBe(true);
-    expect(
-      toleranceAtLeastAsStrict(
-        { mode: "ulp", maxUlps: 8 },
-        { mode: "ulp", maxUlps: 4 }
-      )
-    ).toBe(false);
-    expect(
-      toleranceAtLeastAsStrict(
-        {
-          mode: "ulp",
-          maxUlps: 4,
-          fieldTolerances: { a: { mode: "abs", epsilon: 1 } },
-        },
-        {
-          mode: "ulp",
-          maxUlps: 4,
-          fieldTolerances: { a: { mode: "abs", epsilon: 0.5 } },
-        }
-      )
-    ).toBe(false);
+    is(st(ex, u(4)), true);
+    is(st(u(8), u(4)), false);
+    const ov = (e: number) =>
+      ({
+        ...u(4),
+        fieldTolerances: { a: { mode: "abs", epsilon: e } },
+      }) as const;
+    is(st(ov(1), ov(0.5)), false);
   });
 });
 
 describe("trace diff receipts and lockstep identifiers", () => {
   it("seals an equivalent receipt and isolates a divergence", () => {
-    const good = diffTrace(
-      trace(100),
-      trace(100),
-      opts({ expectedMinTicks: 100 })
+    const good = dt(trace(100), trace(100), opts({ expectedMinTicks: 100 }));
+    is(good.verdict, "equivalent");
+    is(good.receiptDigest, C.computeTraceDiffReceiptDigest(good));
+    const dec = C.decodeTraceDiffReceipt(
+      okOf(C.decodeTraceJson(C.encodeTraceJson(good)))
     );
-    expect(good.verdict).toBe("equivalent");
-    expect(good.receiptDigest).toBe(C.computeTraceDiffReceiptDigest(good));
-    expect(
-      Result.isSuccess(
-        C.decodeTraceDiffReceipt(
-          okOf(C.decodeTraceJson(C.encodeTraceJson(good)))
-        )
-      )
-    ).toBe(true);
-    const badSteps = replaceAt(trace(100), 47, (s) => ({
+    is(Res.isSuccess(dec), true);
+    const badSteps = flip47(100);
+    const bad = dt(trace(100), badSteps, opts());
+    eq(
+      [
+        bad.verdict,
+        bad.firstDivergence?.tick,
+        bad.firstDivergence?.fieldPath,
+        bad.minimalPrefix.length,
+      ],
+      ["diverged", 47, "actions[2].yaw", 48]
+    );
+    const neg = (nc: unknown) =>
+      dt(
+        trace(100),
+        trace(100),
+        opts({ expectedMinTicks: 100, negativeControl: nc })
+      );
+    is(neg(badSteps).verdict, "equivalent");
+    const vac = neg(trace(100));
+    is(vac.verdict, "VACUOUS_CHECK");
+    eq(C.traceDiffReceiptProblems(vac), []);
+    const p1 = repAt(trace(3), 1, (s) => ({
       ...s,
-      actions: replaceAt(s.actions, 2, (a) => ({ yaw: -a.yaw })),
+      state: { ...s.state, score: s.state.score + 1 },
     }));
-    const bad = diffTrace(trace(100), badSteps, opts());
-    expect(bad.verdict).toBe("diverged");
-    expect(bad.firstDivergence?.tick).toBe(47);
-    const nonVacuous = diffTrace(
-      trace(100),
-      trace(100),
-      opts({ expectedMinTicks: 100, negativeControl: badSteps })
-    );
-    expect(nonVacuous.verdict).toBe("equivalent");
-    const vacuous = diffTrace(
-      trace(100),
-      trace(100),
-      opts({ expectedMinTicks: 100, negativeControl: trace(100) })
-    );
-    expect(vacuous.verdict).toBe("VACUOUS_CHECK");
-    expect(C.traceDiffReceiptProblems(vacuous)).toStrictEqual([]);
-    expect(bad.firstDivergence?.fieldPath).toBe("actions[2].yaw");
-    expect(bad.minimalPrefix).toHaveLength(48);
-    const nested = diffTrace(
-      trace(3),
-      replaceAt(trace(3), 1, (s) => ({
-        ...s,
-        state: { ...s.state, score: s.state.score + 1 },
-      })),
-      opts()
-    );
-    expect(nested.firstDivergence?.fieldPath).toBe("state.score");
-    const md = formatTraceDiffMarkdown(bad);
-    expect(md).toContain("DIVERGED");
-    expect(md).toContain("actions[2].yaw");
-    expect(md).toContain(bad.receiptDigest);
+    is(dt(trace(3), p1, opts()).firstDivergence?.fieldPath, "state.score");
+    const md = R.formatTraceDiffMarkdown(bad);
+    for (const s of ["DIVERGED", "actions[2].yaw", bad.receiptDigest])
+      expect(md).toContain(s);
   });
 
   it("fails closed on length, alignment, schema, tick order, and maxTicks", () => {
-    const short = diffTrace(trace(5), trace(4), opts());
-    expect(short.verdict).toBe("incomplete");
-    expect(short.firstDivergence?.phase).toBe("length");
-    const misaligned = diffTrace(
-      trace(3),
-      [trace(3)[0], { ...trace(3)[1], tick: 2 }],
-      opts()
+    const t0 = trace(1)[0] ?? assert.fail("missing trace step");
+    const sh = dt(trace(5), trace(4), opts());
+    eq([sh.verdict, sh.firstDivergence?.phase], ["incomplete", "length"]);
+    const t3 = trace(3);
+    is(
+      dt(t3, [t3[0], { ...t3[1], tick: 2 }], opts()).firstDivergence?.phase,
+      "tick-order"
     );
-    expect(misaligned.firstDivergence?.phase).toBe("tick-order");
-    const repeated = diffTrace(
-      [trace(2)[0], trace(2)[0]],
-      [trace(2)[0], trace(2)[0]],
-      opts()
+    const t2 = trace(2)[0];
+    expect(dt([t2, t2], [t2, t2], opts()).firstDivergence?.message).toContain(
+      "strictly increasing"
     );
-    expect(repeated.firstDivergence?.message).toContain("strictly increasing");
-    const firstStep = trace(1)[0] ?? assert.fail("missing trace step");
-    const unknown = diffTrace(
-      [{ ...firstStep, extra: true }],
-      trace(1),
-      opts()
+    is(
+      dt([{ ...t0, extra: true }], trace(1), opts()).firstDivergence?.phase,
+      "schema"
     );
-    expect(unknown.firstDivergence?.phase).toBe("schema");
-    const capped = diffTrace(
+    const cap = dt(
       trace(20),
       trace(20),
       opts({ maxTicks: 5, expectedMinTicks: 5 })
     );
-    expect(capped.verdict).toBe("equivalent");
-    expect(capped.ticksChecked).toBe(5);
-    const tooShort = diffTrace(
-      trace(5),
-      trace(5),
-      opts({ expectedMinTicks: 6 })
+    eq([cap.verdict, cap.ticksChecked], ["equivalent", 5]);
+    is(
+      dt(trace(5), trace(5), opts({ expectedMinTicks: 6 })).verdict,
+      "incomplete"
     );
-    expect(tooShort.verdict).toBe("incomplete");
   });
 
   it("parses strict JSONL, rejects unsafe integers, and bisects steppers", async () => {
     expect(
-      okOf(parseTraceJsonl(`${C.encodeTraceJson(trace(1)[0])}\r\n`))
+      okOf(R.parseTraceJsonl(`${C.encodeTraceJson(trace(1)[0])}\r\n`))
     ).toHaveLength(1);
-    expect(Result.isFailure(parseTraceJsonl("\n"))).toBe(true);
-    expect(Result.isFailure(parseTraceJsonl('{"tick":1.5}'))).toBe(false);
-    expect(Result.isFailure(parseTraceJsonl('{"tick":9007199254740993}'))).toBe(
-      true
-    );
-    expect(Result.isFailure(parseTraceJsonl("[]"))).toBe(true);
-    expect(okOf(splitCommand(`run "a b" 'c $d' e\\ f ""`))).toStrictEqual([
+    for (const [raw, fails] of [
+      ["\n", true],
+      ['{"tick":1.5}', false],
+      ['{"tick":9007199254740993}', true],
+      ["[]", true],
+    ] as const)
+      is(Res.isFailure(R.parseTraceJsonl(raw)), fails);
+    eq(okOf(R.splitCommand(`run "a b" 'c $d' e\\ f ""`)), [
       "run",
       "a b",
       "c $d",
       "e f",
       "",
     ]);
-    expect(Result.isFailure(splitCommand('run "oops'))).toBe(true);
+    is(Res.isFailure(R.splitCommand('run "oops')), true);
     const closed: Array<string> = [];
-    const source = function* (steps: ReadonlyArray<Step>, label: string) {
+    const src = function* (xs: ReadonlyArray<Step>, lbl: string) {
       try {
-        for (const s of steps) yield s;
+        for (const s of xs) yield s;
       } finally {
-        closed.push(label);
+        closed.push(lbl);
       }
     };
+    const p4 = repAt(trace(10), 4, (s) => ({
+      ...s,
+      actions: repAt(s.actions, 0, (a) => ({ yaw: a.yaw + 1 })),
+    }));
     const out = await E.runPromise(
-      bisectTrace(
-        source(trace(10), "ref"),
-        source(
-          replaceAt(trace(10), 4, (s) => ({
-            ...s,
-            actions: replaceAt(s.actions, 0, (a) => ({ yaw: a.yaw + 1 })),
-          })),
-          "port"
-        ),
-        opts()
-      )
+      R.bisectTrace(src(trace(10), "ref"), src(p4, "port"), opts())
     );
-    expect(out.receipt.firstDivergence?.tick).toBe(4);
-    expect(closed.sort()).toStrictEqual(["port", "ref"]);
-    const failing = await E.runPromiseExit(
-      bisectTrace(
+    eq(
+      [out.receipt.firstDivergence?.tick, closed.sort()],
+      [4, ["port", "ref"]]
+    );
+    const bad = await E.runPromiseExit(
+      R.bisectTrace(
         (function* () {
           yield trace(1)[0];
           throw new Error("boom");
@@ -282,183 +200,179 @@ describe("trace diff receipts and lockstep identifiers", () => {
         opts()
       )
     );
-    assert.isTrue(Exit.isFailure(failing));
+    assert.isTrue(Exit.isFailure(bad));
   });
 
-  it("runs commands and trace-diff/trace-audit through the CLI", async () => {
-    const root = dir();
-    fs.writeFileSync(join(root, "stepper.mjs"), STEPPER);
-    fs.writeFileSync(join(root, "ref.jsonl"), jsonl(trace(80)));
-    const portSteps = replaceAt(trace(80), 47, (s) => ({
-      ...s,
-      actions: replaceAt(s.actions, 2, (a) => ({ yaw: -a.yaw })),
+  it("runs commands and trace-diff/trace-audit through the CLI", () =>
+    tmp({
+      prefix: "ps-trace-",
+      files: {
+        "stepper.mjs": STEP,
+        "ref.jsonl": jL(trace(80)),
+        "port.jsonl": jL(flip47(80)),
+      },
+      fn: async (root) => {
+        const cmd = (f: number) =>
+          `${process.execPath} stepper.mjs ${String(f)} 100`;
+        const run = await E.runPromise(
+          R.runTraceDiffCommands({
+            seamId: "cmd-seam",
+            cwd: root,
+            reference: { command: cmd(-1), entry: "stepper.mjs" },
+            port: { command: cmd(47), entry: "stepper.mjs" },
+            seed: 3,
+          })
+        );
+        eq([run.receipt.firstDivergence?.tick, run.receipt.seed], [47, 3]);
+        const okV = ev(
+          await cli([
+            "trace-diff",
+            "--cwd",
+            root,
+            "--ref-trace",
+            "ref.jsonl",
+            "--port-trace",
+            "ref.jsonl",
+            "--json",
+            "--min-ticks",
+            "80",
+          ])
+        );
+        eq([okV.exitCode, okV.traceDiff?.verdict], [0, "equivalent"]);
+        const badV = ev(
+          await cli([
+            "trace-diff",
+            "--cwd",
+            root,
+            "--seam",
+            "loop",
+            "--ref-trace",
+            "ref.jsonl",
+            "--port-trace",
+            "port.jsonl",
+            "--ref-entry",
+            "stepper.mjs",
+            "--port-entry",
+            "stepper.mjs",
+            "--tolerance",
+            "ulp:2",
+            "--min-ticks",
+            "10",
+            "--out-receipt",
+            "out/receipt.json",
+            "--out-vector",
+            "out/vector.json",
+            "--markdown",
+          ])
+        );
+        is(badV.exitCode, 1);
+        for (const s of ["`DIVERGED`", "`actions[2].yaw`"])
+          is(S.includes(s)(badV.output), true);
+        const neg = (f: string) =>
+          cli([
+            "trace-diff",
+            "--cwd",
+            root,
+            "--ref-trace",
+            "ref.jsonl",
+            "--port-trace",
+            "ref.jsonl",
+            "--negative-control-trace",
+            f,
+            "--min-ticks",
+            "80",
+            "--json",
+          ]);
+        const [nOk, nBad] = [
+          ev(await neg("port.jsonl")),
+          ev(await neg("ref.jsonl")),
+        ];
+        eq([nOk.exitCode, nOk.traceDiff?.verdict], [0, "equivalent"]);
+        eq([nBad.exitCode, nBad.traceDiff?.verdict], [1, "VACUOUS_CHECK"]);
+        is(S.includes("VACUOUS_CHECK")(nBad.output), true);
+        const rec = okOf(
+          C.decodeTraceDiffReceipt(rdJ(join(root, "out/receipt.json")))
+        );
+        is(rec.receiptDigest, C.computeTraceDiffReceiptDigest(rec));
+        expect(JSON.stringify(rdJ(join(root, "out/vector.json")))).toContain(
+          "actions[2].yaw"
+        );
+        const seams = {
+          schemaVersion: C.TRACE_SEAMS_SCHEMA_VERSION,
+          seams: [
+            {
+              seamId: "loop",
+              referenceEntrypoint: "stepper.mjs",
+              portEntrypoint: "stepper.mjs",
+              minTicks: 10,
+              tolerance: { mode: "ulp", maxUlps: 2 },
+            },
+          ],
+        };
+        fs.writeFileSync(join(root, "seams.json"), C.encodeTraceJson(seams));
+        const a = ev(
+          await cli([
+            "trace-audit",
+            "--cwd",
+            root,
+            "--manifest",
+            "seams.json",
+            "out/receipt.json",
+            "--json",
+          ])
+        );
+        eq(
+          [a.exitCode, A.map(a.traceAudit?.refusals ?? [], (r) => r.reason)],
+          [1, ["verdict-not-equivalent"]]
+        );
+        for (const av of [
+          ["trace-diff", "--ref-trace", "a"],
+          [
+            "trace-diff",
+            "--ref-trace",
+            "a",
+            "--ref-cmd",
+            "b",
+            "--port-trace",
+            "c",
+          ],
+          [
+            "trace-diff",
+            "--ref-trace",
+            "a",
+            "--port-trace",
+            "b",
+            "--tolerance",
+            "ulp:-1",
+          ],
+          [
+            "trace-diff",
+            "--ref-trace",
+            "a",
+            "--port-trace",
+            "b",
+            "--min-ticks",
+            "0",
+          ],
+          ["trace-audit"],
+        ])
+          assert.isTrue(Exit.isFailure(await cli(av)));
+      },
     }));
-    fs.writeFileSync(join(root, "port.jsonl"), jsonl(portSteps));
-    const cmd = (script: string, flip: number) =>
-      `${process.execPath} ${script} ${String(flip)} 100`;
-    const run = await E.runPromise(
-      runTraceDiffCommands({
-        seamId: "cmd-seam",
-        cwd: root,
-        reference: { command: cmd("stepper.mjs", -1), entry: "stepper.mjs" },
-        port: { command: cmd("stepper.mjs", 47), entry: "stepper.mjs" },
-        seed: 3,
-      })
-    );
-    expect(run.receipt.firstDivergence?.tick).toBe(47);
-    expect(run.receipt.seed).toBe(3);
-    const cli = (av: ReadonlyArray<string>) => E.runPromiseExit(runCli(av));
-    const okRun = await cli([
-      "trace-diff",
-      "--cwd",
-      root,
-      "--ref-trace",
-      "ref.jsonl",
-      "--port-trace",
-      "ref.jsonl",
-      "--json",
-      "--min-ticks",
-      "80",
-    ]);
-    const okValue = exitValue(okRun);
-    expect(okValue.exitCode).toBe(0);
-    expect(okValue.traceDiff?.verdict).toBe("equivalent");
-    const badRun = await cli([
-      "trace-diff",
-      "--cwd",
-      root,
-      "--seam",
-      "loop",
-      "--ref-trace",
-      "ref.jsonl",
-      "--port-trace",
-      "port.jsonl",
-      "--ref-entry",
-      "stepper.mjs",
-      "--port-entry",
-      "stepper.mjs",
-      "--tolerance",
-      "ulp:2",
-      "--min-ticks",
-      "10",
-      "--out-receipt",
-      "out/receipt.json",
-      "--out-vector",
-      "out/vector.json",
-      "--markdown",
-    ]);
-    const badValue = exitValue(badRun);
-    expect(badValue.exitCode).toBe(1);
-    expect(Str.includes("`DIVERGED`")(badValue.output)).toBe(true);
-    expect(Str.includes("`actions[2].yaw`")(badValue.output)).toBe(true);
-    const negRun = (file: string) =>
-      cli([
-        "trace-diff",
-        "--cwd",
-        root,
-        "--ref-trace",
-        "ref.jsonl",
-        "--port-trace",
-        "ref.jsonl",
-        "--negative-control-trace",
-        file,
-        "--min-ticks",
-        "80",
-        "--json",
-      ]);
-    const negOk = exitValue(await negRun("port.jsonl"));
-    expect(negOk.exitCode).toBe(0);
-    expect(negOk.traceDiff?.verdict).toBe("equivalent");
-    const negBad = exitValue(await negRun("ref.jsonl"));
-    expect(negBad.exitCode).toBe(1);
-    expect(negBad.traceDiff?.verdict).toBe("VACUOUS_CHECK");
-    expect(Str.includes("VACUOUS_CHECK")(negBad.output)).toBe(true);
-    const receipt = okOf(
-      C.decodeTraceDiffReceipt(
-        okOf(
-          C.decodeTraceJson(
-            fs.readFileSync(join(root, "out/receipt.json"), "utf8")
-          )
-        )
-      )
-    );
-    expect(receipt.receiptDigest).toBe(
-      C.computeTraceDiffReceiptDigest(receipt)
-    );
-    const vec = okOf(
-      C.decodeTraceJson(fs.readFileSync(join(root, "out/vector.json"), "utf8"))
-    );
-    expect(JSON.stringify(vec)).toContain("actions[2].yaw");
-    fs.writeFileSync(
-      join(root, "seams.json"),
-      C.encodeTraceJson({
-        schemaVersion: C.TRACE_SEAMS_SCHEMA_VERSION,
-        seams: [
-          {
-            seamId: "loop",
-            referenceEntrypoint: "stepper.mjs",
-            portEntrypoint: "stepper.mjs",
-            minTicks: 10,
-            tolerance: { mode: "ulp", maxUlps: 2 },
-          },
-        ],
-      })
-    );
-    const auditRun = await cli([
-      "trace-audit",
-      "--cwd",
-      root,
-      "--manifest",
-      "seams.json",
-      "out/receipt.json",
-      "--json",
-    ]);
-    const auditValue = exitValue(auditRun);
-    expect(auditValue.exitCode).toBe(1);
-    expect(
-      A.map(auditValue.traceAudit?.refusals ?? [], (r) => r.reason)
-    ).toStrictEqual(["verdict-not-equivalent"]);
-    for (const av of [
-      ["trace-diff", "--ref-trace", "a"],
-      ["trace-diff", "--ref-trace", "a", "--ref-cmd", "b", "--port-trace", "c"],
-      [
-        "trace-diff",
-        "--ref-trace",
-        "a",
-        "--port-trace",
-        "b",
-        "--tolerance",
-        "ulp:-1",
-      ],
-      [
-        "trace-diff",
-        "--ref-trace",
-        "a",
-        "--port-trace",
-        "b",
-        "--min-ticks",
-        "0",
-      ],
-      ["trace-audit"],
-    ]) {
-      assert.isTrue(Exit.isFailure(await cli(av)));
-    }
-  });
 });
 
 describe("trace diff state localization", () => {
-  const stateSteps = (state: Record<string, unknown>) => [{ tick: 0, state }];
-
+  const st0 = (state: Record<string, unknown>) => [{ tick: 0, state }];
   it("localizes nested object value mismatches to minimal leaf paths", () => {
-    const out = diffTraceDetailed(
-      stateSteps({
+    const out = dd(
+      st0({
         balance: 10,
         orders: [
           { id: 1, status: "open" },
           { id: 2, status: "open" },
         ],
       }),
-      stateSteps({
+      st0({
         balance: 10,
         orders: [
           { id: 1, status: "open" },
@@ -467,12 +381,9 @@ describe("trace diff state localization", () => {
       }),
       opts()
     );
-    expect(out.receipt.firstDivergence?.fieldPath).toBe(
-      "state.orders[1].status"
-    );
+    is(out.receipt.firstDivergence?.fieldPath, "state.orders[1].status");
     const loc = out.vector?.stateLocalization;
-    expect(loc?.tick).toBe(0);
-    expect(loc?.paths).toStrictEqual(["orders[1].status"]);
+    eq([loc?.tick, loc?.paths], [0, ["orders[1].status"]]);
     expect(loc?.fields[0]).toMatchObject({
       path: "orders[1].status",
       fieldPath: "state.orders[1].status",
@@ -483,24 +394,17 @@ describe("trace diff state localization", () => {
   });
 
   it("reports value mismatches before array length mismatches", () => {
-    const out = diffTraceDetailed(
-      stateSteps({ aItems: [1, 2, 3], flag: true, score: 1, extra: [1] }),
-      stateSteps({ aItems: [1, 2], flag: false, score: 2, extra: [1, 2] }),
+    const out = dd(
+      st0({ aItems: [1, 2, 3], flag: true, score: 1, extra: [1] }),
+      st0({ aItems: [1, 2], flag: false, score: 2, extra: [1, 2] }),
       opts()
     );
     const loc = out.vector?.stateLocalization;
-    expect(loc?.paths).toStrictEqual([
-      "flag",
-      "score",
-      "aItems.length",
-      "extra.length",
-    ]);
-    expect(A.map(loc?.fields ?? [], (f) => f.kind)).toStrictEqual([
-      "value",
-      "value",
-      "length",
-      "length",
-    ]);
+    eq(loc?.paths, ["flag", "score", "aItems.length", "extra.length"]);
+    eq(
+      A.map(loc?.fields ?? [], (f) => f.kind),
+      ["value", "value", "length", "length"]
+    );
     expect(loc?.fields[2]).toMatchObject({
       path: "aItems.length",
       fieldPath: "state.aItems.length",
@@ -509,59 +413,59 @@ describe("trace diff state localization", () => {
       refValue: 3,
       portValue: 2,
     });
-    expect(out.receipt.firstDivergence?.fieldPath).toBe("state.flag");
+    is(out.receipt.firstDivergence?.fieldPath, "state.flag");
   });
 
   it("localizes missing keys and records the preceding action", () => {
-    const refSteps = trace(4);
-    const divergent = refSteps[3] ?? assert.fail("missing trace step");
-    const ref = replaceAt(refSteps, 3, (s) => ({
-      ...s,
-      state: { ...s.state, score: 1, z: 2 },
-    }));
-    const port = replaceAt(refSteps, 3, (s) => ({
-      ...s,
-      state: { ...s.state, score: 1 },
-    }));
-    const out = diffTraceDetailed(ref, port, opts());
-    expect(out.vector?.divergence.phase).toBe("state");
-    expect(out.vector?.divergence.fieldPath).toBe("state.z");
-    const loc = out.vector?.stateLocalization;
-    expect(loc?.paths).toStrictEqual(["z"]);
-    expect(loc?.fields[0]).toMatchObject({ fieldPath: "state.z", refValue: 2 });
-    expect(loc?.precedingAction).toStrictEqual({
+    const base = trace(4);
+    const out = dd(
+      repAt(base, 3, (s) => ({ ...s, state: { ...s.state, score: 1, z: 2 } })),
+      repAt(base, 3, (s) => ({ ...s, state: { ...s.state, score: 1 } })),
+      opts()
+    );
+    const v = out.vector;
+    eq(
+      [
+        v?.divergence.phase,
+        v?.divergence.fieldPath,
+        v?.stateLocalization?.paths,
+      ],
+      ["state", "state.z", ["z"]]
+    );
+    expect(v?.stateLocalization?.fields[0]).toMatchObject({
+      fieldPath: "state.z",
+      refValue: 2,
+    });
+    eq(v?.stateLocalization?.precedingAction, {
       tick: 3,
       index: 2,
-      value: divergent.actions[2],
+      value: base[3]?.actions[2],
     });
   });
 
   it("reports no divergence or localization for identical states", () => {
-    const out = diffTraceDetailed(
-      trace(3),
-      trace(3),
-      opts({ expectedMinTicks: 3 })
-    );
-    expect(out.receipt.verdict).toBe("equivalent");
-    expect(out.vector).toBeNull();
-    const line = '{"tick":0,"state":{"nested":{"items":[1,2]}}}\n';
-    const json = okOf(diffTraceJsonl(line, line, opts()));
-    expect(json.receipt.verdict).toBe("equivalent");
-    expect(json.vector).toBeNull();
+    const out = dd(trace(3), trace(3), opts({ expectedMinTicks: 3 }));
+    expect([out.receipt.verdict, out.vector]).toStrictEqual([
+      "equivalent",
+      null,
+    ]);
+    const ln = '{"tick":0,"state":{"nested":{"items":[1,2]}}}\n';
+    const j = okOf(R.diffTraceJsonl(ln, ln, opts()));
+    eq([j.receipt.verdict, j.vector], ["equivalent", null]);
   });
 
-  it("writes localized paths and action into failing vector JSON", async () => {
-    const root = dir();
-    const refSteps = [
-      { tick: 0, actions: [{ op: "buy" }], state: { balance: 10 } },
+  it("writes localized paths and action into failing vector JSON", () => {
+    const s0 = { tick: 0, actions: [{ op: "buy" }], state: { balance: 10 } };
+    const ref = [
+      s0,
       {
         tick: 1,
         actions: [{ op: "hold" }],
         state: { balance: 10, orders: [{ status: "open" }] },
       },
     ];
-    const portSteps = [
-      refSteps[0],
+    const port = [
+      s0,
       {
         tick: 1,
         actions: [{ op: "hold" }],
@@ -571,56 +475,52 @@ describe("trace diff state localization", () => {
         },
       },
     ];
-    fs.writeFileSync(join(root, "ref.jsonl"), jsonl(refSteps));
-    fs.writeFileSync(join(root, "port.jsonl"), jsonl(portSteps));
-    const run = exitValue(
-      await E.runPromiseExit(
-        runCli([
-          "trace-diff",
-          "--cwd",
-          root,
-          "--seam",
-          "state-seam",
-          "--ref-trace",
-          "ref.jsonl",
-          "--port-trace",
-          "port.jsonl",
-          "--out-receipt",
-          "receipt.json",
-          "--out-vector",
-          "vector.json",
-        ])
-      )
-    );
-    expect(run.exitCode).toBe(1);
-    const receipt = okOf(
-      C.decodeTraceDiffReceipt(
-        okOf(
-          C.decodeTraceJson(fs.readFileSync(join(root, "receipt.json"), "utf8"))
-        )
-      )
-    );
-    expect(receipt.firstDivergence?.fieldPath).toBe("state.balance");
-    expect(receipt.receiptDigest).toBe(
-      C.computeTraceDiffReceiptDigest(receipt)
-    );
-    const vector = okOf(
-      C.decodeTraceJson(fs.readFileSync(join(root, "vector.json"), "utf8"))
-    );
-    expect(vector).toMatchObject({
-      schemaVersion: C.TRACE_VECTOR_SCHEMA_VERSION,
-      seamId: "state-seam",
-      receiptDigest: receipt.receiptDigest,
-      divergence: { phase: "state", fieldPath: "state.balance" },
-      stateLocalization: {
-        tick: 1,
-        paths: ["balance", "orders[0].status", "orders.length"],
-        precedingAction: { tick: 1, index: 0, value: { op: "hold" } },
+    return tmp({
+      prefix: "ps-trace-loc-",
+      files: { "ref.jsonl": jL(ref), "port.jsonl": jL(port) },
+      fn: async (root) => {
+        const r = ev(
+          await cli([
+            "trace-diff",
+            "--cwd",
+            root,
+            "--seam",
+            "state-seam",
+            "--ref-trace",
+            "ref.jsonl",
+            "--port-trace",
+            "port.jsonl",
+            "--out-receipt",
+            "receipt.json",
+            "--out-vector",
+            "vector.json",
+          ])
+        );
+        is(r.exitCode, 1);
+        const rec = okOf(
+          C.decodeTraceDiffReceipt(rdJ(join(root, "receipt.json")))
+        );
+        eq(
+          [rec.firstDivergence?.fieldPath, rec.receiptDigest],
+          ["state.balance", C.computeTraceDiffReceiptDigest(rec)]
+        );
+        const vec = rdJ(join(root, "vector.json"));
+        expect(vec).toMatchObject({
+          schemaVersion: C.TRACE_VECTOR_SCHEMA_VERSION,
+          seamId: "state-seam",
+          receiptDigest: rec.receiptDigest,
+          divergence: { phase: "state", fieldPath: "state.balance" },
+          stateLocalization: {
+            tick: 1,
+            paths: ["balance", "orders[0].status", "orders.length"],
+            precedingAction: { tick: 1, index: 0, value: { op: "hold" } },
+          },
+        });
+        const enc = C.encodeTraceJson(vec);
+        expect(enc).toContain('"referenceSteps"');
+        expect(enc).toContain('"portSteps"');
       },
     });
-    const encoded = C.encodeTraceJson(vector);
-    expect(encoded).toContain('"referenceSteps"');
-    expect(encoded).toContain('"portSteps"');
   });
 });
 
@@ -636,59 +536,41 @@ describe("trace seam coverage audit", () => {
     [REF_ENTRY, REF_DIGEST],
     [PORT_ENTRY, PORT_DIGEST],
   ]);
-  const good = diffTrace(
+  const good = dt(
     trace(60),
     trace(60),
     opts({ expectedMinTicks: 50, tolerance: { mode: "ulp", maxUlps: 2 } })
   );
-  const reasons = (a: C.TraceSeamAuditReport) =>
-    A.dedupe(A.map(a.refusals, (r) => r.reason));
+  const rs = C.sealTraceDiffReceipt;
 
   it("accepts a fresh strict receipt and refuses each failure mode", () => {
-    const ok = auditTraceSeamCoverage([req], [good], live);
-    expect(ok.ok).toBe(true);
-    expect(ok.passedSeams).toStrictEqual(["controller-loop"]);
-    const reseal = (r: C.TraceDiffReceipt): C.TraceDiffReceipt =>
-      C.sealTraceDiffReceipt(r);
+    const ok = aud([req], [good], live);
+    eq([ok.ok, ok.passedSeams], [true, ["controller-loop"]]);
     const cases: ReadonlyArray<readonly [string, C.TraceSeamAuditReport]> = [
-      ["empty-manifest", auditTraceSeamCoverage([], [good], live)],
-      ["duplicate-seam", auditTraceSeamCoverage([req, req], [good], live)],
-      ["missing-receipt", auditTraceSeamCoverage([req], [], live)],
-      [
-        "malformed-receipt",
-        auditTraceSeamCoverage([req], [good, { bogus: true }], live),
-      ],
-      [
-        "tampered-digest",
-        auditTraceSeamCoverage([req], [{ ...good, ticksChecked: 999 }], live),
-      ],
+      ["empty-manifest", aud([], [good], live)],
+      ["duplicate-seam", aud([req, req], [good], live)],
+      ["missing-receipt", aud([req], [], live)],
+      ["malformed-receipt", aud([req], [good, { bogus: true }], live)],
+      ["tampered-digest", aud([req], [{ ...good, ticksChecked: 999 }], live)],
       [
         "inconsistent-receipt",
-        auditTraceSeamCoverage(
-          [req],
-          [reseal({ ...good, ticksChecked: 1 })],
-          live
-        ),
+        aud([req], [rs({ ...good, ticksChecked: 1 })], live),
       ],
       [
         "entrypoint-mismatch",
-        auditTraceSeamCoverage(
+        aud(
           [req],
-          [reseal({ ...good, portEntrypoint: "steppers/other.mjs" })],
+          [rs({ ...good, portEntrypoint: "steppers/other.mjs" })],
           live
         ),
       ],
       [
         "unbound-entrypoint",
-        auditTraceSeamCoverage(
-          [req],
-          [good],
-          new Map([[REF_ENTRY, REF_DIGEST]])
-        ),
+        aud([req], [good], new Map([[REF_ENTRY, REF_DIGEST]])),
       ],
       [
         "stale-reference-digest",
-        auditTraceSeamCoverage(
+        aud(
           [req],
           [good],
           new Map([
@@ -699,28 +581,19 @@ describe("trace seam coverage audit", () => {
       ],
       [
         "verdict-not-equivalent",
-        auditTraceSeamCoverage(
-          [req],
-          [diffTrace(trace(60), trace(40), opts())],
-          live
-        ),
+        aud([req], [dt(trace(60), trace(40), opts())], live),
       ],
-      [
-        "insufficient-ticks",
-        auditTraceSeamCoverage([{ ...req, minTicks: 80 }], [good], live),
-      ],
+      ["insufficient-ticks", aud([{ ...req, minTicks: 80 }], [good], live)],
       [
         "tolerance-weakened",
-        auditTraceSeamCoverage(
-          [{ ...req, tolerance: { mode: "exact" } }],
-          [good],
-          live
-        ),
+        aud([{ ...req, tolerance: { mode: "exact" } }], [good], live),
       ],
     ];
-    for (const [reason, report] of cases) {
-      expect(report.ok, reason).toBe(false);
-      expect(reasons(report), reason).toContain(reason);
+    for (const [reason, rep] of cases) {
+      is(rep.ok, false);
+      expect(A.dedupe(A.map(rep.refusals, (r) => r.reason)), reason).toContain(
+        reason
+      );
     }
   });
 });

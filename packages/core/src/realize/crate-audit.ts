@@ -4,20 +4,28 @@ import * as path from "node:path";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Order from "effect/Order";
-import * as Result from "effect/Result";
+import * as Res from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import { stageEphemeralFiles } from "./proc.ts";
 import {
-  collectAndValidateRustCrateDetailed,
+  linkedComponent,
+  lst,
+  OPEN_FLAGS,
+  realOf,
+  sortedUnique,
+  stageEphemeralFiles,
+  within,
+} from "./proc.ts";
+import {
+  collectAndValidateRustCrateDetailed as collect,
   RustEdition,
   RustTargetFunction,
 } from "./rust-crate-collect.ts";
-import { cargoTomlString } from "./rust-crate-toml.ts";
+import { tOps } from "./rust-crate-toml.ts";
 import {
   type CrateScope,
-  crateScopeFailureMessage,
+  crateScopeFailureMessage as scopeMsg,
   resolveCrateMembers,
   resolveCrateScope,
 } from "./rust-crate.ts";
@@ -26,17 +34,15 @@ import {
   classifyAuditIssue,
   CrateDiagnostic,
   makeCrateDiagnostic,
-  sortCrateDiagnostics,
+  sortCrateDiagnostics as sortD,
 } from "./rust-diagnostics.ts";
 import { isolatedTempRoot } from "./rust-guard.ts";
 
 export const DEFAULT_CRATE_AUDIT_MAX_FILE_BYTES = 262_144;
-const DEFAULT_CRATE_AUDIT_MAX_FILES = 2048;
-const DEFAULT_CRATE_AUDIT_MAX_TOTAL_BYTES = 33_554_432;
-const DEFAULT_CRATE_AUDIT_MAX_DEPTH = 32;
-const MAX_TOML_BYTES = 1_048_576;
-const SKIP_DIRS = new Set([".git", "target", "node_modules"]);
+const MAX_TOML = 1_048_576;
+const SKIP = new Set([".git", "target", "node_modules"]);
 const LEAN_DIR = "proofseam_audit_lean";
+const NO_TARGET = "NO_TARGET_FUNCTION: no valid Rust target function";
 
 export const CrateAuditOptions = S.Struct({
   trimWorkspace: S.Boolean,
@@ -79,183 +85,140 @@ export interface CrateAuditRequest {
   readonly allowExternal?: boolean | undefined;
 }
 
+export class CrateAuditError extends S.TaggedError<
+  CrateAuditError,
+  { readonly brand: unique symbol }
+>()("CrateAuditError", {
+  code: S.Literals(["missing-cwd", "missing-crate", "not-directory", "stage"]),
+  message: S.String,
+}) {}
+
 type Read =
   | { readonly _tag: "Ok"; readonly text: string }
   | { readonly _tag: "Missing" }
   | { readonly _tag: "Rejected"; readonly issue: string };
-
-const lst = (p: string) => fs.lstatSync(p, { throwIfNoEntry: false });
-const sorted = (xs: Iterable<string>) =>
-  A.sort(A.dedupe(A.fromIterable(xs)), Order.String);
-const posix = (p: string) => A.join(Str.split(path.sep)(p), "/");
-const within = (root: string, p: string) => {
-  const rel = path.relative(root, p);
-  return (
-    rel === "" ||
-    (rel !== ".." &&
-      !Str.startsWith(`..${path.sep}`)(rel) &&
-      !path.isAbsolute(rel))
-  );
-};
-const realOf = (p: string): string | undefined =>
-  Result.getOrUndefined(Result.try(() => fs.realpathSync(p)));
-const linkedComponent = (base: string, rel: string): string | undefined => {
-  let cur = base;
-  const seen: Array<string> = [];
-  for (const seg of A.filter(Str.split(path.sep)(rel), (x) => x !== "")) {
-    cur = path.join(cur, seg);
-    seen.push(seg);
-    if (lst(cur)?.isSymbolicLink() === true) return A.join(seen, "/");
-  }
-  return undefined;
-};
-const OPEN_FLAGS =
-  fs.constants.O_RDONLY |
-  fs.constants.O_NOFOLLOW |
-  ("O_NONBLOCK" in fs.constants ? fs.constants.O_NONBLOCK : 0);
-
-const readContained = (
-  root: string,
-  p: string,
-  label: string,
-  max: number
-): Read => {
-  const st = lst(p);
-  if (st === undefined) return { _tag: "Missing" };
-  if (st.isSymbolicLink())
-    return { _tag: "Rejected", issue: `Symlink rejected: ${label}` };
-  const real = realOf(p);
-  if (real === undefined || !within(root, real))
-    return { _tag: "Rejected", issue: `Path escapes crate root: ${label}` };
-  if (!st.isFile()) return { _tag: "Rejected", issue: `Not a file: ${label}` };
-  const unreadable: Read = {
-    _tag: "Rejected",
-    issue: `Unreadable file: ${label}`,
-  };
-  const opened = Result.try(() => fs.openSync(p, OPEN_FLAGS));
-  if (Result.isFailure(opened)) return unreadable;
-  const fd = opened.success;
-  const read = Result.try((): Read => {
-    const fst = fs.fstatSync(fd);
-    if (!fst.isFile() || fst.ino !== st.ino || fst.dev !== st.dev)
-      return { _tag: "Rejected", issue: `File changed during audit: ${label}` };
-    if (fst.size > max)
-      return { _tag: "Rejected", issue: `File exceeds byte limit: ${label}` };
-    return { _tag: "Ok", text: fs.readFileSync(fd, "utf8") };
-  });
-  const closed = Result.try(() => fs.closeSync(fd));
-  if (Result.isFailure(closed)) return unreadable;
-  return Result.getOrElse(read, () => unreadable);
-};
-
-const hasWorkspace = (toml: string) => /^\s*\[workspace\]\s*$/mu.test(toml);
-const asEdition = (v: string | undefined) =>
-  v === "2021" || v === "2024" ? v : undefined;
-
-interface Staged {
-  readonly rel: string;
-  readonly text: string;
-}
-
-interface Budget {
+type Staged = { readonly rel: string; readonly text: string };
+type Budget = {
   readonly maxFiles: number;
   readonly maxTotalBytes: number;
   readonly maxDepth: number;
   files: number;
   bytes: number;
-}
+};
+const posix = (p: string) => A.join(Str.split(path.sep)(p), "/");
+const hasWs = (t: string) => /^\s*\[workspace\]\s*$/mu.test(t);
+const asEd = (v: string | undefined) =>
+  v === "2021" || v === "2024" ? v : undefined;
+const excl = (xs: ReadonlyArray<string>) =>
+  A.filter(xs, (f) => !S.is(RustTargetFunction)(f));
+const rj = (issue: string): Read => ({ _tag: "Rejected", issue });
+const aErr = (code: CrateAuditError["code"], message: string) =>
+  CrateAuditError.make({ code, message });
+
+const readIn = (root: string, p: string, lbl: string, max: number): Read => {
+  const st = lst(p);
+  if (!st) return { _tag: "Missing" };
+  if (st.isSymbolicLink()) return rj(`Symlink rejected: ${lbl}`);
+  const real = realOf(p);
+  if (!real || !within(root, real))
+    return rj(`Path escapes crate root: ${lbl}`);
+  if (!st.isFile()) return rj(`Not a file: ${lbl}`);
+  const bad = rj(`Unreadable file: ${lbl}`);
+  const op = Res.try(() => fs.openSync(p, OPEN_FLAGS));
+  if (Res.isFailure(op)) return bad;
+  const fd = op.success;
+  const rd = Res.try((): Read => {
+    const fst = fs.fstatSync(fd);
+    if (!fst.isFile() || fst.ino !== st.ino || fst.dev !== st.dev)
+      return rj(`File changed during audit: ${lbl}`);
+    return fst.size > max
+      ? rj(`File exceeds byte limit: ${lbl}`)
+      : { _tag: "Ok", text: fs.readFileSync(fd, "utf8") };
+  });
+  return Res.isFailure(Res.try(() => fs.closeSync(fd)))
+    ? bad
+    : Res.getOrElse(rd, () => bad);
+};
 
 const walkSrc = (
   root: string,
   dir: string,
-  label: string,
+  lbl: string,
   depth: number,
   max: number,
-  budget: Budget,
+  b: Budget,
   out: Array<Staged>,
-  issues: Array<string>
+  iss: Array<string>
 ): boolean => {
-  if (depth > budget.maxDepth) {
-    issues.push(
-      `BUDGET_MAX_DEPTH: directory depth exceeds ${String(budget.maxDepth)}: ${label}`
+  if (depth > b.maxDepth) {
+    iss.push(
+      `BUDGET_MAX_DEPTH: directory depth exceeds ${String(b.maxDepth)}: ${lbl}`
     );
     return false;
   }
   for (const name of A.sort(fs.readdirSync(dir), Order.String)) {
-    const [abs, rel] = [path.join(dir, name), `${label}/${name}`];
-    budget.files += 1;
-    if (budget.files > budget.maxFiles) {
-      issues.push(
-        `BUDGET_MAX_FILES: entry count exceeds ${String(budget.maxFiles)}: ${rel}`
+    const [abs, rel] = [path.join(dir, name), `${lbl}/${name}`];
+    if ((b.files += 1) > b.maxFiles) {
+      iss.push(
+        `BUDGET_MAX_FILES: entry count exceeds ${String(b.maxFiles)}: ${rel}`
       );
       return false;
     }
     const st = lst(abs);
-    if (st === undefined) {
-      issues.push(`Entry vanished during audit: ${rel}`);
+    if (!st) {
+      iss.push(`Entry vanished during audit: ${rel}`);
       continue;
     }
     if (st.isSymbolicLink()) {
-      issues.push(`Symlink rejected: ${rel}`);
+      iss.push(`Symlink rejected: ${rel}`);
       continue;
     }
     const real = realOf(abs);
-    if (real === undefined || !within(root, real)) {
-      issues.push(`Path escapes crate root: ${rel}`);
+    if (!real || !within(root, real)) {
+      iss.push(`Path escapes crate root: ${rel}`);
       continue;
     }
     if (st.isDirectory()) {
-      if (SKIP_DIRS.has(name)) continue;
-      if (!walkSrc(root, abs, rel, depth + 1, max, budget, out, issues))
+      if (
+        !SKIP.has(name) &&
+        !walkSrc(root, abs, rel, depth + 1, max, b, out, iss)
+      )
         return false;
       continue;
     }
-    const overBytes = (n: number) => {
-      if (budget.bytes + n <= budget.maxTotalBytes) return false;
-      issues.push(
-        `BUDGET_MAX_TOTAL_BYTES: total bytes exceed ${String(budget.maxTotalBytes)}: ${rel}`
+    const over = (n: number) => {
+      if (b.bytes + n <= b.maxTotalBytes) return false;
+      iss.push(
+        `BUDGET_MAX_TOTAL_BYTES: total bytes exceed ${String(b.maxTotalBytes)}: ${rel}`
       );
       return true;
     };
-    if (overBytes(st.size)) return false;
-    const r = readContained(root, abs, rel, max);
-    if (r._tag === "Rejected") issues.push(r.issue);
+    if (over(st.size)) return false;
+    const r = readIn(root, abs, rel, max);
+    if (r._tag === "Rejected") iss.push(r.issue);
     if (r._tag !== "Ok") continue;
     const bytes = Buffer.byteLength(r.text);
-    if (overBytes(bytes)) return false;
-    budget.bytes += bytes;
+    if (over(bytes)) return false;
+    b.bytes += bytes;
     out.push({ rel, text: r.text });
   }
   return true;
 };
 
-const findWorkspace = (
-  crateRoot: string,
-  ceiling: string | undefined
-): Result.Result<
-  { readonly dir: string; readonly toml: string } | undefined,
-  string
-> => {
-  let cur = path.dirname(crateRoot);
-  while (ceiling === undefined || within(ceiling, cur)) {
+const findWs = (cr: string, ceil: string | undefined) => {
+  for (let cur = path.dirname(cr); ceil === undefined || within(ceil, cur);) {
     if (lst(cur)?.isSymbolicLink() === true)
-      return Result.fail(
-        `Symlink rejected: ${posix(path.relative(crateRoot, cur))}`
-      );
-    const r = readContained(
-      cur,
-      path.join(cur, "Cargo.toml"),
-      posix(path.relative(crateRoot, path.join(cur, "Cargo.toml"))),
-      MAX_TOML_BYTES
-    );
-    if (r._tag === "Rejected") return Result.fail(r.issue);
-    if (r._tag === "Ok" && hasWorkspace(r.text))
-      return Result.succeed({ dir: cur, toml: r.text });
-    const parent = path.dirname(cur);
-    if (parent === cur) break;
-    cur = parent;
+      return Res.fail(`Symlink rejected: ${posix(path.relative(cr, cur))}`);
+    const tp = path.join(cur, "Cargo.toml");
+    const r = readIn(cur, tp, posix(path.relative(cr, tp)), MAX_TOML);
+    if (r._tag === "Rejected") return Res.fail(r.issue);
+    if (r._tag === "Ok" && hasWs(r.text))
+      return Res.succeed({ dir: cur, toml: r.text });
+    const par = path.dirname(cur);
+    if (par === cur) break;
+    cur = par;
   }
-  return Result.succeed(undefined);
+  return Res.succeed(undefined);
 };
 
 const leanBundle = {
@@ -275,25 +238,22 @@ const leanFiles: ReadonlyArray<Staged> = [
     text: "import ProofseamAuditCrate\nimport ProofseamAudit.Spec\ntheorem proofseam_audit_ok : True := trivial\n",
   },
 ];
+const rejRep = (
+  base: CrateAuditReport,
+  issues: ReadonlyArray<string>,
+  ex: Partial<CrateAuditReport> = {}
+): CrateAuditReport => ({
+  ...base,
+  ...ex,
+  issues,
+  diagnostics: ex.diagnostics ?? sortD(A.map(issues, classifyAuditIssue)),
+});
 
-export class CrateAuditError extends S.TaggedError<
-  CrateAuditError,
-  { readonly brand: unique symbol }
->()("CrateAuditError", {
-  code: S.Literals(["missing-cwd", "missing-crate", "not-directory", "stage"]),
-  message: S.String,
-}) {}
-type AuditFailure = Pick<CrateAuditError, "code" | "message">;
-
-interface Known {
-  readonly crateName: string;
-  readonly edition: "2021" | "2024";
-  readonly workspaceRoot: string | null;
-}
-interface Plan {
+type Plan = {
   readonly _tag: "Plan";
   readonly base: CrateAuditReport;
-  readonly known: Known;
+  readonly crateName: string;
+  readonly edition: "2021" | "2024";
   readonly crateRel: string;
   readonly workspaceTrimmed: boolean;
   readonly staged: ReadonlyArray<Staged>;
@@ -301,31 +261,31 @@ interface Plan {
   readonly draft: ReadonlyArray<string>;
   readonly draftTargets: A.NonEmptyReadonlyArray<string>;
   readonly maxFileBytes: number | undefined;
-}
-type Planned =
-  | Plan
-  | { readonly _tag: "Report"; readonly report: CrateAuditReport };
-
-const NO_TARGET = "NO_TARGET_FUNCTION: no valid Rust target function";
-const excluded = (fns: ReadonlyArray<string>) =>
-  A.filter(fns, (fn) => !S.is(RustTargetFunction)(fn));
+};
 
 const planAudit = (
   req: CrateAuditRequest
-): Result.Result<Planned, AuditFailure> => {
+): Res.Result<
+  Plan | { readonly _tag: "Report"; readonly report: CrateAuditReport },
+  Pick<CrateAuditError, "code" | "message">
+> => {
   const absCwd = path.resolve(req.cwd);
   const realCwd = realOf(absCwd);
-  if (realCwd === undefined || !lst(realCwd)?.isDirectory())
-    return Result.fail({
+  if (!realCwd || !lst(realCwd)?.isDirectory())
+    return Res.fail({
       code: "missing-cwd",
       message: `Working directory does not exist: ${req.cwd}`,
     });
   const show = (p: string) =>
     within(realCwd, p) ? posix(path.relative(realCwd, p)) || "." : posix(p);
   const requested = path.resolve(absCwd, req.crateDir);
-  const relIn = (base: string) =>
-    within(base, requested) ? path.relative(base, requested) : undefined;
-  const logical = relIn(absCwd) ?? relIn(realCwd);
+  const logical =
+    (within(absCwd, requested)
+      ? path.relative(absCwd, requested)
+      : undefined) ??
+    (within(realCwd, requested)
+      ? path.relative(realCwd, requested)
+      : undefined);
   const target =
     logical === undefined ? requested : path.join(realCwd, logical);
   const label = show(target);
@@ -333,9 +293,9 @@ const planAudit = (
     trimWorkspace: req.trimWorkspace === true,
     excludeCfgTest: req.excludeCfgTest === true,
     maxFileBytes: req.maxFileBytes ?? DEFAULT_CRATE_AUDIT_MAX_FILE_BYTES,
-    maxFiles: req.maxFiles ?? DEFAULT_CRATE_AUDIT_MAX_FILES,
-    maxTotalBytes: req.maxTotalBytes ?? DEFAULT_CRATE_AUDIT_MAX_TOTAL_BYTES,
-    maxDepth: req.maxDepth ?? DEFAULT_CRATE_AUDIT_MAX_DEPTH,
+    maxFiles: req.maxFiles ?? 2048,
+    maxTotalBytes: req.maxTotalBytes ?? 33_554_432,
+    maxDepth: req.maxDepth ?? 32,
   };
   const base: CrateAuditReport = {
     crate: label,
@@ -354,380 +314,283 @@ const planAudit = (
     issues: [],
     diagnostics: [],
   };
-  const reject = (
+  const rej = (
     issues: ReadonlyArray<string>,
-    extra: Partial<CrateAuditReport> = {}
+    ex: Partial<CrateAuditReport> = {}
   ) =>
-    Result.succeed<Planned>({
-      _tag: "Report",
-      report: {
-        ...base,
-        ...extra,
-        issues,
-        diagnostics:
-          extra.diagnostics ??
-          sortCrateDiagnostics(A.map(issues, classifyAuditIssue)),
-      },
-    });
+    Res.succeed({ _tag: "Report" as const, report: rejRep(base, issues, ex) });
   if (logical === undefined && req.allowExternal !== true)
-    return reject([`Path escapes repo root: ${label}`]);
-  const linked =
+    return rej([`Path escapes repo root: ${label}`]);
+  const lnk =
     logical === undefined ? undefined : linkedComponent(realCwd, logical);
-  if (linked !== undefined) return reject([`Symlink rejected: ${linked}`]);
+  if (lnk !== undefined) return rej([`Symlink rejected: ${lnk}`]);
   const tst = lst(target);
-  if (tst === undefined)
-    return Result.fail({
+  if (!tst)
+    return Res.fail({
       code: "missing-crate",
       message: `Crate directory does not exist: ${label}`,
     });
-  if (tst.isSymbolicLink()) return reject([`Symlink rejected: ${label}`]);
+  if (tst.isSymbolicLink()) return rej([`Symlink rejected: ${label}`]);
   if (!tst.isDirectory())
-    return Result.fail({
+    return Res.fail({
       code: "not-directory",
       message: `Crate path is not a directory: ${label}`,
     });
-  const crateRoot = realOf(target);
-  if (crateRoot === undefined) return reject([`Unresolvable path: ${label}`]);
-  if (logical !== undefined && !within(realCwd, crateRoot))
-    return reject([`Path escapes repo root: ${label}`]);
-  const cargo = readContained(
-    crateRoot,
-    path.join(crateRoot, "Cargo.toml"),
-    "Cargo.toml",
-    MAX_TOML_BYTES
-  );
-  if (cargo._tag === "Rejected") return reject([cargo.issue]);
-  if (cargo._tag === "Missing") return reject(["Missing Cargo.toml"]);
-  const srcDir = path.join(crateRoot, "src");
+  const cr = realOf(target);
+  if (!cr) return rej([`Unresolvable path: ${label}`]);
+  if (logical !== undefined && !within(realCwd, cr))
+    return rej([`Path escapes repo root: ${label}`]);
+  const cargo = readIn(cr, path.join(cr, "Cargo.toml"), "Cargo.toml", MAX_TOML);
+  if (cargo._tag === "Rejected") return rej([cargo.issue]);
+  if (cargo._tag === "Missing") return rej(["Missing Cargo.toml"]);
+  const srcDir = path.join(cr, "src");
   const sst = lst(srcDir);
-  if (sst?.isSymbolicLink() === true) return reject(["Symlink rejected: src"]);
-  if (sst === undefined || !sst.isDirectory())
-    return reject(["Missing src directory"]);
-  const srcReal = realOf(srcDir);
-  if (srcReal === undefined || !within(crateRoot, srcReal))
-    return reject(["Path escapes crate root: src"]);
-  const crateName = cargoTomlString({
-    toml: cargo.text,
-    section: "package",
-    key: "name",
-  });
-  if (crateName === undefined)
-    return reject(["Unable to resolve crate name from Cargo.toml"]);
-  const ceiling = within(realCwd, crateRoot) ? realCwd : undefined;
-  const ws = hasWorkspace(cargo.text)
-    ? Result.succeed(undefined)
-    : findWorkspace(crateRoot, ceiling);
-  if (Result.isFailure(ws)) return reject([ws.failure], { crateName });
-  const wsInfo = ws.success;
-  const wsEdition =
-    wsInfo === undefined
-      ? undefined
-      : cargoTomlString({
-          toml: wsInfo.toml,
-          section: "workspace.package",
-          key: "edition",
-        });
-  const known: Known = {
-    crateName,
-    edition:
-      asEdition(
-        cargoTomlString({
-          toml: cargo.text,
-          section: "package",
-          key: "edition",
-        })
-      ) ??
-      asEdition(wsEdition) ??
-      "2024",
-    workspaceRoot: wsInfo === undefined ? null : show(wsInfo.dir),
+  if (sst?.isSymbolicLink() === true) return rej(["Symlink rejected: src"]);
+  if (!sst?.isDirectory()) return rej(["Missing src directory"]);
+  const sReal = realOf(srcDir);
+  if (!sReal || !within(cr, sReal))
+    return rej(["Path escapes crate root: src"]);
+  const cName = tOps.cargoTomlString(cargo.text, "package", "name");
+  if (cName === undefined)
+    return rej(["Unable to resolve crate name from Cargo.toml"]);
+  const ws = hasWs(cargo.text)
+    ? Res.succeed(undefined)
+    : findWs(cr, within(realCwd, cr) ? realCwd : undefined);
+  if (Res.isFailure(ws)) return rej([ws.failure], { crateName: cName });
+  const wi = ws.success;
+  const ed =
+    asEd(tOps.cargoTomlString(cargo.text, "package", "edition")) ??
+    asEd(
+      wi
+        ? tOps.cargoTomlString(wi.toml, "workspace.package", "edition")
+        : undefined
+    ) ??
+    "2024";
+  const known = {
+    crateName: cName,
+    edition: ed,
+    workspaceRoot: wi ? show(wi.dir) : null,
   };
-  const crateRel =
-    wsInfo === undefined ? "." : posix(path.relative(wsInfo.dir, crateRoot));
-  const at = (rel: string) => (crateRel === "." ? rel : `${crateRel}/${rel}`);
-  const wsDir = wsInfo?.dir ?? crateRoot;
-  const closure = resolveCrateMembers({
+  const cRel = wi ? posix(path.relative(wi.dir, cr)) : ".";
+  const at = (rel: string) => (cRel === "." ? rel : `${cRel}/${rel}`);
+  const wsDir = wi?.dir ?? cr;
+  const cl = resolveCrateMembers({
     workspaceRoot: wsDir,
-    crateRoot: crateRel,
+    crateRoot: cRel,
     trim: options.trimWorkspace,
     excludeCfgTest: options.excludeCfgTest,
   });
-  if (Result.isFailure(closure))
-    return reject([`Path dependency rejected: ${closure.failure}`], known);
-  const members = closure.success;
-  const withMembers = { ...known, memberPaths: members };
-  const staged: Array<Staged> = [];
-  const issues: Array<string> = [];
-  if (wsInfo !== undefined) {
-    staged.push({ rel: "Cargo.toml", text: wsInfo.toml });
-    const lock = readContained(
-      wsInfo.dir,
-      path.join(wsInfo.dir, "Cargo.lock"),
-      "Cargo.lock",
-      MAX_TOML_BYTES
-    );
-    if (lock._tag === "Ok") staged.push({ rel: "Cargo.lock", text: lock.text });
-    else if (lock._tag === "Rejected") issues.push(lock.issue);
+  if (Res.isFailure(cl))
+    return rej([`Path dependency rejected: ${cl.failure}`], known);
+  const members = cl.success;
+  const wMem = { ...known, memberPaths: members };
+  const [staged, issues, srcFiles, depFiles]: [
+    Array<Staged>,
+    Array<string>,
+    Array<Staged>,
+    Array<Staged>,
+  ] = [[], [], [], []];
+  const pushOpt = (
+    r: string,
+    nm: string,
+    rel: string,
+    lim: number,
+    dst: Array<Staged>
+  ) => {
+    const x = readIn(r, path.join(r, nm), rel, lim);
+    if (x._tag === "Ok") dst.push({ rel, text: x.text });
+    else if (x._tag === "Rejected") issues.push(x.issue);
+  };
+  if (wi) {
+    staged.push({ rel: "Cargo.toml", text: wi.toml });
+    pushOpt(wi.dir, "Cargo.lock", "Cargo.lock", MAX_TOML, staged);
   }
   staged.push({ rel: at("Cargo.toml"), text: cargo.text });
-  const extras: ReadonlyArray<readonly [string, number]> =
-    wsInfo === undefined
-      ? [
-          ["build.rs", options.maxFileBytes],
-          ["Cargo.lock", MAX_TOML_BYTES],
-        ]
-      : [["build.rs", options.maxFileBytes]];
-  for (const [name, limit] of extras) {
-    const r = readContained(crateRoot, path.join(crateRoot, name), name, limit);
-    if (r._tag === "Ok") staged.push({ rel: at(name), text: r.text });
-    else if (r._tag === "Rejected") issues.push(r.issue);
-  }
-  const srcFiles: Array<Staged> = [];
-  const budget: Budget = {
+  pushOpt(cr, "build.rs", at("build.rs"), options.maxFileBytes, staged);
+  if (!wi) pushOpt(cr, "Cargo.lock", at("Cargo.lock"), MAX_TOML, staged);
+  const b: Budget = {
     maxFiles: options.maxFiles,
     maxTotalBytes: options.maxTotalBytes,
     maxDepth: options.maxDepth,
     files: 0,
     bytes: 0,
   };
-  walkSrc(
-    crateRoot,
-    srcDir,
-    "src",
-    1,
-    options.maxFileBytes,
-    budget,
-    srcFiles,
-    issues
-  );
-  const depFiles: Array<Staged> = [];
+  walkSrc(cr, srcDir, "src", 1, options.maxFileBytes, b, srcFiles, issues);
   for (const rel of issues.length > 0 ? [] : members) {
-    if (rel === crateRel) continue;
+    if (rel === cRel) continue;
     const under = (x: string) => (rel === "." ? x : `${rel}/${x}`);
     const link = linkedComponent(wsDir, rel);
-    const depRoot =
-      link === undefined ? realOf(path.join(wsDir, rel)) : undefined;
-    if (link !== undefined) issues.push(`Symlink rejected: ${link}`);
-    else if (depRoot === undefined || !within(wsDir, depRoot))
-      issues.push(`Path escapes repo root: ${rel}`);
-    else {
-      const toml = readContained(
-        depRoot,
-        path.join(depRoot, "Cargo.toml"),
-        under("Cargo.toml"),
-        MAX_TOML_BYTES
-      );
-      if (toml._tag === "Rejected") issues.push(toml.issue);
-      else if (toml._tag === "Missing")
-        issues.push(`Missing Cargo.toml: ${rel}`);
-      else if (rel !== ".")
-        depFiles.push({ rel: under("Cargo.toml"), text: toml.text });
-      const br = readContained(
-        depRoot,
-        path.join(depRoot, "build.rs"),
-        under("build.rs"),
-        options.maxFileBytes
-      );
-      if (br._tag === "Ok")
-        depFiles.push({ rel: under("build.rs"), text: br.text });
-      else if (br._tag === "Rejected") issues.push(br.issue);
-      const depSrc = path.join(depRoot, "src");
-      const dst = lst(depSrc);
-      if (dst?.isSymbolicLink() === true)
-        issues.push(`Symlink rejected: ${under("src")}`);
-      else if (dst === undefined || !dst.isDirectory())
-        issues.push(`Missing src directory: ${rel}`);
-      else
-        walkSrc(
-          depRoot,
-          depSrc,
-          under("src"),
-          1,
-          options.maxFileBytes,
-          budget,
-          depFiles,
-          issues
-        );
+    const dr = link === undefined ? realOf(path.join(wsDir, rel)) : undefined;
+    if (link !== undefined) {
+      issues.push(`Symlink rejected: ${link}`);
+      continue;
     }
+    if (!dr || !within(wsDir, dr)) {
+      issues.push(`Path escapes repo root: ${rel}`);
+      continue;
+    }
+    const t = readIn(
+      dr,
+      path.join(dr, "Cargo.toml"),
+      under("Cargo.toml"),
+      MAX_TOML
+    );
+    if (t._tag === "Rejected") issues.push(t.issue);
+    else if (t._tag === "Missing") issues.push(`Missing Cargo.toml: ${rel}`);
+    else if (rel !== ".")
+      depFiles.push({ rel: under("Cargo.toml"), text: t.text });
+    pushOpt(dr, "build.rs", under("build.rs"), options.maxFileBytes, depFiles);
+    const ds = path.join(dr, "src");
+    const dst = lst(ds);
+    if (dst?.isSymbolicLink() === true)
+      issues.push(`Symlink rejected: ${under("src")}`);
+    else if (!dst?.isDirectory()) issues.push(`Missing src directory: ${rel}`);
+    else
+      walkSrc(
+        dr,
+        ds,
+        under("src"),
+        1,
+        options.maxFileBytes,
+        b,
+        depFiles,
+        issues
+      );
   }
-  if (issues.length > 0) return reject(sorted(issues), withMembers);
+  if (issues.length > 0) return rej(sortedUnique(issues), wMem);
   staged.push(
     ...A.map(srcFiles, (f) => ({ ...f, rel: at(f.rel) })),
     ...depFiles
   );
-  const scoped = resolveCrateScope({
-    crateRoot: crateRel,
+  const sc = resolveCrateScope({
+    crateRoot: cRel,
     memberPaths: members,
     contents: new Map(A.map(staged, (x) => [x.rel, x.text] as const)),
     excludeCfgTest: options.excludeCfgTest,
     trim: options.trimWorkspace,
-    workspaceToml: wsInfo?.toml,
+    workspaceToml: wi?.toml,
   });
-  if (Result.isFailure(scoped))
-    return reject([crateScopeFailureMessage(scoped.failure)], withMembers);
-  const scope = scoped.success;
-  const wsToml = scope.workspaceToml;
-  const stagedFinal = A.map(staged, (x) =>
-    wsInfo !== undefined && wsToml !== undefined && x.rel === "Cargo.toml"
-      ? { rel: x.rel, text: wsToml }
+  if (Res.isFailure(sc)) return rej([scopeMsg(sc.failure)], wMem);
+  const scope = sc.success;
+  const fin = A.map(staged, (x) =>
+    wi && scope.workspaceToml !== undefined && x.rel === "Cargo.toml"
+      ? { rel: x.rel, text: scope.workspaceToml }
       : x
   );
   const draft = scope.qualifiedFunctions;
-  const draftTargets = A.filter(draft, S.is(RustTargetFunction));
-  if (!A.isReadonlyArrayNonEmpty(draftTargets))
-    return reject([NO_TARGET], {
-      ...withMembers,
+  const dt = A.filter(draft, S.is(RustTargetFunction));
+  if (!A.isReadonlyArrayNonEmpty(dt))
+    return rej([NO_TARGET], {
+      ...wMem,
       functions: draft,
       excludedFunctions: draft,
     });
-  return Result.succeed<Planned>({
-    _tag: "Plan",
-    base: { ...base, ...withMembers },
-    known,
-    crateRel,
-    workspaceTrimmed: wsInfo !== undefined && scope.workspaceTrimmed,
-    staged: stagedFinal,
+  return Res.succeed({
+    _tag: "Plan" as const,
+    base: { ...base, ...wMem },
+    crateName: cName,
+    edition: ed,
+    crateRel: cRel,
+    workspaceTrimmed: wi !== undefined && scope.workspaceTrimmed,
+    staged: fin,
     scope,
     draft,
-    draftTargets,
+    draftTargets: dt,
     maxFileBytes: req.maxFileBytes,
   });
 };
 
-const scrubStageRoot = (text: string, stageRoot: string): string =>
-  Str.replaceAll(
-    stageRoot,
-    "."
-  )(Str.replaceAll(`${stageRoot}${path.sep}`, "")(text));
-
-const scrubDiagnostic = (
-  d: CrateDiagnostic,
-  stageRoot: string
-): CrateDiagnostic =>
+const scrub = (t: string, r: string) =>
+  Str.replaceAll(r, ".")(Str.replaceAll(`${r}${path.sep}`, "")(t));
+const scrubD = (d: CrateDiagnostic, r: string) =>
   makeCrateDiagnostic({
-    code: d.code,
-    severity: d.severity,
-    category: d.category,
-    message: scrubStageRoot(d.message, stageRoot),
-    path: d.path === undefined ? undefined : scrubStageRoot(d.path, stageRoot),
-    symbol:
-      d.symbol === undefined ? undefined : scrubStageRoot(d.symbol, stageRoot),
-    fieldPath: d.fieldPath,
-    visibility: d.visibility,
-    context: d.context,
-    hint: d.hint,
+    ...d,
+    message: scrub(d.message, r),
+    ...(d.path === undefined ? {} : { path: scrub(d.path, r) }),
+    ...(d.symbol === undefined ? {} : { symbol: scrub(d.symbol, r) }),
   });
 
-const validateStage = (p: Plan, stageRoot: string): CrateAuditReport => {
-  const opts = p.base.options;
-  const reject = (
-    issues: ReadonlyArray<string>,
-    extra: Partial<CrateAuditReport> = {}
-  ): CrateAuditReport => ({
-    ...p.base,
-    ...extra,
-    issues,
-    diagnostics:
-      extra.diagnostics ??
-      sortCrateDiagnostics(A.map(issues, classifyAuditIssue)),
-  });
-  const validation = collectAndValidateRustCrateDetailed({
-    workspaceRoot: stageRoot,
+const valStage = (p: Plan, root: string): CrateAuditReport => {
+  const o = p.base.options;
+  const v0 = collect({
+    workspaceRoot: root,
     aeneasModuleName: "ProofseamAuditCrate",
     manifest: {
       crateRoot: p.crateRel,
-      crateName: p.known.crateName,
-      edition: p.known.edition,
+      crateName: p.crateName,
+      edition: p.edition,
       targetFunctions: p.draftTargets,
-      ...(opts.excludeCfgTest ? { excludeCfgTest: true } : {}),
-      ...(opts.trimWorkspace ? { workspaceSubset: true } : {}),
+      ...(o.excludeCfgTest ? { excludeCfgTest: true } : {}),
+      ...(o.trimWorkspace ? { workspaceSubset: true } : {}),
       ...(p.maxFileBytes === undefined ? {} : { maxFileBytes: p.maxFileBytes }),
       leanBundle,
     },
   });
-  if (Result.isFailure(validation)) {
-    const scrubbed = scrubStageRoot(validation.failure.legacyReason, stageRoot);
-    return reject([scrubbed], {
+  if (Res.isFailure(v0))
+    return rejRep(p.base, [scrub(v0.failure.legacyReason, root)], {
       functions: p.draft,
       targetFunctions: p.draftTargets,
-      excludedFunctions: excluded(p.draft),
-      diagnostics: [scrubDiagnostic(validation.failure.diagnostic, stageRoot)],
+      excludedFunctions: excl(p.draft),
+      diagnostics: [scrubD(v0.failure.diagnostic, root)],
     });
-  }
-  const v = validation.success;
-  const scoped = resolveCrateScope({
+  const v = v0.success;
+  const sc = resolveCrateScope({
     crateRoot: p.crateRel,
     memberPaths: v.memberPaths,
     contents: v.contents,
-    excludeCfgTest: opts.excludeCfgTest,
+    excludeCfgTest: o.excludeCfgTest,
     strippedContents: v.strippedContents,
     reuse: p.scope,
   });
-  if (Result.isFailure(scoped))
-    return reject([crateScopeFailureMessage(scoped.failure)]);
-  const fns = scoped.success.qualifiedFunctions;
-  const targets = A.filter(fns, S.is(RustTargetFunction));
-  const pass = A.isReadonlyArrayNonEmpty(targets);
-  const deadCodeDiags = analyzeCrateDeadCode({
-    scope: scoped.success,
-    excludeCfgTest: opts.excludeCfgTest,
-  });
+  if (Res.isFailure(sc)) return rejRep(p.base, [scopeMsg(sc.failure)]);
+  const fns = sc.success.qualifiedFunctions;
+  const tgts = A.filter(fns, S.is(RustTargetFunction));
+  const pass = A.isReadonlyArrayNonEmpty(tgts);
   const issues = pass ? [] : [NO_TARGET];
-  const diagnostics = sortCrateDiagnostics([
-    ...A.map(issues, classifyAuditIssue),
-    ...deadCodeDiags,
-  ]);
+  const dc = analyzeCrateDeadCode({
+    scope: sc.success,
+    excludeCfgTest: o.excludeCfgTest,
+  });
   return {
     ...p.base,
     verdict: pass ? "pass" : "rejected",
     workspaceTrimmed: p.workspaceTrimmed,
-    memberPaths: scoped.success.memberPaths,
+    memberPaths: sc.success.memberPaths,
     fileCount: v.files.length,
     crateSourceHash: v.crateSourceHash,
     functions: fns,
-    targetFunctions: targets,
-    excludedFunctions: excluded(fns),
+    targetFunctions: tgts,
+    excludedFunctions: excl(fns),
     issues,
-    diagnostics,
+    diagnostics: sortD([...A.map(issues, classifyAuditIssue), ...dc]),
   };
 };
-
-const stageAndValidate = (p: Plan, stageRoot: string) =>
-  E.gen(function* () {
-    const wrote = yield* stageEphemeralFiles({
-      files: A.map([...p.staged, ...leanFiles], (f) => ({
-        path: path.join(stageRoot, f.rel),
-        data: f.text,
-      })),
-      concurrency: 8,
-    });
-    if (!wrote)
-      return yield* CrateAuditError.make({
-        code: "stage",
-        message: "Audit staging write failed",
-      });
-    return validateStage(p, stageRoot);
-  });
 
 export const auditRustCrate = (
   req: CrateAuditRequest
 ): E.Effect<CrateAuditReport, CrateAuditError> =>
   E.gen(function* () {
-    const planned = planAudit(req);
-    if (Result.isFailure(planned))
-      return yield* CrateAuditError.make(planned.failure);
-    const plan = planned.success;
+    const pl = planAudit(req);
+    if (Res.isFailure(pl))
+      return yield* aErr(pl.failure.code, pl.failure.message);
+    const plan = pl.success;
     if (plan._tag === "Report") return plan.report;
     return yield* E.acquireUseRelease(
       E.try({
         try: () =>
           fs.mkdtempSync(path.join(isolatedTempRoot(), "proofseam-audit-")),
-        catch: () =>
-          CrateAuditError.make({
-            code: "stage",
-            message: "Unable to create audit stage",
-          }),
+        catch: () => aErr("stage", "Unable to create audit stage"),
       }),
-      (root) => stageAndValidate(plan, root),
+      (root) =>
+        E.gen(function* () {
+          const files = A.map([...plan.staged, ...leanFiles], (f) => ({
+            path: path.join(root, f.rel),
+            data: f.text,
+          }));
+          const ok = yield* stageEphemeralFiles({ files, concurrency: 8 });
+          if (!ok) return yield* aErr("stage", "Audit staging write failed");
+          return valStage(plan, root);
+        }),
       (root) => E.sync(() => fs.rmSync(root, { recursive: true, force: true }))
     );
   });

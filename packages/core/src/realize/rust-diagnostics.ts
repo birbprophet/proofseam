@@ -8,20 +8,19 @@ import * as Str from "effect/String";
 import * as C from "../contract/index.ts";
 import type { CrateScope, CrateScopeFile } from "./rust-crate.ts";
 import {
-  extractSchemaIssueFieldPath,
-  formatSchemaIssueSummary,
+  extractSchemaIssueFieldPath as errPath,
+  formatSchemaIssueSummary as errSum,
 } from "./rust-spec.ts";
 import {
   isTestAttribute,
-  maskRustSource,
+  maskRustSource as mask,
   type RustNode,
-  unrawIdent,
+  unrawIdent as unraw,
   withRustTree,
 } from "./rust-syntax.ts";
 
 export const CrateDiagnosticSeverity = S.Literals(["error", "warning"]);
 export type CrateDiagnosticSeverity = typeof CrateDiagnosticSeverity.Type;
-
 export const CrateDiagnosticCategory = S.Literals([
   "schema",
   "layout",
@@ -36,7 +35,6 @@ export const CrateDiagnosticCategory = S.Literals([
   "wasm",
 ]);
 export type CrateDiagnosticCategory = typeof CrateDiagnosticCategory.Type;
-
 export const CrateDiagnosticVisibility = S.Literals([
   "pub",
   "pub(crate)",
@@ -45,7 +43,6 @@ export const CrateDiagnosticVisibility = S.Literals([
   "private",
 ]);
 export type CrateDiagnosticVisibility = typeof CrateDiagnosticVisibility.Type;
-
 export const CrateDiagnosticCode = S.Literals([
   "CRATE_INVALID_REQUEST",
   "CRATE_INVALID_MANIFEST",
@@ -104,55 +101,143 @@ export const CrateDiagnostic = S.Struct({
 });
 export type CrateDiagnostic = typeof CrateDiagnostic.Type;
 
-const isHighSurrogate = Num.between({ minimum: 0xd800, maximum: 0xdbff });
-const isLowSurrogate = Num.between({ minimum: 0xdc00, maximum: 0xdfff });
-const codeAt = (value: string, idx: number): number =>
-  Option.getOrElse(Str.charCodeAt(idx)(value), () => 0);
+type Cat = CrateDiagnosticCategory;
+type Code = CrateDiagnosticCode;
+type Vis = CrateDiagnosticVisibility;
+const META: Record<Code, readonly [Cat, string]> = {
+  CRATE_INVALID_REQUEST: ["schema", "Fix the schema field at fieldPath."],
+  CRATE_INVALID_MANIFEST: ["schema", "Inspect layout, Cargo.toml, and source."],
+  CRATE_INVALID_SIGNATURE: ["schema", "Fix signature params/returnType."],
+  CRATE_INVALID_VECTOR: ["vectors", "Match vector args to signature."],
+  CRATE_DUPLICATE_ENTRY: ["manifest", "Deduplicate target/dep/module entries."],
+  CRATE_SIGNATURE_TARGET_MISMATCH: [
+    "schema",
+    "Match signatures to targetFunctions 1-to-1.",
+  ],
+  CRATE_MISSING_CARGO_TOML: ["layout", "Add a valid Cargo.toml manifest."],
+  CRATE_MISSING_SRC_DIR: ["layout", "Create src/ containing lib.rs."],
+  CRATE_MISSING_LIB_RS: ["layout", "Add #![no_std] src/lib.rs."],
+  CRATE_INVALID_CARGO_TOML: ["manifest", "Use valid [package]/[lib] metadata."],
+  CRATE_WORKSPACE_INVALID: ["manifest", "Include retained crates in members."],
+  CRATE_WORKSPACE_TRIM_REFUSED: [
+    "manifest",
+    "Use standard [workspace] members array syntax.",
+  ],
+  CRATE_SYMLINK_REJECTED: ["layout", "Replace symlinks with real entries."],
+  CRATE_PATH_ESCAPE: ["layout", "Keep paths inside workspace root."],
+  CRATE_BUDGET_EXCEEDED: ["layout", "Reduce crate size or raise bounds."],
+  CRATE_DISALLOWED_ENTRY: [
+    "layout",
+    "Remove build.rs, bins, symlinks, oversize files.",
+  ],
+  CRATE_DEPENDENCY_REJECTED: [
+    "manifest",
+    "Pin no_std deps with =X.Y.Z or workspace paths.",
+  ],
+  CRATE_FEATURE_REJECTED: ["manifest", "Allowlist feature in allowedFeatures."],
+  CRATE_FORBIDDEN_RUST: [
+    "source",
+    "Keep #![no_std], #![forbid(unsafe_code)], no std/extern.",
+  ],
+  CRATE_INVALID_RUST_SYNTAX: [
+    "source",
+    "Use ASCII and closed strings/comments.",
+  ],
+  CRATE_CFG_TEST_MALFORMED: [
+    "source",
+    "Attach #[cfg(test)] to balanced items.",
+  ],
+  CRATE_DISALLOWED_USE: ["source", "Import only core, local, or allowed mods."],
+  CRATE_FORBIDDEN_ATTRIBUTE: [
+    "source",
+    "Remove lint escapes, cfg_attr, FFI attrs.",
+  ],
+  CRATE_CROSS_OWNER_COLLISION: ["coverage", "Rename colliding module/crate."],
+  CRATE_NO_TARGET_FUNCTION: ["coverage", "Expose a non-generic free fn."],
+  CRATE_MISSING_TARGET_FUNCTION: [
+    "coverage",
+    "Check qualified module::fn target path.",
+  ],
+  CRATE_UNCOVERED_FUNCTION: [
+    "coverage",
+    "Cover target or use disclose policy.",
+  ],
+  CRATE_UNOWNED_TARGET_FUNCTION: [
+    "coverage",
+    "Ensure target belongs to retained crate.",
+  ],
+  CRATE_DEAD_CODE_UNUSED_HELPER: [
+    "dead-code",
+    "Remove, call, or expose unused helper.",
+  ],
+  CRATE_DEAD_CODE_TEST_ONLY_HELPER: [
+    "dead-code",
+    "Gate with #[cfg(test)], expose, or remove.",
+  ],
+  CRATE_DEAD_CODE_INTERNAL_MODULE: [
+    "dead-code",
+    "Remove, gate, or pub-use unused module.",
+  ],
+  CRATE_NON_PUBLIC_TARGET: [
+    "dead-code",
+    "Export target and enclosing mods as pub.",
+  ],
+  CRATE_CLIPPY_DEAD_CODE: [
+    "dead-code",
+    "Remove/gate/expose item; no allow(dead_code).",
+  ],
+  CRATE_LEAN_BUNDLE_INVALID: [
+    "lean-bundle",
+    "Keep Lean clean and imports allowed.",
+  ],
+  CRATE_LEAN_DEPENDENCY_CYCLE: ["lean-bundle", "Break cyclic Lean imports."],
+  CRATE_TOOLCHAIN_UNAVAILABLE: [
+    "toolchain",
+    "Install pinned Lean, cargo, Charon, Aeneas.",
+  ],
+  CRATE_TOOLCHAIN_PROVENANCE_DRIFT: [
+    "toolchain",
+    "Re-provision matching pinned toolchain.",
+  ],
+  CRATE_REPLAY_FAILED: ["replay", "Pass leanchecker replay within bound."],
+  CRATE_VECTOR_DISAGREEMENT: [
+    "vectors",
+    "Reconcile Rust output and pub visibility.",
+  ],
+  CRATE_WASM_CHECK_FAILED: [
+    "wasm",
+    "Build cleanly for wasm32-unknown-unknown.",
+  ],
+};
 
-const toWellFormed = (value: string): string => {
+const isHi = Num.between({ minimum: 0xd800, maximum: 0xdbff });
+const isLo = Num.between({ minimum: 0xdc00, maximum: 0xdfff });
+const chAt = (s: string, i: number) =>
+  Option.getOrElse(Str.charCodeAt(i)(s), () => 0);
+const toWf = (v: string): string => {
   let out = "";
-  for (let i = 0; i < value.length; i += 1) {
-    const code = codeAt(value, i);
-    if (isHighSurrogate(code)) {
-      const next = i + 1 < value.length ? codeAt(value, i + 1) : 0;
-      if (isLowSurrogate(next)) {
-        out += Str.slice(i, i + 2)(value);
-        i += 1;
-      } else {
-        out += "\uFFFD";
-      }
-    } else if (isLowSurrogate(code)) {
-      out += "\uFFFD";
-    } else {
-      out += value[i] ?? "";
-    }
+  for (let i = 0; i < v.length; i += 1) {
+    const c = chAt(v, i);
+    if (isHi(c) && i + 1 < v.length && isLo(chAt(v, i + 1)))
+      out += Str.slice(i, (i += 1) + 1)(v);
+    else out += isHi(c) || isLo(c) ? "\uFFFD" : (v[i] ?? "");
   }
   return out;
 };
-
-const truncateWellFormed = (value: string, maxLen: number): string => {
-  const wf = toWellFormed(value);
-  if (wf.length <= maxLen) return wf;
-  const budget = Math.max(0, maxLen - 3);
+const clip = (raw: string, max: number): string => {
+  const wf = toWf(Str.trim(Str.replace(/[\r\n\t]+/gu, " ")(raw)));
+  if (wf.length <= max) return wf;
+  const cap = Math.max(0, max - 3);
   let out = "";
   for (const ch of wf) {
-    if (out.length + ch.length > budget) break;
+    if (out.length + ch.length > cap) break;
     out += ch;
   }
   return `${out}...`;
 };
-
-const sanitizeText = (raw: string, maxLen = 360): string => {
-  const cleaned = Str.trim(Str.replace(/[\r\n\t]+/gu, " ")(raw));
-  const safe = cleaned === "" ? "Diagnostic detail unavailable" : cleaned;
-  return truncateWellFormed(safe, maxLen);
-};
-
-const optText = (raw: string | undefined, maxLen = 240): string | undefined => {
-  if (raw === undefined) return undefined;
-  const cleaned = Str.trim(Str.replace(/[\r\n\t]+/gu, " ")(raw));
-  if (cleaned === "") return undefined;
-  return truncateWellFormed(cleaned, maxLen);
+const optT = (s: string | undefined, max = 240) => {
+  const v = s === undefined ? "" : clip(s, max);
+  return v === "" ? undefined : v;
 };
 
 export interface CrateDiagnosticInput {
@@ -168,19 +253,29 @@ export interface CrateDiagnosticInput {
   readonly hint?: string | undefined;
 }
 
+type Extra = Partial<
+  Pick<
+    CrateDiagnosticInput,
+    "path" | "symbol" | "fieldPath" | "context" | "category" | "visibility"
+  >
+>;
+
 export const makeCrateDiagnostic = (
   i: CrateDiagnosticInput
 ): CrateDiagnostic => {
-  const p = optText(i.path);
-  const sym = optText(i.symbol);
-  const fp = optText(i.fieldPath);
-  const ctx = optText(i.context);
-  const hint = optText(i.hint, 320);
+  const [p, sym, fp, ctx, hint] = [
+    optT(i.path),
+    optT(i.symbol),
+    optT(i.fieldPath),
+    optT(i.context),
+    optT(i.hint, 320),
+  ];
+  const msg = clip(i.message, 360);
   return Object.freeze({
     code: i.code,
     severity: i.severity,
     category: i.category,
-    message: sanitizeText(i.message),
+    message: msg === "" ? "Diagnostic detail unavailable" : msg,
     ...(p === undefined ? {} : { path: p }),
     ...(sym === undefined ? {} : { symbol: sym }),
     ...(fp === undefined ? {} : { fieldPath: fp }),
@@ -190,25 +285,32 @@ export const makeCrateDiagnostic = (
   });
 };
 
-const diagKey = (d: CrateDiagnostic): string =>
-  `${d.severity === "error" ? "0" : "1"}\0${d.code}\0${d.path ?? ""}\0${d.symbol ?? ""}\0${d.fieldPath ?? ""}\0${d.message}`;
-
-const diagOrd = Order.mapInput(Order.String, diagKey);
-
-export const sortCrateDiagnostics = (
-  diags: ReadonlyArray<CrateDiagnostic>
-): ReadonlyArray<CrateDiagnostic> => {
-  const sorted = A.sort(diags, diagOrd);
-  const seen = new Set<string>();
-  const out: Array<CrateDiagnostic> = [];
-  for (const d of sorted) {
-    const k = diagKey(d);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push(d);
-  }
-  return out;
+export const codeDiag = (
+  i: {
+    readonly code: Code;
+    readonly message: string;
+    readonly severity?: CrateDiagnosticSeverity;
+    readonly hint?: string | undefined;
+  } & Extra
+): CrateDiagnostic => {
+  const [cat, hint] = META[i.code];
+  return makeCrateDiagnostic({
+    ...i,
+    severity: i.severity ?? "error",
+    category: i.category ?? cat,
+    hint: i.hint ?? hint,
+  });
 };
+
+const dKey = (d: CrateDiagnostic) =>
+  `${d.severity === "error" ? "0" : "1"}\0${d.code}\0${d.path ?? ""}\0${d.symbol ?? ""}\0${d.fieldPath ?? ""}\0${d.message}`;
+export const sortCrateDiagnostics = (
+  xs: ReadonlyArray<CrateDiagnostic>
+): ReadonlyArray<CrateDiagnostic> =>
+  A.dedupeWith(
+    A.sort(xs, Order.mapInput(Order.String, dKey)),
+    (a, b) => dKey(a) === dKey(b)
+  );
 
 export const schemaErrorDiagnostic = (i: {
   readonly code:
@@ -220,536 +322,308 @@ export const schemaErrorDiagnostic = (i: {
   readonly error: S.SchemaError;
   readonly hint?: string | undefined;
 }): { readonly summary: string; readonly diagnostic: CrateDiagnostic } => {
-  const detail = formatSchemaIssueSummary(i.error);
-  const fieldPath = extractSchemaIssueFieldPath(i.error);
-  const summary = detail === "" ? i.prefix : `${i.prefix}: ${detail}`;
+  const d = errSum(i.error);
+  const summary = d === "" ? i.prefix : `${i.prefix}: ${d}`;
   return {
     summary,
-    diagnostic: makeCrateDiagnostic({
+    diagnostic: codeDiag({
       code: i.code,
-      severity: "error",
       category: "schema",
       message: summary,
-      fieldPath,
-      hint:
-        i.hint ??
-        "Fix the schema field at fieldPath and remove any excess properties.",
+      fieldPath: errPath(i.error),
+      hint: i.hint,
     }),
   };
 };
 
-const AFTER_COLON = /^[^:]+:\s*(.+)$/u;
-const extractAfterColon = (s: string): string | undefined =>
-  AFTER_COLON.exec(s)?.[1];
-
+const after = (s: string) => /^[^:]+:\s*(.+)$/u.exec(s)?.[1];
+const AUDIT_RE =
+  /^(?:File exceeds byte limit|Unreadable file|Not a file|File changed during audit|Entry vanished during audit):/u;
+const COLL_RE =
+  /^Cross-owner function collision:\s+(\S+)\s+defined by crates\s+(\S+)\s+and\s+(\S+)$/u;
+const BUDGET_RE = /^(BUDGET_MAX_[A-Z_]+):\s*(.+?):\s*(.+)$/u;
 export const classifyAuditIssue = (issue: string): CrateDiagnostic => {
+  const d = (code: Code, x?: Extra) => codeDiag({ code, message: issue, ...x });
+  const a = after(issue);
   if (Str.startsWith("NO_TARGET_FUNCTION:")(issue))
-    return makeCrateDiagnostic({
-      code: "CRATE_NO_TARGET_FUNCTION",
-      severity: "error",
-      category: "coverage",
-      message: issue,
-      hint: "Expose at least one non-generic free function in src/lib.rs or a reachable module as a verification target.",
-    });
+    return d("CRATE_NO_TARGET_FUNCTION");
   if (Str.startsWith("Symlink rejected:")(issue))
-    return makeCrateDiagnostic({
-      code: "CRATE_SYMLINK_REJECTED",
-      severity: "error",
-      category: "layout",
-      path: extractAfterColon(issue),
-      message: issue,
-      hint: "Replace symlinks inside the crate or workspace path with real files or directories.",
-    });
+    return d("CRATE_SYMLINK_REJECTED", { path: a });
   if (Str.startsWith("Path escapes")(issue))
-    return makeCrateDiagnostic({
-      code: "CRATE_PATH_ESCAPE",
-      severity: "error",
-      category: "layout",
-      path: extractAfterColon(issue),
-      message: issue,
-      hint: "Keep crate sources and local path dependencies strictly inside the workspace root.",
-    });
+    return d("CRATE_PATH_ESCAPE", { path: a });
   if (Str.startsWith("BUDGET_MAX_")(issue)) {
-    const m = /^(BUDGET_MAX_[A-Z_]+):\s*(.+?):\s*(.+)$/u.exec(issue);
-    return makeCrateDiagnostic({
-      code: "CRATE_BUDGET_EXCEEDED",
-      severity: "error",
-      category: "layout",
-      path: m?.[3],
-      context: m?.[1],
-      message: issue,
-      hint: "Reduce audited crate size/depth or pass explicit bounded limits when auditing a larger workspace.",
-    });
+    const m = BUDGET_RE.exec(issue);
+    return d("CRATE_BUDGET_EXCEEDED", { path: m?.[3], context: m?.[1] });
   }
   if (Str.startsWith("Missing Cargo.toml")(issue))
-    return makeCrateDiagnostic({
-      code: "CRATE_MISSING_CARGO_TOML",
-      severity: "error",
-      category: "layout",
-      path: extractAfterColon(issue)
-        ? `${extractAfterColon(issue)}/Cargo.toml`
-        : "Cargo.toml",
-      message: issue,
-      hint: "Ensure the target crate directory contains a valid Cargo.toml manifest.",
+    return d("CRATE_MISSING_CARGO_TOML", {
+      path: a ? `${a}/Cargo.toml` : "Cargo.toml",
     });
   if (Str.startsWith("Missing src directory")(issue))
-    return makeCrateDiagnostic({
-      code: "CRATE_MISSING_SRC_DIR",
-      severity: "error",
-      category: "layout",
-      path: extractAfterColon(issue)
-        ? `${extractAfterColon(issue)}/src`
-        : "src",
-      message: issue,
-      hint: "Create src/lib.rs under the crate root to form a valid library crate.",
-    });
+    return d("CRATE_MISSING_SRC_DIR", { path: a ? `${a}/src` : "src" });
   if (Str.startsWith("Unable to resolve crate name")(issue))
-    return makeCrateDiagnostic({
-      code: "CRATE_INVALID_CARGO_TOML",
-      severity: "error",
-      category: "manifest",
+    return d("CRATE_INVALID_CARGO_TOML", {
       path: "Cargo.toml",
       fieldPath: "package.name",
-      message: issue,
-      hint: 'Declare [package] name = "..." in Cargo.toml.',
     });
   if (Str.startsWith("Path dependency rejected:")(issue))
-    return makeCrateDiagnostic({
-      code: "CRATE_DEPENDENCY_REJECTED",
-      severity: "error",
-      category: "manifest",
-      symbol: extractAfterColon(issue),
-      message: issue,
-      hint: "Ensure path dependencies stay inside the workspace root without symlinks or special files.",
-    });
+    return d("CRATE_DEPENDENCY_REJECTED", { symbol: a });
   if (issue === "Workspace trim refused")
-    return makeCrateDiagnostic({
-      code: "CRATE_WORKSPACE_TRIM_REFUSED",
-      severity: "error",
-      category: "manifest",
-      path: "Cargo.toml",
-      message: issue,
-      hint: "Use standard [workspace] members array syntax without quoted, dotted, or conflicting exclude keys.",
-    });
+    return d("CRATE_WORKSPACE_TRIM_REFUSED", { path: "Cargo.toml" });
   if (Str.startsWith("cfg(test) strip refused:")(issue))
-    return makeCrateDiagnostic({
-      code: "CRATE_CFG_TEST_MALFORMED",
-      severity: "error",
-      category: "source",
-      path: extractAfterColon(issue),
-      message: issue,
-      hint: "Place #[cfg(test)] only on well-formed items with balanced delimiters.",
-    });
+    return d("CRATE_CFG_TEST_MALFORMED", { path: a });
   if (Str.startsWith("Cross-owner function collision:")(issue)) {
-    const m =
-      /^Cross-owner function collision:\s+(\S+)\s+defined by crates\s+(\S+)\s+and\s+(\S+)$/u.exec(
-        issue
-      );
-    return makeCrateDiagnostic({
-      code: "CRATE_CROSS_OWNER_COLLISION",
-      severity: "error",
-      category: "coverage",
+    const m = COLL_RE.exec(issue);
+    return d("CRATE_CROSS_OWNER_COLLISION", {
       symbol: m?.[1],
       context: m ? `${m[2]}, ${m[3]}` : undefined,
-      message: issue,
-      hint: "Rename the colliding module or dependency crate so qualified function IDs are unique across workspace members.",
     });
   }
-  if (
-    Str.startsWith("File exceeds byte limit:")(issue) ||
-    Str.startsWith("Unreadable file:")(issue) ||
-    Str.startsWith("Not a file:")(issue) ||
-    Str.startsWith("File changed during audit:")(issue) ||
-    Str.startsWith("Entry vanished during audit:")(issue)
-  )
-    return makeCrateDiagnostic({
-      code: Str.startsWith("File exceeds byte limit:")(issue)
+  if (AUDIT_RE.test(issue))
+    return d(
+      Str.startsWith("File exceeds byte limit:")(issue)
         ? "CRATE_BUDGET_EXCEEDED"
         : "CRATE_DISALLOWED_ENTRY",
-      severity: "error",
-      category: "layout",
-      path: extractAfterColon(issue),
-      message: issue,
-      hint: "Ensure every audited source entry is a readable regular file within the configured byte budget.",
-    });
-  return makeCrateDiagnostic({
-    code: "CRATE_INVALID_MANIFEST",
-    severity: "error",
-    category: "layout",
-    message: issue,
-    hint: "Inspect the crate layout, Cargo.toml, and Rust sources for policy violations.",
-  });
+      { path: a }
+    );
+  return d("CRATE_INVALID_MANIFEST", { category: "layout" });
 };
 
-const DEAD_CODE_HEADER =
+const DC_HDR =
   /^(?:error|warning)(?:\[[^\]]*\])?:\s+(function|associated function|method|module|struct|enum|constant|static|type alias|trait|variant|field)\s+`([^`]+)`\s+is never (?:used|constructed|read)/u;
-const RUSTC_LOC = /^\s*-->\s+([^:\n]+):(\d+):(\d+)/u;
-
+const DC_LOC = /^\s*-->\s+([^:\n]+):(\d+):(\d+)/u;
 export const classifyRustCompilerDiagnostics = (
   stderr: string
 ): ReadonlyArray<CrateDiagnostic> => {
   const lines = Str.split("\n")(stderr);
   const out: Array<CrateDiagnostic> = [];
-  for (let idx = 0; idx < lines.length; idx += 1) {
-    const line = lines[idx] ?? "";
-    const hit = DEAD_CODE_HEADER.exec(line);
-    if (hit === null) continue;
-    const itemKind = hit[1] ?? "item";
-    const sym = hit[2] ?? "";
-    let loc: string | undefined;
-    for (
-      let j = idx + 1;
-      j < Math.min(lines.length, idx + 5) && loc === undefined;
-      j += 1
-    ) {
-      const m = RUSTC_LOC.exec(lines[j] ?? "");
-      if (m !== null) loc = `${m[1] ?? ""}:${m[2] ?? ""}`;
+  for (let i = 0; i < lines.length; i += 1) {
+    const h = DC_HDR.exec(lines[i] ?? "");
+    if (!h) continue;
+    let path: string | undefined;
+    for (let j = i + 1; j < Math.min(lines.length, i + 5) && !path; j += 1) {
+      const m = DC_LOC.exec(lines[j] ?? "");
+      if (m) path = `${m[1] ?? ""}:${m[2] ?? ""}`;
     }
+    const sym = h[2] ?? "";
     out.push(
-      makeCrateDiagnostic({
+      codeDiag({
         code: "CRATE_CLIPPY_DEAD_CODE",
-        severity: "error",
-        category: "dead-code",
-        path: loc,
+        message: `Strict #![deny(warnings)] / Clippy dead_code lint rejected unused ${h[1] ?? "item"} \`${sym}\``,
+        path,
         symbol: sym,
         context: "strict-deny-warnings",
-        message: `Strict #![deny(warnings)] / Clippy dead_code lint rejected unused ${itemKind} \`${sym}\``,
-        hint: "Do not add #[allow(dead_code)]; remove unused helpers, gate test-only helpers with #[cfg(test)], or expose verified entry points as pub.",
       })
     );
   }
   return sortCrateDiagnostics(out);
 };
 
-const IDENT_RE = /^(?:r#)?[A-Za-z_][A-Za-z0-9_]*$/u;
-const IDENT_NODE_TYPES = new Set([
+const ID_RE = /^(?:r#)?[A-Za-z_][A-Za-z0-9_]*$/u;
+const ID_N = new Set([
   "identifier",
   "type_identifier",
   "field_identifier",
   "shorthand_field_identifier",
 ]);
-
-const collectAstIdents = (
-  node: RustNode,
-  visit: (ident: string) => void
-): void => {
-  if (IDENT_NODE_TYPES.has(node.type)) {
-    visit(unrawIdent(node.text));
-    return;
-  }
-  for (const child of node.namedChildren) collectAstIdents(child, visit);
+const SKIP_N = new Set([
+  "line_comment",
+  "block_comment",
+  "string_literal",
+  "raw_string_literal",
+  "char_literal",
+]);
+const TRIV_N = new Set([
+  "line_comment",
+  "block_comment",
+  "inner_attribute_item",
+]);
+const ids = (n: RustNode, fn: (id: string) => void): void => {
+  if (ID_N.has(n.type)) return fn(unraw(n.text));
+  for (const c of n.namedChildren) ids(c, fn);
 };
-
-const visibilityOfNode = (node: RustNode): CrateDiagnosticVisibility => {
-  const vis = Option.getOrUndefined(
-    A.findFirst(node.namedChildren, (c) => c.type === "visibility_modifier")
+const visOf = (n: RustNode): Vis => {
+  const v = Option.getOrUndefined(
+    A.findFirst(n.namedChildren, (c) => c.type === "visibility_modifier")
   );
-  if (vis === undefined) return "private";
-  const text = Str.trim(vis.text);
-  if (text === "pub") return "pub";
-  const m = /^pub\s*\(\s*([\s\S]*?)\s*\)$/u.exec(text);
-  if (m === null) return "pub(crate)";
-  const inner = Str.trim(m[1] ?? "");
-  if (inner === "crate") return "pub(crate)";
-  if (inner === "super") return "pub(super)";
-  if (inner === "self") return "private";
-  if (Str.startsWith("in ")(inner) || inner === "in") return "pub(in)";
-  return "pub(crate)";
+  if (!v) return "private";
+  const t = Str.trim(v.text);
+  if (t === "pub") return "pub";
+  const k = Str.trim(/^pub\s*\(\s*([\s\S]*?)\s*\)$/u.exec(t)?.[1] ?? "");
+  if (k === "super") return "pub(super)";
+  if (k === "self") return "private";
+  return Str.startsWith("in ")(k) || k === "in" ? "pub(in)" : "pub(crate)";
 };
-
-const lastPathIdent = (node: RustNode): string | undefined => {
-  let found: string | undefined;
-  collectAstIdents(node, (id) => {
-    found = id;
-  });
-  return found;
-};
-
-const collectUseTargets = (
-  node: RustNode,
-  idents: Array<string>,
-  onGlob: (mod: string) => void
+const useIds = (
+  n: RustNode,
+  out: Array<string>,
+  onGlob: (m: string) => void
 ): void => {
-  if (node.type === "identifier") {
-    idents.push(unrawIdent(node.text));
-  } else if (node.type === "scoped_identifier") {
-    const name = node.childForFieldName("name");
-    if (name !== null) idents.push(unrawIdent(name.text));
-  } else if (node.type === "use_as_clause") {
-    const path = node.childForFieldName("path");
-    if (path !== null) collectUseTargets(path, idents, onGlob);
-  } else if (node.type === "use_wildcard") {
-    const path = node.namedChildren[0];
-    const mod = path === undefined ? undefined : lastPathIdent(path);
-    if (mod !== undefined) onGlob(mod);
-  } else if (node.type === "scoped_use_list") {
-    const list = node.childForFieldName("list");
-    if (list !== null) collectUseTargets(list, idents, onGlob);
-  } else if (node.type === "use_list") {
-    for (const child of node.namedChildren)
-      collectUseTargets(child, idents, onGlob);
-  }
+  if (n.type === "identifier") out.push(unraw(n.text));
+  else if (n.type === "scoped_identifier") {
+    const nm = n.childForFieldName("name");
+    if (nm) out.push(unraw(nm.text));
+  } else if (n.type === "use_as_clause" || n.type === "scoped_use_list") {
+    const s = n.childForFieldName(n.type === "use_as_clause" ? "path" : "list");
+    if (s) useIds(s, out, onGlob);
+  } else if (n.type === "use_wildcard") {
+    let last: string | undefined;
+    if (n.namedChildren[0]) ids(n.namedChildren[0], (id) => (last = id));
+    if (last !== undefined) onGlob(last);
+  } else if (n.type === "use_list")
+    for (const c of n.namedChildren) useIds(c, out, onGlob);
 };
 
-interface ScannedFn {
+type Ctx = "root" | "mod" | "impl" | "trait-impl" | "trait" | "other";
+type SFn = {
   readonly id: string;
   readonly shortName: string;
   readonly filePath: string;
-  readonly owner: string;
   readonly modId: string;
-  readonly visibility: CrateDiagnosticVisibility;
-  readonly inImpl: boolean;
-  readonly inTraitImpl: boolean;
-  readonly inTrait: boolean;
-  readonly nested: boolean;
+  readonly vis: Vis;
+  readonly ctx: Ctx;
   readonly isTest: boolean;
-  readonly bodyIdents: ReadonlySet<string>;
-}
-
-interface ScannedMod {
+  readonly body: ReadonlySet<string>;
+};
+type SMod = {
   readonly modId: string;
   readonly name: string;
   readonly filePath: string;
-  readonly owner: string;
-  readonly parentModId: string;
-  readonly visibility: CrateDiagnosticVisibility;
+  readonly vis: Vis;
   readonly isTest: boolean;
-}
+};
+type PUse = {
+  readonly parent: string;
+  readonly idents: ReadonlyArray<string>;
+  readonly glob: string | undefined;
+};
+type Ref = { readonly modId: string; readonly ident: string };
+type SA = ReadonlyArray<string>;
 
-interface ScannedFileItems {
-  readonly fns: ReadonlyArray<ScannedFn>;
-  readonly mods: ReadonlyArray<ScannedMod>;
-  readonly pubUseIdents: ReadonlyArray<{
-    readonly parentModId: string;
-    readonly idents: ReadonlyArray<string>;
-    readonly globMod: string | undefined;
-  }>;
-  readonly nonFnIdents: ReadonlyArray<{
-    readonly modId: string;
-    readonly ident: string;
-  }>;
-}
-
-type ScanCtx = "root" | "mod" | "impl" | "trait-impl" | "trait" | "other";
-
-const scanCrateFile = (file: CrateScopeFile): ScannedFileItems =>
+const scanFile = (file: CrateScopeFile) =>
   withRustTree({
     src: file.code,
     fn: (tree) => {
-      const fns: Array<ScannedFn> = [];
-      const mods: Array<ScannedMod> = [];
-      const pubUseIdents: Array<{
-        readonly parentModId: string;
-        readonly idents: ReadonlyArray<string>;
-        readonly globMod: string | undefined;
-      }> = [];
-      const nonFnIdents: Array<{
-        readonly modId: string;
-        readonly ident: string;
-      }> = [];
-      const rootModId = A.join(file.module, "::");
-      const addNonFn = (node: RustNode): void => {
-        collectAstIdents(node, (ident) => {
-          nonFnIdents.push({ modId: rootModId, ident });
-        });
-      };
-
-      const visitChildren = (
-        container: RustNode,
-        modSegs: ReadonlyArray<string>,
-        ctx: ScanCtx,
-        inTest: boolean,
-        inFnBody = false
-      ): void => {
-        let pendingTest = false;
-        for (const child of container.namedChildren) {
-          if (
-            child.type === "line_comment" ||
-            child.type === "block_comment" ||
-            child.type === "inner_attribute_item"
-          )
-            continue;
-          if (child.type === "attribute_item") {
-            if (isTestAttribute(child)) pendingTest = true;
+      const fns: Array<SFn> = [];
+      const mods: Array<SMod> = [];
+      const uses: Array<PUse> = [];
+      const refs: Array<Ref> = [];
+      const rootMod = A.join(file.module, "::");
+      const addRef = (n: RustNode) =>
+        ids(n, (ident) => refs.push({ modId: rootMod, ident }));
+      const kids = (n: RustNode, sg: SA, ctx: Ctx, ts: boolean, fn = false) => {
+        let pend = false;
+        for (const c of n.namedChildren) {
+          if (TRIV_N.has(c.type)) continue;
+          if (c.type === "attribute_item") {
+            if (isTestAttribute(c)) pend = true;
             continue;
           }
-          const itemTest = inTest || pendingTest;
-          pendingTest = false;
-          visitNode(child, modSegs, ctx, itemTest, inFnBody);
+          walk(c, sg, ctx, ts || pend, fn);
+          pend = false;
         }
       };
-
-      const visitNode = (
-        node: RustNode,
-        modSegs: ReadonlyArray<string>,
-        ctx: ScanCtx,
-        inTest: boolean,
-        inFnBody = false
-      ): void => {
-        if (node.type === "use_declaration") {
-          if (ctx === "root" || ctx === "mod") {
-            const arg = node.childForFieldName("argument");
-            if (arg !== null && visibilityOfNode(node) === "pub") {
-              const idents: Array<string> = [];
-              let globMod: string | undefined;
-              collectUseTargets(arg, idents, (g) => {
-                globMod = g;
-              });
-              pubUseIdents.push({
-                parentModId: A.join(modSegs, "::"),
-                idents,
-                globMod,
-              });
-            }
+      const walk = (n: RustNode, sg: SA, ctx: Ctx, ts: boolean, fn = false) => {
+        const ty = n.type;
+        if (ty === "use_declaration") {
+          const okC = ctx === "root" || ctx === "mod";
+          const arg = okC ? n.childForFieldName("argument") : null;
+          if (arg && visOf(n) === "pub") {
+            const out: Array<string> = [];
+            let glob: string | undefined;
+            useIds(arg, out, (g) => (glob = g));
+            uses.push({ parent: A.join(sg, "::"), idents: out, glob });
           }
           return;
         }
-        if (node.type === "mod_item") {
-          const nameNode = node.childForFieldName("name");
-          if (nameNode !== null) {
-            const nm = unrawIdent(nameNode.text);
-            const modId = A.join([...modSegs, nm], "::");
-            mods.push({
-              modId,
-              name: nm,
-              filePath: file.path,
-              owner: file.owner,
-              parentModId: A.join(modSegs, "::"),
-              visibility: visibilityOfNode(node),
-              isTest: inTest,
+        if (ty === "mod_item") {
+          const nmN = n.childForFieldName("name");
+          if (!nmN) return;
+          const nm = unraw(nmN.text);
+          const next = [...sg, nm];
+          mods.push({
+            modId: A.join(next, "::"),
+            name: nm,
+            filePath: file.path,
+            vis: visOf(n),
+            isTest: ts,
+          });
+          const body = n.childForFieldName("body");
+          if (body) kids(body, next, "mod", ts, fn);
+          return;
+        }
+        if (ty === "impl_item" || ty === "trait_item") {
+          const body = n.childForFieldName("body");
+          if (!fn)
+            for (const c of n.namedChildren) if (c.id !== body?.id) addRef(c);
+          let nc: Ctx = "impl";
+          if (ty === "trait_item") nc = "trait";
+          else if (n.childForFieldName("trait")) nc = "trait-impl";
+          if (body) kids(body, sg, nc, ts, fn);
+          return;
+        }
+        if (ty === "function_item" || ty === "function_signature_item") {
+          const nmN = n.childForFieldName("name");
+          if (!nmN) return;
+          const nm = unraw(nmN.text);
+          let pfx: SA = [];
+          if (ctx === "impl" || ctx === "trait-impl") pfx = ["impl"];
+          else if (ctx === "trait") pfx = ["trait"];
+          else if (ctx === "other") pfx = ["nested"];
+          const body = n.childForFieldName("body");
+          if (!fn)
+            for (const c of n.namedChildren)
+              if (c.id !== body?.id && c.id !== nmN.id) addRef(c);
+          const bs = new Set<string>();
+          if (body) {
+            ids(body, (id) => {
+              if (id !== nm) bs.add(id);
             });
-            const body = node.childForFieldName("body");
-            if (body !== null)
-              visitChildren(body, [...modSegs, nm], "mod", inTest, inFnBody);
+            kids(body, sg, "other", ts, true);
           }
+          const modId = A.join(sg, "::");
+          fns.push({
+            id: A.join([...sg, ...pfx, nm], "::"),
+            shortName: nm,
+            filePath: file.path,
+            modId,
+            vis: visOf(n),
+            ctx,
+            isTest: ts,
+            body: bs,
+          });
           return;
         }
-        if (node.type === "impl_item" || node.type === "trait_item") {
-          let nextCtx: ScanCtx = "impl";
-          if (node.type === "trait_item") nextCtx = "trait";
-          else if (node.childForFieldName("trait") !== null)
-            nextCtx = "trait-impl";
-          const body = node.childForFieldName("body");
-          if (!inFnBody)
-            for (const child of node.namedChildren) {
-              if (child.id !== body?.id) addNonFn(child);
-            }
-          if (body !== null)
-            visitChildren(body, modSegs, nextCtx, inTest, inFnBody);
+        if (SKIP_N.has(ty)) return;
+        if (ID_N.has(ty)) {
+          if (!fn) refs.push({ modId: rootMod, ident: unraw(n.text) });
           return;
         }
-        if (
-          node.type === "function_item" ||
-          node.type === "function_signature_item"
-        ) {
-          const nameNode = node.childForFieldName("name");
-          if (nameNode !== null) {
-            const nm = unrawIdent(nameNode.text);
-            const modId = A.join(modSegs, "::");
-            const inImpl = ctx === "impl";
-            const inTraitImpl = ctx === "trait-impl";
-            const inTrait = ctx === "trait";
-            const nested =
-              !inImpl &&
-              !inTraitImpl &&
-              !inTrait &&
-              ctx !== "root" &&
-              ctx !== "mod";
-            let pfx = "";
-            if (inImpl || inTraitImpl) pfx = "impl";
-            else if (inTrait) pfx = "trait";
-            else if (nested) pfx = "nested";
-            const id =
-              pfx === ""
-                ? A.join([...modSegs, nm], "::")
-                : A.join([...modSegs, pfx, nm], "::");
-            const body = node.childForFieldName("body");
-            if (!inFnBody)
-              for (const child of node.namedChildren) {
-                if (child.id !== body?.id && child.id !== nameNode.id)
-                  addNonFn(child);
-              }
-            const bodyIdents = new Set<string>();
-            if (body !== null) {
-              collectAstIdents(body, (ident) => {
-                if (ident !== nm) bodyIdents.add(ident);
-              });
-              visitChildren(body, modSegs, "other", inTest, true);
-            }
-            fns.push({
-              id,
-              shortName: nm,
-              filePath: file.path,
-              owner: file.owner,
-              modId,
-              visibility: visibilityOfNode(node),
-              inImpl,
-              inTraitImpl,
-              inTrait,
-              nested,
-              isTest: inTest,
-              bodyIdents,
-            });
-          }
+        if (ty === "attribute_item" || ty === "inner_attribute_item") {
+          if (!fn) addRef(n);
           return;
         }
-        if (
-          node.type === "line_comment" ||
-          node.type === "block_comment" ||
-          node.type === "string_literal" ||
-          node.type === "raw_string_literal" ||
-          node.type === "char_literal"
-        )
-          return;
-        if (IDENT_NODE_TYPES.has(node.type)) {
-          if (!inFnBody)
-            nonFnIdents.push({
-              modId: rootModId,
-              ident: unrawIdent(node.text),
-            });
-          return;
-        }
-        if (
-          node.type === "attribute_item" ||
-          node.type === "inner_attribute_item"
-        ) {
-          if (!inFnBody) addNonFn(node);
-          return;
-        }
-        visitChildren(node, modSegs, "other", inTest, inFnBody);
+        kids(n, sg, "other", ts, fn);
       };
-
-      visitChildren(tree.rootNode, file.module, "root", false);
-      return { fns, mods, pubUseIdents, nonFnIdents };
+      kids(tree.rootNode, file.module, "root", false);
+      return { fns, mods, uses, refs };
     },
   });
 
-const DIFF_IDENT_RE = /r#[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*/gu;
-
-const extractStrippedTestIdents = (
-  files: ReadonlyArray<CrateScopeFile>
-): ReadonlySet<string> => {
+const testIdentsOf = (files: ReadonlyArray<CrateScopeFile>) => {
   const out = new Set<string>();
+  const tok = /r#[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*/gu;
   for (const f of files) {
     if (f.source === f.code) continue;
-    const maskedSource =
-      maskRustSource({ src: f.source, allowErrors: true }) ?? f.source;
-    const maskedCode =
-      maskRustSource({ src: f.code, allowErrors: true }) ?? f.code;
-    const len = Math.min(maskedSource.length, maskedCode.length);
-    const diffChars: Array<string> = [];
-    for (let i = 0; i < len; i += 1) {
-      const sc = maskedSource[i] ?? " ";
-      const cc = maskedCode[i] ?? " ";
-      diffChars.push(sc !== cc && cc === " " ? sc : " ");
-    }
-    if (maskedSource.length > len) {
-      diffChars.push(Str.slice(len)(maskedSource));
-    }
-    const diffStr = A.join(diffChars, "");
-    for (const m of Str.matchAll(DIFF_IDENT_RE)(diffStr)) {
-      if (IDENT_RE.test(m[0])) out.add(unrawIdent(m[0]));
-    }
+    const ms = mask({ src: f.source, allowErrors: true }) ?? f.source;
+    const mc = mask({ src: f.code, allowErrors: true }) ?? f.code;
+    const len = Math.min(ms.length, mc.length);
+    const ch: Array<string> = [];
+    for (let i = 0; i < len; i += 1)
+      ch.push(ms[i] !== mc[i] && mc[i] === " " ? (ms[i] ?? " ") : " ");
+    if (ms.length > len) ch.push(Str.slice(len)(ms));
+    for (const m of Str.matchAll(tok)(A.join(ch, "")))
+      if (ID_RE.test(m[0])) out.add(unraw(m[0]));
   }
   return out;
 };
@@ -763,204 +637,136 @@ export interface DeadCodeAnalysisInput {
 export const analyzeCrateDeadCode = (
   i: DeadCodeAnalysisInput
 ): ReadonlyArray<CrateDiagnostic> => {
-  const allFns: Array<ScannedFn> = [];
-  const allMods: Array<ScannedMod> = [];
-  const allPubUses: Array<{
-    readonly parentModId: string;
-    readonly idents: ReadonlyArray<string>;
-    readonly globMod: string | undefined;
-  }> = [];
-  const allNonFnIdents: Array<{
-    readonly modId: string;
-    readonly ident: string;
-  }> = [];
-
+  const [fns, mods, uses, refs]: [
+    Array<SFn>,
+    Array<SMod>,
+    Array<PUse>,
+    Array<Ref>,
+  ] = [[], [], [], []];
   for (const f of i.scope.files) {
-    const scanned = scanCrateFile(f);
-    allFns.push(...scanned.fns);
-    allMods.push(...scanned.mods);
-    allPubUses.push(...scanned.pubUseIdents);
-    allNonFnIdents.push(...scanned.nonFnIdents);
+    const s = scanFile(f);
+    fns.push(...s.fns);
+    mods.push(...s.mods);
+    uses.push(...s.uses);
+    refs.push(...s.refs);
   }
-
-  const modById = new Map<string, ScannedMod>();
-  for (const m of allMods) modById.set(m.modId, m);
-
-  const rootModIds = new Set<string>(
-    A.map(i.scope.owners, (o) => A.join(o.prefix, "::"))
-  );
-
-  const isModPublic = (modId: string): boolean => {
-    if (rootModIds.has(modId) || modId === "") return true;
-    const parts = Str.split("::")(modId);
-    for (let k = 1; k <= parts.length; k += 1) {
-      const cur = A.join(parts.slice(0, k), "::");
-      if (rootModIds.has(cur)) continue;
-      const decl = modById.get(cur);
-      if (decl !== undefined && decl.visibility !== "pub") return false;
+  const modMap = new Map(A.map(mods, (m) => [m.modId, m] as const));
+  const roots = new Set(A.map(i.scope.owners, (o) => A.join(o.prefix, "::")));
+  const modPub = (id: string): boolean => {
+    if (roots.has(id) || id === "") return true;
+    const ps = Str.split("::")(id);
+    for (let k = 1; k <= ps.length; k += 1) {
+      const c = A.join(ps.slice(0, k), "::");
+      const d = roots.has(c) ? undefined : modMap.get(c);
+      if (d && d.vis !== "pub") return false;
     }
     return true;
   };
-
-  const reexportedIdents = new Set<string>();
-  const reexportedGlobMods = new Set<string>();
-  for (const u of allPubUses) {
-    if (!isModPublic(u.parentModId)) continue;
-    for (const id of u.idents) reexportedIdents.add(id);
-    if (u.globMod !== undefined) {
-      const full =
-        u.parentModId === "" ? u.globMod : `${u.parentModId}::${u.globMod}`;
-      reexportedGlobMods.add(full);
-      reexportedGlobMods.add(u.globMod);
+  const rxId = new Set<string>();
+  const rxGl = new Set<string>();
+  for (const u of uses) {
+    if (!modPub(u.parent)) continue;
+    for (const id of u.idents) rxId.add(id);
+    if (u.glob !== undefined) {
+      rxGl.add(u.parent === "" ? u.glob : `${u.parent}::${u.glob}`);
+      rxGl.add(u.glob);
     }
   }
-
-  const isFnPubliclyExported = (fn: ScannedFn): boolean => {
-    if (fn.inTrait || fn.inTraitImpl) return true;
-    if (fn.nested) return false;
-    if (fn.visibility === "pub" && isModPublic(fn.modId)) return true;
-    if (
-      fn.visibility === "pub" &&
-      (reexportedIdents.has(fn.shortName) ||
-        reexportedGlobMods.has(fn.modId) ||
-        A.some(Str.split("::")(fn.modId), (seg) => reexportedGlobMods.has(seg)))
-    )
-      return true;
-    return false;
+  const isExp = (fn: SFn) =>
+    fn.ctx === "trait" ||
+    fn.ctx === "trait-impl" ||
+    (fn.ctx !== "other" &&
+      fn.vis === "pub" &&
+      (modPub(fn.modId) ||
+        rxId.has(fn.shortName) ||
+        rxGl.has(fn.modId) ||
+        A.some(Str.split("::")(fn.modId), (s) => rxGl.has(s))));
+  const byShort = new Map<string, Array<SFn>>();
+  for (const fn of fns) {
+    const a = byShort.get(fn.shortName) ?? [];
+    a.push(fn);
+    byShort.set(fn.shortName, a);
+  }
+  const live = new Set<string>();
+  const q: Array<SFn> = [];
+  const mark = (fn: SFn) => {
+    if (!live.has(fn.id)) {
+      live.add(fn.id);
+      q.push(fn);
+    }
   };
+  for (const fn of fns) if (isExp(fn) || fn.isTest) mark(fn);
+  for (const r of refs)
+    if (modPub(r.modId)) for (const fn of byShort.get(r.ident) ?? []) mark(fn);
+  for (let c = q.shift(); c; c = q.shift())
+    for (const id of c.body) for (const t of byShort.get(id) ?? []) mark(t);
 
-  const fnsByShortName = new Map<string, Array<ScannedFn>>();
-  for (const fn of allFns) {
-    const arr = fnsByShortName.get(fn.shortName) ?? [];
-    arr.push(fn);
-    fnsByShortName.set(fn.shortName, arr);
-  }
-
-  const liveFnIds = new Set<string>();
-  const queue: Array<ScannedFn> = [];
-  const markLive = (fn: ScannedFn) => {
-    if (liveFnIds.has(fn.id)) return;
-    liveFnIds.add(fn.id);
-    queue.push(fn);
-  };
-
-  for (const fn of allFns) {
-    if (isFnPubliclyExported(fn) || fn.isTest) markLive(fn);
-  }
-
-  for (const ref of allNonFnIdents) {
-    const candidates = fnsByShortName.get(ref.ident);
-    if (candidates === undefined) continue;
-    for (const fn of candidates) {
-      if (isModPublic(ref.modId)) markLive(fn);
-    }
-  }
-
-  for (let cur = queue.shift(); cur !== undefined; cur = queue.shift()) {
-    for (const ident of cur.bodyIdents) {
-      const candidates = fnsByShortName.get(ident);
-      if (candidates === undefined) continue;
-      for (const target of candidates) markLive(target);
-    }
-  }
-
-  const strippedTestIdents = extractStrippedTestIdents(i.scope.files);
-  const diagnostics: Array<CrateDiagnostic> = [];
-
-  for (const fn of allFns) {
-    if (fn.isTest || fn.inTrait || fn.inTraitImpl || liveFnIds.has(fn.id))
-      continue;
-    const testOnly =
-      i.excludeCfgTest === true && strippedTestIdents.has(fn.shortName);
-    diagnostics.push(
-      makeCrateDiagnostic({
-        code: testOnly
-          ? "CRATE_DEAD_CODE_TEST_ONLY_HELPER"
-          : "CRATE_DEAD_CODE_UNUSED_HELPER",
+  const testIds = testIdentsOf(i.scope.files);
+  const excl = i.excludeCfgTest === true;
+  const diags: Array<CrateDiagnostic> = [];
+  const w = (
+    code: Code,
+    path: string,
+    symbol: string,
+    visibility: Vis,
+    context: string,
+    message: string
+  ) =>
+    diags.push(
+      codeDiag({
+        code,
         severity: "warning",
-        category: "dead-code",
-        path: fn.filePath,
-        symbol: fn.id,
-        visibility: fn.visibility,
-        context: testOnly ? "test-only-caller" : "unused-internal-helper",
-        message: testOnly
-          ? `Internal helper ${fn.id} (${fn.visibility}) in ${fn.filePath} is only referenced inside #[cfg(test)] and triggers dead_code under strict -D warnings when tests are excluded`
-          : `Unused internal helper ${fn.id} (${fn.visibility}) in ${fn.filePath} triggers dead_code under strict #![deny(warnings)] / Clippy`,
-        hint: testOnly
-          ? "Gate the helper with #[cfg(test)], promote it to pub if it is part of the verified API, or remove it without adding #[allow(dead_code)]."
-          : "Remove the unused helper, call it from a verified pub entry point, or promote its visibility without adding #[allow(dead_code)].",
+        path,
+        symbol,
+        visibility,
+        context,
+        message,
       })
     );
+  for (const fn of fns) {
+    if (fn.isTest || fn.ctx === "trait" || fn.ctx === "trait-impl") continue;
+    if (live.has(fn.id)) continue;
+    const tOnly = excl && testIds.has(fn.shortName);
+    const code = tOnly
+      ? "CRATE_DEAD_CODE_TEST_ONLY_HELPER"
+      : "CRATE_DEAD_CODE_UNUSED_HELPER";
+    const ctx = tOnly ? "test-only-caller" : "unused-internal-helper";
+    const msg = tOnly
+      ? `Internal helper ${fn.id} (${fn.vis}) in ${fn.filePath} is only referenced inside #[cfg(test)]`
+      : `Unused internal helper ${fn.id} (${fn.vis}) in ${fn.filePath} triggers dead_code`;
+    w(code, fn.filePath, fn.id, fn.vis, ctx, msg);
   }
-
-  for (const m of allMods) {
-    if (m.isTest || m.visibility === "pub") continue;
-    const modFns = A.filter(
-      allFns,
-      (fn) => fn.modId === m.modId || Str.startsWith(`${m.modId}::`)(fn.modId)
-    );
-    const hasLiveFn = A.some(modFns, (fn) => liveFnIds.has(fn.id));
-    const reexported =
-      reexportedIdents.has(m.name) ||
-      reexportedGlobMods.has(m.modId) ||
-      reexportedGlobMods.has(m.name);
-    const referencedOutside = A.some(
-      allFns,
-      (fn) =>
-        liveFnIds.has(fn.id) &&
-        fn.modId !== m.modId &&
-        !Str.startsWith(`${m.modId}::`)(fn.modId) &&
-        fn.bodyIdents.has(m.name)
-    );
-    if (hasLiveFn || reexported || referencedOutside) continue;
-    const testOnly =
-      i.excludeCfgTest === true &&
-      (strippedTestIdents.has(m.name) ||
-        A.some(modFns, (fn) => strippedTestIdents.has(fn.shortName)));
-    diagnostics.push(
-      makeCrateDiagnostic({
-        code: "CRATE_DEAD_CODE_INTERNAL_MODULE",
-        severity: "warning",
-        category: "dead-code",
-        path: m.filePath,
-        symbol: m.modId,
-        visibility: m.visibility,
-        context: testOnly ? "test-only-caller" : "unused-internal-module",
-        message: testOnly
-          ? `Internal module ${m.modId} (${m.visibility}) declared in ${m.filePath} is only used by #[cfg(test)] code and triggers dead_code when tests are excluded`
-          : `Unused ${m.visibility} module ${m.modId} declared in ${m.filePath} has no live callers outside the module`,
-        hint: testOnly
-          ? "Gate the module declaration with #[cfg(test)] or export verified items via pub instead of adding #[allow(dead_code)]."
-          : "Remove the unused internal module, call its helpers from a verified pub entry point, or re-export its API with pub use without adding #[allow(dead_code)].",
-      })
-    );
+  for (const m of mods) {
+    if (m.isTest || m.vis === "pub") continue;
+    const inM = (id: string) =>
+      id === m.modId || Str.startsWith(`${m.modId}::`)(id);
+    const mFns = A.filter(fns, (fn) => inM(fn.modId));
+    const used =
+      A.some(mFns, (fn) => live.has(fn.id)) ||
+      rxId.has(m.name) ||
+      rxGl.has(m.modId) ||
+      rxGl.has(m.name) ||
+      A.some(fns, (f) => live.has(f.id) && !inM(f.modId) && f.body.has(m.name));
+    if (used) continue;
+    const tOnly =
+      excl &&
+      (testIds.has(m.name) || A.some(mFns, (f) => testIds.has(f.shortName)));
+    const ctx = tOnly ? "test-only-caller" : "unused-internal-module";
+    const msg = tOnly
+      ? `Internal module ${m.modId} (${m.vis}) in ${m.filePath} is only used by #[cfg(test)]`
+      : `Unused ${m.vis} module ${m.modId} in ${m.filePath} has no live callers`;
+    w("CRATE_DEAD_CODE_INTERNAL_MODULE", m.filePath, m.modId, m.vis, ctx, msg);
   }
-
-  if (i.targetFunctions !== undefined && i.targetFunctions.length > 0) {
-    const fnById = new Map<string, ScannedFn>();
-    for (const fn of allFns) fnById.set(fn.id, fn);
-    for (const targetId of A.sort(A.dedupe(i.targetFunctions), Order.String)) {
-      const fn = fnById.get(targetId);
-      if (fn === undefined) continue;
-      if (isFnPubliclyExported(fn)) continue;
-      const modPub = isModPublic(fn.modId);
-      diagnostics.push(
-        makeCrateDiagnostic({
-          code: "CRATE_NON_PUBLIC_TARGET",
-          severity: "warning",
-          category: "dead-code",
-          path: fn.filePath,
-          symbol: fn.id,
-          visibility: fn.visibility,
-          context: modPub ? "non-public-function" : "non-public-module",
-          message: modPub
-            ? `Target function ${fn.id} has ${fn.visibility} visibility in ${fn.filePath} and is not reachable by external harnesses or public crate exports`
-            : `Target function ${fn.id} in ${fn.filePath} resides in non-public module ${fn.modId} and is not publicly re-exported`,
-          hint: "Export the target function and its enclosing module chain as pub (or re-export with pub use) so external vector harnesses and strict Clippy --lib checks succeed without #[allow(dead_code)].",
-        })
-      );
-    }
+  const byId = new Map(A.map(fns, (fn) => [fn.id, fn] as const));
+  for (const tid of A.sort(A.dedupe(i.targetFunctions ?? []), Order.String)) {
+    const fn = byId.get(tid);
+    if (!fn || isExp(fn)) continue;
+    const mp = modPub(fn.modId);
+    const ctx = mp ? "non-public-function" : "non-public-module";
+    const msg = mp
+      ? `Target function ${fn.id} has ${fn.vis} visibility in ${fn.filePath}`
+      : `Target function ${fn.id} in ${fn.filePath} resides in non-public module ${fn.modId}`;
+    w("CRATE_NON_PUBLIC_TARGET", fn.filePath, fn.id, fn.vis, ctx, msg);
   }
-
-  return sortCrateDiagnostics(diagnostics);
+  return sortCrateDiagnostics(diags);
 };

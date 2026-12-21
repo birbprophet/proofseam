@@ -10,34 +10,31 @@ import { Language, type Node, Parser, type Tree } from "web-tree-sitter";
 export type RustNode = Node;
 type Span = readonly [number, number];
 
-const findWasmAsset = (pkg: string, file: string): string => {
-  let cursor = dirname(fileURLToPath(import.meta.url));
-  for (;;) {
-    const candidate = join(cursor, "node_modules", pkg, file);
-    if (existsSync(candidate)) return candidate;
-    const parent = dirname(cursor);
-    if (parent === cursor) throw new Error(`Missing WASM asset ${pkg}/${file}`);
-    cursor = parent;
+const asset = (pkg: string, file: string): string => {
+  for (let cur = dirname(fileURLToPath(import.meta.url)); ;) {
+    const p = join(cur, "node_modules", pkg, file);
+    if (existsSync(p)) return p;
+    const par = dirname(cur);
+    if (par === cur) throw new Error(`Missing WASM asset ${pkg}/${file}`);
+    cur = par;
   }
 };
-
 await Parser.init({
-  wasmBinary: readFileSync(
-    findWasmAsset("web-tree-sitter", "web-tree-sitter.wasm")
-  ),
+  wasmBinary: readFileSync(asset("web-tree-sitter", "web-tree-sitter.wasm")),
 });
-const rustLanguage = await Language.load(
-  readFileSync(findWasmAsset("tree-sitter-rust", "tree-sitter-rust.wasm"))
+const parser = new Parser();
+parser.setLanguage(
+  await Language.load(
+    readFileSync(asset("tree-sitter-rust", "tree-sitter-rust.wasm"))
+  )
 );
-const rustParser = new Parser();
-rustParser.setLanguage(rustLanguage);
 
 export const withRustTree = <T>(i: {
   readonly src: string;
   readonly fn: (tree: Tree) => T;
 }): T => {
-  const tree = rustParser.parse(i.src);
-  if (tree === null) throw new Error("Failed to parse Rust source");
+  const tree = parser.parse(i.src);
+  if (!tree) throw new Error("Failed to parse Rust source");
   try {
     return i.fn(tree);
   } finally {
@@ -45,108 +42,14 @@ export const withRustTree = <T>(i: {
   }
 };
 
-const MASKED_NODES = new Set([
+const MASK = new Set([
   "line_comment",
   "block_comment",
   "string_literal",
   "raw_string_literal",
   "char_literal",
 ]);
-
-const blankSpans = (src: string, spans: ReadonlyArray<Span>): string => {
-  if (spans.length === 0) return src;
-  const out = S.split("")(src);
-  for (const [start, end] of spans) {
-    const hi = Math.min(end, out.length);
-    for (let k = Math.max(0, start); k < hi; k += 1)
-      if (out[k] !== "\n") out[k] = " ";
-  }
-  return A.join(out, "");
-};
-
-const collectMaskedSpans = (node: Node, out: Array<Span>): void => {
-  if (MASKED_NODES.has(node.type)) {
-    out.push([node.startIndex, node.endIndex]);
-    return;
-  }
-  for (const child of node.children) collectMaskedSpans(child, out);
-};
-
-export const maskRustSource = (i: {
-  readonly src: string;
-  readonly allowErrors?: boolean;
-  readonly keepQuotes?: boolean;
-}): string | undefined =>
-  withRustTree({
-    src: i.src,
-    fn: (tree) => {
-      if (i.allowErrors !== true && tree.rootNode.hasError) return undefined;
-      const spans: Array<Span> = [];
-      if (i.keepQuotes === true) {
-        collectMaskedSpans(tree.rootNode, spans);
-        const out = S.split("")(i.src);
-        for (const [start, end] of spans) {
-          const hi = Math.min(end, out.length);
-          const isChar = i.src[start] === "'" || i.src[start + 1] === "'";
-          for (let k = Math.max(0, start); k < hi; k += 1)
-            if (out[k] !== "\n") out[k] = " ";
-          if (hi - start >= 2) {
-            const ch = i.src[start] ?? "";
-            if (isChar) {
-              out[start] = "'";
-              out[hi - 1] = "'";
-            } else if (ch === '"' || ch === "r" || ch === "b" || ch === "c") {
-              out[start] = '"';
-              out[hi - 1] = '"';
-            }
-          }
-        }
-        return A.join(out, "");
-      }
-      collectMaskedSpans(tree.rootNode, spans);
-      return blankSpans(i.src, spans);
-    },
-  });
-
-export const unrawIdent = (raw: string): string => S.replace(/^r#/u, "")(raw);
-
-const isCfgTestAttribute = (node: Node): boolean => {
-  if (node.type !== "attribute_item") return false;
-  const attr = O.getOrUndefined(
-    A.findFirst(node.namedChildren, (c) => c.type === "attribute")
-  );
-  if (attr === undefined) return false;
-  const name = O.getOrUndefined(
-    A.findFirst(attr.namedChildren, (c) => !isTrivia(c))
-  );
-  if (name === undefined || name.type !== "identifier" || name.text !== "cfg")
-    return false;
-  const args = attr.childForFieldName("arguments");
-  if (args === null) return false;
-  const inner = A.filter(args.namedChildren, (c) => !isTrivia(c));
-  return (
-    inner.length === 1 &&
-    inner[0]?.type === "identifier" &&
-    inner[0].text === "test"
-  );
-};
-
-export const isTestAttribute = (node: Node): boolean => {
-  if (isCfgTestAttribute(node)) return true;
-  if (node.type !== "attribute_item") return false;
-  const attr = O.getOrUndefined(
-    A.findFirst(node.namedChildren, (c) => c.type === "attribute")
-  );
-  if (attr === undefined) return false;
-  const parts = A.filter(attr.namedChildren, (c) => !isTrivia(c));
-  return (
-    parts.length === 1 &&
-    parts[0]?.type === "identifier" &&
-    parts[0].text === "test"
-  );
-};
-
-const RUST_ITEM_TYPES = new Set([
+const ITEMS = new Set([
   "const_item",
   "enum_item",
   "extern_crate_declaration",
@@ -163,59 +66,116 @@ const RUST_ITEM_TYPES = new Set([
   "union_item",
   "use_declaration",
 ]);
+const LEX = new Set([
+  "block_comment",
+  "string_literal",
+  "raw_string_literal",
+  "char_literal",
+]);
+const SKIP_FN = new Set([
+  "macro_invocation",
+  "macro_definition",
+  "attribute_item",
+  "inner_attribute_item",
+]);
+const isTriv = (n: Node) =>
+  n.type === "line_comment" || n.type === "block_comment";
+const kids = (n: Node) => A.filter(n.namedChildren, (c) => !isTriv(c));
 
-const isTrivia = (node: Node): boolean =>
-  node.type === "line_comment" || node.type === "block_comment";
-
-const collectCfgTestSpansInNode = (
-  node: Node,
-  spans: Array<Span>,
-  itemContainer: boolean
-): boolean => {
-  if (node.type === "macro_invocation" || node.type === "macro_definition")
-    return true;
-  if (!itemContainer) {
-    if (isCfgTestAttribute(node)) return false;
-    for (const child of node.namedChildren) {
-      if (isTrivia(child)) continue;
-      if (
-        !collectCfgTestSpansInNode(
-          child,
-          spans,
-          child.type === "declaration_list"
-        )
-      )
-        return false;
-    }
-    return true;
+const blank = (src: string, spans: ReadonlyArray<Span>, keep = false) => {
+  if (spans.length === 0) return src;
+  const out = S.split("")(src);
+  for (const [st, en] of spans) {
+    const hi = Math.min(en, out.length);
+    for (let k = Math.max(0, st); k < hi; k += 1)
+      if (out[k] !== "\n") out[k] = " ";
+    if (!keep || hi - st < 2) continue;
+    const ch = src[st] ?? "";
+    if (ch === "'" || src[st + 1] === "'") [out[st], out[hi - 1]] = ["'", "'"];
+    else if (ch === '"' || ch === "r" || ch === "b" || ch === "c")
+      [out[st], out[hi - 1]] = ['"', '"'];
   }
-  const kids = A.filter(node.namedChildren, (c) => !isTrivia(c));
-  let i = 0;
-  while (i < kids.length) {
-    const cur = kids[i];
-    if (cur === undefined) break;
-    if (cur.type === "attribute_item") {
-      let j = i;
-      let hasCfgTest = false;
-      while (j < kids.length && kids[j]?.type === "attribute_item") {
-        const attrNode = kids[j];
-        if (attrNode !== undefined && isCfgTestAttribute(attrNode))
-          hasCfgTest = true;
-        j += 1;
-      }
-      if (!hasCfgTest) {
-        i = j;
-        continue;
-      }
-      const target = kids[j];
-      if (target === undefined || !RUST_ITEM_TYPES.has(target.type))
-        return false;
-      spans.push([cur.startIndex, target.endIndex]);
-      i = j + 1;
+  return A.join(out, "");
+};
+const masked = (n: Node, out: Array<Span>): void => {
+  if (MASK.has(n.type)) return void out.push([n.startIndex, n.endIndex]);
+  for (const c of n.children) masked(c, out);
+};
+
+export const maskRustSource = (i: {
+  readonly src: string;
+  readonly allowErrors?: boolean;
+  readonly keepQuotes?: boolean;
+}): string | undefined =>
+  withRustTree({
+    src: i.src,
+    fn: (t) => {
+      if (i.allowErrors !== true && t.rootNode.hasError) return undefined;
+      const sp: Array<Span> = [];
+      masked(t.rootNode, sp);
+      return blank(i.src, sp, i.keepQuotes === true);
+    },
+  });
+
+export const unrawIdent = (raw: string): string => S.replace(/^r#/u, "")(raw);
+const attrOf = (n: Node) =>
+  n.type === "attribute_item"
+    ? O.getOrUndefined(
+        A.findFirst(n.namedChildren, (c) => c.type === "attribute")
+      )
+    : undefined;
+const isCfgTest = (n: Node): boolean => {
+  const a = attrOf(n);
+  const nm = a ? kids(a)[0] : undefined;
+  const args = a?.childForFieldName("arguments") ?? null;
+  if (nm?.type !== "identifier" || nm.text !== "cfg" || !args) return false;
+  const ins = kids(args);
+  return (
+    ins.length === 1 && ins[0]?.type === "identifier" && ins[0].text === "test"
+  );
+};
+export const isTestAttribute = (n: Node): boolean => {
+  if (isCfgTest(n)) return true;
+  const a = attrOf(n);
+  const ps = a ? kids(a) : [];
+  return (
+    ps.length === 1 && ps[0]?.type === "identifier" && ps[0].text === "test"
+  );
+};
+
+const cfgSpans = (n: Node, sp: Array<Span>, cont: boolean): boolean => {
+  if (n.type === "macro_invocation" || n.type === "macro_definition")
+    return true;
+  if (!cont) {
+    if (isCfgTest(n)) return false;
+    return A.every(kids(n), (c) =>
+      cfgSpans(c, sp, c.type === "declaration_list")
+    );
+  }
+  const ks = kids(n);
+  for (let i = 0; i < ks.length;) {
+    const cur = ks[i];
+    if (!cur) break;
+    if (cur.type !== "attribute_item") {
+      if (!cfgSpans(cur, sp, false)) return false;
+      i += 1;
       continue;
     }
-    if (!collectCfgTestSpansInNode(cur, spans, false)) return false;
-    i += 1;
+    let [j, hit] = [i, false];
+    while (j < ks.length) {
+      const a = ks[j];
+      if (a?.type !== "attribute_item") break;
+      if (isCfgTest(a)) hit = true;
+      j += 1;
+    }
+    if (!hit) {
+      i = j;
+      continue;
+    }
+    const tgt = ks[j];
+    if (!tgt || !ITEMS.has(tgt.type)) return false;
+    sp.push([cur.startIndex, tgt.endIndex]);
+    i = j + 1;
   }
   return true;
 };
@@ -223,58 +183,36 @@ const collectCfgTestSpansInNode = (
 export const stripRustCfgTestAst = (src: string): string | undefined =>
   withRustTree({
     src,
-    fn: (tree) => {
-      if (tree.rootNode.hasError) return undefined;
-      const spans: Array<Span> = [];
-      if (!collectCfgTestSpansInNode(tree.rootNode, spans, true))
-        return undefined;
-      return blankSpans(src, spans);
+    fn: (t) => {
+      if (t.rootNode.hasError) return undefined;
+      const sp: Array<Span> = [];
+      return cfgSpans(t.rootNode, sp, true) ? blank(src, sp) : undefined;
     },
   });
 
-const hasLexicalError = (node: Node): boolean => {
-  if (node.isError) return true;
-  if (
-    (node.type === "block_comment" ||
-      node.type === "string_literal" ||
-      node.type === "raw_string_literal" ||
-      node.type === "char_literal") &&
-    node.hasError
-  )
-    return true;
-  for (const child of node.children) if (hasLexicalError(child)) return true;
-  return false;
-};
+const lexErr = (n: Node): boolean =>
+  n.isError || (LEX.has(n.type) && n.hasError) || A.some(n.children, lexErr);
 
 export const analyzeRustAst = (i: {
   readonly src: string;
   readonly excludeCfgTest: boolean;
-}):
-  | {
-      readonly mask: string;
-      readonly strippedSrc: string | undefined;
-      readonly strippedMask: string | undefined;
-    }
-  | undefined =>
+}) =>
   withRustTree({
     src: i.src,
-    fn: (tree) => {
-      if (hasLexicalError(tree.rootNode)) return undefined;
-      const maskSpans: Array<Span> = [];
-      collectMaskedSpans(tree.rootNode, maskSpans);
-      const mask = blankSpans(i.src, maskSpans);
+    fn: (t) => {
+      if (lexErr(t.rootNode)) return undefined;
+      const mSp: Array<Span> = [];
+      masked(t.rootNode, mSp);
+      const mask = blank(i.src, mSp);
       if (!i.excludeCfgTest)
         return { mask, strippedSrc: i.src, strippedMask: mask };
-      const testSpans: Array<Span> = [];
-      if (
-        tree.rootNode.hasError ||
-        !collectCfgTestSpansInNode(tree.rootNode, testSpans, true)
-      )
+      const tSp: Array<Span> = [];
+      if (t.rootNode.hasError || !cfgSpans(t.rootNode, tSp, true))
         return { mask, strippedSrc: undefined, strippedMask: undefined };
       return {
         mask,
-        strippedSrc: blankSpans(i.src, testSpans),
-        strippedMask: blankSpans(mask, testSpans),
+        strippedSrc: blank(i.src, tSp),
+        strippedMask: blank(mask, tSp),
       };
     },
   });
@@ -285,65 +223,48 @@ export const extractFunctionNamesAst = (i: {
 }): ReadonlyArray<string> =>
   withRustTree({
     src: i.code,
-    fn: (tree) => {
-      const found: Array<string> = [];
-      const visit = (
-        node: Node,
+    fn: (t) => {
+      const out: Array<string> = [];
+      const walk = (
+        n: Node,
         mods: ReadonlyArray<string>,
         ctx: "root" | "mod" | "impl" | "trait" | "nested"
-      ): void => {
-        if (
-          node.type === "macro_invocation" ||
-          node.type === "macro_definition"
-        )
-          return;
-        if (
-          node.type === "attribute_item" ||
-          node.type === "inner_attribute_item"
-        )
-          return;
-        if (node.type === "mod_item") {
-          const nameNode = node.childForFieldName("name");
-          const body = node.childForFieldName("body");
-          if (nameNode !== null && body !== null) {
-            const nextMods = [...mods, unrawIdent(nameNode.text)];
-            for (const child of body.namedChildren)
-              visit(child, nextMods, "mod");
-          }
+      ) => {
+        if (SKIP_FN.has(n.type)) return;
+        const body = n.childForFieldName("body");
+        if (n.type === "mod_item") {
+          const nm = n.childForFieldName("name");
+          if (nm && body)
+            for (const c of body.namedChildren)
+              walk(c, [...mods, unrawIdent(nm.text)], "mod");
           return;
         }
-        if (node.type === "impl_item" || node.type === "trait_item") {
-          const nextCtx = node.type === "impl_item" ? "impl" : "trait";
-          const body = node.childForFieldName("body");
-          if (body !== null)
-            for (const child of body.namedChildren) visit(child, mods, nextCtx);
+        if (n.type === "impl_item" || n.type === "trait_item") {
+          const nc = n.type === "impl_item" ? "impl" : "trait";
+          if (body) for (const c of body.namedChildren) walk(c, mods, nc);
           return;
         }
         if (
-          node.type === "function_item" ||
-          node.type === "function_signature_item"
+          n.type === "function_item" ||
+          n.type === "function_signature_item"
         ) {
-          const nameNode = node.childForFieldName("name");
-          if (nameNode !== null) {
-            const nm = unrawIdent(nameNode.text);
-            const pfx = ctx === "root" || ctx === "mod" ? "" : ctx;
-            const base = i.modulePath === undefined ? [] : mods;
-            found.push(
-              pfx === ""
-                ? A.join([...base, nm], "::")
-                : A.join([...base, pfx, nm], "::")
+          const nm = n.childForFieldName("name");
+          if (nm) {
+            const pfx = ctx === "root" || ctx === "mod" ? [] : [ctx];
+            out.push(
+              A.join(
+                [...(i.modulePath ? mods : []), ...pfx, unrawIdent(nm.text)],
+                "::"
+              )
             );
           }
-          const body = node.childForFieldName("body");
-          if (body !== null)
-            for (const child of body.namedChildren)
-              visit(child, mods, "nested");
+          if (body) for (const c of body.namedChildren) walk(c, mods, "nested");
           return;
         }
-        const nextCtx = node.type === "source_file" ? ctx : "nested";
-        for (const child of node.namedChildren) visit(child, mods, nextCtx);
+        const nc = n.type === "source_file" ? ctx : "nested";
+        for (const c of n.namedChildren) walk(c, mods, nc);
       };
-      visit(tree.rootNode, i.modulePath ?? [], "root");
-      return found;
+      walk(t.rootNode, i.modulePath ?? [], "root");
+      return out;
     },
   });

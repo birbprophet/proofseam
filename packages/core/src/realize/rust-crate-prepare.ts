@@ -1,19 +1,19 @@
 import * as A from "effect/Array";
-import * as Num from "effect/Number";
+import * as N from "effect/Number";
 import * as Order from "effect/Order";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
 
 import * as C from "../contract/index.ts";
+import { byKey } from "./proc.ts";
 import {
-  collectAndValidateRustCrateDetailed,
+  collectAndValidateRustCrateDetailed as collect,
   RustCrateManifest,
   RustTargetFunction,
   type ValidatedLeanFile,
   type ValidatedRustCrate,
 } from "./rust-crate-collect.ts";
 import {
-  byS,
   DEFAULT_MAX_REPLAY_MS,
   encJ,
   leadingLeanImports,
@@ -25,27 +25,26 @@ import {
   type CrateFunctionPath,
   crateFunctionPaths,
   type CrateScope,
-  crateScopeFailureMessage,
+  crateScopeFailureMessage as sMsg,
   resolveCrateScope,
 } from "./rust-crate.ts";
 import {
-  analyzeCrateDeadCode,
+  analyzeCrateDeadCode as deadCode,
   classifyAuditIssue,
-  type CrateDiagnostic,
-  type CrateDiagnosticCategory,
-  type CrateDiagnosticCode,
-  makeCrateDiagnostic,
+  codeDiag,
+  type CrateDiagnostic as CD,
+  type CrateDiagnosticCode as Code,
   schemaErrorDiagnostic,
-  sortCrateDiagnostics,
+  sortCrateDiagnostics as sortD,
 } from "./rust-diagnostics.ts";
-import type { RustFunctionCoverage } from "./rust-guard.ts";
+import { guardOps, type RustFunctionCoverage } from "./rust-guard.ts";
 import {
   LeanQualifiedIdent,
   renderRustLiteral,
   renderRustType,
   RustFunctionSignature,
-  validateRustFunctionSignature,
-  validateTypedConformanceVector,
+  validateRustFunctionSignature as valSig,
+  validateTypedConformanceVector as valVec,
 } from "./rust-ir.ts";
 import type { ConcreteDisagreement } from "./rust-spec.ts";
 import type { ToolchainProvenance } from "./rust-toolchain.ts";
@@ -58,7 +57,6 @@ export const TypedConformanceVectorInput = S.Struct({
 });
 export type TypedConformanceVectorInput =
   typeof TypedConformanceVectorInput.Type;
-
 export const CrateRustRealizationRequest = S.Struct({
   crateManifest: RustCrateManifest,
   signatures: S.Array(RustFunctionSignature),
@@ -69,12 +67,11 @@ export const CrateRustRealizationRequest = S.Struct({
   checkWasm: S.optionalKey(S.Boolean),
   freshReplay: S.optionalKey(S.Boolean),
   maxReplayMs: S.optionalKey(
-    S.Int.check(S.makeFilter(Num.between({ minimum: 1_000, maximum: 600_000 })))
+    S.Int.check(S.makeFilter(N.between({ minimum: 1_000, maximum: 600_000 })))
   ),
 });
 export type CrateRustRealizationRequest =
   typeof CrateRustRealizationRequest.Type;
-
 export const CrateRealizationStage = S.Literals([
   "validate",
   "coverage",
@@ -86,8 +83,6 @@ export const CrateRealizationStage = S.Literals([
   "wasm",
 ]);
 export type CrateRealizationStage = typeof CrateRealizationStage.Type;
-
-const DecReq = S.decodeUnknownResult(CrateRustRealizationRequest);
 
 export type CrateRustRealizationOutcome =
   | {
@@ -102,7 +97,7 @@ export type CrateRustRealizationOutcome =
       readonly wasmChecked: boolean;
       readonly kernelVersion: string;
       readonly leancheckerModules: ReadonlyArray<string>;
-      readonly diagnostics: ReadonlyArray<CrateDiagnostic>;
+      readonly diagnostics: ReadonlyArray<CD>;
       readonly toolchainProvenance: ToolchainProvenance;
       readonly replayReport: LeancheckerReplayReport;
     }
@@ -113,67 +108,82 @@ export type CrateRustRealizationOutcome =
       readonly extractionDigest?: C.Sha256Digest;
       readonly concreteDisagreements: ReadonlyArray<ConcreteDisagreement>;
       readonly coverage?: RustFunctionCoverage;
-      readonly diagnostics: ReadonlyArray<CrateDiagnostic>;
+      readonly diagnostics: ReadonlyArray<CD>;
       readonly replayReport?: LeancheckerReplayReport;
     };
 
-const STAGE_DEFAULT_DIAG = {
-  validate: ["CRATE_INVALID_REQUEST", "schema"],
-  coverage: ["CRATE_UNCOVERED_FUNCTION", "coverage"],
-  toolchain: ["CRATE_TOOLCHAIN_UNAVAILABLE", "toolchain"],
-  charon: ["CRATE_FORBIDDEN_RUST", "source"],
-  aeneas: ["CRATE_LEAN_BUNDLE_INVALID", "lean-bundle"],
-  "lean-proof": ["CRATE_LEAN_BUNDLE_INVALID", "lean-bundle"],
-  vectors: ["CRATE_VECTOR_DISAGREEMENT", "vectors"],
-  wasm: ["CRATE_WASM_CHECK_FAILED", "wasm"],
-} as const satisfies Record<
-  CrateRealizationStage,
-  readonly [CrateDiagnosticCode, CrateDiagnosticCategory]
+type Rej = Extract<CrateRustRealizationOutcome, { _tag: "Rejected" }>;
+type RejX = Partial<
+  Pick<
+    Rej,
+    | "extractionDigest"
+    | "concreteDisagreements"
+    | "coverage"
+    | "diagnostics"
+    | "replayReport"
+  >
 >;
+type Dx = {
+  readonly path?: string | undefined;
+  readonly symbol?: string | undefined;
+  readonly fieldPath?: string | undefined;
+  readonly context?: string | undefined;
+  readonly category?: "schema";
+};
+
+const SC: Record<CrateRealizationStage, Code> = {
+  validate: "CRATE_INVALID_REQUEST",
+  coverage: "CRATE_UNCOVERED_FUNCTION",
+  toolchain: "CRATE_TOOLCHAIN_UNAVAILABLE",
+  charon: "CRATE_FORBIDDEN_RUST",
+  aeneas: "CRATE_LEAN_BUNDLE_INVALID",
+  "lean-proof": "CRATE_LEAN_BUNDLE_INVALID",
+  vectors: "CRATE_VECTOR_DISAGREEMENT",
+  wasm: "CRATE_WASM_CHECK_FAILED",
+};
 
 export const rejected = (i: {
   readonly stage: CrateRealizationStage;
   readonly reason: string;
-  readonly extra?: Partial<
-    Pick<
-      Extract<CrateRustRealizationOutcome, { _tag: "Rejected" }>,
-      | "extractionDigest"
-      | "concreteDisagreements"
-      | "coverage"
-      | "diagnostics"
-      | "replayReport"
-    >
-  >;
-}): Extract<CrateRustRealizationOutcome, { _tag: "Rejected" }> => {
-  const { stage, reason } = i;
-  const extra = i.extra ?? {};
-  const [defaultCode, defaultCategory] = STAGE_DEFAULT_DIAG[stage];
-  const rawDiags =
-    extra.diagnostics !== undefined && extra.diagnostics.length > 0
-      ? extra.diagnostics
-      : [
-          makeCrateDiagnostic({
-            code: defaultCode,
-            severity: "error",
-            category: defaultCategory,
-            message: reason,
-          }),
-        ];
+  readonly extra?: RejX;
+}): Rej => {
+  const x = i.extra ?? {};
+  const ds =
+    x.diagnostics !== undefined && x.diagnostics.length > 0
+      ? x.diagnostics
+      : [codeDiag({ code: SC[i.stage], message: i.reason })];
   return {
     _tag: "Rejected",
-    stage,
-    reason,
-    concreteDisagreements: extra.concreteDisagreements ?? [],
-    diagnostics: sortCrateDiagnostics(rawDiags),
-    ...(extra.extractionDigest === undefined
+    stage: i.stage,
+    reason: i.reason,
+    concreteDisagreements: x.concreteDisagreements ?? [],
+    diagnostics: sortD(ds),
+    ...(x.extractionDigest === undefined
       ? {}
-      : { extractionDigest: extra.extractionDigest }),
-    ...(extra.coverage === undefined ? {} : { coverage: extra.coverage }),
-    ...(extra.replayReport === undefined
-      ? {}
-      : { replayReport: extra.replayReport }),
+      : { extractionDigest: x.extractionDigest }),
+    ...(x.coverage === undefined ? {} : { coverage: x.coverage }),
+    ...(x.replayReport === undefined ? {} : { replayReport: x.replayReport }),
   };
 };
+
+const rjD = (
+  stage: CrateRealizationStage,
+  code: Code,
+  reason: string,
+  dx?: Dx,
+  ex?: RejX
+) =>
+  rejected({
+    stage,
+    reason,
+    extra: {
+      ...ex,
+      diagnostics: [
+        codeDiag({ code, message: reason, ...dx }),
+        ...(ex?.diagnostics ?? []),
+      ],
+    },
+  });
 
 export const computeCrateSpecHash = (i: {
   readonly crateSourceHash: string;
@@ -196,20 +206,19 @@ export const computeCrateSpecHash = (i: {
     excludeCfgTest: i.excludeCfgTest ?? false,
     extractionDigest: i.extractionDigest,
     leanBundleHash: i.leanBundleHash,
-    signatures: A.sort(i.signatures, byS("rustPath")),
+    signatures: A.sort(i.signatures, byKey("rustPath")),
     stagedSourceHash: i.stagedSourceHash ?? i.crateSourceHash,
-    vectors: A.sort(i.vectors, byS("caseId")),
+    vectors: A.sort(i.vectors, byKey("caseId")),
     workspaceSubset: i.workspaceSubset ?? false,
   });
 
-interface ValidatedCrateVector {
+type ValVec = {
   readonly input: TypedConformanceVectorInput;
   readonly renderedArgs: ReadonlyArray<string>;
   readonly renderedExpected: string;
   readonly returnType: string;
   readonly fnName: string;
-}
-
+};
 export interface PreparedCrateRealization {
   readonly req: CrateRustRealizationRequest;
   readonly freshReplay: boolean;
@@ -218,11 +227,11 @@ export interface PreparedCrateRealization {
   readonly coveragePolicy: "strict" | "disclose";
   readonly sigs: ReadonlyArray<RustFunctionSignature>;
   readonly targets: ReadonlyArray<string>;
-  readonly validatedVectors: ReadonlyArray<ValidatedCrateVector>;
+  readonly validatedVectors: ReadonlyArray<ValVec>;
   readonly validated: ValidatedRustCrate;
   readonly scope: CrateScope;
-  readonly deadCodeDiags: ReadonlyArray<CrateDiagnostic>;
-  readonly stagedText: (relativePath: string) => string;
+  readonly deadCodeDiags: ReadonlyArray<CD>;
+  readonly stagedText: (rel: string) => string;
   readonly stagedSourceHash: C.Sha256Digest;
   readonly coverage: RustFunctionCoverage;
   readonly targetPaths: ReadonlyArray<CrateFunctionPath>;
@@ -235,12 +244,75 @@ export interface PreparedCrateRealization {
   };
 }
 
+const DecReq = S.decodeUnknownResult(CrateRustRealizationRequest);
+
+const validateVecs = (
+  sigs: ReadonlyArray<RustFunctionSignature>,
+  vecs: ReadonlyArray<TypedConformanceVectorInput>
+): R.Result<ReadonlyArray<ValVec>, Rej> => {
+  const byFn = new Map(A.map(sigs, (s) => [s.rustPath, s] as const));
+  const out: Array<ValVec> = [];
+  const bad = (v: TypedConformanceVectorInput, msg: string) =>
+    R.fail(
+      rjD("validate", "CRATE_INVALID_VECTOR", msg, {
+        fieldPath: "vectors",
+        symbol: v.fnName,
+        context: v.caseId,
+      })
+    );
+  for (const v of vecs) {
+    const sig = byFn.get(v.fnName);
+    if (!sig) return bad(v, `Unknown vector function: ${v.fnName}`);
+    if (v.args.length !== sig.params.length)
+      return bad(v, `${v.caseId}: arg count mismatch`);
+    const obj: Record<string, unknown> = {};
+    for (let k = 0; k < sig.params.length; k += 1) {
+      const p = sig.params[k];
+      if (p) obj[p.name] = v.args[k];
+    }
+    const vr = valVec({
+      signature: sig,
+      vector: {
+        caseId: v.caseId,
+        inputJson: encJ(obj),
+        expectedJson: encJ(v.expected),
+      },
+    });
+    if (R.isFailure(vr)) return bad(v, vr.failure);
+    const pw = sig.pointerWidth ?? 32;
+    const args: Array<string> = [];
+    for (let k = 0; k < sig.params.length; k += 1) {
+      const p = sig.params[k];
+      if (!p) return bad(v, `${v.caseId}: missing param`);
+      const rl = renderRustLiteral({
+        type: p.type,
+        value: v.args[k],
+        pointerWidth: pw,
+      });
+      if (R.isFailure(rl)) return bad(v, `${v.caseId}: ${rl.failure}`);
+      args.push(rl.success);
+    }
+    const re = renderRustLiteral({
+      type: sig.returnType,
+      value: v.expected,
+      pointerWidth: pw,
+    });
+    if (R.isFailure(re)) return bad(v, `${v.caseId}: ${re.failure}`);
+    out.push({
+      input: v,
+      renderedArgs: args,
+      renderedExpected: re.success,
+      returnType: renderRustType(sig.returnType),
+      fnName: v.fnName,
+    });
+  }
+  return R.succeed(out);
+};
+
 export const prepareCrateRealization = (i: {
   readonly workspaceRoot: string;
   readonly request: unknown;
-}):
-  | { readonly _tag: "Ok"; readonly data: PreparedCrateRealization }
-  | Extract<CrateRustRealizationOutcome, { _tag: "Rejected" }> => {
+}): { readonly _tag: "Ok"; readonly data: PreparedCrateRealization } | Rej => {
   const dec = DecReq(i.request, { onExcessProperty: "error" });
   if (R.isFailure(dec)) {
     const info = schemaErrorDiagnostic({
@@ -255,14 +327,16 @@ export const prepareCrateRealization = (i: {
     });
   }
   const req = dec.success;
-  const freshReplay = req.freshReplay === true;
-  const maxReplayMs = req.maxReplayMs ?? DEFAULT_MAX_REPLAY_MS;
+  const [freshReplay, maxReplayMs, coveragePolicy] = [
+    req.freshReplay === true,
+    req.maxReplayMs ?? DEFAULT_MAX_REPLAY_MS,
+    req.coveragePolicy ?? "strict",
+  ];
   const allowedAxioms = req.allowedAxioms ?? [
     "propext",
     "Classical.choice",
     "Quot.sound",
   ];
-  const coveragePolicy = req.coveragePolicy ?? "strict";
   const sigs = req.signatures;
   const targets = A.sort(req.crateManifest.targetFunctions, Order.String);
   const sigPaths = A.sort(
@@ -271,323 +345,168 @@ export const prepareCrateRealization = (i: {
   );
   const seen = new Set<string>();
   for (const s of sigs) {
-    if (seen.has(s.rustPath)) {
-      const msg = `Duplicate signature: ${s.rustPath}`;
-      return rejected({
-        stage: "validate",
-        reason: msg,
-        extra: {
-          diagnostics: [
-            makeCrateDiagnostic({
-              code: "CRATE_DUPLICATE_ENTRY",
-              severity: "error",
-              category: "schema",
-              fieldPath: "signatures",
-              symbol: s.rustPath,
-              message: msg,
-              hint: "Provide exactly one RustFunctionSignature per target function.",
-            }),
-          ],
-        },
-      });
-    }
+    if (seen.has(s.rustPath))
+      return rjD(
+        "validate",
+        "CRATE_DUPLICATE_ENTRY",
+        `Duplicate signature: ${s.rustPath}`,
+        { category: "schema", fieldPath: "signatures", symbol: s.rustPath }
+      );
     seen.add(s.rustPath);
-    const sv = validateRustFunctionSignature(s);
+    const sv = valSig(s);
     if (R.isFailure(sv))
-      return rejected({
-        stage: "validate",
-        reason: sv.failure,
-        extra: {
-          diagnostics: [
-            makeCrateDiagnostic({
-              code: "CRATE_INVALID_SIGNATURE",
-              severity: "error",
-              category: "schema",
-              fieldPath: "signatures",
-              symbol: s.rustPath,
-              message: sv.failure,
-              hint: "Fix parameter types, returnType, or preconditions for this function signature.",
-            }),
-          ],
-        },
+      return rjD("validate", "CRATE_INVALID_SIGNATURE", sv.failure, {
+        fieldPath: "signatures",
+        symbol: s.rustPath,
       });
   }
   if (
     sigPaths.length !== targets.length ||
-    !A.every(sigPaths, (p, idx) => p === targets[idx])
+    !A.every(sigPaths, (p, k) => p === targets[k])
   ) {
-    const sigSet = new Set(sigPaths);
-    const tgtSet = new Set(targets);
-    const missingSigs = A.filter(targets, (t) => !sigSet.has(t));
-    const extraSigs = A.filter(sigPaths, (s) => !tgtSet.has(s));
-    const ctxParts: Array<string> = [];
-    if (missingSigs.length > 0)
-      ctxParts.push(`missing=[${A.join(missingSigs, ", ")}]`);
-    if (extraSigs.length > 0)
-      ctxParts.push(`extra=[${A.join(extraSigs, ", ")}]`);
-    return rejected({
-      stage: "validate",
-      reason: "Signature/targetFunctions bijection mismatch",
-      extra: {
-        diagnostics: [
-          makeCrateDiagnostic({
-            code: "CRATE_SIGNATURE_TARGET_MISMATCH",
-            severity: "error",
-            category: "schema",
-            fieldPath: "signatures",
-            context: A.join(ctxParts, "; "),
-            message: "Signature/targetFunctions bijection mismatch",
-            hint: "Ensure signatures[].rustPath matches crateManifest.targetFunctions 1-to-1.",
-          }),
-        ],
-      },
-    });
+    const [ss, ts] = [new Set(sigPaths), new Set(targets)];
+    const [miss, ext] = [
+      A.filter(targets, (t) => !ss.has(t)),
+      A.filter(sigPaths, (s) => !ts.has(s)),
+    ];
+    const ctx = A.join(
+      [
+        ...(miss.length > 0 ? [`missing=[${A.join(miss, ", ")}]`] : []),
+        ...(ext.length > 0 ? [`extra=[${A.join(ext, ", ")}]`] : []),
+      ],
+      "; "
+    );
+    return rjD(
+      "validate",
+      "CRATE_SIGNATURE_TARGET_MISMATCH",
+      "Signature/targetFunctions bijection mismatch",
+      { fieldPath: "signatures", context: ctx }
+    );
   }
-  const sigByFn = new Map(A.map(sigs, (s) => [s.rustPath, s] as const));
-  const validatedVectors: Array<ValidatedCrateVector> = [];
-  const rejectVector = (v: TypedConformanceVectorInput, message: string) =>
-    rejected({
-      stage: "validate",
-      reason: message,
-      extra: {
-        diagnostics: [
-          makeCrateDiagnostic({
-            code: "CRATE_INVALID_VECTOR",
-            severity: "error",
-            category: "vectors",
-            fieldPath: "vectors",
-            symbol: v.fnName,
-            context: v.caseId,
-            message,
-            hint: "Ensure vector args, expected value, and preconditions match the target RustFunctionSignature.",
-          }),
-        ],
-      },
-    });
-  for (const v of req.vectors) {
-    const sig = sigByFn.get(v.fnName);
-    if (sig === undefined)
-      return rejectVector(v, `Unknown vector function: ${v.fnName}`);
-    if (v.args.length !== sig.params.length)
-      return rejectVector(v, `${v.caseId}: arg count mismatch`);
-    const inputObj: Record<string, unknown> = {};
-    for (let idx = 0; idx < sig.params.length; idx += 1) {
-      const p = sig.params[idx];
-      if (p !== undefined) inputObj[p.name] = v.args[idx];
-    }
-    const vr = validateTypedConformanceVector({
-      signature: sig,
-      vector: {
-        caseId: v.caseId,
-        inputJson: encJ(inputObj),
-        expectedJson: encJ(v.expected),
-      },
-    });
-    if (R.isFailure(vr)) return rejectVector(v, vr.failure);
-    const renderedArgs: Array<string> = [];
-    for (let idx = 0; idx < sig.params.length; idx += 1) {
-      const param = sig.params[idx];
-      if (param === undefined)
-        return rejectVector(v, `${v.caseId}: missing param`);
-      const rl = renderRustLiteral({
-        type: param.type,
-        value: v.args[idx],
-        pointerWidth: sig.pointerWidth ?? 32,
-      });
-      if (R.isFailure(rl)) return rejectVector(v, `${v.caseId}: ${rl.failure}`);
-      renderedArgs.push(rl.success);
-    }
-    const re = renderRustLiteral({
-      type: sig.returnType,
-      value: v.expected,
-      pointerWidth: sig.pointerWidth ?? 32,
-    });
-    if (R.isFailure(re)) return rejectVector(v, `${v.caseId}: ${re.failure}`);
-    validatedVectors.push({
-      input: v,
-      renderedArgs,
-      renderedExpected: re.success,
-      returnType: renderRustType(sig.returnType),
-      fnName: v.fnName,
-    });
-  }
-  const crate = collectAndValidateRustCrateDetailed({
+  const vr = validateVecs(sigs, req.vectors);
+  if (R.isFailure(vr)) return vr.failure;
+  const cr = collect({
     workspaceRoot: i.workspaceRoot,
     manifest: req.crateManifest,
     aeneasModuleName: req.aeneasModuleName,
   });
-  if (R.isFailure(crate))
+  if (R.isFailure(cr))
     return rejected({
       stage: "validate",
-      reason: crate.failure.legacyReason,
-      extra: { diagnostics: [crate.failure.diagnostic] },
+      reason: cr.failure.legacyReason,
+      extra: { diagnostics: [cr.failure.diagnostic] },
     });
-  const validated = crate.success;
-  const rootToml =
-    req.crateManifest.workspaceSubset === true
-      ? validated.contents.get("Cargo.toml")
-      : undefined;
-  const scoped = resolveCrateScope({
+  const v = cr.success;
+  const dev = req.crateManifest.excludeCfgTest === true;
+  const sc = resolveCrateScope({
     crateRoot: req.crateManifest.crateRoot,
-    memberPaths: validated.memberPaths,
-    contents: validated.contents,
-    excludeCfgTest: req.crateManifest.excludeCfgTest === true,
+    memberPaths: v.memberPaths,
+    contents: v.contents,
+    excludeCfgTest: dev,
     trim: true,
-    workspaceToml: rootToml,
-    strippedContents: validated.strippedContents,
+    workspaceToml:
+      req.crateManifest.workspaceSubset === true
+        ? v.contents.get("Cargo.toml")
+        : undefined,
+    strippedContents: v.strippedContents,
   });
-  if (R.isFailure(scoped)) {
-    const msg = crateScopeFailureMessage(scoped.failure);
+  if (R.isFailure(sc)) {
+    const msg = sMsg(sc.failure);
     return rejected({
       stage: "validate",
       reason: msg,
       extra: { diagnostics: [classifyAuditIssue(msg)] },
     });
   }
-  const scope = scoped.success;
-  const deadCodeDiags = analyzeCrateDeadCode({
-    scope,
-    targetFunctions: targets,
-    excludeCfgTest: req.crateManifest.excludeCfgTest === true,
-  });
-  const stagedWorkspaceToml = scope.workspaceToml;
-  const extractionRs = new Map(
-    A.map(scope.files, (f) => [f.path, f.code] as const)
-  );
-  const stagedText = (relativePath: string): string =>
-    relativePath === "Cargo.toml" && stagedWorkspaceToml !== undefined
-      ? stagedWorkspaceToml
-      : (extractionRs.get(relativePath) ??
-        validated.contents.get(relativePath) ??
-        "");
+  const scope = sc.success;
+  const dc = deadCode({ scope, targetFunctions: targets, excludeCfgTest: dev });
+  const rsMap = new Map(A.map(scope.files, (f) => [f.path, f.code] as const));
+  const stagedText = (rel: string): string =>
+    rel === "Cargo.toml" && scope.workspaceToml !== undefined
+      ? scope.workspaceToml
+      : (rsMap.get(rel) ?? v.contents.get(rel) ?? "");
   const stagedSourceHash = C.sha256Digest(
     A.join(
       A.map(
-        validated.files,
+        v.files,
         (f) =>
           `${f.relativePath}\0${C.sha256Digest(stagedText(f.relativePath))}\n`
       ),
       ""
     )
   );
-  const defined = scope.qualifiedFunctions;
-  const provenSet = new Set(targets);
-  const definedSet = new Set(defined);
-  const coverage: RustFunctionCoverage = Object.freeze({
-    policy: coveragePolicy,
-    definedFunctions: Object.freeze(defined),
-    provenFunctions: Object.freeze(A.filter(defined, (n) => provenSet.has(n))),
-    uncoveredFunctions: Object.freeze(
-      A.filter(defined, (n) => !provenSet.has(n))
-    ),
-    missingProvenFunctions: Object.freeze(
-      A.filter(targets, (n) => !definedSet.has(n))
-    ),
-  });
-  if (coverage.missingProvenFunctions.length > 0)
+  const coverage = guardOps.buildCoverage(
+    coveragePolicy,
+    scope.qualifiedFunctions,
+    targets
+  );
+  if (coverage.missingProvenFunctions.length > 0) {
+    const ds = A.map(coverage.missingProvenFunctions, (sym) =>
+      codeDiag({
+        code: "CRATE_MISSING_TARGET_FUNCTION",
+        symbol: sym,
+        fieldPath: "crateManifest.targetFunctions",
+        message: `Target function "${sym}" was not found in crate scope`,
+      })
+    );
     return rejected({
       stage: "coverage",
       reason: `Missing target functions: ${A.join(coverage.missingProvenFunctions, ", ")}`,
-      extra: {
-        coverage,
-        diagnostics: [
-          ...A.map(coverage.missingProvenFunctions, (sym) =>
-            makeCrateDiagnostic({
-              code: "CRATE_MISSING_TARGET_FUNCTION",
-              severity: "error",
-              category: "coverage",
-              symbol: sym,
-              fieldPath: "crateManifest.targetFunctions",
-              message: `Target function "${sym}" was not found in crate scope`,
-              hint: "Check the qualified module::function path (and owner crate prefix for path dependencies).",
-            })
-          ),
-          ...deadCodeDiags,
-        ],
-      },
+      extra: { coverage, diagnostics: [...ds, ...dc] },
     });
-  if (coveragePolicy === "strict" && coverage.uncoveredFunctions.length > 0)
+  }
+  if (coveragePolicy === "strict" && coverage.uncoveredFunctions.length > 0) {
+    const ds = A.map(coverage.uncoveredFunctions, (sym) =>
+      codeDiag({
+        code: "CRATE_UNCOVERED_FUNCTION",
+        symbol: sym,
+        message: `Function "${sym}" is defined in crate scope without a bound theorem under strict coveragePolicy`,
+      })
+    );
     return rejected({
       stage: "coverage",
       reason: `Uncovered functions: ${A.join(coverage.uncoveredFunctions, ", ")}`,
-      extra: {
-        coverage,
-        diagnostics: [
-          ...A.map(coverage.uncoveredFunctions, (sym) =>
-            makeCrateDiagnostic({
-              code: "CRATE_UNCOVERED_FUNCTION",
-              severity: "error",
-              category: "coverage",
-              symbol: sym,
-              message: `Function "${sym}" is defined in crate scope without a bound theorem under strict coveragePolicy`,
-              hint: "Add the function to targetFunctions with a proved theorem, or set coveragePolicy to disclose for partial coverage.",
-            })
-          ),
-          ...deadCodeDiags,
-        ],
-      },
+      extra: { coverage, diagnostics: [...ds, ...dc] },
     });
-  const pathsRes = crateFunctionPaths({
+  }
+  const pr = crateFunctionPaths({
     scope,
     crateName: req.crateManifest.crateName,
     ids: targets,
   });
-  if (R.isFailure(pathsRes))
-    return rejected({
-      stage: "validate",
-      reason: pathsRes.failure,
-      extra: {
-        coverage,
-        diagnostics: [
-          makeCrateDiagnostic({
-            code: "CRATE_UNOWNED_TARGET_FUNCTION",
-            severity: "error",
-            category: "coverage",
-            message: pathsRes.failure,
-            hint: "Ensure every target function belongs to the target crate or a retained workspace member.",
-          }),
-          ...deadCodeDiags,
-        ],
-      },
-    });
-  const targetPaths = pathsRes.success;
-  const pathById = new Map(A.map(targetPaths, (p) => [p.id, p] as const));
-  const leanFileByName = new Map(
-    A.map(validated.leanFiles, (lf) => [lf.moduleName, lf] as const)
-  );
+  if (R.isFailure(pr))
+    return rjD(
+      "validate",
+      "CRATE_UNOWNED_TARGET_FUNCTION",
+      pr.failure,
+      undefined,
+      { coverage, diagnostics: dc }
+    );
+  const targetPaths = pr.success;
   const bundleDeps = new Map(
     A.map(
-      validated.leanFiles,
+      v.leanFiles,
       (lf) =>
         [
           lf.moduleName,
-          leadingLeanImports(validated.leanContents.get(lf.relativePath) ?? ""),
+          leadingLeanImports(v.leanContents.get(lf.relativePath) ?? ""),
         ] as const
     )
   );
   const topo = topoLeanModuleOrder({
-    names: A.map(validated.leanFiles, (lf) => lf.moduleName),
+    names: A.map(v.leanFiles, (lf) => lf.moduleName),
     deps: bundleDeps,
   });
-  if (topo.cycle.length > 0)
-    return rejected({
-      stage: "lean-proof",
-      reason: `Lean bundle dependency cycle: ${A.join(topo.cycle, ", ")}`,
-      extra: {
-        coverage,
-        diagnostics: [
-          makeCrateDiagnostic({
-            code: "CRATE_LEAN_DEPENDENCY_CYCLE",
-            severity: "error",
-            category: "lean-bundle",
-            context: A.join(topo.cycle, ", "),
-            message: `Lean bundle dependency cycle: ${A.join(topo.cycle, ", ")}`,
-            hint: "Break cyclic imports between Lean spec, helper, and proof modules.",
-          }),
-          ...deadCodeDiags,
-        ],
-      },
-    });
+  if (topo.cycle.length > 0) {
+    const ctx = A.join(topo.cycle, ", ");
+    return rjD(
+      "lean-proof",
+      "CRATE_LEAN_DEPENDENCY_CYCLE",
+      `Lean bundle dependency cycle: ${ctx}`,
+      { context: ctx },
+      { coverage, diagnostics: dc }
+    );
+  }
   return {
     _tag: "Ok",
     data: {
@@ -598,16 +517,18 @@ export const prepareCrateRealization = (i: {
       coveragePolicy,
       sigs,
       targets,
-      validatedVectors,
-      validated,
+      validatedVectors: vr.success,
+      validated: v,
       scope,
-      deadCodeDiags,
+      deadCodeDiags: dc,
       stagedText,
       stagedSourceHash,
       coverage,
       targetPaths,
-      pathById,
-      leanFileByName,
+      pathById: new Map(A.map(targetPaths, (p) => [p.id, p] as const)),
+      leanFileByName: new Map(
+        A.map(v.leanFiles, (lf) => [lf.moduleName, lf] as const)
+      ),
       bundleDeps,
       topo,
     },

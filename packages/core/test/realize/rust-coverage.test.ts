@@ -49,20 +49,15 @@ describe("rust source guard and function coverage", () => {
   });
 
   it("enforces single-file no_std and rejects escapes", () => {
-    expect(R.validateRustSource(ADD)).toBeDefined();
     expect(R.validateRustSource(`${HDR}${ADD}`)).toBeUndefined();
-    expect(
-      R.validateRustSource(`${HDR}pub fn bad() { unsafe {} }`)
-    ).toBeDefined();
-    expect(
-      R.validateRustSource(`${HDR}#[allow(dead_code)] fn f() {}`)
-    ).toBeDefined();
-    expect(R.validateRustSource(`${HDR}${ADD}// comment\n`)).toBeDefined();
-    expect(
-      R.validateRustSource(`${HDR}pub fn bad() { use std::vec; }`)
-    ).toBeDefined();
-    expect(
-      R.validateRustSource(`${HDR}pub fn good() { let v = "é"; }\n`)
-    ).toBeDefined();
+    for (const bad of [
+      ADD,
+      `${HDR}pub fn bad() { unsafe {} }`,
+      `${HDR}#[allow(dead_code)] fn f() {}`,
+      `${HDR}${ADD}// comment\n`,
+      `${HDR}pub fn bad() { use std::vec; }`,
+      `${HDR}pub fn good() { let v = "é"; }\n`,
+    ])
+      expect(R.validateRustSource(bad)).toBeDefined();
   });
 });

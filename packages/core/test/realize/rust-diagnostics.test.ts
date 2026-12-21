@@ -1,46 +1,42 @@
-import * as fs from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as R from "@proofseam/core/realize";
 import * as A from "effect/Array";
-import * as Effect from "effect/Effect";
-import * as Rec from "effect/Record";
-import * as Result from "effect/Result";
+import * as E from "effect/Effect";
+import * as Res from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import {
   manifest,
+  NS,
+  PKG,
   sig as validSig,
   vec,
+  withTempTreeEffect as tmp,
 } from "./rust-crate-exec-test-helpers.ts";
 
 const REPO = fileURLToPath(new URL("../../../..", import.meta.url));
-const NS = "#![no_std]\n#![forbid(unsafe_code)]\n";
-const PKG = (name: string) => `[package]\nname = "${name}"\nedition = "2024"\n`;
-
-const writeTree = (files: Record<string, string>) => {
-  const root = fs.mkdtempSync(join(tmpdir(), "ps-diag-"));
-  for (const [rel, text] of Rec.toEntries(files)) {
-    const full = join(root, rel);
-    fs.mkdirSync(join(full, ".."), { recursive: true });
-    fs.writeFileSync(full, text);
-  }
-  return root;
-};
-
+const eq = <X>(a: X, b: X) => expect(a).toStrictEqual(b);
+const is = (a: unknown, b: unknown) => expect(a).toBe(b);
 const bundle = {
   "lean/Spec.lean": "import Aeneas\ndef specTarget (a : Nat) : Nat := a\n",
   "lean/Proof.lean":
     "import MyCrate\nimport Spec\ntheorem target_equiv : True := trivial\n",
 };
+const mk = (msg: string, path?: string) =>
+  R.makeCrateDiagnostic({
+    code: "CRATE_INVALID_REQUEST",
+    severity: "error",
+    category: "schema",
+    message: msg,
+    ...(path ? { path } : {}),
+  });
 
 describe("structured crate diagnostics", () => {
   it("formats schema errors, classifies audit issues, and truncates well-formed text", () => {
-    const badSig = S.decodeUnknownResult(R.RustFunctionSignature)(
+    const bSig = S.decodeUnknownResult(R.RustFunctionSignature)(
       {
         rustPath: "ok_fn",
         leanName: "Spec.okFn",
@@ -49,16 +45,11 @@ describe("structured crate diagnostics", () => {
       },
       { onExcessProperty: "error" }
     );
-    expect(badSig._tag).toBe("Failure");
-    const badSigFailure = Result.isFailure(badSig)
-      ? badSig.failure
+    const sigF = Res.isFailure(bSig)
+      ? bSig.failure
       : assert.fail("expected signature failure");
-    expect(R.formatSchemaIssueSummary(badSigFailure)).toContain(
-      "params.0.type"
-    );
-    expect(R.extractSchemaIssueFieldPath(badSigFailure)).toContain(
-      "params.0.type"
-    );
+    expect(R.formatSchemaIssueSummary(sigF)).toContain("params.0.type");
+    expect(R.extractSchemaIssueFieldPath(sigF)).toContain("params.0.type");
     const req = S.decodeUnknownResult(R.CrateRustRealizationRequest)(
       {
         crateManifest: manifest,
@@ -69,182 +60,149 @@ describe("structured crate diagnostics", () => {
       },
       { onExcessProperty: "error" }
     );
-    expect(req._tag).toBe("Failure");
-    const reqFailure = Result.isFailure(req)
+    const reqF = Res.isFailure(req)
       ? req.failure
       : assert.fail("expected request failure");
-    const schemaDiag = R.schemaErrorDiagnostic({
+    const sd = R.schemaErrorDiagnostic({
       code: "CRATE_INVALID_REQUEST",
       prefix: "Invalid request",
-      error: reqFailure,
+      error: reqF,
     });
-    expect(schemaDiag.diagnostic.code).toBe("CRATE_INVALID_REQUEST");
-    expect(schemaDiag.diagnostic.fieldPath).toBe("maxReplayMs");
-    expect(schemaDiag.summary).toContain("at maxReplayMs");
-    expect(R.classifyAuditIssue("NO_TARGET_FUNCTION:x").code).toBe(
+    eq(
+      [sd.diagnostic.code, sd.diagnostic.fieldPath],
+      ["CRATE_INVALID_REQUEST", "maxReplayMs"]
+    );
+    expect(sd.summary).toContain("at maxReplayMs");
+    is(
+      R.classifyAuditIssue("NO_TARGET_FUNCTION:x").code,
       "CRATE_NO_TARGET_FUNCTION"
     );
-    expect(R.classifyAuditIssue("Symlink rejected: src/lib.rs").path).toBe(
-      "src/lib.rs"
-    );
-    expect(R.classifyAuditIssue("BUDGET_MAX_FILES: 10: src").context).toBe(
+    is(R.classifyAuditIssue("Symlink rejected: src/lib.rs").path, "src/lib.rs");
+    is(
+      R.classifyAuditIssue("BUDGET_MAX_FILES: 10: src").context,
       "BUDGET_MAX_FILES"
     );
-    const diag = R.makeCrateDiagnostic({
-      code: "CRATE_INVALID_REQUEST",
-      severity: "error",
-      category: "schema",
-      message: `${Str.repeat(356)("a")}😀tail`,
-      path: `${Str.repeat(236)("p")}😀xxxx`,
-    });
-    expect(S.is(R.CrateDiagnostic)(diag)).toBe(true);
-    expect(Str.endsWith("...")(diag.message)).toBe(true);
-    expect(Str.endsWith("...")(diag.path ?? "")).toBe(true);
-    expect(
-      S.is(R.CrateDiagnostic)(
-        R.makeCrateDiagnostic({
-          code: "CRATE_INVALID_REQUEST",
-          severity: "error",
-          category: "schema",
-          message: "bad \uD800 surrogate",
-        })
-      )
-    ).toBe(true);
-    const sorted = R.sortCrateDiagnostics([
-      R.makeCrateDiagnostic({
-        code: "CRATE_INVALID_REQUEST",
-        severity: "error",
-        category: "schema",
-        message: "b",
-      }),
-      R.makeCrateDiagnostic({
-        code: "CRATE_INVALID_REQUEST",
-        severity: "error",
-        category: "schema",
-        message: "a",
-      }),
-    ]);
-    expect(A.map(sorted, (d) => d.message)).toStrictEqual(["a", "b"]);
+    const d = mk(
+      `${Str.repeat(356)("a")}😀tail`,
+      `${Str.repeat(236)("p")}😀xxxx`
+    );
+    eq(
+      [
+        S.is(R.CrateDiagnostic)(d),
+        Str.endsWith("...")(d.message),
+        Str.endsWith("...")(d.path ?? ""),
+      ],
+      [true, true, true]
+    );
+    is(S.is(R.CrateDiagnostic)(mk("bad \uD800 surrogate")), true);
+    eq(
+      A.map(R.sortCrateDiagnostics([mk("b"), mk("a")]), (x) => x.message),
+      ["a", "b"]
+    );
   });
 
   it.effect("produces structured layout and request diagnostics", () =>
-    Effect.gen(function* () {
-      const missing = writeTree({ "c/src/lib.rs": `${NS}pub fn f() {}\n` });
-      const noToml = yield* R.auditRustCrate({ cwd: missing, crateDir: "c" });
-      expect(noToml.verdict).toBe("rejected");
-      expect(noToml.diagnostics[0]?.code).toBe("CRATE_MISSING_CARGO_TOML");
-      const root = writeTree({
-        "Cargo.toml": PKG("my_crate"),
-        "src/lib.rs": `${NS}pub fn target(a: u64) -> u64 { a }\n`,
-        ...bundle,
+    E.gen(function* () {
+      const noT = yield* tmp({
+        prefix: "ps-diag-",
+        files: { "c/src/lib.rs": `${NS}pub fn f() {}\n` },
+        fn: (root) => R.auditRustCrate({ cwd: root, crateDir: "c" }),
       });
-      try {
-        const badReq = yield* R.runCrateRustRealization({
-          workspaceRoot: root,
-          request: {
-            crateManifest: {
-              crateRoot: ".",
-              crateName: "my_crate",
-              edition: "2024",
-              targetFunctions: ["target"],
-              leanBundle: {
-                specModulePath: "lean/Spec.lean",
-                specModuleName: "Spec",
-                theoremName: "target_equiv",
-                proofModulePath: "lean/Proof.lean",
-                proofModuleName: "Proof",
+      eq(
+        [noT.verdict, noT.diagnostics[0]?.code],
+        ["rejected", "CRATE_MISSING_CARGO_TOML"]
+      );
+      const badReq = yield* tmp({
+        prefix: "ps-diag-",
+        files: {
+          "Cargo.toml": PKG({ name: "my_crate" }),
+          "src/lib.rs": `${NS}pub fn target(a: u64) -> u64 { a }\n`,
+          ...bundle,
+        },
+        fn: (root) =>
+          R.runCrateRustRealization({
+            workspaceRoot: root,
+            request: {
+              crateManifest: {
+                ...manifest,
+                targetFunctions: ["target"],
+                leanBundle: {
+                  ...manifest.leanBundle,
+                  theoremName: "target_equiv",
+                },
               },
+              signatures: [
+                {
+                  rustPath: "target",
+                  leanName: "specTarget",
+                  params: [
+                    { name: "a", type: { kind: "scalar", scalar: "u64" } },
+                  ],
+                  returnType: { kind: "scalar", scalar: "u64" },
+                },
+              ],
+              vectors: [],
+              aeneasModuleName: "MyCrate",
+              maxReplayMs: 100,
             },
-            signatures: [
-              {
-                rustPath: "target",
-                leanName: "specTarget",
-                params: [
-                  { name: "a", type: { kind: "scalar", scalar: "u64" } },
-                ],
-                returnType: { kind: "scalar", scalar: "u64" },
-              },
-            ],
-            vectors: [],
-            aeneasModuleName: "MyCrate",
-            maxReplayMs: 100,
-          },
-        });
-        expect(badReq._tag).toBe("Rejected");
-        if (badReq._tag === "Rejected") {
-          expect(badReq.stage).toBe("validate");
-          expect(badReq.diagnostics[0]?.code).toBe("CRATE_INVALID_REQUEST");
-          expect(badReq.diagnostics[0]?.fieldPath).toBe("maxReplayMs");
-        }
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-      fs.rmSync(missing, { recursive: true, force: true });
+          }),
+      });
+      eq(
+        badReq._tag === "Rejected"
+          ? [
+              badReq.stage,
+              badReq.diagnostics[0]?.code,
+              badReq.diagnostics[0]?.fieldPath,
+            ]
+          : [],
+        ["validate", "CRATE_INVALID_REQUEST", "maxReplayMs"]
+      );
     })
   );
 
   it("parses strict compiler dead-code diagnostics", () => {
-    const stderr = A.join(
-      [
-        "error: function `orphan_helper` is never used",
-        "  --> src/helpers.rs:14:4",
-        "warning: module `internal` is never used",
-        "  --> src/lib.rs:4:12",
-      ],
-      "\n"
+    const ds = R.classifyRustCompilerDiagnostics(
+      "error: function `orphan_helper` is never used\n  --> src/helpers.rs:14:4\nwarning: module `internal` is never used\n  --> src/lib.rs:4:12"
     );
-    const diags = R.classifyRustCompilerDiagnostics(stderr);
-    expect(A.map(diags, (d) => [d.code, d.path, d.symbol])).toStrictEqual([
+    expect(A.map(ds, (d) => [d.code, d.path, d.symbol])).toStrictEqual([
       ["CRATE_CLIPPY_DEAD_CODE", "src/helpers.rs:14", "orphan_helper"],
       ["CRATE_CLIPPY_DEAD_CODE", "src/lib.rs:4", "internal"],
     ]);
-    expect(A.every(diags, (d) => d.severity === "error")).toBe(true);
+    expect(A.every(ds, (d) => d.severity === "error")).toBe(true);
   });
 
   it.effect("classifies dead code and keeps live helpers clean", () =>
-    Effect.gen(function* () {
+    E.gen(function* () {
       const live = yield* R.auditRustCrate({
         cwd: REPO,
         crateDir: "rust/proofseam-core",
         excludeCfgTest: true,
         trimWorkspace: true,
       });
-      expect(live.verdict).toBe("pass");
-      expect(
-        A.filter(live.diagnostics, (d) => d.category === "dead-code")
-      ).toStrictEqual([]);
-      const root = writeTree({
-        "Cargo.toml": PKG("dead_demo"),
-        "src/lib.rs": A.join(
-          [
-            NS,
-            "pub fn entry(x: u64) -> u64 { live_helper(x) }",
-            "fn live_helper(x: u64) -> u64 { x.saturating_add(1) }",
-            "fn dead_self(x: u64) -> u64 { if x == 0 { 0 } else { dead_self(x.saturating_sub(1)) } }",
-            "fn test_only_helper(x: u64) -> u64 { x.saturating_add(2) }",
-            "#[cfg(test)]",
-            "mod tests { #[test] fn uses_helper() { let _ = super::test_only_helper(1); } }",
-            "",
-          ],
-          "\n"
-        ),
+      eq(
+        [
+          live.verdict,
+          A.filter(live.diagnostics, (d) => d.category === "dead-code"),
+        ],
+        ["pass", []]
+      );
+      const rep = yield* tmp({
+        prefix: "ps-diag-",
+        files: {
+          "Cargo.toml": PKG({ name: "dead_demo" }),
+          "src/lib.rs": `${NS}pub fn entry(x: u64) -> u64 { live_helper(x) }\nfn live_helper(x: u64) -> u64 { x.saturating_add(1) }\nfn dead_self(x: u64) -> u64 { if x == 0 { 0 } else { dead_self(x.saturating_sub(1)) } }\nfn test_only_helper(x: u64) -> u64 { x.saturating_add(2) }\n#[cfg(test)]\nmod tests { #[test] fn uses_helper() { let _ = super::test_only_helper(1); } }\n`,
+        },
+        fn: (root) =>
+          R.auditRustCrate({ cwd: root, crateDir: ".", excludeCfgTest: true }),
       });
-      try {
-        const rep = yield* R.auditRustCrate({
-          cwd: root,
-          crateDir: ".",
-          excludeCfgTest: true,
-        });
-        expect(rep.verdict).toBe("pass");
-        expect(A.map(rep.diagnostics, (d) => d.code)).toContain(
-          "CRATE_DEAD_CODE_UNUSED_HELPER"
-        );
-        expect(A.some(rep.diagnostics, (d) => d.symbol === "live_helper")).toBe(
-          false
-        );
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
+      is(rep.verdict, "pass");
+      expect(A.map(rep.diagnostics, (d) => d.code)).toContain(
+        "CRATE_DEAD_CODE_UNUSED_HELPER"
+      );
+      is(
+        A.some(rep.diagnostics, (d) => d.symbol === "live_helper"),
+        false
+      );
     })
   );
 
@@ -268,59 +226,45 @@ describe("structured crate diagnostics", () => {
       charonBundledRust: "nightly-2026-11-25",
     };
     const ok = R.verifyToolchainProvenance(base);
-    expect(ok.coherent).toBe(true);
+    is(ok.coherent, true);
     expect(ok.digest).toMatch(/^sha256:[0-9a-f]{64}$/u);
     const drift = R.verifyToolchainProvenance({
       ...base,
       aeneasStamp: { ...stamp, lean: "leanprover/lean4:v4.35.0" },
       expected: { leanCommit: "aaaaaaaaaaaa", aeneasVersion: "0.9.9" },
     });
-    expect(drift.coherent).toBe(false);
+    is(drift.coherent, false);
     expect(drift.issues.length).toBeGreaterThanOrEqual(2);
-    expect(
-      R.buildLeancheckerReplayArgs({ moduleName: "Proof", fresh: false })
-    ).toStrictEqual(["Proof"]);
-    expect(
-      R.buildLeancheckerReplayArgs({ moduleName: "Proof", fresh: true })
-    ).toStrictEqual(["--fresh", "Proof"]);
-    const report = R.summarizeReplayReport({
+    eq(R.buildLeancheckerReplayArgs({ moduleName: "Proof", fresh: false }), [
+      "Proof",
+    ]);
+    eq(R.buildLeancheckerReplayArgs({ moduleName: "Proof", fresh: true }), [
+      "--fresh",
+      "Proof",
+    ]);
+    const mod = (moduleName: string, durationMs: number) => ({
+      moduleName,
+      fresh: true,
+      passed: true,
+      durationMs,
+      timedOut: false,
+    });
+    const rep = R.summarizeReplayReport({
       fresh: true,
       boundMs: 2_500,
-      modules: [
-        {
-          moduleName: "Spec",
-          fresh: true,
-          passed: true,
-          durationMs: 1_200,
-          timedOut: false,
-        },
-        {
-          moduleName: "Proof",
-          fresh: true,
-          passed: true,
-          durationMs: 1_800,
-          timedOut: false,
-        },
-      ],
+      modules: [mod("Spec", 1_200), mod("Proof", 1_800)],
     });
-    expect(report.bounded).toBe(true);
-    expect(report.totalDurationMs).toBe(3_000);
-    expect(S.is(R.LeancheckerReplayReport)(report)).toBe(true);
-    expect(
+    eq(
+      [rep.bounded, rep.totalDurationMs, S.is(R.LeancheckerReplayReport)(rep)],
+      [true, 3_000, true]
+    );
+    is(
       R.summarizeReplayReport({
         fresh: true,
         boundMs: 2_500,
-        modules: [
-          ...report.modules,
-          {
-            moduleName: "SlowProof",
-            fresh: true,
-            passed: true,
-            durationMs: 2_600,
-            timedOut: false,
-          },
-        ],
-      }).bounded
-    ).toBe(false);
+        modules: [...rep.modules, mod("SlowProof", 2_600)],
+      }).bounded,
+      false
+    );
   });
 });

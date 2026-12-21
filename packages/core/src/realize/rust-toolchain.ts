@@ -2,54 +2,52 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 
-import * as Arr from "effect/Array";
-import * as Effect from "effect/Effect";
+import * as A from "effect/Array";
+import * as E from "effect/Effect";
 import * as Order from "effect/Order";
-import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
+import * as R from "effect/Result";
+import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
-import { ProcExecError, runProcAsync } from "./proc.ts";
+import { ProcExecError, runProcAsync, runProcSafe } from "./proc.ts";
 import {
   elanBin,
   isExecFile,
-  resolveExecutable,
-  RUST_LEAN_TOOLCHAIN,
-  RUST_TOOLCHAIN_CHANNEL,
+  resolveExecutable as resBin,
+  RUST_LEAN_TOOLCHAIN as LEAN_TC,
+  RUST_TOOLCHAIN_CHANNEL as RUST_TC,
   sanitizedEnv,
 } from "./rust-guard.ts";
-import type { NoStdRustRealizationConfig } from "./rust-spec.ts";
+import type { NoStdRustRealizationConfig as Cfg } from "./rust-spec.ts";
 
-export const ProvisionStamp = Schema.Struct({
-  aeneas: C.WellFormedString,
-  charon: C.WellFormedString,
-  charonRust: C.WellFormedString,
-  lean: C.WellFormedString,
-  platform: C.WellFormedString,
+const WF = C.WellFormedString;
+export const ProvisionStamp = S.Struct({
+  aeneas: WF,
+  charon: WF,
+  charonRust: WF,
+  lean: WF,
+  platform: WF,
 });
 export type ProvisionStamp = typeof ProvisionStamp.Type;
-
-export const ToolchainProvenance = Schema.Struct({
-  leanToolchain: C.WellFormedString,
-  leanCommit: C.WellFormedString,
-  kernelVersion: C.WellFormedString,
-  cargoVersion: C.WellFormedString,
-  charonVersion: C.WellFormedString,
-  charonCommit: C.WellFormedString,
-  aeneasVersion: C.WellFormedString,
-  coherent: Schema.Boolean,
-  issues: Schema.Array(C.WellFormedString),
+export const ToolchainProvenance = S.Struct({
+  leanToolchain: WF,
+  leanCommit: WF,
+  kernelVersion: WF,
+  cargoVersion: WF,
+  charonVersion: WF,
+  charonCommit: WF,
+  aeneasVersion: WF,
+  coherent: S.Boolean,
+  issues: S.Array(WF),
   digest: C.Sha256Digest,
 });
 export type ToolchainProvenance = typeof ToolchainProvenance.Type;
-
 export interface ExpectedToolchainPins {
   readonly leanCommit?: string | undefined;
   readonly charonCommit?: string | undefined;
   readonly aeneasVersion?: string | undefined;
 }
-
 export interface ProbedToolchain {
   readonly lean: string;
   readonly kernelVersion: string;
@@ -61,97 +59,32 @@ export interface ProbedToolchain {
   readonly provenance: ToolchainProvenance;
 }
 
-interface SemVer {
-  readonly major: number;
-  readonly minor: number;
-  readonly patch: number;
-  readonly suffix: string;
-}
-
-const parseSemVer = (raw: string | undefined): SemVer | undefined => {
-  if (raw === undefined) return undefined;
-  const m = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)([-+].*)?$/u.exec(raw);
-  if (m === null) return undefined;
-  return {
-    major: Number(m[1]),
-    minor: Number(m[2]),
-    patch: Number(m[3]),
-    suffix: m[4] ?? "",
-  };
+const semVer = (raw: string | undefined) => {
+  const m = raw
+    ? /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)([-+].*)?$/u.exec(raw)
+    : null;
+  return m ? { major: Number(m[1]), suffix: m[4] ?? "" } : undefined;
 };
+const EXP_LEAN = Str.replace(/^leanprover\/lean4:v/u, "")(LEAN_TC);
+const encJ = S.encodeSync(S.fromJsonString(S.Json));
+const decStamp = S.decodeUnknownResult(S.fromJsonString(ProvisionStamp));
+const isPin = (p: string) => /^[0-9a-f]{7,40}$/u.test(p);
+const pinOk = (got: string, exp: string) =>
+  isPin(exp) && (Str.startsWith(exp)(got) || Str.startsWith(got)(exp));
 
-const EXPECTED_LEAN_VERSION = Str.replace(
-  /^leanprover\/lean4:v/u,
-  ""
-)(RUST_LEAN_TOOLCHAIN);
-
-const encJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
-const decStamp = Schema.decodeUnknownResult(
-  Schema.fromJsonString(ProvisionStamp)
-);
-
-type ProvisionStampRead =
-  | {
-      readonly _tag: "Found";
-      readonly path: string;
-      readonly stamp: ProvisionStamp;
-    }
-  | {
-      readonly _tag: "Invalid";
-      readonly path: string;
-      readonly reason: string;
-    };
-
-const readProvisionStampForBinary = (
-  binaryPath: string
-): ProvisionStampRead | undefined => {
-  const candidate = join(
-    dirname(dirname(binaryPath)),
-    ".proofseam-provision.json"
-  );
-  if (!existsSync(candidate)) return undefined;
-  const raw = Result.try(() => readFileSync(candidate, "utf8"));
-  if (Result.isFailure(raw))
-    return {
-      _tag: "Invalid",
-      path: candidate,
-      reason: `Unreadable provision stamp at ${candidate}`,
-    };
-  const decoded = decStamp(raw.success);
-  return Result.isSuccess(decoded)
-    ? { _tag: "Found", path: candidate, stamp: decoded.success }
-    : {
-        _tag: "Invalid",
-        path: candidate,
-        reason: `Malformed provision stamp at ${candidate}`,
-      };
+const sidecar = <T>(
+  p: string,
+  lbl: string,
+  parse: (t: string) => T | undefined
+): { readonly value?: T; readonly error?: string } => {
+  if (!existsSync(p)) return {};
+  const raw = R.try(() => readFileSync(p, "utf8"));
+  if (R.isFailure(raw)) return { error: `Unreadable ${lbl} at ${p}` };
+  const value = parse(raw.success);
+  return value === undefined
+    ? { error: `Malformed ${lbl} at ${p}` }
+    : { value };
 };
-
-const readBundledCharonRustChannel = (
-  charonBinaryPath: string
-):
-  | { readonly _tag: "Found"; readonly channel: string }
-  | { readonly _tag: "Invalid"; readonly reason: string }
-  | undefined => {
-  const candidate = join(dirname(charonBinaryPath), "rust-toolchain");
-  if (!existsSync(candidate)) return undefined;
-  const raw = Result.try(() => readFileSync(candidate, "utf8"));
-  if (Result.isFailure(raw))
-    return {
-      _tag: "Invalid",
-      reason: `Unreadable Charon rust-toolchain file at ${candidate}`,
-    };
-  const channel = /^channel\s*=\s*"([^"]+)"/mu.exec(raw.success)?.[1];
-  return channel !== undefined
-    ? { _tag: "Found", channel }
-    : {
-        _tag: "Invalid",
-        reason: `Malformed Charon rust-toolchain file at ${candidate}`,
-      };
-};
-
-const isValidCommitPin = (pin: string): boolean =>
-  /^[0-9a-f]{7,40}$/u.test(pin);
 
 export const verifyToolchainProvenance = (i: {
   readonly leanCommit: string;
@@ -166,84 +99,66 @@ export const verifyToolchainProvenance = (i: {
   readonly stampErrors?: ReadonlyArray<string> | undefined;
   readonly expected?: ExpectedToolchainPins | undefined;
 }): ToolchainProvenance => {
-  const issues: Array<string> = [...(i.stampErrors ?? [])];
-  if (!isValidCommitPin(i.leanCommit))
-    issues.push(`Invalid Lean commit pin: ${i.leanCommit}`);
-  if (!isValidCommitPin(i.charonCommit))
-    issues.push(`Invalid Charon commit pin: ${i.charonCommit}`);
+  const iss: Array<string> = [...(i.stampErrors ?? [])];
+  if (!isPin(i.leanCommit))
+    iss.push(`Invalid Lean commit pin: ${i.leanCommit}`);
+  if (!isPin(i.charonCommit))
+    iss.push(`Invalid Charon commit pin: ${i.charonCommit}`);
   if (Str.trim(i.aeneasVersion) === "")
-    issues.push("Missing Aeneas version/revision pin");
-  if (i.charonStamp !== undefined && i.charonStamp.lean !== RUST_LEAN_TOOLCHAIN)
-    issues.push(
-      `Charon provision stamp targets ${i.charonStamp.lean}, expected ${RUST_LEAN_TOOLCHAIN}`
+    iss.push("Missing Aeneas version/revision pin");
+  const [cs, as] = [i.charonStamp, i.aeneasStamp];
+  for (const [lbl, s] of [
+    ["Charon", cs],
+    ["Aeneas", as],
+  ] as const) {
+    if (!s) continue;
+    if (s.lean !== LEAN_TC)
+      iss.push(`${lbl} provision stamp targets ${s.lean}, expected ${LEAN_TC}`);
+    if (s.aeneas !== i.aeneasVersion)
+      iss.push(
+        `${lbl} provision stamp targets Aeneas ${s.aeneas}, got ${i.aeneasVersion}`
+      );
+  }
+  if (cs && i.charonBundledRust && cs.charonRust !== i.charonBundledRust)
+    iss.push(
+      `Charon provision stamp targets Rust ${cs.charonRust}, bundled rust-toolchain is ${i.charonBundledRust}`
     );
-  if (i.aeneasStamp !== undefined && i.aeneasStamp.lean !== RUST_LEAN_TOOLCHAIN)
-    issues.push(
-      `Aeneas provision stamp targets ${i.aeneasStamp.lean}, expected ${RUST_LEAN_TOOLCHAIN}`
-    );
-  if (i.charonStamp !== undefined && i.charonStamp.aeneas !== i.aeneasVersion)
-    issues.push(
-      `Charon provision stamp targets Aeneas ${i.charonStamp.aeneas}, got ${i.aeneasVersion}`
-    );
-  if (i.aeneasStamp !== undefined && i.aeneasStamp.aeneas !== i.aeneasVersion)
-    issues.push(
-      `Aeneas provision stamp targets Aeneas ${i.aeneasStamp.aeneas}, got ${i.aeneasVersion}`
-    );
-  if (
-    i.charonStamp !== undefined &&
-    i.charonBundledRust !== undefined &&
-    i.charonStamp.charonRust !== i.charonBundledRust
-  )
-    issues.push(
-      `Charon provision stamp targets Rust ${i.charonStamp.charonRust}, bundled rust-toolchain is ${i.charonBundledRust}`
-    );
-  if ((i.charonStamp === undefined) !== (i.aeneasStamp === undefined))
-    issues.push(
+  if ((cs === undefined) !== (as === undefined))
+    iss.push(
       "Charon/Aeneas provision stamp mismatch (only one binary has .proofseam-provision.json)"
     );
-  if (
-    i.charonStamp !== undefined &&
-    i.aeneasStamp !== undefined &&
-    (i.charonStamp.charon !== i.aeneasStamp.charon ||
-      i.charonStamp.aeneas !== i.aeneasStamp.aeneas ||
-      i.charonStamp.charonRust !== i.aeneasStamp.charonRust ||
-      i.charonStamp.lean !== i.aeneasStamp.lean)
+  else if (
+    cs &&
+    as &&
+    (cs.charon !== as.charon ||
+      cs.aeneas !== as.aeneas ||
+      cs.charonRust !== as.charonRust ||
+      cs.lean !== as.lean)
   )
-    issues.push(
-      `Charon/Aeneas provision stamp mismatch (${i.charonStamp.charon}/${i.charonStamp.aeneas}/${i.charonStamp.charonRust} vs ${i.aeneasStamp.charon}/${i.aeneasStamp.aeneas}/${i.aeneasStamp.charonRust})`
+    iss.push(
+      `Charon/Aeneas provision stamp mismatch (${cs.charon}/${cs.aeneas}/${cs.charonRust} vs ${as.charon}/${as.aeneas}/${as.charonRust})`
     );
-  const exp = i.expected;
-  if (
-    exp?.leanCommit !== undefined &&
-    (!isValidCommitPin(exp.leanCommit) ||
-      (!Str.startsWith(exp.leanCommit)(i.leanCommit) &&
-        !Str.startsWith(i.leanCommit)(exp.leanCommit)))
-  )
-    issues.push(
-      `Lean commit drift: got ${i.leanCommit}, expected ${exp.leanCommit}`
+  const ex = i.expected;
+  if (ex?.leanCommit !== undefined && !pinOk(i.leanCommit, ex.leanCommit))
+    iss.push(
+      `Lean commit drift: got ${i.leanCommit}, expected ${ex.leanCommit}`
     );
-  if (
-    exp?.charonCommit !== undefined &&
-    (!isValidCommitPin(exp.charonCommit) ||
-      (!Str.startsWith(exp.charonCommit)(i.charonCommit) &&
-        !Str.startsWith(i.charonCommit)(exp.charonCommit)))
-  )
-    issues.push(
-      `Charon commit drift: got ${i.charonCommit}, expected ${exp.charonCommit}`
+  if (ex?.charonCommit !== undefined && !pinOk(i.charonCommit, ex.charonCommit))
+    iss.push(
+      `Charon commit drift: got ${i.charonCommit}, expected ${ex.charonCommit}`
     );
   if (
-    exp?.aeneasVersion !== undefined &&
-    (Str.trim(exp.aeneasVersion) === "" ||
-      i.aeneasVersion !== exp.aeneasVersion)
+    ex?.aeneasVersion !== undefined &&
+    (Str.trim(ex.aeneasVersion) === "" || i.aeneasVersion !== ex.aeneasVersion)
   )
-    issues.push(
-      `Aeneas version drift: got ${i.aeneasVersion}, expected ${exp.aeneasVersion}`
+    iss.push(
+      `Aeneas version drift: got ${i.aeneasVersion}, expected ${ex.aeneasVersion}`
     );
-  const sortedIssues = Arr.sort(Arr.dedupe(issues), Order.String);
+  const issues = A.sort(A.dedupe(iss), Order.String);
   const digest = C.sha256Digest(
-    encJson([
+    encJ([
       "proofseam:toolchain-provenance/1",
-      RUST_LEAN_TOOLCHAIN,
+      LEAN_TC,
       i.leanCommit,
       i.kernelVersion,
       i.cargoVersion,
@@ -253,73 +168,44 @@ export const verifyToolchainProvenance = (i: {
     ])
   );
   return Object.freeze({
-    leanToolchain: RUST_LEAN_TOOLCHAIN,
+    leanToolchain: LEAN_TC,
     leanCommit: i.leanCommit,
     kernelVersion: i.kernelVersion,
     cargoVersion: i.cargoVersion,
     charonVersion: i.charonVersion,
     charonCommit: i.charonCommit,
     aeneasVersion: i.aeneasVersion,
-    coherent: sortedIssues.length === 0,
-    issues: Object.freeze(sortedIssues),
+    coherent: issues.length === 0,
+    issues: Object.freeze(issues),
     digest,
   });
 };
 
+const BANNER = /^Lean \(version ([^,\s)]+),[^)]*\bcommit ([0-9a-f]{7,40})\b/mu;
 export const parsePinnedLeanKernelVersion = (
   stdout: string
 ): string | undefined => {
-  const leanMatch =
-    /^Lean \(version ([^,\s)]+),[^)]*\bcommit ([0-9a-f]{7,40})\b/mu.exec(
-      stdout
-    );
-  const version = leanMatch?.[1];
-  const commit = leanMatch?.[2];
-  const semVer = parseSemVer(version);
-  if (
-    leanMatch === null ||
-    version === undefined ||
-    commit === undefined ||
-    semVer === undefined ||
-    semVer.suffix !== "" ||
-    version !== EXPECTED_LEAN_VERSION
-  )
-    return undefined;
-  return `leanchecker:${version}+${Str.slice(0, 12)(commit)}`;
+  const m = BANNER.exec(stdout);
+  const [v, c] = [m?.[1], m?.[2]];
+  return v === EXP_LEAN && c && semVer(v)?.suffix === ""
+    ? `leanchecker:${v}+${Str.slice(0, 12)(c)}`
+    : undefined;
 };
 
-const collectAeneasCacheDirs = (
-  cache: string,
-  dirs: Array<string>,
-  pkgRoots: Array<string>
-): void => {
-  if (!existsSync(cache)) return;
-  const directBin = join(cache, "bin");
-  if (existsSync(directBin)) dirs.push(directBin);
-  const directLp = join(cache, "lake-packages");
-  if (existsSync(directLp)) {
-    for (const h of Arr.reverse(Arr.sort(readdirSync(directLp), Order.String)))
-      pkgRoots.push(join(directLp, h));
-  }
-  const entries = Arr.filter(readdirSync(cache, { withFileTypes: true }), (e) =>
-    e.isDirectory()
-  );
-  const names = Arr.reverse(
-    Arr.sort(
-      Arr.map(entries, (e) => e.name),
-      Order.String
-    )
-  );
-  for (const d of names) {
-    dirs.push(join(cache, d, "bin"));
-    const lp = join(cache, d, "lake-packages");
-    if (existsSync(lp))
-      for (const h of Arr.reverse(Arr.sort(readdirSync(lp), Order.String)))
-        pkgRoots.push(join(lp, h));
+const pushLibs = (base: string, out: Array<string>) => {
+  if (!existsSync(base)) return;
+  for (const e of readdirSync(base, { withFileTypes: true })) {
+    const lib = join(base, e.name, ".lake", "build", "lib", "lean");
+    if (e.isDirectory() && existsSync(lib)) out.push(lib);
   }
 };
+const pushPkgs = (lp: string, roots: Array<string>) => {
+  if (existsSync(lp))
+    for (const h of A.reverse(A.sort(readdirSync(lp), Order.String)))
+      roots.push(join(lp, h));
+};
 
-export const findAeneasTools = (cfg: NoStdRustRealizationConfig) => {
+export const findAeneasTools = (cfg: Cfg) => {
   const dirs: Array<string> = [];
   const env: NodeJS.ProcessEnv = { ...process.env };
   const envCache = env["PROOFSEAM_AENEAS_CACHE"];
@@ -327,233 +213,145 @@ export const findAeneasTools = (cfg: NoStdRustRealizationConfig) => {
     envCache !== undefined && envCache !== ""
       ? envCache
       : join(homedir(), ".cache", "aeneas");
-  const pkgRoots =
-    cfg.aeneasLakePackagesDir === undefined ? [] : [cfg.aeneasLakePackagesDir];
-  collectAeneasCacheDirs(cache, dirs, pkgRoots);
-  for (const d of Arr.filter(
-    Str.split(delimiter)(sanitizedEnv()["PATH"] ?? ""),
-    Boolean
-  )) {
-    dirs.push(d);
+  const roots = cfg.aeneasLakePackagesDir ? [cfg.aeneasLakePackagesDir] : [];
+  if (existsSync(cache)) {
+    if (existsSync(join(cache, "bin"))) dirs.push(join(cache, "bin"));
+    pushPkgs(join(cache, "lake-packages"), roots);
+    const sub = A.filter(readdirSync(cache, { withFileTypes: true }), (e) =>
+      e.isDirectory()
+    );
+    for (const d of A.reverse(
+      A.sort(
+        A.map(sub, (e) => e.name),
+        Order.String
+      )
+    )) {
+      dirs.push(join(cache, d, "bin"));
+      pushPkgs(join(cache, d, "lake-packages"), roots);
+    }
   }
-  let charon =
-    cfg.charonBinary === undefined
-      ? undefined
-      : resolveExecutable(cfg.charonBinary);
-  let aeneas =
-    cfg.aeneasBinary === undefined
-      ? undefined
-      : resolveExecutable(cfg.aeneasBinary);
-  if (cfg.charonBinary !== undefined && charon === undefined) return undefined;
-  if (cfg.aeneasBinary !== undefined && aeneas === undefined) return undefined;
+  dirs.push(
+    ...A.filter(Str.split(delimiter)(sanitizedEnv()["PATH"] ?? ""), Boolean)
+  );
+  let ch = cfg.charonBinary ? resBin(cfg.charonBinary) : undefined;
+  let ae = cfg.aeneasBinary ? resBin(cfg.aeneasBinary) : undefined;
+  if ((cfg.charonBinary && !ch) || (cfg.aeneasBinary && !ae)) return undefined;
   for (const d of dirs) {
-    if (charon === undefined && isExecFile(join(d, "charon")))
-      charon = join(d, "charon");
-    if (aeneas === undefined && isExecFile(join(d, "aeneas")))
-      aeneas = join(d, "aeneas");
+    if (!ch && isExecFile(join(d, "charon"))) ch = join(d, "charon");
+    if (!ae && isExecFile(join(d, "aeneas"))) ae = join(d, "aeneas");
   }
   const leanPaths: Array<string> = [];
-  for (const r of pkgRoots) {
-    const aLib = join(
-      r,
-      "aeneas",
-      "backends",
-      "lean",
-      ".lake",
-      "build",
-      "lib",
-      "lean"
-    );
-    if (!existsSync(join(aLib, "Aeneas.olean"))) continue;
-    leanPaths.push(aLib);
-    for (const e of readdirSync(r, { withFileTypes: true })) {
-      const lib = join(r, e.name, ".lake", "build", "lib", "lean");
-      if (e.isDirectory() && existsSync(lib)) leanPaths.push(lib);
-    }
-    const nestedPackages = join(
-      r,
-      "aeneas",
-      "backends",
-      "lean",
-      ".lake",
-      "packages"
-    );
-    if (existsSync(nestedPackages))
-      for (const e of readdirSync(nestedPackages, { withFileTypes: true })) {
-        const lib = join(
-          nestedPackages,
-          e.name,
-          ".lake",
-          "build",
-          "lib",
-          "lean"
-        );
-        if (e.isDirectory() && existsSync(lib)) leanPaths.push(lib);
-      }
+  for (const r of roots) {
+    const aL = join(r, "aeneas", "backends", "lean");
+    const lib = join(aL, ".lake", "build", "lib", "lean");
+    if (!existsSync(join(lib, "Aeneas.olean"))) continue;
+    leanPaths.push(lib);
+    pushLibs(r, leanPaths);
+    pushLibs(join(aL, ".lake", "packages"), leanPaths);
     break;
   }
-  return charon !== undefined && aeneas !== undefined && leanPaths.length > 0
-    ? { charon, aeneas, leanPaths }
+  return ch && ae && leanPaths.length > 0
+    ? { charon: ch, aeneas: ae, leanPaths }
     : undefined;
 };
 
-const runProcQuiet = (i: {
-  readonly cmd: string;
-  readonly args: ReadonlyArray<string>;
-  readonly cwd: string;
-  readonly env?: Record<string, string>;
-  readonly input?: string;
-}): Effect.Effect<{
-  readonly code: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}> =>
-  runProcAsync(i).pipe(
-    Effect.catch((err) =>
-      Effect.succeed({ code: 1, stdout: "", stderr: err.message })
-    )
-  );
-
 export const probeToolchain = (i: {
-  readonly cfg: NoStdRustRealizationConfig;
+  readonly cfg: Cfg;
   readonly stage: string;
   readonly cargoHome: string;
-}): Effect.Effect<
-  { readonly ok: ProbedToolchain } | { readonly err: string }
-> =>
-  Effect.gen(function* () {
-    const leanBin = resolveExecutable(i.cfg.leanBinary ?? elanBin("lean"));
-    if (leanBin === undefined)
-      return { err: `Lean ${EXPECTED_LEAN_VERSION} provenance check failed` };
-    const checker = resolveExecutable(
-      i.cfg.leancheckerBinary ?? elanBin("leanchecker")
-    );
-    const cargo = resolveExecutable(i.cfg.cargoBinary ?? "cargo");
+}): E.Effect<{ readonly ok: ProbedToolchain } | { readonly err: string }> =>
+  E.gen(function* () {
+    const lean = resBin(i.cfg.leanBinary ?? elanBin("lean"));
+    if (!lean) return { err: `Lean ${EXP_LEAN} provenance check failed` };
+    const checker = resBin(i.cfg.leancheckerBinary ?? elanBin("leanchecker"));
+    const cargo = resBin(i.cfg.cargoBinary ?? "cargo");
     const tools = findAeneasTools(i.cfg);
-    const probeEmpty = join(i.stage, "probe_empty");
-    mkdirSync(probeEmpty, { recursive: true });
-    const none = Effect.succeed<
-      | {
-          readonly code: number;
-          readonly stdout: string;
-          readonly stderr: string;
-        }
-      | undefined
-    >(undefined);
-    const [leanVer, chkProbe, cargoVer, chVer, aeVer] = yield* Effect.all(
+    const pe = join(i.stage, "probe_empty");
+    mkdirSync(pe, { recursive: true });
+    const maybe = (
+      cmd: string | undefined,
+      args: ReadonlyArray<string>,
+      cwd: string,
+      env?: Record<string, string>
+    ) =>
+      cmd
+        ? runProcSafe({ cmd, args, cwd, ...(env ? { env } : {}) })
+        : E.undefined;
+    const [lv, cp, cv, chV, aeV] = yield* E.all(
       [
-        runProcQuiet({
-          cmd: leanBin,
+        runProcSafe({
+          cmd: lean,
           args: ["--version"],
           cwd: i.stage,
-          env: { ELAN_TOOLCHAIN: RUST_LEAN_TOOLCHAIN },
+          env: { ELAN_TOOLCHAIN: LEAN_TC },
         }),
-        checker === undefined
-          ? none
-          : runProcQuiet({
-              cmd: checker,
-              args: ["--fresh", "__ProofseamProbe__"],
-              cwd: probeEmpty,
-              env: {
-                ELAN_TOOLCHAIN: RUST_LEAN_TOOLCHAIN,
-                LEAN_PATH: probeEmpty,
-              },
-            }),
-        cargo === undefined
-          ? none
-          : runProcQuiet({
-              cmd: cargo,
-              args: ["--version"],
-              cwd: i.stage,
-              env: {
-                RUSTUP_TOOLCHAIN: RUST_TOOLCHAIN_CHANNEL,
-                CARGO_HOME: i.cargoHome,
-              },
-            }),
-        tools === undefined
-          ? none
-          : runProcQuiet({
-              cmd: tools.charon,
-              args: ["version"],
-              cwd: i.stage,
-            }),
-        tools === undefined
-          ? none
-          : runProcQuiet({
-              cmd: tools.aeneas,
-              args: ["-version"],
-              cwd: i.stage,
-            }),
+        maybe(checker, ["--fresh", "__ProofseamProbe__"], pe, {
+          ELAN_TOOLCHAIN: LEAN_TC,
+          LEAN_PATH: pe,
+        }),
+        maybe(cargo, ["--version"], i.stage, {
+          RUSTUP_TOOLCHAIN: RUST_TC,
+          CARGO_HOME: i.cargoHome,
+        }),
+        maybe(tools?.charon, ["version"], i.stage),
+        maybe(tools?.aeneas, ["-version"], i.stage),
       ],
       { concurrency: 5 }
     );
-    const leanCommit =
-      /^Lean \(version [^,\s)]+,[^)]*\bcommit ([0-9a-f]{7,40})\b/mu.exec(
-        leanVer.stdout
-      )?.[1];
+    const leanCommit = BANNER.exec(lv.stdout)?.[2];
     const kernelVersion =
-      leanVer.code === 0
-        ? parsePinnedLeanKernelVersion(leanVer.stdout)
-        : undefined;
-    if (kernelVersion === undefined || leanCommit === undefined)
-      return { err: `Lean ${EXPECTED_LEAN_VERSION} provenance check failed` };
+      lv.code === 0 ? parsePinnedLeanKernelVersion(lv.stdout) : undefined;
+    if (!kernelVersion || !leanCommit)
+      return { err: `Lean ${EXP_LEAN} provenance check failed` };
     if (
-      checker === undefined ||
-      chkProbe === undefined ||
-      chkProbe.code === 0 ||
+      !checker ||
+      !cp ||
+      cp.code === 0 ||
       !Str.includes("Could not find any oleans for: __ProofseamProbe__")(
-        `${chkProbe.stderr}\n${chkProbe.stdout}`
+        `${cp.stderr}\n${cp.stdout}`
       )
     )
       return { err: "leanchecker provenance check failed" };
-    const cargoMatch = /^cargo\s+(\S+)/mu.exec(
-      cargoVer === undefined ? "" : cargoVer.stdout
-    );
-    const cargoVersion = cargoMatch?.[1];
-    const cargoSemVer = parseSemVer(cargoVersion);
-    if (
-      cargo === undefined ||
-      cargoVer === undefined ||
-      cargoVer.code !== 0 ||
-      cargoVersion === undefined ||
-      cargoSemVer === undefined ||
-      cargoSemVer.major !== 1
-    )
+    const cargoVersion =
+      cv?.code === 0 ? /^cargo\s+(\S+)/mu.exec(cv.stdout)?.[1] : undefined;
+    if (!cargo || !cargoVersion || semVer(cargoVersion)?.major !== 1)
       return { err: "cargo provenance check failed" };
-    if (tools === undefined)
+    if (!tools)
       return {
         err: "Charon/Aeneas toolchain unavailable; proven status requires fresh extraction",
       };
-    const chMatch = /^(\S+)\s+\(([0-9a-f]{7,40})\)/mu.exec(
-      chVer === undefined ? "" : Str.trim(chVer.stdout)
-    );
-    const charonVersion = chMatch?.[1];
-    const charonCommit = chMatch?.[2];
-    const chSemVer = parseSemVer(charonVersion);
-    if (
-      chVer === undefined ||
-      chVer.code !== 0 ||
-      charonVersion === undefined ||
-      charonCommit === undefined ||
-      chSemVer === undefined
-    )
+    const cm =
+      chV?.code === 0
+        ? /^(\S+)\s+\(([0-9a-f]{7,40})\)/mu.exec(Str.trim(chV.stdout))
+        : null;
+    const [charonVersion, charonCommit] = [cm?.[1], cm?.[2]];
+    if (!charonVersion || !charonCommit || !semVer(charonVersion))
       return { err: "Charon provenance check failed" };
-    const aeMatch = /^aeneas\s+(\S+)/mu.exec(
-      aeVer === undefined ? "" : Str.trim(aeVer.stdout)
+    const aeneasVersion =
+      aeV?.code === 0
+        ? /^aeneas\s+(\S+)/mu.exec(Str.trim(aeV.stdout))?.[1]
+        : undefined;
+    if (!aeneasVersion) return { err: "Aeneas provenance check failed" };
+    const pSt = (s: string) => R.getOrUndefined(decStamp(s));
+    const cs = sidecar(
+      join(dirname(dirname(tools.charon)), ".proofseam-provision.json"),
+      "provision stamp",
+      pSt
     );
-    const aeneasVersion = aeMatch?.[1];
-    if (aeVer === undefined || aeVer.code !== 0 || aeneasVersion === undefined)
-      return { err: "Aeneas provenance check failed" };
-    const charonStampRead = readProvisionStampForBinary(tools.charon);
-    const aeneasStampRead = readProvisionStampForBinary(tools.aeneas);
-    const charonRustRead = readBundledCharonRustChannel(tools.charon);
-    const stampErrors: Array<string> = [];
-    if (charonStampRead?._tag === "Invalid")
-      stampErrors.push(charonStampRead.reason);
-    if (aeneasStampRead?._tag === "Invalid")
-      stampErrors.push(aeneasStampRead.reason);
-    if (charonRustRead?._tag === "Invalid")
-      stampErrors.push(charonRustRead.reason);
+    const as = sidecar(
+      join(dirname(dirname(tools.aeneas)), ".proofseam-provision.json"),
+      "provision stamp",
+      pSt
+    );
+    const cr = sidecar(
+      join(dirname(tools.charon), "rust-toolchain"),
+      "Charon rust-toolchain file",
+      (s) => /^channel\s*=\s*"([^"]+)"/mu.exec(s)?.[1]
+    );
+    const stampErrors = A.filter(
+      [cs.error, as.error, cr.error],
+      (x): x is string => x !== undefined
+    );
     const provenance = verifyToolchainProvenance({
       leanCommit: Str.slice(0, 12)(leanCommit),
       kernelVersion,
@@ -561,22 +359,19 @@ export const probeToolchain = (i: {
       charonVersion,
       charonCommit: Str.slice(0, 12)(charonCommit),
       aeneasVersion,
-      charonStamp:
-        charonStampRead?._tag === "Found" ? charonStampRead.stamp : undefined,
-      aeneasStamp:
-        aeneasStampRead?._tag === "Found" ? aeneasStampRead.stamp : undefined,
-      charonBundledRust:
-        charonRustRead?._tag === "Found" ? charonRustRead.channel : undefined,
+      charonStamp: cs.value,
+      aeneasStamp: as.value,
+      charonBundledRust: cr.value,
       stampErrors,
       expected: i.cfg.expectedToolchainPins,
     });
     if (!provenance.coherent)
       return {
-        err: `Toolchain provenance drift: ${Arr.join(provenance.issues, "; ")}`,
+        err: `Toolchain provenance drift: ${A.join(provenance.issues, "; ")}`,
       };
     return {
       ok: {
-        lean: leanBin,
+        lean,
         kernelVersion,
         checker,
         cargo,

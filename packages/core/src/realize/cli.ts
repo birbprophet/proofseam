@@ -6,16 +6,16 @@ import * as A from "effect/Array";
 import { Argument, CliError, CliOutput, Command, Flag } from "effect/cli";
 import * as E from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
+import * as O from "effect/Option";
 import * as R from "effect/Record";
-import * as Result from "effect/Result";
+import * as Res from "effect/Result";
 import * as S from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
 import { auditRustCrate, CrateAuditReport } from "./crate-audit.ts";
-import { writeAtomicFile } from "./proc.ts";
+import { lst, writeAtomicFile } from "./proc.ts";
 import { runCrateRustRealization } from "./rust-crate-exec.ts";
 import { LeancheckerReplayReport } from "./rust-crate-lean.ts";
 import { CrateRealizationStage } from "./rust-crate-prepare.ts";
@@ -120,20 +120,20 @@ export const CrateVerifyOutcome = S.Union([
 ]);
 export type CrateVerifyOutcome = typeof CrateVerifyOutcome.Type;
 
-const Header = {
+const Hdr = {
   tool: S.Literal("proofseam-realize"),
   mode: C.ProofseamMode,
   ok: S.Boolean,
   blocking: S.Boolean,
 };
 export const CrateAuditSummary = S.Struct({
-  ...Header,
+  ...Hdr,
   command: S.Literal("audit"),
   crates: S.Array(CrateAuditReport),
 });
 export type CrateAuditSummary = typeof CrateAuditSummary.Type;
 export const CrateVerifySummary = S.Struct({
-  ...Header,
+  ...Hdr,
   command: S.Literal("verify"),
   workspace: S.String,
   outcome: CrateVerifyOutcome,
@@ -154,21 +154,20 @@ const readText = (file: string, what: string) =>
     try: () => fs.readFileSync(file, "utf8"),
     catch: () => fail("io", `${what} unreadable: ${file}`),
   });
-
-const loadConfig = E.fnUntraced(function* (
-  cwd: string,
-  explicit: string | undefined
-) {
-  const file = path.resolve(cwd, explicit ?? C.PROOFSEAM_CONFIG_FILE);
-  const st = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (st === undefined && explicit === undefined) return undefined;
-  if (st === undefined)
-    return yield* fail("config", `Config not found: ${explicit ?? ""}`);
+const writeOut = (file: string, data: string) =>
+  writeAtomicFile({ path: file, data }).pipe(
+    E.flatMap((ok) => (ok ? E.void : fail("io", `Could not write ${file}`)))
+  );
+const loadCfg = E.fnUntraced(function* (cwd: string, exp: string | undefined) {
+  const file = path.resolve(cwd, exp ?? C.PROOFSEAM_CONFIG_FILE);
+  const st = lst(file);
+  if (!st && exp === undefined) return undefined;
+  if (!st) return yield* fail("config", `Config not found: ${exp ?? ""}`);
   if (!st.isFile())
     return yield* fail("config", `Config is not a regular file: ${file}`);
   const raw = yield* readText(file, "Config");
   const dec = C.decodeProofseamConfig(raw);
-  if (Result.isFailure(dec))
+  if (Res.isFailure(dec))
     return yield* fail(
       "config",
       `Invalid config ${file}: ${dec.failure.message}`
@@ -178,29 +177,30 @@ const loadConfig = E.fnUntraced(function* (
 
 const norm = (p: string) =>
   Str.replace(/\/+$/u, "")(path.posix.normalize(p)) || ".";
-
 const code = (s: string) => `\`${Str.replaceAll("`", "'")(s)}\``;
-const verdictOf = (blocking: boolean, mode: C.ProofseamMode) => {
-  if (blocking) return "BLOCK";
-  return mode === "gate" ? "PASS" : "ADVISORY";
+const vOf = (b: boolean, m: C.ProofseamMode) => {
+  if (b) return "BLOCK";
+  return m === "gate" ? "PASS" : "ADVISORY";
 };
 const list = (xs: ReadonlyArray<string>) =>
   xs.length === 0 ? "-" : A.join(A.map(xs, code), ", ");
 
-const auditMarkdown = (s: CrateAuditSummary) => {
-  const head = `### Proofseam Crate Audit: \`${s.ok ? "PASS" : "REJECTED"}\` (${verdictOf(s.blocking, s.mode)})\nMode: \`${s.mode}\` | Crates: \`${String(s.crates.length)}\``;
-  const row = (r: CrateAuditReport) =>
-    `| ${code(r.crate)} | ${code(r.crateName ?? "-")} | \`${r.verdict}\` | \`${String(r.fileCount)}\` | \`${String(r.targetFunctions.length)}/${String(r.functions.length)}\` |`;
-  const table = `| Crate | Name | Verdict | Files | Target fns |\n| --- | --- | --- | --- | --- |\n${A.join(A.map(s.crates, row), "\n")}`;
-  const issues = A.flatMap(s.crates, (r) =>
+const auditMd = (s: CrateAuditSummary) => {
+  const head = `### Proofseam Crate Audit: \`${s.ok ? "PASS" : "REJECTED"}\` (${vOf(s.blocking, s.mode)})\nMode: \`${s.mode}\` | Crates: \`${String(s.crates.length)}\``;
+  const rows = A.map(
+    s.crates,
+    (r) =>
+      `| ${code(r.crate)} | ${code(r.crateName ?? "-")} | \`${r.verdict}\` | \`${String(r.fileCount)}\` | \`${String(r.targetFunctions.length)}/${String(r.functions.length)}\` |`
+  );
+  const tbl = `| Crate | Name | Verdict | Files | Target fns |\n| --- | --- | --- | --- | --- |\n${A.join(rows, "\n")}`;
+  const iss = A.flatMap(s.crates, (r) =>
     A.map(r.issues, (i) => `- ${code(r.crate)}: ${code(i)}`)
   );
-  return issues.length === 0
-    ? `${head}\n\n${table}`
-    : `${head}\n\n${table}\n\n**Issues**\n${A.join(issues, "\n")}`;
+  return iss.length === 0
+    ? `${head}\n\n${tbl}`
+    : `${head}\n\n${tbl}\n\n**Issues**\n${A.join(iss, "\n")}`;
 };
-
-const auditText = (s: CrateAuditSummary) =>
+const auditTxt = (s: CrateAuditSummary) =>
   A.join(
     [
       ...A.flatMap(s.crates, (r) => [
@@ -213,130 +213,132 @@ const auditText = (s: CrateAuditSummary) =>
     ],
     "\n"
   );
-
-const verifyMarkdown = (s: CrateVerifySummary) => {
+const verifyMd = (s: CrateVerifySummary) => {
   const o = s.outcome;
-  const head = `### Proofseam Crate Verify: \`${o._tag === "Verified" ? "VERIFIED" : "REJECTED"}\` (${verdictOf(s.blocking, s.mode)})\nMode: \`${s.mode}\` | Workspace: ${code(s.workspace)}`;
+  const head = `### Proofseam Crate Verify: \`${o._tag === "Verified" ? "VERIFIED" : "REJECTED"}\` (${vOf(s.blocking, s.mode)})\nMode: \`${s.mode}\` | Workspace: ${code(s.workspace)}`;
   return o._tag === "Verified"
     ? `${head}\n\nVerified: ${list(o.verifiedFunctions)} | Vectors: \`${String(o.vectorsChecked)}\` | Spec: \`${o.crateSpecHash}\``
     : `${head}\n\nStage: \`${o.stage}\` | Reason: ${code(o.reason)}`;
 };
-
-const verifyText = (s: CrateVerifySummary) => {
+const verifyTxt = (s: CrateVerifySummary) => {
   const o = s.outcome;
-  const line =
+  const ln =
     o._tag === "Verified"
       ? `verify: ${s.workspace} verified ${String(o.verifiedFunctions.length)} functions, ${String(o.vectorsChecked)} vectors`
       : `verify: ${s.workspace} rejected at ${o.stage}: ${o.reason}`;
-  return `${line}\nmode: ${s.mode} | ok: ${String(s.ok)} | blocking: ${String(s.blocking)}`;
+  return `${ln}\nmode: ${s.mode} | ok: ${String(s.ok)} | blocking: ${String(s.blocking)}`;
 };
 
 const encAudit = S.encodeEffect(S.fromJsonString(CrateAuditSummary));
 const encVerify = S.encodeEffect(S.fromJsonString(CrateVerifySummary));
 const decVerify = S.decodeUnknownEffect(CrateVerifyOutcome);
 const decJson = S.decodeUnknownResult(S.fromJsonString(S.Unknown));
-const JsonObject = S.Record(S.String, S.Unknown);
-const asObject = S.decodeUnknownOption(JsonObject);
-const render = <X>(
-  value: X,
+const asObj = S.decodeUnknownOption(S.Record(S.String, S.Unknown));
+const fmt = <X>(
+  v: X,
   json: boolean,
   md: boolean,
   enc: (x: X) => E.Effect<string, S.SchemaError>,
-  markdown: (x: X) => string,
-  text: (x: X) => string
+  mFn: (x: X) => string,
+  tFn: (x: X) => string
+) =>
+  json
+    ? enc(v).pipe(E.mapError((e) => fail("encode", String(e))))
+    : E.succeed(md ? mFn(v) : tFn(v));
+const fmtT = <X>(
+  v: X,
+  json: boolean,
+  md: boolean,
+  mFn: (x: X) => string,
+  tFn: (x: X) => string
 ) => {
-  if (json)
-    return enc(value).pipe(E.mapError((e) => fail("encode", String(e))));
-  return E.succeed(md ? markdown(value) : text(value));
+  if (json) return C.encodeTraceJson(v);
+  return md ? mFn(v) : tFn(v);
 };
+const chkFmt = (c: { readonly json: boolean; readonly markdown: boolean }) =>
+  c.json && c.markdown
+    ? fail("usage", "Use only one of --json and --markdown")
+    : E.void;
 const withFlags = (body: unknown, trim: boolean, noTest: boolean): unknown => {
-  const obj = asObject(body);
-  if (obj._tag === "None" || (!trim && !noTest)) return body;
-  const manifest = asObject(obj.value["crateManifest"]);
-  if (manifest._tag === "None") return body;
-  return {
-    ...obj.value,
-    crateManifest: {
-      ...manifest.value,
-      ...(trim ? { workspaceSubset: true } : {}),
-      ...(noTest ? { excludeCfgTest: true } : {}),
-    },
-  };
+  const obj = asObj(body);
+  const man =
+    O.isSome(obj) && (trim || noTest)
+      ? asObj(obj.value["crateManifest"])
+      : O.none();
+  return O.isSome(obj) && O.isSome(man)
+    ? {
+        ...obj.value,
+        crateManifest: {
+          ...man.value,
+          ...(trim ? { workspaceSubset: true } : {}),
+          ...(noTest ? { excludeCfgTest: true } : {}),
+        },
+      }
+    : body;
 };
 
 const INT = /^(?:0|[1-9]\d*)$/u;
-const DECIMAL = /^(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
-const intOption = (
-  raw: string | undefined,
-  name: string,
-  min: number
-): Result.Result<number | undefined, string> => {
-  if (raw === undefined) return Result.succeed(undefined);
+const DEC = /^(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
+const intOpt = (raw: string | undefined, name: string, min: number) => {
+  if (raw === undefined) return Res.succeed(undefined);
   const n = Number(raw);
   return INT.test(raw) && Number.isSafeInteger(n) && n >= min
-    ? Result.succeed(n)
-    : Result.fail(`${name} must be an integer >= ${String(min)}: ${raw}`);
+    ? Res.succeed(n)
+    : Res.fail(`${name} must be an integer >= ${String(min)}: ${raw}`);
 };
-
-const fieldTolerance = (
+const fTol = (
   spec: string,
-  float32: boolean
-): Result.Result<C.TraceFieldTolerance, string> => {
-  const [mode, value, precision, ...rest] = Str.split(":")(spec);
-  const bad = Result.fail(`Invalid tolerance: ${spec}`);
-  if (rest.length > 0) return bad;
-  if (mode === "exact" && value === undefined)
-    return float32
-      ? Result.fail("--float32 needs a ulp tolerance")
-      : Result.succeed({ mode: "exact" });
+  f32: boolean
+): Res.Result<C.TraceFieldTolerance, string> => {
+  const [mode, val, prec, ...rest] = Str.split(":")(spec);
+  if (rest.length > 0) return Res.fail(`Invalid tolerance: ${spec}`);
+  if (mode === "exact" && val === undefined)
+    return f32
+      ? Res.fail("--float32 needs a ulp tolerance")
+      : Res.succeed({ mode: "exact" });
   if (
     mode === "abs" &&
-    value !== undefined &&
-    precision === undefined &&
-    DECIMAL.test(value)
+    val !== undefined &&
+    prec === undefined &&
+    DEC.test(val)
   )
-    return float32
-      ? Result.fail("--float32 needs a ulp tolerance")
-      : Result.succeed({ mode: "abs", epsilon: Number(value) });
-  if (mode !== "ulp" || value === undefined || !INT.test(value)) return bad;
-  if (precision !== undefined && precision !== "f32" && precision !== "f64")
-    return bad;
-  const maxUlps = Number(value);
-  if (!Number.isSafeInteger(maxUlps)) return bad;
-  const p = float32 ? "f32" : precision;
-  return Result.succeed(
+    return f32
+      ? Res.fail("--float32 needs a ulp tolerance")
+      : Res.succeed({ mode: "abs", epsilon: Number(val) });
+  const badPrec = prec !== undefined && prec !== "f32" && prec !== "f64";
+  if (mode !== "ulp" || val === undefined || !INT.test(val) || badPrec)
+    return Res.fail(`Invalid tolerance: ${spec}`);
+  const maxUlps = Number(val);
+  if (!Number.isSafeInteger(maxUlps))
+    return Res.fail(`Invalid tolerance: ${spec}`);
+  const p = f32 ? "f32" : prec;
+  return Res.succeed(
     p === undefined
       ? { mode: "ulp", maxUlps }
       : { mode: "ulp", maxUlps, precision: p }
   );
 };
-
-const decodeTolerance = S.decodeUnknownResult(C.TraceTolerance);
-const parseTolerance = (
-  base: string,
-  float32: boolean,
-  fields: string | undefined
-): Result.Result<C.TraceTolerance, string> => {
-  const head = fieldTolerance(base, float32);
-  if (Result.isFailure(head)) return head;
-  const entries: Array<readonly [string, C.TraceFieldTolerance]> = [];
+const decTol = S.decodeUnknownResult(C.TraceTolerance);
+const parseTol = (base: string, f32: boolean, fields: string | undefined) => {
+  const head = fTol(base, f32);
+  if (Res.isFailure(head)) return head;
+  const es: Array<readonly [string, C.TraceFieldTolerance]> = [];
   for (const item of fields === undefined ? [] : Str.split(",")(fields)) {
-    const eq = Option.getOrElse(Str.indexOf("=")(item), () => -1);
-    const prefix = Str.trim(eq < 0 ? "" : Str.slice(0, eq)(item));
-    if (prefix === "")
-      return Result.fail(`Invalid --field-tolerance entry: ${item}`);
-    const t = fieldTolerance(Str.slice(eq + 1)(item), false);
-    if (Result.isFailure(t)) return t;
-    entries.push([prefix, t.success]);
+    const eq = O.getOrElse(Str.indexOf("=")(item), () => -1);
+    const pfx = Str.trim(eq < 0 ? "" : Str.slice(0, eq)(item));
+    if (pfx === "") return Res.fail(`Invalid --field-tolerance entry: ${item}`);
+    const t = fTol(Str.slice(eq + 1)(item), false);
+    if (Res.isFailure(t)) return t;
+    es.push([pfx, t.success]);
   }
-  const full =
-    entries.length === 0
+  const obj =
+    es.length === 0
       ? head.success
-      : { ...head.success, fieldTolerances: R.fromEntries(entries) };
-  return Result.mapError(decodeTolerance(full), (e) => e.message);
+      : { ...head.success, fieldTolerances: R.fromEntries(es) };
+  return Res.mapError(decTol(obj), (e) => e.message);
 };
 
-const traceFileSide = E.fnUntraced(function* (
+const fileSide = E.fnUntraced(function* (
   cwd: string,
   file: string,
   entry: string | undefined,
@@ -346,128 +348,102 @@ const traceFileSide = E.fnUntraced(function* (
   const steps = yield* E.fromResult(parseTraceJsonl(text)).pipe(
     E.mapError((e) => fail("trace", `${label} trace ${file}: ${e.message}`))
   );
-  if (entry === undefined) {
-    const side: TraceSideSteps = {
+  if (entry === undefined)
+    return {
       entry: { entrypoint: file, digest: C.sha256Digest(text) },
       steps,
-    };
-    return side;
-  }
-  const digest = hashEntrypointFile(cwd, entry);
-  if (Option.isNone(digest))
+    } satisfies TraceSideSteps;
+  const d = hashEntrypointFile(cwd, entry);
+  if (O.isNone(d))
     return yield* fail(
       "io",
       `${label} entrypoint is not a regular file: ${entry}`
     );
-  const side: TraceSideSteps = {
-    entry: { entrypoint: entry, digest: digest.value },
+  return {
+    entry: { entrypoint: entry, digest: d.value },
     steps,
-  };
-  return side;
+  } satisfies TraceSideSteps;
 });
 
-const writeOut = E.fnUntraced(function* (file: string, data: string) {
-  const ok = yield* writeAtomicFile({ path: file, data });
-  if (!ok) return yield* fail("io", `Could not write ${file}`);
-});
-
-const renderTrace = <X>(
-  value: X,
-  json: boolean,
-  md: boolean,
-  markdown: (x: X) => string,
-  text: (x: X) => string
-): string => {
-  if (json) return C.encodeTraceJson(value);
-  return md ? markdown(value) : text(value);
+const bFlag = (n: string) =>
+  Flag.Boolean(n).pipe(Flag.withoutNegation, Flag.withDefault(false));
+const oFlag = (n: string) =>
+  Flag.String(n).pipe(Flag.withSchema(S.NonEmptyString), Flag.optional);
+const rFlag = (n: string) =>
+  Flag.String(n).pipe(Flag.withSchema(S.NonEmptyString));
+const ov = O.getOrUndefined;
+const usageFor = (p: ReadonlyArray<string>) => {
+  if (A.contains(p, "trace-diff")) return TRACE_DIFF_USAGE;
+  return A.contains(p, "trace-audit") ? TRACE_AUDIT_USAGE : USAGE;
+};
+const fmtCliErr = (e: CliError.CliError) =>
+  e._tag === "ShowHelp"
+    ? `${
+        e.errors.length === 0
+          ? "Missing subcommand"
+          : A.join(
+              A.map(e.errors, (x) => x.message),
+              "; "
+            )
+      }\n${usageFor(e.commandPath)}`
+    : e.message;
+const outFlags = {
+  json: bFlag("json"),
+  markdown: bFlag("markdown"),
+  cwd: oFlag("cwd"),
+};
+const crateFlags = {
+  ...outFlags,
+  trimWorkspace: bFlag("trim-workspace"),
+  excludeCfgTest: bFlag("exclude-cfg-test"),
+  gate: bFlag("gate"),
+  config: oFlag("config"),
 };
 
-const readJsonFile = E.fnUntraced(function* (file: string, what: string) {
-  const text = yield* readText(file, what);
-  return C.decodeTraceJson(text);
-});
+type SetRes = (r: CliResult) => void;
+const useRes = <X>(r: Res.Result<X, string>) =>
+  Res.isFailure(r) ? fail("usage", r.failure) : E.succeed(r.success);
 
-const boolFlag = (name: string) =>
-  Flag.Boolean(name).pipe(Flag.withoutNegation, Flag.withDefault(false));
-
-const optStrFlag = (name: string) =>
-  Flag.String(name).pipe(Flag.withSchema(S.NonEmptyString), Flag.optional);
-
-const reqStrFlag = (name: string) =>
-  Flag.String(name).pipe(Flag.withSchema(S.NonEmptyString));
-
-const optVal = Option.getOrUndefined;
-
-const usageForPath = (commandPath: ReadonlyArray<string>): string => {
-  if (A.contains(commandPath, "trace-diff")) return TRACE_DIFF_USAGE;
-  if (A.contains(commandPath, "trace-audit")) return TRACE_AUDIT_USAGE;
-  return USAGE;
-};
-
-const formatCliError = (err: CliError.CliError): string => {
-  if (err._tag === "ShowHelp") {
-    const doc = usageForPath(err.commandPath);
-    if (err.errors.length === 0) return `Missing subcommand\n${doc}`;
-    const detail = A.join(
-      A.map(err.errors, (e) => e.message),
-      "; "
-    );
-    return `${detail}\n${doc}`;
-  }
-  return err.message;
-};
-
-const makeRealizeCommand = (setResult: (result: CliResult) => void) => {
-  const auditCmd = Command.make(
+const auditCmd = (set: SetRes) =>
+  Command.make(
     "audit",
     {
+      ...crateFlags,
       crateDir: Argument.String("crateDir").pipe(Argument.optional),
-      trimWorkspace: boolFlag("trim-workspace"),
-      excludeCfgTest: boolFlag("exclude-cfg-test"),
-      json: boolFlag("json"),
-      markdown: boolFlag("markdown"),
-      gate: boolFlag("gate"),
-      allowExternal: boolFlag("allow-external"),
-      config: optStrFlag("config"),
-      cwd: optStrFlag("cwd"),
+      allowExternal: bFlag("allow-external"),
     },
     (cfg) =>
       E.gen(function* () {
-        if (cfg.json && cfg.markdown)
-          return yield* fail("usage", "Use only one of --json and --markdown");
-        const cwd = path.resolve(optVal(cfg.cwd) ?? ".");
-        const config = yield* loadConfig(cwd, optVal(cfg.config));
+        yield* chkFmt(cfg);
+        const cwd = path.resolve(ov(cfg.cwd) ?? ".");
+        const config = yield* loadCfg(cwd, ov(cfg.config));
         const gate = cfg.gate || config?.mode === "gate";
-        const mode: C.ProofseamMode = gate ? "gate" : "advisory";
-        const entries = config?.realize?.crates ?? [];
-        const entryFor = (dir: string) => {
-          const key = norm(path.relative(cwd, path.resolve(cwd, dir)));
-          return Option.getOrUndefined(
-            A.findFirst(entries, (e) => norm(e.path) === key)
-          );
-        };
-        const dirArg = optVal(cfg.crateDir);
-        const targets =
-          dirArg === undefined
-            ? A.map(entries, (e) => ({
-                dir: e.path,
-                entry: e,
-                external: false,
-              }))
+        const es = config?.realize?.crates ?? [];
+        const dArg = ov(cfg.crateDir);
+        const tgts =
+          dArg === undefined
+            ? A.map(es, (e) => ({ dir: e.path, entry: e, ext: false }))
             : [
                 {
-                  dir: dirArg,
-                  entry: entryFor(dirArg),
-                  external: cfg.allowExternal,
+                  dir: dArg,
+                  entry: ov(
+                    A.findFirst(
+                      es,
+                      (e) =>
+                        norm(e.path) ===
+                        norm(path.relative(cwd, path.resolve(cwd, dArg)))
+                    )
+                  ),
+                  ext: cfg.allowExternal,
                 },
               ];
-        if (targets.length === 0)
+        if (tgts.length === 0)
           return yield* fail(
             "usage",
             "audit needs CRATE_DIR or realize.crates in proofseam.json"
           );
         const crates = yield* E.forEach(
-          targets,
+          tgts,
           (t) =>
             auditRustCrate({
               cwd,
@@ -477,235 +453,210 @@ const makeRealizeCommand = (setResult: (result: CliResult) => void) => {
               excludeCfgTest:
                 cfg.excludeCfgTest || t.entry?.excludeCfgTest === true,
               maxFileBytes: t.entry?.maxFileBytes,
-              allowExternal: t.external,
+              allowExternal: t.ext,
             }).pipe(E.mapError((e) => fail("audit", e.message))),
           { concurrency: 1 }
         );
         const ok = A.every(crates, (c) => c.verdict === "pass");
-        const summary: CrateAuditSummary = {
+        const s: CrateAuditSummary = {
           tool: "proofseam-realize",
           command: "audit",
-          mode,
+          mode: gate ? "gate" : "advisory",
           ok,
           blocking: gate && !ok,
           crates,
         };
-        const output = yield* render(
-          summary,
+        const output = yield* fmt(
+          s,
           cfg.json,
           cfg.markdown,
           encAudit,
-          auditMarkdown,
-          auditText
+          auditMd,
+          auditTxt
         );
-        setResult({
-          output,
-          exitCode: summary.blocking ? 2 : 0,
-          audit: summary,
-        });
+        set({ output, exitCode: s.blocking ? 2 : 0, audit: s });
       })
   );
 
-  const verifyCmd = Command.make(
+const verifyCmd = (set: SetRes) =>
+  Command.make(
     "verify",
     {
+      ...crateFlags,
       workspace: Argument.String("workspace"),
-      request: reqStrFlag("request"),
-      trimWorkspace: boolFlag("trim-workspace"),
-      excludeCfgTest: boolFlag("exclude-cfg-test"),
-      json: boolFlag("json"),
-      markdown: boolFlag("markdown"),
-      gate: boolFlag("gate"),
-      config: optStrFlag("config"),
-      cwd: optStrFlag("cwd"),
+      request: rFlag("request"),
     },
     (cfg) =>
       E.gen(function* () {
-        if (cfg.json && cfg.markdown)
-          return yield* fail("usage", "Use only one of --json and --markdown");
-        const cwd = path.resolve(optVal(cfg.cwd) ?? ".");
-        const config = yield* loadConfig(cwd, optVal(cfg.config));
+        yield* chkFmt(cfg);
+        const cwd = path.resolve(ov(cfg.cwd) ?? ".");
+        const config = yield* loadCfg(cwd, ov(cfg.config));
         const gate = cfg.gate || config?.mode === "gate";
-        const mode: C.ProofseamMode = gate ? "gate" : "advisory";
         const rawReq = yield* readText(
           path.resolve(cwd, cfg.request),
           "Request"
         );
         const req = decJson(rawReq);
-        if (Result.isFailure(req))
+        if (Res.isFailure(req))
           return yield* fail("usage", `Request is not JSON: ${cfg.request}`);
-        const request = withFlags(
-          req.success,
-          cfg.trimWorkspace,
-          cfg.excludeCfgTest
-        );
         const raw0 = yield* runCrateRustRealization({
           workspaceRoot: path.resolve(cwd, cfg.workspace),
-          request,
+          request: withFlags(
+            req.success,
+            cfg.trimWorkspace,
+            cfg.excludeCfgTest
+          ),
         });
         const outcome = yield* decVerify(raw0).pipe(
           E.mapError((e) => fail("encode", String(e)))
         );
         const ok = outcome._tag === "Verified";
-        const summary: CrateVerifySummary = {
+        const s: CrateVerifySummary = {
           tool: "proofseam-realize",
           command: "verify",
-          mode,
+          mode: gate ? "gate" : "advisory",
           ok,
           blocking: gate && !ok,
           workspace: cfg.workspace,
           outcome,
         };
-        const output = yield* render(
-          summary,
+        const output = yield* fmt(
+          s,
           cfg.json,
           cfg.markdown,
           encVerify,
-          verifyMarkdown,
-          verifyText
+          verifyMd,
+          verifyTxt
         );
-        setResult({
-          output,
-          exitCode: summary.blocking ? 2 : 0,
-          verify: summary,
-        });
+        set({ output, exitCode: s.blocking ? 2 : 0, verify: s });
       })
   );
 
-  const traceDiffCmd = Command.make(
+const traceDiffCmd = (set: SetRes) =>
+  Command.make(
     "trace-diff",
     {
-      refTrace: optStrFlag("ref-trace"),
-      portTrace: optStrFlag("port-trace"),
-      refCmd: optStrFlag("ref-cmd"),
-      portCmd: optStrFlag("port-cmd"),
-      seam: optStrFlag("seam"),
-      refEntry: optStrFlag("ref-entry"),
-      portEntry: optStrFlag("port-entry"),
-      negativeControl: optStrFlag("negative-control"),
-      negativeControlTrace: optStrFlag("negative-control-trace"),
-      negativeControlCmd: optStrFlag("negative-control-cmd"),
-      negativeControlEntry: optStrFlag("negative-control-entry"),
-      tolerance: optStrFlag("tolerance"),
-      fieldTolerance: optStrFlag("field-tolerance"),
-      minTicks: optStrFlag("min-ticks"),
-      maxTicks: optStrFlag("max-ticks"),
-      seed: optStrFlag("seed"),
-      timeoutMs: optStrFlag("timeout-ms"),
-      outReceipt: optStrFlag("out-receipt"),
-      outVector: optStrFlag("out-vector"),
-      cwd: optStrFlag("cwd"),
-      float32: boolFlag("float32"),
-      json: boolFlag("json"),
-      markdown: boolFlag("markdown"),
+      ...outFlags,
+      refTrace: oFlag("ref-trace"),
+      portTrace: oFlag("port-trace"),
+      refCmd: oFlag("ref-cmd"),
+      portCmd: oFlag("port-cmd"),
+      seam: oFlag("seam"),
+      refEntry: oFlag("ref-entry"),
+      portEntry: oFlag("port-entry"),
+      negativeControl: oFlag("negative-control"),
+      negativeControlTrace: oFlag("negative-control-trace"),
+      negativeControlCmd: oFlag("negative-control-cmd"),
+      negativeControlEntry: oFlag("negative-control-entry"),
+      tolerance: oFlag("tolerance"),
+      fieldTolerance: oFlag("field-tolerance"),
+      minTicks: oFlag("min-ticks"),
+      maxTicks: oFlag("max-ticks"),
+      seed: oFlag("seed"),
+      timeoutMs: oFlag("timeout-ms"),
+      outReceipt: oFlag("out-receipt"),
+      outVector: oFlag("out-vector"),
+      float32: bFlag("float32"),
     },
     (cfg) =>
       E.gen(function* () {
-        if (cfg.json && cfg.markdown)
-          return yield* fail("usage", "Use only one of --json and --markdown");
-        const usage = (r: Result.Result<number | undefined, string>) =>
-          Result.isFailure(r) ? fail("usage", r.failure) : E.succeed(r.success);
-        const minTicks = yield* usage(
-          intOption(optVal(cfg.minTicks), "--min-ticks", 1)
+        yield* chkFmt(cfg);
+        const minTicks = yield* useRes(
+          intOpt(ov(cfg.minTicks), "--min-ticks", 1)
         );
-        const maxTicks = yield* usage(
-          intOption(optVal(cfg.maxTicks), "--max-ticks", 1)
+        const maxTicks = yield* useRes(
+          intOpt(ov(cfg.maxTicks), "--max-ticks", 1)
         );
-        const timeoutMs = yield* usage(
-          intOption(optVal(cfg.timeoutMs), "--timeout-ms", 1)
+        const timeoutMs = yield* useRes(
+          intOpt(ov(cfg.timeoutMs), "--timeout-ms", 1)
         );
-        const tolerance = parseTolerance(
-          optVal(cfg.tolerance) ?? "exact",
-          cfg.float32,
-          optVal(cfg.fieldTolerance)
+        const tol = yield* useRes(
+          parseTol(
+            ov(cfg.tolerance) ?? "exact",
+            cfg.float32,
+            ov(cfg.fieldTolerance)
+          )
         );
-        if (Result.isFailure(tolerance))
-          return yield* fail("usage", tolerance.failure);
-        const seamId = optVal(cfg.seam) ?? "default";
-        const seed = optVal(cfg.seed);
-        const cwd = path.resolve(optVal(cfg.cwd) ?? ".");
-        const side = (key: "ref" | "port", label: string) => {
-          const trace = optVal(key === "ref" ? cfg.refTrace : cfg.portTrace);
-          const command = optVal(key === "ref" ? cfg.refCmd : cfg.portCmd);
-          const entry = optVal(key === "ref" ? cfg.refEntry : cfg.portEntry);
-          if ((trace === undefined) === (command === undefined))
+        const [seamId, seed, cwd] = [
+          ov(cfg.seam) ?? "default",
+          ov(cfg.seed),
+          path.resolve(ov(cfg.cwd) ?? "."),
+        ];
+        const runSide = (
+          tr: string | undefined,
+          cmd: string | undefined,
+          entry: string | undefined,
+          label: string
+        ) =>
+          tr !== undefined
+            ? fileSide(cwd, tr, entry, label)
+            : runTraceCommand({
+                cwd,
+                command: cmd ?? "",
+                entry,
+                label,
+                seed,
+                maxTicks,
+                timeoutMs,
+              }).pipe(E.mapError((e) => fail("trace", e.message)));
+        const reqSide = (k: "ref" | "port", label: string) => {
+          const [tr, cmd, ent] =
+            k === "ref"
+              ? [ov(cfg.refTrace), ov(cfg.refCmd), ov(cfg.refEntry)]
+              : [ov(cfg.portTrace), ov(cfg.portCmd), ov(cfg.portEntry)];
+          if ((tr === undefined) === (cmd === undefined))
             return fail(
               "usage",
-              `Use exactly one of --${key}-trace and --${key}-cmd`
+              `Use exactly one of --${k}-trace and --${k}-cmd`
             );
-          if (trace !== undefined)
-            return traceFileSide(cwd, trace, entry, label);
-          return runTraceCommand({
-            cwd,
-            command: command ?? "",
-            entry,
-            label,
-            seed,
-            maxTicks,
-            timeoutMs,
-          }).pipe(E.mapError((e) => fail("trace", e.message)));
+          return runSide(tr, cmd, ent, label);
         };
-        const negTrace =
-          optVal(cfg.negativeControl) ?? optVal(cfg.negativeControlTrace);
-        const negCmd = optVal(cfg.negativeControlCmd);
-        const negEntry = optVal(cfg.negativeControlEntry);
-        if (negTrace !== undefined && negCmd !== undefined)
+        const [nT, nC, nE] = [
+          ov(cfg.negativeControl) ?? ov(cfg.negativeControlTrace),
+          ov(cfg.negativeControlCmd),
+          ov(cfg.negativeControlEntry),
+        ];
+        if (nT !== undefined && nC !== undefined)
           return yield* fail("usage", "Use one negative control source");
         const [ref, port] = yield* E.all(
-          [side("ref", "reference"), side("port", "port")],
+          [reqSide("ref", "reference"), reqSide("port", "port")],
           { concurrency: 2 }
         );
-        let negative: TraceSideSteps | undefined;
-        if (negTrace !== undefined)
-          negative = yield* traceFileSide(
-            cwd,
-            negTrace,
-            negEntry,
-            "negative control"
-          );
-        else if (negCmd !== undefined)
-          negative = yield* runTraceCommand({
-            cwd,
-            command: negCmd,
-            entry: negEntry,
-            label: "negative control",
-            seed,
-            maxTicks,
-            timeoutMs,
-          }).pipe(E.mapError((e) => fail("trace", e.message)));
+        const neg =
+          nT !== undefined || nC !== undefined
+            ? yield* runSide(nT, nC, nE, "negative control")
+            : undefined;
         const { receipt, vector } = diffTraceDetailed(ref.steps, port.steps, {
           seamId,
           reference: ref.entry,
           port: port.entry,
-          tolerance: tolerance.success,
+          tolerance: tol,
           ...(minTicks === undefined ? {} : { expectedMinTicks: minTicks }),
           ...(maxTicks === undefined ? {} : { maxTicks }),
           ...(seed === undefined ? {} : { seed }),
-          negativeControl:
-            negative === undefined
-              ? undefined
-              : { portSteps: negative.steps, port: negative.entry },
+          negativeControl: neg
+            ? { portSteps: neg.steps, port: neg.entry }
+            : undefined,
         });
-        const outReceipt = optVal(cfg.outReceipt);
-        if (outReceipt !== undefined)
+        const [outR, outV] = [ov(cfg.outReceipt), ov(cfg.outVector)];
+        if (outR !== undefined)
           yield* writeOut(
-            path.resolve(cwd, outReceipt),
+            path.resolve(cwd, outR),
             `${C.encodeTraceJson(receipt)}\n`
           );
-        const outVector = optVal(cfg.outVector);
-        if (outVector !== undefined && vector !== null)
+        if (outV !== undefined && vector)
           yield* writeOut(
-            path.resolve(cwd, outVector),
+            path.resolve(cwd, outV),
             `${C.encodeTraceJson(vector)}\n`
           );
-        const output = renderTrace(
+        const output = fmtT(
           receipt,
           cfg.json,
           cfg.markdown,
           formatTraceDiffMarkdown,
           formatTraceDiffText
         );
-        setResult({
+        set({
           output,
           exitCode: receipt.verdict === "equivalent" ? 0 : 1,
           traceDiff: receipt,
@@ -713,72 +664,61 @@ const makeRealizeCommand = (setResult: (result: CliResult) => void) => {
       })
   );
 
-  const traceAuditCmd = Command.make(
+const traceAuditCmd = (set: SetRes) =>
+  Command.make(
     "trace-audit",
     {
+      ...outFlags,
       receipts: Argument.String("receipts").pipe(Argument.variadic()),
-      manifest: reqStrFlag("manifest"),
-      cwd: optStrFlag("cwd"),
-      json: boolFlag("json"),
-      markdown: boolFlag("markdown"),
+      manifest: rFlag("manifest"),
     },
     (cfg) =>
       E.gen(function* () {
-        if (cfg.json && cfg.markdown)
-          return yield* fail("usage", "Use only one of --json and --markdown");
-        const cwd = path.resolve(optVal(cfg.cwd) ?? ".");
-        const raw = yield* readJsonFile(
+        yield* chkFmt(cfg);
+        const cwd = path.resolve(ov(cfg.cwd) ?? ".");
+        const text = yield* readText(
           path.resolve(cwd, cfg.manifest),
           "Manifest"
         );
-        const manifest = Result.flatMap(raw, (m) =>
-          Result.mapError(C.decodeTraceSeamManifest(m), (e) => e.message)
+        const man = Res.flatMap(C.decodeTraceJson(text), (m) =>
+          Res.mapError(C.decodeTraceSeamManifest(m), (e) => e.message)
         );
-        if (Result.isFailure(manifest))
+        if (Res.isFailure(man))
           return yield* fail(
             "config",
-            `Invalid trace seam manifest ${cfg.manifest}: ${manifest.failure}`
+            `Invalid trace seam manifest ${cfg.manifest}: ${man.failure}`
           );
         const receipts = yield* E.forEach(
           cfg.receipts,
           (p) =>
-            readJsonFile(path.resolve(cwd, p), "Receipt").pipe(
-              E.map((r) => (Result.isSuccess(r) ? r.success : null))
+            readText(path.resolve(cwd, p), "Receipt").pipe(
+              E.map((t) => Res.getOrElse(C.decodeTraceJson(t), () => null))
             ),
           { concurrency: 1 }
         );
         const live = new Map<string, string>();
-        for (const seam of manifest.success.seams)
-          for (const entry of [seam.referenceEntrypoint, seam.portEntrypoint]) {
-            const digest = hashEntrypointFile(cwd, entry);
-            if (Option.isSome(digest)) live.set(entry, digest.value);
+        for (const s of man.success.seams)
+          for (const ent of [s.referenceEntrypoint, s.portEntrypoint]) {
+            const d = hashEntrypointFile(cwd, ent);
+            if (O.isSome(d)) live.set(ent, d.value);
           }
         const report = auditTraceSeamCoverage(
-          manifest.success.seams,
+          man.success.seams,
           receipts,
           live
         );
-        const output = renderTrace(
+        const output = fmtT(
           report,
           cfg.json,
           cfg.markdown,
           formatTraceAuditMarkdown,
           formatTraceAuditText
         );
-        setResult({
-          output,
-          exitCode: report.ok ? 0 : 1,
-          traceAudit: report,
-        });
+        set({ output, exitCode: report.ok ? 0 : 1, traceAudit: report });
       })
   );
 
-  return Command.make("proofseam-realize").pipe(
-    Command.withSubcommands([auditCmd, verifyCmd, traceDiffCmd, traceAuditCmd])
-  );
-};
-
-const CLI_CONTEXT = E.runSync(
+const CLI_CTX = E.runSync(
   Layer.buildWithScope(NodeServices.layer, Scope.makeUnsafe())
 );
 
@@ -787,33 +727,35 @@ export const runCli = E.fn("Realize.runCli")(function* (
 ): E.fn.Return<CliResult, RealizeCliError> {
   let result: CliResult | undefined;
   let helpPath: ReadonlyArray<string> | undefined;
-  let versionRequested: string | undefined;
-  const cmd = makeRealizeCommand((r) => {
-    result = r;
-  });
+  let ver: string | undefined;
+  const set: SetRes = (r) => (result = r);
+  const cmd = Command.make("proofseam-realize").pipe(
+    Command.withSubcommands([
+      auditCmd(set),
+      verifyCmd(set),
+      traceDiffCmd(set),
+      traceAuditCmd(set),
+    ])
+  );
   const presenter = CliOutput.Presenter.of({
-    present: (event) =>
+    present: (ev) =>
       E.sync(() => {
-        if (event._tag === "Help" && event.reason === "Requested") {
-          helpPath = event.commandPath;
-        } else if (event._tag === "Version") {
-          versionRequested = event.version;
-        }
+        if (ev._tag === "Help" && ev.reason === "Requested")
+          helpPath = ev.commandPath;
+        else if (ev._tag === "Version") ver = ev.version;
       }),
   });
   yield* Command.runWith(cmd, { version: "1.0.0", renderErrors: false })(
     av
   ).pipe(
     E.provideService(CliOutput.Presenter, presenter),
-    E.provideContext(CLI_CONTEXT),
-    E.mapError((err) =>
-      CliError.isCliError(err) ? fail("usage", formatCliError(err)) : err
+    E.provideContext(CLI_CTX),
+    E.mapError((e) =>
+      CliError.isCliError(e) ? fail("usage", fmtCliErr(e)) : e
     )
   );
-  if (result !== undefined) return result;
-  if (versionRequested !== undefined)
-    return { output: versionRequested, exitCode: 0 };
-  if (helpPath !== undefined)
-    return { output: usageForPath(helpPath), exitCode: 0 };
+  if (result) return result;
+  if (ver !== undefined) return { output: ver, exitCode: 0 };
+  if (helpPath) return { output: usageFor(helpPath), exitCode: 0 };
   return yield* fail("usage", `Missing subcommand\n${USAGE}`);
 });
