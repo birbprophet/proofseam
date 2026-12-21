@@ -9,22 +9,19 @@ import { GateReport } from "@proofseam/cli";
 import * as C from "@proofseam/contract";
 import * as S from "effect/Schema";
 
-const gate = (input: S.Json, code: number, env = process.env) => {
-  const run = spawnSync(
-    "bun",
-    [
-      join(import.meta.dirname, "../src/cli.ts"),
-      "gate",
-      "stateful-drift",
-      "--json",
-    ],
-    {
-      input: C.canonicalJson(input),
-      encoding: "utf8",
-      timeout: 60000,
-      env,
-    }
-  );
+const runGate = (
+  command: string,
+  args: ReadonlyArray<string>,
+  input: S.Json,
+  code: number,
+  env: NodeJS.ProcessEnv
+) => {
+  const run = spawnSync(command, args, {
+    input: C.canonicalJson(input),
+    encoding: "utf8",
+    timeout: 60000,
+    env,
+  });
   expect(run.status, run.stdout + run.stderr).toBe(code);
   const report = S.decodeSync(S.fromJsonString(GateReport))(run.stdout);
   expect(report).toMatchObject({
@@ -39,6 +36,9 @@ const gate = (input: S.Json, code: number, env = process.env) => {
   ).toBe(false);
   return verdict;
 };
+const cli = join(import.meta.dirname, "../src/cli.ts");
+const gate = (input: S.Json, code: number, env = process.env) =>
+  runGate("bun", [cli, "gate", "stateful-drift", "--json"], input, code, env);
 const count = { min: 0, max: 1_000_000 };
 const base = { count, kind: ["a", "b"] };
 const record = { kind: "migration", seamId: "record", base, head: base };
@@ -242,6 +242,56 @@ console.log(JSON.stringify(out));
     expect(run.status, run.stdout + run.stderr).toBe(0);
     const verdict = S.decodeSync(S.fromJsonString(C.GateVerdict))(run.stdout);
     expect(verdict.verdict).toBe("PASS_SEALED");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+it("solves under Node with no bun on PATH", () => {
+  const repo = fileURLToPath(new URL("../../..", import.meta.url));
+  const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "ps-node-")));
+  try {
+    const loader = join(root, "loader.mjs");
+    fs.writeFileSync(
+      loader,
+      `import { registerHooks } from "node:module";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+const packages = ${JSON.stringify(join(repo, "packages"))};
+const names = ["contract", "verifier", "realize", "witness", "cli"];
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    for (const name of names) {
+      if (specifier === "@proofseam/" + name)
+        return { url: pathToFileURL(join(packages, name, "src", "index.ts")).href, shortCircuit: true };
+      const prefix = "@proofseam/" + name + "/";
+      if (specifier.startsWith(prefix)) {
+        const rest = specifier.slice(prefix.length);
+        return { url: pathToFileURL(join(packages, name, "src", rest.endsWith(".ts") ? rest : rest + ".ts")).href, shortCircuit: true };
+      }
+    }
+    return nextResolve(specifier, context);
+  },
+});`
+    );
+    const bin = join(root, "bin");
+    fs.mkdirSync(bin);
+    const node = process.execPath;
+    fs.symlinkSync(node, join(bin, "node"));
+    const env = { ...process.env, PATH: bin };
+    const run = (input: S.Json, code: number) =>
+      runGate(
+        node,
+        ["--import", loader, cli, "gate", "stateful-drift", "--json"],
+        input,
+        code,
+        env
+      );
+    expect(run({ ...record, offset: { count: 1 } }, 2)).toMatchObject({
+      verdict: "IMPL_VIOLATION",
+    });
+    expect(run({ ...record, head: { count } }, 3)).toMatchObject({
+      verdict: "BOUNDARY_CHANGE",
+    });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
