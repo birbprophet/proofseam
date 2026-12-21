@@ -1,102 +1,57 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-
-import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as VA from "@proofseam/core/verifier/verdict-axioms";
 import * as Arr from "effect/Array";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
-const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
-const DW = process.platform === "darwin";
-const LIN = process.platform === "linux";
-const REQ_SB =
-  DW ||
-  (LIN &&
-    (process.env.CI === "true" ||
-      process.env.PROOFSEAM_REQUIRE_SANDBOX === "1"));
-const LIVE_MODE: V.SandboxMode = REQ_SB ? "strict" : "auto";
+import {
+  LEAN_DIR,
+  LIVE_MODE,
+  NS,
+  okResult,
+  okVal,
+  ROOT,
+  vh,
+} from "./verifier-harness.ts";
 
-const okResult = <A, E>(r: Result.Result<A, E>): A =>
-  Result.isSuccess(r) ? r.success : assert.fail(String(r.failure));
-
-const failCode = <A>(
-  r: Result.Result<A, VA.VerdictAxiomsError>,
-  code: VA.VerdictAxiomsErrorCode
-) => {
-  if (Result.isSuccess(r)) assert.fail(`expected failure ${code}`);
-  assert.strictEqual(r.failure.code, code, r.failure.message);
-};
-
-const okExit = <A>(e: Exit.Exit<A, unknown>): A =>
-  Exit.isSuccess(e) ? e.value : assert.fail(String(Cause.squash(e.cause)));
-
+const { strictEqual } = assert;
+const eq = strictEqual;
 const build = (
   targets: ReadonlyArray<string>,
   entries: ReadonlyArray<VA.VerdictAxiomEntry>
 ) => okResult(VA.buildVerdictAxiomsLedger({ targets, entries }));
-
-const auditLive = (
-  projectDir: string,
-  workspaceDir: string,
-  moduleName: string,
-  sourcePath: string,
-  ov: Partial<V.Lean4VerifierConfig> = {}
-) => {
-  const layer = V.makeLean4VerifierLayer({
-    projectDir,
-    workspaceDir,
-    sandboxMode: LIVE_MODE,
-    ...ov,
-  }).pipe(Layer.provide(NodeServices.layer));
-  const eff = Effect.flatMap(V.VerifierBackend, (backend) =>
-    backend.auditModule({ moduleName, specHash: "unpinned", sourcePath })
-  );
-  return Effect.exit(eff.pipe(Effect.provide(layer)));
-};
+const ent = (
+  target: string,
+  kind: VA.VerdictAxiomEntry["kind"],
+  name: string
+): VA.VerdictAxiomEntry => ({ target, kind, name });
+const ax = (name: string, target = "ps.a") => ent(target, "axiom", name);
+const app = (
+  target: string,
+  kind: VA.VerdictAxiomEntry["kind"],
+  name: string,
+  approvedBy = "owner",
+  reason = "must reject"
+): VA.VerdictAxiomApproval => ({ target, kind, name, approvedBy, reason });
+const [ML, IE, NC] = [
+  "malformed-ledger",
+  "invalid-entry",
+  "non-canonical-ledger",
+] as const;
 
 describe("verdict-axioms canonical ledger", () => {
   it("serializes identically across reordered and duplicated inputs", () => {
-    const e1: VA.VerdictAxiomEntry = {
-      target: "proofseam.b",
-      kind: "trust-boundary",
-      name: "sandbox:none",
-    };
-    const e2: VA.VerdictAxiomEntry = {
-      target: "proofseam.a",
-      kind: "axiom",
-      name: "propext",
-    };
-    const e3: VA.VerdictAxiomEntry = {
-      target: "proofseam.a",
-      kind: "axiom",
-      name: "Classical.choice",
-    };
-    const e4: VA.VerdictAxiomEntry = {
-      target: "proofseam.a",
-      kind: "extern",
-      name: "c_hash",
-    };
-    const e5: VA.VerdictAxiomEntry = {
-      target: "proofseam.a",
-      kind: "ffi",
-      name: "libcrypto:sha256",
-    };
-    const e6: VA.VerdictAxiomEntry = {
-      target: "proofseam.a",
-      kind: "opaque",
-      name: "hiddenImpl",
-    };
-
+    const [e1, e2, e3, e4, e5, e6] = [
+      ent("proofseam.b", "trust-boundary", "sandbox:none"),
+      ax("propext", "proofseam.a"),
+      ax("Classical.choice", "proofseam.a"),
+      ent("proofseam.a", "extern", "c_hash"),
+      ent("proofseam.a", "ffi", "libcrypto:sha256"),
+      ent("proofseam.a", "opaque", "hiddenImpl"),
+    ];
     const first = build(
       ["proofseam.z", "proofseam.a", "proofseam.b"],
       [e1, e2, e3, e4, e5, e6]
@@ -105,502 +60,287 @@ describe("verdict-axioms canonical ledger", () => {
       ["proofseam.b", "proofseam.z", "proofseam.a", "proofseam.b"],
       [e6, e2, e5, e1, e3, e2, e4, e6]
     );
-    const implicitTargets = build(["proofseam.z"], [e3, e6, e4, e1, e5, e2]);
-
     assert.deepStrictEqual(reordered, first);
-    assert.deepStrictEqual(implicitTargets, first);
-    assert.strictEqual(
-      VA.formatVerdictAxioms(reordered),
-      VA.formatVerdictAxioms(first)
+    assert.deepStrictEqual(
+      build(["proofseam.z"], [e3, e6, e4, e1, e5, e2]),
+      first
     );
-    assert.strictEqual(
-      VA.formatVerdictAxiomsJson(reordered),
-      VA.formatVerdictAxiomsJson(first)
-    );
-
-    const text = VA.formatVerdictAxioms(first);
-    const json = VA.formatVerdictAxiomsJson(first);
+    const [text, json] = [
+      VA.formatVerdictAxioms(first),
+      VA.formatVerdictAxiomsJson(first),
+    ];
+    eq(VA.formatVerdictAxioms(reordered), text);
+    eq(VA.formatVerdictAxiomsJson(reordered), json);
     assert.deepStrictEqual(okResult(VA.parseVerdictAxioms(text)), first);
     assert.deepStrictEqual(okResult(VA.parseVerdictAxiomsJson(json)), first);
-    assert.strictEqual(
+    eq(
       text,
-      `${Arr.join(
-        [
-          "verdict-axioms/1",
-          "target\tproofseam.a",
-          "target\tproofseam.b",
-          "target\tproofseam.z",
-          "entry\tproofseam.a\taxiom\tClassical.choice",
-          "entry\tproofseam.a\taxiom\tpropext",
-          "entry\tproofseam.a\textern\tc_hash",
-          "entry\tproofseam.a\tffi\tlibcrypto:sha256",
-          "entry\tproofseam.a\topaque\thiddenImpl",
-          "entry\tproofseam.b\ttrust-boundary\tsandbox:none",
-          `digest\t${first.ledgerDigest}`,
-        ],
-        "\n"
-      )}\n`
+      `verdict-axioms/1\ntarget\tproofseam.a\ntarget\tproofseam.b\ntarget\tproofseam.z\nentry\tproofseam.a\taxiom\tClassical.choice\nentry\tproofseam.a\taxiom\tpropext\nentry\tproofseam.a\textern\tc_hash\nentry\tproofseam.a\tffi\tlibcrypto:sha256\nentry\tproofseam.a\topaque\thiddenImpl\nentry\tproofseam.b\ttrust-boundary\tsandbox:none\ndigest\t${first.ledgerDigest}\n`
     );
   });
 
   it("supports an axiom-free ledger with declared checked targets", () => {
     const ledger = build(["proofseam.clean"], []);
-    const text = VA.formatVerdictAxioms(ledger);
-    const json = VA.formatVerdictAxiomsJson(ledger);
-    assert.deepStrictEqual(okResult(VA.parseVerdictAxioms(text)), ledger);
-    assert.deepStrictEqual(okResult(VA.parseVerdictAxiomsJson(json)), ledger);
+    assert.deepStrictEqual(
+      okResult(VA.parseVerdictAxioms(VA.formatVerdictAxioms(ledger))),
+      ledger
+    );
+    assert.deepStrictEqual(
+      okResult(VA.parseVerdictAxiomsJson(VA.formatVerdictAxiomsJson(ledger))),
+      ledger
+    );
   });
 
   it("passes identical and strictly shrinking ledgers", () => {
     const base = build(
       ["ps.a", "ps.b"],
       [
-        { target: "ps.a", kind: "axiom", name: "Classical.choice" },
-        { target: "ps.a", kind: "axiom", name: "propext" },
-        { target: "ps.a", kind: "extern", name: "c_fast" },
-        { target: "ps.b", kind: "axiom", name: "Quot.sound" },
+        ax("Classical.choice"),
+        ax("propext"),
+        ent("ps.a", "extern", "c_fast"),
+        ax("Quot.sound", "ps.b"),
       ]
     );
-    const sameDiff = VA.diffVerdictAxioms({
+    const same = VA.diffVerdictAxioms({
       base: VA.formatVerdictAxioms(base),
       head: VA.formatVerdictAxiomsJson(base),
     });
-    assert.isTrue(sameDiff.ok);
-    assert.deepStrictEqual(sameDiff.added, []);
-    assert.deepStrictEqual(sameDiff.removed, []);
-    assert.match(VA.formatVerdictAxiomsDiff(sameDiff), /^PASS verdict-axioms/u);
-
-    const shrunk = build(
-      ["ps.a", "ps.c"],
-      [{ target: "ps.a", kind: "axiom", name: "propext" }]
-    );
-    const shrunkDiff = VA.diffVerdictAxioms({ base, head: shrunk });
-    assert.isTrue(shrunkDiff.ok);
-    assert.strictEqual(shrunkDiff.removed.length, 3);
-    assert.deepStrictEqual(shrunkDiff.addedTargets, ["ps.c"]);
-    assert.deepStrictEqual(shrunkDiff.removedTargets, ["ps.b"]);
-    assert.match(VA.formatVerdictAxiomsDiff(shrunkDiff), /removed:/u);
+    assert.isTrue(same.ok);
+    assert.deepStrictEqual(same.added, []);
+    assert.deepStrictEqual(same.removed, []);
+    assert.match(VA.formatVerdictAxiomsDiff(same), /^PASS verdict-axioms/u);
+    const shrunk = VA.diffVerdictAxioms({
+      base,
+      head: build(["ps.a", "ps.c"], [ax("propext")]),
+    });
+    assert.isTrue(shrunk.ok);
+    eq(shrunk.removed.length, 3);
+    assert.deepStrictEqual(shrunk.addedTargets, ["ps.c"]);
+    assert.deepStrictEqual(shrunk.removedTargets, ["ps.b"]);
+    assert.match(VA.formatVerdictAxiomsDiff(shrunk), /removed:/u);
   });
 
-  it("fails closed on newly introduced axioms, extern, ffi, opaque, and trust-boundary entries", () => {
-    const base = build(
-      ["ps.a"],
-      [{ target: "ps.a", kind: "axiom", name: "propext" }]
-    );
-    const additions: ReadonlyArray<VA.VerdictAxiomEntry> = [
-      { target: "ps.a", kind: "axiom", name: "Classical.choice" },
-      { target: "ps.a", kind: "axiom", name: "CustomAx" },
-      { target: "ps.b", kind: "axiom", name: "propext" },
-      { target: "ps.a", kind: "extern", name: "c_mul" },
-      { target: "ps.a", kind: "ffi", name: "libfoo:bar" },
-      { target: "ps.a", kind: "opaque", name: "secret_fn" },
-      { target: "ps.a", kind: "trust-boundary", name: "sandbox:none" },
-    ];
-    for (const added of additions) {
-      const head = build(["ps.a"], [...base.entries, added]);
+  it("fails closed on newly introduced assumptions", () => {
+    const base = build(["ps.a"], [ax("propext")]);
+    for (const added of [
+      ax("Classical.choice"),
+      ax("CustomAx"),
+      ax("propext", "ps.b"),
+      ent("ps.a", "extern", "c_mul"),
+      ent("ps.a", "ffi", "libfoo:bar"),
+      ent("ps.a", "opaque", "secret_fn"),
+      ent("ps.a", "trust-boundary", "sandbox:none"),
+    ]) {
       const diff = VA.diffVerdictAxioms({
         base: VA.formatVerdictAxioms(base),
-        head: VA.formatVerdictAxioms(head),
+        head: VA.formatVerdictAxioms(build(["ps.a"], [...base.entries, added])),
       });
       assert.isFalse(diff.ok, `${added.target}:${added.kind}:${added.name}`);
       assert.deepStrictEqual(diff.unapproved, [added]);
-      assert.strictEqual(diff.findings[0]?.code, "new-assumption");
+      eq(diff.findings[0]?.code, "new-assumption");
       assert.match(VA.formatVerdictAxiomsDiff(diff), /^FAIL verdict-axioms/u);
     }
   });
 
-  it("accepts only exact typed approvals and blocks wildcard, mismatched, duplicate, and forbidden approvals", () => {
-    const base = build(
-      ["ps.a"],
-      [{ target: "ps.a", kind: "axiom", name: "propext" }]
-    );
-    const custom: VA.VerdictAxiomEntry = {
-      target: "ps.a",
-      kind: "axiom",
-      name: "CustomAx",
-    };
+  it("enforces exact typed approvals and blocks bad or duplicate approvals", () => {
+    const base = build(["ps.a"], [ax("propext")]);
+    const custom = ax("CustomAx");
     const head = build(["ps.a"], [...base.entries, custom]);
-
-    const approved = VA.diffVerdictAxioms({
+    const ok = VA.diffVerdictAxioms({
       base,
       head,
       approvals: [
-        {
-          target: "ps.a",
-          kind: "axiom",
-          name: "CustomAx",
-          approvedBy: "owner",
-          reason: "tracked migration exception",
-        },
+        app(
+          "ps.a",
+          "axiom",
+          "CustomAx",
+          "owner",
+          "tracked migration exception"
+        ),
       ],
     });
-    assert.isTrue(approved.ok);
-    assert.deepStrictEqual(approved.approved, [custom]);
-    assert.deepStrictEqual(approved.unapproved, []);
-    assert.match(VA.formatVerdictAxiomsDiff(approved), /approved:/u);
-
-    const wrongKind = VA.diffVerdictAxioms({
-      base,
-      head,
-      approvals: [
-        {
-          target: "ps.a",
-          kind: "extern",
-          name: "CustomAx",
-          approvedBy: "owner",
-          reason: "wrong kind",
-        },
+    assert.isTrue(ok.ok);
+    assert.deepStrictEqual(ok.approved, [custom]);
+    assert.deepStrictEqual(ok.unapproved, []);
+    assert.match(VA.formatVerdictAxiomsDiff(ok), /approved:/u);
+    for (const [m, code] of [
+      [
+        app("ps.a", "extern", "CustomAx", "owner", "wrong kind"),
+        "new-assumption",
       ],
-    });
-    assert.isFalse(wrongKind.ok);
-    assert.strictEqual(wrongKind.findings[0]?.code, "new-assumption");
-
-    const wrongTarget = VA.diffVerdictAxioms({
-      base,
-      head,
-      approvals: [
-        {
-          target: "ps.other",
-          kind: "axiom",
-          name: "CustomAx",
-          approvedBy: "owner",
-          reason: "wrong target",
-        },
+      [
+        app("ps.other", "axiom", "CustomAx", "owner", "wrong target"),
+        "new-assumption",
       ],
-    });
-    assert.isFalse(wrongTarget.ok);
-    assert.strictEqual(wrongTarget.findings[0]?.code, "new-assumption");
-
-    const badApprovals: ReadonlyArray<VA.VerdictAxiomApproval> = [
-      {
-        target: "*",
-        kind: "axiom",
-        name: "CustomAx",
-        approvedBy: "owner",
-        reason: "wildcard target",
-      },
-      {
-        target: "ps.*",
-        kind: "axiom",
-        name: "CustomAx",
-        approvedBy: "owner",
-        reason: "glob target",
-      },
-      {
-        target: "ps.a",
-        kind: "axiom",
-        name: "*",
-        approvedBy: "owner",
-        reason: "wildcard name",
-      },
-      {
-        target: "ps.a",
-        kind: "axiom",
-        name: "CustomAx",
-        approvedBy: "",
-        reason: "missing approver",
-      },
-      {
-        target: "ps.a",
-        kind: "axiom",
-        name: "CustomAx",
-        approvedBy: "owner",
-        reason: "",
-      },
-      {
-        target: "ps.a",
-        kind: "axiom",
-        name: "sorryAx",
-        approvedBy: "owner",
-        reason: "must reject",
-      },
-      {
-        target: "ps.a",
-        kind: "axiom",
-        name: "Lean.trustCompiler",
-        approvedBy: "owner",
-        reason: "must reject",
-      },
-      {
-        target: "ps.a",
-        kind: "axiom",
-        name: "Lean.ofReduceBool",
-        approvedBy: "owner",
-        reason: "must reject",
-      },
-      {
-        target: "ps.a",
-        kind: "axiom",
-        name: "Lean.ofReduceNat",
-        approvedBy: "owner",
-        reason: "must reject",
-      },
-      {
-        target: "ps.a",
-        kind: "axiom",
-        name: "Foo._native.bar",
-        approvedBy: "owner",
-        reason: "must reject",
-      },
-    ];
-    for (const approval of badApprovals) {
-      const res = VA.diffVerdictAxioms({
-        base,
-        head,
-        approvals: [approval],
-      });
+      [app("*", "axiom", "CustomAx"), "invalid-approval"],
+      [app("ps.*", "axiom", "CustomAx"), "invalid-approval"],
+      [app("ps.a", "axiom", "*"), "invalid-approval"],
+      [
+        app("ps.a", "axiom", "CustomAx", "", "missing approver"),
+        "invalid-approval",
+      ],
+      [app("ps.a", "axiom", "CustomAx", "owner", ""), "invalid-approval"],
+      [app("ps.a", "axiom", "sorryAx"), "invalid-approval"],
+      [app("ps.a", "axiom", "Lean.trustCompiler"), "invalid-approval"],
+      [app("ps.a", "axiom", "Lean.ofReduceBool"), "invalid-approval"],
+      [app("ps.a", "axiom", "Lean.ofReduceNat"), "invalid-approval"],
+      [app("ps.a", "axiom", "Foo._native.bar"), "invalid-approval"],
+    ] as const) {
+      const res = VA.diffVerdictAxioms({ base, head, approvals: [m] });
       assert.isFalse(res.ok);
-      assert.strictEqual(res.findings[0]?.code, "invalid-approval");
+      eq(res.findings[0]?.code, code);
     }
-
-    const dupApproval = VA.diffVerdictAxioms({
+    const dup = VA.diffVerdictAxioms({
       base,
       head,
       approvals: [
-        {
-          target: "ps.a",
-          kind: "axiom",
-          name: "CustomAx",
-          approvedBy: "alice",
-          reason: "first",
-        },
-        {
-          target: "ps.a",
-          kind: "axiom",
-          name: "CustomAx",
-          approvedBy: "bob",
-          reason: "second",
-        },
+        app("ps.a", "axiom", "CustomAx", "alice", "first"),
+        app("ps.a", "axiom", "CustomAx", "bob", "second"),
       ],
     });
-    assert.isFalse(dupApproval.ok);
-    assert.strictEqual(dupApproval.findings[0]?.code, "invalid-approval");
-
-    const poisoned = build(
-      ["ps.a"],
-      [{ target: "ps.a", kind: "axiom", name: "sorryAx" }]
-    );
+    assert.isFalse(dup.ok);
+    eq(dup.findings[0]?.code, "invalid-approval");
+    const poisoned = build(["ps.a"], [ax("sorryAx")]);
     const samePoisoned = VA.diffVerdictAxioms({
       base: poisoned,
       head: poisoned,
     });
     assert.isFalse(samePoisoned.ok);
-    assert.strictEqual(samePoisoned.findings[0]?.code, "forbidden-axiom");
+    eq(samePoisoned.findings[0]?.code, "forbidden-axiom");
   });
 
-  it("rejects empty, malformed, non-canonical, undeclared, and tampered .verdict.axioms files", () => {
-    const valid = build(
-      ["ps.a", "ps.b"],
-      [{ target: "ps.a", kind: "axiom", name: "propext" }]
-    );
-    const validText = VA.formatVerdictAxioms(valid);
-    const emptyTargetDigest = VA.computeVerdictAxiomsDigest({
-      targets: [],
-      entries: [],
-    });
-    const unsortedTargetsDigest = VA.computeVerdictAxiomsDigest({
-      targets: ["ps.b", "ps.a"],
-      entries: valid.entries,
-    });
-    const dupTargetDigest = VA.computeVerdictAxiomsDigest({
-      targets: ["ps.a", "ps.a"],
-      entries: valid.entries,
-    });
-    const unsortedEntries: ReadonlyArray<VA.VerdictAxiomEntry> = [
-      { target: "ps.a", kind: "axiom", name: "propext" },
-      { target: "ps.a", kind: "axiom", name: "Classical.choice" },
-    ];
-    const unsortedEntriesDigest = VA.computeVerdictAxiomsDigest({
-      targets: ["ps.a"],
-      entries: unsortedEntries,
-    });
-    const dupEntries: ReadonlyArray<VA.VerdictAxiomEntry> = [
-      { target: "ps.a", kind: "axiom", name: "propext" },
-      { target: "ps.a", kind: "axiom", name: "propext" },
-    ];
-    const dupEntriesDigest = VA.computeVerdictAxiomsDigest({
-      targets: ["ps.a"],
-      entries: dupEntries,
-    });
-    const orphanEntries: ReadonlyArray<VA.VerdictAxiomEntry> = [
-      { target: "ps.ghost", kind: "axiom", name: "propext" },
-    ];
-    const orphanDigest = VA.computeVerdictAxiomsDigest({
-      targets: ["ps.a"],
-      entries: orphanEntries,
-    });
-
-    const cases: ReadonlyArray<readonly [string, VA.VerdictAxiomsErrorCode]> = [
+  it("rejects empty, malformed, non-canonical, undeclared, and tampered ledgers", () => {
+    const valid = build(["ps.a", "ps.b"], [ax("propext")]);
+    const [vt, d] = [VA.formatVerdictAxioms(valid), valid.ledgerDigest];
+    const h = (
+      t: ReadonlyArray<string>,
+      e: ReadonlyArray<VA.VerdictAxiomEntry>
+    ) => VA.computeVerdictAxiomsDigest({ targets: t, entries: e });
+    const L = (body: string, dig = d) =>
+      `verdict-axioms/1\n${body}digest\t${dig}\n`;
+    const cases: ReadonlyArray<readonly [string, string]> = [
       ["", "empty-ledger"],
       ["   \n", "empty-ledger"],
-      [`verdict-axioms/1\ndigest\t${emptyTargetDigest}\n`, "empty-ledger"],
+      [L("", h([], [])), "empty-ledger"],
+      [Str.replace("verdict-axioms/1", "verdict-axioms/2")(vt), ML],
+      [Str.slice(0, -1)(vt), ML],
+      [Str.replaceAll("\n", "\r\n")(vt), ML],
+      [`${vt}\0`, ML],
+      [L("# hidden\ntarget\tps.a\n"), ML],
+      [L("target\tps.a\n\n"), ML],
+      [`${vt}extra\n`, ML],
+      [L("target ps.a\n"), ML],
+      [L("target\tps.a\textra\n"), ML],
+      [L("target\tps.a\n", "sha256:bad"), ML],
+      [L("target\tps.a \n"), IE],
+      [L("target\t\u202eps.a\n"), IE],
+      [L("target\tps.a\nentry\tps.a\tmagic\tpropext\n"), IE],
+      [L("target\tps.a\nentry\tps.a\taxiom\ta\\b\n"), IE],
       [
-        Str.replace("verdict-axioms/1", "verdict-axioms/2")(validText),
-        "malformed-ledger",
-      ],
-      [Str.slice(0, -1)(validText), "malformed-ledger"],
-      [Str.replaceAll("\n", "\r\n")(validText), "malformed-ledger"],
-      [`${validText}\0`, "malformed-ledger"],
-      [
-        `verdict-axioms/1\n# hidden\ntarget\tps.a\ndigest\t${valid.ledgerDigest}\n`,
-        "malformed-ledger",
-      ],
-      [
-        `verdict-axioms/1\ntarget\tps.a\n\ndigest\t${valid.ledgerDigest}\n`,
-        "malformed-ledger",
-      ],
-      [`${validText}extra\n`, "malformed-ledger"],
-      [
-        `verdict-axioms/1\ntarget ps.a\ndigest\t${valid.ledgerDigest}\n`,
-        "malformed-ledger",
-      ],
-      [
-        `verdict-axioms/1\ntarget\tps.a\textra\ndigest\t${valid.ledgerDigest}\n`,
-        "malformed-ledger",
+        L(
+          "target\tps.b\ntarget\tps.a\nentry\tps.a\taxiom\tpropext\n",
+          h(["ps.b", "ps.a"], valid.entries)
+        ),
+        NC,
       ],
       [
-        `verdict-axioms/1\ntarget\tps.a\ndigest\tsha256:bad\n`,
-        "malformed-ledger",
+        L(
+          "target\tps.a\ntarget\tps.a\nentry\tps.a\taxiom\tpropext\n",
+          h(["ps.a", "ps.a"], valid.entries)
+        ),
+        NC,
       ],
       [
-        `verdict-axioms/1\ntarget\tps.a \ndigest\t${valid.ledgerDigest}\n`,
-        "invalid-entry",
+        L(
+          "target\tps.a\nentry\tps.a\taxiom\tpropext\nentry\tps.a\taxiom\tClassical.choice\n",
+          h(["ps.a"], [ax("propext"), ax("Classical.choice")])
+        ),
+        NC,
       ],
       [
-        `verdict-axioms/1\ntarget\t\u202eps.a\ndigest\t${valid.ledgerDigest}\n`,
-        "invalid-entry",
+        L(
+          "target\tps.a\nentry\tps.a\taxiom\tpropext\nentry\tps.a\taxiom\tpropext\n",
+          h(["ps.a"], [ax("propext"), ax("propext")])
+        ),
+        NC,
       ],
+      [L("target\tps.a\nentry\tps.a\taxiom\tpropext\ntarget\tps.b\n"), NC],
       [
-        `verdict-axioms/1\ntarget\tps.a\nentry\tps.a\tmagic\tpropext\ndigest\t${valid.ledgerDigest}\n`,
-        "invalid-entry",
-      ],
-      [
-        `verdict-axioms/1\ntarget\tps.a\nentry\tps.a\taxiom\ta\\b\ndigest\t${valid.ledgerDigest}\n`,
-        "invalid-entry",
-      ],
-      [
-        `verdict-axioms/1\ntarget\tps.b\ntarget\tps.a\nentry\tps.a\taxiom\tpropext\ndigest\t${unsortedTargetsDigest}\n`,
-        "non-canonical-ledger",
-      ],
-      [
-        `verdict-axioms/1\ntarget\tps.a\ntarget\tps.a\nentry\tps.a\taxiom\tpropext\ndigest\t${dupTargetDigest}\n`,
-        "non-canonical-ledger",
-      ],
-      [
-        `verdict-axioms/1\ntarget\tps.a\nentry\tps.a\taxiom\tpropext\nentry\tps.a\taxiom\tClassical.choice\ndigest\t${unsortedEntriesDigest}\n`,
-        "non-canonical-ledger",
-      ],
-      [
-        `verdict-axioms/1\ntarget\tps.a\nentry\tps.a\taxiom\tpropext\nentry\tps.a\taxiom\tpropext\ndigest\t${dupEntriesDigest}\n`,
-        "non-canonical-ledger",
-      ],
-      [
-        `verdict-axioms/1\ntarget\tps.a\nentry\tps.a\taxiom\tpropext\ntarget\tps.b\ndigest\t${valid.ledgerDigest}\n`,
-        "non-canonical-ledger",
-      ],
-      [
-        `verdict-axioms/1\ntarget\tps.a\nentry\tps.ghost\taxiom\tpropext\ndigest\t${orphanDigest}\n`,
+        L(
+          "target\tps.a\nentry\tps.ghost\taxiom\tpropext\n",
+          h(["ps.a"], [ax("propext", "ps.ghost")])
+        ),
         "undeclared-target",
       ],
-      [
-        Str.replace("propext", "Classical.choice")(validText),
-        "digest-mismatch",
-      ],
+      [Str.replace("propext", "Classical.choice")(vt), "digest-mismatch"],
     ];
     for (const [raw, code] of cases) {
-      failCode(VA.parseVerdictAxioms(raw), code);
+      vh.failRes(VA.parseVerdictAxioms(raw), code);
       const diff = VA.diffVerdictAxioms({ base: valid, head: raw });
       assert.isFalse(diff.ok);
-      assert.strictEqual(diff.findings[0]?.code, "malformed-head");
+      eq(diff.findings[0]?.code, "malformed-head");
     }
-
-    failCode(
+    vh.failRes(
       VA.buildVerdictAxiomsLedger({ targets: [], entries: [] }),
       "empty-ledger"
     );
-    failCode(
+    vh.failRes(
       VA.buildVerdictAxiomsLedger({ targets: ["bad target"], entries: [] }),
-      "invalid-entry"
+      IE
     );
-    failCode(
+    vh.failRes(
       VA.buildVerdictAxiomsLedger({
         targets: ["ps.a"],
-        entries: [{ target: "ps.a", kind: "axiom", name: "\ud800" }],
+        entries: [ax("\ud800")],
       }),
-      "invalid-entry"
+      IE
     );
   });
 
-  it("rejects malformed, excess, duplicate-key, and non-canonical JSON ledgers and format mismatches", () => {
-    const valid = build(
-      ["ps.a"],
-      [{ target: "ps.a", kind: "axiom", name: "propext" }]
-    );
+  it("rejects malformed and non-canonical JSON ledgers and format mismatches", () => {
+    const valid = build(["ps.a"], [ax("propext")]);
     const json = VA.formatVerdictAxiomsJson(valid);
-    const badJson: ReadonlyArray<readonly [string, VA.VerdictAxiomsErrorCode]> =
+    for (const [raw, code] of [
+      ["", "empty-ledger"],
+      ["{", ML],
+      [JSON.stringify({ ...valid, extra: true }), ML],
       [
-        ["", "empty-ledger"],
-        ["{", "malformed-ledger"],
-        [JSON.stringify({ ...valid, extra: true }), "malformed-ledger"],
-        [
-          `{"entries":${JSON.stringify(valid.entries)},"ledgerDigest":"${valid.ledgerDigest}","schemaVersion":"verdict-axioms/1","targets":["ps.a"]}`,
-          "non-canonical-ledger",
-        ],
-        [
-          Str.replace(
-            '"targets":["ps.a"]',
-            '"targets":["ps.a"],"targets":["ps.a"]'
-          )(json),
-          "non-canonical-ledger",
-        ],
-        [JSON.stringify(valid, null, 2), "non-canonical-ledger"],
-        [
-          C.canonicalJson({
-            ...valid,
-            targets: [],
-          }),
-          "empty-ledger",
-        ],
-        [
-          C.canonicalJson({
-            ...valid,
-            ledgerDigest: C.sha256Digest("wrong"),
-          }),
-          "digest-mismatch",
-        ],
-      ];
-    for (const [raw, code] of badJson) {
-      failCode(VA.parseVerdictAxiomsJson(raw), code);
-    }
-
-    const wrongFmtBase = VA.diffVerdictAxioms({
-      base: json,
-      head: json,
-      format: "text",
-    });
-    assert.isFalse(wrongFmtBase.ok);
-    assert.strictEqual(wrongFmtBase.findings[0]?.code, "malformed-base");
-    assert.strictEqual(wrongFmtBase.findings[1]?.code, "malformed-head");
-
-    const text = VA.formatVerdictAxioms(valid);
-    const wrongFmtJson = VA.diffVerdictAxioms({
-      base: text,
-      head: text,
+        `{"entries":${JSON.stringify(valid.entries)},"ledgerDigest":"${valid.ledgerDigest}","schemaVersion":"verdict-axioms/1","targets":["ps.a"]}`,
+        NC,
+      ],
+      [
+        Str.replace(
+          '"targets":["ps.a"]',
+          '"targets":["ps.a"],"targets":["ps.a"]'
+        )(json),
+        NC,
+      ],
+      [JSON.stringify(valid, null, 2), NC],
+      [C.canonicalJson({ ...valid, targets: [] }), "empty-ledger"],
+      [
+        C.canonicalJson({ ...valid, ledgerDigest: C.sha256Digest("wrong") }),
+        "digest-mismatch",
+      ],
+    ] as const)
+      vh.failRes(VA.parseVerdictAxiomsJson(raw), code);
+    const wt = VA.diffVerdictAxioms({ base: json, head: json, format: "text" });
+    assert.isFalse(wt.ok);
+    eq(wt.findings[0]?.code, "malformed-base");
+    eq(wt.findings[1]?.code, "malformed-head");
+    const wj = VA.diffVerdictAxioms({
+      base: VA.formatVerdictAxioms(valid),
+      head: VA.formatVerdictAxioms(valid),
       format: "json",
     });
-    assert.isFalse(wrongFmtJson.ok);
-    assert.strictEqual(wrongFmtJson.findings[0]?.code, "malformed-base");
-
+    assert.isFalse(wj.ok);
+    eq(wj.findings[0]?.code, "malformed-base");
     assert.throws(() =>
       VA.formatVerdictAxioms({ ...valid, ledgerDigest: C.sha256Digest("bad") })
     );
     assert.throws(() =>
       VA.formatVerdictAxiomsJson({
         ...valid,
-        entries: [
-          { target: "ps.a", kind: "axiom", name: "propext" },
-          { target: "ps.a", kind: "axiom", name: "Classical.choice" },
-        ],
+        entries: [ax("propext"), ax("Classical.choice")],
       })
     );
   });
@@ -657,112 +397,65 @@ describe("verdict-axioms canonical ledger", () => {
       })
     );
     assert.deepStrictEqual(modLedger.entries, [
-      { target: "ps.m", kind: "axiom", name: "Classical.choice" },
-      { target: "ps.m", kind: "axiom", name: "Core.privateLeak" },
-      { target: "ps.m", kind: "axiom", name: "Quot.sound" },
-      { target: "ps.m", kind: "axiom", name: "ax1" },
-      { target: "ps.m", kind: "axiom", name: "propext" },
-      { target: "ps.m", kind: "trust-boundary", name: "sandbox:none" },
+      ax("Classical.choice", "ps.m"),
+      ax("Core.privateLeak", "ps.m"),
+      ax("Quot.sound", "ps.m"),
+      ax("ax1", "ps.m"),
+      ax("propext", "ps.m"),
+      ent("ps.m", "trust-boundary", "sandbox:none"),
     ]);
-
-    const claimLedger = okResult(
-      VA.buildVerdictAxiomsFromAuditReports({
-        reports: [report],
-        granularity: "claim",
-      })
+    assert.deepStrictEqual(
+      okResult(
+        VA.buildVerdictAxiomsFromAuditReports({
+          reports: [report],
+          granularity: "claim",
+        })
+      ).targets,
+      ["ps.m", "ps.m::ax1", "ps.m::t1", "ps.m::t2"]
     );
-    assert.deepStrictEqual(claimLedger.targets, [
-      "ps.m",
-      "ps.m::ax1",
-      "ps.m::t1",
-      "ps.m::t2",
-    ]);
-
-    failCode(
-      VA.extractAssumptionsFromAuditReport({
-        report: {
-          metrics,
-          receipt: {
-            ...report.receipt,
-            claims: [
-              {
-                name: "t1",
-                status: "unverified",
-                evidence:
-                  "lean4 kernel: axiom-free proof; mem=watchdog; sandbox=bwrap",
-              },
-            ],
-            theoremCount: 1,
-          },
+    const axFree =
+      "lean4 kernel: axiom-free proof; mem=watchdog; sandbox=bwrap";
+    for (const [patch, code] of [
+      [
+        {
+          claims: [{ name: "t1", status: "unverified", evidence: axFree }],
+          theoremCount: 1,
         },
-      }),
-      "unverified-claim"
-    );
-    failCode(
-      VA.extractAssumptionsFromAuditReport({
-        report: {
-          metrics,
-          receipt: {
-            ...report.receipt,
-            claims: [
-              {
-                name: "t1",
-                status: "proven",
-                evidence: "unrecognized evidence",
-              },
-            ],
-            theoremCount: 1,
-          },
+        "unverified-claim",
+      ],
+      [
+        {
+          claims: [
+            { name: "t1", status: "proven", evidence: "unrecognized evidence" },
+          ],
+          theoremCount: 1,
         },
-      }),
-      "malformed-evidence"
-    );
-    failCode(
-      VA.extractAssumptionsFromAuditReport({
-        report: {
-          metrics,
-          receipt: {
-            ...report.receipt,
-            claims: [
-              {
-                name: "t1",
-                status: "proven",
-                evidence:
-                  "lean4 kernel proof; axioms: propext,; mem=watchdog; sandbox=bwrap",
-              },
-            ],
-            theoremCount: 1,
-          },
+        "malformed-evidence",
+      ],
+      [
+        {
+          claims: [
+            {
+              name: "t1",
+              status: "proven",
+              evidence:
+                "lean4 kernel proof; axioms: propext,; mem=watchdog; sandbox=bwrap",
+            },
+          ],
+          theoremCount: 1,
         },
-      }),
-      "malformed-evidence"
-    );
-    failCode(
-      VA.extractAssumptionsFromAuditReport({
-        report: {
-          metrics,
-          receipt: {
-            ...report.receipt,
-            backend: "independent-kernel",
-          },
-        },
-      }),
-      "malformed-evidence"
-    );
-    failCode(
-      VA.extractAssumptionsFromAuditReport({
-        report: {
-          metrics,
-          receipt: {
-            ...report.receipt,
-            claims: [],
-            theoremCount: 1,
-          },
-        },
-      }),
-      "invalid-report"
-    );
-    failCode(
+        "malformed-evidence",
+      ],
+      [{ backend: "independent-kernel" }, "malformed-evidence"],
+      [{ claims: [], theoremCount: 1 }, "invalid-report"],
+    ] as const)
+      vh.failRes(
+        VA.extractAssumptionsFromAuditReport({
+          report: { metrics, receipt: { ...report.receipt, ...patch } },
+        }),
+        code
+      );
+    vh.failRes(
       VA.buildVerdictAxiomsFromAuditReports({
         reports: [],
         nanodaReports: [
@@ -777,7 +470,7 @@ describe("verdict-axioms canonical ledger", () => {
           },
         ],
       }),
-      "invalid-entry"
+      IE
     );
   });
 });
@@ -785,20 +478,25 @@ describe("verdict-axioms canonical ledger", () => {
 describe("verdict-axioms live Lean integration", () => {
   it.live("builds and round-trips canonical ledger for proofseam.arith", () =>
     Effect.gen(function* () {
-      const report = okExit(
-        yield* auditLive(
-          join(ROOT, "lean"),
-          ROOT,
-          "proofseam.arith",
-          "lean/proofseam/arith.lean"
-        )
-      );
       const ledger = okResult(
-        VA.buildVerdictAxiomsFromAuditReports({ reports: [report] })
+        VA.buildVerdictAxiomsFromAuditReports({
+          reports: [
+            okVal(
+              yield* vh.auditIn(
+                LEAN_DIR,
+                ROOT,
+                "proofseam.arith",
+                "lean/proofseam/arith.lean"
+              )
+            ),
+          ],
+        })
       );
       assert.deepStrictEqual(ledger.targets, ["proofseam.arith"]);
-      const text = VA.formatVerdictAxioms(ledger);
-      const json = VA.formatVerdictAxiomsJson(ledger);
+      const [text, json] = [
+        VA.formatVerdictAxioms(ledger),
+        VA.formatVerdictAxiomsJson(ledger),
+      ];
       assert.deepStrictEqual(okResult(VA.parseVerdictAxioms(text)), ledger);
       assert.deepStrictEqual(okResult(VA.parseVerdictAxiomsJson(json)), ledger);
       assert.isTrue(VA.diffVerdictAxioms({ base: text, head: text }).ok);
@@ -808,10 +506,9 @@ describe("verdict-axioms live Lean integration", () => {
   it.live(
     "catches newly introduced Lean axioms and accepts shrinking and approvals",
     () =>
-      Effect.acquireUseRelease(
-        Effect.sync(() => {
-          const dir = mkdtempSync(join(tmpdir(), "ps272-"));
-          const files: ReadonlyArray<readonly [string, string]> = [
+      vh.withTempDir("ps272-", (dir) =>
+        Effect.gen(function* () {
+          vh.writeFiles(dir, [
             ["ps/base.lean", "theorem t : True := trivial\n"],
             [
               "ps/propext.lean",
@@ -823,155 +520,97 @@ describe("verdict-axioms live Lean integration", () => {
             ],
             ["ps/h.lean", "axiom hAx : True\ntheorem hProof : True := hAx\n"],
             ["ps/trans.lean", "import ps.h\ntheorem t : True := hProof\n"],
+          ]);
+          const layer = V.makeLean4VerifierLayer({
+            projectDir: dir,
+            workspaceDir: dir,
+            sandboxMode: LIVE_MODE,
+            expectedAxioms: ["hAx"],
+          }).pipe(Layer.provide(NS));
+          const runMod = (m: string) =>
+            Effect.flatMap(V.VerifierBackend, (b) =>
+              b.auditModule({
+                moduleName: `ps.${m}`,
+                specHash: "unpinned",
+                sourcePath: `ps/${m}.lean`,
+              })
+            );
+          const [bR, pR, cR, hR] = yield* Effect.all(
+            [
+              runMod("base"),
+              runMod("propext"),
+              runMod("choice"),
+              runMod("trans"),
+            ],
+            { concurrency: 1 }
+          ).pipe(Effect.provide(layer));
+          const of = (r: VA.AuditReportAssumptionSource) =>
+            okResult(VA.buildVerdictAxiomsFromAuditReports({ reports: [r] }));
+          const [base, withPropext, withChoice, withTrans] = [
+            of(bR),
+            of(pR),
+            of(cR),
+            of(hR),
           ];
-          for (const [rel, text] of files) {
-            const dest = join(dir, rel);
-            mkdirSync(dirname(dest), { recursive: true });
-            writeFileSync(dest, text);
-          }
-          return dir;
-        }),
-        (dir) =>
-          Effect.gen(function* () {
-            const layer = V.makeLean4VerifierLayer({
-              projectDir: dir,
-              workspaceDir: dir,
-              sandboxMode: LIVE_MODE,
-              expectedAxioms: ["hAx"],
-            }).pipe(Layer.provide(NodeServices.layer));
-            const runMod = (mod: string) =>
-              Effect.flatMap(V.VerifierBackend, (backend) =>
-                backend.auditModule({
-                  moduleName: `ps.${mod}`,
-                  specHash: "unpinned",
-                  sourcePath: `ps/${mod}.lean`,
-                })
-              );
-            const [baseRep, propextRep, choiceRep, helperRep] =
-              yield* Effect.all(
-                [
-                  runMod("base"),
-                  runMod("propext"),
-                  runMod("choice"),
-                  runMod("trans"),
-                ],
-                { concurrency: 1 }
-              ).pipe(Effect.provide(layer));
-
-            const base = okResult(
-              VA.buildVerdictAxiomsFromAuditReports({ reports: [baseRep] })
-            );
-            const withPropext = okResult(
-              VA.buildVerdictAxiomsFromAuditReports({ reports: [propextRep] })
-            );
-            const withChoice = okResult(
-              VA.buildVerdictAxiomsFromAuditReports({ reports: [choiceRep] })
-            );
-            const withTransitive = okResult(
-              VA.buildVerdictAxiomsFromAuditReports({ reports: [helperRep] })
-            );
-
-            assert.deepStrictEqual(base.entries, []);
-            assert.deepStrictEqual(withPropext.entries, [
-              { target: "ps.propext", kind: "axiom", name: "propext" },
-            ]);
-            assert.deepStrictEqual(withTransitive.entries, [
-              { target: "ps.trans", kind: "axiom", name: "hAx" },
-            ]);
-
-            const propextDiff = VA.diffVerdictAxioms({
-              base: VA.formatVerdictAxioms(base),
-              head: VA.formatVerdictAxioms(withPropext),
-            });
-            assert.isFalse(propextDiff.ok);
-            assert.strictEqual(propextDiff.findings[0]?.code, "new-assumption");
-
-            const choiceDiff = VA.diffVerdictAxioms({
+          assert.deepStrictEqual(base.entries, []);
+          assert.deepStrictEqual(withPropext.entries, [
+            ax("propext", "ps.propext"),
+          ]);
+          assert.deepStrictEqual(withTrans.entries, [ax("hAx", "ps.trans")]);
+          const pd = VA.diffVerdictAxioms({
+            base: VA.formatVerdictAxioms(base),
+            head: VA.formatVerdictAxioms(withPropext),
+          });
+          assert.isFalse(pd.ok);
+          eq(pd.findings[0]?.code, "new-assumption");
+          const cd = VA.diffVerdictAxioms({ base, head: withChoice });
+          assert.isFalse(cd.ok);
+          assert.isTrue(
+            Arr.some(cd.unapproved, (e) => e.name === "Classical.choice")
+          );
+          const shrunk = VA.diffVerdictAxioms({ head: base, base: withChoice });
+          assert.isTrue(shrunk.ok);
+          eq(shrunk.removed.length, withChoice.entries.length);
+          assert.isTrue(
+            VA.diffVerdictAxioms({
               base,
-              head: withChoice,
-            });
-            assert.isFalse(choiceDiff.ok);
-            assert.isTrue(
-              Arr.some(
-                choiceDiff.unapproved,
-                (e) => e.name === "Classical.choice"
-              )
-            );
-
-            const shrunkDiff = VA.diffVerdictAxioms({
-              head: base,
-              base: withChoice,
-            });
-            assert.isTrue(shrunkDiff.ok);
-            assert.strictEqual(
-              shrunkDiff.removed.length,
-              withChoice.entries.length
-            );
-
-            const approvedTransitive = VA.diffVerdictAxioms({
-              base,
-              head: withTransitive,
+              head: withTrans,
               approvals: [
-                {
-                  target: "ps.trans",
-                  kind: "axiom",
-                  name: "hAx",
-                  approvedBy: "owner",
-                  reason: "fixture transitive axiom approval",
-                },
+                app(
+                  "ps.trans",
+                  "axiom",
+                  "hAx",
+                  "owner",
+                  "fixture transitive axiom approval"
+                ),
               ],
-            });
-            assert.isTrue(approvedTransitive.ok);
-          }),
-        (dir) =>
-          Effect.sync(() => rmSync(dir, { recursive: true, force: true }))
+            }).ok
+          );
+        })
       )
   );
 
   it.live("catches live sandbox downgrade to none", () =>
-    Effect.acquireUseRelease(
-      Effect.sync(() => {
-        const dir = mkdtempSync(join(tmpdir(), "ps272-sb-"));
-        mkdirSync(join(dir, "ps"), { recursive: true });
-        writeFileSync(
-          join(dir, "ps", "base.lean"),
-          "theorem t : True := trivial\n"
+    vh.withTempDir("ps272-sb-", (dir) =>
+      Effect.gen(function* () {
+        vh.writeFiles(dir, [["ps/base.lean", "theorem t : True := trivial\n"]]);
+        const head = okResult(
+          VA.buildVerdictAxiomsFromAuditReports({
+            reports: [
+              okVal(
+                yield* vh.auditIn(dir, dir, "ps.base", "ps/base.lean", {
+                  sandboxMode: "off",
+                })
+              ),
+            ],
+          })
         );
-        return dir;
-      }),
-      (dir) =>
-        Effect.gen(function* () {
-          const unsandboxedRep = okExit(
-            yield* auditLive(dir, dir, "ps.base", "ps/base.lean", {
-              sandboxMode: "off",
-            })
-          );
-          const withNoSandbox = okResult(
-            VA.buildVerdictAxiomsFromAuditReports({
-              reports: [unsandboxedRep],
-            })
-          );
-          assert.deepStrictEqual(withNoSandbox.entries, [
-            {
-              target: "ps.base",
-              kind: "trust-boundary",
-              name: "sandbox:none",
-            },
-          ]);
-          const sandboxDowngrade = VA.diffVerdictAxioms({
-            base: build(["ps.base"], []),
-            head: withNoSandbox,
-          });
-          assert.isFalse(sandboxDowngrade.ok);
-          assert.deepStrictEqual(sandboxDowngrade.unapproved, [
-            {
-              target: "ps.base",
-              kind: "trust-boundary",
-              name: "sandbox:none",
-            },
-          ]);
-        }),
-      (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true }))
+        const want = [ent("ps.base", "trust-boundary", "sandbox:none")];
+        assert.deepStrictEqual(head.entries, want);
+        const dg = VA.diffVerdictAxioms({ base: build(["ps.base"], []), head });
+        assert.isFalse(dg.ok);
+        assert.deepStrictEqual(dg.unapproved, want);
+      })
     )
   );
 });

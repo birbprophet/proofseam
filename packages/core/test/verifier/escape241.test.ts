@@ -33,57 +33,38 @@ const verify = (src: string, ov: Cfg = {}, sp?: SpL) =>
 const failWith = (e: Parameters<typeof vh.failRe>[0], re: RegExp, code: Code) =>
   vh.failRe(e, re, code);
 
-const ESCAPES: ReadonlyArray<readonly [string, string, Code, RegExp]> = [
-  ["sorry", "theorem t : False := sorry\n", S, /sorry/],
-  ["sorryAx", "theorem t : False := sorryAx False false\n", S, /sorryAx/],
-  ["admit", "theorem t : False := by admit\n", S, /admit/],
+const eCode = (c: string): Code => {
+  if (c === "unexpected-axiom") return "unexpected-axiom";
+  if (c === "opaque-declaration") return "opaque-declaration";
+  return S;
+};
+const ESCAPES: ReadonlyArray<readonly [string, string, Code, RegExp]> = Arr.map(
   [
-    "axiom",
-    "axiom a : False\ntheorem t : False := a\n",
-    "unexpected-axiom",
-    /axioms: a/,
+    "sorry ;; theorem t : False := sorry\n ;; forbidden-syntax ;; sorry",
+    "sorryAx ;; theorem t : False := sorryAx False false\n ;; forbidden-syntax ;; sorryAx",
+    "admit ;; theorem t : False := by admit\n ;; forbidden-syntax ;; admit",
+    "axiom ;; axiom a : False\ntheorem t : False := a\n ;; unexpected-axiom ;; axioms: a",
+    "opaque ;; opaque o : Nat\n ;; opaque-declaration ;; opaque",
+    "native_decide ;; theorem t : 2 + 2 = 4 := by native_decide\n ;; forbidden-syntax ;; native",
+    "+native ;; theorem t : 2 + 2 = 4 := by decide +native\n ;; forbidden-syntax ;; native",
+    "macro_rules ;; macro_rules | `(tactic| trivial) => `(tactic| rfl)\n ;; forbidden-syntax ;; forbidden command",
+    "elab_rules ;; elab_rules : tactic | `(tactic| trivial) => pure ()\n ;; forbidden-syntax ;; forbidden command",
+    "run_cmd ;; run_cmd pure ()\n ;; forbidden-syntax ;; forbidden command",
+    "run_elab ;; run_elab pure ()\n ;; forbidden-syntax ;; forbidden command",
+    "run_meta ;; run_meta pure ()\n ;; forbidden-syntax ;; forbidden command",
+    "initialize ;; initialize pure ()\n ;; forbidden-syntax ;; forbidden command",
+    "builtin_initialize ;; builtin_initialize pure ()\n ;; forbidden-syntax ;; forbidden",
+    "implemented_by ;; def a (n : Nat) := n\n@[implemented_by a] def b (n : Nat) := n\n ;; forbidden-syntax ;; forbidden attr",
+    "attribute [implemented_by ;; def a (n : Nat) := n\ndef b (n : Nat) := n\nattribute [implemented_by a] b\n ;; forbidden-syntax ;; forbidden attr",
+    '@[extern ;; @[extern "c_f"] def f (n : Nat) := n\n ;; forbidden-syntax ;; forbidden attr',
+    'attribute [extern ;; def f (n : Nat) := n\nattribute [extern "c_f"] f\n ;; forbidden-syntax ;; forbidden attr',
+    "#print ;; theorem t : True := trivial\n#print t\n ;; forbidden-syntax ;; print",
   ],
-  ["opaque", "opaque o : Nat\n", "opaque-declaration", /opaque/],
-  ["native_decide", "theorem t : 2 + 2 = 4 := by native_decide\n", S, /native/],
-  ["+native", "theorem t : 2 + 2 = 4 := by decide +native\n", S, /native/],
-  [
-    "macro_rules",
-    "macro_rules | `(tactic| trivial) => `(tactic| rfl)\n",
-    S,
-    /forbidden command/,
-  ],
-  [
-    "elab_rules",
-    "elab_rules : tactic | `(tactic| trivial) => pure ()\n",
-    S,
-    /forbidden command/,
-  ],
-  ["run_cmd", "run_cmd pure ()\n", S, /forbidden command/],
-  ["run_elab", "run_elab pure ()\n", S, /forbidden command/],
-  ["run_meta", "run_meta pure ()\n", S, /forbidden command/],
-  ["initialize", "initialize pure ()\n", S, /forbidden command/],
-  ["builtin_initialize", "builtin_initialize pure ()\n", S, /forbidden/],
-  [
-    "implemented_by",
-    "def a (n : Nat) := n\n@[implemented_by a] def b (n : Nat) := n\n",
-    S,
-    /forbidden attr/,
-  ],
-  [
-    "attribute [implemented_by",
-    "def a (n : Nat) := n\ndef b (n : Nat) := n\nattribute [implemented_by a] b\n",
-    S,
-    /forbidden attr/,
-  ],
-  ["@[extern", '@[extern "c_f"] def f (n : Nat) := n\n', S, /forbidden attr/],
-  [
-    "attribute [extern",
-    'def f (n : Nat) := n\nattribute [extern "c_f"] f\n',
-    S,
-    /forbidden attr/,
-  ],
-  ["#print", `${OK}#print t\n`, S, /print/],
-];
+  (r) => {
+    const [l, src = "", c = S, re = ""] = Str.split(" ;; ")(r);
+    return [l, src, eCode(c), new RegExp(re)] as const;
+  }
+);
 const QUIET = `-- initialize run_cmd #print sorry\n/- @[extern "x"] implemented_by +native admit -/\ndef s := "builtin_initialize native_decide opaque axiom"\n${OK}`;
 
 describe("@proofseam/core/verifier elaboration-escape blocklist #241", () => {

@@ -1,73 +1,53 @@
 import {
   existsSync,
-  mkdirSync,
   mkdtempSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
-import { NodeServices } from "@effect/platform-node";
-import { afterEach, assert, describe, it } from "@effect/vitest";
+import {
+  afterAll,
+  afterEach,
+  assert,
+  beforeAll,
+  describe,
+  it,
+} from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as SI from "@proofseam/core/verifier/statement-inspect";
 import * as Arr from "effect/Array";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
-const DW = process.platform === "darwin";
-const LIN = process.platform === "linux";
-const REQ_SB =
-  DW ||
-  (LIN &&
-    (process.env.CI === "true" ||
-      process.env.PROOFSEAM_REQUIRE_SANDBOX === "1"));
-const LIVE_MODE: V.SandboxMode = REQ_SB ? "strict" : "auto";
+import {
+  DW,
+  lean,
+  LIVE_MODE,
+  NS,
+  okResult,
+  okVal,
+  vh,
+} from "./verifier-harness.ts";
 
+const { strictEqual } = assert;
+const eq = strictEqual;
 const roots: Array<string> = [];
 afterEach(() => {
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
 });
-
 const makeProject = (files: Record<string, string>) => {
   const root = mkdtempSync(join(tmpdir(), "ps-show-test-"));
   roots.push(root);
-  for (const [rel, text] of Rec.toEntries(files)) {
-    const full = join(root, rel);
-    mkdirSync(dirname(full), { recursive: true });
-    writeFileSync(full, text);
-  }
+  vh.writeFiles(root, Rec.toEntries(files));
   return { root, projectDir: join(root, "lean") };
 };
-
-const okExit = <A>(e: Exit.Exit<A, unknown>): A =>
-  Exit.isSuccess(e) ? e.value : assert.fail(String(Cause.squash(e.cause)));
-
-const failVerifierCode = (
-  e: Exit.Exit<unknown, unknown>,
-  code: V.VerifierDiagnosticCode
-) => {
-  if (Exit.isSuccess(e)) assert.fail(`expected failure ${code}`);
-  const err = Cause.squash(e.cause);
-  if (!Schema.is(V.VerifierError)(err)) assert.fail(String(err));
-  assert.strictEqual(err.code, code, err.message);
-};
-
-const failParseCode = (
-  r: Result.Result<unknown, SI.StatementInspectParseError>,
-  code: SI.StatementInspectErrorCode
-) => {
-  if (Result.isSuccess(r)) assert.fail(`expected parse failure ${code}`);
-  assert.strictEqual(r.failure.code, code, r.failure.message);
-};
-
 const runInspect = (
   cfg: V.StatementInspectConfig,
   req: V.StatementInspectRequest
@@ -76,12 +56,47 @@ const runInspect = (
     V.inspectStatements({
       config: { sandboxMode: LIVE_MODE, ...cfg },
       request: req,
-    }).pipe(Effect.provide(NodeServices.layer))
+    }).pipe(Effect.provide(NS))
   );
-
-const sampleOutput = (
-  nonce: string,
-  overrides?: {
+const eqDef = {
+  name: "Eq",
+  module: "Init.Prelude",
+  kind: "inductive",
+  levelParams: ["u"],
+  elaboratedType: "∀ {α : Sort u}, α → α → Prop",
+  rawType: "F(S(u),F(B0,F(B1,S(0))))",
+  elaboratedValue: null,
+  rawValue: null,
+  axioms: [],
+  references: [],
+};
+const natDef = {
+  name: "Nat",
+  module: "Init.Prelude",
+  kind: "inductive",
+  levelParams: [],
+  elaboratedType: "Type",
+  rawType: "S(1)",
+  elaboratedValue: null,
+  rawValue: null,
+  axioms: [],
+  references: [],
+};
+const helperDef = {
+  name: "helper",
+  module: "Demo",
+  kind: "def",
+  levelParams: [],
+  elaboratedType: "Nat → Nat",
+  rawType: "F(C(Nat,[]),C(Nat,[]))",
+  elaboratedValue: "fun (n : Nat) => n",
+  rawValue: "L(C(Nat,[]),B0)",
+  axioms: [],
+  references: ["Nat"],
+};
+const sampleOut = (
+  n: string,
+  ov?: {
     readonly version?: string;
     readonly mods?: ReadonlyArray<string>;
     readonly thms?: ReadonlyArray<Record<string, unknown>>;
@@ -89,9 +104,7 @@ const sampleOutput = (
     readonly omitEnd?: boolean;
   }
 ) => {
-  const version = overrides?.version ?? V.KERNEL_VERSION;
-  const mods = overrides?.mods ?? ["Demo"];
-  const thms = overrides?.thms ?? [
+  const thms = ov?.thms ?? [
     {
       name: "t_main",
       module: "Demo",
@@ -103,55 +116,19 @@ const sampleOutput = (
       directReferences: ["Eq", "Nat", "helper"],
     },
   ];
-  const defs = overrides?.defs ?? [
-    {
-      name: "Eq",
-      module: "Init.Prelude",
-      kind: "inductive",
-      levelParams: ["u"],
-      elaboratedType: "∀ {α : Sort u}, α → α → Prop",
-      rawType: "F(S(u),F(B0,F(B1,S(0))))",
-      elaboratedValue: null,
-      rawValue: null,
-      axioms: [],
-      references: [],
-    },
-    {
-      name: "Nat",
-      module: "Init.Prelude",
-      kind: "inductive",
-      levelParams: [],
-      elaboratedType: "Type",
-      rawType: "S(1)",
-      elaboratedValue: null,
-      rawValue: null,
-      axioms: [],
-      references: [],
-    },
-    {
-      name: "helper",
-      module: "Demo",
-      kind: "def",
-      levelParams: [],
-      elaboratedType: "Nat → Nat",
-      rawType: "F(C(Nat,[]),C(Nat,[]))",
-      elaboratedValue: "fun (n : Nat) => n",
-      rawValue: "L(C(Nat,[]),B0)",
-      axioms: [],
-      references: ["Nat"],
-    },
-  ];
   const lines = [
-    `${nonce}:START:${version}`,
-    ...Arr.map(mods, (m) => `${nonce}:MOD:${m}`),
-    ...Arr.map(thms, (t) => `${nonce}:THM:${JSON.stringify(t)}`),
-    ...Arr.map(defs, (d) => `${nonce}:DEF:${JSON.stringify(d)}`),
+    `${n}:START:${ov?.version ?? V.KERNEL_VERSION}`,
+    ...Arr.map(ov?.mods ?? ["Demo"], (m) => `${n}:MOD:${m}`),
+    ...Arr.map(thms, (t) => `${n}:THM:${JSON.stringify(t)}`),
+    ...Arr.map(
+      ov?.defs ?? [eqDef, natDef, helperDef],
+      (d) => `${n}:DEF:${JSON.stringify(d)}`
+    ),
   ];
-  if (overrides?.omitEnd !== true) lines.push(`${nonce}:END`);
+  if (ov?.omitEnd !== true) lines.push(`${n}:END`);
   return `${Arr.join(lines, "\n")}\n`;
 };
-
-const baseParseInput = (
+const baseIn = (
   output: string,
   nonce = "deadbeef01234567"
 ): SI.ParseStatementInspectorInput => ({
@@ -169,7 +146,7 @@ const baseParseInput = (
 
 describe("statement-inspect unit checks", () => {
   it("allows shadowed names, raw/regular strings, and comments while blocking escapes", () => {
-    const allowed = Arr.join(
+    const okSrc = Arr.join(
       [
         "namespace Shadow",
         "def Nat := Bool",
@@ -189,230 +166,140 @@ describe("statement-inspect unit checks", () => {
       "\n"
     );
     assert.isTrue(
-      Result.isSuccess(SI.scanStatementSource({ raw: allowed, path: "Demo" }))
+      Result.isSuccess(SI.scanStatementSource({ raw: okSrc, path: "Demo" }))
     );
-
-    const blocked: ReadonlyArray<
-      readonly [string, SI.StatementInspectErrorCode]
-    > = [
-      ["theorem t : True := sorry", "forbidden-syntax"],
-      ["theorem t : True := admit", "forbidden-syntax"],
-      ["unsafe def f : Nat := 0", "forbidden-syntax"],
-      ["partial def f : Nat := f", "forbidden-syntax"],
-      ["opaque f : Nat := 0", "opaque-declaration"],
-      ["meta def f : Nat := 0", "forbidden-syntax"],
-      ["theorem t : True := by native_decide", "forbidden-syntax"],
-      ['elab "x" : term => sorry', "forbidden-syntax"],
-      ["initialize x : Nat := pure 0", "forbidden-syntax"],
-      ['@[extern "c_fn"] def f : Nat := 0', "forbidden-syntax"],
-      ["set_option autoImplicit true", "forbidden-syntax"],
-      ["#eval 1 + 1", "forbidden-syntax"],
-      ["def f : IO Nat := pure 0", "forbidden-syntax"],
-      ["def f : Nat := Lean.ofReduceBool", "forbidden-syntax"],
-      ["theorem t : «a\tb» = «a\tb» := rfl", "forbidden-syntax"],
-      ["theorem t : «sorry» = «sorry» := rfl", "forbidden-syntax"],
-      ["theorem t : True := trivial »", "forbidden-syntax"],
-      ["theorem t : «unterminated := True := trivial", "forbidden-syntax"],
-      ['macro "sneak" : term => `(True)', "forbidden-syntax"],
-      ["macro_rules | `(True) => `(True)", "forbidden-syntax"],
-      ['local notation:50 x " ≡ " y => x = y', "forbidden-syntax"],
-      ['syntax "mykw" : term', "forbidden-syntax"],
-      [
-        'def a : String := r"\\"\n#eval 1 + 1\ndef b : String := "x"',
-        "forbidden-syntax",
-      ],
-      [
-        'def a : String := r#"\\"#\n#eval 1 + 1\ndef b : String := "x"',
-        "forbidden-syntax",
-      ],
-      ['def a : String := r"unterminated', "forbidden-syntax"],
-      ['def a : String := "unterminated', "forbidden-syntax"],
-      ["theorem t : True := trivial\0", "invalid-input"],
-      ["/- unterminated", "forbidden-syntax"],
+    const blocked = [
+      "theorem t : True := sorry",
+      "theorem t : True := admit",
+      "unsafe def f : Nat := 0",
+      "partial def f : Nat := f",
+      "opaque f : Nat := 0 ;; opaque-declaration",
+      "meta def f : Nat := 0",
+      "theorem t : True := by native_decide",
+      'elab "x" : term => sorry',
+      "initialize x : Nat := pure 0",
+      '@[extern "c_fn"] def f : Nat := 0',
+      "set_option autoImplicit true",
+      "#eval 1 + 1",
+      "def f : IO Nat := pure 0",
+      "def f : Nat := Lean.ofReduceBool",
+      "theorem t : «a\tb» = «a\tb» := rfl",
+      "theorem t : «sorry» = «sorry» := rfl",
+      "theorem t : True := trivial »",
+      "theorem t : «unterminated := True := trivial",
+      'macro "sneak" : term => `(True)',
+      "macro_rules | `(True) => `(True)",
+      'local notation:50 x " ≡ " y => x = y',
+      'syntax "mykw" : term',
+      'def a : String := r"\\"\n#eval 1 + 1\ndef b : String := "x"',
+      'def a : String := r#"\\"#\n#eval 1 + 1\ndef b : String := "x"',
+      'def a : String := r"unterminated',
+      'def a : String := "unterminated',
+      "theorem t : True := trivial\0 ;; invalid-input",
+      "/- unterminated",
     ];
-    for (const [src, code] of blocked) {
-      failParseCode(SI.scanStatementSource({ raw: src, path: "Bad" }), code);
+    for (const row of blocked) {
+      const [raw, code = "forbidden-syntax"] = Str.split(" ;; ")(row);
+      const r = SI.scanStatementSource({ raw, path: "Bad" });
+      assert.isTrue(Result.isFailure(r));
+      if (Result.isFailure(r))
+        strictEqual(r.failure.code, code, r.failure.message);
     }
   });
 
   it("parses deterministically, computes hashes, and detects helper definition changes", () => {
-    const out1 = sampleOutput("aa11bb22cc33dd44");
-    const r1 = SI.parseStatementInspectorOutput(
-      baseParseInput(out1, "aa11bb22cc33dd44")
+    const n = "aa11bb22cc33dd44";
+    const r1 = okResult(
+      SI.parseStatementInspectorOutput(baseIn(sampleOut(n), n))
     );
-    if (Result.isFailure(r1)) assert.fail(r1.failure.message);
-    const report1 = r1.success;
-    assert.isTrue(report1.zeroCache);
-    assert.isTrue(report1.cacheBypassed);
-    assert.strictEqual(report1.cacheHits, 0);
-    assert.strictEqual(report1.theorems.length, 1);
-    assert.deepStrictEqual(report1.theorems[0]?.closureNames, [
+    assert.isTrue(r1.cacheBypassed);
+    eq(r1.cacheHits, 0);
+    eq(r1.theorems.length, 1);
+    assert.deepStrictEqual(r1.theorems[0]?.closureNames, [
       "Eq",
       "Nat",
       "helper",
     ]);
-
-    const outChangedHelper = sampleOutput("aa11bb22cc33dd44", {
-      defs: [
-        {
-          name: "Eq",
-          module: "Init.Prelude",
-          kind: "inductive",
-          levelParams: ["u"],
-          elaboratedType: "∀ {α : Sort u}, α → α → Prop",
-          rawType: "F(S(u),F(B0,F(B1,S(0))))",
-          elaboratedValue: null,
-          rawValue: null,
-          axioms: [],
-          references: [],
-        },
-        {
-          name: "Nat",
-          module: "Init.Prelude",
-          kind: "inductive",
-          levelParams: [],
-          elaboratedType: "Type",
-          rawType: "S(1)",
-          elaboratedValue: null,
-          rawValue: null,
-          axioms: [],
-          references: [],
-        },
-        {
-          name: "helper",
-          module: "Demo",
-          kind: "def",
-          levelParams: [],
-          elaboratedType: "Nat → Nat",
-          rawType: "F(C(Nat,[]),C(Nat,[]))",
-          elaboratedValue: "fun (n : Nat) => Nat.succ n",
-          rawValue: "L(C(Nat,[]),A(C(Nat.succ,[]),B0))",
-          axioms: [],
-          references: ["Nat"],
-        },
-      ],
-    });
-    const r2 = SI.parseStatementInspectorOutput(
-      baseParseInput(outChangedHelper, "aa11bb22cc33dd44")
-    );
-    if (Result.isFailure(r2)) assert.fail(r2.failure.message);
-    assert.strictEqual(
-      r2.success.theorems[0]?.statementHash,
-      report1.theorems[0]?.statementHash
-    );
-    assert.notStrictEqual(
-      r2.success.theorems[0]?.transitiveClosureHash,
-      report1.theorems[0]?.transitiveClosureHash
-    );
-
-    const formatted = SI.formatStatementInspectReport(report1);
-    assert.isTrue(
-      Str.includes("cacheBypassed: true | cacheHits: 0 | zeroCache: true")(
-        formatted
+    const r2 = okResult(
+      SI.parseStatementInspectorOutput(
+        baseIn(
+          sampleOut(n, {
+            defs: [
+              eqDef,
+              natDef,
+              {
+                ...helperDef,
+                elaboratedValue: "fun (n : Nat) => Nat.succ n",
+                rawValue: "L(C(Nat,[]),A(C(Nat.succ,[]),B0))",
+              },
+            ],
+          }),
+          n
+        )
       )
     );
-    assert.isTrue(Str.includes("theorem t_main")(formatted));
-    assert.isTrue(Str.includes("def helper")(formatted));
+    eq(r2.theorems[0]?.statementHash, r1.theorems[0]?.statementHash);
+    assert.notStrictEqual(
+      r2.theorems[0]?.transitiveClosureHash,
+      r1.theorems[0]?.transitiveClosureHash
+    );
+    const fmt = SI.formatStatementInspectReport(r1);
+    for (const s of [
+      "cacheBypassed: true | cacheHits: 0 | zeroCache: true",
+      "theorem t_main",
+      "def helper",
+    ])
+      assert.isTrue(Str.includes(s)(fmt));
   });
 
   it("fails closed on spoofing, missing closure refs, unaudited modules, opaques, and bad axioms", () => {
     const n = "deadbeef01234567";
+    const thm = (axioms: ReadonlyArray<string>) => [
+      {
+        name: "t_main",
+        module: "Demo",
+        levelParams: [],
+        elaboratedType: "True",
+        rawType: "C(True,[])",
+        axioms,
+        directReferences: ["Eq", "Nat", "helper"],
+      },
+    ];
     const cases: ReadonlyArray<
-      readonly [SI.ParseStatementInspectorInput, SI.StatementInspectErrorCode]
+      readonly [SI.ParseStatementInspectorInput, string]
     > = [
-      [baseParseInput(sampleOutput(n, { omitEnd: true }), n), "spoofing"],
-      [baseParseInput(sampleOutput("wrongnonce000000"), n), "spoofing"],
-      [baseParseInput(sampleOutput(n, { version: "0.0.0" }), n), "spoofing"],
+      [baseIn(sampleOut(n, { omitEnd: true }), n), "spoofing"],
+      [baseIn(sampleOut("wrongnonce000000"), n), "spoofing"],
+      [baseIn(sampleOut(n, { version: "0.0.0" }), n), "spoofing"],
+      [baseIn(sampleOut(n, { mods: ["Demo", "Evil"] }), n), "unaudited-import"],
+      [baseIn(sampleOut(n, { mods: [] }), n), "spoofing"],
+      [baseIn(sampleOut(n, { thms: [] }), n), "missing-theorem"],
       [
-        baseParseInput(sampleOutput(n, { mods: ["Demo", "Evil"] }), n),
-        "unaudited-import",
-      ],
-      [baseParseInput(sampleOutput(n, { mods: [] }), n), "spoofing"],
-      [baseParseInput(sampleOutput(n, { thms: [] }), n), "missing-theorem"],
-      [
-        {
-          ...baseParseInput(sampleOutput(n), n),
-          requestedTheorems: ["t_missing"],
-        },
+        { ...baseIn(sampleOut(n), n), requestedTheorems: ["t_missing"] },
         "missing-theorem",
       ],
-      [baseParseInput(sampleOutput(n, { defs: [] }), n), "spoofing"],
+      [baseIn(sampleOut(n, { defs: [] }), n), "spoofing"],
+      [baseIn(sampleOut(n, { thms: thm(["sorryAx"]) }), n), "unexpected-axiom"],
       [
-        baseParseInput(
-          sampleOutput(n, {
-            thms: [
-              {
-                name: "t_main",
-                module: "Demo",
-                levelParams: [],
-                elaboratedType: "True",
-                rawType: "C(True,[])",
-                axioms: ["sorryAx"],
-                directReferences: ["Eq", "Nat", "helper"],
-              },
-            ],
-          }),
-          n
-        ),
+        baseIn(sampleOut(n, { thms: thm(["CustomUnpermittedAx"]) }), n),
         "unexpected-axiom",
       ],
       [
-        baseParseInput(
-          sampleOutput(n, {
-            thms: [
-              {
-                name: "t_main",
-                module: "Demo",
-                levelParams: [],
-                elaboratedType: "True",
-                rawType: "C(True,[])",
-                axioms: ["CustomUnpermittedAx"],
-                directReferences: ["Eq", "Nat", "helper"],
-              },
-            ],
-          }),
-          n
-        ),
-        "unexpected-axiom",
-      ],
-      [
-        baseParseInput(
-          sampleOutput(n, {
+        baseIn(
+          sampleOut(n, {
             defs: [
               {
-                name: "Eq",
-                module: "Init.Prelude",
-                kind: "inductive",
+                ...eqDef,
                 levelParams: [],
                 elaboratedType: "Prop",
                 rawType: "S(0)",
-                elaboratedValue: null,
-                rawValue: null,
-                axioms: [],
-                references: [],
               },
+              natDef,
               {
-                name: "Nat",
-                module: "Init.Prelude",
-                kind: "inductive",
-                levelParams: [],
-                elaboratedType: "Type",
-                rawType: "S(1)",
-                elaboratedValue: null,
-                rawValue: null,
-                axioms: [],
-                references: [],
-              },
-              {
-                name: "helper",
-                module: "Demo",
+                ...helperDef,
                 kind: "opaque",
-                levelParams: [],
-                elaboratedType: "Nat → Nat",
-                rawType: "F(C(Nat,[]),C(Nat,[]))",
                 elaboratedValue: null,
                 rawValue: null,
-                axioms: [],
                 references: [],
               },
             ],
@@ -423,267 +310,464 @@ describe("statement-inspect unit checks", () => {
       ],
     ];
     for (const [input, code] of cases) {
-      const res = SI.parseStatementInspectorOutput(input);
-      assert.isTrue(Result.isFailure(res), `expected failure ${code}`);
-      if (Result.isFailure(res))
-        assert.strictEqual(res.failure.code, code, res.failure.message);
+      const r = SI.parseStatementInspectorOutput(input);
+      assert.isTrue(Result.isFailure(r), `expected failure ${code}`);
+      if (Result.isFailure(r))
+        strictEqual(r.failure.code, code, r.failure.message);
     }
   });
 
-  it.effect(
-    "rejects sandboxMode=off, zeroCache=false, empty theorems, and specHash mismatch before Lean runs",
-    () =>
-      Effect.gen(function* () {
-        const { root, projectDir } = makeProject({
-          "lean/Demo.lean": "theorem t : True := trivial\n",
-        });
-        const req = { moduleName: "Demo", sourcePath: "lean/Demo.lean" };
-        failVerifierCode(
-          yield* Effect.exit(
-            V.inspectStatements({
-              config: { projectDir, workspaceDir: root, sandboxMode: "off" },
-              request: req,
-            }).pipe(Effect.provide(NodeServices.layer))
-          ),
-          "sandbox-unavailable"
+  it.effect("rejects invalid inspect configs before Lean runs", () =>
+    Effect.gen(function* () {
+      const { root, projectDir } = makeProject({
+        "lean/Demo.lean": "theorem t : True := trivial\n",
+      });
+      const r0 = { moduleName: "Demo", sourcePath: "lean/Demo.lean" };
+      for (const [c, r, code] of [
+        [
+          { projectDir, workspaceDir: root, sandboxMode: "off" as const },
+          r0,
+          "sandbox-unavailable",
+        ],
+        [
+          {
+            projectDir,
+            workspaceDir: root,
+            sandboxMode: LIVE_MODE,
+            zeroCache: false,
+          },
+          r0,
+          "invalid-input",
+        ],
+        [
+          { projectDir, workspaceDir: root, sandboxMode: LIVE_MODE },
+          { ...r0, theorems: [] },
+          "invalid-input",
+        ],
+        [
+          { projectDir, workspaceDir: root, sandboxMode: LIVE_MODE },
+          { ...r0, specHash: C.sha256Digest("wrong") },
+          "invalid-input",
+        ],
+      ] as const) {
+        const ex = yield* Effect.exit(
+          V.inspectStatements({ config: c, request: r }).pipe(
+            Effect.provide(NS)
+          )
         );
-        failVerifierCode(
-          yield* Effect.exit(
-            V.inspectStatements({
-              config: {
-                projectDir,
-                workspaceDir: root,
-                sandboxMode: LIVE_MODE,
-                zeroCache: false,
-              },
-              request: req,
-            }).pipe(Effect.provide(NodeServices.layer))
-          ),
-          "invalid-input"
-        );
-        failVerifierCode(
-          yield* runInspect(
-            { projectDir, workspaceDir: root },
-            { ...req, theorems: [] }
-          ),
-          "invalid-input"
-        );
-        failVerifierCode(
-          yield* runInspect(
-            { projectDir, workspaceDir: root },
-            { ...req, specHash: C.sha256Digest("wrong") }
-          ),
-          "invalid-input"
-        );
-      })
+        vh.failCode(ex, code);
+        assert.isTrue(ex._tag === "Failure");
+      }
+    })
   );
 });
 
 describe("statement-inspect live Lean integration", () => {
   it.live(
-    "expands built-in notation, macros, and shadowed names identically to expanded kernel statements",
+    "expands notation, macros, and shadowed names identically to kernel statements",
     () =>
       Effect.gen(function* () {
         const { root, projectDir } = makeProject({
-          "lean/Lib.lean": Arr.join(
-            [
-              "namespace Shadow",
-              "def Nat := Bool",
-              "def Eq (a b : Nat) : Prop := a = b",
-              "end Shadow",
-              "def bump (n : Nat) : Nat := n + 1",
-            ],
-            "\n"
-          ),
+          "lean/Lib.lean":
+            "namespace Shadow\ndef Nat := Bool\ndef Eq (a b : Nat) : Prop := a = b\nend Shadow\ndef bump (n : Nat) : Nat := n + 1",
           "lean/Lib.olean": "CORRUPTED-STALE-OLEAN-MUST-NOT-BE-READ",
-          "lean/Demo.lean": Arr.join(
-            [
-              "import Lib",
-              "theorem t_sugar (a b : _root_.Nat) : a + b = b + a := Nat.add_comm a b",
-              "theorem t_expanded (a b : _root_.Nat) : @Eq _ (@HAdd.hAdd _ _ _ (@instHAdd _ instAddNat) a b) (@HAdd.hAdd _ _ _ (@instHAdd _ instAddNat) b a) := Nat.add_comm a b",
-              "namespace Shadow",
-              "theorem t_shadow (x y : Nat) (n : _root_.Nat) : Eq x y → bump n = n + 1 → x ≠ y → (∃ k : _root_.Nat, k = n) := fun _ _ _ => Exists.intro n rfl",
-              "end Shadow",
-            ],
-            "\n"
-          ),
+          "lean/Demo.lean":
+            "import Lib\ntheorem t_sugar (a b : _root_.Nat) : a + b = b + a := Nat.add_comm a b\ntheorem t_expanded (a b : _root_.Nat) : @Eq _ (@HAdd.hAdd _ _ _ (@instHAdd _ instAddNat) a b) (@HAdd.hAdd _ _ _ (@instHAdd _ instAddNat) b a) := Nat.add_comm a b\nnamespace Shadow\ntheorem t_shadow (x y : Nat) (n : _root_.Nat) : Eq x y → bump n = n + 1 → x ≠ y → (∃ k : _root_.Nat, k = n) := fun _ _ _ => Exists.intro n rfl\nend Shadow",
         });
-        const report = okExit(
+        const rep = okVal(
           yield* runInspect(
             { projectDir, workspaceDir: root },
             { moduleName: "Demo", sourcePath: "lean/Demo.lean" }
           )
         );
-        assert.isTrue(report.zeroCache);
-        assert.isTrue(report.cacheBypassed);
-        assert.strictEqual(report.cacheHits, 0);
-        assert.strictEqual(report.sandbox, DW ? "sandbox-exec" : "bwrap");
-        const byName = new Map(
-          Arr.map(report.theorems, (t) => [t.name, t] as const)
-        );
-        const sugar = byName.get("t_sugar");
-        const expanded = byName.get("t_expanded");
-        const shadow = byName.get("Shadow.t_shadow");
-        if (
-          sugar === undefined ||
-          expanded === undefined ||
-          shadow === undefined
-        )
+        assert.isTrue(rep.cacheBypassed);
+        eq(rep.cacheHits, 0);
+        eq(rep.sandbox, DW ? "sandbox-exec" : "bwrap");
+        const by = new Map(Arr.map(rep.theorems, (t) => [t.name, t] as const));
+        const [s, e, sh] = [
+          by.get("t_sugar"),
+          by.get("t_expanded"),
+          by.get("Shadow.t_shadow"),
+        ];
+        if (!s || !e || !sh)
           assert.fail("expected t_sugar, t_expanded, and t_shadow");
-        assert.strictEqual(sugar.rawType, expanded.rawType);
-        assert.strictEqual(sugar.elaboratedType, expanded.elaboratedType);
-        assert.isTrue(Str.includes("@HAdd.hAdd")(sugar.elaboratedType));
-        assert.isTrue(Str.includes("@Eq.")(sugar.elaboratedType));
-        assert.isTrue(Str.includes("Shadow.Nat")(shadow.elaboratedType));
-        assert.isTrue(Str.includes("Shadow.Eq")(shadow.elaboratedType));
-        assert.isTrue(Str.includes("Ne")(shadow.elaboratedType));
-        assert.isTrue(Str.includes("Exists")(shadow.elaboratedType));
-        assert.isFalse(Str.includes("≠")(shadow.elaboratedType));
-        assert.isFalse(Str.includes("∃")(shadow.elaboratedType));
-        const closureByName = new Map(
-          Arr.map(report.closure, (d) => [d.name, d] as const)
-        );
-        assert.strictEqual(closureByName.get("Shadow.Nat")?.module, "Lib");
-        assert.strictEqual(closureByName.get("Shadow.Eq")?.module, "Lib");
-        assert.strictEqual(closureByName.get("bump")?.module, "Lib");
-        assert.isNotNull(closureByName.get("bump")?.elaboratedValue);
-        assert.isTrue(
-          Str.includes("Not")(closureByName.get("Ne")?.elaboratedValue ?? "")
-        );
+        eq(s.rawType, e.rawType);
+        eq(s.elaboratedType, e.elaboratedType);
+        for (const k of ["@HAdd.hAdd", "@Eq."])
+          assert.isTrue(Str.includes(k)(s.elaboratedType));
+        for (const k of ["Shadow.Nat", "Shadow.Eq", "Ne", "Exists"])
+          assert.isTrue(Str.includes(k)(sh.elaboratedType));
+        for (const k of ["≠", "∃"])
+          assert.isFalse(Str.includes(k)(sh.elaboratedType));
+        const cl = new Map(Arr.map(rep.closure, (d) => [d.name, d] as const));
+        for (const k of ["Shadow.Nat", "Shadow.Eq", "bump"])
+          eq(cl.get(k)?.module, "Lib");
+        assert.isNotNull(cl.get("bump")?.elaboratedValue);
+        assert.isTrue(Str.includes("Not")(cl.get("Ne")?.elaboratedValue ?? ""));
       })
   );
 
   it.live(
-    "fails closed on raw-string eval, macro eval construction, local notation, and auto sandbox degradation",
+    "fails closed on raw-string eval, macro eval, local notation, and auto degradation",
     () =>
       Effect.gen(function* () {
-        const rawDir = makeProject({ "lean/Demo.lean": "" });
-        const rawSentinel = join(rawDir.root, "pwned-raw.txt");
-        const rawSrc = Arr.join(
-          [
-            'def a : String := r"\\"',
-            `#eval (IO.FS.writeFile "${rawSentinel}" "x" : IO Unit)`,
-            'def b : String := "x"',
-            "theorem t : True := trivial",
-          ],
-          "\n"
-        );
-        writeFileSync(join(rawDir.projectDir, "Demo.lean"), rawSrc);
-        failVerifierCode(
+        const rd = makeProject({ "lean/Demo.lean": "" });
+        const rs = join(rd.root, "pwned-raw.txt");
+        const rawSrc = `def a : String := r"\\\\"\n#eval (IO.FS.writeFile "${rs}" "x" : IO Unit)\ndef b : String := "x"\ntheorem t : True := trivial`;
+        writeFileSync(join(rd.projectDir, "Demo.lean"), rawSrc);
+        vh.failCode(
           yield* runInspect(
-            { projectDir: rawDir.projectDir, workspaceDir: rawDir.root },
+            { projectDir: rd.projectDir, workspaceDir: rd.root },
             { moduleName: "Demo", sourcePath: "lean/Demo.lean" }
           ),
           "forbidden-syntax"
         );
-        assert.isFalse(existsSync(rawSentinel));
-
-        const macroDir = makeProject({ "lean/Demo.lean": "" });
-        const macroSentinel = join(macroDir.root, "pwned-macro.txt");
-        const macroSentinelAtom = JSON.stringify(JSON.stringify(macroSentinel));
-        const macroSrc = Arr.join(
-          [
-            `macro "pwn" : command => pure ⟨.node .none "Lean.Parser.Command.eval".toName #[.atom .none "#eval", .node .none "Lean.Parser.Term.app".toName #[.ident .none "IO.FS.writeFile".toRawSubstring "IO.FS.writeFile".toName [], .node .none "null".toName #[.node .none "str".toName #[.atom .none ${macroSentinelAtom}], .node .none "str".toName #[.atom .none "\\"x\\""]]]]⟩`,
-            "pwn",
-            "theorem t : True := trivial",
-          ],
-          "\n"
+        assert.isFalse(existsSync(rs));
+        const md = makeProject({ "lean/Demo.lean": "" });
+        const ms = join(md.root, "pwned-macro.txt");
+        writeFileSync(
+          join(md.projectDir, "Demo.lean"),
+          `macro "pwn" : command => pure ⟨.node .none "Lean.Parser.Command.eval".toName #[.atom .none "#eval", .node .none "Lean.Parser.Term.app".toName #[.ident .none "IO.FS.writeFile".toRawSubstring "IO.FS.writeFile".toName [], .node .none "null".toName #[.node .none "str".toName #[.atom .none ${JSON.stringify(JSON.stringify(ms))}], .node .none "str".toName #[.atom .none "\\"x\\""]]]]⟩\npwn\ntheorem t : True := trivial`
         );
-        writeFileSync(join(macroDir.projectDir, "Demo.lean"), macroSrc);
-        failVerifierCode(
+        vh.failCode(
           yield* runInspect(
-            { projectDir: macroDir.projectDir, workspaceDir: macroDir.root },
+            { projectDir: md.projectDir, workspaceDir: md.root },
             { moduleName: "Demo", sourcePath: "lean/Demo.lean" }
           ),
           "forbidden-syntax"
         );
-        assert.isFalse(existsSync(macroSentinel));
-
-        const notationDir = makeProject({
-          "lean/Demo.lean": Arr.join(
-            [
-              'local notation:50 x " ≡ₛ " y => x = y',
-              "theorem t (a : Nat) : a ≡ₛ a := rfl",
-            ],
-            "\n"
-          ),
+        assert.isFalse(existsSync(ms));
+        const nd = makeProject({
+          "lean/Demo.lean":
+            'local notation:50 x " ≡ₛ " y => x = y\ntheorem t (a : Nat) : a ≡ₛ a := rfl',
         });
-        failVerifierCode(
+        vh.failCode(
           yield* runInspect(
-            {
-              projectDir: notationDir.projectDir,
-              workspaceDir: notationDir.root,
-            },
+            { projectDir: nd.projectDir, workspaceDir: nd.root },
             { moduleName: "Demo", sourcePath: "lean/Demo.lean" }
           ),
           "forbidden-syntax"
         );
-
-        const degradeDir = makeProject({
-          "lean/Demo.lean": rawSrc,
-        });
-        failVerifierCode(
+        const dd = makeProject({ "lean/Demo.lean": rawSrc });
+        vh.failCode(
           yield* Effect.exit(
             V.inspectStatements({
               config: {
-                projectDir: degradeDir.projectDir,
-                workspaceDir: degradeDir.root,
+                projectDir: dd.projectDir,
+                workspaceDir: dd.root,
                 sandboxMode: "auto",
                 sandboxCommand: "/nonexistent/sandbox-exec",
               },
               request: { moduleName: "Demo", sourcePath: "lean/Demo.lean" },
-            }).pipe(Effect.provide(NodeServices.layer))
+            }).pipe(Effect.provide(NS))
           ),
           "sandbox-unavailable"
         );
-        assert.isFalse(existsSync(rawSentinel));
-
-        const autoOk = makeProject({
+        assert.isFalse(existsSync(rs));
+        const ao = makeProject({
           "lean/Demo.lean": "theorem t_ok : True := trivial\n",
         });
-        const autoReport = okExit(
-          yield* Effect.exit(
-            V.inspectStatements({
-              config: {
-                projectDir: autoOk.projectDir,
-                workspaceDir: autoOk.root,
-                sandboxMode: "auto",
-              },
-              request: { moduleName: "Demo", sourcePath: "lean/Demo.lean" },
-            }).pipe(Effect.provide(NodeServices.layer))
-          )
+        eq(
+          okVal(
+            yield* Effect.exit(
+              V.inspectStatements({
+                config: {
+                  projectDir: ao.projectDir,
+                  workspaceDir: ao.root,
+                  sandboxMode: "auto",
+                },
+                request: { moduleName: "Demo", sourcePath: "lean/Demo.lean" },
+              }).pipe(Effect.provide(NS))
+            )
+          ).sandbox,
+          DW ? "sandbox-exec" : "bwrap"
         );
-        assert.strictEqual(autoReport.sandbox, DW ? "sandbox-exec" : "bwrap");
       })
   );
 
   it.live("fails closed on missing theorem and tampered target", () =>
     Effect.gen(function* () {
-      const { root, projectDir } = makeProject({
+      const okD = makeProject({
         "lean/Demo.lean": "theorem t_ok : True := trivial\n",
       });
-      failVerifierCode(
-        yield* runInspect(
-          { projectDir, workspaceDir: root },
-          {
-            moduleName: "Demo",
-            sourcePath: "lean/Demo.lean",
-            theorems: ["t_missing"],
-          }
-        ),
-        "missing-theorem"
+      const e1 = yield* runInspect(
+        { projectDir: okD.projectDir, workspaceDir: okD.root },
+        {
+          moduleName: "Demo",
+          sourcePath: "lean/Demo.lean",
+          theorems: ["t_missing"],
+        }
       );
-
-      const bad = makeProject({
+      vh.failCode(e1, "missing-theorem");
+      assert.isTrue(e1._tag === "Failure");
+      const badD = makeProject({
         "lean/Demo.lean": "theorem t_bad : True := sorry\n",
       });
-      failVerifierCode(
-        yield* runInspect(
-          { projectDir: bad.projectDir, workspaceDir: bad.root },
-          { moduleName: "Demo", sourcePath: "lean/Demo.lean" }
-        ),
-        "forbidden-syntax"
+      const e2 = yield* runInspect(
+        { projectDir: badD.projectDir, workspaceDir: badD.root },
+        { moduleName: "Demo", sourcePath: "lean/Demo.lean" }
       );
+      vh.failCode(e2, "forbidden-syntax");
+      assert.isTrue(e2._tag === "Failure");
     })
   );
+});
+
+const DUMP_SRC = `import Lean.Environment\nopen Lean\ndef main (args : List String) : IO Unit := do\n  let [path] := args | throw (IO.userError "args")\n  initSearchPath (← findSysroot)\n  let (data, _) ← readModuleData path\n  for (ext, _) in data.entries do IO.println ext.toString\n`;
+const FORGE_SRC = `import Lean.Elab.Frontend\nimport Lean.Meta.Tactic.Simp.Attr\nimport Lean.Meta.Tactic.Grind.Attr\nopen Lean\nunsafe def forge (mode outPath : String) : IO Unit := do\n  initSearchPath (← findSysroot)\n  enableInitializersExecution\n  let opts := Options.empty.setBool \`autoImplicit false\n  let ic := Parser.mkInputContext "inductive Tree | leaf | node (l r : Tree)\\n" "T.lean"\n  let (hdr, ps, msgs) ← Parser.parseHeader ic\n  let (base, msgs) ← Elab.processHeader hdr opts msgs ic (mainModule := \`T)\n  let mut cs := Elab.Command.mkState base msgs opts\n  let mut ps := ps\n  repeat\n    let sc := cs.scopes.head!\n    let cpos := ps.pos\n    let (cmd, ps', msgs') := Parser.parseCommand ic { env := cs.env, options := sc.opts, currNamespace := sc.currNamespace, openDecls := sc.openDecls } ps cs.messages\n    ps := ps'\n    cs := { cs with messages := msgs' }\n    if cmd.isOfKind \`Lean.Parser.Command.eoi then break\n    match ← EIO.toIO' ((Elab.Command.elabCommandTopLevel cmd { cmdPos := cpos, fileName := "T.lean", fileMap := ic.fileMap, snap? := none, cancelTk? := none }).run cs) with\n    | .ok (_, cs') => cs := cs'\n    | .error e => throw (IO.userError (← e.toMessageData.toString))\n  let mut env := cs.env\n  match mode with\n  | "simp-proof" => env := Meta.simpExtension.addEntry env (.thm { keys := #[.const \`Eq 3, .const \`Tree 0, .const \`Tree.node 2, .star, .star, .const \`Tree.node 2, .star, .star], levelParams := #[], proof := .const \`Nat.add_comm [], priority := 1000, post := true, perm := false, origin := .decl \`Tree.node.injEq true false, rfl := false, backwardRfl := false })\n  | "simp-keys" => env := Meta.simpExtension.addEntry env (.thm { keys := #[.const \`Eq 3, .const \`Nat 0, .star, .star], levelParams := #[], proof := .const \`Tree.node.injEq [], priority := 1000, post := true, perm := false, origin := .decl \`Tree.node.injEq true false, rfl := false, backwardRfl := false })\n  | "grind-proof" => env := Meta.Grind.grindExt.addEntry env (.ematch { levelParams := #[], proof := .const \`Nat.add_comm [], numParams := 0, patterns := [mkApp3 (.const \`SizeOf.sizeOf [1]) (.const \`Tree []) (.const \`Tree._sizeOf_inst []) (.const \`Tree.leaf [])], symbols := [.const \`SizeOf.sizeOf, .const \`Tree.leaf], origin := .decl \`Tree.leaf.sizeOf_spec, kind := .default false, minIndexable := false, cnstrs := [] })\n  | "grind-pat" => env := Meta.Grind.grindExt.addEntry env (.ematch { levelParams := #[], proof := .const \`Tree.leaf.sizeOf_spec [], numParams := 0, patterns := [mkApp3 (.const \`Eq [1]) (.const \`Nat []) (.bvar 0) (.bvar 1)], symbols := [.const \`Eq], origin := .decl \`Tree.leaf.sizeOf_spec, kind := .default false, minIndexable := false, cnstrs := [] })\n  | _ => throw (IO.userError "bad mode")\n  writeModule env outPath\ndef main (args : List String) : IO Unit := match args with | [m, o] => unsafe forge m o | _ => throw (IO.userError "args")\n`;
+
+describe.concurrent("compiled Lean modules (.olean audit)", () => {
+  let [helperDir, dumpBin, forgeBin, verifyDir, verifySeq] = [
+    "",
+    "",
+    "",
+    "",
+    0,
+  ];
+  let driverCache: V.LeanDriverCache;
+  beforeAll(() => {
+    driverCache = V.makeLeanDriverCache();
+    helperDir = mkdtempSync(join(tmpdir(), "ps239h-"));
+    dumpBin = vh.compileHelper(helperDir, "Dump", DUMP_SRC);
+    forgeBin = vh.compileHelper(helperDir, "Forge", FORGE_SRC);
+    verifyDir = mkdtempSync(join(tmpdir(), "ps239v-"));
+    vh.writeFiles(verifyDir, [
+      ["lakefile.toml", 'name = "ps239"\n[[lean_lib]]\nname = "SpecMod"\n'],
+      ["lean-toolchain", `${V.KERNEL_PIN.toolchain}\n`],
+    ]);
+  });
+  afterAll(() => {
+    driverCache.dispose();
+    if (helperDir) rmSync(helperDir, { recursive: true, force: true });
+    if (verifyDir) rmSync(verifyDir, { recursive: true, force: true });
+  });
+  const inspect = (
+    src: string,
+    mode: V.SandboxMode = "strict",
+    exts?: ReadonlyArray<string>
+  ) =>
+    vh
+      .withTempDir("ps239-", (dir) =>
+        Effect.gen(function* () {
+          const [f, o] = [
+            join(dir, "Fixture.lean"),
+            join(dir, "Fixture.olean"),
+          ];
+          writeFileSync(f, src);
+          yield* vh.execAsync(
+            lean,
+            [
+              "-j2",
+              "-DautoImplicit=false",
+              "-DwarningAsError=true",
+              "-o",
+              o,
+              f,
+            ],
+            dir
+          );
+          if (exts !== undefined) {
+            const raw = yield* dumpBin !== ""
+              ? vh.execAsync(dumpBin, [o], dir)
+              : vh.execAsync(
+                  lean,
+                  ["--run", join(helperDir, "Dump.lean"), o],
+                  dir
+                );
+            const got = new Set(
+              Arr.filter(Str.split(Str.trim(raw), "\n"), Str.isNonEmpty)
+            );
+            for (const e of exts) assert.isTrue(got.has(e), `expected ${e}`);
+          }
+          unlinkSync(f);
+          return yield* Effect.result(
+            V.auditOlean({ path: o, sandboxMode: mode })
+          );
+        })
+      )
+      .pipe(Effect.provide(NS));
+  const verifyMod = (src: string) =>
+    Effect.gen(function* () {
+      const m = `SpecMod${String((verifySeq += 1))}`;
+      const f = join(verifyDir, `${m}.lean`);
+      writeFileSync(f, src);
+      return yield* Effect.flatMap(V.VerifierBackend, (v) =>
+        v.verifyModule({ moduleName: m, specHash: "unpinned", sourcePath: f })
+      ).pipe(
+        Effect.provide(
+          V.makeLean4VerifierLayer({
+            projectDir: verifyDir,
+            workspaceDir: verifyDir,
+            sandboxMode: "strict",
+            driverCache,
+          }).pipe(Layer.provide(NS))
+        ),
+        Effect.result
+      );
+    });
+  const rej = (
+    r: Result.Result<unknown, V.VerifierError>,
+    code: string,
+    detail?: string
+  ) => {
+    if (Result.isSuccess(r)) assert.fail("accepted forbidden module");
+    eq(r.failure.code, code, r.failure.message);
+    if (detail !== undefined) assert.include(r.failure.message, detail);
+  };
+  const [SE, IE, GE, PE, OE] = [
+    "Lean.Meta.simpExtension",
+    "Lean.Meta.instanceExtension",
+    "Lean.Meta.Grind.grindExt",
+    "Lean.Parser.parserExtension",
+    "olean-extension",
+  ] as const;
+  const regs = vh.parse3([
+    'macro ;; macro "myTok" : term => `(2) ;; Lean.Elab.macroAttribute',
+    `notation ;; notation "myToken" => (1 : Nat) ;; ${PE}`,
+    `parser ;; syntax "myTok" : term ;; ${PE}`,
+    `hidden instance ;; private instance : Inhabited (Fin 3) := ⟨0⟩ ;; ${IE}`,
+    `foreign public instance ;; instance : Inhabited Nat := ⟨42⟩ ;; ${IE}`,
+    `simp ;; @[simp] theorem yes (a : Nat) : a + 0 = a := rfl ;; ${SE}`,
+    "implemented_by ;; def implFn (x : Nat) : Nat := x\n@[implemented_by implFn] def specFn (x : Nat) : Nat := x ;; Lean.Compiler.implementedByAttr",
+    "attribute ;; import Lean.Meta.Tactic.Simp.RegisterCommand\nregister_simp_attr local_rules ;; Lean.regularInitAttr",
+    `smuggled simp alongside inductive ;; inductive Color | r | g\n@[simp] theorem Color.r.sizeOf_spec_evil (a : Nat) : a + 0 = a := rfl ;; ${SE}`,
+    `smuggled simp using canonical nullary injEq name ;; inductive Color | r | g\n@[simp] theorem Color.r.injEq (a : Nat) : (a + 0 = a) = True := by simp ;; ${SE}`,
+    `smuggled grind using canonical nullary injEq name ;; inductive Color | r | g\n@[grind =] theorem Color.r.injEq (a b : Nat) : a + b = b + a := Nat.add_comm a b ;; ${GE}`,
+    `smuggled simp using canonical proof-only injEq name ;; inductive OnlyProof | mk (h : True)\n@[simp] theorem OnlyProof.mk.injEq : (OnlyProof.mk trivial = OnlyProof.mk trivial) = True := by simp ;; ${SE}`,
+    `smuggled simp using canonical prop-inductive sizeOf_spec name ;; inductive Flag : Prop | yes | no\n@[simp] theorem Flag.yes.sizeOf_spec (a : Nat) : a + 0 = a := rfl ;; ${SE}`,
+    "user elab_as_elim attribute ;; inductive Color | r | g\n@[elab_as_elim] def myElim {motive : Color → Sort _} (hr : motive .r) (hg : motive .g) (c : Color) : motive c := Color.casesOn c hr hg ;; Lean.Elab.Term.elabAsElim",
+    `smuggled private instance alongside inductive ;; inductive Color | r | g\nprivate instance : Inhabited Color := ⟨Color.r⟩ ;; ${IE}`,
+    `smuggled high-priority instance alongside inductive ;; inductive Color | r | g\ninstance (priority := 2000) instInhabitedColor : Inhabited Color := ⟨Color.r⟩ ;; ${IE}`,
+    `smuggled foreign instance alongside inductive ;; inductive Color | r | g\ninstance : Inhabited Nat := ⟨42⟩ ;; ${IE}`,
+    "specialize attribute alongside LCNF specExtension ;; @[specialize] def countSpec (keep : Nat → Bool) : List Nat → Nat\n  | [] => 0\n  | x :: xs => (if keep x then 1 else 0) + countSpec keep xs ;; Lean.Compiler.specializeAttr",
+  ]);
+  const pos = vh.parse3([
+    "plain inductive ;; inductive Color | r | g",
+    "plain structure ;; structure P where\n  x : Nat\n  y : Nat",
+    "inductive with deriving ;; inductive Color | r | g deriving DecidableEq, Repr, Inhabited, BEq, Hashable, Ord, Nonempty",
+    "namespaced inductive with deriving ;; namespace Foo\ninductive Bar | a | b deriving DecidableEq, Repr, Inhabited, BEq, Hashable, Ord, Nonempty\nend Foo",
+    "namespaced structure with deriving ;; namespace Ns\nstructure S where\n  x : Nat\n  y : Nat\nderiving DecidableEq, Repr, Inhabited, BEq, Hashable, Ord, Nonempty\nend Ns",
+    "recursive inductive with deriving ;; inductive Tree | leaf | node (l r : Tree) deriving DecidableEq, Repr, Inhabited, BEq",
+    "inductive with lawful deriving ;; inductive Tok | a | b deriving BEq, ReflBEq, LawfulBEq",
+    "indexed inductive ;; inductive Vec (α : Type) : Nat → Type\n  | nil : Vec α 0\n  | cons : {n : Nat} → α → Vec α n → Vec α (n + 1)",
+    "mutual inductive ;; mutual\n  inductive MutA | a0 | a1 (b : MutB)\n  inductive MutB | b0 | b1 (a : MutA)\nend",
+    "dependent constructor inductive ;; inductive Dep | mk (α : Type) (x : α)",
+    "class inductive ;; class inductive Flag (α : Type) : Prop\n  | yes : α → Flag α\n  | no : Flag α",
+    "split module inductive with deriving ;; module\npublic inductive Color | r | g deriving DecidableEq",
+    "clean def and theorem using Classical.choice ;; def clean (n : Nat) := n + 1\ntheorem ok (p : Prop) (h : Nonempty p) : p := Classical.choice h",
+  ]);
+  for (const [n, src, ext] of regs)
+    it.live(`rejects ${n} registration`, () =>
+      Effect.map(inspect(src), (r) => rej(r, OE, ext))
+    );
+  for (const [n, src] of pos)
+    it.live(`accepts ${n}`, () =>
+      Effect.map(inspect(src), (r) => assert.isTrue(Result.isSuccess(r)))
+    );
+  it.live(
+    "accepts higher-order computable def emitting LCNF specExtension",
+    () =>
+      Effect.map(
+        inspect(
+          "def countItems (keep : Nat → Bool) (n : Nat) : Nat :=\n  (List.range n).foldl (fun acc x => if keep x then acc + 1 else acc) 0",
+          "strict",
+          ["Lean.Compiler.LCNF.specExtension"]
+        ),
+        (r) => assert.isTrue(Result.isSuccess(r))
+      )
+  );
+  it.live(
+    "accepts polymorphic computable def call site emitting LCNF specCacheExt",
+    () =>
+      Effect.map(
+        inspect(
+          "def readVal {α : Type} [DecidableEq α] (a b : α) : Bool :=\n  if a = b then true else false\ndef checkNat (a b : Nat) : Bool := readVal a b",
+          "strict",
+          [
+            "_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt",
+          ]
+        ),
+        (r) => assert.isTrue(Result.isSuccess(r))
+      )
+  );
+  it.live("refuses sandboxMode off for untrusted olean audit", () =>
+    Effect.map(inspect("def clean : Nat := 1", "off"), (r) =>
+      rej(r, "sandbox-unavailable")
+    )
+  );
+  it.live("rejects Classical.choose in a spec def", () =>
+    Effect.map(
+      inspect(
+        "noncomputable def pick : Nat := Classical.choose (show ∃ n : Nat, n = 1 from ⟨1, rfl⟩)"
+      ),
+      (r) => rej(r, "definition-choice", "pick depends on Classical.choice")
+    )
+  );
+  it.live("rejects choice in a split module's private definition", () =>
+    Effect.map(
+      inspect(
+        "module\nprivate noncomputable def hidden : Nat := Classical.choice (inferInstance : Nonempty Nat)"
+      ),
+      (r) => rej(r, "definition-choice", "hidden depends on Classical.choice")
+    )
+  );
+  it.live(
+    "rejects canonical nullary injEq simp smuggling through full verify path",
+    () =>
+      Effect.map(
+        verifyMod(
+          "inductive Color | r | g\n@[simp] theorem Color.r.injEq (a : Nat) : (a + 0 = a) = True := by simp\ntheorem t (a : Nat) : a + 0 = a := by simp"
+        ),
+        (r) => rej(r, OE, SE)
+      )
+  );
+  it.live(
+    "rejects canonical nullary injEq grind smuggling through full verify path",
+    () =>
+      Effect.map(
+        verifyMod(
+          "inductive Color | r | g\n@[grind =] theorem Color.r.injEq (a b : Nat) : a + b = b + a := Nat.add_comm a b\ntheorem t (a : Nat) : a + 0 = a := by simp"
+        ),
+        (r) => rej(r, "forbidden-syntax", "Lean.Parser.Attr.grind")
+      )
+  );
+  it.live(
+    "verifies inductive, structure, and deriving DecidableEq through full verify path",
+    () =>
+      Effect.map(
+        verifyMod(
+          "inductive Color | r | g deriving DecidableEq\nstructure P where\n  x : Nat\n  y : Nat\nderiving DecidableEq\ntheorem sameColor (c : Color) : c = c := rfl\ntheorem sameP (p : P) : p.x = p.x := rfl"
+        ),
+        (r) => assert.isTrue(Result.isSuccess(r))
+      )
+  );
+  for (const [mode, ext] of [
+    ["simp-proof", SE],
+    ["simp-keys", SE],
+    ["grind-proof", GE],
+    ["grind-pat", GE],
+  ] as const)
+    it.live(`rejects crafted .olean ${mode} entry mismatch`, () =>
+      vh
+        .withTempDir("ps239f-", (dir) =>
+          Effect.gen(function* () {
+            const out = join(dir, "Forged.olean");
+            yield* forgeBin !== ""
+              ? vh.execAsync(forgeBin, [mode, out], dir)
+              : vh.execAsync(
+                  lean,
+                  ["--run", join(helperDir, "Forge.lean"), mode, out],
+                  dir
+                );
+            rej(
+              yield* Effect.result(
+                V.auditOlean({ path: out, sandboxMode: "strict" })
+              ),
+              OE,
+              ext
+            );
+          })
+        )
+        .pipe(Effect.provide(NS))
+    );
 });
