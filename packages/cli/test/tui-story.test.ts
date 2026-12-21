@@ -1,8 +1,11 @@
 import * as OpenTuiCommand from "@effect/ui-opentui/OpenTuiCommand";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  activeInspectorKind,
+  assuranceLedger,
   buildCheckSnapshot,
   emptySnapshot,
+  formatDuration,
   ProofseamWatchTui,
   RunVerification,
   WatchMsg,
@@ -15,6 +18,10 @@ import { Story } from "effect/ui/testing";
 
 const passSnap = buildCheckSnapshot({
   cwd: "/repo",
+  durations: new Map([
+    ["formal", 42],
+    ["verifier", 1350],
+  ]),
   report: {
     tool: "proofseam",
     command: "check",
@@ -29,8 +36,14 @@ const passSnap = buildCheckSnapshot({
     ],
   },
 });
+
 const failSnap = buildCheckSnapshot({
   cwd: "/repo",
+  durations: new Map([
+    ["formal", 180],
+    ["witness", 64],
+    ["verifier", 910],
+  ]),
   report: {
     tool: "proofseam",
     command: "check",
@@ -51,6 +64,7 @@ const failSnap = buildCheckSnapshot({
     ],
   },
 });
+
 const bypassedSnap = {
   ...failSnap,
   cache: { ...failSnap.cache, bypassed: true, hits: 3 },
@@ -61,11 +75,14 @@ const baseProps = {
   autoRun: false,
   initial: emptySnapshot({ cwd: "/repo" }),
 };
+
 const inv = (story: {
   readonly model: {
     readonly running: boolean;
     readonly queuedRerun: boolean;
     readonly selectedWitness: number;
+    readonly elapsedMs: number;
+    readonly spinnerFrame: number;
     readonly snapshot: typeof passSnap;
   };
   readonly pending: ReadonlyArray<{
@@ -78,6 +95,8 @@ const inv = (story: {
   ).length;
   if (runs > 1 || story.model.running !== (runs === 1)) return false;
   if (!story.model.running && story.model.queuedRerun) return false;
+  if (story.model.spinnerFrame < 0 || story.model.spinnerFrame >= 10)
+    return false;
   const wLen = story.model.snapshot.witnesses.length;
   if (
     wLen === 0
@@ -90,14 +109,57 @@ const inv = (story: {
     story.model.snapshot.cache.hits !== 0
   )
     return false;
+  const ledger = assuranceLedger(story.model.snapshot);
+  if (
+    ledger.proven < 0 ||
+    ledger.tested < 0 ||
+    ledger.trustedTcb < 0 ||
+    ledger.na < 0
+  )
+    return false;
+  if (activeInspectorKind(story.model.snapshot) === "witness" && wLen === 0)
+    return false;
   return !story.model.running && story.model.snapshot.ok
     ? story.model.snapshot.exitCode === 0 &&
         !A.some(story.model.snapshot.lanes, (l) => l.status === "failed")
     : true;
 };
 
-describe("ProofseamWatchTui Effect UI stories", () => {
-  it("explores verification lifecycle, witness bounds, and cache bypass via Story.explore", () => {
+describe("ProofseamWatchTui cockpit Effect UI stories", () => {
+  it("explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore", () => {
+    const s = Story.start(ProofseamWatchTui, baseProps);
+    assert.strictEqual(activeInspectorKind(s.model.snapshot), "cache");
+    assert.strictEqual(formatDuration(42), "42ms");
+    assert.strictEqual(formatDuration(1350), "1.4s");
+    assert.strictEqual(formatDuration(-5), "0ms");
+    s.send(WatchMsg.RequestedRun())
+      .keepPending(RunVerification)
+      .send(
+        WatchMsg.LaneUpdated({
+          lane: "lean4",
+          status: "passed",
+          detail: "3 theorems",
+          exitCode: 0,
+          durationMs: 1350,
+        })
+      )
+      .send(WatchMsg.Ticked())
+      .resolve(RunVerification, WatchMsg.CompletedRun({ snapshot: failSnap }));
+    assert.strictEqual(activeInspectorKind(s.model.snapshot), "witness");
+    assert.strictEqual(assuranceLedger(s.model.snapshot).trustedTcb, 2);
+    assert.strictEqual(s.model.snapshot.lanes[0]?.durationMs, 910);
+    s.send(WatchMsg.MovedWitness({ delta: 1 }))
+      .send(WatchMsg.MovedWitness({ delta: 9 }))
+      .send(WatchMsg.ToggledDiffView())
+      .send(WatchMsg.CycledView())
+      .send(WatchMsg.CycledView())
+      .send(WatchMsg.CycledView())
+      .send(WatchMsg.Ticked());
+    assert.strictEqual(s.model.selectedWitness, 1);
+    assert.strictEqual(s.model.diffView, "split");
+    assert.strictEqual(s.model.view, "overview");
+    assert.strictEqual(s.model.spinnerFrame, 0);
+
     const explored = Story.explore(ProofseamWatchTui, baseProps, {
       messages: [
         WatchMsg.RequestedRun(),
@@ -106,10 +168,12 @@ describe("ProofseamWatchTui Effect UI stories", () => {
           status: "running",
           detail: "checking",
           exitCode: 0,
+          durationMs: 42,
         }),
-        WatchMsg.CycledTab(),
-        WatchMsg.SelectedWitness({ index: 1 }),
-        WatchMsg.SelectedWitness({ index: 99 }),
+        WatchMsg.Ticked(),
+        WatchMsg.CycledView(),
+        WatchMsg.MovedWitness({ delta: 1 }),
+        WatchMsg.MovedWitness({ delta: -1 }),
         WatchMsg.ToggledDiffView(),
         WatchMsg.ToggledWatch(),
       ],
@@ -128,9 +192,10 @@ describe("ProofseamWatchTui Effect UI stories", () => {
       ],
       transition: ({ before, message, after }) => {
         if (
-          message._tag === "SelectedTab" ||
-          message._tag === "CycledTab" ||
+          message._tag === "SelectedView" ||
+          message._tag === "CycledView" ||
           message._tag === "SelectedWitness" ||
+          message._tag === "MovedWitness" ||
           message._tag === "ToggledDiffView" ||
           message._tag === "ToggledWatch"
         ) {
@@ -140,6 +205,12 @@ describe("ProofseamWatchTui Effect UI stories", () => {
             after.snapshot === before.snapshot
           );
         }
+        if (message._tag === "Ticked" && !before.running) {
+          return (
+            after.spinnerFrame === before.spinnerFrame &&
+            after.elapsedMs === before.elapsedMs
+          );
+        }
         if (message._tag === "LaneUpdated" && !before.running) {
           return after.snapshot === before.snapshot;
         }
@@ -147,12 +218,13 @@ describe("ProofseamWatchTui Effect UI stories", () => {
       },
       invariant: inv,
       depth: 4,
-      states: 10_000,
+      states: 12_000,
     });
     assert.isAbove(explored.states, 100);
   });
+
   it.effect(
-    "verifies random interleaved messages and command settlements via Story.check",
+    "verifies random interleaved cockpit messages and settlements via Story.check",
     () =>
       Story.check(
         ProofseamWatchTui,
@@ -161,11 +233,13 @@ describe("ProofseamWatchTui Effect UI stories", () => {
           messages: S.Union([
             WatchMsg.cases.RequestedRun,
             WatchMsg.cases.LaneUpdated,
-            WatchMsg.cases.SelectedTab,
-            WatchMsg.cases.CycledTab,
+            WatchMsg.cases.SelectedView,
+            WatchMsg.cases.CycledView,
             WatchMsg.cases.SelectedWitness,
+            WatchMsg.cases.MovedWitness,
             WatchMsg.cases.ToggledDiffView,
             WatchMsg.cases.ToggledWatch,
+            WatchMsg.cases.Ticked,
             WatchMsg.cases.RequestedCopy,
             WatchMsg.cases.RequestedQuit,
           ]),

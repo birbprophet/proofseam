@@ -85,11 +85,22 @@ export const launchTui = async (input: LaunchTuiInput): Promise<number> => {
           const svcs = Context.pick(ChildProcessSpawner, FileSystem, Path)(ctx);
           return () =>
             E.gen(function* () {
+              const started = new Map<Sh.Tier, number>();
+              const durations = new Map<Sh.Tier, number>();
               const ex = yield* E.exit(
                 Ch.runCheck({
                   cwd,
                   config: input.config,
                   onTier: (ev) => {
+                    const now = performance.now();
+                    let durationMs = 0;
+                    if (ev.status === "running") {
+                      started.set(ev.tier, now);
+                    } else {
+                      const t0 = started.get(ev.tier) ?? now;
+                      durationMs = Math.max(0, Math.round(now - t0));
+                      durations.set(ev.tier, durationMs);
+                    }
                     Queue.offerUnsafe(
                       bus,
                       Tui.WatchMsg.LaneUpdated({
@@ -100,6 +111,7 @@ export const launchTui = async (input: LaunchTuiInput): Promise<number> => {
                             ? "running..."
                             : (ev.outcome?.summary ?? "done"),
                         exitCode: ev.outcome?.exitCode ?? 0,
+                        durationMs,
                       })
                     );
                   },
@@ -115,6 +127,7 @@ export const launchTui = async (input: LaunchTuiInput): Promise<number> => {
                 cwd,
                 cacheDir: input.cacheDir,
                 report: ex.value,
+                durations,
               });
               lastExitCode = snapshot.exitCode;
               return Tui.WatchMsg.CompletedRun({ snapshot });

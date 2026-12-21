@@ -112,8 +112,11 @@ export {
   runMcpServer,
 } from "./mcp.ts";
 export {
+  activeInspectorKind,
+  assuranceLedger,
   buildCheckSnapshot,
   emptySnapshot,
+  formatDuration,
   inspectMerkleCache,
   ProofseamWatchTui,
   RunVerification,
