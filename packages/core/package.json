@@ -32,6 +32,10 @@
       "types": "./dist/verifier/index.d.mts",
       "default": "./dist/verifier/index.mjs"
     },
+    "./verifier/independent-kernel": {
+      "types": "./dist/verifier/independent-kernel.d.mts",
+      "default": "./dist/verifier/independent-kernel.mjs"
+    },
     "./verifier/nanoda-quorum": {
       "types": "./dist/verifier/nanoda-quorum.d.mts",
       "default": "./dist/verifier/nanoda-quorum.mjs"

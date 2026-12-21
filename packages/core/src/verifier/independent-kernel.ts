@@ -34,7 +34,11 @@ const isExec = (p: string) => {
 };
 type Report = typeof Q.NanodaReport.Type;
 
-export type IndependentKernelBinaryKind = "nanoda" | "con-leche" | "con-ron";
+export type IndependentKernelBinaryKind =
+  | "proofseam-kcheck"
+  | "nanoda"
+  | "con-leche"
+  | "con-ron";
 interface CheckerMeta {
   readonly kernelId: string;
   readonly kernelFamily: string;
@@ -192,7 +196,7 @@ const badCfg = (msg: string, code: QuorumErrorCode = "invalid-input") => ({
   code,
   msg,
 });
-const checkCfg = <Req, Err>(
+export const checkCfg = <Req, Err>(
   c: BaseCfg & IndependentKernelOptions<Req, Err>
 ) => {
   const [budget, mb, ms] = [
@@ -210,7 +214,7 @@ const checkCfg = <Req, Err>(
     return badCfg("Invalid budget, meanBeanTcbLoc, or checkerTimeoutMs");
   if (Arr.some(c.expectedAxioms ?? [], (a) => !STD_AX.has(a)))
     return badCfg("Forbidden expected axiom", "unexpected-axiom");
-  if (c.checkers.length === 0) return badCfg("At least one checker required");
+  if (c.checkers.length < 2) return badCfg("At least two checkers required");
   if (c.leanExportCommand && !P.isAbsolute(c.leanExportCommand))
     return badCfg("leanExportCommand must be absolute");
   if (
@@ -244,6 +248,7 @@ const checkCfg = <Req, Err>(
   if ((hasCmp || c.requireCompare === true) && !hasCompareChecker)
     return badCfg("compare requires a con-leche or con-ron checker");
   const ids = new Set<string>();
+  const kinds = new Set<IndependentKernelBinaryKind>();
   let locMax = mb;
   for (const ch of c.checkers) {
     if (!isWF(ch.kernelId) || !isWF(ch.kernelFamily))
@@ -255,17 +260,18 @@ const checkCfg = <Req, Err>(
     if (!isPos(ch.tcbLoc))
       return badCfg(`Positive integer tcbLoc required for ${ch.kernelId}`);
     if (ch.tcbLoc > locMax) locMax = ch.tcbLoc;
-    if (
-      ch.kind === "nanoda" ||
-      ch.kind === "con-leche" ||
-      ch.kind === "con-ron"
-    ) {
+    if (ch.kind !== "runner" && ch.kind !== "wasm") {
+      if (kinds.has(ch.kind)) return badCfg(`Duplicate backend: ${ch.kind}`);
+      kinds.add(ch.kind);
       if (
         !P.isAbsolute(ch.command) ||
         (ch.jobs !== undefined && !isPos(ch.jobs))
       )
         return badCfg(`Invalid binary checker: ${ch.kernelId}`);
-      if (ch.requireCompare === true && ch.kind === "nanoda")
+      if (
+        ch.requireCompare === true &&
+        (ch.kind === "nanoda" || ch.kind === "proofseam-kcheck")
+      )
         return badCfg(`Checker ${ch.kernelId} does not support compare`);
       if (ch.requireCompare === true && !hasCmp)
         return badCfg(`Checker ${ch.kernelId} requires compare artifact`);
@@ -296,7 +302,10 @@ const failQuorum = (
     ),
     ", "
   );
-  if (Arr.some(rs, (r) => Arr.some(r.axioms, (a) => !PERMITTED.has(a))))
+  if (
+    Arr.some(rs, (r) => Arr.some(r.axioms, (a) => !PERMITTED.has(a))) ||
+    Arr.some(execs, (e) => e.detail === "unexpected-axiom")
+  )
     return ["unexpected-axiom", sum];
   if (Arr.some(rs, (r) => r.digest !== art.expectedDigest))
     return ["spoofing", sum];
@@ -305,15 +314,79 @@ const failQuorum = (
     ? ["timeout", sum]
     : ["process-failed", sum];
 };
-const parseOut = (
-  kind: IndependentKernelBinaryKind,
+export const checkerArgs = ({
+  ch,
+  dir,
+  index,
+  exportPath,
+  threads,
+}: {
+  readonly ch: IndependentKernelBinaryChecker;
+  readonly dir: string;
+  readonly index: number;
+  readonly exportPath: string;
+  readonly threads: number;
+}) => {
+  if (ch.kind === "nanoda")
+    return [P.join(dir, `nanoda-${String(index)}.json`)];
+  if (ch.kind === "proofseam-kcheck")
+    return [
+      "--strict-axioms",
+      ...Arr.flatMap(Q.NANODA_STRICT_AXIOM_CONFIG.permitted_axioms, (a) => [
+        "--allow-axiom",
+        a,
+      ]),
+      exportPath,
+    ];
+  return ["--verified", `--jobs=${String(ch.jobs ?? threads)}`, exportPath];
+};
+
+const kcheckSuccess =
+  /^ok format=3\.1\.0 lean=4\.\d+\.\d+ names=\d+ levels=\d+ exprs=\d+ decls=([1-9]\d*) axioms=(\d+) defs=\d+ thms=\d+ opaques=\d+ quots=\d+ inductives=\d+ ctors=\d+ recs=\d+$/u;
+
+const kcheckVerdict = (
   code: number,
-  raw: string,
-  dig: C.Sha256Digest,
+  out: string,
+  stderr: string,
   axioms: ReadonlyArray<string>
-) => {
-  const fb = fbV(kind, code);
+): readonly [C.QuorumCheckerVerdict, string | undefined] => {
+  if (code === 1) return ["reject", undefined];
+  if (code === 3) return ["error", "unexpected-axiom"];
+  if (code !== 0 || Str.trim(stderr).length > 0) return ["error", undefined];
+  if (Arr.some(axioms, (a) => !PERMITTED.has(a)))
+    return ["error", "unexpected-axiom"];
+  const m = kcheckSuccess.exec(out);
+  return m !== null && Number(m[2]) === axioms.length
+    ? ["accept", undefined]
+    : ["error", undefined];
+};
+
+export const parseOut = ({
+  kind,
+  code,
+  raw,
+  stderr,
+  dig,
+  axioms,
+}: {
+  readonly kind: IndependentKernelBinaryKind;
+  readonly code: number;
+  readonly raw: string;
+  readonly stderr: string;
+  readonly dig: C.Sha256Digest;
+  readonly axioms: ReadonlyArray<string>;
+}): {
+  readonly verdict: C.QuorumCheckerVerdict;
+  readonly digest: C.Sha256Digest;
+  readonly axioms: ReadonlyArray<string>;
+  readonly detail?: string | undefined;
+} => {
   const t = Str.trim(raw);
+  if (kind === "proofseam-kcheck") {
+    const [verdict, detail] = kcheckVerdict(code, t, stderr, axioms);
+    return { verdict, digest: dig, axioms, detail };
+  }
+  const fb = fbV(kind, code);
   if (!Str.startsWith("{")(t) || !Str.endsWith("}")(t))
     return {
       verdict: kind === "nanoda" && code === 0 && t === "" ? "reject" : fb,
@@ -576,18 +649,16 @@ export const createIndependentKernelVerifierLayer =
                               detail: r.success.verdict,
                             };
                           }
-                          const args =
-                            ch.kind === "nanoda"
-                              ? [P.join(qDir, `nanoda-${String(i)}.json`)]
-                              : [
-                                  "--verified",
-                                  `--jobs=${String(ch.jobs ?? host.defaultThreads)}`,
-                                  expPath,
-                                ];
                           const res = yield* stage.runRaw(
                             qDir,
                             ch.command,
-                            args,
+                            checkerArgs({
+                              ch,
+                              dir: qDir,
+                              index: i,
+                              exportPath: expPath,
+                              threads: host.defaultThreads,
+                            }),
                             MIN_ENV,
                             vc.ms
                           );
@@ -608,13 +679,14 @@ export const createIndependentKernelVerifierLayer =
                               compareMatched: false,
                               detail: res.detail,
                             };
-                          const p = parseOut(
-                            ch.kind,
-                            res.code,
-                            res.out,
-                            art.expectedDigest,
-                            ax
-                          );
+                          const p = parseOut({
+                            kind: ch.kind,
+                            code: res.code,
+                            raw: res.out,
+                            stderr: res.err,
+                            dig: art.expectedDigest,
+                            axioms: ax,
+                          });
                           return {
                             report: {
                               kernelId: ch.kernelId,
@@ -624,11 +696,13 @@ export const createIndependentKernelVerifierLayer =
                             },
                             compareMatched:
                               cmpPath !== undefined &&
-                              ch.kind !== "nanoda" &&
+                              (ch.kind === "con-leche" ||
+                                ch.kind === "con-ron") &&
                               p.verdict === "accept",
                             detail:
-                              Str.trim(res.err || res.out) ||
-                              `exit ${String(res.code)}`,
+                              p.detail ??
+                              (Str.trim(res.err || res.out) ||
+                                `exit ${String(res.code)}`),
                           };
                         }),
                       { concurrency: 4 }
@@ -638,7 +712,7 @@ export const createIndependentKernelVerifierLayer =
                       kernelFamily: ch.kernelFamily,
                       toolchain: ch.toolchain ?? host.toolchain,
                     }));
-                    const out = Q.evaluateNanodaQuorum({
+                    const out = Q.evaluateKernelQuorum({
                       artifact: art,
                       required: reqSpecs,
                       reports: Arr.map(execs, (e) => e.report),

@@ -881,7 +881,7 @@ const outcomes = {
   inconclusive: "Inconclusive",
 } as const;
 
-export const evaluateNanodaQuorum = ({
+export const evaluateKernelQuorum = ({
   artifact,
   required,
   reports,
@@ -903,12 +903,19 @@ export const evaluateNanodaQuorum = ({
   if (!S.is(S.Array(C.QuorumKernelSpec))(required)) return "Inconclusive";
   const ids = Arr.map(required, (k) => k.kernelId);
   if (
+    ids.length < 2 ||
     new Set(ids).size !== ids.length ||
-    new Set(Arr.map(required, (k) => k.kernelFamily)).size < 2
+    new Set(Arr.map(required, (k) => k.kernelFamily)).size !== ids.length ||
+    reports.length !== ids.length ||
+    new Set(Arr.map(reports, (r) => r.kernelId)).size !== ids.length
   )
     return "Inconclusive";
   return outcomes[C.evalQuorum(ids, reports)];
 };
+
+export const evaluateNanodaQuorum = (
+  input: Parameters<typeof evaluateKernelQuorum>[0]
+) => evaluateKernelQuorum(input);
 
 export class CheckerUnavailable extends S.TaggedError<
   CheckerUnavailable,

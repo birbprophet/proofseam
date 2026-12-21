@@ -10,6 +10,7 @@ import proofseam.kcheck.level
 import proofseam.kcheck.policy
 import proofseam.merkle
 import proofseam.quorum
+import proofseam.quorumkcheck
 import proofseam.ratchet
 import proofseam.replay
 import proofseam.rustemit
