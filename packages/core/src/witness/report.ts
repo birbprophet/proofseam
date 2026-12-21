@@ -55,8 +55,15 @@ export const AssuranceLedger = S.Struct({
 });
 export type AssuranceLedger = typeof AssuranceLedger.Type;
 
-export interface AssuranceLedgerInput {
-  readonly report?: WitnessReport | undefined;
+interface VerdictEvidence {
+  readonly obligations?: ReadonlyArray<C.Obligation> | undefined;
+}
+
+type VerdictReport = WitnessReport &
+  VerdictEvidence & { readonly strict?: boolean | undefined };
+
+export interface AssuranceLedgerInput extends VerdictEvidence {
+  readonly report?: VerdictReport | undefined;
   readonly assurance?: C.AssuranceManifest | undefined;
   readonly assumptions?: C.AssumptionsLedger | undefined;
   readonly status?: C.AssuranceStatus | undefined;
@@ -113,6 +120,7 @@ const assumptionBucket = (
   kind: C.AssumptionKind
 ): "trusted" | "not-applicable" =>
   Match.value(kind).pipe(
+    Match.when("z3-only", () => "trusted" as const),
     Match.when("axiom", () => "trusted" as const),
     Match.when("assumption", () => "trusted" as const),
     Match.when("precondition", () => "trusted" as const),
@@ -176,6 +184,71 @@ const trustedNoteFor = (
   return sealed ? "sealed" : "unsealed";
 };
 
+const classifyObligations = (
+  obligations: ReadonlyArray<C.Obligation>,
+  manifest: C.AssuranceManifest | undefined,
+  entries: ReadonlyArray<C.AssumptionEntry>
+) => {
+  const trustedEntries: Array<string> = [];
+  const notApplicableEntries: Array<string> = [];
+  for (const entry of entries) {
+    const target = assumptionBucket(entry.kind);
+    if (target === "trusted") trustedEntries.push(formatAssumptionEntry(entry));
+    else notApplicableEntries.push(formatAssumptionEntry(entry));
+  }
+  const covered = new Set(A.map(obligations, (o) => o.name));
+  const disclosed = A.flatMap(entries, (e) =>
+    e.kind === "ignored-domain" ? [] : [e.statement]
+  );
+  const proofLabel = (name: string, extra: ReadonlyArray<string>) => {
+    const all = A.dedupe([...extra, ...disclosed]);
+    const label = C.renderVerdict(
+      A.isArrayNonEmpty(all)
+        ? { kind: "proven-modulo", assumptions: all }
+        : { kind: "proven-certified" }
+    );
+    return `${name}: ${label}`;
+  };
+  const provenItems: Array<string> = [];
+  const tested: Array<string> = [];
+  if (
+    manifest?.status === "verified" &&
+    !A.some(entries, (e) => e.kind === "z3-only")
+  ) {
+    for (const theorem of manifest.theorems) {
+      if (!covered.has(theorem.name))
+        provenItems.push(
+          disclosed.length === 0 ? theorem.name : proofLabel(theorem.name, [])
+        );
+    }
+  }
+  let complete = true;
+  for (const obligation of obligations) {
+    const { name, verdict, provenance } = obligation;
+    const bucket = C.obligationBucket(obligation);
+    if (bucket !== "proven") complete = false;
+    const extra = verdict.kind === "proven-modulo" ? verdict.assumptions : [];
+    trustedEntries.push(...extra);
+    if (bucket === "proven") {
+      provenItems.push(proofLabel(name, extra));
+    } else if (bucket === "not-applicable") {
+      notApplicableEntries.push(`${name}: ${C.renderVerdict(verdict)}`);
+    } else {
+      const label = C.gatePasses(verdict, true)
+        ? "TESTED"
+        : C.renderVerdict(verdict);
+      tested.push(`${name}: ${label} [${provenance}]`);
+    }
+  }
+  return {
+    provenItems,
+    tested,
+    complete,
+    trustedEntries,
+    notApplicableEntries,
+  };
+};
+
 export const buildAssuranceLedger = (
   input: AssuranceLedgerInput
 ): AssuranceLedger => {
@@ -187,17 +260,17 @@ export const buildAssuranceLedger = (
     (input.status === "assumed" ? "assumed" : "inconclusive");
   const sealed = assumptions?.sealed ?? false;
   const entries = assumptions?.entries ?? [];
-  const trustedEntries: Array<string> = [];
-  const notApplicableEntries: Array<string> = [];
-  for (const entry of entries) {
-    const target = assumptionBucket(entry.kind);
-    if (target === "trusted") trustedEntries.push(formatAssumptionEntry(entry));
-    else notApplicableEntries.push(formatAssumptionEntry(entry));
-  }
-  const provenItems =
-    manifest !== undefined && manifest.status === "verified"
-      ? A.map(manifest.theorems, (t) => t.name)
-      : [];
+  const obligations = [
+    ...(input.report?.obligations ?? []),
+    ...(input.obligations ?? []),
+  ];
+  const {
+    provenItems,
+    tested,
+    complete,
+    trustedEntries,
+    notApplicableEntries,
+  } = classifyObligations(obligations, manifest, entries);
   const vectorItems =
     manifest === undefined
       ? []
@@ -206,7 +279,11 @@ export const buildAssuranceLedger = (
     manifest === undefined
       ? []
       : A.map(manifest.allowedExternalDeps, (dep) => `external-dep ${dep}`);
-  const testedItems = [...vectorItems, ...witnessTestedItems(input.report)];
+  const testedItems = [
+    ...tested,
+    ...vectorItems,
+    ...witnessTestedItems(input.report),
+  ];
   const trustedItems = [
     ...trustedEntries,
     ...externalItems,
@@ -235,9 +312,11 @@ export const buildAssuranceLedger = (
     ),
   ];
   return {
-    status,
+    status: complete || status !== "verified" ? status : "inconclusive",
     sealed,
-    ...(manifest?.rung === undefined ? {} : { rung: manifest.rung }),
+    ...(!complete || manifest?.rung === undefined
+      ? {}
+      : { rung: manifest.rung }),
     rows,
   };
 };
@@ -268,7 +347,7 @@ const renOf = (f: DeclFinding): string | undefined => {
   return cap !== "" ? cap : undefined;
 };
 
-const reportFacts = (r: WitnessReport) => {
+const reportFacts = (r: VerdictReport) => {
   const dec = (f: DeclFinding) =>
     A.join([f.kind, f.direction, renOf(f) ?? "", f.declKind], "\0");
   const pairBad = (a: DeclFinding, b: DeclFinding) =>
@@ -321,6 +400,10 @@ const reportFacts = (r: WitnessReport) => {
   const emptyContradiction = act.length === 0 && r.verdict !== "REFACTOR_ONLY";
   const effBlock =
     r.blocking ||
+    A.some(
+      r.obligations ?? [],
+      (o) => !C.gatePasses(o.verdict, r.strict ?? true)
+    ) ||
     conflicts.length > 0 ||
     sevVerdict ||
     sevFinding ||
@@ -345,7 +428,7 @@ const reportFacts = (r: WitnessReport) => {
   };
 };
 
-export const effectiveBlocking = (r: WitnessReport): boolean =>
+export const effectiveBlocking = (r: VerdictReport): boolean =>
   reportFacts(r).effBlock;
 
 const fenceFor = (source: string) => {
@@ -375,7 +458,7 @@ const reproMarkdown = (r: WitnessReport) => {
   )}`;
 };
 
-export const renderPrReport = (r: WitnessReport): string => {
+export const renderPrReport = (r: VerdictReport): string => {
   const {
     conflicts,
     act,

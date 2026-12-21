@@ -255,6 +255,7 @@ export const parseRealizationEvidence = (
 };
 const claimOrder = Order.Tuple([Order.String, Order.String, Order.String]);
 export const AssumptionKind = Lit([
+  "z3-only",
   "axiom",
   "assumption",
   "precondition",
@@ -300,10 +301,13 @@ export const AssumptionsLedger = St({
       l.status === "verified" &&
       Arr.some(
         l.entries,
-        (e) => e.kind === "assumption" || e.kind === "ignored-domain"
+        (e) =>
+          e.kind === "assumption" ||
+          e.kind === "ignored-domain" ||
+          e.kind === "z3-only"
       )
     )
-      return "verified forbids assumption or ignored-domain";
+      return "verified forbids assumption, ignored-domain or z3-only";
     if (
       l.status === "verified" &&
       Arr.some(
