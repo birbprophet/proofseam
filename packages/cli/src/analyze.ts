@@ -108,6 +108,10 @@ export class AnalyzeCliError extends S.TaggedError<
 
 const fail = (code: AnalyzeErrorKind, message: string) =>
   AnalyzeCliError.make({ code, message });
+const io = (e: unknown) =>
+  fail("io", e instanceof Error ? e.message : String(e));
+const attempt = <T>(f: () => T) => E.try({ try: f, catch: io });
+const schemaFail = (e: unknown) => fail("schema", String(e));
 
 export interface AnalyzeOptions {
   readonly cwd: string;
@@ -120,14 +124,8 @@ export interface AnalyzeOptions {
 export const remediationForCode = (code: string): DiagnosticRemediation => {
   const hit = B.explainCliDiagnostic(code);
   if (Option.isSome(hit)) {
-    return {
-      code: hit.value.code,
-      category: hit.value.category,
-      title: hit.value.title,
-      summary: hit.value.summary,
-      before: hit.value.before,
-      after: hit.value.after,
-    };
+    const { code: c, category, title, summary, before, after } = hit.value;
+    return { code: c, category, title, summary, before, after };
   }
   return {
     code,
@@ -161,12 +159,9 @@ const groupByCode = (
   const counts = new Map<C.ProofseamDiagnosticCode, number>();
   for (const f of findings) {
     counts.set(f.code, (counts.get(f.code) ?? 0) + 1);
-    const list = map.get(f.code) ?? [];
-    list.push(f.file);
-    map.set(f.code, list);
+    map.set(f.code, [...(map.get(f.code) ?? []), f.file]);
   }
-  const codes = A.sort([...map.keys()], Order.String);
-  return A.map(codes, (code) => ({
+  return A.map(A.sort([...map.keys()], Order.String), (code) => ({
     code,
     count: counts.get(code) ?? 0,
     files: A.sort(A.dedupe(map.get(code) ?? []), Order.String),
@@ -188,21 +183,19 @@ const collectSourceFiles = E.fnUntraced(function* (rootReal: string) {
   const seenFiles = new Map<string, number>();
   const recordFile = (rel: string, abs: string, isSymlink: boolean) => {
     const real = fs.realpathSync.native(abs);
-    const existingIdx = seenFiles.get(real);
-    if (existingIdx !== undefined) {
-      const existing = files[existingIdx];
-      if (!isSymlink && existing?.isSymlink === true) {
-        files[existingIdx] = { rel: toPosix(rel), isSymlink: false };
-      }
+    const idx = seenFiles.get(real);
+    if (idx !== undefined) {
+      const existing = files[idx];
+      if (!isSymlink && existing?.isSymlink === true)
+        files[idx] = { rel: toPosix(rel), isSymlink: false };
       return;
     }
     seenFiles.set(real, files.length);
     files.push({ rel: toPosix(rel), isSymlink });
   };
   const walk = (dir: string, rel: string, viaSymlink: boolean): void => {
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    const sorted = A.sort(
-      entries,
+    const entries = A.sort(
+      fs.readdirSync(dir, { withFileTypes: true }),
       Order.combine(
         Order.mapInput(Order.Number, (e: fs.Dirent) =>
           e.isSymbolicLink() ? 1 : 0
@@ -210,23 +203,19 @@ const collectSourceFiles = E.fnUntraced(function* (rootReal: string) {
         Order.mapInput(Order.String, (e: fs.Dirent) => e.name)
       )
     );
-    for (const ent of sorted) {
+    for (const ent of entries) {
       const name = ent.name;
       const nextRel = rel === "" ? name : path.join(rel, name);
       if (ent.isDirectory()) {
-        if (SKIP_DIRS.has(name)) continue;
-        walk(path.join(dir, name), nextRel, viaSymlink);
-        continue;
-      }
-      if (ent.isSymbolicLink()) {
+        if (!SKIP_DIRS.has(name))
+          walk(path.join(dir, name), nextRel, viaSymlink);
+      } else if (ent.isSymbolicLink()) {
         if (SKIP_DIRS.has(name)) continue;
         const full = path.join(dir, name);
         const st = fs.statSync(full, { throwIfNoEntry: false });
         if (st === undefined) {
           if (SRC_RE.test(name)) fs.statSync(full);
-          continue;
-        }
-        if (st.isDirectory()) {
+        } else if (st.isDirectory()) {
           const targetReal = fs.realpathSync.native(full);
           if (!inRoot(targetReal))
             throw new Error(
@@ -236,20 +225,13 @@ const collectSourceFiles = E.fnUntraced(function* (rootReal: string) {
           ancestors.add(targetReal);
           walk(full, nextRel, true);
           ancestors.delete(targetReal);
-          continue;
-        }
-        if (st.isFile() && SRC_RE.test(name) && !SKIP_RE.test(nextRel))
+        } else if (st.isFile() && SRC_RE.test(name) && !SKIP_RE.test(nextRel))
           recordFile(nextRel, full, true);
-        continue;
-      }
-      if (ent.isFile() && SRC_RE.test(name) && !SKIP_RE.test(nextRel))
+      } else if (ent.isFile() && SRC_RE.test(name) && !SKIP_RE.test(nextRel))
         recordFile(nextRel, path.join(dir, name), viaSymlink);
     }
   };
-  yield* E.try({
-    try: () => walk(rootReal, "", false),
-    catch: (e) => fail("io", e instanceof Error ? e.message : String(e)),
-  });
+  yield* attempt(() => walk(rootReal, "", false));
   return A.sort(
     files,
     Order.mapInput(Order.String, (x: { readonly rel: string }) => x.rel)
@@ -265,36 +247,21 @@ const writeAtomic = (
   return E.gen(function* () {
     const mode =
       options?.preserveMode === true
-        ? yield* E.try({
-            try: () => fs.statSync(file).mode & 0o7777,
-            catch: (e) =>
-              fail("io", e instanceof Error ? e.message : String(e)),
-          })
+        ? yield* attempt(() => fs.statSync(file).mode & 0o7777)
         : 0o600;
     yield* E.acquireUseRelease(
-      E.try({
-        try: () => fs.openSync(tmp, "wx", 0o600),
-        catch: (e) => fail("io", e instanceof Error ? e.message : String(e)),
-      }),
+      attempt(() => fs.openSync(tmp, "wx", 0o600)),
       (fd) =>
-        E.try({
-          try: () => {
-            fs.writeSync(fd, data, 0, "utf8");
-            if (options?.preserveMode === true) fs.fchmodSync(fd, mode);
-          },
-          catch: (e) => fail("io", e instanceof Error ? e.message : String(e)),
+        attempt(() => {
+          fs.writeSync(fd, data, 0, "utf8");
+          if (options?.preserveMode === true) fs.fchmodSync(fd, mode);
         }),
       (fd) =>
         E.sync(() => {
           fs.closeSync(fd);
         })
     ).pipe(
-      E.andThen(
-        E.try({
-          try: () => fs.renameSync(tmp, file),
-          catch: (e) => fail("io", e instanceof Error ? e.message : String(e)),
-        })
-      ),
+      E.andThen(attempt(() => fs.renameSync(tmp, file))),
       E.onError(() =>
         E.sync(() => {
           fs.rmSync(tmp, { force: true });
@@ -311,19 +278,18 @@ const encReport = S.encodeEffect(S.fromJsonString(AnalyzeReport));
 export const renderAnalyzeReport = (r: AnalyzeReport): string => {
   const lines: Array<string> = [r.message];
   if (r.fixes.length > 0) {
-    const verb = r.fix && !r.dryRun ? "Applied" : "Planned";
-    lines.push(`${verb} ${String(r.fixes.length)} mechanical fix(es):`);
-    for (const fx of r.fixes) {
+    lines.push(
+      `${r.fix && !r.dryRun ? "Applied" : "Planned"} ${String(r.fixes.length)} mechanical fix(es):`
+    );
+    for (const fx of r.fixes)
       lines.push(
         `  ${fx.file}:${String(fx.line)} [${fx.code}] ${fx.before} -> ${fx.after}`
       );
-    }
   }
   if (r.groupedByCode.length > 0) {
     lines.push("Findings by code:");
-    for (const g of r.groupedByCode) {
+    for (const g of r.groupedByCode)
       lines.push(`  ${g.code} (${String(g.count)}): ${A.join(g.files, ", ")}`);
-    }
   }
   return A.join(lines, "\n");
 };
@@ -362,6 +328,23 @@ export const resolveAnalyzeCliMode = (opts: AnalyzeOptions) =>
     return { operation, mode, preview, fix, dryRun };
   });
 
+const baselineSummary = (
+  action: AnalyzeBaselineSummary["action"],
+  existed: boolean,
+  wrote: boolean,
+  entryCount: number,
+  resolved: ReadonlyArray<string> = [],
+  addedUnsealed: ReadonlyArray<string> = []
+): AnalyzeBaselineSummary => ({
+  path: DEFAULT_BASELINE,
+  action,
+  existed,
+  wrote,
+  entryCount,
+  resolved,
+  addedUnsealed,
+});
+
 export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
   opts: AnalyzeOptions
 ): E.fn.Return<
@@ -371,86 +354,56 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
   const { operation, mode, preview, fix, dryRun } =
     yield* resolveAnalyzeCliMode(opts);
   const rawCwd = path.resolve(opts.cwd);
-  const st = yield* E.try({
-    try: () => fs.statSync(rawCwd, { throwIfNoEntry: false }),
-    catch: (e) => fail("io", e instanceof Error ? e.message : String(e)),
-  });
+  const st = yield* attempt(() =>
+    fs.statSync(rawCwd, { throwIfNoEntry: false })
+  );
   if (st?.isDirectory() !== true)
     return yield* fail("io", `Not a directory: ${rawCwd}`);
-  const rootReal = yield* E.try({
-    try: () => fs.realpathSync.native(rawCwd),
-    catch: (e) => fail("io", e instanceof Error ? e.message : String(e)),
-  });
+  const rootReal = yield* attempt(() => fs.realpathSync.native(rawCwd));
   const baselinePath = path.resolve(rootReal, DEFAULT_BASELINE);
   const files = yield* collectSourceFiles(rootReal);
-
   const fileContents = new Map<string, string>();
-  const fileSymlink = new Map<string, boolean>();
-  yield* E.forEach(
-    files,
-    (entry) =>
-      E.try({
-        try: () => fs.readFileSync(path.resolve(rootReal, entry.rel), "utf8"),
-        catch: (e) => fail("io", e instanceof Error ? e.message : String(e)),
-      }).pipe(
-        E.tap((content) =>
-          E.sync(() => {
-            fileContents.set(entry.rel, content);
-            fileSymlink.set(entry.rel, entry.isSymlink);
+  yield* attempt(() => {
+    for (const entry of files)
+      fileContents.set(
+        entry.rel,
+        fs.readFileSync(path.resolve(rootReal, entry.rel), "utf8")
+      );
+  });
+  const planEdits = () =>
+    A.flatMap(files, (entry) =>
+      entry.isSymlink
+        ? []
+        : planSourceFixes({
+            filename: entry.rel,
+            source: fileContents.get(entry.rel) ?? "",
           })
-        )
-      ),
-    { concurrency: 1 }
-  );
-
-  const availableEdits = A.flatMap(files, (entry) =>
-    fileSymlink.get(entry.rel) === true
-      ? []
-      : planSourceFixes({
-          filename: entry.rel,
-          source: fileContents.get(entry.rel) ?? "",
-        })
-  );
-
+    );
+  const availableEdits = planEdits();
   const plannedEdits = fix ? availableEdits : [];
-
   const plannedFixes = A.map(plannedEdits, (e) => e.fix);
   let appliedFixes = 0;
 
   if (fix && !dryRun && plannedEdits.length > 0) {
     const byFile = new Map<string, Array<TextEdit>>();
-    for (const edit of plannedEdits) {
-      const list = byFile.get(edit.fix.file) ?? [];
-      list.push(edit);
-      byFile.set(edit.fix.file, list);
-    }
-    const checkedWrites = yield* E.forEach(
+    for (const edit of plannedEdits)
+      byFile.set(edit.fix.file, [...(byFile.get(edit.fix.file) ?? []), edit]);
+    const pending = yield* E.forEach(
       [...byFile.entries()],
       ([rel, edits]) => {
         const current = fileContents.get(rel) ?? "";
-        const next = applyTextEdits({
-          filename: rel,
-          source: current,
-          edits,
-        });
+        const next = applyTextEdits({ filename: rel, source: current, edits });
         if (Result.isFailure(next)) return E.fail(fail("config", next.failure));
-        if (next.success === current) return E.succeed(null);
-        return E.succeed({ rel, next: next.success, count: edits.length });
+        return E.succeed(
+          next.success === current
+            ? null
+            : { rel, next: next.success, count: edits.length }
+        );
       },
       { concurrency: 1 }
     );
-    const pendingWrites = A.filter(
-      checkedWrites,
-      (
-        w
-      ): w is {
-        readonly rel: string;
-        readonly next: string;
-        readonly count: number;
-      } => w !== null
-    );
     yield* E.forEach(
-      pendingWrites,
+      A.filter(pending, (w): w is NonNullable<typeof w> => w !== null),
       (w) =>
         writeAtomic(path.resolve(rootReal, w.rel), w.next, {
           preserveMode: true,
@@ -466,24 +419,13 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     );
   }
 
-  const remainingEdits =
-    fix && !dryRun
-      ? A.flatMap(files, (entry) =>
-          fileSymlink.get(entry.rel) === true
-            ? []
-            : planSourceFixes({
-                filename: entry.rel,
-                source: fileContents.get(entry.rel) ?? "",
-              })
-        )
-      : availableEdits;
+  const remainingEdits = fix && !dryRun ? planEdits() : availableEdits;
   const fixLines = new Set(
     A.map(
       remainingEdits,
       (e) => `${e.fix.file}:${String(e.fix.line)}:${e.fix.code}`
     )
   );
-
   const rawFindings = A.flatMap(files, (entry) =>
     W.collectDiagnostics({
       source: fileContents.get(entry.rel) ?? "",
@@ -491,114 +433,74 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     })
   );
   const findings = A.map(rawFindings, (f) => enrichFinding(f, fixLines));
-  const groupedByCode = groupByCode(findings);
+  const base = {
+    tool: "proofseam" as const,
+    command: "analyze" as const,
+    mode,
+    preview,
+    fix,
+    dryRun,
+    scannedFiles: files.length,
+    findings,
+    groupedByCode: groupByCode(findings),
+    fixes: plannedFixes,
+    appliedFixes,
+  };
   const hasBaseline = fs.existsSync(baselinePath);
+  const finish = (
+    ok: boolean,
+    baseline: AnalyzeBaselineSummary,
+    message: string,
+    regressions: ReadonlyArray<AnalyzeFinding> = []
+  ) => ({
+    report: {
+      ...base,
+      ok,
+      regressions,
+      baseline,
+      message,
+    } satisfies AnalyzeReport,
+    exitCode: ok ? 0 : 2,
+  });
 
   if (operation === "init") {
-    if (hasBaseline) {
-      const report: AnalyzeReport = {
-        tool: "proofseam",
-        command: "analyze",
-        mode,
-        ok: false,
-        preview,
-        fix,
-        dryRun,
-        scannedFiles: files.length,
-        findings,
-        groupedByCode,
-        fixes: plannedFixes,
-        appliedFixes,
-        regressions: [],
-        baseline: {
-          path: DEFAULT_BASELINE,
-          action: "init",
-          existed: true,
-          wrote: false,
-          entryCount: 0,
-          resolved: [],
-          addedUnsealed: [],
-        },
-        message: `Baseline exists: ${baselinePath}`,
-      };
-      return { report, exitCode: 2 };
-    }
+    if (hasBaseline)
+      return finish(
+        false,
+        baselineSummary("init", true, false, 0),
+        `Baseline exists: ${baselinePath}`
+      );
     const manifest = yield* E.fromResult(
       C.makeBaselineManifest(
         A.map(rawFindings, (f) => ({ file: f.file, codes: [f.code] as const }))
       )
-    ).pipe(E.mapError((e) => fail("schema", String(e))));
-    const encoded = yield* encBaseline(manifest).pipe(
-      E.mapError((e) => fail("schema", String(e)))
-    );
+    ).pipe(E.mapError(schemaFail));
+    const encoded = yield* encBaseline(manifest).pipe(E.mapError(schemaFail));
     yield* writeAtomic(baselinePath, `${encoded}\n`);
-    const report: AnalyzeReport = {
-      tool: "proofseam",
-      command: "analyze",
-      mode,
-      ok: true,
-      preview,
-      fix,
-      dryRun,
-      scannedFiles: files.length,
-      findings,
-      groupedByCode,
-      fixes: plannedFixes,
-      appliedFixes,
-      regressions: [],
-      baseline: {
-        path: DEFAULT_BASELINE,
-        action: "init",
-        existed: false,
-        wrote: true,
-        entryCount: manifest.entries.length,
-        resolved: [],
-        addedUnsealed: [],
-      },
-      message: `Wrote ${baselinePath} (${String(manifest.entries.length)}).`,
-    };
-    return { report, exitCode: 0 };
+    return finish(
+      true,
+      baselineSummary("init", false, true, manifest.entries.length),
+      `Wrote ${baselinePath} (${String(manifest.entries.length)}).`
+    );
   }
 
   if (operation === "update" || (operation === "check" && hasBaseline)) {
-    if (!hasBaseline) {
-      const report: AnalyzeReport = {
-        tool: "proofseam",
-        command: "analyze",
-        mode,
-        ok: false,
-        preview,
-        fix,
-        dryRun,
-        scannedFiles: files.length,
-        findings,
-        groupedByCode,
-        fixes: plannedFixes,
-        appliedFixes,
-        regressions: [],
-        baseline: {
-          path: DEFAULT_BASELINE,
-          action: operation === "update" ? "update" : "check",
-          existed: false,
-          wrote: false,
-          entryCount: 0,
-          resolved: [],
-          addedUnsealed: [],
-        },
-        message: `Baseline not found: ${baselinePath}`,
-      };
-      return { report, exitCode: 2 };
-    }
-    const baselineRaw = yield* E.try({
-      try: () => fs.readFileSync(baselinePath, "utf8"),
-      catch: (e) => fail("io", e instanceof Error ? e.message : String(e)),
-    });
+    const action = operation === "update" ? "update" : "check";
+    if (!hasBaseline)
+      return finish(
+        false,
+        baselineSummary(action, false, false, 0),
+        `Baseline not found: ${baselinePath}`
+      );
+    const baselineRaw = yield* attempt(() =>
+      fs.readFileSync(baselinePath, "utf8")
+    );
     const baseline = yield* decBaseline(baselineRaw).pipe(
       E.mapError((e) => fail("schema", `Invalid baseline: ${String(e)}`))
     );
     const ratcheted = C.ratchetBaseline({ baseline, findings: rawFindings });
     const nextManifest = yield* E.fromResult(ratcheted.next).pipe(
-      E.mapError((e) => fail("schema", String(e)))
+      E.mapError(schemaFail)
     );
     const regressions = A.map(ratcheted.regressions, (f) =>
       enrichFinding(f, fixLines)
@@ -606,69 +508,32 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     const shouldWrite = operation === "update" && ratcheted.ok;
     if (shouldWrite) {
       const encoded = yield* encBaseline(nextManifest).pipe(
-        E.mapError((e) => fail("schema", String(e)))
+        E.mapError(schemaFail)
       );
       yield* writeAtomic(baselinePath, `${encoded}\n`);
     }
-    const ok = ratcheted.ok;
-    const message = ok
-      ? `Ratcheted: ${String(ratcheted.resolved.length)} resolved, ${String(nextManifest.entries.length)} remaining.`
-      : formatFindingsSummary(regressions);
-    const report: AnalyzeReport = {
-      tool: "proofseam",
-      command: "analyze",
-      mode,
-      ok,
-      preview,
-      fix,
-      dryRun,
-      scannedFiles: files.length,
-      findings,
-      groupedByCode,
-      fixes: plannedFixes,
-      appliedFixes,
-      regressions,
-      baseline: {
-        path: DEFAULT_BASELINE,
-        action: operation === "update" ? "update" : "check",
-        existed: true,
-        wrote: shouldWrite,
-        entryCount: nextManifest.entries.length,
-        resolved: ratcheted.resolved,
-        addedUnsealed: ratcheted.addedUnsealed,
-      },
-      message,
-    };
-    return { report, exitCode: ok ? 0 : 2 };
+    return finish(
+      ratcheted.ok,
+      baselineSummary(
+        action,
+        true,
+        shouldWrite,
+        nextManifest.entries.length,
+        ratcheted.resolved,
+        ratcheted.addedUnsealed
+      ),
+      ratcheted.ok
+        ? `Ratcheted: ${String(ratcheted.resolved.length)} resolved, ${String(nextManifest.entries.length)} remaining.`
+        : formatFindingsSummary(regressions),
+      regressions
+    );
   }
 
-  const ok = preview || findings.length === 0;
-  const report: AnalyzeReport = {
-    tool: "proofseam",
-    command: "analyze",
-    mode,
-    ok,
-    preview,
-    fix,
-    dryRun,
-    scannedFiles: files.length,
-    findings,
-    groupedByCode,
-    fixes: plannedFixes,
-    appliedFixes,
-    regressions: [],
-    baseline: {
-      path: DEFAULT_BASELINE,
-      action: "none",
-      existed: hasBaseline,
-      wrote: false,
-      entryCount: 0,
-      resolved: [],
-      addedUnsealed: [],
-    },
-    message: formatFindingsSummary(findings),
-  };
-  return { report, exitCode: ok ? 0 : 2 };
+  return finish(
+    preview || findings.length === 0,
+    baselineSummary("none", hasBaseline, false, 0),
+    formatFindingsSummary(findings)
+  );
 });
 
 export const encodeAnalyzeReport = (report: AnalyzeReport) =>

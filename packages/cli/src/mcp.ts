@@ -14,10 +14,7 @@ import * as B from "./boundary-gate.ts";
 
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
 
-const ExplainArgs = S.Struct({
-  code: S.String,
-});
-
+const ExplainArgs = S.Struct({ code: S.String });
 const AnalyzeArgs = S.Struct({
   cwd: S.optionalKey(S.String),
   preview: S.optionalKey(S.Boolean),
@@ -37,23 +34,27 @@ const schemaOf = (schema: S.Top): Record<string, unknown> => ({
   additionalProperties: false,
 });
 
+const EXPLAIN_DESC =
+  "Return the structured PROOFSEAM_* diagnostic explanation and deterministic Before -> After repair recipe for a diagnostic code.";
+const ANALYZE_DESC =
+  "Run proofseam analyze (preview, safe mechanical fix/dry-run, or monotonic baseline ratchet) and return structured PROOFSEAM_* diagnostics with remediation hints.";
+const BOUNDARY_DESC =
+  "Evaluate the transitive seamDependencies boundary gate and return structured PROOFSEAM_* diagnostics with remediation hints.";
+
 export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   {
     name: "proofseam_explain",
-    description:
-      "Return the structured PROOFSEAM_* diagnostic explanation and deterministic Before -> After repair recipe for a diagnostic code.",
+    description: EXPLAIN_DESC,
     inputSchema: schemaOf(ExplainArgs),
   },
   {
     name: "proofseam_analyze",
-    description:
-      "Run proofseam analyze (preview, safe mechanical fix/dry-run, or monotonic baseline ratchet) and return structured PROOFSEAM_* diagnostics with remediation hints.",
+    description: ANALYZE_DESC,
     inputSchema: schemaOf(AnalyzeArgs),
   },
   {
     name: "proofseam_gate_boundary",
-    description:
-      "Evaluate the transitive seamDependencies boundary gate and return structured PROOFSEAM_* diagnostics with remediation hints.",
+    description: BOUNDARY_DESC,
     inputSchema: schemaOf(B.BoundaryGateInput),
   },
 ];
@@ -80,7 +81,6 @@ export interface JsonRpcResponse {
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !A.isArray(v);
-
 const strictOpts = { onExcessProperty: "error" } as const;
 const encUnknownJson = S.encodeUnknownSync(S.fromJsonString(S.Unknown));
 const decJson = S.decodeUnknownResult(S.fromJsonString(S.Unknown));
@@ -94,21 +94,15 @@ const toolResult = (
   isError,
 });
 
+const invalidArg = (message: string): McpToolCallResult =>
+  toolResult({ ok: false, code: "PROOFSEAM_INVALID_ARGUMENT", message }, true);
+
 const handleExplain = (args: unknown): McpToolCallResult => {
   const decoded = S.decodeUnknownResult(ExplainArgs)(args, strictOpts);
-  if (Result.isFailure(decoded)) {
-    return toolResult(
-      {
-        ok: false,
-        code: "PROOFSEAM_INVALID_ARGUMENT",
-        message: decoded.failure.message,
-      },
-      true
-    );
-  }
+  if (Result.isFailure(decoded)) return invalidArg(decoded.failure.message);
   const code = decoded.success.code;
   const recipe = B.explainCliDiagnostic(code);
-  if (Option.isNone(recipe)) {
+  if (Option.isNone(recipe))
     return toolResult(
       {
         ok: false,
@@ -119,25 +113,20 @@ const handleExplain = (args: unknown): McpToolCallResult => {
       },
       true
     );
-  }
   const r = recipe.value;
+  const fields = {
+    code: r.code,
+    category: r.category,
+    title: r.title,
+    summary: r.summary,
+    before: r.before,
+    after: r.after,
+  };
   return toolResult(
     {
       ok: true,
-      code: r.code,
-      category: r.category,
-      title: r.title,
-      summary: r.summary,
-      before: r.before,
-      after: r.after,
-      remediation: {
-        code: r.code,
-        category: r.category,
-        title: r.title,
-        summary: r.summary,
-        before: r.before,
-        after: r.after,
-      },
+      ...fields,
+      remediation: fields,
       formatted: B.formatCliExplain(r),
     },
     false
@@ -150,16 +139,7 @@ const handleAnalyze = (args: unknown): E.Effect<McpToolCallResult> =>
       args === undefined ? {} : args,
       strictOpts
     );
-    if (Result.isFailure(decoded)) {
-      return toolResult(
-        {
-          ok: false,
-          code: "PROOFSEAM_INVALID_ARGUMENT",
-          message: decoded.failure.message,
-        },
-        true
-      );
-    }
+    if (Result.isFailure(decoded)) return invalidArg(decoded.failure.message);
     const opts = decoded.success;
     const ran = yield* E.result(
       runAnalyzeReport({
@@ -170,7 +150,7 @@ const handleAnalyze = (args: unknown): E.Effect<McpToolCallResult> =>
         baselineMode: opts.baseline,
       })
     );
-    if (Result.isFailure(ran)) {
+    if (Result.isFailure(ran))
       return toolResult(
         {
           ok: false,
@@ -180,25 +160,17 @@ const handleAnalyze = (args: unknown): E.Effect<McpToolCallResult> =>
         },
         true
       );
-    }
-    const { report, exitCode } = ran.success;
-    return toolResult({ ...report, exitCode }, false);
+    return toolResult(
+      { ...ran.success.report, exitCode: ran.success.exitCode },
+      false
+    );
   });
 
 const handleGateBoundary = (args: unknown): McpToolCallResult => {
   const decoded = S.decodeUnknownResult(B.BoundaryGateInput)(args, strictOpts);
-  if (Result.isFailure(decoded)) {
-    return toolResult(
-      {
-        ok: false,
-        code: "PROOFSEAM_INVALID_ARGUMENT",
-        message: decoded.failure.message,
-      },
-      true
-    );
-  }
+  if (Result.isFailure(decoded)) return invalidArg(decoded.failure.message);
   const evaluated = B.evaluateBoundaryGate(decoded.success);
-  if (Result.isFailure(evaluated)) {
+  if (Result.isFailure(evaluated))
     return toolResult(
       {
         ok: false,
@@ -207,9 +179,8 @@ const handleGateBoundary = (args: unknown): McpToolCallResult => {
       },
       true
     );
-  }
-  const verdict = evaluated.success;
-  const diagnostics = A.map(verdict.diagnostics, (d) => ({
+  const v = evaluated.success;
+  const diagnostics = A.map(v.diagnostics, (d) => ({
     ...d,
     remediation: remediationForCode(d.code),
   }));
@@ -218,14 +189,14 @@ const handleGateBoundary = (args: unknown): McpToolCallResult => {
       tool: "proofseam",
       command: "gate",
       gate: "boundary",
-      ok: verdict.accepted,
-      accepted: verdict.accepted,
-      reachable: verdict.reachable,
-      allowlist: verdict.allowlist,
-      assuranceDigest: verdict.assuranceDigest,
-      violations: verdict.violations,
+      ok: v.accepted,
+      accepted: v.accepted,
+      reachable: v.reachable,
+      allowlist: v.allowlist,
+      assuranceDigest: v.assuranceDigest,
+      violations: v.violations,
       diagnostics,
-      refusals: verdict.refusals,
+      refusals: v.refusals,
     },
     false
   );
@@ -263,7 +234,6 @@ const rpcOk = (
   id,
   result,
 });
-
 const rpcErr = (
   id: string | number | null,
   code: number,
@@ -273,7 +243,6 @@ const rpcErr = (
   id,
   error: { code, message },
 });
-
 const isValidId = (v: unknown): v is string | number | null =>
   v === null || typeof v === "string" || typeof v === "number";
 
@@ -291,14 +260,12 @@ export const handleMcpMessage = (
     if (hasId && !isValidId(raw["id"]))
       return rpcErr(null, -32600, "Invalid Request");
     if (!hasId) return null;
-
-    if (method === "initialize") {
+    if (method === "initialize")
       return rpcOk(id, {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: { tools: {} },
         serverInfo: { name: "proofseam", version: "1.0.1" },
       });
-    }
     if (method === "ping") return rpcOk(id, {});
     if (method === "tools/list") return rpcOk(id, { tools: MCP_TOOLS });
     if (method === "tools/call") {
@@ -306,8 +273,9 @@ export const handleMcpMessage = (
       if (!isRec(params) || typeof params["name"] !== "string")
         return rpcErr(id, -32602, "Invalid params: expected tool name");
       const called = yield* callMcpTool(params["name"], params["arguments"]);
-      if (Result.isFailure(called)) return rpcErr(id, -32602, called.failure);
-      return rpcOk(id, called.success);
+      return Result.isFailure(called)
+        ? rpcErr(id, -32602, called.failure)
+        : rpcOk(id, called.success);
     }
     return rpcErr(id, -32601, `Method not found: ${method}`);
   });

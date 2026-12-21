@@ -126,10 +126,13 @@ const outcome = (
   exitCode: number,
   summary: string,
   report?: unknown
-): TierOutcome =>
-  report === undefined
-    ? { tier, ok, exitCode, summary: Str.replace(TIMING, "")(summary) }
-    : { tier, ok, exitCode, summary: Str.replace(TIMING, "")(summary), report };
+): TierOutcome => ({
+  tier,
+  ok,
+  exitCode,
+  summary: Str.replace(TIMING, "")(summary),
+  ...(report === undefined ? {} : { report }),
+});
 
 const captureConsole = (lines: Array<string>): Console.Console => {
   const push = (...args: ReadonlyArray<unknown>) => {
@@ -159,9 +162,9 @@ const runFormalTier = (cwd: string, rootSpecs: boolean) =>
       E.provideService(Console.Console, captureConsole(lines)),
       E.exit
     );
-    if (Exit.isFailure(exit))
-      return outcome("formal", false, 1, errorMessage(exit.cause));
-    return outcome("formal", exit.value === 0, exit.value, A.join(lines, "\n"));
+    return Exit.isFailure(exit)
+      ? outcome("formal", false, 1, errorMessage(exit.cause))
+      : outcome("formal", exit.value === 0, exit.value, A.join(lines, "\n"));
   });
 
 const DEFAULT_BASELINE = "proofseam-baseline.json";
@@ -180,14 +183,14 @@ const runWitnessTier = (cwd: string, config: C.ProofseamConfig) =>
         `witness.baseline must be ${DEFAULT_BASELINE}; got ${baseline}`
       );
     const exit = yield* E.exit(W.runCli(["analyze", "--cwd", cwd]));
-    if (Exit.isFailure(exit))
-      return outcome("witness", false, 1, errorMessage(exit.cause));
-    return outcome(
-      "witness",
-      exit.value.exitCode === 0,
-      exit.value.exitCode,
-      exit.value.output
-    );
+    return Exit.isFailure(exit)
+      ? outcome("witness", false, 1, errorMessage(exit.cause))
+      : outcome(
+          "witness",
+          exit.value.exitCode === 0,
+          exit.value.exitCode,
+          exit.value.output
+        );
   });
 
 const runRealizeTier = (cwd: string, file: string) =>
@@ -299,7 +302,6 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
 
 const encCheckRaw = S.encodeEffect(S.fromJsonString(CheckReport));
 export const encCheck = (report: CheckReport) => encCheckRaw(report);
-
 const indent = (text: string) =>
   A.join(
     A.map(

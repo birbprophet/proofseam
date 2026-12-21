@@ -12,14 +12,42 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import {
-  type AnalyzeBaselineSummary,
+  encodeAnalyzeReport,
+  renderAnalyzeReport,
+  runAnalyzeReport,
+} from "./analyze.ts";
+import * as B from "./boundary-gate.ts";
+import {
+  CACHE_USAGE,
+  type CliResult,
+  executeCache,
+  executeGate,
+  executeVerify,
+} from "./cache.ts";
+import { encCheck, renderCheck, runCheck } from "./cli-check.ts";
+import {
+  ANALYZE_USAGE,
+  CHECK_USAGE,
+  GATE_USAGE,
+  MCP_USAGE,
+  VERIFY_USAGE,
+} from "./cli-shared.ts";
+import {
+  cliErrMessage,
+  fail as failObj,
+  ProofseamCliError,
+  validateCliTokens,
+} from "./cli-shared.ts";
+import { type CliServices, cliTerminalLayer } from "./cli-shared.ts";
+import * as M from "./mcp.ts";
+
+export {
   AnalyzeCliError,
   AnalyzeCodeGroup,
   AnalyzeErrorKind,
   AnalyzeFinding,
   AnalyzeFix,
   AnalyzeMode,
-  type AnalyzeOptions,
   AnalyzeReport,
   applyTextEdits,
   DiagnosticRemediation,
@@ -30,77 +58,20 @@ import {
   resolveAnalyzeCliMode,
   runAnalyzeReport,
 } from "./analyze.ts";
-import * as B from "./boundary-gate.ts";
-import {
-  encCheck,
-  leanLibRoots,
-  loadConfig,
-  type LoadedConfig,
-  renderCheck,
-  runCheck,
-  type RunCheckInput,
-} from "./cli-check.ts";
-import { executeCache, executeGate, executeVerify } from "./cli-gate-cache.ts";
-import {
-  ANALYZE_USAGE,
-  CACHE_USAGE,
-  CacheAction,
-  CacheReport,
-  CHECK_USAGE,
-  CheckReport,
-  cliErrMessage,
-  type CliResult,
-  type CliServices,
-  cliTerminalLayer,
-  fail as failObj,
-  GATE_USAGE,
-  GateError,
-  GateName,
-  GateReport,
-  MCP_USAGE,
-  ProofseamCliError,
-  Tier,
-  TierOutcome,
-  TIERS,
-  validateCliTokens,
-  VERIFY_USAGE,
-} from "./cli-shared.ts";
-import {
+export type { AnalyzeBaselineSummary, AnalyzeOptions } from "./analyze.ts";
+export {
   callMcpTool,
   handleMcpLine,
   handleMcpMessage,
-  type JsonRpcResponse,
   MCP_PROTOCOL_VERSION,
   MCP_TOOLS,
-  type McpToolCallResult,
-  type McpToolDefinition,
   runMcpServer,
 } from "./mcp.ts";
-import {
-  cacheEntryPath,
-  computeKey,
-  computeMerkleCacheEntryHash,
-  decodeMerkleCacheKey,
-  decodeMerkleCacheKeyInput,
-  decodeVerificationReceipt,
-  DEFAULT_MERKLE_CACHE_DIR,
-  formatMerkleDagError,
-  getCachedReceipt,
-  type LookupCachedReceiptInput,
-  MERKLE_CACHE_ENTRY_SCHEMA_VERSION,
-  MerkleCacheInvalidReason,
-  MerkleCacheKeyInput,
-  MerkleCacheLookupResult,
-  MerkleCacheStoreError,
-  MerkleCacheStoreErrorCode,
-  MerkleCacheVerifyResult,
-  MerkleReceiptCacheEntry,
-  type PutCachedReceiptInput,
-  type PutCachedReceiptResult,
-  putCachedReceipt,
-  verifyCachedReceipt,
-} from "./merkle-cache.ts";
-
+export type {
+  JsonRpcResponse,
+  McpToolCallResult,
+  McpToolDefinition,
+} from "./mcp.ts";
 export {
   CLI_DIAGNOSTIC_CODES,
   evaluateBoundaryGate,
@@ -108,84 +79,49 @@ export {
   formatCliExplain,
 } from "./boundary-gate.ts";
 export {
-  AnalyzeCliError,
-  AnalyzeCodeGroup,
-  AnalyzeErrorKind,
-  AnalyzeFinding,
-  AnalyzeFix,
-  AnalyzeMode,
-  AnalyzeReport,
-  applyTextEdits,
-  callMcpTool,
-  DiagnosticRemediation,
-  encodeAnalyzeReport,
-  handleMcpLine,
-  handleMcpMessage,
-  MCP_PROTOCOL_VERSION,
-  MCP_TOOLS,
-  planSourceFixes,
-  remediationForCode,
-  renderAnalyzeReport,
-  resolveAnalyzeCliMode,
-  runAnalyzeReport,
-  runMcpServer,
-};
-export type {
-  AnalyzeBaselineSummary,
-  AnalyzeOptions,
-  JsonRpcResponse,
-  McpToolCallResult,
-  McpToolDefinition,
-};
-export {
-  cacheEntryPath,
-  computeKey,
-  computeMerkleCacheEntryHash,
-  decodeMerkleCacheKey,
-  decodeMerkleCacheKeyInput,
-  decodeVerificationReceipt,
-  DEFAULT_MERKLE_CACHE_DIR,
-  formatMerkleDagError,
-  getCachedReceipt,
-  MERKLE_CACHE_ENTRY_SCHEMA_VERSION,
-  MerkleCacheInvalidReason,
-  MerkleCacheKeyInput,
-  MerkleCacheLookupResult,
-  MerkleCacheStoreError,
-  MerkleCacheStoreErrorCode,
-  MerkleCacheVerifyResult,
-  MerkleReceiptCacheEntry,
-  putCachedReceipt,
-  verifyCachedReceipt,
-};
-export type {
-  LookupCachedReceiptInput,
-  PutCachedReceiptInput,
-  PutCachedReceiptResult,
-};
-export {
-  ANALYZE_USAGE,
   CACHE_USAGE,
   CacheAction,
   CacheReport,
+  cacheEntryPath,
+} from "./cache.ts";
+export { computeKey, computeMerkleCacheEntryHash } from "./cache.ts";
+export { decodeMerkleCacheKey, decodeMerkleCacheKeyInput } from "./cache.ts";
+export {
+  decodeVerificationReceipt,
+  DEFAULT_MERKLE_CACHE_DIR,
+} from "./cache.ts";
+export { formatMerkleDagError, getCachedReceipt } from "./cache.ts";
+export {
+  MERKLE_CACHE_ENTRY_SCHEMA_VERSION,
+  MerkleCacheInvalidReason,
+} from "./cache.ts";
+export { MerkleCacheKeyInput, MerkleCacheLookupResult } from "./cache.ts";
+export { MerkleCacheStoreError, MerkleCacheStoreErrorCode } from "./cache.ts";
+export { MerkleCacheVerifyResult, MerkleReceiptCacheEntry } from "./cache.ts";
+export { putCachedReceipt, verifyCachedReceipt } from "./cache.ts";
+export type {
+  LookupCachedReceiptInput,
+  PutCachedReceiptInput,
+} from "./cache.ts";
+export type { PutCachedReceiptResult } from "./cache.ts";
+export {
+  ANALYZE_USAGE,
   CHECK_USAGE,
-  CheckReport,
   GATE_USAGE,
-  GateError,
-  GateName,
-  GateReport,
+  MCP_USAGE,
+  VERIFY_USAGE,
+} from "./cli-shared.ts";
+export { CheckReport, GateError, GateName, GateReport } from "./cli-shared.ts";
+export { ProofseamCliError, Tier, TierOutcome, TIERS } from "./cli-shared.ts";
+export {
   leanLibRoots,
   loadConfig,
-  MCP_USAGE,
-  ProofseamCliError,
   renderCheck,
   runCheck,
-  Tier,
-  TierOutcome,
-  TIERS,
-  VERIFY_USAGE,
-};
-export type { CliResult, CliServices, LoadedConfig, RunCheckInput };
+} from "./cli-check.ts";
+export type { CliServices } from "./cli-shared.ts";
+export type { LoadedConfig, RunCheckInput } from "./cli-check.ts";
+export type { CliResult } from "./cache.ts";
 
 const fail = (code: ProofseamCliError["code"], message: string) =>
   failObj({ code, message });
@@ -216,19 +152,33 @@ Exit 0 on success, 1 on usage, IO, or config error, 2 on a failed tier.
 trace-diff and trace-audit exit 1 on a non-equivalent verdict or refused seam.`;
 
 const usageFor = (sub: string | undefined): string => {
-  if (sub === "check") return CHECK_USAGE;
-  if (sub === "analyze") return ANALYZE_USAGE;
-  if (sub === "verify") return VERIFY_USAGE;
-  if (sub === "gate") return GATE_USAGE;
-  if (sub === "cache") return CACHE_USAGE;
-  if (sub === "mcp") return MCP_USAGE;
-  return USAGE;
+  switch (sub ?? "") {
+    case "check":
+      return CHECK_USAGE;
+    case "analyze":
+      return ANALYZE_USAGE;
+    case "verify":
+      return VERIFY_USAGE;
+    case "gate":
+      return GATE_USAGE;
+    case "cache":
+      return CACHE_USAGE;
+    case "mcp":
+      return MCP_USAGE;
+    default:
+      return USAGE;
+  }
 };
 
 interface CliDispatchState {
   result?: CliResult;
   helpPath?: ReadonlyArray<string>;
 }
+
+const tapResult = (state: CliDispatchState) => (r: CliResult) =>
+  E.sync(() => {
+    state.result = r;
+  });
 
 export const runCli = E.fn("Proofseam.runCli")(function* (
   av: ReadonlyArray<string>
@@ -238,27 +188,26 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
     return { output: "1.0.1", exitCode: 0 };
   const first = av[0] ?? "";
   if (
-    first !== "help" &&
-    first !== "--help" &&
-    first !== "-h" &&
-    first !== "check" &&
-    first !== "analyze" &&
-    first !== "verify" &&
-    first !== "gate" &&
-    first !== "cache" &&
-    first !== "mcp"
+    ![
+      "help",
+      "--help",
+      "-h",
+      "check",
+      "analyze",
+      "verify",
+      "gate",
+      "cache",
+      "mcp",
+    ].includes(first)
   )
     return yield* fail("usage", `Unknown command: ${first}\n${USAGE}`);
-
   const tokens = yield* validateCliTokens(av);
   const state: CliDispatchState = {};
-
   const helpCmd = Command.make("help", {}, () =>
     E.sync(() => {
       state.result = { output: USAGE, exitCode: 0 };
     })
   );
-
   const checkCmd = Command.make(
     "check",
     {
@@ -284,7 +233,6 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
         };
       })
   );
-
   const verifyCmd = Command.make(
     "verify",
     {
@@ -298,16 +246,8 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
       theorem: Flag.String("theorem").pipe(Flag.atLeast(0)),
       json: Flag.Boolean("json").pipe(Flag.withDefault(false)),
     },
-    (cfg) =>
-      executeVerify(cfg).pipe(
-        E.tap((r) =>
-          E.sync(() => {
-            state.result = r;
-          })
-        )
-      )
+    (cfg) => executeVerify(cfg).pipe(E.tap(tapResult(state)))
   );
-
   const gateCmd = Command.make(
     "gate",
     {
@@ -316,16 +256,8 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
       inputFlag: Flag.String("input").pipe(Flag.optional),
       json: Flag.Boolean("json").pipe(Flag.withDefault(false)),
     },
-    (cfg) =>
-      executeGate(cfg).pipe(
-        E.tap((r) =>
-          E.sync(() => {
-            state.result = r;
-          })
-        )
-      )
+    (cfg) => executeGate(cfg).pipe(E.tap(tapResult(state)))
   );
-
   const cacheCmd = Command.make(
     "cache",
     {
@@ -339,16 +271,8 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
       cacheDir: Flag.String("cache-dir").pipe(Flag.optional),
       json: Flag.Boolean("json").pipe(Flag.withDefault(false)),
     },
-    (cfg) =>
-      executeCache(cfg).pipe(
-        E.tap((r) =>
-          E.sync(() => {
-            state.result = r;
-          })
-        )
-      )
+    (cfg) => executeCache(cfg).pipe(E.tap(tapResult(state)))
   );
-
   const analyzeCmd = Command.make(
     "analyze",
     {
@@ -391,13 +315,11 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
         };
       })
   );
-
   const mcpCmd = Command.make("mcp", {}, () =>
     E.sync(() => {
       state.result = { output: MCP_USAGE, exitCode: 0 };
     })
   );
-
   const rootCmd = Command.make("proofseam").pipe(
     Command.withSubcommands([
       helpCmd,
@@ -409,7 +331,6 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
       mcpCmd,
     ])
   );
-
   yield* E.scoped(
     E.gen(function* () {
       const termServices = yield* Layer.build(cliTerminalLayer);
@@ -434,7 +355,6 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
       return fail("usage", String(e));
     })
   );
-
   if (state.helpPath !== undefined)
     return { output: usageFor(state.helpPath[1]), exitCode: 0 };
   if (state.result === undefined)
@@ -504,7 +424,7 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
     }
     return emit(await E.runPromiseExit(W.runCli(rest)), "witness");
   }
-  if (command === "mcp" && rest.length === 0) return runMcpServer();
+  if (command === "mcp" && rest.length === 0) return M.runMcpServer();
   return emit(
     await runCli(av).pipe(E.provide(NodeServices.layer), E.runPromiseExit),
     "proofseam"

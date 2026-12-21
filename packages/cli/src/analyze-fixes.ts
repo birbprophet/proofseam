@@ -10,6 +10,13 @@ import { parseSync } from "oxc-parser";
 const JS_RE = /\.[cm]?[jt]sx?$/u;
 const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 const RETURN_EXPR_RE = /^return[^\S\r\n\u2028\u2029]+([\s\S]+?)\s*;?\s*$/u;
+const ws = (s: string) => new Set(Str.split(" ")(s));
+const RESERVED_IDS = ws(
+  "arguments await break case catch class const continue debugger default delete do else enum eval export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield"
+);
+const PURE_TYPES = ws(
+  "Literal UnaryExpression BinaryExpression LogicalExpression ConditionalExpression ArrayExpression ObjectExpression Property ParenthesizedExpression SpreadElement SequenceExpression TemplateLiteral TemplateElement"
+);
 
 export const AnalyzeFix = S.Struct({
   file: S.String,
@@ -30,16 +37,12 @@ export interface TextEdit {
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !A.isArray(v);
-
 const strProp = (v: unknown, k: string): string | null =>
   isRec(v) && typeof v[k] === "string" ? v[k] : null;
-
 const numProp = (v: unknown, k: string): number | null =>
   isRec(v) && typeof v[k] === "number" ? v[k] : null;
-
 const identOf = (v: unknown): string | null =>
   strProp(v, "type") === "Identifier" ? strProp(v, "name") : null;
-
 const memberChain = (v: unknown): ReadonlyArray<string> | null => {
   const id = identOf(v);
   if (id !== null) return [id];
@@ -49,28 +52,12 @@ const memberChain = (v: unknown): ReadonlyArray<string> | null => {
   const prop = identOf(v["property"]);
   return obj !== null && prop !== null ? [...obj, prop] : null;
 };
-
 const stripGlobal = (chain: ReadonlyArray<string>) =>
   chain[0] === "globalThis" || chain[0] === "window" || chain[0] === "self"
     ? chain.slice(1)
     : chain;
-
-const lineOffsets = (src: string): ReadonlyArray<number> => {
-  const out = [0];
-  for (let i = 0; i < src.length; i += 1) if (src[i] === "\n") out.push(i + 1);
-  return out;
-};
-
-const lineForOffset = (starts: ReadonlyArray<number>, offset: number) => {
-  let [lo, hi] = [0, starts.length - 1];
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if ((starts[mid] ?? 0) <= offset) lo = mid + 1;
-    else hi = mid - 1;
-  }
-  return Math.max(1, hi + 1);
-};
-
+const lineForOffset = (src: string, offset: number) =>
+  Str.split("\n")(Str.slice(0, offset)(src)).length;
 const walkAst = (
   node: unknown,
   visit: (n: Record<string, unknown>) => void
@@ -84,57 +71,6 @@ const walkAst = (
   for (const [, val] of Rec.toEntries(node)) walkAst(val, visit);
 };
 
-const RESERVED_IDS = new Set([
-  "arguments",
-  "await",
-  "break",
-  "case",
-  "catch",
-  "class",
-  "const",
-  "continue",
-  "debugger",
-  "default",
-  "delete",
-  "do",
-  "else",
-  "enum",
-  "eval",
-  "export",
-  "extends",
-  "false",
-  "finally",
-  "for",
-  "function",
-  "if",
-  "implements",
-  "import",
-  "in",
-  "instanceof",
-  "interface",
-  "let",
-  "new",
-  "null",
-  "package",
-  "private",
-  "protected",
-  "public",
-  "return",
-  "static",
-  "super",
-  "switch",
-  "this",
-  "throw",
-  "true",
-  "try",
-  "typeof",
-  "var",
-  "void",
-  "while",
-  "with",
-  "yield",
-]);
-
 const hasLegacyOctalEscape = (raw: string): boolean => {
   for (let i = 0; i < raw.length; i += 1) {
     if (raw[i] !== "\\") continue;
@@ -146,10 +82,10 @@ const hasLegacyOctalEscape = (raw: string): boolean => {
   return false;
 };
 
-const stringLiteralValue = (node: unknown): string | null => {
-  if (!isRec(node) || node["type"] !== "Literal") return null;
-  return typeof node["value"] === "string" ? node["value"] : null;
-};
+const stringLiteralValue = (node: unknown): string | null =>
+  isRec(node) && node["type"] === "Literal" && typeof node["value"] === "string"
+    ? node["value"]
+    : null;
 
 const isPureExprWithAllowedIds = (
   node: unknown,
@@ -164,68 +100,56 @@ const isPureExprWithAllowedIds = (
     const name = strProp(node, "name");
     return name !== null && allowedIds.has(name);
   }
-  if (
-    t === "Literal" ||
-    t === "UnaryExpression" ||
-    t === "BinaryExpression" ||
-    t === "LogicalExpression" ||
-    t === "ConditionalExpression" ||
-    t === "ArrayExpression" ||
-    t === "ObjectExpression" ||
-    t === "Property" ||
-    t === "ParenthesizedExpression" ||
-    t === "SpreadElement" ||
-    t === "SequenceExpression" ||
-    t === "TemplateLiteral" ||
-    t === "TemplateElement"
-  ) {
-    if (t === "UnaryExpression" && node["operator"] === "delete") return false;
-    if (t === "Literal") {
-      const raw = strProp(node, "raw") ?? "";
-      if (typeof node["value"] === "number" && /^0\d/u.test(raw)) return false;
-      if (typeof node["value"] === "string" && hasLegacyOctalEscape(raw))
-        return false;
-    }
-    if (t === "TemplateElement") {
-      const tplVal = node["value"];
-      const raw = isRec(tplVal) ? strProp(tplVal, "raw") : null;
-      if (raw !== null && hasLegacyOctalEscape(raw)) return false;
-    }
-    if (t === "Property" && node["computed"] === true) return false;
-    for (const [k, v] of Rec.toEntries(node)) {
-      if (k === "key" && t === "Property") {
-        if (
-          isRec(v) &&
-          v["type"] === "Literal" &&
-          !isPureExprWithAllowedIds(v, allowedIds)
-        )
-          return false;
-        continue;
-      }
+  if (!PURE_TYPES.has(t)) return false;
+  if (t === "UnaryExpression" && node["operator"] === "delete") return false;
+  if (t === "Literal") {
+    const raw = strProp(node, "raw") ?? "";
+    if (typeof node["value"] === "number" && /^0\d/u.test(raw)) return false;
+    if (typeof node["value"] === "string" && hasLegacyOctalEscape(raw))
+      return false;
+  }
+  if (t === "TemplateElement") {
+    const raw = isRec(node["value"]) ? strProp(node["value"], "raw") : null;
+    if (raw !== null && hasLegacyOctalEscape(raw)) return false;
+  }
+  if (t === "Property" && node["computed"] === true) return false;
+  for (const [k, v] of Rec.toEntries(node)) {
+    if (k === "key" && t === "Property") {
       if (
-        typeof v === "object" &&
-        v !== null &&
+        isRec(v) &&
+        v["type"] === "Literal" &&
         !isPureExprWithAllowedIds(v, allowedIds)
       )
         return false;
+      continue;
     }
-    return true;
+    if (
+      typeof v === "object" &&
+      v !== null &&
+      !isPureExprWithAllowedIds(v, allowedIds)
+    )
+      return false;
   }
-  return false;
+  return true;
 };
 
 const isPureStaticExpr = (node: unknown): boolean =>
   isPureExprWithAllowedIds(node, new Set());
 
+const parseProgram = (
+  filename: string,
+  source: string
+): ReadonlyArray<unknown> | null => {
+  const parsed = parseSync(filename, source);
+  return parsed.errors.length > 0 ? null : parsed.program.body;
+};
+
 const parseSingleExpression = (
   filename: string,
   exprSrc: string
 ): Record<string, unknown> | null => {
-  const wrapped = `(${exprSrc})`;
-  const parsed = parseSync(filename, wrapped);
-  if (parsed.errors.length > 0) return null;
-  const body = parsed.program.body;
-  if (body.length !== 1) return null;
+  const body = parseProgram(filename, `(${exprSrc})`);
+  if (body?.length !== 1) return null;
   const stmt = body[0];
   if (!isRec(stmt) || stmt["type"] !== "ExpressionStatement") return null;
   let expr = stmt["expression"];
@@ -240,15 +164,20 @@ const isSafeFunctionBody = (
   rawBody: string,
   bodyExpr: string
 ): boolean => {
-  const fnSrc = `function __pf(${A.join(params, ", ")}) { ${rawBody} }`;
-  const fnParsed = parseSync(filename, fnSrc);
-  if (fnParsed.errors.length > 0) return false;
-  const fnBody = fnParsed.program.body;
-  if (fnBody.length !== 1) return false;
+  const fnBody = parseProgram(
+    filename,
+    `function __pf(${A.join(params, ", ")}) { ${rawBody} }`
+  );
+  if (fnBody?.length !== 1) return false;
   const fnDecl = fnBody[0];
-  if (!isRec(fnDecl) || fnDecl["type"] !== "FunctionDeclaration") return false;
-  const block = fnDecl["body"];
-  if (!isRec(block) || !A.isArray(block["body"]) || block["body"].length !== 1)
+  const block = isRec(fnDecl) ? fnDecl["body"] : null;
+  if (
+    !isRec(fnDecl) ||
+    fnDecl["type"] !== "FunctionDeclaration" ||
+    !isRec(block) ||
+    !A.isArray(block["body"]) ||
+    block["body"].length !== 1
+  )
     return false;
   const retStmt = block["body"][0];
   if (
@@ -257,24 +186,45 @@ const isSafeFunctionBody = (
     !isRec(retStmt["argument"])
   )
     return false;
-
-  const arrowSrc = `(${A.join(params, ", ")}) => (${bodyExpr})`;
-  const parsed = parseSync(filename, arrowSrc);
-  if (parsed.errors.length > 0) return false;
-  const body = parsed.program.body;
-  if (body.length !== 1) return false;
+  const body = parseProgram(
+    filename,
+    `(${A.join(params, ", ")}) => (${bodyExpr})`
+  );
+  if (body?.length !== 1) return false;
   const stmt = body[0];
   if (!isRec(stmt) || stmt["type"] !== "ExpressionStatement") return false;
   const fn = stmt["expression"];
-  if (!isRec(fn) || fn["type"] !== "ArrowFunctionExpression") return false;
-  const allowed = new Set(params);
-  return isPureExprWithAllowedIds(fn["body"], allowed);
+  return (
+    isRec(fn) &&
+    fn["type"] === "ArrowFunctionExpression" &&
+    isPureExprWithAllowedIds(fn["body"], new Set(params))
+  );
 };
+
+const makeEdit = (
+  filename: string,
+  source: string,
+  start: number,
+  end: number,
+  replacement: string,
+  rule: AnalyzeFix["rule"]
+): TextEdit => ({
+  start,
+  end,
+  replacement,
+  fix: {
+    file: filename,
+    line: lineForOffset(source, start),
+    code: "PROOFSEAM_UNSAFE_CODE",
+    rule,
+    before: Str.slice(start, end)(source),
+    after: replacement,
+  },
+});
 
 const planFunctionCtorFix = (
   filename: string,
   source: string,
-  starts: ReadonlyArray<number>,
   node: Record<string, unknown>
 ): TextEdit | null => {
   const start = numProp(node, "start");
@@ -289,17 +239,17 @@ const planFunctionCtorFix = (
     parts.push(val);
   }
   const rawBody = parts[parts.length - 1] ?? "";
-  const paramParts = parts.slice(0, -1);
-  const params: Array<string> = [];
-  for (const rawParam of paramParts) {
-    for (const seg of Str.split(",")(rawParam)) {
-      const pName = Str.trim(seg);
-      if (pName === "") continue;
-      if (!IDENT_RE.test(pName) || RESERVED_IDS.has(pName)) return null;
-      params.push(pName);
-    }
-  }
-  if (A.dedupe(params).length !== params.length) return null;
+  const params = A.flatMap(parts.slice(0, -1), (rawParam) =>
+    A.filter(
+      A.map(Str.split(",")(rawParam), (seg) => Str.trim(seg)),
+      (p) => p !== ""
+    )
+  );
+  if (
+    A.some(params, (p) => !IDENT_RE.test(p) || RESERVED_IDS.has(p)) ||
+    new Set(params).size !== params.length
+  )
+    return null;
   const m = RETURN_EXPR_RE.exec(Str.trim(rawBody));
   if (!m?.[1]) return null;
   const bodyExpr = Str.trim(m[1]);
@@ -311,27 +261,19 @@ const planFunctionCtorFix = (
     strProp(exprNode, "type") === "ObjectExpression"
       ? `(${bodyExpr})`
       : bodyExpr;
-  const replacement = `((${A.join(params, ", ")}) => ${wrappedBody})`;
-  const before = Str.slice(start, end)(source);
-  return {
+  return makeEdit(
+    filename,
+    source,
     start,
     end,
-    replacement,
-    fix: {
-      file: filename,
-      line: lineForOffset(starts, start),
-      code: "PROOFSEAM_UNSAFE_CODE",
-      rule: "pure-function-ctor",
-      before,
-      after: replacement,
-    },
-  };
+    `((${A.join(params, ", ")}) => ${wrappedBody})`,
+    "pure-function-ctor"
+  );
 };
 
 const planEvalFix = (
   filename: string,
   source: string,
-  starts: ReadonlyArray<number>,
   node: Record<string, unknown>
 ): TextEdit | null => {
   const start = numProp(node, "start");
@@ -345,21 +287,14 @@ const planEvalFix = (
   if (trimmed === "" || Str.startsWith("{")(trimmed)) return null;
   const exprNode = parseSingleExpression(filename, trimmed);
   if (exprNode === null || !isPureStaticExpr(exprNode)) return null;
-  const replacement = `(${trimmed})`;
-  const before = Str.slice(start, end)(source);
-  return {
+  return makeEdit(
+    filename,
+    source,
     start,
     end,
-    replacement,
-    fix: {
-      file: filename,
-      line: lineForOffset(starts, start),
-      code: "PROOFSEAM_UNSAFE_CODE",
-      rule: "pure-eval-literal",
-      before,
-      after: replacement,
-    },
-  };
+    `(${trimmed})`,
+    "pure-eval-literal"
+  );
 };
 
 export const planSourceFixes = (input: {
@@ -369,7 +304,6 @@ export const planSourceFixes = (input: {
   if (!JS_RE.test(input.filename)) return [];
   const parsed = parseSync(input.filename, input.source);
   if (parsed.errors.length > 0) return [];
-  const starts = lineOffsets(input.source);
   const candidates: Array<TextEdit> = [];
   walkAst(parsed.program, (node) => {
     const t = strProp(node, "type");
@@ -378,18 +312,12 @@ export const planSourceFixes = (input: {
     const chain = raw ? stripGlobal(raw) : null;
     if (!chain) return;
     const name = A.join(chain, ".");
-    if (name === "Function") {
-      const edit = planFunctionCtorFix(
-        input.filename,
-        input.source,
-        starts,
-        node
-      );
-      if (edit !== null) candidates.push(edit);
-    } else if (t === "CallExpression" && name === "eval") {
-      const edit = planEvalFix(input.filename, input.source, starts, node);
-      if (edit !== null) candidates.push(edit);
-    }
+    let edit: TextEdit | null = null;
+    if (name === "Function")
+      edit = planFunctionCtorFix(input.filename, input.source, node);
+    else if (t === "CallExpression" && name === "eval")
+      edit = planEvalFix(input.filename, input.source, node);
+    if (edit !== null) candidates.push(edit);
   });
   const sorted = A.sort(
     candidates,
@@ -416,17 +344,12 @@ export const applyTextEdits = (input: {
   const { filename, source, edits } = input;
   if (edits.length === 0) return Result.succeed(source);
   let next = source;
-  const desc = A.sort(
+  for (const edit of A.sort(
     edits,
     Order.mapInput(Order.Number, (e: TextEdit) => -e.start)
-  );
-  for (const edit of desc) {
+  ))
     next = `${Str.slice(0, edit.start)(next)}${edit.replacement}${Str.slice(edit.end)(next)}`;
-  }
-  const reparsed = parseSync(filename, next);
-  if (reparsed.errors.length > 0)
-    return Result.fail(
-      `Mechanical rewrite produced invalid syntax in ${filename}`
-    );
-  return Result.succeed(next);
+  return parseSync(filename, next).errors.length > 0
+    ? Result.fail(`Mechanical rewrite produced invalid syntax in ${filename}`)
+    : Result.succeed(next);
 };

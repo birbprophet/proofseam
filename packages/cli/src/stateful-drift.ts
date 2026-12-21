@@ -18,9 +18,6 @@ import * as Str from "effect/String";
 const solver = `
 import {readFileSync} from "node:fs";
 import {init,killThreads} from "z3-solver";
-import {runSpockCheck} from "@milkenjoyer/formal/spock";
-import {NodeServices} from "@effect/platform-node";
-import * as E from "effect/Effect";
 const api = await init();
 const z = new api.Context("drift");
 const opt = new z.Optimize();
@@ -33,6 +30,9 @@ const values = model && Array.from({length:Number(process.env.COUNT)},(_,i) =>
   Number(model.eval(z.Int.const("x"+i),true).value()));
 await killThreads(api.em);
 if (process.env.SPEC) {
+  const {runSpockCheck} = await import("@milkenjoyer/formal/spock");
+  const {NodeServices} = await import("@effect/platform-node");
+  const E = await import("effect/Effect");
   const check = runSpockCheck({spec:process.env.SPEC,workers:1,noCache:true,timeoutSeconds:4});
   const result = await E.runPromise(E.provide(check,NodeServices.layer));
   if (result.status !== "ok" && result.status !== "invariant")

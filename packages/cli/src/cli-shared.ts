@@ -19,12 +19,6 @@ import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
 
-import type { AnalyzeReport } from "./analyze.ts";
-import {
-  DEFAULT_MERKLE_CACHE_DIR,
-  MerkleReceiptCacheEntry,
-} from "./merkle-cache.ts";
-
 export type CliServices = ChildProcessSpawner | FileSystem | Path;
 
 export const ANALYZE_USAGE = `proofseam analyze [--cwd DIR] [--preview] [--fix] [--dry-run] [--baseline init|update] [--json]
@@ -59,13 +53,6 @@ INPUT is a JSON input file. Use - or omit INPUT to read stdin.
 Gate verdicts and IO/schema errors are structured JSON; usage errors are text on stderr. Exit 0 on acceptance, 1 on usage, IO, or schema error, 2 on gate refusal.
 Trace seam receipts are gated by proofseam trace-audit --manifest PATH [RECEIPT...].`;
 
-export const CACHE_USAGE = `proofseam cache key [INPUT] [--input PATH] [--json]
-proofseam cache put (--key PATH | --dag PATH) --receipt PATH [--cache-dir DIR] [--json]
-proofseam cache get (--key PATH | --dag PATH | --cache-key DIGEST) [--cache-dir DIR] [--json]
-proofseam cache verify (--key PATH | --dag PATH | --cache-key DIGEST) [--cache-dir DIR] [--json]
-Default --cache-dir is ${DEFAULT_MERKLE_CACHE_DIR}.
-Exit 0 on hit/ok, 1 on usage, IO, schema, or DAG error, 2 on cache miss or tampered entry.`;
-
 export class ProofseamCliError extends S.TaggedError<
   ProofseamCliError,
   { readonly brand: unique symbol }
@@ -82,13 +69,10 @@ export class ProofseamCliError extends S.TaggedError<
   message: S.String,
 }) {}
 
-export const fail = ({
-  code,
-  message,
-}: {
+export const fail = (input: {
   readonly code: ProofseamCliError["code"];
   readonly message: string;
-}) => ProofseamCliError.make({ code, message });
+}) => ProofseamCliError.make(input);
 
 export const Tier = S.Literals(["formal", "witness", "realize", "verifier"]);
 export type Tier = typeof Tier.Type;
@@ -128,13 +112,11 @@ export const GateName = S.Literals([
   "stateful-drift",
 ]);
 export type GateName = typeof GateName.Type;
-
 export const GateError = S.Struct({
   code: S.Literals(["io", "schema"]),
   message: S.String,
 });
 export type GateError = typeof GateError.Type;
-
 export const GateReport = S.Struct({
   tool: S.Literal("proofseam"),
   command: S.Literal("gate"),
@@ -145,46 +127,15 @@ export const GateReport = S.Struct({
 });
 export type GateReport = typeof GateReport.Type;
 
-export const CacheAction = S.Literals(["key", "put", "get", "verify"]);
-export type CacheAction = typeof CacheAction.Type;
-
-export const CacheReport = S.Struct({
-  tool: S.Literal("proofseam"),
-  command: S.Literal("cache"),
-  action: CacheAction,
-  ok: S.Boolean,
-  hit: S.NullOr(S.Boolean),
-  status: S.Literals(["ok", "hit", "miss", "tampered"]),
-  cacheDir: S.NullOr(S.String),
-  entryPath: S.NullOr(S.String),
-  key: S.NullOr(C.MerkleCacheKey),
-  entry: S.NullOr(MerkleReceiptCacheEntry),
-  reason: S.NullOr(S.String),
-});
-export type CacheReport = typeof CacheReport.Type;
-
-export interface CliResult {
-  readonly output: string;
-  readonly exitCode: number;
-  readonly check?: CheckReport | undefined;
-  readonly analyze?: AnalyzeReport | undefined;
-  readonly gate?: GateReport | undefined;
-  readonly cache?: CacheReport | undefined;
-}
-
 export const UNPINNED = "unpinned";
-
 export const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !A.isArray(v);
 
-export const insideCwd = ({
-  cwd,
-  file,
-}: {
+export const insideCwd = (input: {
   readonly cwd: string;
   readonly file: string;
 }) => {
-  const rel = path.relative(cwd, file);
+  const rel = path.relative(input.cwd, input.file);
   if (rel === "" || rel === ".." || path.isAbsolute(rel)) return undefined;
   return Str.startsWith(`..${path.sep}`)(rel) ? undefined : rel;
 };
@@ -204,14 +155,11 @@ const probeFile = (cwd: string, rel: string): boolean | string => {
   return true;
 };
 
-export const regularFile = ({
-  cwd,
-  rel,
-}: {
+export const regularFile = (input: {
   readonly cwd: string;
   readonly rel: string;
 }) => {
-  const probe = probeFile(cwd, rel);
+  const probe = probeFile(input.cwd, input.rel);
   return typeof probe === "string"
     ? E.fail(fail({ code: "config", message: probe }))
     : E.succeed(probe);
@@ -222,17 +170,14 @@ export const errorMessage = (cause: Cause.Cause<unknown>) => {
   return e instanceof Error ? e.message : String(e);
 };
 
-export const verifyModules = ({
-  config,
-  requests,
-}: {
+export const verifyModules = (input: {
   readonly config: V.Lean4VerifierConfig;
   readonly requests: ReadonlyArray<V.VerifyRequest>;
 }) =>
   E.gen(function* () {
-    const services = yield* Layer.build(V.makeLean4VerifierLayer(config));
+    const services = yield* Layer.build(V.makeLean4VerifierLayer(input.config));
     const backend = Context.get(services, V.VerifierBackend);
-    return yield* E.forEach(requests, (r) => backend.verifyModule(r), {
+    return yield* E.forEach(input.requests, (r) => backend.verifyModule(r), {
       concurrency: 1,
     });
   }).pipe(E.scoped);
@@ -240,34 +185,20 @@ export const verifyModules = ({
 const decJsonRaw = S.decodeUnknownResult(S.fromJsonString(S.Unknown));
 export const decJson = (input: unknown) => decJsonRaw(input);
 
-const NON_EMPTY_FLAGS = new Set([
-  "--cwd",
-  "--config",
-  "--project",
-  "--source",
-  "--sandbox",
-  "--spec-hash",
-  "--input",
-  "--cache-dir",
-  "--key",
-  "--dag",
-  "--cache-key",
-  "--receipt",
-  "--baseline",
-  "--theorem",
-]);
-const BOOL_FLAGS = new Set([
-  "--json",
-  "--preview",
-  "--fix",
-  "--dry-run",
-  "--show",
-]);
+const NON_EMPTY_FLAGS = new Set(
+  Str.split(" ")(
+    "--cwd --config --project --source --sandbox --spec-hash --input --cache-dir --key --dag --cache-key --receipt --baseline --theorem"
+  )
+);
+const BOOL_FLAGS = new Set(
+  Str.split(" ")("--json --preview --fix --dry-run --show")
+);
 
 export const validateCliTokens = (
   av: ReadonlyArray<string>
 ): E.Effect<ReadonlyArray<string>, ProofseamCliError> => {
   const out: Array<string> = [];
+  const bad = (message: string) => E.fail(fail({ code: "usage", message }));
   for (let i = 0; i < av.length; i += 1) {
     const a = av[i] ?? "";
     if (a === "--") {
@@ -280,33 +211,26 @@ export const validateCliTokens = (
       Str.startsWith("-")(a) &&
       !Str.startsWith("--")(a)
     )
-      return E.fail(fail({ code: "usage", message: `Unknown option: ${a}` }));
+      return bad(`Unknown option: ${a}`);
     if (Str.startsWith("--")(a)) {
       const eq = Str.indexOf("=")(a);
       if (eq._tag === "Some") {
         const k = Str.slice(0, eq.value)(a);
         const v = Str.slice(eq.value + 1)(a);
         if (!NON_EMPTY_FLAGS.has(k) || BOOL_FLAGS.has(k))
-          return E.fail(
-            fail({ code: "usage", message: `Unknown option: ${a}` })
-          );
-        if (v === "")
-          return E.fail(
-            fail({ code: "usage", message: `Missing value: ${k}` })
-          );
+          return bad(`Unknown option: ${a}`);
+        if (v === "") return bad(`Missing value: ${k}`);
       } else if (NON_EMPTY_FLAGS.has(a)) {
         const nx = av[i + 1];
         if (nx === undefined || nx === "" || Str.startsWith("--")(nx))
-          return E.fail(
-            fail({ code: "usage", message: `Missing value: ${a}` })
-          );
+          return bad(`Missing value: ${a}`);
         if (Str.startsWith("-")(nx)) {
           out.push(`${a}=${nx}`);
           i += 1;
           continue;
         }
       } else if (a !== "--help" && !BOOL_FLAGS.has(a))
-        return E.fail(fail({ code: "usage", message: `Unknown option: ${a}` }));
+        return bad(`Unknown option: ${a}`);
     }
     out.push(a);
   }
