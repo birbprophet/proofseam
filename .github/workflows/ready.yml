@@ -136,55 +136,115 @@ jobs:
           const isPlainObject = (v) =>
             v !== null && typeof v === "object" && !Array.isArray(v);
 
+          const ALLOWED_TOP_KEYS = new Set(["critical", "specs", "mbt"]);
+          const ALLOWED_SPEC_KEYS = new Set([
+            "covers",
+            "mode",
+            "minStates",
+            "minStatesReason",
+            "designOnly",
+            "twinTestRef",
+            "synced",
+          ]);
+          const ALLOWED_TWIN_KEYS = new Set(["path", "test"]);
+          const ALLOWED_MBT_KEYS = new Set(["covers", "breaks"]);
+          const ALLOWED_BREAK_KEYS = new Set(["file", "find", "replace"]);
+
+          const hasUnknownKey = (obj, allowed) =>
+            Object.keys(obj).some((k) => !allowed.has(k));
+
+          const hasGlobOrSymbol = (p) => /[*?[\]{}!#()]/u.test(p);
+
+          const isFormalSpecFile = (file) =>
+            file.endsWith(".spock") || file.endsWith(".spec.json");
+
           const loadFormalTriggers = () => {
-            const raw = JSON.parse(readFileSync("specs.json", "utf8"));
-            if (!isPlainObject(raw)) throw new Error("invalid specs.json");
+            let raw;
+            try {
+              raw = JSON.parse(readFileSync("specs.json", "utf8"));
+            } catch {
+              return null;
+            }
+            if (!isPlainObject(raw) || hasUnknownKey(raw, ALLOWED_TOP_KEYS)) {
+              return null;
+            }
             const triggers = new Set();
             const addPath = (p) => {
-              if (typeof p !== "string" || isUnsafePath(p)) {
-                throw new Error("invalid formal trigger path");
+              if (
+                typeof p !== "string" ||
+                isUnsafePath(p) ||
+                hasGlobOrSymbol(p)
+              ) {
+                return false;
               }
               triggers.add(p);
+              return true;
             };
             if (raw.critical !== undefined) {
-              if (!Array.isArray(raw.critical)) throw new Error("invalid critical");
-              for (const p of raw.critical) addPath(p);
+              if (!Array.isArray(raw.critical)) return null;
+              for (const p of raw.critical) {
+                if (!addPath(p)) return null;
+              }
             }
             if (raw.specs !== undefined) {
-              if (!isPlainObject(raw.specs)) throw new Error("invalid specs");
+              if (!isPlainObject(raw.specs)) return null;
               for (const [specPath, entry] of Object.entries(raw.specs)) {
-                addPath(specPath);
-                if (!isPlainObject(entry)) throw new Error("invalid spec entry");
+                if (!addPath(specPath)) return null;
+                if (
+                  !isPlainObject(entry) ||
+                  hasUnknownKey(entry, ALLOWED_SPEC_KEYS)
+                ) {
+                  return null;
+                }
                 if (entry.covers !== undefined) {
-                  if (!Array.isArray(entry.covers)) throw new Error("invalid covers");
-                  for (const p of entry.covers) addPath(p);
+                  if (!Array.isArray(entry.covers)) return null;
+                  for (const p of entry.covers) {
+                    if (!addPath(p)) return null;
+                  }
                 }
                 if (entry.twinTestRef !== undefined) {
-                  if (!isPlainObject(entry.twinTestRef)) {
-                    throw new Error("invalid twinTestRef");
+                  if (
+                    !isPlainObject(entry.twinTestRef) ||
+                    hasUnknownKey(entry.twinTestRef, ALLOWED_TWIN_KEYS)
+                  ) {
+                    return null;
                   }
-                  addPath(entry.twinTestRef.path);
+                  if (!addPath(entry.twinTestRef.path)) return null;
                 }
                 if (entry.synced !== undefined) {
-                  if (!isPlainObject(entry.synced)) throw new Error("invalid synced");
-                  for (const p of Object.keys(entry.synced)) addPath(p);
+                  if (!isPlainObject(entry.synced)) return null;
+                  for (const p of Object.keys(entry.synced)) {
+                    if (!addPath(p)) return null;
+                  }
                 }
               }
             }
             if (raw.mbt !== undefined) {
-              if (!isPlainObject(raw.mbt)) throw new Error("invalid mbt");
+              if (!isPlainObject(raw.mbt)) return null;
               for (const [mbtPath, entry] of Object.entries(raw.mbt)) {
-                addPath(mbtPath);
-                if (!isPlainObject(entry)) throw new Error("invalid mbt entry");
+                if (!addPath(mbtPath)) return null;
+                if (
+                  !isPlainObject(entry) ||
+                  hasUnknownKey(entry, ALLOWED_MBT_KEYS)
+                ) {
+                  return null;
+                }
                 if (entry.covers !== undefined) {
-                  if (!Array.isArray(entry.covers)) throw new Error("invalid covers");
-                  for (const p of entry.covers) addPath(p);
+                  if (!Array.isArray(entry.covers)) return null;
+                  for (const p of entry.covers) {
+                    if (!addPath(p)) return null;
+                  }
                 }
                 if (entry.breaks !== undefined) {
-                  if (!Array.isArray(entry.breaks)) throw new Error("invalid breaks");
+                  if (!Array.isArray(entry.breaks)) return null;
                   for (const b of entry.breaks) {
-                    if (!isPlainObject(b)) throw new Error("invalid break");
-                    addPath(b.file);
+                    if (
+                      !isPlainObject(b) ||
+                      hasUnknownKey(b, ALLOWED_BREAK_KEYS)
+                    ) {
+                      return null;
+                    }
+                    if (!addPath(b.file)) return null;
                   }
                 }
               }
@@ -206,11 +266,13 @@ jobs:
           };
 
           const selectShardIds = (files, formalTriggers) => {
-            if (files.length === 0) return ALL_IDS;
+            if (files.length === 0 || formalTriggers === null) return ALL_IDS;
             const selected = new Set();
             for (const file of files) {
               if (isFailClosedPath(file)) return ALL_IDS;
-              if (formalTriggers.has(file)) selected.add("formal");
+              if (formalTriggers.has(file) || isFormalSpecFile(file)) {
+                selected.add("formal");
+              }
               if (file === "tests/package-smoke.test.ts") {
                 selected.add("packages");
                 continue;
@@ -262,7 +324,8 @@ jobs:
               if (
                 file === "formal" ||
                 file.startsWith("formal/") ||
-                file === "specs.json"
+                file === "specs.json" ||
+                isFormalSpecFile(file)
               ) {
                 selected.add("formal");
                 continue;
@@ -495,7 +558,7 @@ jobs:
             [ -z "$file" ] && continue
             lower="$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')"
             case "$lower" in
-              formal|formal/*|specs.json)
+              formal|formal/*|specs.json|*.spock|*.spec.json)
                 use_full=1
                 ;;
             esac

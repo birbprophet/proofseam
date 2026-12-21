@@ -428,6 +428,155 @@ describe("ready.yml affected-path matrix selector", () => {
     expect(corrupt.ids).toStrictEqual([...ALL_IDS]);
   });
 
+  it("fails closed to all shards when specs.json contains glob characters or symbol suffixes", () => {
+    const cases: ReadonlyArray<readonly [string, unknown]> = [
+      [
+        "mbt glob cover",
+        {
+          mbt: {
+            "packages/core/test/realize/g.test.ts": {
+              covers: ["packages/core/src/realize/**"],
+              breaks: [
+                {
+                  file: "packages/core/src/realize/other.ts",
+                  find: "a",
+                  replace: "b",
+                },
+              ],
+            },
+          },
+        },
+      ],
+      [
+        "spec glob cover",
+        {
+          specs: {
+            "formal/a.spock": {
+              covers: ["packages/core/src/realize/*.ts"],
+            },
+          },
+        },
+      ],
+      [
+        "spec synced symbol suffix",
+        {
+          specs: {
+            "formal/a.spock": {
+              covers: ["packages/core/src/realize/s.ts"],
+              synced: {
+                "packages/core/src/realize/s.ts#foo": "deadbeef",
+              },
+            },
+          },
+        },
+      ],
+    ];
+    for (const [label, spec] of cases) {
+      git(repo, ["checkout", "-q", "-B", "ci/specs-glob", baseSha]);
+      git(repo, ["clean", "-fdx"]);
+      writeRel(repo, "specs.json", JSON.stringify(spec));
+      git(repo, ["add", "-A"]);
+      git(repo, ["commit", "-q", "-m", label]);
+      const customBase = git(repo, ["rev-parse", "HEAD"]);
+      const res = runSelectorAt(customBase, (dir) =>
+        writeRel(dir, "packages/core/src/realize/other.ts", "x\n")
+      );
+      expect(res.hasShards, label).toBe("true");
+      expect(res.ids, label).toStrictEqual([...ALL_IDS]);
+    }
+  });
+
+  it("fails closed on unknown or unhandled specs.json keys and routes *.spock and *.spec.json anywhere to formal", () => {
+    const unknownKeyCases: ReadonlyArray<readonly [string, unknown]> = [
+      [
+        "proofs",
+        {
+          proofs: {
+            "packages/core/test/realize/a.proof.ts": {
+              kind: "every",
+              covers: ["packages/core/src/realize/m.ts"],
+              breaks: [
+                {
+                  file: "packages/core/src/realize/m.ts",
+                  find: "a",
+                  replace: "b",
+                },
+              ],
+            },
+          },
+        },
+      ],
+      [
+        "includes",
+        {
+          includes: ["packages/core/src/realize/more.json"],
+        },
+      ],
+      [
+        "kani",
+        {
+          kani: {
+            "rust/proofseam-core/src/k.rs": {
+              mode: "gate",
+              covers: ["rust/proofseam-core/src/lib.rs"],
+              synced: { "rust/proofseam-core/src/lib.rs": "deadbeef" },
+            },
+          },
+        },
+      ],
+      [
+        "spec conform",
+        {
+          specs: {
+            "formal/a.spock": {
+              covers: ["packages/core/src/realize/a.ts"],
+              conform: { trace: "packages/core/test/realize/t.ndjson" },
+            },
+          },
+        },
+      ],
+      [
+        "mbt generated",
+        {
+          mbt: {
+            "packages/core/test/realize/g.test.ts": {
+              covers: ["packages/core/src/realize/a.ts"],
+              generated: ["packages/core/src/realize/gen.ts"],
+            },
+          },
+        },
+      ],
+    ];
+    for (const [label, spec] of unknownKeyCases) {
+      git(repo, ["checkout", "-q", "-B", "ci/specs-unknown", baseSha]);
+      git(repo, ["clean", "-fdx"]);
+      writeRel(repo, "specs.json", JSON.stringify(spec));
+      git(repo, ["add", "-A"]);
+      git(repo, ["commit", "-q", "-m", label]);
+      const customBase = git(repo, ["rev-parse", "HEAD"]);
+      const res = runSelectorAt(customBase, (dir) =>
+        writeRel(dir, "packages/core/src/realize/other.ts", "x\n")
+      );
+      expect(res.hasShards, label).toBe("true");
+      expect(res.ids, label).toStrictEqual([...ALL_IDS]);
+    }
+
+    const specFileCases: ReadonlyArray<
+      readonly [string, ReadonlyArray<string>]
+    > = [
+      ["packages/core/src/realize/z.spock", ["formal", "packages"]],
+      ["packages/core/src/realize/z.spec.json", ["formal", "packages"]],
+      ["docs/extra.spock", ["formal"]],
+      ["nested/sibling.spock", ["formal"]],
+      ["nested/sibling.spec.json", ["formal"]],
+    ];
+    for (const [file, expected] of specFileCases) {
+      const res = selectFiles([file]);
+      expect(res.hasShards, file).toBe("true");
+      expect(res.ids, file).toStrictEqual([...expected]);
+    }
+  });
+
   it("handles renames and deletions fail-closed", () => {
     const renamed = runSelector((dir) => {
       mkdirSync(join(dir, "docs"), { recursive: true });
