@@ -67,6 +67,7 @@ const KERNEL_GAPS: ReadonlyMap<string, string> = new Map([
   ["proofseam.scope", OLEAN],
   ["proofseam.strengthening", OLEAN],
   ["proofseam.transcript", BUILD],
+  ["proofseam.tsconformance", BUILD],
   ["proofseam.verdictlattice", VACUITY],
   ["proofseam.witnesssound", OLEAN],
 ]);
