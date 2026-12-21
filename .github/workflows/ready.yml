@@ -42,7 +42,8 @@ jobs:
 
           const SHARDS = [
             { id: "formal", formal: true },
-            { id: "lean-rust", lean: true, rust: true },
+            { id: "lean", lean: true },
+            { id: "rust", rust: true },
             {
               id: "packages",
               test_args:
@@ -245,7 +246,7 @@ jobs:
                 file === "packages/core/scripts/lean-check.ts" ||
                 file === "packages/core/test/realize/sdf-equiv.test.ts"
               ) {
-                selected.add("lean-rust");
+                selected.add("lean");
                 continue;
               }
               if (file === "packages/cli/test/package-smoke.test.ts") {
@@ -303,7 +304,7 @@ jobs:
                 continue;
               }
               if (file === "lean" || file.startsWith("lean/")) {
-                selected.add("lean-rust");
+                selected.add("lean");
                 selected.add("packages");
                 addAll(selected, VERIFIER_IDS);
                 addAll(selected, WITNESS_IDS);
@@ -315,7 +316,7 @@ jobs:
                 file === "rust-toolchain.toml" ||
                 file === "deny.toml"
               ) {
-                selected.add("lean-rust");
+                selected.add("rust");
                 if (
                   file === "rust/proofseam-core" ||
                   file.startsWith("rust/proofseam-core/") ||
@@ -324,6 +325,7 @@ jobs:
                   file === "rust-toolchain.toml"
                 ) {
                   selected.add("packages");
+                  selected.add("lean");
                 }
                 continue;
               }
@@ -440,7 +442,7 @@ jobs:
           run-install: |
             args: ["--frozen-lockfile"]
       - name: Cache Lean build artifacts
-        if: matrix.shard.id == 'lean-rust'
+        if: matrix.shard.id == 'lean'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -450,7 +452,7 @@ jobs:
           restore-keys: |
             lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
       - name: Restore Lean build cache
-        if: matrix.shard.lean == true && matrix.shard.id != 'lean-rust'
+        if: matrix.shard.lean == true && matrix.shard.id != 'lean'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -500,6 +502,15 @@ jobs:
             "$elan_home/bin/elan" toolchain install "$tc"
           fi
           echo "$elan_home/bin" >> "$GITHUB_PATH"
+      - name: Install minimal pinned Rust toolchain
+        if: matrix.shard.id == 'lean'
+        run: |
+          set -euo pipefail
+          cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+          tc="$(grep -E '^\s*channel\s*=' rust-toolchain.toml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          rustup toolchain install "$tc" --profile minimal --no-self-update
+          echo "$cargo_bin" >> "$GITHUB_PATH"
+          echo "RUSTUP_TOOLCHAIN=$tc" >> "$GITHUB_ENV"
       - name: Install pinned Rust toolchain and tools
         if: matrix.shard.rust == true
         run: |
@@ -586,16 +597,21 @@ jobs:
           else
             vp exec formal "${args[@]}"
           fi
-      - name: Check Lean and Rust
-        if: matrix.shard.id == 'lean-rust'
+      - name: Check Lean and SDF equivalence
+        if: matrix.shard.id == 'lean'
         env:
           PROOFSEAM_LEAN_PREBUILT: "1"
+          VITEST_FS_MODULE_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard.id }}
         run: |
           set -euo pipefail
           vp run lean:check
+          vp test run --project integration-sdf --reporter=default --reporter=github-actions
+      - name: Check Rust
+        if: matrix.shard.id == 'rust'
+        run: |
+          set -euo pipefail
           vp run rust:check
           vp run rust:test
-          vp test run --project integration-sdf
       - name: Run shard tests
         if: matrix.shard.test_args
         env:
