@@ -1,0 +1,177 @@
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
+
+import type { ConformanceVector } from "../contract/index.ts";
+
+const vectorOrder: Order.Order<ConformanceVector> = Order.mapInput(
+  Order.String,
+  (vector: ConformanceVector) => vector.caseId
+);
+
+export const canonicalizeVectors = (
+  vectors: ReadonlyArray<ConformanceVector>
+): ReadonlyArray<ConformanceVector> => Arr.sort(vectors, vectorOrder);
+
+export {
+  auditRustCrate,
+  CrateAuditError,
+  CrateAuditOptions,
+  CrateAuditReport,
+  type CrateAuditRequest,
+  DEFAULT_CRATE_AUDIT_MAX_FILE_BYTES,
+} from "./crate-audit.ts";
+export {
+  charonIncludeArgs,
+  type CrateFunctionOwner,
+  type CrateFunctionPath,
+  crateFunctionPaths,
+  type CrateScope,
+  type CrateScopeFailure,
+  type CrateScopeFile,
+  crateScopeFailureMessage,
+  type CrateScopeOwner,
+  resolveCrateScope,
+  stripRustCfgTestItems,
+  trimCargoWorkspaceToml,
+} from "./rust-crate.ts";
+export {
+  collectAndValidateRustCrate,
+  collectAndValidateRustCrateDetailed,
+  LeanBundleModule,
+  LeanProofBundleSpec,
+  RustCrateManifest,
+  RustEdition,
+  RustTargetFunction,
+  type ValidatedCrateFile,
+  type ValidatedLeanFile,
+  type ValidatedRustCrate,
+  validateCrateRustSource,
+  validateLeanBundleSource,
+} from "./rust-crate-collect.ts";
+export {
+  type EphemeralStagedFile,
+  stageEphemeralFiles,
+  writeStagedFile,
+} from "./proc.ts";
+export { runCrateRustRealization } from "./rust-crate-exec.ts";
+export {
+  buildLeancheckerReplayArgs,
+  DEFAULT_MAX_REPLAY_MS,
+  expectedStatement,
+  LeancheckerReplayModuleReport,
+  LeancheckerReplayReport,
+  leadingLeanImports,
+  renderCrateAuditScript,
+  summarizeReplayReport,
+  topoLeanModuleOrder,
+  vecHarnessCall,
+  vecHarnessCargoToml,
+} from "./rust-crate-lean.ts";
+export {
+  computeCrateSpecHash,
+  CrateRealizationStage,
+  CrateRustRealizationRequest,
+  TypedConformanceVectorInput,
+} from "./rust-crate-prepare.ts";
+export type { CrateRustRealizationOutcome } from "./rust-crate-prepare.ts";
+export {
+  AllowedNoStdDep,
+  type CrateValidationFailure,
+  validateCrateCargoToml,
+} from "./rust-crate-toml.ts";
+export {
+  analyzeCrateDeadCode,
+  classifyAuditIssue,
+  classifyRustCompilerDiagnostics,
+  CrateDiagnostic,
+  CrateDiagnosticCategory,
+  CrateDiagnosticCode,
+  type CrateDiagnosticInput,
+  CrateDiagnosticSeverity,
+  CrateDiagnosticVisibility,
+  type DeadCodeAnalysisInput,
+  makeCrateDiagnostic,
+  schemaErrorDiagnostic,
+  sortCrateDiagnostics,
+} from "./rust-diagnostics.ts";
+export {
+  auditRustFunctionCoverage,
+  extractQualifiedRustFunctionNames,
+  extractRustFunctionNames,
+  type RustFunctionCoverage,
+  sanitizedEnv,
+  validateRustSource,
+} from "./rust-guard.ts";
+export {
+  type ConcreteDisagreement,
+  extractSchemaIssueFieldPath,
+  formatSchemaIssueSummary,
+  type NoStdRustRealizationConfig,
+} from "./rust-spec.ts";
+export {
+  type ExpectedToolchainPins,
+  ProvisionStamp,
+  ToolchainProvenance,
+  verifyToolchainProvenance,
+} from "./rust-toolchain.ts";
+export {
+  LeanQualifiedIdent,
+  renderAeneasLeanType,
+  renderLeanPreconditionProp,
+  renderRustLiteral,
+  renderRustPreconditionExpr,
+  renderRustType,
+  RustFnPath,
+  RustFunctionSignature,
+  RustIdent,
+  RustIntType,
+  RustParam,
+  RustPrecondition,
+  RustPreconditionOp,
+  RustPreconditionRhs,
+  RustScalarType,
+  RustType,
+  SignedOrUnsignedDecimalString,
+  type ValidatedTypedConformanceVector,
+  validateRustFunctionSignature,
+  validateRustValue,
+  validateTypedConformanceVector,
+} from "./rust-ir.ts";
+export {
+  bisectTrace,
+  compareTraceNumbers,
+  DEFAULT_TRACE_COMMAND_TIMEOUT_MS,
+  DEFAULT_TRACE_PREFIX_CAP,
+  diffTrace,
+  diffTraceDetailed,
+  diffTraceJsonl,
+  EXACT_TOLERANCE,
+  hashEntrypointFile,
+  type LocalizedTraceFailingVector,
+  type NumericComparison,
+  parseTraceJsonl,
+  runTraceCommand,
+  splitCommand,
+  type TraceCommandOptions,
+  type TraceCommandRun,
+  type TraceCommandSide,
+  TraceDiffError,
+  type TraceDiffOptions,
+  type TraceDiffOutcome,
+  type TraceEntrypoint,
+  type TracePrecedingAction,
+  type TraceSideSteps,
+  type TraceStateFieldDiff,
+  type TraceStateLocalization,
+  type TraceStepSource,
+  ulpDistance,
+} from "./trace-diff.ts";
+export { runTraceDiffCommands } from "./trace-command-control.ts";
+export {
+  auditTraceSeamCoverage,
+  formatTraceAuditMarkdown,
+  formatTraceAuditText,
+  formatTraceDiffMarkdown,
+  formatTraceDiffText,
+  toleranceAtLeastAsStrict,
+} from "./trace-audit.ts";

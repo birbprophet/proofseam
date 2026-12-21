@@ -1,7 +1,7 @@
 import * as path from "node:path";
 
-import * as C from "@proofseam/contract";
-import * as V from "@proofseam/verifier";
+import * as C from "@proofseam/core/contract";
+import * as V from "@proofseam/core/verifier";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";

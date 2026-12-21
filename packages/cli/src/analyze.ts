@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import * as C from "@proofseam/contract";
-import * as W from "@proofseam/witness";
+import * as C from "@proofseam/core/contract";
+import * as W from "@proofseam/core/witness";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Option from "effect/Option";

@@ -9,9 +9,10 @@
     "packages/*": {
       "project": ["src/**/*.ts!", "test/**/*.ts"]
     },
-    "packages/realize": {
+    "packages/core": {
       "project": ["src/**/*.ts!", "test/**/*.ts"],
-      "ignoreDependencies": ["tree-sitter-rust"]
+      "ignoreDependencies": ["tree-sitter-rust"],
+      "ignoreExportsUsedInFile": true
     },
     "apps/web": {
       "entry": [

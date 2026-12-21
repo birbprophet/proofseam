@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { expect, it } from "@effect/vitest";
 import { GateReport } from "@proofseam/cli";
-import * as C from "@proofseam/contract";
+import * as C from "@proofseam/core/contract";
 import * as S from "effect/Schema";
 
 import { CLI, REPO } from "./cli-test-helpers.ts";
@@ -134,7 +134,7 @@ it("solves under Node with no bun on PATH", () => {
     const loader = join(root, "loader.mjs");
     fs.writeFileSync(
       loader,
-      `import { registerHooks } from "node:module";\nimport { join } from "node:path";\nimport { pathToFileURL } from "node:url";\nconst packages = ${JSON.stringify(join(REPO, "packages"))};\nconst names = ["contract", "verifier", "realize", "witness", "cli"];\nregisterHooks({ resolve(specifier, context, nextResolve) {\n  for (const name of names) {\n    if (specifier === "@proofseam/" + name) return { url: pathToFileURL(join(packages, name, "src", "index.ts")).href, shortCircuit: true };\n    const prefix = "@proofseam/" + name + "/";\n    if (specifier.startsWith(prefix)) {\n      const rest = specifier.slice(prefix.length);\n      return { url: pathToFileURL(join(packages, name, "src", rest.endsWith(".ts") ? rest : rest + ".ts")).href, shortCircuit: true };\n    }\n  }\n  return nextResolve(specifier, context);\n} });\n`
+      `import { registerHooks } from "node:module";\nimport { join } from "node:path";\nimport { pathToFileURL } from "node:url";\nconst packages = ${JSON.stringify(join(REPO, "packages"))};\nregisterHooks({ resolve(specifier, context, nextResolve) {\n  if (specifier === "@proofseam/cli") return { url: pathToFileURL(join(packages, "cli", "src", "index.ts")).href, shortCircuit: true };\n  if (specifier === "@proofseam/core") return { url: pathToFileURL(join(packages, "core", "src", "index.ts")).href, shortCircuit: true };\n  if (specifier.startsWith("@proofseam/core/")) {\n    const [first, ...tail] = specifier.slice("@proofseam/core/".length).split("/");\n    const file = tail.length === 0 ? join(first, "index.ts") : join(first, ...tail.slice(0, -1), tail.at(-1).endsWith(".ts") ? tail.at(-1) : tail.at(-1) + ".ts");\n    return { url: pathToFileURL(join(packages, "core", "src", file)).href, shortCircuit: true };\n  }\n  if (specifier.startsWith("@proofseam/cli/")) {\n    const rest = specifier.slice("@proofseam/cli/".length);\n    return { url: pathToFileURL(join(packages, "cli", "src", rest.endsWith(".ts") ? rest : rest + ".ts")).href, shortCircuit: true };\n  }\n  return nextResolve(specifier, context);\n} });\n`
     );
     const binDir = join(root, "bin");
     fs.mkdirSync(binDir);

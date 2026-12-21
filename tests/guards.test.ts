@@ -32,7 +32,7 @@ const REQUIRED_RUST_FORBIDS = Str.split(
   " "
 );
 
-const CRATE_SCOPE_DP = "packages/realize/src/rust-crate.ts";
+const CRATE_SCOPE_DP = "packages/core/src/realize/rust-crate.ts";
 const CRATE_SCOPE_BANS: ReadonlyArray<
   readonly [RegExp, ReadonlyArray<string>]
 > = [
@@ -43,7 +43,7 @@ const CRATE_SCOPE_BANS: ReadonlyArray<
   [/\bstripRustCfgTestItems\s*\(/u, []],
   [
     /\bextractQualifiedRustFunctionNames\s*\(/u,
-    ["packages/realize/src/rust-guard.ts"],
+    ["packages/core/src/realize/rust-guard.ts"],
   ],
 ];
 

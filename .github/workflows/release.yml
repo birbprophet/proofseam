@@ -34,7 +34,7 @@ jobs:
           set -euo pipefail
           pack_dir="$(mktemp -d)"
           trap 'rm -rf "$pack_dir"' EXIT
-          packages=(contract verifier realize witness cli)
+          packages=(core cli)
           for pkg in "${packages[@]}"; do
             pkg_dir="packages/${pkg}"
             mkdir -p "${pack_dir}/${pkg}"

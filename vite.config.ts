@@ -45,7 +45,8 @@ export default defineConfig({
           isolate: false,
           include: ["packages/*/test/**/*.test.ts"],
           exclude: [
-            "packages/{cli,realize,witness,verifier}/test/**/*.test.ts",
+            "packages/cli/test/**/*.test.ts",
+            "packages/core/test/{realize,witness,verifier}/**/*.test.ts",
           ],
         },
       },
@@ -53,8 +54,8 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-realize",
-          include: ["packages/realize/test/**/*.test.ts"],
-          exclude: ["packages/realize/test/rust-realize*.test.ts"],
+          include: ["packages/core/test/realize/**/*.test.ts"],
+          exclude: ["packages/core/test/realize/rust-realize*.test.ts"],
           testTimeout: 30_000,
         },
       },
@@ -62,7 +63,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-realize-rust",
-          include: ["packages/realize/test/rust-realize*.test.ts"],
+          include: ["packages/core/test/realize/rust-realize*.test.ts"],
           fileParallelism: false,
           hookTimeout: 30_000,
           testTimeout: 30_000,
@@ -73,7 +74,7 @@ export default defineConfig({
         test: {
           name: "integration-witness",
           include: [
-            "packages/witness/test/**/*.test.ts",
+            "packages/core/test/witness/**/*.test.ts",
             "tests/quickstart.test.ts",
           ],
           testTimeout: 30_000,
@@ -83,7 +84,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-verifier",
-          include: ["packages/verifier/test/**/*.test.ts"],
+          include: ["packages/core/test/verifier/**/*.test.ts"],
           hookTimeout: 30_000,
           maxConcurrency: 3,
           testTimeout: 30_000,

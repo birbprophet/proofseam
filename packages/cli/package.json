@@ -41,10 +41,7 @@
   "dependencies": {
     "@effect/platform-node": "catalog:",
     "@milkenjoyer/formal": "catalog:",
-    "@proofseam/contract": "workspace:*",
-    "@proofseam/realize": "workspace:*",
-    "@proofseam/verifier": "workspace:*",
-    "@proofseam/witness": "workspace:*",
+    "@proofseam/core": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

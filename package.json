@@ -56,7 +56,7 @@
     "@milkenjoyer/lint": "catalog:",
     "@milkenjoyer/standard": "catalog:",
     "@milkenjoyer/toolchain": "catalog:",
-    "@proofseam/realize": "workspace:*",
+    "@proofseam/core": "workspace:*",
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
     "alchemy": "catalog:",
@@ -81,59 +81,27 @@
       "contexts": {
         "cli": {
           "dependsOn": [
-            "contract",
-            "realize",
-            "verifier",
-            "witness"
+            "core"
           ],
           "packages": [
             "@proofseam/cli"
           ]
         },
-        "contract": {
+        "core": {
           "packages": [
-            "@proofseam/contract"
-          ]
-        },
-        "realize": {
-          "dependsOn": [
-            "contract"
-          ],
-          "packages": [
-            "@proofseam/realize"
-          ]
-        },
-        "verifier": {
-          "dependsOn": [
-            "contract"
-          ],
-          "packages": [
-            "@proofseam/verifier"
+            "@proofseam/core"
           ]
         },
         "web": {
           "packages": [
             "@proofseam/web"
           ]
-        },
-        "witness": {
-          "dependsOn": [
-            "contract"
-          ],
-          "packages": [
-            "@proofseam/witness"
-          ]
         }
       },
       "layers": [
         [
-          "@proofseam/contract",
+          "@proofseam/core",
           "@proofseam/web"
-        ],
-        [
-          "@proofseam/verifier",
-          "@proofseam/realize",
-          "@proofseam/witness"
         ],
         [
           "@proofseam/cli"

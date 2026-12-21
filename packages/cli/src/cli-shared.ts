@@ -2,8 +2,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { NodeTerminal } from "@effect/platform-node";
-import * as C from "@proofseam/contract";
-import * as V from "@proofseam/verifier";
+import * as C from "@proofseam/core/contract";
+import * as V from "@proofseam/core/verifier";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
 import type { CliError } from "effect/cli";

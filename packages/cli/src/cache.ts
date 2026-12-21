@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import * as C from "@proofseam/contract";
+import * as C from "@proofseam/core/contract";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import { dual } from "effect/Function";

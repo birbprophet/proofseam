@@ -16,7 +16,7 @@
         "@milkenjoyer/lint": "catalog:",
         "@milkenjoyer/standard": "catalog:",
         "@milkenjoyer/toolchain": "catalog:",
-        "@proofseam/realize": "workspace:*",
+        "@proofseam/core": "workspace:*",
         "@types/bun": "catalog:",
         "@types/node": "catalog:",
         "alchemy": "catalog:",
@@ -53,10 +53,7 @@
       "dependencies": {
         "@effect/platform-node": "catalog:",
         "@milkenjoyer/formal": "catalog:",
-        "@proofseam/contract": "workspace:*",
-        "@proofseam/realize": "workspace:*",
-        "@proofseam/verifier": "workspace:*",
-        "@proofseam/witness": "workspace:*",
+        "@proofseam/core": "workspace:*",
         "effect": "catalog:",
       },
       "devDependencies": {
@@ -64,22 +61,12 @@
         "vite-plus": "catalog:",
       },
     },
-    "packages/contract": {
-      "name": "@proofseam/contract",
-      "version": "1.0.0",
+    "packages/core": {
+      "name": "@proofseam/core",
+      "version": "1.0.2",
       "dependencies": {
-        "effect": "catalog:",
-      },
-      "devDependencies": {
-        "@effect/vitest": "catalog:",
-      },
-    },
-    "packages/realize": {
-      "name": "@proofseam/realize",
-      "version": "1.0.0",
-      "dependencies": {
+        "@babel/parser": "catalog:",
         "@effect/platform-node": "catalog:",
-        "@proofseam/contract": "workspace:*",
         "effect": "catalog:",
         "fast-check": "catalog:",
         "smol-toml": "1.9.1",
@@ -88,31 +75,7 @@
       },
       "devDependencies": {
         "@effect/vitest": "catalog:",
-      },
-    },
-    "packages/verifier": {
-      "name": "@proofseam/verifier",
-      "version": "1.0.1",
-      "dependencies": {
-        "@proofseam/contract": "workspace:*",
-        "effect": "catalog:",
-      },
-      "devDependencies": {
-        "@effect/vitest": "catalog:",
-      },
-    },
-    "packages/witness": {
-      "name": "@proofseam/witness",
-      "version": "1.0.2",
-      "dependencies": {
-        "@babel/parser": "catalog:",
-        "@effect/platform-node": "catalog:",
-        "@proofseam/contract": "workspace:*",
-        "effect": "catalog:",
-        "smol-toml": "1.9.1",
-      },
-      "devDependencies": {
-        "@effect/vitest": "catalog:",
+        "vite-plus": "catalog:",
       },
     },
   },
@@ -517,15 +480,9 @@
 
     "@proofseam/cli": ["@proofseam/cli@workspace:packages/cli"],
 
-    "@proofseam/contract": ["@proofseam/contract@workspace:packages/contract"],
-
-    "@proofseam/realize": ["@proofseam/realize@workspace:packages/realize"],
-
-    "@proofseam/verifier": ["@proofseam/verifier@workspace:packages/verifier"],
+    "@proofseam/core": ["@proofseam/core@workspace:packages/core"],
 
     "@proofseam/web": ["@proofseam/web@workspace:apps/web"],
-
-    "@proofseam/witness": ["@proofseam/witness@workspace:packages/witness"],
 
     "@puppeteer/browsers": ["@puppeteer/browsers@3.3.3", "", { "dependencies": { "modern-tar": "^0.8.7", "yargs": "^18.0.0" }, "peerDependencies": { "proxy-agent": ">=8.0.1", "yauzl": "^2.10.0 || ^3.4.0" }, "optionalPeers": ["proxy-agent", "yauzl"], "bin": { "browsers": "lib/main-cli.js" } }, "sha512-Spnk3z9f0kdpv2MDtrYKLBgfiOHZS8VpoSPUMRtvNSByTR6cwZqNoQkHebwKTfFiKhzYrFJs4TvEnegFjGAf2g=="],
 
