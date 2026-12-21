@@ -5,16 +5,25 @@ import * as Str from "effect/String";
 import * as C from "../contract/index.ts";
 
 export const WitnessReproFormat = "node-vitest-repro/1";
-export const WitnessReproSnippet = S.Struct({
-  format: S.Literal(WitnessReproFormat),
-  kind: S.Literals([
-    "spec-drift",
-    "surface-b-counterexample",
-    "surface-b-vacuity",
-  ]),
-  subject: S.String,
-  source: S.String,
-});
+export const SurfaceBReplayFormat = "surface-b-replay/1";
+export const WitnessReproSnippet = S.Union([
+  S.Struct({
+    format: S.Literal(WitnessReproFormat),
+    kind: S.Literals([
+      "spec-drift",
+      "surface-b-counterexample",
+      "surface-b-vacuity",
+    ]),
+    subject: S.String,
+    source: S.String,
+  }),
+  S.Struct({
+    format: S.Literal(SurfaceBReplayFormat),
+    kind: S.Literal("surface-b-counterexample"),
+    subject: S.String,
+    source: S.String,
+  }),
+]);
 export type WitnessReproSnippet = typeof WitnessReproSnippet.Type;
 
 export interface SpecDriftReproInput {
@@ -132,8 +141,7 @@ const concreteRepro = (
       "const replay = () => runPromise(realize.replayCounterexample({ witness, realization }));",
       "if (process.env.VITEST === undefined) {",
       "  const verdict = await replay();",
-      "  const out = verdict.exitCode === 0 ? process.stdout : process.stderr;",
-      '  out.write(JSON.stringify(verdict) + "\\n");',
+      '  process.stderr.write(JSON.stringify(verdict) + "\\n");',
       "  process.exitCode = verdict.exitCode;",
       "} else {",
       '  const { test } = await import("vitest");',
@@ -156,14 +164,11 @@ export const renderSurfaceBCounterexampleRepro = (
 ): WitnessReproSnippet => {
   const witness = "kind" in input ? input : input.witness;
   const subject = `${witness.seamId}/${witness.property}`;
-  const snippet = {
-    format: WitnessReproFormat,
-    kind: "surface-b-counterexample",
-    subject,
-  } as const;
   if (!("kind" in input))
     return {
-      ...snippet,
+      format: SurfaceBReplayFormat,
+      kind: "surface-b-counterexample",
+      subject,
       source: concreteRepro(witness, input.realization, subject),
     };
   const paired =
@@ -182,7 +187,9 @@ export const renderSurfaceBCounterexampleRepro = (
         "  assert.fail(`Surface B ${witness.kind} witness ${witness.seamId}/${witness.property} must stop reproducing`);",
       ];
   return {
-    ...snippet,
+    format: WitnessReproFormat,
+    kind: "surface-b-counterexample",
+    subject,
     source: harnessed(
       [witnessLine(witness)],
       assertion,

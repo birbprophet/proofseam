@@ -305,6 +305,7 @@ export {
   renderSpecDriftRepro,
   renderSurfaceBCounterexampleRepro,
   renderSurfaceBVacuityRepro,
+  SurfaceBReplayFormat,
   WitnessReproFormat,
   WitnessReproSnippet,
 } from "./repro.ts";

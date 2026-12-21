@@ -65,17 +65,17 @@ const Observation = S.Struct({
 export const CounterexampleReplayVerdict = S.Union([
   S.TaggedStruct("confirmed_refutation", {
     code: S.Literal("IMPL_VIOLATION"),
-    exitCode: S.Literal(0),
+    exitCode: S.Literal(C.GATE_EXIT_CODES.IMPL_VIOLATION),
     diagnostic: Observation,
   }),
   S.TaggedStruct("translation_mismatch", {
     code: S.Literal("TRANSLATION_MISMATCH"),
-    exitCode: S.Literal(2),
+    exitCode: S.Literal(C.GATE_EXIT_CODES.TRANSLATION_MISMATCH),
     diagnostic: Observation,
   }),
   S.TaggedStruct("replay_error", {
     code: S.Literal("INTERNAL_ERROR"),
-    exitCode: S.Literal(1),
+    exitCode: S.Literal(C.GATE_EXIT_CODES.INFRA_ERROR),
     diagnostic: S.Struct({ message: S.NonEmptyString }),
   }),
 ]);
@@ -85,7 +85,7 @@ export type CounterexampleReplayVerdict =
 const replayError = (message: string): CounterexampleReplayVerdict => ({
   _tag: "replay_error",
   code: "INTERNAL_ERROR",
-  exitCode: 1,
+  exitCode: C.GATE_EXIT_CODES.INFRA_ERROR,
   diagnostic: { message },
 });
 
@@ -139,13 +139,13 @@ export const replayCounterexample = (
       ? CounterexampleReplayVerdict.make({
           _tag: "translation_mismatch",
           code: "TRANSLATION_MISMATCH",
-          exitCode: 2,
+          exitCode: C.GATE_EXIT_CODES.TRANSLATION_MISMATCH,
           diagnostic,
         })
       : CounterexampleReplayVerdict.make({
           _tag: "confirmed_refutation",
           code: "IMPL_VIOLATION",
-          exitCode: 0,
+          exitCode: C.GATE_EXIT_CODES.IMPL_VIOLATION,
           diagnostic,
         });
   }).pipe(
