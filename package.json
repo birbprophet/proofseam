@@ -18,8 +18,8 @@
       "@milkenjoyer/ci-runtime": "0.16.3",
       "@milkenjoyer/formal": "0.13.1",
       "@milkenjoyer/lint": "0.20.0",
-      "@milkenjoyer/standard": "0.24.0",
-      "@milkenjoyer/toolchain": "0.74.5",
+      "@milkenjoyer/standard": "0.24.1",
+      "@milkenjoyer/toolchain": "0.74.6",
       "@types/bun": "1.5.0",
       "@types/node": "26.6.12",
       "effect": "4.2.1",
@@ -108,16 +108,6 @@
       ]
     },
     "exempt": {
-      "ci-hygiene": {
-        "files": [
-          ".github/workflows/aeneas-main.yml",
-          ".github/workflows/deploy-web.yml",
-          ".github/workflows/ready.yml",
-          ".github/workflows/release.yml",
-          ".github/workflows/stitch-guard.yml"
-        ],
-        "reason": "Public OSS repository runs CI, web deploys, and OIDC npm releases on GitHub-hosted ubuntu-latest runners while root package.json stays private."
-      },
       "repository-structure": {
         "files": [
           "apps/web/src/base.css",
