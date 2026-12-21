@@ -3,10 +3,14 @@
 
 extern crate alloc;
 
+pub mod check;
+pub mod defeq;
 pub mod env;
 pub mod expr;
 pub mod level;
 pub mod nat;
 pub mod policy;
+pub mod subst;
+pub mod whnf;
 
 pub(crate) mod table;

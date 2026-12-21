@@ -2,12 +2,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io::BufRead;
 
+use proofseam_kcheck_core::check::{KernelError, check_and_insert_decl};
 use proofseam_kcheck_core::env::{
     Declaration, DeclarationHeader, EnvCounts, EnvError, Environment, QuotKind, RecursorRule,
     ReducibilityHint, Safety,
 };
 use proofseam_kcheck_core::expr::{BinderInfo, ExprArena, ExprId};
-use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId};
+use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::nat::Nat;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
@@ -16,6 +17,7 @@ use crate::json::{JsonValue, parse_json};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CheckErrorKind {
     Parse,
+    TypeCheck,
     Policy,
     Duplicate,
     Io,
@@ -32,6 +34,14 @@ impl CheckError {
     fn parse(line: usize, message: impl Into<String>) -> Self {
         Self {
             kind: CheckErrorKind::Parse,
+            line,
+            message: message.into(),
+        }
+    }
+
+    fn type_check(line: usize, message: impl Into<String>) -> Self {
+        Self {
+            kind: CheckErrorKind::TypeCheck,
             line,
             message: message.into(),
         }
@@ -84,27 +94,31 @@ pub struct StreamSummary {
 }
 
 struct StreamState {
-    names: Vec<String>,
+    name_ids: Vec<NameId>,
+    names: NameTable,
     level_ids: Vec<LevelId>,
     expr_ids: Vec<ExprId>,
     levels: LevelArena,
     exprs: ExprArena,
     env: Environment,
+    parse_only: bool,
     format_version: Option<String>,
     lean_version: Option<String>,
 }
 
 impl StreamState {
-    fn new(policy: AxiomPolicy) -> Self {
+    fn new(policy: AxiomPolicy, parse_only: bool) -> Self {
         let levels = LevelArena::new();
         let zero = levels.zero();
         Self {
-            names: vec![String::new()],
+            name_ids: vec![NameId(0)],
+            names: NameTable::new(),
             level_ids: vec![zero],
             expr_ids: Vec::new(),
             levels,
             exprs: ExprArena::new(),
             env: Environment::new(policy),
+            parse_only,
             format_version: None,
             lean_version: None,
         }
@@ -176,10 +190,10 @@ impl StreamState {
             return Err(CheckError::parse(line_no, "invalid name record fields"));
         }
         let id = req_usize(obj, "in", line_no)?;
-        if id != self.names.len() {
+        if id != self.name_ids.len() {
             return Err(CheckError::parse(
                 line_no,
-                format!("expected name id {}, got {id}", self.names.len()),
+                format!("expected name id {}, got {id}", self.name_ids.len()),
             ));
         }
         let full = if let Some(str_val) = obj.get("str") {
@@ -188,10 +202,7 @@ impl StreamState {
                 .ok_or_else(|| CheckError::parse(line_no, "expected object for 'str'"))?;
             let pre_idx = req_usize(s_obj, "pre", line_no)?;
             let part = req_str(s_obj, "str", line_no)?;
-            let pre = self
-                .names
-                .get(pre_idx)
-                .ok_or_else(|| CheckError::parse(line_no, "name prefix id out of bounds"))?;
+            let pre = self.resolve_name_str_by_idx(pre_idx, line_no)?;
             if pre.is_empty() {
                 part.to_string()
             } else {
@@ -203,10 +214,7 @@ impl StreamState {
                 .ok_or_else(|| CheckError::parse(line_no, "expected object for 'num'"))?;
             let pre_idx = req_usize(n_obj, "pre", line_no)?;
             let num = req_u64(n_obj, "i", line_no)?;
-            let pre = self
-                .names
-                .get(pre_idx)
-                .ok_or_else(|| CheckError::parse(line_no, "name prefix id out of bounds"))?;
+            let pre = self.resolve_name_str_by_idx(pre_idx, line_no)?;
             if pre.is_empty() {
                 num.to_string()
             } else {
@@ -218,7 +226,11 @@ impl StreamState {
                 "name record requires 'str' or 'num'",
             ));
         };
-        self.names.push(full);
+        let interned = self
+            .names
+            .intern(&full)
+            .ok_or_else(|| CheckError::parse(line_no, "name table exhausted"))?;
+        self.name_ids.push(interned);
         Ok(())
     }
 
@@ -243,9 +255,9 @@ impl StreamState {
                 .succ(inner)
                 .ok_or_else(|| CheckError::parse(line_no, "level arena exhausted"))?
         } else if let Some(v) = obj.get("param") {
-            let name_idx = as_name_id(v, self.names.len(), line_no)?;
+            let name_id = self.resolve_name_id_val(v, line_no)?;
             self.levels
-                .param(name_idx)
+                .param(name_id)
                 .ok_or_else(|| CheckError::parse(line_no, "level arena exhausted"))?
         } else if let Some(v) = obj.get("max") {
             let (a, b) = self.resolve_level_pair(v, line_no)?;
@@ -305,7 +317,7 @@ impl StreamState {
         }
         if let Some(v) = obj.get("const") {
             let c_obj = as_obj(v, line_no, "const")?;
-            let name_id = req_name_id(c_obj, "name", self.names.len(), line_no)?;
+            let name_id = self.resolve_name_id_key(c_obj, "name", line_no)?;
             let us_arr = req_arr(c_obj, "us", line_no)?;
             let mut us = Vec::with_capacity(us_arr.len());
             for item in us_arr {
@@ -333,7 +345,7 @@ impl StreamState {
         }
         if let Some(v) = obj.get("letE") {
             let l_obj = as_obj(v, line_no, "letE")?;
-            let name_id = req_prefix_id(l_obj, "name", self.names.len(), line_no)?;
+            let name_id = self.resolve_prefix_id_key(l_obj, "name", line_no)?;
             let ty_id = self.resolve_expr_key(l_obj, "type", line_no)?;
             let val_id = self.resolve_expr_key(l_obj, "value", line_no)?;
             let body_id = self.resolve_expr_key(l_obj, "body", line_no)?;
@@ -345,7 +357,7 @@ impl StreamState {
         }
         if let Some(v) = obj.get("proj") {
             let p_obj = as_obj(v, line_no, "proj")?;
-            let type_name = req_name_id(p_obj, "typeName", self.names.len(), line_no)?;
+            let type_name = self.resolve_name_id_key(p_obj, "typeName", line_no)?;
             let idx = req_u32(p_obj, "idx", line_no)?;
             let struct_id = self.resolve_expr_key(p_obj, "struct", line_no)?;
             return self
@@ -392,7 +404,7 @@ impl StreamState {
         line_no: usize,
     ) -> Result<ExprId, CheckError> {
         let obj = as_obj(val, line_no, if is_forall { "forallE" } else { "lam" })?;
-        let name_id = req_prefix_id(obj, "name", self.names.len(), line_no)?;
+        let name_id = self.resolve_prefix_id_key(obj, "name", line_no)?;
         let ty_id = self.resolve_expr_key(obj, "type", line_no)?;
         let body_id = self.resolve_expr_key(obj, "body", line_no)?;
         let binder_info = parse_binder_info(req_str(obj, "binderInfo", line_no)?, line_no)?;
@@ -591,16 +603,65 @@ impl StreamState {
     }
 
     fn insert_decl(&mut self, line_no: usize, decl: Declaration) -> Result<(), CheckError> {
-        self.env.insert(decl).map_err(|err| match err {
-            EnvError::PolicyViolation(policy_err) => {
-                CheckError::policy(line_no, policy_err.to_string())
-            }
-            EnvError::DuplicateDeclaration { .. } | EnvError::DuplicateLevelParam { .. } => {
-                CheckError::duplicate(line_no, err.to_string())
-            }
-            EnvError::EmptyName | EnvError::EmptyLevelParam { .. } => {
-                CheckError::parse(line_no, err.to_string())
-            }
+        if self.parse_only {
+            return self
+                .env
+                .insert(decl)
+                .map_err(|err| map_env_err(line_no, err));
+        }
+        check_and_insert_decl(
+            &mut self.env,
+            &mut self.names,
+            &mut self.levels,
+            &mut self.exprs,
+            decl,
+        )
+        .map_err(|err| match err {
+            KernelError::Policy(policy_err) => CheckError::policy(line_no, policy_err.to_string()),
+            KernelError::Env(env_err) => map_env_err(line_no, env_err),
+            other => CheckError::type_check(line_no, other.to_string()),
+        })
+    }
+
+    fn resolve_name_str_by_idx(&self, idx: usize, line_no: usize) -> Result<&str, CheckError> {
+        let &id = self
+            .name_ids
+            .get(idx)
+            .ok_or_else(|| CheckError::parse(line_no, "name prefix id out of bounds"))?;
+        self.names
+            .get(id)
+            .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))
+    }
+
+    fn resolve_name_id_val(&self, val: &JsonValue, line_no: usize) -> Result<NameId, CheckError> {
+        let idx = as_name_index(val, self.name_ids.len(), line_no)?;
+        self.name_ids
+            .get(idx)
+            .copied()
+            .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))
+    }
+
+    fn resolve_name_id_key(
+        &self,
+        obj: &BTreeMap<String, JsonValue>,
+        key: &str,
+        line_no: usize,
+    ) -> Result<NameId, CheckError> {
+        let val = obj
+            .get(key)
+            .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
+        self.resolve_name_id_val(val, line_no)
+    }
+
+    fn resolve_prefix_id_key(
+        &self,
+        obj: &BTreeMap<String, JsonValue>,
+        key: &str,
+        line_no: usize,
+    ) -> Result<NameId, CheckError> {
+        let idx = req_usize(obj, key, line_no)?;
+        self.name_ids.get(idx).copied().ok_or_else(|| {
+            CheckError::parse(line_no, format!("prefix name id {idx} out of bounds"))
         })
     }
 
@@ -628,12 +689,12 @@ impl StreamState {
         let items = req_arr(obj, key, line_no)?;
         let mut out = Vec::with_capacity(items.len());
         for item in items {
-            let idx = as_name_index(item, self.names.len(), line_no)?;
+            let name_id = self.resolve_name_id_val(item, line_no)?;
             let name = self
                 .names
-                .get(idx)
+                .get(name_id)
                 .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))?;
-            out.push(name.clone());
+            out.push(name.to_string());
         }
         Ok(out)
     }
@@ -644,13 +705,10 @@ impl StreamState {
         key: &str,
         line_no: usize,
     ) -> Result<String, CheckError> {
-        let val = obj
-            .get(key)
-            .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
-        let idx = as_name_index(val, self.names.len(), line_no)?;
+        let name_id = self.resolve_name_id_key(obj, key, line_no)?;
         self.names
-            .get(idx)
-            .cloned()
+            .get(name_id)
+            .map(ToString::to_string)
             .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))
     }
 
@@ -721,7 +779,7 @@ impl StreamState {
         Ok(StreamSummary {
             format_version,
             lean_version,
-            names_count: self.names.len().saturating_sub(1),
+            names_count: self.name_ids.len().saturating_sub(1),
             levels_count: self.level_ids.len().saturating_sub(1),
             exprs_count: self.expr_ids.len(),
             total_decls: self.env.len(),
@@ -730,11 +788,26 @@ impl StreamState {
     }
 }
 
+fn map_env_err(line_no: usize, err: EnvError) -> CheckError {
+    match err {
+        EnvError::PolicyViolation(policy_err) => {
+            CheckError::policy(line_no, policy_err.to_string())
+        }
+        EnvError::DuplicateDeclaration { .. } | EnvError::DuplicateLevelParam { .. } => {
+            CheckError::duplicate(line_no, err.to_string())
+        }
+        EnvError::EmptyName | EnvError::EmptyLevelParam { .. } => {
+            CheckError::parse(line_no, err.to_string())
+        }
+    }
+}
+
 pub fn check_ndjson_stream<R: BufRead>(
     mut reader: R,
     policy: AxiomPolicy,
+    parse_only: bool,
 ) -> Result<StreamSummary, CheckError> {
-    let mut state = StreamState::new(policy);
+    let mut state = StreamState::new(policy, parse_only);
     let mut line = String::new();
     let mut line_no = 0_usize;
     loop {
@@ -845,13 +918,6 @@ fn as_name_index(val: &JsonValue, names_len: usize, line_no: usize) -> Result<us
     Ok(idx)
 }
 
-fn as_name_id(val: &JsonValue, names_len: usize, line_no: usize) -> Result<NameId, CheckError> {
-    let idx = as_name_index(val, names_len, line_no)?;
-    let raw =
-        u32::try_from(idx).map_err(|_| CheckError::parse(line_no, "name id exceeds u32 range"))?;
-    Ok(NameId(raw))
-}
-
 fn req_obj<'a>(
     obj: &'a BTreeMap<String, JsonValue>,
     key: &str,
@@ -927,34 +993,4 @@ fn req_usize(
         .get(key)
         .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
     as_usize(val, line_no, key)
-}
-
-fn req_name_id(
-    obj: &BTreeMap<String, JsonValue>,
-    key: &str,
-    names_len: usize,
-    line_no: usize,
-) -> Result<NameId, CheckError> {
-    let val = obj
-        .get(key)
-        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
-    as_name_id(val, names_len, line_no)
-}
-
-fn req_prefix_id(
-    obj: &BTreeMap<String, JsonValue>,
-    key: &str,
-    names_len: usize,
-    line_no: usize,
-) -> Result<NameId, CheckError> {
-    let idx = req_usize(obj, key, line_no)?;
-    if idx >= names_len {
-        return Err(CheckError::parse(
-            line_no,
-            format!("prefix name id {idx} out of bounds"),
-        ));
-    }
-    let raw =
-        u32::try_from(idx).map_err(|_| CheckError::parse(line_no, "name id exceeds u32 range"))?;
-    Ok(NameId(raw))
 }

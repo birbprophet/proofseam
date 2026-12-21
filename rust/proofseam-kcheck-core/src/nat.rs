@@ -85,6 +85,117 @@ impl Nat {
     }
 
     #[must_use]
+    pub fn succ(&self) -> Self {
+        self.add(&Self::ONE)
+    }
+
+    #[must_use]
+    pub fn pred(&self) -> Option<Self> {
+        if self.is_zero() {
+            None
+        } else {
+            Some(self.sub(&Self::ONE))
+        }
+    }
+
+    #[must_use]
+    pub fn sub(&self, other: &Self) -> Self {
+        if let (Self::Small(a), Self::Small(b)) = (self, other) {
+            return Self::Small(a.saturating_sub(*b));
+        }
+        if self <= other {
+            return Self::ZERO;
+        }
+        let lhs = self.as_limbs();
+        let rhs = other.as_limbs();
+        let mut out = Vec::with_capacity(lhs.len());
+        let mut borrow = 0_u64;
+        for (idx, &a) in lhs.iter().enumerate() {
+            let b = rhs.get(idx).copied().unwrap_or(0);
+            let (d1, c1) = a.overflowing_sub(b);
+            let (d2, c2) = d1.overflowing_sub(borrow);
+            out.push(d2);
+            borrow = u64::from(c1 || c2);
+        }
+        Self::from_limbs(out)
+    }
+
+    #[must_use]
+    pub fn div_rem(&self, divisor: &Self) -> (Self, Self) {
+        if divisor.is_zero() {
+            return (Self::ZERO, self.clone());
+        }
+        if let (Self::Small(a), Self::Small(b)) = (self, divisor) {
+            let q = a.checked_div(*b).unwrap_or(0);
+            let r = a.checked_rem(*b).unwrap_or(0);
+            return (Self::Small(q), Self::Small(r));
+        }
+        if self < divisor {
+            return (Self::ZERO, self.clone());
+        }
+        if let Self::Small(d) = divisor {
+            let (q, r) = self.div_rem_u64(*d);
+            return (q, Self::Small(r));
+        }
+        let bits = self.bit_len();
+        let mut quot = Self::ZERO;
+        let mut rem = Self::ZERO;
+        let mut bit_idx = bits;
+        while bit_idx > 0 {
+            bit_idx = bit_idx.saturating_sub(1);
+            rem = rem.shl1_with_bit(self.get_bit(bit_idx));
+            if rem >= *divisor {
+                rem = rem.sub(divisor);
+                quot = quot.shl1_with_bit(true);
+            } else {
+                quot = quot.shl1_with_bit(false);
+            }
+        }
+        (quot, rem)
+    }
+
+    fn bit_len(&self) -> usize {
+        let limbs = self.as_limbs();
+        let Some(&top) = limbs.last() else {
+            return 0;
+        };
+        if top == 0 {
+            return 0;
+        }
+        let full_limbs = limbs.len().saturating_sub(1);
+        let top_bits = usize::try_from(64_u32.saturating_sub(top.leading_zeros())).unwrap_or(0);
+        full_limbs.saturating_mul(64).saturating_add(top_bits)
+    }
+
+    fn get_bit(&self, bit_idx: usize) -> bool {
+        let limb_idx = bit_idx.checked_div(64).unwrap_or(0);
+        let offset = u32::try_from(bit_idx.checked_rem(64).unwrap_or(0)).unwrap_or(0);
+        let limb = self.as_limbs().get(limb_idx).copied().unwrap_or(0);
+        ((limb.wrapping_shr(offset)) & 1) != 0
+    }
+
+    fn shl1_with_bit(&self, low_bit: bool) -> Self {
+        let low = u64::from(low_bit);
+        if let Self::Small(v) = self
+            && (v & 1_u64.wrapping_shl(63)) == 0
+        {
+            return Self::Small(v.wrapping_shl(1) | low);
+        }
+        let limbs = self.as_limbs();
+        let mut out = Vec::with_capacity(limbs.len().saturating_add(1));
+        let mut carry = low;
+        for &limb in limbs {
+            let next_carry = limb.wrapping_shr(63);
+            out.push(limb.wrapping_shl(1) | carry);
+            carry = next_carry;
+        }
+        if carry != 0 {
+            out.push(carry);
+        }
+        Self::from_limbs(out)
+    }
+
+    #[must_use]
     pub fn add(&self, other: &Self) -> Self {
         if let (Self::Small(a), Self::Small(b)) = (self, other)
             && let Some(sum) = a.checked_add(*b)
@@ -383,5 +494,27 @@ mod tests {
         assert_eq!(Nat::from_u64(42).div_rem_u64(0), (Nat::ZERO, 0));
         assert_eq!(Nat::from_limbs(vec![7, 0, 0]), Nat::Small(7));
         assert_eq!(Nat::from_limbs(vec![]), Nat::ZERO);
+    }
+
+    #[test]
+    fn sub_and_big_div_rem_exactness() -> Result<(), NatError> {
+        let zero = Nat::ZERO;
+        let max = Nat::from_u64(u64::MAX);
+        let two_pow_64 = max.add(&Nat::ONE);
+        assert_eq!(zero.sub(&Nat::ONE), zero);
+        assert_eq!(max.sub(&two_pow_64), zero);
+        assert_eq!(two_pow_64.sub(&Nat::ONE), max);
+        assert_eq!(two_pow_64.pred(), Some(max.clone()));
+        assert_eq!(zero.pred(), None);
+        assert_eq!(max.succ(), two_pow_64);
+
+        assert_eq!(two_pow_64.div_rem(&zero), (zero, two_pow_64));
+        let a = Nat::parse_decimal_canonical("10000000000000000000000000000000000000007")?;
+        let b = Nat::parse_decimal_canonical("100000000000000000000")?;
+        let (q, r) = a.div_rem(&b);
+        assert_eq!(q.to_string(), "100000000000000000000");
+        assert_eq!(r, Nat::from_u64(7));
+        assert_eq!(q.mul(&b).add(&r), a);
+        Ok(())
     }
 }

@@ -10,6 +10,9 @@ use crate::table::{HashMixer, InternTable, can_allocate_id};
 pub struct ExprId(pub u32);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct FVarId(pub u32);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct LitId(pub u32);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -44,6 +47,7 @@ pub enum Literal {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Expr {
     BVar(u32),
+    FVar(FVarId),
     Sort(LevelId),
     Const {
         name: NameId,
@@ -89,12 +93,20 @@ const _: () = assert!(core::mem::size_of::<Expr>() <= 24);
 struct ExprMeta {
     loose_mask: u32,
     has_high: bool,
+    has_fvar: bool,
 }
 
 impl ExprMeta {
     const CLOSED: Self = Self {
         loose_mask: 0,
         has_high: false,
+        has_fvar: false,
+    };
+
+    const FVAR: Self = Self {
+        loose_mask: 0,
+        has_high: false,
+        has_fvar: true,
     };
 
     const fn is_closed(self) -> bool {
@@ -105,6 +117,7 @@ impl ExprMeta {
         Self {
             loose_mask: self.loose_mask | other.loose_mask,
             has_high: self.has_high || other.has_high,
+            has_fvar: self.has_fvar || other.has_fvar,
         }
     }
 }
@@ -196,6 +209,34 @@ impl ExprArena {
     }
 
     #[must_use]
+    pub fn has_fvar(&self, id: ExprId) -> bool {
+        self.get_meta(id).is_some_and(|m| m.has_fvar)
+    }
+
+    #[must_use]
+    pub fn has_loose_bvar_ge(&self, id: ExprId, min_idx: u32) -> bool {
+        let Some(meta) = self.get_meta(id) else {
+            return false;
+        };
+        if meta.is_closed() {
+            return false;
+        }
+        if min_idx < 32 {
+            let mask = u32::MAX.wrapping_shl(min_idx);
+            if (meta.loose_mask & mask) != 0 {
+                return true;
+            }
+            return meta.has_high;
+        }
+        if !meta.has_high {
+            return false;
+        }
+        self.high_bvars
+            .get(&id)
+            .is_some_and(|list| list.last().is_some_and(|&max_bvar| max_bvar >= min_idx))
+    }
+
+    #[must_use]
     pub fn has_loose_bvar(&self, id: ExprId, idx: u32) -> bool {
         let Some(meta) = self.get_meta(id) else {
             return false;
@@ -217,6 +258,7 @@ impl ExprArena {
                 ExprMeta {
                     loose_mask: 1_u32.wrapping_shl(idx),
                     has_high: false,
+                    has_fvar: false,
                 },
                 None,
             )
@@ -225,11 +267,16 @@ impl ExprArena {
                 ExprMeta {
                     loose_mask: 0,
                     has_high: true,
+                    has_fvar: false,
                 },
                 Some(alloc::vec![idx]),
             )
         };
         self.intern_expr(Expr::BVar(idx), meta, high)
+    }
+
+    pub fn fvar(&mut self, id: FVarId) -> Option<ExprId> {
+        self.intern_expr(Expr::FVar(id), ExprMeta::FVAR, None)
     }
 
     pub fn sort(&mut self, level: LevelId) -> Option<ExprId> {
@@ -372,6 +419,7 @@ impl ExprArena {
                 ExprMeta {
                     loose_mask: mask,
                     has_high: false,
+                    has_fvar: body_meta.has_fvar,
                 },
                 None,
             ));
@@ -393,6 +441,7 @@ impl ExprArena {
             ExprMeta {
                 loose_mask: mask,
                 has_high,
+                has_fvar: body_meta.has_fvar,
             },
             high_opt,
         ))
@@ -582,6 +631,10 @@ fn hash_expr(node: Expr) -> u64 {
         Expr::BVar(idx) => {
             mixer.mix_u8(0);
             mixer.mix_u32(idx);
+        }
+        Expr::FVar(id) => {
+            mixer.mix_u8(11);
+            mixer.mix_u32(id.0);
         }
         Expr::Sort(level) => {
             mixer.mix_u8(1);

@@ -13,6 +13,7 @@ use crate::ndjson::{CheckErrorKind, check_ndjson_stream};
 
 struct CliArgs {
     input: String,
+    parse_only: bool,
     strict_axioms: bool,
     allowed_axioms: Vec<String>,
     show_help: bool,
@@ -23,6 +24,7 @@ where
     I: IntoIterator<Item = String>,
 {
     let mut input: Option<String> = None;
+    let mut parse_only = false;
     let mut strict_axioms = false;
     let mut allowed_axioms = Vec::new();
     let mut show_help = false;
@@ -32,6 +34,9 @@ where
         match arg.as_str() {
             "-h" | "--help" => {
                 show_help = true;
+            }
+            "--parse-only" => {
+                parse_only = true;
             }
             "--strict-axioms" => {
                 strict_axioms = true;
@@ -74,6 +79,7 @@ where
     if show_help {
         return Ok(CliArgs {
             input: String::new(),
+            parse_only,
             strict_axioms,
             allowed_axioms,
             show_help: true,
@@ -84,6 +90,7 @@ where
     };
     Ok(CliArgs {
         input: path,
+        parse_only,
         strict_axioms,
         allowed_axioms,
         show_help: false,
@@ -133,17 +140,17 @@ fn main() -> ExitCode {
     };
     if args.show_help {
         write_line_stdout(
-            "usage: proofseam-kcheck [--strict-axioms] [--allow-axiom <name>]... (<file>|-)",
+            "usage: proofseam-kcheck [--parse-only] [--strict-axioms] [--allow-axiom <name>]... (<file>|-)",
         );
         return ExitCode::SUCCESS;
     }
     let policy = build_policy(args.strict_axioms, &args.allowed_axioms);
     let result = if args.input == "-" {
         let stdin = io::stdin().lock();
-        check_ndjson_stream(stdin, policy)
+        check_ndjson_stream(stdin, policy, args.parse_only)
     } else {
         match File::open(&args.input) {
-            Ok(file) => check_ndjson_stream(BufReader::new(file), policy),
+            Ok(file) => check_ndjson_stream(BufReader::new(file), policy, args.parse_only),
             Err(err) => {
                 write_line_stderr(&format!("error: failed to open {}: {err}", args.input));
                 return ExitCode::from(2);
@@ -177,7 +184,9 @@ fn main() -> ExitCode {
             match err.kind {
                 CheckErrorKind::Io => ExitCode::from(2),
                 CheckErrorKind::Policy => ExitCode::from(3),
-                CheckErrorKind::Parse | CheckErrorKind::Duplicate => ExitCode::from(1),
+                CheckErrorKind::Parse | CheckErrorKind::TypeCheck | CheckErrorKind::Duplicate => {
+                    ExitCode::from(1)
+                }
             }
         }
     }
