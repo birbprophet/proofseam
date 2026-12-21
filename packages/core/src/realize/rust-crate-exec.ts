@@ -9,18 +9,24 @@ import {
 import { delimiter, join } from "node:path";
 
 import * as A from "effect/Array";
-import * as Effect from "effect/Effect";
+import * as E from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as R from "effect/Result";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
-import * as Str from "effect/String";
+import * as S from "effect/String";
 
 import * as C from "../contract/index.ts";
-import { stageEphemeralFiles, writeStagedFile } from "./proc.ts";
 import {
-  byS,
+  byKey,
+  type ProcResult,
+  runProcSafe,
+  stageEphemeralFiles,
+  writeStagedFile,
+} from "./proc.ts";
+import {
   compileLeanAsync,
   encJ,
   expectedScript,
@@ -31,11 +37,9 @@ import {
   listLeanFiles,
   modToFile,
   parseExpNorms,
-  type ProcResult,
   renderCrateAuditScript,
   type ReplayRunResult,
   runLeanAsync,
-  runProcSafe,
   runReplayAsync,
   summarizeReplayReport,
   topoLeanModuleOrder,
@@ -47,874 +51,702 @@ import {
   computeCrateSpecHash,
   type CrateRealizationStage,
   type CrateRustRealizationOutcome,
+  type PreparedCrateRealization,
   prepareCrateRealization,
   rejected,
 } from "./rust-crate-prepare.ts";
 import { charonIncludeArgs } from "./rust-crate.ts";
 import {
-  classifyRustCompilerDiagnostics,
-  makeCrateDiagnostic,
+  classifyRustCompilerDiagnostics as clsDc,
+  codeDiag,
 } from "./rust-diagnostics.ts";
 import { isolatedTempRoot, RUST_TOOLCHAIN_CHANNEL } from "./rust-guard.ts";
-import type {
-  ConcreteDisagreement,
-  NoStdRustRealizationConfig,
-} from "./rust-spec.ts";
-import { probeToolchain } from "./rust-toolchain.ts";
+import type { NoStdRustRealizationConfig } from "./rust-spec.ts";
+import { type ProbedToolchain, probeToolchain } from "./rust-toolchain.ts";
 
-const rejectStage = (
-  stage: CrateRealizationStage,
-  reason: string,
-  extra?: Parameters<typeof rejected>[0]["extra"]
-) => rejected({ stage, reason, ...(extra === undefined ? {} : { extra }) });
+type Extra = Parameters<typeof rejected>[0]["extra"];
+type OptFiber = Fiber.Fiber<ProcResult> | "failed" | undefined;
+const rej = (s: CrateRealizationStage, reason: string, extra?: Extra) =>
+  rejected({ stage: s, reason, ...(extra === undefined ? {} : { extra }) });
+const trimOut = (r: ProcResult) => S.trim(`${r.stderr}\n${r.stdout}`);
+const olean = (src: string) => S.replace(/\.lean$/u, ".olean")(src);
+const cargoEnv = (stage: string, ch: string, td: string) => ({
+  RUSTUP_TOOLCHAIN: RUST_TOOLCHAIN_CHANNEL,
+  CARGO_HOME: ch,
+  CARGO_TARGET_DIR: join(stage, td),
+});
+
+const compileWaves = <R0 = never>(
+  waves: ReadonlyArray<ReadonlyArray<string>>,
+  lean: string,
+  cwd: string,
+  leanPath: string,
+  pathOf: (n: string) => string | undefined,
+  onWave?: (
+    xs: ReadonlyArray<{ readonly name: string; readonly res: ProcResult }>
+  ) => E.Effect<void, never, R0>
+) =>
+  E.reduce<
+    ReadonlyArray<string>,
+    { readonly name: string; readonly res: ProcResult } | undefined,
+    never,
+    R0
+  >(
+    waves,
+    () => undefined,
+    (acc, wave) => {
+      if (acc !== undefined) return E.succeed(acc);
+      return E.forEach(
+        wave,
+        (name) => {
+          const src = pathOf(name);
+          if (!src)
+            return E.succeed({
+              name,
+              res: { code: 0, stdout: "", stderr: "" },
+            });
+          return compileLeanAsync({
+            lean,
+            src,
+            outOlean: olean(src),
+            cwd,
+            leanPath,
+          }).pipe(E.map((res) => ({ name, res })));
+        },
+        { concurrency: 2 }
+      ).pipe(
+        E.tap((xs) =>
+          onWave && !A.some(xs, (c) => c.res.code !== 0) ? onWave(xs) : E.void
+        ),
+        E.map((xs) =>
+          Option.getOrUndefined(A.findFirst(xs, (c) => c.res.code !== 0))
+        )
+      );
+    }
+  );
+
+const runAeneas = (
+  p: PreparedCrateRealization,
+  t: ProbedToolchain,
+  stage: string,
+  ch: string,
+  out: string,
+  toml: string,
+  lp: string
+) =>
+  E.gen(function* () {
+    const cov = { coverage: p.coverage };
+    const llbc = join(stage, `${p.req.crateManifest.crateName}.llbc`);
+    const chArgs = [
+      "cargo",
+      "--preset=aeneas",
+      `--dest-file=${llbc}`,
+      ...charonIncludeArgs(p.targetPaths),
+      "--",
+      "--manifest-path",
+      toml,
+      "--lib",
+    ];
+    const cr = yield* runProcSafe({
+      cmd: t.charon,
+      args: chArgs,
+      cwd: stage,
+      env: cargoEnv(stage, ch, "target-charon"),
+    });
+    if (cr.code !== 0 || !existsSync(llbc))
+      return rej("charon", `Charon failed: ${trimOut(cr)}`, cov);
+    const ae = yield* runProcSafe({
+      cmd: t.aeneas,
+      args: ["-backend", "lean", "-dest", out, llbc],
+      cwd: stage,
+    });
+    if (ae.code !== 0)
+      return rej("aeneas", `Aeneas failed: ${trimOut(ae)}`, cov);
+    const files = listLeanFiles(out);
+    if (files.length === 0)
+      return rej("aeneas", "Aeneas produced no Lean files", cov);
+    const rel = (f: string) => S.slice(out.length + 1)(f);
+    const byMod = new Map(A.map(files, (f) => [fileToMod(rel(f)), f] as const));
+    const mods = A.sort([...byMod.keys()], Order.String);
+    const clash = A.filter(mods, (m) => p.leanFileByName.has(m));
+    if (clash.length > 0)
+      return rej(
+        "aeneas",
+        `Aeneas output collides with bundle module: ${A.join(clash, ", ")}`,
+        cov
+      );
+    const am = p.req.aeneasModuleName;
+    if (!byMod.has(am))
+      return rej(
+        "aeneas",
+        `aeneasModuleName ${am} is not an Aeneas-generated module (${A.join(mods, ", ")})`,
+        cov
+      );
+    const deps = new Map(
+      A.map(
+        mods,
+        (m) =>
+          [
+            m,
+            leadingLeanImports(readFileSync(byMod.get(m) ?? "", "utf8")),
+          ] as const
+      )
+    );
+    const topo = topoLeanModuleOrder({ names: mods, deps });
+    if (topo.cycle.length > 0)
+      return rej(
+        "aeneas",
+        `Aeneas Lean dependency cycle: ${A.join(topo.cycle, ", ")}`,
+        cov
+      );
+    const extractionDigest = C.sha256Digest(
+      encJ(
+        A.map(files, (f) => ({
+          path: rel(f),
+          digest: C.sha256Digest(readFileSync(f, "utf8")),
+        }))
+      )
+    );
+    const waves = topoWaves({ order: topo.order, deps });
+    const gf = yield* compileWaves(waves, t.lean, out, lp, (m) => byMod.get(m));
+    if (gf)
+      return rej(
+        "aeneas",
+        `Aeneas Lean compile failed: ${S.trim(gf.res.stderr)}`,
+        {
+          ...cov,
+          extractionDigest,
+        }
+      );
+    return { _tag: "Ok" as const, extractionDigest, genMods: mods };
+  });
+
+const checkAudit = (
+  p: PreparedCrateRealization,
+  nonce: string,
+  sigs: PreparedCrateRealization["sigs"],
+  exp: ProcResult,
+  aud: ProcResult,
+  extractionDigest: C.Sha256Digest
+) => {
+  const x = { coverage: p.coverage, extractionDigest };
+  if (exp.code !== 0 || !S.includes(`EXP_DONE:${nonce}`)(exp.stdout))
+    return rej(
+      "lean-proof",
+      `Expected statement audit failed: ${trimOut(exp)}`,
+      x
+    );
+  const em = parseExpNorms({
+    lines: S.split("\n")(S.trim(exp.stdout)),
+    nonce,
+    count: sigs.length,
+  });
+  if (!em)
+    return rej(
+      "lean-proof",
+      "Expected statement audit failed: missing or duplicate expected row",
+      x
+    );
+  if (A.some([...em.values()], (v) => v === "" || S.includes("?")(v)))
+    return rej(
+      "lean-proof",
+      "Expected statement audit failed: invalid expected statement",
+      x
+    );
+  const out = `${aud.stdout}\n${aud.stderr}`;
+  if (aud.code !== 0 || !S.includes(`DONE:${nonce}`)(out))
+    return rej("lean-proof", `Kernel audit failed: ${S.trim(out)}`, x);
+  const ls = S.split("\n")(out);
+  if (!A.some(ls, S.startsWith(`THM:${nonce}:`)))
+    return rej("lean-proof", "Kernel audit missing theorem row", x);
+  const nl = A.findFirst(ls, S.startsWith(`NORM:${nonce}:`));
+  if (nl._tag === "None")
+    return rej("lean-proof", "Kernel audit missing NORM row", x);
+  const norm = S.slice(`NORM:${nonce}:`.length)(nl.value);
+  const unb = A.filter(sigs, (_, i) => (em.get(String(i)) ?? "") !== norm);
+  if (
+    norm === "" ||
+    S.includes("?")(norm) ||
+    (norm !== (em.get(String(sigs.length)) ?? "") && unb.length > 0)
+  ) {
+    const thm = p.req.crateManifest.leanBundle.theoremName;
+    const ns = A.join(
+      A.map(unb, (s) => s.rustPath),
+      ", "
+    );
+    return rej(
+      "lean-proof",
+      `Statement mismatch: audited theorem ${thm} does not prove equivalence for ${ns}`,
+      x
+    );
+  }
+  return undefined;
+};
+
+const stageVec = (
+  p: PreparedCrateRealization,
+  t: ProbedToolchain,
+  stage: string,
+  ws: string,
+  crateDir: string,
+  ch: string
+): E.Effect<OptFiber, never, Scope.Scope> => {
+  if (p.validatedVectors.length === 0) return E.succeed<OptFiber>(undefined);
+  const dir = join(stage, "vec_harness");
+  const body = A.map(p.validatedVectors, (v) =>
+    A.join(
+      [
+        "  {",
+        vecHarnessCall({
+          rustPath: p.pathById.get(v.fnName)?.rustPath ?? "",
+          renderedArgs: v.renderedArgs,
+          returnType: v.returnType,
+        }),
+        `    let expected: ${v.returnType} = ${v.renderedExpected};`,
+        `    if actual != expected { bad.push(${encJ(v.input.caseId)}.to_string()); }`,
+        "  }",
+      ],
+      "\n"
+    )
+  );
+  const owners = [
+    ...new Map(
+      A.filterMap(p.validatedVectors, (v) => {
+        const o = p.pathById.get(v.fnName)?.owner;
+        if (!o || o.main) return R.failVoid;
+        return R.succeed([
+          o.ownerPackage,
+          { crateName: o.ownerPackage, crateDir: join(ws, o.ownerPath) },
+        ] as const);
+      })
+    ).values(),
+  ];
+  const toml = vecHarnessCargoToml({
+    crateName: p.req.crateManifest.crateName,
+    crateDir,
+    ownerCrates: owners,
+  });
+  const main = `fn main() {\n  let mut bad: Vec<String> = Vec::new();\n${A.join(body, "\n")}\n  if bad.is_empty() { println!("OK"); } else { println!("BAD\\t{}", bad.join(",")); }\n}\n`;
+  const tm = join(dir, "Cargo.toml");
+  return stageEphemeralFiles({
+    files: [
+      { path: tm, data: toml },
+      { path: join(dir, "src", "main.rs"), data: main },
+    ],
+    concurrency: 2,
+  }).pipe(
+    E.flatMap((ok) =>
+      ok
+        ? E.forkScoped(
+            runProcSafe({
+              cmd: t.cargo,
+              args: ["run", "--quiet", "--manifest-path", tm],
+              cwd: dir,
+              env: cargoEnv(stage, ch, "target-vec"),
+            })
+          )
+        : E.succeed<OptFiber>("failed")
+    )
+  );
+};
+
+const checkVecResult = (
+  p: PreparedCrateRealization,
+  vr: ProcResult,
+  base: Extra
+) => {
+  const out = S.trim(vr.stdout);
+  if (vr.code === 0 && S.startsWith("OK")(out)) return undefined;
+  const badIds = S.startsWith("BAD\t")(out)
+    ? S.split(",")(S.slice(4)(out))
+    : [];
+  const src =
+    badIds.length === 0
+      ? p.validatedVectors
+      : A.filter(p.validatedVectors, (v) => A.contains(badIds, v.input.caseId));
+  const msg =
+    vr.code !== 0
+      ? `Vector harness failed: ${trimOut(vr)}`
+      : `Concrete vector disagreement: ${out}`;
+  return rej("vectors", msg, {
+    ...base,
+    concreteDisagreements: A.map(src, (v) => ({
+      caseId: v.input.caseId,
+      inputJson: encJ({ args: v.input.args }),
+      expectedJson: encJ(v.input.expected),
+      rustOutputJson: "mismatch",
+      leanOutputJson: "not-run",
+    })),
+    diagnostics: [
+      codeDiag({ code: "CRATE_VECTOR_DISAGREEMENT", message: msg }),
+      ...clsDc(vr.stderr),
+      ...p.deadCodeDiags,
+    ],
+  });
+};
+
+const executeStaged = (
+  p: PreparedCrateRealization,
+  cfg: Omit<NoStdRustRealizationConfig, "workspaceRoot"> | undefined,
+  workspaceRoot: string,
+  stage: string
+): E.Effect<CrateRustRealizationOutcome> =>
+  E.scoped(
+    E.gen(function* () {
+      const j = (d: string) => join(stage, d);
+      const [ch, chV, chW, ws, leanOut, aeOut] = [
+        j("cargo-home"),
+        j("cargo-home-vec"),
+        j("cargo-home-wasm"),
+        j("ws"),
+        j("lean"),
+        j("aeneas"),
+      ];
+      for (const d of [ch, chV, chW, ws, leanOut, aeOut])
+        mkdirSync(d, { recursive: true, mode: 0o700 });
+      const tool = yield* probeToolchain({
+        cfg: { ...cfg, workspaceRoot },
+        stage,
+        cargoHome: ch,
+      });
+      if ("err" in tool) {
+        const drift = S.startsWith("Toolchain provenance drift:")(tool.err);
+        const code = drift
+          ? "CRATE_TOOLCHAIN_PROVENANCE_DRIFT"
+          : "CRATE_TOOLCHAIN_UNAVAILABLE";
+        return rej("toolchain", tool.err, {
+          coverage: p.coverage,
+          diagnostics: [
+            codeDiag({ code, message: tool.err }),
+            ...p.deadCodeDiags,
+          ],
+        });
+      }
+      const t = tool.ok;
+      const staged = yield* stageEphemeralFiles({
+        files: [
+          ...A.map(p.validated.files, (f) => ({
+            path: join(ws, f.relativePath),
+            data: p.stagedText(f.relativePath),
+          })),
+          ...A.map(p.validated.leanFiles, (lf) => ({
+            path: join(leanOut, modToFile(lf.moduleName)),
+            data: p.validated.leanContents.get(lf.relativePath) ?? "",
+          })),
+        ],
+        concurrency: 8,
+      });
+      if (!staged)
+        return rej("validate", "Failed to stage crate files", {
+          coverage: p.coverage,
+        });
+      const crRoot = p.req.crateManifest.crateRoot;
+      const crateDir = join(ws, crRoot === "." ? "" : crRoot);
+      const crateToml = join(crateDir, "Cargo.toml");
+      const crateNorm = S.replace(/-/g, "_")(p.req.crateManifest.crateName);
+      const pMod = p.req.crateManifest.leanBundle.proofModuleName;
+      const [bLp, aLp, fLp] = [
+        A.join([leanOut, ...t.leanPaths], delimiter),
+        A.join([aeOut, ...t.leanPaths], delimiter),
+        A.join([leanOut, aeOut, ...t.leanPaths], delimiter),
+      ];
+      const chkF = new Map<string, Fiber.Fiber<ReplayRunResult>>();
+      const sem = yield* Semaphore.make(2);
+      const replay = (moduleName: string, cwd: string, lp: string) =>
+        sem.withPermits(1)(
+          runReplayAsync({
+            checker: t.checker,
+            moduleName,
+            fresh: p.freshReplay,
+            boundMs: p.maxReplayMs,
+            cwd,
+            leanPath: lp,
+          })
+        );
+      const aeF = yield* E.forkScoped(
+        runAeneas(p, t, stage, ch, aeOut, crateToml, aLp)
+      );
+      const preW = topoWaves({
+        order: A.filter(p.topo.order, (m) => m !== pMod),
+        deps: p.bundleDeps,
+      });
+      const preF = yield* E.forkScoped(
+        compileWaves(
+          preW,
+          t.lean,
+          leanOut,
+          bLp,
+          (bn) => {
+            const lf = p.leanFileByName.get(bn);
+            return lf ? join(leanOut, modToFile(lf.moduleName)) : undefined;
+          },
+          (xs) =>
+            E.forEach(
+              A.filter(xs, (c) => p.leanFileByName.has(c.name)),
+              (c) =>
+                E.forkScoped(replay(c.name, leanOut, bLp)).pipe(
+                  E.tap((f) => E.sync(() => chkF.set(c.name, f)))
+                ),
+              { concurrency: 2, discard: true }
+            )
+        )
+      );
+      const vecF = yield* stageVec(p, t, stage, ws, crateDir, chV);
+      if (vecF === "failed")
+        return rej("vectors", "Failed to stage vector harness", {
+          coverage: p.coverage,
+        });
+      const wasmF =
+        p.req.checkWasm === true
+          ? yield* E.forkScoped(
+              runProcSafe({
+                cmd: t.cargo,
+                args: [
+                  "check",
+                  "--lib",
+                  "--target",
+                  "wasm32-unknown-unknown",
+                  "--manifest-path",
+                  crateToml,
+                ],
+                cwd: stage,
+                env: cargoEnv(stage, chW, "target-wasm"),
+              })
+            )
+          : undefined;
+      const aeR = yield* Fiber.join(aeF);
+      if (aeR._tag === "Rejected") return aeR;
+      const { extractionDigest, genMods } = aeR;
+      const preFail = yield* Fiber.join(preF);
+      if (preFail)
+        return rej(
+          "lean-proof",
+          `Lean compile failed (${preFail.name}): ${trimOut(preFail.res)}`,
+          { coverage: p.coverage, extractionDigest }
+        );
+
+      const nonce = randomBytes(8).toString("hex");
+      const sortedSigs = A.sort(p.sigs, byKey("rustPath"));
+      const perSig = A.map(sortedSigs, (s) =>
+        expectedStatement({
+          sig: s,
+          extracted: p.pathById.get(s.rustPath)?.leanName ?? "",
+        })
+      );
+      const allS =
+        perSig.length === 1
+          ? (perSig[0] ?? "")
+          : A.join(
+              A.map(perSig, (s) => `(${s})`),
+              " ∧ "
+            );
+      const expImports = A.dedupe([
+        p.req.aeneasModuleName,
+        ...A.filter(
+          A.map(p.validated.leanFiles, (lf) => lf.moduleName),
+          (m) => m !== pMod
+        ),
+      ]);
+      const expP = join(leanOut, "ExpectedRun.lean");
+      const expD = expectedScript({
+        nonce,
+        imports: expImports,
+        statements: [...perSig, allS],
+      });
+      if (!(yield* writeStagedFile({ path: expP, data: expD })))
+        return rej("lean-proof", "Failed to write ExpectedRun.lean", {
+          coverage: p.coverage,
+          extractionDigest,
+        });
+      const proofLf = p.leanFileByName.get(pMod);
+      const proofSrc = proofLf
+        ? join(leanOut, modToFile(proofLf.moduleName))
+        : undefined;
+      const pCompF = proofSrc
+        ? yield* E.forkScoped(
+            compileLeanAsync({
+              lean: t.lean,
+              src: proofSrc,
+              outOlean: olean(proofSrc),
+              cwd: leanOut,
+              leanPath: fLp,
+            })
+          )
+        : undefined;
+      const expF = yield* E.forkScoped(
+        runLeanAsync({
+          lean: t.lean,
+          args: [expP],
+          cwd: leanOut,
+          leanPath: fLp,
+        })
+      );
+      if (pCompF) {
+        const pc = yield* Fiber.join(pCompF);
+        if (pc.code !== 0)
+          return rej(
+            "lean-proof",
+            `Lean compile failed (${pMod}): ${trimOut(pc)}`,
+            { coverage: p.coverage, extractionDigest }
+          );
+      }
+      const audP = join(leanOut, "AuditRun.lean");
+      const audD = renderCrateAuditScript({
+        nonce,
+        aeneasModuleName: p.req.aeneasModuleName,
+        generatedModules: genMods,
+        crateNorm,
+        proofModuleName: pMod,
+        theoremName: p.req.crateManifest.leanBundle.theoremName,
+        allowedAxioms: p.allowedAxioms,
+      });
+      if (!(yield* writeStagedFile({ path: audP, data: audD })))
+        return rej("lean-proof", "Failed to write AuditRun.lean", {
+          coverage: p.coverage,
+          extractionDigest,
+        });
+      const audF = yield* E.forkScoped(
+        runLeanAsync({
+          lean: t.lean,
+          args: [audP],
+          cwd: leanOut,
+          leanPath: fLp,
+        })
+      );
+      const pRepF = yield* E.forkScoped(replay(pMod, leanOut, fLp));
+      chkF.set(pMod, pRepF);
+      const [expR, audR] = [yield* Fiber.join(expF), yield* Fiber.join(audF)];
+      const audE = checkAudit(
+        p,
+        nonce,
+        sortedSigs,
+        expR,
+        audR,
+        extractionDigest
+      );
+      if (audE) return audE;
+
+      const mods = [...p.topo.order];
+      const repMods: Array<LeancheckerReplayModuleReport> = [];
+      const chkBad = yield* E.reduce(
+        mods,
+        ():
+          | { readonly moduleName: string; readonly chk: ProcResult }
+          | undefined => undefined,
+        (acc, m) => {
+          if (acc) return E.succeed(acc);
+          const f = chkF.get(m);
+          return (f ? Fiber.join(f) : replay(m, leanOut, fLp)).pipe(
+            E.map((res) => {
+              repMods.push(res.report);
+              return res.chk.code !== 0 || res.report.timedOut
+                ? { moduleName: m, chk: res.chk }
+                : undefined;
+            })
+          );
+        }
+      );
+      const replayReport = summarizeReplayReport({
+        fresh: p.freshReplay,
+        boundMs: p.maxReplayMs,
+        modules: repMods,
+      });
+      const base = { coverage: p.coverage, extractionDigest, replayReport };
+      if (chkBad || !replayReport.bounded) {
+        const slow = A.filter(
+          replayReport.modules,
+          (m) => m.timedOut || m.durationMs > replayReport.boundMs
+        );
+        const msg = chkBad
+          ? `leanchecker replay failed (${chkBad.moduleName}): ${trimOut(chkBad.chk)}`
+          : `leanchecker replay exceeded per-module bound (${A.join(
+              A.map(slow, (m) => `${m.moduleName}=${String(m.durationMs)}ms`),
+              ", "
+            )}; bound=${String(replayReport.boundMs)}ms)`;
+        const d = codeDiag({
+          code: "CRATE_REPLAY_FAILED",
+          symbol: chkBad?.moduleName ?? slow[0]?.moduleName,
+          context: `fresh=${String(p.freshReplay)}; boundMs=${String(replayReport.boundMs)}`,
+          message: msg,
+        });
+        return rej("lean-proof", msg, {
+          ...base,
+          diagnostics: [d, ...p.deadCodeDiags],
+        });
+      }
+      const crateSpecHash = computeCrateSpecHash({
+        crateSourceHash: p.validated.crateSourceHash,
+        leanBundleHash: p.validated.leanBundleHash,
+        extractionDigest,
+        signatures: p.sigs,
+        vectors: p.req.vectors,
+        aeneasModuleName: p.req.aeneasModuleName,
+        allowedAxioms: p.allowedAxioms,
+        coveragePolicy: p.coveragePolicy,
+        stagedSourceHash: p.stagedSourceHash,
+        workspaceSubset: p.req.crateManifest.workspaceSubset === true,
+        excludeCfgTest: p.req.crateManifest.excludeCfgTest === true,
+      });
+      if (vecF) {
+        const vr = yield* Fiber.join(vecF);
+        const ve = checkVecResult(p, vr, base);
+        if (ve) return ve;
+      }
+      let wasmChecked = false;
+      if (wasmF) {
+        const wr = yield* Fiber.join(wasmF);
+        if (wr.code !== 0) {
+          const msg = `wasm32 check failed: ${S.trim(wr.stderr)}`;
+          const d = codeDiag({ code: "CRATE_WASM_CHECK_FAILED", message: msg });
+          return rej("wasm", msg, {
+            ...base,
+            diagnostics: [d, ...clsDc(wr.stderr), ...p.deadCodeDiags],
+          });
+        }
+        wasmChecked = true;
+      }
+      return {
+        _tag: "Verified",
+        crateSourceHash: p.validated.crateSourceHash,
+        leanBundleHash: p.validated.leanBundleHash,
+        extractionDigest,
+        crateSpecHash,
+        verifiedFunctions: p.targets,
+        vectorsChecked: p.validatedVectors.length,
+        coverage: p.coverage,
+        wasmChecked,
+        kernelVersion: t.kernelVersion,
+        leancheckerModules: mods,
+        diagnostics: p.deadCodeDiags,
+        toolchainProvenance: t.provenance,
+        replayReport,
+      } satisfies CrateRustRealizationOutcome;
+    })
+  );
 
 export const runCrateRustRealization = (i: {
   readonly workspaceRoot: string;
   readonly request: unknown;
   readonly config?: Omit<NoStdRustRealizationConfig, "workspaceRoot">;
-}): Effect.Effect<CrateRustRealizationOutcome> =>
-  Effect.gen(function* () {
+}): E.Effect<CrateRustRealizationOutcome> =>
+  E.suspend(() => {
     const prep = prepareCrateRealization({
       workspaceRoot: i.workspaceRoot,
       request: i.request,
     });
-    if (prep._tag === "Rejected") return prep;
-    const {
-      req,
-      freshReplay,
-      maxReplayMs,
-      allowedAxioms,
-      coveragePolicy,
-      sigs,
-      targets,
-      validatedVectors,
-      validated,
-      deadCodeDiags,
-      stagedText,
-      stagedSourceHash,
-      coverage,
-      targetPaths,
-      pathById,
-      leanFileByName,
-      bundleDeps,
-      topo,
-    } = prep.data;
+    if (prep._tag === "Rejected") return E.succeed(prep);
     const stage = mkdtempSync(join(isolatedTempRoot(), "proofseam-crate-"));
-    return yield* Effect.scoped(
-      Effect.gen(function* () {
-        const cargoHome = join(stage, "cargo-home");
-        const cargoHomeVec = join(stage, "cargo-home-vec");
-        const cargoHomeWasm = join(stage, "cargo-home-wasm");
-        mkdirSync(cargoHome, { recursive: true, mode: 0o700 });
-        mkdirSync(cargoHomeVec, { recursive: true, mode: 0o700 });
-        mkdirSync(cargoHomeWasm, { recursive: true, mode: 0o700 });
-        const tool = yield* probeToolchain({
-          cfg: { ...i.config, workspaceRoot: i.workspaceRoot },
-          stage,
-          cargoHome,
-        });
-        if ("err" in tool) {
-          const isDrift = Str.startsWith("Toolchain provenance drift:")(
-            tool.err
-          );
-          return rejectStage("toolchain", tool.err, {
-            coverage,
-            diagnostics: [
-              makeCrateDiagnostic({
-                code: isDrift
-                  ? "CRATE_TOOLCHAIN_PROVENANCE_DRIFT"
-                  : "CRATE_TOOLCHAIN_UNAVAILABLE",
-                severity: "error",
-                category: "toolchain",
-                message: tool.err,
-                hint: isDrift
-                  ? "Re-provision Charon, Aeneas, and Lean together so their pinned revisions and lean-toolchain match."
-                  : "Ensure pinned Lean, leanchecker, cargo, Charon, and Aeneas binaries are installed and executable.",
-              }),
-              ...deadCodeDiags,
-            ],
-          });
-        }
-        const t = tool.ok;
-        const ws = join(stage, "ws");
-        const leanOut = join(stage, "lean");
-        const aeneasOut = join(stage, "aeneas");
-        mkdirSync(ws, { recursive: true });
-        mkdirSync(leanOut, { recursive: true });
-        mkdirSync(aeneasOut, { recursive: true });
-        const stagedOk = yield* stageEphemeralFiles({
-          files: [
-            ...A.map(validated.files, (f) => ({
-              path: join(ws, f.relativePath),
-              data: stagedText(f.relativePath),
-            })),
-            ...A.map(validated.leanFiles, (lf) => ({
-              path: join(leanOut, modToFile(lf.moduleName)),
-              data: validated.leanContents.get(lf.relativePath) ?? "",
-            })),
-          ],
-          concurrency: 8,
-        });
-        if (!stagedOk)
-          return rejectStage("validate", "Failed to stage crate files", {
-            coverage,
-          });
-        const crateDir = join(
-          ws,
-          req.crateManifest.crateRoot === "." ? "" : req.crateManifest.crateRoot
-        );
-        const crateToml = join(crateDir, "Cargo.toml");
-        const crateNorm = Str.replace(/-/g, "_")(req.crateManifest.crateName);
-        const llbc = join(stage, `${req.crateManifest.crateName}.llbc`);
-        const proofModuleName = req.crateManifest.leanBundle.proofModuleName;
-        const preBundleOrder = A.filter(
-          topo.order,
-          (m) => m !== proofModuleName
-        );
-        const bundleLeanPath = A.join([leanOut, ...t.leanPaths], delimiter);
-        const aeneasLeanPath = A.join([aeneasOut, ...t.leanPaths], delimiter);
-        const fullLeanPath = A.join(
-          [leanOut, aeneasOut, ...t.leanPaths],
-          delimiter
-        );
-        const leancheckerFibers = new Map<
-          string,
-          Fiber.Fiber<ReplayRunResult>
-        >();
-        const leancheckerSem = yield* Semaphore.make(2);
-
-        const aeneasFiber = yield* Effect.forkScoped(
-          Effect.gen(function* () {
-            const ch = yield* runProcSafe({
-              cmd: t.charon,
-              args: [
-                "cargo",
-                "--preset=aeneas",
-                `--dest-file=${llbc}`,
-                ...charonIncludeArgs(targetPaths),
-                "--",
-                "--manifest-path",
-                crateToml,
-                "--lib",
-              ],
-              cwd: stage,
-              env: {
-                RUSTUP_TOOLCHAIN: RUST_TOOLCHAIN_CHANNEL,
-                CARGO_HOME: cargoHome,
-                CARGO_TARGET_DIR: join(stage, "target-charon"),
-              },
-            });
-            if (ch.code !== 0 || !existsSync(llbc))
-              return rejectStage(
-                "charon",
-                `Charon failed: ${Str.trim(`${ch.stderr}\n${ch.stdout}`)}`,
-                { coverage }
-              );
-            const ae = yield* runProcSafe({
-              cmd: t.aeneas,
-              args: ["-backend", "lean", "-dest", aeneasOut, llbc],
-              cwd: stage,
-            });
-            if (ae.code !== 0)
-              return rejectStage(
-                "aeneas",
-                `Aeneas failed: ${Str.trim(`${ae.stderr}\n${ae.stdout}`)}`,
-                { coverage }
-              );
-            const extracted = listLeanFiles(aeneasOut);
-            if (extracted.length === 0)
-              return rejectStage("aeneas", "Aeneas produced no Lean files", {
-                coverage,
-              });
-            const genByMod = new Map(
-              A.map(
-                extracted,
-                (p) =>
-                  [fileToMod(Str.slice(aeneasOut.length + 1)(p)), p] as const
-              )
-            );
-            const genMods = A.sort([...genByMod.keys()], Order.String);
-            const clash = A.filter(genMods, (m) => leanFileByName.has(m));
-            if (clash.length > 0)
-              return rejectStage(
-                "aeneas",
-                `Aeneas output collides with bundle module: ${A.join(clash, ", ")}`,
-                { coverage }
-              );
-            if (!genByMod.has(req.aeneasModuleName))
-              return rejectStage(
-                "aeneas",
-                `aeneasModuleName ${req.aeneasModuleName} is not an Aeneas-generated module (${A.join(genMods, ", ")})`,
-                { coverage }
-              );
-            const genDeps = new Map(
-              A.map(
-                genMods,
-                (m) =>
-                  [
-                    m,
-                    leadingLeanImports(
-                      readFileSync(genByMod.get(m) ?? "", "utf8")
-                    ),
-                  ] as const
-              )
-            );
-            const genTopo = topoLeanModuleOrder({
-              names: genMods,
-              deps: genDeps,
-            });
-            if (genTopo.cycle.length > 0)
-              return rejectStage(
-                "aeneas",
-                `Aeneas Lean dependency cycle: ${A.join(genTopo.cycle, ", ")}`,
-                { coverage }
-              );
-            const extractionDigest = C.sha256Digest(
-              encJ(
-                A.map(extracted, (p) => ({
-                  path: Str.slice(aeneasOut.length + 1)(p),
-                  digest: C.sha256Digest(readFileSync(p, "utf8")),
-                }))
-              )
-            );
-            const genWaves = topoWaves({
-              order: genTopo.order,
-              deps: genDeps,
-            });
-            const genFail = yield* Effect.reduce(
-              genWaves,
-              (): ProcResult | undefined => undefined,
-              (acc, wave) =>
-                acc !== undefined
-                  ? Effect.succeed(acc)
-                  : Effect.forEach(
-                      wave,
-                      (gm) => {
-                        const p = genByMod.get(gm) ?? "";
-                        return compileLeanAsync({
-                          lean: t.lean,
-                          src: p,
-                          outOlean: Str.replace(/\.lean$/u, ".olean")(p),
-                          cwd: aeneasOut,
-                          leanPath: aeneasLeanPath,
-                        });
-                      },
-                      { concurrency: 2 }
-                    ).pipe(
-                      Effect.map((compiled) =>
-                        Option.getOrUndefined(
-                          A.findFirst(compiled, (c) => c.code !== 0)
-                        )
-                      )
-                    )
-            );
-            if (genFail !== undefined)
-              return rejectStage(
-                "aeneas",
-                `Aeneas Lean compile failed: ${Str.trim(genFail.stderr)}`,
-                { coverage, extractionDigest }
-              );
-            return {
-              _tag: "Ok" as const,
-              extractionDigest,
-              genMods,
-            };
-          })
-        );
-
-        type PreBundleRes =
-          | { readonly _tag: "Ok" }
-          | {
-              readonly _tag: "Err";
-              readonly moduleName: string;
-              readonly res: ProcResult;
-            };
-        const preBundleFiber = yield* Effect.forkScoped(
-          Effect.reduce(
-            topoWaves({
-              order: preBundleOrder,
-              deps: bundleDeps,
-            }),
-            (): PreBundleRes => ({ _tag: "Ok" }),
-            (acc, wave) =>
-              acc._tag === "Err"
-                ? Effect.succeed(acc)
-                : Effect.gen(function* () {
-                    const compiled = yield* Effect.forEach(
-                      wave,
-                      (bundleName) => {
-                        const lf = leanFileByName.get(bundleName);
-                        if (lf === undefined)
-                          return Effect.succeed({
-                            bundleName,
-                            res: { code: 0, stdout: "", stderr: "" },
-                          });
-                        const src = join(leanOut, modToFile(lf.moduleName));
-                        return compileLeanAsync({
-                          lean: t.lean,
-                          src,
-                          outOlean: Str.replace(/\.lean$/u, ".olean")(src),
-                          cwd: leanOut,
-                          leanPath: bundleLeanPath,
-                        }).pipe(Effect.map((res) => ({ bundleName, res })));
-                      },
-                      { concurrency: 2 }
-                    );
-                    const failed = A.findFirst(
-                      compiled,
-                      (item) => item.res.code !== 0
-                    );
-                    if (failed._tag === "Some")
-                      return {
-                        _tag: "Err" as const,
-                        moduleName: failed.value.bundleName,
-                        res: failed.value.res,
-                      };
-                    yield* Effect.forEach(
-                      A.filter(compiled, (item) =>
-                        leanFileByName.has(item.bundleName)
-                      ),
-                      (item) =>
-                        Effect.forkScoped(
-                          leancheckerSem.withPermits(1)(
-                            runReplayAsync({
-                              checker: t.checker,
-                              moduleName: item.bundleName,
-                              fresh: freshReplay,
-                              boundMs: maxReplayMs,
-                              cwd: leanOut,
-                              leanPath: bundleLeanPath,
-                            })
-                          )
-                        ).pipe(
-                          Effect.tap((chkFiber) =>
-                            Effect.sync(() => {
-                              leancheckerFibers.set(item.bundleName, chkFiber);
-                            })
-                          )
-                        ),
-                      { concurrency: 2 }
-                    );
-                    return { _tag: "Ok" as const };
-                  })
-          )
-        );
-
-        let vecFiber: Fiber.Fiber<ProcResult> | undefined;
-        if (validatedVectors.length > 0) {
-          const harness = join(stage, "vec_harness");
-          const lines: Array<string> = [
-            "fn main() {",
-            "  let mut bad: Vec<String> = Vec::new();",
-          ];
-          for (const vv of validatedVectors) {
-            lines.push("  {");
-            lines.push(
-              vecHarnessCall({
-                rustPath: pathById.get(vv.fnName)?.rustPath ?? "",
-                renderedArgs: vv.renderedArgs,
-                returnType: vv.returnType,
-              })
-            );
-            lines.push(
-              `    let expected: ${vv.returnType} = ${vv.renderedExpected};`
-            );
-            lines.push(
-              `    if actual != expected { bad.push(${encJ(vv.input.caseId)}.to_string()); }`
-            );
-            lines.push("  }");
-          }
-          lines.push(
-            '  if bad.is_empty() { println!("OK"); } else { println!("BAD\\t{}", bad.join(",")); }',
-            "}"
-          );
-          const harnessOk = yield* stageEphemeralFiles({
-            files: [
-              {
-                path: join(harness, "Cargo.toml"),
-                data: vecHarnessCargoToml({
-                  crateName: req.crateManifest.crateName,
-                  crateDir,
-                  ownerCrates: A.dedupeWith(
-                    A.filterMap(validatedVectors, (vv) => {
-                      const o = pathById.get(vv.fnName)?.owner;
-                      return o === undefined || o.main
-                        ? R.failVoid
-                        : R.succeed({
-                            crateName: o.ownerPackage,
-                            crateDir: join(ws, o.ownerPath),
-                          });
-                    }),
-                    (a, b) => a.crateName === b.crateName
-                  ),
-                }),
-              },
-              {
-                path: join(harness, "src", "main.rs"),
-                data: A.join(lines, "\n") + "\n",
-              },
-            ],
-            concurrency: 2,
-          });
-          if (!harnessOk)
-            return rejectStage("vectors", "Failed to stage vector harness", {
-              coverage,
-            });
-          vecFiber = yield* Effect.forkScoped(
-            runProcSafe({
-              cmd: t.cargo,
-              args: [
-                "run",
-                "--quiet",
-                "--manifest-path",
-                join(harness, "Cargo.toml"),
-              ],
-              cwd: harness,
-              env: {
-                RUSTUP_TOOLCHAIN: RUST_TOOLCHAIN_CHANNEL,
-                CARGO_HOME: cargoHomeVec,
-                CARGO_TARGET_DIR: join(stage, "target-vec"),
-              },
-            })
-          );
-        }
-
-        const wasmFiber =
-          req.checkWasm === true
-            ? yield* Effect.forkScoped(
-                runProcSafe({
-                  cmd: t.cargo,
-                  args: [
-                    "check",
-                    "--lib",
-                    "--target",
-                    "wasm32-unknown-unknown",
-                    "--manifest-path",
-                    crateToml,
-                  ],
-                  cwd: stage,
-                  env: {
-                    RUSTUP_TOOLCHAIN: RUST_TOOLCHAIN_CHANNEL,
-                    CARGO_HOME: cargoHomeWasm,
-                    CARGO_TARGET_DIR: join(stage, "target-wasm"),
-                  },
-                })
-              )
-            : undefined;
-
-        const aeneasRes = yield* Fiber.join(aeneasFiber);
-        if (aeneasRes._tag === "Rejected") return aeneasRes;
-        const { extractionDigest, genMods } = aeneasRes;
-
-        const preBundleRes = yield* Fiber.join(preBundleFiber);
-        if (preBundleRes._tag === "Err")
-          return rejectStage(
-            "lean-proof",
-            `Lean compile failed (${preBundleRes.moduleName}): ${Str.trim(`${preBundleRes.res.stderr}\n${preBundleRes.res.stdout}`)}`,
-            { coverage, extractionDigest }
-          );
-
-        const nonce = randomBytes(8).toString("hex");
-        const sortedSigs = A.sort(sigs, byS("rustPath"));
-        const perSigStatements = A.map(sortedSigs, (s) =>
-          expectedStatement({
-            sig: s,
-            extracted: pathById.get(s.rustPath)?.leanName ?? "",
-          })
-        );
-        const allStatement =
-          perSigStatements.length === 1
-            ? (perSigStatements[0] ?? "")
-            : A.join(
-                A.map(perSigStatements, (s) => `(${s})`),
-                " ∧ "
-              );
-        const expImports = A.dedupe([
-          req.aeneasModuleName,
-          ...A.filter(
-            A.map(validated.leanFiles, (lf) => lf.moduleName),
-            (m) => m !== proofModuleName
-          ),
-        ]);
-        const expPath = join(leanOut, "ExpectedRun.lean");
-        const expWrote = yield* writeStagedFile({
-          path: expPath,
-          data: expectedScript({
-            nonce,
-            imports: expImports,
-            statements: [...perSigStatements, allStatement],
-          }),
-        });
-        if (!expWrote)
-          return rejectStage("lean-proof", "Failed to write ExpectedRun.lean", {
-            coverage,
-            extractionDigest,
-          });
-
-        const proofLf = leanFileByName.get(proofModuleName);
-        const proofCompileFiber =
-          proofLf === undefined
-            ? undefined
-            : yield* Effect.forkScoped(
-                compileLeanAsync({
-                  lean: t.lean,
-                  src: join(leanOut, modToFile(proofLf.moduleName)),
-                  outOlean: Str.replace(
-                    /\.lean$/u,
-                    ".olean"
-                  )(join(leanOut, modToFile(proofLf.moduleName))),
-                  cwd: leanOut,
-                  leanPath: fullLeanPath,
-                })
-              );
-        const expFiber = yield* Effect.forkScoped(
-          runLeanAsync({
-            lean: t.lean,
-            args: [expPath],
-            cwd: leanOut,
-            leanPath: fullLeanPath,
-          })
-        );
-
-        if (proofCompileFiber !== undefined) {
-          const proofCompile = yield* Fiber.join(proofCompileFiber);
-          if (proofCompile.code !== 0)
-            return rejectStage(
-              "lean-proof",
-              `Lean compile failed (${proofModuleName}): ${Str.trim(`${proofCompile.stderr}\n${proofCompile.stdout}`)}`,
-              { coverage, extractionDigest }
-            );
-        }
-
-        const auditPath = join(leanOut, "AuditRun.lean");
-        const auditWrote = yield* writeStagedFile({
-          path: auditPath,
-          data: renderCrateAuditScript({
-            nonce,
-            aeneasModuleName: req.aeneasModuleName,
-            generatedModules: genMods,
-            crateNorm,
-            proofModuleName,
-            theoremName: req.crateManifest.leanBundle.theoremName,
-            allowedAxioms,
-          }),
-        });
-        if (!auditWrote)
-          return rejectStage("lean-proof", "Failed to write AuditRun.lean", {
-            coverage,
-            extractionDigest,
-          });
-        const auditFiber = yield* Effect.forkScoped(
-          runLeanAsync({
-            lean: t.lean,
-            args: [auditPath],
-            cwd: leanOut,
-            leanPath: fullLeanPath,
-          })
-        );
-        const proofCheckerFiber = yield* Effect.forkScoped(
-          leancheckerSem.withPermits(1)(
-            runReplayAsync({
-              checker: t.checker,
-              moduleName: proofModuleName,
-              fresh: freshReplay,
-              boundMs: maxReplayMs,
-              cwd: leanOut,
-              leanPath: fullLeanPath,
-            })
-          )
-        );
-        leancheckerFibers.set(proofModuleName, proofCheckerFiber);
-
-        const expRes = yield* Fiber.join(expFiber);
-        const expOut = `${expRes.stdout}\n${expRes.stderr}`;
-        if (
-          expRes.code !== 0 ||
-          !Str.includes(`EXP_DONE:${nonce}`)(expRes.stdout)
-        )
-          return rejectStage(
-            "lean-proof",
-            `Expected statement audit failed: ${Str.trim(expOut)}`,
-            { coverage, extractionDigest }
-          );
-        const expMap = parseExpNorms({
-          lines: Str.split("\n")(Str.trim(expRes.stdout)),
-          nonce,
-          count: sortedSigs.length,
-        });
-        if (expMap === undefined)
-          return rejectStage(
-            "lean-proof",
-            "Expected statement audit failed: missing or duplicate expected row",
-            { coverage, extractionDigest }
-          );
-        let expInvalid = false;
-        for (const v of expMap.values())
-          if (v === "" || Str.includes("?")(v)) expInvalid = true;
-        if (expInvalid)
-          return rejectStage(
-            "lean-proof",
-            "Expected statement audit failed: invalid expected statement",
-            { coverage, extractionDigest }
-          );
-
-        const aud = yield* Fiber.join(auditFiber);
-        const audOut = `${aud.stdout}\n${aud.stderr}`;
-        if (aud.code !== 0 || !Str.includes(`DONE:${nonce}`)(audOut))
-          return rejectStage(
-            "lean-proof",
-            `Kernel audit failed: ${Str.trim(audOut)}`,
-            { coverage, extractionDigest }
-          );
-        if (
-          !A.some(Str.split("\n")(audOut), (l) =>
-            Str.startsWith(`THM:${nonce}:`)(l)
-          )
-        )
-          return rejectStage("lean-proof", "Kernel audit missing theorem row", {
-            coverage,
-            extractionDigest,
-          });
-        const normLine = A.findFirst(Str.split("\n")(audOut), (l) =>
-          Str.startsWith(`NORM:${nonce}:`)(l)
-        );
-        if (normLine._tag === "None")
-          return rejectStage("lean-proof", "Kernel audit missing NORM row", {
-            coverage,
-            extractionDigest,
-          });
-        const audNorm = Str.slice(`NORM:${nonce}:`.length)(normLine.value);
-        const expAll = expMap.get(String(sortedSigs.length)) ?? "";
-        const unbound = A.filter(
-          sortedSigs,
-          (s, idx) => (expMap.get(String(idx)) ?? "") !== audNorm
-        );
-        if (
-          audNorm === "" ||
-          Str.includes("?")(audNorm) ||
-          (audNorm !== expAll && unbound.length > 0)
-        )
-          return rejectStage(
-            "lean-proof",
-            `Statement mismatch: audited theorem ${req.crateManifest.leanBundle.theoremName} does not prove equivalence for ${A.join(
-              A.map(unbound, (s) => s.rustPath),
-              ", "
-            )}`,
-            { coverage, extractionDigest }
-          );
-
-        type CheckerFail =
-          | { readonly moduleName: string; readonly chk: ProcResult }
-          | undefined;
-        const leancheckerModules = [...topo.order];
-        const replayModuleReports: Array<LeancheckerReplayModuleReport> = [];
-        const chkFailed = yield* Effect.reduce(
-          leancheckerModules,
-          (): CheckerFail => undefined,
-          (acc, m) => {
-            if (acc !== undefined) return Effect.succeed(acc);
-            const chkFiber = leancheckerFibers.get(m);
-            const run =
-              chkFiber === undefined
-                ? leancheckerSem.withPermits(1)(
-                    runReplayAsync({
-                      checker: t.checker,
-                      moduleName: m,
-                      fresh: freshReplay,
-                      boundMs: maxReplayMs,
-                      cwd: leanOut,
-                      leanPath: fullLeanPath,
-                    })
-                  )
-                : Fiber.join(chkFiber);
-            return run.pipe(
-              Effect.map((res) => {
-                replayModuleReports.push(res.report);
-                return res.chk.code !== 0 || res.report.timedOut
-                  ? { moduleName: m, chk: res.chk }
-                  : undefined;
-              })
-            );
-          }
-        );
-        const replayReport = summarizeReplayReport({
-          fresh: freshReplay,
-          boundMs: maxReplayMs,
-          modules: replayModuleReports,
-        });
-        if (chkFailed !== undefined) {
-          const msg = `leanchecker replay failed (${chkFailed.moduleName}): ${Str.trim(`${chkFailed.chk.stderr}\n${chkFailed.chk.stdout}`)}`;
-          return rejectStage("lean-proof", msg, {
-            coverage,
-            extractionDigest,
-            replayReport,
-            diagnostics: [
-              makeCrateDiagnostic({
-                code: "CRATE_REPLAY_FAILED",
-                severity: "error",
-                category: "replay",
-                symbol: chkFailed.moduleName,
-                context: freshReplay
-                  ? `fresh=true; boundMs=${String(maxReplayMs)}`
-                  : `fresh=false; boundMs=${String(maxReplayMs)}`,
-                message: msg,
-                hint: "Ensure compiled .olean modules pass leanchecker replay within the configured maxReplayMs bound.",
-              }),
-              ...deadCodeDiags,
-            ],
-          });
-        }
-        if (!replayReport.bounded) {
-          const slow = A.filter(
-            replayReport.modules,
-            (m) => m.timedOut || m.durationMs > replayReport.boundMs
-          );
-          const detail = A.join(
-            A.map(slow, (m) => `${m.moduleName}=${String(m.durationMs)}ms`),
-            ", "
-          );
-          const msg = `leanchecker replay exceeded per-module bound (${detail}; bound=${String(replayReport.boundMs)}ms)`;
-          return rejectStage("lean-proof", msg, {
-            coverage,
-            extractionDigest,
-            replayReport,
-            diagnostics: [
-              makeCrateDiagnostic({
-                code: "CRATE_REPLAY_FAILED",
-                severity: "error",
-                category: "replay",
-                symbol: slow[0]?.moduleName,
-                context: `fresh=${String(freshReplay)}; totalDurationMs=${String(replayReport.totalDurationMs)}; boundMs=${String(replayReport.boundMs)}`,
-                message: msg,
-                hint: "Increase maxReplayMs or split large proof modules to keep per-module replay bounded.",
-              }),
-              ...deadCodeDiags,
-            ],
-          });
-        }
-
-        const crateSpecHash = computeCrateSpecHash({
-          crateSourceHash: validated.crateSourceHash,
-          leanBundleHash: validated.leanBundleHash,
-          extractionDigest,
-          signatures: sigs,
-          vectors: req.vectors,
-          aeneasModuleName: req.aeneasModuleName,
-          allowedAxioms,
-          coveragePolicy,
-          stagedSourceHash,
-          workspaceSubset: req.crateManifest.workspaceSubset === true,
-          excludeCfgTest: req.crateManifest.excludeCfgTest === true,
-        });
-
-        if (vecFiber !== undefined) {
-          const vr = yield* Fiber.join(vecFiber);
-          const vOut = Str.trim(vr.stdout);
-          if (vr.code !== 0 || !Str.startsWith("OK")(vOut)) {
-            const badIds = Str.startsWith("BAD\t")(vOut)
-              ? Str.split(",")(Str.slice(4)(vOut))
-              : [];
-            const src =
-              badIds.length === 0
-                ? validatedVectors
-                : A.filter(validatedVectors, (vv) =>
-                    A.some(badIds, (id) => id === vv.input.caseId)
-                  );
-            const disagreements: Array<ConcreteDisagreement> = A.map(
-              src,
-              (vv) => ({
-                caseId: vv.input.caseId,
-                inputJson: encJ({ args: vv.input.args }),
-                expectedJson: encJ(vv.input.expected),
-                rustOutputJson: "mismatch",
-                leanOutputJson: "not-run",
-              })
-            );
-            const compilerDeadCode = classifyRustCompilerDiagnostics(vr.stderr);
-            const msg =
-              vr.code !== 0
-                ? `Vector harness failed: ${Str.trim(`${vr.stderr}\n${vr.stdout}`)}`
-                : `Concrete vector disagreement: ${vOut}`;
-            return rejectStage("vectors", msg, {
-              coverage,
-              extractionDigest,
-              concreteDisagreements: disagreements,
-              replayReport,
-              diagnostics: [
-                makeCrateDiagnostic({
-                  code: "CRATE_VECTOR_DISAGREEMENT",
-                  severity: "error",
-                  category: "vectors",
-                  message: msg,
-                  hint:
-                    vr.code !== 0
-                      ? "Ensure target functions and enclosing modules are pub so the vector harness can call them."
-                      : "Reconcile the Rust implementation with the failing conformance vectors.",
-                }),
-                ...compilerDeadCode,
-                ...deadCodeDiags,
-              ],
-            });
-          }
-        }
-
-        let wasmChecked = false;
-        if (wasmFiber !== undefined) {
-          const wr = yield* Fiber.join(wasmFiber);
-          if (wr.code !== 0) {
-            const compilerDeadCode = classifyRustCompilerDiagnostics(wr.stderr);
-            const msg = `wasm32 check failed: ${Str.trim(wr.stderr)}`;
-            return rejectStage("wasm", msg, {
-              coverage,
-              extractionDigest,
-              replayReport,
-              diagnostics: [
-                makeCrateDiagnostic({
-                  code: "CRATE_WASM_CHECK_FAILED",
-                  severity: "error",
-                  category: "wasm",
-                  message: msg,
-                  hint: "Ensure the crate builds cleanly for wasm32-unknown-unknown under strict no_std rules.",
-                }),
-                ...compilerDeadCode,
-                ...deadCodeDiags,
-              ],
-            });
-          }
-          wasmChecked = true;
-        }
-
-        const out: CrateRustRealizationOutcome = {
-          _tag: "Verified",
-          crateSourceHash: validated.crateSourceHash,
-          leanBundleHash: validated.leanBundleHash,
-          extractionDigest,
-          crateSpecHash,
-          verifiedFunctions: targets,
-          vectorsChecked: validatedVectors.length,
-          coverage,
-          wasmChecked,
-          kernelVersion: t.kernelVersion,
-          leancheckerModules,
-          diagnostics: deadCodeDiags,
-          toolchainProvenance: t.provenance,
-          replayReport,
-        };
-        return out;
-      })
-    ).pipe(
-      Effect.catchCause((cause) =>
-        Effect.succeed(rejectStage("validate", String(cause)))
-      ),
-      Effect.ensuring(
-        Effect.sync(() => {
+    return executeStaged(prep.data, i.config, i.workspaceRoot, stage).pipe(
+      E.catchCause((c) => E.succeed(rej("validate", String(c)))),
+      E.ensuring(
+        E.sync(() =>
           rmSync(stage, {
             recursive: true,
             force: true,
             maxRetries: 5,
             retryDelay: 25,
-          });
-        })
+          })
+        )
       )
     );
   });

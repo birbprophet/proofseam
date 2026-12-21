@@ -5,6 +5,7 @@ import {
   sealTraceDiffReceipt,
   type TraceDiffReceipt,
 } from "../contract/index.ts";
+import { isRec } from "./proc.ts";
 import type {
   TraceDiffOptions,
   TraceDiffOutcome,
@@ -17,50 +18,47 @@ type Diff = (
   options: TraceDiffOptions
 ) => TraceDiffOutcome;
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Arr.isArray(v);
-
-const entrypointOf = (v: unknown): TraceEntrypoint | undefined =>
+const entryOf = (v: unknown): TraceEntrypoint | undefined =>
   isRec(v) &&
   typeof v["entrypoint"] === "string" &&
   typeof v["digest"] === "string"
     ? { entrypoint: v["entrypoint"], digest: v["digest"] }
     : undefined;
 
-const stepsOf = (v: unknown): ReadonlyArray<unknown> | undefined =>
+const arrOf = (v: unknown): ReadonlyArray<unknown> | undefined =>
   Arr.isArray(v) ? v : undefined;
 
 const normalize = (raw: unknown, refSteps: ReadonlyArray<unknown>) => {
   if (Arr.isArray(raw)) return { referenceSteps: refSteps, portSteps: raw };
   if (!isRec(raw)) return undefined;
-  const ref = raw["reference"];
-  const port = raw["port"];
-  const referenceSteps =
-    stepsOf(raw["referenceSteps"]) ??
-    stepsOf(raw["refSteps"]) ??
-    stepsOf(ref) ??
-    refSteps;
+  const [ref, port] = [raw["reference"], raw["port"]];
   const portSteps =
-    stepsOf(raw["portSteps"]) ?? stepsOf(raw["steps"]) ?? stepsOf(port);
+    arrOf(raw["portSteps"]) ?? arrOf(raw["steps"]) ?? arrOf(port);
   if (portSteps === undefined) return undefined;
-  const reference = entrypointOf(ref);
-  const portEntry = entrypointOf(port);
+  const [rEntry, pEntry] = [entryOf(ref), entryOf(port)];
   return {
-    referenceSteps,
+    referenceSteps:
+      arrOf(raw["referenceSteps"]) ??
+      arrOf(raw["refSteps"]) ??
+      arrOf(ref) ??
+      refSteps,
     portSteps,
-    ...(reference === undefined ? {} : { reference }),
-    ...(portEntry === undefined ? {} : { port: portEntry }),
+    ...(rEntry === undefined ? {} : { reference: rEntry }),
+    ...(pEntry === undefined ? {} : { port: pEntry }),
   };
 };
 
-const vacuousReceipt = (receipt: TraceDiffReceipt): TraceDiffReceipt => {
+const vacuous = (receipt: TraceDiffReceipt): TraceDiffOutcome => {
   const { receiptDigest: _ignored, ...body } = receipt;
-  return sealTraceDiffReceipt({
-    ...body,
-    verdict: "VACUOUS_CHECK",
-    firstDivergence: null,
-    minimalPrefix: [],
-  });
+  return {
+    receipt: sealTraceDiffReceipt({
+      ...body,
+      verdict: "VACUOUS_CHECK",
+      firstDivergence: null,
+      minimalPrefix: [],
+    }),
+    vector: null,
+  };
 };
 
 export const withControl: {
@@ -85,8 +83,7 @@ export const withControl: {
   ): TraceDiffOutcome => {
     if (options.negativeControl === undefined) return primary;
     const control = normalize(options.negativeControl, refSteps);
-    if (control === undefined)
-      return { receipt: vacuousReceipt(primary.receipt), vector: null };
+    if (control === undefined) return vacuous(primary.receipt);
     const { negativeControl: _ignored, ...rest } = options;
     const neg = diff(control.referenceSteps, control.portSteps, {
       ...rest,
@@ -95,8 +92,6 @@ export const withControl: {
         : { reference: control.reference }),
       ...(control.port === undefined ? {} : { port: control.port }),
     });
-    return neg.receipt.verdict === "diverged"
-      ? primary
-      : { receipt: vacuousReceipt(neg.receipt), vector: null };
+    return neg.receipt.verdict === "diverged" ? primary : vacuous(neg.receipt);
   }
 );

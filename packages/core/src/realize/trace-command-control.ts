@@ -1,6 +1,6 @@
-import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 
+import { isRec } from "./proc.ts";
 import {
   runTraceCommand,
   runTraceDiffCommands as runBase,
@@ -8,23 +8,20 @@ import {
   type TraceCommandSide,
 } from "./trace-diff.ts";
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Arr.isArray(v);
-
-const sideOf = (value: unknown): TraceCommandSide | undefined => {
-  if (!isRec(value)) return undefined;
-  const side = isRec(value["port"]) ? value["port"] : value;
-  if (typeof side["command"] !== "string") return undefined;
-  return typeof side["entry"] === "string"
-    ? { command: side["command"], entry: side["entry"] }
-    : { command: side["command"] };
+const sideOf = (v: unknown): TraceCommandSide | undefined => {
+  if (!isRec(v)) return undefined;
+  const s = isRec(v["port"]) ? v["port"] : v;
+  if (typeof s["command"] !== "string") return undefined;
+  return typeof s["entry"] === "string"
+    ? { command: s["command"], entry: s["entry"] }
+    : { command: s["command"] };
 };
 
 export const runTraceDiffCommands = Effect.fn("Realize.runTraceDiffCommands")(
   function* (options: TraceCommandOptions) {
     const side = sideOf(options.negativeControl);
     if (side === undefined) return yield* runBase(options);
-    const negative = yield* runTraceCommand({
+    const neg = yield* runTraceCommand({
       ...side,
       cwd: options.cwd,
       label: "negative control",
@@ -34,7 +31,7 @@ export const runTraceDiffCommands = Effect.fn("Realize.runTraceDiffCommands")(
     });
     return yield* runBase({
       ...options,
-      negativeControl: { portSteps: negative.steps, port: negative.entry },
+      negativeControl: { portSteps: neg.steps, port: neg.entry },
     });
   }
 );
