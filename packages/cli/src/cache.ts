@@ -6,20 +6,13 @@ import * as C from "@proofseam/core/contract";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import { dual } from "effect/Function";
-import * as Option from "effect/Option";
-import * as Result from "effect/Result";
+import * as O from "effect/Option";
+import * as R from "effect/Result";
 import * as S from "effect/Schema";
-import * as Str from "effect/String";
+import * as T from "effect/String";
 
 import type { CliResult } from "./cli-commands.ts";
-import { cacheReport, mapStoreError, renderCache } from "./cli-commands.ts";
-import {
-  decJson,
-  fail as failObj,
-  isRec,
-  ProofseamCliError,
-  readGateInput,
-} from "./cli-shared.ts";
+import * as Sh from "./cli-shared.ts";
 
 export const MERKLE_CACHE_ENTRY_SCHEMA_VERSION =
   "merkle-cache-entry/1" as const;
@@ -31,19 +24,17 @@ proofseam cache verify (--key PATH | --dag PATH | --cache-key DIGEST) [--cache-d
 Default --cache-dir is ${DEFAULT_MERKLE_CACHE_DIR}.
 Exit 0 on hit/ok, 1 on usage, IO, schema, or DAG error, 2 on cache miss or tampered entry.`;
 
-const SHA256_HEX = /^sha256:([0-9a-f]{64})$/u;
-const STRICT = { onExcessProperty: "error" } as const;
-const encodeJson = S.encodeSync(S.fromJsonString(S.Json));
-const decodeJsonUnknown = S.decodeUnknownResult(S.fromJsonString(S.Unknown));
-const fail = (code: ProofseamCliError["code"], message: string) =>
-  failObj({ code, message });
-const causeMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const HEX_RE = /^sha256:([0-9a-f]{64})$/u;
+const encJson = S.encodeSync(S.fromJsonString(S.Json));
 const lstat = (p: string) => fs.lstatSync(p, { throwIfNoEntry: false });
+const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
+  Sh.fail({ code, message });
+const tryFs = <X>(f: () => X) => R.try({ try: f, catch: (e) => e });
 const closeFd = (fd: number) => {
-  Result.try({ try: () => fs.closeSync(fd), catch: () => undefined });
+  tryFs(() => fs.closeSync(fd));
 };
-const sf = (code: MerkleCacheStoreErrorCode, message: string) =>
-  Result.fail(storeError(code, message));
+const errno = (e: unknown) =>
+  Sh.isRec(e) && typeof e["code"] === "string" ? e["code"] : undefined;
 
 export const MerkleCacheKeyInput = S.Struct({
   nodes: S.Array(C.DepNode),
@@ -51,57 +42,46 @@ export const MerkleCacheKeyInput = S.Struct({
   pin: C.ToolchainPin,
 });
 export type MerkleCacheKeyInput = typeof MerkleCacheKeyInput.Type;
-
 export const computeMerkleCacheEntryHash: {
   (receipt: C.VerificationReceipt): (key: C.MerkleCacheKey) => C.Sha256Digest;
   (key: C.MerkleCacheKey, receipt: C.VerificationReceipt): C.Sha256Digest;
-} = dual(
-  2,
-  (key: C.MerkleCacheKey, receipt: C.VerificationReceipt): C.Sha256Digest =>
-    C.sha256Digest(
-      encodeJson([
-        "proofseam:merkle-cache-entry/1",
-        {
-          schemaVersion: key.schemaVersion,
-          targetId: key.targetId,
-          targetKind: key.targetKind,
-          closureHash: key.closureHash,
-          pin: {
-            toolchain: key.pin.toolchain,
-            backend: key.pin.backend,
-            kernelVersion: key.pin.kernelVersion,
-          },
-          cacheKey: key.cacheKey,
-        },
-        C.receiptDigest(receipt),
-      ])
-    )
-);
+} = dual(2, (k: C.MerkleCacheKey, r: C.VerificationReceipt) => {
+  const { schemaVersion, targetId, targetKind, closureHash, pin, cacheKey } = k;
+  const { toolchain, backend, kernelVersion } = pin;
+  return C.sha256Digest(
+    encJson([
+      "proofseam:merkle-cache-entry/1",
+      {
+        schemaVersion,
+        targetId,
+        targetKind,
+        closureHash,
+        pin: { toolchain, backend, kernelVersion },
+        cacheKey,
+      },
+      C.receiptDigest(r),
+    ])
+  );
+});
 
-const checkReceiptBindsKey = (
-  key: C.MerkleCacheKey,
-  receipt: C.VerificationReceipt
-): string | undefined => {
-  if (receipt.mode === "diagnostic")
+const checkBind = (k: C.MerkleCacheKey, r: C.VerificationReceipt) => {
+  if (r.mode === "diagnostic")
     return "Diagnostic audit receipt cannot populate cache";
-  if (receipt.backend !== key.pin.backend)
-    return `Receipt backend ${receipt.backend} does not match key pin ${key.pin.backend}`;
-  if (receipt.toolchain !== key.pin.toolchain)
-    return `Receipt toolchain ${receipt.toolchain} does not match key pin ${key.pin.toolchain}`;
-  if (receipt.specHash !== key.closureHash)
-    return `Receipt specHash ${receipt.specHash} does not match key closureHash ${key.closureHash}`;
-  if (key.targetKind === "module")
-    return receipt.moduleName === key.targetId
+  if (r.backend !== k.pin.backend)
+    return `Receipt backend ${r.backend} does not match key pin ${k.pin.backend}`;
+  if (r.toolchain !== k.pin.toolchain)
+    return `Receipt toolchain ${r.toolchain} does not match key pin ${k.pin.toolchain}`;
+  if (r.specHash !== k.closureHash)
+    return `Receipt specHash ${r.specHash} does not match key closureHash ${k.closureHash}`;
+  if (k.targetKind === "module")
+    return r.moduleName === k.targetId
       ? undefined
-      : `Receipt moduleName ${receipt.moduleName} does not match module targetId ${key.targetId}`;
-  if (!Str.startsWith(`${receipt.moduleName}.`)(key.targetId))
-    return `Theorem targetId ${key.targetId} does not belong to receipt module ${receipt.moduleName}`;
-  return A.some(
-    receipt.claims,
-    (c) => c.name === key.targetId && c.status === "proven"
-  )
+      : `Receipt moduleName ${r.moduleName} does not match module targetId ${k.targetId}`;
+  if (!T.startsWith(`${r.moduleName}.`)(k.targetId))
+    return `Theorem targetId ${k.targetId} does not belong to receipt module ${r.moduleName}`;
+  return A.some(r.claims, (c) => c.name === k.targetId && c.status === "proven")
     ? undefined
-    : `Receipt lacks a proven claim for theorem targetId ${key.targetId}`;
+    : `Receipt lacks a proven claim for theorem targetId ${k.targetId}`;
 };
 
 export const MerkleReceiptCacheEntry = S.Struct({
@@ -113,18 +93,17 @@ export const MerkleReceiptCacheEntry = S.Struct({
   S.makeFilter((e) =>
     e.entryHash !== computeMerkleCacheEntryHash(e.key, e.receipt)
       ? "entryHash mismatch"
-      : checkReceiptBindsKey(e.key, e.receipt)
+      : checkBind(e.key, e.receipt)
   )
 );
 export type MerkleReceiptCacheEntry = typeof MerkleReceiptCacheEntry.Type;
 
-const RawCacheEntryEnvelope = S.Struct({
+const RawEnv = S.Struct({
   schemaVersion: S.Literal(MERKLE_CACHE_ENTRY_SCHEMA_VERSION),
   key: S.Unknown,
   receipt: S.Unknown,
   entryHash: C.Sha256Digest,
 });
-
 export const MerkleCacheStoreErrorCode = S.Literals([
   "schema",
   "dag",
@@ -140,9 +119,10 @@ export class MerkleCacheStoreError extends S.TaggedError<
   code: MerkleCacheStoreErrorCode,
   message: S.String,
 }) {}
-
-const storeError = (code: MerkleCacheStoreErrorCode, message: string) =>
+const se = (code: MerkleCacheStoreErrorCode, message: string) =>
   MerkleCacheStoreError.make({ code, message });
+const sf = (code: MerkleCacheStoreErrorCode, message: string) =>
+  R.fail(se(code, message));
 
 export const MerkleCacheInvalidReason = S.Literals([
   "corrupt-json",
@@ -152,7 +132,6 @@ export const MerkleCacheInvalidReason = S.Literals([
   "unsafe-path",
 ]);
 export type MerkleCacheInvalidReason = typeof MerkleCacheInvalidReason.Type;
-
 export const MerkleCacheLookupResult = S.TaggedUnion({
   Hit: { entry: MerkleReceiptCacheEntry, entryPath: S.String },
   Miss: { cacheKey: C.Sha256Digest, entryPath: S.String },
@@ -163,7 +142,6 @@ export const MerkleCacheLookupResult = S.TaggedUnion({
   },
 });
 export type MerkleCacheLookupResult = typeof MerkleCacheLookupResult.Type;
-
 export const MerkleCacheVerifyResult = S.Struct({
   ok: S.Boolean,
   status: S.Literals(["hit", "miss", "tampered"]),
@@ -173,7 +151,6 @@ export const MerkleCacheVerifyResult = S.Struct({
   reason: S.NullOr(S.String),
 });
 export type MerkleCacheVerifyResult = typeof MerkleCacheVerifyResult.Type;
-
 export interface PutCachedReceiptInput {
   readonly cacheDir: string;
   readonly key: C.MerkleCacheKey;
@@ -187,7 +164,6 @@ export interface PutCachedReceiptResult {
 export type LookupCachedReceiptInput =
   | { readonly cacheDir: string; readonly key: C.MerkleCacheKey }
   | { readonly cacheDir: string; readonly cacheKey: string };
-
 export const CacheAction = S.Literals(["key", "put", "get", "verify"]);
 export type CacheAction = typeof CacheAction.Type;
 export const CacheReport = S.Struct({
@@ -205,523 +181,395 @@ export const CacheReport = S.Struct({
 });
 export type CacheReport = typeof CacheReport.Type;
 
-export const formatMerkleDagError = (err: C.MerkleDagError): string => {
-  if (err._tag === "DuplicateNode") return `Duplicate DAG node: ${err.nodeId}`;
-  if (err._tag === "MissingNode") return `Missing DAG node: ${err.nodeId}`;
-  if (err._tag === "CycleDetected")
-    return `Cycle detected in DAG: ${A.join(err.path, " -> ")}`;
-  return `Ill-formed string in DAG field: ${err.field}`;
+const mkRep = (
+  action: CacheAction,
+  patch: Partial<CacheReport>
+): CacheReport => ({
+  tool: "proofseam",
+  command: "cache",
+  action,
+  ok: false,
+  hit: null,
+  status: "ok",
+  cacheDir: null,
+  entryPath: null,
+  key: null,
+  entry: null,
+  reason: null,
+  ...patch,
+});
+const renderCache = (r: CacheReport) => {
+  const k = r.key?.cacheKey ?? "";
+  if (r.action === "key")
+    return `cache key: ${k} (closure ${r.key?.closureHash ?? ""})`;
+  if (r.action === "put") return `cache put: ${k} -> ${r.entryPath ?? ""}`;
+  if (r.status === "hit")
+    return `cache ${r.action}: HIT ${k} (${r.entry?.receipt.moduleName ?? ""})`;
+  if (r.status === "miss")
+    return `cache ${r.action}: MISS (${r.reason ?? "cache miss"})`;
+  return `cache ${r.action}: TAMPERED (${r.reason ?? "invalid cache entry"})`;
+};
+const mapErr = (e: MerkleCacheStoreError, asUsage: boolean) => {
+  if (e.code === "unsafe-path") return cf(asUsage ? "usage" : "io", e.message);
+  return cf(e.code, e.message);
 };
 
-export const decodeMerkleCacheKeyInput = (
-  input: unknown
-): Result.Result<MerkleCacheKeyInput, MerkleCacheStoreError> =>
-  Result.mapError(
-    S.decodeUnknownResult(MerkleCacheKeyInput)(input, STRICT),
-    (e) => storeError("schema", `Invalid Merkle DAG input: ${e.message}`)
-  );
-export const decodeMerkleCacheKey = (
-  input: unknown
-): Result.Result<C.MerkleCacheKey, MerkleCacheStoreError> =>
-  Result.mapError(S.decodeUnknownResult(C.MerkleCacheKey)(input, STRICT), (e) =>
-    storeError("schema", `Invalid MerkleCacheKey: ${e.message}`)
-  );
-export const decodeVerificationReceipt = (
-  input: unknown
-): Result.Result<C.VerificationReceipt, MerkleCacheStoreError> =>
-  Result.mapError(
-    S.decodeUnknownResult(C.VerificationReceipt)(input, STRICT),
-    (e) => storeError("schema", `Invalid VerificationReceipt: ${e.message}`)
-  );
-export const computeKey = (
-  input: MerkleCacheKeyInput
-): Result.Result<C.MerkleCacheKey, C.MerkleDagError> =>
-  C.computeMerkleCacheKey(input);
-
-const extractHex = (
-  cacheKey: string
-): Result.Result<readonly [C.Sha256Digest, string], MerkleCacheStoreError> => {
-  const hex = SHA256_HEX.exec(cacheKey)?.[1];
-  const digest = S.decodeResult(C.Sha256Digest)(cacheKey);
-  return hex === undefined || Result.isFailure(digest)
-    ? sf(
-        "unsafe-path",
-        `Invalid cacheKey digest (expected sha256:<64 hex>): ${cacheKey}`
-      )
-    : Result.succeed([digest.success, hex]);
+export const formatMerkleDagError = (e: C.MerkleDagError) => {
+  if (e._tag === "DuplicateNode") return `Duplicate DAG node: ${e.nodeId}`;
+  if (e._tag === "MissingNode") return `Missing DAG node: ${e.nodeId}`;
+  if (e._tag === "CycleDetected")
+    return `Cycle detected in DAG: ${A.join(e.path, " -> ")}`;
+  return `Ill-formed string in DAG field: ${e.field}`;
 };
-
-const validateCacheDirString = (
-  cacheDir: string
-): Result.Result<string, MerkleCacheStoreError> => {
-  if (!S.is(C.WellFormedString)(cacheDir) || Str.includes("\0")(cacheDir))
-    return sf("unsafe-path", `Invalid cache directory: ${cacheDir}`);
-  if (A.some(Str.split(/[\\/]/u)(cacheDir), (seg) => seg === ".."))
-    return sf(
-      "unsafe-path",
-      `Cache directory must not contain '..': ${cacheDir}`
+const decStore =
+  <X, I>(s: S.Codec<X, I>, label: string) =>
+  (v: unknown) =>
+    R.mapError(S.decodeUnknownResult(s)(v, Sh.STRICT), (e) =>
+      se("schema", `Invalid ${label}: ${e.message}`)
     );
-  if (path.isAbsolute(cacheDir)) return Result.succeed(path.resolve(cacheDir));
-  const real = Result.try({
-    try: () => fs.realpathSync("."),
-    catch: () => path.resolve("."),
-  });
-  const base = Result.isSuccess(real) ? real.success : path.resolve(".");
-  return Result.succeed(path.resolve(base, cacheDir));
-};
+export const decodeMerkleCacheKeyInput = decStore(
+  MerkleCacheKeyInput,
+  "Merkle DAG input"
+);
+export const decodeMerkleCacheKey = decStore(
+  C.MerkleCacheKey,
+  "MerkleCacheKey"
+);
+export const decodeVerificationReceipt = decStore(
+  C.VerificationReceipt,
+  "VerificationReceipt"
+);
+export const computeKey = (i: MerkleCacheKeyInput) =>
+  C.computeMerkleCacheKey(i);
 
-const checkDirectoryAncestors = (resolvedDir: string): string | undefined => {
-  const parsed = path.parse(resolvedDir);
-  const parts = A.filter(
-    Str.split(path.sep)(Str.slice(parsed.root.length)(resolvedDir)),
-    (p) => p !== ""
-  );
-  let at = parsed.root;
-  for (const part of parts) {
+const hexOf = (k: string) => {
+  const hex = HEX_RE.exec(k)?.[1];
+  const d = S.decodeResult(C.Sha256Digest)(k);
+  return hex === undefined || R.isFailure(d)
+    ? sf("unsafe-path", `Invalid cacheKey digest: ${k}`)
+    : R.succeed([d.success, hex] as const);
+};
+const statErr = (p: string, st: fs.Stats, wantDir: boolean) => {
+  const kind = wantDir ? "directory" : "entry";
+  if (st.isSymbolicLink()) return `Cache ${kind} must not be a symlink: ${p}`;
+  if (wantDir ? !st.isDirectory() : !st.isFile())
+    return `Cache ${kind} is not a ${wantDir ? "directory" : "regular file"}: ${p}`;
+  return undefined;
+};
+const ancErr = (dir: string) => {
+  const { root } = path.parse(dir);
+  let at = root;
+  for (const part of A.filter(
+    T.split(path.sep)(T.slice(root.length)(dir)),
+    (x) => x !== ""
+  )) {
     at = path.join(at, part);
     const st = lstat(at);
     if (st === undefined) break;
-    if (st.isSymbolicLink())
-      return `Cache directory must not traverse a symlink: ${at}`;
-    if (!st.isDirectory())
-      return `Cache directory path component is not a directory: ${at}`;
+    const err = statErr(at, st, true);
+    if (err !== undefined) return err;
   }
   return undefined;
 };
-
+const valDir = (dir: string) => {
+  if (!S.is(C.WellFormedString)(dir) || T.includes("\0")(dir))
+    return sf("unsafe-path", `Invalid cache directory: ${dir}`);
+  if (A.some(T.split(/[\\/]/u)(dir), (s) => s === ".."))
+    return sf("unsafe-path", `Cache directory must not contain '..': ${dir}`);
+  if (path.isAbsolute(dir)) return R.succeed(path.resolve(dir));
+  const real = tryFs(() => fs.realpathSync("."));
+  return R.succeed(
+    path.resolve(R.isSuccess(real) ? real.success : path.resolve("."), dir)
+  );
+};
 export const cacheEntryPath: {
   (
     cacheKey: string
-  ): (cacheDir: string) => Result.Result<string, MerkleCacheStoreError>;
-  (
-    cacheDir: string,
-    cacheKey: string
-  ): Result.Result<string, MerkleCacheStoreError>;
-} = dual(
-  2,
-  (
-    cacheDir: string,
-    cacheKey: string
-  ): Result.Result<string, MerkleCacheStoreError> =>
-    Result.flatMap(validateCacheDirString(cacheDir), (resolvedDir) =>
-      Result.flatMap(extractHex(cacheKey), ([, hex]) => {
-        const fileName = `${hex}.json`;
-        const entryPath = path.resolve(resolvedDir, fileName);
-        return path.dirname(entryPath) === resolvedDir &&
-          path.basename(entryPath) === fileName
-          ? Result.succeed(entryPath)
-          : sf(
-              "unsafe-path",
-              `Cache entry escapes cache directory: ${cacheKey}`
-            );
-      })
-    )
+  ): (cacheDir: string) => R.Result<string, MerkleCacheStoreError>;
+  (cacheDir: string, cacheKey: string): R.Result<string, MerkleCacheStoreError>;
+} = dual(2, (dir: string, key: string) =>
+  R.flatMap(valDir(dir), (rd) =>
+    R.flatMap(hexOf(key), ([, hex]) => {
+      const f = `${hex}.json`;
+      const p = path.resolve(rd, f);
+      return path.dirname(p) === rd && path.basename(p) === f
+        ? R.succeed(p)
+        : sf("unsafe-path", `Cache entry escapes dir: ${key}`);
+    })
+  )
 );
-
-const checkKeyMatchesExpected = (
-  actual: C.MerkleCacheKey,
-  expected: C.MerkleCacheKey
-): string | undefined => {
-  const fields: ReadonlyArray<readonly [string, string, string]> = [
-    ["cacheKey", actual.cacheKey, expected.cacheKey],
-    ["closureHash", actual.closureHash, expected.closureHash],
-    ["targetId", actual.targetId, expected.targetId],
-    ["targetKind", actual.targetKind, expected.targetKind],
-    ["toolchain", actual.pin.toolchain, expected.pin.toolchain],
-    ["backend", actual.pin.backend, expected.pin.backend],
-    ["kernelVersion", actual.pin.kernelVersion, expected.pin.kernelVersion],
-  ];
-  for (const [field, a, b] of fields)
-    if (a !== b) return `${field} mismatch: stored ${a} != expected ${b}`;
+const keyDiff = (a: C.MerkleCacheKey, b: C.MerkleCacheKey) => {
+  for (const [f, x, y] of [
+    ["cacheKey", a.cacheKey, b.cacheKey],
+    ["closureHash", a.closureHash, b.closureHash],
+    ["targetId", a.targetId, b.targetId],
+    ["targetKind", a.targetKind, b.targetKind],
+    ["toolchain", a.pin.toolchain, b.pin.toolchain],
+    ["backend", a.pin.backend, b.pin.backend],
+    ["kernelVersion", a.pin.kernelVersion, b.pin.kernelVersion],
+  ] as const)
+    if (x !== y) return `${f} mismatch: ${x} != ${y}`;
   return undefined;
 };
-
-const encodeEntry = S.encodeSync(S.fromJsonString(MerkleReceiptCacheEntry));
-const writeAllSync = (fd: number, buf: Buffer): void => {
-  for (let offset = 0; offset < buf.length;)
-    offset += fs.writeSync(fd, buf, offset, buf.length - offset);
-};
-const errnoCode = (cause: unknown): string | undefined =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  typeof cause.code === "string"
-    ? cause.code
-    : undefined;
-
-type ReadResult =
+const encEntry = S.encodeSync(S.fromJsonString(MerkleReceiptCacheEntry));
+type ReadRes =
   | { readonly _tag: "Ok"; readonly text: string }
   | { readonly _tag: "Missing" }
   | { readonly _tag: "Unsafe"; readonly message: string };
-
-const readNoFollow = (
-  entryPath: string
-): Result.Result<ReadResult, MerkleCacheStoreError> => {
+const readNoFollow = (p: string): R.Result<ReadRes, MerkleCacheStoreError> => {
   let fd: number | undefined;
-  const raw = Result.try({
-    try: () => {
-      const opened = fs.openSync(
-        entryPath,
-        fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW
-      );
-      fd = opened;
-      if (!fs.fstatSync(opened).isFile())
-        return {
+  const raw = tryFs(() => {
+    fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    return fs.fstatSync(fd).isFile()
+      ? { _tag: "Ok" as const, text: fs.readFileSync(fd, "utf8") }
+      : {
           _tag: "Unsafe" as const,
-          message: `Cache entry is not a regular file: ${entryPath}`,
+          message: `Cache entry is not a regular file: ${p}`,
         };
-      return { _tag: "Ok" as const, text: fs.readFileSync(opened, "utf8") };
-    },
-    catch: (cause) => cause,
   });
   if (fd !== undefined) closeFd(fd);
-  if (Result.isSuccess(raw)) return Result.succeed(raw.success);
-  const code = errnoCode(raw.failure);
-  if (code === "ENOENT") return Result.succeed({ _tag: "Missing" });
-  if (code === "ELOOP" || code === "EISDIR")
-    return Result.succeed({
+  if (R.isSuccess(raw)) return R.succeed(raw.success);
+  const c = errno(raw.failure);
+  if (c === "ENOENT") return R.succeed({ _tag: "Missing" });
+  if (c === "ELOOP" || c === "EISDIR")
+    return R.succeed({
       _tag: "Unsafe",
-      message: `Cache entry ${code === "ELOOP" ? "must not be a symlink" : "is not a regular file"}: ${entryPath}`,
+      message: `Cache entry ${c === "ELOOP" ? "must not be a symlink" : "is not a regular file"}: ${p}`,
     });
-  return sf(
-    "io",
-    `Failed to read cache entry ${entryPath}: ${causeMsg(raw.failure)}`
-  );
+  return sf("io", `Failed to read ${p}: ${Sh.causeMsg(raw.failure)}`);
 };
-
-const publishImmutable = (
-  dir: string,
-  targetPath: string,
-  hex: string,
-  content: string
-): Result.Result<"created" | "exists", MerkleCacheStoreError> => {
-  const tmpPath = path.join(
+const publish = (dir: string, target: string, hex: string, body: string) => {
+  const tmp = path.join(
     dir,
-    `.${hex}.${String(process.pid)}.${randomBytes(8).toString("hex")}.tmp`
+    `.${hex}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`
   );
   let fd: number | undefined;
-  const cleanup = () => {
-    const current = fd;
-    if (current !== undefined) closeFd(current);
-    Result.try({
-      try: () => fs.rmSync(tmpPath, { force: true }),
-      catch: () => undefined,
-    });
+  const drop = () => {
+    if (fd !== undefined) closeFd(fd);
+    fd = undefined;
+    tryFs(() => fs.rmSync(tmp, { force: true }));
   };
-  const written = Result.try({
-    try: () => {
-      const opened = fs.openSync(
-        tmpPath,
-        fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
-        0o600
-      );
-      fd = opened;
-      writeAllSync(opened, Buffer.from(content, "utf8"));
-      fs.fsyncSync(opened);
-      fs.closeSync(opened);
-      fd = undefined;
-    },
-    catch: (cause) => cause,
-  });
-  if (Result.isFailure(written)) {
-    cleanup();
-    return sf(
-      "io",
-      `Failed to write cache entry ${targetPath}: ${causeMsg(written.failure)}`
+  const w = tryFs(() => {
+    fd = fs.openSync(
+      tmp,
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
+      0o600
     );
-  }
-  const linked = Result.try({
-    try: () => {
-      fs.linkSync(tmpPath, targetPath);
-      return "created" as const;
-    },
-    catch: (cause) => cause,
+    const buf = Buffer.from(body, "utf8");
+    for (let o = 0; o < buf.length;)
+      o += fs.writeSync(fd, buf, o, buf.length - o);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
   });
-  cleanup();
-  if (Result.isSuccess(linked)) return Result.succeed(linked.success);
-  return errnoCode(linked.failure) === "EEXIST"
-    ? Result.succeed("exists")
-    : sf(
-        "io",
-        `Failed to publish cache entry ${targetPath}: ${causeMsg(linked.failure)}`
-      );
+  if (R.isFailure(w)) {
+    drop();
+    return sf("io", `Failed to write ${target}: ${Sh.causeMsg(w.failure)}`);
+  }
+  const ln = tryFs(() => (fs.linkSync(tmp, target), "created" as const));
+  drop();
+  if (R.isSuccess(ln)) return R.succeed(ln.success);
+  if (errno(ln.failure) === "EEXIST") return R.succeed("exists" as const);
+  return sf("io", `Failed to publish ${target}: ${Sh.causeMsg(ln.failure)}`);
 };
-
-const reconcileExisting = (
+const reconcile = (
   cacheDir: string,
   key: C.MerkleCacheKey,
   entry: MerkleReceiptCacheEntry,
   entryPath: string
-): Result.Result<PutCachedReceiptResult, MerkleCacheStoreError> => {
-  const existing = getCachedReceipt({ cacheDir, key });
-  if (Result.isFailure(existing)) return Result.fail(existing.failure);
-  const found = existing.success;
-  if (found._tag === "Hit" && found.entry.entryHash === entry.entryHash)
-    return Result.succeed({
-      entry: found.entry,
-      entryPath,
-      alreadyCached: true,
-    });
-  if (found._tag === "Hit")
+): R.Result<PutCachedReceiptResult, MerkleCacheStoreError> => {
+  const ex = getCachedReceipt({ cacheDir, key });
+  if (R.isFailure(ex)) return R.fail(ex.failure);
+  const f = ex.success;
+  if (f._tag === "Hit")
+    return f.entry.entryHash === entry.entryHash
+      ? R.succeed({ entry: f.entry, entryPath, alreadyCached: true })
+      : sf("conflict", `Immutable entry conflict for ${key.cacheKey}`);
+  if (f._tag === "Invalid")
     return sf(
-      "conflict",
-      `Immutable cache entry already exists for ${key.cacheKey} with different entryHash ${found.entry.entryHash} != ${entry.entryHash}`
+      f.reason === "unsafe-path" ? "unsafe-path" : "conflict",
+      `Invalid existing entry at ${entryPath}: ${f.reason}: ${f.message}`
     );
-  if (found._tag === "Invalid")
-    return sf(
-      found.reason === "unsafe-path" ? "unsafe-path" : "conflict",
-      `Refusing to overwrite invalid existing cache entry at ${entryPath}: ${found.reason}: ${found.message}`
-    );
-  return sf(
-    "conflict",
-    `Cache entry disappeared during immutable reconciliation: ${entryPath}`
-  );
+  return sf("conflict", `Cache entry disappeared: ${entryPath}`);
 };
-
 export const putCachedReceipt = (
   input: PutCachedReceiptInput
-): Result.Result<PutCachedReceiptResult, MerkleCacheStoreError> => {
-  const keyRes = decodeMerkleCacheKey(input.key);
-  if (Result.isFailure(keyRes)) return Result.fail(keyRes.failure);
-  const receiptRes = decodeVerificationReceipt(input.receipt);
-  if (Result.isFailure(receiptRes)) return Result.fail(receiptRes.failure);
-  const key = keyRes.success;
-  const receipt = receiptRes.success;
-  const bindErr = checkReceiptBindsKey(key, receipt);
-  if (bindErr !== undefined) return sf("schema", bindErr);
-  const decoded = S.decodeResult(MerkleReceiptCacheEntry)(
-    {
-      schemaVersion: MERKLE_CACHE_ENTRY_SCHEMA_VERSION,
-      key,
-      receipt,
-      entryHash: computeMerkleCacheEntryHash(key, receipt),
-    },
-    STRICT
-  );
-  if (Result.isFailure(decoded))
-    return sf("schema", `Invalid cache entry: ${decoded.failure.message}`);
-  const entry = decoded.success;
-  const pathRes = cacheEntryPath(input.cacheDir, key.cacheKey);
-  if (Result.isFailure(pathRes)) return Result.fail(pathRes.failure);
-  const hexRes = extractHex(key.cacheKey);
-  if (Result.isFailure(hexRes)) return Result.fail(hexRes.failure);
-  const entryPath = pathRes.success;
-  const resolvedDir = path.dirname(entryPath);
-  const before = checkDirectoryAncestors(resolvedDir);
-  if (before !== undefined) return sf("unsafe-path", before);
-  if (lstat(resolvedDir) === undefined) {
-    const made = Result.try({
-      try: () => fs.mkdirSync(resolvedDir, { recursive: true }),
-      catch: (cause) => cause,
-    });
-    if (Result.isFailure(made))
-      return sf(
-        "io",
-        `Failed to create cache directory ${resolvedDir}: ${causeMsg(made.failure)}`
-      );
+): R.Result<PutCachedReceiptResult, MerkleCacheStoreError> => {
+  const k = decodeMerkleCacheKey(input.key);
+  if (R.isFailure(k)) return R.fail(k.failure);
+  const r = decodeVerificationReceipt(input.receipt);
+  if (R.isFailure(r)) return R.fail(r.failure);
+  const bind = checkBind(k.success, r.success);
+  if (bind !== undefined) return sf("schema", bind);
+  const entry: MerkleReceiptCacheEntry = {
+    schemaVersion: MERKLE_CACHE_ENTRY_SCHEMA_VERSION,
+    key: k.success,
+    receipt: r.success,
+    entryHash: computeMerkleCacheEntryHash(k.success, r.success),
+  };
+  const p = cacheEntryPath(input.cacheDir, k.success.cacheKey);
+  if (R.isFailure(p)) return R.fail(p.failure);
+  const hex = hexOf(k.success.cacheKey);
+  if (R.isFailure(hex)) return R.fail(hex.failure);
+  const dir = path.dirname(p.success);
+  const a1 = ancErr(dir);
+  if (a1 !== undefined) return sf("unsafe-path", a1);
+  if (lstat(dir) === undefined) {
+    const mk = tryFs(() => fs.mkdirSync(dir, { recursive: true }));
+    if (R.isFailure(mk))
+      return sf("io", `Failed to create ${dir}: ${Sh.causeMsg(mk.failure)}`);
   }
-  const after = checkDirectoryAncestors(resolvedDir);
-  if (after !== undefined) return sf("unsafe-path", after);
-  const dirStat = lstat(resolvedDir);
-  if (
-    dirStat === undefined ||
-    dirStat.isSymbolicLink() ||
-    !dirStat.isDirectory()
-  )
-    return sf(
-      "unsafe-path",
-      `Cache directory is unsafe after creation: ${resolvedDir}`
-    );
-  const existing = lstat(entryPath);
-  if (existing !== undefined) {
-    if (existing.isSymbolicLink())
-      return sf(
-        "unsafe-path",
-        `Cache entry must not be a symlink: ${entryPath}`
-      );
-    if (!existing.isFile())
-      return sf(
-        "unsafe-path",
-        `Cache entry is not a regular file: ${entryPath}`
-      );
-    return reconcileExisting(input.cacheDir, key, entry, entryPath);
+  const a2 = ancErr(dir);
+  if (a2 !== undefined) return sf("unsafe-path", a2);
+  const dSt = lstat(dir);
+  if (dSt === undefined || statErr(dir, dSt, true) !== undefined)
+    return sf("unsafe-path", `Unsafe cache dir: ${dir}`);
+  const ex = lstat(p.success);
+  if (ex !== undefined) {
+    const bad = statErr(p.success, ex, false);
+    return bad !== undefined
+      ? sf("unsafe-path", bad)
+      : reconcile(input.cacheDir, k.success, entry, p.success);
   }
-  const published = publishImmutable(
-    resolvedDir,
-    entryPath,
-    hexRes.success[1],
-    encodeEntry(entry)
-  );
-  if (Result.isFailure(published)) return Result.fail(published.failure);
-  return published.success === "exists"
-    ? reconcileExisting(input.cacheDir, key, entry, entryPath)
-    : Result.succeed({ entry, entryPath, alreadyCached: false });
+  const pub = publish(dir, p.success, hex.success[1], encEntry(entry));
+  if (R.isFailure(pub)) return R.fail(pub.failure);
+  return pub.success === "exists"
+    ? reconcile(input.cacheDir, k.success, entry, p.success)
+    : R.succeed({ entry, entryPath: p.success, alreadyCached: false });
 };
 
-const invalid = (
-  reason: MerkleCacheInvalidReason,
-  message: string,
-  entryPath: string
-): MerkleCacheLookupResult => ({ _tag: "Invalid", reason, message, entryPath });
-
-const resolveLookupTarget = (
-  input: LookupCachedReceiptInput
-): Result.Result<
+const targetOf = (
+  i: LookupCachedReceiptInput
+): R.Result<
   readonly [C.Sha256Digest, C.MerkleCacheKey | undefined, string],
   MerkleCacheStoreError
 > => {
-  if ("key" in input) {
-    const keyRes = decodeMerkleCacheKey(input.key);
-    if (Result.isFailure(keyRes)) return Result.fail(keyRes.failure);
-    const pathRes = cacheEntryPath(input.cacheDir, keyRes.success.cacheKey);
-    if (Result.isFailure(pathRes)) return Result.fail(pathRes.failure);
-    return Result.succeed([
-      keyRes.success.cacheKey,
-      keyRes.success,
-      pathRes.success,
-    ]);
+  if ("key" in i) {
+    const k = decodeMerkleCacheKey(i.key);
+    if (R.isFailure(k)) return R.fail(k.failure);
+    return R.map(
+      cacheEntryPath(i.cacheDir, k.success.cacheKey),
+      (p) => [k.success.cacheKey, k.success, p] as const
+    );
   }
-  const hexRes = extractHex(input.cacheKey);
-  if (Result.isFailure(hexRes)) return Result.fail(hexRes.failure);
-  const pathRes = cacheEntryPath(input.cacheDir, input.cacheKey);
-  if (Result.isFailure(pathRes)) return Result.fail(pathRes.failure);
-  return Result.succeed([hexRes.success[0], undefined, pathRes.success]);
+  const h = hexOf(i.cacheKey);
+  if (R.isFailure(h)) return R.fail(h.failure);
+  return R.map(
+    cacheEntryPath(i.cacheDir, i.cacheKey),
+    (p) => [h.success[0], undefined, p] as const
+  );
 };
-
-export const getCachedReceipt = (
-  input: LookupCachedReceiptInput
-): Result.Result<MerkleCacheLookupResult, MerkleCacheStoreError> => {
-  const targetRes = resolveLookupTarget(input);
-  if (Result.isFailure(targetRes)) return Result.fail(targetRes.failure);
-  const [cacheKey, expectedKey, entryPath] = targetRes.success;
+const validateEntry = (
+  text: string,
+  cacheKey: C.Sha256Digest,
+  expected: C.MerkleCacheKey | undefined,
+  entryPath: string
+): MerkleCacheLookupResult => {
   const bad = (
     reason: MerkleCacheInvalidReason,
     message: string
-  ): Result.Result<MerkleCacheLookupResult, MerkleCacheStoreError> =>
-    Result.succeed(invalid(reason, message, entryPath));
-  const miss = (): Result.Result<
-    MerkleCacheLookupResult,
-    MerkleCacheStoreError
-  > => Result.succeed({ _tag: "Miss", cacheKey, entryPath });
-  const resolvedDir = path.dirname(entryPath);
-  const ancestorErr = checkDirectoryAncestors(resolvedDir);
-  if (ancestorErr !== undefined) return bad("unsafe-path", ancestorErr);
-  const dirStat = lstat(resolvedDir);
-  if (dirStat === undefined) return miss();
-  if (dirStat.isSymbolicLink())
-    return bad(
-      "unsafe-path",
-      `Cache directory must not be a symlink: ${resolvedDir}`
-    );
-  if (!dirStat.isDirectory())
-    return bad(
-      "unsafe-path",
-      `Cache directory is not a directory: ${resolvedDir}`
-    );
-  const fileStat = lstat(entryPath);
-  if (fileStat === undefined) return miss();
-  if (fileStat.isSymbolicLink())
-    return bad(
-      "unsafe-path",
-      `Cache entry must not be a symlink: ${entryPath}`
-    );
-  if (!fileStat.isFile())
-    return bad(
-      "unsafe-path",
-      `Cache entry is not a regular file: ${entryPath}`
-    );
-  const readRes = readNoFollow(entryPath);
-  if (Result.isFailure(readRes)) return Result.fail(readRes.failure);
-  if (readRes.success._tag === "Missing") return miss();
-  if (readRes.success._tag === "Unsafe")
-    return bad("unsafe-path", readRes.success.message);
-  const parsed = decodeJsonUnknown(readRes.success.text);
-  if (Result.isFailure(parsed))
+  ): MerkleCacheLookupResult => ({
+    _tag: "Invalid",
+    reason,
+    message,
+    entryPath,
+  });
+  const parsed = Sh.decJson(text);
+  if (R.isFailure(parsed))
     return bad(
       "corrupt-json",
       `Corrupted cache JSON: ${parsed.failure.message}`
     );
-  const envelope = S.decodeUnknownResult(RawCacheEntryEnvelope)(
-    parsed.success,
-    STRICT
+  const env = S.decodeUnknownResult(RawEnv)(parsed.success, Sh.STRICT);
+  if (R.isFailure(env)) return bad("invalid-entry", env.failure.message);
+  const k = S.decodeUnknownResult(C.MerkleCacheKey)(env.success.key, Sh.STRICT);
+  if (R.isFailure(k)) return bad("key-mismatch", k.failure.message);
+  if (k.success.cacheKey !== cacheKey)
+    return bad("key-mismatch", `Cached ${k.success.cacheKey} != ${cacheKey}`);
+  const diff =
+    expected === undefined ? undefined : keyDiff(k.success, expected);
+  if (diff !== undefined) return bad("key-mismatch", diff);
+  const rec = S.decodeUnknownResult(C.VerificationReceipt)(
+    env.success.receipt,
+    Sh.STRICT
   );
-  if (Result.isFailure(envelope))
-    return bad(
-      "invalid-entry",
-      `Invalid cache entry envelope: ${envelope.failure.message}`
-    );
-  const keyRes = S.decodeUnknownResult(C.MerkleCacheKey)(
-    envelope.success.key,
-    STRICT
-  );
-  if (Result.isFailure(keyRes))
-    return bad(
-      "key-mismatch",
-      `Invalid or mismatched cached key: ${keyRes.failure.message}`
-    );
-  if (keyRes.success.cacheKey !== cacheKey)
-    return bad(
-      "key-mismatch",
-      `Cached cacheKey ${keyRes.success.cacheKey} does not match requested ${cacheKey}`
-    );
-  if (expectedKey !== undefined) {
-    const mismatch = checkKeyMatchesExpected(keyRes.success, expectedKey);
-    if (mismatch !== undefined) return bad("key-mismatch", mismatch);
-  }
-  const receiptRes = S.decodeUnknownResult(C.VerificationReceipt)(
-    envelope.success.receipt,
-    STRICT
-  );
-  if (Result.isFailure(receiptRes))
-    return bad(
-      "invalid-entry",
-      `Invalid cached VerificationReceipt: ${receiptRes.failure.message}`
-    );
-  const bindErr = checkReceiptBindsKey(keyRes.success, receiptRes.success);
-  if (bindErr !== undefined) return bad("key-mismatch", bindErr);
-  const expectedHash = computeMerkleCacheEntryHash(
-    keyRes.success,
-    receiptRes.success
-  );
-  if (envelope.success.entryHash !== expectedHash)
+  if (R.isFailure(rec)) return bad("invalid-entry", rec.failure.message);
+  const bind = checkBind(k.success, rec.success);
+  if (bind !== undefined) return bad("key-mismatch", bind);
+  const hash = computeMerkleCacheEntryHash(k.success, rec.success);
+  if (env.success.entryHash !== hash)
     return bad(
       "entry-hash-mismatch",
-      `Cached entryHash ${envelope.success.entryHash} != expected ${expectedHash}`
+      `entryHash ${env.success.entryHash} != ${hash}`
     );
-  const finalEntry = S.decodeUnknownResult(MerkleReceiptCacheEntry)(
-    parsed.success,
-    STRICT
-  );
-  if (Result.isFailure(finalEntry))
-    return bad(
-      "invalid-entry",
-      `Invalid cache entry: ${finalEntry.failure.message}`
-    );
-  return Result.succeed({ _tag: "Hit", entry: finalEntry.success, entryPath });
+  return {
+    _tag: "Hit",
+    entry: {
+      schemaVersion: MERKLE_CACHE_ENTRY_SCHEMA_VERSION,
+      key: k.success,
+      receipt: rec.success,
+      entryHash: hash,
+    },
+    entryPath,
+  };
 };
-
+export const getCachedReceipt = (
+  input: LookupCachedReceiptInput
+): R.Result<MerkleCacheLookupResult, MerkleCacheStoreError> => {
+  const t = targetOf(input);
+  if (R.isFailure(t)) return R.fail(t.failure);
+  const [cacheKey, expected, entryPath] = t.success;
+  const bad = (reason: MerkleCacheInvalidReason, message: string) =>
+    R.succeed<MerkleCacheLookupResult>({
+      _tag: "Invalid",
+      reason,
+      message,
+      entryPath,
+    });
+  const miss = () =>
+    R.succeed<MerkleCacheLookupResult>({ _tag: "Miss", cacheKey, entryPath });
+  const dir = path.dirname(entryPath);
+  const anc = ancErr(dir);
+  if (anc !== undefined) return bad("unsafe-path", anc);
+  const dSt = lstat(dir);
+  if (dSt === undefined) return miss();
+  const dErr = statErr(dir, dSt, true);
+  if (dErr !== undefined) return bad("unsafe-path", dErr);
+  const fSt = lstat(entryPath);
+  if (fSt === undefined) return miss();
+  const fErr = statErr(entryPath, fSt, false);
+  if (fErr !== undefined) return bad("unsafe-path", fErr);
+  const raw = readNoFollow(entryPath);
+  if (R.isFailure(raw)) return R.fail(raw.failure);
+  if (raw.success._tag === "Missing") return miss();
+  if (raw.success._tag === "Unsafe")
+    return bad("unsafe-path", raw.success.message);
+  return R.succeed(
+    validateEntry(raw.success.text, cacheKey, expected, entryPath)
+  );
+};
 export const verifyCachedReceipt = (
   input: LookupCachedReceiptInput
-): Result.Result<MerkleCacheVerifyResult, MerkleCacheStoreError> => {
-  const targetRes = resolveLookupTarget(input);
-  if (Result.isFailure(targetRes)) return Result.fail(targetRes.failure);
-  const [cacheKey] = targetRes.success;
-  return Result.map(getCachedReceipt(input), (lookup) => {
-    if (lookup._tag === "Hit")
+): R.Result<MerkleCacheVerifyResult, MerkleCacheStoreError> => {
+  const t = targetOf(input);
+  if (R.isFailure(t)) return R.fail(t.failure);
+  const [cacheKey] = t.success;
+  return R.map(getCachedReceipt(input), (r) => {
+    if (r._tag === "Hit")
       return {
         ok: true,
         status: "hit",
-        cacheKey: lookup.entry.key.cacheKey,
-        entryPath: lookup.entryPath,
-        entry: lookup.entry,
+        cacheKey: r.entry.key.cacheKey,
+        entryPath: r.entryPath,
+        entry: r.entry,
         reason: null,
       };
-    if (lookup._tag === "Miss")
+    if (r._tag === "Miss")
       return {
         ok: false,
         status: "miss",
-        cacheKey: lookup.cacheKey,
-        entryPath: lookup.entryPath,
+        cacheKey: r.cacheKey,
+        entryPath: r.entryPath,
         entry: null,
         reason: "cache miss",
       };
@@ -729,272 +577,169 @@ export const verifyCachedReceipt = (
       ok: false,
       status: "tampered",
       cacheKey,
-      entryPath: lookup.entryPath,
+      entryPath: r.entryPath,
       entry: null,
-      reason: `${lookup.reason}: ${lookup.message}`,
+      reason: `${r.reason}: ${r.message}`,
     };
   });
 };
 
 const encCache = S.encodeEffect(S.fromJsonString(CacheReport));
-
 const finishCache = (
-  report: CacheReport,
+  rep: CacheReport,
   json: boolean,
   exitCode: number
-): E.Effect<CliResult, ProofseamCliError> =>
+): E.Effect<CliResult, Sh.ProofseamCliError> =>
   json
-    ? encCache(report).pipe(
+    ? encCache(rep).pipe(
         E.mapBoth({
-          onFailure: (e) => fail("encode", String(e)),
-          onSuccess: (output) => ({ output, exitCode, cache: report }),
+          onFailure: (e) => cf("encode", String(e)),
+          onSuccess: (output) => ({ output, exitCode, cache: rep }),
         })
       )
-    : E.succeed({ output: renderCache(report), exitCode, cache: report });
-
-const readJsonInput = E.fnUntraced(function* (
+    : E.succeed({ output: renderCache(rep), exitCode, cache: rep });
+const readJsonIn = E.fnUntraced(function* (
   input: string | undefined,
   allowStdin: boolean
 ) {
   if (!allowStdin && (input === undefined || input === "-"))
-    return yield* fail("usage", "Input file path is required");
-  const raw = yield* readGateInput(input);
-  if (Result.isFailure(raw)) return yield* fail("io", raw.failure);
-  const parsed = decJson(raw.success);
-  if (Result.isFailure(parsed))
-    return yield* fail("schema", `Invalid JSON: ${parsed.failure.message}`);
-  return parsed.success;
+    return yield* cf("usage", "Input file path is required");
+  const raw = yield* Sh.readGateInput(input);
+  if (R.isFailure(raw)) return yield* cf("io", raw.failure);
+  const p = Sh.decJson(raw.success);
+  if (R.isFailure(p))
+    return yield* cf("schema", `Invalid JSON: ${p.failure.message}`);
+  return p.success;
 });
-
-const readKeyFromDagFile = E.fnUntraced(function* (
+const readKeyDag = E.fnUntraced(function* (
   input: string | undefined,
   allowStdin: boolean
 ) {
-  const raw = yield* readJsonInput(input, allowStdin);
-  const decoded = decodeMerkleCacheKeyInput(raw);
-  if (Result.isFailure(decoded))
-    return yield* fail("schema", decoded.failure.message);
-  const computed = computeKey(decoded.success);
-  if (Result.isFailure(computed))
-    return yield* fail("dag", formatMerkleDagError(computed.failure));
-  return computed.success;
+  const raw = yield* readJsonIn(input, allowStdin);
+  const dec = decodeMerkleCacheKeyInput(raw);
+  if (R.isFailure(dec)) return yield* cf("schema", dec.failure.message);
+  const key = computeKey(dec.success);
+  if (R.isFailure(key))
+    return yield* cf("dag", formatMerkleDagError(key.failure));
+  return key.success;
 });
-
-const readKeyFromKeyFile = E.fnUntraced(function* (filePath: string) {
-  const json = yield* readJsonInput(filePath, false);
+const readKeyFile = E.fnUntraced(function* (filePath: string) {
+  const json = yield* readJsonIn(filePath, false);
   if (
-    isRec(json) &&
+    Sh.isRec(json) &&
     json["tool"] === "proofseam" &&
     json["command"] === "cache" &&
     json["action"] === "key"
   ) {
-    const report = S.decodeUnknownResult(CacheReport)(json, STRICT);
-    if (Result.isFailure(report) || report.success.key === null)
-      return yield* fail(
+    const rep = S.decodeUnknownResult(CacheReport)(json, Sh.STRICT);
+    if (R.isFailure(rep) || rep.success.key === null)
+      return yield* cf(
         "schema",
-        `Invalid cache key report: ${Result.isFailure(report) ? report.failure.message : "missing key"}`
+        `Invalid cache key report: ${R.isFailure(rep) ? rep.failure.message : "missing key"}`
       );
-    return report.success.key;
+    return rep.success.key;
   }
-  const decoded = decodeMerkleCacheKey(json);
-  if (Result.isFailure(decoded))
-    return yield* fail("schema", decoded.failure.message);
-  return decoded.success;
+  const dec = decodeMerkleCacheKey(json);
+  if (R.isFailure(dec)) return yield* cf("schema", dec.failure.message);
+  return dec.success;
 });
-
-const resolveCacheLookup = E.fnUntraced(function* (
-  cacheDir: string,
-  keyFlag: Option.Option<string>,
-  dagFlag: Option.Option<string>,
-  cacheKeyFlag: Option.Option<string>
-) {
-  const keyFile = Option.getOrUndefined(keyFlag);
-  const dagFile = Option.getOrUndefined(dagFlag);
-  const cacheKey = Option.getOrUndefined(cacheKeyFlag);
-  if (
-    (keyFile === undefined ? 0 : 1) +
-      (dagFile === undefined ? 0 : 1) +
-      (cacheKey === undefined ? 0 : 1) !==
-    1
-  )
-    return yield* fail(
-      "usage",
-      `Specify exactly one of --key, --dag, or --cache-key\n${CACHE_USAGE}`
-    );
-  if (keyFile !== undefined) {
-    const key = yield* readKeyFromKeyFile(keyFile);
-    return {
-      lookup: { cacheDir, key } satisfies LookupCachedReceiptInput,
-      key,
-    };
-  }
-  if (dagFile !== undefined) {
-    const key = yield* readKeyFromDagFile(dagFile, false);
-    return {
-      lookup: { cacheDir, key } satisfies LookupCachedReceiptInput,
-      key,
-    };
-  }
-  return {
-    lookup: {
-      cacheDir,
-      cacheKey: cacheKey ?? "",
-    } satisfies LookupCachedReceiptInput,
-    key: null,
-  };
-});
-
 export const executeCache = (cfg: {
-  readonly action: Option.Option<string>;
-  readonly inputArg: Option.Option<string>;
-  readonly inputFlag: Option.Option<string>;
-  readonly key: Option.Option<string>;
-  readonly dag: Option.Option<string>;
-  readonly cacheKey: Option.Option<string>;
-  readonly receipt: Option.Option<string>;
-  readonly cacheDir: Option.Option<string>;
+  readonly action: O.Option<string>;
+  readonly inputArg: O.Option<string>;
+  readonly inputFlag: O.Option<string>;
+  readonly key: O.Option<string>;
+  readonly dag: O.Option<string>;
+  readonly cacheKey: O.Option<string>;
+  readonly receipt: O.Option<string>;
+  readonly cacheDir: O.Option<string>;
   readonly json: boolean;
 }) =>
   E.gen(function* () {
-    const g = Option.getOrUndefined;
-    const decodedAction = S.decodeUnknownResult(CacheAction)(g(cfg.action));
-    const usage = (message: string) => fail("usage", message);
-    if (Result.isFailure(decodedAction))
-      return yield* usage(
-        `cache needs a subcommand (key|put|get|verify)\n${CACHE_USAGE}`
-      );
-    const action = decodedAction.success;
-    const inputFlag = g(cfg.inputFlag);
-    const inputPos = g(cfg.inputArg);
-    const keyFile = g(cfg.key);
-    const dagFile = g(cfg.dag);
-    const cacheKey = g(cfg.cacheKey);
-    const receiptFile = g(cfg.receipt);
-    const cacheDirFlag = g(cfg.cacheDir);
-    const finish = (
-      a: CacheAction,
-      patch: Partial<CacheReport>,
-      code: number
-    ) => finishCache(cacheReport({ action: a, patch }), cfg.json, code);
+    const g = O.getOrUndefined;
+    const u = (m: string) => cf("usage", `${m}\n${CACHE_USAGE}`);
+    const decAct = S.decodeUnknownResult(CacheAction)(g(cfg.action));
+    if (R.isFailure(decAct))
+      return yield* u("cache needs a subcommand (key|put|get|verify)");
+    const action = decAct.success;
+    const [inFlag, inPos, keyFile, dagFile, cacheKey, recFile, dirFlag] = [
+      g(cfg.inputFlag),
+      g(cfg.inputArg),
+      g(cfg.key),
+      g(cfg.dag),
+      g(cfg.cacheKey),
+      g(cfg.receipt),
+      g(cfg.cacheDir),
+    ];
+    const done = (a: CacheAction, patch: Partial<CacheReport>, code: number) =>
+      finishCache(mkRep(a, patch), cfg.json, code);
     if (action === "key") {
       if (
-        keyFile !== undefined ||
-        dagFile !== undefined ||
-        cacheKey !== undefined ||
-        receiptFile !== undefined ||
-        cacheDirFlag !== undefined
+        A.some(
+          [keyFile, dagFile, cacheKey, recFile, dirFlag],
+          (v) => v !== undefined
+        )
       )
-        return yield* usage(`Unexpected flag for cache key\n${CACHE_USAGE}`);
-      if (inputFlag !== undefined && inputPos !== undefined)
-        return yield* usage("Use either INPUT or --input, not both");
-      const key = yield* readKeyFromDagFile(inputFlag ?? inputPos, true);
-      return yield* finish("key", { ok: true, key }, 0);
+        return yield* u("Unexpected flag for cache key");
+      if (inFlag !== undefined && inPos !== undefined)
+        return yield* cf("usage", "Use either INPUT or --input, not both");
+      const key = yield* readKeyDag(inFlag ?? inPos, true);
+      return yield* done("key", { ok: true, key }, 0);
     }
-    if (inputPos !== undefined || inputFlag !== undefined)
-      return yield* usage(
-        `Unexpected input argument for cache ${action}\n${CACHE_USAGE}`
-      );
-    const cacheDir = cacheDirFlag ?? DEFAULT_MERKLE_CACHE_DIR;
+    if (inPos !== undefined || inFlag !== undefined)
+      return yield* u(`Unexpected input argument for cache ${action}`);
+    const cacheDir = dirFlag ?? DEFAULT_MERKLE_CACHE_DIR;
     if (action === "put") {
       if (cacheKey !== undefined)
-        return yield* usage(
-          `cache put does not accept --cache-key\n${CACHE_USAGE}`
-        );
+        return yield* u("cache put does not accept --cache-key");
       if ((keyFile === undefined) === (dagFile === undefined))
-        return yield* usage(
-          `cache put needs exactly one of --key or --dag\n${CACHE_USAGE}`
-        );
-      if (receiptFile === undefined)
-        return yield* usage(`cache put needs --receipt PATH\n${CACHE_USAGE}`);
+        return yield* u("cache put needs exactly one of --key or --dag");
+      if (recFile === undefined)
+        return yield* u("cache put needs --receipt PATH");
       const key =
         keyFile !== undefined
-          ? yield* readKeyFromKeyFile(keyFile)
-          : yield* readKeyFromDagFile(dagFile, false);
-      const receiptRaw = yield* readJsonInput(receiptFile, false);
-      const receiptDec = decodeVerificationReceipt(receiptRaw);
-      if (Result.isFailure(receiptDec))
-        return yield* fail("schema", receiptDec.failure.message);
-      const stored = putCachedReceipt({
-        cacheDir,
-        key,
-        receipt: receiptDec.success,
-      });
-      if (Result.isFailure(stored))
-        return yield* mapStoreError({
-          err: stored.failure,
-          unsafeAsUsage: false,
-        });
-      return yield* finish(
+          ? yield* readKeyFile(keyFile)
+          : yield* readKeyDag(dagFile, false);
+      const recRaw = yield* readJsonIn(recFile, false);
+      const rec = decodeVerificationReceipt(recRaw);
+      if (R.isFailure(rec)) return yield* cf("schema", rec.failure.message);
+      const st = putCachedReceipt({ cacheDir, key, receipt: rec.success });
+      if (R.isFailure(st)) return yield* mapErr(st.failure, false);
+      const { entry, entryPath } = st.success;
+      return yield* done(
         "put",
-        {
-          ok: true,
-          cacheDir,
-          entryPath: stored.success.entryPath,
-          key: stored.success.entry.key,
-          entry: stored.success.entry,
-        },
+        { ok: true, cacheDir, entryPath, key: entry.key, entry },
         0
       );
     }
-    if (receiptFile !== undefined)
-      return yield* usage(
-        `cache ${action} does not accept --receipt\n${CACHE_USAGE}`
-      );
-    const { lookup, key } = yield* resolveCacheLookup(
-      cacheDir,
-      cfg.key,
-      cfg.dag,
-      cfg.cacheKey
-    );
-    if (action === "get") {
-      const res = getCachedReceipt(lookup);
-      if (Result.isFailure(res))
-        return yield* mapStoreError({ err: res.failure, unsafeAsUsage: true });
-      const found = res.success;
-      if (found._tag === "Invalid")
-        return yield* finish(
-          "get",
-          {
-            status: "tampered",
-            cacheDir,
-            entryPath: found.entryPath,
-            key,
-            reason: `${found.reason}: ${found.message}`,
-          },
-          2
-        );
-      const hit = found._tag === "Hit";
-      return yield* finish(
-        "get",
-        {
-          ok: hit,
-          hit,
-          status: hit ? "hit" : "miss",
-          cacheDir,
-          entryPath: found.entryPath,
-          key: hit ? found.entry.key : key,
-          entry: hit ? found.entry : null,
-          reason: hit ? null : "cache miss",
-        },
-        hit ? 0 : 2
-      );
-    }
+    if (recFile !== undefined)
+      return yield* u(`cache ${action} does not accept --receipt`);
+    if (
+      A.filter([keyFile, dagFile, cacheKey], (v) => v !== undefined).length !==
+      1
+    )
+      return yield* u("Specify exactly one of --key, --dag, or --cache-key");
+    let key: C.MerkleCacheKey | null = null;
+    if (keyFile !== undefined) key = yield* readKeyFile(keyFile);
+    else if (dagFile !== undefined) key = yield* readKeyDag(dagFile, false);
+    const lookup: LookupCachedReceiptInput =
+      key !== null ? { cacheDir, key } : { cacheDir, cacheKey: cacheKey ?? "" };
     const res = verifyCachedReceipt(lookup);
-    if (Result.isFailure(res))
-      return yield* mapStoreError({ err: res.failure, unsafeAsUsage: true });
-    const verified = res.success;
-    return yield* finish(
-      "verify",
+    if (R.isFailure(res)) return yield* mapErr(res.failure, true);
+    const v = res.success;
+    const hit =
+      action === "get" && v.status === "tampered" ? null : v.status === "hit";
+    return yield* done(
+      action,
       {
-        ok: verified.ok,
-        hit: verified.status === "hit",
-        status: verified.status,
+        ok: v.ok,
+        hit,
+        status: v.status,
         cacheDir,
-        entryPath: verified.entryPath,
-        key: verified.entry?.key ?? key,
-        entry: verified.entry,
-        reason: verified.reason,
+        entryPath: v.entryPath,
+        key: v.entry?.key ?? key,
+        entry: v.entry,
+        reason: v.reason,
       },
-      verified.ok ? 0 : 2
+      v.ok ? 0 : 2
     );
   });

@@ -12,22 +12,29 @@ import {
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as S from "effect/Schema";
-import * as Str from "effect/String";
+import * as T from "effect/String";
 
-import { bin, run, tree } from "./cli-test-helpers.ts";
+import * as H from "./cli-test-helpers.ts";
 
 const PKG = fileURLToPath(new URL("..", import.meta.url));
+const decAudit = H.decJson(CrateAuditSummary);
 
 describe("proofseam command routing", () => {
   it.effect(
     "routes help, rejects unknown input, and validates verify args",
     () =>
       E.gen(function* () {
-        for (const args of [["--help"], ["-h"], ["help"]]) {
-          const r = yield* run(args);
-          assert.strictEqual(r.exitCode, 0);
-          assert.strictEqual(r.output, USAGE);
+        for (const [args, exp] of [
+          [["--help"], USAGE],
+          [["-h"], USAGE],
+          [["help"], USAGE],
+          [["verify", "--help"], VERIFY_USAGE],
+        ] as const) {
+          const r = yield* H.run(args);
+          assert.isTrue(
+            r.exitCode === 0 && r.output === exp,
+            A.join(args, " ")
+          );
         }
         for (const args of [
           [],
@@ -38,12 +45,8 @@ describe("proofseam command routing", () => {
           ["check", "-vh"],
           ["gate", "quorum", "-vh"],
           ["check", "--wizard"],
-        ]) {
-          const err = yield* E.flip(run(args));
-          assert.strictEqual(err.code, "usage", A.join(args, " "));
-        }
-        const help = yield* run(["verify", "--help"]);
-        assert.strictEqual(help.output, VERIFY_USAGE);
+        ])
+          H.eq(yield* H.errCode(args), "usage", A.join(args, " "));
         for (const args of [
           ["verify"],
           ["verify", "A", "B"],
@@ -51,14 +54,13 @@ describe("proofseam command routing", () => {
           ["verify", "A", "--bogus"],
           ["verify", "A", "--theorem", "t"],
           ["verify", "A", "--show", "--theorem", ""],
-        ]) {
+        ])
           assert.isTrue(
-            Exit.isFailure(yield* E.exit(run(args))),
+            Exit.isFailure(yield* E.exit(H.run(args))),
             A.join(args, " ")
           );
-        }
-        const root = tree({ "lean/A.lean": "theorem t : True := trivial\n" });
-        const escaped = yield* run([
+        const root = H.tree({ "lean/A.lean": "theorem t : True := trivial\n" });
+        const esc = yield* H.run([
           "verify",
           "A",
           "--cwd",
@@ -66,53 +68,22 @@ describe("proofseam command routing", () => {
           "--source",
           "../A.lean",
         ]);
-        assert.strictEqual(escaped.exitCode, 2);
-        assert.isTrue(Str.startsWith("verify: ")(escaped.output));
+        H.ok(esc.exitCode === 2 && T.startsWith("verify: ")(esc.output));
       })
   );
 
-  it("emits subprocess help and version output", () => {
-    const help = bin({ args: ["--help"] });
-    assert.strictEqual(help.status, 0);
-    assert.strictEqual(help.stdout, `${USAGE}\n`);
-    const version = bin({ args: ["--version"] });
-    assert.strictEqual(version.status, 0, version.stderr);
-    assert.strictEqual(version.stdout, "1.0.2\n");
-    const unknown = bin({ args: ["bogus"] });
-    assert.strictEqual(unknown.status, 1);
-    assert.strictEqual(unknown.stdout, "");
-  });
-
-  it("delegates formal and realize subcommands", () => {
-    const formalHelp = bin({ args: ["formal", "--help"] });
-    assert.strictEqual(formalHelp.status, 0);
-    assert.isTrue(Str.startsWith("usage: formal [--gpu]")(formalHelp.stdout));
-    const formalBad = bin({ args: ["formal", "--unknown-flag"] });
-    assert.strictEqual(formalBad.status, 2);
-    const audit = bin({
-      args: ["realize", "audit", "rust/proofseam-core", "--json"],
-    });
-    assert.strictEqual(audit.status, 0, audit.stderr);
-    const parsed = S.decodeSync(S.fromJsonString(CrateAuditSummary))(
-      audit.stdout
-    );
-    assert.strictEqual(parsed.crates[0]?.verdict, "pass");
-    const realizeBad = bin({ args: ["realize", "bogus"] });
-    assert.strictEqual(realizeBad.status, 1);
-    assert.isTrue(Str.startsWith("realize: ")(realizeBad.stderr));
-  });
-
-  it("delegates witness and trace-diff subcommands", () => {
-    const witnessHelp = bin({ args: ["witness", "--help"] });
-    assert.strictEqual(witnessHelp.status, 0);
-    assert.isTrue(
-      Str.startsWith("proofseam-witness BASE HEAD")(witnessHelp.stdout)
-    );
-    const witnessVersion = bin({ args: ["witness", "--version"] });
-    assert.strictEqual(witnessVersion.status, 0);
-    for (const args of [
-      ["witness", "--bogus"],
-      ["witness", "--completions", "bash"],
+  it.each([
+    [["--help"], 0, `${USAGE}\n`, ""],
+    [["--version"], 0, "1.0.2\n", ""],
+    [["bogus"], 1, "", null],
+    [["formal", "--help"], 0, "usage: formal [--gpu]", ""],
+    [["formal", "--unknown-flag"], 2, null, null],
+    [["realize", "bogus"], 1, null, "realize: "],
+    [["witness", "--help"], 0, "proofseam-witness BASE HEAD", ""],
+    [["witness", "--version"], 0, null, null],
+    [["witness", "--bogus"], 1, null, "witness: "],
+    [["witness", "--completions", "bash"], 1, null, "witness: "],
+    [
       [
         "witness",
         "explain",
@@ -120,46 +91,56 @@ describe("proofseam command routing", () => {
         "--log-level",
         "debug",
       ],
-    ]) {
-      const bad = bin({ args });
-      assert.strictEqual(bad.status, 1, A.join(args, " "));
-      assert.isTrue(Str.startsWith("witness: ")(bad.stderr));
-    }
-    const trace = bin({ args: ["trace-diff", "--help"] });
-    assert.strictEqual(trace.status, 0);
-    assert.strictEqual(trace.stdout, `${TRACE_DIFF_USAGE}\n`);
+      1,
+      null,
+      "witness: ",
+    ],
+    [["trace-diff", "--help"], 0, `${TRACE_DIFF_USAGE}\n`, ""],
+  ] as const)("subprocess routing %j -> exit %i", (args, code, out, err) => {
+    const r = H.bin({ args });
+    assert.strictEqual(r.status, code, A.join(args, " ") + r.stderr);
+    if (out !== null) assert.isTrue(T.startsWith(out)(r.stdout), r.stdout);
+    if (err === "") assert.strictEqual(r.stderr, "");
+    else if (err !== null) assert.isTrue(T.startsWith(err)(r.stderr), r.stderr);
+  });
+
+  it("delegates realize audit JSON", () => {
+    const r = H.bin({
+      args: ["realize", "audit", "rust/proofseam-core", "--json"],
+    });
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.strictEqual(decAudit(r.stdout).crates[0]?.verdict, "pass");
   });
 
   it("packs dist and LICENSE with a node shebang bin", () => {
     const dist = join(PKG, "dist");
     try {
-      const pack = spawnSync("bun", ["run", "prepack"], {
+      const p = spawnSync("bun", ["run", "prepack"], {
         cwd: PKG,
         encoding: "utf8",
         timeout: 120_000,
       });
-      assert.strictEqual(pack.status, 0, pack.stderr);
-      const dry = spawnSync(
+      H.eq(p.status, 0, p.stderr);
+      const d = spawnSync(
         "bun",
         ["pm", "pack", "--dry-run", "--ignore-scripts"],
         { cwd: PKG, encoding: "utf8", timeout: 120_000 }
       );
-      const listing = `${dry.stdout}${dry.stderr}`;
-      for (const file of [
+      const s = `${d.stdout}${d.stderr}`;
+      for (const f of [
         "LICENSE",
         "dist/index.mjs",
         "dist/index.d.mts",
         "dist/cli.mjs",
         "dist/cli.d.mts",
       ])
-        assert.isTrue(Str.includes(` ${file}\n`)(listing), file);
-      assert.isFalse(Str.includes(" src/")(listing));
-      const version = spawnSync("bun", [join(dist, "cli.mjs"), "--version"], {
+        assert.isTrue(H.has({ s, sub: ` ${f}\n` }), f);
+      H.no(H.has({ s, sub: " src/" }));
+      const v = spawnSync("bun", [join(dist, "cli.mjs"), "--version"], {
         encoding: "utf8",
         timeout: 60_000,
       });
-      assert.strictEqual(version.status, 0, version.stderr);
-      assert.strictEqual(Str.trim(version.stdout), "1.0.2");
+      assert.isTrue(v.status === 0 && T.trim(v.stdout) === "1.0.2", v.stderr);
     } finally {
       fs.rmSync(dist, { recursive: true, force: true });
     }

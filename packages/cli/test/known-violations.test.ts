@@ -1,81 +1,70 @@
-import * as fs from "node:fs";
-import { join } from "node:path";
-
 import { assert, describe, it } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import * as A from "effect/Array";
-import * as Result from "effect/Result";
-import * as S from "effect/Schema";
 
-import { bin, tree } from "./cli-test-helpers.ts";
+import * as H from "./cli-test-helpers.ts";
 
-const parse = (text: string): unknown =>
-  S.decodeSync(S.fromJsonString(S.Unknown))(text);
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !A.isArray(v);
-const obj = (v: unknown) => (isRec(v) ? v : assert.fail("expected object"));
+const obj = (v: unknown) => (H.isRec(v) ? v : assert.fail("expected object"));
 const str = (v: unknown) => (typeof v === "string" ? v : assert.fail("string"));
-const manifestIn = (dir: string, entries: ReadonlyArray<unknown>) => {
-  const file = join(dir, "known-violations.json");
-  fs.writeFileSync(file, JSON.stringify({ entries }));
-  return file;
-};
 const pin = (seamId: string, witnessHash: string) => ({
   seamId,
   witnessHash,
   owner: "@team",
   reason: "issue",
 });
-const stateful = (offset?: number) => ({
+const sf = (offset?: number) => ({
   kind: "migration",
   seamId: "balance",
   base: { balance: { min: 0, max: 100 } },
   head: { balance: { min: 0, max: 100 } },
   ...(offset === undefined ? {} : { offset: { balance: offset } }),
 });
-const runStateful = (offset: number | undefined, manifest: string) =>
-  bin({
-    args: ["gate", "stateful-drift", "--known-violations", manifest, "--json"],
-    input: JSON.stringify(stateful(offset)),
-  });
-const statefulHash = () => {
-  const made = C.makeWitnessEnvelope({
-    seamId: "balance",
-    property: "meaning-changed",
-    kind: "counterexample",
-    input: { balance: 0 },
-    observed: { balance: 1 },
-  });
-  return Result.isSuccess(made)
-    ? made.success.witnessDigest
-    : assert.fail("bad witness");
-};
+const sfHash = () =>
+  H.must(
+    C.makeWitnessEnvelope({
+      seamId: "balance",
+      property: "meaning-changed",
+      kind: "counterexample",
+      input: { balance: 0 },
+      observed: { balance: 1 },
+    })
+  ).witnessDigest;
 
 describe("known violation ratchet CLI", () => {
   it("pins active stateful drift and rejects stale pins", () => {
-    const root = tree({});
-    const manifest = manifestIn(root, [pin("balance", statefulHash())]);
-    const active = runStateful(1, manifest);
-    assert.strictEqual(active.status, 0, active.stderr + active.stdout);
-    const activeGate = obj(parse(active.stdout));
-    assert.strictEqual(activeGate.ok, true);
-    const annotations = A.isArray(activeGate.knownViolations)
-      ? activeGate.knownViolations
-      : [];
-    assert.strictEqual(obj(annotations[0]).status, "known-violation");
-    const stale = runStateful(undefined, manifest);
-    assert.strictEqual(stale.status, 2, stale.stderr + stale.stdout);
+    const kv = H.writeJson({
+      root: H.tree({}),
+      rel: "kv.json",
+      value: { entries: [pin("balance", sfHash())] },
+    });
+    const runS = (off?: number) =>
+      H.bin({
+        args: ["gate", "stateful-drift", "--known-violations", kv, "--json"],
+        input: JSON.stringify(sf(off)),
+      });
+    const act = runS(1);
+    H.eq(act.status, 0, act.stderr + act.stdout);
+    const g = obj(H.parseJson(act.stdout));
+    H.eq(g.ok, true);
+    H.eq(
+      obj((A.isArray(g.knownViolations) ? g.knownViolations : [])[0]).status,
+      "known-violation"
+    );
+    const stale = runS();
+    H.eq(stale.status, 2, stale.stderr + stale.stdout);
     assert.include(stale.stdout, "STALE_KNOWN_VIOLATION");
   });
 
   it("ratchets trace-diff active, stale, changed, and unpinned findings", () => {
-    const root = tree({
-      "ref.jsonl": `${JSON.stringify({ tick: 0, state: { n: 0 }, actions: [{ x: 0 }] })}\n`,
-      "port.jsonl": `${JSON.stringify({ tick: 0, state: { n: 1 }, actions: [{ x: 0 }] })}\n`,
-      "changed.jsonl": `${JSON.stringify({ tick: 0, state: { n: 2 }, actions: [{ x: 0 }] })}\n`,
+    const ln = (n: number) =>
+      `${JSON.stringify({ tick: 0, state: { n }, actions: [{ x: 0 }] })}\n`;
+    const root = H.tree({
+      "ref.jsonl": ln(0),
+      "port.jsonl": ln(1),
+      "changed.jsonl": ln(2),
     });
-    const trace = (port: string, manifest?: string) =>
-      bin({
+    const tr = (port: string, kv?: string) =>
+      H.bin({
         args: [
           "trace-diff",
           "--cwd",
@@ -88,30 +77,33 @@ describe("known violation ratchet CLI", () => {
           port,
           "--min-ticks",
           "1",
-          ...(manifest === undefined ? [] : ["--known-violations", manifest]),
+          ...(kv ? ["--known-violations", kv] : []),
           "--json",
         ],
       });
-    const baseline = trace("port.jsonl");
-    assert.strictEqual(baseline.status, 1, baseline.stderr + baseline.stdout);
-    const manifest = manifestIn(root, [
-      pin("loop", str(obj(parse(baseline.stdout)).receiptDigest)),
-    ]);
-    const active = trace("port.jsonl", manifest);
-    assert.strictEqual(active.status, 0, active.stderr + active.stdout);
-    assert.include(active.stdout, "known-violation");
-    const stale = trace("ref.jsonl", manifest);
-    assert.strictEqual(stale.status, 2, stale.stderr + stale.stdout);
-    assert.include(stale.stdout, "STALE_KNOWN_VIOLATION");
-    const changedRun = trace("changed.jsonl", manifest);
-    assert.strictEqual(
-      changedRun.status,
-      2,
-      changedRun.stderr + changedRun.stdout
-    );
-    assert.include(changedRun.stdout, "CHANGED_WITNESS");
-    const unpinned = trace("port.jsonl", manifestIn(root, []));
-    assert.strictEqual(unpinned.status, 2, unpinned.stderr + unpinned.stdout);
-    assert.include(unpinned.stdout, "NEW_VIOLATION");
+    const b = tr("port.jsonl");
+    H.eq(b.status, 1, b.stderr + b.stdout);
+    const kv = H.writeJson({
+      root,
+      rel: "kv.json",
+      value: {
+        entries: [pin("loop", str(obj(H.parseJson(b.stdout)).receiptDigest))],
+      },
+    });
+    const empty = H.writeJson({
+      root,
+      rel: "empty.json",
+      value: { entries: [] },
+    });
+    for (const [port, f, code, sub] of [
+      ["port.jsonl", kv, 0, "known-violation"],
+      ["ref.jsonl", kv, 2, "STALE_KNOWN_VIOLATION"],
+      ["changed.jsonl", kv, 2, "CHANGED_WITNESS"],
+      ["port.jsonl", empty, 2, "NEW_VIOLATION"],
+    ] as const) {
+      const r = tr(port, f);
+      H.eq(r.status, code, r.stderr + r.stdout);
+      assert.include(r.stdout, sub);
+    }
   });
 });

@@ -7,20 +7,24 @@ import * as V from "@proofseam/core/verifier";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
 import type { CliError } from "effect/cli";
-import * as Context from "effect/Context";
+import * as Ctx from "effect/Context";
 import * as E from "effect/Effect";
 import type { FileSystem } from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type { Path } from "effect/Path";
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
-import * as Result from "effect/Result";
+import * as D from "effect/Record";
+import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
-import * as Str from "effect/String";
+import * as T from "effect/String";
 
 export type CliServices = ChildProcessSpawner | FileSystem | Path;
+export const CLI_VERSION = "1.0.2";
+export const STRICT = { onExcessProperty: "error" } as const;
+export const UNPINNED = "unpinned";
 
 export const ANALYZE_USAGE = `proofseam analyze [--cwd DIR] [--preview] [--fix] [--dry-run] [--baseline init|update] [--json]
 Scan source files for PROOFSEAM_* diagnostics, optionally preview or apply safe
@@ -29,16 +33,13 @@ mechanical rewrites (--fix [--dry-run]), or manage the monotonic baseline ratche
 --dry-run requires --fix. --preview and --baseline init|update are mutually exclusive.
 --fix and --baseline init|update are mutually exclusive.
 Exit 0 on clean/preview/updated baseline, 1 on usage, IO, or schema error, 2 on findings or regression.`;
-
 export const MCP_USAGE = `proofseam mcp
 Run the Proofseam MCP JSON-RPC 2.0 diagnostics server over stdio.
 Exposes tools: proofseam_explain, proofseam_analyze, proofseam_gate_boundary.
 Exit 0 on clean EOF, 1 on usage or transport error.`;
-
 export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--json]
 Runs formal, witness, realize, and verifier tiers that are enabled for DIR.
 Exit 0 when every enabled tier passes, 1 on usage or config error, 2 on a failed tier.`;
-
 export const VERIFY_USAGE = `proofseam verify MODULE [--project DIR] [--source PATH] [--cwd DIR]
   [--sandbox strict|auto|off] [--spec-hash HASH] [--show] [--theorem NAME]... [--json]
 MODULE is a dotted Lean module name inside --project (default lean).
@@ -46,7 +47,6 @@ MODULE is a dotted Lean module name inside --project (default lean).
 --show bypasses all caches (cacheBypassed: true, cacheHits: 0) and prints the
 zero-cache kernel-elaborated transitive closure for every public theorem (or --theorem NAME).
 Exit 0 on a kernel-checked receipt, 1 on usage error, 2 on rejection.`;
-
 export const GATE_USAGE = `proofseam gate anti-theater|transcript|quorum|boundary [INPUT] [--input PATH] [--json]
 proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
 Stateful drift exits 0 sealed, 2 violation or VACUOUS_CHECK, 3 boundary change, 1 infrastructure error.
@@ -70,11 +70,10 @@ export class ProofseamCliError extends S.TaggedError<
   ]),
   message: S.String,
 }) {}
-
-export const fail = (input: {
+export const fail = (i: {
   readonly code: ProofseamCliError["code"];
   readonly message: string;
-}) => ProofseamCliError.make(input);
+}) => ProofseamCliError.make(i);
 
 export const Tier = S.Literals(["formal", "witness", "realize", "verifier"]);
 export type Tier = typeof Tier.Type;
@@ -84,7 +83,6 @@ export const TIERS: ReadonlyArray<Tier> = [
   "realize",
   "verifier",
 ];
-
 export const TierOutcome = S.Struct({
   tier: Tier,
   ok: S.Boolean,
@@ -93,7 +91,6 @@ export const TierOutcome = S.Struct({
   report: S.optionalKey(S.Unknown),
 });
 export type TierOutcome = typeof TierOutcome.Type;
-
 export const CheckReport = S.Struct({
   tool: S.Literal("proofseam"),
   command: S.Literal("check"),
@@ -105,7 +102,6 @@ export const CheckReport = S.Struct({
   tiers: S.Array(TierOutcome),
 });
 export type CheckReport = typeof CheckReport.Type;
-
 export const GateName = S.Literals([
   "anti-theater",
   "transcript",
@@ -130,76 +126,120 @@ export const GateReport = S.Struct({
 });
 export type GateReport = typeof GateReport.Type;
 
-export const UNPINNED = "unpinned";
 export const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !A.isArray(v);
+export const propS = (o: {
+  readonly v: unknown;
+  readonly k: string;
+}): string | null => {
+  if (!isRec(o.v)) return null;
+  const val = o.v[o.k];
+  return typeof val === "string" ? val : null;
+};
+export const propN = (o: {
+  readonly v: unknown;
+  readonly k: string;
+}): number | null => {
+  if (!isRec(o.v)) return null;
+  const val = o.v[o.k];
+  return typeof val === "number" ? val : null;
+};
+export const ws = (s: string) => new Set(T.split(" ")(s));
+export const isDir = (p: string) =>
+  fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true;
+export const causeMsg = (e: unknown) =>
+  e instanceof Error ? e.message : String(e);
+export const lineAt = (o: { readonly src: string; readonly off: number }) =>
+  T.split("\n")(T.slice(0, o.off)(o.src)).length;
+const identOf = (v: unknown) =>
+  propS({ v, k: "type" }) === "Identifier" ? propS({ v, k: "name" }) : null;
+export const memberChain = (v: unknown): ReadonlyArray<string> | null => {
+  const id = identOf(v);
+  if (id !== null) return [id];
+  if (!isRec(v) || v["type"] !== "MemberExpression" || v["computed"] === true)
+    return null;
+  const obj = memberChain(v["object"]);
+  const p = identOf(v["property"]);
+  return obj !== null && p !== null ? [...obj, p] : null;
+};
+export const stripGlobal = (c: ReadonlyArray<string>) =>
+  c[0] === "globalThis" || c[0] === "window" || c[0] === "self"
+    ? c.slice(1)
+    : c;
+export const walkAst = (o: {
+  readonly node: unknown;
+  readonly visit: (n: Record<string, unknown>) => void;
+  readonly skip?: (n: Record<string, unknown>) => string;
+}): void => {
+  const go = (n: unknown): void => {
+    if (A.isArray(n)) {
+      for (const c of n) go(c);
+    } else if (isRec(n)) {
+      o.visit(n);
+      const sk = o.skip?.(n) ?? "";
+      for (const [k, v] of D.toEntries(n)) if (k !== sk) go(v);
+    }
+  };
+  go(o.node);
+};
 
-export const insideCwd = (input: {
+export const decJson = S.decodeUnknownResult(S.fromJsonString(S.Unknown));
+export const encJson = S.encodeUnknownSync(S.fromJsonString(S.Unknown));
+export const insideCwd = (i: {
   readonly cwd: string;
   readonly file: string;
 }) => {
-  const rel = path.relative(input.cwd, input.file);
+  const rel = path.relative(i.cwd, i.file);
   if (rel === "" || rel === ".." || path.isAbsolute(rel)) return undefined;
-  return Str.startsWith(`..${path.sep}`)(rel) ? undefined : rel;
+  return T.startsWith(`..${path.sep}`)(rel) ? undefined : rel;
 };
-
-const probeFile = (cwd: string, rel: string): boolean | string => {
-  const parts = Str.split(path.sep)(rel);
-  let at = cwd;
-  for (const [i, part] of parts.entries()) {
-    at = path.join(at, part);
-    const st = fs.lstatSync(at, { throwIfNoEntry: false });
-    if (st === undefined) return false;
-    if (st.isSymbolicLink()) return `${rel} must not traverse a symlink: ${at}`;
-    const last = i === parts.length - 1;
-    if (last && !st.isFile()) return `${rel} is not a regular file: ${at}`;
-    if (!last && !st.isDirectory()) return false;
-  }
-  return true;
-};
-
-export const regularFile = (input: {
+export const regularFile = (i: {
   readonly cwd: string;
   readonly rel: string;
 }) => {
-  const probe = probeFile(input.cwd, input.rel);
-  return typeof probe === "string"
-    ? E.fail(fail({ code: "config", message: probe }))
-    : E.succeed(probe);
+  const parts = T.split(path.sep)(i.rel);
+  let at = i.cwd;
+  for (const [idx, part] of parts.entries()) {
+    at = path.join(at, part);
+    const st = fs.lstatSync(at, { throwIfNoEntry: false });
+    if (st === undefined) return E.succeed(false);
+    if (st.isSymbolicLink())
+      return E.fail(
+        fail({
+          code: "config",
+          message: `${i.rel} must not traverse a symlink: ${at}`,
+        })
+      );
+    if (idx === parts.length - 1 && !st.isFile())
+      return E.fail(
+        fail({
+          code: "config",
+          message: `${i.rel} is not a regular file: ${at}`,
+        })
+      );
+    if (idx < parts.length - 1 && !st.isDirectory()) return E.succeed(false);
+  }
+  return E.succeed(true);
 };
-
-export const errorMessage = (cause: Cause.Cause<unknown>) => {
-  const e = Cause.squash(cause);
-  return e instanceof Error ? e.message : String(e);
-};
-
-export const verifyModules = (input: {
+export const errorMessage = (c: Cause.Cause<unknown>) =>
+  causeMsg(Cause.squash(c));
+export const verifyModules = (i: {
   readonly config: V.Lean4VerifierConfig;
   readonly requests: ReadonlyArray<V.VerifyRequest>;
 }) =>
   E.gen(function* () {
-    const services = yield* Layer.build(V.makeLean4VerifierLayer(input.config));
-    const backend = Context.get(services, V.VerifierBackend);
-    return yield* E.forEach(input.requests, (r) => backend.verifyModule(r), {
+    const svc = yield* Layer.build(V.makeLean4VerifierLayer(i.config));
+    const backend = Ctx.get(svc, V.VerifierBackend);
+    return yield* E.forEach(i.requests, (r) => backend.verifyModule(r), {
       concurrency: 1,
     });
   }).pipe(E.scoped);
 
-const decJsonRaw = S.decodeUnknownResult(S.fromJsonString(S.Unknown));
-export const decJson = (input: unknown) => decJsonRaw(input);
-
-const NON_EMPTY_FLAGS = new Set(
-  Str.split(" ")(
-    "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem"
-  )
+const VAL_FLAGS = ws(
+  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem"
 );
-const BOOL_FLAGS = new Set(
-  Str.split(" ")("--json --preview --fix --dry-run --show")
-);
-
-export const validateCliTokens = (
-  av: ReadonlyArray<string>
-): E.Effect<ReadonlyArray<string>, ProofseamCliError> => {
+const BOOL_FLAGS = ws("--json --preview --fix --dry-run --show");
+export const validateCliTokens = (av: ReadonlyArray<string>) => {
   const out: Array<string> = [];
   const bad = (message: string) => E.fail(fail({ code: "usage", message }));
   for (let i = 0; i < av.length; i += 1) {
@@ -211,23 +251,22 @@ export const validateCliTokens = (
     if (
       a !== "-h" &&
       a.length > 1 &&
-      Str.startsWith("-")(a) &&
-      !Str.startsWith("--")(a)
+      T.startsWith("-")(a) &&
+      !T.startsWith("--")(a)
     )
       return bad(`Unknown option: ${a}`);
-    if (Str.startsWith("--")(a)) {
-      const eq = Str.indexOf("=")(a);
+    if (T.startsWith("--")(a)) {
+      const eq = T.indexOf("=")(a);
       if (eq._tag === "Some") {
-        const k = Str.slice(0, eq.value)(a);
-        const v = Str.slice(eq.value + 1)(a);
-        if (!NON_EMPTY_FLAGS.has(k) || BOOL_FLAGS.has(k))
+        const k = T.slice(0, eq.value)(a);
+        if (!VAL_FLAGS.has(k) || BOOL_FLAGS.has(k))
           return bad(`Unknown option: ${a}`);
-        if (v === "") return bad(`Missing value: ${k}`);
-      } else if (NON_EMPTY_FLAGS.has(a)) {
+        if (T.slice(eq.value + 1)(a) === "") return bad(`Missing value: ${k}`);
+      } else if (VAL_FLAGS.has(a)) {
         const nx = av[i + 1];
-        if (nx === undefined || nx === "" || Str.startsWith("--")(nx))
+        if (nx === undefined || nx === "" || T.startsWith("--")(nx))
           return bad(`Missing value: ${a}`);
-        if (Str.startsWith("-")(nx)) {
+        if (T.startsWith("-")(nx)) {
           out.push(`${a}=${nx}`);
           i += 1;
           continue;
@@ -243,12 +282,16 @@ export const validateCliTokens = (
 export const readGateInput = E.fnUntraced(function* (
   input: string | undefined
 ) {
-  const label = input === undefined || input === "-" ? "stdin" : input;
-  const unreadable = `Input unreadable: ${label}`;
-  if (input === undefined || input === "-")
-    return yield* E.result(
-      E.try({ try: () => fs.readFileSync(0, "utf8"), catch: () => unreadable })
+  const stdin = input === undefined || input === "-";
+  const unreadable = `Input unreadable: ${stdin ? "stdin" : input}`;
+  const read = (target: number | string) =>
+    E.result(
+      E.try({
+        try: () => fs.readFileSync(target, "utf8"),
+        catch: () => unreadable,
+      })
     );
+  if (stdin) return yield* read(0);
   const file = path.resolve(input);
   const st = yield* E.result(
     E.try({
@@ -256,27 +299,25 @@ export const readGateInput = E.fnUntraced(function* (
       catch: () => unreadable,
     })
   );
-  if (Result.isFailure(st)) return Result.fail(st.failure);
+  if (R.isFailure(st)) return R.fail(st.failure);
   if (st.success === undefined || !st.success.isFile())
-    return Result.fail(`Input is not a regular file: ${input}`);
-  return yield* E.result(
-    E.try({ try: () => fs.readFileSync(file, "utf8"), catch: () => unreadable })
-  );
+    return R.fail(`Input is not a regular file: ${input}`);
+  return yield* read(file);
 });
 
-const cliStdioLayer = Layer.succeed(
-  Stdio.Stdio,
-  Stdio.make({
-    args: E.succeed([]),
-    stdin: Stream.empty,
-    stdout: () => Sink.drain,
-    stderr: () => Sink.drain,
-  })
+export const cliTerminalLayer = Layer.merge(
+  Layer.succeed(
+    Stdio.Stdio,
+    Stdio.make({
+      args: E.succeed([]),
+      stdin: Stream.empty,
+      stdout: () => Sink.drain,
+      stderr: () => Sink.drain,
+    })
+  ),
+  NodeTerminal.layer
 );
-export const cliTerminalLayer = Layer.merge(cliStdioLayer, NodeTerminal.layer);
-
-export const cliErrMessage = (e: CliError.CliError): string => {
-  if (e._tag === "ShowHelp" && e.errors.length > 0)
-    return e.errors[0]?.message ?? e.message;
-  return e.message;
-};
+export const cliErrMessage = (e: CliError.CliError) =>
+  e._tag === "ShowHelp" && e.errors.length > 0
+    ? (e.errors[0]?.message ?? e.message)
+    : e.message;
