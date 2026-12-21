@@ -264,7 +264,7 @@ export const handleMcpMessage = (
       return rpcOk(id, {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: { tools: {} },
-        serverInfo: { name: "proofseam", version: "1.0.1" },
+        serverInfo: { name: "proofseam", version: "1.0.2" },
       });
     if (method === "ping") return rpcOk(id, {});
     if (method === "tools/list") return rpcOk(id, { tools: MCP_TOOLS });
