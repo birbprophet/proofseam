@@ -219,9 +219,18 @@ const domainViolations = (
   const coreSrc = join(root, CORE_SRC);
   if (!isInside(coreSrc, file)) return [];
   const relFile = Str.split(sep)(relative(coreSrc, file));
+  const relRepoFile = relative(root, file);
+  if (relFile.length === 1 && relFile[0] === "mem.ts") {
+    return Arr.flatMap(specifiers, (specifier) =>
+      Str.startsWith(".")(specifier) || Str.startsWith("@proofseam/")(specifier)
+        ? [
+            `${relRepoFile}: internal Axiom 1 violation @proofseam/core/mem.ts -> ${specifier}`,
+          ]
+        : []
+    );
+  }
   const domain = domainOf(relFile[0]);
   if (domain === undefined) return [];
-  const relRepoFile = relative(root, file);
   const violations: Array<string> = [];
   for (const specifier of specifiers) {
     let target: string | null = null;
@@ -423,6 +432,7 @@ describe("MIT Axiomatic Design Axiom 1 boundary checks", () => {
     ]);
     for (const entry of CORE_DOMAINS)
       expect(ex(join(ROOT, CORE_SRC, entry.domain, "index.ts"))).toBe(true);
+    expect(ex(join(ROOT, CORE_SRC, "mem.ts"))).toBe(true);
   });
   it("enforces the exact lower-triangular matrix", () => {
     expect(DERIVED_MAP.length).toBeGreaterThan(0);
@@ -517,6 +527,26 @@ describe("MIT Axiomatic Design Axiom 1 boundary checks", () => {
         "packages/core/src/contract/bad.ts",
         imp(CORE),
         "internal Axiom 1 violation @proofseam/core/contract -> index.ts",
+      ],
+      [
+        "packages/core/src/mem.ts",
+        imp("./contract/index.ts"),
+        "internal Axiom 1 violation @proofseam/core/mem.ts -> ./contract/index.ts",
+      ],
+      [
+        "packages/core/src/mem.ts",
+        imp("@proofseam/core/verifier"),
+        "internal Axiom 1 violation @proofseam/core/mem.ts -> @proofseam/core/verifier",
+      ],
+      [
+        "packages/core/src/mem.ts",
+        imp(CORE),
+        "internal Axiom 1 violation @proofseam/core/mem.ts -> @proofseam/core",
+      ],
+      [
+        "packages/core/src/mem.ts",
+        imp(CLI),
+        "internal Axiom 1 violation @proofseam/core/mem.ts -> @proofseam/cli",
       ],
     ];
     for (const [path, source, expected] of cases) {

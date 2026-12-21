@@ -9,11 +9,7 @@ const f = "def f (x : Nat) : Nat := x + 1\n";
 const fee = "def fee (x : Nat) := x / 10\n";
 const diff = (base: string, head: string, prTitle?: string) =>
   W.diffLeanSpecs({ baseSource: f + base, headSource: f + head, prTitle });
-const check = (report: W.WitnessReport, block: boolean) => {
-  assert.strictEqual(report.blocking, block);
-  assert.strictEqual(W.effectiveBlocking(report), block);
-  assert.include(W.renderPrReport(report), block ? "(BLOCK)" : "(PASS)");
-};
+const check = F.check;
 
 const amount = (type: string, spec: string) =>
   `abbrev Amount := Nat

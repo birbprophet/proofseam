@@ -14,11 +14,7 @@ const exact = (name: string) =>
   `theorem ${name} (x : Nat) : f x = x + 1 := rfl\n`;
 const diff = (base: string, head: string, prTitle?: string) =>
   W.diffLeanSpecs({ baseSource: f + base, headSource: f + head, prTitle });
-const check = (report: W.WitnessReport, block: boolean) => {
-  assert.strictEqual(report.blocking, block);
-  assert.strictEqual(W.effectiveBlocking(report), block);
-  assert.include(W.renderPrReport(report), block ? "(BLOCK)" : "(PASS)");
-};
+const check = F.check;
 const old = bound("bound");
 const strong = exact("precise");
 
