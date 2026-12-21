@@ -217,7 +217,7 @@ describe("SDF Rust-Lean mechanical differential MBT", () => {
     );
     expect(vectors.length).toBeGreaterThanOrEqual(350);
     expect(mismatches).toStrictEqual([]);
-  });
+  }, 45_000);
 
   it("rejects trailing garbage tokens in sdf_eval", () => {
     const res = spawnSync(

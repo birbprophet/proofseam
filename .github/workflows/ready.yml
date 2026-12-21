@@ -478,7 +478,7 @@ jobs:
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Install pinned Lean toolchain
-        if: matrix.shard.lean == true
+        if: matrix.shard.lean == true || matrix.shard.id == 'formal'
         run: |
           set -euo pipefail
           elan_home="${ELAN_HOME:-$HOME/.elan}"
@@ -503,7 +503,7 @@ jobs:
           fi
           echo "$elan_home/bin" >> "$GITHUB_PATH"
       - name: Install minimal pinned Rust toolchain
-        if: matrix.shard.id == 'lean'
+        if: matrix.shard.id == 'lean' || matrix.shard.id == 'formal'
         run: |
           set -euo pipefail
           cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"

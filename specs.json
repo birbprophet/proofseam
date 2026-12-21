@@ -204,6 +204,26 @@
           "replace": "false"
         }
       ]
+    },
+    "packages/core/test/realize/sdf-equiv.test.ts": {
+      "covers": ["rust/proofseam-core/src/sdf.rs"],
+      "breaks": [
+        {
+          "file": "rust/proofseam-core/src/sdf.rs",
+          "find": "if a <= b { a } else { b }",
+          "replace": "if a >= b { a } else { b }"
+        },
+        {
+          "file": "rust/proofseam-core/src/sdf.rs",
+          "find": "outside.checked_add(inside)",
+          "replace": "outside.checked_sub(inside)"
+        },
+        {
+          "file": "rust/proofseam-core/src/sdf.rs",
+          "find": "base.checked_sub(blend)",
+          "replace": "base.checked_add(blend)"
+        }
+      ]
     }
   }
 }
