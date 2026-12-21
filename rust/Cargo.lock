@@ -5,3 +5,14 @@ version = 4
 [[package]]
 name = "proofseam-core"
 version = "0.1.0"
+
+[[package]]
+name = "proofseam-kcheck"
+version = "0.1.0"
+dependencies = [
+ "proofseam-kcheck-core",
+]
+
+[[package]]
+name = "proofseam-kcheck-core"
+version = "0.1.0"

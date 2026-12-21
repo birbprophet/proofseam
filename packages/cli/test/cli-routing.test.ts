@@ -100,7 +100,13 @@ describe("proofseam command routing", () => {
 
   it("delegates realize audit JSON", () => {
     const r = H.bin({
-      args: ["realize", "audit", "rust/proofseam-core", "--json"],
+      args: [
+        "realize",
+        "audit",
+        "rust/proofseam-core",
+        "--trim-workspace",
+        "--json",
+      ],
     });
     assert.strictEqual(r.status, 0, r.stderr);
     assert.strictEqual(decAudit(r.stdout).crates[0]?.verdict, "pass");

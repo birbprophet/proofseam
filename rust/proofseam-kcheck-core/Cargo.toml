@@ -1,0 +1,38 @@
+[package]
+name = "proofseam-kcheck-core"
+version = "0.1.0"
+edition.workspace = true
+license = "Apache-2.0"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+rust_2018_idioms = { level = "deny", priority = -1 }
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+missing_errors_doc = "allow"
+nursery = { level = "deny", priority = -1 }
+arithmetic_side_effects = "forbid"
+as_conversions = "forbid"
+float_arithmetic = "forbid"
+unwrap_used = "forbid"
+expect_used = "forbid"
+panic = "forbid"
+indexing_slicing = "forbid"
+integer_division = "forbid"
+print_stderr = "forbid"
+unreachable = "forbid"
+mem_forget = "forbid"
+exit = "forbid"
+cast_possible_truncation = "forbid"
+cast_sign_loss = "forbid"
+cast_lossless = "forbid"
+allow_attributes = "forbid"
+allow_attributes_without_reason = "forbid"
+todo = "forbid"
+unimplemented = "forbid"
+dbg_macro = "forbid"
+print_stdout = "forbid"

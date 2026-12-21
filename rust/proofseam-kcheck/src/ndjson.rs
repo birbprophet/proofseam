@@ -1,0 +1,960 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io::BufRead;
+
+use proofseam_kcheck_core::env::{
+    Declaration, DeclarationHeader, EnvCounts, EnvError, Environment, QuotKind, RecursorRule,
+    ReducibilityHint, Safety,
+};
+use proofseam_kcheck_core::expr::{BinderInfo, ExprArena, ExprId};
+use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId};
+use proofseam_kcheck_core::nat::Nat;
+use proofseam_kcheck_core::policy::AxiomPolicy;
+
+use crate::json::{JsonValue, parse_json};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CheckErrorKind {
+    Parse,
+    Policy,
+    Duplicate,
+    Io,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckError {
+    pub kind: CheckErrorKind,
+    pub line: usize,
+    pub message: String,
+}
+
+impl CheckError {
+    fn parse(line: usize, message: impl Into<String>) -> Self {
+        Self {
+            kind: CheckErrorKind::Parse,
+            line,
+            message: message.into(),
+        }
+    }
+
+    fn policy(line: usize, message: impl Into<String>) -> Self {
+        Self {
+            kind: CheckErrorKind::Policy,
+            line,
+            message: message.into(),
+        }
+    }
+
+    fn duplicate(line: usize, message: impl Into<String>) -> Self {
+        Self {
+            kind: CheckErrorKind::Duplicate,
+            line,
+            message: message.into(),
+        }
+    }
+
+    fn io(line: usize, message: impl Into<String>) -> Self {
+        Self {
+            kind: CheckErrorKind::Io,
+            line,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for CheckError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.line == 0 {
+            f.write_str(&self.message)
+        } else {
+            write!(f, "line {}: {}", self.line, self.message)
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StreamSummary {
+    pub format_version: String,
+    pub lean_version: String,
+    pub names_count: usize,
+    pub levels_count: usize,
+    pub exprs_count: usize,
+    pub total_decls: usize,
+    pub counts: EnvCounts,
+}
+
+struct StreamState {
+    names: Vec<String>,
+    level_ids: Vec<LevelId>,
+    expr_ids: Vec<ExprId>,
+    levels: LevelArena,
+    exprs: ExprArena,
+    env: Environment,
+    format_version: Option<String>,
+    lean_version: Option<String>,
+}
+
+impl StreamState {
+    fn new(policy: AxiomPolicy) -> Self {
+        let levels = LevelArena::new();
+        let zero = levels.zero();
+        Self {
+            names: vec![String::new()],
+            level_ids: vec![zero],
+            expr_ids: Vec::new(),
+            levels,
+            exprs: ExprArena::new(),
+            env: Environment::new(policy),
+            format_version: None,
+            lean_version: None,
+        }
+    }
+
+    fn handle_line(&mut self, line_no: usize, raw: &str) -> Result<(), CheckError> {
+        let value = parse_json(raw).map_err(|err| CheckError::parse(line_no, err.message))?;
+        let obj = value
+            .as_object()
+            .ok_or_else(|| CheckError::parse(line_no, "expected JSON object"))?;
+        if self.format_version.is_none() {
+            return self.handle_meta(line_no, obj);
+        }
+        if obj.contains_key("in") {
+            return self.handle_name(line_no, obj);
+        }
+        if obj.contains_key("il") {
+            return self.handle_level(line_no, obj);
+        }
+        if obj.contains_key("ie") {
+            return self.handle_expr(line_no, obj);
+        }
+        self.handle_decl(line_no, obj)
+    }
+
+    fn handle_meta(
+        &mut self,
+        line_no: usize,
+        obj: &BTreeMap<String, JsonValue>,
+    ) -> Result<(), CheckError> {
+        if obj.len() != 1 {
+            return Err(CheckError::parse(
+                line_no,
+                "meta line must contain only 'meta'",
+            ));
+        }
+        let meta = req_obj(obj, "meta", line_no)?;
+        let exporter = req_obj(meta, "exporter", line_no)?;
+        let exporter_name = req_str(exporter, "name", line_no)?;
+        if exporter_name != "lean4export" {
+            return Err(CheckError::parse(
+                line_no,
+                format!("unsupported exporter: {exporter_name}"),
+            ));
+        }
+        let _ = req_str(exporter, "version", line_no)?;
+        let format = req_obj(meta, "format", line_no)?;
+        let format_version = req_str(format, "version", line_no)?;
+        if format_version != "3.1.0" && format_version != "3.2.0" {
+            return Err(CheckError::parse(
+                line_no,
+                format!("unsupported format version: {format_version}"),
+            ));
+        }
+        let lean = req_obj(meta, "lean", line_no)?;
+        let lean_version = req_str(lean, "version", line_no)?;
+        let _ = req_str(lean, "githash", line_no)?;
+        self.format_version = Some(format_version.to_string());
+        self.lean_version = Some(lean_version.to_string());
+        Ok(())
+    }
+
+    fn handle_name(
+        &mut self,
+        line_no: usize,
+        obj: &BTreeMap<String, JsonValue>,
+    ) -> Result<(), CheckError> {
+        if obj.len() != 2 {
+            return Err(CheckError::parse(line_no, "invalid name record fields"));
+        }
+        let id = req_usize(obj, "in", line_no)?;
+        if id != self.names.len() {
+            return Err(CheckError::parse(
+                line_no,
+                format!("expected name id {}, got {id}", self.names.len()),
+            ));
+        }
+        let full = if let Some(str_val) = obj.get("str") {
+            let s_obj = str_val
+                .as_object()
+                .ok_or_else(|| CheckError::parse(line_no, "expected object for 'str'"))?;
+            let pre_idx = req_usize(s_obj, "pre", line_no)?;
+            let part = req_str(s_obj, "str", line_no)?;
+            let pre = self
+                .names
+                .get(pre_idx)
+                .ok_or_else(|| CheckError::parse(line_no, "name prefix id out of bounds"))?;
+            if pre.is_empty() {
+                part.to_string()
+            } else {
+                format!("{pre}.{part}")
+            }
+        } else if let Some(num_val) = obj.get("num") {
+            let n_obj = num_val
+                .as_object()
+                .ok_or_else(|| CheckError::parse(line_no, "expected object for 'num'"))?;
+            let pre_idx = req_usize(n_obj, "pre", line_no)?;
+            let num = req_u64(n_obj, "i", line_no)?;
+            let pre = self
+                .names
+                .get(pre_idx)
+                .ok_or_else(|| CheckError::parse(line_no, "name prefix id out of bounds"))?;
+            if pre.is_empty() {
+                num.to_string()
+            } else {
+                format!("{pre}.{num}")
+            }
+        } else {
+            return Err(CheckError::parse(
+                line_no,
+                "name record requires 'str' or 'num'",
+            ));
+        };
+        self.names.push(full);
+        Ok(())
+    }
+
+    fn handle_level(
+        &mut self,
+        line_no: usize,
+        obj: &BTreeMap<String, JsonValue>,
+    ) -> Result<(), CheckError> {
+        if obj.len() != 2 {
+            return Err(CheckError::parse(line_no, "invalid level record fields"));
+        }
+        let id = req_usize(obj, "il", line_no)?;
+        if id != self.level_ids.len() {
+            return Err(CheckError::parse(
+                line_no,
+                format!("expected level id {}, got {id}", self.level_ids.len()),
+            ));
+        }
+        let level_id = if let Some(v) = obj.get("succ") {
+            let inner = self.resolve_level_val(v, line_no)?;
+            self.levels
+                .succ(inner)
+                .ok_or_else(|| CheckError::parse(line_no, "level arena exhausted"))?
+        } else if let Some(v) = obj.get("param") {
+            let name_idx = as_name_id(v, self.names.len(), line_no)?;
+            self.levels
+                .param(name_idx)
+                .ok_or_else(|| CheckError::parse(line_no, "level arena exhausted"))?
+        } else if let Some(v) = obj.get("max") {
+            let (a, b) = self.resolve_level_pair(v, line_no)?;
+            self.levels
+                .max(a, b)
+                .ok_or_else(|| CheckError::parse(line_no, "level arena exhausted"))?
+        } else if let Some(v) = obj.get("imax") {
+            let (a, b) = self.resolve_level_pair(v, line_no)?;
+            self.levels
+                .imax(a, b)
+                .ok_or_else(|| CheckError::parse(line_no, "level arena exhausted"))?
+        } else {
+            return Err(CheckError::parse(line_no, "unknown level record variant"));
+        };
+        self.level_ids.push(level_id);
+        Ok(())
+    }
+
+    fn handle_expr(
+        &mut self,
+        line_no: usize,
+        obj: &BTreeMap<String, JsonValue>,
+    ) -> Result<(), CheckError> {
+        if obj.len() != 2 {
+            return Err(CheckError::parse(line_no, "invalid expr record fields"));
+        }
+        let id = req_usize(obj, "ie", line_no)?;
+        if id != self.expr_ids.len() {
+            return Err(CheckError::parse(
+                line_no,
+                format!("expected expr id {}, got {id}", self.expr_ids.len()),
+            ));
+        }
+        let expr_id = self.decode_expr_variant(line_no, obj)?;
+        self.expr_ids.push(expr_id);
+        Ok(())
+    }
+
+    fn decode_expr_variant(
+        &mut self,
+        line_no: usize,
+        obj: &BTreeMap<String, JsonValue>,
+    ) -> Result<ExprId, CheckError> {
+        if let Some(v) = obj.get("bvar") {
+            let idx = as_u32(v, line_no, "bvar")?;
+            return self
+                .exprs
+                .bvar(idx)
+                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+        }
+        if let Some(v) = obj.get("sort") {
+            let lvl = self.resolve_level_val(v, line_no)?;
+            return self
+                .exprs
+                .sort(lvl)
+                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+        }
+        if let Some(v) = obj.get("const") {
+            let c_obj = as_obj(v, line_no, "const")?;
+            let name_id = req_name_id(c_obj, "name", self.names.len(), line_no)?;
+            let us_arr = req_arr(c_obj, "us", line_no)?;
+            let mut us = Vec::with_capacity(us_arr.len());
+            for item in us_arr {
+                us.push(self.resolve_level_val(item, line_no)?);
+            }
+            return self
+                .exprs
+                .const_expr(name_id, &us)
+                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+        }
+        if let Some(v) = obj.get("app") {
+            let a_obj = as_obj(v, line_no, "app")?;
+            let fn_id = self.resolve_expr_key(a_obj, "fn", line_no)?;
+            let arg_id = self.resolve_expr_key(a_obj, "arg", line_no)?;
+            return self
+                .exprs
+                .app(fn_id, arg_id)
+                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+        }
+        if let Some(v) = obj.get("lam") {
+            return self.decode_binder(v, false, line_no);
+        }
+        if let Some(v) = obj.get("forallE") {
+            return self.decode_binder(v, true, line_no);
+        }
+        if let Some(v) = obj.get("letE") {
+            let l_obj = as_obj(v, line_no, "letE")?;
+            let name_id = req_prefix_id(l_obj, "name", self.names.len(), line_no)?;
+            let ty_id = self.resolve_expr_key(l_obj, "type", line_no)?;
+            let val_id = self.resolve_expr_key(l_obj, "value", line_no)?;
+            let body_id = self.resolve_expr_key(l_obj, "body", line_no)?;
+            let non_dep = req_bool(l_obj, "nondep", line_no)?;
+            return self
+                .exprs
+                .let_expr(name_id, ty_id, val_id, body_id, non_dep)
+                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+        }
+        if let Some(v) = obj.get("proj") {
+            let p_obj = as_obj(v, line_no, "proj")?;
+            let type_name = req_name_id(p_obj, "typeName", self.names.len(), line_no)?;
+            let idx = req_u32(p_obj, "idx", line_no)?;
+            let struct_id = self.resolve_expr_key(p_obj, "struct", line_no)?;
+            return self
+                .exprs
+                .proj(type_name, idx, struct_id)
+                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+        }
+        if let Some(v) = obj.get("natVal") {
+            let raw = v
+                .as_str()
+                .ok_or_else(|| CheckError::parse(line_no, "expected string for 'natVal'"))?;
+            let nat = Nat::parse_decimal_canonical(raw)
+                .map_err(|err| CheckError::parse(line_no, err.to_string()))?;
+            return self
+                .exprs
+                .nat_lit(nat)
+                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+        }
+        if let Some(v) = obj.get("strVal") {
+            let raw = v
+                .as_str()
+                .ok_or_else(|| CheckError::parse(line_no, "expected string for 'strVal'"))?;
+            return self
+                .exprs
+                .str_lit(raw.to_string())
+                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+        }
+        if let Some(v) = obj.get("mdata") {
+            let m_obj = as_obj(v, line_no, "mdata")?;
+            let _ = req_obj(m_obj, "data", line_no)?;
+            let inner = self.resolve_expr_key(m_obj, "expr", line_no)?;
+            return self
+                .exprs
+                .mdata(inner)
+                .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
+        }
+        Err(CheckError::parse(line_no, "unknown expr record variant"))
+    }
+
+    fn decode_binder(
+        &mut self,
+        val: &JsonValue,
+        is_forall: bool,
+        line_no: usize,
+    ) -> Result<ExprId, CheckError> {
+        let obj = as_obj(val, line_no, if is_forall { "forallE" } else { "lam" })?;
+        let name_id = req_prefix_id(obj, "name", self.names.len(), line_no)?;
+        let ty_id = self.resolve_expr_key(obj, "type", line_no)?;
+        let body_id = self.resolve_expr_key(obj, "body", line_no)?;
+        let binder_info = parse_binder_info(req_str(obj, "binderInfo", line_no)?, line_no)?;
+        let created = if is_forall {
+            self.exprs.forall(name_id, ty_id, body_id, binder_info)
+        } else {
+            self.exprs.lam(name_id, ty_id, body_id, binder_info)
+        };
+        created.ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"))
+    }
+
+    fn handle_decl(
+        &mut self,
+        line_no: usize,
+        obj: &BTreeMap<String, JsonValue>,
+    ) -> Result<(), CheckError> {
+        if obj.len() != 1 {
+            return Err(CheckError::parse(
+                line_no,
+                "declaration line must contain exactly one key",
+            ));
+        }
+        if let Some(v) = obj.get("axiom") {
+            let a = as_obj(v, line_no, "axiom")?;
+            let header = self.parse_header(a, line_no)?;
+            let is_unsafe = req_bool(a, "isUnsafe", line_no)?;
+            if is_unsafe {
+                return Err(CheckError::parse(line_no, "unsafe axiom rejected"));
+            }
+            return self.insert_decl(line_no, Declaration::Axiom { header, is_unsafe });
+        }
+        if let Some(v) = obj.get("def") {
+            let d = as_obj(v, line_no, "def")?;
+            let header = self.parse_header(d, line_no)?;
+            let value = self.resolve_closed_expr_key(d, "value", line_no)?;
+            let hints = parse_hints(
+                d.get("hints")
+                    .ok_or_else(|| CheckError::parse(line_no, "missing 'hints' field"))?,
+                line_no,
+            )?;
+            let safety = parse_safety(req_str(d, "safety", line_no)?, line_no)?;
+            if safety != Safety::Safe {
+                return Err(CheckError::parse(line_no, "non-safe definition rejected"));
+            }
+            let all = self.parse_name_list(d, "all", line_no)?;
+            return self.insert_decl(
+                line_no,
+                Declaration::Definition {
+                    header,
+                    value,
+                    hints,
+                    safety,
+                    all,
+                },
+            );
+        }
+        if let Some(v) = obj.get("thm") {
+            let t = as_obj(v, line_no, "thm")?;
+            let header = self.parse_header(t, line_no)?;
+            let value = self.resolve_closed_expr_key(t, "value", line_no)?;
+            let all = self.parse_name_list(t, "all", line_no)?;
+            return self.insert_decl(line_no, Declaration::Theorem { header, value, all });
+        }
+        if let Some(v) = obj.get("opaque") {
+            let o = as_obj(v, line_no, "opaque")?;
+            let header = self.parse_header(o, line_no)?;
+            let value = self.resolve_closed_expr_key(o, "value", line_no)?;
+            let is_unsafe = req_bool(o, "isUnsafe", line_no)?;
+            if is_unsafe {
+                return Err(CheckError::parse(line_no, "unsafe opaque rejected"));
+            }
+            let all = self.parse_name_list(o, "all", line_no)?;
+            return self.insert_decl(
+                line_no,
+                Declaration::Opaque {
+                    header,
+                    value,
+                    is_unsafe,
+                    all,
+                },
+            );
+        }
+        if let Some(v) = obj.get("quot") {
+            let q = as_obj(v, line_no, "quot")?;
+            let header = self.parse_header(q, line_no)?;
+            let kind = parse_quot_kind(req_str(q, "kind", line_no)?, line_no)?;
+            return self.insert_decl(line_no, Declaration::Quot { header, kind });
+        }
+        if let Some(v) = obj.get("inductive") {
+            return self.handle_inductive(v, line_no);
+        }
+        Err(CheckError::parse(line_no, "unknown record kind"))
+    }
+
+    fn handle_inductive(&mut self, val: &JsonValue, line_no: usize) -> Result<(), CheckError> {
+        let ind = as_obj(val, line_no, "inductive")?;
+        let types = req_arr(ind, "types", line_no)?;
+        if types.is_empty() {
+            return Err(CheckError::parse(
+                line_no,
+                "inductive 'types' must not be empty",
+            ));
+        }
+        let ctors = req_arr(ind, "ctors", line_no)?;
+        let recs = req_arr(ind, "recs", line_no)?;
+        for entry in types {
+            let obj = as_obj(entry, line_no, "inductive.type")?;
+            let header = self.parse_header(obj, line_no)?;
+            let is_unsafe = req_bool(obj, "isUnsafe", line_no)?;
+            if is_unsafe {
+                return Err(CheckError::parse(line_no, "unsafe inductive rejected"));
+            }
+            let num_params = req_u32(obj, "numParams", line_no)?;
+            let num_indices = req_u32(obj, "numIndices", line_no)?;
+            let num_nested = req_u32(obj, "numNested", line_no)?;
+            let all = self.parse_name_list(obj, "all", line_no)?;
+            let ctor_names = self.parse_name_list(obj, "ctors", line_no)?;
+            let is_rec = req_bool(obj, "isRec", line_no)?;
+            let is_reflexive = req_bool(obj, "isReflexive", line_no)?;
+            self.insert_decl(
+                line_no,
+                Declaration::Inductive {
+                    header,
+                    is_unsafe,
+                    num_params,
+                    num_indices,
+                    num_nested,
+                    all,
+                    ctors: ctor_names,
+                    is_rec,
+                    is_reflexive,
+                },
+            )?;
+        }
+        for entry in ctors {
+            let obj = as_obj(entry, line_no, "inductive.ctor")?;
+            let header = self.parse_header(obj, line_no)?;
+            let is_unsafe = req_bool(obj, "isUnsafe", line_no)?;
+            if is_unsafe {
+                return Err(CheckError::parse(line_no, "unsafe constructor rejected"));
+            }
+            let induct = self.resolve_name_key(obj, "induct", line_no)?;
+            let cidx = req_u32(obj, "cidx", line_no)?;
+            let num_params = req_u32(obj, "numParams", line_no)?;
+            let num_fields = req_u32(obj, "numFields", line_no)?;
+            self.insert_decl(
+                line_no,
+                Declaration::Constructor {
+                    header,
+                    is_unsafe,
+                    induct,
+                    cidx,
+                    num_params,
+                    num_fields,
+                },
+            )?;
+        }
+        for entry in recs {
+            let obj = as_obj(entry, line_no, "inductive.rec")?;
+            let header = self.parse_header(obj, line_no)?;
+            let is_unsafe = req_bool(obj, "isUnsafe", line_no)?;
+            if is_unsafe {
+                return Err(CheckError::parse(line_no, "unsafe recursor rejected"));
+            }
+            let all = self.parse_name_list(obj, "all", line_no)?;
+            let num_params = req_u32(obj, "numParams", line_no)?;
+            let num_indices = req_u32(obj, "numIndices", line_no)?;
+            let num_motives = req_u32(obj, "numMotives", line_no)?;
+            let num_minors = req_u32(obj, "numMinors", line_no)?;
+            let k = req_bool(obj, "k", line_no)?;
+            let rules_arr = req_arr(obj, "rules", line_no)?;
+            let mut rules = Vec::with_capacity(rules_arr.len());
+            for rule_val in rules_arr {
+                let r_obj = as_obj(rule_val, line_no, "recursor.rule")?;
+                let ctor = self.resolve_name_key(r_obj, "ctor", line_no)?;
+                let nfields = req_u32(r_obj, "nfields", line_no)?;
+                let rhs = self.resolve_closed_expr_key(r_obj, "rhs", line_no)?;
+                rules.push(RecursorRule { ctor, nfields, rhs });
+            }
+            self.insert_decl(
+                line_no,
+                Declaration::Recursor {
+                    header,
+                    is_unsafe,
+                    all,
+                    num_params,
+                    num_indices,
+                    num_motives,
+                    num_minors,
+                    rules,
+                    k,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn insert_decl(&mut self, line_no: usize, decl: Declaration) -> Result<(), CheckError> {
+        self.env.insert(decl).map_err(|err| match err {
+            EnvError::PolicyViolation(policy_err) => {
+                CheckError::policy(line_no, policy_err.to_string())
+            }
+            EnvError::DuplicateDeclaration { .. } | EnvError::DuplicateLevelParam { .. } => {
+                CheckError::duplicate(line_no, err.to_string())
+            }
+            EnvError::EmptyName | EnvError::EmptyLevelParam { .. } => {
+                CheckError::parse(line_no, err.to_string())
+            }
+        })
+    }
+
+    fn parse_header(
+        &self,
+        obj: &BTreeMap<String, JsonValue>,
+        line_no: usize,
+    ) -> Result<DeclarationHeader, CheckError> {
+        let name = self.resolve_name_key(obj, "name", line_no)?;
+        let level_params = self.parse_name_list(obj, "levelParams", line_no)?;
+        let ty = self.resolve_closed_expr_key(obj, "type", line_no)?;
+        Ok(DeclarationHeader {
+            name,
+            level_params,
+            ty,
+        })
+    }
+
+    fn parse_name_list(
+        &self,
+        obj: &BTreeMap<String, JsonValue>,
+        key: &str,
+        line_no: usize,
+    ) -> Result<Vec<String>, CheckError> {
+        let items = req_arr(obj, key, line_no)?;
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            let idx = as_name_index(item, self.names.len(), line_no)?;
+            let name = self
+                .names
+                .get(idx)
+                .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))?;
+            out.push(name.clone());
+        }
+        Ok(out)
+    }
+
+    fn resolve_name_key(
+        &self,
+        obj: &BTreeMap<String, JsonValue>,
+        key: &str,
+        line_no: usize,
+    ) -> Result<String, CheckError> {
+        let val = obj
+            .get(key)
+            .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
+        let idx = as_name_index(val, self.names.len(), line_no)?;
+        self.names
+            .get(idx)
+            .cloned()
+            .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))
+    }
+
+    fn resolve_level_val(&self, val: &JsonValue, line_no: usize) -> Result<LevelId, CheckError> {
+        let idx = as_usize(val, line_no, "level id")?;
+        self.level_ids
+            .get(idx)
+            .copied()
+            .ok_or_else(|| CheckError::parse(line_no, "level id out of bounds"))
+    }
+
+    fn resolve_level_pair(
+        &self,
+        val: &JsonValue,
+        line_no: usize,
+    ) -> Result<(LevelId, LevelId), CheckError> {
+        let arr = val
+            .as_array()
+            .ok_or_else(|| CheckError::parse(line_no, "expected level pair array"))?;
+        let [first, second] = arr else {
+            return Err(CheckError::parse(line_no, "level pair must have length 2"));
+        };
+        Ok((
+            self.resolve_level_val(first, line_no)?,
+            self.resolve_level_val(second, line_no)?,
+        ))
+    }
+
+    fn resolve_expr_key(
+        &self,
+        obj: &BTreeMap<String, JsonValue>,
+        key: &str,
+        line_no: usize,
+    ) -> Result<ExprId, CheckError> {
+        let val = obj
+            .get(key)
+            .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
+        let idx = as_usize(val, line_no, key)?;
+        self.expr_ids
+            .get(idx)
+            .copied()
+            .ok_or_else(|| CheckError::parse(line_no, "expr id out of bounds"))
+    }
+
+    fn resolve_closed_expr_key(
+        &self,
+        obj: &BTreeMap<String, JsonValue>,
+        key: &str,
+        line_no: usize,
+    ) -> Result<ExprId, CheckError> {
+        let id = self.resolve_expr_key(obj, key, line_no)?;
+        if !self.exprs.is_closed(id) {
+            return Err(CheckError::parse(
+                line_no,
+                format!("expression '{key}' contains loose bound variables"),
+            ));
+        }
+        Ok(id)
+    }
+
+    fn finish(self) -> Result<StreamSummary, CheckError> {
+        let format_version = self
+            .format_version
+            .ok_or_else(|| CheckError::parse(0, "empty NDJSON stream: missing meta header"))?;
+        let lean_version = self
+            .lean_version
+            .ok_or_else(|| CheckError::parse(0, "empty NDJSON stream: missing lean version"))?;
+        Ok(StreamSummary {
+            format_version,
+            lean_version,
+            names_count: self.names.len().saturating_sub(1),
+            levels_count: self.level_ids.len().saturating_sub(1),
+            exprs_count: self.expr_ids.len(),
+            total_decls: self.env.len(),
+            counts: self.env.counts(),
+        })
+    }
+}
+
+pub fn check_ndjson_stream<R: BufRead>(
+    mut reader: R,
+    policy: AxiomPolicy,
+) -> Result<StreamSummary, CheckError> {
+    let mut state = StreamState::new(policy);
+    let mut line = String::new();
+    let mut line_no = 0_usize;
+    loop {
+        line.clear();
+        let read = reader
+            .read_line(&mut line)
+            .map_err(|err| CheckError::io(line_no.saturating_add(1), err.to_string()))?;
+        if read == 0 {
+            break;
+        }
+        line_no = line_no.saturating_add(1);
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        state.handle_line(line_no, trimmed)?;
+    }
+    state.finish()
+}
+
+fn parse_binder_info(raw: &str, line_no: usize) -> Result<BinderInfo, CheckError> {
+    match raw {
+        "default" => Ok(BinderInfo::Default),
+        "implicit" => Ok(BinderInfo::Implicit),
+        "strictImplicit" => Ok(BinderInfo::StrictImplicit),
+        "instImplicit" => Ok(BinderInfo::InstImplicit),
+        _ => Err(CheckError::parse(
+            line_no,
+            format!("invalid binderInfo: {raw}"),
+        )),
+    }
+}
+
+fn parse_safety(raw: &str, line_no: usize) -> Result<Safety, CheckError> {
+    match raw {
+        "safe" => Ok(Safety::Safe),
+        "partial" => Ok(Safety::Partial),
+        "unsafe" => Ok(Safety::Unsafe),
+        _ => Err(CheckError::parse(line_no, format!("invalid safety: {raw}"))),
+    }
+}
+
+fn parse_quot_kind(raw: &str, line_no: usize) -> Result<QuotKind, CheckError> {
+    match raw {
+        "type" => Ok(QuotKind::Type),
+        "ctor" => Ok(QuotKind::Ctor),
+        "lift" => Ok(QuotKind::Lift),
+        "ind" => Ok(QuotKind::Ind),
+        _ => Err(CheckError::parse(
+            line_no,
+            format!("invalid quot kind: {raw}"),
+        )),
+    }
+}
+
+fn parse_hints(val: &JsonValue, line_no: usize) -> Result<ReducibilityHint, CheckError> {
+    if let Some(s) = val.as_str() {
+        return match s {
+            "abbrev" => Ok(ReducibilityHint::Abbrev),
+            "opaque" => Ok(ReducibilityHint::Opaque),
+            _ => Err(CheckError::parse(line_no, format!("invalid hint: {s}"))),
+        };
+    }
+    if let Some(obj) = val.as_object() {
+        return Ok(ReducibilityHint::Regular(req_u32(obj, "regular", line_no)?));
+    }
+    Err(CheckError::parse(line_no, "invalid 'hints' value"))
+}
+
+fn as_obj<'a>(
+    val: &'a JsonValue,
+    line_no: usize,
+    label: &str,
+) -> Result<&'a BTreeMap<String, JsonValue>, CheckError> {
+    val.as_object()
+        .ok_or_else(|| CheckError::parse(line_no, format!("expected object for '{label}'")))
+}
+
+fn as_u64(val: &JsonValue, line_no: usize, label: &str) -> Result<u64, CheckError> {
+    val.as_u64().ok_or_else(|| {
+        CheckError::parse(
+            line_no,
+            format!("expected non-negative integer for '{label}'"),
+        )
+    })
+}
+
+fn as_u32(val: &JsonValue, line_no: usize, label: &str) -> Result<u32, CheckError> {
+    let n = as_u64(val, line_no, label)?;
+    u32::try_from(n)
+        .map_err(|_| CheckError::parse(line_no, format!("integer overflow for '{label}'")))
+}
+
+fn as_usize(val: &JsonValue, line_no: usize, label: &str) -> Result<usize, CheckError> {
+    let n = as_u64(val, line_no, label)?;
+    usize::try_from(n)
+        .map_err(|_| CheckError::parse(line_no, format!("index overflow for '{label}'")))
+}
+
+fn as_name_index(val: &JsonValue, names_len: usize, line_no: usize) -> Result<usize, CheckError> {
+    let idx = as_usize(val, line_no, "name id")?;
+    if idx == 0 || idx >= names_len {
+        return Err(CheckError::parse(
+            line_no,
+            format!("name id {idx} out of valid range 1..{names_len}"),
+        ));
+    }
+    Ok(idx)
+}
+
+fn as_name_id(val: &JsonValue, names_len: usize, line_no: usize) -> Result<NameId, CheckError> {
+    let idx = as_name_index(val, names_len, line_no)?;
+    let raw =
+        u32::try_from(idx).map_err(|_| CheckError::parse(line_no, "name id exceeds u32 range"))?;
+    Ok(NameId(raw))
+}
+
+fn req_obj<'a>(
+    obj: &'a BTreeMap<String, JsonValue>,
+    key: &str,
+    line_no: usize,
+) -> Result<&'a BTreeMap<String, JsonValue>, CheckError> {
+    obj.get(key)
+        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?
+        .as_object()
+        .ok_or_else(|| CheckError::parse(line_no, format!("expected object for '{key}'")))
+}
+
+fn req_arr<'a>(
+    obj: &'a BTreeMap<String, JsonValue>,
+    key: &str,
+    line_no: usize,
+) -> Result<&'a [JsonValue], CheckError> {
+    obj.get(key)
+        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?
+        .as_array()
+        .ok_or_else(|| CheckError::parse(line_no, format!("expected array for '{key}'")))
+}
+
+fn req_str<'a>(
+    obj: &'a BTreeMap<String, JsonValue>,
+    key: &str,
+    line_no: usize,
+) -> Result<&'a str, CheckError> {
+    obj.get(key)
+        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?
+        .as_str()
+        .ok_or_else(|| CheckError::parse(line_no, format!("expected string for '{key}'")))
+}
+
+fn req_bool(
+    obj: &BTreeMap<String, JsonValue>,
+    key: &str,
+    line_no: usize,
+) -> Result<bool, CheckError> {
+    obj.get(key)
+        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?
+        .as_bool()
+        .ok_or_else(|| CheckError::parse(line_no, format!("expected boolean for '{key}'")))
+}
+
+fn req_u64(
+    obj: &BTreeMap<String, JsonValue>,
+    key: &str,
+    line_no: usize,
+) -> Result<u64, CheckError> {
+    let val = obj
+        .get(key)
+        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
+    as_u64(val, line_no, key)
+}
+
+fn req_u32(
+    obj: &BTreeMap<String, JsonValue>,
+    key: &str,
+    line_no: usize,
+) -> Result<u32, CheckError> {
+    let val = obj
+        .get(key)
+        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
+    as_u32(val, line_no, key)
+}
+
+fn req_usize(
+    obj: &BTreeMap<String, JsonValue>,
+    key: &str,
+    line_no: usize,
+) -> Result<usize, CheckError> {
+    let val = obj
+        .get(key)
+        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
+    as_usize(val, line_no, key)
+}
+
+fn req_name_id(
+    obj: &BTreeMap<String, JsonValue>,
+    key: &str,
+    names_len: usize,
+    line_no: usize,
+) -> Result<NameId, CheckError> {
+    let val = obj
+        .get(key)
+        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
+    as_name_id(val, names_len, line_no)
+}
+
+fn req_prefix_id(
+    obj: &BTreeMap<String, JsonValue>,
+    key: &str,
+    names_len: usize,
+    line_no: usize,
+) -> Result<NameId, CheckError> {
+    let idx = req_usize(obj, key, line_no)?;
+    if idx >= names_len {
+        return Err(CheckError::parse(
+            line_no,
+            format!("prefix name id {idx} out of bounds"),
+        ));
+    }
+    let raw =
+        u32::try_from(idx).map_err(|_| CheckError::parse(line_no, "name id exceeds u32 range"))?;
+    Ok(NameId(raw))
+}
