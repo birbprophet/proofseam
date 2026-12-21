@@ -15,7 +15,7 @@
       "@effect/tsgo": "0.79.0",
       "@effect/ui-opentui": "4.2.1",
       "@effect/vitest": "4.2.1",
-      "@milkenjoyer/ci-runtime": "0.16.4",
+      "@milkenjoyer/ci-runtime": "0.16.5",
       "@milkenjoyer/formal": "0.13.1",
       "@milkenjoyer/lint": "0.20.1",
       "@milkenjoyer/standard": "0.24.2",
