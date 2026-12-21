@@ -18,7 +18,7 @@ import * as R from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 import * as Str from "effect/String";
 
-import { stageEphemeralFiles, writeStagedFile } from "./ephemeral-stage.ts";
+import { stageEphemeralFiles, writeStagedFile } from "./proc.ts";
 import {
   byS,
   compileLeanAsync,

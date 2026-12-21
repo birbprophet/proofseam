@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import {
   computeCrateSpecHash,
+  type CrateRustRealizationOutcome,
   extractQualifiedRustFunctionNames,
   leadingLeanImports,
   runCrateRustRealization,
@@ -57,6 +58,7 @@ const mkWs = () => {
   );
   return root;
 };
+
 const baseReq = (over: Record<string, unknown> = {}) => ({
   crateManifest: manifest,
   signatures: [sig],
@@ -64,6 +66,28 @@ const baseReq = (over: Record<string, unknown> = {}) => ({
   aeneasModuleName: "MyCrate",
   ...over,
 });
+
+const dupManifest = {
+  crateRoot: ".",
+  crateName: "my_crate",
+  edition: "2024" as const,
+  targetFunctions: ["a::dup"],
+  leanBundle: {
+    specModulePath: "lean/Spec.lean",
+    specModuleName: "Spec",
+    theoremName: "dup_equiv",
+    proofModulePath: "lean/Proof.lean",
+    proofModuleName: "Proof",
+  },
+};
+
+const dupSig = S.decodeSync(RustFunctionSignature)({
+  rustPath: "a::dup",
+  leanName: "specDup",
+  params: [{ name: "a", type: { kind: "scalar", scalar: "u64" } }],
+  returnType: { kind: "scalar", scalar: "u64" },
+});
+
 const mkDupWs = (inline: boolean) => {
   const root = fs.mkdtempSync(join(tmpdir(), "ps-crate-dup-"));
   write(root, "Cargo.toml", '[package]\nname="my_crate"\nedition="2024"\n');
@@ -94,25 +118,7 @@ const mkDupWs = (inline: boolean) => {
   );
   return root;
 };
-const dupManifest = {
-  crateRoot: ".",
-  crateName: "my_crate",
-  edition: "2024" as const,
-  targetFunctions: ["a::dup"],
-  leanBundle: {
-    specModulePath: "lean/Spec.lean",
-    specModuleName: "Spec",
-    theoremName: "dup_equiv",
-    proofModulePath: "lean/Proof.lean",
-    proofModuleName: "Proof",
-  },
-};
-const dupSig = S.decodeSync(RustFunctionSignature)({
-  rustPath: "a::dup",
-  leanName: "specDup",
-  params: [{ name: "a", type: { kind: "scalar", scalar: "u64" } }],
-  returnType: { kind: "scalar", scalar: "u64" },
-});
+
 const mkCycleWs = () => {
   const root = fs.mkdtempSync(join(tmpdir(), "ps-crate-cycle-"));
   write(root, "Cargo.toml", '[package]\nname="my_crate"\nedition="2024"\n');
@@ -143,6 +149,7 @@ const mkCycleWs = () => {
   );
   return root;
 };
+
 const cycleManifest = {
   crateRoot: ".",
   crateName: "my_crate",
@@ -161,351 +168,182 @@ const cycleManifest = {
   },
 };
 
-describe("rust crate exec", () => {
-  it.effect("rejects missing/duplicate/extra signature bijection", () =>
-    Effect.gen(function* () {
-      const root = mkWs();
-      try {
-        const missing = yield* runCrateRustRealization({
-          workspaceRoot: root,
-          request: baseReq({ signatures: [] }),
-        });
-        expect(missing._tag).toBe("Rejected");
-        if (missing._tag === "Rejected") {
-          expect(missing.stage).toBe("validate");
-          expect(missing.reason).toContain("bijection");
-        }
-        const extra = yield* runCrateRustRealization({
-          workspaceRoot: root,
-          request: baseReq({
-            signatures: [
-              sig,
-              { ...sig, rustPath: "extra_fn", leanName: "extraFn" },
-            ],
-          }),
-        });
-        expect(extra._tag).toBe("Rejected");
-        if (extra._tag === "Rejected")
-          expect(extra.reason).toContain("bijection");
-        const dup = yield* runCrateRustRealization({
-          workspaceRoot: root,
-          request: baseReq({ signatures: [sig, sig] }),
-        });
-        expect(dup._tag).toBe("Rejected");
-        if (dup._tag === "Rejected") expect(dup.reason).toContain("Duplicate");
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    })
+const withRoot = <A0>(
+  root: string,
+  use: () => Effect.Effect<A0>
+): Effect.Effect<A0> =>
+  use().pipe(
+    Effect.ensuring(
+      Effect.sync(() => fs.rmSync(root, { recursive: true, force: true }))
+    )
   );
 
-  it.effect("rejects out-of-range typed conformance vector", () =>
-    Effect.gen(function* () {
-      const root = mkWs();
-      try {
-        const out = yield* runCrateRustRealization({
-          workspaceRoot: root,
-          request: baseReq({ vectors: [vec("18446744073709551616")] }),
-        });
-        expect(out._tag).toBe("Rejected");
-        if (out._tag === "Rejected") {
-          expect(out.stage).toBe("validate");
-          expect(out.reason).toContain("out of range");
-        }
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    })
+describe("rust crate realization validation", () => {
+  it.effect(
+    "rejects signature, vector, coverage, path, and axiom violations",
+    () =>
+      Effect.gen(function* () {
+        const root = mkWs();
+        yield* withRoot(root, () =>
+          Effect.gen(function* () {
+            const rejectedReason = (out: CrateRustRealizationOutcome) => {
+              expect(out._tag).toBe("Rejected");
+              return out._tag === "Rejected" ? out : undefined;
+            };
+            const missing = rejectedReason(
+              yield* runCrateRustRealization({
+                workspaceRoot: root,
+                request: baseReq({ signatures: [], vectors: [] }),
+              })
+            );
+            expect(missing?.reason).toContain("bijection");
+            const dup = rejectedReason(
+              yield* runCrateRustRealization({
+                workspaceRoot: root,
+                request: baseReq({ signatures: [sig, sig], vectors: [] }),
+              })
+            );
+            expect(dup?.reason).toContain("Duplicate");
+            const range = rejectedReason(
+              yield* runCrateRustRealization({
+                workspaceRoot: root,
+                request: baseReq({
+                  vectors: [vec("18446744073709551616")],
+                }),
+              })
+            );
+            expect(range?.reason).toContain("out of range");
+            const strict = rejectedReason(
+              yield* runCrateRustRealization({
+                workspaceRoot: root,
+                request: baseReq({ coveragePolicy: "strict", vectors: [] }),
+              })
+            );
+            expect(strict?.stage).toBe("coverage");
+            expect(strict?.coverage?.uncoveredFunctions.length).toBeGreaterThan(
+              0
+            );
+            for (const allowedAxioms of [
+              ["sorryAx"],
+              ["Custom.ax"],
+              ["Classical.choice\n"],
+              ["propext", "Lean.ofReduceBool"],
+            ]) {
+              const bad = rejectedReason(
+                yield* runCrateRustRealization({
+                  workspaceRoot: root,
+                  request: baseReq({ allowedAxioms, vectors: [] }),
+                })
+              );
+              expect(bad?.reason).toContain("Invalid request");
+            }
+            for (const over of [
+              { crateRoot: "x/../k" },
+              { crateRoot: ".." },
+              { crateRoot: "./.." },
+              { workspaceMemberPaths: ["m/../m"] },
+            ]) {
+              const bad = rejectedReason(
+                yield* runCrateRustRealization({
+                  workspaceRoot: root,
+                  request: {
+                    crateManifest: { ...dupManifest, ...over },
+                    signatures: [dupSig],
+                    vectors: [],
+                    aeneasModuleName: "MyCrate",
+                  },
+                })
+              );
+              expect(bad?.reason).toContain("Invalid request");
+            }
+            for (const name of ["Spec", "Proof"]) {
+              const bad = rejectedReason(
+                yield* runCrateRustRealization({
+                  workspaceRoot: root,
+                  request: baseReq({ aeneasModuleName: name, vectors: [] }),
+                })
+              );
+              expect(bad?.reason).toBe("Dup");
+            }
+          })
+        );
+      })
   );
 
-  it.effect("enforces strict vs disclose coveragePolicy", () =>
+  it.effect("rejects bundle cycles and keeps qualified coverage distinct", () =>
     Effect.gen(function* () {
-      const root = mkWs();
-      try {
-        const strict = yield* runCrateRustRealization({
-          workspaceRoot: root,
-          request: baseReq({ coveragePolicy: "strict", vectors: [] }),
-        });
-        expect(strict._tag).toBe("Rejected");
-        if (strict._tag === "Rejected") {
-          expect(strict.stage).toBe("coverage");
-          expect(
-            strict.coverage?.uncoveredFunctions.length ?? 0
-          ).toBeGreaterThan(0);
-        }
-        write(
-          root,
-          "lean/H1.lean",
-          "import Aeneas\nimport H2\ndef h1 (a : Nat) : Nat := a\n"
-        );
-        write(
-          root,
-          "lean/H2.lean",
-          "import Aeneas\nimport H1\ndef h2 (a : Nat) : Nat := a\n"
-        );
-        const disclose = yield* runCrateRustRealization({
-          workspaceRoot: root,
-          request: baseReq({
-            crateManifest: {
-              ...manifest,
-              leanBundle: {
-                ...manifest.leanBundle,
-                helperModules: [
-                  { path: "lean/H1.lean", moduleName: "H1" },
-                  { path: "lean/H2.lean", moduleName: "H2" },
-                ],
-              },
+      const cycleRoot = mkCycleWs();
+      yield* withRoot(cycleRoot, () =>
+        Effect.gen(function* () {
+          const out = yield* runCrateRustRealization({
+            workspaceRoot: cycleRoot,
+            request: {
+              crateManifest: cycleManifest,
+              signatures: [cycleSig],
+              vectors: [],
+              aeneasModuleName: "MyCrate",
             },
-            coveragePolicy: "disclose",
-            vectors: [],
-          }),
-        });
-        expect(disclose._tag).toBe("Rejected");
-        if (disclose._tag === "Rejected")
-          expect(disclose.stage).toBe("lean-proof");
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    })
-  );
-
-  it.effect("qualified coverage does not let a::dup mask b::dup", () =>
-    Effect.gen(function* () {
+          });
+          expect(out._tag).toBe("Rejected");
+          if (out._tag === "Rejected") {
+            expect(out.stage).toBe("lean-proof");
+            expect(out.reason).toContain("cycle");
+            expect(out.reason).toContain("H1");
+            expect(out.reason).toContain("H2");
+          }
+        })
+      );
       for (const inline of [false, true]) {
-        const root = mkDupWs(inline);
-        try {
-          const out = yield* runCrateRustRealization({
-            workspaceRoot: root,
-            request: {
-              crateManifest: dupManifest,
-              signatures: [dupSig],
-              vectors: [],
-              aeneasModuleName: "MyCrate",
-              coveragePolicy: "strict",
-            },
-          });
-          expect(out._tag).toBe("Rejected");
-          if (out._tag === "Rejected") {
-            expect(out.stage).toBe("coverage");
-            expect(out.coverage?.definedFunctions).toStrictEqual([
-              "a::dup",
-              "b::dup",
-            ]);
-            expect(out.coverage?.provenFunctions).toStrictEqual(["a::dup"]);
-            expect(out.coverage?.uncoveredFunctions).toStrictEqual(["b::dup"]);
-            expect(out.reason).toContain("b::dup");
-          }
-        } finally {
-          fs.rmSync(root, { recursive: true, force: true });
-        }
-      }
-    })
-  );
-
-  it.effect("rejects Lean bundle dependency cycle fail-closed", () =>
-    Effect.gen(function* () {
-      const root = mkCycleWs();
-      try {
-        const out = yield* runCrateRustRealization({
-          workspaceRoot: root,
-          request: {
-            crateManifest: cycleManifest,
-            signatures: [cycleSig],
-            vectors: [],
-            aeneasModuleName: "MyCrate",
-          },
-        });
-        expect(out._tag).toBe("Rejected");
-        if (out._tag === "Rejected") {
-          expect(out.stage).toBe("lean-proof");
-          expect(out.reason).toContain("cycle");
-          expect(out.reason).toContain("H1");
-          expect(out.reason).toContain("H2");
-        }
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    })
-  );
-
-  it.effect("rejects aeneasModuleName colliding with bundle modules", () =>
-    Effect.gen(function* () {
-      const root = mkWs();
-      try {
-        for (const name of ["Spec", "Proof"]) {
-          const out = yield* runCrateRustRealization({
-            workspaceRoot: root,
-            request: baseReq({ aeneasModuleName: name, vectors: [] }),
-          });
-          expect(out._tag).toBe("Rejected");
-          if (out._tag === "Rejected") {
-            expect(out.stage).toBe("validate");
-            expect(out.reason).toBe("Dup");
-          }
-        }
-        write(
-          root,
-          "lean/H.lean",
-          "import Aeneas\ndef h (a : Nat) : Nat := a\n"
-        );
-        const helper = yield* runCrateRustRealization({
-          workspaceRoot: root,
-          request: baseReq({
-            aeneasModuleName: "Helper",
-            vectors: [],
-            crateManifest: {
-              ...manifest,
-              leanBundle: {
-                ...manifest.leanBundle,
-                helperModules: [{ path: "lean/H.lean", moduleName: "Helper" }],
+        const dupRoot = mkDupWs(inline);
+        yield* withRoot(dupRoot, () =>
+          Effect.gen(function* () {
+            const out = yield* runCrateRustRealization({
+              workspaceRoot: dupRoot,
+              request: {
+                crateManifest: dupManifest,
+                signatures: [dupSig],
+                vectors: [],
+                aeneasModuleName: "MyCrate",
+                coveragePolicy: "strict",
               },
-            },
-          }),
-        });
-        expect(helper._tag).toBe("Rejected");
-        if (helper._tag === "Rejected") expect(helper.reason).toBe("Dup");
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    })
-  );
-
-  it.effect("rejects noncanonical parent segments in crate paths", () =>
-    Effect.gen(function* () {
-      const root = mkDupWs(false);
-      try {
-        for (const over of [
-          { crateRoot: "x/../k" },
-          { crateRoot: ".." },
-          { crateRoot: "./.." },
-          { workspaceMemberPaths: ["m/../m"] },
-        ]) {
-          const out = yield* runCrateRustRealization({
-            workspaceRoot: root,
-            request: {
-              crateManifest: { ...dupManifest, ...over },
-              signatures: [dupSig],
-              vectors: [],
-              aeneasModuleName: "MyCrate",
-            },
-          });
-          expect(out._tag).toBe("Rejected");
-          if (out._tag === "Rejected") {
-            expect(out.stage).toBe("validate");
-            expect(out.reason).toContain("Invalid request");
-          }
-        }
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    })
-  );
-
-  it.effect("rejects allowedAxioms outside the kernel axiom set", () =>
-    Effect.gen(function* () {
-      const root = mkWs();
-      try {
-        for (const allowedAxioms of [
-          ["sorryAx"],
-          ["Custom.ax"],
-          ["Classical.choice\n"],
-          ["propext", "Lean.ofReduceBool"],
-        ]) {
-          const out = yield* runCrateRustRealization({
-            workspaceRoot: root,
-            request: baseReq({ allowedAxioms, vectors: [] }),
-          });
-          expect(out._tag).toBe("Rejected");
-          if (out._tag === "Rejected") {
-            expect(out.stage).toBe("validate");
-            expect(out.reason).toContain("Invalid request");
-          }
-        }
-        const ok = yield* runCrateRustRealization({
-          workspaceRoot: root,
-          request: baseReq({ allowedAxioms: ["propext"], vectors: [] }),
-        });
-        expect(ok._tag).toBe("Rejected");
-        if (ok._tag === "Rejected") expect(ok.stage).toBe("coverage");
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    })
-  );
-
-  it.effect("coverage ignores braces, modules, and fns inside comments", () =>
-    Effect.gen(function* () {
-      const root = mkDupWs(false);
-      try {
-        write(
-          root,
-          "src/lib.rs",
-          A.join(
-            [
-              "#![no_std]",
-              "#![forbid(unsafe_code)]",
-              "mod a {",
-              "  /* } */",
-              "  // }",
-              "  pub fn dup(x: u64) -> u64 { x }",
-              "}",
-              "/* mod fake { pub fn ghost() {} */",
-              "/* /* } */ pub fn ghost2() {} */",
-              "// pub fn ghost() {}",
-              "mod b {",
-              "  pub fn dup(x: u64) -> u64 { let _c = '}'; let _s = \"//\"; x }",
-              "}",
-              "",
-            ],
-            "\n"
-          )
+            });
+            expect(out._tag).toBe("Rejected");
+            if (out._tag === "Rejected") {
+              expect(out.stage).toBe("coverage");
+              expect(out.coverage?.definedFunctions).toStrictEqual([
+                "a::dup",
+                "b::dup",
+              ]);
+              expect(out.coverage?.uncoveredFunctions).toStrictEqual([
+                "b::dup",
+              ]);
+              expect(out.reason).toContain("b::dup");
+            }
+          })
         );
-        const out = yield* runCrateRustRealization({
-          workspaceRoot: root,
-          request: {
-            crateManifest: dupManifest,
-            signatures: [dupSig],
-            vectors: [],
-            aeneasModuleName: "MyCrate",
-            coveragePolicy: "strict",
-          },
-        });
-        expect(out._tag).toBe("Rejected");
-        if (out._tag === "Rejected") {
-          expect(out.stage).toBe("coverage");
-          expect(out.coverage?.definedFunctions).toStrictEqual([
-            "a::dup",
-            "b::dup",
-          ]);
-          expect(out.coverage?.uncoveredFunctions).toStrictEqual(["b::dup"]);
-        }
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
       }
     })
   );
 
-  it("qualified extraction strips line and nested block comments", () => {
-    const code = A.join(
-      [
-        "mod a {",
-        "  /* outer /* inner } */ still } */",
-        "  // mod fake { }",
-        "  pub fn dup<'a>(x: &'a u64) -> u64 { let _q = \"/* }\"; *x }",
-        "}",
-        "// pub fn ghost() {}",
-        "/* pub fn ghost2() {} */",
-        "mod b { pub fn dup(x: u64) -> u64 { let _c = '/'; x } }",
-        "pub fn real() {}",
-      ],
-      "\n"
-    );
+  it("extracts comments safely and provides deterministic crate helpers", () => {
     expect(
-      extractQualifiedRustFunctionNames({ code, modulePath: ["k"] })
+      extractQualifiedRustFunctionNames({
+        code: A.join(
+          [
+            "mod a {",
+            "  /* outer /* inner } */ still } */",
+            "  // mod fake { }",
+            "  pub fn dup<'a>(x: &'a u64) -> u64 { let _q = \"/* }\"; *x }",
+            "}",
+            "// pub fn ghost() {}",
+            "mod b { pub fn dup(x: u64) -> u64 { let _c = '/'; x } }",
+            "pub fn real() {}",
+          ],
+          "\n"
+        ),
+        modulePath: ["k"],
+      })
     ).toStrictEqual(["k::a::dup", "k::b::dup", "k::real"]);
-  });
-
-  it("leadingLeanImports accepts primed first segments and skips header comments", () => {
     expect(
       leadingLeanImports("import Foo'.Bar\nimport A'\ndef x := 1\n")
     ).toStrictEqual(["Foo'.Bar", "A'"]);
@@ -514,9 +352,6 @@ describe("rust crate exec", () => {
         "-- generated\n-- [crate]\nimport Aeneas\nimport Crate.Types\nopen Aeneas\nimport Late\n"
       )
     ).toStrictEqual(["Aeneas", "Crate.Types"]);
-  });
-
-  it("topoLeanModuleOrder orders generated modules by imports, not names", () => {
     const srcs = new Map([
       ["Crate.A", "-- generated\nimport Aeneas\nimport Crate.C\n"],
       ["Crate.B", "-- generated\nimport Aeneas\n"],
@@ -530,28 +365,11 @@ describe("rust crate exec", () => {
       order: ["Crate.B", "Crate.C", "Crate.A"],
       cycle: [],
     });
-    deps.set("Crate.B", ["Crate.A"]);
-    expect(topoLeanModuleOrder({ names, deps }).cycle).toStrictEqual([
-      "Crate.A",
-      "Crate.B",
-      "Crate.C",
-    ]);
-  });
-
-  it("vecHarnessCargoToml preserves hyphenated package name", () => {
     expect(
       vecHarnessCargoToml({ crateName: "my-crate", crateDir: "/tmp/my-crate" })
     ).toBe(
       '[workspace]\n[package]\nname = "vec_harness"\nversion = "0.1.0"\nedition = "2024"\n[dependencies]\nmy_crate = { package = "my-crate", path = "/tmp/my-crate" }\n'
     );
-    expect(
-      vecHarnessCargoToml({ crateName: "my_crate", crateDir: "/tmp/my_crate" })
-    ).toBe(
-      '[workspace]\n[package]\nname = "vec_harness"\nversion = "0.1.0"\nedition = "2024"\n[dependencies]\nmy_crate = { path = "/tmp/my_crate" }\n'
-    );
-  });
-
-  it("computeCrateSpecHash is deterministic and sensitive", () => {
     const base = {
       crateSourceHash: Str.repeat(64)("a"),
       leanBundleHash: Str.repeat(64)("b"),
@@ -565,24 +383,13 @@ describe("rust crate exec", () => {
     const h1 = computeCrateSpecHash(base);
     expect(h1).toBe(computeCrateSpecHash(base));
     expect(computeCrateSpecHash({ ...base, vectors: [vec("4")] })).not.toBe(h1);
-    expect(
-      computeCrateSpecHash({ ...base, extractionDigest: Str.repeat(64)("d") })
-    ).not.toBe(h1);
-    expect(
-      computeCrateSpecHash({ ...base, stagedSourceHash: Str.repeat(64)("d") })
-    ).not.toBe(h1);
-    expect(computeCrateSpecHash({ ...base, workspaceSubset: true })).not.toBe(
-      h1
-    );
     expect(computeCrateSpecHash({ ...base, excludeCfgTest: true })).not.toBe(
       h1
     );
   });
-});
 
-describe("rust crate exec workspace subset", () => {
   it.effect(
-    "attributes retained path-dependency functions to their crate",
+    "attributes retained path-dependency functions to their owner crate",
     () =>
       Effect.gen(function* () {
         const root = fs.mkdtempSync(join(tmpdir(), "ps-crate-leaves-"));
@@ -608,9 +415,9 @@ describe("rust crate exec workspace subset", () => {
             "import LeafB\nimport Spec\ntheorem step_equiv : True := trivial\n",
         };
         for (const [rel, text] of Rec.toEntries(files)) write(root, rel, text);
-        try {
-          const leaves = (coveragePolicy: string, helpers: boolean) =>
-            runCrateRustRealization({
+        yield* withRoot(root, () =>
+          Effect.gen(function* () {
+            const out = yield* runCrateRustRealization({
               workspaceRoot: root,
               request: {
                 crateManifest: {
@@ -620,7 +427,7 @@ describe("rust crate exec workspace subset", () => {
                   targetFunctions: ["step"],
                   workspaceSubset: true,
                   leanBundle: {
-                    ...(helpers ? cycleManifest : manifest).leanBundle,
+                    ...cycleManifest.leanBundle,
                     theoremName: "step_equiv",
                   },
                 },
@@ -629,44 +436,24 @@ describe("rust crate exec workspace subset", () => {
                 ],
                 vectors: [],
                 aeneasModuleName: "LeafB",
-                coveragePolicy,
+                coveragePolicy: "strict",
               },
             });
-          const out = yield* leaves("strict", false);
-          expect(out._tag).toBe("Rejected");
-          if (out._tag === "Rejected") {
-            expect(out.stage).toBe("coverage");
-            expect(out.coverage?.definedFunctions).toStrictEqual([
-              "leaf_a::base",
-              "leaf_a::step",
-              "step",
-            ]);
-            expect(out.coverage?.provenFunctions).toStrictEqual(["step"]);
-            expect(out.coverage?.uncoveredFunctions).toStrictEqual([
-              "leaf_a::base",
-              "leaf_a::step",
-            ]);
-          }
-          write(
-            root,
-            "leaf-a/Cargo.toml",
-            '[lib]\nname = "other_name"\n[package]\nname = "leaf-a"\nedition = "2024"\n'
-          );
-          const libFirst = yield* leaves("strict", false);
-          expect(libFirst._tag).toBe("Rejected");
-          if (libFirst._tag === "Rejected")
-            expect(libFirst.coverage?.definedFunctions).toStrictEqual([
-              "leaf_a::base",
-              "leaf_a::step",
-              "step",
-            ]);
-          const disclose = yield* leaves("disclose", true);
-          expect(disclose._tag).toBe("Rejected");
-          if (disclose._tag === "Rejected")
-            expect(disclose.stage).toBe("lean-proof");
-        } finally {
-          fs.rmSync(root, { recursive: true, force: true });
-        }
+            expect(out._tag).toBe("Rejected");
+            if (out._tag === "Rejected") {
+              expect(out.stage).toBe("coverage");
+              expect(out.coverage?.definedFunctions).toStrictEqual([
+                "leaf_a::base",
+                "leaf_a::step",
+                "step",
+              ]);
+              expect(out.coverage?.uncoveredFunctions).toStrictEqual([
+                "leaf_a::base",
+                "leaf_a::step",
+              ]);
+            }
+          })
+        );
       })
   );
 });

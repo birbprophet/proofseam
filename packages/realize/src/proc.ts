@@ -1,12 +1,16 @@
 import { Buffer } from "node:buffer";
+import { randomUUID } from "node:crypto";
+import * as fs from "node:fs";
+import fsPromises from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 
 import {
   NodeChildProcessSpawner,
   NodeFileSystem,
   NodePath,
 } from "@effect/platform-node";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -63,6 +67,118 @@ const SPAWNER_LAYER = NodeChildProcessSpawner.layer.pipe(
 const SPAWNER_CONTEXT = Effect.runSync(
   Layer.buildWithScope(SPAWNER_LAYER, Scope.makeUnsafe())
 );
+
+export interface EphemeralStagedFile {
+  readonly path: string;
+  readonly data: string | Uint8Array;
+}
+
+class StageIoError extends Schema.TaggedError<
+  StageIoError,
+  { readonly brand: unique symbol }
+>()("StageIoError", {
+  path: Schema.String,
+  message: Schema.String,
+}) {}
+
+const DEFAULT_STAGE_CONCURRENCY = 8;
+
+const toStageError = (path: string) => (cause: unknown) =>
+  StageIoError.make({
+    path,
+    message: cause instanceof Error ? cause.message : String(cause),
+  });
+
+const ensureDir = (dir: string): Effect.Effect<void, StageIoError> =>
+  Effect.tryPromise({
+    try: () => fsPromises.mkdir(dir, { recursive: true }),
+    catch: toStageError(dir),
+  }).pipe(Effect.asVoid);
+
+const writeExclusive = (
+  file: EphemeralStagedFile
+): Effect.Effect<void, StageIoError> =>
+  Effect.acquireUseRelease(
+    Effect.tryPromise({
+      try: () => fsPromises.open(file.path, "wx"),
+      catch: toStageError(file.path),
+    }),
+    (handle) =>
+      Effect.tryPromise({
+        try: () => handle.writeFile(file.data),
+        catch: toStageError(file.path),
+      }),
+    (handle) =>
+      Effect.tryPromise({
+        try: () => handle.close(),
+        catch: toStageError(file.path),
+      }).pipe(Effect.catchTag("StageIoError", () => Effect.void))
+  );
+
+export const writeStagedFile = (
+  file: EphemeralStagedFile
+): Effect.Effect<boolean> =>
+  ensureDir(dirname(file.path)).pipe(
+    Effect.andThen(writeExclusive(file)),
+    Effect.as(true),
+    Effect.catchTag("StageIoError", () => Effect.succeed(false))
+  );
+
+export const stageEphemeralFiles = (arg: {
+  readonly files: ReadonlyArray<EphemeralStagedFile>;
+  readonly concurrency?: number;
+}): Effect.Effect<boolean> => {
+  if (arg.files.length === 0) return Effect.succeed(true);
+  const paths = Array.map(arg.files, (f) => f.path);
+  if (new Set(paths).size !== paths.length) return Effect.succeed(false);
+  const concurrency = arg.concurrency ?? DEFAULT_STAGE_CONCURRENCY;
+  const dirs = Array.dedupe(Array.map(arg.files, (f) => dirname(f.path)));
+  return Effect.forEach(dirs, ensureDir, { concurrency, discard: true }).pipe(
+    Effect.andThen(
+      Effect.forEach(arg.files, writeExclusive, {
+        concurrency,
+        discard: true,
+      })
+    ),
+    Effect.as(true),
+    Effect.catchTag("StageIoError", () => Effect.succeed(false))
+  );
+};
+
+const writeAll = (fd: number, buf: Buffer) => {
+  for (let off = 0; off < buf.byteLength;) {
+    const n = fs.writeSync(fd, buf, off, buf.byteLength - off, null);
+    if (n === 0) throw new Error("short write");
+    off += n;
+  }
+  fs.fsyncSync(fd);
+};
+
+const closeFd = (fd: number) =>
+  Effect.try(() => fs.closeSync(fd)).pipe(
+    Effect.orElseSucceed(() => undefined)
+  );
+
+export const writeAtomicFile = (arg: {
+  readonly path: string;
+  readonly data: string | Buffer;
+}) => {
+  const { path, data } = arg;
+  const tmp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
+  const buf = typeof data === "string" ? Buffer.from(data) : data;
+  return Effect.gen(function* () {
+    yield* Effect.try(() => fs.mkdirSync(dirname(path), { recursive: true }));
+    const fd = yield* Effect.try(() => fs.openSync(tmp, "wx"));
+    yield* Effect.try(() => writeAll(fd, buf)).pipe(
+      Effect.ensuring(closeFd(fd))
+    );
+    yield* Effect.try(() => fs.renameSync(tmp, path));
+    return true;
+  }).pipe(
+    Effect.orElseSucceed(() => false),
+    Effect.ensuring(Effect.sync(() => fs.rmSync(tmp, { force: true })))
+  );
+};
 
 export type ProcEnvMode = "sanitized" | "inherit";
 

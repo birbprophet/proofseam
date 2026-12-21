@@ -19,11 +19,7 @@ import {
   RUST_TOOLCHAIN_CHANNEL,
   sanitizedEnv,
 } from "./rust-guard.ts";
-import {
-  type ArithRustOp,
-  type NoStdRustRealizationConfig,
-  OP_META,
-} from "./rust-spec.ts";
+import type { NoStdRustRealizationConfig } from "./rust-spec.ts";
 
 export const ProvisionStamp = Schema.Struct({
   aeneas: C.WellFormedString,
@@ -593,19 +589,3 @@ export const probeToolchain = (i: {
   });
 
 export { ProcExecError, runProcAsync };
-
-export const cargoToml = (crateName: string) =>
-  `[workspace]\n\n[package]\nname = "${crateName}"\nversion = "0.1.0"\nedition = "2024"\n\n[lib]\npath = "src/lib.rs"\n\n[lints.rust]\nunsafe_code = "forbid"\nrust_2018_idioms = { level = "deny", priority = -1 }\nunused_must_use = "deny"\n\n[lints.clippy]\nall = { level = "deny", priority = -1 }\npedantic = { level = "deny", priority = -1 }\nnursery = { level = "deny", priority = -1 }\narithmetic_side_effects = "forbid"\nas_conversions = "forbid"\nfloat_arithmetic = "forbid"\nunwrap_used = "forbid"\nexpect_used = "forbid"\npanic = "forbid"\nindexing_slicing = "forbid"\ninteger_division = "forbid"\nprint_stderr = "forbid"\nprint_stdout = "forbid"\nunreachable = "forbid"\nmem_forget = "forbid"\nexit = "forbid"\ncast_possible_truncation = "forbid"\ncast_sign_loss = "forbid"\ncast_lossless = "forbid"\nallow_attributes = "forbid"\nallow_attributes_without_reason = "forbid"\ntodo = "forbid"\nunimplemented = "forbid"\ndbg_macro = "forbid"\n`;
-
-export const rustVectorBin = (i: {
-  readonly crateName: string;
-  readonly ops: ReadonlyArray<ArithRustOp>;
-}) => {
-  const arms = Arr.map(i.ops, (op) => {
-    const [r, , opt] = OP_META[op];
-    return opt
-      ? `        "${op}" => match ${i.crateName}::${r}(a, b) { Some(v) => println!("\\"{v}\\""), None => println!("null") },`
-      : `        "${op}" => println!("\\"{}\\"", ${i.crateName}::${r}(a, b)),`;
-  });
-  return `use std::io::{self, BufRead};\nfn main() {\n    for line in io::stdin().lock().lines() {\n        let Ok(l) = line else { return };\n        let mut it = l.split_whitespace();\n        let (Some(op), Some(sa), Some(sb)) = (it.next(), it.next(), it.next()) else { return };\n        let (Ok(a), Ok(b)) = (sa.parse::<u64>(), sb.parse::<u64>()) else { return };\n        match op {\n${Arr.join(arms, "\n")}\n        _ => println!("\\"err\\""),\n        }\n    }\n}\n`;
-};

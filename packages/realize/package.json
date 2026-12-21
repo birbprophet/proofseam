@@ -12,9 +12,6 @@
     "url": "git+https://github.com/birbprophet/proofseam.git",
     "directory": "packages/realize"
   },
-  "bin": {
-    "proofseam-realize": "./dist/cli.mjs"
-  },
   "files": [
     "dist",
     "LICENSE"
@@ -25,10 +22,6 @@
     ".": {
       "types": "./dist/index.d.mts",
       "default": "./dist/index.mjs"
-    },
-    "./assumptions": {
-      "types": "./dist/assumptions.d.mts",
-      "default": "./dist/assumptions.mjs"
     },
     "./cli": {
       "types": "./dist/cli.d.mts",
@@ -44,7 +37,7 @@
     "provenance": true
   },
   "scripts": {
-    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE','LICENSE')\" && vp pack src/index.ts src/assumptions.ts src/cli.ts src/rust-toolchain.ts --dts"
+    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE','LICENSE')\" && vp pack src/index.ts src/cli.ts src/rust-toolchain.ts --dts"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",

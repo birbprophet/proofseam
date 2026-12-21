@@ -8,7 +8,6 @@ import {
   type Sha256Digest,
   sha256Digest,
   TRACE_DIFF_SCHEMA_VERSION,
-  TRACE_VECTOR_SCHEMA_VERSION,
   type TraceDiffReceipt,
   type TraceDiffVerdict,
   type TraceDivergence,
@@ -18,6 +17,7 @@ import {
   type TracePrecision,
   TraceStep,
   type TraceTolerance,
+  TRACE_VECTOR_SCHEMA_VERSION,
 } from "@proofseam/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -30,7 +30,6 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import { runProcAsync } from "./proc.ts";
-import { toleranceAt } from "./trace-diff-audit.ts";
 
 export class TraceDiffError extends Schema.TaggedError<
   TraceDiffError,
@@ -782,3 +781,37 @@ export const hashEntrypointFile: {
   (entry: string): (cwd: string) => Option.Option<Sha256Digest>;
   (cwd: string, entry: string): Option.Option<Sha256Digest>;
 } = dual(2, hashEntrypointFileImpl);
+
+export const baseOf = (t: TraceTolerance): TraceFieldTolerance => {
+  if (t.mode === "exact") return { mode: "exact" };
+  if (t.mode === "abs") return { mode: "abs", epsilon: t.epsilon };
+  return t.precision === undefined
+    ? { mode: "ulp", maxUlps: t.maxUlps }
+    : { mode: "ulp", maxUlps: t.maxUlps, precision: t.precision };
+};
+
+const coversPath = (prefix: string, fieldPath: string): boolean =>
+  fieldPath === prefix ||
+  Str.startsWith(`${prefix}.`)(fieldPath) ||
+  Str.startsWith(`${prefix}[`)(fieldPath);
+
+export const toleranceAt = (i: {
+  readonly tolerance: TraceTolerance;
+  readonly fieldPath: string;
+}): TraceFieldTolerance => {
+  const { tolerance, fieldPath } = i;
+  const overrides = tolerance.fieldTolerances ?? {};
+  const best = Arr.reduce(
+    Rec.keys(overrides),
+    Option.none<string>(),
+    (acc, k) =>
+      coversPath(k, fieldPath) &&
+      (Option.isNone(acc) || k.length > acc.value.length)
+        ? Option.some(k)
+        : acc
+  );
+  return Option.match(best, {
+    onNone: () => baseOf(tolerance),
+    onSome: (k) => overrides[k] ?? baseOf(tolerance),
+  });
+};

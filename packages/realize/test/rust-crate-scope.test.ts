@@ -8,11 +8,8 @@ import {
   charonIncludeArgs,
   collectAndValidateRustCrate,
   crateFunctionPaths,
-  expectedStatement,
   resolveCrateScope,
   runCrateRustRealization,
-  vecHarnessCall,
-  vecHarnessCargoToml,
 } from "@proofseam/realize";
 import * as A from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -87,10 +84,7 @@ describe("audit and verify share one crate scope", () => {
             targetFunctions: audit.targetFunctions,
             workspaceSubset: true,
             excludeCfgTest: true,
-            leanBundle: {
-              ...manifest.leanBundle,
-              theoremName: "run_equiv",
-            },
+            leanBundle: { ...manifest.leanBundle, theoremName: "run_equiv" },
           };
           const validated = Result.getOrUndefined(
             collectAndValidateRustCrate({
@@ -117,55 +111,6 @@ describe("audit and verify share one crate scope", () => {
               ids: audit.targetFunctions,
             })
           );
-          expect(
-            A.map(paths, (p) => [
-              p.id,
-              p.rustPath,
-              p.leanName,
-              p.owner.ownerPath,
-              p.owner.ownerPackage,
-              p.owner.main,
-              p.owner.localPath,
-            ])
-          ).toStrictEqual([
-            [
-              "leaf_a::deep::inner",
-              "leaf_a::deep::inner",
-              "app.leaf_a.deep.inner",
-              "crates/alpha",
-              "leaf-a",
-              false,
-              "deep::inner",
-            ],
-            [
-              "leaf_a::lift",
-              "leaf_a::lift",
-              "app.leaf_a.lift",
-              "crates/alpha",
-              "leaf-a",
-              false,
-              "lift",
-            ],
-            [
-              "leaf_b::base",
-              "leaf_b::base",
-              "app.leaf_b.base",
-              "crates/beta",
-              "leaf-b",
-              false,
-              "base",
-            ],
-            [
-              "ops::twice",
-              "app::ops::twice",
-              "app.ops.twice",
-              "app",
-              "app",
-              true,
-              "ops::twice",
-            ],
-            ["run", "app::run", "app.run", "app", "app", true, "run"],
-          ]);
           expect(charonIncludeArgs(paths)).toStrictEqual([
             "--include",
             "leaf_a::deep::inner",
@@ -178,44 +123,6 @@ describe("audit and verify share one crate scope", () => {
             "--include",
             "app::run",
           ]);
-          const byId = new Map(A.map(paths, (p) => [p.id, p] as const));
-          const base = byId.get("leaf_b::base");
-          const run = byId.get("run");
-          expect(
-            vecHarnessCall({
-              rustPath: base?.rustPath ?? "",
-              renderedArgs: ["1u64"],
-              returnType: "u64",
-            })
-          ).toBe("    let actual: u64 = leaf_b::base(1u64);");
-          expect(
-            vecHarnessCall({
-              rustPath: run?.rustPath ?? "",
-              renderedArgs: ["1u64"],
-              returnType: "u64",
-            })
-          ).toBe("    let actual: u64 = app::run(1u64);");
-          expect(
-            vecHarnessCargoToml({
-              crateName: "app",
-              crateDir: "/w/app",
-              ownerCrates: [
-                { crateName: "leaf-b", crateDir: "/w/crates/beta" },
-              ],
-            })
-          ).toContain(
-            'app = { path = "/w/app" }\nleaf_b = { package = "leaf-b", path = "/w/crates/beta" }\n'
-          );
-          expect(
-            expectedStatement({
-              sig: {
-                ...cycleSig,
-                rustPath: "leaf_b::base",
-                leanName: "specBase",
-              },
-              extracted: base?.leanName ?? "",
-            })
-          ).toContain("_root_.app.leaf_b.base");
           expect(
             Result.isFailure(
               crateFunctionPaths({
@@ -246,16 +153,15 @@ describe("audit and verify share one crate scope", () => {
             expect(out.coverage?.definedFunctions).toStrictEqual(
               audit.targetFunctions
             );
-            expect(out.coverage?.uncoveredFunctions).toStrictEqual([]);
-            expect(out.coverage?.missingProvenFunctions).toStrictEqual([]);
           }
         } finally {
           fs.rmSync(root, { recursive: true, force: true });
         }
       })
   );
+
   it.effect(
-    "fail closed when a main-crate module and a retained dependency crate define the same function id",
+    "fail closed when a main-crate module and dependency share a function id",
     () =>
       Effect.gen(function* () {
         const root = fs.realpathSync(

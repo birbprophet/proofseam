@@ -8,7 +8,7 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import { stageEphemeralFiles } from "./ephemeral-stage.ts";
+import { stageEphemeralFiles } from "./proc.ts";
 import {
   collectAndValidateRustCrateDetailed,
   RustEdition,
