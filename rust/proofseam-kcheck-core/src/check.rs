@@ -60,6 +60,7 @@ pub enum KernelError {
         type_name: String,
         idx: u32,
     },
+    InvalidInductive(&'static str),
     InvalidQuot {
         decl: String,
     },
@@ -131,6 +132,7 @@ impl fmt::Display for KernelError {
             Self::InvalidProjection { type_name, idx } => {
                 write!(f, "invalid projection {type_name}.{idx}")
             }
+            Self::InvalidInductive(reason) => write!(f, "invalid inductive block: {reason}"),
             Self::InvalidQuot { decl } => write!(f, "invalid quotient declaration: {decl}"),
             Self::StepLimitExceeded => f.write_str("kernel reduction step limit exceeded"),
             Self::DepthLimitExceeded => f.write_str("kernel recursion depth limit exceeded"),
@@ -148,6 +150,7 @@ pub struct TypeChecker<'a> {
     pub(crate) levels: &'a mut LevelArena,
     pub(crate) exprs: &'a mut ExprArena,
     pub(crate) lctx: LocalContext,
+    pub(crate) pending: BTreeMap<String, crate::env::DeclarationHeader>,
     pub(crate) whnf_cache: BTreeMap<ExprId, ExprId>,
     pub(crate) infer_cache: BTreeMap<ExprId, ExprId>,
     pub(crate) eq_cache: BTreeSet<(ExprId, ExprId)>,
@@ -190,6 +193,7 @@ impl<'a> TypeChecker<'a> {
             levels,
             exprs,
             lctx: LocalContext::new(),
+            pending: BTreeMap::new(),
             whnf_cache: BTreeMap::new(),
             infer_cache: BTreeMap::new(),
             eq_cache: BTreeSet::new(),
@@ -230,14 +234,18 @@ impl<'a> TypeChecker<'a> {
     }
 
     pub fn infer_type(&mut self, expr: ExprId) -> Result<ExprId, KernelError> {
-        if let Some(&cached) = self.infer_cache.get(&expr) {
+        if !self.exprs.has_fvar(expr)
+            && let Some(&cached) = self.infer_cache.get(&expr)
+        {
             return Ok(cached);
         }
         self.enter_depth()?;
         let res = self.infer_type_core(expr);
         self.leave_depth();
         let ty = res?;
-        self.infer_cache.insert(expr, ty);
+        if !self.exprs.has_fvar(expr) {
+            self.infer_cache.insert(expr, ty);
+        }
         Ok(ty)
     }
 
@@ -261,32 +269,26 @@ impl<'a> TypeChecker<'a> {
             Expr::Forall { .. } => self.infer_forall(expr),
             Expr::Let { .. } => self.infer_let(expr),
             Expr::Lit(Literal::Nat(_)) => {
-                if !self.env.contains("Nat") {
+                if !matches!(self.env.get("Nat"), Some(Declaration::Inductive { .. })) {
                     return Err(KernelError::UnknownConst {
                         name: String::from("Nat"),
                     });
                 }
-                let nat_name = self
-                    .names
-                    .intern("Nat")
-                    .ok_or(KernelError::ArenaExhausted)?;
-                self.exprs
-                    .const_expr(nat_name, &[])
-                    .ok_or(KernelError::ArenaExhausted)
+                self.mk_const_expr("Nat", &[])
             }
-            Expr::Lit(Literal::Str(_)) => {
-                if !self.env.contains("String") {
+            Expr::Lit(Literal::Str(id)) => {
+                if !matches!(self.env.get("String"), Some(Declaration::Inductive { .. })) {
                     return Err(KernelError::UnknownConst {
                         name: String::from("String"),
                     });
                 }
-                let str_name = self
-                    .names
-                    .intern("String")
-                    .ok_or(KernelError::ArenaExhausted)?;
-                self.exprs
-                    .const_expr(str_name, &[])
-                    .ok_or(KernelError::ArenaExhausted)
+                let expected = self.mk_const_expr("String", &[])?;
+                let expanded = self.expand_str_lit(id)?;
+                let actual = self.infer_type(expanded)?;
+                if !self.is_def_eq(expected, actual)? {
+                    return Err(KernelError::TypeMismatch { expected, actual });
+                }
+                Ok(expected)
             }
             Expr::Proj {
                 type_name,
@@ -303,13 +305,14 @@ impl<'a> TypeChecker<'a> {
         levels: crate::expr::ConstArgsId,
     ) -> Result<ExprId, KernelError> {
         let name_str = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
-        let decl = self
+        let header = self
             .env
             .get(name_str)
+            .map(Declaration::header)
+            .or_else(|| self.pending.get(name_str))
             .ok_or_else(|| KernelError::UnknownConst {
                 name: String::from(name_str),
             })?;
-        let header = decl.header();
         let lvl_args = self
             .exprs
             .get_levels(levels)
@@ -547,7 +550,7 @@ impl<'a> TypeChecker<'a> {
         Ok(acc)
     }
 
-    fn infer_proj(
+    pub(crate) fn infer_proj(
         &mut self,
         type_name: NameId,
         idx: u32,
@@ -739,34 +742,15 @@ impl<'a> TypeChecker<'a> {
                 let _ = self.ensure_sort_of(header.ty)?;
                 self.check_quot(header.name.as_str(), *kind, header.ty, &declared_param_ids)
             }
-            Declaration::Inductive { is_unsafe, .. } => {
-                ensure_safe(!*is_unsafe, &header.name)?;
-                let _ = self.ensure_sort_of(header.ty)?;
-                Ok(())
-            }
-            Declaration::Constructor {
-                is_unsafe, induct, ..
-            } => {
-                ensure_safe(!*is_unsafe, &header.name)?;
-                if !self.env.contains(induct) {
-                    return Err(KernelError::UnknownConst {
-                        name: induct.clone(),
-                    });
-                }
-                let _ = self.ensure_sort_of(header.ty)?;
-                Ok(())
-            }
-            Declaration::Recursor {
-                is_unsafe, rules, ..
-            } => {
-                ensure_safe(!*is_unsafe, &header.name)?;
-                let _ = self.ensure_sort_of(header.ty)?;
-                self.check_recursor_rules(&header.name, rules, &declared_param_ids)
+            Declaration::Inductive { .. }
+            | Declaration::Constructor { .. }
+            | Declaration::Recursor { .. } => {
+                Err(KernelError::InvalidInductive("expected a complete family"))
             }
         }
     }
 
-    fn validate_decl_header(
+    pub(crate) fn validate_decl_header(
         &mut self,
         header: &crate::env::DeclarationHeader,
     ) -> Result<Vec<NameId>, KernelError> {
@@ -798,7 +782,7 @@ impl<'a> TypeChecker<'a> {
                 .ok_or(KernelError::ArenaExhausted)?;
             declared_param_ids.push(pid);
         }
-        if !self.exprs.is_closed(header.ty) {
+        if !self.exprs.is_closed(header.ty) || self.exprs.has_fvar(header.ty) {
             return Err(KernelError::OpenExpression {
                 decl: header.name.clone(),
             });
@@ -811,14 +795,14 @@ impl<'a> TypeChecker<'a> {
         Ok(declared_param_ids)
     }
 
-    fn check_recursor_rules(
+    pub(crate) fn check_recursor_rules(
         &self,
         decl_name: &str,
         rules: &[crate::env::RecursorRule],
         declared_param_ids: &[NameId],
     ) -> Result<(), KernelError> {
         for rule in rules {
-            if !self.exprs.is_closed(rule.rhs) {
+            if !self.exprs.is_closed(rule.rhs) || self.exprs.has_fvar(rule.rhs) {
                 return Err(KernelError::OpenExpression {
                     decl: String::from(decl_name),
                 });
@@ -839,7 +823,7 @@ impl<'a> TypeChecker<'a> {
         expected_ty: ExprId,
         declared_params: &[NameId],
     ) -> Result<(), KernelError> {
-        if !self.exprs.is_closed(value) {
+        if !self.exprs.is_closed(value) || self.exprs.has_fvar(value) {
             return Err(KernelError::OpenExpression {
                 decl: String::from(decl_name),
             });
@@ -1069,7 +1053,11 @@ impl<'a> TypeChecker<'a> {
             .ok_or(KernelError::ArenaExhausted)
     }
 
-    fn mk_const_expr(&mut self, name: &str, lvls: &[LevelId]) -> Result<ExprId, KernelError> {
+    pub(crate) fn mk_const_expr(
+        &mut self,
+        name: &str,
+        lvls: &[LevelId],
+    ) -> Result<ExprId, KernelError> {
         let id = self.names.intern(name).ok_or(KernelError::ArenaExhausted)?;
         self.exprs
             .const_expr(id, lvls)
@@ -1235,6 +1223,7 @@ mod tests {
         Declaration, DeclarationHeader, Environment, QuotKind, ReducibilityHint, Safety,
     };
     use crate::expr::{BinderInfo, ExprArena};
+    use crate::inductive::add_test_family;
     use crate::level::{LevelArena, NameId, NameTable};
     use crate::nat::Nat;
     use crate::policy::{AxiomPolicy, PolicyError};
@@ -1264,50 +1253,40 @@ mod tests {
         let nat_to_nat = exprs
             .forall(NameId(0), nat_ty, nat_ty, BinderInfo::Default)
             .ok_or(KernelError::ArenaExhausted)?;
-        check_and_insert_decl(
+        add_test_family(
             env,
             names,
             levels,
             exprs,
-            Declaration::Inductive {
-                header: mk_header("Nat", &[], type0),
-                is_unsafe: false,
-                num_params: 0,
-                num_indices: 0,
-                num_nested: 0,
-                all: vec![String::from("Nat")],
-                ctors: vec![String::from("Nat.zero"), String::from("Nat.succ")],
-                is_rec: true,
-                is_reflexive: false,
-            },
-        )?;
-        check_and_insert_decl(
-            env,
-            names,
-            levels,
-            exprs,
-            Declaration::Constructor {
-                header: mk_header("Nat.zero", &[], nat_ty),
-                is_unsafe: false,
-                induct: String::from("Nat"),
-                cidx: 0,
-                num_params: 0,
-                num_fields: 0,
-            },
-        )?;
-        check_and_insert_decl(
-            env,
-            names,
-            levels,
-            exprs,
-            Declaration::Constructor {
-                header: mk_header("Nat.succ", &[], nat_to_nat),
-                is_unsafe: false,
-                induct: String::from("Nat"),
-                cidx: 1,
-                num_params: 0,
-                num_fields: 1,
-            },
+            vec![
+                Declaration::Inductive {
+                    header: mk_header("Nat", &[], type0),
+                    is_unsafe: false,
+                    num_params: 0,
+                    num_indices: 0,
+                    num_nested: 0,
+                    all: vec![String::from("Nat")],
+                    ctors: vec![String::from("Nat.zero"), String::from("Nat.succ")],
+                    is_rec: true,
+                    is_reflexive: false,
+                },
+                Declaration::Constructor {
+                    header: mk_header("Nat.zero", &[], nat_ty),
+                    is_unsafe: false,
+                    induct: String::from("Nat"),
+                    cidx: 0,
+                    num_params: 0,
+                    num_fields: 0,
+                },
+                Declaration::Constructor {
+                    header: mk_header("Nat.succ", &[], nat_to_nat),
+                    is_unsafe: false,
+                    induct: String::from("Nat"),
+                    cidx: 1,
+                    num_params: 0,
+                    num_fields: 1,
+                },
+            ],
         )
     }
 
@@ -1325,50 +1304,40 @@ mod tests {
         let bool_ty = exprs
             .const_expr(bool_name, &[])
             .ok_or(KernelError::ArenaExhausted)?;
-        check_and_insert_decl(
+        add_test_family(
             env,
             names,
             levels,
             exprs,
-            Declaration::Inductive {
-                header: mk_header("Bool", &[], type0),
-                is_unsafe: false,
-                num_params: 0,
-                num_indices: 0,
-                num_nested: 0,
-                all: vec![String::from("Bool")],
-                ctors: vec![String::from("Bool.false"), String::from("Bool.true")],
-                is_rec: false,
-                is_reflexive: false,
-            },
-        )?;
-        check_and_insert_decl(
-            env,
-            names,
-            levels,
-            exprs,
-            Declaration::Constructor {
-                header: mk_header("Bool.false", &[], bool_ty),
-                is_unsafe: false,
-                induct: String::from("Bool"),
-                cidx: 0,
-                num_params: 0,
-                num_fields: 0,
-            },
-        )?;
-        check_and_insert_decl(
-            env,
-            names,
-            levels,
-            exprs,
-            Declaration::Constructor {
-                header: mk_header("Bool.true", &[], bool_ty),
-                is_unsafe: false,
-                induct: String::from("Bool"),
-                cidx: 1,
-                num_params: 0,
-                num_fields: 0,
-            },
+            vec![
+                Declaration::Inductive {
+                    header: mk_header("Bool", &[], type0),
+                    is_unsafe: false,
+                    num_params: 0,
+                    num_indices: 0,
+                    num_nested: 0,
+                    all: vec![String::from("Bool")],
+                    ctors: vec![String::from("Bool.false"), String::from("Bool.true")],
+                    is_rec: false,
+                    is_reflexive: false,
+                },
+                Declaration::Constructor {
+                    header: mk_header("Bool.false", &[], bool_ty),
+                    is_unsafe: false,
+                    induct: String::from("Bool"),
+                    cidx: 0,
+                    num_params: 0,
+                    num_fields: 0,
+                },
+                Declaration::Constructor {
+                    header: mk_header("Bool.true", &[], bool_ty),
+                    is_unsafe: false,
+                    induct: String::from("Bool"),
+                    cidx: 1,
+                    num_params: 0,
+                    num_fields: 0,
+                },
+            ],
         )
     }
 
@@ -1861,36 +1830,32 @@ mod tests {
         let pair_mk_ty = exprs
             .forall(NameId(0), nat_ty, bool_to_pair, BinderInfo::Default)
             .ok_or(KernelError::ArenaExhausted)?;
-        check_and_insert_decl(
+        add_test_family(
             &mut env,
             &mut names,
             &mut levels,
             &mut exprs,
-            Declaration::Inductive {
-                header: mk_header("Pair", &[], type0),
-                is_unsafe: false,
-                num_params: 0,
-                num_indices: 0,
-                num_nested: 0,
-                all: vec![String::from("Pair")],
-                ctors: vec![String::from("Pair.mk")],
-                is_rec: false,
-                is_reflexive: false,
-            },
-        )?;
-        check_and_insert_decl(
-            &mut env,
-            &mut names,
-            &mut levels,
-            &mut exprs,
-            Declaration::Constructor {
-                header: mk_header("Pair.mk", &[], pair_mk_ty),
-                is_unsafe: false,
-                induct: String::from("Pair"),
-                cidx: 0,
-                num_params: 0,
-                num_fields: 2,
-            },
+            vec![
+                Declaration::Inductive {
+                    header: mk_header("Pair", &[], type0),
+                    is_unsafe: false,
+                    num_params: 0,
+                    num_indices: 0,
+                    num_nested: 0,
+                    all: vec![String::from("Pair")],
+                    ctors: vec![String::from("Pair.mk")],
+                    is_rec: false,
+                    is_reflexive: false,
+                },
+                Declaration::Constructor {
+                    header: mk_header("Pair.mk", &[], pair_mk_ty),
+                    is_unsafe: false,
+                    induct: String::from("Pair"),
+                    cidx: 0,
+                    num_params: 0,
+                    num_fields: 2,
+                },
+            ],
         )?;
         let mk_c = exprs
             .const_expr(
@@ -1947,36 +1912,32 @@ mod tests {
         let squash_mk_ty = exprs
             .forall(NameId(0), nat_ty, squash_ty, BinderInfo::Default)
             .ok_or(KernelError::ArenaExhausted)?;
-        check_and_insert_decl(
+        add_test_family(
             &mut env,
             &mut names,
             &mut levels,
             &mut exprs,
-            Declaration::Inductive {
-                header: mk_header("Squash", &[], prop),
-                is_unsafe: false,
-                num_params: 0,
-                num_indices: 0,
-                num_nested: 0,
-                all: vec![String::from("Squash")],
-                ctors: vec![String::from("Squash.mk")],
-                is_rec: false,
-                is_reflexive: false,
-            },
-        )?;
-        check_and_insert_decl(
-            &mut env,
-            &mut names,
-            &mut levels,
-            &mut exprs,
-            Declaration::Constructor {
-                header: mk_header("Squash.mk", &[], squash_mk_ty),
-                is_unsafe: false,
-                induct: String::from("Squash"),
-                cidx: 0,
-                num_params: 0,
-                num_fields: 1,
-            },
+            vec![
+                Declaration::Inductive {
+                    header: mk_header("Squash", &[], prop),
+                    is_unsafe: false,
+                    num_params: 0,
+                    num_indices: 0,
+                    num_nested: 0,
+                    all: vec![String::from("Squash")],
+                    ctors: vec![String::from("Squash.mk")],
+                    is_rec: false,
+                    is_reflexive: false,
+                },
+                Declaration::Constructor {
+                    header: mk_header("Squash.mk", &[], squash_mk_ty),
+                    is_unsafe: false,
+                    induct: String::from("Squash"),
+                    cidx: 0,
+                    num_params: 0,
+                    num_fields: 1,
+                },
+            ],
         )?;
         let smk_c = exprs
             .const_expr(
@@ -2001,6 +1962,48 @@ mod tests {
                 type_name: String::from("Squash"),
                 idx: 0
             })
+        );
+        assert!(matches!(
+            tc.whnf(bad_proj),
+            Err(KernelError::InvalidProjection { .. })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn caches_do_not_cross_replaced_local_bindings() -> Result<(), KernelError> {
+        let env = Environment::default();
+        let mut names = NameTable::new();
+        let mut levels = LevelArena::new();
+        let mut exprs = ExprArena::new();
+        let zero = levels.zero();
+        let one = levels.succ(zero).ok_or(KernelError::ArenaExhausted)?;
+        let two = levels.succ(one).ok_or(KernelError::ArenaExhausted)?;
+        let prop = exprs.sort(zero).ok_or(KernelError::ArenaExhausted)?;
+        let small = exprs.sort(one).ok_or(KernelError::ArenaExhausted)?;
+        let large = exprs.sort(two).ok_or(KernelError::ArenaExhausted)?;
+        let mut tc = TypeChecker::new(&env, &mut names, &mut levels, &mut exprs);
+        let first = tc
+            .lctx_mut()
+            .push_ldecl(NameId(0), small, prop, false)
+            .ok_or(KernelError::ArenaExhausted)?;
+        let x = tc.exprs.fvar(first).ok_or(KernelError::ArenaExhausted)?;
+        assert_eq!(tc.infer_type(x)?, small);
+        assert_eq!(tc.whnf(x)?, prop);
+        assert!(tc.is_def_eq(prop, x)?);
+        *tc.lctx_mut() = crate::subst::LocalContext::new();
+        let second = tc
+            .lctx_mut()
+            .push_ldecl(NameId(0), large, small, false)
+            .ok_or(KernelError::ArenaExhausted)?;
+        assert_eq!(first, second);
+        assert!(!tc.is_def_eq(x, prop)?);
+        assert_eq!(tc.whnf(x)?, small);
+        assert_eq!(tc.infer_type(x)?, large);
+        tc.lctx_mut().truncate(0);
+        assert_eq!(
+            tc.infer_type(x),
+            Err(KernelError::UnknownFVar { fvar: first })
         );
         Ok(())
     }

@@ -36,8 +36,8 @@ fn valid_stream(format_version: &str) -> String {
         String::from("{\"in\":5,\"str\":{\"pre\":0,\"str\":\"myOpaque\"}}"),
         String::from("{\"in\":6,\"str\":{\"pre\":0,\"str\":\"Quot\"}}"),
         String::from("{\"in\":7,\"str\":{\"pre\":0,\"str\":\"MyInd\"}}"),
-        String::from("{\"in\":8,\"str\":{\"pre\":0,\"str\":\"mk\"}}"),
-        String::from("{\"in\":9,\"str\":{\"pre\":0,\"str\":\"rec\"}}"),
+        String::from("{\"in\":8,\"str\":{\"pre\":7,\"str\":\"mk\"}}"),
+        String::from("{\"in\":9,\"str\":{\"pre\":7,\"str\":\"rec\"}}"),
         String::from("{\"in\":10,\"str\":{\"pre\":0,\"str\":\"a\"}}"),
         String::from("{\"in\":11,\"str\":{\"pre\":0,\"str\":\"x\"}}"),
         String::from("{\"il\":1,\"param\":2}"),
@@ -79,6 +79,16 @@ fn valid_stream(format_version: &str) -> String {
             "{\"ie\":15,\"forallE\":{\"name\":10,\"type\":1,\"body\":14,\"binderInfo\":\"implicit\"}}",
         ),
         String::from("{\"ie\":16,\"const\":{\"name\":7,\"us\":[]}}"),
+        String::from(r#"{"ie":17,"const":{"name":8,"us":[]}}"#),
+        String::from(r#"{"ie":18,"forallE":{"name":0,"type":16,"body":1,"binderInfo":"default"}}"#),
+        String::from(r#"{"ie":19,"app":{"fn":3,"arg":17}}"#),
+        String::from(r#"{"ie":20,"bvar":2}"#),
+        String::from(r#"{"ie":21,"app":{"fn":20,"arg":3}}"#),
+        String::from(r#"{"ie":22,"forallE":{"name":0,"type":16,"body":21,"binderInfo":"default"}}"#),
+        String::from(r#"{"ie":23,"forallE":{"name":0,"type":19,"body":22,"binderInfo":"default"}}"#),
+        String::from(r#"{"ie":24,"forallE":{"name":0,"type":18,"body":23,"binderInfo":"default"}}"#),
+        String::from(r#"{"ie":25,"lam":{"name":0,"type":19,"body":3,"binderInfo":"default"}}"#),
+        String::from(r#"{"ie":26,"lam":{"name":0,"type":18,"body":25,"binderInfo":"default"}}"#),
         String::from("{\"axiom\":{\"name\":1,\"levelParams\":[],\"type\":9,\"isUnsafe\":false}}"),
         String::from(
             "{\"def\":{\"name\":3,\"levelParams\":[2],\"type\":6,\"value\":8,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[3]}}",
@@ -91,7 +101,7 @@ fn valid_stream(format_version: &str) -> String {
         ),
         String::from("{\"quot\":{\"name\":6,\"levelParams\":[2],\"type\":15,\"kind\":\"type\"}}"),
         String::from(
-            "{\"inductive\":{\"types\":[{\"name\":7,\"levelParams\":[],\"type\":2,\"isUnsafe\":false,\"numParams\":0,\"numIndices\":0,\"numNested\":0,\"all\":[7],\"ctors\":[8],\"isRec\":false,\"isReflexive\":false}],\"ctors\":[{\"name\":8,\"levelParams\":[],\"type\":16,\"isUnsafe\":false,\"induct\":7,\"cidx\":0,\"numParams\":0,\"numFields\":0}],\"recs\":[{\"name\":9,\"levelParams\":[2],\"type\":2,\"isUnsafe\":false,\"all\":[7],\"numParams\":0,\"numIndices\":0,\"numMotives\":1,\"numMinors\":1,\"k\":false,\"rules\":[{\"ctor\":8,\"nfields\":0,\"rhs\":8}]}]}}",
+            "{\"inductive\":{\"types\":[{\"name\":7,\"levelParams\":[],\"type\":2,\"isUnsafe\":false,\"numParams\":0,\"numIndices\":0,\"numNested\":0,\"all\":[7],\"ctors\":[8],\"isRec\":false,\"isReflexive\":false}],\"ctors\":[{\"name\":8,\"levelParams\":[],\"type\":16,\"isUnsafe\":false,\"induct\":7,\"cidx\":0,\"numParams\":0,\"numFields\":0}],\"recs\":[{\"name\":9,\"levelParams\":[2],\"type\":24,\"isUnsafe\":false,\"all\":[7],\"numParams\":0,\"numIndices\":0,\"numMotives\":1,\"numMinors\":1,\"k\":false,\"rules\":[{\"ctor\":8,\"nfields\":0,\"rhs\":26}]}]}}",
         ),
     ]
     .join("\n")
@@ -341,4 +351,669 @@ fn reads_from_file_path() -> Result<(), String> {
     );
     assert!(String::from_utf8_lossy(&out.stdout).contains("decls=8"));
     Ok(())
+}
+
+const FAMILIES: &str = include_str!("families.ndjson");
+
+fn reject(stream: &str, reason: &str) -> Result<(), String> {
+    let output = run_cli(&["--strict-axioms", "-"], stream)?;
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{message}");
+    assert!(message.contains(reason), "expected {reason}, got {message}");
+    Ok(())
+}
+
+fn altered(before: &str, after: &str, reason: &str) -> Result<(), String> {
+    assert_eq!(FAMILIES.matches(before).count(), 1);
+    let mut stream = String::new();
+    let mut changed = false;
+    for line in FAMILIES.lines() {
+        stream.push_str(&line.replace(before, after));
+        stream.push('\n');
+        changed |= line.contains(before);
+        if changed && (line.starts_with(r#"{"inductive":"#) || line.starts_with(r#"{"thm":"#)) {
+            break;
+        }
+    }
+    reject(&stream, reason)
+}
+
+#[test]
+fn accepts_lean_export_with_mutual_nested_higher_order_iota_eta_and_k() -> Result<(), String> {
+    let out = run_cli(&["--strict-axioms", "-"], FAMILIES)?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let summary = String::from_utf8_lossy(&out.stdout);
+    assert!(summary.contains("axioms=0 defs=7 thms=11"));
+    assert!(summary.contains("inductives=16 ctors=22 recs=17"));
+    Ok(())
+}
+
+#[test]
+fn rejects_large_elimination_of_or_and_exists() -> Result<(), String> {
+    altered(
+        r#""body":282,"name":11,"type":477"#,
+        r#""body":56,"name":11,"type":477"#,
+        "signature mismatch",
+    )?;
+    altered(
+        r#""body":282,"name":11,"type":521"#,
+        r#""body":56,"name":11,"type":521"#,
+        "signature mismatch",
+    )?;
+    altered(
+        r#""levelParams":[],"name":109,"numIndices""#,
+        r#""levelParams":[2],"name":109,"numIndices""#,
+        "forbidden large elimination",
+    )?;
+    altered(
+        r#""levelParams":[2],"name":116,"numIndices""#,
+        r#""levelParams":[9,2],"name":116,"numIndices""#,
+        "forbidden large elimination",
+    )
+}
+
+#[test]
+fn rejects_forged_motive_rule_index_and_recursive_call() -> Result<(), String> {
+    altered(
+        r#""type":107},{"all""#,
+        r#""type":57},{"all""#,
+        "signature mismatch",
+    )?;
+    altered(
+        r#""nfields":2,"rhs":55"#,
+        r#""nfields":1,"rhs":55"#,
+        "arity mismatch",
+    )?;
+    altered(
+        r#""ctor":5,"nfields":2,"rhs":55"#,
+        r#""ctor":4,"nfields":2,"rhs":55"#,
+        "rule constructor",
+    )?;
+    altered(r#""rhs":509"#, r#""rhs":504"#, "rule mismatch")?;
+    altered(
+        r#""name":19,"us":[1]},"ie":144"#,
+        r#""name":25,"us":[1]},"ie":144"#,
+        "rule mismatch",
+    )?;
+    altered(
+        r#""cidx":1,"induct":1,"#,
+        r#""cidx":0,"induct":1,"#,
+        "constructor metadata",
+    )?;
+    altered(
+        r#""numNested":1,"numParams":1"#,
+        r#""numNested":0,"numParams":1"#,
+        "unexpected nested",
+    )
+}
+
+#[test]
+fn rejects_k_transport_when_indices_are_not_definitionally_equal() -> Result<(), String> {
+    altered(
+        r#""arg":663,"fn":664"#,
+        r#""arg":8,"fn":664"#,
+        "type mismatch",
+    )?;
+    altered(
+        r#""k":true,"levelParams":[2,9]"#,
+        r#""k":false,"levelParams":[2,9]"#,
+        "recursor metadata",
+    )
+}
+
+#[test]
+fn rejects_nested_capture_and_negative_container_arguments() -> Result<(), String> {
+    let (prefix, rest) = FAMILIES
+        .split_once(r#"{"inductive":{"ctors":[{"cidx":0,"induct":15,"#)
+        .ok_or("missing Rose")?;
+    let block = rest
+        .lines()
+        .next()
+        .ok_or("missing constructor")?
+        .replace(r#""type":65}"#, r#""type":167}"#);
+    let captured = r#"{"ie":162,"letE":{"name":3,"type":6,"value":3,"body":8,"nondep":false}}
+{"ie":163,"app":{"fn":59,"arg":162}}
+{"ie":164,"app":{"fn":58,"arg":163}}
+{"ie":165,"forallE":{"name":3,"type":164,"body":62,"binderInfo":"default"}}
+{"ie":166,"forallE":{"name":3,"type":3,"body":165,"binderInfo":"default"}}
+{"ie":167,"forallE":{"name":3,"type":56,"body":166,"binderInfo":"implicit"}}"#;
+    let start = r#"{"inductive":{"ctors":[{"cidx":0,"induct":15,"#;
+    reject(
+        &format!("{prefix}{captured}\n{start}{block}"),
+        "captures a local field",
+    )?;
+    let negative = captured.replace(
+        r#"{"ie":163,"app":{"fn":59,"arg":162}}"#,
+        r#"{"ie":163,"forallE":{"name":3,"type":60,"body":8,"binderInfo":"default"}}"#,
+    );
+    reject(
+        &format!("{prefix}{negative}\n{start}{block}"),
+        "non-positive occurrence",
+    )
+}
+
+#[test]
+fn rejects_negative_bad_and_oversized_fields() -> Result<(), String> {
+    let input = valid_stream("3.2.0").replace("MyInd", "Bad");
+    let (prefix, block) = input
+        .split_once(r#"{"inductive":"#)
+        .ok_or("missing inductive")?;
+    let block = block
+        .replace(r#""type":16,"isUnsafe""#, r#""type":29,"isUnsafe""#)
+        .replace(r#""numFields":0"#, r#""numFields":1"#);
+    let prefix = prefix
+        .lines()
+        .filter(|s| !s.starts_with(r#"{"axiom":"#))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let bad = r#"{"ie":27,"forallE":{"name":0,"type":0,"body":3,"binderInfo":"default"}}
+{"ie":28,"forallE":{"name":0,"type":16,"body":27,"binderInfo":"default"}}
+{"ie":29,"forallE":{"name":0,"type":28,"body":16,"binderInfo":"default"}}"#;
+    let stream = format!("{prefix}\n{bad}\n{{\"inductive\":{block}");
+    reject(&stream, "non-positive occurrence")?;
+    reject(
+        &stream.replace(r#""type":28,"body":16"#, r#""type":2,"body":16"#),
+        "field universe",
+    )
+}
+
+#[test]
+fn rejects_unrelated_axiom_using_a_qualified_name_as_one_component() -> Result<(), String> {
+    let stream = [
+        meta_line("3.2.0"),
+        String::from(r#"{"in":1,"str":{"pre":0,"str":"Classical.choice"}}"#),
+        String::from(r#"{"ie":0,"sort":0}"#),
+        String::from(r#"{"axiom":{"name":1,"levelParams":[],"type":0,"isUnsafe":false}}"#),
+    ]
+    .join("\n");
+    let output = run_cli(&["-"], &stream)?;
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains(r"Classical\.choice"));
+    Ok(())
+}
+
+#[test]
+fn rejects_wrong_constructor_results_and_parameter_index_counts() -> Result<(), String> {
+    altered(
+        r#""body":163,"name":34,"type":162},"ie":164"#,
+        r#""body":162,"name":34,"type":162},"ie":164"#,
+        "wrong constructor result",
+    )?;
+    altered(
+        r#""name":42,"numIndices":0,"numNested""#,
+        r#""name":42,"numIndices":1,"numNested""#,
+        "truncated telescope",
+    )?;
+    altered(
+        r#""name":4,"numFields":0,"numParams":1"#,
+        r#""name":4,"numFields":0,"numParams":0"#,
+        "constructor metadata",
+    )?;
+    altered(
+        r#""name":25,"numIndices":0,"numMinors":3,"numMotives":2"#,
+        r#""name":25,"numIndices":0,"numMinors":3,"numMotives":1"#,
+        "recursor metadata",
+    )
+}
+
+#[test]
+fn rejects_forged_primitive_and_missing_recursor() -> Result<(), String> {
+    let stream = valid_stream("3.2.0")
+        .lines()
+        .filter(|s| !s.starts_with(r#"{"axiom":"#))
+        .collect::<Vec<_>>()
+        .join("\n");
+    reject(
+        &stream.replace("MyInd", "Nat"),
+        "invalid primitive constructors",
+    )?;
+    let (prefix, _) = stream.split_once(r#""recs":["#).ok_or("missing recursor")?;
+    reject(&format!("{prefix}\"recs\":[]}}}}"), "missing recursors")
+}
+
+struct NdjsonBuilder {
+    lines: Vec<String>,
+    next_name: u64,
+    next_level: u64,
+    next_expr: u64,
+}
+
+const fn take_id(slot: &mut u64) -> u64 {
+    let id = *slot;
+    *slot = id.saturating_add(1);
+    id
+}
+
+impl NdjsonBuilder {
+    fn new() -> Self {
+        Self {
+            lines: vec![meta_line("3.2.0")],
+            next_name: 1,
+            next_level: 1,
+            next_expr: 0,
+        }
+    }
+
+    fn name(&mut self, pre: u64, part: &str) -> u64 {
+        let id = take_id(&mut self.next_name);
+        self.lines.push(format!(
+            r#"{{"in":{id},"str":{{"pre":{pre},"str":"{part}"}}}}"#
+        ));
+        id
+    }
+
+    fn lvl_param(&mut self, name: u64) -> u64 {
+        let id = take_id(&mut self.next_level);
+        self.lines.push(format!(r#"{{"il":{id},"param":{name}}}"#));
+        id
+    }
+
+    fn lvl_succ(&mut self, inner: u64) -> u64 {
+        let id = take_id(&mut self.next_level);
+        self.lines.push(format!(r#"{{"il":{id},"succ":{inner}}}"#));
+        id
+    }
+
+    fn sort(&mut self, lvl: u64) -> u64 {
+        let id = take_id(&mut self.next_expr);
+        self.lines.push(format!(r#"{{"ie":{id},"sort":{lvl}}}"#));
+        id
+    }
+
+    fn bvar(&mut self, idx: u64) -> u64 {
+        let id = take_id(&mut self.next_expr);
+        self.lines.push(format!(r#"{{"ie":{id},"bvar":{idx}}}"#));
+        id
+    }
+
+    fn c(&mut self, name: u64, us: &[u64]) -> u64 {
+        let id = take_id(&mut self.next_expr);
+        let us_s = us.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+        self.lines.push(format!(
+            r#"{{"ie":{id},"const":{{"name":{name},"us":[{us_s}]}}}}"#
+        ));
+        id
+    }
+
+    fn app(&mut self, fn_e: u64, arg_e: u64) -> u64 {
+        let id = take_id(&mut self.next_expr);
+        self.lines.push(format!(
+            r#"{{"ie":{id},"app":{{"fn":{fn_e},"arg":{arg_e}}}}}"#
+        ));
+        id
+    }
+
+    fn app2(&mut self, f: u64, a: u64, b: u64) -> u64 {
+        let fa = self.app(f, a);
+        self.app(fa, b)
+    }
+
+    fn app3(&mut self, f: u64, a: u64, b: u64, c: u64) -> u64 {
+        let fab = self.app2(f, a, b);
+        self.app(fab, c)
+    }
+
+    fn forall(&mut self, name: u64, ty: u64, body: u64, info: &str) -> u64 {
+        let id = take_id(&mut self.next_expr);
+        self.lines.push(format!(
+            r#"{{"ie":{id},"forallE":{{"name":{name},"type":{ty},"body":{body},"binderInfo":"{info}"}}}}"#
+        ));
+        id
+    }
+
+    fn lam(&mut self, name: u64, ty: u64, body: u64, info: &str) -> u64 {
+        let id = take_id(&mut self.next_expr);
+        self.lines.push(format!(
+            r#"{{"ie":{id},"lam":{{"name":{name},"type":{ty},"body":{body},"binderInfo":"{info}"}}}}"#
+        ));
+        id
+    }
+
+    fn nat_lit(&mut self, n: &str) -> u64 {
+        let id = take_id(&mut self.next_expr);
+        self.lines.push(format!(r#"{{"ie":{id},"natVal":"{n}"}}"#));
+        id
+    }
+
+    fn str_lit(&mut self, s: &str) -> u64 {
+        let id = take_id(&mut self.next_expr);
+        self.lines.push(format!(r#"{{"ie":{id},"strVal":"{s}"}}"#));
+        id
+    }
+
+    fn push(&mut self, line: String) {
+        self.lines.push(line);
+    }
+
+    fn finish(self) -> String {
+        self.lines.join("\n")
+    }
+}
+
+struct CoreIds {
+    u: u64,
+    u1: u64,
+    lu: u64,
+    lu1: u64,
+    l1: u64,
+    prop: u64,
+    type0: u64,
+    sort_u: u64,
+    sort_u1: u64,
+    type_u: u64,
+    b0: u64,
+    b1: u64,
+    b2: u64,
+    b3: u64,
+    b4: u64,
+    b5: u64,
+}
+
+impl CoreIds {
+    fn new(b: &mut NdjsonBuilder) -> Self {
+        let u = b.name(0, "u");
+        let u1 = b.name(0, "u_1");
+        let lu = b.lvl_param(u);
+        let lu1 = b.lvl_param(u1);
+        let l1 = b.lvl_succ(0);
+        let l_u_succ = b.lvl_succ(lu);
+        Self {
+            u,
+            u1,
+            lu,
+            lu1,
+            l1,
+            prop: b.sort(0),
+            type0: b.sort(l1),
+            sort_u: b.sort(lu),
+            sort_u1: b.sort(lu1),
+            type_u: b.sort(l_u_succ),
+            b0: b.bvar(0),
+            b1: b.bvar(1),
+            b2: b.bvar(2),
+            b3: b.bvar(3),
+            b4: b.bvar(4),
+            b5: b.bvar(5),
+        }
+    }
+}
+
+fn emit_nat(b: &mut NdjsonBuilder, ids: &CoreIds) -> u64 {
+    let nat = b.name(0, "Nat");
+    let nat_zero = b.name(nat, "zero");
+    let nat_succ = b.name(nat, "succ");
+    let nat_rec = b.name(nat, "rec");
+    let nat_c = b.c(nat, &[]);
+    let nat_to_nat = b.forall(0, nat_c, nat_c, "default");
+    let nat_motive_ty = b.forall(0, nat_c, ids.sort_u, "default");
+    let nat_zero_c = b.c(nat_zero, &[]);
+    let nat_succ_c = b.c(nat_succ, &[]);
+    let nat_succ_b1 = b.app(nat_succ_c, ids.b1);
+    let nat_m_zero = b.app(ids.b0, nat_zero_c);
+    let nat_m_succ_ih = b.app(ids.b2, ids.b0);
+    let nat_m_succ_body = b.app(ids.b3, nat_succ_b1);
+    let nat_m_succ_step = b.forall(0, nat_m_succ_ih, nat_m_succ_body, "default");
+    let nat_minor_succ_ty = b.forall(0, nat_c, nat_m_succ_step, "default");
+    let nat_m_major = b.app(ids.b3, ids.b0);
+    let nat_rec_body = b.forall(0, nat_c, nat_m_major, "default");
+    let nat_rec_body = b.forall(0, nat_minor_succ_ty, nat_rec_body, "default");
+    let nat_rec_body = b.forall(0, nat_m_zero, nat_rec_body, "default");
+    let nat_rec_ty = b.forall(0, nat_motive_ty, nat_rec_body, "implicit");
+    let nat_rhs_zero = b.lam(0, nat_minor_succ_ty, ids.b1, "default");
+    let nat_rhs_zero = b.lam(0, nat_m_zero, nat_rhs_zero, "default");
+    let nat_rhs_zero = b.lam(0, nat_motive_ty, nat_rhs_zero, "implicit");
+    let nat_rec_u = b.c(nat_rec, &[ids.lu]);
+    let nat_ih_call = {
+        let a = b.app3(nat_rec_u, ids.b3, ids.b2, ids.b1);
+        b.app(a, ids.b0)
+    };
+    let nat_succ_rhs_body = b.app2(ids.b1, ids.b0, nat_ih_call);
+    let nat_rhs_succ = b.lam(0, nat_c, nat_succ_rhs_body, "default");
+    let nat_rhs_succ = b.lam(0, nat_minor_succ_ty, nat_rhs_succ, "default");
+    let nat_rhs_succ = b.lam(0, nat_m_zero, nat_rhs_succ, "default");
+    let nat_rhs_succ = b.lam(0, nat_motive_ty, nat_rhs_succ, "implicit");
+    let u = ids.u;
+    let type0 = ids.type0;
+    b.push(format!(
+        r#"{{"inductive":{{"types":[{{"name":{nat},"levelParams":[],"type":{type0},"isUnsafe":false,"numParams":0,"numIndices":0,"numNested":0,"all":[{nat}],"ctors":[{nat_zero},{nat_succ}],"isRec":true,"isReflexive":false}}],"ctors":[{{"name":{nat_zero},"levelParams":[],"type":{nat_c},"isUnsafe":false,"induct":{nat},"cidx":0,"numParams":0,"numFields":0}},{{"name":{nat_succ},"levelParams":[],"type":{nat_to_nat},"isUnsafe":false,"induct":{nat},"cidx":1,"numParams":0,"numFields":1}}],"recs":[{{"name":{nat_rec},"levelParams":[{u}],"type":{nat_rec_ty},"isUnsafe":false,"all":[{nat}],"numParams":0,"numIndices":0,"numMotives":1,"numMinors":2,"k":false,"rules":[{{"ctor":{nat_zero},"nfields":0,"rhs":{nat_rhs_zero}}},{{"ctor":{nat_succ},"nfields":1,"rhs":{nat_rhs_succ}}}]}}]}}}}"#
+    ));
+    nat_c
+}
+
+fn emit_char(b: &mut NdjsonBuilder, ids: &CoreIds, nat_c: u64) -> (u64, u64) {
+    let ch = b.name(0, "Char");
+    let ch_of_nat = b.name(ch, "ofNat");
+    let ch_rec = b.name(ch, "rec");
+    let ch_c = b.c(ch, &[]);
+    let ch_of_nat_ty = b.forall(0, nat_c, ch_c, "default");
+    let ch_of_nat_c = b.c(ch_of_nat, &[]);
+    let ch_motive_ty = b.forall(0, ch_c, ids.sort_u, "default");
+    let ch_ctor_b0 = b.app(ch_of_nat_c, ids.b0);
+    let ch_m_ctor = b.app(ids.b1, ch_ctor_b0);
+    let ch_minor_ty = b.forall(0, nat_c, ch_m_ctor, "default");
+    let ch_m_major = b.app(ids.b2, ids.b0);
+    let ch_rec_body = b.forall(0, ch_c, ch_m_major, "default");
+    let ch_rec_body = b.forall(0, ch_minor_ty, ch_rec_body, "default");
+    let ch_rec_ty = b.forall(0, ch_motive_ty, ch_rec_body, "implicit");
+    let ch_rhs_body = b.app(ids.b1, ids.b0);
+    let ch_rhs = b.lam(0, nat_c, ch_rhs_body, "default");
+    let ch_rhs = b.lam(0, ch_minor_ty, ch_rhs, "default");
+    let ch_rhs = b.lam(0, ch_motive_ty, ch_rhs, "implicit");
+    let u = ids.u;
+    let type0 = ids.type0;
+    b.push(format!(
+        r#"{{"inductive":{{"types":[{{"name":{ch},"levelParams":[],"type":{type0},"isUnsafe":false,"numParams":0,"numIndices":0,"numNested":0,"all":[{ch}],"ctors":[{ch_of_nat}],"isRec":false,"isReflexive":false}}],"ctors":[{{"name":{ch_of_nat},"levelParams":[],"type":{ch_of_nat_ty},"isUnsafe":false,"induct":{ch},"cidx":0,"numParams":0,"numFields":1}}],"recs":[{{"name":{ch_rec},"levelParams":[{u}],"type":{ch_rec_ty},"isUnsafe":false,"all":[{ch}],"numParams":0,"numIndices":0,"numMotives":1,"numMinors":1,"k":false,"rules":[{{"ctor":{ch_of_nat},"nfields":1,"rhs":{ch_rhs}}}]}}]}}}}"#
+    ));
+    (ch_c, ch_of_nat_c)
+}
+
+fn emit_list(b: &mut NdjsonBuilder, ids: &CoreIds) -> (u64, u64, u64, u64) {
+    let list = b.name(0, "List");
+    let list_nil = b.name(list, "nil");
+    let list_cons = b.name(list, "cons");
+    let list_rec = b.name(list, "rec");
+    let list_ty = b.forall(0, ids.type_u, ids.type_u, "default");
+    let list_u = b.c(list, &[ids.lu]);
+    let list_b0 = b.app(list_u, ids.b0);
+    let list_nil_ty = b.forall(0, ids.type_u, list_b0, "implicit");
+    let list_b1 = b.app(list_u, ids.b1);
+    let list_b2 = b.app(list_u, ids.b2);
+    let list_cons_body = b.forall(0, list_b1, list_b2, "default");
+    let list_cons_body = b.forall(0, ids.b0, list_cons_body, "default");
+    let list_cons_ty = b.forall(0, ids.type_u, list_cons_body, "implicit");
+    let list_motive_ty = b.forall(0, list_b0, ids.sort_u1, "default");
+    let list_nil_u = b.c(list_nil, &[ids.lu]);
+    let list_cons_u = b.c(list_cons, &[ids.lu]);
+    let list_nil_b1 = b.app(list_nil_u, ids.b1);
+    let list_m_nil = b.app(ids.b0, list_nil_b1);
+    let list_cons_app = b.app3(list_cons_u, ids.b5, ids.b2, ids.b1);
+    let list_m_cons_tail = b.app(ids.b3, ids.b0);
+    let list_m_cons_res = b.app(ids.b4, list_cons_app);
+    let list_minor_cons_body = b.forall(0, list_m_cons_tail, list_m_cons_res, "default");
+    let list_b3 = b.app(list_u, ids.b3);
+    let list_minor_cons_body = b.forall(0, list_b3, list_minor_cons_body, "default");
+    let list_minor_cons_ty = b.forall(0, ids.b2, list_minor_cons_body, "default");
+    let list_b3_major = b.app(list_u, ids.b3);
+    let list_m_major = b.app(ids.b3, ids.b0);
+    let list_rec_body = b.forall(0, list_b3_major, list_m_major, "default");
+    let list_rec_body = b.forall(0, list_minor_cons_ty, list_rec_body, "default");
+    let list_rec_body = b.forall(0, list_m_nil, list_rec_body, "default");
+    let list_rec_body = b.forall(0, list_motive_ty, list_rec_body, "implicit");
+    let list_rec_ty = b.forall(0, ids.type_u, list_rec_body, "implicit");
+    let list_rhs_nil = b.lam(0, list_minor_cons_ty, ids.b1, "default");
+    let list_rhs_nil = b.lam(0, list_m_nil, list_rhs_nil, "default");
+    let list_rhs_nil = b.lam(0, list_motive_ty, list_rhs_nil, "implicit");
+    let list_rhs_nil = b.lam(0, ids.type_u, list_rhs_nil, "implicit");
+    let list_rec_u1u = b.c(list_rec, &[ids.lu1, ids.lu]);
+    let list_ih_call = {
+        let a = b.app3(list_rec_u1u, ids.b5, ids.b4, ids.b3);
+        b.app2(a, ids.b2, ids.b0)
+    };
+    let list_cons_rhs_body = b.app3(ids.b2, ids.b1, ids.b0, list_ih_call);
+    let list_b4 = b.app(list_u, ids.b4);
+    let list_rhs_cons = b.lam(0, list_b4, list_cons_rhs_body, "default");
+    let list_rhs_cons = b.lam(0, ids.b3, list_rhs_cons, "default");
+    let list_rhs_cons = b.lam(0, list_minor_cons_ty, list_rhs_cons, "default");
+    let list_rhs_cons = b.lam(0, list_m_nil, list_rhs_cons, "default");
+    let list_rhs_cons = b.lam(0, list_motive_ty, list_rhs_cons, "implicit");
+    let list_rhs_cons = b.lam(0, ids.type_u, list_rhs_cons, "implicit");
+    let u = ids.u;
+    let u1 = ids.u1;
+    b.push(format!(
+        r#"{{"inductive":{{"types":[{{"name":{list},"levelParams":[{u}],"type":{list_ty},"isUnsafe":false,"numParams":1,"numIndices":0,"numNested":0,"all":[{list}],"ctors":[{list_nil},{list_cons}],"isRec":true,"isReflexive":false}}],"ctors":[{{"name":{list_nil},"levelParams":[{u}],"type":{list_nil_ty},"isUnsafe":false,"induct":{list},"cidx":0,"numParams":1,"numFields":0}},{{"name":{list_cons},"levelParams":[{u}],"type":{list_cons_ty},"isUnsafe":false,"induct":{list},"cidx":1,"numParams":1,"numFields":2}}],"recs":[{{"name":{list_rec},"levelParams":[{u1},{u}],"type":{list_rec_ty},"isUnsafe":false,"all":[{list}],"numParams":1,"numIndices":0,"numMotives":1,"numMinors":2,"k":false,"rules":[{{"ctor":{list_nil},"nfields":0,"rhs":{list_rhs_nil}}},{{"ctor":{list_cons},"nfields":2,"rhs":{list_rhs_cons}}}]}}]}}}}"#
+    ));
+    (list, list_nil, list_cons, list_rec)
+}
+
+fn emit_string(b: &mut NdjsonBuilder, ids: &CoreIds, list_char: u64) -> (u64, u64, u64, u64) {
+    let str_n = b.name(0, "String");
+    let str_mk = b.name(str_n, "mk");
+    let str_rec = b.name(str_n, "rec");
+    let str_c = b.c(str_n, &[]);
+    let str_mk_ty = b.forall(0, list_char, str_c, "default");
+    let str_mk_c = b.c(str_mk, &[]);
+    let str_motive_ty = b.forall(0, str_c, ids.sort_u, "default");
+    let str_mk_b0 = b.app(str_mk_c, ids.b0);
+    let str_m_mk = b.app(ids.b1, str_mk_b0);
+    let str_minor_ty = b.forall(0, list_char, str_m_mk, "default");
+    let str_m_major = b.app(ids.b2, ids.b0);
+    let str_rec_body = b.forall(0, str_c, str_m_major, "default");
+    let str_rec_body = b.forall(0, str_minor_ty, str_rec_body, "default");
+    let str_rec_ty = b.forall(0, str_motive_ty, str_rec_body, "implicit");
+    let str_rhs_body = b.app(ids.b1, ids.b0);
+    let str_rhs = b.lam(0, list_char, str_rhs_body, "default");
+    let str_rhs = b.lam(0, str_minor_ty, str_rhs, "default");
+    let str_rhs = b.lam(0, str_motive_ty, str_rhs, "implicit");
+    let u = ids.u;
+    let type0 = ids.type0;
+    b.push(format!(
+        r#"{{"inductive":{{"types":[{{"name":{str_n},"levelParams":[],"type":{type0},"isUnsafe":false,"numParams":0,"numIndices":0,"numNested":0,"all":[{str_n}],"ctors":[{str_mk}],"isRec":false,"isReflexive":false}}],"ctors":[{{"name":{str_mk},"levelParams":[],"type":{str_mk_ty},"isUnsafe":false,"induct":{str_n},"cidx":0,"numParams":0,"numFields":1}}],"recs":[{{"name":{str_rec},"levelParams":[{u}],"type":{str_rec_ty},"isUnsafe":false,"all":[{str_n}],"numParams":0,"numIndices":0,"numMotives":1,"numMinors":1,"k":false,"rules":[{{"ctor":{str_mk},"nfields":1,"rhs":{str_rhs}}}]}}]}}}}"#
+    ));
+    (str_n, str_c, str_mk_c, str_rec)
+}
+
+fn emit_eq_and_false(b: &mut NdjsonBuilder, ids: &CoreIds) -> (u64, u64, u64, u64) {
+    let eq_n = b.name(0, "Eq");
+    let eq_refl = b.name(eq_n, "refl");
+    let eq_rec = b.name(eq_n, "rec");
+    let eq_ty = b.forall(0, ids.b1, ids.prop, "default");
+    let eq_ty = b.forall(0, ids.b0, eq_ty, "default");
+    let eq_ty = b.forall(0, ids.sort_u, eq_ty, "implicit");
+    let eq_u = b.c(eq_n, &[ids.lu]);
+    let eq_a_a = b.app3(eq_u, ids.b1, ids.b0, ids.b0);
+    let eq_refl_ty = b.forall(0, ids.b0, eq_a_a, "default");
+    let eq_refl_ty = b.forall(0, ids.sort_u, eq_refl_ty, "implicit");
+    let eq_a_x_m = b.app3(eq_u, ids.b2, ids.b1, ids.b0);
+    let eq_m_inner = b.forall(0, eq_a_x_m, ids.sort_u1, "default");
+    let eq_motive_ty = b.forall(0, ids.b1, eq_m_inner, "default");
+    let eq_refl_u = b.c(eq_refl, &[ids.lu]);
+    let eq_refl_a = b.app2(eq_refl_u, ids.b2, ids.b1);
+    let eq_minor_ty = b.app2(ids.b0, ids.b1, eq_refl_a);
+    let eq_a_b = b.app3(eq_u, ids.b4, ids.b3, ids.b0);
+    let eq_m_b_h = b.app2(ids.b3, ids.b1, ids.b0);
+    let eq_rec_h = b.forall(0, eq_a_b, eq_m_b_h, "default");
+    let eq_rec_b = b.forall(0, ids.b3, eq_rec_h, "default");
+    let eq_rec_minor = b.forall(0, eq_minor_ty, eq_rec_b, "default");
+    let eq_rec_motive = b.forall(0, eq_motive_ty, eq_rec_minor, "implicit");
+    let eq_rec_a = b.forall(0, ids.b0, eq_rec_motive, "implicit");
+    let eq_rec_ty = b.forall(0, ids.sort_u, eq_rec_a, "implicit");
+    let eq_rhs = b.lam(0, eq_minor_ty, ids.b0, "default");
+    let eq_rhs = b.lam(0, eq_motive_ty, eq_rhs, "implicit");
+    let eq_rhs = b.lam(0, ids.b0, eq_rhs, "implicit");
+    let eq_rhs = b.lam(0, ids.sort_u, eq_rhs, "implicit");
+    let u = ids.u;
+    let u1 = ids.u1;
+    let prop = ids.prop;
+    b.push(format!(
+        r#"{{"inductive":{{"types":[{{"name":{eq_n},"levelParams":[{u}],"type":{eq_ty},"isUnsafe":false,"numParams":2,"numIndices":1,"numNested":0,"all":[{eq_n}],"ctors":[{eq_refl}],"isRec":false,"isReflexive":false}}],"ctors":[{{"name":{eq_refl},"levelParams":[{u}],"type":{eq_refl_ty},"isUnsafe":false,"induct":{eq_n},"cidx":0,"numParams":2,"numFields":0}}],"recs":[{{"name":{eq_rec},"levelParams":[{u1},{u}],"type":{eq_rec_ty},"isUnsafe":false,"all":[{eq_n}],"numParams":2,"numIndices":1,"numMotives":1,"numMinors":1,"k":true,"rules":[{{"ctor":{eq_refl},"nfields":0,"rhs":{eq_rhs}}}]}}]}}}}"#
+    ));
+
+    let false_n = b.name(0, "False");
+    let false_rec = b.name(false_n, "rec");
+    let false_c = b.c(false_n, &[]);
+    let false_motive_ty = b.forall(0, false_c, ids.sort_u, "default");
+    let false_m_major = b.app(ids.b1, ids.b0);
+    let false_rec_body = b.forall(0, false_c, false_m_major, "default");
+    let false_rec_ty = b.forall(0, false_motive_ty, false_rec_body, "implicit");
+    b.push(format!(
+        r#"{{"inductive":{{"types":[{{"name":{false_n},"levelParams":[],"type":{prop},"isUnsafe":false,"numParams":0,"numIndices":0,"numNested":0,"all":[{false_n}],"ctors":[],"isRec":false,"isReflexive":false}}],"ctors":[],"recs":[{{"name":{false_rec},"levelParams":[{u}],"type":{false_rec_ty},"isUnsafe":false,"all":[{false_n}],"numParams":0,"numIndices":0,"numMotives":1,"numMinors":0,"k":false,"rules":[]}}]}}}}"#
+    ));
+    (eq_n, eq_refl, eq_rec, false_c)
+}
+
+fn str_lit_env_toggle_exploit_stream() -> String {
+    let mut b = NdjsonBuilder::new();
+    let ids = CoreIds::new(&mut b);
+    let nat_c = emit_nat(&mut b, &ids);
+    let (ch_c, ch_of_nat_c) = emit_char(&mut b, &ids, nat_c);
+    let (list, list_nil, list_cons, list_rec) = emit_list(&mut b, &ids);
+    let list_zero = b.c(list, &[0]);
+    let list_char = b.app(list_zero, ch_c);
+    let (str_n, str_c, str_mk_c, str_rec) = emit_string(&mut b, &ids, list_char);
+    let (eq_n, eq_refl, eq_rec, false_c) = emit_eq_and_false(&mut b, &ids);
+
+    let lit_a = b.str_lit("a");
+    let nat_97 = b.nat_lit("97");
+    let ch_97 = b.app(ch_of_nat_c, nat_97);
+    let list_nil_0 = b.c(list_nil, &[0]);
+    let list_cons_0 = b.c(list_cons, &[0]);
+    let nil_char = b.app(list_nil_0, ch_c);
+    let char_list_a = b.app3(list_cons_0, ch_c, ch_97, nil_char);
+    let str_mk_a = b.app(str_mk_c, char_list_a);
+    let str_mk_empty = b.app(str_mk_c, nil_char);
+    let eq_1 = b.c(eq_n, &[ids.l1]);
+    let eq_refl_1 = b.c(eq_refl, &[ids.l1]);
+    let str_lit_old = b.name(0, "strLitOld");
+    let str_lit_old_ty = b.app3(eq_1, str_c, lit_a, str_mk_a);
+    let str_lit_old_val = b.app2(eq_refl_1, str_c, lit_a);
+    b.push(format!(
+        r#"{{"thm":{{"name":{str_lit_old},"levelParams":[],"type":{str_lit_old_ty},"value":{str_lit_old_val},"all":[{str_lit_old}]}}}}"#
+    ));
+
+    let str_of_list = b.name(str_n, "ofList");
+    let str_of_list_ty = b.forall(0, list_char, str_c, "default");
+    let str_of_list_val = b.lam(0, list_char, str_mk_empty, "default");
+    b.push(format!(
+        r#"{{"def":{{"name":{str_of_list},"levelParams":[],"type":{str_of_list_ty},"value":{str_of_list_val},"hints":"abbrev","safety":"safe","all":[{str_of_list}]}}}}"#
+    ));
+
+    let true_p_inner = b.forall(0, ids.b0, ids.b1, "default");
+    let true_p = b.forall(0, ids.prop, true_p_inner, "default");
+    let true_p_val_inner = b.lam(0, ids.b0, ids.b0, "default");
+    let true_p_val = b.lam(0, ids.prop, true_p_val_inner, "default");
+    let list_rec_10 = b.c(list_rec, &[ids.l1, 0]);
+    let list_const_prop = b.lam(0, list_char, ids.prop, "default");
+    let list_cons_false_ih = b.lam(0, ids.prop, false_c, "default");
+    let list_cons_false_tl = b.lam(0, list_char, list_cons_false_ih, "default");
+    let list_cons_false = b.lam(0, ch_c, list_cons_false_tl, "default");
+    let is_nil = b.app3(list_rec_10, ch_c, list_const_prop, true_p);
+    let is_nil = b.app(is_nil, list_cons_false);
+    let str_rec_1 = b.c(str_rec, &[ids.l1]);
+    let str_const_prop = b.lam(0, str_c, ids.prop, "default");
+    let is_empty_str = b.app2(str_rec_1, str_const_prop, is_nil);
+    let is_empty_b1 = b.app(is_empty_str, ids.b1);
+    let eq_a_b_for_m = b.app3(eq_1, str_c, lit_a, ids.b0);
+    let bad_motive_inner = b.lam(0, eq_a_b_for_m, is_empty_b1, "default");
+    let bad_motive = b.lam(0, str_c, bad_motive_inner, "default");
+    let eq_rec_01 = b.c(eq_rec, &[0, ids.l1]);
+    let str_lit_old_c = b.c(str_lit_old, &[]);
+    let bad_val = b.app3(eq_rec_01, str_c, lit_a, bad_motive);
+    let bad_val = b.app3(bad_val, true_p_val, str_mk_a, str_lit_old_c);
+    let bad_n = b.name(0, "bad");
+    b.push(format!(
+        r#"{{"thm":{{"name":{bad_n},"levelParams":[],"type":{false_c},"value":{bad_val},"all":[{bad_n}]}}}}"#
+    ));
+    b.finish()
+}
+
+#[test]
+fn rejects_str_lit_env_toggle_zero_axiom_false() -> Result<(), String> {
+    reject(
+        &str_lit_env_toggle_exploit_stream(),
+        "unknown constant: String.ofList",
+    )
 }

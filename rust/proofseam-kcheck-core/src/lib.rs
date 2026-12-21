@@ -7,6 +7,7 @@ pub mod check;
 pub mod defeq;
 pub mod env;
 pub mod expr;
+pub mod inductive;
 pub mod level;
 pub mod nat;
 pub mod policy;

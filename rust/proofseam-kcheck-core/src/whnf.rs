@@ -1,3 +1,4 @@
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::check::{KernelError, TypeChecker};
@@ -9,14 +10,18 @@ use crate::subst::{LocalDecl, instantiate_level_params, instantiate_rev, instant
 
 impl TypeChecker<'_> {
     pub fn whnf(&mut self, expr: ExprId) -> Result<ExprId, KernelError> {
-        if let Some(&cached) = self.whnf_cache.get(&expr) {
+        if !self.exprs.has_fvar(expr)
+            && let Some(&cached) = self.whnf_cache.get(&expr)
+        {
             return Ok(cached);
         }
         self.enter_depth()?;
         let result = self.whnf_loop(expr);
         self.leave_depth();
         let reduced = result?;
-        self.whnf_cache.insert(expr, reduced);
+        if !self.exprs.has_fvar(expr) {
+            self.whnf_cache.insert(expr, reduced);
+        }
         Ok(reduced)
     }
 
@@ -237,6 +242,7 @@ impl TypeChecker<'_> {
         idx: u32,
         struct_expr: ExprId,
     ) -> Result<Option<ExprId>, KernelError> {
+        self.infer_proj(type_name, idx, struct_expr)?;
         let mut val = self.whnf(struct_expr)?;
         match self.exprs.get(val).ok_or(KernelError::InvalidExpr)? {
             Expr::Lit(Literal::Nat(lit_id)) => {
@@ -389,19 +395,27 @@ impl TypeChecker<'_> {
         if lvl_args.len() != header.level_params.len() {
             return Ok(None);
         }
-        if *k
-            && let [only_rule] = rules.as_slice()
-            && only_rule.nfields == 0
-        {
-            let rhs =
-                self.instantiate_header_rhs(&header.level_params, only_rule.rhs, &lvl_args)?;
-            let with_prefix = self.rebuild_app(rhs, prefix_args)?;
-            return Ok(Some(self.rebuild_app(with_prefix, extra_args)?));
+        let ty = self.instantiate_header_rhs(&header.level_params, header.ty, &lvl_args)?;
+        let mut tail = self.strip_mdata(ty)?;
+        for _ in 0..major_idx {
+            let Some(Expr::Forall { body, .. }) = self.exprs.get(tail) else {
+                return Err(KernelError::InvalidExpr);
+            };
+            tail = self.strip_mdata(body)?;
         }
-        let Some((ctor_name_str, fields)) = self.extract_major_ctor(major_expr, params_n)? else {
-            return Ok(None);
+        let Some(Expr::Forall { ty: major_ty, .. }) = self.exprs.get(tail) else {
+            return Err(KernelError::InvalidExpr);
         };
-        let Some(rule) = rules.iter().find(|r| r.ctor == ctor_name_str) else {
+        let expected = instantiate_rev(
+            self.exprs,
+            major_ty,
+            args.get(..major_idx).ok_or(KernelError::InvalidExpr)?,
+        )?;
+        let actual = self.infer_type(major_expr)?;
+        if !self.is_def_eq(expected, actual)? {
+            return Ok(None);
+        }
+        let Some((rule, fields)) = self.major_rule(major_expr, expected, rules, *k)? else {
             return Ok(None);
         };
         let rule_nfields = usize::try_from(rule.nfields).map_err(|_| KernelError::InvalidExpr)?;
@@ -437,76 +451,125 @@ impl TypeChecker<'_> {
         )?)
     }
 
-    fn extract_major_ctor(
+    fn major_rule<'r>(
         &mut self,
-        major_expr: ExprId,
-        params_n: usize,
-    ) -> Result<Option<(alloc::string::String, Vec<ExprId>)>, KernelError> {
-        let major_whnf = self.whnf(major_expr)?;
-        match self.exprs.get(major_whnf).ok_or(KernelError::InvalidExpr)? {
-            Expr::Lit(Literal::Nat(lit_id)) => {
-                let nat = self
-                    .exprs
-                    .get_nat_lit(lit_id)
-                    .ok_or(KernelError::InvalidExpr)?
-                    .clone();
-                if let Some(pred) = nat.pred() {
-                    let pred_expr = self
-                        .exprs
-                        .nat_lit(pred)
-                        .ok_or(KernelError::ArenaExhausted)?;
-                    Ok(Some((
-                        alloc::string::String::from("Nat.succ"),
-                        alloc::vec![pred_expr],
-                    )))
-                } else {
-                    Ok(Some((alloc::string::String::from("Nat.zero"), Vec::new())))
-                }
+        major: ExprId,
+        expected: ExprId,
+        rules: &'r [crate::env::RecursorRule],
+        k: bool,
+    ) -> Result<Option<(&'r crate::env::RecursorRule, Vec<ExprId>)>, KernelError> {
+        let (base, args) = self.unwind_app(expected)?;
+        let Some(Expr::Const { name, levels }) = self.exprs.get(base) else {
+            return Ok(None);
+        };
+        let key = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
+        let Some(Declaration::Inductive {
+            num_params,
+            num_indices,
+            ctors,
+            is_rec,
+            ..
+        }) = self.env.get(key)
+        else {
+            return Ok(None);
+        };
+        let params = usize::try_from(*num_params).map_err(|_| KernelError::InvalidExpr)?;
+        if k && let [rule] = rules
+            && rule.nfields == 0
+            && self.is_prop(expected)?
+        {
+            let us = self
+                .exprs
+                .get_levels(levels)
+                .ok_or(KernelError::InvalidExpr)?
+                .to_vec();
+            let ctor = self.mk_const_expr(&rule.ctor, &us)?;
+            let candidate =
+                self.rebuild_app(ctor, args.get(..params).ok_or(KernelError::InvalidExpr)?)?;
+            let result = self.infer_type(candidate)?;
+            if self.is_def_eq(result, expected)? {
+                return Ok(Some((rule, Vec::new())));
             }
-            Expr::Lit(Literal::Str(lit_id)) => {
-                let expanded = self.expand_str_lit(lit_id)?;
-                let reduced = self.whnf(expanded)?;
-                let (mhead, margs) = self.unwind_app(reduced)?;
-                let Expr::Const { name: cname, .. } =
-                    self.exprs.get(mhead).ok_or(KernelError::InvalidExpr)?
-                else {
-                    return Ok(None);
-                };
-                let Some(cstr) = self.names.get(cname) else {
-                    return Ok(None);
-                };
-                let field_slice = margs.get(params_n..).unwrap_or(&[]).to_vec();
-                Ok(Some((alloc::string::String::from(cstr), field_slice)))
-            }
-            _ => {
-                let (mhead, margs) = self.unwind_app(major_whnf)?;
-                let Expr::Const { name: cname, .. } =
-                    self.exprs.get(mhead).ok_or(KernelError::InvalidExpr)?
-                else {
-                    return Ok(None);
-                };
-                let Some(cstr) = self.names.get(cname) else {
-                    return Ok(None);
-                };
-                let Some(Declaration::Constructor {
-                    num_params: c_params,
-                    num_fields: c_fields,
-                    ..
-                }) = self.env.get(cstr)
-                else {
-                    return Ok(None);
-                };
-                let c_params_n =
-                    usize::try_from(*c_params).map_err(|_| KernelError::InvalidExpr)?;
-                let c_fields_n =
-                    usize::try_from(*c_fields).map_err(|_| KernelError::InvalidExpr)?;
-                if margs.len() != c_params_n.saturating_add(c_fields_n) {
-                    return Ok(None);
-                }
-                let field_slice = margs.get(c_params_n..).unwrap_or(&[]).to_vec();
-                Ok(Some((alloc::string::String::from(cstr), field_slice)))
-            }
+            return Ok(None);
         }
+        let val = self.whnf(major)?;
+        let expanded = match self.exprs.get(val) {
+            Some(Expr::Lit(Literal::Nat(lit))) => {
+                self.expand_nat_lit(lit)?.ok_or(KernelError::InvalidExpr)?
+            }
+            Some(Expr::Lit(Literal::Str(lit))) => {
+                let term = self.expand_str_lit(lit)?;
+                self.whnf(term)?
+            }
+            _ => val,
+        };
+        let (head, ctor_args) = self.unwind_app(expanded)?;
+        if let Some(Expr::Const { name: ctor, .. }) = self.exprs.get(head)
+            && let Some(cname) = self.names.get(ctor)
+            && let Some(Declaration::Constructor {
+                induct,
+                cidx,
+                num_fields,
+                ..
+            }) = self.env.get(cname)
+            && self.names.get(name) == Some(induct.as_str())
+            && let Some(rule) =
+                rules.get(usize::try_from(*cidx).map_err(|_| KernelError::InvalidExpr)?)
+            && rule.ctor == cname
+            && rule.nfields == *num_fields
+            && let Some(fields) = ctor_args.get(params..)
+        {
+            return Ok(Some((rule, fields.to_vec())));
+        }
+        if !is_rec
+            && *num_indices == 0
+            && ctors.len() == 1
+            && let [rule] = rules
+            && !self.is_prop(expected)?
+        {
+            let mut fields = Vec::new();
+            for idx in 0..rule.nfields {
+                fields.push(
+                    self.exprs
+                        .proj(name, idx, val)
+                        .ok_or(KernelError::ArenaExhausted)?,
+                );
+            }
+            return Ok(Some((rule, fields)));
+        }
+        Ok(None)
+    }
+
+    fn nat_operation_type(&mut self, name: NameId, comparison: bool) -> Result<bool, KernelError> {
+        let key = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
+        if self.pending.contains_key(key)
+            || (comparison && !matches!(self.env.get("Bool"), Some(Declaration::Inductive { .. })))
+        {
+            return Ok(false);
+        }
+        let Some(decl) = self.env.get(key) else {
+            return Ok(true);
+        };
+        let Declaration::Definition { header, .. } = decl else {
+            return Ok(false);
+        };
+        let nat = self.mk_const_expr("Nat", &[])?;
+        let result = if comparison {
+            self.mk_const_expr("Bool", &[])?
+        } else {
+            nat
+        };
+        let mut ty = header.ty;
+        for _ in 0..2 {
+            let Some(Expr::Forall { ty: dom, body, .. }) = self.exprs.get(ty) else {
+                return Ok(false);
+            };
+            if dom != nat {
+                return Ok(false);
+            }
+            ty = body;
+        }
+        Ok(header.level_params.is_empty() && ty == result)
     }
 
     fn reduce_nat(
@@ -535,6 +598,14 @@ impl TypeChecker<'_> {
             Some("Nat.ble") => NatOp::Ble,
             _ => return Ok(None),
         };
+        if !matches!(self.env.get("Nat"), Some(Declaration::Inductive { .. })) {
+            return Ok(None);
+        }
+        if !matches!(op, NatOp::Succ)
+            && !self.nat_operation_type(head_name, matches!(op, NatOp::Beq | NatOp::Ble))?
+        {
+            return Ok(None);
+        }
         match op {
             NatOp::Succ => {
                 let Some(&a_expr) = args.first() else {
@@ -757,14 +828,14 @@ impl TypeChecker<'_> {
                 .app(cons_head, list)
                 .ok_or(KernelError::ArenaExhausted)?;
         }
-        let ctor_name = if self.env.contains("String.ofList") {
-            "String.ofList"
-        } else {
-            "String.mk"
-        };
+        if !self.env.contains("String.ofList") {
+            return Err(KernelError::UnknownConst {
+                name: String::from("String.ofList"),
+            });
+        }
         let str_ctor_name = self
             .names
-            .intern(ctor_name)
+            .intern("String.ofList")
             .ok_or(KernelError::ArenaExhausted)?;
         let str_ctor = self
             .exprs

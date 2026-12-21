@@ -8,6 +8,7 @@ use proofseam_kcheck_core::env::{
     ReducibilityHint, Safety,
 };
 use proofseam_kcheck_core::expr::{BinderInfo, ExprArena, ExprId};
+use proofseam_kcheck_core::inductive::check_and_insert_inductive;
 use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::nat::Nat;
 use proofseam_kcheck_core::policy::AxiomPolicy;
@@ -203,8 +204,16 @@ impl StreamState {
             let pre_idx = req_usize(s_obj, "pre", line_no)?;
             let part = req_str(s_obj, "str", line_no)?;
             let pre = self.resolve_name_str_by_idx(pre_idx, line_no)?;
+            if part.is_empty() {
+                return Err(CheckError::parse(line_no, "empty name component"));
+            }
+            let part = if part.bytes().all(|c| c.is_ascii_digit()) {
+                format!("\\{part}")
+            } else {
+                part.replace('\\', "\\\\").replace('.', "\\.")
+            };
             if pre.is_empty() {
-                part.to_string()
+                part
             } else {
                 format!("{pre}.{part}")
             }
@@ -510,6 +519,7 @@ impl StreamState {
         }
         let ctors = req_arr(ind, "ctors", line_no)?;
         let recs = req_arr(ind, "recs", line_no)?;
+        let mut block = Vec::new();
         for entry in types {
             let obj = as_obj(entry, line_no, "inductive.type")?;
             let header = self.parse_header(obj, line_no)?;
@@ -524,20 +534,17 @@ impl StreamState {
             let ctor_names = self.parse_name_list(obj, "ctors", line_no)?;
             let is_rec = req_bool(obj, "isRec", line_no)?;
             let is_reflexive = req_bool(obj, "isReflexive", line_no)?;
-            self.insert_decl(
-                line_no,
-                Declaration::Inductive {
-                    header,
-                    is_unsafe,
-                    num_params,
-                    num_indices,
-                    num_nested,
-                    all,
-                    ctors: ctor_names,
-                    is_rec,
-                    is_reflexive,
-                },
-            )?;
+            block.push(Declaration::Inductive {
+                header,
+                is_unsafe,
+                num_params,
+                num_indices,
+                num_nested,
+                all,
+                ctors: ctor_names,
+                is_rec,
+                is_reflexive,
+            });
         }
         for entry in ctors {
             let obj = as_obj(entry, line_no, "inductive.ctor")?;
@@ -550,56 +557,67 @@ impl StreamState {
             let cidx = req_u32(obj, "cidx", line_no)?;
             let num_params = req_u32(obj, "numParams", line_no)?;
             let num_fields = req_u32(obj, "numFields", line_no)?;
-            self.insert_decl(
-                line_no,
-                Declaration::Constructor {
-                    header,
-                    is_unsafe,
-                    induct,
-                    cidx,
-                    num_params,
-                    num_fields,
-                },
-            )?;
+            block.push(Declaration::Constructor {
+                header,
+                is_unsafe,
+                induct,
+                cidx,
+                num_params,
+                num_fields,
+            });
         }
         for entry in recs {
-            let obj = as_obj(entry, line_no, "inductive.rec")?;
-            let header = self.parse_header(obj, line_no)?;
-            let is_unsafe = req_bool(obj, "isUnsafe", line_no)?;
-            if is_unsafe {
-                return Err(CheckError::parse(line_no, "unsafe recursor rejected"));
-            }
-            let all = self.parse_name_list(obj, "all", line_no)?;
-            let num_params = req_u32(obj, "numParams", line_no)?;
-            let num_indices = req_u32(obj, "numIndices", line_no)?;
-            let num_motives = req_u32(obj, "numMotives", line_no)?;
-            let num_minors = req_u32(obj, "numMinors", line_no)?;
-            let k = req_bool(obj, "k", line_no)?;
-            let rules_arr = req_arr(obj, "rules", line_no)?;
-            let mut rules = Vec::with_capacity(rules_arr.len());
-            for rule_val in rules_arr {
-                let r_obj = as_obj(rule_val, line_no, "recursor.rule")?;
-                let ctor = self.resolve_name_key(r_obj, "ctor", line_no)?;
-                let nfields = req_u32(r_obj, "nfields", line_no)?;
-                let rhs = self.resolve_closed_expr_key(r_obj, "rhs", line_no)?;
-                rules.push(RecursorRule { ctor, nfields, rhs });
-            }
-            self.insert_decl(
-                line_no,
-                Declaration::Recursor {
-                    header,
-                    is_unsafe,
-                    all,
-                    num_params,
-                    num_indices,
-                    num_motives,
-                    num_minors,
-                    rules,
-                    k,
-                },
-            )?;
+            block.push(self.parse_recursor(entry, line_no)?);
+        }
+        if !self.parse_only {
+            return check_and_insert_inductive(
+                &mut self.env,
+                &mut self.names,
+                &mut self.levels,
+                &mut self.exprs,
+                block,
+            )
+            .map_err(|err| CheckError::type_check(line_no, err.to_string()));
+        }
+        for decl in block {
+            self.insert_decl(line_no, decl)?;
         }
         Ok(())
+    }
+
+    fn parse_recursor(&self, entry: &JsonValue, line_no: usize) -> Result<Declaration, CheckError> {
+        let obj = as_obj(entry, line_no, "inductive.rec")?;
+        let header = self.parse_header(obj, line_no)?;
+        let is_unsafe = req_bool(obj, "isUnsafe", line_no)?;
+        if is_unsafe {
+            return Err(CheckError::parse(line_no, "unsafe recursor rejected"));
+        }
+        let all = self.parse_name_list(obj, "all", line_no)?;
+        let num_params = req_u32(obj, "numParams", line_no)?;
+        let num_indices = req_u32(obj, "numIndices", line_no)?;
+        let num_motives = req_u32(obj, "numMotives", line_no)?;
+        let num_minors = req_u32(obj, "numMinors", line_no)?;
+        let k = req_bool(obj, "k", line_no)?;
+        let rules_arr = req_arr(obj, "rules", line_no)?;
+        let mut rules = Vec::with_capacity(rules_arr.len());
+        for rule_val in rules_arr {
+            let r_obj = as_obj(rule_val, line_no, "recursor.rule")?;
+            let ctor = self.resolve_name_key(r_obj, "ctor", line_no)?;
+            let nfields = req_u32(r_obj, "nfields", line_no)?;
+            let rhs = self.resolve_closed_expr_key(r_obj, "rhs", line_no)?;
+            rules.push(RecursorRule { ctor, nfields, rhs });
+        }
+        Ok(Declaration::Recursor {
+            header,
+            is_unsafe,
+            all,
+            num_params,
+            num_indices,
+            num_motives,
+            num_minors,
+            rules,
+            k,
+        })
     }
 
     fn insert_decl(&mut self, line_no: usize, decl: Declaration) -> Result<(), CheckError> {
