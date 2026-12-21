@@ -49,7 +49,7 @@ jobs:
           set -euo pipefail
           node --input-type=module <<'EOF'
           import { execFileSync } from "node:child_process";
-          import { appendFileSync } from "node:fs";
+          import { appendFileSync, readFileSync } from "node:fs";
 
           const SHARDS = [
             { id: "formal", formal: true },
@@ -142,15 +142,92 @@ jobs:
             file === "packages/core/src/contract" ||
             file.startsWith("packages/core/src/contract/");
 
+          const isRecord = (value) =>
+            typeof value === "object" && value !== null && !Array.isArray(value);
+
+          const addStringList = (set, value) => {
+            if (!Array.isArray(value)) return false;
+            for (const item of value) {
+              if (typeof item !== "string" || item.length === 0) return false;
+              set.add(item);
+            }
+            return true;
+          };
+
+          const loadFormalTriggers = () => {
+            try {
+              const raw = JSON.parse(readFileSync("specs.json", "utf8"));
+              if (!isRecord(raw) || !isRecord(raw.specs) || !isRecord(raw.mbt)) {
+                return null;
+              }
+              const triggers = new Set();
+              if (
+                raw.critical !== undefined &&
+                !addStringList(triggers, raw.critical)
+              ) {
+                return null;
+              }
+              for (const [specPath, entry] of Object.entries(raw.specs)) {
+                if (specPath.length === 0 || !isRecord(entry)) return null;
+                triggers.add(specPath);
+                if (
+                  entry.covers !== undefined &&
+                  !addStringList(triggers, entry.covers)
+                ) {
+                  return null;
+                }
+                if (entry.twinTestRef !== undefined) {
+                  if (
+                    !isRecord(entry.twinTestRef) ||
+                    typeof entry.twinTestRef.path !== "string" ||
+                    entry.twinTestRef.path.length === 0
+                  ) {
+                    return null;
+                  }
+                  triggers.add(entry.twinTestRef.path);
+                }
+              }
+              for (const [mbtPath, entry] of Object.entries(raw.mbt)) {
+                if (mbtPath.length === 0 || !isRecord(entry)) return null;
+                triggers.add(mbtPath);
+                if (
+                  entry.covers !== undefined &&
+                  !addStringList(triggers, entry.covers)
+                ) {
+                  return null;
+                }
+                if (entry.breaks !== undefined) {
+                  if (!Array.isArray(entry.breaks)) return null;
+                  for (const brk of entry.breaks) {
+                    if (
+                      !isRecord(brk) ||
+                      typeof brk.file !== "string" ||
+                      brk.file.length === 0
+                    ) {
+                      return null;
+                    }
+                    triggers.add(brk.file);
+                  }
+                }
+              }
+              return triggers;
+            } catch {
+              return null;
+            }
+          };
+
           const addAll = (set, ids) => {
             for (const id of ids) set.add(id);
           };
 
           const selectShardIds = (files) => {
             if (files.length === 0) return ALL_IDS;
+            const formalTriggers = loadFormalTriggers();
+            if (formalTriggers === null) return ALL_IDS;
             const selected = new Set();
             for (const file of files) {
               if (isFailClosedPath(file)) return ALL_IDS;
+              if (formalTriggers.has(file)) selected.add("formal");
               if (file === "tests/package-smoke.test.ts") {
                 selected.add("packages");
                 continue;
@@ -167,14 +244,10 @@ jobs:
               if (file === "docs" || file.startsWith("docs/")) continue;
               if (file === "apps/web" || file.startsWith("apps/web/")) continue;
               if (file === "examples" || file.startsWith("examples/")) continue;
-              if (file.endsWith(".md")) continue;
+              if (!file.includes("/") && file.endsWith(".md")) continue;
               if (file === "packages/cli" || file.startsWith("packages/cli/")) {
                 selected.add("packages");
-                continue;
-              }
-              if (file === "packages/core/src/realize/index.ts") {
-                selected.add("packages");
-                selected.add("formal");
+                addAll(selected, WITNESS_IDS);
                 continue;
               }
               if (
@@ -186,6 +259,7 @@ jobs:
               }
               if (file.startsWith("packages/core/src/witness/")) {
                 addAll(selected, WITNESS_IDS);
+                addAll(selected, VERIFIER_IDS);
                 selected.add("packages");
                 continue;
               }
@@ -212,6 +286,7 @@ jobs:
               }
               if (file === "lean" || file.startsWith("lean/")) {
                 selected.add("lean-rust");
+                selected.add("packages");
                 addAll(selected, VERIFIER_IDS);
                 addAll(selected, WITNESS_IDS);
                 continue;
@@ -223,8 +298,14 @@ jobs:
                 file === "deny.toml"
               ) {
                 selected.add("lean-rust");
-                if (file.startsWith("rust/proofseam-core/"))
+                if (
+                  file.startsWith("rust/proofseam-core/") ||
+                  file === "rust/Cargo.toml" ||
+                  file === "rust/Cargo.lock" ||
+                  file === "rust-toolchain.toml"
+                ) {
                   selected.add("packages");
+                }
                 continue;
               }
               return ALL_IDS;

@@ -16,13 +16,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const WORKFLOW = readFileSync(
-  join(
-    fileURLToPath(new URL("../", import.meta.url)),
-    ".github/workflows/ready.yml"
-  ),
+  join(ROOT, ".github/workflows/ready.yml"),
   "utf8"
 );
+const SPECS_JSON = readFileSync(join(ROOT, "specs.json"), "utf8");
 
 const findFrom = (text: string, needle: string, from: number): number => {
   const offset = Option.getOrElse(
@@ -119,9 +118,10 @@ let baseSha = "";
 
 const runSelector = (
   mutate: (dir: string) => void,
-  env: Record<string, string> = {}
+  env: Record<string, string> = {},
+  base: string = baseSha
 ) => {
-  git(repo, ["checkout", "-q", "-B", "ci/test", baseSha]);
+  git(repo, ["checkout", "-q", "-B", "ci/test", base]);
   git(repo, ["clean", "-fdx"]);
   mutate(repo);
   git(repo, ["add", "-A"]);
@@ -135,7 +135,7 @@ const runSelector = (
     env: {
       ...process.env,
       EVENT_NAME: "pull_request",
-      BASE: baseSha,
+      BASE: base,
       GITHUB_OUTPUT: outFile,
       ...env,
     },
@@ -159,10 +159,14 @@ const runSelector = (
   };
 };
 
-const selectFiles = (files: ReadonlyArray<string>) =>
-  runSelector((dir) => {
-    for (const rel of files) writeRel(dir, rel, "x\n");
-  });
+const selectFiles = (files: ReadonlyArray<string>, base: string = baseSha) =>
+  runSelector(
+    (dir) => {
+      for (const rel of files) writeRel(dir, rel, "x\n");
+    },
+    {},
+    base
+  );
 
 beforeAll(() => {
   repo = mkdtempSync(join(tmpdir(), "ps-ci-matrix-"));
@@ -171,6 +175,7 @@ beforeAll(() => {
   git(repo, ["config", "user.name", "Test"]);
   writeRel(repo, "packages/core/src/contract/seam.ts", "base\n");
   writeRel(repo, "lean/proofseam.lean", "base\n");
+  writeRel(repo, "specs.json", SPECS_JSON);
   git(repo, ["add", "-A"]);
   git(repo, ["commit", "-q", "-m", "base"]);
   baseSha = git(repo, ["rev-parse", "HEAD"]);
@@ -275,29 +280,62 @@ describe("ready.yml affected-path matrix selector", () => {
     const cases: ReadonlyArray<
       readonly [ReadonlyArray<string>, ReadonlyArray<string>]
     > = [
-      [["packages/cli/src/index.ts"], ["packages"]],
+      [["packages/cli/src/index.ts"], ["packages", ...WITNESS_IDS]],
+      [["packages/cli/src/cli.ts"], ["packages", ...WITNESS_IDS]],
       [["packages/core/src/realize/rust-crate.ts"], ["packages"]],
       [["packages/core/src/realize/index.ts"], ["formal", "packages"]],
+      [["packages/core/test/realize/vectors.test.ts"], ["formal", "packages"]],
       [["packages/core/test/realize/cli.test.ts"], ["packages"]],
       [["tests/package-smoke.test.ts"], ["packages"]],
-      [["packages/core/src/witness/index.ts"], ["packages", ...WITNESS_IDS]],
+      [
+        ["packages/core/src/witness/index.ts"],
+        ["packages", ...WITNESS_IDS, ...VERIFIER_IDS],
+      ],
+      [
+        ["packages/core/src/witness/runtime.ts"],
+        ["packages", ...WITNESS_IDS, ...VERIFIER_IDS],
+      ],
+      [
+        ["packages/core/src/witness/mem.ts"],
+        ["packages", ...WITNESS_IDS, ...VERIFIER_IDS],
+      ],
       [["packages/core/test/witness/witness.test.ts"], [...WITNESS_IDS]],
       [["examples/quickstart/src/pricing.ts"], [...WITNESS_IDS]],
       [["examples/quickstart/README.md"], [...WITNESS_IDS]],
       [["packages/core/src/verifier/index.ts"], ["packages", ...VERIFIER_IDS]],
+      [["packages/core/src/verifier/NOTES.md"], ["packages", ...VERIFIER_IDS]],
+      [
+        ["packages/core/src/witness/NOTES.md"],
+        ["packages", ...WITNESS_IDS, ...VERIFIER_IDS],
+      ],
       [["packages/core/test/verifier/verifier.test.ts"], [...VERIFIER_IDS]],
       [["formal/seam-run.spock"], ["formal"]],
-      [["specs.json"], ["formal"]],
-      [["lean/proofseam.lean"], ["lean-rust", ...WITNESS_IDS, ...VERIFIER_IDS]],
-      [["lean/lean-toolchain"], ["lean-rust", ...WITNESS_IDS, ...VERIFIER_IDS]],
-      [["lean/lakefile.toml"], ["lean-rust", ...WITNESS_IDS, ...VERIFIER_IDS]],
-      [["rust/Cargo.toml"], ["lean-rust"]],
-      [["rust-toolchain.toml"], ["lean-rust"]],
+      [["formal/NOTES.md"], ["formal"]],
+      [
+        ["lean/proofseam.lean"],
+        ["lean-rust", "packages", ...WITNESS_IDS, ...VERIFIER_IDS],
+      ],
+      [
+        ["lean/lean-toolchain"],
+        ["lean-rust", "packages", ...WITNESS_IDS, ...VERIFIER_IDS],
+      ],
+      [
+        ["lean/lakefile.toml"],
+        ["lean-rust", "packages", ...WITNESS_IDS, ...VERIFIER_IDS],
+      ],
+      [
+        ["lean/NOTES.md"],
+        ["lean-rust", "packages", ...WITNESS_IDS, ...VERIFIER_IDS],
+      ],
+      [["rust/Cargo.toml"], ["lean-rust", "packages"]],
+      [["rust/Cargo.lock"], ["lean-rust", "packages"]],
+      [["rust/NOTES.md"], ["lean-rust"]],
+      [["rust-toolchain.toml"], ["lean-rust", "packages"]],
       [["deny.toml"], ["lean-rust"]],
       [["rust/proofseam-core/src/lib.rs"], ["lean-rust", "packages"]],
       [
         ["docs/a.md", "packages/cli/src/index.ts", "formal/seam-run.spock"],
-        ["formal", "packages"],
+        ["formal", "packages", ...WITNESS_IDS],
       ],
       [
         ["docs/a.md", "packages/core/test/verifier/mem.test.ts"],
@@ -309,6 +347,89 @@ describe("ready.yml affected-path matrix selector", () => {
       const res = selectFiles(files);
       expect(res.hasShards, Arr.join(files, ",")).toBe("true");
       expect(res.ids, Arr.join(files, ",")).toStrictEqual([...expected]);
+    }
+    const validSpecsEdit = runSelector((dir) => {
+      writeRel(dir, "specs.json", `${SPECS_JSON}\n`);
+    });
+    expect(validSpecsEdit.hasShards).toBe("true");
+    expect(validSpecsEdit.ids).toStrictEqual(["formal"]);
+  });
+
+  it("derives formal triggers from specs.json and fails closed when specs.json is missing or invalid", () => {
+    git(repo, ["checkout", "-q", "-B", "ci/spec-base", baseSha]);
+    writeRel(
+      repo,
+      "specs.json",
+      JSON.stringify({
+        specs: {
+          "formal/custom.spock": {
+            covers: ["packages/core/src/realize/covered.ts"],
+            twinTestRef: {
+              path: "packages/core/test/realize/twin.test.ts",
+              test: "twin",
+            },
+          },
+        },
+        mbt: {
+          "packages/core/test/realize/mbt-key.test.ts": {
+            covers: ["packages/core/src/realize/mbt-cover.ts"],
+            breaks: [
+              {
+                file: "packages/core/src/realize/break-target.ts",
+                find: "a",
+                replace: "b",
+              },
+            ],
+          },
+          "docs/spec-covered.md": {
+            covers: [],
+            breaks: [],
+          },
+        },
+      })
+    );
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-q", "-m", "spec-base"]);
+    const specBase = git(repo, ["rev-parse", "HEAD"]);
+
+    const derived: ReadonlyArray<
+      readonly [ReadonlyArray<string>, ReadonlyArray<string>]
+    > = [
+      [["packages/core/src/realize/covered.ts"], ["formal", "packages"]],
+      [["packages/core/test/realize/twin.test.ts"], ["formal", "packages"]],
+      [["packages/core/test/realize/mbt-key.test.ts"], ["formal", "packages"]],
+      [["packages/core/src/realize/mbt-cover.ts"], ["formal", "packages"]],
+      [["packages/core/src/realize/break-target.ts"], ["formal", "packages"]],
+      [["docs/spec-covered.md"], ["formal"]],
+      [["packages/core/src/realize/unlisted.ts"], ["packages"]],
+    ];
+    for (const [files, expected] of derived) {
+      const res = selectFiles(files, specBase);
+      expect(res.hasShards, Arr.join(files, ",")).toBe("true");
+      expect(res.ids, Arr.join(files, ",")).toStrictEqual([...expected]);
+    }
+
+    const missing = runSelector((dir) => {
+      git(dir, ["rm", "-q", "specs.json"]);
+      writeRel(dir, "README.md", "doc\n");
+    });
+    expect(missing.hasShards).toBe("true");
+    expect(missing.ids).toStrictEqual([...ALL_IDS]);
+
+    for (const bad of [
+      "{not json",
+      "null",
+      "[]",
+      "{}",
+      '{"specs":[],"mbt":{}}',
+      '{"specs":{},"mbt":{"a.ts":{"breaks":[{"file":123}]}}}',
+      '{"specs":{"formal/x.spock":{"twinTestRef":{"path":""}}},"mbt":{}}',
+    ]) {
+      const res = runSelector((dir) => {
+        writeRel(dir, "specs.json", bad);
+      });
+      expect(res.hasShards, bad).toBe("true");
+      expect(res.ids, bad).toStrictEqual([...ALL_IDS]);
     }
   });
 
@@ -326,6 +447,7 @@ describe("ready.yml affected-path matrix selector", () => {
     expect(deleted.hasShards).toBe("true");
     expect(deleted.ids).toStrictEqual([
       "lean-rust",
+      "packages",
       ...WITNESS_IDS,
       ...VERIFIER_IDS,
     ]);
