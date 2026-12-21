@@ -56,14 +56,14 @@ export interface TreeWatch {
   readonly pid: number;
   readonly maxMiB: number;
 }
-export interface ProcTree {
+interface ProcTree {
   readonly rows: ReadonlyArray<ProcRow>;
   readonly root: number;
 }
 export type ProcRow = readonly [number, number, number];
 
 export const PROBE_MIB = 32;
-export const MEM_CAP_TAG = "memory cap";
+const MEM_CAP_TAG = "memory cap";
 const WATCH_MS = 250;
 const PROBE_JS = `Buffer.alloc(${String(PROBE_MIB * 4)} * 1048576, 1)`;
 const SCOPE_KEYS = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] as const;

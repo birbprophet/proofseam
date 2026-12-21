@@ -191,7 +191,7 @@ export const writeAtomicFile = (arg: {
   );
 };
 
-export type ProcEnvMode = "sanitized" | "inherit";
+type ProcEnvMode = "sanitized" | "inherit";
 export class ProcExecError extends S.TaggedError<
   ProcExecError,
   { readonly brand: unique symbol }

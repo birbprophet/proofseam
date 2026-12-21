@@ -15,11 +15,11 @@
       "@effect/tsgo": "0.79.0",
       "@effect/ui-opentui": "4.2.1",
       "@effect/vitest": "4.2.1",
-      "@milkenjoyer/ci-runtime": "0.16.2",
+      "@milkenjoyer/ci-runtime": "0.16.3",
       "@milkenjoyer/formal": "0.13.1",
-      "@milkenjoyer/lint": "0.19.0",
-      "@milkenjoyer/standard": "0.23.0",
-      "@milkenjoyer/toolchain": "0.74.3",
+      "@milkenjoyer/lint": "0.20.0",
+      "@milkenjoyer/standard": "0.24.0",
+      "@milkenjoyer/toolchain": "0.74.5",
       "@types/bun": "1.5.0",
       "@types/node": "26.6.12",
       "effect": "4.2.1",
@@ -61,8 +61,7 @@
     "@types/node": "catalog:",
     "alchemy": "catalog:",
     "effect": "catalog:",
-    "effect-oxlint": "0.5.1",
-    "knip": "6.53.0",
+    "knip": "6.57.0",
     "oxc-parser": "catalog:",
     "semguard": "0.11.0",
     "typescript": "catalog:",
@@ -117,28 +116,7 @@
           ".github/workflows/release.yml",
           ".github/workflows/stitch-guard.yml"
         ],
-        "reason": "Public OSS repository runs CI, web deploys, and OIDC npm releases on GitHub-hosted ubuntu-latest runners."
-      },
-      "deny-list": {
-        "files": [
-          ".claude/settings.json"
-        ],
-        "reason": "Repository does not commit editor-specific settings files."
-      },
-      "exact-versions": {
-        "files": [
-          "package.json",
-          "packages/cli/package.json"
-        ],
-        "reason": "Pin published @effect/ui-opentui@4.2.1 matching effect@4.2.1 for public npm publishing, and @effect/language-service@0.87.5 as a CLI devDependency for the effect/ui experimental-API tsconfig plugin."
-      },
-      "no-template-style-tag": {
-        "files": [
-          "apps/web/src/pages.ts",
-          "apps/web/vite.config.ts",
-          "apps/web/worker/index.ts"
-        ],
-        "reason": "Inlines critical CSS into standalone subpages, the built index.html, and the HTML 404 page to eliminate render-blocking CSS round-trips."
+        "reason": "Public OSS repository runs CI, web deploys, and OIDC npm releases on GitHub-hosted ubuntu-latest runners while root package.json stays private."
       },
       "repository-structure": {
         "files": [

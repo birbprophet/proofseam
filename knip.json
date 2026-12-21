@@ -3,7 +3,7 @@
     ".": {
       "project": ["*.ts"],
       "ignoreBinaries": ["lake", "proofseam", "proofseam-witness"],
-      "ignoreDependencies": ["@milkenjoyer/standard", "effect-oxlint"],
+      "ignoreDependencies": ["@milkenjoyer/standard"],
       "entry": ["alchemy.run.ts"]
     },
     "packages/*": {
@@ -15,8 +15,7 @@
         "src/verifier/zygote-pool.ts"
       ],
       "project": ["src/**/*.ts!", "test/**/*.ts", "scripts/**/*.ts"],
-      "ignoreDependencies": ["tree-sitter-rust"],
-      "ignoreExportsUsedInFile": true
+      "ignoreDependencies": ["tree-sitter-rust"]
     },
     "packages/cli": {
       "entry": ["scripts/smoke-pack-cli.ts"],
@@ -29,19 +28,13 @@
       ]
     },
     "apps/web": {
-      "entry": [
-        "generate.ts",
-        "src/client.ts",
-        "src/site.css",
-        "worker/index.ts"
-      ],
+      "entry": ["src/client.ts!", "src/site.css!", "worker/index.ts!"],
       "project": [
         "src/**/*.{ts,css}",
         "scripts/**/*.ts",
         "worker/**/*.ts",
         "*.ts"
-      ],
-      "ignoreDependencies": ["@effect/language-service"]
+      ]
     }
   }
 }

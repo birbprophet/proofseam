@@ -21,8 +21,8 @@ const isIsoUtc = (s: string): boolean => {
     (Str.startsWith(`${base}.`)(s) && /^\.\d+Z$/u.test(Str.slice(19)(s)))
   );
 };
-export const TrajectoryId = NE.pipe(S.brand("TrajectoryId"));
-export const TrajectoryRunId = NE.pipe(S.brand("RunId"));
+const TrajectoryId = NE.pipe(S.brand("TrajectoryId"));
+const TrajectoryRunId = NE.pipe(S.brand("RunId"));
 const Round = S.Struct({
   round: ge(1),
   probeId: ProbeId,
