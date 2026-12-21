@@ -154,12 +154,12 @@
       }
     },
     "versioning": {
-      "releaseManifest": "packages/cli/package.json",
       "buildStamp": {
         "files": [
           "apps/web/generate.ts"
         ]
-      }
+      },
+      "releaseManifest": "packages/cli/package.json"
     }
   },
   "devEngines": {
