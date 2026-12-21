@@ -293,18 +293,6 @@ jobs:
           node-version-file: .node-version
           run-install: |
             args: ["--frozen-lockfile"]
-      - name: Cache Lean toolchain
-        if: matrix.shard.id == 'lean-rust'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.elan
-          key: elan-${{ runner.os }}-${{ runner.arch }}-v4.4.0-${{ hashFiles('lean/lean-toolchain') }}
-      - name: Restore Lean toolchain cache
-        if: matrix.shard.lean == true && matrix.shard.id != 'lean-rust'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.elan
-          key: elan-${{ runner.os }}-${{ runner.arch }}-v4.4.0-${{ hashFiles('lean/lean-toolchain') }}
       - name: Cache Lean build artifacts
         if: matrix.shard.id == 'lean-rust'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
