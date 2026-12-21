@@ -291,10 +291,110 @@ model drift { init = State::init; next = State::next; invariants = [State::valid
 
 const digest = (value: S.Json) => C.sha256Digest(C.canonicalJson(value));
 const verdict = (v: C.GateVerdictInput) => E.fromResult(C.makeGateVerdict(v));
-const evaluate = E.fnUntraced(function* (raw: unknown) {
-  const m = yield* S.decodeUnknownEffect(Input)(raw, {
+const Integer = S.Int.check(
+  S.isBetween({ minimum: -1_000_000_000, maximum: 1_000_000_000 })
+);
+const Transition = S.Struct({
+  from: Integer,
+  to: Integer,
+  event: S.optionalKey(S.Json),
+});
+const fixTransition = (t: typeof Transition.Type) => ({
+  from: t.from,
+  to: t.to,
+  event: t.event ?? "negative-control",
+});
+const MigrationPatch = S.Struct({
+  kind: S.optionalKey(S.Literal("migration")),
+  seamId: S.optionalKey(C.WellFormedString),
+  base: S.optionalKey(Shape),
+  head: S.optionalKey(Shape),
+  invariant: S.optionalKey(S.Record(Key, W.Interval)),
+  offset: S.optionalKey(S.Record(Key, S.Int)),
+});
+const MachinePatch = S.Struct({
+  invariant: S.optionalKey(W.Interval),
+  transitions: S.optionalKey(S.Array(Transition).check(S.isMaxLength(128))),
+});
+const AggregateControl = S.Struct({
+  kind: S.optionalKey(S.Literal("aggregate")),
+  seamId: S.optionalKey(C.WellFormedString),
+  initial: S.optionalKey(Integer),
+  depth: S.optionalKey(S.Int.check(S.isBetween({ minimum: 0, maximum: 32 }))),
+  base: S.optionalKey(MachinePatch),
+  head: S.optionalKey(MachinePatch),
+  transition: S.optionalKey(Transition),
+});
+const AggregateControlInput = S.Union([AggregateControl, Transition]);
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !A.isArray(v);
+const negativeControl = E.fnUntraced(function* (
+  primary: typeof Input.Type,
+  raw: unknown
+) {
+  if (primary.kind === "migration") {
+    const c = yield* S.decodeUnknownEffect(MigrationPatch)(raw, {
+      onExcessProperty: "error",
+    });
+    const invariant = c.invariant ?? primary.invariant;
+    const offset = c.offset ?? primary.offset;
+    return yield* S.decodeEffect(Migration)(
+      {
+        kind: "migration",
+        seamId: c.seamId ?? primary.seamId,
+        base: c.base ?? primary.base,
+        head: c.head ?? primary.head,
+        ...(invariant === undefined ? {} : { invariant }),
+        ...(offset === undefined ? {} : { offset }),
+      },
+      { onExcessProperty: "error" }
+    );
+  }
+  const c = yield* S.decodeUnknownEffect(AggregateControlInput)(raw, {
     onExcessProperty: "error",
   });
+  if ("from" in c)
+    return yield* S.decodeEffect(W.Aggregate)(
+      {
+        ...primary,
+        head: {
+          ...primary.head,
+          transitions: [...primary.head.transitions, fixTransition(c)],
+        },
+      },
+      { onExcessProperty: "error" }
+    );
+  const mergeMachine = (
+    base: typeof primary.base,
+    patch: typeof MachinePatch.Type | undefined
+  ) => ({
+    invariant: patch?.invariant ?? base.invariant,
+    transitions: A.map(patch?.transitions ?? base.transitions, fixTransition),
+  });
+  const headTransitions = A.map(
+    c.head?.transitions ?? primary.head.transitions,
+    fixTransition
+  );
+  const transitions =
+    c.transition === undefined
+      ? headTransitions
+      : [...headTransitions, fixTransition(c.transition)];
+  return yield* S.decodeEffect(W.Aggregate)(
+    {
+      kind: "aggregate",
+      seamId: c.seamId ?? primary.seamId,
+      initial: c.initial ?? primary.initial,
+      depth: c.depth ?? primary.depth,
+      base: mergeMachine(primary.base, c.base),
+      head: {
+        invariant: c.head?.invariant ?? primary.head.invariant,
+        transitions,
+      },
+    },
+    { onExcessProperty: "error" }
+  );
+});
+const evaluateOne = E.fnUntraced(function* (m: typeof Input.Type) {
   const hit =
     m.kind === "aggregate" ? yield* aggregate(m) : yield* migration(m);
   const solid = (side: "base" | "head") => {
@@ -342,6 +442,22 @@ const evaluate = E.fnUntraced(function* (raw: unknown) {
     rung: "SMT-Bounded",
     requiredRung: "SMT-Bounded",
   });
+});
+const evaluate = E.fnUntraced(function* (raw: unknown) {
+  const control = isRec(raw) ? raw["negativeControl"] : undefined;
+  const primary = isRec(raw) ? Rec.remove(raw, "negativeControl") : raw;
+  const m = yield* S.decodeUnknownEffect(Input)(primary, {
+    onExcessProperty: "error",
+  });
+  if (control === undefined) return yield* evaluateOne(m);
+  const c = yield* negativeControl(m, control);
+  const controlVerdict = yield* evaluateOne(c);
+  if (controlVerdict.verdict === "PASS_SEALED")
+    return yield* verdict({
+      verdict: "VACUOUS_CHECK",
+      reason: `negative control unexpectedly passed for ${m.seamId}`,
+    });
+  return yield* evaluateOne(m);
 });
 
 export const statefulDrift = (input: unknown) =>

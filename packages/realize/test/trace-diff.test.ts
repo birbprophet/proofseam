@@ -163,6 +163,19 @@ describe("trace diff receipts and lockstep identifiers", () => {
     const bad = diffTrace(trace(100), badSteps, opts());
     expect(bad.verdict).toBe("diverged");
     expect(bad.firstDivergence?.tick).toBe(47);
+    const nonVacuous = diffTrace(
+      trace(100),
+      trace(100),
+      opts({ expectedMinTicks: 100, negativeControl: badSteps })
+    );
+    expect(nonVacuous.verdict).toBe("equivalent");
+    const vacuous = diffTrace(
+      trace(100),
+      trace(100),
+      opts({ expectedMinTicks: 100, negativeControl: trace(100) })
+    );
+    expect(vacuous.verdict).toBe("VACUOUS_CHECK");
+    expect(C.traceDiffReceiptProblems(vacuous)).toStrictEqual([]);
     expect(bad.firstDivergence?.fieldPath).toBe("actions[2].yaw");
     expect(bad.minimalPrefix).toHaveLength(48);
     const nested = diffTrace(
@@ -338,6 +351,28 @@ describe("trace diff receipts and lockstep identifiers", () => {
     expect(badValue.exitCode).toBe(1);
     expect(Str.includes("`DIVERGED`")(badValue.output)).toBe(true);
     expect(Str.includes("`actions[2].yaw`")(badValue.output)).toBe(true);
+    const negRun = (file: string) =>
+      cli([
+        "trace-diff",
+        "--cwd",
+        root,
+        "--ref-trace",
+        "ref.jsonl",
+        "--port-trace",
+        "ref.jsonl",
+        "--negative-control-trace",
+        file,
+        "--min-ticks",
+        "80",
+        "--json",
+      ]);
+    const negOk = exitValue(await negRun("port.jsonl"));
+    expect(negOk.exitCode).toBe(0);
+    expect(negOk.traceDiff?.verdict).toBe("equivalent");
+    const negBad = exitValue(await negRun("ref.jsonl"));
+    expect(negBad.exitCode).toBe(1);
+    expect(negBad.traceDiff?.verdict).toBe("VACUOUS_CHECK");
+    expect(Str.includes("VACUOUS_CHECK")(negBad.output)).toBe(true);
     const receipt = okOf(
       C.decodeTraceDiffReceipt(
         okOf(

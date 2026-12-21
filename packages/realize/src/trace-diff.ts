@@ -30,6 +30,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import { runProcAsync } from "./proc.ts";
+import { withControl } from "./trace-negative-control.ts";
 
 export class TraceDiffError extends Schema.TaggedError<
   TraceDiffError,
@@ -410,6 +411,7 @@ export interface TraceDiffOptions {
   readonly maxTicks?: number;
   readonly seed?: number | string;
   readonly prefixCap?: number;
+  readonly negativeControl?: unknown;
 }
 
 export interface LocalizedTraceFailingVector extends TraceFailingVector {
@@ -614,7 +616,7 @@ const diffTraceDetailedImpl = (
   const run = makeLockstep(options);
   let i = 0;
   while (run.feed(at(refSteps, i), at(portSteps, i))) i += 1;
-  return run.finish();
+  return withControl(run.finish(), options, refSteps, diffTraceDetailedImpl);
 };
 
 const JSON_STRING = /"(?:[^"\\]|\\.)*"/gu;

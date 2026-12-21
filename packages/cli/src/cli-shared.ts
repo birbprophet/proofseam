@@ -49,7 +49,7 @@ Exit 0 on a kernel-checked receipt, 1 on usage error, 2 on rejection.`;
 
 export const GATE_USAGE = `proofseam gate anti-theater|transcript|quorum|boundary [INPUT] [--input PATH] [--json]
 proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
-Stateful drift exits 0 sealed, 2 violation, 3 boundary change, 1 infrastructure error.
+Stateful drift exits 0 sealed, 2 violation or VACUOUS_CHECK, 3 boundary change, 1 infrastructure error.
 --known-violations pins reproducing violations and fails stale entries with STALE_KNOWN_VIOLATION.
 INPUT is a JSON input file. Use - or omit INPUT to read stdin.
 Gate verdicts and IO/schema errors are structured JSON; usage errors are text on stderr. Exit 0 on acceptance, 1 on usage, IO, or schema error, 2 on gate refusal.

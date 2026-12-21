@@ -372,6 +372,7 @@ export const TraceDiffVerdict = S.Literals([
   "equivalent",
   "diverged",
   "incomplete",
+  "VACUOUS_CHECK",
 ]);
 export type TraceDiffVerdict = typeof TraceDiffVerdict.Type;
 export const TraceDiffReceipt = S.Struct({
@@ -557,6 +558,8 @@ export const traceDiffReceiptProblems = (
   const problems: Array<string> = [];
   if (r.verdict === "equivalent" && d !== null)
     problems.push("equivalent receipt carries a divergence");
+  if (r.verdict === "VACUOUS_CHECK" && d !== null)
+    problems.push("VACUOUS_CHECK receipt carries a divergence");
   if (r.verdict === "equivalent" && r.ticksChecked < r.expectedMinTicks)
     problems.push("equivalent receipt checked fewer ticks than required");
   if (r.verdict === "diverged" && (d === null || d.phase === "length"))

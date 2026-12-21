@@ -719,6 +719,7 @@ export const GATE_EXIT_CODES = {
   INFRA_ERROR: 1,
   IMPL_VIOLATION: 2,
   BOUNDARY_CHANGE: 3,
+  VACUOUS_CHECK: 2,
 } as const;
 const isJsonArray = (value: S.Json): value is S.JsonArray => Arr.isArray(value);
 const byKey = Order.mapInput(
@@ -809,7 +810,7 @@ const PassSealed = St({
 });
 const InfraError = St({
   ...verdictHeader,
-  verdict: S.Literal("INFRA_ERROR"),
+  verdict: S.Literals(["INFRA_ERROR", "VACUOUS_CHECK"]),
   reason: NE,
   verdictDigest: Sha256Digest,
 });
@@ -837,13 +838,11 @@ const VerdictShape = S.Union([
   BoundaryChange,
 ]);
 export type GateVerdictInput = Unsealed<typeof VerdictShape.Type>;
-const byWitnessDigest = Order.mapInput(
-  Order.String,
-  (w: WitnessEnvelope) => w.witnessDigest
-);
+const byWitnessDigest = by((w: WitnessEnvelope) => w.witnessDigest);
 const verdictParts = (v: GateVerdictInput): ReadonlyArray<S.Json> => {
   switch (v.verdict) {
     case "INFRA_ERROR":
+    case "VACUOUS_CHECK":
       return [v.reason];
     case "PASS_SEALED":
       return [
@@ -870,9 +869,9 @@ const verdictParts = (v: GateVerdictInput): ReadonlyArray<S.Json> => {
 export const gateVerdictDigest = (v: GateVerdictInput): Sha256Digest =>
   digestOf(VERDICT_VERSION, [v.verdict, ...verdictParts(v)]);
 const verdictProblem = (v: GateVerdictInput): string | undefined => {
+  if (v.verdict === "INFRA_ERROR" || v.verdict === "VACUOUS_CHECK")
+    return undefined;
   switch (v.verdict) {
-    case "INFRA_ERROR":
-      return undefined;
     case "PASS_SEALED":
       if (v.baseSolidSpecHash !== v.headSolidSpecHash)
         return "PASS_SEALED requires an unchanged solid spec hash";

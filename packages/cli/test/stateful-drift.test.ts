@@ -99,6 +99,16 @@ it("checks aggregate boundaries and reachability with Z3 and Spock", () => {
   });
 });
 
+it("checks optional negative controls and fails closed when vacuous", () => {
+  expect(gate({ ...record, negativeControl: record }, 2)).toMatchObject({
+    verdict: "VACUOUS_CHECK",
+  });
+  expect(
+    gate({ ...record, negativeControl: { offset: { count: 1 } } }, 0)
+  ).toMatchObject({ verdict: "PASS_SEALED" });
+  expect(gate(record, 0)).toMatchObject({ verdict: "PASS_SEALED" });
+});
+
 it("fails closed on unsupported input, solver failure, and bad timeouts", () => {
   expect(reason(gate({ ...model, expression: "unsupported" }, 1))).toContain(
     "expression"

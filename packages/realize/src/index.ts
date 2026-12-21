@@ -150,7 +150,6 @@ export {
   type NumericComparison,
   parseTraceJsonl,
   runTraceCommand,
-  runTraceDiffCommands,
   splitCommand,
   type TraceCommandOptions,
   type TraceCommandRun,
@@ -166,6 +165,7 @@ export {
   type TraceStepSource,
   ulpDistance,
 } from "./trace-diff.ts";
+export { runTraceDiffCommands } from "./trace-command-control.ts";
 export {
   auditTraceSeamCoverage,
   formatTraceAuditMarkdown,

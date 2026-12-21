@@ -60,7 +60,8 @@ Exit 0 on success, 1 on usage, IO, or config error, 2 on a blocked gate.
 trace-diff and trace-audit exit 1 on a non-equivalent verdict or a refused seam.`;
 
 export const TRACE_DIFF_USAGE = `proofseam-realize trace-diff (--ref-trace PATH | --ref-cmd CMD) (--port-trace PATH | --port-cmd CMD)
-  [--seam ID] [--ref-entry PATH] [--port-entry PATH] [--tolerance exact|ulp:N|abs:E] [--float32]
+  [--seam ID] [--ref-entry PATH] [--port-entry PATH] [--negative-control-trace PATH | --negative-control-cmd CMD]
+  [--negative-control-entry PATH] [--tolerance exact|ulp:N|abs:E] [--float32]
   [--field-tolerance PREFIX=SPEC,...] [--min-ticks N] [--max-ticks N] [--seed S] [--timeout-ms N]
   [--out-receipt PATH] [--out-vector PATH] [--cwd DIR] [--json | --markdown]
 Steps both traces in lockstep and compares actions, then state, then events at every tick.
@@ -69,6 +70,8 @@ CMD runs without a shell; its stdout must be a JSONL trace. --seed and --max-tic
 commands as PROOFSEAM_TRACE_SEED and PROOFSEAM_TRACE_MAX_TICKS.
 --ref-entry and --port-entry bind the receipt to entrypoint file digests for trace-audit.
 The failing vector records minimal differing state key paths and the preceding action.
+An optional negative control must diverge; otherwise the check fails with VACUOUS_CHECK and exit 1.
+--negative-control is an alias for --negative-control-trace.
 Exit 0 only on an equivalent verdict; 1 on a diverged or incomplete verdict or any error.`;
 
 export const TRACE_AUDIT_USAGE = `proofseam-realize trace-audit --manifest PATH [RECEIPT...] [--cwd DIR] [--json | --markdown]
@@ -579,6 +582,10 @@ const makeRealizeCommand = (setResult: (result: CliResult) => void) => {
       seam: optStrFlag("seam"),
       refEntry: optStrFlag("ref-entry"),
       portEntry: optStrFlag("port-entry"),
+      negativeControl: optStrFlag("negative-control"),
+      negativeControlTrace: optStrFlag("negative-control-trace"),
+      negativeControlCmd: optStrFlag("negative-control-cmd"),
+      negativeControlEntry: optStrFlag("negative-control-entry"),
       tolerance: optStrFlag("tolerance"),
       fieldTolerance: optStrFlag("field-tolerance"),
       minTicks: optStrFlag("min-ticks"),
@@ -638,10 +645,34 @@ const makeRealizeCommand = (setResult: (result: CliResult) => void) => {
             timeoutMs,
           }).pipe(E.mapError((e) => fail("trace", e.message)));
         };
+        const negTrace =
+          optVal(cfg.negativeControl) ?? optVal(cfg.negativeControlTrace);
+        const negCmd = optVal(cfg.negativeControlCmd);
+        const negEntry = optVal(cfg.negativeControlEntry);
+        if (negTrace !== undefined && negCmd !== undefined)
+          return yield* fail("usage", "Use one negative control source");
         const [ref, port] = yield* E.all(
           [side("ref", "reference"), side("port", "port")],
           { concurrency: 2 }
         );
+        let negative: TraceSideSteps | undefined;
+        if (negTrace !== undefined)
+          negative = yield* traceFileSide(
+            cwd,
+            negTrace,
+            negEntry,
+            "negative control"
+          );
+        else if (negCmd !== undefined)
+          negative = yield* runTraceCommand({
+            cwd,
+            command: negCmd,
+            entry: negEntry,
+            label: "negative control",
+            seed,
+            maxTicks,
+            timeoutMs,
+          }).pipe(E.mapError((e) => fail("trace", e.message)));
         const { receipt, vector } = diffTraceDetailed(ref.steps, port.steps, {
           seamId,
           reference: ref.entry,
@@ -650,6 +681,10 @@ const makeRealizeCommand = (setResult: (result: CliResult) => void) => {
           ...(minTicks === undefined ? {} : { expectedMinTicks: minTicks }),
           ...(maxTicks === undefined ? {} : { maxTicks }),
           ...(seed === undefined ? {} : { seed }),
+          negativeControl:
+            negative === undefined
+              ? undefined
+              : { portSteps: negative.steps, port: negative.entry },
         });
         const outReceipt = optVal(cfg.outReceipt);
         if (outReceipt !== undefined)
