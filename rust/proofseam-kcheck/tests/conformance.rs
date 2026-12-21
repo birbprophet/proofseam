@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::str::SplitAsciiWhitespace;
@@ -16,12 +16,19 @@ use proofseam_kcheck_core::subst::{abstract1, instantiate};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn oracle() -> Result<String> {
+const GOLDEN_VECTORS: &str = include_str!("conformance.jsonl");
+
+fn live_oracle() -> Result<Option<String>> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
-    let build = Command::new("lake")
+    let build = match Command::new("lake")
         .current_dir(&dir)
         .args(["build", "proofseam.kcheck.conformance"])
-        .status()?;
+        .status()
+    {
+        Ok(status) => status,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
     assert!(build.success(), "Lean oracle build failed: {build}");
     let mut child = Command::new("lake")
         .current_dir(dir)
@@ -35,7 +42,7 @@ fn oracle() -> Result<String> {
     let output = child.wait_with_output()?;
     let rows = String::from_utf8(output.stdout)?;
     assert!(output.status.success(), "Lean oracle failed: {rows}");
-    Ok(rows)
+    Ok(Some(rows))
 }
 
 struct Tokens<'a>(SplitAsciiWhitespace<'a>);
@@ -522,11 +529,7 @@ impl Tokens<'_> {
     }
 }
 
-#[test]
-fn lean_conformance() -> Result<()> {
-    let mut k = Kernel::default();
-    k.add_nat()?;
-    let rows = oracle()?;
+fn check_vectors(rows: &str, k: &mut Kernel) -> Result<()> {
     let mut counts = BTreeMap::<&str, (usize, usize)>::new();
     let mut seen = BTreeSet::new();
     for row in rows.lines() {
@@ -540,7 +543,7 @@ fn lean_conformance() -> Result<()> {
         let expected = verdict.parse::<bool>()?;
         let mut tokens = Tokens(input.split_ascii_whitespace());
         let actual = tokens
-            .verdict(domain, &mut k)
+            .verdict(domain, k)
             .map_err(|e| format!("{row}: {e}"))?;
         assert_eq!(tokens.0.next(), None, "trailing input: {row}");
         assert_eq!(actual, expected, "{row}");
@@ -559,6 +562,20 @@ fn lean_conformance() -> Result<()> {
             ("elim", (6, 5)),
         ])
     );
+    Ok(())
+}
+
+#[test]
+fn lean_conformance() -> Result<()> {
+    let mut k = Kernel::default();
+    k.add_nat()?;
+    check_vectors(GOLDEN_VECTORS, &mut k)?;
+    if let Some(live) = live_oracle()? {
+        assert_eq!(
+            live, GOLDEN_VECTORS,
+            "conformance.jsonl drifted from live Lean oracle"
+        );
+    }
     Ok(())
 }
 

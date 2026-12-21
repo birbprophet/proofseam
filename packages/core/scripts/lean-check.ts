@@ -664,9 +664,37 @@ const runCheckers = async (): Promise<void> => {
   await runBatch(0);
 };
 
+const kcheckGoldenPath = join(
+  root,
+  "rust",
+  "proofseam-kcheck",
+  "tests",
+  "conformance.jsonl"
+);
+
+const checkKCheckConformance = async (): Promise<void> => {
+  const expected = readFileSync(kcheckGoldenPath, "utf8");
+  const actual = await capture(
+    "lake",
+    ["env", "lean", "--stdin"],
+    "import proofseam.kcheck.conformance\n#eval Proofseam.KCheck.Conformance.emit 61\n"
+  );
+  if (actual !== expected)
+    fail(
+      "lean:check: rust/proofseam-kcheck/tests/conformance.jsonl drifted from Lean oracle"
+    );
+  const count = Arr.length(
+    Arr.filter(Str.split("\n")(actual), (line) => line !== "")
+  );
+  process.stdout.write(
+    `lean:check: ${String(count)} kcheck conformance vectors matched\n`
+  );
+};
+
 await Promise.all([
   capture("lake", ["env", "lean", "--stdin"], audit),
   checkRustEmission(),
+  checkKCheckConformance(),
   runCheckers(),
 ]);
 process.stdout.write(
