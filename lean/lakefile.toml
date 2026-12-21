@@ -18,6 +18,16 @@ name = "assay"
 git = "https://github.com/conao3/lean-leanassay"
 rev = "c389ff7ba9d3734f2771d0a64c3ec238ed9cb799"
 
+[[require]]
+name = "plausible"
+git = "https://github.com/leanprover-community/plausible"
+rev = "v4.36.0"
+
 [[lean_lib]]
 name = "proofseam"
 globs = "proofseam.*"
+
+[[lean_exe]]
+name = "pbt"
+srcDir = "pbt"
+root = "plausiblecheck"
