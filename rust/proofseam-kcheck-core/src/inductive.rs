@@ -54,8 +54,17 @@ pub fn check_and_insert_inductive(
             .ok_or(InvalidInductive("incorrect recursor name"))?;
         tc.check_recursor(provided, expected)?;
     }
+    let primitive = match block.all.as_slice() {
+        [name] if name == "Nat" => Some("Nat"),
+        [name] if name == "Bool" => Some("Bool"),
+        [name] if name == "Eq" && family.canonical_eq(&mut tc, &block)? => Some("Eq"),
+        _ => None,
+    };
     for decl in declarations {
         env.insert(decl)?;
+    }
+    if let Some(name) = primitive {
+        env.primitives.insert(name);
     }
     Ok(())
 }
@@ -270,7 +279,7 @@ impl TypeChecker<'_> {
             .collect()
     }
 
-    fn local(&mut self, ty: ExprId) -> Result<ExprId> {
+    pub(crate) fn local(&mut self, ty: ExprId) -> Result<ExprId> {
         let id = self
             .lctx
             .push_cdecl(NameId(0), ty, BinderInfo::Default)
@@ -286,16 +295,22 @@ impl TypeChecker<'_> {
             let Some(Expr::Forall { ty: dom, body, .. }) = self.exprs.get(ty) else {
                 return Err(InvalidInductive("truncated telescope"));
             };
-            let (head, args) = self.unwind_app(dom)?;
-            let dom = if let Some(Expr::Const { name, .. }) = self.exprs.get(head)
-                && self.names.get(name) == Some("outParam")
-                && let [inner] = args.as_slice()
-                && self.is_def_eq(dom, *inner)?
-            {
-                *inner
-            } else {
-                dom
-            };
+            let mut dom = dom;
+            loop {
+                let (head, args) = self.unwind_app(dom)?;
+                let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
+                    break;
+                };
+                let inner = match (self.names.get(name), args.as_slice()) {
+                    (Some("outParam" | "semiOutParam"), [inner])
+                    | (Some("optParam" | "autoParam"), [inner, _]) => *inner,
+                    _ => break,
+                };
+                if !self.is_def_eq(dom, inner)? {
+                    break;
+                }
+                dom = inner;
+            }
             let var = self.local(dom)?;
             vars.push(var);
             ty = instantiate1(self.exprs, body, var)?;
@@ -443,6 +458,27 @@ impl Family {
             "universe may specialize to Prop",
         )?;
         self.check_primitive_shapes(tc, block)
+    }
+
+    fn canonical_eq(&self, tc: &mut TypeChecker<'_>, block: &Block<'_>) -> Result<bool> {
+        let ([u], [alpha, a], [member]) = (
+            block.levels.as_slice(),
+            self.params.as_slice(),
+            self.members.as_slice(),
+        ) else {
+            return Ok(false);
+        };
+        let ([index], [refl]) = (member.indices.as_slice(), member.cases.as_slice()) else {
+            return Ok(false);
+        };
+        let sort = tc.exprs.sort(*u).ok_or(ArenaExhausted)?;
+        Ok(tc.levels.is_zero_equiv(self.level)
+            && tc.infer_type(*alpha)? == sort
+            && tc.infer_type(*a)? == *alpha
+            && tc.infer_type(*index)? == *alpha
+            && refl.name == "Eq.refl"
+            && refl.fields.is_empty()
+            && refl.result == [*a])
     }
 
     fn check_primitive_shapes(&self, tc: &mut TypeChecker<'_>, block: &Block<'_>) -> Result<()> {

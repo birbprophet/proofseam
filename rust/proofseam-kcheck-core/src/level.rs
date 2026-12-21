@@ -6,8 +6,6 @@ use alloc::vec::Vec;
 
 use crate::table::{Entry, HashMixer, InternTable};
 
-const MAX_LEQ_DEPTH: u32 = 16;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct NameId(pub u32);
 
@@ -221,7 +219,7 @@ impl LevelArena {
         let Some(b) = self.normalize(rhs) else {
             return false;
         };
-        self.geq_diff(b, a, 0, MAX_LEQ_DEPTH)
+        self.leq_normalized(a, b)
     }
 
     #[must_use]
@@ -235,7 +233,7 @@ impl LevelArena {
         if a == b {
             return true;
         }
-        self.geq_diff(a, b, 0, MAX_LEQ_DEPTH) && self.geq_diff(b, a, 0, MAX_LEQ_DEPTH)
+        self.leq_normalized(b, a) && self.leq_normalized(a, b)
     }
 
     #[must_use]
@@ -394,10 +392,10 @@ impl LevelArena {
             let inner = self.mk_max_normalized(a, b)?;
             return self.intern_node(Level::Succ(inner));
         }
-        if self.geq_diff(lhs, rhs, 0, MAX_LEQ_DEPTH) {
+        if self.leq_normalized(rhs, lhs) {
             return Some(lhs);
         }
-        if self.geq_diff(rhs, lhs, 0, MAX_LEQ_DEPTH) {
+        if self.leq_normalized(lhs, rhs) {
             return Some(rhs);
         }
         let (first, second) = if lhs.0 <= rhs.0 {
@@ -423,129 +421,95 @@ impl LevelArena {
         {
             return Some(rhs);
         }
-        self.intern_node(Level::IMax(lhs, rhs))
+        match self.get(rhs)? {
+            Level::Max(b, c) => {
+                let ab = self.mk_imax_normalized(lhs, b)?;
+                let ac = self.mk_imax_normalized(lhs, c)?;
+                self.mk_max_normalized(ab, ac)
+            }
+            Level::IMax(b, c) => {
+                let ab = self.mk_max_normalized(lhs, b)?;
+                self.mk_imax_normalized(ab, c)
+            }
+            Level::Param(_) => self.intern_node(Level::IMax(lhs, rhs)),
+            Level::Zero | Level::Succ(_) => None,
+        }
     }
 
-    fn geq_diff(&mut self, lhs: LevelId, rhs: LevelId, diff: i64, fuel: u32) -> bool {
-        if lhs == rhs && diff >= 0 {
-            return true;
-        }
-        let (Some(l_node), Some(r_node)) = (self.get(lhs), self.get(rhs)) else {
-            return false;
-        };
-        if matches!(r_node, Level::Zero) && diff >= 0 {
-            return true;
-        }
-        if matches!(l_node, Level::Zero) && self.is_always_zero(rhs) && diff >= 0 {
-            return true;
-        }
-        if let Level::Succ(l_inner) = l_node {
-            let Some(next_diff) = diff.checked_add(1) else {
-                return false;
-            };
-            return self.geq_diff(l_inner, rhs, next_diff, fuel);
-        }
-        if let Level::Succ(r_inner) = r_node {
-            let Some(next_diff) = diff.checked_sub(1) else {
-                return false;
-            };
-            return self.geq_diff(lhs, r_inner, next_diff, fuel);
-        }
-        if let Level::Max(r1, r2) = r_node {
-            return self.geq_diff(lhs, r1, diff, fuel) && self.geq_diff(lhs, r2, diff, fuel);
-        }
-        if let Level::IMax(r1, r2) = r_node {
-            if self.is_always_zero(r2) {
-                return diff >= 0;
-            }
-            if self.is_nonzero(r2) {
-                return self.geq_diff(lhs, r1, diff, fuel) && self.geq_diff(lhs, r2, diff, fuel);
-            }
-            if let Some(Level::Param(p)) = self.get(r2)
-                && fuel > 0
-            {
-                return self.split_param_geq(lhs, rhs, p, diff, fuel);
-            }
-            return self.geq_diff(lhs, r1, diff, fuel) && self.geq_diff(lhs, r2, diff, fuel);
-        }
-        if let Level::Max(l1, l2) = l_node {
-            return self.geq_diff(l1, rhs, diff, fuel) || self.geq_diff(l2, rhs, diff, fuel);
-        }
-        if let Level::IMax(l1, l2) = l_node {
-            if self.is_always_zero(l2) {
-                return self.geq_diff(self.zero(), rhs, diff, fuel);
-            }
-            if self.is_nonzero(l2) {
-                return self.geq_diff(l1, rhs, diff, fuel) || self.geq_diff(l2, rhs, diff, fuel);
-            }
-            if let Some(Level::Param(p)) = self.get(l2)
-                && fuel > 0
-            {
-                return self.split_param_geq(lhs, rhs, p, diff, fuel);
-            }
-            return false;
-        }
-        false
+    fn leq_normalized(&self, lhs: LevelId, rhs: LevelId) -> bool {
+        self.leq_offset(lhs, 0, rhs, &mut Vec::new())
     }
 
-    fn split_param_geq(
-        &mut self,
+    fn leq_offset(
+        &self,
         lhs: LevelId,
+        offset: u32,
         rhs: LevelId,
-        param: NameId,
-        diff: i64,
-        fuel: u32,
+        positive: &mut Vec<NameId>,
     ) -> bool {
-        let next_fuel = fuel.saturating_sub(1);
-        let zero = self.zero();
-        let Some(p_id) = self.param(param) else {
-            return false;
-        };
-        let Some(p_succ) = self.succ(p_id) else {
-            return false;
-        };
-        let (Some(l_zero), Some(r_zero)) = (
-            self.subst_param(lhs, param, zero),
-            self.subst_param(rhs, param, zero),
-        ) else {
-            return false;
-        };
-        if !self.geq_diff(l_zero, r_zero, diff, next_fuel) {
-            return false;
+        if lhs == rhs && offset == 0 {
+            return true;
         }
-        let (Some(l_pos), Some(r_pos)) = (
-            self.subst_param(lhs, param, p_succ),
-            self.subst_param(rhs, param, p_succ),
-        ) else {
-            return false;
-        };
-        self.geq_diff(l_pos, r_pos, diff, next_fuel)
+        match self.get(lhs) {
+            Some(Level::Zero) => self.covers(rhs, None, offset, positive),
+            Some(Level::Param(p)) => {
+                self.covers(rhs, None, offset, positive)
+                    && self.covers(rhs, Some(p), offset, positive)
+            }
+            Some(Level::Succ(inner)) => offset
+                .checked_add(1)
+                .is_some_and(|next| self.leq_offset(inner, next, rhs, positive)),
+            Some(Level::Max(a, b)) => {
+                self.leq_offset(a, offset, rhs, positive)
+                    && self.leq_offset(b, offset, rhs, positive)
+            }
+            Some(Level::IMax(a, b)) => {
+                let Some(Level::Param(p)) = self.get(b) else {
+                    return false;
+                };
+                if !self.leq_offset(b, offset, rhs, positive) {
+                    return false;
+                }
+                positive.push(p);
+                let ok = self.leq_offset(a, offset, rhs, positive);
+                positive.pop();
+                ok
+            }
+            None => false,
+        }
     }
 
-    fn subst_param(
-        &mut self,
-        id: LevelId,
-        target: NameId,
-        replacement: LevelId,
-    ) -> Option<LevelId> {
-        let node = self.get(id)?;
-        match node {
-            Level::Zero => Some(id),
-            Level::Param(name) => Some(if name == target { replacement } else { id }),
-            Level::Succ(inner) => {
-                let s = self.subst_param(inner, target, replacement)?;
-                self.intern_node(Level::Succ(s))
+    fn covers(
+        &self,
+        rhs: LevelId,
+        unbounded: Option<NameId>,
+        offset: u32,
+        positive: &[NameId],
+    ) -> bool {
+        if unbounded.is_none() && offset == 0 {
+            return true;
+        }
+        match self.get(rhs) {
+            Some(Level::Param(p)) => unbounded.map_or_else(
+                || offset == 1 && positive.contains(&p),
+                |target| p == target && offset == 0,
+            ),
+            Some(Level::Succ(inner)) => {
+                self.covers(inner, unbounded, offset.saturating_sub(1), positive)
             }
-            Level::Max(lhs, rhs) => {
-                let a = self.subst_param(lhs, target, replacement)?;
-                let b = self.subst_param(rhs, target, replacement)?;
-                self.mk_max_normalized(a, b)
+            Some(Level::Max(a, b)) => {
+                self.covers(a, unbounded, offset, positive)
+                    || self.covers(b, unbounded, offset, positive)
             }
-            Level::IMax(lhs, rhs) => {
-                let a = self.subst_param(lhs, target, replacement)?;
-                let b = self.subst_param(rhs, target, replacement)?;
-                self.mk_imax_normalized(a, b)
+            Some(Level::IMax(a, b)) => {
+                let Some(Level::Param(p)) = self.get(b) else {
+                    return false;
+                };
+                (unbounded == Some(p) || positive.contains(&p))
+                    && (self.covers(a, unbounded, offset, positive)
+                        || self.covers(b, unbounded, offset, positive))
             }
+            Some(Level::Zero) | None => false,
         }
     }
 
@@ -666,6 +630,103 @@ mod tests {
         assert!(!arena.leq(max_uv, imax_uv));
         assert!(arena.is_equiv(imax_u_vs, max_u_vs));
         assert!(!arena.leq(u, v));
+        Ok(())
+    }
+
+    #[test]
+    fn nested_imax_and_constructor_elimination() -> Result<(), &'static str> {
+        let mut arena = LevelArena::new();
+        let u = arena.param(NameId(1)).ok_or("u")?;
+        let v = arena.param(NameId(2)).ok_or("v")?;
+        let w = arena.param(NameId(3)).ok_or("w")?;
+        let one = arena.succ(arena.zero()).ok_or("one")?;
+        let su = arena.succ(u).ok_or("succ")?;
+        let inner = arena.imax(su, v).ok_or("inner")?;
+        let nested = arena.imax(su, inner).ok_or("nested")?;
+        let sort = arena.max(one, nested).ok_or("sort")?;
+        let reduced = arena.max(one, inner).ok_or("reduced")?;
+        assert!(arena.is_equiv(sort, reduced));
+        assert!(!arena.leq(su, sort));
+        assert!(!arena.leq(sort, nested));
+        assert!(arena.leq(v, nested));
+        let vw = arena.max(v, w).ok_or("max")?;
+        let distributed = arena.imax(su, vw).ok_or("distributed")?;
+        let right = arena.imax(su, w).ok_or("right")?;
+        let split = arena.max(inner, right).ok_or("split")?;
+        assert!(arena.is_equiv(distributed, split));
+        assert!(!arena.leq(distributed, inner));
+        let guarded = arena.imax(inner, w).ok_or("guarded")?;
+        assert!(arena.leq(guarded, split));
+        assert!(!arena.leq(right, guarded));
+        let sv = arena.succ(v).ok_or("succ")?;
+        let lifted = arena.imax(sv, v).ok_or("lifted")?;
+        let joined = arena.max(one, lifted).ok_or("joined")?;
+        assert!(arena.is_equiv(sv, joined));
+        assert!(!arena.leq(sv, lifted));
+        Ok(())
+    }
+
+    #[test]
+    fn level_order_matches_concrete_valuations() -> Result<(), &'static str> {
+        let mut arena = LevelArena::new();
+        let u = arena.param(NameId(1)).ok_or("u")?;
+        let v = arena.param(NameId(2)).ok_or("v")?;
+        let mut terms = alloc::vec![arena.zero(), u, v];
+        for _ in 0..2 {
+            let old = terms.clone();
+            for &x in &old {
+                terms.push(arena.succ(x).ok_or("succ")?);
+                for &y in &old {
+                    terms.push(arena.max(x, y).ok_or("max")?);
+                    terms.push(arena.imax(x, y).ok_or("imax")?);
+                }
+            }
+            terms.sort_unstable();
+            terms.dedup();
+        }
+        let mut values = alloc::vec![alloc::vec![]; terms.len()];
+        for x in 0_u32..=4 {
+            for y in 0_u32..=4 {
+                let mut valuation = alloc::collections::BTreeMap::<_, u32>::new();
+                for (&term, row) in terms.iter().zip(&mut values) {
+                    let get = |id| valuation.get(&id).copied().ok_or("missing level");
+                    let value = match arena.get(term).ok_or("node")? {
+                        super::Level::Zero => 0,
+                        super::Level::Param(p) => {
+                            if p == NameId(1) {
+                                x
+                            } else {
+                                y
+                            }
+                        }
+                        super::Level::Succ(b) => get(b)?.saturating_add(1),
+                        super::Level::Max(b, c) => get(b)?.max(get(c)?),
+                        super::Level::IMax(b, c) => {
+                            if get(c)? == 0 {
+                                0
+                            } else {
+                                get(b)?.max(get(c)?)
+                            }
+                        }
+                    };
+                    valuation.insert(term, value);
+                    row.push(value);
+                }
+            }
+        }
+        let normalized = terms
+            .iter()
+            .map(|&t| arena.normalize(t).ok_or("normalize"))
+            .collect::<Result<alloc::vec::Vec<_>, _>>()?;
+        for (&lhs, xs) in normalized.iter().zip(&values) {
+            for (&rhs, ys) in normalized.iter().zip(&values) {
+                assert_eq!(
+                    arena.leq_normalized(lhs, rhs),
+                    xs.iter().zip(ys).all(|(x, y)| x <= y),
+                    "{lhs:?} <= {rhs:?}"
+                );
+            }
+        }
         Ok(())
     }
 }

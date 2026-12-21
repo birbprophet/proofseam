@@ -34,6 +34,11 @@ impl TypeChecker<'_> {
         if t == s {
             return Ok(true);
         }
+        let (t, s) = if !self.checking_decl && self.depth == 0 {
+            (self.standalone_literal(t)?, self.standalone_literal(s)?)
+        } else {
+            (t, s)
+        };
         let key = normalize_pair(t, s);
         let closed = !self.exprs.has_fvar(t) && !self.exprs.has_fvar(s);
         if closed && self.eq_cache.contains(&key) {
@@ -47,6 +52,37 @@ impl TypeChecker<'_> {
             self.eq_cache.insert(key);
         }
         Ok(eq)
+    }
+
+    fn standalone_literal(&mut self, term: ExprId) -> Result<ExprId, KernelError> {
+        let Some(Expr::App {
+            fn_expr,
+            arg_expr: b,
+        }) = self.exprs.get(term)
+        else {
+            return Ok(term);
+        };
+        let Some(Expr::App {
+            fn_expr,
+            arg_expr: a,
+        }) = self.exprs.get(fn_expr)
+        else {
+            return Ok(term);
+        };
+        let Some(Expr::Const { name, levels }) = self.exprs.get(fn_expr) else {
+            return Ok(term);
+        };
+        let key = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
+        if self.env.contains(key)
+            || self.pending.contains_key(key)
+            || self.exprs.get_levels(levels) != Some(&[])
+            || ![a, b]
+                .iter()
+                .all(|&id| matches!(self.exprs.get(id), Some(Expr::Lit(Literal::Nat(_)))))
+        {
+            return Ok(term);
+        }
+        Ok(self.eval_nat_builtin(name, &[a, b])?.unwrap_or(term))
     }
 
     pub fn is_prop(&mut self, ty: ExprId) -> Result<bool, KernelError> {
@@ -419,6 +455,9 @@ impl TypeChecker<'_> {
         lit_id: crate::expr::LitId,
         other: ExprId,
     ) -> Result<Option<bool>, KernelError> {
+        if !self.env.primitives.contains("Nat") {
+            return Ok(None);
+        }
         let nat = self
             .exprs
             .get_nat_lit(lit_id)

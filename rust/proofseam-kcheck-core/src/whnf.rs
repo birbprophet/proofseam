@@ -126,7 +126,9 @@ impl TypeChecker<'_> {
                 return Ok(Some(self.rebuild_app(reduced, rest_args)?));
             }
             Expr::Const { name, levels } => {
-                if let Some(reduced) = self.reduce_nat(name, args)? {
+                if self.exprs.get_levels(levels) == Some(&[])
+                    && let Some(reduced) = self.reduce_nat(name, args)?
+                {
                     return Ok(Some(reduced));
                 }
                 if let Some(reduced) = self.reduce_quot(name, args)? {
@@ -613,39 +615,19 @@ impl TypeChecker<'_> {
         Ok(None)
     }
 
-    fn nat_operation_type(&mut self, name: NameId, comparison: bool) -> Result<bool, KernelError> {
-        let key = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
-        if self.pending.contains_key(key)
-            || (comparison && !matches!(self.env.get("Bool"), Some(Declaration::Inductive { .. })))
-        {
-            return Ok(false);
+    fn reduce_nat(
+        &mut self,
+        head_name: NameId,
+        args: &[ExprId],
+    ) -> Result<Option<ExprId>, KernelError> {
+        let key = self.names.get(head_name).ok_or(KernelError::InvalidExpr)?;
+        if key != "Nat.succ" && !self.env.primitives.contains(key) {
+            return Ok(None);
         }
-        let Some(decl) = self.env.get(key) else {
-            return Ok(true);
-        };
-        let Declaration::Definition { header, .. } = decl else {
-            return Ok(false);
-        };
-        let nat = self.mk_const_expr("Nat", &[])?;
-        let result = if comparison {
-            self.mk_const_expr("Bool", &[])?
-        } else {
-            nat
-        };
-        let mut ty = header.ty;
-        for _ in 0..2 {
-            let Some(Expr::Forall { ty: dom, body, .. }) = self.exprs.get(ty) else {
-                return Ok(false);
-            };
-            if dom != nat {
-                return Ok(false);
-            }
-            ty = body;
-        }
-        Ok(header.level_params.is_empty() && ty == result)
+        self.eval_nat_builtin(head_name, args)
     }
 
-    fn reduce_nat(
+    pub(crate) fn eval_nat_builtin(
         &mut self,
         head_name: NameId,
         args: &[ExprId],
@@ -660,22 +642,20 @@ impl TypeChecker<'_> {
             Beq,
             Ble,
         }
-        let op = match self.names.get(head_name) {
-            Some("Nat.succ") => NatOp::Succ,
-            Some("Nat.add") => NatOp::Add,
-            Some("Nat.sub") => NatOp::Sub,
-            Some("Nat.mul") => NatOp::Mul,
-            Some("Nat.div") => NatOp::Div,
-            Some("Nat.mod") => NatOp::Mod,
-            Some("Nat.beq") => NatOp::Beq,
-            Some("Nat.ble") => NatOp::Ble,
+        let key = self.names.get(head_name).ok_or(KernelError::InvalidExpr)?;
+        let op = match key {
+            "Nat.succ" => NatOp::Succ,
+            "Nat.add" => NatOp::Add,
+            "Nat.sub" => NatOp::Sub,
+            "Nat.mul" => NatOp::Mul,
+            "Nat.div" => NatOp::Div,
+            "Nat.mod" => NatOp::Mod,
+            "Nat.beq" => NatOp::Beq,
+            "Nat.ble" => NatOp::Ble,
             _ => return Ok(None),
         };
-        if !matches!(self.env.get("Nat"), Some(Declaration::Inductive { .. })) {
-            return Ok(None);
-        }
-        if !matches!(op, NatOp::Succ)
-            && !self.nat_operation_type(head_name, matches!(op, NatOp::Beq | NatOp::Ble))?
+        if !self.env.primitives.contains("Nat")
+            || (matches!(op, NatOp::Beq | NatOp::Ble) && !self.env.primitives.contains("Bool"))
         {
             return Ok(None);
         }
@@ -794,6 +774,9 @@ impl TypeChecker<'_> {
         &mut self,
         lit_id: crate::expr::LitId,
     ) -> Result<Option<ExprId>, KernelError> {
+        if !self.env.primitives.contains("Nat") {
+            return Ok(None);
+        }
         let nat = self
             .exprs
             .get_nat_lit(lit_id)
