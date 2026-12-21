@@ -402,12 +402,12 @@ describe("MIT Axiomatic Design Axiom 1 boundary checks", () => {
     );
     expect(actualDirs).toStrictEqual(mappedDirs);
   });
-  it("declares 1.0.2 core with domain folders and zero internal workspace dependencies", () => {
+  it("declares 1.0.3 core with domain folders and zero internal workspace dependencies", () => {
     const manifest = Schema.decodeSync(ManifestSchema)(
       readFileSync(join(ROOT, "packages/core/package.json"), "utf8")
     );
     expect(manifest.name).toBe(CORE);
-    expect(manifest.version).toBe("1.0.2");
+    expect(manifest.version).toBe("1.0.3");
     for (const field of [
       "dependencies",
       "devDependencies",

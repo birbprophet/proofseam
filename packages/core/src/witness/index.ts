@@ -658,7 +658,7 @@ export const runCli = E.fn("Witness.runCli")(function* (
     E.gen(function* () {
       const services = yield* Layer.build(NodeServices.layer);
       yield* Command.runWith(rootCmd, {
-        version: "1.0.0",
+        version: "1.0.3",
         renderErrors: false,
       })(norm).pipe(
         E.provideService(CliOutput.Presenter, {
