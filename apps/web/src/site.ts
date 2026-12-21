@@ -39,12 +39,12 @@ const Site = Html.component({
           h.canvas.class(`${overlay} -z-2`).attr("aria-hidden", "true"),
           h.nav
             .class(
-              `${rail} flex items-center justify-between py-6 px-gutter text-15 max-phone:py-3.5`
+              `${rail} flex items-center justify-between py-6 px-gutter text-ui max-phone:py-3.5`
             )
             .children(
               h.a
                 .class(
-                  `${field} transition hover:text-white min-h-6 flex items-center gap-2.25 text-23 tracking-brand font-semibold max-phone:text-21 max-phone:gap-1.5 max-tiny:text-19`
+                  `${field} transition-compositor hover:text-original min-h-6 flex items-center gap-2.25 text-subhead tracking-brand font-semibold max-phone:gap-1.5`
                 )
                 .attr("href", "#top")
                 .children(
@@ -63,7 +63,7 @@ const Site = Html.component({
                 ),
               h.div
                 .class(
-                  "flex items-center gap-6.75 max-phone:gap-3 max-phone:text-14 max-tiny:gap-1.5 max-tiny:text-13"
+                  "flex items-center gap-6.75 max-phone:gap-3 max-phone:text-label max-tiny:gap-1.5 max-tiny:text-note"
                 )
                 .children(
                   h.a
@@ -83,12 +83,12 @@ const Site = Html.component({
             .children(
               h.h1
                 .class(
-                  "text-h1 font-semibold leading-none tracking-title text-balance max-phone:text-h1-sm max-phone:max-w-[14ch] max-phone:m-auto"
+                  "text-display font-semibold leading-none tracking-title text-balance max-phone:max-w-[14ch] max-phone:m-auto"
                 )
                 .children("What changed in the theorem?"),
               h.p
                 .class(
-                  "mx-auto mt-4.5 w-full max-w-lede text-lede leading-[1.4] text-mist text-balance text-shadow-lede max-phone:mt-3.5 max-phone:w-[88%] max-phone:max-w-lede-sm max-phone:text-15"
+                  "mx-auto mt-4.5 w-full max-w-lede text-lead leading-[1.4] text-ink text-balance text-shadow-lake max-phone:mt-3.5 max-phone:w-[88%] max-phone:max-w-lede-sm"
                 )
                 .children(
                   "Lean accepts both proofs. Proofseam checks whether the revised theorem still implies the original."
@@ -107,7 +107,7 @@ const Site = Html.component({
                 .children(
                   h.span
                     .class(
-                      "absolute top-[66%] left-1/2 -translate-1/2 grid place-items-center bg-pearl text-coal rounded-full size-12 shadow-knob transition duration-210 group-hover:scale-106 group-hover:shadow-knob-lift group-active:scale-95 group-focus-within:outline-3 group-focus-within:outline-offset-5 group-focus-within:outline-beacon max-phone:size-10.5"
+                      "absolute top-[66%] left-1/2 -translate-1/2 grid place-items-center bg-surface-inverse text-ink-inverse rounded-full size-12 shadow-raised transition-compositor duration-state group-hover:scale-106 group-active:scale-95 group-focus-within:outline-3 group-focus-within:outline-offset-4 group-focus-within:outline-focus group-focus-within:ring-4 group-focus-within:ring-surface max-phone:size-10.5"
                     )
                     .children(
                       h.svg
@@ -136,41 +136,41 @@ const Site = Html.component({
           h.div
             .attr("id", "inspection")
             .class(
-              `absolute bottom-[15.3%] ${centerX} translate-y-1.5 ${mono} text-13 text-glow opacity-0 whitespace-nowrap transition duration-210 bg-scrim py-1.5 px-2.5 rounded-tag pointer-events-none [&.seen]:opacity-100 [&.seen]:translate-y-0 max-phone:bottom-[16.8%] max-phone:text-12`
+              `absolute bottom-[15.3%] ${centerX} translate-y-1.5 ${mono} text-note text-ink opacity-0 whitespace-nowrap transition-compositor duration-state bg-surface-scrim py-1.5 px-2.5 rounded-control pointer-events-none [&.seen]:opacity-100 [&.seen]:translate-y-0 max-phone:bottom-[16.8%]`
             )
             .attr("aria-live", "polite"),
           h.div
             .class(
-              `flex items-center justify-between absolute bottom-[7%] ${centerX} w-full max-w-rail px-gutter text-left font-plex text-14 leading-normal max-phone:bottom-[7.5%]`
+              `flex items-center justify-between absolute bottom-[7%] ${centerX} w-full max-w-rail px-gutter text-left font-plex text-label leading-normal max-phone:bottom-[7.5%]`
             )
             .children(
               h.button
                 .class(
-                  `${button} grid gap-0.75 text-left min-w-28 [.future_&]:opacity-58 max-phone:min-w-0`
+                  `${button} grid gap-0.75 text-left min-w-28 [.future_&]:opacity-80 max-phone:min-w-0`
                 )
                 .attr("id", "base")
                 .children(
                   h.small
-                    .class("text-dim text-13 max-phone:text-12")
+                    .class("text-ink-muted text-note")
                     .children("base.lean"),
                   h.b
                     .class(
-                      "font-plex font-normal text-verdict leading-[1.45] tracking-label text-ice max-phone:text-18"
+                      "font-plex font-normal text-statement leading-[1.45] tracking-label text-original"
                     )
                     .children("P ↔ Q")
                 ),
               h.button
                 .class(
-                  `${button} grid gap-0.75 text-right min-w-28 [.past_&]:opacity-58 max-phone:min-w-0`
+                  `${button} grid gap-0.75 text-right min-w-28 [.past_&]:opacity-80 max-phone:min-w-0`
                 )
                 .attr("id", "head")
                 .children(
                   h.small
-                    .class("text-dim text-13 max-phone:text-12")
+                    .class("text-ink-muted text-note")
                     .children("head.lean"),
                   h.b
                     .class(
-                      "font-plex font-normal text-verdict leading-[1.45] tracking-label text-sun max-phone:text-18"
+                      "font-plex font-normal text-statement leading-[1.45] tracking-label text-revised"
                     )
                     .attr("id", "after")
                     .children("P → Q")
@@ -179,7 +179,7 @@ const Site = Html.component({
           h.a
             .attr("href", "#case")
             .class(
-              `${link} text-14 text-dim absolute bottom-[8%] ${centerX} whitespace-nowrap max-phone:bottom-[2%] max-phone:text-13`
+              `${link} text-label text-ink-muted absolute bottom-[8%] ${centerX} whitespace-nowrap max-phone:bottom-[2%] max-phone:text-note`
             )
             .children("Test a statement ↓")
         ),
@@ -194,10 +194,10 @@ const Site = Html.component({
             .open(true)
             .children(
               h.summary
-                .class(`${summary} text-19 max-phone:text-16`)
+                .class(`${summary} text-subhead max-phone:text-body`)
                 .children("Lean source"),
               h.p
-                .class(`${copyText} max-w-[65ch] text-16`)
+                .class(`${copyText} max-w-measure text-body`)
                 .children(
                   "The table treats P and Q independently. Here P means ",
                   h.code.children("both a b = true"),
@@ -208,7 +208,7 @@ const Site = Html.component({
               h.pre
                 .attr("id", "code")
                 .class(
-                  `${terminal} text-code leading-[1.9] p-5 mt-5 mb-6 [tab-size:2] *:block *:bg-ice-wash *:text-ice [&>span+span]:bg-sun-wash [&>span+span]:text-sun max-phone:p-3 max-phone:text-11 max-phone:whitespace-pre max-phone:wrap-normal`
+                  `${terminal} text-code leading-[1.9] p-5 mt-5 mb-6 [tab-size:2] *:block *:bg-original-wash *:text-original [&>span+span]:bg-revised-wash [&>span+span]:text-revised max-phone:p-3 max-phone:whitespace-pre max-phone:wrap-normal`
                 )
                 .children(
                   "def both (a b : Bool) := a && b\n\ntheorem rule (a b : Bool) :\n    both a b = true → (a = true ∧ b = true) := by\n  cases a <;> cases b <;> decide\n"
@@ -224,22 +224,22 @@ const Site = Html.component({
         .class(`${rail} pt-5 px-gutter pb-7.5 scroll-mt-10 max-wide:pt-2.5`)
         .children(
           h.h2
-            .class(`${heading} text-check`)
+            .class(`${heading} text-heading`)
             .attr("id", "decision")
             .children("The gate blocks this change."),
           h.p
             .class(
-              `${copyText} mt-4.5 mb-5 max-w-[60ch] min-h-l3 max-wide:mt-3.75 max-phone:text-16 max-phone:min-h-l45`
+              `${copyText} mt-4.5 mb-5 max-w-measure min-h-l3 max-wide:mt-3.75 max-phone:min-h-l45`
             )
             .attr("id", "reason")
             .children("The revision drops Q → P."),
           h.div
             .class(
-              "mt-6.5 bg-abyss border border-seam shadow-shell overflow-hidden rounded-lg font-plex text-14 leading-[1.65] max-phone:text-12"
+              "mt-6.5 bg-surface-sunken border border-line shadow-raised overflow-hidden rounded-panel font-plex text-label leading-[1.65] max-phone:text-note"
             )
             .children(
               h.div
-                .class(`${toolbar} text-13`)
+                .class(`${toolbar} text-note`)
                 .children(
                   h.div
                     .class("flex items-center gap-2.5")
@@ -266,7 +266,7 @@ const Site = Html.component({
               h.div
                 .attr("id", "screen")
                 .class(
-                  `${focusRing} h-term overflow-auto [scrollbar-color:var(--color-scroll)_transparent] [scrollbar-width:thin] overscroll-contain py-4.5 px-5.5 wrap-anywhere max-phone:p-3 max-phone:h-term-sm`
+                  `${focusRing} h-term overflow-auto [scrollbar-color:var(--color-line-control)_transparent] [scrollbar-width:thin] overscroll-contain py-4.5 px-5.5 wrap-anywhere max-phone:p-3 max-phone:h-term-sm`
                 )
                 .attr("role", "region")
                 .attr("aria-label", "Replay terminal")
@@ -281,12 +281,12 @@ const Site = Html.component({
                     .class("flex items-center mt-3.5 gap-2.25")
                     .children(
                       h.label
-                        .class("text-mint")
+                        .class("text-pass")
                         .attr("for", "line")
                         .children("❯"),
                       h.input
                         .class(
-                          "cursor-pointer touch-manipulation outline-none flex-1 min-w-0 bg-transparent border-0 caret-mint focus:border-b focus:border-glint max-phone:text-16"
+                          "cursor-pointer touch-manipulation outline-none flex-1 min-w-0 text-body placeholder:text-ink-muted bg-transparent border-0 caret-pass focus:border-b focus:border-line-control"
                         )
                         .attr("id", "line")
                         .attr("aria-label", "Replay command")
@@ -297,13 +297,13 @@ const Site = Html.component({
                         .attr("spellcheck", "false")
                         .attr("maxlength", "220"),
                       h.button
-                        .class(`${button} w-7.5 text-18`)
+                        .class(`${button} w-7.5 text-body`)
                         .attr("aria-label", "Run command")
                         .children("↵")
                     )
                 ),
               h.div
-                .class(`${toolbar} text-12`)
+                .class(`${toolbar} text-note`)
                 .children(
                   h.span.attr("id", "status").children("Implication · replay"),
                   h.span
@@ -314,19 +314,19 @@ const Site = Html.component({
           h.div
             .attr("id", "suggest")
             .class(
-              `flex items-center gap-4 flex-wrap text-ice ${mono} text-14 mt-1.5 mb-3 max-phone:gap-3 max-phone:text-13`
+              `flex items-center gap-4 flex-wrap text-original ${mono} text-label mt-1.5 mb-3 max-phone:gap-3 max-phone:text-note`
             )
             .children(
               ...Arr.map(["run", "cat head.lean", "json", "help"], (label) =>
                 h.button
                   .class(
-                    `${button} min-h-10 before:content-['›_'] before:text-slate`
+                    `${button} min-h-10 before:content-['›_'] before:text-ink-muted`
                   )
                   .children(label)
               )
             ),
           h.p
-            .class(`${copyText} text-14`)
+            .class(`${copyText} text-label`)
             .children(
               "Recorded with Lean 4.36.0. Type ",
               h.code.children("help"),
@@ -336,19 +336,19 @@ const Site = Html.component({
             .class(`${disclosure} mt-5`)
             .children(
               h.summary
-                .class(`${summary} text-16 max-phone:text-15`)
+                .class(`${summary} text-body max-phone:text-ui`)
                 .children("Raw CLI output"),
               h.p
-                .class(`${copyText} text-14`)
+                .class(`${copyText} text-label`)
                 .children(
                   "Proofseam CLI 1.0.0. The recording includes both Lean files, the exit code and the original JSON."
                 ),
               h.pre
-                .class(`${terminal} max-h-65 p-3.75 my-3.5`)
+                .class(`${terminal} text-note max-h-65 p-3.75 my-3.5`)
                 .attr("id", "raw"),
               h.div
                 .class(
-                  `flex items-center gap-4 flex-wrap text-ice ${mono} text-14`
+                  `flex items-center gap-4 flex-wrap text-original ${mono} text-label`
                 )
                 .children(
                   h.button
@@ -370,21 +370,25 @@ const Site = Html.component({
             )
             .attr("id", "echo")
             .attr("aria-hidden", "true"),
-          h.h2.class(`${heading} text-h2`).children("Review your Lean diff."),
+          h.h2
+            .class(`${heading} text-title`)
+            .children("Review your Lean diff."),
           h.p
-            .class("text-pretty mt-4 mx-auto mb-6.5 max-w-[43ch] text-cloud")
+            .class(
+              "text-pretty mt-4 mx-auto mb-6.5 max-w-[43ch] text-ink-muted"
+            )
             .children(
               "Ask your agent to run Proofseam and report what changed. Setup requires your approval."
             ),
           h.button
             .attr("id", "copy")
             .class(
-              `${press} group inline-flex gap-3 items-center justify-center rounded-control bg-snow text-night min-w-52.5 h-12.5 font-semibold hover:text-navy hover:bg-white hover:shadow-copy hover:-translate-y-px active:translate-y-0 [&.copied]:bg-jade [&.copied]:text-pine [&.copied]:shadow-copied`
+              `${press} group inline-flex gap-3 items-center justify-center rounded-control bg-surface-inverse text-ink-inverse min-w-52.5 h-12.5 font-semibold hover:text-ink-inverse hover:-translate-y-px active:translate-y-0 [&.copied]:bg-pass`
             )
             .children(
               h.svg
                 .class(
-                  "transition-transform duration-210 group-[.copied]:scale-108"
+                  "transition-transform duration-state group-[.copied]:scale-108"
                 )
                 .attr("width", "18")
                 .attr("height", "18")
@@ -406,7 +410,7 @@ const Site = Html.component({
         ),
       h.footer
         .class(
-          `${rail} flex items-center justify-between flex-wrap gap-x-5.5 gap-y-3 py-6 px-gutter text-14 text-fog max-phone:text-13`
+          `${rail} flex items-center justify-between flex-wrap gap-x-5.5 gap-y-3 py-6 px-gutter text-label text-ink-muted max-phone:text-note`
         )
         .children(
           h.a
@@ -422,6 +426,7 @@ const Site = Html.component({
               ...Arr.map(
                 [
                   ["/docs", "Docs"],
+                  ["/brand", "Brand"],
                   ["/about", "About"],
                   ["/pricing", "Pricing"],
                   ["/privacy", "Privacy"],
@@ -445,7 +450,7 @@ const Site = Html.component({
         ),
       h.dialog
         .class(
-          "w-dialog bg-pool border border-steel rounded-lg p-5 text-white motion-safe:open:animate-surface-in backdrop:bg-veil"
+          "w-dialog bg-surface-raised border border-line-control rounded-panel p-5 text-ink motion-safe:open:animate-surface-in backdrop:bg-surface-scrim"
         )
         .children(
           h.form
@@ -457,7 +462,7 @@ const Site = Html.component({
             ),
           h.textarea
             .class(
-              `${focusRing} block w-full h-57.5 mt-3.75 ${mono} text-14 bg-ink text-white`
+              `${focusRing} block w-full h-57.5 mt-3.75 ${mono} text-label bg-surface-sunken text-ink`
             )
             .attr("readonly", "")
         )

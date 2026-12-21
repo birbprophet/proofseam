@@ -2,6 +2,9 @@ import { Effect } from "effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 
 import { LabView } from "./src/lab.ts";
+import { assertContrast } from "./src/theme.ts";
+
+assertContrast();
 const button = (name: string) => HtmlLocator.role("button", { name });
 Effect.gen(function* () {
   const scene = yield* HtmlScene.make(LabView.component, {});
