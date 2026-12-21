@@ -4,6 +4,7 @@ import * as C from "@proofseam/core/contract";
 import * as Q from "@proofseam/core/verifier/nanoda-quorum";
 import * as VG from "@proofseam/core/verifier/vacuity-gate";
 import * as VA from "@proofseam/core/verifier/verdict-axioms";
+import * as A from "effect/Arbitrary";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as S from "effect/Schema";
@@ -20,7 +21,7 @@ const bind = (payload: string): Q.LeanExportArtifact => ({
 
 const validExport = (name: string): Q.LeanExportArtifact =>
   bind(
-    `${HDR}{"in":1,"str":{"pre":0,"str":"${name}"}}\n{"ie":0,"sort":0}\n{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe","type":0,"value":0}}\n`
+    `${HDR}{"in":1,"str":{"pre":0,"str":"${name}"}}\n{"il":1,"succ":0}\n{"ie":0,"sort":0}\n{"ie":1,"sort":1}\n{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe","type":1,"value":0}}\n`
   );
 
 const FORBIDDEN_AXIOMS = [
@@ -51,6 +52,97 @@ const OUTCOMES: ReadonlyArray<VG.MutationOutcome> = [
 ];
 
 describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracle", () => {
+  it.effect(
+    "requires one unanimous vote per independent kernel including proofseam-kcheck",
+    () =>
+      Effect.gen(function* () {
+        const required = [
+          ...REQUIRED,
+          {
+            kernelId: "kcheck-1",
+            kernelFamily: "proofseam-kcheck",
+            toolchain: "lean",
+          },
+        ];
+        const fault = A.schema(S.Literals(["reject", "timeout", "error"]));
+        const verdict = yield* checkTape({
+          seed: 0x61_05,
+          runs: 60,
+          gen: (t) => ({ seed: t.next(), index: t.int(0, 2) }),
+          prop: ({ seed, index }) =>
+            Effect.gen(function* () {
+              const [failure] = yield* A.sampleEffect(fault, {
+                seed,
+                count: 1,
+              });
+              assert.isDefined(failure);
+              const artifact = validExport(`thm_${String(seed)}`);
+              const reports = Arr.map(required, ({ kernelId }) => ({
+                kernelId,
+                verdict: "accept" as const,
+                digest: artifact.expectedDigest,
+                axioms: [],
+              }));
+              const evaluate = (
+                votes: ReadonlyArray<typeof Q.NanodaReport.Type>,
+                specs: ReadonlyArray<C.QuorumKernelSpec> = required
+              ) =>
+                Q.evaluateKernelQuorum({
+                  artifact,
+                  required: specs,
+                  reports: votes,
+                });
+              const duplicate = reports[index];
+              assert.isDefined(duplicate);
+              assert.strictEqual(evaluate(Arr.reverse(reports)), "Proven");
+              assert.strictEqual(
+                evaluate(
+                  Arr.map(reports, (r, i) =>
+                    i === index ? { ...r, verdict: failure } : r
+                  )
+                ),
+                failure === "reject" ? "Disagreement" : "Inconclusive"
+              );
+              assert.strictEqual(
+                evaluate([...reports, duplicate]),
+                "Inconclusive"
+              );
+              assert.strictEqual(
+                evaluate(
+                  Arr.map(reports, (r, i) =>
+                    i === (index + 1) % 3 ? duplicate : r
+                  )
+                ),
+                "Inconclusive"
+              );
+              assert.strictEqual(
+                evaluate(reports.slice(0, 1), required.slice(0, 1)),
+                "Inconclusive"
+              );
+              assert.strictEqual(
+                evaluate(
+                  reports,
+                  Arr.map(required, (r, i) =>
+                    i === 0 ? { ...r, kernelFamily: "proofseam-kcheck" } : r
+                  )
+                ),
+                "Inconclusive"
+              );
+              assert.strictEqual(
+                evaluate(
+                  reports,
+                  Arr.map(required, (r, i) =>
+                    i === 0 ? { ...r, kernelId: "kcheck-1" } : r
+                  )
+                ),
+                "Inconclusive"
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed");
+      })
+  );
+
   it.effect(
     "rejects forged exports, prohibited axioms, wildcard approvals, and quorum dissent",
     () =>
