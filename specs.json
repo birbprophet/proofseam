@@ -141,6 +141,69 @@
           "replace": "true"
         }
       ]
+    },
+    "packages/core/test/contract/contract.test.ts": {
+      "covers": ["packages/core/src/contract/trajectory.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "(t.outcome === \"sealed\") === (t.sealedSpecHash !== null)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "isIsoUtc(s)",
+          "replace": "true"
+        }
+      ]
+    },
+    "packages/core/test/verifier/independent-kernel-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/nanoda-quorum.ts",
+        "packages/core/src/verifier/verdict-axioms.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "find": "!validateLeanExportArtifact(artifact) ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "find": "r.digest !== artifact.expectedDigest || !Arr.every(r.axioms, permitted)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "find": "new Set(Arr.map(required, (k) => k.kernelFamily)).size < 2",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/verdict-axioms.ts",
+          "find": "FORBIDDEN_AXIOM_NAMES.has(name) || NATIVE_AXIOM_RE.test(name)",
+          "replace": "false"
+        }
+      ]
+    },
+    "packages/core/test/witness/transcript-binding-mbt.test.ts": {
+      "covers": ["packages/core/src/witness/transcript-binding.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/transcript-binding.ts",
+          "find": "binding.evidence.source !== \"human-acknowledged\"",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/transcript-binding.ts",
+          "find": "binding.replay.source !== \"kernel-verified\"",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/transcript-binding.ts",
+          "find": "transcriptKey(binding.transcript) !== transcriptKey(projected)",
+          "replace": "false"
+        }
+      ]
     }
   }
 }

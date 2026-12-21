@@ -10,12 +10,17 @@
       "project": ["src/**/*.ts!", "test/**/*.ts"]
     },
     "packages/core": {
+      "entry": [
+        "scripts/smoke-kernel-quorum.ts",
+        "src/verifier/zygote-pool.ts"
+      ],
       "project": ["src/**/*.ts!", "test/**/*.ts", "scripts/**/*.ts"],
       "ignoreDependencies": ["tree-sitter-rust"],
       "ignoreExportsUsedInFile": true
     },
     "packages/cli": {
-      "project": ["src/**/*.ts!", "test/**/*.ts"],
+      "entry": ["scripts/smoke-pack-cli.ts"],
+      "project": ["src/**/*.ts!", "scripts/**/*.ts"],
       "ignoreDependencies": [
         "@babel/parser",
         "smol-toml",
