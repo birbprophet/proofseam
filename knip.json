@@ -18,7 +18,6 @@
       "project": ["src/**/*.ts!", "test/**/*.ts"],
       "ignoreDependencies": [
         "@babel/parser",
-        "fast-check",
         "smol-toml",
         "tree-sitter-rust",
         "web-tree-sitter"

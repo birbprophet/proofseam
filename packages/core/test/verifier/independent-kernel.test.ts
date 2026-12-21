@@ -128,6 +128,13 @@ beforeAll(() => {
     chmodSync(p, 0o755);
     stubs[k] = p;
   }
+  const vp = join(stubDir, "validExp.sh");
+  writeFileSync(
+    vp,
+    `#!/bin/sh\ncat <<'__PS_EXP__'\n${validE.payload}__PS_EXP__\n`
+  );
+  chmodSync(vp, 0o755);
+  stubs.validExp = vp;
 });
 afterAll(() => {
   cache.dispose();
@@ -377,8 +384,14 @@ describe("independent-kernel quorum backend (#20 Layer C)", () => {
               /Disagreement/u,
             ],
           ];
-          for (const [ov, code, re] of cases) yield* rej(ov, code, re);
-        })
+          yield* Effect.forEach(
+            cases,
+            ([ov, code, re]) =>
+              rej({ leanExportCommand: stub("validExp"), ...ov }, code, re),
+            { concurrency: 3 }
+          );
+        }),
+      { timeout: 60_000 }
     );
 
     it.live(
@@ -553,52 +566,66 @@ describe("independent-kernel quorum backend (#20 Layer C)", () => {
         })
     );
 
-    it.live("closes R1 P1-1/P1-4 and runner kernelId mismatches", () =>
-      Effect.gen(function* () {
-        yield* rej(
-          { checkers: pr(stub("panicAccept"), stub("accept")) },
-          SP,
-          /Disagreement/u
-        );
-        yield* rej(
-          { checkers: pr(stub("accept"), stub("panicAccept")) },
-          PF,
-          /Inconclusive/u
-        );
-        yield* rej(
-          { checkers: pr(stub("silentAccept"), stub("accept")) },
-          SP,
-          /Disagreement/u
-        );
-        yield* rej(
-          { checkers: pr(), exportDeclarations: ["t1"] },
-          SP,
-          /Export missing claimed theorems: t2/u,
-          TWO_REQ
-        );
-        yield* rej(
-          {
-            checkers: [
-              nan(),
-              {
-                kind: "runner",
-                kernelId: "runner-1",
-                kernelFamily: "custom",
-                tcbLoc: 400,
-                run: ({ artifact }) =>
-                  Effect.succeed({
-                    kernelId: "nanoda-1",
-                    verdict: "accept" as const,
-                    digest: artifact.expectedDigest,
-                    axioms: [],
-                  }),
-              },
-            ],
-          },
-          SP,
-          /Runner kernelId mismatch/u
-        );
-      })
+    it.live(
+      "closes R1 P1-1/P1-4 and runner kernelId mismatches",
+      () =>
+        Effect.gen(function* () {
+          const fastExp = stub("validExp");
+          yield* rej(
+            {
+              leanExportCommand: fastExp,
+              checkers: pr(stub("panicAccept"), stub("accept")),
+            },
+            SP,
+            /Disagreement/u
+          );
+          yield* rej(
+            {
+              leanExportCommand: fastExp,
+              checkers: pr(stub("accept"), stub("panicAccept")),
+            },
+            PF,
+            /Inconclusive/u
+          );
+          yield* rej(
+            {
+              leanExportCommand: fastExp,
+              checkers: pr(stub("silentAccept"), stub("accept")),
+            },
+            SP,
+            /Disagreement/u
+          );
+          yield* rej(
+            { checkers: pr(), exportDeclarations: ["t1"] },
+            SP,
+            /Export missing claimed theorems: t2/u,
+            TWO_REQ
+          );
+          yield* rej(
+            {
+              leanExportCommand: fastExp,
+              checkers: [
+                nan(),
+                {
+                  kind: "runner",
+                  kernelId: "runner-1",
+                  kernelFamily: "custom",
+                  tcbLoc: 400,
+                  run: ({ artifact }) =>
+                    Effect.succeed({
+                      kernelId: "nanoda-1",
+                      verdict: "accept" as const,
+                      digest: artifact.expectedDigest,
+                      axioms: [],
+                    }),
+                },
+              ],
+            },
+            SP,
+            /Runner kernelId mismatch/u
+          );
+        }),
+      { timeout: 60_000 }
     );
 
     it.live("closes R1 P1-2/P1-3 with zero spawns", () =>
