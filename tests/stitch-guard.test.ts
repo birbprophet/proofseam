@@ -156,7 +156,7 @@ describe("stitch-guard workflow", () => {
 
   it.each([
     ["apps/web/src/pages.ts", 15, "p", "net=10"],
-    ["apps/web/STITCH_LOOPS.md", 100, "c", "net=100"],
+    ["apps/web/stitch-loops.md", 100, "c", "net=100"],
     ["apps/web/src/base.css", 10, "b", "net=-10"],
   ])("allows %s with %i lines", (file, count, prefix, token) => {
     const res = runFence((d) => writeRel(d, file, lines(count, prefix)));
