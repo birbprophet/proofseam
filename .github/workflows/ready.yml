@@ -18,6 +18,9 @@ jobs:
       contents: read
     timeout-minutes: 10
     defaults: { run: { shell: bash } }
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+      has_shards: ${{ steps.select.outputs.has_shards }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -37,10 +40,236 @@ jobs:
         run: vp run semguard:check
       - name: Guard phase
         run: vp exec toolchain guard
+      - name: Select affected shards
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'EOF'
+          import { execFileSync } from "node:child_process";
+          import { appendFileSync } from "node:fs";
+
+          const SHARDS = [
+            { id: "formal", formal: true },
+            { id: "lean-rust", lean: true, rust: true },
+            {
+              id: "packages",
+              test_args:
+                "--project packages --project integration-realize --project integration-cli",
+            },
+            {
+              id: "witness-1",
+              lean: true,
+              test_args: "--project integration-witness --shard=1/3",
+            },
+            {
+              id: "witness-2",
+              lean: true,
+              test_args: "--project integration-witness --shard=2/3",
+            },
+            {
+              id: "witness-3",
+              lean: true,
+              test_args: "--project integration-witness --shard=3/3",
+            },
+            {
+              id: "verifier-1",
+              lean: true,
+              test_args: "--project integration-verifier --shard=1/4 --maxWorkers=1",
+            },
+            {
+              id: "verifier-2",
+              lean: true,
+              test_args: "--project integration-verifier --shard=2/4 --maxWorkers=1",
+            },
+            {
+              id: "verifier-3",
+              lean: true,
+              test_args: "--project integration-verifier --shard=3/4 --maxWorkers=1",
+            },
+            {
+              id: "verifier-4",
+              lean: true,
+              test_args: "--project integration-verifier --shard=4/4 --maxWorkers=1",
+            },
+          ];
+
+          const ALL_IDS = SHARDS.map((s) => s.id);
+          const WITNESS_IDS = ["witness-1", "witness-2", "witness-3"];
+          const VERIFIER_IDS = [
+            "verifier-1",
+            "verifier-2",
+            "verifier-3",
+            "verifier-4",
+          ];
+
+          const FAIL_CLOSED_EXACT = new Set([
+            "package.json",
+            "bun.lock",
+            "vite.config.ts",
+            "toolchain.manifest.json",
+            ".node-version",
+            ".github/workflows/ready.yml",
+            "packages/core/package.json",
+            "packages/core/src/index.ts",
+            "packages/core/src/mem.ts",
+          ]);
+
+          const STATIC_ONLY_EXACT = new Set([
+            ".github/workflows/stitch-guard.yml",
+            ".github/workflows/release.yml",
+            "tests/stitch-guard.test.ts",
+            "tests/ci-matrix.test.ts",
+          ]);
+
+          const isUnsafePath = (file) =>
+            file.length === 0 ||
+            file.startsWith("/") ||
+            file.startsWith("./") ||
+            file.includes("\\") ||
+            file.includes("\r") ||
+            file.includes("\n") ||
+            file.split("/").some((seg) => seg === "..");
+
+          const isFailClosedPath = (file) =>
+            isUnsafePath(file) ||
+            FAIL_CLOSED_EXACT.has(file) ||
+            /^tsconfig[^/]*\.json$/u.test(file) ||
+            file === ".semguard" ||
+            file.startsWith(".semguard/") ||
+            file === "packages/core/src/contract" ||
+            file.startsWith("packages/core/src/contract/");
+
+          const addAll = (set, ids) => {
+            for (const id of ids) set.add(id);
+          };
+
+          const selectShardIds = (files) => {
+            if (files.length === 0) return ALL_IDS;
+            const selected = new Set();
+            for (const file of files) {
+              if (isFailClosedPath(file)) return ALL_IDS;
+              if (file === "tests/package-smoke.test.ts") {
+                selected.add("packages");
+                continue;
+              }
+              if (STATIC_ONLY_EXACT.has(file)) continue;
+              if (file === "tests" || file.startsWith("tests/")) return ALL_IDS;
+              if (
+                file === "examples/quickstart" ||
+                file.startsWith("examples/quickstart/")
+              ) {
+                addAll(selected, WITNESS_IDS);
+                continue;
+              }
+              if (file === "docs" || file.startsWith("docs/")) continue;
+              if (file === "apps/web" || file.startsWith("apps/web/")) continue;
+              if (file === "examples" || file.startsWith("examples/")) continue;
+              if (file.endsWith(".md")) continue;
+              if (file === "packages/cli" || file.startsWith("packages/cli/")) {
+                selected.add("packages");
+                continue;
+              }
+              if (file === "packages/core/src/realize/index.ts") {
+                selected.add("packages");
+                selected.add("formal");
+                continue;
+              }
+              if (
+                file.startsWith("packages/core/src/realize/") ||
+                file.startsWith("packages/core/test/realize/")
+              ) {
+                selected.add("packages");
+                continue;
+              }
+              if (file.startsWith("packages/core/src/witness/")) {
+                addAll(selected, WITNESS_IDS);
+                selected.add("packages");
+                continue;
+              }
+              if (file.startsWith("packages/core/test/witness/")) {
+                addAll(selected, WITNESS_IDS);
+                continue;
+              }
+              if (file.startsWith("packages/core/src/verifier/")) {
+                addAll(selected, VERIFIER_IDS);
+                selected.add("packages");
+                continue;
+              }
+              if (file.startsWith("packages/core/test/verifier/")) {
+                addAll(selected, VERIFIER_IDS);
+                continue;
+              }
+              if (
+                file === "formal" ||
+                file.startsWith("formal/") ||
+                file === "specs.json"
+              ) {
+                selected.add("formal");
+                continue;
+              }
+              if (file === "lean" || file.startsWith("lean/")) {
+                selected.add("lean-rust");
+                addAll(selected, VERIFIER_IDS);
+                addAll(selected, WITNESS_IDS);
+                continue;
+              }
+              if (
+                file === "rust" ||
+                file.startsWith("rust/") ||
+                file === "rust-toolchain.toml" ||
+                file === "deny.toml"
+              ) {
+                selected.add("lean-rust");
+                if (file.startsWith("rust/proofseam-core/"))
+                  selected.add("packages");
+                continue;
+              }
+              return ALL_IDS;
+            }
+            return ALL_IDS.filter((id) => selected.has(id));
+          };
+
+          const emit = (ids) => {
+            const shard = SHARDS.filter((s) => ids.includes(s.id));
+            const payload = `has_shards=${shard.length > 0 ? "true" : "false"}\nmatrix=${JSON.stringify({ shard })}\n`;
+            const outFile = process.env.GITHUB_OUTPUT;
+            if (outFile) appendFileSync(outFile, payload, "utf8");
+            else process.stdout.write(payload);
+          };
+
+          const eventName = process.env.EVENT_NAME ?? "";
+          const base = process.env.BASE ?? "";
+          if (eventName !== "pull_request" || base.length === 0) {
+            emit(ALL_IDS);
+          } else {
+            try {
+              const mergeBase = execFileSync("git", ["merge-base", base, "HEAD"], {
+                encoding: "utf8",
+                stdio: ["ignore", "pipe", "pipe"],
+              }).trim();
+              if (mergeBase.length === 0) {
+                emit(ALL_IDS);
+              } else {
+                const diff = execFileSync(
+                  "git",
+                  ["diff", "--name-only", "--no-renames", "-z", mergeBase, "HEAD"],
+                  { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+                );
+                const files = diff.split("\0").filter((f) => f.length > 0);
+                emit(selectShardIds(files));
+              }
+            } catch {
+              emit(ALL_IDS);
+            }
+          }
+          EOF
   shards:
     name: shard (${{ matrix.shard.id }})
     needs: [static]
-    if: needs.static.result == 'success'
+    if: needs.static.result == 'success' && needs.static.outputs.has_shards == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -48,28 +277,7 @@ jobs:
     defaults: { run: { shell: bash } }
     strategy:
       fail-fast: true
-      matrix:
-        shard:
-          - id: formal
-            formal: true
-          - id: lean-rust
-            lean: true
-            rust: true
-          - id: packages
-            lean: true
-            test_args: --project packages --project integration-realize --project integration-cli
-          - id: witness-1
-            lean: true
-            test_args: --project integration-witness --shard=1/2
-          - id: witness-2
-            lean: true
-            test_args: --project integration-witness --shard=2/2
-          - id: verifier-1
-            lean: true
-            test_args: --project integration-verifier --shard=1/2 --maxWorkers=1
-          - id: verifier-2
-            lean: true
-            test_args: --project integration-verifier --shard=2/2 --maxWorkers=1
+      matrix: ${{ fromJson(needs.static.outputs.matrix) }}
     env:
       BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
     steps:
@@ -85,22 +293,38 @@ jobs:
           node-version-file: .node-version
           run-install: |
             args: ["--frozen-lockfile"]
+      - name: Cache Lean toolchain
+        if: matrix.shard.id == 'lean-rust'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ runner.arch }}-v4.4.0-${{ hashFiles('lean/lean-toolchain') }}
+      - name: Restore Lean toolchain cache
+        if: matrix.shard.lean == true && matrix.shard.id != 'lean-rust'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ runner.arch }}-v4.4.0-${{ hashFiles('lean/lean-toolchain') }}
       - name: Cache Lean build artifacts
         if: matrix.shard.id == 'lean-rust'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: lean/.lake/build
-          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml') }}-${{ hashFiles('lean/**/*.lean') }}
+          path: |
+            lean/.lake/build
+            lean/.lake/packages
+          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
           restore-keys: |
-            lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml') }}-
+            lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
       - name: Restore Lean build cache
         if: matrix.shard.lean == true && matrix.shard.id != 'lean-rust'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: lean/.lake/build
-          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml') }}-${{ hashFiles('lean/**/*.lean') }}
+          path: |
+            lean/.lake/build
+            lean/.lake/packages
+          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
           restore-keys: |
-            lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml') }}-
+            lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
       - name: Cache Cargo and mold
         if: matrix.shard.rust == true
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -257,9 +481,18 @@ jobs:
         env:
           STATIC_RESULT: ${{ needs.static.result }}
           SHARDS_RESULT: ${{ needs.shards.result }}
+          HAS_SHARDS: ${{ needs.static.outputs.has_shards }}
         run: |
           set -euo pipefail
-          if [ "$STATIC_RESULT" != "success" ] || [ "$SHARDS_RESULT" != "success" ]; then
-            echo "::error::static=$STATIC_RESULT shards=$SHARDS_RESULT" >&2
+          if [ "$STATIC_RESULT" != "success" ]; then
+            echo "::error::static=$STATIC_RESULT shards=$SHARDS_RESULT has_shards=$HAS_SHARDS" >&2
             exit 1
           fi
+          if [ "$SHARDS_RESULT" = "success" ]; then
+            exit 0
+          fi
+          if [ "$HAS_SHARDS" = "false" ] && [ "$SHARDS_RESULT" = "skipped" ]; then
+            exit 0
+          fi
+          echo "::error::static=$STATIC_RESULT shards=$SHARDS_RESULT has_shards=$HAS_SHARDS" >&2
+          exit 1
