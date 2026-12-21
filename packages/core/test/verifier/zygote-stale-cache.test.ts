@@ -1,41 +1,39 @@
 import { spawnSync } from "node:child_process";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
-import { NodeServices } from "@effect/platform-node";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import { ChildProcess } from "effect/process";
 import * as CPS from "effect/process/ChildProcessSpawner";
-import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
 
 import {
+  ADVERSARIAL_PAIRS,
+  alive,
   cleanupVerifierHarness,
+  coldFlags,
+  KERNEL_PAIRS,
+  lean,
+  leanEnv,
   LIN,
+  LIVE_MODE,
+  makeFakeZygoteSpawner,
+  NS,
   okVal,
-  REQ_SB,
+  POLICY_PAIRS,
+  VALID,
   vh,
 } from "./verifier-harness.ts";
+
+const eq = assert.strictEqual;
 
 const entries = import.meta.glob<
   typeof import("../../src/verifier/zygote-pool.ts")
@@ -47,80 +45,7 @@ const { makeZygotePool, ZygotePool, zygoteDriver, zygotePoolLayer } = entry;
 afterAll(cleanupVerifierHarness);
 
 const live = it.live.runIf(LIN);
-const LIVE_MODE: V.SandboxMode = REQ_SB ? "strict" : "auto";
-const VALID = "theorem valid : 1 + 1 = 2 := rfl";
-const sysroot = join(
-  process.env["ELAN_HOME"] ?? join(homedir(), ".elan"),
-  dirname(V.KERNEL_PIN.elanBinDir)
-);
-const lean = join(sysroot, "bin", "lean");
-const leanEnv = { ...process.env, LEAN_SYSROOT: sysroot };
-const coldFlags = [
-  "-j",
-  "1",
-  "-DautoImplicit=false",
-  "-DrelaxedAutoImplicit=false",
-  "-DwarningAsError=true",
-  "--stdin",
-];
-const providePool = Effect.provide(
-  zygotePoolLayer().pipe(Layer.provide(NodeServices.layer))
-);
-const alive = (pid: number) => {
-  try {
-    return !/^State:\s+[ZXx]\b/mu.test(
-      readFileSync(`/proc/${String(pid)}/status`, "utf8")
-    );
-  } catch {
-    return false;
-  }
-};
-const withTempDir = <A, E, R>(
-  prefix: string,
-  use: (dir: string) => Effect.Effect<A, E, R>
-) =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => mkdtempSync(join(tmpdir(), prefix))),
-    use,
-    (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true }))
-  );
-const writeMod = (dir: string, relPath: string, content: string) => {
-  const full = join(dir, relPath);
-  mkdirSync(dirname(full), { recursive: true });
-  writeFileSync(full, content);
-  return full;
-};
-const verifyIn = (
-  dir: string,
-  moduleName: string,
-  sourcePath: string,
-  cfg: Partial<V.Lean4VerifierConfig> = {},
-  specHash?: V.VerifyRequest["specHash"],
-  spawnerLayer?: Layer.Layer<
-    CPS.ChildProcessSpawner,
-    never,
-    CPS.ChildProcessSpawner
-  >
-) => {
-  const base = V.makeLean4VerifierLayer({
-    projectDir: dir,
-    workspaceDir: dir,
-    sandboxMode: LIVE_MODE,
-    ...cfg,
-  });
-  const layer = (
-    spawnerLayer ? base.pipe(Layer.provide(spawnerLayer)) : base
-  ).pipe(Layer.provide(NodeServices.layer));
-  return Effect.exit(
-    Effect.flatMap(V.VerifierBackend, (b) =>
-      b.verifyModule({
-        moduleName,
-        sourcePath,
-        specHash: specHash ?? "unpinned",
-      })
-    ).pipe(Effect.provide(layer))
-  );
-};
+const providePool = Effect.provide(zygotePoolLayer().pipe(Layer.provide(NS)));
 const exitOf = (args: ReadonlyArray<string>, input: string) =>
   Effect.gen(function* () {
     const spawner = yield* CPS.ChildProcessSpawner;
@@ -143,186 +68,56 @@ const frame = Schema.decodeUnknownEffect(
     Schema.Tuple([Schema.String, Schema.String, Schema.String])
   )
 );
-const POLICY_REJECT_PAIRS: ReadonlyArray<
-  readonly [bad: string, good: string, label: string]
-> = [
-  ["axiom forged : False", "theorem forged : True := trivial", "custom-axiom"],
-  ["theorem t : False := sorry", "theorem t : True := trivial", "sorry"],
-  [
-    "theorem t : False := sorryAx False false",
-    "theorem t : True := trivial",
-    "sorryAx",
-  ],
-  [
-    "theorem t : 2 + 2 = 4 := by native_decide",
-    "theorem t : 2 + 2 = 4 := rfl",
-    "native_decide",
-  ],
-  [
-    "theorem t : 2 + 2 = 4 := by decide +native",
-    "theorem t : 2 + 2 = 4 := by decide",
-    "decide-native",
-  ],
-  [
-    "theorem t : False := Lean.ofReduceBool true false rfl",
-    "theorem t : True := trivial",
-    "ofReduceBool",
-  ],
-  [
-    "theorem t : False := Lean.trustCompiler",
-    "theorem t : True := trivial",
-    "trustCompiler",
-  ],
-  ["opaque secret : Nat := 1", "def secret : Nat := 1", "opaque"],
-  ["partial def loop : Nat := loop", "def loop : Nat := 0", "partial"],
-  ["unsafe def bad : Nat := 0", "def bad : Nat := 0", "unsafe"],
-];
-const KERNEL_REJECT_PAIRS: ReadonlyArray<
-  readonly [bad: string, good: string, label: string]
-> = [
-  [
-    "theorem warn (unused : Nat) : True := trivial",
-    "theorem warn (_unused : Nat) : True := trivial",
-    "warning-as-error",
-  ],
-  [
-    "theorem badTy : Nat := true",
-    "theorem goodTy : (0 : Nat) = 0 := rfl",
-    "type-mismatch",
-  ],
-  [
-    "theorem badId : unknownIdent = unknownIdent := rfl",
-    "theorem goodId (n : Nat) : n = n := rfl",
-    "unknown-identifier",
-  ],
-  [
-    "theorem falseGoal : False := by trivial",
-    "theorem trueGoal : True := by trivial",
-    "false-theorem",
-  ],
-];
-const ADVERSARIAL_PAIRS = [...POLICY_REJECT_PAIRS, ...KERNEL_REJECT_PAIRS];
-
-const makeScreenSpawner = () => {
-  const enc = new TextEncoder();
-  const dec = new TextDecoder();
-  const decodeReq = Schema.decodeUnknownSync(
-    Schema.fromJsonString(Schema.Struct({ nonce: Schema.String }))
-  );
-  let spawns = 0;
-  let dispatches = 0;
-  const spawner = CPS.make((command) =>
-    Effect.gen(function* () {
-      const isWorker =
-        command._tag === "StandardCommand" &&
-        command.options.additionalFds !== undefined;
-      if (!isWorker)
-        return CPS.makeHandle({
-          pid: CPS.ProcessId(998_500_000),
-          exitCode: Effect.succeed(CPS.ExitCode(1)),
-          exitStatus: Effect.succeed({ _tag: "Exited", code: CPS.ExitCode(1) }),
-          isRunning: Effect.succeed(false),
-          kill: () => Effect.void,
-          stdin: Sink.drain,
-          stdout: Stream.empty,
-          stderr: Stream.empty,
-          all: Stream.empty,
-          getInputFd: () => Sink.drain,
-          getOutputFd: () => Stream.empty,
-          unref: Effect.succeed(Effect.void),
-        });
-      spawns += 1;
-      const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
-      const exitDef = yield* Deferred.make<CPS.ExitStatus>();
-      const running = yield* Ref.make(true);
-      let pending = "";
-      let ended = false;
-      const end = () =>
-        Effect.gen(function* () {
-          if (ended) return;
-          ended = true;
-          yield* Ref.set(running, false);
-          yield* Deferred.succeed(exitDef, {
-            _tag: "Signaled",
-            signal: "SIGKILL",
-          });
-          yield* Queue.end(stdout);
-        });
-      yield* Effect.addFinalizer(() => end());
-      yield* Queue.offer(
-        stdout,
-        enc.encode(`${JSON.stringify(["ready", "ok", V.KERNEL_PIN.version])}\n`)
-      );
-      return CPS.makeHandle({
-        pid: CPS.ProcessId(998_500_000 + spawns),
-        exitCode: Effect.map(Deferred.await(exitDef), () => CPS.ExitCode(137)),
-        exitStatus: Deferred.await(exitDef),
-        isRunning: Ref.get(running),
-        kill: () => end(),
-        stdin: Sink.forEach((chunk: Uint8Array) =>
-          Effect.gen(function* () {
-            pending += dec.decode(chunk, { stream: true });
-            const nl = Str.indexOf("\n")(pending);
-            if (nl._tag === "None") return;
-            const { nonce } = decodeReq(Str.slice(0, nl.value)(pending));
-            pending = Str.slice(nl.value + 1)(pending);
-            dispatches += 1;
-            yield* Queue.offer(
-              stdout,
-              enc.encode(`${JSON.stringify([nonce, "ok", "ok"])}\n`)
-            );
-          })
-        ),
-        stdout: Stream.fromQueue(stdout),
-        stderr: Stream.empty,
-        all: Stream.fromQueue(stdout),
-        getInputFd: () => Sink.drain,
-        getOutputFd: (fd) =>
-          fd === 4
-            ? Stream.make(
-                enc.encode(
-                  JSON.stringify({ "child-pid": 998_000_000 + spawns })
-                )
-              )
-            : Stream.empty,
-        unref: Effect.succeed(Effect.void),
-      });
-    })
-  );
-  return { spawner, counts: () => ({ spawns, dispatches }) };
+const compileOlean = (dir: string, out: string, src: string) => {
+  const c = spawnSync(lean, ["-R", dir, "-o", out, src], {
+    cwd: dir,
+    env: { ...leanEnv, LEAN_PATH: dir },
+    encoding: "utf8",
+  });
+  eq(c.status, 0, c.stderr);
 };
+const withCache = <A, E, R>(
+  use: (cache: V.LeanDriverCache) => Effect.Effect<A, E, R>
+) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => V.makeLeanDriverCache()),
+    use,
+    (cache) => Effect.sync(() => cache.dispose())
+  );
 
 describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
   it.live(
     "rejects warm-cached modules when axiom allowlists or vacuity policies are tightened",
     () =>
-      withTempDir("ps309-policy-", (dir) =>
-        Effect.gen(function* () {
-          const driverCache = V.makeLeanDriverCache();
-          try {
-            writeMod(
+      vh.withTempDir("ps309-policy-", (dir) =>
+        withCache((driverCache) =>
+          Effect.gen(function* () {
+            const v = (
+              m: string,
+              s: string,
+              cfg: Partial<V.Lean4VerifierConfig>
+            ) => vh.verifyIn(dir, m, s, { driverCache, ...cfg });
+            vh.writeMod(
               dir,
               "ps/AxiomMod.lean",
               "axiom trustedExt : Prop\naxiom trustedProof : trustedExt\ntheorem claim : trustedExt := trustedProof\n"
             );
-            assert.strictEqual(
+            eq(
               okVal(
-                yield* verifyIn(dir, "ps.AxiomMod", "ps/AxiomMod.lean", {
-                  driverCache,
+                yield* v("ps.AxiomMod", "ps/AxiomMod.lean", {
                   expectedAxioms: ["trustedExt", "trustedProof"],
                 })
               ).claims[0]?.status,
               "assumed"
             );
             vh.failRe(
-              yield* verifyIn(dir, "ps.AxiomMod", "ps/AxiomMod.lean", {
-                driverCache,
+              yield* v("ps.AxiomMod", "ps/AxiomMod.lean", {
                 expectedAxioms: [],
               }),
               /trustedExt|trustedProof/u,
               "unexpected-axiom"
             );
-            for (const forbidden of [
+            for (const f of [
               "sorryAx",
               "Lean.ofReduceBool",
               "Lean.ofReduceNat",
@@ -330,39 +125,34 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
               "Foo._native.bar",
             ])
               vh.failRe(
-                yield* verifyIn(dir, "ps.AxiomMod", "ps/AxiomMod.lean", {
-                  driverCache,
-                  expectedAxioms: [forbidden],
+                yield* v("ps.AxiomMod", "ps/AxiomMod.lean", {
+                  expectedAxioms: [f],
                 }),
                 /Invalid axiom/u,
                 "invalid-input"
               );
-            writeMod(
+            vh.writeMod(
               dir,
               "ps/Unwitnessed.lean",
               "theorem unw (n : Nat) (h : n > 0) : n ≥ 1 := h\n"
             );
-            assert.strictEqual(
+            eq(
               okVal(
-                yield* verifyIn(dir, "ps.Unwitnessed", "ps/Unwitnessed.lean", {
-                  driverCache,
+                yield* v("ps.Unwitnessed", "ps/Unwitnessed.lean", {
                   nonVacuityMode: "refute-vacuous",
                 })
               ).theoremCount,
               1
             );
             vh.failRe(
-              yield* verifyIn(dir, "ps.Unwitnessed", "ps/Unwitnessed.lean", {
-                driverCache,
+              yield* v("ps.Unwitnessed", "ps/Unwitnessed.lean", {
                 nonVacuityMode: "require-witness",
               }),
               /unw/u,
               "vacuous-theorem"
             );
-          } finally {
-            driverCache.dispose();
-          }
-        })
+          })
+        )
       )
   );
 
@@ -370,16 +160,13 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
     "screens forbidden axioms and trust escapes before touching any warm Zygote slot",
     () =>
       Effect.gen(function* () {
-        const { spawner, counts } = makeScreenSpawner();
+        const { spawner, counts } = makeFakeZygoteSpawner();
         const pool = yield* makeZygotePool({ maxWorkers: 1 }).pipe(
           Effect.provideService(CPS.ChildProcessSpawner, spawner)
         );
         assert.deepStrictEqual(counts(), { spawns: 1, dispatches: 0 });
-        for (const [job, label] of [
-          ...Arr.map(
-            POLICY_REJECT_PAIRS,
-            ([bad, , l]) => [{ code: bad }, l] as const
-          ),
+        const jobs = [
+          ...Arr.map(POLICY_PAIRS, ([bad, , l]) => [{ code: bad }, l] as const),
           [{ code: '@[extern "c_fn"] def evil : Nat := 0' }, "extern-attr"],
           [{ code: "import Lean" }, "import-escape"],
           [{ code: "#eval 1 + 1", probe: false }, "unprobed-eval"],
@@ -389,7 +176,8 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
             { code: "axiom forged : False", imports: ["Std.Data.HashMap"] },
             "screened-before-import-respawn",
           ],
-        ] as const)
+        ] as const;
+        for (const [job, label] of jobs)
           assert.deepStrictEqual(
             yield* pool.run(job),
             { status: "escapeDetected", output: "", generation: 0 },
@@ -402,14 +190,14 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
           }),
           { status: "crashed", output: "", generation: 0 }
         );
-        const beforeClean = yield* pool.telemetry;
-        assert.strictEqual(beforeClean.poisonedWorkers, 0);
-        assert.strictEqual(beforeClean.respawns, 0);
-        assert.strictEqual(beforeClean.warmJobs, 0);
+        const before = yield* pool.telemetry;
+        eq(before.poisonedWorkers, 0);
+        eq(before.respawns, 0);
+        eq(before.warmJobs, 0);
         assert.deepStrictEqual(counts(), { spawns: 1, dispatches: 0 });
         const clean = yield* pool.run({ code: VALID });
-        assert.strictEqual(clean.status, "ok");
-        assert.strictEqual(clean.generation, 1);
+        eq(clean.status, "ok");
+        eq(clean.generation, 1);
         assert.deepStrictEqual(counts(), { spawns: 1, dispatches: 1 });
       }).pipe(Effect.scoped)
   );
@@ -417,71 +205,49 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
   it.live(
     "rejects deleted, renamed, or escaping transitive dependencies despite orphaned .olean files",
     () =>
-      withTempDir("ps309-orphan-", (dir) =>
-        withTempDir("ps309-outside-", (outside) =>
-          Effect.gen(function* () {
-            const driverCache = V.makeLeanDriverCache();
-            try {
-              const depPath = writeMod(
+      vh.withTempDir("ps309-orphan-", (dir) =>
+        vh.withTempDir("ps309-outside-", (outside) =>
+          withCache((driverCache) =>
+            Effect.gen(function* () {
+              const dep = vh.writeMod(
                 dir,
                 "ps/Dep.lean",
                 "def helper : Nat := 7\n"
               );
-              writeMod(
+              vh.writeMod(
                 dir,
                 "ps/Main.lean",
                 "import ps.Dep\ntheorem useHelper : helper = 7 := rfl\n"
               );
               const first = okVal(
-                yield* verifyIn(dir, "ps.Main", "ps/Main.lean", {
+                yield* vh.verifyIn(dir, "ps.Main", "ps/Main.lean", {
                   driverCache,
                 })
               );
-              const c = spawnSync(
-                lean,
-                ["-R", dir, "-o", join(dir, "ps", "Dep.olean"), depPath],
-                {
-                  cwd: dir,
-                  env: { ...leanEnv, LEAN_PATH: dir },
-                  encoding: "utf8",
-                }
-              );
-              assert.strictEqual(c.status, 0, c.stderr);
-              unlinkSync(depPath);
-              vh.failRe(
-                yield* verifyIn(
+              compileOlean(dir, join(dir, "ps", "Dep.olean"), dep);
+              unlinkSync(dep);
+              const v = (hash?: V.VerifyRequest["specHash"]) =>
+                vh.verifyIn(
                   dir,
                   "ps.Main",
                   "ps/Main.lean",
                   { driverCache },
-                  first.specHash
-                ),
-                /ps\.Dep/u,
-                "unaudited-import"
-              );
-              writeMod(dir, "ps/DepMoved.lean", "def helper : Nat := 7\n");
+                  hash
+                );
               vh.failRe(
-                yield* verifyIn(dir, "ps.Main", "ps/Main.lean", {
-                  driverCache,
-                }),
+                yield* v(first.specHash),
                 /ps\.Dep/u,
                 "unaudited-import"
               );
+              vh.writeMod(dir, "ps/DepMoved.lean", "def helper : Nat := 7\n");
+              vh.failRe(yield* v(), /ps\.Dep/u, "unaudited-import");
               symlinkSync(
-                writeMod(outside, "Dep.lean", "def helper : Nat := 7\n"),
-                depPath
+                vh.writeMod(outside, "Dep.lean", "def helper : Nat := 7\n"),
+                dep
               );
-              vh.failRe(
-                yield* verifyIn(dir, "ps.Main", "ps/Main.lean", {
-                  driverCache,
-                }),
-                /escapes projectDir/u,
-                "unaudited-import"
-              );
-            } finally {
-              driverCache.dispose();
-            }
-          })
+              vh.failRe(yield* v(), /escapes projectDir/u, "unaudited-import");
+            })
+          )
         )
       )
   );
@@ -489,32 +255,23 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
   live(
     "auditOlean rejects a compiled module whose transitive dependency .olean sits beside it",
     () =>
-      withTempDir("ps309-olean-", (dir) =>
+      vh.withTempDir("ps309-olean-", (dir) =>
         Effect.gen(function* () {
-          const depPath = writeMod(dir, "Dep.lean", "def extVal : Nat := 42\n");
-          const mainPath = writeMod(
+          const dep = vh.writeMod(dir, "Dep.lean", "def extVal : Nat := 42\n");
+          const main = vh.writeMod(
             dir,
             "Main.lean",
             "import Dep\ntheorem usesExt : extVal = 42 := rfl\n"
           );
-          for (const [src, out] of [
-            [depPath, join(dir, "Dep.olean")],
-            [mainPath, join(dir, "Main.olean")],
-          ] as const) {
-            const c = spawnSync(lean, ["-R", dir, "-o", out, src], {
-              cwd: dir,
-              env: { ...leanEnv, LEAN_PATH: dir },
-              encoding: "utf8",
-            });
-            assert.strictEqual(c.status, 0, c.stderr);
-          }
+          compileOlean(dir, join(dir, "Dep.olean"), dep);
+          compileOlean(dir, join(dir, "Main.olean"), main);
           assert.isTrue(
             Exit.isFailure(
               yield* Effect.exit(
                 V.auditOlean({
                   path: join(dir, "Main.olean"),
                   sandboxMode: LIVE_MODE,
-                }).pipe(Effect.provide(NodeServices.layer))
+                }).pipe(Effect.provide(NS))
               )
             )
           );
@@ -525,173 +282,133 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
   it.live(
     "invalidates pinned digests on import-order permutations and blocks Init/Std shadowing",
     () =>
-      withTempDir("ps309-order-", (dir) =>
-        Effect.gen(function* () {
-          const driverCache = V.makeLeanDriverCache();
-          try {
-            writeMod(dir, "ps/A.lean", "def valA : Nat := 1\n");
-            writeMod(dir, "ps/B.lean", "def valB : Nat := 2\n");
-            writeMod(
-              dir,
-              "ps/Main.lean",
-              "import ps.A\nimport ps.B\ntheorem sumOk : valA + valB = 3 := rfl\n"
-            );
-            const first = okVal(
-              yield* verifyIn(dir, "ps.Main", "ps/Main.lean", { driverCache })
-            );
-            writeMod(
-              dir,
-              "ps/Main.lean",
-              "import ps.B\nimport ps.A\ntheorem sumOk : valA + valB = 3 := rfl\n"
-            );
-            vh.failRe(
-              yield* verifyIn(
+      vh.withTempDir("ps309-order-", (dir) =>
+        withCache((driverCache) =>
+          Effect.gen(function* () {
+            vh.writeMod(dir, "ps/A.lean", "def valA : Nat := 1\n");
+            vh.writeMod(dir, "ps/B.lean", "def valB : Nat := 2\n");
+            const main = (a: string, b: string) =>
+              vh.writeMod(
                 dir,
-                "ps.Main",
                 "ps/Main.lean",
+                `import ps.${a}\nimport ps.${b}\ntheorem sumOk : valA + valB = 3 := rfl\n`
+              );
+            const v = (m: string, hash?: V.VerifyRequest["specHash"]) =>
+              vh.verifyIn(
+                dir,
+                `ps.${m}`,
+                `ps/${m}.lean`,
                 { driverCache },
-                first.specHash
-              ),
+                hash
+              );
+            main("A", "B");
+            const first = okVal(yield* v("Main"));
+            main("B", "A");
+            vh.failRe(
+              yield* v("Main", first.specHash),
               /spec hash/u,
               "invalid-input"
             );
-            const swapped = okVal(
-              yield* verifyIn(dir, "ps.Main", "ps/Main.lean", { driverCache })
-            );
+            const swapped = okVal(yield* v("Main"));
             assert.notStrictEqual(swapped.specHash, first.specHash);
-            writeMod(dir, "ps/A.lean", "def valA : Nat := 99\n");
+            vh.writeMod(dir, "ps/A.lean", "def valA : Nat := 99\n");
             vh.failRe(
-              yield* verifyIn(
-                dir,
-                "ps.Main",
-                "ps/Main.lean",
-                { driverCache },
-                swapped.specHash
-              ),
+              yield* v("Main", swapped.specHash),
               /spec hash/u,
               "invalid-input"
             );
-            writeMod(
+            vh.writeMod(
               dir,
               "ps/A.lean",
               "axiom fakeA : False\ndef valA : Nat := 1\n"
             );
-            vh.failRe(
-              yield* verifyIn(dir, "ps.Main", "ps/Main.lean", { driverCache }),
-              /fakeA/u,
-              "unexpected-axiom"
+            vh.failRe(yield* v("Main"), /fakeA/u, "unexpected-axiom");
+            vh.writeMod(
+              dir,
+              "Std/Data/HashMap.lean",
+              "def poisoned : Nat := 0\n"
             );
-            writeMod(dir, "Std/Data/HashMap.lean", "def poisoned : Nat := 0\n");
-            writeMod(
+            vh.writeMod(
               dir,
               "ps/Shadow.lean",
               "import Std.Data.HashMap\ntheorem t : True := trivial\n"
             );
             vh.failRe(
-              yield* verifyIn(dir, "ps.Shadow", "ps/Shadow.lean", {
-                driverCache,
-              }),
+              yield* v("Shadow"),
               /Shadowing forbidden/u,
               "unaudited-import"
             );
-          } finally {
-            driverCache.dispose();
-          }
-        })
+          })
+        )
       )
   );
 
   it.live(
     "pins emitted receipts to pre-mutation bytes under mid-check file tampering",
     () =>
-      withTempDir("ps309-race-", (dir) =>
-        Effect.gen(function* () {
-          const driverCache = V.makeLeanDriverCache();
-          try {
-            const depPath = writeMod(
+      vh.withTempDir("ps309-race-", (dir) =>
+        withCache((driverCache) =>
+          Effect.gen(function* () {
+            const dep = vh.writeMod(
               dir,
               "ps/Dep.lean",
               "def depConst : Nat := 5\n"
             );
-            const mainPath = writeMod(
+            const main = vh.writeMod(
               dir,
               "ps/Race.lean",
               "import ps.Dep\ntheorem raceOk : depConst = 5 := rfl\n"
             );
-            const baseline = okVal(
-              yield* verifyIn(dir, "ps.Race", "ps/Race.lean", { driverCache })
-            );
+            const v = (
+              hash?: V.VerifyRequest["specHash"],
+              sp?: Parameters<typeof vh.verifyIn>[5]
+            ) =>
+              vh.verifyIn(
+                dir,
+                "ps.Race",
+                "ps/Race.lean",
+                { driverCache },
+                hash,
+                sp
+              );
+            const baseline = okVal(yield* v());
             let mutated = false;
-            const mutatingSpawner = Layer.effect(
+            const mutatingSp = Layer.effect(
               CPS.ChildProcessSpawner,
-              Effect.gen(function* () {
-                const real = yield* CPS.ChildProcessSpawner;
-                return CPS.make((command) =>
+              Effect.map(CPS.ChildProcessSpawner, (real) =>
+                CPS.make((cmd) =>
                   Effect.suspend(() => {
                     if (!mutated) {
                       mutated = true;
                       writeFileSync(
-                        mainPath,
+                        main,
                         "import ps.Dep\ntheorem raceOk : False := sorry\n"
                       );
                     }
-                    return real.spawn(command);
+                    return real.spawn(cmd);
                   })
-                );
-              })
-            );
-            const raced = okVal(
-              yield* verifyIn(
-                dir,
-                "ps.Race",
-                "ps/Race.lean",
-                { driverCache },
-                baseline.specHash,
-                mutatingSpawner
+                )
               )
             );
+            const raced = okVal(yield* v(baseline.specHash, mutatingSp));
             assert.isTrue(mutated);
-            assert.strictEqual(raced.specHash, baseline.specHash);
-            vh.failRe(
-              yield* verifyIn(
-                dir,
-                "ps.Race",
-                "ps/Race.lean",
-                { driverCache },
-                raced.specHash
-              ),
-              /spec hash/u,
-              "invalid-input"
-            );
-            const tamperedExit = yield* verifyIn(
-              dir,
-              "ps.Race",
-              "ps/Race.lean",
-              { driverCache }
-            );
-            if (!Exit.isFailure(tamperedExit))
+            eq(raced.specHash, baseline.specHash);
+            vh.failRe(yield* v(raced.specHash), /spec hash/u, "invalid-input");
+            const tampered = yield* v();
+            if (!Exit.isFailure(tampered))
               return assert.fail("expected tampered file rejection");
-            const tamperedErr = Cause.squash(tamperedExit.cause);
-            if (!Schema.is(V.VerifierError)(tamperedErr))
-              return assert.fail(String(tamperedErr));
-            assert.oneOf(tamperedErr.code, [
-              "forbidden-syntax",
-              "process-failed",
-            ]);
-            assert.match(tamperedErr.message, /forbidden token sorry/u);
+            const err = Cause.squash(tampered.cause);
+            if (!Schema.is(V.VerifierError)(err))
+              return assert.fail(String(err));
+            assert.oneOf(err.code, ["forbidden-syntax", "process-failed"]);
+            assert.match(err.message, /forbidden token sorry/u);
             writeFileSync(
-              mainPath,
+              main,
               "import ps.Dep\ntheorem raceOk : depConst = 5 := rfl\n"
             );
-            writeFileSync(depPath, "def depConst : Nat := 999\n");
+            writeFileSync(dep, "def depConst : Nat := 999\n");
             vh.failRe(
-              yield* verifyIn(
-                dir,
-                "ps.Race",
-                "ps/Race.lean",
-                { driverCache },
-                baseline.specHash
-              ),
+              yield* v(baseline.specHash),
               /spec hash/u,
               "invalid-input"
             );
@@ -710,22 +427,20 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
                     sourcePath: "ps/Race.lean",
                     specHash: baseline.specHash,
                   },
-                }).pipe(Effect.provide(NodeServices.layer))
+                }).pipe(Effect.provide(NS))
               ),
               /spec hash/u,
               "invalid-input"
             );
-          } finally {
-            driverCache.dispose();
-          }
-        })
+          })
+        )
       )
   );
 
   it.live(
     "matches cold Lean verdicts and rejections across adversarial and paired candidates via warm zygoteDriver",
     () =>
-      withTempDir("ps309-parity-", (dir) =>
+      vh.withTempDir("ps309-parity-", (dir) =>
         Effect.gen(function* () {
           const worker = join(dir, "worker.lean");
           writeFileSync(worker, zygoteDriver);
@@ -737,180 +452,75 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
             coldBad?: boolean,
             probe?: boolean,
           ];
+          const row = (s: string): ParityPair => {
+            const [b, g = "", l = "", v, cb, pr] = Str.split(" ;; ")(s);
+            return [
+              b,
+              g,
+              l,
+              v === "reject" || v === "escapeDetected" ? v : undefined,
+              cb === "1",
+              pr === "1",
+            ];
+          };
           const pairs: ReadonlyArray<ParityPair> = [
-            [
-              "theorem b : False := by stop trivial",
-              "theorem b : True := by trivial",
-              "stop-tactic",
-              "reject",
-              true,
-            ],
-            [
-              "example : False := by stop trivial",
-              "example : True := by trivial",
-              "stop-example",
-              "reject",
-              true,
-            ],
-            [
-              "theorem c : x = x := rfl",
-              "theorem c (x : Nat) : x = x := rfl",
-              "auto-implicit",
-              "reject",
-              true,
-            ],
-            [
-              "example : x = x := rfl",
-              "example (x : Nat) : x = x := rfl",
-              "auto-implicit-example",
-              "reject",
-              true,
-            ],
-            [
-              "theorem d : False := by apply?",
-              "theorem d : 2 = 2 := by apply?",
-              "apply?",
-              "reject",
-              true,
-            ],
-            [
-              "example : False := by exact?",
-              "example : 2 = 2 := by exact?",
-              "exact?",
-              "reject",
-              true,
-            ],
-            [
-              "theorem g : False := by decide",
-              "theorem g : True := by decide",
-              "decide-false",
-              "reject",
-              true,
-            ],
-            [
-              "theorem h : False := h",
-              "theorem h : True := .intro",
-              "self-ref",
-              "reject",
-              true,
-            ],
-            [
-              "theorem u (h : 1 = 1) : True := trivial",
-              "theorem u (p : Prop) : p ∨ ¬p := Classical.em p",
-              "unused-hyp",
-              "reject",
-              true,
-            ],
-            [
-              "theorem f : False := sorry",
-              "theorem f : True := trivial",
-              "sorry-exact",
-              "escapeDetected",
-            ],
-            [
-              "def w : Nat := dbgTraceVal 5",
-              "def w : Nat := 5",
-              "dbgTraceVal",
-              "escapeDetected",
-            ],
-            [
-              "example : True := by simp (config := {})",
-              "example : True := by simp",
-              "simp-config",
-              "escapeDetected",
-            ],
-            [
-              "instance : Inhabited Nat := ⟨0⟩",
-              "theorem i : Nonempty Nat := ⟨0⟩",
-              "instance",
-              "escapeDetected",
-            ],
-            [
-              '#eval (unsafeEIO (println! "x")).isOk',
-              "#eval (5 : Nat)",
-              "probe-unsafeEIO",
-              "escapeDetected",
-              false,
-              true,
-            ],
             ...Arr.map(
-              POLICY_REJECT_PAIRS,
-              ([bad, good, label]): ParityPair => [bad, good, label]
+              [
+                "theorem b : False := by stop trivial ;; theorem b : True := by trivial ;; stop-tactic ;; reject ;; 1",
+                "example : False := by stop trivial ;; example : True := by trivial ;; stop-example ;; reject ;; 1",
+                "theorem c : x = x := rfl ;; theorem c (x : Nat) : x = x := rfl ;; auto-implicit ;; reject ;; 1",
+                "example : x = x := rfl ;; example (x : Nat) : x = x := rfl ;; auto-implicit-example ;; reject ;; 1",
+                "theorem d : False := by apply? ;; theorem d : 2 = 2 := by apply? ;; apply? ;; reject ;; 1",
+                "example : False := by exact? ;; example : 2 = 2 := by exact? ;; exact? ;; reject ;; 1",
+                "theorem g : False := by decide ;; theorem g : True := by decide ;; decide-false ;; reject ;; 1",
+                "theorem h : False := h ;; theorem h : True := .intro ;; self-ref ;; reject ;; 1",
+                "theorem u (h : 1 = 1) : True := trivial ;; theorem u (p : Prop) : p ∨ ¬p := Classical.em p ;; unused-hyp ;; reject ;; 1",
+                "theorem f : False := sorry ;; theorem f : True := trivial ;; sorry-exact ;; escapeDetected",
+                "def w : Nat := dbgTraceVal 5 ;; def w : Nat := 5 ;; dbgTraceVal ;; escapeDetected",
+                "example : True := by simp (config := {}) ;; example : True := by simp ;; simp-config ;; escapeDetected",
+                "instance : Inhabited Nat := ⟨0⟩ ;; theorem i : Nonempty Nat := ⟨0⟩ ;; instance ;; escapeDetected",
+                '#eval (unsafeEIO (println! "x")).isOk ;; #eval (5 : Nat) ;; probe-unsafeEIO ;; escapeDetected ;; 0 ;; 1',
+              ],
+              row
             ),
-            ...Arr.map(
-              KERNEL_REJECT_PAIRS,
-              ([bad, good, label]): ParityPair => [
-                bad,
-                good,
-                label,
-                undefined,
-                true,
-              ]
-            ),
+            ...Arr.map(POLICY_PAIRS, ([b, g, l]): ParityPair => [b, g, l]),
+            ...Arr.map(KERNEL_PAIRS, ([b, g, l]): ParityPair => [
+              b,
+              g,
+              l,
+              undefined,
+              true,
+            ]),
           ];
-          const jobs = Arr.flatMap(
-            pairs,
-            ([bad, good, , , , probe = false]) => [
-              { code: bad, probe },
-              { code: good, probe },
-            ]
-          );
           const input = Arr.join(
-            Arr.map(
-              jobs,
-              (job, i) => `${JSON.stringify({ nonce: String(i), ...job })}\n`
-            ),
+            Arr.flatMap(pairs, ([b, g, , , , p = false], i) => [
+              `${JSON.stringify({ nonce: String(2 * i), code: b, probe: p })}\n`,
+              `${JSON.stringify({ nonce: String(2 * i + 1), code: g, probe: p })}\n`,
+            ]),
             ""
           );
-          type ColdRun = { readonly exit: number; readonly stdout: string };
-          type ColdEntry = {
-            readonly label: string;
-            readonly verdict: "reject" | "escapeDetected" | undefined;
-            readonly bad?: ColdRun;
-            readonly good: ColdRun;
-          };
           const [warm, colds] = yield* Effect.all(
             [
               exitOf(["-j", "1", "--run", worker, "Init"], input),
               Effect.forEach(
                 pairs,
-                ([
-                  bad,
-                  good,
-                  label,
-                  verdict,
-                  coldBad = false,
-                  probe = false,
-                ]): Effect.Effect<
-                  ColdEntry,
-                  unknown,
-                  CPS.ChildProcessSpawner
-                > =>
-                  !probe && coldBad
-                    ? Effect.all(
-                        [exitOf(coldFlags, bad), exitOf(coldFlags, good)],
-                        { concurrency: 2 }
-                      ).pipe(
-                        Effect.map(([b, g]): ColdEntry => ({
-                          label,
-                          verdict,
-                          bad: b,
-                          good: g,
-                        }))
-                      )
-                    : exitOf(coldFlags, good).pipe(
-                        Effect.map((g): ColdEntry => ({
-                          label,
-                          verdict,
-                          good: g,
-                        }))
-                      ),
+                ([b, g, label, verdict, coldBad = false, probe = false]) =>
+                  Effect.all(
+                    {
+                      bad:
+                        !probe && coldBad
+                          ? exitOf(coldFlags, b)
+                          : Effect.undefined,
+                      good: exitOf(coldFlags, g),
+                    },
+                    { concurrency: 2 }
+                  ).pipe(Effect.map((r) => ({ label, verdict, ...r }))),
                 { concurrency: 6 }
               ),
             ],
             { concurrency: 2 }
           );
-          assert.strictEqual(warm.exit, 0, warm.stdout);
+          eq(warm.exit, 0, warm.stdout);
           const [ready, ...replies] = yield* Effect.forEach(
             Str.split(Str.trim(warm.stdout), "\n"),
             (line) => frame(line),
@@ -918,31 +528,20 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
           );
           assert.deepStrictEqual(ready, ["ready", "ok", V.KERNEL_PIN.version]);
           for (const [i, { label, verdict, bad, good }] of colds.entries()) {
-            const badReply = replies[2 * i];
-            const goodReply = replies[2 * i + 1];
-            assert.isDefined(badReply, label);
-            assert.isDefined(goodReply, label);
-            assert.strictEqual(badReply[0], String(2 * i), label);
-            assert.strictEqual(goodReply[0], String(2 * i + 1), label);
-            if (verdict !== undefined)
-              assert.strictEqual(
-                badReply[1],
-                verdict,
-                `${label}: ${badReply[2]}`
-              );
-            else
-              assert.notStrictEqual(
-                badReply[1],
-                "ok",
-                `${label}: ${badReply[2]}`
-              );
-            assert.strictEqual(goodReply[1], "ok", `${label}: ${goodReply[2]}`);
+            const [br, gr] = [replies[2 * i], replies[2 * i + 1]];
+            assert.isDefined(br, label);
+            assert.isDefined(gr, label);
+            eq(br[0], String(2 * i), label);
+            eq(gr[0], String(2 * i + 1), label);
+            if (verdict !== undefined) eq(br[1], verdict, `${label}: ${br[2]}`);
+            else assert.notStrictEqual(br[1], "ok", `${label}: ${br[2]}`);
+            eq(gr[1], "ok", `${label}: ${gr[2]}`);
             if (bad !== undefined)
               assert.notStrictEqual(bad.exit, 0, `cold admitted ${label}`);
-            assert.strictEqual(good.exit, 0, `cold rejected ${label}`);
+            eq(good.exit, 0, `cold rejected ${label}`);
           }
           assert.match(replies[0]?.[2] ?? "", /depends on sorryAx/u);
-        }).pipe(Effect.provide(NodeServices.layer))
+        }).pipe(Effect.provide(NS))
       )
   );
 
@@ -955,7 +554,7 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
           code: VALID,
           imports: ["Std.Data.HashMap", "Std.Data.HashSet"],
         });
-        assert.strictEqual(first.status, "ok", first.output);
+        eq(first.status, "ok", first.output);
         const t1 = yield* telemetry;
         const pid1 = t1.pids[0] ?? 0;
         assert.isAbove(pid1, 0);
@@ -963,7 +562,7 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
           code: VALID,
           imports: ["Std.Data.HashSet", "Std.Data.HashMap"],
         });
-        assert.strictEqual(permuted.status, "ok", permuted.output);
+        eq(permuted.status, "ok", permuted.output);
         assert.isAbove(permuted.generation, first.generation);
         assert.isFalse(alive(pid1));
         const t2 = yield* telemetry;
@@ -975,7 +574,7 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
             "ok",
             label
           );
-          assert.strictEqual((yield* run({ code: good })).status, "ok", label);
+          eq((yield* run({ code: good })).status, "ok", label);
         }
       }).pipe(providePool)
   );

@@ -1,24 +1,20 @@
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-import { NodeServices } from "@effect/platform-node";
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Q from "@proofseam/core/verifier/nanoda-quorum";
 import * as Arr from "effect/Array";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as CPS from "effect/process/ChildProcessSpawner";
@@ -26,167 +22,120 @@ import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
-const LIN_STRICT =
-  process.platform === "linux" &&
-  (process.env.CI === "true" || process.env.PROOFSEAM_REQUIRE_SANDBOX === "1");
-const LIN_MODE: V.SandboxMode = LIN_STRICT ? "strict" : "auto";
-const MODE: V.SandboxMode = process.platform === "darwin" ? "off" : LIN_MODE;
-const OK_SRC = "theorem t : True := trivial\n";
-const INTRO_SRC = "theorem t : True := True.intro\n";
-const MISMATCH_SRC = "theorem t : 1 = 1 := rfl\n";
-const TWO_SRC = "theorem t1 : True := trivial\ntheorem t2 : True := trivial\n";
-const VAC_SRC = "theorem v (h : False) : False := h\n";
-const OK_REQ: V.VerifyRequest = {
-  moduleName: "ps.m",
-  specHash: "unpinned",
-  sourcePath: "ps/m.lean",
-};
-const TWO_REQ: V.VerifyRequest = {
-  moduleName: "ps.two",
-  specHash: "unpinned",
-  sourcePath: "ps/two.lean",
-};
-const VAC_REQ: V.VerifyRequest = {
-  moduleName: "ps.v",
-  specHash: "unpinned",
-  sourcePath: "ps/v.lean",
-};
+import {
+  DW,
+  elanBin,
+  isStr,
+  LEAN_DIR,
+  LIVE_MODE,
+  NS,
+  okVal,
+  vh,
+} from "./verifier-harness.ts";
 
-const elanHome = process.env.ELAN_HOME ?? join(homedir(), ".elan");
-const elanBin = join(elanHome, "bin");
-const leanTcBin = join(elanHome, V.KERNEL_PIN.elanBinDir);
-
-const NanodaCfg = Schema.Struct({
-  permitted_axioms: Schema.Array(Schema.String),
-  unpermitted_axiom_hard_error: Schema.Boolean,
-  use_stdin: Schema.Boolean,
-  export_file_path: Schema.String,
+const { strictEqual } = assert;
+const eq = strictEqual;
+const MODE: V.SandboxMode = DW ? "off" : LIVE_MODE;
+const rq = (m: string, r: string): V.VerifyRequest => ({
+  moduleName: m,
+  specHash: "unpinned",
+  sourcePath: r,
 });
-const decodeNanodaCfg = Schema.decodeUnknownSync(
-  Schema.fromJsonString(NanodaCfg)
+const [OK_REQ, TWO_REQ, VAC_REQ] = [
+  rq("ps.m", "ps/m.lean"),
+  rq("ps.two", "ps/two.lean"),
+  rq("ps.v", "ps/v.lean"),
+];
+const leanEnv = {
+  ...process.env,
+  PATH: `${elanBin}${delimiter}${process.env.PATH ?? ""}`,
+};
+const decodeCfg = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      permitted_axioms: Schema.Array(Schema.String),
+      unpermitted_axiom_hard_error: Schema.Boolean,
+      use_stdin: Schema.Boolean,
+      export_file_path: Schema.String,
+    })
+  )
 );
-
-const writeStub = (name: string, body: string): string => {
-  const path = join(stubDir, name);
-  writeFileSync(path, `#!/bin/sh\n${body}\n`);
-  chmodSync(path, 0o755);
-  return path;
-};
-
-let fixtureDir = "";
-let stubDir = "";
-let validExport: Q.LeanExportArtifact;
-let introExport: Q.LeanExportArtifact;
-let mismatchExport: Q.LeanExportArtifact;
-let stubs: ReturnType<typeof makeStubs>;
-let driverCache: V.LeanDriverCache;
-
-const makeStubs = () => ({
-  accept: writeStub("accept.sh", 'printf "ok\\n"\nexit 0'),
-  reject: writeStub("reject.sh", 'printf "rejected\\n"\nexit 1'),
-  decline: writeStub("decline.sh", 'printf "declined\\n"\nexit 2'),
-  usageErr: writeStub("usage-err.sh", 'printf "usage\\n"\nexit 3'),
-  sleep: writeStub("sleep.sh", "sleep 5\nexit 0"),
-  corruptExp: writeStub("corrupt-exp.sh", 'printf "not-json\\n"\nexit 0'),
-  badAxiom: writeStub(
-    "bad-axiom.sh",
-    'printf \'{"verdict":"accept","axioms":["sorryAx"]}\\n\'\nexit 0'
-  ),
-  badDigest: writeStub(
-    "bad-digest.sh",
-    `printf '{"verdict":"accept","digest":"${C.sha256Digest("wrong")}"}\\n'\nexit 0`
-  ),
-  badJson: writeStub(
-    "bad-json.sh",
-    'printf \'{"digest":"not-a-sha"}\\n\'\nexit 0'
-  ),
-  panicAccept: writeStub(
-    "panic-accept.sh",
-    'printf \'{"verdict":"accept"}\\n\'\nexit 101'
-  ),
-  silentAccept: writeStub("silent-accept.sh", "exit 0"),
-  cdnCheck: writeStub(
-    "cdn-check.sh",
-    'if [ "$SLEAN_CDN" = "0" ]; then exit 0; else printf "SLEAN_CDN=$SLEAN_CDN\\n" >&2; exit 9; fi'
-  ),
-});
-
-beforeAll(() => {
-  driverCache = V.makeLeanDriverCache();
-  fixtureDir = mkdtempSync(join(tmpdir(), "ps-ik-fix-"));
-  stubDir = mkdtempSync(join(tmpdir(), "ps-ik-bin-"));
-  mkdirSync(join(fixtureDir, "ps"), { recursive: true });
-  writeFileSync(join(fixtureDir, "ps", "m.lean"), OK_SRC);
-  writeFileSync(join(fixtureDir, "ps", "mi.lean"), INTRO_SRC);
-  writeFileSync(join(fixtureDir, "ps", "mm.lean"), MISMATCH_SRC);
-  writeFileSync(join(fixtureDir, "ps", "two.lean"), TWO_SRC);
-  writeFileSync(join(fixtureDir, "ps", "v.lean"), VAC_SRC);
-
-  const env = {
-    ...process.env,
-    PATH: `${leanTcBin}${delimiter}${elanBin}${delimiter}${process.env.PATH ?? ""}`,
-    LEAN_PATH: fixtureDir,
-  };
-  const buildExport = (mod: string, rel: string): Q.LeanExportArtifact => {
-    const compiled = spawnSync(
-      join(leanTcBin, "lean"),
-      ["-o", join(fixtureDir, `${rel}.olean`), join(fixtureDir, `${rel}.lean`)],
-      { cwd: fixtureDir, env, encoding: "utf8" }
-    );
-    assert.strictEqual(compiled.status, 0, compiled.stderr);
-    const exported = spawnSync(
-      join(leanTcBin, "leanexport"),
-      [mod, "--", "t"],
-      { cwd: fixtureDir, env, encoding: "utf8" }
-    );
-    assert.strictEqual(exported.status, 0, exported.stderr);
-    const art = {
-      payload: exported.stdout,
-      expectedDigest: C.sha256Digest(exported.stdout),
-    };
-    assert.isTrue(Q.validateLeanExportArtifact(art));
-    return art;
-  };
-  validExport = buildExport("ps.m", "ps/m");
-  introExport = buildExport("ps.mi", "ps/mi");
-  mismatchExport = buildExport("ps.mm", "ps/mm");
-
-  stubs = makeStubs();
-});
-
-afterAll(() => {
-  driverCache.dispose();
-  if (fixtureDir) rmSync(fixtureDir, { recursive: true, force: true });
-  if (stubDir) rmSync(stubDir, { recursive: true, force: true });
-});
-
-interface SpawnRecord {
+type NCfg = ReturnType<typeof decodeCfg>;
+type Rec_ = {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly env: ReadonlyMap<string, string | undefined>;
-  readonly nanodaConfig?: typeof NanodaCfg.Type | undefined;
-}
-
-const isStr = (x: unknown): x is string => typeof x === "string";
-
-const readEnvEntries = (
-  args: ReadonlyArray<string>,
-  sep: number,
-  baseEnv: Readonly<Record<string, unknown>>
-): ReadonlyMap<string, string | undefined> => {
-  const entries = new Map<string, string | undefined>();
-  for (const [k, v] of Rec.toEntries(baseEnv)) {
-    if (typeof v === "string") entries.set(k, v);
-  }
-  if (sep < 0) return entries;
-  const pairs = Arr.flatMap(Arr.range(0, sep - 1), (i) =>
-    args[i] === "--setenv" ? [[args[i + 1] ?? "", args[i + 2]] as const] : []
-  );
-  for (const [k, v] of pairs) entries.set(k, v);
-  return entries;
+  readonly nanodaConfig?: NCfg | undefined;
+};
+type IkOv = Partial<V.IndependentKernelVerifierConfig> & {
+  readonly checkers: ReadonlyArray<V.IndependentKernelChecker>;
 };
 
-const recordingLayer = (records: Array<SpawnRecord>) =>
+let [fixtureDir, stubDir] = ["", ""];
+let [validE, introE, mmE] = [
+  { payload: "", expectedDigest: "" },
+  { payload: "", expectedDigest: "" },
+  { payload: "", expectedDigest: "" },
+];
+let stubs: Record<string, string> = {};
+let cache: V.LeanDriverCache;
+const stub = (k: string) => stubs[k] ?? "";
+
+beforeAll(() => {
+  cache = V.makeLeanDriverCache();
+  fixtureDir = mkdtempSync(join(tmpdir(), "ps-ik-fix-"));
+  stubDir = mkdtempSync(join(tmpdir(), "ps-ik-bin-"));
+  vh.writeFiles(fixtureDir, [
+    ["ps/m.lean", "theorem t : True := trivial\n"],
+    ["ps/mi.lean", "theorem t : True := True.intro\n"],
+    ["ps/mm.lean", "theorem t : 1 = 1 := rfl\n"],
+    [
+      "ps/two.lean",
+      "theorem t1 : True := trivial\ntheorem t2 : True := trivial\n",
+    ],
+    ["ps/v.lean", "theorem v (h : False) : False := h\n"],
+  ]);
+  [validE, introE, mmE] = [
+    vh.compileExport(fixtureDir, "ps.m", "ps/m", ["t"]),
+    vh.compileExport(fixtureDir, "ps.mi", "ps/mi", ["t"]),
+    vh.compileExport(fixtureDir, "ps.mm", "ps/mm", ["t"]),
+  ];
+  for (const [k, body] of [
+    ["accept", 'printf "ok\\n"\nexit 0'],
+    ["reject", 'printf "rejected\\n"\nexit 1'],
+    ["decline", 'printf "declined\\n"\nexit 2'],
+    ["usageErr", 'printf "usage\\n"\nexit 3'],
+    ["sleep", "sleep 5\nexit 0"],
+    ["corruptExp", 'printf "not-json\\n"\nexit 0'],
+    [
+      "badAxiom",
+      'printf \'{"verdict":"accept","axioms":["sorryAx"]}\\n\'\nexit 0',
+    ],
+    [
+      "badDigest",
+      `printf '{"verdict":"accept","digest":"${C.sha256Digest("wrong")}"}\\n'\nexit 0`,
+    ],
+    ["badJson", 'printf \'{"digest":"not-a-sha"}\\n\'\nexit 0'],
+    ["panicAccept", 'printf \'{"verdict":"accept"}\\n\'\nexit 101'],
+    ["silentAccept", "exit 0"],
+    [
+      "cdnCheck",
+      'if [ "$SLEAN_CDN" = "0" ]; then exit 0; else printf "SLEAN_CDN=$SLEAN_CDN\\n" >&2; exit 9; fi',
+    ],
+  ] as const) {
+    const p = join(stubDir, `${k}.sh`);
+    writeFileSync(p, `#!/bin/sh\n${body}\n`);
+    chmodSync(p, 0o755);
+    stubs[k] = p;
+  }
+});
+afterAll(() => {
+  cache.dispose();
+  for (const d of [fixtureDir, stubDir])
+    if (d) rmSync(d, { recursive: true, force: true });
+});
+
+const recLayer = (recs: Array<Rec_>) =>
   Layer.effect(
     CPS.ChildProcessSpawner,
     Effect.map(CPS.ChildProcessSpawner, (base) =>
@@ -194,87 +143,68 @@ const recordingLayer = (records: Array<SpawnRecord>) =>
         if (cmd._tag === "StandardCommand") {
           const args = Arr.filter(cmd.args, isStr);
           const sep = args.lastIndexOf("--");
-          const innerArgs =
-            sep >= 0 ? args.slice(sep + 1) : [cmd.command, ...args];
-          const innerCmd = innerArgs[0] ?? cmd.command;
-          const env = readEnvEntries(args, sep, cmd.options.env ?? {});
-          const lastArg = innerArgs[innerArgs.length - 1];
-          const nanodaConfig =
-            lastArg !== undefined &&
-            Str.endsWith(".json")(lastArg) &&
-            Str.includes("nanoda-")(lastArg)
-              ? decodeNanodaCfg(readFileSync(lastArg, "utf8"))
-              : undefined;
-          records.push({
-            command: innerCmd,
-            args: innerArgs.slice(1),
+          const inner = sep >= 0 ? args.slice(sep + 1) : [cmd.command, ...args];
+          const env = new Map<string, string | undefined>();
+          for (const [k, v] of Rec.toEntries(cmd.options.env ?? {}))
+            if (typeof v === "string") env.set(k, v);
+          if (sep >= 0)
+            for (const i of Arr.range(0, sep - 1))
+              if (args[i] === "--setenv")
+                env.set(args[i + 1] ?? "", args[i + 2]);
+          const last = inner[inner.length - 1];
+          recs.push({
+            command: inner[0] ?? cmd.command,
+            args: inner.slice(1),
             env,
-            nanodaConfig,
+            nanodaConfig:
+              last !== undefined &&
+              Str.endsWith(".json")(last) &&
+              Str.includes("nanoda-")(last)
+                ? decodeCfg(readFileSync(last, "utf8"))
+                : undefined,
           });
         }
         return base.spawn(cmd);
       })
     )
   );
-
-const makeLayer = (
-  ov: Partial<V.IndependentKernelVerifierConfig> & {
-    readonly checkers: ReadonlyArray<V.IndependentKernelChecker>;
-  },
-  records?: Array<SpawnRecord>
-) => {
-  const base = V.makeIndependentKernelVerifierLayer({
+const mkIk = (ov: IkOv, recs?: Array<Rec_>) => {
+  const b = V.makeIndependentKernelVerifierLayer({
     projectDir: fixtureDir,
     workspaceDir: fixtureDir,
     sandboxMode: MODE,
-    driverCache,
+    driverCache: cache,
     ...ov,
   });
-  return (
-    records ? base.pipe(Layer.provide(recordingLayer(records))) : base
-  ).pipe(Layer.provide(NodeServices.layer));
+  return (recs ? b.pipe(Layer.provide(recLayer(recs))) : b).pipe(
+    Layer.provide(NS)
+  );
 };
-
-const runVerify = (
-  layer: Layer.Layer<V.VerifierBackend>,
-  req: V.VerifyRequest = OK_REQ
-) =>
+const runV = (ov: IkOv, req: V.VerifyRequest = OK_REQ, recs?: Array<Rec_>) =>
   Effect.exit(
-    Effect.flatMap(V.VerifierBackend, (b) => b.verifyModule(req)).pipe(
-      Effect.provide(layer)
+    Effect.flatMap(V.VerifierBackend, (s) => s.verifyModule(req)).pipe(
+      Effect.provide(mkIk(ov, recs))
     )
   );
-
-const runAudit = (
-  layer: Layer.Layer<V.VerifierBackend>,
-  req: V.VerifyRequest = OK_REQ
-) =>
+const runA = (ov: IkOv, req: V.VerifyRequest = OK_REQ) =>
   Effect.exit(
-    Effect.flatMap(V.VerifierBackend, (b) => b.auditModule(req)).pipe(
-      Effect.provide(layer)
+    Effect.flatMap(V.VerifierBackend, (s) => s.auditModule(req)).pipe(
+      Effect.provide(mkIk(ov))
     )
   );
-
-const ok = <A>(exit: Exit.Exit<A, unknown>): A =>
-  Exit.isSuccess(exit)
-    ? exit.value
-    : assert.fail(String(Cause.squash(exit.cause)));
-
-const failCode = (
-  exit: Exit.Exit<unknown, unknown>,
+const rej = (
+  ov: IkOv,
   code: V.VerifierDiagnosticCode,
-  re?: RegExp
-) => {
-  if (!Exit.isFailure(exit)) assert.fail("expected failure");
-  const err = Cause.squash(exit.cause);
-  if (!Schema.is(V.VerifierError)(err)) assert.fail(String(err));
-  assert.strictEqual(err.backend, "independent-kernel");
-  assert.strictEqual(err.code, code, err.message);
-  if (re) assert.match(err.message, re);
-};
-
-const nanodaChecker = (
-  command = stubs.accept,
+  re?: RegExp,
+  req: V.VerifyRequest = OK_REQ,
+  recs?: Array<Rec_>
+) =>
+  Effect.map(runV(ov, req, recs), (e) => {
+    vh.failCode(e, code, re, "independent-kernel");
+    assert.isTrue(e._tag === "Failure");
+  });
+const nan = (
+  command = stub("accept"),
   tcbLoc = 900
 ): V.IndependentKernelChecker => ({
   kind: "nanoda",
@@ -283,9 +213,8 @@ const nanodaChecker = (
   command,
   tcbLoc,
 });
-
-const conLecheChecker = (
-  command = stubs.accept,
+const con = (
+  command = stub("accept"),
   tcbLoc = 1200
 ): V.IndependentKernelChecker => ({
   kind: "con-leche",
@@ -294,212 +223,161 @@ const conLecheChecker = (
   command,
   tcbLoc,
 });
+const pr = (n = stub("accept"), c = stub("accept")) => [nan(n), con(c)];
+const [PF, SP, UA, IV, BE] = [
+  "process-failed",
+  "spoofing",
+  "unexpected-axiom",
+  "invalid-input",
+  "budget-exceeded",
+] as const;
 
-const pairCheckers = (nanodaCmd = stubs.accept, conCmd = stubs.accept) => [
-  nanodaChecker(nanodaCmd),
-  conLecheChecker(conCmd),
-];
-
-describe("@proofseam/core/verifier independent-kernel quorum backend (#20 Layer C)", () => {
+describe("independent-kernel quorum backend (#20 Layer C)", () => {
   describe.concurrent("parallel quorum checks", () => {
-    it.live(
-      "verifies live Lean 4 export via unanimous nanoda + con-leche compare quorum",
-      () =>
-        Effect.gen(function* () {
-          const records: Array<SpawnRecord> = [];
-          const receipt = ok(
-            yield* runVerify(
-              makeLayer(
-                {
-                  checkers: pairCheckers(),
-                  compareArtifact: validExport,
-                  requireCompare: true,
-                  meanBeanTcbLoc: 1100,
-                },
-                records
-              )
-            )
+    it.live("verifies live export via nanoda + con-leche compare quorum", () =>
+      Effect.gen(function* () {
+        const recs: Array<Rec_> = [];
+        const r = okVal(
+          yield* runV(
+            {
+              checkers: pr(),
+              compareArtifact: validE,
+              requireCompare: true,
+              meanBeanTcbLoc: 1100,
+            },
+            OK_REQ,
+            recs
+          )
+        );
+        eq(r.backend, "independent-kernel");
+        eq(r.mode, "strict");
+        eq(r.deBruijnBudgetLoc, C.DEFAULT_DE_BRUIJN_BUDGET_LOC);
+        assert.isTrue(C.withinAuditBudget(r));
+        eq(r.claims.length, 1);
+        eq(r.claims[0]?.status, "proven");
+        assert.match(
+          r.claims[0]?.evidence ?? "",
+          /quorum=proven\(nanoda-1,con-leche-1\); families=nanoda,con-leche; export=sha256:[a-f0-9]{64}; compare=matched\(con-leche-1\); checkerTcbLoc=1200\/2200/u
+        );
+        const nc = Arr.findFirst(recs, (x) => x.nanodaConfig !== undefined);
+        assert.isTrue(Option.isSome(nc));
+        if (Option.isSome(nc) && nc.value.nanodaConfig) {
+          assert.deepStrictEqual(nc.value.nanodaConfig.permitted_axioms, [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+          ]);
+          eq(nc.value.nanodaConfig.unpermitted_axiom_hard_error, true);
+          eq(nc.value.nanodaConfig.use_stdin, false);
+        }
+        const cc = Arr.findFirst(
+          recs,
+          (x) => x.command === stub("accept") && x.nanodaConfig === undefined
+        );
+        assert.isTrue(Option.isSome(cc));
+        if (Option.isSome(cc))
+          assert.isTrue(
+            Arr.contains(cc.value.args, "--verified") &&
+              !Arr.contains(cc.value.args, "--compare") &&
+              Arr.some(cc.value.args, Str.startsWith("--jobs="))
           );
-          assert.strictEqual(receipt.backend, "independent-kernel");
-          assert.strictEqual(receipt.mode, "strict");
-          assert.isTrue(C.withinAuditBudget(receipt));
-          assert.strictEqual(
-            receipt.deBruijnBudgetLoc,
-            C.DEFAULT_DE_BRUIJN_BUDGET_LOC
-          );
-          assert.strictEqual(receipt.claims.length, 1);
-          assert.strictEqual(receipt.claims[0]?.status, "proven");
-          assert.match(
-            receipt.claims[0]?.evidence ?? "",
-            /quorum=proven\(nanoda-1,con-leche-1\); families=nanoda,con-leche; export=sha256:[a-f0-9]{64}; compare=matched\(con-leche-1\); checkerTcbLoc=1200\/2200/u
-          );
-          const nanodaCall = Arr.findFirst(
-            records,
-            (r) => r.nanodaConfig !== undefined
-          );
-          assert.isTrue(Option.isSome(nanodaCall));
-          if (Option.isSome(nanodaCall) && nanodaCall.value.nanodaConfig) {
-            assert.deepStrictEqual(
-              nanodaCall.value.nanodaConfig.permitted_axioms,
-              ["propext", "Classical.choice", "Quot.sound"]
-            );
-            assert.strictEqual(
-              nanodaCall.value.nanodaConfig.unpermitted_axiom_hard_error,
-              true
-            );
-            assert.strictEqual(nanodaCall.value.nanodaConfig.use_stdin, false);
-          }
-          const conCall = Arr.findFirst(
-            records,
-            (r) => r.command === stubs.accept && r.nanodaConfig === undefined
-          );
-          assert.isTrue(Option.isSome(conCall));
-          if (Option.isSome(conCall)) {
-            assert.isTrue(Arr.contains(conCall.value.args, "--verified"));
-            assert.isFalse(Arr.contains(conCall.value.args, "--compare"));
-            assert.isTrue(
-              Arr.some(conCall.value.args, Str.startsWith("--jobs="))
-            );
-          }
-        })
+      })
+    );
+
+    it.live("accepts WasmKernelReplayPool + con-ron quorum", () =>
+      Effect.gen(function* () {
+        const replay = yield* Q.makeWasmKernelReplayPool(
+          Effect.succeed({
+            replay: () => Effect.succeed("accept" as const),
+            drop: Effect.void,
+          })
+        );
+        const r = okVal(
+          yield* runV({
+            checkers: [
+              {
+                kind: "wasm",
+                kernelId: "wasm-1",
+                kernelFamily: "lean-wasm",
+                replay,
+                tcbLoc: 500,
+              },
+              {
+                kind: "con-ron",
+                kernelId: "con-ron-1",
+                kernelFamily: "con-ron",
+                command: stub("accept"),
+                tcbLoc: 1200,
+              },
+            ],
+          })
+        );
+        eq(r.backend, "independent-kernel");
+        eq(r.claims[0]?.status, "proven");
+        assert.match(
+          r.claims[0]?.evidence ?? "",
+          /families=lean-wasm,con-ron/u
+        );
+      })
     );
 
     it.live(
-      "accepts live unanimous quorum with WasmKernelReplayPool + con-ron",
+      "fails closed across topology, stub outcomes, axioms, and spoofed JSON",
       () =>
         Effect.gen(function* () {
-          const replay = yield* Q.makeWasmKernelReplayPool(
-            Effect.succeed({
-              replay: () => Effect.succeed("accept" as const),
-              drop: Effect.void,
-            })
-          );
-          const receipt = ok(
-            yield* runVerify(
-              makeLayer({
+          const cases: ReadonlyArray<
+            readonly [IkOv, V.VerifierDiagnosticCode, RegExp?]
+          > = [
+            [{ checkers: [nan()] }, PF, /Inconclusive/u],
+            [
+              {
                 checkers: [
-                  {
-                    kind: "wasm",
-                    kernelId: "wasm-1",
-                    kernelFamily: "lean-wasm",
-                    replay,
-                    tcbLoc: 500,
-                  },
-                  {
-                    kind: "con-ron",
-                    kernelId: "con-ron-1",
-                    kernelFamily: "con-ron",
-                    command: stubs.accept,
-                    tcbLoc: 1200,
-                  },
+                  { ...nan(), kernelId: "n1" },
+                  { ...nan(), kernelId: "n2" },
                 ],
-              })
-            )
-          );
-          assert.strictEqual(receipt.backend, "independent-kernel");
-          assert.strictEqual(receipt.claims[0]?.status, "proven");
-          assert.match(
-            receipt.claims[0]?.evidence ?? "",
-            /families=lean-wasm,con-ron/u
-          );
-        })
-    );
-
-    it.live("fails closed on single checker and same kernel family", () =>
-      Effect.gen(function* () {
-        failCode(
-          yield* runVerify(makeLayer({ checkers: [nanodaChecker()] })),
-          "process-failed",
-          /Inconclusive/u
-        );
-        failCode(
-          yield* runVerify(
-            makeLayer({
-              checkers: [
-                {
-                  kind: "nanoda",
-                  kernelId: "n1",
-                  kernelFamily: "nanoda",
-                  command: stubs.accept,
-                  tcbLoc: 900,
-                },
-                {
-                  kind: "nanoda",
-                  kernelId: "n2",
-                  kernelFamily: "nanoda",
-                  command: stubs.accept,
-                  tcbLoc: 900,
-                },
-              ],
-            })
-          ),
-          "process-failed",
-          /Inconclusive/u
-        );
-      })
-    );
-
-    it.live("fails closed on unanimous reject and checker disagreement", () =>
-      Effect.gen(function* () {
-        failCode(
-          yield* runVerify(
-            makeLayer({ checkers: pairCheckers(stubs.reject, stubs.reject) })
-          ),
-          "process-failed",
-          /Rejected/u
-        );
-        failCode(
-          yield* runVerify(
-            makeLayer({ checkers: pairCheckers(stubs.accept, stubs.reject) })
-          ),
-          "spoofing",
-          /Disagreement/u
-        );
-        failCode(
-          yield* runVerify(
-            makeLayer({ checkers: pairCheckers(stubs.accept, stubs.decline) })
-          ),
-          "spoofing",
-          /Disagreement/u
-        );
-      })
-    );
-
-    it.live(
-      "fails closed on missing checker binary, usage error, and timeout",
-      () =>
-        Effect.gen(function* () {
-          failCode(
-            yield* runVerify(
-              makeLayer({
-                checkers: pairCheckers(
-                  stubs.accept,
-                  join(stubDir, "does-not-exist")
-                ),
-              })
-            ),
-            "process-failed",
-            /Inconclusive/u
-          );
-          failCode(
-            yield* runVerify(
-              makeLayer({
-                checkers: pairCheckers(stubs.accept, stubs.usageErr),
-              })
-            ),
-            "process-failed",
-            /Inconclusive/u
-          );
-          failCode(
-            yield* runVerify(
-              makeLayer({
-                checkers: pairCheckers(stubs.accept, stubs.sleep),
+              },
+              PF,
+              /Inconclusive/u,
+            ],
+            [{ checkers: pr(stub("reject"), stub("reject")) }, PF, /Rejected/u],
+            [
+              { checkers: pr(stub("accept"), stub("reject")) },
+              SP,
+              /Disagreement/u,
+            ],
+            [
+              { checkers: pr(stub("accept"), stub("decline")) },
+              SP,
+              /Disagreement/u,
+            ],
+            [
+              { checkers: pr(stub("accept"), join(stubDir, "does-not-exist")) },
+              PF,
+              /Inconclusive/u,
+            ],
+            [
+              { checkers: pr(stub("accept"), stub("usageErr")) },
+              PF,
+              /Inconclusive/u,
+            ],
+            [
+              {
+                checkers: pr(stub("accept"), stub("sleep")),
                 checkerTimeoutMs: 150,
-              })
-            ),
-            "timeout",
-            /Inconclusive/u
-          );
+              },
+              "timeout",
+              /Inconclusive/u,
+            ],
+            [{ checkers: pr(stub("accept"), stub("badAxiom")) }, UA],
+            [{ checkers: pr(), expectedAxioms: ["sorryAx"] }, UA],
+            [{ checkers: pr(stub("accept"), stub("badDigest")) }, SP],
+            [
+              { checkers: pr(stub("accept"), stub("badJson")) },
+              SP,
+              /Disagreement/u,
+            ],
+          ];
+          for (const [ov, code, re] of cases) yield* rej(ov, code, re);
         })
     );
 
@@ -507,431 +385,536 @@ describe("@proofseam/core/verifier independent-kernel quorum backend (#20 Layer 
       "fails closed on corrupted export and mismatched compare statement",
       () =>
         Effect.gen(function* () {
-          const expRecords: Array<SpawnRecord> = [];
-          failCode(
-            yield* runVerify(
-              makeLayer(
-                {
-                  checkers: pairCheckers(),
-                  leanExportCommand: stubs.corruptExp,
-                },
-                expRecords
-              )
-            ),
-            "spoofing",
-            /Corrupted/u
+          const [eRec, mRec]: [Array<Rec_>, Array<Rec_>] = [[], []];
+          yield* rej(
+            { checkers: pr(), leanExportCommand: stub("corruptExp") },
+            SP,
+            /Corrupted/u,
+            OK_REQ,
+            eRec
           );
-          assert.isFalse(
-            Arr.some(expRecords, (r) => r.command === stubs.accept)
-          );
-          const mmRec: Array<SpawnRecord> = [];
+          assert.isFalse(Arr.some(eRec, (r) => r.command === stub("accept")));
           assert.isTrue(
             Q.compareLeanExportStatements({
-              actual: introExport,
-              expected: validExport,
+              actual: introE,
+              expected: validE,
               requiredClaims: ["t"],
             }).ok
           );
           assert.isTrue(
             Q.compareLeanExportStatements({
-              actual: validExport,
-              expected: introExport,
+              actual: validE,
+              expected: introE,
               requiredClaims: ["t"],
             }).ok
           );
-          failCode(
-            yield* runVerify(
-              makeLayer(
-                {
-                  checkers: pairCheckers(),
-                  compareArtifact: mismatchExport,
-                  requireCompare: true,
-                },
-                mmRec
-              )
-            ),
-            "spoofing",
-            /compare statement mismatch/u
+          yield* rej(
+            { checkers: pr(), compareArtifact: mmE, requireCompare: true },
+            SP,
+            /compare statement mismatch/u,
+            OK_REQ,
+            mRec
           );
-          assert.isFalse(Arr.some(mmRec, (r) => r.command === stubs.accept));
-          failCode(
-            yield* runVerify(
-              makeLayer({
-                checkers: pairCheckers(),
-                compareArtifact: {
-                  payload: "bad\n",
-                  expectedDigest: C.sha256Digest("bad\n"),
-                },
-              })
-            ),
-            "spoofing",
+          assert.isFalse(Arr.some(mRec, (r) => r.command === stub("accept")));
+          yield* rej(
+            {
+              checkers: pr(),
+              compareArtifact: {
+                payload: "bad\n",
+                expectedDigest: C.sha256Digest("bad\n"),
+              },
+            },
+            SP,
             /compareArtifact/u
           );
-          failCode(
-            yield* runVerify(
-              makeLayer({ checkers: pairCheckers(), requireCompare: true })
-            ),
-            "invalid-input",
+          yield* rej(
+            { checkers: pr(), requireCompare: true },
+            IV,
             /compare artifact required/u
-          );
-        })
-    );
-
-    it.live(
-      "fails closed on unpermitted axioms, digest mismatch, and spoofed JSON",
-      () =>
-        Effect.gen(function* () {
-          failCode(
-            yield* runVerify(
-              makeLayer({
-                checkers: pairCheckers(stubs.accept, stubs.badAxiom),
-              })
-            ),
-            "unexpected-axiom"
-          );
-          failCode(
-            yield* runVerify(
-              makeLayer({
-                checkers: pairCheckers(),
-                expectedAxioms: ["sorryAx"],
-              })
-            ),
-            "unexpected-axiom"
-          );
-          failCode(
-            yield* runVerify(
-              makeLayer({
-                checkers: pairCheckers(stubs.accept, stubs.badDigest),
-              })
-            ),
-            "spoofing"
-          );
-          failCode(
-            yield* runVerify(
-              makeLayer({ checkers: pairCheckers(stubs.accept, stubs.badJson) })
-            ),
-            "spoofing",
-            /Disagreement/u
           );
         })
     );
   });
 
-  it.live(
-    "enforces SLEAN_CDN=0 on optional preFilter and denies it any quorum weight",
-    () =>
-      Effect.gen(function* () {
-        const prev = process.env.SLEAN_CDN;
-        process.env.SLEAN_CDN = "1";
-        try {
-          const passRec: Array<SpawnRecord> = [];
-          const receipt = ok(
-            yield* runVerify(
-              makeLayer(
-                {
-                  checkers: pairCheckers(),
-                  preFilter: { command: stubs.cdnCheck },
-                },
-                passRec
-              )
-            )
-          );
-          assert.match(
-            receipt.claims[0]?.evidence ?? "",
-            /prefilter=pass\(non-tcb,SLEAN_CDN=0\)/u
-          );
-          const pfCall = Arr.findFirst(
-            passRec,
-            (r) => r.command === stubs.cdnCheck
-          );
-          assert.isTrue(Option.isSome(pfCall));
-          if (Option.isSome(pfCall)) {
-            assert.strictEqual(pfCall.value.env.get("SLEAN_CDN"), "0");
-          }
-
-          const rejRec: Array<SpawnRecord> = [];
-          failCode(
-            yield* runVerify(
-              makeLayer(
-                {
-                  checkers: pairCheckers(),
-                  preFilter: { command: stubs.reject },
-                },
-                rejRec
-              )
-            ),
-            "process-failed",
-            /pre-filter rejected/u
-          );
-          assert.isFalse(Arr.some(rejRec, (r) => r.command === stubs.accept));
-
-          failCode(
-            yield* runVerify(
-              makeLayer({
-                checkers: [nanodaChecker()],
-                preFilter: { command: stubs.cdnCheck },
-              })
-            ),
-            "process-failed",
-            /Inconclusive/u
-          );
-
-          failCode(
-            yield* runVerify(
-              makeLayer({
-                checkers: [
-                  {
-                    kind: "nanoda",
-                    kernelId: "slean-kcheck",
-                    kernelFamily: "slean",
-                    command: stubs.accept,
-                    tcbLoc: 100,
-                  },
-                  conLecheChecker(),
-                ],
-              })
-            ),
-            "invalid-input",
-            /slean-kcheck/u
-          );
-        } finally {
-          if (prev === undefined) delete process.env.SLEAN_CDN;
-          else process.env.SLEAN_CDN = prev;
-        }
-      })
+  it.live("enforces SLEAN_CDN=0 on preFilter with zero quorum weight", () =>
+    Effect.gen(function* () {
+      const prev = process.env.SLEAN_CDN;
+      process.env.SLEAN_CDN = "1";
+      try {
+        const [pRec, rRec]: [Array<Rec_>, Array<Rec_>] = [[], []];
+        const r = okVal(
+          yield* runV(
+            { checkers: pr(), preFilter: { command: stub("cdnCheck") } },
+            OK_REQ,
+            pRec
+          )
+        );
+        assert.match(
+          r.claims[0]?.evidence ?? "",
+          /prefilter=pass\(non-tcb,SLEAN_CDN=0\)/u
+        );
+        const pf = Arr.findFirst(pRec, (x) => x.command === stub("cdnCheck"));
+        assert.isTrue(Option.isSome(pf));
+        if (Option.isSome(pf)) eq(pf.value.env.get("SLEAN_CDN"), "0");
+        yield* rej(
+          { checkers: pr(), preFilter: { command: stub("reject") } },
+          PF,
+          /pre-filter rejected/u,
+          OK_REQ,
+          rRec
+        );
+        assert.isFalse(Arr.some(rRec, (x) => x.command === stub("accept")));
+        yield* rej(
+          { checkers: [nan()], preFilter: { command: stub("cdnCheck") } },
+          PF,
+          /Inconclusive/u
+        );
+        yield* rej(
+          {
+            checkers: [
+              {
+                ...nan(),
+                kernelId: "slean-kcheck",
+                kernelFamily: "slean",
+                tcbLoc: 100,
+              },
+              con(),
+            ],
+          },
+          IV,
+          /slean-kcheck/u
+        );
+      } finally {
+        if (prev === undefined) delete process.env.SLEAN_CDN;
+        else process.env.SLEAN_CDN = prev;
+      }
+    })
   );
 
   describe.concurrent("parallel fail-closed checks", () => {
     it.live(
-      "fails closed on budget-exceeded and specHash mismatch with zero spawns",
+      "blocks budget-exceeded and specHash mismatch with zero spawns",
       () =>
         Effect.gen(function* () {
-          const budgetRec: Array<SpawnRecord> = [];
-          failCode(
-            yield* runVerify(
-              makeLayer(
-                {
-                  checkers: [
-                    nanodaChecker(stubs.accept, 2201),
-                    conLecheChecker(),
-                  ],
-                },
-                budgetRec
-              )
-            ),
-            "budget-exceeded"
+          const [bRec, tRec, hRec]: [Array<Rec_>, Array<Rec_>, Array<Rec_>] = [
+            [],
+            [],
+            [],
+          ];
+          yield* rej(
+            { checkers: [nan(stub("accept"), 2201), con()] },
+            BE,
+            undefined,
+            OK_REQ,
+            bRec
           );
-          assert.strictEqual(budgetRec.length, 0);
-
-          failCode(
-            yield* runVerify(
-              makeLayer({ checkers: pairCheckers(), meanBeanTcbLoc: 2201 })
-            ),
-            "budget-exceeded"
+          eq(bRec.length, 0);
+          yield* rej({ checkers: pr(), meanBeanTcbLoc: 2201 }, BE);
+          yield* rej(
+            {
+              checkers: [nan(stub("accept"), 9), con(stub("accept"), 9)],
+              deBruijnBudgetLoc: 9,
+            },
+            BE,
+            undefined,
+            OK_REQ,
+            tRec
           );
-
-          const totalRec: Array<SpawnRecord> = [];
-          failCode(
-            yield* runVerify(
-              makeLayer(
-                {
-                  checkers: [
-                    nanodaChecker(stubs.accept, 9),
-                    conLecheChecker(stubs.accept, 9),
-                  ],
-                  deBruijnBudgetLoc: 9,
-                },
-                totalRec
-              )
-            ),
-            "budget-exceeded"
+          assert.isFalse(Arr.some(tRec, (r) => r.command === stub("accept")));
+          yield* rej(
+            { checkers: pr(), preFilter: { command: stub("cdnCheck") } },
+            IV,
+            /spec hash/u,
+            { ...OK_REQ, specHash: C.sha256Digest("wrong-spec") },
+            hRec
           );
-          assert.isFalse(Arr.some(totalRec, (r) => r.command === stubs.accept));
-
-          const hashRec: Array<SpawnRecord> = [];
-          failCode(
-            yield* runVerify(
-              makeLayer(
-                {
-                  checkers: pairCheckers(),
-                  preFilter: { command: stubs.cdnCheck },
-                },
-                hashRec
-              ),
-              { ...OK_REQ, specHash: C.sha256Digest("wrong-spec") }
-            ),
-            "invalid-input",
-            /spec hash/u
-          );
-          assert.strictEqual(hashRec.length, 0);
+          eq(hRec.length, 0);
         })
     );
 
     it.live(
-      "preserves strict vs diagnostic mode parity including vacuous theorems",
+      "preserves strict vs diagnostic parity including vacuous theorems",
       () =>
         Effect.gen(function* () {
-          const layer = makeLayer({ checkers: pairCheckers() });
-          const diagOk = ok(yield* runAudit(layer, OK_REQ));
-          assert.strictEqual(diagOk.receipt.backend, "independent-kernel");
-          assert.strictEqual(diagOk.receipt.mode, "diagnostic");
-          assert.isFalse(C.receiptDischargesAll(diagOk.receipt));
-
-          failCode(yield* runVerify(layer, VAC_REQ), "vacuous-theorem");
-          const diagVac = ok(yield* runAudit(layer, VAC_REQ));
-          assert.strictEqual(diagVac.receipt.backend, "independent-kernel");
-          assert.strictEqual(diagVac.receipt.mode, "diagnostic");
-          assert.strictEqual(diagVac.receipt.claims[0]?.status, "inconclusive");
+          const ov = { checkers: pr() };
+          const dOk = okVal(yield* runA(ov, OK_REQ));
+          eq(dOk.receipt.backend, "independent-kernel");
+          eq(dOk.receipt.mode, "diagnostic");
+          assert.isFalse(C.receiptDischargesAll(dOk.receipt));
+          yield* rej(ov, "vacuous-theorem", undefined, VAC_REQ);
+          const dVac = okVal(yield* runA(ov, VAC_REQ));
+          eq(dVac.receipt.backend, "independent-kernel");
+          eq(dVac.receipt.mode, "diagnostic");
+          eq(dVac.receipt.claims[0]?.status, "inconclusive");
           assert.match(
-            diagVac.receipt.claims[0]?.evidence ?? "",
+            dVac.receipt.claims[0]?.evidence ?? "",
             /quorum=proven/u
           );
         })
     );
 
-    it.live(
-      "closes R1 P1-1 and P1-4 and runner kernelId: non-zero accept JSON, silent nanoda, missing exported claim, mismatched kernelId",
-      () =>
-        Effect.gen(function* () {
-          failCode(
-            yield* runVerify(
-              makeLayer({
-                checkers: pairCheckers(stubs.panicAccept, stubs.accept),
-              })
-            ),
-            "spoofing",
-            /Disagreement/u
-          );
-          failCode(
-            yield* runVerify(
-              makeLayer({
-                checkers: pairCheckers(stubs.accept, stubs.panicAccept),
-              })
-            ),
-            "process-failed",
-            /Inconclusive/u
-          );
-          failCode(
-            yield* runVerify(
-              makeLayer({
-                checkers: pairCheckers(stubs.silentAccept, stubs.accept),
-              })
-            ),
-            "spoofing",
-            /Disagreement/u
-          );
-          failCode(
-            yield* runVerify(
-              makeLayer({
-                checkers: pairCheckers(),
-                exportDeclarations: ["t1"],
-              }),
-              TWO_REQ
-            ),
-            "spoofing",
-            /Export missing claimed theorems: t2/u
-          );
-          failCode(
-            yield* runVerify(
-              makeLayer({
-                checkers: [
-                  nanodaChecker(),
-                  {
-                    kind: "runner",
-                    kernelId: "runner-1",
-                    kernelFamily: "custom",
-                    tcbLoc: 400,
-                    run: ({ artifact }) =>
-                      Effect.succeed({
-                        kernelId: "nanoda-1",
-                        verdict: "accept" as const,
-                        digest: artifact.expectedDigest,
-                        axioms: [],
-                      }),
-                  },
-                ],
-              })
-            ),
-            "spoofing",
-            /Runner kernelId mismatch/u
-          );
-        })
+    it.live("closes R1 P1-1/P1-4 and runner kernelId mismatches", () =>
+      Effect.gen(function* () {
+        yield* rej(
+          { checkers: pr(stub("panicAccept"), stub("accept")) },
+          SP,
+          /Disagreement/u
+        );
+        yield* rej(
+          { checkers: pr(stub("accept"), stub("panicAccept")) },
+          PF,
+          /Inconclusive/u
+        );
+        yield* rej(
+          { checkers: pr(stub("silentAccept"), stub("accept")) },
+          SP,
+          /Disagreement/u
+        );
+        yield* rej(
+          { checkers: pr(), exportDeclarations: ["t1"] },
+          SP,
+          /Export missing claimed theorems: t2/u,
+          TWO_REQ
+        );
+        yield* rej(
+          {
+            checkers: [
+              nan(),
+              {
+                kind: "runner",
+                kernelId: "runner-1",
+                kernelFamily: "custom",
+                tcbLoc: 400,
+                run: ({ artifact }) =>
+                  Effect.succeed({
+                    kernelId: "nanoda-1",
+                    verdict: "accept" as const,
+                    digest: artifact.expectedDigest,
+                    axioms: [],
+                  }),
+              },
+            ],
+          },
+          SP,
+          /Runner kernelId mismatch/u
+        );
+      })
     );
 
-    it.live(
-      "closes R1 P1-2 and P1-3 with zero spawns: uncompared receipt and missing or non-positive tcbLoc",
-      () =>
-        Effect.gen(function* () {
-          const replay = yield* Q.makeWasmKernelReplayPool(
-            Effect.succeed({
-              replay: () => Effect.succeed("accept" as const),
-              drop: Effect.void,
-            })
-          );
-          const rec: Array<SpawnRecord> = [];
-          const wasmChecker: V.IndependentKernelChecker = {
-            kind: "wasm",
-            kernelId: "wasm-1",
-            kernelFamily: "lean-wasm",
-            replay,
-            tcbLoc: 500,
-          };
-          const expectInvalid = (
-            ov: Parameters<typeof makeLayer>[0],
-            re: RegExp
-          ) =>
-            runVerify(makeLayer(ov, rec)).pipe(
-              Effect.tap((e) =>
-                Effect.sync(() => failCode(e, "invalid-input", re))
-              )
-            );
-          yield* expectInvalid(
+    it.live("closes R1 P1-2/P1-3 with zero spawns", () =>
+      Effect.gen(function* () {
+        const replay = yield* Q.makeWasmKernelReplayPool(
+          Effect.succeed({
+            replay: () => Effect.succeed("accept" as const),
+            drop: Effect.void,
+          })
+        );
+        const rec: Array<Rec_> = [];
+        const wasm: V.IndependentKernelChecker = {
+          kind: "wasm",
+          kernelId: "wasm-1",
+          kernelFamily: "lean-wasm",
+          replay,
+          tcbLoc: 500,
+        };
+        const nanCmp = Object.assign({ ...nan() }, { requireCompare: true });
+        const noLoc = { ...nan() };
+        Object.defineProperty(noLoc, "tcbLoc", {
+          value: undefined,
+          enumerable: true,
+        });
+        for (const [ov, re] of [
+          [
             {
-              checkers: [nanodaChecker(), wasmChecker],
-              compareArtifact: validExport,
+              checkers: [nan(), wasm],
+              compareArtifact: validE,
               requireCompare: true,
             },
-            /con-leche or con-ron/u
-          );
-          yield* expectInvalid(
-            {
-              checkers: [nanodaChecker(), wasmChecker],
-              compareArtifact: validExport,
-            },
-            /con-leche or con-ron/u
-          );
-          yield* expectInvalid(
-            {
-              checkers: [
-                {
-                  kind: "nanoda",
-                  kernelId: "nanoda-1",
-                  kernelFamily: "nanoda",
-                  command: stubs.accept,
-                  tcbLoc: 900,
-                  requireCompare: true,
-                },
-                conLecheChecker(),
-              ],
-              compareArtifact: validExport,
-            },
-            /does not support compare/u
-          );
-          const withoutLoc = { ...nanodaChecker() };
-          Object.defineProperty(withoutLoc, "tcbLoc", {
-            value: undefined,
-            enumerable: true,
-          });
-          yield* expectInvalid(
-            { checkers: [withoutLoc, conLecheChecker()] },
-            /Positive integer tcbLoc/u
-          );
-          yield* expectInvalid(
-            { checkers: [nanodaChecker(stubs.accept, 0), conLecheChecker()] },
-            /Positive integer tcbLoc/u
-          );
-          assert.strictEqual(rec.length, 0);
-        })
+            /con-leche or con-ron/u,
+          ],
+          [
+            { checkers: [nan(), wasm], compareArtifact: validE },
+            /con-leche or con-ron/u,
+          ],
+          [
+            { checkers: [nanCmp, con()], compareArtifact: validE },
+            /does not support compare/u,
+          ],
+          [{ checkers: [noLoc, con()] }, /Positive integer tcbLoc/u],
+          [
+            { checkers: [nan(stub("accept"), 0), con()] },
+            /Positive integer tcbLoc/u,
+          ],
+        ] as const)
+          yield* rej(ov, IV, re, OK_REQ, rec);
+        eq(rec.length, 0);
+      })
     );
   });
+});
+
+describe("nanoda quorum export validation", () => {
+  const expW = (flags: ReadonlyArray<string>, decls: ReadonlyArray<string>) => {
+    const r = spawnSync(
+      "lake",
+      ["env", "leanexport", ...flags, "Init", "--", ...decls],
+      { cwd: LEAN_DIR, env: leanEnv, encoding: "utf8" }
+    );
+    eq(r.status, 0, r.error?.message ?? r.stderr);
+    return r.stdout;
+  };
+  const exp = (...decls: ReadonlyArray<string>) => expW([], decls);
+  const bind = (payload: string) => ({
+    payload,
+    expectedDigest: C.sha256Digest(payload),
+  });
+  const required = [
+    { kernelId: "a", kernelFamily: "nanoda", toolchain: "lean" },
+    { kernelId: "b", kernelFamily: "con-ron", toolchain: "lean" },
+  ];
+  const mkReps = (digest: string) => {
+    const a = {
+      kernelId: "a",
+      verdict: "accept",
+      digest,
+      axioms: ["propext"],
+    } as const;
+    return { a, b: { ...a, kernelId: "b" } };
+  };
+  let payload = "";
+  let artifact: Q.LeanExportArtifact;
+  beforeAll(() => {
+    payload = exp("propext");
+    artifact = bind(payload);
+  });
+  const evalQ = (...reports: ReadonlyArray<typeof Q.NanodaReport.Type>) =>
+    Q.evaluateNanodaQuorum({ artifact, required, reports });
+
+  it("pins strict nanoda JSON and accepts unanimous replay and --export-mdata", () => {
+    assert.deepStrictEqual(
+      Schema.decodeSync(Schema.fromJsonString(Q.NanodaAxiomConfig))(
+        Q.formatNanodaAxiomConfig()
+      ),
+      {
+        permitted_axioms: ["propext", "Classical.choice", "Quot.sound"],
+        unpermitted_axiom_hard_error: true,
+      }
+    );
+    assert.isTrue(Q.validateLeanExportArtifact(artifact));
+    assert.isTrue(
+      Q.validateLeanExportArtifact(
+        bind(
+          exp(
+            "id",
+            "id_eq",
+            "Classical.choice",
+            "Quot.sound",
+            "Prod.fst",
+            "Nat.zero_add",
+            "Nat.lt_irrefl"
+          )
+        )
+      )
+    );
+    assert.isTrue(
+      Q.validateLeanExportArtifact(
+        bind(expW(["--export-mdata"], ["Nat.lt_irrefl"]))
+      )
+    );
+    const { a, b } = mkReps(artifact.expectedDigest);
+    eq(evalQ(a, b), "Proven");
+    eq(
+      Q.evaluateNanodaQuorum({
+        artifact,
+        required: Arr.map(required, (k) => ({ ...k, kernelFamily: "same" })),
+        reports: [a, b],
+      }),
+      "Inconclusive"
+    );
+  });
+
+  it("rejects prohibited axioms, structural corruption, and forged declarations", () => {
+    const { a, b } = mkReps(artifact.expectedDigest);
+    for (const name of ["Lean.ofReduceBool", "sorryAx", "Custom"]) {
+      eq(evalQ(a, { ...b, axioms: [name] }), "Rejected");
+      assert.isFalse(
+        Q.validateLeanExportArtifact(
+          bind(Str.replace(payload, '"propext"', `"${name}"`))
+        )
+      );
+    }
+    assert.isFalse(
+      Q.validateLeanExportArtifact(
+        bind(
+          Str.replace(
+            Str.replace(
+              payload,
+              '{"in":22,"str":{"pre":0,"str":"propext"}}',
+              '{"in":22,"str":{"pre":0,"str":"Lean"}}\n{"in":23,"str":{"pre":22,"str":"ofReduceBool"}}'
+            ),
+            '"name":22',
+            '"name":23'
+          )
+        )
+      )
+    );
+    assert.isFalse(Q.validateLeanExportArtifact(bind(exp("sorryAx"))));
+    const quot = exp("Quot.sound");
+    const brokenList: ReadonlyArray<readonly [string, string]> = [
+      [Str.slice(payload, 0, -2), payload],
+      [`${Str.slice(payload, 0, -3)}\n`, payload],
+      [
+        `${Str.slice(payload, 0, -1)}\n{"thm":{"all":[22],"levelParams":[],"name":22,"type":89,"value":89}}\n`,
+        payload,
+      ],
+      [Str.replace(payload, /\{"axiom".*\n$/u, ""), payload],
+      [
+        Str.replace(
+          quot,
+          /("kind":"type","levelParams":\[\d+\],"name":\d+,"type":)\d+/u,
+          "$10"
+        ),
+        quot,
+      ],
+      ...Arr.map(
+        [
+          '"bvar":1 ;; "bvar":900',
+          "lean4export ;; other",
+          "3.1.0 ;; 9.0.0",
+          '"ie":0 ;; "ie":1',
+          '"pre":0 ;; "pre":999',
+          '"type":89 ;; "type":900',
+          '"name":22 ;; "name":-1',
+          '"body":0 ;; "body":999',
+          '"ctor":4 ;; "ctor":9',
+          '"sort":0 ;; "sort":0,"sort":0',
+          '"sort":0 ;; "sort":0,"unknown":0',
+          '"str":"Iff" ;; "str":""',
+          '{"axiom":{"isUnsafe":false,"levelParams":[],"name":22,"type":89}} ;; {"bvar":0,"ie":90}\n{"forallE":{"binderInfo":"default","body":90,"name":2,"type":0},"ie":91}\n{"axiom":{"isUnsafe":false,"levelParams":[],"name":22,"type":91}}',
+          '"numFields":2 ;; "numFields":0',
+          '"k":true ;; "k":false',
+        ],
+        (r) => {
+          const p = Str.split(" ;; ")(r);
+          return [Str.replace(payload, p[0], p[1] ?? ""), payload] as const;
+        }
+      ),
+    ];
+    for (const [bad, orig] of brokenList) {
+      assert.notStrictEqual(bad, orig);
+      const br = bind(bad);
+      assert.isFalse(Q.validateLeanExportArtifact(br), Str.slice(bad, -140));
+      eq(
+        Q.evaluateNanodaQuorum({
+          artifact: br,
+          required,
+          reports: [
+            { ...a, digest: br.expectedDigest },
+            { ...b, digest: br.expectedDigest },
+          ],
+        }),
+        "Rejected"
+      );
+    }
+    assert.isFalse(
+      Q.validateLeanExportArtifact({
+        ...artifact,
+        payload: Str.replace(payload, '"Iff"', '"Diff"'),
+      })
+    );
+    eq(evalQ(a, { ...b, digest: C.sha256Digest("") }), "Rejected");
+  });
+
+  it("checks strVal, letE, proj, and quorum error semantics", () => {
+    const hdr =
+      '{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":"611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9","version":"4.36.0"}}}\n{"in":1,"str":{"pre":0,"str":"s"}}\n';
+    const d = (mid: string, v: number) =>
+      `${hdr}${mid}{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe","type":0,"value":${String(v)}}}\n`;
+    const s0 = '{"ie":0,"sort":0}\n';
+    for (const [ok, raw] of [
+      [true, d(`${s0}{"ie":1,"strVal":""}\n`, 1)],
+      [
+        true,
+        d(
+          `${s0}{"bvar":0,"ie":1}\n{"ie":2,"letE":{"body":1,"name":1,"nondep":false,"type":0,"value":0}}\n`,
+          2
+        ),
+      ],
+      [true, d(`${s0}{"ie":1,"proj":{"idx":0,"struct":0,"typeName":1}}\n`, 1)],
+      [false, d(`${s0}{"ie":1,"natVal":"01"}\n`, 1)],
+      [
+        false,
+        d(
+          `${s0}{"bvar":1,"ie":1}\n{"ie":2,"letE":{"body":1,"name":1,"nondep":false,"type":0,"value":0}}\n`,
+          2
+        ),
+      ],
+      [
+        false,
+        d(
+          `{"in":2,"str":{"pre":0,"str":"Missing"}}\n${s0}{"ie":1,"proj":{"idx":0,"struct":0,"typeName":2}}\n`,
+          1
+        ),
+      ],
+    ] as const)
+      strictEqual(Q.validateLeanExportArtifact(bind(raw)), ok);
+    const { a, b } = mkReps(artifact.expectedDigest);
+    for (const [rs, want] of [
+      [[{ ...a, verdict: "reject" }], "Rejected"],
+      [[a, { ...b, verdict: "reject" }], "Disagreement"],
+      [[a], "Inconclusive"],
+      [[a, b, { ...b, verdict: "timeout" }], "Inconclusive"],
+      [[a, { ...b, verdict: "error" }], "Inconclusive"],
+    ] as const)
+      strictEqual(evalQ(...rs), want);
+  });
+
+  it.effect(
+    "invalidates failed acquisition, drops unavailable warm instances, and handles defects",
+    () =>
+      Effect.gen(function* () {
+        const events: string[] = [];
+        let n = 0;
+        const replay = yield* Q.makeWasmKernelReplayPool(
+          Effect.gen(function* () {
+            const id = ++n;
+            if (id === 1) return yield* Q.CheckerUnavailable.make({});
+            let warm = false;
+            return {
+              replay: () =>
+                Effect.gen(function* () {
+                  events.push(`run ${id}`);
+                  if (warm) return yield* Q.CheckerUnavailable.make({});
+                  warm = true;
+                  return "accept" as const;
+                }),
+              drop: Effect.sync(() => {
+                events.push(`drop ${id}`);
+              }),
+            };
+          })
+        );
+        eq(yield* replay(bind("")), "reject");
+        eq(n, 0);
+        eq((yield* Effect.flip(replay(artifact)))._tag, "CheckerUnavailable");
+        eq(yield* replay(artifact), "accept");
+        eq((yield* Effect.flip(replay(artifact)))._tag, "CheckerUnavailable");
+        assert.deepStrictEqual(events, ["run 2", "run 2", "drop 2"]);
+        eq(yield* replay(artifact), "accept");
+        eq(n, 3);
+        let da = 0;
+        const dp = yield* Q.makeWasmKernelReplayPool(
+          Effect.gen(function* () {
+            if (++da === 1) return yield* Effect.die("boom");
+            return {
+              replay: () => Effect.succeed("accept" as const),
+              drop: Effect.void,
+            };
+          })
+        );
+        eq((yield* Effect.exit(dp(artifact)))._tag, "Failure");
+        eq(yield* dp(artifact), "accept");
+        eq(da, 2);
+      })
+  );
 });
