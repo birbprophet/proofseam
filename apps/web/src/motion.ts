@@ -65,7 +65,7 @@ export const bindRowFeedback = ({
   root.addEventListener("click", (e) => {
     if (
       e.target instanceof Element &&
-      e.target.closest(".grid.test, #ticks button") !== null
+      e.target.closest("#rows button, #ticks button") !== null
     ) {
       requestAnimationFrame(() =>
         nudge({

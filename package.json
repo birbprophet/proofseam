@@ -108,15 +108,6 @@
         ]
       ]
     },
-    "exempt": {
-      "repository-structure": {
-        "files": [
-          "apps/web/src/base.css",
-          "apps/web/src/landscape.css"
-        ],
-        "reason": "The lake illustration, draggable split, type specimen and terminal share responsive selectors and canvas overlay states. Retain the approved artwork in these two dedicated stylesheets."
-      }
-    },
     "versioning": {
       "buildStamp": {
         "files": [

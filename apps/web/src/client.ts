@@ -552,7 +552,7 @@ function print(s: string, cls = "") {
   screenBox.scrollTop = screenBox.scrollHeight;
 }
 const slider = $<HTMLInputElement>("#reveal"),
-  dock = $(".swipe");
+  dock = $("#swipe");
 let anim = 0;
 function inspect() {
   let old = ratio > 0.664;
@@ -631,7 +631,7 @@ function sync() {
     void build();
     echo();
     waves();
-    animate($("#case .lab"), 6, 240, 0.45);
+    animate($("#case section"), 6, 240, 0.45);
     animate($("#decision"), 5, 220, 0.5);
     animate($("#reason"), 4, 220, 0.5);
   } else if (ruleChanged) {
@@ -650,7 +650,7 @@ function refresh() {
   fixed = same || key === "limit2";
   $("#base b").textContent = base;
   $("#after").textContent = labels[key];
-  $("#after").style.color = fixed ? "var(--ice)" : "var(--sun)";
+  $("#after").style.color = fixed ? "var(--color-ice)" : "var(--color-sun)";
   $("#lean p").textContent = [
     "The table lets P and Q vary independently. Here, both a b computes a && b, so the two sides always agree. Lean accepts either implication.",
     "The slider tests possible outputs. The actual function never returns 8, so Lean accepts all three bounds.",
@@ -714,11 +714,14 @@ function run(s: string) {
     log.replaceChildren();
     return;
   }
-  print("❯ " + (s === cmd ? full : s), "command");
+  print("❯ " + (s === cmd ? full : s), "text-chalk mt-3.5 first:mt-0");
   let r = records[key],
     v = decode(r.stdout);
   if (s === cmd || s === full) {
-    print(v.verdict + " · exit " + r.code, r.code !== 0 ? "warn" : "tag");
+    print(
+      v.verdict + " · exit " + r.code,
+      r.code !== 0 ? "text-sun" : "text-mint"
+    );
     print(
       "rule   " +
         original() +
@@ -726,7 +729,7 @@ function run(s: string) {
         labels[key] +
         "\n" +
         (v.findings[0]?.detail || "No findings."),
-      "info"
+      "text-dim"
     );
   } else if (s === "json") print(pretty(r.stdout));
   else if (s === "cat head.lean" || s === "cat base.lean")
@@ -737,15 +740,15 @@ function run(s: string) {
     );
   else if (/^use (base|second|third)$/.test(s))
     choose(keys[chapter][["base", "second", "third"].indexOf(Str.slice(s, 4))]);
-  else print("Unknown replay command. Type help.", "warn");
+  else print("Unknown replay command. Type help.", "text-sun");
   screenBox.scrollTop = screenBox.scrollHeight;
 }
-$(".prompt").onsubmit = (e) => {
+$("#prompt").onsubmit = (e) => {
   e.preventDefault();
   run(line.value);
   line.focus({ preventScroll: true });
 };
-$(".suggest").onclick = (e) => {
+$("#suggest").onclick = (e) => {
   if (e.target instanceof HTMLButtonElement) run(e.target.textContent);
 };
 $("#clear").onclick = () => run("clear");
@@ -798,21 +801,21 @@ $("#download").onclick = () => {
   );
 };
 let copyVersion = 0;
-$(".copy").onclick = () => {
+$("#copy").onclick = () => {
   Effect.runFork(
     Effect.tryPromise(() => navigator.clipboard.writeText(promptText)).pipe(
       Effect.match({
         onSuccess: () => {
-          const copyBtn = $(".copy");
+          const copyBtn = $("#copy");
           copyBtn.classList.add("copied");
-          $(".copy span").textContent = "Prompt copied";
+          $("#copy span").textContent = "Prompt copied";
           const version = ++copyVersion;
           Effect.runFork(
             Effect.delay(
               Effect.sync(() => {
                 if (version === copyVersion) {
                   copyBtn.classList.remove("copied");
-                  $(".copy span").textContent = "Copy agent prompt";
+                  $("#copy span").textContent = "Copy agent prompt";
                 }
               }),
               1900
@@ -969,7 +972,7 @@ Effect.runFork(
         state,
         {
           onEmit: (msg) =>
-            scrollToView(msg.kind === "find" ? ".check" : "#case"),
+            scrollToView(msg.kind === "find" ? "#check" : "#case"),
         }
       );
       lab = root;

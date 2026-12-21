@@ -1,3 +1,173 @@
 @import "tailwindcss" source(none);
-@import "./base.css";
-@import "./landscape.css";
+@source "./site.ts";
+@source "./lab.ts";
+@source "./client.ts";
+@source "./ui.ts";
+@source "../generate.ts";
+
+@custom-variant hover (&:hover);
+
+@font-face {
+  font-family: Space;
+  font-weight: 400;
+  font-display: swap;
+  src: url(/face0.woff2);
+}
+@font-face {
+  font-family: Plex;
+  font-weight: 400;
+  font-display: swap;
+  src: url(/face1.woff2);
+}
+@font-face {
+  font-family: Space;
+  font-weight: 600;
+  font-display: swap;
+  src: url(/face2.woff2);
+}
+
+@theme {
+  --breakpoint-wide: 851px;
+  --breakpoint-phone: 601px;
+  --breakpoint-tiny: 381px;
+  --breakpoint-mini: 366px;
+
+  --font-space: Space, sans-serif;
+  --font-plex: Plex, monospace;
+
+  --color-night: #070d1b;
+  --color-paper: #f2f6ff;
+  --color-dim: #b1c3dc;
+  --color-ice: #99caff;
+  --color-sun: #ffaf80;
+  --color-line: #a6caff30;
+  --color-pick: #335f91;
+  --color-mist: #deebff;
+  --color-frost: #dfedff;
+  --color-glow: #ecf4ff;
+  --color-scrim: #040b1ee8;
+  --color-pearl: #f6f7fb;
+  --color-coal: #0c1427;
+  --color-beacon: #83c0ff;
+  --color-row-hover: #0e1c34;
+  --color-row-on: #132441;
+  --color-ridge: #35496a;
+  --color-crest: #5b7ca6;
+  --color-dusk: #10203a;
+  --color-ember: #30212a;
+  --color-lift: #243557;
+  --color-ice-wash: #84baff10;
+  --color-sun-wash: #ffaf8010;
+  --color-abyss: #030713;
+  --color-seam: #263959;
+  --color-deck: #101c31;
+  --color-haze: #b1c6e3;
+  --color-scroll: #375175;
+  --color-chalk: #eeeefa;
+  --color-mint: #94eed3;
+  --color-glint: #83ceff44;
+  --color-slate: #8198b9;
+  --color-ink: #030817;
+  --color-pale: #c5dfff;
+  --color-cloud: #cbdcf5;
+  --color-snow: #e9f2ff;
+  --color-navy: #173968;
+  --color-jade: #b9f5de;
+  --color-pine: #052019;
+  --color-fog: #adc4e8;
+  --color-pool: #09162b;
+  --color-steel: #7793b5;
+  --color-veil: #020715bb;
+
+  --text-11: 11px;
+  --text-12: 12px;
+  --text-13: 13px;
+  --text-14: 14px;
+  --text-15: 15px;
+  --text-16: 16px;
+  --text-17: 17px;
+  --text-18: 18px;
+  --text-19: 19px;
+  --text-21: 21px;
+  --text-23: 23px;
+  --text-26: 26px;
+  --text-27: 27px;
+  --text-h1: clamp(40px, 5.7vw, 92px);
+  --text-h1-sm: clamp(33px, 9.1vw, 50px);
+  --text-h2: clamp(34px, 4.4vw, 66px);
+  --text-lab: clamp(32px, 3.2vw, 46px);
+  --text-check: clamp(30px, 3.6vw, 51px);
+  --text-lede: clamp(16px, 1.45vw, 22px);
+  --text-verdict: clamp(21px, 2.2vw, 34px);
+  --text-choice: clamp(13px, 1.15vw, 16px);
+  --text-code: clamp(12px, 1.45vw, 16px);
+
+  --tracking-body: -0.015em;
+  --tracking-title: -0.067em;
+  --tracking-heading: -0.058em;
+  --tracking-brand: -0.06em;
+  --tracking-label: -0.03em;
+
+  --spacing-hero: clamp(650px, 67vw, 980px);
+  --spacing-stroke: 1.5px;
+  --spacing-gutter: clamp(1.25rem, 4vw, 3rem);
+  --spacing-tabs: clamp(18px, 5vw, 75px);
+  --spacing-tide: clamp(90px, 10vw, 140px);
+  --spacing-dialog: min(88%, 600px);
+  --spacing-l3: 3em;
+  --spacing-l45: 4.5em;
+  --spacing-term: 15.4em;
+  --spacing-term-sm: 18.5em;
+
+  --container-rail: 70rem;
+  --container-lede: 32em;
+  --container-lede-sm: 22em;
+
+  --radius-tag: 3px;
+  --radius-control: 5px;
+
+  --shadow-knob: 0 3px 20px #0005;
+  --shadow-knob-lift: 0 6px 26px #0007;
+  --shadow-shell: 0 14px 48px #0002;
+  --shadow-copy: 0 8px 24px #0004;
+  --shadow-copied: 0 6px 22px #94eed330;
+
+  --text-shadow-lede: 0 1px 5px #050d23;
+
+  --background-image-lake: radial-gradient(
+    circle at 50% 56%,
+    #1d428a 0%,
+    #0d1d42 36%,
+    #070d1b 78%
+  );
+  --background-image-lake-veil: linear-gradient(
+    #060c1bd9,
+    rgba(6, 12, 27, 0.7) 23%,
+    transparent 46%,
+    transparent 72%,
+    #070d1bde 88%,
+    #070d1b
+  );
+  --background-image-beam: linear-gradient(
+    transparent,
+    #f1f6ff 24%,
+    #fff 85%,
+    transparent
+  );
+
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --animate-surface-in: surface-in 210ms cubic-bezier(0.22, 1, 0.36, 1);
+
+  @keyframes surface-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+}
