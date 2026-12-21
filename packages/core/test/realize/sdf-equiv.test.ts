@@ -5,6 +5,7 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "@effect/vitest";
+import { makeTape } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 
@@ -33,26 +34,20 @@ const U64_EDGES: ReadonlyArray<bigint> = [
   U64_MAX,
 ];
 
-const nextRng = (s: { v: bigint }): bigint => {
-  let x = s.v;
-  x ^= (x << 13n) & U64_MAX;
-  x ^= x >> 7n;
-  x ^= (x << 17n) & U64_MAX;
-  s.v = x;
-  return x;
-};
+const tapeU64 = (t: ReturnType<typeof makeTape>): bigint =>
+  ((BigInt(t.next() >>> 0) << 32n) | BigInt(t.next() >>> 0)) & U64_MAX;
 
-const rngI = (s: { v: bigint }, full: boolean): bigint => {
-  const u = nextRng(s);
+const rngI = (t: ReturnType<typeof makeTape>, full: boolean): bigint => {
+  const u = tapeU64(t);
   if (!full) return (u % 2_000_001n) - 1_000_000n;
   return u >= 1n << 63n ? u - (1n << 64n) : u;
 };
 
-const rngU = (s: { v: bigint }, full: boolean): bigint =>
-  full ? nextRng(s) : nextRng(s) % 1_000_000n;
+const rngU = (t: ReturnType<typeof makeTape>, full: boolean): bigint =>
+  full ? tapeU64(t) : tapeU64(t) % 1_000_000n;
 
 const buildSdfVectors = (): ReadonlyArray<string> => {
-  const rng = { v: 0x9e37_79b9_7f4a_7c15n };
+  const tape = makeTape({ seed: 0x9e37_79b9 });
   const out: Array<string> = [
     "nsq 2479700524 2479700524 2479700524",
     "nsq 2479700525 2479700525 2479700525",
@@ -92,14 +87,14 @@ const buildSdfVectors = (): ReadonlyArray<string> => {
   }
   for (let i = 0; i < 20; i += 1) {
     const f = i % 2 === 1;
-    const a = rngI(rng, f);
-    const b = rngI(rng, f);
-    const c = rngI(rng, f);
-    const d = rngI(rng, f);
-    const e = rngI(rng, f);
-    const g = rngI(rng, f);
-    const h = rngI(rng, f);
-    const r = rngU(rng, f);
+    const a = rngI(tape, f);
+    const b = rngI(tape, f);
+    const c = rngI(tape, f);
+    const d = rngI(tape, f);
+    const e = rngI(tape, f);
+    const g = rngI(tape, f);
+    const h = rngI(tape, f);
+    const r = rngU(tape, f);
     out.push(
       `abs ${String(a)}`,
       `neg ${String(a)} ${String(b)} ${String(c)}`,
@@ -183,8 +178,8 @@ const leanEval = (vectors: ReadonlyArray<string>): string => {
   );
 };
 
-describe("SDF Rust-Lean mechanical equivalence", () => {
-  it("matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and PRNG vectors", () => {
+describe("SDF Rust-Lean mechanical differential MBT", () => {
+  it("matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors", () => {
     const vectors = buildSdfVectors();
     const rustOut = Str.split("\n")(
       Str.trim(

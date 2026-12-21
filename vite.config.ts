@@ -23,6 +23,7 @@ const fsModuleCachePath = process.env.VITEST_FS_MODULE_CACHE_PATH;
 export default defineConfig({
   resolve: { tsconfigPaths: true },
   test: {
+    passWithNoTests: true,
     forceRerunTriggers: [
       "package.json",
       "bun.lock",
