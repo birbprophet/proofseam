@@ -453,18 +453,20 @@ const reviveTag = (o: Record<string, unknown>): Option.Option<unknown> => {
     return Option.some(bitsToFloat(raw, false));
   return Option.none();
 };
-const revive = (v: unknown): unknown => {
-  if (Arr.isArray(v)) return Arr.map(v, (x: unknown) => revive(x));
+export const reviveTraceJson = (v: unknown): unknown => {
+  if (Arr.isArray(v)) return Arr.map(v, (x: unknown) => reviveTraceJson(x));
   if (!isRec(v)) return v;
   const tagged = reviveTag(v);
   return Option.isSome(tagged)
     ? tagged.value
-    : Rec.fromEntries(Arr.map(Rec.keys(v), (k) => [k, revive(v[k])] as const));
+    : Rec.fromEntries(
+        Arr.map(Rec.keys(v), (k) => [k, reviveTraceJson(v[k])] as const)
+      );
 };
 export const decodeTraceJson = (text: string): Result.Result<unknown, string> =>
   Result.mapBoth(parseJson(text), {
     onFailure: (e) => e.message,
-    onSuccess: revive,
+    onSuccess: reviveTraceJson,
   });
 export const computeTraceDiffReceiptDigest = (
   r: TraceDiffReceiptBody | TraceDiffReceipt
