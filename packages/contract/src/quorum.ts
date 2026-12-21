@@ -1,12 +1,8 @@
 import * as Arr from "effect/Array";
 import { dual } from "effect/Function";
-import * as Option from "effect/Option";
 import * as S from "effect/Schema";
-import * as Str from "effect/String";
 
-import { Sha256Digest, sha256Digest } from "./merkle.ts";
-import { WellFormedString, WellFormedText } from "./text.ts";
-import { lengthFrame } from "./transcript.ts";
+import { Sha256Digest, WellFormedString } from "./text.ts";
 
 const Nat = S.Int.check(S.isGreaterThanOrEqualTo(0));
 
@@ -17,10 +13,7 @@ export const QuorumCheckerVerdict = S.Literals([
   "error",
 ]);
 export type QuorumCheckerVerdict = typeof QuorumCheckerVerdict.Type;
-
 export const QuorumLayerVerdict = S.Literals(["passed", "failed", "missing"]);
-export type QuorumLayerVerdict = typeof QuorumLayerVerdict.Type;
-
 export const QuorumOutcome = S.Literals([
   "proven",
   "rejected",
@@ -28,7 +21,6 @@ export const QuorumOutcome = S.Literals([
   "inconclusive",
 ]);
 export type QuorumOutcome = typeof QuorumOutcome.Type;
-
 export const QuorumCheckerResult = S.Struct({
   kernelId: WellFormedString,
   verdict: QuorumCheckerVerdict,
@@ -40,13 +32,11 @@ const hasResult = (
   kernelId: string,
   verdict: QuorumCheckerVerdict
 ) => Arr.some(results, (r) => r.kernelId === kernelId && r.verdict === verdict);
-
 const hasVote = (
   required: ReadonlyArray<string>,
   results: ReadonlyArray<QuorumCheckerResult>,
   verdict: QuorumCheckerVerdict
 ) => Arr.some(required, (c) => hasResult(results, c, verdict));
-
 type Results = ReadonlyArray<QuorumCheckerResult>;
 type Required = ReadonlyArray<string>;
 
@@ -82,21 +72,17 @@ export const QuorumKernelSpec = S.Struct({
   toolchain: WellFormedString,
 });
 export type QuorumKernelSpec = typeof QuorumKernelSpec.Type;
-
 export const QuorumPolicy = S.Struct({
   allowedKernels: S.Array(QuorumKernelSpec),
   minDistinctKernels: Nat,
 });
 export type QuorumPolicy = typeof QuorumPolicy.Type;
-
 export const QuorumLayerChecks = S.Struct({
   primary: QuorumLayerVerdict,
   vacuity: QuorumLayerVerdict,
   mutantScore: S.NullOr(Nat),
   mutantFloor: Nat,
 });
-export type QuorumLayerChecks = typeof QuorumLayerChecks.Type;
-
 export const KernelAttestation = S.Struct({
   kernelId: WellFormedString,
   verdict: QuorumCheckerVerdict,
@@ -104,7 +90,6 @@ export const KernelAttestation = S.Struct({
   toolchain: WellFormedString,
 });
 export type KernelAttestation = typeof KernelAttestation.Type;
-
 export const KernelQuorumInput = S.Struct({
   specHash: Sha256Digest,
   policy: QuorumPolicy,
@@ -112,19 +97,12 @@ export const KernelQuorumInput = S.Struct({
   attestations: S.Array(KernelAttestation),
 });
 export type KernelQuorumInput = typeof KernelQuorumInput.Type;
-
 export const decodeKernelQuorumInput = (input: unknown) =>
   S.decodeUnknownResult(KernelQuorumInput)(input, {
     onExcessProperty: "error",
   });
 
-const layerBPassed = (l: QuorumLayerChecks) =>
-  l.vacuity === "passed" &&
-  l.mutantScore !== null &&
-  l.mutantFloor <= l.mutantScore;
-
 const distinct = (xs: ReadonlyArray<string>) => new Set(xs).size;
-
 const isIndependent = (specs: ReadonlyArray<QuorumKernelSpec>) =>
   distinct(Arr.map(specs, (s) => s.kernelId)) === specs.length &&
   Arr.some(specs, (a) =>
@@ -133,31 +111,6 @@ const isIndependent = (specs: ReadonlyArray<QuorumKernelSpec>) =>
       (b) => a.kernelId !== b.kernelId && a.kernelFamily !== b.kernelFamily
     )
   );
-
-export const threeLayerVerdict: {
-  (
-    specs: ReadonlyArray<QuorumKernelSpec>,
-    results: Results
-  ): (layers: QuorumLayerChecks) => QuorumOutcome;
-  (
-    layers: QuorumLayerChecks,
-    specs: ReadonlyArray<QuorumKernelSpec>,
-    results: Results
-  ): QuorumOutcome;
-} = dual(
-  3,
-  (
-    layers: QuorumLayerChecks,
-    specs: ReadonlyArray<QuorumKernelSpec>,
-    results: Results
-  ): QuorumOutcome =>
-    layers.primary === "passed" && layerBPassed(layers) && isIndependent(specs)
-      ? evalQuorum(
-          Arr.map(specs, (s) => s.kernelId),
-          results
-        )
-      : "inconclusive"
-);
 
 const CHECKS = [
   "primary-layer",
@@ -170,23 +123,8 @@ const CHECKS = [
   "toolchain-pin",
   "unanimous-accept",
 ] as const;
-export const QUORUM_CHECKS = CHECKS;
-export const QuorumCheckId = S.Literals(CHECKS);
-export type QuorumCheckId = typeof QuorumCheckId.Type;
-
-export const QuorumCheckResult = S.Struct({
-  check: QuorumCheckId,
-  passed: S.Boolean,
-  reason: S.String,
-});
-export type QuorumCheckResult = typeof QuorumCheckResult.Type;
-
-export const QuorumRefusal = S.Struct({
-  check: QuorumCheckId,
-  reason: S.String,
-});
-export type QuorumRefusal = typeof QuorumRefusal.Type;
-
+type CheckId = (typeof CHECKS)[number];
+const QuorumRefusal = S.Struct({ check: S.Literals(CHECKS), reason: S.String });
 export const QuorumVerdict = S.Struct({
   verdict: QuorumOutcome,
   accepted: S.Boolean,
@@ -202,16 +140,13 @@ export const QuorumVerdict = S.Struct({
 export type QuorumVerdict = typeof QuorumVerdict.Type;
 
 const listed = (xs: ReadonlyArray<string>) => Arr.join(Arr.dedupe(xs), ",");
-
 const offenders = (
   label: string,
   xs: ReadonlyArray<string>
 ): string | undefined =>
   xs.length === 0 ? undefined : `${label} ${listed(xs)}`;
-
 const specFor = (p: QuorumPolicy, kernelId: string) =>
   Arr.findFirst(p.allowedKernels, (k) => k.kernelId === kernelId);
-
 const ids = (xs: ReadonlyArray<{ readonly kernelId: string }>) =>
   Arr.map(xs, (x) => x.kernelId);
 
@@ -271,11 +206,9 @@ const failures = {
     const outcome = evalQuorum(ids(q.policy.allowedKernels), q.attestations);
     return outcome === "proven" ? undefined : `quorum ${outcome}`;
   },
-} satisfies Record<QuorumCheckId, (q: KernelQuorumInput) => string | undefined>;
+} satisfies Record<CheckId, (q: KernelQuorumInput) => string | undefined>;
 
-export const evaluateQuorumChecks = (
-  input: KernelQuorumInput
-): ReadonlyArray<QuorumCheckResult> =>
+const quorumChecks = (input: KernelQuorumInput) =>
   Arr.map(CHECKS, (check) => {
     const reason = failures[check](input);
     return reason === undefined
@@ -286,9 +219,8 @@ export const evaluateQuorumChecks = (
 export const evaluateKernelQuorum = (
   input: KernelQuorumInput
 ): QuorumVerdict => {
-  const refusals = Arr.map(
-    Arr.filter(evaluateQuorumChecks(input), (c) => !c.passed),
-    (c) => ({ check: c.check, reason: c.reason })
+  const refusals = Arr.flatMap(quorumChecks(input), (c) =>
+    c.passed ? [] : [{ check: c.check, reason: c.reason }]
   );
   const gated = Arr.some(refusals, (r) => r.check !== "unanimous-accept");
   return {
@@ -299,49 +231,3 @@ export const evaluateKernelQuorum = (
     refusals,
   };
 };
-
-const codePointOrder = (a: string, b: string): number => {
-  let i = 0;
-  let j = 0;
-  while (i < a.length && j < b.length) {
-    const ca = Option.getOrElse(Str.codePointAt(i)(a), () => 0);
-    const cb = Option.getOrElse(Str.codePointAt(j)(b), () => 0);
-    if (ca !== cb) return ca - cb;
-    i += ca > 0xffff ? 2 : 1;
-    j += cb > 0xffff ? 2 : 1;
-  }
-  return a.length - i - (b.length - j);
-};
-
-export const QuorumReceipt = S.Struct({
-  moduleHash: WellFormedText,
-  axiomSet: S.Array(WellFormedText),
-  sortedCheckerDigests: S.Array(WellFormedText),
-  verdict: QuorumOutcome,
-}).check(
-  S.makeFilter(
-    (r) =>
-      Arr.every(
-        r.sortedCheckerDigests,
-        (d, i) =>
-          i === 0 || codePointOrder(r.sortedCheckerDigests[i - 1] ?? "", d) <= 0
-      ) || "checker digests unsorted"
-  )
-);
-export type QuorumReceipt = typeof QuorumReceipt.Type;
-
-const pack = (xs: ReadonlyArray<string>): string =>
-  Arr.reduceRight(xs, lengthFrame("nil", ""), (rest, s) =>
-    lengthFrame("cons", lengthFrame(s, rest))
-  );
-
-export const encodeQuorumReceipt = (r: QuorumReceipt): string =>
-  pack([
-    r.moduleHash,
-    pack(r.axiomSet),
-    pack(r.sortedCheckerDigests),
-    r.verdict,
-  ]);
-
-export const quorumReceiptDigest = (r: QuorumReceipt): Sha256Digest =>
-  sha256Digest(encodeQuorumReceipt(r));
