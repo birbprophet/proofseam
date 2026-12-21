@@ -1,8 +1,6 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { assert, describe, it } from "@effect/vitest";
 import * as W from "@proofseam/core/witness";
@@ -10,122 +8,155 @@ import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
-import * as Schema from "effect/Schema";
+import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import * as T from "./helpers.ts";
+import {
+  H,
+  LEAN_DIR,
+  LR_DECOYS,
+  TC,
+  dirSnap,
+  sp,
+  sum,
+  toolchainBin,
+} from "./helpers.ts";
 
-const LEAN = fileURLToPath(new URL("../../../../lean", import.meta.url));
-function eq<X>(a: X, b: X, m?: string): void;
-function eq(a: boolean): void;
-function eq(a: unknown, b?: unknown, m?: string) {
-  assert.strictEqual(a, b ?? true, m);
-}
-const fw = <A, X>(x: Exit.Exit<A, X>, m: string) =>
-  Exit.isFailure(x) && Str.includes(m)(String(x));
-const run = (b: string, h: string, d?: string, prTitle?: string) =>
-  W.diffLeanSpecs({ baseSource: b, headSource: h, projectDir: d, prTitle });
-const leanBin = () => T.toolchainBin("lean");
-const mkP = (tmp: string, n: string, tc: string, cfgVal?: string) => {
-  const d = join(tmp, n);
+const {
+  diff,
+  diffPaths: dP,
+  eq,
+  finding: fd,
+  fw,
+  rows,
+  wf,
+  withTempDir: td,
+  writeLakeProject: wL,
+  writeTree: wt,
+} = H;
+const mkP = (t: string, n: string, tc: string, cfg?: string) => {
+  const d = join(t, n);
   fs.mkdirSync(join(d, ".git"), { recursive: true });
-  fs.writeFileSync(join(d, "lakefile.toml"), 'name = "P"\n');
-  fs.writeFileSync(join(d, "lean-toolchain"), `${tc}\n`);
-  if (cfgVal) fs.writeFileSync(join(d, ".git/config"), cfgVal);
+  wf(join(d, "lakefile.toml"), 'name = "P"\n');
+  wf(join(d, "lean-toolchain"), `${tc}\n`);
+  if (cfg) wf(join(d, ".git/config"), cfg);
   return d;
 };
-const LR_DECOYS = [
-  `def s:=r#"a "\nrequire esc from "../e"\n""#`,
-  `def s6 : String := r#"\nrequire "scope" / "esc" from "../e"\n"#`,
-  `/- require "scope" / "esc" from "../e" -/`,
-  `def s := ""++r#"a "\nrequire esc from "../e"\n""#`,
-  `def q:='"'\ndef s := "\nrequire esc from "../e"\n"`,
-  `def q2 := 'a'=='"'\ndef s := "\nrequire esc from "../e"\n"`,
-  `def s := s!"{r#"a"b"#}\nrequire esc from "../e"\n"`,
-  `def s := f!"{r#"\nrequire esc from "../e"\n"#}"`,
-  `def x' := 1\nstructure Box where a : String; b : Char\ndef g : String :=\n  let _ : Box := { a := s!"{x'}'", b := '"' }\n  r#"}\nrequire esc from "../e"\n"#`,
-  `def «"» := r#"\nrequire esc from "../e"\n"#\ndef s := s!"{«}» r#"\nrequire esc from "../e"\n"#}"`,
-  `def cs : List Char := ['😀','"']\ndef t := "]"\ndef s := r#"\nrequire esc from "../e"\n"#\n'a'r#"a "\nrequire esc from "../e"\n""#\n'a''"'\ndef s2 := r#"\nrequire esc from "../e"\n"#`,
-  `def s := s!"{let _ := ('😀','}'); "}" ++ r#"\nrequire esc from "../e"\n"#}"\n'a's!"{r#"a "b"#}\nrequire esc from "../e"\n"\n"require" "esc" "from" "../e"\n"require" "s" "/" "a" "from" "../e"\nr#"require"# "esc" "from" "../e"\ndef x := f 0r#"a "\nrequire esc from "../e"\n""#\ndef x := f 0'"'\ndef s := "\nrequire esc from "../e"\n"\ndef x := f 0s!"{r#"a"b"#}\nrequire esc from "../e"\n"\ndef s := s!"{f 0'}'; "}" ++ r#"\nrequire esc from "../e"\n"#}"`,
-] as const;
+const snap = (d: string) => {
+  const b = join(d, "proofseam-baseline.json");
+  return `${fs.existsSync(b)}:${fs.existsSync(b) ? fs.readFileSync(b, "utf8") : ""}:${dirSnap(d)}`;
+};
+const cli = (d: string, xs: ReadonlyArray<string>) =>
+  W.runCli(["analyze", "--cwd", d, ...xs]);
+const cF = (d: string, a: string, m: string) =>
+  E.exit(cli(d, sp(a))).pipe(E.map((x) => fw(x, m)));
+const mF = (
+  d: string,
+  b: Record<string, unknown>,
+  x: Record<string, unknown>,
+  m: string
+) =>
+  E.exit(
+    W.runAnalyze(Object.assign({ cwd: d, ...b }, x) as W.RunAnalyzeInput)
+  ).pipe(E.map((e) => fw(e, m)));
+const bad = (x: Exit.Exit<unknown, unknown>, s: S.Top) =>
+  Exit.isFailure(x) && S.is(s)(Cause.squash(x.cause));
+const [aL, bT] = [
+  "theorem t : True := by sorry\n",
+  "export const now = () => Date.now();\n",
+];
+const c2 = { concurrency: 2 } as const;
 
 describe("@proofseam/core/witness sandbox & audit", () => {
-  it.live("blocks a weaker arithmetic bound in Lake", () =>
-    E.gen(function* () {
-      const bS = fs.readFileSync(join(LEAN, "proofseam/arith.lean"), "utf8");
-      const s0 = "saturatingAdd bound a b ≤ bound";
-      const lk = yield* run(bS, Str.replace(s0, `${s0} + 1`)(bS), LEAN);
-      eq(`${lk.mode}/${T.sum(lk)}`, "lake/SILENT_WEAKENING/true");
-    })
+  it.live(
+    "blocks weaker arithmetic bound and runs multi-file Lake DAG with read-only deps",
+    () =>
+      td("psw-s2a-", (dir) =>
+        E.gen(function* () {
+          const bS = fs.readFileSync(
+            join(LEAN_DIR, "proofseam/arith.lean"),
+            "utf8"
+          );
+          const s0 = "saturatingAdd bound a b ≤ bound";
+          const lk = yield* diff(
+            bS,
+            Str.replace(s0, `${s0} + 1`)(bS),
+            LEAN_DIR
+          );
+          eq(`${lk.mode}/${sum(lk)}`, "lake/SILENT_WEAKENING/true");
+          const [eD, bD, hD] = [join(dir, "e"), join(dir, "b"), join(dir, "h")];
+          const eF = join(eD, "ExtDep/Val.lean");
+          wf(eF, "namespace ExtDep\ndef base : Nat := 10\nend ExtDep\n");
+          execFileSync(toolchainBin("lean"), [
+            "-j",
+            "1",
+            "-R",
+            eD,
+            "-o",
+            join(eD, "ExtDep/Val.olean"),
+            eF,
+          ]);
+          const eN = fs.readdirSync(join(eD, "ExtDep")).length;
+          for (const [d, lim, unc] of [
+            [bD, 7, 1],
+            [hD, 1, 2],
+          ] as const)
+            wL(d, 'name = "demo"\n[[lean_lib]]\nname = "Demo"\n', [
+              ["Shared.lean", "namespace Demo\ndef pad : Nat := 2\nend Demo\n"],
+              [
+                "Core.lean",
+                `import ExtDep.Val\nimport Shared\nnamespace Demo\ndef lim : Nat := ExtDep.base + pad + ${lim}\ndef clamp (x : Nat) : Nat := max x lim\ndef uncovered (x : Nat) : Nat := x + ${unc}\nend Demo\n`,
+              ],
+              [
+                "Spec.lean",
+                "import Core\nnamespace Demo\ntheorem clamp_ge (x : Nat) : clamp x ≥ lim := by unfold clamp; omega\nend Demo\n",
+              ],
+            ]);
+          const r = yield* dP(`${bD}/`, `${hD}/`, hD, [eD]);
+          const [cl, uc, lm] = [
+            fd(r, "Demo.clamp_ge"),
+            fd(r, "Demo.uncovered"),
+            fd(r, "Demo.lim"),
+          ];
+          eq(
+            `${r.mode}/${sum(r)}/${cl?.kind}/${A.contains(cl?.unfoldedDeps ?? [], "Demo.lim")}/${uc?.kind}/${(uc?.coveringTheorems ?? []).length}/${A.contains(lm?.coveringTheorems ?? [], "Demo.clamp_ge")}`,
+            "lake/SILENT_WEAKENING/true/SILENT_WEAKENING/true/UNCOVERED_CHANGE/0/true"
+          );
+          eq(fs.readdirSync(join(eD, "ExtDep")).length, eN);
+        })
+      )
   );
-  it.live("runs multi-file Lake DAG with read-only external deps", () =>
-    T.F.withTempDir("psw-s2a-", (dir) =>
+
+  it.live("rejects untrusted toolchains and .git reads", () =>
+    td("psw-test-", (tmp) =>
       E.gen(function* () {
-        const [extD, bD, hD] = [join(dir, "e"), join(dir, "b"), join(dir, "h")];
-        for (const d of [join(extD, "ExtDep"), bD, hD])
-          fs.mkdirSync(d, { recursive: true });
-        const extF = join(extD, "ExtDep/Val.lean");
-        T.F.wf(extF, "namespace ExtDep\ndef base : Nat := 10\nend ExtDep\n");
-        const eo = join(extD, "ExtDep/Val.olean");
-        execFileSync(leanBin(), ["-j", "1", "-R", extD, "-o", eo, extF]);
-        const extN = fs.readdirSync(join(extD, "ExtDep")).length;
-        const wrP = (d: string, lim: number, unc: number) => {
-          const cfg = 'name = "demo"\n[[lean_lib]]\nname = "Demo"\n';
-          const sh = "namespace Demo\ndef pad : Nat := 2\nend Demo\n";
-          const core = `import ExtDep.Val\nimport Shared\nnamespace Demo\ndef lim : Nat := ExtDep.base + pad + ${String(lim)}\ndef clamp (x : Nat) : Nat := max x lim\ndef uncovered (x : Nat) : Nat := x + ${String(unc)}\nend Demo\n`;
-          const spec = `import Core\nnamespace Demo\ntheorem clamp_ge (x : Nat) : clamp x ≥ lim := by unfold clamp; omega\nend Demo\n`;
-          T.F.wf(join(d, "lakefile.toml"), cfg);
-          T.F.wf(join(d, "lean-toolchain"), T.TC_FILE);
-          T.F.wf(join(d, "Shared.lean"), sh);
-          T.F.wf(join(d, "Core.lean"), core);
-          T.F.wf(join(d, "Spec.lean"), spec);
-        };
-        wrP(bD, 7, 1);
-        wrP(hD, 1, 2);
-        const rep = yield* W.diffLeanSpecs({
-          basePath: `${bD}/`,
-          headPath: `${hD}/`,
-          projectDir: hD,
-          leanPaths: [extD],
-        });
-        const [cl, uc, lm] = [
-          T.F.finding(rep, "Demo.clamp_ge"),
-          T.F.finding(rep, "Demo.uncovered"),
-          T.F.finding(rep, "Demo.lim"),
+        const [badP, gp] = [
+          mkP(tmp, "bad", "evil/lean4:v0.0.1"),
+          mkP(tmp, "gp", TC, "SECRET_CANARY_999"),
         ];
-        eq(`${rep.mode}/${T.sum(rep)}`, "lake/SILENT_WEAKENING/true");
-        eq(
-          `${cl?.kind}/${A.contains(cl?.unfoldedDeps ?? [], "Demo.lim")}/${uc?.kind}/${(uc?.coveringTheorems ?? []).length}/${A.contains(lm?.coveringTheorems ?? [], "Demo.clamp_ge")}`,
-          "SILENT_WEAKENING/true/UNCOVERED_CHANGE/0/true"
+        const [e1, e2] = yield* E.all(
+          [
+            E.exit(diff("def a := 1\n", "def a := 2\n", badP)),
+            E.exit(
+              diff(
+                "def a := 1\n",
+                `def a : String := include_str "${join(gp, ".git/config")}"\n`,
+                gp
+              )
+            ),
+          ],
+          c2
         );
-        eq(fs.readdirSync(join(extD, "ExtDep")).length, extN);
-      })
-    )
-  );
-  it.live("rejects untrusted toolchains", () =>
-    T.F.withTempDir("psw-test-", (tmp) =>
-      E.gen(function* () {
-        const bad = mkP(tmp, "bad", "evil/lean4:v0.0.1");
-        const e1 = yield* E.exit(run("def a := 1\n", "def a := 2\n", bad));
-        eq(fw(e1, "Untrusted"));
-      })
-    )
-  );
-  it.live("rejects .git reads from elaborated sources", () =>
-    T.F.withTempDir("psw-test-", (tmp) =>
-      E.gen(function* () {
-        const gp = mkP(tmp, "gp", T.TC, "SECRET_CANARY_999");
-        const rg = `def a : String := include_str "${join(gp, ".git/config")}"\n`;
-        const e2 = yield* E.exit(run("def a := 1\n", rg, gp));
-        eq(
-          (Exit.isFailure(e2) || e2.value.blocking) &&
+        assert.isTrue(
+          fw(e1, "Untrusted") &&
+            (Exit.isFailure(e2) || e2.value.blocking) &&
             !Str.includes("SECRET_CANARY")(String(e2))
         );
       })
     )
   );
+
   it("preserves import edges after leading prelude", () => {
     assert.deepStrictEqual(
       W.parseImports(
@@ -138,267 +169,195 @@ describe("@proofseam/core/witness sandbox & audit", () => {
       ["Foo", "Bar"]
     );
     for (const x of LR_DECOYS) assert.deepStrictEqual(W.leanReqs(x), []);
-    const scoped = 'require "scope" / "esc" from "../e"';
-    assert.deepStrictEqual(W.leanReqs(scoped), ["../e"]);
+    assert.deepStrictEqual(W.leanReqs('require "scope" / "esc" from "../e"'), [
+      "../e",
+    ]);
   });
+
   it.live(
     "explains PROOFSEAM_* codes and enforces monotonic baseline CLI",
     () =>
-      E.gen(function* () {
-        const ex = yield* W.runCli(["explain", "PROOFSEAM_NONDETERMINISM"]);
-        const badEx = yield* E.exit(W.runCli(["explain", "BAD"]));
-        eq(
-          `${ex.exitCode}/${Str.includes("Before:")(ex.output)}/${Exit.isFailure(badEx)}`,
-          "0/true/true"
-        );
-        const dir = fs.mkdtempSync(join(tmpdir(), "psw-dx-"));
-        try {
-          const w = (f: string, s: string) => fs.writeFileSync(join(dir, f), s);
-          const c = (xs: ReadonlyArray<string>) =>
-            W.runCli(["analyze", "--cwd", dir, ...xs]);
-          w("a.lean", "theorem t : True := by sorry\n");
-          w("b.ts", "export const now = () => Date.now();\n");
-          const pv = yield* c(["--preview"]);
-          const bi = yield* c(["--baseline", "init"]);
-          eq(`${pv.exitCode}/${bi.exitCode}`, "0/0");
-          w("b.ts", "export const now = (t: number) => t;\n");
-          const bu = yield* c(["--baseline", "update"]);
-          const ca = yield* c([]);
-          eq(
-            Str.includes("1 resolved, 1 remaining")(bu.output) &&
-              ca.exitCode === 0
-          );
-          w("c.ts", "export const r = () => Math.random();\n");
-          eq((yield* c(["--baseline", "update"])).exitCode, 2);
-          eq((yield* c(["--baseline", "init"])).exitCode, 2);
-        } finally {
-          fs.rmSync(dir, { recursive: true, force: true });
-        }
-      })
-  );
-  it.live(
-    "rejects preview combined with baseline writes before filesystem access",
-    () =>
-      T.F.withTempDir("psw83-", (dir) =>
+      td("psw-dx-", (d) =>
         E.gen(function* () {
-          const snapOf = (d: string) => {
-            const b = join(d, "proofseam-baseline.json");
-            const body = fs.existsSync(b) ? fs.readFileSync(b, "utf8") : "";
-            const names = A.join(A.sort(Order.String)(fs.readdirSync(d)), ",");
-            return `${String(fs.existsSync(b))}:${body}:${names}`;
-          };
-          const w = (f: string, s: string) => fs.writeFileSync(join(dir, f), s);
-          const cli = (xs: ReadonlyArray<string>) =>
-            W.runCli(["analyze", "--cwd", dir, ...xs]);
-          w("a.lean", "theorem t : True := by sorry\n");
-          w("b.ts", "export const now = () => Date.now();\n");
-          const before = snapOf(dir);
-          const cliForms: ReadonlyArray<ReadonlyArray<string>> = [
-            ["--preview", "--baseline", "init"],
-            ["--baseline", "init", "--preview"],
-            ["--preview", "--baseline=update"],
-            ["--baseline=update", "--preview"],
-            ["--preview", "--baseline-init"],
-            ["--baseline-update", "--preview"],
-          ];
-          for (const xs of cliForms) {
-            const ex = yield* E.exit(cli(xs));
-            eq(fw(ex, "Mutually exclusive") && fw(ex, "--preview"));
-            eq(snapOf(dir), before);
-          }
-          type PreviewWrite = {
-            readonly cwd: string;
-            readonly preview: true;
-            readonly baselineMode: "init";
-          };
-          const noPreviewWrite: [PreviewWrite] extends [W.RunAnalyzeInput]
-            ? false
-            : true = true;
-          eq(noPreviewWrite, true);
-          const badLegacyIn: W.RunAnalyzeInput = { cwd: dir, preview: true };
-          Object.assign(badLegacyIn, { baselineMode: "init" });
-          const badLegacy = yield* E.exit(W.runAnalyze(badLegacyIn));
-          const badOperationIn: W.RunAnalyzeInput = {
-            cwd: dir,
-            operation: "init",
-          };
-          Object.assign(badOperationIn, { preview: true });
-          const badOperation = yield* E.exit(W.runAnalyze(badOperationIn));
-          const badPreviewOpIn: W.RunAnalyzeInput = {
-            cwd: dir,
-            operation: "preview",
-          };
-          Object.assign(badPreviewOpIn, { baselineMode: "update" });
-          const badPreviewOp = yield* E.exit(W.runAnalyze(badPreviewOpIn));
-          eq(
-            fw(badLegacy, "--preview") &&
-              fw(badOperation, "--preview") &&
-              fw(badPreviewOp, "--preview")
+          const [ex, bd] = yield* E.all(
+            [
+              W.runCli(["explain", "PROOFSEAM_NONDETERMINISM"]),
+              E.exit(W.runCli(["explain", "BAD"])),
+            ],
+            c2
           );
-          eq(snapOf(dir), before);
-          const missing = join(dir, "missing");
-          const missCli = yield* E.exit(
-            W.runCli([
-              "analyze",
-              "--cwd",
-              missing,
-              "--preview",
-              "--baseline",
-              "init",
-            ])
+          assert.strictEqual(
+            `${ex.exitCode}/${Str.includes("Before:")(ex.output)}/${Exit.isFailure(bd)}`,
+            "0/true/true"
           );
-          const missIn: W.RunAnalyzeInput = { cwd: missing, preview: true };
-          Object.assign(missIn, { baselineMode: "update" });
-          const missApi = yield* E.exit(W.runAnalyze(missIn));
-          eq(
-            fw(missCli, "Mutually exclusive") &&
-              fw(missApi, "Mutually exclusive") &&
-              !fs.existsSync(missing)
+          wt(d, [
+            ["a.lean", aL],
+            ["b.ts", bT],
+          ]);
+          assert.strictEqual(
+            `${(yield* cli(d, ["--preview"])).exitCode}/${(yield* cli(d, ["--baseline", "init"])).exitCode}`,
+            "0/0"
           );
-          const badModeIn: W.RunAnalyzeInput = { cwd: dir };
-          Object.assign(badModeIn, { baselineMode: "bogus" });
-          const badRuntimeMode = yield* E.exit(W.runAnalyze(badModeIn));
-          const badCliMode = yield* E.exit(cli(["--baseline", "bogus"]));
-          eq(
-            fw(badRuntimeMode, "Invalid baseline mode") &&
-              fw(badCliMode, "Invalid --baseline: bogus") &&
-              snapOf(dir) === before
+          wf(join(d, "b.ts"), "export const now = (t: number) => t;\n");
+          assert.isTrue(
+            Str.includes("1 resolved, 1 remaining")(
+              (yield* cli(d, ["--baseline", "update"])).output
+            ) && (yield* cli(d, [])).exitCode === 0
           );
-          const pvLegacy = yield* W.runAnalyze({ cwd: dir, preview: true });
-          const pvOperation = yield* W.runAnalyze({
-            cwd: dir,
-            operation: "preview",
-          });
-          const pvCli = yield* cli(["--preview"]);
-          eq(
-            `${String(pvLegacy.exitCode)}/${String(pvOperation.exitCode)}/${String(pvCli.exitCode)}`,
-            "0/0/0"
+          wf(join(d, "c.ts"), "export const r = () => Math.random();\n");
+          assert.strictEqual(
+            `${(yield* cli(d, ["--baseline", "update"])).exitCode}/${(yield* cli(d, ["--baseline", "init"])).exitCode}`,
+            "2/2"
           );
-          eq(snapOf(dir), before);
-          const init = yield* W.runAnalyze({ cwd: dir, operation: "init" });
-          eq(init.exitCode, 0);
-          const valid = snapOf(dir);
-          const badExistingCli = yield* E.exit(
-            cli(["--preview", "--baseline", "update"])
-          );
-          const badExistingIn: W.RunAnalyzeInput = {
-            cwd: dir,
-            preview: true,
-          };
-          Object.assign(badExistingIn, { baselineMode: "update" });
-          const badExistingApi = yield* E.exit(W.runAnalyze(badExistingIn));
-          eq(
-            fw(badExistingCli, "Mutually exclusive") &&
-              fw(badExistingApi, "Mutually exclusive") &&
-              snapOf(dir) === valid
-          );
-          const pvExisting = yield* cli(["--preview"]);
-          eq(pvExisting.exitCode === 0 && snapOf(dir) === valid);
-          w("b.ts", "export const now = (t: number) => t;\n");
-          const upd = yield* cli(["--baseline=update"]);
-          const chk = yield* W.runAnalyze({ cwd: dir, operation: "check" });
-          const legacy = yield* W.runAnalyze({ cwd: dir });
-          const initAgain = yield* cli(["--baseline", "init"]);
-          eq(
-            `${String(upd.exitCode)}/${String(chk.exitCode)}/${String(legacy.exitCode)}/${String(initAgain.exitCode)}`,
-            "0/0/0/2"
-          );
-          const mdir = fs.mkdtempSync(join(tmpdir(), "psw83bad-"));
-          try {
-            fs.writeFileSync(
-              join(mdir, "a.lean"),
-              "theorem t : True := by sorry\n"
-            );
-            fs.writeFileSync(
-              join(mdir, "proofseam-baseline.json"),
-              "malformed\n"
-            );
-            const malformed = snapOf(mdir);
-            const badMalformedCli = yield* E.exit(
-              W.runCli([
-                "analyze",
-                "--cwd",
-                mdir,
-                "--baseline",
-                "update",
-                "--preview",
-              ])
-            );
-            const badMalformedIn: W.RunAnalyzeInput = {
-              cwd: mdir,
-              preview: true,
-            };
-            Object.assign(badMalformedIn, { baselineMode: "init" });
-            const badMalformedApi = yield* E.exit(W.runAnalyze(badMalformedIn));
-            eq(
-              fw(badMalformedCli, "Mutually exclusive") &&
-                fw(badMalformedApi, "Mutually exclusive") &&
-                snapOf(mdir) === malformed
-            );
-            const pvMalformed = yield* W.runCli([
-              "analyze",
-              "--cwd",
-              mdir,
-              "--preview",
-            ]);
-            const chkMalformed = yield* E.exit(
-              W.runCli(["analyze", "--cwd", mdir])
-            );
-            eq(
-              pvMalformed.exitCode === 0 &&
-                Exit.isFailure(chkMalformed) &&
-                snapOf(mdir) === malformed
-            );
-          } finally {
-            fs.rmSync(mdir, { recursive: true, force: true });
-          }
         })
       )
   );
-  it.live(
-    "preview combined with baseline rejects repeats, missing values, and boolean values",
-    () =>
-      T.F.withTempDir("psw83x-", (dir) =>
-        E.gen(function* () {
-          fs.writeFileSync(
-            join(dir, "a.lean"),
-            "theorem t : True := by sorry\n"
+
+  it.live("rejects preview+baseline conflicts before filesystem access", () =>
+    td("psw83-", (d) =>
+      E.gen(function* () {
+        wt(d, [
+          ["a.lean", aL],
+          ["b.ts", bT],
+        ]);
+        const s0 = snap(d);
+        for (const a of [
+          "--preview --baseline init",
+          "--baseline init --preview",
+          "--preview --baseline=update",
+          "--baseline=update --preview",
+          "--preview --baseline-init",
+          "--baseline-update --preview",
+        ])
+          assert.isTrue(
+            (yield* cF(d, a, "Mutually exclusive")) &&
+              (yield* cF(d, a, "--preview")) &&
+              snap(d) === s0
           );
-          const bf = join(dir, "proofseam-baseline.json");
-          const badW = (x: Exit.Exit<unknown, unknown>) =>
-            Exit.isFailure(x) &&
-            x.cause.pipe(Cause.squash, (e) => Schema.is(W.WitnessError)(e));
-          const badA = (x: Exit.Exit<unknown, unknown>) =>
-            Exit.isFailure(x) &&
-            x.cause.pipe(Cause.squash, (e) => Schema.is(W.AnalyzeError)(e));
-          const cli = (xs: ReadonlyArray<string>) =>
-            W.runCli(["analyze", "--cwd", dir, ...xs]);
-          const forms: ReadonlyArray<ReadonlyArray<string>> = [
-            ["--baseline", "init", "--baseline", "update"],
-            ["--baseline-init", "--baseline-update"],
-            ["--baseline", "bogus", "--baseline-init"],
-            ["--baseline-init", "--baseline", "init"],
-            ["--baseline=init", "--baseline=update"],
-            ["--baseline", "--preview", "--baseline-init"],
-            ["--baseline"],
-            ["--baseline="],
-            ["--baseline", "--cwd", dir],
-            ["--cwd"],
-            ["--cwd", "--preview"],
-            ["--preview=false"],
-            ["--baseline-init=false"],
-            ["--baseline-update=bogus"],
-            ["--json=false", "--preview"],
-          ];
-          for (const xs of forms) {
-            const ex = yield* E.exit(cli(xs));
-            eq(badW(ex) && !fs.existsSync(bf));
-          }
-          const direct: ReadonlyArray<{
-            readonly operation?: unknown;
-            readonly preview?: unknown;
-            readonly baselineMode?: unknown;
-          }> = [
+        type PW = {
+          readonly cwd: string;
+          readonly preview: true;
+          readonly baselineMode: "init";
+        };
+        const noPW: [PW] extends [W.RunAnalyzeInput] ? false : true = true;
+        eq(noPW, true);
+        for (const [b, x] of [
+          [{ preview: true }, { baselineMode: "init" }],
+          [{ operation: "init" }, { preview: true }],
+          [{ operation: "preview" }, { baselineMode: "update" }],
+        ] as const)
+          assert.isTrue((yield* mF(d, b, x, "--preview")) && snap(d) === s0);
+        const miss = join(d, "missing");
+        assert.isTrue(
+          (yield* cF(
+            miss,
+            "--preview --baseline init",
+            "Mutually exclusive"
+          )) &&
+            (yield* mF(
+              miss,
+              { preview: true },
+              { baselineMode: "update" },
+              "Mutually exclusive"
+            )) &&
+            !fs.existsSync(miss)
+        );
+        assert.isTrue(
+          (yield* mF(
+            d,
+            {},
+            { baselineMode: "bogus" },
+            "Invalid baseline mode"
+          )) &&
+            (yield* cF(d, "--baseline bogus", "Invalid --baseline: bogus")) &&
+            snap(d) === s0
+        );
+        eq(
+          `${(yield* W.runAnalyze({ cwd: d, preview: true })).exitCode}/${(yield* W.runAnalyze({ cwd: d, operation: "preview" })).exitCode}/${(yield* cli(d, ["--preview"])).exitCode}/${snap(d) === s0}`,
+          "0/0/0/true"
+        );
+        eq((yield* W.runAnalyze({ cwd: d, operation: "init" })).exitCode, 0);
+        const s1 = snap(d);
+        assert.isTrue(
+          (yield* cF(d, "--preview --baseline update", "Mutually exclusive")) &&
+            (yield* mF(
+              d,
+              { preview: true },
+              { baselineMode: "update" },
+              "Mutually exclusive"
+            )) &&
+            snap(d) === s1 &&
+            (yield* cli(d, ["--preview"])).exitCode === 0 &&
+            snap(d) === s1
+        );
+        wf(join(d, "b.ts"), "export const now = (t: number) => t;\n");
+        eq(
+          `${(yield* cli(d, ["--baseline=update"])).exitCode}/${(yield* W.runAnalyze({ cwd: d, operation: "check" })).exitCode}/${(yield* W.runAnalyze({ cwd: d })).exitCode}/${(yield* cli(d, ["--baseline", "init"])).exitCode}`,
+          "0/0/0/2"
+        );
+        yield* td("psw83bad-", (md) =>
+          E.gen(function* () {
+            wt(md, [
+              ["a.lean", aL],
+              ["proofseam-baseline.json", "malformed\n"],
+            ]);
+            const sm = snap(md);
+            assert.isTrue(
+              (yield* cF(
+                md,
+                "--baseline update --preview",
+                "Mutually exclusive"
+              )) &&
+                (yield* mF(
+                  md,
+                  { preview: true },
+                  { baselineMode: "init" },
+                  "Mutually exclusive"
+                )) &&
+                snap(md) === sm &&
+                (yield* cli(md, ["--preview"])).exitCode === 0 &&
+                Exit.isFailure(yield* E.exit(cli(md, []))) &&
+                snap(md) === sm
+            );
+          })
+        );
+      })
+    )
+  );
+
+  it.live(
+    "rejects invalid preview/baseline flag forms and accepts free-text PR flags",
+    () =>
+      td("psw83x-", (d) =>
+        E.gen(function* () {
+          wf(join(d, "a.lean"), aL);
+          const bf = join(d, "proofseam-baseline.json");
+          const badF = rows(
+            [
+              "--baseline init --baseline update",
+              "--baseline-init --baseline-update",
+              "--baseline bogus --baseline-init",
+              "--baseline-init --baseline init",
+              "--baseline=init --baseline=update",
+              "--baseline --preview --baseline-init",
+              "--baseline",
+              "--baseline=",
+              `--baseline --cwd ${d}`,
+              "--cwd",
+              "--cwd --preview",
+              "--preview=false",
+              "--baseline-init=false",
+              "--baseline-update=bogus",
+              "--json=false --preview",
+            ],
+            " "
+          );
+          for (const xs of badF)
+            assert.isTrue(
+              bad(yield* E.exit(cli(d, xs)), W.WitnessError) &&
+                !fs.existsSync(bf)
+            );
+          const badO = [
             { operation: "check", preview: true },
             { operation: "preview", preview: false },
             { operation: "init", baselineMode: "update" },
@@ -408,24 +367,16 @@ describe("@proofseam/core/witness sandbox & audit", () => {
             Rec.fromEntries([["__proto__", "preview"]]),
             Rec.fromEntries([["constructor", "init"]]),
           ];
-          for (const o of direct) {
-            const ex = yield* E.exit(W.resolveAnalyzeOperation(o));
-            eq(badA(ex) && !fs.existsSync(bf));
-          }
-        })
-      )
-  );
-  it.live(
-    "preview combined with baseline accepts free-text PR flags and single-dash cwd",
-    () =>
-      T.F.withTempDir("psw83f-", (dir) =>
-        E.gen(function* () {
-          const src = "theorem t : True := by sorry\n";
-          fs.writeFileSync(join(dir, "a.lean"), src);
-          const bf = join(dir, "proofseam-baseline.json");
-          const cli = (xs: ReadonlyArray<string>) =>
-            W.runCli(["analyze", "--cwd", dir, "--preview", ...xs]);
-          const okForms: ReadonlyArray<ReadonlyArray<string>> = [
+          for (const o of badO)
+            assert.isTrue(
+              bad(
+                yield* E.exit(W.resolveAnalyzeOperation(o)),
+                W.AnalyzeError
+              ) && !fs.existsSync(bf)
+            );
+          const pv = (xs: ReadonlyArray<string>) =>
+            cli(d, ["--preview", ...xs]);
+          for (const xs of [
             ["--pr-body", ""],
             ["--pr-title", ""],
             ["--pr-body="],
@@ -434,163 +385,122 @@ describe("@proofseam/core/witness sandbox & audit", () => {
             ["--pr-body", "---\nsummary"],
             ["--pr-title", "- WIP"],
             ["--pr-body=- bullet", "--pr-title=- WIP"],
-          ];
-          for (const xs of okForms) {
-            eq((yield* cli(xs)).exitCode, 0);
-            eq(!fs.existsSync(bf));
-          }
-          const badForms: ReadonlyArray<ReadonlyArray<string>> = [
-            ["--baseline", "--preview", "--baseline-init"],
-            ["--baseline"],
-            ["--baseline="],
-            ["--pr-body"],
-            ["--pr-title"],
-          ];
-          for (const xs of badForms) {
-            const ex = yield* E.exit(cli(xs));
-            eq(Exit.isFailure(ex) && fw(ex, "Unknown") && !fs.existsSync(bf));
-          }
-          const badMode = yield* E.exit(cli(["--baseline", "-x"]));
-          eq(fw(badMode, "Invalid --baseline: -x") && !fs.existsSync(bf));
-          const badCwd = yield* E.exit(
-            W.runCli(["analyze", "--cwd", "--preview"])
+          ])
+            assert.isTrue((yield* pv(xs)).exitCode === 0 && !fs.existsSync(bf));
+          for (const a of [
+            "--baseline --preview --baseline-init",
+            "--baseline",
+            "--baseline=",
+            "--pr-body",
+            "--pr-title",
+          ])
+            assert.isTrue(
+              (yield* cF(d, `--preview ${a}`, "Unknown")) && !fs.existsSync(bf)
+            );
+          assert.isTrue(
+            (yield* cF(
+              d,
+              "--preview --baseline -x",
+              "Invalid --baseline: -x"
+            )) &&
+              !fs.existsSync(bf) &&
+              fw(
+                yield* E.exit(W.runCli(["analyze", "--cwd", "--preview"])),
+                "Unknown"
+              )
           );
-          eq(Exit.isFailure(badCwd) && fw(badCwd, "Unknown"));
-          const missCwd = yield* E.exit(
+          const mc = yield* E.exit(
             W.runCli(["analyze", "--cwd", "-missing-psw83", "--preview"])
           );
-          eq(
-            Exit.isFailure(missCwd) &&
-              fw(missCwd, "ENOENT") &&
-              !Str.includes("Unknown")(String(missCwd)) &&
+          assert.isTrue(
+            fw(mc, "ENOENT") &&
+              !Str.includes("Unknown")(String(mc)) &&
+              !fs.existsSync(bf) &&
+              (yield* pv([
+                "--project",
+                "-dir",
+                "--theorem",
+                "-thm",
+                "--pr-body",
+                "- bullet",
+                "--pr-title",
+                "- WIP",
+              ])).exitCode === 0 &&
               !fs.existsSync(bf)
           );
-          const sd = yield* W.runCli([
-            "analyze",
-            "--cwd",
-            dir,
-            "--preview",
-            "--project",
-            "-dir",
-            "--theorem",
-            "-thm",
-            "--pr-body",
-            "- bullet",
-            "--pr-title",
-            "- WIP",
-          ]);
-          eq(sd.exitCode, 0);
-          eq(!fs.existsSync(bf));
         })
       )
   );
 });
 
 describe("findAmb unambiguous olean short-circuit", () => {
-  const mkPlan = (
-    localMod: string,
-    imports: ReadonlyArray<string>
-  ): W.AmbPlan => ({
-    sh: [localMod],
+  const mkP2 = (m: string, im: ReadonlyArray<string>): W.AmbPlan => ({
+    sh: [m],
     bD: [],
     hD: [],
-    bSrc: (m) => (m === localMod ? m : undefined),
-    hSrc: (m) => (m === localMod ? m : undefined),
-    im: (src) => (src === localMod ? imports : []),
+    bSrc: (x) => (x === m ? x : undefined),
+    hSrc: (x) => (x === m ? x : undefined),
+    im: (x) => (x === m ? im : []),
   });
-
-  it("skips reading and hashing olean files when zero or one dependency matches", () => {
-    const dir = fs.mkdtempSync(join(tmpdir(), "psw-amb-single-"));
-    try {
-      const [d1, d2] = [join(dir, "d1"), join(dir, "d2")];
-      fs.mkdirSync(d1, { recursive: true });
-      fs.mkdirSync(d2, { recursive: true });
-      fs.writeFileSync(join(d1, "ExtA.olean"), Buffer.from("a-bytes"));
-      fs.writeFileSync(join(d2, "ExtB.olean"), Buffer.from("b-bytes"));
-      const reads: Array<string> = [];
-      const spyRead = (path: string) => {
-        reads.push(path);
-        return fs.readFileSync(path);
-      };
-      const throwingRead = (): Uint8Array => {
-        throw new Error("should not read unambiguous olean");
-      };
-      const plan = mkPlan("LocalMod", ["ExtA", "ExtB", "MissingMod"]);
-      assert.strictEqual(W.findAmb({ plan, deps: [], readFile: spyRead }), "");
-      assert.strictEqual(reads.length, 0);
-      assert.strictEqual(
-        W.findAmb({ plan, deps: [d1], readFile: spyRead }),
-        ""
-      );
-      assert.strictEqual(reads.length, 0);
-      assert.strictEqual(
-        W.findAmb({ plan, deps: [d1, d2], readFile: throwingRead }),
-        ""
-      );
-      fs.writeFileSync(join(d1, "LocalMod.olean"), Buffer.from("conflict"));
-      assert.strictEqual(
-        W.findAmb({ plan, deps: [d1], readFile: spyRead }),
-        `Ambiguous module LocalMod: project source conflicts with ${d1}`
-      );
-      assert.strictEqual(reads.length, 0);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("passes identical duplicate oleans and fails early with all paths on distinct bytes", () => {
-    const dir = fs.mkdtempSync(join(tmpdir(), "psw-amb-dup-"));
-    try {
-      const [d1, d2, d3] = [join(dir, "d1"), join(dir, "d2"), join(dir, "d3")];
-      for (const d of [d1, d2, d3]) fs.mkdirSync(d, { recursive: true });
-      const same = Buffer.from("identical-olean-payload");
-      fs.writeFileSync(join(d1, "Dup.olean"), same);
-      fs.writeFileSync(join(d2, "Dup.olean"), same);
-      fs.writeFileSync(join(d3, "Dup.olean"), same);
-      const reads: Array<string> = [];
-      const spyRead = (path: string) => {
-        reads.push(path);
-        return fs.readFileSync(path);
-      };
-      const plan = mkPlan("LocalMod", ["Dup"]);
-      assert.strictEqual(
-        W.findAmb({ plan, deps: [d1, d2, d3], readFile: spyRead }),
-        ""
-      );
-      assert.strictEqual(reads.length, 3);
-      reads.length = 0;
-      fs.writeFileSync(join(d2, "Dup.olean"), Buffer.from("different-payload"));
-      assert.strictEqual(
-        W.findAmb({ plan, deps: [d1, d2, d3], readFile: spyRead }),
-        `Ambiguous module Dup: distinct outputs at ${d1}, ${d2}, ${d3}`
-      );
-      assert.strictEqual(reads.length, 2);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("avoids hashing multi-megabyte unambiguous external olean files", () => {
-    const dir = fs.mkdtempSync(join(tmpdir(), "psw-amb-bench-"));
-    try {
-      const [d1, d2] = [join(dir, "d1"), join(dir, "d2")];
-      fs.mkdirSync(d1, { recursive: true });
-      fs.mkdirSync(d2, { recursive: true });
-      const payload = Buffer.alloc(4 * 1024 * 1024, 0x5a);
-      const mods = ["Dep1", "Dep2", "Dep3", "Dep4"];
-      for (const [idx, m] of mods.entries())
-        fs.writeFileSync(join(idx % 2 === 0 ? d1 : d2, `${m}.olean`), payload);
-      const reads: Array<string> = [];
-      const spyRead = (path: string) => {
-        reads.push(path);
-        return fs.readFileSync(path);
-      };
-      const plan = mkPlan("LocalMod", mods);
-      const res = W.findAmb({ plan, deps: [d1, d2], readFile: spyRead });
-      assert.strictEqual(res, "");
-      assert.strictEqual(reads.length, 0);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
+  it.live(
+    "skips unambiguous oleans, catches conflicts, and handles duplicates and large files",
+    () =>
+      td("psw-amb-", (d) =>
+        E.sync(() => {
+          const ds = [join(d, "d1"), join(d, "d2"), join(d, "d3")];
+          const [d1, d2] = [ds[0] ?? "", ds[1] ?? ""];
+          wf(join(d1, "ExtA.olean"), "a-bytes");
+          wf(join(d2, "ExtB.olean"), "b-bytes");
+          const reads: Array<string> = [];
+          const rf = (p: string) => {
+            reads.push(p);
+            return fs.readFileSync(p);
+          };
+          const pl = mkP2("LocalMod", ["ExtA", "ExtB", "MissingMod"]);
+          eq(
+            `${W.findAmb({ plan: pl, deps: [], readFile: rf })}${W.findAmb({ plan: pl, deps: [d1], readFile: rf })}/${reads.length}`,
+            "/0"
+          );
+          eq(
+            W.findAmb({
+              plan: pl,
+              deps: [d1, d2],
+              readFile: () => {
+                throw new Error("should not read unambiguous olean");
+              },
+            }),
+            ""
+          );
+          wf(join(d1, "LocalMod.olean"), "conflict");
+          eq(
+            W.findAmb({ plan: pl, deps: [d1], readFile: rf }),
+            `Ambiguous module LocalMod: project source conflicts with ${d1}`
+          );
+          eq(reads.length, 0);
+          fs.rmSync(join(d1, "LocalMod.olean"));
+          for (const x of ds)
+            wf(join(x, "Dup.olean"), "identical-olean-payload");
+          const dp = mkP2("LocalMod", ["Dup"]);
+          eq(
+            `${W.findAmb({ plan: dp, deps: ds, readFile: rf })}/${reads.length}`,
+            "/3"
+          );
+          reads.length = 0;
+          wf(join(d2, "Dup.olean"), "different-payload");
+          eq(
+            `${W.findAmb({ plan: dp, deps: ds, readFile: rf })}/${reads.length}`,
+            `Ambiguous module Dup: distinct outputs at ${A.join(ds, ", ")}/2`
+          );
+          reads.length = 0;
+          const pay = Buffer.alloc(4 * 1024 * 1024, 0x5a);
+          const mods = ["Dep1", "Dep2", "Dep3", "Dep4"];
+          for (const [i, m] of mods.entries())
+            fs.writeFileSync(join(i % 2 === 0 ? d1 : d2, `${m}.olean`), pay);
+          assert.strictEqual(
+            `${W.findAmb({ plan: mkP2("LocalMod", mods), deps: [d1, d2], readFile: rf })}/${reads.length}`,
+            "/0"
+          );
+        })
+      )
+  );
 });

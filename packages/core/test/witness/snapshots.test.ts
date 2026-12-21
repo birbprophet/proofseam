@@ -1,5 +1,3 @@
-import * as fs from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { assert, it } from "@effect/vitest";
@@ -10,192 +8,135 @@ import * as E from "effect/Effect";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import { witnessErrMsg } from "./helpers.ts";
+import { H, decodeReport } from "./helpers.ts";
 
-const source = "theorem t : 1 = 1 := rfl\n";
-it.live("keeps each source hash independent of its comparison partner", () =>
-  E.gen(function* () {
-    const dir = yield* E.acquireRelease(
-      E.sync(() => fs.mkdtempSync(join(tmpdir(), "witness-tree-"))),
-      (d) => E.sync(() => fs.rmSync(d, { recursive: true, force: true }))
-    );
-    const a = join(dir, "a");
-    const b = join(dir, "b");
-    for (const d of [a, b]) {
-      fs.mkdirSync(d);
-      fs.writeFileSync(join(d, "A.lean"), source);
-    }
-    const files = (basePath: string, headPath: string) =>
-      W.diffLeanSpecs({ basePath, headPath });
-    const same = yield* files(a, b);
-    assert.strictEqual(same.sourceHashVersion, "proofseam:lean-source/1");
-    fs.writeFileSync(join(b, "B.lean"), "");
-    const extra = yield* files(a, b);
-    const reverse = yield* files(b, a);
-    assert.strictEqual(extra.sourceHashVersion, "proofseam:lean-source/1");
-    assert.strictEqual(extra.baseHash, same.baseHash);
-    assert.notStrictEqual(extra.baseHash, extra.headHash);
-    assert.strictEqual(extra.baseHash, reverse.headHash);
-    assert.strictEqual(extra.headHash, reverse.baseHash);
-    fs.writeFileSync(join(b, "B.lean"), "theorem extra : True := trivial\n");
-    const nonEmpty = yield* files(a, b);
-    assert.strictEqual(nonEmpty.sourceHashVersion, "proofseam:lean-source/1");
-    assert.strictEqual(nonEmpty.baseHash, same.baseHash);
-    assert.notStrictEqual(nonEmpty.headHash, same.headHash);
-    assert.notStrictEqual(nonEmpty.headHash, extra.headHash);
-    const cliJson = yield* W.runCli([a, b, "--json"]);
-    assert.strictEqual(cliJson.exitCode, 0);
-    const decodedCli = yield* S.decodeEffect(S.fromJsonString(W.WitnessReport))(
-      cliJson.output
-    );
-    assert.strictEqual(decodedCli.sourceHashVersion, "proofseam:lean-source/1");
-    assert.strictEqual(decodedCli.baseHash, nonEmpty.baseHash);
-    assert.strictEqual(decodedCli.headHash, nonEmpty.headHash);
-    const single = yield* W.diffLeanSpecs({
-      baseSource: source,
-      headSource: source,
-    });
-    assert.strictEqual(single.baseHash, sha256Digest(source));
-    assert.isUndefined(single.sourceHashVersion);
-    const legacy = {
-      verdict: single.verdict,
-      blocking: single.blocking,
-      mode: single.mode,
-      toolchain: single.toolchain,
-      baseHash: single.baseHash,
-      headHash: single.headHash,
-      durationMs: single.durationMs,
-      findings: single.findings,
-      unmentionedSymbols: single.unmentionedSymbols,
-    };
-    const decLegacy = yield* S.decodeEffect(W.WitnessReport)(legacy);
-    assert.isUndefined(decLegacy.sourceHashVersion);
-    const decV1 = yield* S.decodeEffect(W.WitnessReport)({
-      ...legacy,
-      sourceHashVersion: "proofseam:lean-source/1",
-    });
-    assert.strictEqual(decV1.sourceHashVersion, "proofseam:lean-source/1");
-    const badVer = yield* E.exit(
-      S.decodeUnknownEffect(W.WitnessReport)({
-        ...legacy,
-        sourceHashVersion: "proofseam:lean-source/2",
-      })
-    );
-    assert.strictEqual(badVer._tag, "Failure");
-  }).pipe(E.scoped)
+const { diff, diffPaths: dP, eq, wf, withTempDir, witnessErr, writePair } = H;
+const src = "theorem t : 1 = 1 := rfl\n";
+const V1 = "proofseam:lean-source/1";
+const c2 = { concurrency: 2 } as const;
+const st = (r: W.StatementImmutabilityReport, n: string) =>
+  A.filter(r.entries, (x) => x.name === n)[0];
+
+it.live("keeps source hashes independent of comparison partner", () =>
+  withTempDir("witness-tree-", (dir) =>
+    E.gen(function* () {
+      const [a, b] = [join(dir, "a"), join(dir, "b")];
+      for (const d of [a, b]) wf(join(d, "A.lean"), src);
+      const s0 = yield* dP(a, b);
+      eq(s0.sourceHashVersion, V1);
+      wf(join(b, "B.lean"), "");
+      const [ex, rev] = yield* E.all([dP(a, b), dP(b, a)], c2);
+      eq(
+        `${ex.sourceHashVersion}/${ex.baseHash === s0.baseHash}/${ex.baseHash !== ex.headHash}/${ex.baseHash === rev.headHash}/${ex.headHash === rev.baseHash}`,
+        `${V1}/true/true/true/true`
+      );
+      wf(join(b, "B.lean"), "theorem extra : True := trivial\n");
+      const ne = yield* dP(a, b);
+      eq(
+        `${ne.sourceHashVersion}/${ne.baseHash === s0.baseHash}/${ne.headHash !== s0.headHash}/${ne.headHash !== ex.headHash}`,
+        `${V1}/true/true/true`
+      );
+      const cli = yield* W.runCli([a, b, "--json"]);
+      const dc = yield* decodeReport(cli.output);
+      eq(
+        `${cli.exitCode}/${dc.sourceHashVersion}/${dc.baseHash === ne.baseHash}/${dc.headHash === ne.headHash}`,
+        `0/${V1}/true/true`
+      );
+      const sg = yield* diff(src, src);
+      eq(sg.baseHash, sha256Digest(src));
+      assert.isUndefined(sg.sourceHashVersion);
+      const { sourceHashVersion: _, ...leg } = sg;
+      assert.isUndefined(
+        (yield* S.decodeEffect(W.WitnessReport)(leg)).sourceHashVersion
+      );
+      eq(
+        (yield* S.decodeEffect(W.WitnessReport)({
+          ...leg,
+          sourceHashVersion: V1,
+        })).sourceHashVersion,
+        V1
+      );
+      eq(
+        (yield* E.exit(
+          S.decodeUnknownEffect(W.WitnessReport)({
+            ...leg,
+            sourceHashVersion: "proofseam:lean-source/2",
+          })
+        ))._tag,
+        "Failure"
+      );
+    })
+  )
 );
-it.live("filters existing entries without changing their direction", () =>
-  E.gen(function* () {
-    const dir = yield* E.acquireRelease(
-      E.sync(() => fs.mkdtempSync(join(tmpdir(), "witness-immut-"))),
-      (d) => E.sync(() => fs.rmSync(d, { recursive: true, force: true }))
-    );
-    const baseSrc = `${source}theorem gone : 2 = 2 := rfl\n`;
-    const headSrc = `${source}theorem extra : True := trivial\n`;
-    const basePath = join(dir, "base.lean");
-    const headPath = join(dir, "head.lean");
-    fs.writeFileSync(basePath, baseSrc);
-    fs.writeFileSync(headPath, headSrc);
-    const req = { baseSource: baseSrc, headSource: headSrc };
-    const [unfiltered, added, removed, missing] = yield* E.all(
-      [
-        W.verifyStatementImmutability(req),
-        W.verifyStatementImmutability({ ...req, theorems: ["extra"] }),
-        W.verifyStatementImmutability({ ...req, theorems: ["gone"] }),
-        E.exit(
-          W.verifyStatementImmutability({ ...req, theorems: ["missing"] })
-        ),
-      ],
-      { concurrency: 2 }
-    );
-    const entryOf = (r: W.StatementImmutabilityReport, name: string) =>
-      A.filter(r.entries, (e) => e.name === name)[0];
-    assert.isFalse(unfiltered.immutable);
-    assert.strictEqual(entryOf(unfiltered, "t")?.status, "unchanged");
-    assert.strictEqual(entryOf(unfiltered, "extra")?.status, "added");
-    assert.strictEqual(entryOf(unfiltered, "gone")?.status, "removed");
-    assert.isTrue(added.immutable);
-    assert.strictEqual(added.checkedCount, 1);
-    assert.deepStrictEqual(added.entries[0], entryOf(unfiltered, "extra"));
-    assert.strictEqual(added.entries[0]?.status, "added");
-    assert.strictEqual(added.violations.length, 0);
-    assert.isFalse(removed.immutable);
-    assert.strictEqual(removed.checkedCount, 1);
-    assert.deepStrictEqual(removed.entries[0], entryOf(unfiltered, "gone"));
-    assert.strictEqual(removed.violations[0]?.status, "removed");
-    assert.strictEqual(missing._tag, "Failure");
-    assert.include(
-      witnessErrMsg(missing),
-      "Theorem absent from both base and head: missing"
-    );
-    const [cliAll, cliAdded, cliRemoved, cliMissing, cliEmpty] = yield* E.all(
-      [
-        W.runCli([basePath, headPath, "--immutability", "--gate", "--json"]),
-        W.runCli([
-          basePath,
-          headPath,
-          "--immutability",
-          "--theorem",
-          "extra",
-          "--gate",
-          "--json",
-        ]),
-        W.runCli([
-          basePath,
-          headPath,
-          "--immutability",
-          "--theorem",
-          "gone",
-          "--gate",
-          "--json",
-        ]),
-        E.exit(
-          W.runCli([
-            basePath,
-            headPath,
-            "--immutability",
-            "--theorem",
-            "missing",
-            "--gate",
-            "--json",
-          ])
-        ),
-        E.exit(
-          W.runCli([
-            basePath,
-            headPath,
-            "--immutability",
-            "--theorem",
-            ",",
-            "--gate",
-          ])
-        ),
-      ],
-      { concurrency: 2 }
-    );
-    assert.strictEqual(cliAll.exitCode, 2);
-    assert.deepStrictEqual(cliAll.immutReport?.entries, unfiltered.entries);
-    assert.strictEqual(cliAdded.exitCode, 0);
-    assert.isTrue(cliAdded.immutReport?.immutable);
-    assert.deepStrictEqual(cliAdded.immutReport.entries, added.entries);
-    assert.strictEqual(cliRemoved.exitCode, 2);
-    assert.isFalse(cliRemoved.immutReport?.immutable);
-    assert.deepStrictEqual(cliRemoved.immutReport.entries, removed.entries);
-    assert.strictEqual(cliMissing._tag, "Failure");
-    assert.include(
-      witnessErrMsg(cliMissing),
-      "Theorem absent from both base and head: missing"
-    );
-    assert.strictEqual(cliEmpty._tag, "Failure");
-    assert.isTrue(Str.includes("Invalid --theorem")(witnessErrMsg(cliEmpty)));
-  }).pipe(E.scoped)
-);
-it.live("shows gate usage without requiring source files", () =>
-  E.gen(function* () {
-    for (const args of [["--help"], ["analyze", "-h"], ["explain", "--help"]]) {
-      const help = yield* W.runCli(args);
-      assert.strictEqual(help.exitCode, 0);
-      assert.include(help.output, "--gate");
-    }
-  })
+
+it.live("filters entries without changing direction and shows gate help", () =>
+  withTempDir("witness-immut-", (dir) =>
+    E.gen(function* () {
+      const [baseSource, headSource] = [
+        `${src}theorem gone : 2 = 2 := rfl\n`,
+        `${src}theorem extra : True := trivial\n`,
+      ];
+      const [bp, hp] = writePair(dir, baseSource, headSource);
+      const im = (theorems?: ReadonlyArray<string>) =>
+        W.verifyStatementImmutability({ baseSource, headSource, theorems });
+      const c = (xs: ReadonlyArray<string>) =>
+        W.runCli([bp, hp, "--immutability", ...xs]);
+      const [all, add, rem, miss] = yield* E.all(
+        [im(), im(["extra"]), im(["gone"]), E.exit(im(["missing"]))],
+        c2
+      );
+      eq(
+        `${all.immutable}/${st(all, "t")?.status}/${st(all, "extra")?.status}/${st(all, "gone")?.status}`,
+        "false/unchanged/added/removed"
+      );
+      eq(
+        `${add.immutable}/${add.checkedCount}/${add.entries[0]?.status}/${add.violations.length}/${rem.immutable}/${rem.checkedCount}/${rem.violations[0]?.status}`,
+        "true/1/added/0/false/1/removed"
+      );
+      assert.deepStrictEqual(
+        [add.entries[0], rem.entries[0]],
+        [st(all, "extra"), st(all, "gone")]
+      );
+      assert.include(
+        witnessErr(miss),
+        "Theorem absent from both base and head: missing"
+      );
+      const [cA, cAd, cRm, cM, cE] = yield* E.all(
+        [
+          c(["--gate", "--json"]),
+          c(["--theorem", "extra", "--gate", "--json"]),
+          c(["--theorem", "gone", "--gate", "--json"]),
+          E.exit(c(["--theorem", "missing", "--gate", "--json"])),
+          E.exit(c(["--theorem", ",", "--gate"])),
+        ],
+        c2
+      );
+      eq(
+        `${cA.exitCode}/${cAd.exitCode}/${cAd.immutReport?.immutable}/${cRm.exitCode}/${cRm.immutReport?.immutable}`,
+        "2/0/true/2/false"
+      );
+      assert.deepStrictEqual(
+        [
+          cA.immutReport?.entries,
+          cAd.immutReport?.entries,
+          cRm.immutReport?.entries,
+        ],
+        [all.entries, add.entries, rem.entries]
+      );
+      assert.include(
+        witnessErr(cM),
+        "Theorem absent from both base and head: missing"
+      );
+      assert.isTrue(Str.includes("Invalid --theorem")(witnessErr(cE)));
+      for (const args of [
+        ["--help"],
+        ["analyze", "-h"],
+        ["explain", "--help"],
+      ]) {
+        const h = yield* W.runCli(args);
+        eq(h.exitCode, 0);
+        assert.include(h.output, "--gate");
+      }
+    })
+  )
 );

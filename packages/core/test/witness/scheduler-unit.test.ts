@@ -1,5 +1,4 @@
 import * as fs from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
@@ -10,111 +9,126 @@ import * as E from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Str from "effect/String";
 
-import * as T from "./helpers.ts";
+import { H, sum } from "./helpers.ts";
 
-const MULTI_CFG =
+const {
+  diffPaths: dP,
+  eq,
+  finding: fd,
+  installFakeElan: fE,
+  wf,
+  withElanHome: wEH,
+  withLakePair: wLP,
+  withTempDir: td,
+  writeTree: wt,
+} = H;
+const MULTI =
   'name = "layerpkg"\n[[lean_lib]]\nname = "SharedPkg"\n[[lean_lib]]\nname = "Root"\n';
-const wrt = (d: string, rel: string, src: string) => T.F.wf(join(d, rel), src);
+const onCycle = (m: string) => m;
+const c1 = { concurrency: 1 } as const;
+const nd = (
+  id: string,
+  deps: ReadonlyArray<string> = [],
+  label = Str.replace(/^[ubh]:/, "")(id)
+): W.DagNode => ({ id, label, deps });
+const mk = () => Def.make<void>();
+const { scheduleDag, verifyStatementImmutability } = W;
 
 describe("Unified dependency scheduler", () => {
   it.effect(
-    "runs fast depth-2 and dirty branches while slow depth-0 shared sibling is still running",
+    "runs fast depth-2 and dirty branches while slow shared sibling runs",
     () =>
       E.gen(function* () {
-        const slowStarted = yield* Def.make<void>();
-        const releaseSlow = yield* Def.make<void>();
-        const leafDone = yield* Def.make<void>();
-        const headDone = yield* Def.make<void>();
-        const events: Array<string> = [];
-        const nodes: ReadonlyArray<W.DagNode> = [
-          { id: "u:SlowShared", label: "SlowShared", deps: [] },
-          { id: "u:FastShared", label: "FastShared", deps: [] },
-          { id: "b:Mid", label: "Mid", deps: ["u:FastShared"] },
-          { id: "b:Leaf", label: "Leaf", deps: ["b:Mid"] },
-          { id: "h:Dirty", label: "Dirty", deps: ["u:FastShared"] },
-          { id: "b:Root", label: "Root", deps: ["u:SlowShared", "b:Leaf"] },
+        const [ss, rs, ld, hd] = yield* E.all([mk(), mk(), mk(), mk()], c1);
+        const ev: Array<string> = [];
+        const nodes = [
+          nd("u:SlowShared"),
+          nd("u:FastShared"),
+          nd("b:Mid", ["u:FastShared"]),
+          nd("b:Leaf", ["b:Mid"]),
+          nd("h:Dirty", ["u:FastShared"]),
+          nd("b:Root", ["u:SlowShared", "b:Leaf"]),
         ];
-        const run = (n: W.DagNode) =>
-          E.gen(function* () {
-            events.push(`start:${n.id}`);
-            if (n.id === "u:SlowShared") {
-              yield* Def.succeed(slowStarted, undefined);
-              yield* Def.await(releaseSlow);
-            }
-            events.push(`end:${n.id}`);
-            if (n.id === "b:Leaf") yield* Def.succeed(leafDone, undefined);
-            if (n.id === "h:Dirty") yield* Def.succeed(headDone, undefined);
-          });
-        const fiber = yield* E.forkChild(
-          W.scheduleDag({ nodes, run, onCycle: (m) => m })
+        const fb = yield* E.forkChild(
+          scheduleDag({
+            nodes,
+            onCycle,
+            run: (n) =>
+              E.gen(function* () {
+                ev.push(`start:${n.id}`);
+                if (n.id === "u:SlowShared") {
+                  yield* Def.succeed(ss, undefined);
+                  yield* Def.await(rs);
+                }
+                ev.push(`end:${n.id}`);
+                if (n.id === "b:Leaf") yield* Def.succeed(ld, undefined);
+                if (n.id === "h:Dirty") yield* Def.succeed(hd, undefined);
+              }),
+          })
         );
-        yield* Def.await(slowStarted);
-        yield* Def.await(leafDone);
-        yield* Def.await(headDone);
-        assert.isFalse(events.includes("end:u:SlowShared"));
-        assert.isFalse(events.includes("start:b:Root"));
-        assert.isTrue(events.includes("end:b:Leaf"));
-        assert.isTrue(events.includes("end:h:Dirty"));
-        yield* Def.succeed(releaseSlow, undefined);
-        yield* Fiber.join(fiber);
-        assert.isTrue(events.includes("end:u:SlowShared"));
-        assert.isTrue(events.includes("end:b:Root"));
-        assert.isBelow(
-          events.indexOf("end:b:Leaf"),
-          events.indexOf("end:u:SlowShared")
+        yield* E.all([Def.await(ss), Def.await(ld), Def.await(hd)], {
+          concurrency: 3,
+        });
+        assert.isFalse(
+          ev.includes("end:u:SlowShared") || ev.includes("start:b:Root")
         );
-        assert.isBelow(
-          events.indexOf("end:h:Dirty"),
-          events.indexOf("end:u:SlowShared")
+        assert.isTrue(ev.includes("end:b:Leaf") && ev.includes("end:h:Dirty"));
+        yield* Def.succeed(rs, undefined);
+        yield* Fiber.join(fb);
+        assert.isTrue(
+          ev.includes("end:u:SlowShared") && ev.includes("end:b:Root")
         );
         assert.isBelow(
-          events.indexOf("end:u:SlowShared"),
-          events.indexOf("start:b:Root")
+          ev.indexOf("end:b:Leaf"),
+          ev.indexOf("end:u:SlowShared")
+        );
+        assert.isBelow(
+          ev.indexOf("end:h:Dirty"),
+          ev.indexOf("end:u:SlowShared")
+        );
+        assert.isBelow(
+          ev.indexOf("end:u:SlowShared"),
+          ev.indexOf("start:b:Root")
         );
       })
   );
 
-  it.effect(
-    "fails closed on compilation errors and interrupts siblings without deadlocking",
-    () =>
-      E.gen(function* () {
-        const slowStarted = yield* Def.make<void>();
-        const slowInterrupted = yield* Def.make<void>();
-        const started: Array<string> = [];
-        const nodes: ReadonlyArray<W.DagNode> = [
-          { id: "u:Slow", label: "Slow", deps: [] },
-          { id: "u:Broken", label: "Broken", deps: [] },
-          { id: "b:WaitBroken", label: "WaitBroken", deps: ["u:Broken"] },
-          { id: "b:WaitBoth", label: "WaitBoth", deps: ["u:Slow", "u:Broken"] },
-        ];
-        const run = (n: W.DagNode) =>
+  it.effect("fails closed on compile errors and interrupts siblings", () =>
+    E.gen(function* () {
+      const [ss, si] = yield* E.all([mk(), mk()], c1);
+      const st: Array<string> = [];
+      const nodes = [
+        nd("u:Slow"),
+        nd("u:Broken"),
+        nd("b:WaitBroken", ["u:Broken"]),
+        nd("b:WaitBoth", ["u:Slow", "u:Broken"]),
+      ];
+      const err = yield* scheduleDag({
+        nodes,
+        onCycle,
+        run: (n) =>
           E.gen(function* () {
-            started.push(n.id);
+            st.push(n.id);
             if (n.id === "u:Slow") {
-              yield* Def.succeed(slowStarted, undefined);
+              yield* Def.succeed(ss, undefined);
               return yield* E.never.pipe(
-                E.onInterrupt(() => Def.succeed(slowInterrupted, undefined))
+                E.onInterrupt(() => Def.succeed(si, undefined))
               );
             }
             if (n.id === "u:Broken") {
-              yield* Def.await(slowStarted);
+              yield* Def.await(ss);
               return yield* E.fail("compile Broken failed");
             }
-          });
-        const err = yield* W.scheduleDag({
-          nodes,
-          run,
-          onCycle: (m) => m,
-        }).pipe(E.flip);
-        assert.strictEqual(err, "compile Broken failed");
-        yield* Def.await(slowInterrupted);
-        assert.isFalse(started.includes("b:WaitBroken"));
-        assert.isFalse(started.includes("b:WaitBoth"));
-      })
+          }),
+      }).pipe(E.flip);
+      eq(err, "compile Broken failed");
+      yield* Def.await(si);
+      assert.isFalse(st.includes("b:WaitBroken") || st.includes("b:WaitBoth"));
+    })
   );
 
   it.effect(
-    "rejects import cycles before spawning tasks using Lean import cycle format",
+    "rejects import cycles and duplicate node ids before spawning tasks",
     () =>
       E.gen(function* () {
         let ran = 0;
@@ -122,211 +136,143 @@ describe("Unified dependency scheduler", () => {
           E.sync(() => {
             ran += 1;
           });
-        const c1 = yield* W.scheduleDag({
-          nodes: [
-            { id: "b:A", label: "A", deps: ["b:B"] },
-            { id: "b:B", label: "B", deps: ["b:C"] },
-            { id: "b:C", label: "C", deps: ["b:A"] },
+        for (const [nodes, exp] of [
+          [
+            [nd("b:A", ["b:B"]), nd("b:B", ["b:C"]), nd("b:C", ["b:A"])],
+            "Lean import cycle: A -> B -> C -> A",
           ],
-          run,
-          onCycle: (m) => m,
-        }).pipe(E.flip);
-        assert.strictEqual(c1, "Lean import cycle: A -> B -> C -> A");
-        const c2 = yield* W.scheduleDag({
-          nodes: [{ id: "u:X", label: "X", deps: ["u:X"] }],
-          run,
-          onCycle: (m) => m,
-        }).pipe(E.flip);
-        assert.strictEqual(c2, "Lean import cycle: X -> X");
-        const c3 = yield* W.scheduleDag({
-          nodes: [
-            { id: "u:Ok", label: "Ok", deps: [] },
-            { id: "b:Leaf", label: "Leaf", deps: ["u:Ok"] },
-            { id: "b:A", label: "A", deps: ["b:B"] },
-            { id: "b:B", label: "B", deps: ["b:A"] },
+          [[nd("u:X", ["u:X"])], "Lean import cycle: X -> X"],
+          [
+            [
+              nd("u:Ok"),
+              nd("b:Leaf", ["u:Ok"]),
+              nd("b:A", ["b:B"]),
+              nd("b:B", ["b:A"]),
+            ],
+            "Lean import cycle: A -> B -> A",
           ],
-          run,
-          onCycle: (m) => m,
-        }).pipe(E.flip);
-        assert.strictEqual(c3, "Lean import cycle: A -> B -> A");
-        const bigNodes = Array.from({ length: 60 }, (_, i) => ({
-          id: `b:M${String(i)}`,
-          label: `M${String(i)}`,
-          deps: [`b:M${String((i + 1) % 60)}`],
-        }));
-        const cBig = yield* W.scheduleDag({
-          nodes: bigNodes,
-          run,
-          onCycle: (m) => m,
-        }).pipe(E.flip);
-        assert.isTrue(Str.startsWith("Lean import cycle: M0 -> M1 -> ")(cBig));
-        assert.include(cBig, "... (+44 more) -> M0");
-        assert.isAtMost(cBig.length, 512);
-        assert.strictEqual(ran, 0);
-      })
-  );
-
-  it.effect(
-    "rejects duplicate node ids fail-closed before spawning tasks",
-    () =>
-      E.gen(function* () {
-        let ran = 0;
-        const err = yield* W.scheduleDag({
-          nodes: [
-            { id: "u:Dup", label: "Dup", deps: [] },
-            { id: "u:Dup", label: "Dup", deps: [] },
-            { id: "b:Child", label: "Child", deps: ["u:Dup"] },
+          [
+            [nd("u:Dup"), nd("u:Dup"), nd("b:Child", ["u:Dup"])],
+            "Duplicate DAG node id: u:Dup",
           ],
-          run: () =>
-            E.sync(() => {
-              ran += 1;
-            }),
-          onCycle: (m) => m,
-        }).pipe(E.flip);
-        assert.strictEqual(err, "Duplicate DAG node id: u:Dup");
-        assert.strictEqual(ran, 0);
+        ] as const)
+          eq(yield* scheduleDag({ nodes, run, onCycle }).pipe(E.flip), exp);
+        const big = Array.from({ length: 60 }, (_, i) =>
+          nd(`b:M${i}`, [`b:M${(i + 1) % 60}`])
+        );
+        const cb = yield* scheduleDag({ nodes: big, run, onCycle }).pipe(
+          E.flip
+        );
+        assert.isTrue(Str.startsWith("Lean import cycle: M0 -> M1 -> ")(cb));
+        assert.include(cb, "... (+44 more) -> M0");
+        assert.isAtMost(cb.length, 512);
+        eq(ran, 0);
       })
   );
 
   it.live(
-    "compiles cross-package and same-package shared modules via layered LEAN_PATH",
+    "compiles layered cross-package and same-package shared modules",
     () =>
-      T.F.withLakePair("ps-layer-", MULTI_CFG, (b, h) =>
+      wLP("ps-layer-", MULTI, (b, h) =>
         E.gen(function* () {
-          for (const d of [b, h]) {
-            wrt(d, "SharedPkg/Base.lean", "def sharedVal : Nat := 7\n");
-            wrt(
-              d,
-              "SharedPkg.lean",
-              "import SharedPkg.Base\ndef sharedPlus (x : Nat) : Nat := x + sharedVal\n"
-            );
-            wrt(
-              d,
-              "Root/SamePkgShared.lean",
-              "import SharedPkg\ndef samePkgVal (x : Nat) : Nat := sharedPlus x + 1\n"
-            );
-          }
-          wrt(
-            b,
-            "Root/Dirty.lean",
+          for (const d of [b, h])
+            wt(d, [
+              ["SharedPkg/Base.lean", "def sharedVal : Nat := 7\n"],
+              [
+                "SharedPkg.lean",
+                "import SharedPkg.Base\ndef sharedPlus (x : Nat) : Nat := x + sharedVal\n",
+              ],
+              [
+                "Root/SamePkgShared.lean",
+                "import SharedPkg\ndef samePkgVal (x : Nat) : Nat := sharedPlus x + 1\n",
+              ],
+              [
+                "Root.lean",
+                "import Root.Dirty\ntheorem top_ok (x : Nat) : sharedPlus x >= x := by unfold sharedPlus sharedVal; omega\n",
+              ],
+            ]);
+          wf(
+            join(b, "Root/Dirty.lean"),
             "import SharedPkg\nimport Root.SamePkgShared\ntheorem check_val (x : Nat) : samePkgVal x = x + 8 := by unfold samePkgVal sharedPlus sharedVal; omega\n"
           );
-          wrt(
-            h,
-            "Root/Dirty.lean",
+          wf(
+            join(h, "Root/Dirty.lean"),
             "import SharedPkg\nimport Root.SamePkgShared\ntheorem check_val (x : Nat) : samePkgVal x >= x := by unfold samePkgVal sharedPlus sharedVal; omega\n"
           );
-          wrt(
-            b,
-            "Root.lean",
-            "import Root.Dirty\ntheorem top_ok (x : Nat) : sharedPlus x >= x := by unfold sharedPlus sharedVal; omega\n"
+          const df = yield* dP(b, h, h);
+          eq(
+            `${sum(df)}/${fd(df, "check_val")?.direction}`,
+            "SILENT_WEAKENING/true/weaker"
           );
-          wrt(
-            h,
-            "Root.lean",
-            "import Root.Dirty\ntheorem top_ok (x : Nat) : sharedPlus x >= x := by unfold sharedPlus sharedVal; omega\n"
-          );
-          const diff = yield* W.diffLeanSpecs({
+          const im = yield* verifyStatementImmutability({
             basePath: b,
             headPath: h,
             projectDir: h,
           });
-          assert.strictEqual(T.sum(diff), "SILENT_WEAKENING/true");
-          const f = T.F.finding(diff, "check_val");
-          assert.strictEqual(f?.direction, "weaker");
-          const imm = yield* W.verifyStatementImmutability({
-            basePath: b,
-            headPath: h,
-            projectDir: h,
-          });
-          assert.strictEqual(imm.immutable, false);
-          assert.isTrue(A.some(imm.violations, (v) => v.name === "check_val"));
+          eq(im.immutable, false);
           assert.isTrue(
-            A.some(
-              imm.entries,
-              (e) => e.name === "top_ok" && e.status === "unchanged"
-            )
+            A.some(im.violations, (v) => v.name === "check_val") &&
+              A.some(
+                im.entries,
+                (e) => e.name === "top_ok" && e.status === "unchanged"
+              )
           );
         })
       )
   );
 
   it.live(
-    "rejects cyclic imports with a bounded diagnostic before invoking Lean",
+    "rejects cyclic imports before Lean and allows inverted acyclic deps",
     () =>
-      E.gen(function* () {
-        const dir = fs.mkdtempSync(join(tmpdir(), "ps-cyc-preflight-"));
-        const prevEnv = process.env.ELAN_HOME;
-        try {
-          const [b, h, bBig, hBig] = [
-            join(dir, "b"),
-            join(dir, "h"),
-            join(dir, "bb"),
-            join(dir, "hb"),
-          ];
-          wrt(b, "Ok.lean", "def ok : Nat := 1\n");
-          wrt(h, "Ok.lean", "def ok : Nat := 2\n");
-          wrt(b, "A.lean", "def a : Nat := 1\n");
-          wrt(h, "A.lean", "import B\ndef a : Nat := 1\n");
-          wrt(b, "B.lean", "def b : Nat := 1\n");
-          wrt(h, "B.lean", "import A\ndef b : Nat := 1\n");
-          for (let i = 0; i < 60; i += 1) {
-            const name = `M${Str.padStart(2, "0")(String(i))}`;
-            const next = `M${Str.padStart(2, "0")(String((i + 1) % 60))}`;
-            wrt(bBig, `${name}.lean`, `def v${String(i)} : Nat := 1\n`);
-            wrt(
-              hBig,
-              `${name}.lean`,
-              `import ${next}\ndef v${String(i)} : Nat := 2\n`
-            );
-          }
-          const sentinel = join(dir, "lean-called");
-          const bin = join(dir, `elan/toolchains/${T.TC_DIR}/bin`);
-          for (const n of ["lean", "leanc", "lake"]) {
-            T.F.wf(
-              join(bin, n),
-              `#!/bin/sh\nprintf x >> ${sentinel}\nexit 99\n`
-            );
-            fs.chmodSync(join(bin, n), 0o755);
-          }
-          process.env.ELAN_HOME = join(dir, "elan");
-          const smallErr = yield* W.diffLeanSpecs({
-            basePath: b,
-            headPath: h,
-          }).pipe(E.flip);
-          const bigErr = yield* W.diffLeanSpecs({
-            basePath: bBig,
-            headPath: hBig,
-          }).pipe(E.flip);
-          assert.isTrue(
-            Str.includes("Lean import cycle: A -> B -> A")(smallErr.message)
-          );
-          assert.isTrue(
-            Str.includes("Lean import cycle: M00 -> M01 -> ")(bigErr.message)
-          );
-          assert.isTrue(Str.includes("... (+44 more) -> M00")(bigErr.message));
-          assert.isAtMost(bigErr.message.length, 512);
-          assert.isFalse(fs.existsSync(sentinel));
-        } finally {
-          delete process.env.ELAN_HOME;
-          if (prevEnv !== undefined) process.env.ELAN_HOME = prevEnv;
-          fs.rmSync(dir, { recursive: true, force: true });
-        }
-      })
-  );
-
-  it.live(
-    "preserves independent acyclic ordering when base and head invert module dependencies",
-    () =>
-      T.F.withTempDir("ps-acyc-inv-", (dir) =>
+      td("ps-cyc-preflight-", (d) =>
         E.gen(function* () {
-          const [b, h] = [join(dir, "b"), join(dir, "h")];
-          wrt(b, "B.lean", "def bVal : Nat := 1\n");
-          wrt(b, "A.lean", "import B\ndef aVal (x : Nat) : Nat := x + bVal\n");
-          wrt(h, "A.lean", "def aVal (x : Nat) : Nat := x + 1\n");
-          wrt(h, "B.lean", "import A\ndef bVal : Nat := aVal 0\n");
-          const r = yield* W.diffLeanSpecs({ basePath: b, headPath: h });
-          assert.strictEqual(T.sum(r), "REFACTOR_ONLY/false");
+          const [b, h, bb, hb, bi, hi] = [
+            join(d, "b"),
+            join(d, "h"),
+            join(d, "bb"),
+            join(d, "hb"),
+            join(d, "bi"),
+            join(d, "hi"),
+          ];
+          wt(b, [
+            ["Ok.lean", "def ok : Nat := 1\n"],
+            ["A.lean", "def a : Nat := 1\n"],
+            ["B.lean", "def b : Nat := 1\n"],
+          ]);
+          wt(h, [
+            ["Ok.lean", "def ok : Nat := 2\n"],
+            ["A.lean", "import B\ndef a : Nat := 1\n"],
+            ["B.lean", "import A\ndef b : Nat := 1\n"],
+          ]);
+          for (let i = 0; i < 60; i++) {
+            const [nm, nx] = [
+              `M${Str.padStart(2, "0")(String(i))}`,
+              `M${Str.padStart(2, "0")(String((i + 1) % 60))}`,
+            ];
+            wf(join(bb, `${nm}.lean`), `def v${i} : Nat := 1\n`);
+            wf(join(hb, `${nm}.lean`), `import ${nx}\ndef v${i} : Nat := 2\n`);
+          }
+          const { elan, sentinel } = fE(d, "lean-called");
+          const [se, be] = yield* wEH(
+            elan,
+            E.all([dP(b, h).pipe(E.flip), dP(bb, hb).pipe(E.flip)], {
+              concurrency: 2,
+            })
+          );
+          assert.include(se.message, "Lean import cycle: A -> B -> A");
+          assert.include(be.message, "Lean import cycle: M00 -> M01 -> ");
+          assert.include(be.message, "... (+44 more) -> M00");
+          assert.isAtMost(be.message.length, 512);
+          assert.isFalse(fs.existsSync(sentinel));
+          wt(bi, [
+            ["B.lean", "def bVal : Nat := 1\n"],
+            ["A.lean", "import B\ndef aVal (x : Nat) : Nat := x + bVal\n"],
+          ]);
+          wt(hi, [
+            ["A.lean", "def aVal (x : Nat) : Nat := x + 1\n"],
+            ["B.lean", "import A\ndef bVal : Nat := aVal 0\n"],
+          ]);
+          eq(sum(yield* dP(bi, hi)), "REFACTOR_ONLY/false");
         })
       )
   );

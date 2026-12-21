@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { assert, describe, it } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
@@ -12,60 +11,100 @@ import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import * as T from "./helpers.ts";
+import { H, REPO_ROOT, decodeReport } from "./helpers.ts";
 
-const REPO_ROOT = fileURLToPath(new URL("../../../..", import.meta.url));
-const VITEST_BIN = join(REPO_ROOT, "node_modules/vitest/vitest.mjs");
-const REPO_NODE_MODULES = join(REPO_ROOT, "node_modules");
-const CAND_VACUOUS = S.decodeSync(C.CandidateId)("cand-vacuous");
-const CAND_FIXED = S.decodeSync(C.CandidateId)("cand-fixed");
-const PROTO_INPUT = S.decodeSync(S.fromJsonString(S.Json))(
+const { eq, reportFixture: rf, withTempDir: td, writePair: wp } = H;
+const [VBIN, RNM, cid] = [
+  join(REPO_ROOT, "node_modules/vitest/vitest.mjs"),
+  join(REPO_ROOT, "node_modules"),
+  S.decodeSync(C.CandidateId),
+];
+const PROTO = S.decodeSync(S.fromJsonString(S.Json))(
   '{"__proto__":{"polluted":true},"ok":1}'
 );
-
-const runNode = (dir: string, name: string, source: string) => {
-  const file = join(dir, name);
-  fs.writeFileSync(file, source);
+const rN = (d: string, n: string, s: string) => {
+  const f = join(d, n);
+  fs.writeFileSync(f, s);
   const env = { ...process.env };
   delete env.VITEST;
-  return spawnSync("node", [file], { cwd: dir, env, encoding: "utf8" });
+  return spawnSync("node", [f], { cwd: d, env, encoding: "utf8" });
 };
-
-const runVitest = (dir: string, name: string, source: string) => {
-  const link = join(dir, "node_modules");
-  if (!fs.existsSync(link)) fs.symlinkSync(REPO_NODE_MODULES, link, "dir");
-  const file = join(dir, name);
-  fs.writeFileSync(file, source);
-  return spawnSync("node", [VITEST_BIN, "run", "--root", dir, name], {
-    cwd: dir,
+const rV = (d: string, n: string, s: string) => {
+  const lk = join(d, "node_modules");
+  if (!fs.existsSync(lk)) fs.symlinkSync(RNM, lk, "dir");
+  fs.writeFileSync(join(d, n), s);
+  return spawnSync("node", [VBIN, "run", "--root", d, n], {
+    cwd: d,
     encoding: "utf8",
   });
 };
-
-const makeEnvelope = (input: C.WitnessEnvelopeInput): C.WitnessEnvelope => {
-  const made = C.makeWitnessEnvelope(input);
-  if (R.isFailure(made)) throw made.failure;
-  return made.success;
+const mkE = (i: C.WitnessEnvelopeInput): C.WitnessEnvelope => {
+  const m = C.makeWitnessEnvelope(i);
+  if (R.isFailure(m)) throw m.failure;
+  return m.success;
 };
-
-const expectValidSnippet = (
-  snippet: W.WitnessReproSnippet | undefined,
-  kind: W.WitnessReproSnippet["kind"]
-): W.WitnessReproSnippet => {
-  assert.isDefined(snippet);
-  const decoded = S.decodeSync(W.WitnessReproSnippet)(snippet);
-  assert.strictEqual(decoded.format, W.WitnessReproFormat);
-  assert.strictEqual(decoded.kind, kind);
-  assert.isNotEmpty(decoded.source);
-  return decoded;
+const okS = (
+  sn: W.WitnessReproSnippet | undefined,
+  k: W.WitnessReproSnippet["kind"]
+) => {
+  assert.isDefined(sn);
+  const d = S.decodeSync(W.WitnessReproSnippet)(sn);
+  eq(`${d.format}/${d.kind}`, `${W.WitnessReproFormat}/${k}`);
+  assert.isNotEmpty(d.source);
+  return d;
 };
+const rg = (
+  d: string,
+  id: string,
+  src: string,
+  fx: string,
+  err: string,
+  vErr?: string
+) => {
+  const red = rN(d, `${id}-red.mjs`, src);
+  assert.notStrictEqual(red.status, 0);
+  assert.include(red.stderr, err);
+  eq(rN(d, `${id}-green.mjs`, fx).status, 0);
+  if (vErr !== undefined) {
+    const vr = rV(d, `${id}-red.test.mjs`, src);
+    assert.notStrictEqual(vr.status, 0);
+    if (vErr) assert.include(vr.stdout + vr.stderr, vErr);
+    eq(rV(d, `${id}-green.test.mjs`, fx).status, 0);
+  }
+};
+const sb = (i: C.WitnessEnvelopeInput) =>
+  okS(W.renderSurfaceBCounterexampleRepro(mkE(i)), "surface-b-counterexample");
+const vc = (id: string, pre: boolean, k: number) =>
+  okS(
+    W.renderSurfaceBVacuityRepro({
+      report: {
+        candidateId: cid(id),
+        preAndPostSat: true,
+        preAndNotPostSat: pre,
+        mutantsTotal: 100,
+        mutantsKilled: k,
+      },
+    }),
+    "surface-b-vacuity"
+  );
+const rep = (a: string, b: string, s: string) => Str.replace(a, b)(s);
+const BF = {
+  declKind: "theorem" as const,
+  kind: "SILENT_WEAKENING" as const,
+  direction: "weaker" as const,
+  coveringTheorems: [],
+  unfoldedDeps: [],
+  detail: "weakened",
+  unmentioned: false,
+};
+const HDR = "#### Runnable repro snippets";
 
 describe("@proofseam/core/witness repro snippet emitter", () => {
-  it("emits deterministic schema-valid spec-drift snippets and skips witnessless findings", () => {
+  it("emits deterministic snippets, canonicalizes Surface B, and rejects bad thresholds", () => {
     assert.isUndefined(
       W.renderSpecDriftRepro({ name: "Spec.ok", kind: "REFACTOR_ONLY" })
     );
-    const finding: W.SpecDriftReproInput = {
+    const f: W.SpecDriftReproInput = {
       name: "Spec.bound",
       kind: "SILENT_WEAKENING",
       witness: {
@@ -74,20 +113,13 @@ describe("@proofseam/core/witness repro snippet emitter", () => {
         headOutcome: "False",
       },
     };
-    const first = expectValidSnippet(
-      W.renderSpecDriftRepro(finding),
-      "spec-drift"
-    );
-    const second = expectValidSnippet(
-      W.renderSpecDriftRepro(finding),
-      "spec-drift"
-    );
-    assert.deepStrictEqual(first, second);
-    assert.strictEqual(first.subject, "Spec.bound");
-  });
-
-  it("canonicalizes Surface B envelopes deterministically and rejects invalid vacuity thresholds", () => {
-    const a = makeEnvelope({
+    const [a, b] = [
+      okS(W.renderSpecDriftRepro(f), "spec-drift"),
+      okS(W.renderSpecDriftRepro(f), "spec-drift"),
+    ];
+    assert.deepStrictEqual(a, b);
+    eq(a.subject, "Spec.bound");
+    const c1 = sb({
       kind: "counterexample",
       seamId: "seam/core",
       property: "roundtrip",
@@ -95,7 +127,7 @@ describe("@proofseam/core/witness repro snippet emitter", () => {
       expected: { ok: true, code: 0 },
       observed: { ok: false, code: 1 },
     });
-    const b = makeEnvelope({
+    const c2 = sb({
       kind: "counterexample",
       seamId: "seam/core",
       property: "roundtrip",
@@ -103,63 +135,27 @@ describe("@proofseam/core/witness repro snippet emitter", () => {
       expected: { code: 0, ok: true },
       observed: { code: 1, ok: false },
     });
-    const ra = expectValidSnippet(
-      W.renderSurfaceBCounterexampleRepro(a),
-      "surface-b-counterexample"
-    );
-    const rb = expectValidSnippet(
-      W.renderSurfaceBCounterexampleRepro(b),
-      "surface-b-counterexample"
-    );
-    assert.strictEqual(ra.source, rb.source);
-
-    const vacuous: C.VacuityReport = {
-      candidateId: S.decodeSync(C.CandidateId)("cand-1"),
+    eq(c1.source, c2.source);
+    const report: C.VacuityReport = {
+      candidateId: cid("cand-1"),
       preAndPostSat: true,
       preAndNotPostSat: true,
       mutantsTotal: 100,
       mutantsKilled: 89,
     };
-    assert.throws(
-      () =>
-        W.renderSurfaceBVacuityRepro({
-          report: vacuous,
-          minimumKillPercent: -1,
-        }),
-      RangeError
-    );
-    assert.throws(
-      () =>
-        W.renderSurfaceBVacuityRepro({
-          report: vacuous,
-          minimumKillPercent: 101,
-        }),
-      RangeError
-    );
-    assert.throws(
-      () =>
-        W.renderSurfaceBVacuityRepro({
-          report: vacuous,
-          minimumKillPercent: 1.5,
-        }),
-      RangeError
-    );
-    assert.throws(
-      () =>
-        W.renderSurfaceBVacuityRepro({
-          report: vacuous,
-          minimumKillPercent: Number.NaN,
-        }),
-      RangeError
-    );
+    for (const minimumKillPercent of [-1, 101, 1.5, Number.NaN])
+      assert.throws(
+        () => W.renderSurfaceBVacuityRepro({ report, minimumKillPercent }),
+        RangeError
+      );
   });
 
   it.live(
-    "executes spec-drift snippets red on weakened witness and green on fixed spec in Node and Vitest",
+    "executes spec-drift and Surface B snippets red-to-green in Node and Vitest",
     () =>
-      T.F.withTempDir("psw-repro-spec-", (dir) =>
+      td("psw-repro-", (d) =>
         E.sync(() => {
-          const snippet = expectValidSnippet(
+          const s = okS(
             W.renderSpecDriftRepro({
               name: "Arith.clamp_le",
               kind: "SILENT_WEAKENING",
@@ -171,36 +167,19 @@ describe("@proofseam/core/witness repro snippet emitter", () => {
             }),
             "spec-drift"
           );
-          const red = runNode(dir, "repro-red.mjs", snippet.source);
-          assert.notStrictEqual(red.status, 0);
-          assert.include(red.stderr, "Arith.clamp_le diverges at x = 7");
-
-          const fixed = Str.replace(
-            "const head = (_input) => headOutcome;",
-            "const head = (_input) => baseOutcome;"
-          )(snippet.source);
-          const green = runNode(dir, "repro-green.mjs", fixed);
-          assert.strictEqual(green.status, 0, green.stderr);
-
-          const vRed = runVitest(dir, "repro-red.test.mjs", snippet.source);
-          assert.notStrictEqual(vRed.status, 0);
-          assert.include(
-            vRed.stdout + vRed.stderr,
+          rg(
+            d,
+            "spec",
+            s.source,
+            rep(
+              "const head = (_input) => headOutcome;",
+              "const head = (_input) => baseOutcome;",
+              s.source
+            ),
+            "Arith.clamp_le diverges at x = 7",
             "SILENT_WEAKENING Arith.clamp_le"
           );
-
-          const vGreen = runVitest(dir, "repro-green.test.mjs", fixed);
-          assert.strictEqual(vGreen.status, 0, vGreen.stdout + vGreen.stderr);
-        })
-      )
-  );
-
-  it.live(
-    "executes Surface B counterexample, trace, and vacuity snippets red-to-green in Node and Vitest",
-    () =>
-      T.F.withTempDir("psw-repro-sb-", (dir) =>
-        E.sync(() => {
-          const paired = makeEnvelope({
+          const p = sb({
             kind: "counterexample",
             seamId: "seam/bounds",
             property: "invariant-domain",
@@ -208,110 +187,62 @@ describe("@proofseam/core/witness repro snippet emitter", () => {
             expected: false,
             observed: true,
           });
-          const pairedSnippet = expectValidSnippet(
-            W.renderSurfaceBCounterexampleRepro(paired),
-            "surface-b-counterexample"
+          rg(
+            d,
+            "paired",
+            p.source,
+            rep(
+              "const implementationUnderTest = (_input) => witness.observed;",
+              "const implementationUnderTest = (_input) => witness.expected;",
+              p.source
+            ),
+            "Surface B counterexample seam/bounds/invariant-domain",
+            ""
           );
-          const pRed = runNode(dir, "paired-red.mjs", pairedSnippet.source);
-          assert.notStrictEqual(pRed.status, 0);
-          assert.include(
-            pRed.stderr,
-            "Surface B counterexample seam/bounds/invariant-domain"
-          );
-          const pFixed = Str.replace(
-            "const implementationUnderTest = (_input) => witness.observed;",
-            "const implementationUnderTest = (_input) => witness.expected;"
-          )(pairedSnippet.source);
-          const pGreen = runNode(dir, "paired-green.mjs", pFixed);
-          assert.strictEqual(pGreen.status, 0, pGreen.stderr);
-
-          const vPairedRed = runVitest(
-            dir,
-            "paired-red.test.mjs",
-            pairedSnippet.source
-          );
-          assert.notStrictEqual(vPairedRed.status, 0);
-          const vPairedGreen = runVitest(dir, "paired-green.test.mjs", pFixed);
-          assert.strictEqual(
-            vPairedGreen.status,
-            0,
-            vPairedGreen.stdout + vPairedGreen.stderr
-          );
-
-          const unpaired = makeEnvelope({
+          const u = sb({
             kind: "counterexample",
             seamId: "seam/migrate",
             property: "widened-domain",
             input: { count: -1 },
             observed: "v2 only",
           });
-          const unpairedSnippet = expectValidSnippet(
-            W.renderSurfaceBCounterexampleRepro(unpaired),
-            "surface-b-counterexample"
+          rg(
+            d,
+            "unpaired",
+            u.source,
+            rep(
+              "const implementationUnderTest = (_input) => ({\n  property: witness.property,\n  observed: witness.observed,\n});",
+              "const implementationUnderTest = (_input) => undefined;",
+              u.source
+            ),
+            "must stop reproducing"
           );
-          const uRed = runNode(dir, "unpaired-red.mjs", unpairedSnippet.source);
-          assert.notStrictEqual(uRed.status, 0);
-          assert.include(uRed.stderr, "must stop reproducing");
-          const uFixed = Str.replace(
-            "const implementationUnderTest = (_input) => ({\n  property: witness.property,\n  observed: witness.observed,\n});",
-            "const implementationUnderTest = (_input) => undefined;"
-          )(unpairedSnippet.source);
-          const uGreen = runNode(dir, "unpaired-green.mjs", uFixed);
-          assert.strictEqual(uGreen.status, 0, uGreen.stderr);
-
-          const trace = makeEnvelope({
+          const t = sb({
             kind: "trace",
             seamId: "seam/machine",
             property: "newly-reachable-invalid-state",
             initialState: 0,
             events: [{ op: "inc", delta: 5 }, { op: "overflow" }],
           });
-          const traceSnippet = expectValidSnippet(
-            W.renderSurfaceBCounterexampleRepro(trace),
-            "surface-b-counterexample"
-          );
-          assert.include(traceSnippet.source, "events: witness.events");
-          const tRed = runNode(dir, "trace-red.mjs", traceSnippet.source);
-          assert.notStrictEqual(tRed.status, 0);
-          assert.include(
-            tRed.stderr,
+          assert.include(t.source, "events: witness.events");
+          rg(
+            d,
+            "trace",
+            t.source,
+            rep(
+              "const implementationUnderTest = (_input) => ({\n  property: witness.property,\n  events: witness.events,\n});",
+              "const implementationUnderTest = (_input) => undefined;",
+              t.source
+            ),
             "Surface B trace witness seam/machine/newly-reachable-invalid-state"
           );
-          const tFixed = Str.replace(
-            "const implementationUnderTest = (_input) => ({\n  property: witness.property,\n  events: witness.events,\n});",
-            "const implementationUnderTest = (_input) => undefined;"
-          )(traceSnippet.source);
-          const tGreen = runNode(dir, "trace-green.mjs", tFixed);
-          assert.strictEqual(tGreen.status, 0, tGreen.stderr);
-
-          const vacuous: C.VacuityReport = {
-            candidateId: CAND_VACUOUS,
-            preAndPostSat: true,
-            preAndNotPostSat: false,
-            mutantsTotal: 100,
-            mutantsKilled: 89,
-          };
-          const vacSnippet = expectValidSnippet(
-            W.renderSurfaceBVacuityRepro({ report: vacuous }),
-            "surface-b-vacuity"
+          rg(
+            d,
+            "vac",
+            vc("cand-vacuous", false, 89).source,
+            vc("cand-fixed", true, 90).source,
+            "must become non-vacuous"
           );
-          const vacRed = runNode(dir, "vac-red.mjs", vacSnippet.source);
-          assert.notStrictEqual(vacRed.status, 0);
-          assert.include(vacRed.stderr, "must become non-vacuous");
-
-          const nonVacuous: C.VacuityReport = {
-            candidateId: CAND_FIXED,
-            preAndPostSat: true,
-            preAndNotPostSat: true,
-            mutantsTotal: 100,
-            mutantsKilled: 90,
-          };
-          const okSnippet = expectValidSnippet(
-            W.renderSurfaceBVacuityRepro({ report: nonVacuous }),
-            "surface-b-vacuity"
-          );
-          const vacGreen = runNode(dir, "vac-green.mjs", okSnippet.source);
-          assert.strictEqual(vacGreen.status, 0, vacGreen.stderr);
         })
       )
   );
@@ -319,60 +250,44 @@ describe("@proofseam/core/witness repro snippet emitter", () => {
   it.live(
     "escapes hostile payloads safely and prevents __proto__ pollution",
     () =>
-      T.F.withTempDir("psw-repro-safe-", (dir) =>
+      td("psw-repro-safe-", (d) =>
         E.sync(() => {
-          const hostile =
-            "x = `tick` ```fence``` ${process.exit(0)} \"q\" 's' \\ slash\nline2\r\u2028\u2029*/";
-          const snippet = expectValidSnippet(
+          const witness = {
+            input:
+              "x = `tick` ```fence``` ${process.exit(0)} \"q\" 's' \\ slash\nline2\r\u2028\u2029*/",
+            baseOutcome: "accepts",
+            headOutcome: "rejects",
+          };
+          const sn = okS(
             W.renderSpecDriftRepro({
               name: "Spec.`${bad}`\nname",
               kind: "SILENT_WEAKENING",
-              witness: {
-                input: hostile,
-                baseOutcome: "accepts",
-                headOutcome: "rejects",
-              },
+              witness,
             }),
             "spec-drift"
           );
-          const res = runNode(dir, "hostile.mjs", snippet.source);
+          const res = rN(d, "hostile.mjs", sn.source);
           assert.notStrictEqual(res.status, 0);
           assert.include(res.stderr, "diverges at");
-
-          const protoEnv = makeEnvelope({
+          const pSn = sb({
             kind: "counterexample",
             seamId: "seam/proto",
             property: "safe-json",
-            input: PROTO_INPUT,
+            input: PROTO,
             observed: "bad",
           });
-          const protoSnippet = expectValidSnippet(
-            W.renderSurfaceBCounterexampleRepro(protoEnv),
-            "surface-b-counterexample"
-          );
-          const probeSource = Str.replace(
+          const probe = rep(
             "if (process.env.VITEST === undefined) repro();",
-            'assert.strictEqual(({}).polluted, undefined);\nassert.strictEqual(Object.prototype.hasOwnProperty.call(witnessInput, "__proto__"), true);\nassert.deepStrictEqual(witnessInput["__proto__"], { polluted: true });\nif (process.env.VITEST === undefined) assert.throws(repro);'
-          )(protoSnippet.source);
-          const protoRes = runNode(dir, "proto.mjs", probeSource);
-          assert.strictEqual(protoRes.status, 0, protoRes.stderr);
-
+            'assert.strictEqual(({}).polluted, undefined);\nassert.strictEqual(Object.prototype.hasOwnProperty.call(witnessInput, "__proto__"), true);\nassert.deepStrictEqual(witnessInput["__proto__"], { polluted: true });\nif (process.env.VITEST === undefined) assert.throws(repro);',
+            pSn.source
+          );
+          eq(rN(d, "proto.mjs", probe).status, 0);
           const md = W.renderPrReport(
-            T.F.reportFixture([
+            rf([
               {
+                ...BF,
                 name: "Spec.`${bad}`\nname",
-                declKind: "theorem",
-                kind: "SILENT_WEAKENING",
-                direction: "weaker",
-                coveringTheorems: [],
-                unfoldedDeps: [],
-                detail: "weakened",
-                unmentioned: false,
-                witness: {
-                  input: hostile,
-                  baseOutcome: "accepts",
-                  headOutcome: "rejects",
-                },
+                witness,
                 reproSnippet: {
                   format: W.WitnessReproFormat,
                   kind: "spec-drift",
@@ -382,28 +297,26 @@ describe("@proofseam/core/witness repro snippet emitter", () => {
               },
             ])
           );
-          assert.include(md, "#### Runnable repro snippets");
+          assert.include(md, HDR);
           assert.include(md, "````js\n");
           assert.notInclude(md, "process.exit(0);");
-          assert.include(md, snippet.source);
-
-          const cleanMd = W.renderPrReport(T.F.reportFixture([]));
-          assert.notInclude(cleanMd, "#### Runnable repro snippets");
-
-          const explicitSb: W.DeclFinding = {
-            name: "seam/proto/safe-json",
-            declKind: "def",
-            kind: "UNCOVERED_CHANGE",
-            direction: "incomparable",
-            coveringTheorems: [],
-            unfoldedDeps: [],
-            detail: "surface b witness",
-            unmentioned: false,
-            reproSnippet: protoSnippet,
-          };
-          const sbMd = W.renderPrReport(T.F.reportFixture([explicitSb]));
-          assert.include(sbMd, "#### Runnable repro snippets");
-          assert.include(sbMd, protoSnippet.source);
+          assert.include(md, sn.source);
+          assert.notInclude(W.renderPrReport(rf([])), HDR);
+          const sbMd = W.renderPrReport(
+            rf([
+              {
+                ...BF,
+                name: "seam/proto/safe-json",
+                declKind: "def",
+                kind: "UNCOVERED_CHANGE",
+                direction: "incomparable",
+                detail: "surface b witness",
+                reproSnippet: pSn,
+              },
+            ])
+          );
+          assert.include(sbMd, HDR);
+          assert.include(sbMd, pSn.source);
         })
       )
   );
@@ -411,41 +324,32 @@ describe("@proofseam/core/witness repro snippet emitter", () => {
   it.live(
     "emits runnable SILENT_WEAKENING repro snippets in JSON and Markdown CLI output",
     () =>
-      T.F.withTempDir("psw-repro-cli-", (dir) =>
+      td("psw-repro-cli-", (d) =>
         E.gen(function* () {
-          const basePath = join(dir, "base.lean");
-          const headPath = join(dir, "head.lean");
-          fs.writeFileSync(basePath, "def ok (x : Nat) : Prop := x < 5\n");
-          fs.writeFileSync(headPath, "def ok (x : Nat) : Prop := x < 6\n");
-
-          const jsonRun = yield* W.runCli([
-            basePath,
-            headPath,
-            "--json",
-            "--gate",
-          ]);
-          assert.strictEqual(jsonRun.exitCode, 2);
-          const report = yield* S.decodeEffect(
-            S.fromJsonString(W.WitnessReport)
-          )(jsonRun.output);
-          const weakened = A.filter(
-            report.findings,
-            (f) => f.kind === "SILENT_WEAKENING" && f.witness !== undefined
+          const [bp, hp] = wp(
+            d,
+            "def ok (x : Nat) : Prop := x < 5\n",
+            "def ok (x : Nat) : Prop := x < 6\n"
           );
-          assert.isTrue(weakened.length > 0);
-          const snippet = expectValidSnippet(
-            weakened[0]?.reproSnippet,
-            "spec-drift"
+          const [jR, mR] = yield* E.all(
+            [
+              W.runCli([bp, hp, "--json", "--gate"]),
+              W.runCli([bp, hp, "--gate"]),
+            ],
+            { concurrency: 2 }
           );
-
-          const mdRun = yield* W.runCli([basePath, headPath, "--gate"]);
-          assert.strictEqual(mdRun.exitCode, 2);
-          assert.include(mdRun.output, "#### Runnable repro snippets");
-          assert.include(mdRun.output, snippet.source);
-
-          const exec = runNode(dir, "cli-repro.mjs", snippet.source);
-          assert.notStrictEqual(exec.status, 0);
-          assert.include(exec.stderr, "diverges at x = 5");
+          eq(`${jR.exitCode}/${mR.exitCode}`, "2/2");
+          const wk = A.filter(
+            (yield* decodeReport(jR.output)).findings,
+            (x) => x.kind === "SILENT_WEAKENING" && x.witness !== undefined
+          );
+          assert.isTrue(wk.length > 0);
+          const sn = okS(wk[0]?.reproSnippet, "spec-drift");
+          assert.include(mR.output, HDR);
+          assert.include(mR.output, sn.source);
+          const ex = rN(d, "cli-repro.mjs", sn.source);
+          assert.notStrictEqual(ex.status, 0);
+          assert.include(ex.stderr, "diverges at x = 5");
         })
       )
   );
