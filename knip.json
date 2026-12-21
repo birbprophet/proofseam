@@ -14,6 +14,16 @@
       "ignoreDependencies": ["tree-sitter-rust"],
       "ignoreExportsUsedInFile": true
     },
+    "packages/cli": {
+      "project": ["src/**/*.ts!", "test/**/*.ts"],
+      "ignoreDependencies": [
+        "@babel/parser",
+        "fast-check",
+        "smol-toml",
+        "tree-sitter-rust",
+        "web-tree-sitter"
+      ]
+    },
     "apps/web": {
       "entry": [
         "generate.ts",

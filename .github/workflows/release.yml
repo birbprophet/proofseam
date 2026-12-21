@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   smoke:
-    name: Pack and smoke-test packages
+    name: Pack and smoke-test @proofseam/cli
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -34,32 +34,25 @@ jobs:
           pack_dir="$(mktemp -d)"
           smoke_dir="$(mktemp -d)"
           trap 'rm -rf "$pack_dir" "$smoke_dir"' EXIT
-          packages=(core cli)
-          for pkg in "${packages[@]}"; do
-            pkg_dir="packages/${pkg}"
-            mkdir -p "${pack_dir}/${pkg}"
-            bun pm pack --cwd "$pkg_dir" --destination "${pack_dir}/${pkg}" --quiet
-          done
-          core_tgz="$(ls "${pack_dir}/core"/*.tgz)"
+          mkdir -p "${pack_dir}/cli"
+          bun pm pack --cwd packages/cli --destination "${pack_dir}/cli" --quiet
           cli_tgz="$(ls "${pack_dir}/cli"/*.tgz)"
-          core_version="$(node -p "require('./packages/core/package.json').version")"
           cli_version="$(node -p "require('./packages/cli/package.json').version")"
-          test "$core_version" = "$cli_version"
           (
             cd "$smoke_dir"
             npm init -y >/dev/null
-            npm install --ignore-scripts --no-audit --no-fund "$core_tgz" "$cli_tgz"
+            npm install --ignore-scripts --no-audit --no-fund "$cli_tgz"
+            test ! -e ./node_modules/@proofseam/core
+            test -f ./node_modules/@proofseam/cli/dist/driver.lean
             ./node_modules/.bin/proofseam --help >/dev/null
             got_cli_version="$(./node_modules/.bin/proofseam --version)"
             test "$got_cli_version" = "$cli_version"
             ./node_modules/.bin/proofseam-witness --help >/dev/null
             got_witness_version="$(./node_modules/.bin/proofseam-witness --version)"
             test "$got_witness_version" = "$cli_version"
-            test -f ./node_modules/@proofseam/core/dist/witness/driver.lean
-            test -f ./node_modules/@proofseam/core/dist/driver.lean
           )
   publish:
-    name: Publish packages to npm (OIDC)
+    name: Publish @proofseam/cli to npm (OIDC)
     needs: [smoke]
     if: needs.smoke.result == 'success'
     runs-on: ubuntu-latest
@@ -79,26 +72,19 @@ jobs:
           node-version-file: .node-version
           run-install: |
             args: ["--frozen-lockfile"]
-      - name: Build, pack, and publish packages in topological order
+      - name: Build, pack, and publish @proofseam/cli
         run: |
           set -euo pipefail
           pack_dir="$(mktemp -d)"
           trap 'rm -rf "$pack_dir"' EXIT
-          packages=(core cli)
-          for pkg in "${packages[@]}"; do
-            pkg_dir="packages/${pkg}"
-            mkdir -p "${pack_dir}/${pkg}"
-            bun pm pack --cwd "$pkg_dir" --destination "${pack_dir}/${pkg}" --quiet
-          done
-          for pkg in "${packages[@]}"; do
-            pkg_dir="packages/${pkg}"
-            name="$(node -p "require('./${pkg_dir}/package.json').name")"
-            version="$(node -p "require('./${pkg_dir}/package.json').version")"
-            if (cd "$pack_dir" && npm view "${name}@${version}" version >/dev/null 2>&1); then
-              echo "Skipping ${name}@${version} (already published)"
-              continue
-            fi
-            tgz="$(ls "${pack_dir}/${pkg}"/*.tgz)"
-            echo "Publishing ${name}@${version} from ${tgz}"
-            (cd "$pack_dir" && npm publish "$tgz" --access public --provenance)
-          done
+          mkdir -p "${pack_dir}/cli"
+          bun pm pack --cwd packages/cli --destination "${pack_dir}/cli" --quiet
+          name="$(node -p "require('./packages/cli/package.json').name")"
+          version="$(node -p "require('./packages/cli/package.json').version")"
+          if (cd "$pack_dir" && npm view "${name}@${version}" version >/dev/null 2>&1); then
+            echo "Skipping ${name}@${version} (already published)"
+            exit 0
+          fi
+          tgz="$(ls "${pack_dir}/cli"/*.tgz)"
+          echo "Publishing ${name}@${version} from ${tgz}"
+          (cd "$pack_dir" && npm publish "$tgz" --access public --provenance)
