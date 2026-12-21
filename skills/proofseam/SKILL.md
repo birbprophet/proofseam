@@ -46,6 +46,7 @@ Exit codes are command-specific. Do not apply the stateful-drift split to every 
 | `gate boundary`, `anti-theater`, `transcript`, or `quorum` | Accepted. | Usage, IO, or schema error. | Gate refusal. | Unused. |
 | `gate stateful-drift` | `PASS_SEALED`. | Usage, IO, schema, or infrastructure error. | `IMPL_VIOLATION`; fix the implementation and add a regression test using the witness. | `BOUNDARY_CHANGE`; stop and ask a human because the schema, invariant, or boundary changed. |
 | `cache` | Hit or valid operation. | Usage, IO, schema, or DAG error. | Miss or tampered entry. | Unused. |
+| `env` | All required toolchain binaries (`lean`, `lake`, `leanchecker`, `cargo`, `rustc`) found. | Usage or IO error. | A required toolchain binary is missing. Optional binaries (`nanoda_bin`, `con-leche`, `proofseam-kcheck`) never block exit `0`. | Unused. |
 | `mcp` | Clean EOF. | Usage or transport error. | Unused. | Unused. |
 | `trace-diff` | Equivalent verdict. | Divergence, incomplete trace, refusal, or error. | Unused. | Unused. |
 | `trace-audit` | Every seam passed. | Any refusal or error. | Unused. | Unused. |
@@ -59,12 +60,54 @@ Run help when uncertain; it is the command contract:
 
 ```sh
 proofseam help
+proofseam env --json
+proofseam check --help
+proofseam watch --help
 proofseam analyze --help
 proofseam gate --help
 proofseam witness --help
+proofseam realize --help
 proofseam verify --help
 proofseam trace-diff --help
 ```
+
+## Session environment setup
+
+Run `proofseam env` at the start of an agent session to inspect pinned Lean 4, `lake`, `leanchecker`, `cargo`, `rustc`, `nanoda_bin`, `con-leche`, and `proofseam-kcheck` binaries and get a shell-safe `export PATH='...'` line:
+
+```sh
+proofseam env
+proofseam env --cwd . --json
+```
+
+Exact toolchain and package version pins live in the repository authority manifests (`lean/lean-toolchain`, `lean/lakefile.toml`, `rust-toolchain.toml`, `rust/Cargo.toml`, `.node-version`, and `package.json`). Do not duplicate version pins in prose.
+
+## Tiered checks and live watch
+
+Run every enabled tier (`formal`, `witness`, `realize`, `verifier`) configured by `proofseam.json`, or inferred from `specs.json` and `lean/lakefile.toml`:
+
+```sh
+proofseam check --cwd . --json
+proofseam check --cwd . --tui
+```
+
+Watch a workspace with the interactive terminal UI when stdout is a TTY, or emit a single fail-closed check snapshot in non-TTY or `--json` mode:
+
+```sh
+proofseam watch --cwd . --cache-dir .proofseam/cache
+proofseam watch --cwd . --json
+```
+
+## Rust realization
+
+Audit `#![no_std]`, `#![forbid(unsafe_code)]` Rust crates or execute request-driven realization checks (`realize verify` compiles and executes conformance vectors plus a `wasm32` check):
+
+```sh
+proofseam realize audit --cwd . --config proofseam.json
+proofseam realize verify --help
+```
+
+`realize audit` and `realize verify` are advisory unless gated; when gated, a blocked verdict exits `2`.
 
 Scan before editing and again after editing. The scan skips `.git`, `.lake`, `node_modules`, and `dist`:
 
