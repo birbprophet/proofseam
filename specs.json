@@ -231,10 +231,51 @@
     },
     "packages/core/test/verifier/independent-kernel-mbt.test.ts": {
       "covers": [
+        "packages/core/src/verifier/independent-kernel.ts",
         "packages/core/src/verifier/nanoda-quorum.ts",
         "packages/core/src/verifier/verdict-axioms.ts"
       ],
       "breaks": [
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "if (code === 1) return [\"reject\", undefined];",
+          "replace": "if (code === 1 || code === 2) return [\"reject\", undefined];"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "if (code === 3) return [\"error\", \"unexpected-axiom\"];",
+          "replace": "if (code === 3) return [\"reject\", undefined];"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "if (code !== 0 || Str.trim(stderr).length > 0) return [\"error\", undefined];",
+          "replace": "if (Str.trim(stderr).length > 0) return [\"error\", undefined];"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "if (code !== 0 || Str.trim(stderr).length > 0) return [\"error\", undefined];",
+          "replace": "if (code !== 0) return [\"error\", undefined];"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "return [\"error\", \"unexpected-axiom\"];\n  const m",
+          "replace": "return [\"accept\", undefined];\n  const m"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "m !== null && Number(m[2]) === axioms.length",
+          "replace": "m !== null"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "decls=([1-9]\\d*)",
+          "replace": "decls=(\\d+)"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "        \"--allow-axiom\",\n        a,",
+          "replace": "        \"--allow-axiom\",\n        \"propext\","
+        },
         {
           "file": "packages/core/src/verifier/nanoda-quorum.ts",
           "find": "!validateLeanExportArtifact(artifact) ||",
