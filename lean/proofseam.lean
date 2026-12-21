@@ -9,6 +9,7 @@ import proofseam.quorum
 import proofseam.ratchet
 import proofseam.rustemit
 import proofseam.scope
+import proofseam.sdf
 import proofseam.strengthening
 import proofseam.transcript
 import proofseam.vacuitygate

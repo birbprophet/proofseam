@@ -1,7 +1,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-pub mod rigid6dof;
 pub mod sdf;
 
 pub const BPS_SCALE: u64 = 10_000;
