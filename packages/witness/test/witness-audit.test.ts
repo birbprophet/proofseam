@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -322,6 +323,64 @@ describe("@proofseam/witness admit scan", () => {
   });
 });
 
+const mkOL = (pkg: string, mod: string, src: string) => {
+  const lf = join(pkg, `${mod}.lean`);
+  const of = join(pkg, ".lake/build/lib/lean", `${mod}.olean`);
+  T.F.wf(lf, src);
+  fs.mkdirSync(join(of, ".."), { recursive: true });
+  execFileSync(T.toolchainBin("lean"), ["-j", "1", "-R", pkg, "-o", of, lf]);
+};
+const AENEAS_DEP = `import Lean
+open Lean Elab
+
+namespace Aeneas.Discriminant
+syntax (name := readDiscriminant) "discriminant" ident : attr
+end Aeneas.Discriminant
+
+namespace Aeneas.Extract
+syntax (name := rustType) "rust_type" str : attr
+syntax (name := rustTraitDecl) "rust_trait" str : attr
+syntax (name := rustFun) "rust_fun" str : attr
+syntax (name := rustTraitImpl) "rust_trait_impl" str : attr
+syntax (name := rustConst) "rust_const" str : attr
+end Aeneas.Extract
+
+initialize attrRead : AttributeImpl ← do
+  let a : AttributeImpl := { name := \`readDiscriminant, descr := "d", add := fun _ _ _ => pure () }
+  registerBuiltinAttribute a
+  pure a
+
+initialize attrType : AttributeImpl ← do
+  let a : AttributeImpl := { name := \`rustType, descr := "d", add := fun _ _ _ => pure () }
+  registerBuiltinAttribute a
+  pure a
+
+initialize attrTrait : AttributeImpl ← do
+  let a : AttributeImpl := { name := \`rustTraitDecl, descr := "d", add := fun _ _ _ => pure () }
+  registerBuiltinAttribute a
+  pure a
+
+initialize attrFun : AttributeImpl ← do
+  let a : AttributeImpl := { name := \`rustFun, descr := "d", add := fun _ _ _ => pure () }
+  registerBuiltinAttribute a
+  pure a
+
+initialize attrImpl : AttributeImpl ← do
+  let a : AttributeImpl := { name := \`rustTraitImpl, descr := "d", add := fun _ _ _ => pure () }
+  registerBuiltinAttribute a
+  pure a
+
+initialize attrConst : AttributeImpl ← do
+  let a : AttributeImpl := { name := \`rustConst, descr := "d", add := fun _ _ _ => pure () }
+  registerBuiltinAttribute a
+  pure a
+
+initialize attrStep : AttributeImpl ← do
+  let a : AttributeImpl := { name := \`step, descr := "d", add := fun _ _ _ => pure () }
+  registerBuiltinAttribute a
+  pure a
+`;
+
 describe("@proofseam/witness Aeneas standard attributes", () => {
   it.live("allows standard Aeneas attributes through the gate", () =>
     E.gen(function* () {
@@ -330,6 +389,48 @@ describe("@proofseam/witness Aeneas standard attributes", () => {
       const msg = T.witnessErrMsg(ex);
       assert.include(msg, "Lean failed (compile _PSMod):");
       assert.include(msg, "Unknown attribute");
+    })
+  );
+  it.live("allows parameterized Aeneas attribute kinds", () =>
+    T.F.withTempDir("psw-aeneas-", (dir) =>
+      E.gen(function* () {
+        const dep = join(dir, "dep");
+        const out = join(dep, ".lake/build/lib/lean");
+        mkOL(dep, "Dep", AENEAS_DEP);
+        const src = `import Dep
+@[discriminant isize] inductive Color where | red | green
+@[reducible, rust_trait_impl "core::cmp::PartialEq<@T>"] def e := 1
+@[rust_fun "core::foo"] def f := 1
+@[rust_type "core::bar"] def t := 1
+@[rust_trait "core::baz"] def tr := 1
+@[rust_const "core::qux"] def c := 1
+@[step] def st := 1
+`;
+        const r = yield* W.diffLeanSpecs({
+          baseSource: src,
+          headSource: src,
+          leanPaths: [out],
+        });
+        eq(`${r.mode}/${T.sum(r)}`, "standalone/REFACTOR_ONLY/false");
+      })
+    )
+  );
+  it.live("rejects elaboration escape attributes", () =>
+    E.gen(function* () {
+      const cases = [
+        ["@[macro bad] def x := 1\n", "macro"],
+        ["@[command_elab bad] def x := 1\n", "command_elab"],
+        ["@[implemented_by bad] def x := 1\n", "implemented_by"],
+        ['@[extern "bad"] def x := 1\n', "extern"],
+      ] as const;
+      for (const [head, token] of cases) {
+        const r = yield* run(F, `${F}${head}`);
+        eq(T.sum(r), "SILENT_WEAKENING/true", token);
+        assert.include(
+          T.F.finding(r, "_PSMod")?.detail ?? "",
+          `forbidden elaboration escape attribute ${token}`
+        );
+      }
     })
   );
 });

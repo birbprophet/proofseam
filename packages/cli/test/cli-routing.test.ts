@@ -74,7 +74,7 @@ describe("proofseam command routing", () => {
     assert.strictEqual(help.stdout, `${USAGE}\n`);
     const version = bin({ args: ["--version"] });
     assert.strictEqual(version.status, 0, version.stderr);
-    assert.strictEqual(version.stdout, "1.0.1\n");
+    assert.strictEqual(version.stdout, "1.0.2\n");
     const unknown = bin({ args: ["bogus"] });
     assert.strictEqual(unknown.status, 1);
     assert.strictEqual(unknown.stdout, "");
@@ -156,7 +156,7 @@ describe("proofseam command routing", () => {
         timeout: 60_000,
       });
       assert.strictEqual(version.status, 0, version.stderr);
-      assert.strictEqual(Str.trim(version.stdout), "1.0.1");
+      assert.strictEqual(Str.trim(version.stdout), "1.0.2");
     } finally {
       fs.rmSync(dist, { recursive: true, force: true });
     }

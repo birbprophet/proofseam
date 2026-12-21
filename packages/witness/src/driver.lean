@@ -1319,7 +1319,7 @@ def gCmds : List String := ("declaration namespace section end open variable uni
 def gAttrs : List String := "simp instance ext deprecated specialize grind".splitOn " "
 def gSimple : List String := ("inline noinline macro_inline reducible irreducible semireducible match_pattern expose " ++
   "induction_eliminator cases_eliminator elab_as_elim refl symm trans default_instance nolint norm_cast push_cast coe simps " ++
-  "discriminant global_simps rust_loop rust_loop_body rust_trait_impl").splitOn " "
+  "step discriminant global_simps rust_loop rust_loop_body rust_trait_impl").splitOn " "
 def gOpts : List String := ("maxHeartbeats maxRecDepth maxSynthPendingDepth synthInstance pp trace linter autoImplicit " ++
   "relaxedAutoImplicit tactic simprocs diagnostics profiler backward warningAsError exponentiation grind match").splitOn " "
 def gRoot : Name → String
@@ -1337,10 +1337,11 @@ def gOut (n tag : String) (ic : Parser.InputContext) (p : String.Pos.Raw) (t : S
   IO.Process.exit 0
 def gBad (n : String) (ic : Parser.InputContext) (s : Syntax) (t : String) : IO α :=
   gOut n "BAD" ic (s.getPos?.getD 0) t
+def gAeneasAttrs : List Name := [`Aeneas.Discriminant.readDiscriminant, `Aeneas.Extract.rustType, `Aeneas.Extract.rustTraitDecl, `Aeneas.Extract.rustFun, `Aeneas.Extract.rustTraitImpl, `Aeneas.Extract.rustConst]
 def gAttrOk (a : Syntax) : Bool := match a.getKind with
   | .str `Lean.Parser.Attr "simple" => a[0]!.isIdent && gSimple.contains a[0]!.getId.toString
   | .str `Lean.Parser.Attr nm => gAttrs.contains nm
-  | _ => false
+  | k => gAeneasAttrs.contains k
 def gOptOk (o : Syntax) : Bool :=
   o.isIdent && gOpts.contains (gRoot o.getId.eraseMacroScopes) && !(`trace.profiler).isPrefixOf o.getId.eraseMacroScopes
 partial def gScan (src raw : Bool) (s : Syntax) : Option (Syntax × String) := match s with
@@ -1457,7 +1458,7 @@ def gate (n f m : String) (ds : List String) : IO Unit := do
   gChk n ic hdr.raw
   unsafe enableInitializersExecution
   let (env, msgs) ← processHeader hdr opts msgs ic (leakEnv := true) (mainModule := m.toName)
-  if msgs.hasErrors then throw <| IO.userError "gate import error"
+  if msgs.hasErrors then throw <| IO.userError s!"gate import error: {String.intercalate "; " (← msgs.toList.mapM fun m => do return s!"{m.pos.line}: {← m.data.toString}")}"
   let ln ← IO.mkRef 0
   let cd ← compileDeclsRef.get
   compileDeclsRef.set fun ds o => do

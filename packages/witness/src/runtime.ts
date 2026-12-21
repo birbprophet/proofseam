@@ -444,16 +444,28 @@ const tPkDir = (r: string, l: string, d: string) =>
   inPath({ root: r, x: d }) ||
   (inPath({ root: l, x: d }) && !inPath({ root: l, x: r }) && lkSt(l));
 const tPk = (own: LakeOwn) => tPkDir(own.root, own.lake, own.pkgDir);
-const extOut = (own: LakeOwn, q: PkgOwn, tmp = "") =>
-  inPath({ root: q.root, x: q.out }) ||
-  (tPk(own) &&
-    !sysBad({ x: own.pkgDir, tmp }) &&
-    inPath({ root: own.pkgDir, x: q.out }));
+const extOut = (q: PkgOwn) => inPath({ root: q.root, x: q.out });
+const stripGuil = (x: string) => rpl(/^«+/, "")(rpl(/»+$/, "")(x));
+const lexIn = (r: string, x: string) => {
+  const rel = p.relative(p.resolve(r), p.resolve(x));
+  return rel === "" || (!Str.startsWith("..")(rel) && !p.isAbsolute(rel));
+};
+const pkgPath = (base: string, name: string, sub: string) => {
+  if (
+    name === "" ||
+    Str.includes("/")(name) ||
+    Str.includes("\\")(name) ||
+    p.isAbsolute(name)
+  )
+    return;
+  const x = p.resolve(base, name, sub);
+  return lexIn(base, x) ? x : undefined;
+};
 const ownerOf = (own: LakeOwn, x: string, tmp = ""): Owner => {
   const len = (b: string) => (inPath({ root: b, x }) ? pK(b).length : -1);
   let ext = tPk(own) && !sysBad({ x: own.pkgDir, tmp }) ? len(own.pkgDir) : -1;
   for (const q of own.pkgs)
-    ext = Math.max(ext, len(q.root), extOut(own, q, tmp) ? len(q.out) : -1);
+    ext = Math.max(ext, len(q.root), extOut(q) ? len(q.out) : -1);
   const prj = Math.max(-1, len(own.root), len(own.out), len(own.lake));
   if (prj >= ext && prj >= 0) return "project";
   return ext >= 0 ? "external" : "other";
@@ -461,17 +473,10 @@ const ownerOf = (own: LakeOwn, x: string, tmp = ""): Owner => {
 const validDep = (x: string, tmp: string, own?: LakeOwn) => {
   if (!isD(x) || sysBad({ x, tmp }) || !own) return false;
   if (ownerOf(own, x, tmp) !== ("external" as const)) return false;
-  const hit = A.some(
+  return A.some(
     own.pkgs,
     (q) =>
-      inPath({ root: q.root, x }) ||
-      (extOut(own, q, tmp) && inPath({ root: q.out, x }))
-  );
-  return (
-    hit ||
-    (tPk(own) &&
-      !sysBad({ x: own.pkgDir, tmp }) &&
-      inPath({ root: own.pkgDir, x }))
+      inPath({ root: q.root, x }) || (extOut(q) && inPath({ root: q.out, x }))
   );
 };
 
@@ -528,13 +533,15 @@ export const lakeMeta = ({
     if (tDoc && typeof tDoc.packagesDir === "string" && tDoc.packagesDir !== "")
       pD = p.resolve(lr, tDoc.packagesDir);
     const dec = ex(mf) ? S.decodeResult(LakeMan)(rd(mf)) : undefined;
+    const declared = [] as Array<string>;
     if (dec?._tag === "Success") {
       pD = p.resolve(lr, dec.success.packagesDir ?? pD);
       const pks = dec.success.packages ?? [];
       query = query || pks.length > 0;
       for (const pk of [...pks].reverse()) {
-        const mat = j(pD, pk.name, pk.subDir ?? "");
-        addPkg(pk.dir && pk.copy !== true ? p.resolve(lr, pk.dir) : mat, true);
+        const mat = pkgPath(pD, stripGuil(pk.name), pk.subDir ?? "");
+        const x = pk.dir && pk.copy !== true ? p.resolve(lr, pk.dir) : mat;
+        if (x !== undefined && addPkg(x, true)) declared.push(pK(rp(x)));
       }
     } else if (ex(mf)) query = true;
     const tReqs = tDoc?.reqs;
@@ -550,9 +557,17 @@ export const lakeMeta = ({
     }
     for (const path of lReqs) if (path) addPkg(p.resolve(lr, path), true);
     const [lkD, pkD] = [rp(j(root, ".lake")), rp(pD)];
-    if (isD(pD) && !sysBad({ x: pkD, tmp }) && tPkDir(root, lkD, pkD))
+    const trustedPk = tPkDir(root, lkD, pkD);
+    const symPk =
+      !trustedPk &&
+      dec?._tag === "Success" &&
+      typeof dec.success.packagesDir === "string" &&
+      dec.success.packagesDir !== "" &&
+      lexIn(lr, pD);
+    if (isD(pD) && !sysBad({ x: pkD, tmp }) && (trustedPk || symPk))
       for (const e of A.sort(Order.String)(fs.readdirSync(pD))) {
         const x = j(pD, e);
+        if (symPk && !declared.includes(pK(rp(x)))) continue;
         if (addPkg(x)) query = true;
       }
     own = {

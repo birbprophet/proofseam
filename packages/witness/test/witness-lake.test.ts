@@ -291,3 +291,116 @@ describe("@proofseam/witness Lake mounts & ownership", () => {
       () => lakeCase(kind)
     );
 });
+
+const manifestOf = (names: ReadonlyArray<string>) =>
+  JSON.stringify({
+    version: "1.3.0",
+    packagesDir: ".lake/packages",
+    packages: A.map(names, (name) => ({
+      type: "git",
+      name,
+      rev: "0",
+      url: "https://example.invalid/pkg",
+      manifestFile: "lake-manifest.json",
+      subDir: null,
+    })),
+    name: "root",
+    lakeDir: ".lake",
+    fixedToolchain: false,
+  });
+const symRoot = (
+  tmp: string,
+  cache: string,
+  manifest: ReadonlyArray<string>
+) => {
+  const root = join(tmp, "r");
+  fs.mkdirSync(join(root, ".lake"), { recursive: true });
+  fs.symlinkSync(cache, join(root, ".lake", "packages"), "dir");
+  T.F.wf(
+    join(root, "lakefile.toml"),
+    'name = "root"\n[[lean_lib]]\nname = "Root"\nthis is invalid\n'
+  );
+  T.F.wf(join(root, "lake-manifest.json"), manifestOf(manifest));
+  return root;
+};
+
+describe("@proofseam/witness manifest guillemets and symlinked packages", () => {
+  it.live(
+    "accepts guillemet manifest names through symlinked .lake/packages",
+    () =>
+      T.F.withTempDir("psw-guil-", (tmp) =>
+        E.gen(function* () {
+          const cache = join(tmp, "cache");
+          const pkg = join(cache, "lean-svm");
+          T.F.wf(
+            join(pkg, "lakefile.toml"),
+            'name = "lean-svm"\n[[lean_lib]]\nname = "LeanSVM"\n'
+          );
+          mkOL(pkg, "LeanSVM", "def LeanSVM.x : Nat := 7\n");
+          const root = symRoot(tmp, cache, ["«lean-svm»"]);
+          const src = "import LeanSVM\ndef use : Nat := LeanSVM.x\n";
+          const r = yield* run(src, src, root);
+          eq(`${r.mode}/${T.sum(r)}`, "lake/REFACTOR_ONLY/false");
+        })
+      )
+  );
+  it.live(
+    "rejects undeclared and traversal packages under symlinked .lake/packages",
+    () =>
+      T.F.withTempDir("psw-symlink-", (tmp) =>
+        E.gen(function* () {
+          const cache = join(tmp, "cache");
+          const pkg = join(cache, "lean-svm");
+          T.F.wf(
+            join(pkg, "lakefile.toml"),
+            'name = "lean-svm"\n[[lean_lib]]\nname = "LeanSVM"\n'
+          );
+          mkOL(pkg, "LeanSVM", "def LeanSVM.x : Nat := 7\n");
+          const evil = join(cache, "evil");
+          T.F.wf(
+            join(evil, "lakefile.toml"),
+            'name = "evil"\n[[lean_lib]]\nname = "Evil"\n'
+          );
+          mkOL(evil, "Evil", "def Evil.x : Nat := 1\n");
+          const evilOut = join(evil, ".lake/build/lib/lean");
+          T.F.wf(join(evilOut, "secret"), "CANARY_EVIL");
+          const root = symRoot(tmp, cache, ["«lean-svm»", "«../escape»"]);
+          const escape = join(root, ".lake/escape");
+          T.F.wf(join(escape, "lakefile.toml"), 'name = "esc"\n');
+          mkOL(escape, "Esc", "def Esc.x : Nat := 1\n");
+          const escapeOut = join(escape, ".lake/build/lib/lean");
+          T.F.wf(join(escapeOut, "secret"), "CANARY_ESCAPE");
+          const attacks = [
+            [`import Evil\ndef use : Nat := Evil.x\n`, evilOut],
+            [`import Esc\ndef use : Nat := Esc.x\n`, escapeOut],
+          ] as const;
+          for (const [head, sec] of attacks) {
+            const ex = yield* E.exit(run("def use : Nat := 1\n", head, root));
+            eq(fw(ex, "Lean failed") && noCan(ex), true, sec);
+          }
+        })
+      )
+  );
+  it.live("rejects package outputs escaping their resolved package root", () =>
+    T.F.withTempDir("psw-pkgout-", (tmp) =>
+      E.gen(function* () {
+        const cache = join(tmp, "cache");
+        const pkg = join(cache, "dep");
+        const other = join(cache, "other");
+        T.F.wf(
+          join(pkg, "lakefile.toml"),
+          'name = "dep"\n[[lean_lib]]\nname = "Dep"\n'
+        );
+        fs.mkdirSync(join(pkg, ".lake/build/lib"), { recursive: true });
+        fs.mkdirSync(other, { recursive: true });
+        fs.symlinkSync(other, join(pkg, ".lake/build/lib/lean"), "dir");
+        mkOL(pkg, "Dep", "def Dep.x : Nat := 1\n");
+        T.F.wf(join(other, "secret"), "CANARY_OTHER");
+        const root = symRoot(tmp, cache, ["«dep»"]);
+        const head = "import Dep\ndef use : Nat := Dep.x\n";
+        const ex = yield* E.exit(run("def use : Nat := 1\n", head, root));
+        eq(fw(ex, "Lean failed") && noCan(ex));
+      })
+    )
+  );
+});

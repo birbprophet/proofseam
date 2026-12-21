@@ -187,7 +187,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
 ): E.fn.Return<CliResult, ProofseamCliError, CliServices> {
   if (av.length === 0) return yield* fail("usage", `Missing command\n${USAGE}`);
   if (av.length === 1 && av[0] === "--version")
-    return { output: "1.0.1", exitCode: 0 };
+    return { output: "1.0.2", exitCode: 0 };
   const first = av[0] ?? "";
   if (
     ![
@@ -338,7 +338,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
     E.gen(function* () {
       const termServices = yield* Layer.build(cliTerminalLayer);
       yield* Command.runWith(rootCmd, {
-        version: "1.0.1",
+        version: "1.0.2",
         renderErrors: false,
       })(tokens).pipe(
         E.provideService(CliOutput.Presenter, {
