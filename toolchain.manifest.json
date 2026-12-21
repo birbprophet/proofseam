@@ -22,6 +22,7 @@
       { "name": "rust-check", "cmd": "vp", "args": ["run", "rust:check"] },
       { "name": "rust-test", "cmd": "vp", "args": ["run", "rust:test"] },
       { "name": "lean-check", "cmd": "vp", "args": ["run", "lean:check"] },
+      { "name": "dogfood", "cmd": "vp", "args": ["run", "dogfood"] },
       {
         "name": "tests",
         "cmd": "vp",

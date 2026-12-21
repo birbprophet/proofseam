@@ -40,6 +40,7 @@
   "scripts": {
     "prepare": "vp config --no-agent && effect-tsgo patch --oxlint --tsrs",
     "ready": "vp exec toolchain ready",
+    "dogfood": "bun run packages/cli/scripts/dogfood-self.ts",
     "semguard:check": "semguard check --no-server",
     "web:build": "cd apps/web && node generate.ts && vp build",
     "web:test": "node apps/web/verify.ts",
