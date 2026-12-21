@@ -34,7 +34,7 @@ export interface Step {
   }>;
 }
 
-export const stepAt = (t: number): Step => ({
+const stepAt = (t: number): Step => ({
   tick: t,
   actions: [{ yaw: 0.25 * t }, { yaw: -0.5 }, { yaw: 0.1 + t / 7 }],
   state: {

@@ -22,24 +22,17 @@ import {
 } from "node:path";
 
 import * as Arr from "effect/Array";
-import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
-import { runProcAsync, sanitizedEnv } from "./proc.ts";
+import { sanitizedEnv } from "./proc.ts";
 import { extractFunctionNamesAst, maskRustSource } from "./rust-syntax.ts";
 
 export { sanitizedEnv };
 
 export const RUST_LEAN_TOOLCHAIN = "leanprover/lean4:v4.36.0";
 export const RUST_TOOLCHAIN_CHANNEL = "1.98.0";
-
-export interface ProbedLeanBinary {
-  readonly binary: string;
-  readonly commit: string;
-  readonly kernelVersion: string;
-}
 
 export const isolatedTempRoot = (): string => {
   const env = sanitizedEnv();
@@ -111,38 +104,6 @@ export const elanBin = (name: string): string => {
   return existsSync(p) ? p : name;
 };
 
-export const probeLeanBinary = (i: {
-  readonly leanSpec: string;
-  readonly cwd: string;
-}): Effect.Effect<ProbedLeanBinary | undefined> =>
-  Effect.gen(function* () {
-    const binary = resolveExecutable(i.leanSpec);
-    if (binary === undefined) return undefined;
-    const ver = yield* runProcAsync({
-      cmd: binary,
-      args: ["--version"],
-      cwd: i.cwd,
-      env: { ELAN_TOOLCHAIN: RUST_LEAN_TOOLCHAIN },
-      envMode: "sanitized",
-      timeoutMs: 90_000,
-    }).pipe(
-      Effect.catch((err) =>
-        Effect.succeed({ code: 1, stdout: "", stderr: err.message })
-      )
-    );
-    const m =
-      /^Lean \(version 4\.36\.0,[^)]*\bcommit ([0-9a-f]{7,40})\b/mu.exec(
-        ver.stdout
-      );
-    if (ver.code !== 0 || m === null) return undefined;
-    const commit = m[1] ?? "unknown";
-    return {
-      binary,
-      commit,
-      kernelVersion: `leanchecker:4.36.0+${Str.slice(0, 12)(commit)}`,
-    };
-  });
-
 const FORBIDDEN_PATH_SEG = /(?:^|[/\\])(?:\.git|node_modules)(?:[/\\]|$)/iu;
 
 const insideRel = (rel: string): boolean =>
@@ -176,62 +137,6 @@ export const resolveInsideWorkspace = (i: {
       return insideRel(relative(realRoot, realFull)) ? realFull : undefined;
     })
   );
-};
-
-export const findAncestorCargoConfig = (dir: string): string | undefined => {
-  let cursor = existsSync(dir) ? realpathSync(dir) : resolve(dir);
-  for (;;) {
-    for (const name of ["config.toml", "config"]) {
-      const candidate = join(cursor, ".cargo", name);
-      if (lstatSync(candidate, { throwIfNoEntry: false }) !== undefined)
-        return candidate;
-    }
-    const parent = dirname(cursor);
-    if (parent === cursor) return undefined;
-    cursor = parent;
-  }
-};
-
-const FORBIDDEN_LEAN =
-  /(?<!(?:^|[^\w.'])\d+)#|#(?!\d+(?:$|[^\w.']))|--|\/-|[«»]|\b(?:sorry|sorryAx|admit|axiom|opaque|unsafe|partial|native_decide|ofReduceBool|ofReduceNat|trustCompiler|run_cmd|run_elab|run_meta|run_tac|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat|notation|notation3|binder_predicate|infix|infixl|infixr|prefix|postfix|local|scoped|instance|export|initialize|builtin_initialize|set_option|extern|implemented_by|init|builtin_init|addDecl|include_str|by_elab|IO|System|FilePath|Lean)\b/u;
-
-export const validateLeanProofSource = (i: {
-  readonly proofSrc: string;
-  readonly aeneasModuleName: string;
-}): string | undefined => {
-  if (FORBIDDEN_LEAN.test(i.proofSrc)) return "Forbidden Lean syntax in proof";
-  if (/^\s*(?:prelude|module)\b/u.test(i.proofSrc))
-    return "Forbidden Lean import in proof: prelude/module header rejected";
-  const allowed = new Set<string>([
-    i.aeneasModuleName,
-    "proofseam.arith",
-    "Aeneas",
-  ]);
-  const headerImports = new Set<string>();
-  let cursor = i.proofSrc;
-  for (;;) {
-    cursor = Str.replace(/^\s+/u, "")(cursor);
-    if (/^(?:prelude|module|public|meta)\b/u.test(cursor))
-      return "Forbidden Lean import in proof: prelude/module header rejected";
-    if (!/^import\b/u.test(cursor)) break;
-    cursor = Str.slice("import".length)(cursor);
-    const target =
-      /^\s+([A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*)(?=\s|$)/u.exec(
-        cursor
-      );
-    if (target === null) return "Forbidden Lean import in proof";
-    const mod = target[1] ?? "";
-    if (!allowed.has(mod)) return "Forbidden Lean import in proof";
-    headerImports.add(mod);
-    cursor = Str.slice(target[0].length)(cursor);
-  }
-  if (/\bimport\b/u.test(cursor)) return "Forbidden Lean import in proof";
-  if (
-    !headerImports.has(i.aeneasModuleName) ||
-    !headerImports.has("proofseam.arith")
-  )
-    return "Missing required Lean import in proof";
-  return undefined;
 };
 
 const stripRustStrings = (src: string): string =>

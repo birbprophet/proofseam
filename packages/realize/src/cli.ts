@@ -1,14 +1,11 @@
-#!/usr/bin/env node
 import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
 import * as C from "@proofseam/contract";
 import * as A from "effect/Array";
-import * as Cause from "effect/Cause";
 import { Argument, CliError, CliOutput, Command, Flag } from "effect/cli";
 import * as E from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
@@ -18,7 +15,7 @@ import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
 
 import { auditRustCrate, CrateAuditReport } from "./crate-audit.ts";
-import { writeAtomicFile } from "./differential.ts";
+import { writeAtomicFile } from "./proc.ts";
 import { runCrateRustRealization } from "./rust-crate-exec.ts";
 import { LeancheckerReplayReport } from "./rust-crate-lean.ts";
 import { CrateRealizationStage } from "./rust-crate-prepare.ts";
@@ -30,7 +27,7 @@ import {
   formatTraceAuditText,
   formatTraceDiffMarkdown,
   formatTraceDiffText,
-} from "./trace-diff-audit.ts";
+} from "./trace-audit.ts";
 import {
   diffTraceDetailed,
   hashEntrypointFile,
@@ -784,12 +781,3 @@ export const runCli = E.fn("Realize.runCli")(function* (
     return { output: usageForPath(helpPath), exitCode: 0 };
   return yield* fail("usage", `Missing subcommand\n${USAGE}`);
 });
-
-if (import.meta.main) {
-  const ex = await E.runPromiseExit(runCli(process.argv.slice(2)));
-  const ok = Exit.isSuccess(ex);
-  const em = ok ? "" : String(Cause.squash(ex.cause));
-  const out = ok ? `${ex.value.output}\n` : `realize: ${em}\n`;
-  (ok ? process.stdout : process.stderr).write(out);
-  process.exitCode = ok ? ex.value.exitCode : 1;
-}

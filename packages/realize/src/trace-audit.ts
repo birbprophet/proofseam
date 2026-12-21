@@ -14,47 +14,14 @@ import {
 } from "@proofseam/contract";
 import * as Arr from "effect/Array";
 import { dual } from "effect/Function";
-import * as Option from "effect/Option";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { baseOf, toleranceAt } from "./trace-diff.ts";
+
 const MAX_RENDERED_VALUE = 160;
 const GLOBAL_SEAM = "*";
-
-const baseOf = (t: TraceTolerance): TraceFieldTolerance => {
-  if (t.mode === "exact") return { mode: "exact" };
-  if (t.mode === "abs") return { mode: "abs", epsilon: t.epsilon };
-  return t.precision === undefined
-    ? { mode: "ulp", maxUlps: t.maxUlps }
-    : { mode: "ulp", maxUlps: t.maxUlps, precision: t.precision };
-};
-
-const coversPath = (prefix: string, fieldPath: string): boolean =>
-  fieldPath === prefix ||
-  Str.startsWith(`${prefix}.`)(fieldPath) ||
-  Str.startsWith(`${prefix}[`)(fieldPath);
-
-export const toleranceAt = (i: {
-  readonly tolerance: TraceTolerance;
-  readonly fieldPath: string;
-}): TraceFieldTolerance => {
-  const { tolerance, fieldPath } = i;
-  const overrides = tolerance.fieldTolerances ?? {};
-  const best = Arr.reduce(
-    Rec.keys(overrides),
-    Option.none<string>(),
-    (acc, k) =>
-      coversPath(k, fieldPath) &&
-      (Option.isNone(acc) || k.length > acc.value.length)
-        ? Option.some(k)
-        : acc
-  );
-  return Option.match(best, {
-    onNone: () => baseOf(tolerance),
-    onSome: (k) => overrides[k] ?? baseOf(tolerance),
-  });
-};
 
 const fieldAtLeastAsStrict = (
   candidate: TraceFieldTolerance,
