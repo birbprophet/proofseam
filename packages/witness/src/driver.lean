@@ -363,6 +363,28 @@ partial def peelMatch (b h : Expr)
               go (bb.instantiate1 x) (bh.instantiate1 x) pb ph (dxs.push x)
     k dxs pb cb ph ch
   go b h (mkConst ``True) (mkConst ``True) #[]
+partial def peelClauseBinders {α : Type} (b h : Expr) (dxs : Array Expr)
+    (k : Array Expr → Expr → Expr → MetaM α) : MetaM α := do
+  match b, h with
+  | .forallE nb tb bb _, .forallE _ th bh _ =>
+    if ← isDefEq tb th then
+      withLocalDeclD nb tb fun x => do
+        let p ← isProp tb
+        peelClauseBinders (bb.instantiate1 x) (bh.instantiate1 x) (if p then dxs else dxs.push x) k
+    else if ← isProp tb then
+      withLocalDeclD nb tb fun x => peelClauseBinders (bb.instantiate1 x) h dxs k
+    else if ← isProp th then
+      withLocalDeclD nb th fun x => peelClauseBinders b (bh.instantiate1 x) dxs k
+    else k dxs b h
+  | .forallE nb tb bb _, _ =>
+    if ← isProp tb then
+      withLocalDeclD nb tb fun x => peelClauseBinders (bb.instantiate1 x) h dxs k
+    else k dxs b h
+  | _, .forallE nb tb bb _ =>
+    if ← isProp tb then
+      withLocalDeclD nb tb fun x => peelClauseBinders b (bb.instantiate1 x) dxs k
+    else k dxs b h
+  | _, _ => k dxs b h
 def usesHyp : Nat → Expr → Bool
   | k, .mdata _ b => usesHyp k b | 0, .lam _ _ b _ => b.hasLooseBVar 0 | k + 1, .lam _ _ b _ => usesHyp k b | _, _ => false
 def proveImpl (te? : Option Environment) (hasBv : Bool) (vfs : Array Expr) (uB uH : Expr) : MetaM (Bool × Bool) := do
@@ -396,7 +418,7 @@ def proveImpl (te? : Option Environment) (hasBv : Bool) (vfs : Array Expr) (uB u
   return (← chk uB uH, ← chk uH uB)
 
 def mkF (nm dk k d msg : String) (cov unf : Array String := #[]) (w : Option (String × String × String) := none) (target : Option Name := none)
-    (orig : Option String := some "direct") (causes : Array String := #[]) : Json :=
+    (orig : Option String := some "direct") (causes : Array String := #[]) (clauses : Array Json := #[]) : Json :=
   let b : List (String × Json) := [
     ("name", .str nm), ("declKind", .str dk), ("kind", .str k), ("direction", .str d),
     ("coveringTheorems", .arr (cov.map .str)), ("unfoldedDeps", .arr (unf.map .str)),
@@ -404,9 +426,36 @@ def mkF (nm dk k d msg : String) (cov unf : Array String := #[]) (w : Option (St
   let b := match target with | some n => ("renamedTo", .str n.toString) :: b | none => b
   let b := match orig with | some o => ("origin", .str o) :: b | none => b
   let b := if causes.isEmpty then b else ("causedBy", .arr (causes.map .str)) :: b
+  let b := if clauses.isEmpty then b else ("clauses", .arr clauses) :: b
   match w with
   | none => .mkObj b
   | some (i, bo, ho) => .mkObj (b ++ [("witness", .mkObj [("input", .str i), ("baseOutcome", .str bo), ("headOutcome", .str ho)])])
+partial def andParts (e : Expr) : Array Expr :=
+  match e with
+  | .app (.app (.const ``And _) a) b => andParts a ++ andParts b
+  | .mdata _ b => andParts b
+  | _ => #[e]
+partial def hasConjConclusion (e : Expr) : Bool :=
+  match e with
+  | .forallE _ _ b _ => hasConjConclusion b
+  | .mdata _ b => hasConjConclusion b
+  | .app (.app (.const ``And _) _) _ => true
+  | _ => false
+def mkClause (idx : Nat) (dir base head : String)
+    (w : Option (String × String × String) := none) : Json :=
+  let b : List (String × Json) := [
+    ("index", (idx : Json)), ("direction", .str dir),
+    ("base", .str base), ("head", .str head)]
+  match w with
+  | none => .mkObj b
+  | some (i, bo, ho) => .mkObj (b ++ [("witness", .mkObj [("input", .str i), ("baseOutcome", .str bo), ("headOutcome", .str ho)])])
+structure CmpOut where
+  kind : String
+  dir : String
+  unf : Array String
+  wit : Option (String × String × String)
+  clauses : Array Json
+  deriving Inhabited
 def isObjTag : Expr → Bool
   | .lam _ _ b _ => isObjTag b | .app (.app (.const `getObjTagNat _) _) (.bvar 0) => true | _ => false
 def enumImpl (env : Environment) (md : ModuleData) (d : DefinitionVal) : Name → Bool
@@ -603,7 +652,7 @@ def analyze (envB envH : Environment) (te? : Option Environment) (extM hasBv : B
         if !(← whnf ty).isForall && pDef env ls n then values := values.insert n
     return (predicates, values, subjects, types)
   let (predB, valB, subjectsB, typesB) ← classify envB bSet bDefs; let (predH, valH, _, _) ← classify envH hSet hDefs
-  let withSubjects {α : Type} [Inhabited α] (b h : Expr) (k : Array Expr → Expr → Expr → MetaM α) : MetaM α := do
+  let withSubjects {α : Type} [Inhabited α] (b h : Expr) (k : Array Expr → Array Expr → Expr → Expr → MetaM α) : MetaM α := do
     let collect : StateRefT (Array Expr) MetaM Unit := do
       for e in #[b, h] do
         e.forEach fun c => do
@@ -611,12 +660,12 @@ def analyze (envB envH : Environment) (te? : Option Environment) (extM hasBv : B
             if subjectsB.contains n && !(← get).contains c then modify (·.push c)
     let (_, subjects) ← collect.run #[]; withLocalDeclsD (subjects.map fun c => (c.constName!, fun _ => inferType c)) fun vs => do
       let sub (e : Expr) := e.replace fun c => do guard c.isConst; vs[← subjects.idxOf? c]?
-      k vs (sub b) (sub h)
+      k vs subjects (sub b) (sub h)
   let baseTacs := if hasBv then tacs else tacsNoBv
   let cmpBody (pred fast : Bool) (ty uB uH : Expr) : MetaM (Bool × Bool) :=
     forallTelescopeReducing ty fun xs _ => do
       let (eB, eH) := (← Core.betaReduce (mkAppN uB xs), ← Core.betaReduce (mkAppN uH xs))
-      if pred then withSubjects eB eH fun vs b h => do proveImpl te? hasBv vs (← mkForallFVars xs b) (← mkForallFVars xs h)
+      if pred then withSubjects eB eH fun vs _ b h => do proveImpl te? hasBv vs (← mkForallFVars xs b) (← mkForallFVars xs h)
       else
         let eq ← tryTacs te? (← mkForallFVars xs (← mkEq eB eH)) (if fast then baseTacs.take 5 else baseTacs)
         return (eq, eq)
@@ -718,31 +767,85 @@ def analyze (envB envH : Environment) (te? : Option Environment) (extM hasBv : B
         let (k, dir) := if fwd && !bwd then ("SILENT_WEAKENING", "weaker")
           else (uk, if !fwd && bwd then "stronger" else "incomparable")
         if keep d then fs := fs.push (mkF d.toString "def" k dir "def changed" cov #[] wit none orig cs)
+  let unsubst (vfs subj : Array Expr) (e : Expr) : Expr :=
+    if vfs.isEmpty then e else
+      let pairs := vfs.zip subj
+      e.replace fun s =>
+        match s with
+        | .fvar fv =>
+          match pairs.find? (fun (v, _) => v.fvarId! == fv) with
+          | some (_, c) => some c
+          | none => none
+        | _ => none
+  let ppFlat (e : Expr) : MetaM String := do
+    let s := (← ppExpr e).pretty.replace "\n" " "
+    let s := String.intercalate "" (s.splitOn "_root_.")
+    return s.trimAscii.toString
+  let cmpClause (vfs subj : Array Expr) (dxs : Array Expr) (bc hc : Expr) :
+      MetaM (String × Option (String × String × String)) := do
+    let (fwd, bwd) ←
+      if Expr.eqv bc hc then pure (true, true)
+      else do
+        let bOb ← mkForallFVars dxs bc
+        let hOb ← mkForallFVars dxs hc
+        proveImpl te? hasBv vfs bOb hOb
+    let dir := if fwd && bwd then "equivalent"
+      else if fwd then "weaker" else if bwd then "stronger" else "incomparable"
+    let mut w : Option (String × String × String) := none
+    if dir == "weaker" then
+      let ls := extractLits bc ++ extractLits hc
+      let ub (e : Expr) := unsubst vfs subj e
+      let bC ← unfoldCore envB (pDef envB bSet) 10 (ub bc)
+      let hC ← unfoldCore envH (pDef envH hSet) 10 (ub hc)
+      w ← searchWit dxs ls fun tup => do
+        match ← evalProp te? (bC.replaceFVars dxs tup),
+              ← evalProp te? (hC.replaceFVars dxs tup) with
+        | some bO, some hO =>
+          return if bO != hO then some (toString bO, toString hO) else none
+        | _, _ => return none
+    return (dir, w)
+  let cmpClauses (vfs subj : Array Expr) (ab ah : Expr) : MetaM (Array Json) := do
+    peelClauseBinders ab ah #[] fun dxs cb ch => do
+      let bs := andParts cb
+      let hs := andParts ch
+      if bs.size < 2 && hs.size < 2 then return #[]
+      let n := max bs.size hs.size
+      let mut out : Array Json := #[]
+      for i in [:n] do
+        let bC := bs[i]?.getD (mkConst ``True)
+        let hC := hs[i]?.getD (mkConst ``True)
+        let (dir, w) ← cmpClause vfs subj dxs bC hC
+        let bs0 ← ppFlat (unsubst vfs subj bC)
+        let hs0 ← ppFlat (unsubst vfs subj hC)
+        out := out.push (mkClause i dir bs0 hs0 w)
+      return out
   let cmpThm (psB psH : List Name) (tb0 th : Expr) (dB dH' : NameSet) (weakWitOnly : Bool := false) := do
     let chD := (dB.toList ++ dH'.toList).filter fun d => ch.contains d && !eqD.contains d
-    if canonEq envB envH psB psH tb0 th && chD.isEmpty then return ("REFACTOR_ONLY", "equivalent", #[], none)
     let (tb, th1, allowFwd, allowBwd) :=
       if psB.length == psH.length then (tb0, if psB == psH then th else th.instantiateLevelParams psH (psB.map .param), true, true)
       else if !psB.isEmpty && psH.isEmpty then (tb0.instantiateLevelParams psB (psB.map fun _ => .zero), th, true, false)
       else if psB.isEmpty && !psH.isEmpty then (tb0, th.instantiateLevelParams psH (psH.map fun _ => .zero), false, true)
       else (tb0, th, false, false)
     let unf := chD.eraseDups.toArray.map toString
-    if !allowFwd && !allowBwd then return ("SPEC_CHANGED", "unknown", unf, none)
-    let compare (concrete : Bool) := do
+    if !allowFwd && !allowBwd then
+      return { kind := "SPEC_CHANGED", dir := "unknown", unf := unf, wit := none, clauses := #[] }
+    let compare (concrete : Bool) : MetaM CmpOut := do
       let expand (p v : NameSet) (n : Name) := p.contains n || (concrete && v.contains n)
       let uB0 ← unfoldCore envB (expand predB valB) 10 tb
       let uH0 := subRen (← unfoldCore envH (expand predH valH) 10 th1)
       let uB ← if te?.isSome then reduceGround bSet uB0 else pure uB0
       let uH ← if te?.isSome then reduceGround hSet uH0 else pure uH0
-      withSubjects uB uH fun vfs ab ah => do
+      withSubjects uB uH fun vfs subj ab ah => do
         if (ab.getUsedConstants ++ ah.getUsedConstants).any chD.contains ||
             ah.getUsedConstants.any (!envB.contains ·) then
-          return ("SPEC_CHANGED", "unknown", unf, none)
+          return { kind := "SPEC_CHANGED", dir := "unknown", unf := unf, wit := none, clauses := #[] }
         let (fwd0, bwd0) ← proveImpl te? hasBv vfs ab ah
         let (fwd, bwd) := (allowFwd && fwd0, allowBwd && bwd0)
         if (uB.getUsedConstants ++ uH.getUsedConstants).any chD.contains && (!fwd || bwd) then
-          return ("SPEC_CHANGED", "unknown", unf, none)
-        if fwd && bwd then return ("REFACTOR_ONLY", "equivalent", unf, none)
+          return { kind := "SPEC_CHANGED", dir := "unknown", unf := unf, wit := none, clauses := #[] }
+        if fwd && bwd then do
+          let clauses ← cmpClauses vfs subj ab ah
+          return { kind := "REFACTOR_ONLY", dir := "equivalent", unf := unf, wit := none, clauses := clauses }
         let wk := fwd && !bwd
         let w ← if weakWitOnly && !wk then pure none else do
           let ls := extractLits ab ++ extractLits ah
@@ -760,12 +863,22 @@ def analyze (envB envH : Environment) (te? : Option Environment) (extM hasBv : B
                   | some b, some h => return if b != h then some (s!"{tag}{b}", s!"{tag}{h}") else none
                   | _, _ => return none then return some x
             return none
-        return (if wk then "SILENT_WEAKENING" else "SPEC_CHANGED",
-          if wk then "weaker" else if !fwd && bwd then "stronger" else "incomparable", unf, w)
+        let clauses ← cmpClauses vfs subj ab ah
+        return {
+          kind := if wk then "SILENT_WEAKENING" else "SPEC_CHANGED",
+          dir := if wk then "weaker" else if !fwd && bwd then "stronger" else "incomparable",
+          unf := unf, wit := w, clauses := clauses }
+    if canonEq envB envH psB psH tb0 th && chD.isEmpty then
+      let clauses ←
+        if hasConjConclusion tb || hasConjConclusion th1 then do
+          let r ← compare false
+          pure r.clauses
+        else pure #[]
+      return { kind := "REFACTOR_ONLY", dir := "equivalent", unf := #[], wit := none, clauses := clauses }
     let result ← compare false
-    if result.2.1 == "unknown" && chD.any (fun d => valB.contains d || valH.contains d) then
+    if result.dir == "unknown" && chD.any (fun d => valB.contains d || valH.contains d) then
       let concrete ← compare true
-      if concrete.2.1 == "weaker" then return concrete
+      if concrete.dir == "weaker" then return concrete
     return result
   let mut preserved : NameSet := {}
   for t in hThms do
@@ -792,13 +905,14 @@ def analyze (envB envH : Environment) (te? : Option Environment) (extM hasBv : B
         if keep t then fs := fs.push (mkF t.toString "theorem" k dir msg #[] #[] none none orig cs)
         continue
       let dH' := dH.foldl (init := ({} : NameSet)) fun acc n => acc.insert (renDef.find? n |>.getD n)
-      let (k, dir, unf, w) ← cmpThm tb.levelParams th.levelParams tb.type thSub dB dH' false
+      let cr ← cmpThm tb.levelParams th.levelParams tb.type thSub dB dH' false
+      let (k, dir, unf, w) := (cr.kind, cr.dir, cr.unf, cr.wit)
       if k == "REFACTOR_ONLY" || dir == "stronger" then preserved := preserved.insert t
       let msg := if k == "REFACTOR_ONLY" then "theorem equivalent"
         else if k == "SILENT_WEAKENING" then
           if unf.isEmpty then "head weaker than base" else s!"weakened via {String.intercalate ", " unf.toList}"
         else if dir == "stronger" then "head stronger than base" else "theorem diverged"
-      if keep t then fs := fs.push (mkF t.toString "theorem" k dir msg #[] unf w none orig (if k == "REFACTOR_ONLY" then #[] else cs))
+      if keep t then fs := fs.push (mkF t.toString "theorem" k dir msg #[] unf w none orig (if k == "REFACTOR_ONLY" then #[] else cs) cr.clauses)
   let addT := hThms.filter fun t => !bThms.contains t && !flagged.contains t
   let missing := bThms.filter fun t => !hThms.contains t && !flagged.contains t &&
     !(hSet.contains t && (envH.find? t matches some (.opaqueInfo _) | some (.axiomInfo _)))
@@ -822,7 +936,8 @@ def analyze (envB envH : Environment) (te? : Option Environment) (extM hasBv : B
       some { name := n, val := th, thSub, target', hasChDep, canonKey }
     | _ => none
   let evalPair (m : MissMeta) (a : AddMeta) : MetaM (Option (Name × Name × String × Json)) := do
-    let (k, d, unf, w) ← cmpThm m.val.levelParams a.val.levelParams m.val.type a.thSub m.deps a.target' true
+    let cr ← cmpThm m.val.levelParams a.val.levelParams m.val.type a.thSub m.deps a.target' true
+    let (k, d, unf, w) := (cr.kind, cr.dir, cr.unf, cr.wit)
     if d == "weaker" && m.hasSubj &&
         !m.deps.toList.any (fun s => subjectsB.contains s && a.target'.contains s) then return none
     let proof ← match d with
@@ -830,7 +945,7 @@ def analyze (envB envH : Environment) (te? : Option Environment) (extM hasBv : B
       | "stronger" => pure "head implies base"
       | "weaker" => pure "base implies head"
       | _ => return none
-    return some (m.name, a.name, d, mkF m.name.toString "theorem" k d proof #[] unf w (some a.name))
+    return some (m.name, a.name, d, mkF m.name.toString "theorem" k d proof #[] unf w (some a.name) (some "direct") #[] cr.clauses)
   let mut resolved : NameSet := {}
   let mut taken : NameSet := {}
   let resolveCands (cands : Array (Name × Name × String × Json)) (ms : Array Name)
