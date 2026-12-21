@@ -17,6 +17,39 @@
     }
   },
   "mbt": {
+    "packages/core/test/realize/diff-fuzz-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-ir.ts",
+        "packages/core/src/realize/trace-diff.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "=> a < b]",
+          "replace": "=> a <= b]"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "=> a !== b]",
+          "replace": "=> a === b]"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "=> a > b]",
+          "replace": "=> a >= b]"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "!OPS[pre.op][2](lhs, rhs)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "n < min ? \"incomplete\" : \"equivalent\"",
+          "replace": "\"equivalent\""
+        }
+      ]
+    },
     "packages/core/test/realize/vectors.test.ts": {
       "covers": ["packages/core/src/realize/index.ts"],
       "breaks": [
