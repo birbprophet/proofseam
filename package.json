@@ -144,7 +144,8 @@
         "files": [
           ".github/workflows/aeneas-main.yml",
           ".github/workflows/ready.yml",
-          ".github/workflows/release.yml"
+          ".github/workflows/release.yml",
+          ".github/workflows/stitch-guard.yml"
         ],
         "reason": "Public OSS repository runs CI and OIDC npm releases on GitHub-hosted ubuntu-latest runners."
       },

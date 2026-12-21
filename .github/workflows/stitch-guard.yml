@@ -1,0 +1,131 @@
+name: stitch-guard
+run-name: "stitch-guard at ${{ github.event.pull_request.head.sha }}"
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, edited]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  stitch-guard:
+    name: stitch-guard
+    if: >-
+      startsWith(github.head_ref, 'stitch/') || contains(github.event.pull_request.labels.*.name, 'stitch')
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    timeout-minutes: 10
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          fetch-tags: false
+          persist-credentials: false
+      - name: Enforce apps/web path fence and net LOC cap
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MAX_NET_ADDED_LINES: "100"
+        run: |
+          node --input-type=module <<'EOF'
+          import { execFileSync } from "node:child_process";
+          const HEX40 = /^[0-9a-f]{40}$/;
+          const RAW_META = /^:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ ([A-Z])\d*$/;
+          const FORBIDDEN_MODES = new Set(["120000", "160000"]);
+          const baseSha = (process.env.BASE_SHA ?? "").trim();
+          const headSha = (process.env.HEAD_SHA ?? "").trim();
+          const maxNet = Number(process.env.MAX_NET_ADDED_LINES ?? "100");
+          const fail = (lines) => { for (const line of lines) console.error(`::error::${line}`); process.exit(1); };
+          if (!HEX40.test(baseSha) || !HEX40.test(headSha)) fail([`Invalid SHA: base=${baseSha} head=${headSha}`]);
+          if (!Number.isInteger(maxNet) || maxNet < 0) fail([`Invalid MAX_NET_ADDED_LINES: ${process.env.MAX_NET_ADDED_LINES}`]);
+          const git = (args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+          try { git(["cat-file", "-e", `${baseSha}^{commit}`]); } catch { git(["fetch", "--no-tags", "--filter=blob:none", "origin", baseSha]); }
+          const mergeBase = git(["merge-base", baseSha, headSha]).trim();
+          if (!HEX40.test(mergeBase)) fail([`Failed to resolve merge-base for ${baseSha}..${headSha}`]);
+          const common = ["--no-renames", "--no-ext-diff", "--no-textconv", "-z", mergeBase, headSha];
+          const rawTokens = git(["diff", "--raw", "--no-abbrev", ...common]).split("\0");
+          if (rawTokens.at(-1) === "") rawTokens.pop();
+          if (rawTokens.length === 0) fail(["Empty diff is not allowed for stitch-guarded PRs."]);
+          if (rawTokens.length % 2 !== 0) fail(["Malformed git diff --raw output."]);
+          const isAllowed = (f) =>
+            f !== "" && !f.startsWith("/") && !f.endsWith("/") && !f.includes("\\") &&
+            !/[\u0000-\u001f\u007f]/.test(f) && !f.split("/").some((s) => s === "" || s === "." || s === "..") &&
+            f.startsWith("apps/web/");
+          const violations = [];
+          const seen = new Set();
+          for (let i = 0; i < rawTokens.length; i += 2) {
+            const match = RAW_META.exec(rawTokens[i]);
+            const file = rawTokens[i + 1];
+            if (match === null) { violations.push(`Malformed raw diff header: ${rawTokens[i]}`); continue; }
+            seen.add(file);
+            if (!isAllowed(file)) violations.push(`Path outside apps/web/** allowlist: ${file}`);
+            if (FORBIDDEN_MODES.has(match[1]) || FORBIDDEN_MODES.has(match[2])) violations.push(`Forbidden symlink or submodule mode (${match[1]}->${match[2]}): ${file}`);
+          }
+          const numTokens = git(["diff", "--numstat", ...common]).split("\0");
+          if (numTokens.at(-1) === "") numTokens.pop();
+          let additions = 0, deletions = 0;
+          for (const entry of numTokens) {
+            const t1 = entry.indexOf("\t"), t2 = t1 === -1 ? -1 : entry.indexOf("\t", t1 + 1);
+            if (t1 === -1 || t2 === -1) { violations.push(`Malformed numstat entry: ${entry}`); continue; }
+            const [addStr, delStr, file] = [entry.slice(0, t1), entry.slice(t1 + 1, t2), entry.slice(t2 + 1)];
+            if (!isAllowed(file)) violations.push(`Numstat path outside apps/web/** allowlist: ${file}`);
+            if (addStr === "-" || delStr === "-") { violations.push(`Binary diff is not allowed: ${file}`); continue; }
+            if (!/^\d+$/.test(addStr) || !/^\d+$/.test(delStr)) { violations.push(`Invalid numstat counts: ${file}`); continue; }
+            additions += Number(addStr); deletions += Number(delStr);
+          }
+          const net = additions - deletions;
+          if (!Number.isInteger(net) || net > maxNet) violations.push(`Net added lines ${net} exceeds cap +${maxNet} (additions=${additions}, deletions=${deletions})`);
+          if (violations.length > 0) fail([...new Set(violations)]);
+          console.log(`stitch-guard ok: files=${seen.size} additions=${additions} deletions=${deletions} net=${net} cap=+${maxNet}`);
+          EOF
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
+        with:
+          node-version-file: .node-version
+          run-install: |
+            args: ["--frozen-lockfile"]
+      - name: Run web check, build, and test
+        run: |
+          set -euo pipefail
+          vp run web:check && vp run web:build && vp run web:test
+      - name: Verify Agent-Native and SEO lock
+        env:
+          WEB_DIST_DIR: apps/web/dist
+        run: |
+          node --input-type=module <<'EOF'
+          import { existsSync, readFileSync } from "node:fs";
+          import { join } from "node:path";
+          const distDir = process.env.WEB_DIST_DIR ?? "apps/web/dist";
+          const required = [
+            "index.html", "llms.txt", "llms-full.txt", "robots.txt", "sitemap.xml", "openapi.json", "_headers",
+            ".well-known/api-catalog", ".well-known/ai-catalog.json", ".well-known/ard.json",
+            ".well-known/agent-skills/index.json", ".well-known/mcp/server-card.json",
+            ".well-known/mcp.json", ".well-known/agent-card.json",
+          ];
+          const failures = [];
+          for (const rel of required) {
+            const full = join(distDir, rel);
+            if (!existsSync(full) || readFileSync(full, "utf8").trim() === "") { failures.push(`Missing or empty artifact: ${rel}`); continue; }
+            if (rel.endsWith(".json") || rel.endsWith("api-catalog")) {
+              try { JSON.parse(readFileSync(full, "utf8")); } catch (err) { failures.push(`Invalid JSON in ${rel}: ${String(err)}`); }
+            }
+          }
+          const htmlPath = join(distDir, "index.html");
+          if (existsSync(htmlPath)) {
+            const html = readFileSync(htmlPath, "utf8");
+            for (const m of ['rel="canonical"', 'rel="describedby"', "llms.txt", 'rel="api-catalog"', 'type="application/ld+json"', 'name="description"']) {
+              if (!html.includes(m)) failures.push(`index.html missing ${m}`);
+            }
+            if (/<link[^>]+rel=["']stylesheet["']/i.test(html)) failures.push("index.html contains external stylesheet link");
+          }
+          const robotsPath = join(distDir, "robots.txt");
+          if (existsSync(robotsPath)) {
+            const robots = readFileSync(robotsPath, "utf8");
+            if (!robots.includes("Sitemap:") || !robots.includes("Content-Signal:")) failures.push("robots.txt missing Sitemap: or Content-Signal:");
+          }
+          if (failures.length > 0) { for (const f of failures) console.error(`::error::${f}`); process.exit(1); }
+          console.log(`agent-native lock ok: checked ${required.length} artifacts in ${distDir}`);
+          EOF
