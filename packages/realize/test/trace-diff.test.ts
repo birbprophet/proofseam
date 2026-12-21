@@ -9,6 +9,8 @@ import {
   bisectTrace,
   compareTraceNumbers,
   diffTrace,
+  diffTraceDetailed,
+  diffTraceJsonl,
   formatTraceDiffMarkdown,
   parseTraceJsonl,
   runTraceDiffCommands,
@@ -406,6 +408,184 @@ describe("trace diff receipts and lockstep identifiers", () => {
     ]) {
       assert.isTrue(Exit.isFailure(await cli(av)));
     }
+  });
+});
+
+describe("trace diff state localization", () => {
+  const stateSteps = (state: Record<string, unknown>) => [{ tick: 0, state }];
+
+  it("localizes nested object value mismatches to minimal leaf paths", () => {
+    const out = diffTraceDetailed(
+      stateSteps({
+        balance: 10,
+        orders: [
+          { id: 1, status: "open" },
+          { id: 2, status: "open" },
+        ],
+      }),
+      stateSteps({
+        balance: 10,
+        orders: [
+          { id: 1, status: "open" },
+          { id: 2, status: "shipped" },
+        ],
+      }),
+      opts()
+    );
+    expect(out.receipt.firstDivergence?.fieldPath).toBe(
+      "state.orders[1].status"
+    );
+    const loc = out.vector?.stateLocalization;
+    expect(loc?.tick).toBe(0);
+    expect(loc?.paths).toStrictEqual(["orders[1].status"]);
+    expect(loc?.fields[0]).toMatchObject({
+      path: "orders[1].status",
+      fieldPath: "state.orders[1].status",
+      kind: "value",
+      refValue: "open",
+      portValue: "shipped",
+    });
+  });
+
+  it("reports value mismatches before array length mismatches", () => {
+    const out = diffTraceDetailed(
+      stateSteps({ aItems: [1, 2, 3], flag: true, score: 1, extra: [1] }),
+      stateSteps({ aItems: [1, 2], flag: false, score: 2, extra: [1, 2] }),
+      opts()
+    );
+    const loc = out.vector?.stateLocalization;
+    expect(loc?.paths).toStrictEqual([
+      "flag",
+      "score",
+      "aItems.length",
+      "extra.length",
+    ]);
+    expect(A.map(loc?.fields ?? [], (f) => f.kind)).toStrictEqual([
+      "value",
+      "value",
+      "length",
+      "length",
+    ]);
+    expect(loc?.fields[2]).toMatchObject({
+      path: "aItems.length",
+      fieldPath: "state.aItems.length",
+      kind: "length",
+      message: "array length differs: reference 3, port 2",
+      refValue: 3,
+      portValue: 2,
+    });
+    expect(out.receipt.firstDivergence?.fieldPath).toBe("state.flag");
+  });
+
+  it("localizes missing keys and records the preceding action", () => {
+    const refSteps = trace(4);
+    const divergent = refSteps[3] ?? assert.fail("missing trace step");
+    const ref = replaceAt(refSteps, 3, (s) => ({
+      ...s,
+      state: { ...s.state, score: 1, z: 2 },
+    }));
+    const port = replaceAt(refSteps, 3, (s) => ({
+      ...s,
+      state: { ...s.state, score: 1 },
+    }));
+    const out = diffTraceDetailed(ref, port, opts());
+    expect(out.vector?.divergence.phase).toBe("state");
+    expect(out.vector?.divergence.fieldPath).toBe("state.z");
+    const loc = out.vector?.stateLocalization;
+    expect(loc?.paths).toStrictEqual(["z"]);
+    expect(loc?.fields[0]).toMatchObject({ fieldPath: "state.z", refValue: 2 });
+    expect(loc?.precedingAction).toStrictEqual({
+      tick: 3,
+      index: 2,
+      value: divergent.actions[2],
+    });
+  });
+
+  it("reports no divergence or localization for identical states", () => {
+    const out = diffTraceDetailed(
+      trace(3),
+      trace(3),
+      opts({ expectedMinTicks: 3 })
+    );
+    expect(out.receipt.verdict).toBe("equivalent");
+    expect(out.vector).toBeNull();
+    const line = '{"tick":0,"state":{"nested":{"items":[1,2]}}}\n';
+    const json = okOf(diffTraceJsonl(line, line, opts()));
+    expect(json.receipt.verdict).toBe("equivalent");
+    expect(json.vector).toBeNull();
+  });
+
+  it("writes localized paths and action into failing vector JSON", async () => {
+    const root = dir();
+    const refSteps = [
+      { tick: 0, actions: [{ op: "buy" }], state: { balance: 10 } },
+      {
+        tick: 1,
+        actions: [{ op: "hold" }],
+        state: { balance: 10, orders: [{ status: "open" }] },
+      },
+    ];
+    const portSteps = [
+      refSteps[0],
+      {
+        tick: 1,
+        actions: [{ op: "hold" }],
+        state: {
+          balance: 9,
+          orders: [{ status: "shipped" }, { status: "open" }],
+        },
+      },
+    ];
+    fs.writeFileSync(join(root, "ref.jsonl"), jsonl(refSteps));
+    fs.writeFileSync(join(root, "port.jsonl"), jsonl(portSteps));
+    const run = exitValue(
+      await E.runPromiseExit(
+        runCli([
+          "trace-diff",
+          "--cwd",
+          root,
+          "--seam",
+          "state-seam",
+          "--ref-trace",
+          "ref.jsonl",
+          "--port-trace",
+          "port.jsonl",
+          "--out-receipt",
+          "receipt.json",
+          "--out-vector",
+          "vector.json",
+        ])
+      )
+    );
+    expect(run.exitCode).toBe(1);
+    const receipt = okOf(
+      C.decodeTraceDiffReceipt(
+        okOf(
+          C.decodeTraceJson(fs.readFileSync(join(root, "receipt.json"), "utf8"))
+        )
+      )
+    );
+    expect(receipt.firstDivergence?.fieldPath).toBe("state.balance");
+    expect(receipt.receiptDigest).toBe(
+      C.computeTraceDiffReceiptDigest(receipt)
+    );
+    const vector = okOf(
+      C.decodeTraceJson(fs.readFileSync(join(root, "vector.json"), "utf8"))
+    );
+    expect(vector).toMatchObject({
+      schemaVersion: C.TRACE_VECTOR_SCHEMA_VERSION,
+      seamId: "state-seam",
+      receiptDigest: receipt.receiptDigest,
+      divergence: { phase: "state", fieldPath: "state.balance" },
+      stateLocalization: {
+        tick: 1,
+        paths: ["balance", "orders[0].status", "orders.length"],
+        precedingAction: { tick: 1, index: 0, value: { op: "hold" } },
+      },
+    });
+    const encoded = C.encodeTraceJson(vector);
+    expect(encoded).toContain('"referenceSteps"');
+    expect(encoded).toContain('"portSteps"');
   });
 });
 

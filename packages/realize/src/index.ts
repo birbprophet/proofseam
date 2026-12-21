@@ -146,6 +146,7 @@ export {
   diffTraceJsonl,
   EXACT_TOLERANCE,
   hashEntrypointFile,
+  type LocalizedTraceFailingVector,
   type NumericComparison,
   parseTraceJsonl,
   runTraceCommand,
@@ -158,7 +159,10 @@ export {
   type TraceDiffOptions,
   type TraceDiffOutcome,
   type TraceEntrypoint,
+  type TracePrecedingAction,
   type TraceSideSteps,
+  type TraceStateFieldDiff,
+  type TraceStateLocalization,
   type TraceStepSource,
   ulpDistance,
 } from "./trace-diff.ts";

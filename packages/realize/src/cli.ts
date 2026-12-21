@@ -68,6 +68,7 @@ Traces are JSONL: one {"tick","state","actions"?,"events"?} object per line.
 CMD runs without a shell; its stdout must be a JSONL trace. --seed and --max-ticks reach
 commands as PROOFSEAM_TRACE_SEED and PROOFSEAM_TRACE_MAX_TICKS.
 --ref-entry and --port-entry bind the receipt to entrypoint file digests for trace-audit.
+The failing vector records minimal differing state key paths and the preceding action.
 Exit 0 only on an equivalent verdict; 1 on a diverged or incomplete verdict or any error.`;
 
 export const TRACE_AUDIT_USAGE = `proofseam-realize trace-audit --manifest PATH [RECEIPT...] [--cwd DIR] [--json | --markdown]
