@@ -727,12 +727,13 @@ const [WITNESS_VERSION, VERDICT_VERSION, MAX_BOUNDARY_WITNESSES] = [
   "seam-verdict/1",
   5,
 ] as const;
-const GATE_EXIT_CODES = {
+export const GATE_EXIT_CODES = {
   PASS_SEALED: 0,
   INFRA_ERROR: 1,
   IMPL_VIOLATION: 2,
   BOUNDARY_CHANGE: 3,
   VACUOUS_CHECK: 2,
+  TRANSLATION_MISMATCH: 4,
 } as const;
 const isJsonArray = (v: S.Json): v is S.JsonArray => Arr.isArray(v);
 const byKey = by((e: readonly [string, S.Json]) => e[0]);

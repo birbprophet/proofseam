@@ -5,16 +5,25 @@ import * as Str from "effect/String";
 import * as C from "../contract/index.ts";
 
 export const WitnessReproFormat = "node-vitest-repro/1";
-export const WitnessReproSnippet = S.Struct({
-  format: S.Literal(WitnessReproFormat),
-  kind: S.Literals([
-    "spec-drift",
-    "surface-b-counterexample",
-    "surface-b-vacuity",
-  ]),
-  subject: S.String,
-  source: S.String,
-});
+export const SurfaceBReplayFormat = "surface-b-replay/1";
+export const WitnessReproSnippet = S.Union([
+  S.Struct({
+    format: S.Literal(WitnessReproFormat),
+    kind: S.Literals([
+      "spec-drift",
+      "surface-b-counterexample",
+      "surface-b-vacuity",
+    ]),
+    subject: S.String,
+    source: S.String,
+  }),
+  S.Struct({
+    format: S.Literal(SurfaceBReplayFormat),
+    kind: S.Literal("surface-b-counterexample"),
+    subject: S.String,
+    source: S.String,
+  }),
+]);
 export type WitnessReproSnippet = typeof WitnessReproSnippet.Type;
 
 export interface SpecDriftReproInput {
@@ -110,66 +119,79 @@ export const renderSpecDriftRepro = (
 const witnessLine = (witness: C.WitnessEnvelope) =>
   `const witness = ${frozenJson(witness)};`;
 
-const counterexampleBody = (
+interface ReplayRealization {
+  readonly kind: "rust" | "typescript";
+  readonly entry: string;
+  readonly cwd: string;
+  readonly timeoutMs?: number;
+}
+
+const concreteRepro = (
   witness: C.WitnessEnvelope,
-  paired: boolean
-): ReadonlyArray<string> => {
-  if (paired)
-    return [
-      "const implementationUnderTest = (_input) => witness.observed;",
-      "const expected = (_input) => witness.expected;",
-    ];
-  if (witness.kind === "trace")
-    return [
-      "const implementationUnderTest = (_input) => ({",
-      "  property: witness.property,",
-      "  events: witness.events,",
-      "});",
-    ];
-  return [
-    "const implementationUnderTest = (_input) => ({",
-    "  property: witness.property,",
-    "  observed: witness.observed,",
-    "});",
-  ];
-};
+  realization: ReplayRealization,
+  subject: string
+) =>
+  A.join(
+    [
+      'import assert from "node:assert/strict";',
+      'import { runPromise } from "effect/Effect";',
+      'import { realize } from "@proofseam/core";',
+      witnessLine(witness),
+      `const realization = ${frozenJson({ ...realization })};`,
+      "const replay = () => runPromise(realize.replayCounterexample({ witness, realization }));",
+      "if (process.env.VITEST === undefined) {",
+      "  const verdict = await replay();",
+      '  process.stderr.write(JSON.stringify(verdict) + "\\n");',
+      "  process.exitCode = verdict.exitCode;",
+      "} else {",
+      '  const { test } = await import("vitest");',
+      `  test(${q(`Surface B ${subject}`)}, async () => {`,
+      "    const verdict = await replay();",
+      '    assert.strictEqual(verdict._tag, "confirmed_refutation", JSON.stringify(verdict));',
+      "  });",
+      "}",
+    ],
+    "\n"
+  );
 
 export const renderSurfaceBCounterexampleRepro = (
-  witness: C.WitnessEnvelope
+  input:
+    | C.WitnessEnvelope
+    | {
+        readonly witness: C.WitnessEnvelope;
+        readonly realization: ReplayRealization;
+      }
 ): WitnessReproSnippet => {
+  const witness = "kind" in input ? input : input.witness;
   const subject = `${witness.seamId}/${witness.property}`;
-  const constants = [
-    witnessLine(witness),
-    witness.kind === "counterexample"
-      ? "const witnessInput = witness.input;"
-      : "const witnessInput = witness.initialState;",
-  ];
+  if (!("kind" in input))
+    return {
+      format: SurfaceBReplayFormat,
+      kind: "surface-b-counterexample",
+      subject,
+      source: concreteRepro(witness, input.realization, subject),
+    };
   const paired =
     witness.kind === "counterexample" &&
     witness.expected !== undefined &&
     witness.observed !== undefined;
-  const body = counterexampleBody(witness, paired);
   const assertion = paired
     ? [
         "  assert.deepStrictEqual(",
-        "    implementationUnderTest(witnessInput),",
-        "    expected(witnessInput),",
-        "    `Surface B counterexample ${witness.seamId}/${witness.property} diverges at ${JSON.stringify(witnessInput)}`",
+        "    witness.observed,",
+        "    witness.expected,",
+        "    `Surface B counterexample ${witness.seamId}/${witness.property} diverges at ${JSON.stringify(witness.input)}`",
         "  );",
       ]
     : [
-        "  assert.strictEqual(",
-        "    implementationUnderTest(witnessInput),",
-        "    undefined,",
-        "    `Surface B ${witness.kind} witness ${witness.seamId}/${witness.property} must stop reproducing`",
-        "  );",
+        "  assert.fail(`Surface B ${witness.kind} witness ${witness.seamId}/${witness.property} must stop reproducing`);",
       ];
   return {
     format: WitnessReproFormat,
     kind: "surface-b-counterexample",
     subject,
     source: harnessed(
-      [...constants, ...body],
+      [witnessLine(witness)],
       assertion,
       `Surface B ${subject}`
     ),

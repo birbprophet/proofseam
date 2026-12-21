@@ -9,6 +9,7 @@ import proofseam.kcheck.policy
 import proofseam.merkle
 import proofseam.quorum
 import proofseam.ratchet
+import proofseam.replay
 import proofseam.rustemit
 import proofseam.scope
 import proofseam.sdf

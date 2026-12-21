@@ -17,6 +17,45 @@
     }
   },
   "mbt": {
+    "packages/core/test/realize/counterexample-replay-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/counterexample-replay.ts",
+        "packages/core/src/contract/receipt.ts",
+        "packages/core/src/witness/repro.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/counterexample-replay.ts",
+          "find": "C.canonicalJson(output.success) === C.canonicalJson(witness.expected)",
+          "replace": "C.canonicalJson(output.success) !== C.canonicalJson(witness.expected)"
+        },
+        {
+          "file": "packages/core/src/realize/counterexample-replay.ts",
+          "find": "if (result.code !== 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/counterexample-replay.ts",
+          "find": "if (!safeIntegers(output.success))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/counterexample-replay.ts",
+          "find": "onExcessProperty: \"error\"",
+          "replace": "onExcessProperty: \"ignore\""
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "TRANSLATION_MISMATCH: 4,",
+          "replace": "TRANSLATION_MISMATCH: 0,"
+        },
+        {
+          "file": "packages/core/src/witness/repro.ts",
+          "find": "format: SurfaceBReplayFormat,",
+          "replace": "format: WitnessReproFormat,"
+        }
+      ]
+    },
     "packages/core/test/realize/diff-fuzz-mbt.test.ts": {
       "covers": [
         "packages/core/src/realize/rust-ir.ts",
