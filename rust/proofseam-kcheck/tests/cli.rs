@@ -1017,3 +1017,152 @@ fn rejects_str_lit_env_toggle_zero_axiom_false() -> Result<(), String> {
         "unknown constant: String.ofList",
     )
 }
+
+fn deep_lambda() -> String {
+    let mut b = NdjsonBuilder::new();
+    let name = b.name(0, "deepLambda");
+    let prop = b.sort(0);
+    let mut ty = b.bvar(1024);
+    let mut value = b.bvar(0);
+    for idx in (0..1024).rev() {
+        let domain = b.bvar(idx);
+        ty = b.forall(0, domain, ty, "default");
+        value = b.lam(0, domain, value, "default");
+    }
+    ty = b.forall(0, prop, ty, "default");
+    value = b.lam(0, prop, value, "default");
+    b.push(format!(
+        r#"{{"thm":{{"name":{name},"levelParams":[],"type":{ty},"value":{value},"all":[{name}]}}}}"#
+    ));
+    b.finish()
+}
+
+fn deep_recursion() -> String {
+    let stream = FAMILIES.replace(r#""natVal":"2""#, r#""natVal":"192""#);
+    assert_ne!(stream, FAMILIES);
+    stream
+}
+
+#[test]
+fn checks_deep_streams() -> Result<(), String> {
+    for stream in [deep_lambda(), deep_recursion()] {
+        let out = run_cli(&["--strict-axioms", "-"], &stream)?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    Ok(())
+}
+
+fn measure(
+    bin: &std::path::Path,
+    path: &std::path::Path,
+    expected: &[u8],
+    parse_only: bool,
+) -> std::io::Result<()> {
+    let mut samples = Vec::with_capacity(101);
+    let mut command = Command::new(bin);
+    command.arg("--strict-axioms");
+    if parse_only {
+        command.arg("--parse-only");
+    }
+    command.arg(path);
+    for i in 0..106 {
+        let start = std::time::Instant::now();
+        let output = command.output()?;
+        let elapsed = start.elapsed().as_nanos();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, expected);
+        if i >= 5 {
+            samples.push(elapsed);
+        }
+    }
+    samples.sort_unstable();
+    let p50 = *samples
+        .get(50)
+        .ok_or_else(|| std::io::Error::other("no median"))?;
+    let p95 = samples
+        .get(95)
+        .ok_or_else(|| std::io::Error::other("no p95"))?;
+    let rate = u128::from(path.metadata()?.len())
+        .saturating_mul(1_000_000_000)
+        .checked_div(p50)
+        .unwrap_or_default();
+    writeln!(
+        std::io::stdout(),
+        "{} {} parse_only={parse_only} p50_ns={p50} p95_ns={p95} bytes/s={rate}",
+        bin.display(),
+        path.display()
+    )
+}
+
+#[test]
+#[ignore = "release benchmark with GNU time and an optional KCHECK_BASELINE binary"]
+fn benchmark_streams() -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("kcheck-bench-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let current = std::path::PathBuf::from(env!("CARGO_BIN_EXE_proofseam-kcheck"));
+    let baseline = std::env::var_os("KCHECK_BASELINE").map(std::path::PathBuf::from);
+    let lambda = deep_lambda();
+    let rec = deep_recursion();
+    for (label, data) in [
+        ("families", FAMILIES),
+        ("lambda", &lambda),
+        ("recursor", &rec),
+    ] {
+        let path = dir.join(format!("{label}.ndjson"));
+        std::fs::write(&path, data)?;
+        let expected = Command::new(&current)
+            .arg("--strict-axioms")
+            .arg(&path)
+            .output()?;
+        assert!(
+            expected.status.success(),
+            "{}",
+            String::from_utf8_lossy(&expected.stderr)
+        );
+        for bin in baseline.iter().chain([&current]) {
+            measure(bin, &path, &expected.stdout, false)?;
+            measure(bin, &path, &expected.stdout, true)?;
+            let mut peak = 0;
+            for _ in 0..11 {
+                let output = Command::new("time")
+                    .args(["-f", "%M"])
+                    .arg(bin)
+                    .arg("--strict-axioms")
+                    .arg(&path)
+                    .output()?;
+                assert!(output.status.success());
+                assert_eq!(output.stdout, expected.stdout);
+                let rss = String::from_utf8_lossy(&output.stderr)
+                    .trim()
+                    .parse::<u64>()
+                    .map_err(std::io::Error::other)?;
+                peak = peak.max(rss);
+            }
+            writeln!(std::io::stdout(), "peak_rss_kib={peak}")?;
+            if std::env::var_os("KCHECK_MEMUSAGE").is_some() {
+                let output = Command::new(bin)
+                    .env("LD_PRELOAD", "libmemusage.so")
+                    .arg("--strict-axioms")
+                    .arg(&path)
+                    .output()?;
+                assert!(output.status.success());
+                assert_eq!(output.stdout, expected.stdout);
+                let stats = String::from_utf8_lossy(&output.stderr);
+                assert!(stats.contains("Memory usage summary"));
+                for line in stats.lines().take(6) {
+                    writeln!(std::io::stdout(), "{line}")?;
+                }
+            }
+        }
+        std::fs::remove_file(path)?;
+    }
+    std::fs::remove_dir(dir)
+}

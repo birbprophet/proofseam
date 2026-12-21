@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::borrow::Cow;
 use std::fmt;
 use std::io::BufRead;
 
@@ -13,7 +13,7 @@ use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::nat::Nat;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
-use crate::json::{JsonValue, parse_json};
+use crate::json::{JsonBuffers, JsonObject, JsonValue, parse_json};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CheckErrorKind {
@@ -98,6 +98,7 @@ struct StreamState {
     name_ids: Vec<NameId>,
     names: NameTable,
     level_ids: Vec<LevelId>,
+    level_args: Vec<LevelId>,
     expr_ids: Vec<ExprId>,
     levels: LevelArena,
     exprs: ExprArena,
@@ -115,6 +116,7 @@ impl StreamState {
             name_ids: vec![NameId(0)],
             names: NameTable::new(),
             level_ids: vec![zero],
+            level_args: Vec::new(),
             expr_ids: Vec::new(),
             levels,
             exprs: ExprArena::new(),
@@ -125,8 +127,7 @@ impl StreamState {
         }
     }
 
-    fn handle_line(&mut self, line_no: usize, raw: &str) -> Result<(), CheckError> {
-        let value = parse_json(raw).map_err(|err| CheckError::parse(line_no, err.message))?;
+    fn handle_line(&mut self, line_no: usize, value: &JsonValue<'_>) -> Result<(), CheckError> {
         let obj = value
             .as_object()
             .ok_or_else(|| CheckError::parse(line_no, "expected JSON object"))?;
@@ -145,11 +146,7 @@ impl StreamState {
         self.handle_decl(line_no, obj)
     }
 
-    fn handle_meta(
-        &mut self,
-        line_no: usize,
-        obj: &BTreeMap<String, JsonValue>,
-    ) -> Result<(), CheckError> {
+    fn handle_meta(&mut self, line_no: usize, obj: &JsonObject<'_>) -> Result<(), CheckError> {
         if obj.len() != 1 {
             return Err(CheckError::parse(
                 line_no,
@@ -182,11 +179,7 @@ impl StreamState {
         Ok(())
     }
 
-    fn handle_name(
-        &mut self,
-        line_no: usize,
-        obj: &BTreeMap<String, JsonValue>,
-    ) -> Result<(), CheckError> {
+    fn handle_name(&mut self, line_no: usize, obj: &JsonObject<'_>) -> Result<(), CheckError> {
         if obj.len() != 2 {
             return Err(CheckError::parse(line_no, "invalid name record fields"));
         }
@@ -207,15 +200,26 @@ impl StreamState {
             if part.is_empty() {
                 return Err(CheckError::parse(line_no, "empty name component"));
             }
-            let part = if part.bytes().all(|c| c.is_ascii_digit()) {
-                format!("\\{part}")
+            let numeric = part.bytes().all(|b| b.is_ascii_digit());
+            if pre.is_empty() && !numeric && !part.contains(['.', '\\']) {
+                Cow::Borrowed(part)
             } else {
-                part.replace('\\', "\\\\").replace('.', "\\.")
-            };
-            if pre.is_empty() {
-                part
-            } else {
-                format!("{pre}.{part}")
+                let mut full =
+                    String::with_capacity(pre.len().saturating_add(part.len()).saturating_add(2));
+                if !pre.is_empty() {
+                    full.push_str(pre);
+                    full.push('.');
+                }
+                if numeric {
+                    full.push('\\');
+                }
+                for c in part.chars() {
+                    if matches!(c, '.' | '\\') {
+                        full.push('\\');
+                    }
+                    full.push(c);
+                }
+                Cow::Owned(full)
             }
         } else if let Some(num_val) = obj.get("num") {
             let n_obj = num_val
@@ -225,9 +229,9 @@ impl StreamState {
             let num = req_u64(n_obj, "i", line_no)?;
             let pre = self.resolve_name_str_by_idx(pre_idx, line_no)?;
             if pre.is_empty() {
-                num.to_string()
+                Cow::Owned(num.to_string())
             } else {
-                format!("{pre}.{num}")
+                Cow::Owned(format!("{pre}.{num}"))
             }
         } else {
             return Err(CheckError::parse(
@@ -237,17 +241,13 @@ impl StreamState {
         };
         let interned = self
             .names
-            .intern(&full)
+            .intern_name(full)
             .ok_or_else(|| CheckError::parse(line_no, "name table exhausted"))?;
         self.name_ids.push(interned);
         Ok(())
     }
 
-    fn handle_level(
-        &mut self,
-        line_no: usize,
-        obj: &BTreeMap<String, JsonValue>,
-    ) -> Result<(), CheckError> {
+    fn handle_level(&mut self, line_no: usize, obj: &JsonObject<'_>) -> Result<(), CheckError> {
         if obj.len() != 2 {
             return Err(CheckError::parse(line_no, "invalid level record fields"));
         }
@@ -285,11 +285,7 @@ impl StreamState {
         Ok(())
     }
 
-    fn handle_expr(
-        &mut self,
-        line_no: usize,
-        obj: &BTreeMap<String, JsonValue>,
-    ) -> Result<(), CheckError> {
+    fn handle_expr(&mut self, line_no: usize, obj: &JsonObject<'_>) -> Result<(), CheckError> {
         if obj.len() != 2 {
             return Err(CheckError::parse(line_no, "invalid expr record fields"));
         }
@@ -308,7 +304,7 @@ impl StreamState {
     fn decode_expr_variant(
         &mut self,
         line_no: usize,
-        obj: &BTreeMap<String, JsonValue>,
+        obj: &JsonObject<'_>,
     ) -> Result<ExprId, CheckError> {
         if let Some(v) = obj.get("bvar") {
             let idx = as_u32(v, line_no, "bvar")?;
@@ -328,13 +324,13 @@ impl StreamState {
             let c_obj = as_obj(v, line_no, "const")?;
             let name_id = self.resolve_name_id_key(c_obj, "name", line_no)?;
             let us_arr = req_arr(c_obj, "us", line_no)?;
-            let mut us = Vec::with_capacity(us_arr.len());
+            self.level_args.clear();
             for item in us_arr {
-                us.push(self.resolve_level_val(item, line_no)?);
+                self.level_args.push(self.resolve_level_val(item, line_no)?);
             }
             return self
                 .exprs
-                .const_expr(name_id, &us)
+                .const_expr(name_id, &self.level_args)
                 .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
         }
         if let Some(v) = obj.get("app") {
@@ -391,7 +387,7 @@ impl StreamState {
                 .ok_or_else(|| CheckError::parse(line_no, "expected string for 'strVal'"))?;
             return self
                 .exprs
-                .str_lit(raw.to_string())
+                .intern_str(Cow::Borrowed(raw))
                 .ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"));
         }
         if let Some(v) = obj.get("mdata") {
@@ -408,7 +404,7 @@ impl StreamState {
 
     fn decode_binder(
         &mut self,
-        val: &JsonValue,
+        val: &JsonValue<'_>,
         is_forall: bool,
         line_no: usize,
     ) -> Result<ExprId, CheckError> {
@@ -425,11 +421,7 @@ impl StreamState {
         created.ok_or_else(|| CheckError::parse(line_no, "expr arena exhausted"))
     }
 
-    fn handle_decl(
-        &mut self,
-        line_no: usize,
-        obj: &BTreeMap<String, JsonValue>,
-    ) -> Result<(), CheckError> {
+    fn handle_decl(&mut self, line_no: usize, obj: &JsonObject<'_>) -> Result<(), CheckError> {
         if obj.len() != 1 {
             return Err(CheckError::parse(
                 line_no,
@@ -508,7 +500,7 @@ impl StreamState {
         Err(CheckError::parse(line_no, "unknown record kind"))
     }
 
-    fn handle_inductive(&mut self, val: &JsonValue, line_no: usize) -> Result<(), CheckError> {
+    fn handle_inductive(&mut self, val: &JsonValue<'_>, line_no: usize) -> Result<(), CheckError> {
         let ind = as_obj(val, line_no, "inductive")?;
         let types = req_arr(ind, "types", line_no)?;
         if types.is_empty() {
@@ -585,7 +577,11 @@ impl StreamState {
         Ok(())
     }
 
-    fn parse_recursor(&self, entry: &JsonValue, line_no: usize) -> Result<Declaration, CheckError> {
+    fn parse_recursor(
+        &self,
+        entry: &JsonValue<'_>,
+        line_no: usize,
+    ) -> Result<Declaration, CheckError> {
         let obj = as_obj(entry, line_no, "inductive.rec")?;
         let header = self.parse_header(obj, line_no)?;
         let is_unsafe = req_bool(obj, "isUnsafe", line_no)?;
@@ -651,7 +647,11 @@ impl StreamState {
             .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))
     }
 
-    fn resolve_name_id_val(&self, val: &JsonValue, line_no: usize) -> Result<NameId, CheckError> {
+    fn resolve_name_id_val(
+        &self,
+        val: &JsonValue<'_>,
+        line_no: usize,
+    ) -> Result<NameId, CheckError> {
         let idx = as_name_index(val, self.name_ids.len(), line_no)?;
         self.name_ids
             .get(idx)
@@ -661,7 +661,7 @@ impl StreamState {
 
     fn resolve_name_id_key(
         &self,
-        obj: &BTreeMap<String, JsonValue>,
+        obj: &JsonObject<'_>,
         key: &str,
         line_no: usize,
     ) -> Result<NameId, CheckError> {
@@ -673,7 +673,7 @@ impl StreamState {
 
     fn resolve_prefix_id_key(
         &self,
-        obj: &BTreeMap<String, JsonValue>,
+        obj: &JsonObject<'_>,
         key: &str,
         line_no: usize,
     ) -> Result<NameId, CheckError> {
@@ -685,7 +685,7 @@ impl StreamState {
 
     fn parse_header(
         &self,
-        obj: &BTreeMap<String, JsonValue>,
+        obj: &JsonObject<'_>,
         line_no: usize,
     ) -> Result<DeclarationHeader, CheckError> {
         let name = self.resolve_name_key(obj, "name", line_no)?;
@@ -700,7 +700,7 @@ impl StreamState {
 
     fn parse_name_list(
         &self,
-        obj: &BTreeMap<String, JsonValue>,
+        obj: &JsonObject<'_>,
         key: &str,
         line_no: usize,
     ) -> Result<Vec<String>, CheckError> {
@@ -719,7 +719,7 @@ impl StreamState {
 
     fn resolve_name_key(
         &self,
-        obj: &BTreeMap<String, JsonValue>,
+        obj: &JsonObject<'_>,
         key: &str,
         line_no: usize,
     ) -> Result<String, CheckError> {
@@ -730,7 +730,11 @@ impl StreamState {
             .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))
     }
 
-    fn resolve_level_val(&self, val: &JsonValue, line_no: usize) -> Result<LevelId, CheckError> {
+    fn resolve_level_val(
+        &self,
+        val: &JsonValue<'_>,
+        line_no: usize,
+    ) -> Result<LevelId, CheckError> {
         let idx = as_usize(val, line_no, "level id")?;
         self.level_ids
             .get(idx)
@@ -740,7 +744,7 @@ impl StreamState {
 
     fn resolve_level_pair(
         &self,
-        val: &JsonValue,
+        val: &JsonValue<'_>,
         line_no: usize,
     ) -> Result<(LevelId, LevelId), CheckError> {
         let arr = val
@@ -757,7 +761,7 @@ impl StreamState {
 
     fn resolve_expr_key(
         &self,
-        obj: &BTreeMap<String, JsonValue>,
+        obj: &JsonObject<'_>,
         key: &str,
         line_no: usize,
     ) -> Result<ExprId, CheckError> {
@@ -773,7 +777,7 @@ impl StreamState {
 
     fn resolve_closed_expr_key(
         &self,
-        obj: &BTreeMap<String, JsonValue>,
+        obj: &JsonObject<'_>,
         key: &str,
         line_no: usize,
     ) -> Result<ExprId, CheckError> {
@@ -826,24 +830,58 @@ pub fn check_ndjson_stream<R: BufRead>(
     parse_only: bool,
 ) -> Result<StreamSummary, CheckError> {
     let mut state = StreamState::new(policy, parse_only);
-    let mut line = String::new();
-    let mut line_no = 0_usize;
+    let mut spill = Vec::with_capacity(256);
+    let mut line_no = 1_usize;
     loop {
-        line.clear();
-        let read = reader
-            .read_line(&mut line)
-            .map_err(|err| CheckError::io(line_no.saturating_add(1), err.to_string()))?;
-        if read == 0 {
+        let buf = match reader.fill_buf() {
+            Ok(buf) => buf,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(CheckError::io(line_no, err.to_string())),
+        };
+        if buf.is_empty() {
+            if !spill.is_empty() {
+                handle_bytes(&mut state, line_no, &spill, &mut JsonBuffers::default())?;
+            }
             break;
         }
-        line_no = line_no.saturating_add(1);
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
+        let len = buf.len();
+        let mut buffers = JsonBuffers::default();
+        let mut lines = buf.split(|&b| b == b'\n').peekable();
+        while let Some(line) = lines.next() {
+            if lines.peek().is_none() {
+                spill.extend_from_slice(line);
+            } else {
+                if spill.is_empty() {
+                    handle_bytes(&mut state, line_no, line, &mut buffers)?;
+                } else {
+                    spill.extend_from_slice(line);
+                    handle_bytes(&mut state, line_no, &spill, &mut JsonBuffers::default())?;
+                    spill.clear();
+                }
+                line_no = line_no.saturating_add(1);
+            }
         }
-        state.handle_line(line_no, trimmed)?;
+        reader.consume(len);
     }
     state.finish()
+}
+
+fn handle_bytes<'a>(
+    state: &mut StreamState,
+    line_no: usize,
+    bytes: &'a [u8],
+    buffers: &mut JsonBuffers<'a>,
+) -> Result<(), CheckError> {
+    let line = std::str::from_utf8(bytes)
+        .map_err(|_| CheckError::io(line_no, "stream did not contain valid UTF-8"))?
+        .trim();
+    if line.is_empty() {
+        return Ok(());
+    }
+    let value = parse_json(line, buffers).map_err(|err| CheckError::parse(line_no, err.message))?;
+    state.handle_line(line_no, &value)?;
+    buffers.recycle(value);
+    Ok(())
 }
 
 fn parse_binder_info(raw: &str, line_no: usize) -> Result<BinderInfo, CheckError> {
@@ -881,7 +919,7 @@ fn parse_quot_kind(raw: &str, line_no: usize) -> Result<QuotKind, CheckError> {
     }
 }
 
-fn parse_hints(val: &JsonValue, line_no: usize) -> Result<ReducibilityHint, CheckError> {
+fn parse_hints(val: &JsonValue<'_>, line_no: usize) -> Result<ReducibilityHint, CheckError> {
     if let Some(s) = val.as_str() {
         return match s {
             "abbrev" => Ok(ReducibilityHint::Abbrev),
@@ -896,15 +934,15 @@ fn parse_hints(val: &JsonValue, line_no: usize) -> Result<ReducibilityHint, Chec
 }
 
 fn as_obj<'a>(
-    val: &'a JsonValue,
+    val: &'a JsonValue<'a>,
     line_no: usize,
     label: &str,
-) -> Result<&'a BTreeMap<String, JsonValue>, CheckError> {
+) -> Result<&'a JsonObject<'a>, CheckError> {
     val.as_object()
         .ok_or_else(|| CheckError::parse(line_no, format!("expected object for '{label}'")))
 }
 
-fn as_u64(val: &JsonValue, line_no: usize, label: &str) -> Result<u64, CheckError> {
+fn as_u64(val: &JsonValue<'_>, line_no: usize, label: &str) -> Result<u64, CheckError> {
     val.as_u64().ok_or_else(|| {
         CheckError::parse(
             line_no,
@@ -913,19 +951,23 @@ fn as_u64(val: &JsonValue, line_no: usize, label: &str) -> Result<u64, CheckErro
     })
 }
 
-fn as_u32(val: &JsonValue, line_no: usize, label: &str) -> Result<u32, CheckError> {
+fn as_u32(val: &JsonValue<'_>, line_no: usize, label: &str) -> Result<u32, CheckError> {
     let n = as_u64(val, line_no, label)?;
     u32::try_from(n)
         .map_err(|_| CheckError::parse(line_no, format!("integer overflow for '{label}'")))
 }
 
-fn as_usize(val: &JsonValue, line_no: usize, label: &str) -> Result<usize, CheckError> {
+fn as_usize(val: &JsonValue<'_>, line_no: usize, label: &str) -> Result<usize, CheckError> {
     let n = as_u64(val, line_no, label)?;
     usize::try_from(n)
         .map_err(|_| CheckError::parse(line_no, format!("index overflow for '{label}'")))
 }
 
-fn as_name_index(val: &JsonValue, names_len: usize, line_no: usize) -> Result<usize, CheckError> {
+fn as_name_index(
+    val: &JsonValue<'_>,
+    names_len: usize,
+    line_no: usize,
+) -> Result<usize, CheckError> {
     let idx = as_usize(val, line_no, "name id")?;
     if idx == 0 || idx >= names_len {
         return Err(CheckError::parse(
@@ -937,10 +979,10 @@ fn as_name_index(val: &JsonValue, names_len: usize, line_no: usize) -> Result<us
 }
 
 fn req_obj<'a>(
-    obj: &'a BTreeMap<String, JsonValue>,
+    obj: &'a JsonObject<'a>,
     key: &str,
     line_no: usize,
-) -> Result<&'a BTreeMap<String, JsonValue>, CheckError> {
+) -> Result<&'a JsonObject<'a>, CheckError> {
     obj.get(key)
         .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?
         .as_object()
@@ -948,67 +990,102 @@ fn req_obj<'a>(
 }
 
 fn req_arr<'a>(
-    obj: &'a BTreeMap<String, JsonValue>,
+    obj: &'a JsonObject<'a>,
     key: &str,
     line_no: usize,
-) -> Result<&'a [JsonValue], CheckError> {
+) -> Result<&'a [JsonValue<'a>], CheckError> {
     obj.get(key)
         .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?
         .as_array()
         .ok_or_else(|| CheckError::parse(line_no, format!("expected array for '{key}'")))
 }
 
-fn req_str<'a>(
-    obj: &'a BTreeMap<String, JsonValue>,
-    key: &str,
-    line_no: usize,
-) -> Result<&'a str, CheckError> {
+fn req_str<'a>(obj: &'a JsonObject<'a>, key: &str, line_no: usize) -> Result<&'a str, CheckError> {
     obj.get(key)
         .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?
         .as_str()
         .ok_or_else(|| CheckError::parse(line_no, format!("expected string for '{key}'")))
 }
 
-fn req_bool(
-    obj: &BTreeMap<String, JsonValue>,
-    key: &str,
-    line_no: usize,
-) -> Result<bool, CheckError> {
+fn req_bool(obj: &JsonObject<'_>, key: &str, line_no: usize) -> Result<bool, CheckError> {
     obj.get(key)
         .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?
         .as_bool()
         .ok_or_else(|| CheckError::parse(line_no, format!("expected boolean for '{key}'")))
 }
 
-fn req_u64(
-    obj: &BTreeMap<String, JsonValue>,
-    key: &str,
-    line_no: usize,
-) -> Result<u64, CheckError> {
+fn req_u64(obj: &JsonObject<'_>, key: &str, line_no: usize) -> Result<u64, CheckError> {
     let val = obj
         .get(key)
         .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
     as_u64(val, line_no, key)
 }
 
-fn req_u32(
-    obj: &BTreeMap<String, JsonValue>,
-    key: &str,
-    line_no: usize,
-) -> Result<u32, CheckError> {
+fn req_u32(obj: &JsonObject<'_>, key: &str, line_no: usize) -> Result<u32, CheckError> {
     let val = obj
         .get(key)
         .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
     as_u32(val, line_no, key)
 }
 
-fn req_usize(
-    obj: &BTreeMap<String, JsonValue>,
-    key: &str,
-    line_no: usize,
-) -> Result<usize, CheckError> {
+fn req_usize(obj: &JsonObject<'_>, key: &str, line_no: usize) -> Result<usize, CheckError> {
     let val = obj
         .get(key)
         .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
     as_usize(val, line_no, key)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::BufReader;
+
+    use super::{AxiomPolicy, CheckError, CheckErrorKind, check_ndjson_stream};
+
+    const META: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.2.0"},"format":{"version":"3.2.0"},"lean":{"version":"4","githash":"0"}}}"#;
+
+    #[test]
+    fn every_buffer_boundary_preserves_strings_and_final_record() -> Result<(), CheckError> {
+        let records = [
+            META,
+            "",
+            r#"{"in":1,"str":{"pre":0,"str":"α.β\\x"}}"#,
+            r#"{"ie":0,"strVal":"π\uD83D\uDE00中文"}"#,
+            r#"{"ie":1,"strVal":"π😀中文"}"#,
+            r#"{"ie":2,"sort":0}"#,
+        ]
+        .join("\r\n");
+        for size in 1..=records.len() {
+            let reader = BufReader::with_capacity(size, records.as_bytes());
+            let summary = check_ndjson_stream(reader, AxiomPolicy::strict(), false)?;
+            assert_eq!(summary.names_count, 1);
+            assert_eq!(summary.exprs_count, 3);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_duplicate_decoded_keys_invalid_utf8_and_surrogates() {
+        for bad in [
+            r#"{"ie":0,"\u0069e":0,"sort":0}"#,
+            r#"{"ie":0,"mdata":{"data":{"a":0,"b":0,"c":0,"d":0,"e":0,"f":0,"g":0,"h":0,"\u0061":1},"expr":0}}"#,
+            r#"{"ie":0,"strVal":"\ud800"}"#,
+            r#"{"ie":0,"strVal":"\udc00"}"#,
+        ] {
+            let input = format!("{META}\n\n{bad}");
+            let result = check_ndjson_stream(input.as_bytes(), AxiomPolicy::strict(), false);
+            assert!(
+                matches!(result, Err(CheckError { kind: CheckErrorKind::Parse, line: 3, ref message }) if message.contains("duplicate key") || message.contains("surrogate"))
+            );
+        }
+        let input = [META.as_bytes(), b"\n\xff"].concat();
+        let result = check_ndjson_stream(input.as_slice(), AxiomPolicy::strict(), false);
+        assert!(matches!(
+            result,
+            Err(CheckError {
+                kind: CheckErrorKind::Io,
+                line: 2,
+                ..
+            })
+        ));
+    }
 }

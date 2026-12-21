@@ -19,7 +19,7 @@ impl TypeChecker<'_> {
         let result = self.whnf_loop(expr);
         self.leave_depth();
         let reduced = result?;
-        if !self.exprs.has_fvar(expr) {
+        if !self.exprs.has_fvar(expr) && !self.exprs.has_fvar(reduced) {
             self.whnf_cache.insert(expr, reduced);
         }
         Ok(reduced)
@@ -82,70 +82,100 @@ impl TypeChecker<'_> {
                     }
                 }
                 Expr::App { .. } => {
-                    let (head, args) = self.unwind_app(*cur)?;
-                    let head_whnf = self.whnf_core(head, unfold_let_fvar)?;
-                    let head_node = self.exprs.get(head_whnf).ok_or(KernelError::InvalidExpr)?;
-                    match head_node {
-                        Expr::Lam { .. } => {
-                            let mut body_cur = head_whnf;
-                            let mut consumed = 0_usize;
-                            while consumed < args.len() {
-                                match self.exprs.get(body_cur).ok_or(KernelError::InvalidExpr)? {
-                                    Expr::Lam { body, .. } => {
-                                        body_cur = body;
-                                        consumed = consumed.saturating_add(1);
-                                    }
-                                    Expr::MData { expr: inner } => {
-                                        body_cur = inner;
-                                    }
-                                    _ => break,
-                                }
-                            }
-                            let applied_args = args.get(..consumed).unwrap_or(&[]);
-                            let rest_args = args.get(consumed..).unwrap_or(&[]);
-                            let reduced = instantiate_rev(self.exprs, body_cur, applied_args)?;
-                            *cur = self.rebuild_app(reduced, rest_args)?;
-                        }
-                        Expr::Const { name, levels } => {
-                            if let Some(reduced) = self.reduce_nat(name, &args)? {
-                                *cur = reduced;
-                                continue;
-                            }
-                            if let Some(reduced) = self.reduce_quot(name, &args)? {
-                                *cur = reduced;
-                                continue;
-                            }
-                            if let Some(reduced) = self.reduce_recursor(name, levels, &args)? {
-                                *cur = reduced;
-                                continue;
-                            }
-                            if head_whnf != head {
-                                *cur = self.rebuild_app(head_whnf, &args)?;
-                            }
-                            return Ok(());
-                        }
-                        _ => {
-                            if head_whnf != head {
-                                *cur = self.rebuild_app(head_whnf, &args)?;
-                            }
-                            return Ok(());
-                        }
-                    }
+                    let Some(next) = self.with_app(*cur, |tc, head, args| {
+                        tc.reduce_app(cur, head, args, unfold_let_fvar)
+                    })?
+                    else {
+                        return Ok(());
+                    };
+                    *cur = next;
                 }
                 _ => return Ok(()),
             }
         }
     }
 
-    pub(crate) fn unwind_app(
+    fn reduce_app(
+        &mut self,
+        cur: &mut ExprId,
+        head: ExprId,
+        args: &[ExprId],
+        unfold_let_fvar: bool,
+    ) -> Result<Option<ExprId>, KernelError> {
+        let head_whnf = self.whnf_core(head, unfold_let_fvar)?;
+        let head_node = self.exprs.get(head_whnf).ok_or(KernelError::InvalidExpr)?;
+        match head_node {
+            Expr::Lam { .. } => {
+                let mut body_cur = head_whnf;
+                let mut consumed = 0_usize;
+                while consumed < args.len() {
+                    match self.exprs.get(body_cur).ok_or(KernelError::InvalidExpr)? {
+                        Expr::Lam { body, .. } => {
+                            body_cur = body;
+                            consumed = consumed.saturating_add(1);
+                        }
+                        Expr::MData { expr: inner } => {
+                            body_cur = inner;
+                        }
+                        _ => break,
+                    }
+                }
+                let applied_args = args.get(..consumed).unwrap_or(&[]);
+                let rest_args = args.get(consumed..).unwrap_or(&[]);
+                let reduced = instantiate_rev(self.exprs, body_cur, applied_args)?;
+                return Ok(Some(self.rebuild_app(reduced, rest_args)?));
+            }
+            Expr::Const { name, levels } => {
+                if let Some(reduced) = self.reduce_nat(name, args)? {
+                    return Ok(Some(reduced));
+                }
+                if let Some(reduced) = self.reduce_quot(name, args)? {
+                    return Ok(Some(reduced));
+                }
+                if let Some(reduced) = self.reduce_recursor(name, levels, args)? {
+                    return Ok(Some(reduced));
+                }
+            }
+            _ => {}
+        }
+        if head_whnf != head {
+            *cur = self.rebuild_app(head_whnf, args)?;
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn with_app<T>(
+        &mut self,
+        expr: ExprId,
+        f: impl FnOnce(&mut Self, ExprId, &[ExprId]) -> Result<T, KernelError>,
+    ) -> Result<T, KernelError> {
+        self.with_buffer(|tc, args| {
+            let head = tc.collect_app(expr, |arg| args.push(arg))?;
+            args.reverse();
+            f(tc, head, args)
+        })
+    }
+
+    pub(crate) fn app_head(&self, expr: ExprId) -> Result<ExprId, KernelError> {
+        self.collect_app(expr, |_| {})
+    }
+
+    pub(crate) fn unwind_app(&self, expr: ExprId) -> Result<(ExprId, Vec<ExprId>), KernelError> {
+        let mut args = Vec::new();
+        let head = self.collect_app(expr, |arg| args.push(arg))?;
+        args.reverse();
+        Ok((head, args))
+    }
+
+    fn collect_app(
         &self,
         mut expr: ExprId,
-    ) -> Result<(ExprId, Vec<ExprId>), KernelError> {
-        let mut args = Vec::new();
+        mut push: impl FnMut(ExprId),
+    ) -> Result<ExprId, KernelError> {
         loop {
             match self.exprs.get(expr).ok_or(KernelError::InvalidExpr)? {
                 Expr::App { fn_expr, arg_expr } => {
-                    args.push(arg_expr);
+                    push(arg_expr);
                     expr = fn_expr;
                 }
                 Expr::MData { expr: inner } => {
@@ -154,8 +184,7 @@ impl TypeChecker<'_> {
                 _ => break,
             }
         }
-        args.reverse();
-        Ok((expr, args))
+        Ok(expr)
     }
 
     pub(crate) fn rebuild_app(
@@ -185,12 +214,19 @@ impl TypeChecker<'_> {
         &mut self,
         expr: ExprId,
     ) -> Result<Option<ExprId>, KernelError> {
-        let (head, args) = self.unwind_app(expr)?;
+        self.with_app(expr, Self::unfold_head)
+    }
+
+    fn unfold_head(
+        &mut self,
+        head: ExprId,
+        args: &[ExprId],
+    ) -> Result<Option<ExprId>, KernelError> {
         let node = self.exprs.get(head).ok_or(KernelError::InvalidExpr)?;
         match node {
             Expr::FVar(fvar) => {
                 if let Some(LocalDecl::LDecl { val, .. }) = self.lctx.get(fvar) {
-                    return Ok(Some(self.rebuild_app(val, &args)?));
+                    return Ok(Some(self.rebuild_app(val, args)?));
                 }
                 Ok(None)
             }
@@ -230,7 +266,7 @@ impl TypeChecker<'_> {
                     &param_ids,
                     &lvl_args,
                 )?;
-                Ok(Some(self.rebuild_app(body, &args)?))
+                Ok(Some(self.rebuild_app(body, args)?))
             }
             _ => Ok(None),
         }
@@ -256,7 +292,18 @@ impl TypeChecker<'_> {
             }
             _ => {}
         }
-        let (head, ctor_args) = self.unwind_app(val)?;
+        self.with_app(val, |tc, head, args| {
+            tc.project_field(type_name, idx, head, args)
+        })
+    }
+
+    fn project_field(
+        &self,
+        type_name: NameId,
+        idx: u32,
+        head: ExprId,
+        ctor_args: &[ExprId],
+    ) -> Result<Option<ExprId>, KernelError> {
         let Expr::Const {
             name: ctor_name, ..
         } = self.exprs.get(head).ok_or(KernelError::InvalidExpr)?
@@ -320,7 +367,23 @@ impl TypeChecker<'_> {
             return Ok(None);
         };
         let major_whnf = self.whnf(major_expr)?;
-        let (major_head, major_args) = self.unwind_app(major_whnf)?;
+        let Some(elem) = self.with_app(major_whnf, |tc, head, args| tc.quot_element(head, args))?
+        else {
+            return Ok(None);
+        };
+        let base = self
+            .exprs
+            .app(fn_arg, elem)
+            .ok_or(KernelError::ArenaExhausted)?;
+        let extra = args.get(major_idx.saturating_add(1)..).unwrap_or(&[]);
+        Ok(Some(self.rebuild_app(base, extra)?))
+    }
+
+    fn quot_element(
+        &self,
+        major_head: ExprId,
+        major_args: &[ExprId],
+    ) -> Result<Option<ExprId>, KernelError> {
         let Expr::Const {
             name: ctor_name, ..
         } = self.exprs.get(major_head).ok_or(KernelError::InvalidExpr)?
@@ -337,18 +400,10 @@ impl TypeChecker<'_> {
         else {
             return Ok(None);
         };
-        let Some(&elem) = major_args.get(2) else {
-            return Ok(None);
-        };
-        if major_args.len() != 3 {
-            return Ok(None);
-        }
-        let base = self
-            .exprs
-            .app(fn_arg, elem)
-            .ok_or(KernelError::ArenaExhausted)?;
-        let extra = args.get(major_idx.saturating_add(1)..).unwrap_or(&[]);
-        Ok(Some(self.rebuild_app(base, extra)?))
+        Ok(match major_args {
+            [_, _, elem] => Some(*elem),
+            _ => None,
+        })
     }
 
     fn reduce_recursor(
@@ -387,15 +442,16 @@ impl TypeChecker<'_> {
         let prefix_len = params_n.saturating_add(motives_n).saturating_add(minors_n);
         let prefix_args = args.get(..prefix_len).unwrap_or(&[]);
         let extra_args = args.get(major_idx.saturating_add(1)..).unwrap_or(&[]);
-        let lvl_args = self
+        if self
             .exprs
             .get_levels(levels)
             .ok_or(KernelError::InvalidExpr)?
-            .to_vec();
-        if lvl_args.len() != header.level_params.len() {
+            .len()
+            != header.level_params.len()
+        {
             return Ok(None);
         }
-        let ty = self.instantiate_header_rhs(&header.level_params, header.ty, &lvl_args)?;
+        let ty = self.instantiate_header_rhs(head_name, &header.level_params, header.ty, levels)?;
         let mut tail = self.strip_mdata(ty)?;
         for _ in 0..major_idx {
             let Some(Expr::Forall { body, .. }) = self.exprs.get(tail) else {
@@ -415,25 +471,40 @@ impl TypeChecker<'_> {
         if !self.is_def_eq(expected, actual)? {
             return Ok(None);
         }
-        let Some((rule, fields)) = self.major_rule(major_expr, expected, rules, *k)? else {
-            return Ok(None);
-        };
-        let rule_nfields = usize::try_from(rule.nfields).map_err(|_| KernelError::InvalidExpr)?;
-        if fields.len() != rule_nfields {
-            return Ok(None);
-        }
-        let rhs = self.instantiate_header_rhs(&header.level_params, rule.rhs, &lvl_args)?;
-        let with_prefix = self.rebuild_app(rhs, prefix_args)?;
-        let with_fields = self.rebuild_app(with_prefix, &fields)?;
-        Ok(Some(self.rebuild_app(with_fields, extra_args)?))
+        self.with_buffer(|tc, fields| {
+            let Some(rule) = tc.major_rule(major_expr, expected, rules, *k, fields)? else {
+                return Ok(None);
+            };
+            let rule_nfields =
+                usize::try_from(rule.nfields).map_err(|_| KernelError::InvalidExpr)?;
+            if fields.len() != rule_nfields {
+                return Ok(None);
+            }
+            let rhs =
+                tc.instantiate_header_rhs(head_name, &header.level_params, rule.rhs, levels)?;
+            let with_prefix = tc.rebuild_app(rhs, prefix_args)?;
+            let with_fields = tc.rebuild_app(with_prefix, fields)?;
+            Ok(Some(tc.rebuild_app(with_fields, extra_args)?))
+        })
     }
 
     fn instantiate_header_rhs(
         &mut self,
+        name: NameId,
         level_params: &[alloc::string::String],
         rhs: ExprId,
-        lvl_args: &[crate::level::LevelId],
+        levels: ConstArgsId,
     ) -> Result<ExprId, KernelError> {
+        let key = (name, levels, rhs);
+        let closed = !self.exprs.has_fvar(rhs);
+        if closed && let Some(&value) = self.rec_instances.get(&key) {
+            return Ok(value);
+        }
+        let lvl_args = self
+            .exprs
+            .get_levels(levels)
+            .ok_or(KernelError::InvalidExpr)?
+            .to_vec();
         let mut param_ids = Vec::with_capacity(level_params.len());
         for param in level_params {
             param_ids.push(
@@ -442,13 +513,11 @@ impl TypeChecker<'_> {
                     .ok_or(KernelError::ArenaExhausted)?,
             );
         }
-        Ok(instantiate_level_params(
-            self.levels,
-            self.exprs,
-            rhs,
-            &param_ids,
-            lvl_args,
-        )?)
+        let value = instantiate_level_params(self.levels, self.exprs, rhs, &param_ids, &lvl_args)?;
+        if closed && !self.exprs.has_fvar(value) {
+            self.rec_instances.insert(key, value);
+        }
+        Ok(value)
     }
 
     fn major_rule<'r>(
@@ -457,8 +526,9 @@ impl TypeChecker<'_> {
         expected: ExprId,
         rules: &'r [crate::env::RecursorRule],
         k: bool,
-    ) -> Result<Option<(&'r crate::env::RecursorRule, Vec<ExprId>)>, KernelError> {
-        let (base, args) = self.unwind_app(expected)?;
+        fields: &mut Vec<ExprId>,
+    ) -> Result<Option<&'r crate::env::RecursorRule>, KernelError> {
+        let base = self.app_head(expected)?;
         let Some(Expr::Const { name, levels }) = self.exprs.get(base) else {
             return Ok(None);
         };
@@ -484,11 +554,12 @@ impl TypeChecker<'_> {
                 .ok_or(KernelError::InvalidExpr)?
                 .to_vec();
             let ctor = self.mk_const_expr(&rule.ctor, &us)?;
-            let candidate =
-                self.rebuild_app(ctor, args.get(..params).ok_or(KernelError::InvalidExpr)?)?;
+            let candidate = self.with_app(expected, |tc, _, args| {
+                tc.rebuild_app(ctor, args.get(..params).ok_or(KernelError::InvalidExpr)?)
+            })?;
             let result = self.infer_type(candidate)?;
             if self.is_def_eq(result, expected)? {
-                return Ok(Some((rule, Vec::new())));
+                return Ok(Some(rule));
             }
             return Ok(None);
         }
@@ -503,7 +574,7 @@ impl TypeChecker<'_> {
             }
             _ => val,
         };
-        let (head, ctor_args) = self.unwind_app(expanded)?;
+        let head = self.collect_app(expanded, |arg| fields.push(arg))?;
         if let Some(Expr::Const { name: ctor, .. }) = self.exprs.get(head)
             && let Some(cname) = self.names.get(ctor)
             && let Some(Declaration::Constructor {
@@ -517,9 +588,11 @@ impl TypeChecker<'_> {
                 rules.get(usize::try_from(*cidx).map_err(|_| KernelError::InvalidExpr)?)
             && rule.ctor == cname
             && rule.nfields == *num_fields
-            && let Some(fields) = ctor_args.get(params..)
+            && params <= fields.len()
         {
-            return Ok(Some((rule, fields.to_vec())));
+            fields.truncate(fields.len().saturating_sub(params));
+            fields.reverse();
+            return Ok(Some(rule));
         }
         if !is_rec
             && *num_indices == 0
@@ -527,7 +600,7 @@ impl TypeChecker<'_> {
             && let [rule] = rules
             && !self.is_prop(expected)?
         {
-            let mut fields = Vec::new();
+            fields.clear();
             for idx in 0..rule.nfields {
                 fields.push(
                     self.exprs
@@ -535,7 +608,7 @@ impl TypeChecker<'_> {
                         .ok_or(KernelError::ArenaExhausted)?,
                 );
             }
-            return Ok(Some((rule, fields)));
+            return Ok(Some(rule));
         }
         Ok(None)
     }
@@ -724,8 +797,7 @@ impl TypeChecker<'_> {
         let nat = self
             .exprs
             .get_nat_lit(lit_id)
-            .ok_or(KernelError::InvalidExpr)?
-            .clone();
+            .ok_or(KernelError::InvalidExpr)?;
         if let Some(pred) = nat.pred() {
             let succ_name = self
                 .names

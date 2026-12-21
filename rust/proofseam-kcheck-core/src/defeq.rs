@@ -128,7 +128,7 @@ impl TypeChecker<'_> {
         is_forall: bool,
     ) -> Result<bool, KernelError> {
         let saved_len = self.lctx.len();
-        let result = self.compare_binders(t, s, is_forall);
+        let result = self.with_buffer(|tc, vars| tc.compare_binders(t, s, is_forall, vars));
         self.lctx.truncate(saved_len);
         result
     }
@@ -138,8 +138,8 @@ impl TypeChecker<'_> {
         mut t: ExprId,
         mut s: ExprId,
         is_forall: bool,
+        fvar_exprs: &mut Vec<ExprId>,
     ) -> Result<bool, KernelError> {
-        let mut fvar_exprs: Vec<ExprId> = Vec::new();
         loop {
             self.tick()?;
             let tn = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
@@ -176,12 +176,12 @@ impl TypeChecker<'_> {
                 }
             };
             let Some((name, ty1, b1, bi1, ty2, b2)) = pair else {
-                let t_body = instantiate_rev(self.exprs, t, &fvar_exprs)?;
-                let s_body = instantiate_rev(self.exprs, s, &fvar_exprs)?;
+                let t_body = instantiate_rev(self.exprs, t, fvar_exprs)?;
+                let s_body = instantiate_rev(self.exprs, s, fvar_exprs)?;
                 break self.is_def_eq(t_body, s_body);
             };
-            let ty1_inst = instantiate_rev(self.exprs, ty1, &fvar_exprs)?;
-            let ty2_inst = instantiate_rev(self.exprs, ty2, &fvar_exprs)?;
+            let ty1_inst = instantiate_rev(self.exprs, ty1, fvar_exprs)?;
+            let ty2_inst = instantiate_rev(self.exprs, ty2, fvar_exprs)?;
             if !self.is_def_eq(ty1_inst, ty2_inst)? {
                 break Ok(false);
             }
@@ -211,7 +211,7 @@ impl TypeChecker<'_> {
         let t_ty = self.infer_type(t)?;
         if !self.is_prop(t_ty)? {
             let ty = self.whnf(t_ty)?;
-            let (head, _) = self.unwind_app(ty)?;
+            let head = self.app_head(ty)?;
             let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
                 return Ok(None);
             };
@@ -235,7 +235,7 @@ impl TypeChecker<'_> {
     }
 
     fn delta_status(&self, expr: ExprId) -> Result<DeltaStatus, KernelError> {
-        let (head, _) = self.unwind_app(expr)?;
+        let head = self.app_head(expr)?;
         match self.exprs.get(head).ok_or(KernelError::InvalidExpr)? {
             Expr::FVar(fvar) => {
                 if matches!(self.lctx.get(fvar), Some(LocalDecl::LDecl { .. })) {
@@ -358,12 +358,9 @@ impl TypeChecker<'_> {
     }
 
     fn try_def_eq_same_head_args(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
-        let (_, args_t) = self.unwind_app(t)?;
-        let (_, args_s) = self.unwind_app(s)?;
-        if args_t.len() != args_s.len() {
-            return Ok(false);
-        }
-        self.is_def_eq_args(&args_t, &args_s)
+        self.with_app(t, |tc, _, lhs| {
+            tc.with_app(s, |tc, _, rhs| tc.is_def_eq_args(lhs, rhs))
+        })
     }
 
     fn is_def_eq_args(&mut self, lhs: &[ExprId], rhs: &[ExprId]) -> Result<bool, KernelError> {
@@ -386,20 +383,12 @@ impl TypeChecker<'_> {
         if lhs == rhs {
             return Ok(true);
         }
-        let l1 = self
-            .exprs
-            .get_levels(lhs)
-            .ok_or(KernelError::InvalidExpr)?
-            .to_vec();
-        let l2 = self
-            .exprs
-            .get_levels(rhs)
-            .ok_or(KernelError::InvalidExpr)?
-            .to_vec();
+        let l1 = self.exprs.get_levels(lhs).ok_or(KernelError::InvalidExpr)?;
+        let l2 = self.exprs.get_levels(rhs).ok_or(KernelError::InvalidExpr)?;
         if l1.len() != l2.len() {
             return Ok(false);
         }
-        for (a, b) in l1.into_iter().zip(l2) {
+        for (&a, &b) in l1.iter().zip(l2) {
             if !self.levels.is_equiv(a, b) {
                 return Ok(false);
             }
@@ -433,8 +422,7 @@ impl TypeChecker<'_> {
         let nat = self
             .exprs
             .get_nat_lit(lit_id)
-            .ok_or(KernelError::InvalidExpr)?
-            .clone();
+            .ok_or(KernelError::InvalidExpr)?;
         match self.exprs.get(other).ok_or(KernelError::InvalidExpr)? {
             Expr::Const { name, .. } if self.names.get(name) == Some("Nat.zero") => {
                 Ok(Some(nat.is_zero()))
@@ -488,23 +476,31 @@ impl TypeChecker<'_> {
                     struct_expr: s2,
                 },
             ) => Ok(t1 == t2 && i1 == i2 && self.is_def_eq(s1, s2)?),
-            (Expr::App { .. }, Expr::App { .. }) => {
-                let (h1, args1) = self.unwind_app(t)?;
-                let (h2, args2) = self.unwind_app(s)?;
-                if args1.len() != args2.len() {
-                    return Ok(false);
-                }
-                if !self.is_def_eq(h1, h2)? {
-                    return Ok(false);
-                }
-                self.is_def_eq_args(&args1, &args2)
-            }
+            (Expr::App { .. }, Expr::App { .. }) => self.with_app(t, |tc, h1, lhs| {
+                tc.with_app(s, |tc, h2, rhs| {
+                    if lhs.len() != rhs.len() || !tc.is_def_eq(h1, h2)? {
+                        return Ok(false);
+                    }
+                    tc.is_def_eq_args(lhs, rhs)
+                })
+            }),
             _ => Ok(false),
         }
     }
 
     fn structure_eta(&mut self, value: ExprId, other: ExprId) -> Result<bool, KernelError> {
-        let (head, args) = self.unwind_app(value)?;
+        self.with_app(value, |tc, head, args| {
+            tc.compare_structure(value, other, head, args)
+        })
+    }
+
+    fn compare_structure(
+        &mut self,
+        value: ExprId,
+        other: ExprId,
+        head: ExprId,
+        args: &[ExprId],
+    ) -> Result<bool, KernelError> {
         let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
             return Ok(false);
         };
