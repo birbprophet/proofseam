@@ -8,7 +8,7 @@ use crate::check::{KernelError, TypeChecker};
 use crate::env::{Declaration, DeclarationHeader, Environment, RecursorRule};
 use crate::expr::{BinderInfo, Expr, ExprArena, ExprId};
 use crate::level::{LevelArena, LevelId, NameId, NameTable};
-use crate::subst::{abstract1, instantiate_level_params, instantiate1};
+use crate::subst::{abstract_fvars, instantiate_level_params, instantiate1};
 
 use KernelError::{ArenaExhausted, InvalidExpr, InvalidInductive};
 
@@ -303,13 +303,18 @@ impl TypeChecker<'_> {
         Ok((vars, self.whnf(ty)?))
     }
 
-    fn bind(&mut self, vars: &[ExprId], mut body: ExprId, lambda: bool) -> Result<ExprId> {
-        for &v in vars.iter().rev() {
+    fn bind(&mut self, vars: &[ExprId], body: ExprId, lambda: bool) -> Result<ExprId> {
+        let mut fvars = Vec::with_capacity(vars.len());
+        for &v in vars {
             let Some(Expr::FVar(f)) = self.exprs.get(v) else {
                 return Err(InvalidExpr);
             };
+            fvars.push(f);
+        }
+        let mut body = abstract_fvars(self.exprs, body, &fvars)?;
+        while let Some(f) = fvars.pop() {
             let ty = self.lctx.get(f).ok_or(InvalidExpr)?.ty();
-            body = abstract1(self.exprs, body, f)?;
+            let ty = abstract_fvars(self.exprs, ty, &fvars)?;
             body = if lambda {
                 self.exprs.lam(NameId(0), ty, body, BinderInfo::Default)
             } else {
@@ -593,7 +598,7 @@ impl Family {
         block: &Block<'_>,
         base: ExprId,
     ) -> Result<usize> {
-        let (head, _) = tc.unwind_app(base)?;
+        let head = tc.app_head(base)?;
         let Some(Expr::Const { name, .. }) = tc.exprs.get(head) else {
             return Err(InvalidExpr);
         };

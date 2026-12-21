@@ -1,9 +1,10 @@
+use alloc::borrow::Cow;
 use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::table::{HashMixer, InternTable, can_allocate_id};
+use crate::table::{Entry, HashMixer, InternTable};
 
 const MAX_LEQ_DEPTH: u32 = 16;
 
@@ -16,7 +17,7 @@ pub struct LevelId(pub u32);
 #[derive(Clone, Debug)]
 pub struct NameTable {
     names: Vec<String>,
-    by_name: BTreeMap<String, NameId>,
+    by_name: InternTable,
 }
 
 impl Default for NameTable {
@@ -28,12 +29,12 @@ impl Default for NameTable {
 impl NameTable {
     #[must_use]
     pub fn new() -> Self {
-        let mut by_name = BTreeMap::new();
-        by_name.insert(String::new(), NameId(0));
-        Self {
-            names: vec![String::new()],
-            by_name,
-        }
+        let mut table = Self {
+            names: Vec::new(),
+            by_name: InternTable::new(),
+        };
+        let _ = table.intern("");
+        table
     }
 
     #[must_use]
@@ -54,23 +55,30 @@ impl NameTable {
 
     #[must_use]
     pub fn lookup(&self, name: &str) -> Option<NameId> {
-        self.by_name.get(name).copied()
+        self.by_name
+            .find(hash_name(name), |id| self.get(NameId(id)) == Some(name))
+            .map(NameId)
     }
 
     pub fn intern(&mut self, name: &str) -> Option<NameId> {
-        if let Some(&existing) = self.by_name.get(name) {
-            return Some(existing);
-        }
-        if !can_allocate_id(self.names.len()) {
-            return None;
-        }
-        let raw = u32::try_from(self.names.len()).ok()?;
-        let id = NameId(raw);
-        let owned = name.to_string();
-        self.names.push(owned.clone());
-        self.by_name.insert(owned, id);
-        Some(id)
+        self.intern_name(Cow::Borrowed(name))
     }
+
+    pub fn intern_name(&mut self, name: Cow<'_, str>) -> Option<NameId> {
+        match self.by_name.entry(&self.names, name.as_ref(), hash_name)? {
+            Entry::Occupied(id) => Some(NameId(id)),
+            Entry::Vacant(slot) => self
+                .by_name
+                .insert(slot, &mut self.names, name.into_owned())
+                .map(NameId),
+        }
+    }
+}
+
+fn hash_name(name: &str) -> u64 {
+    let mut mixer = HashMixer::new(0x4e41_4d45);
+    mixer.mix_bytes(name.as_bytes());
+    mixer.finish()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -273,9 +281,22 @@ impl LevelArena {
         if params.len() != args.len() {
             return None;
         }
-        self.get(id)?;
+        let node = self.get(id)?;
         if params.is_empty() {
             return Some(id);
+        }
+        match node {
+            Level::Zero => return Some(id),
+            Level::Param(name) => {
+                return Some(
+                    params
+                        .iter()
+                        .zip(args)
+                        .find_map(|(&p, &v)| (p == name).then_some(v))
+                        .unwrap_or(id),
+                );
+            }
+            _ => {}
         }
         let mut memo: BTreeMap<LevelId, LevelId> = BTreeMap::new();
         let mut stack: Vec<(LevelId, bool)> = vec![(id, false)];
@@ -529,34 +550,10 @@ impl LevelArena {
     }
 
     fn intern_node(&mut self, node: Level) -> Option<LevelId> {
-        let hash = hash_level(node);
-        let nodes = &self.nodes;
-        if let Some(existing) = self.intern.find(hash, |id| {
-            usize::try_from(id)
-                .ok()
-                .and_then(|idx| nodes.get(idx))
-                .copied()
-                == Some(node)
-        }) {
-            return Some(LevelId(existing));
+        match self.intern.entry(&self.nodes, &node, |&v| hash_level(v))? {
+            Entry::Occupied(id) => Some(LevelId(id)),
+            Entry::Vacant(slot) => self.intern.insert(slot, &mut self.nodes, node).map(LevelId),
         }
-        if !can_allocate_id(self.nodes.len()) {
-            return None;
-        }
-        let id = u32::try_from(self.nodes.len()).ok()?;
-        self.nodes.push(node);
-        let nodes_ref = &self.nodes;
-        if !self.intern.insert(id, hash, |existing| {
-            usize::try_from(existing)
-                .ok()
-                .and_then(|idx| nodes_ref.get(idx))
-                .copied()
-                .map_or(0, hash_level)
-        }) {
-            self.nodes.pop();
-            return None;
-        }
-        Some(LevelId(id))
     }
 }
 

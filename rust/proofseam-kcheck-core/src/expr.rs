@@ -1,10 +1,9 @@
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::level::{LevelId, NameId};
 use crate::nat::Nat;
-use crate::table::{HashMixer, InternTable, can_allocate_id};
+use crate::table::{Entry, HashMixer, InternTable};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct ExprId(pub u32);
@@ -123,10 +122,26 @@ impl ExprMeta {
 }
 
 #[derive(Clone, Debug)]
+enum HighVars {
+    One(u32),
+    Many(Vec<u32>),
+}
+
+impl HighVars {
+    const fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::One(idx) => core::slice::from_ref(idx),
+            Self::Many(indices) => indices.as_slice(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct ExprArena {
+    pub(crate) subst: crate::subst::Scratch,
     nodes: Vec<Expr>,
     meta: Vec<ExprMeta>,
-    high_bvars: BTreeMap<ExprId, Vec<u32>>,
+    high_bvars: Vec<(ExprId, HighVars)>,
     intern: InternTable,
     level_lists: Vec<Vec<LevelId>>,
     level_list_intern: InternTable,
@@ -146,9 +161,10 @@ impl ExprArena {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            subst: crate::subst::Scratch::default(),
             nodes: Vec::new(),
             meta: Vec::new(),
-            high_bvars: BTreeMap::new(),
+            high_bvars: Vec::new(),
             intern: InternTable::new(),
             level_lists: Vec::new(),
             level_list_intern: InternTable::new(),
@@ -231,8 +247,7 @@ impl ExprArena {
         if !meta.has_high {
             return false;
         }
-        self.high_bvars
-            .get(&id)
+        self.high_vars(id)
             .is_some_and(|list| list.last().is_some_and(|&max_bvar| max_bvar >= min_idx))
     }
 
@@ -247,63 +262,42 @@ impl ExprArena {
         if !meta.has_high {
             return false;
         }
-        self.high_bvars
-            .get(&id)
+        self.high_vars(id)
             .is_some_and(|list| list.binary_search(&idx).is_ok())
     }
 
     pub fn bvar(&mut self, idx: u32) -> Option<ExprId> {
-        let (meta, high) = if idx < 32 {
-            (
-                ExprMeta {
-                    loose_mask: 1_u32.wrapping_shl(idx),
-                    has_high: false,
-                    has_fvar: false,
-                },
-                None,
-            )
-        } else {
-            (
-                ExprMeta {
-                    loose_mask: 0,
-                    has_high: true,
-                    has_fvar: false,
-                },
-                Some(alloc::vec![idx]),
-            )
-        };
-        self.intern_expr(Expr::BVar(idx), meta, high)
+        self.intern_expr(Expr::BVar(idx))
     }
 
     pub fn fvar(&mut self, id: FVarId) -> Option<ExprId> {
-        self.intern_expr(Expr::FVar(id), ExprMeta::FVAR, None)
+        self.intern_expr(Expr::FVar(id))
     }
 
     pub fn sort(&mut self, level: LevelId) -> Option<ExprId> {
-        self.intern_expr(Expr::Sort(level), ExprMeta::CLOSED, None)
+        self.intern_expr(Expr::Sort(level))
     }
 
     pub fn const_expr(&mut self, name: NameId, levels: &[LevelId]) -> Option<ExprId> {
-        let levels_id = self.intern_level_list(levels)?;
-        self.intern_expr(
-            Expr::Const {
-                name,
-                levels: levels_id,
-            },
-            ExprMeta::CLOSED,
-            None,
-        )
+        let levels =
+            match self
+                .level_list_intern
+                .entry(&self.level_lists, levels, hash_level_list)?
+            {
+                Entry::Occupied(id) => id,
+                Entry::Vacant(slot) => {
+                    self.level_list_intern
+                        .insert(slot, &mut self.level_lists, levels.to_vec())?
+                }
+            };
+        self.intern_expr(Expr::Const {
+            name,
+            levels: ConstArgsId(levels),
+        })
     }
 
     pub fn app(&mut self, fn_expr: ExprId, arg_expr: ExprId) -> Option<ExprId> {
-        let fn_meta = self.get_meta(fn_expr)?;
-        let arg_meta = self.get_meta(arg_expr)?;
-        let meta = fn_meta.merge(arg_meta);
-        let high = merge_high(
-            self.high_bvars.get(&fn_expr).map(Vec::as_slice),
-            self.high_bvars.get(&arg_expr).map(Vec::as_slice),
-        );
-        self.intern_expr(Expr::App { fn_expr, arg_expr }, meta, high)
+        self.intern_expr(Expr::App { fn_expr, arg_expr })
     }
 
     pub fn lam(
@@ -313,17 +307,12 @@ impl ExprArena {
         body: ExprId,
         binder_info: BinderInfo,
     ) -> Option<ExprId> {
-        let (meta, high) = self.combine_binder(ty, body)?;
-        self.intern_expr(
-            Expr::Lam {
-                name,
-                ty,
-                body,
-                binder_info,
-            },
-            meta,
-            high,
-        )
+        self.intern_expr(Expr::Lam {
+            name,
+            ty,
+            body,
+            binder_info,
+        })
     }
 
     pub fn forall(
@@ -333,17 +322,12 @@ impl ExprArena {
         body: ExprId,
         binder_info: BinderInfo,
     ) -> Option<ExprId> {
-        let (meta, high) = self.combine_binder(ty, body)?;
-        self.intern_expr(
-            Expr::Forall {
-                name,
-                ty,
-                body,
-                binder_info,
-            },
-            meta,
-            high,
-        )
+        self.intern_expr(Expr::Forall {
+            name,
+            ty,
+            body,
+            binder_info,
+        })
     }
 
     pub fn let_expr(
@@ -354,56 +338,56 @@ impl ExprArena {
         body: ExprId,
         non_dep: bool,
     ) -> Option<ExprId> {
-        let ty_meta = self.get_meta(ty)?;
-        let val_meta = self.get_meta(val)?;
-        let (body_meta, body_high) = self.shift_binder(body)?;
-        let outer_high = merge_high(
-            self.high_bvars.get(&ty).map(Vec::as_slice),
-            self.high_bvars.get(&val).map(Vec::as_slice),
-        );
-        let high = merge_high(outer_high.as_deref(), body_high.as_deref());
-        let meta = ty_meta.merge(val_meta).merge(body_meta);
-        self.intern_expr(
-            Expr::Let {
-                name,
-                ty,
-                val,
-                body,
-                non_dep,
-            },
-            meta,
-            high,
-        )
+        self.intern_expr(Expr::Let {
+            name,
+            ty,
+            val,
+            body,
+            non_dep,
+        })
     }
 
     pub fn nat_lit(&mut self, value: Nat) -> Option<ExprId> {
-        let lit_id = self.intern_nat_lit(value)?;
-        self.intern_expr(Expr::Lit(Literal::Nat(lit_id)), ExprMeta::CLOSED, None)
+        let id = match self
+            .nat_lit_intern
+            .entry(&self.nat_lits, &value, hash_nat)?
+        {
+            Entry::Occupied(id) => id,
+            Entry::Vacant(slot) => self
+                .nat_lit_intern
+                .insert(slot, &mut self.nat_lits, value)?,
+        };
+        self.intern_expr(Expr::Lit(Literal::Nat(LitId(id))))
     }
 
     pub fn str_lit(&mut self, value: String) -> Option<ExprId> {
-        let lit_id = self.intern_str_lit(value)?;
-        self.intern_expr(Expr::Lit(Literal::Str(lit_id)), ExprMeta::CLOSED, None)
+        self.intern_str(value.into())
+    }
+
+    pub fn intern_str(&mut self, value: alloc::borrow::Cow<'_, str>) -> Option<ExprId> {
+        let id = match self
+            .str_lit_intern
+            .entry(&self.str_lits, value.as_ref(), hash_str)?
+        {
+            Entry::Occupied(id) => id,
+            Entry::Vacant(slot) => {
+                self.str_lit_intern
+                    .insert(slot, &mut self.str_lits, value.into_owned())?
+            }
+        };
+        self.intern_expr(Expr::Lit(Literal::Str(LitId(id))))
     }
 
     pub fn proj(&mut self, type_name: NameId, idx: u32, struct_expr: ExprId) -> Option<ExprId> {
-        let meta = self.get_meta(struct_expr)?;
-        let high = self.high_bvars.get(&struct_expr).cloned();
-        self.intern_expr(
-            Expr::Proj {
-                type_name,
-                idx,
-                struct_expr,
-            },
-            meta,
-            high,
-        )
+        self.intern_expr(Expr::Proj {
+            type_name,
+            idx,
+            struct_expr,
+        })
     }
 
     pub fn mdata(&mut self, expr: ExprId) -> Option<ExprId> {
-        let meta = self.get_meta(expr)?;
-        let high = self.high_bvars.get(&expr).cloned();
-        self.intern_expr(Expr::MData { expr }, meta, high)
+        self.intern_expr(Expr::MData { expr })
     }
 
     fn get_meta(&self, id: ExprId) -> Option<ExprMeta> {
@@ -411,7 +395,15 @@ impl ExprArena {
         self.meta.get(idx).copied()
     }
 
-    fn shift_binder(&self, body: ExprId) -> Option<(ExprMeta, Option<Vec<u32>>)> {
+    fn high_vars(&self, id: ExprId) -> Option<&[u32]> {
+        let idx = self
+            .high_bvars
+            .binary_search_by_key(&id, |&(key, _)| key)
+            .ok()?;
+        self.high_bvars.get(idx).map(|(_, vars)| vars.as_slice())
+    }
+
+    fn shift_binder(&self, body: ExprId) -> Option<(ExprMeta, Option<HighVars>)> {
         let body_meta = self.get_meta(body)?;
         let mut mask = body_meta.loose_mask.wrapping_shr(1);
         if !body_meta.has_high {
@@ -424,173 +416,111 @@ impl ExprArena {
                 None,
             ));
         }
-        let mut shifted_high = Vec::new();
-        if let Some(high) = self.high_bvars.get(&body) {
-            for &idx in high {
-                let shifted = idx.saturating_sub(1);
-                if shifted < 32 {
-                    mask |= 1_u32.wrapping_shl(shifted);
-                } else {
-                    shifted_high.push(shifted);
-                }
-            }
+        let mut high = self.high_vars(body)?;
+        if let [32, rest @ ..] = high {
+            mask |= 1_u32.wrapping_shl(31);
+            high = rest;
         }
-        let has_high = !shifted_high.is_empty();
-        let high_opt = has_high.then_some(shifted_high);
+        let shifted = match high {
+            [] => None,
+            [idx] => Some(HighVars::One(idx.saturating_sub(1))),
+            _ => Some(HighVars::Many(
+                high.iter().map(|idx| idx.saturating_sub(1)).collect(),
+            )),
+        };
         Some((
             ExprMeta {
                 loose_mask: mask,
-                has_high,
+                has_high: shifted.is_some(),
                 has_fvar: body_meta.has_fvar,
             },
-            high_opt,
+            shifted,
         ))
     }
 
-    fn combine_binder(&self, ty: ExprId, body: ExprId) -> Option<(ExprMeta, Option<Vec<u32>>)> {
-        let ty_meta = self.get_meta(ty)?;
-        let (body_meta, body_high) = self.shift_binder(body)?;
-        let high = merge_high(
-            self.high_bvars.get(&ty).map(Vec::as_slice),
-            body_high.as_deref(),
-        );
-        Some((ty_meta.merge(body_meta), high))
+    fn pair_meta(&self, a: ExprId, b: ExprId) -> Option<(ExprMeta, Option<HighVars>)> {
+        let meta = self.get_meta(a)?.merge(self.get_meta(b)?);
+        let high = if meta.has_high {
+            merge_high(self.high_vars(a), self.high_vars(b))
+        } else {
+            None
+        };
+        Some((meta, high))
     }
 
-    fn intern_expr(
-        &mut self,
-        node: Expr,
-        meta: ExprMeta,
-        high: Option<Vec<u32>>,
-    ) -> Option<ExprId> {
-        let hash = hash_expr(node);
-        let nodes = &self.nodes;
-        if let Some(existing) = self.intern.find(hash, |id| {
-            usize::try_from(id)
-                .ok()
-                .and_then(|idx| nodes.get(idx))
-                .copied()
-                == Some(node)
-        }) {
-            return Some(ExprId(existing));
+    fn node_meta(&self, node: Expr) -> Option<(ExprMeta, Option<HighVars>)> {
+        match node {
+            Expr::BVar(idx) if idx < 32 => Some((
+                ExprMeta {
+                    loose_mask: 1_u32.wrapping_shl(idx),
+                    ..ExprMeta::CLOSED
+                },
+                None,
+            )),
+            Expr::BVar(idx) => Some((
+                ExprMeta {
+                    has_high: true,
+                    ..ExprMeta::CLOSED
+                },
+                Some(HighVars::One(idx)),
+            )),
+            Expr::FVar(_) => Some((ExprMeta::FVAR, None)),
+            Expr::Lit(_) | Expr::Sort(_) | Expr::Const { .. } => Some((ExprMeta::CLOSED, None)),
+            Expr::App { fn_expr, arg_expr } => self.pair_meta(fn_expr, arg_expr),
+            Expr::Lam { ty, body, .. } | Expr::Forall { ty, body, .. } => {
+                let ty_meta = self.get_meta(ty)?;
+                let (body_meta, body_high) = self.shift_binder(body)?;
+                let high = if ty_meta.has_high {
+                    merge_high(
+                        self.high_vars(ty),
+                        body_high.as_ref().map(HighVars::as_slice),
+                    )
+                } else {
+                    body_high
+                };
+                Some((ty_meta.merge(body_meta), high))
+            }
+            Expr::Let { ty, val, body, .. } => {
+                let (outer, outer_high) = self.pair_meta(ty, val)?;
+                let (inner, inner_high) = self.shift_binder(body)?;
+                Some((
+                    outer.merge(inner),
+                    merge_high(
+                        outer_high.as_ref().map(HighVars::as_slice),
+                        inner_high.as_ref().map(HighVars::as_slice),
+                    ),
+                ))
+            }
+            Expr::Proj {
+                struct_expr: expr, ..
+            }
+            | Expr::MData { expr } => {
+                Some((self.get_meta(expr)?, merge_high(self.high_vars(expr), None)))
+            }
         }
-        if !can_allocate_id(self.nodes.len()) {
-            return None;
-        }
-        let id = u32::try_from(self.nodes.len()).ok()?;
-        let expr_id = ExprId(id);
-        self.nodes.push(node);
+    }
+
+    fn intern_expr(&mut self, node: Expr) -> Option<ExprId> {
+        let slot = match self.intern.entry(&self.nodes, &node, |&v| hash_expr(v))? {
+            Entry::Occupied(id) => return Some(ExprId(id)),
+            Entry::Vacant(slot) => slot,
+        };
+        let (meta, high) = self.node_meta(node)?;
+        let id = ExprId(self.intern.insert(slot, &mut self.nodes, node)?);
         self.meta.push(meta);
-        let nodes_ref = &self.nodes;
-        if !self.intern.insert(id, hash, |existing| {
-            usize::try_from(existing)
-                .ok()
-                .and_then(|idx| nodes_ref.get(idx))
-                .copied()
-                .map_or(0, hash_expr)
-        }) {
-            self.nodes.pop();
-            self.meta.pop();
-            return None;
-        }
         if let Some(list) = high {
-            self.high_bvars.insert(expr_id, list);
+            self.high_bvars.push((id, list));
         }
-        Some(expr_id)
-    }
-
-    fn intern_level_list(&mut self, levels: &[LevelId]) -> Option<ConstArgsId> {
-        let hash = hash_level_list(levels);
-        let lists = &self.level_lists;
-        if let Some(existing) = self.level_list_intern.find(hash, |id| {
-            usize::try_from(id)
-                .ok()
-                .and_then(|idx| lists.get(idx))
-                .map(Vec::as_slice)
-                == Some(levels)
-        }) {
-            return Some(ConstArgsId(existing));
-        }
-        if !can_allocate_id(self.level_lists.len()) {
-            return None;
-        }
-        let id = u32::try_from(self.level_lists.len()).ok()?;
-        self.level_lists.push(levels.to_vec());
-        let lists_ref = &self.level_lists;
-        if !self.level_list_intern.insert(id, hash, |existing| {
-            usize::try_from(existing)
-                .ok()
-                .and_then(|idx| lists_ref.get(idx))
-                .map_or(0, |v| hash_level_list(v.as_slice()))
-        }) {
-            self.level_lists.pop();
-            return None;
-        }
-        Some(ConstArgsId(id))
-    }
-
-    fn intern_nat_lit(&mut self, value: Nat) -> Option<LitId> {
-        let hash = hash_nat(&value);
-        let lits = &self.nat_lits;
-        if let Some(existing) = self.nat_lit_intern.find(hash, |id| {
-            usize::try_from(id).ok().and_then(|i| lits.get(i)) == Some(&value)
-        }) {
-            return Some(LitId(existing));
-        }
-        if !can_allocate_id(self.nat_lits.len()) {
-            return None;
-        }
-        let id = u32::try_from(self.nat_lits.len()).ok()?;
-        self.nat_lits.push(value);
-        let lits_ref = &self.nat_lits;
-        if !self.nat_lit_intern.insert(id, hash, |existing| {
-            usize::try_from(existing)
-                .ok()
-                .and_then(|i| lits_ref.get(i))
-                .map_or(0, hash_nat)
-        }) {
-            self.nat_lits.pop();
-            return None;
-        }
-        Some(LitId(id))
-    }
-
-    fn intern_str_lit(&mut self, value: String) -> Option<LitId> {
-        let hash = hash_str(&value);
-        let lits = &self.str_lits;
-        if let Some(existing) = self.str_lit_intern.find(hash, |id| {
-            usize::try_from(id)
-                .ok()
-                .and_then(|i| lits.get(i))
-                .map(String::as_str)
-                == Some(value.as_str())
-        }) {
-            return Some(LitId(existing));
-        }
-        if !can_allocate_id(self.str_lits.len()) {
-            return None;
-        }
-        let id = u32::try_from(self.str_lits.len()).ok()?;
-        self.str_lits.push(value);
-        let lits_ref = &self.str_lits;
-        if !self.str_lit_intern.insert(id, hash, |existing| {
-            usize::try_from(existing)
-                .ok()
-                .and_then(|i| lits_ref.get(i))
-                .map_or(0, |s| hash_str(s.as_str()))
-        }) {
-            self.str_lits.pop();
-            return None;
-        }
-        Some(LitId(id))
+        Some(id)
     }
 }
 
-fn merge_high(lhs: Option<&[u32]>, rhs: Option<&[u32]>) -> Option<Vec<u32>> {
+fn merge_high(lhs: Option<&[u32]>, rhs: Option<&[u32]>) -> Option<HighVars> {
     match (lhs, rhs) {
         (None, None) => None,
-        (Some(a), None) => Some(a.to_vec()),
-        (None, Some(b)) => Some(b.to_vec()),
+        (Some([idx]), None) | (None, Some([idx])) => Some(HighVars::One(*idx)),
+        (Some(a), None) | (None, Some(a)) => Some(HighVars::Many(a.to_vec())),
+        (Some([a]), Some([b])) if a == b => Some(HighVars::One(*a)),
         (Some(a), Some(b)) => {
             let mut merged = Vec::with_capacity(a.len().saturating_add(b.len()));
             let mut i = 0_usize;
@@ -620,7 +550,7 @@ fn merge_high(lhs: Option<&[u32]>, rhs: Option<&[u32]>) -> Option<Vec<u32>> {
             if let Some(rest) = b.get(j..) {
                 merged.extend_from_slice(rest);
             }
-            (!merged.is_empty()).then_some(merged)
+            Some(HighVars::Many(merged))
         }
     }
 }

@@ -154,6 +154,8 @@ pub struct TypeChecker<'a> {
     pub(crate) whnf_cache: BTreeMap<ExprId, ExprId>,
     pub(crate) infer_cache: BTreeMap<ExprId, ExprId>,
     pub(crate) eq_cache: BTreeSet<(ExprId, ExprId)>,
+    buffers: Vec<Vec<ExprId>>,
+    pub(crate) rec_instances: BTreeMap<(NameId, crate::expr::ConstArgsId, ExprId), ExprId>,
     pub(crate) steps: u32,
     pub(crate) max_steps: u32,
     pub(crate) depth: u32,
@@ -197,6 +199,8 @@ impl<'a> TypeChecker<'a> {
             whnf_cache: BTreeMap::new(),
             infer_cache: BTreeMap::new(),
             eq_cache: BTreeSet::new(),
+            buffers: Vec::new(),
+            rec_instances: BTreeMap::new(),
             steps: 0,
             max_steps,
             depth: 0,
@@ -211,6 +215,19 @@ impl<'a> TypeChecker<'a> {
 
     pub const fn lctx_mut(&mut self) -> &mut LocalContext {
         &mut self.lctx
+    }
+
+    pub(crate) fn with_buffer<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self, &mut Vec<ExprId>) -> Result<T, KernelError>,
+    ) -> Result<T, KernelError> {
+        let mut buffer = self.buffers.pop().unwrap_or_default();
+        let result = f(self, &mut buffer);
+        buffer.clear();
+        if buffer.capacity() != 0 {
+            self.buffers.push(buffer);
+        }
+        result
     }
 
     pub(crate) const fn tick(&mut self) -> Result<(), KernelError> {
@@ -243,7 +260,7 @@ impl<'a> TypeChecker<'a> {
         let res = self.infer_type_core(expr);
         self.leave_depth();
         let ty = res?;
-        if !self.exprs.has_fvar(expr) {
+        if !self.exprs.has_fvar(expr) && !self.exprs.has_fvar(ty) {
             self.infer_cache.insert(expr, ty);
         }
         Ok(ty)
@@ -2005,6 +2022,32 @@ mod tests {
             tc.infer_type(x),
             Err(KernelError::UnknownFVar { fvar: first })
         );
+        Ok(())
+    }
+
+    #[test]
+    fn nested_app_limits_restore_depth_and_scratch() -> Result<(), KernelError> {
+        let env = Environment::default();
+        let mut names = NameTable::new();
+        let mut levels = LevelArena::new();
+        let mut exprs = ExprArena::new();
+        let sort = exprs
+            .sort(levels.zero())
+            .ok_or(KernelError::ArenaExhausted)?;
+        let var = exprs.bvar(0).ok_or(KernelError::ArenaExhausted)?;
+        let id = exprs
+            .lam(NameId(0), sort, var, BinderInfo::Default)
+            .ok_or(KernelError::ArenaExhausted)?;
+        let app = exprs.app(id, sort).ok_or(KernelError::ArenaExhausted)?;
+        let mut tc = TypeChecker::with_limits(&env, &mut names, &mut levels, &mut exprs, 12, 2);
+        assert_eq!(tc.whnf(app), Err(KernelError::DepthLimitExceeded));
+        assert_eq!(tc.depth, 0);
+        tc.max_depth = 10;
+        tc.max_steps = 2;
+        assert_eq!(tc.whnf(app), Err(KernelError::StepLimitExceeded));
+        assert_eq!(tc.depth, 0);
+        tc.max_steps = 12;
+        assert_eq!(tc.whnf(app)?, sort);
         Ok(())
     }
 }

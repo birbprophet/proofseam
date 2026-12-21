@@ -1,10 +1,11 @@
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
 use crate::expr::{BinderInfo, Expr, ExprArena, ExprId, FVarId};
 use crate::level::{LevelArena, LevelId, NameId};
+use crate::table::{Entry, HashMixer, InternTable};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SubstError {
@@ -85,7 +86,6 @@ impl LocalDecl {
 #[derive(Clone, Debug, Default)]
 pub struct LocalContext {
     decls: Vec<LocalDecl>,
-    index: BTreeMap<FVarId, usize>,
     next_id: u32,
 }
 
@@ -94,7 +94,6 @@ impl LocalContext {
     pub const fn new() -> Self {
         Self {
             decls: Vec::new(),
-            index: BTreeMap::new(),
             next_id: 0,
         }
     }
@@ -116,7 +115,10 @@ impl LocalContext {
 
     #[must_use]
     pub fn get(&self, fvar: FVarId) -> Option<LocalDecl> {
-        let &pos = self.index.get(&fvar)?;
+        let pos = self
+            .decls
+            .binary_search_by_key(&fvar, |decl| decl.fvar())
+            .ok()?;
         self.decls.get(pos).copied()
     }
 
@@ -127,14 +129,12 @@ impl LocalContext {
         binder_info: BinderInfo,
     ) -> Option<FVarId> {
         let fvar = self.alloc_fvar()?;
-        let pos = self.decls.len();
         self.decls.push(LocalDecl::CDecl {
             fvar,
             name,
             ty,
             binder_info,
         });
-        self.index.insert(fvar, pos);
         Some(fvar)
     }
 
@@ -146,7 +146,6 @@ impl LocalContext {
         non_dep: bool,
     ) -> Option<FVarId> {
         let fvar = self.alloc_fvar()?;
-        let pos = self.decls.len();
         self.decls.push(LocalDecl::LDecl {
             fvar,
             name,
@@ -154,20 +153,15 @@ impl LocalContext {
             val,
             non_dep,
         });
-        self.index.insert(fvar, pos);
         Some(fvar)
     }
 
     pub fn pop(&mut self) -> Option<LocalDecl> {
-        let decl = self.decls.pop()?;
-        self.index.remove(&decl.fvar());
-        Some(decl)
+        self.decls.pop()
     }
 
     pub fn truncate(&mut self, len: usize) {
-        while self.decls.len() > len {
-            let _ = self.pop();
-        }
+        self.decls.truncate(len);
     }
 
     fn alloc_fvar(&mut self) -> Option<FVarId> {
@@ -189,36 +183,19 @@ pub fn lift_loose_bvars(
     if amount == 0 || !exprs.has_loose_bvar_ge(expr, cutoff) {
         return Ok(expr);
     }
-    let mut memo: BTreeMap<(ExprId, u32), ExprId> = BTreeMap::new();
-    let mut stack: Vec<(ExprId, u32, bool)> = vec![(expr, cutoff, false)];
-    while let Some((cur, offset, expanded)) = stack.pop() {
-        if memo.contains_key(&(cur, offset)) {
-            continue;
-        }
+    transform(exprs, expr, cutoff, true, |exprs, cur, offset, node| {
         if !exprs.has_loose_bvar_ge(cur, offset) {
-            memo.insert((cur, offset), cur);
-            continue;
+            return Ok(Some(cur));
         }
-        let node = exprs.get(cur).ok_or(SubstError::InvalidExpr)?;
-        match node {
-            Expr::BVar(idx) => {
-                let res = if idx >= offset {
-                    let shifted = idx.checked_add(amount).ok_or(SubstError::BVarOverflow)?;
-                    exprs.bvar(shifted).ok_or(SubstError::ArenaExhausted)?
-                } else {
-                    cur
-                };
-                memo.insert((cur, offset), res);
-            }
-            Expr::FVar(_) | Expr::Sort(_) | Expr::Const { .. } | Expr::Lit(_) => {
-                memo.insert((cur, offset), cur);
-            }
-            _ => step_compound_offset(exprs, &mut stack, &mut memo, cur, node, offset, expanded)?,
+        if let Expr::BVar(idx) = node {
+            let shifted = idx.checked_add(amount).ok_or(SubstError::BVarOverflow)?;
+            return exprs
+                .bvar(shifted)
+                .map(Some)
+                .ok_or(SubstError::ArenaExhausted);
         }
-    }
-    memo.get(&(expr, cutoff))
-        .copied()
-        .ok_or(SubstError::InvalidExpr)
+        Ok(None)
+    })
 }
 
 pub fn instantiate(
@@ -254,38 +231,27 @@ fn instantiate_with_order(
     if exprs.get(expr).is_none() {
         return Err(SubstError::InvalidExpr);
     }
-    for &item in subst {
-        if exprs.get(item).is_none() {
-            return Err(SubstError::InvalidExpr);
-        }
+    if let Some(max_id) = subst.iter().map(|id| id.0).max()
+        && exprs.get(ExprId(max_id)).is_none()
+    {
+        return Err(SubstError::InvalidExpr);
     }
     if subst.is_empty() || !exprs.has_loose_bvar_ge(expr, 0) {
         return Ok(expr);
     }
     let n = u32::try_from(subst.len()).map_err(|_| SubstError::BVarOverflow)?;
-    let mut memo: BTreeMap<(ExprId, u32), ExprId> = BTreeMap::new();
-    let mut stack: Vec<(ExprId, u32, bool)> = vec![(expr, 0, false)];
-    while let Some((cur, offset, expanded)) = stack.pop() {
-        if memo.contains_key(&(cur, offset)) {
-            continue;
-        }
-        if !exprs.has_loose_bvar_ge(cur, offset) {
-            memo.insert((cur, offset), cur);
-            continue;
-        }
-        let node = exprs.get(cur).ok_or(SubstError::InvalidExpr)?;
-        match node {
-            Expr::BVar(idx) => {
-                let res = replace_bvar(exprs, cur, idx, offset, n, subst, reverse)?;
-                memo.insert((cur, offset), res);
-            }
-            Expr::FVar(_) | Expr::Sort(_) | Expr::Const { .. } | Expr::Lit(_) => {
-                memo.insert((cur, offset), cur);
-            }
-            _ => step_compound_offset(exprs, &mut stack, &mut memo, cur, node, offset, expanded)?,
-        }
+    if let Some(Expr::BVar(idx)) = exprs.get(expr) {
+        return replace_bvar(exprs, expr, idx, 0, n, subst, reverse);
     }
-    memo.get(&(expr, 0)).copied().ok_or(SubstError::InvalidExpr)
+    transform(exprs, expr, 0, true, |exprs, cur, offset, node| {
+        if !exprs.has_loose_bvar_ge(cur, offset) {
+            return Ok(Some(cur));
+        }
+        if let Expr::BVar(idx) = node {
+            return replace_bvar(exprs, cur, idx, offset, n, subst, reverse).map(Some);
+        }
+        Ok(None)
+    })
 }
 
 fn replace_bvar(
@@ -336,38 +302,25 @@ pub fn abstract_fvars(
         return Ok(expr);
     }
     let n = u32::try_from(fvars.len()).map_err(|_| SubstError::BVarOverflow)?;
-    let mut memo: BTreeMap<(ExprId, u32), ExprId> = BTreeMap::new();
-    let mut stack: Vec<(ExprId, u32, bool)> = vec![(expr, 0, false)];
-    while let Some((cur, offset, expanded)) = stack.pop() {
-        if memo.contains_key(&(cur, offset)) {
-            continue;
-        }
-        if !exprs.has_fvar(cur) && !exprs.has_loose_bvar_ge(cur, offset) {
-            memo.insert((cur, offset), cur);
-            continue;
-        }
-        let node = exprs.get(cur).ok_or(SubstError::InvalidExpr)?;
-        match node {
-            Expr::FVar(fv) => {
-                let res = replace_fvar(exprs, cur, fv, offset, fvars)?;
-                memo.insert((cur, offset), res);
-            }
-            Expr::BVar(idx) => {
-                let res = if idx >= offset {
-                    let shifted = idx.checked_add(n).ok_or(SubstError::BVarOverflow)?;
-                    exprs.bvar(shifted).ok_or(SubstError::ArenaExhausted)?
-                } else {
-                    cur
-                };
-                memo.insert((cur, offset), res);
-            }
-            Expr::Sort(_) | Expr::Const { .. } | Expr::Lit(_) => {
-                memo.insert((cur, offset), cur);
-            }
-            _ => step_compound_offset(exprs, &mut stack, &mut memo, cur, node, offset, expanded)?,
-        }
+    if let Some(Expr::FVar(fv)) = exprs.get(expr) {
+        return replace_fvar(exprs, expr, fv, 0, fvars);
     }
-    memo.get(&(expr, 0)).copied().ok_or(SubstError::InvalidExpr)
+    transform(exprs, expr, 0, true, |exprs, cur, offset, node| {
+        if !exprs.has_fvar(cur) && !exprs.has_loose_bvar_ge(cur, offset) {
+            return Ok(Some(cur));
+        }
+        match node {
+            Expr::FVar(fv) => replace_fvar(exprs, cur, fv, offset, fvars).map(Some),
+            Expr::BVar(idx) => {
+                let shifted = idx.checked_add(n).ok_or(SubstError::BVarOverflow)?;
+                exprs
+                    .bvar(shifted)
+                    .map(Some)
+                    .ok_or(SubstError::ArenaExhausted)
+            }
+            _ => Ok(None),
+        }
+    })
 }
 
 fn replace_fvar(
@@ -405,39 +358,24 @@ pub fn instantiate_level_params(
     if params.is_empty() {
         return Ok(expr);
     }
-    let mut memo: BTreeMap<ExprId, ExprId> = BTreeMap::new();
-    let mut stack: Vec<(ExprId, bool)> = vec![(expr, false)];
-    while let Some((cur, expanded)) = stack.pop() {
-        if memo.contains_key(&cur) {
-            continue;
+    transform(exprs, expr, 0, false, |exprs, cur, _, node| match node {
+        Expr::BVar(_) | Expr::FVar(_) | Expr::Lit(_) => Ok(Some(cur)),
+        Expr::Sort(lvl) => {
+            let nl = levels
+                .subst_params(lvl, params, args)
+                .ok_or(SubstError::InvalidLevel)?;
+            if nl == lvl {
+                Ok(Some(cur))
+            } else {
+                exprs.sort(nl).map(Some).ok_or(SubstError::ArenaExhausted)
+            }
         }
-        let node = exprs.get(cur).ok_or(SubstError::InvalidExpr)?;
-        match node {
-            Expr::BVar(_) | Expr::FVar(_) | Expr::Lit(_) => {
-                memo.insert(cur, cur);
-            }
-            Expr::Sort(lvl) => {
-                let nl = levels
-                    .subst_params(lvl, params, args)
-                    .ok_or(SubstError::InvalidLevel)?;
-                let res = if nl == lvl {
-                    cur
-                } else {
-                    exprs.sort(nl).ok_or(SubstError::ArenaExhausted)?
-                };
-                memo.insert(cur, res);
-            }
-            Expr::Const {
-                name,
-                levels: args_id,
-            } => {
-                let res = subst_const_levels(levels, exprs, cur, name, args_id, params, args)?;
-                memo.insert(cur, res);
-            }
-            _ => step_compound_flat(exprs, &mut stack, &mut memo, cur, node, expanded)?,
-        }
-    }
-    memo.get(&expr).copied().ok_or(SubstError::InvalidExpr)
+        Expr::Const {
+            name,
+            levels: args_id,
+        } => subst_const_levels(levels, exprs, cur, name, args_id, params, args).map(Some),
+        _ => Ok(None),
+    })
 }
 
 fn subst_const_levels(
@@ -449,28 +387,22 @@ fn subst_const_levels(
     params: &[NameId],
     args: &[LevelId],
 ) -> Result<ExprId, SubstError> {
-    let existing = exprs
-        .get_levels(args_id)
-        .ok_or(SubstError::InvalidExpr)?
-        .to_vec();
-    let mut changed = false;
-    let mut next_levels = Vec::with_capacity(existing.len());
-    for lvl in existing {
+    let existing = exprs.get_levels(args_id).ok_or(SubstError::InvalidExpr)?;
+    let mut changed = None;
+    for (i, &lvl) in existing.iter().enumerate() {
         let nl = levels
             .subst_params(lvl, params, args)
             .ok_or(SubstError::InvalidLevel)?;
         if nl != lvl {
-            changed = true;
+            let next = changed.get_or_insert_with(|| existing.to_vec());
+            *next.get_mut(i).ok_or(SubstError::InvalidExpr)? = nl;
         }
-        next_levels.push(nl);
     }
-    if changed {
+    changed.map_or(Ok(cur), |next| {
         exprs
-            .const_expr(name, &next_levels)
+            .const_expr(name, &next)
             .ok_or(SubstError::ArenaExhausted)
-    } else {
-        Ok(cur)
-    }
+    })
 }
 
 pub fn check_expr_level_params(
@@ -523,98 +455,125 @@ pub fn check_expr_level_params(
     Ok(true)
 }
 
-fn step_compound_offset(
-    exprs: &mut ExprArena,
-    stack: &mut Vec<(ExprId, u32, bool)>,
-    memo: &mut BTreeMap<(ExprId, u32), ExprId>,
-    cur: ExprId,
-    node: Expr,
-    offset: u32,
-    expanded: bool,
-) -> Result<(), SubstError> {
-    if !expanded {
-        return push_children_offset(stack, memo, cur, node, offset);
+type Key = (ExprId, u32);
+
+#[derive(Clone, Debug)]
+struct Mapping {
+    key: Key,
+    value: ExprId,
+}
+
+impl core::borrow::Borrow<Key> for Mapping {
+    fn borrow(&self) -> &Key {
+        &self.key
     }
-    let res = rebuild_node(exprs, cur, node, |child, shift| {
-        let child_off = if shift {
-            offset.checked_add(1).ok_or(SubstError::BVarOverflow)?
-        } else {
-            offset
+}
+
+fn hash_key((id, offset): Key) -> u64 {
+    HashMixer::new(u64::from(id.0) | u64::from(offset).wrapping_shl(32)).finish()
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Scratch {
+    stack: Vec<(ExprId, u32, bool)>,
+    mappings: Vec<Mapping>,
+    index: InternTable,
+}
+
+impl Scratch {
+    fn get(&self, key: Key) -> Option<ExprId> {
+        let id = self.index.find(hash_key(key), |id| {
+            usize::try_from(id)
+                .ok()
+                .and_then(|i| self.mappings.get(i))
+                .is_some_and(|m| m.key == key)
+        })?;
+        self.mappings
+            .get(usize::try_from(id).ok()?)
+            .map(|m| m.value)
+    }
+
+    fn insert(&mut self, key: Key, value: ExprId) -> Result<(), SubstError> {
+        let entry = self
+            .index
+            .entry(&self.mappings, &key, |&k| hash_key(k))
+            .ok_or(SubstError::ArenaExhausted)?;
+        let Entry::Vacant(slot) = entry else {
+            return Err(SubstError::InvalidExpr);
         };
-        memo.get(&(child, child_off))
-            .copied()
-            .ok_or(SubstError::InvalidExpr)
-    })?;
-    memo.insert((cur, offset), res);
-    Ok(())
-}
-
-fn push_children_offset(
-    stack: &mut Vec<(ExprId, u32, bool)>,
-    memo: &BTreeMap<(ExprId, u32), ExprId>,
-    cur: ExprId,
-    node: Expr,
-    offset: u32,
-) -> Result<(), SubstError> {
-    stack.push((cur, offset, true));
-    match node {
-        Expr::App { fn_expr, arg_expr } => {
-            push_pending(stack, memo, arg_expr, offset);
-            push_pending(stack, memo, fn_expr, offset);
-        }
-        Expr::Lam { ty, body, .. } | Expr::Forall { ty, body, .. } => {
-            let next_off = offset.checked_add(1).ok_or(SubstError::BVarOverflow)?;
-            push_pending(stack, memo, body, next_off);
-            push_pending(stack, memo, ty, offset);
-        }
-        Expr::Let { ty, val, body, .. } => {
-            let next_off = offset.checked_add(1).ok_or(SubstError::BVarOverflow)?;
-            push_pending(stack, memo, body, next_off);
-            push_pending(stack, memo, val, offset);
-            push_pending(stack, memo, ty, offset);
-        }
-        Expr::Proj { struct_expr, .. } => push_pending(stack, memo, struct_expr, offset),
-        Expr::MData { expr: inner } => push_pending(stack, memo, inner, offset),
-        Expr::BVar(_) | Expr::FVar(_) | Expr::Sort(_) | Expr::Const { .. } | Expr::Lit(_) => {}
+        self.index
+            .insert(slot, &mut self.mappings, Mapping { key, value })
+            .ok_or(SubstError::ArenaExhausted)?;
+        Ok(())
     }
-    Ok(())
-}
 
-fn step_compound_flat(
-    exprs: &mut ExprArena,
-    stack: &mut Vec<(ExprId, bool)>,
-    memo: &mut BTreeMap<ExprId, ExprId>,
-    cur: ExprId,
-    node: Expr,
-    expanded: bool,
-) -> Result<(), SubstError> {
-    if !expanded {
-        stack.push((cur, true));
+    fn push_children(&mut self, node: Expr, offset: u32, shift: u32) -> Result<(), SubstError> {
         match node {
             Expr::App { fn_expr, arg_expr } => {
-                push_pending_flat(stack, memo, arg_expr);
-                push_pending_flat(stack, memo, fn_expr);
+                self.stack.push((arg_expr, offset, false));
+                self.stack.push((fn_expr, offset, false));
             }
-            Expr::Lam { ty, body, .. } | Expr::Forall { ty, body, .. } => {
-                push_pending_flat(stack, memo, body);
-                push_pending_flat(stack, memo, ty);
+            Expr::Lam { ty, body, .. }
+            | Expr::Forall { ty, body, .. }
+            | Expr::Let { ty, body, .. } => {
+                let next = offset.checked_add(shift).ok_or(SubstError::BVarOverflow)?;
+                self.stack.push((body, next, false));
+                if let Expr::Let { val, .. } = node {
+                    self.stack.push((val, offset, false));
+                }
+                self.stack.push((ty, offset, false));
             }
-            Expr::Let { ty, val, body, .. } => {
-                push_pending_flat(stack, memo, body);
-                push_pending_flat(stack, memo, val);
-                push_pending_flat(stack, memo, ty);
+            Expr::Proj {
+                struct_expr: expr, ..
             }
-            Expr::Proj { struct_expr, .. } => push_pending_flat(stack, memo, struct_expr),
-            Expr::MData { expr: inner } => push_pending_flat(stack, memo, inner),
-            Expr::BVar(_) | Expr::FVar(_) | Expr::Sort(_) | Expr::Const { .. } | Expr::Lit(_) => {}
+            | Expr::MData { expr } => self.stack.push((expr, offset, false)),
+            _ => return Err(SubstError::InvalidExpr),
         }
-        return Ok(());
+        Ok(())
     }
-    let res = rebuild_node(exprs, cur, node, |child, _| {
-        memo.get(&child).copied().ok_or(SubstError::InvalidExpr)
-    })?;
-    memo.insert(cur, res);
-    Ok(())
+}
+
+fn transform(
+    exprs: &mut ExprArena,
+    expr: ExprId,
+    cutoff: u32,
+    under_binders: bool,
+    mut visit: impl FnMut(&mut ExprArena, ExprId, u32, Expr) -> Result<Option<ExprId>, SubstError>,
+) -> Result<ExprId, SubstError> {
+    let mut scratch = core::mem::take(&mut exprs.subst);
+    scratch.stack.push((expr, cutoff, false));
+    let result = (|| {
+        while let Some((cur, offset, expanded)) = scratch.stack.pop() {
+            let key = (cur, offset);
+            let node = exprs.get(cur).ok_or(SubstError::InvalidExpr)?;
+            let value = if expanded {
+                rebuild_node(exprs, cur, node, |child, shift| {
+                    let next = offset
+                        .checked_add(u32::from(shift && under_binders))
+                        .ok_or(SubstError::BVarOverflow)?;
+                    scratch.get((child, next)).ok_or(SubstError::InvalidExpr)
+                })?
+            } else if scratch.get(key).is_some() {
+                continue;
+            } else if let Some(value) = visit(exprs, cur, offset, node)? {
+                value
+            } else {
+                scratch.stack.push((cur, offset, true));
+                scratch.push_children(node, offset, u32::from(under_binders))?;
+                continue;
+            };
+            if scratch.stack.is_empty() {
+                return Ok(value);
+            }
+            scratch.insert(key, value)?;
+        }
+        Err(SubstError::InvalidExpr)
+    })();
+    scratch.stack.clear();
+    scratch.mappings.clear();
+    scratch.index.clear();
+    exprs.subst = scratch;
+    result
 }
 
 fn rebuild_node<F>(
@@ -714,27 +673,6 @@ where
     }
 }
 
-fn push_pending(
-    stack: &mut Vec<(ExprId, u32, bool)>,
-    memo: &BTreeMap<(ExprId, u32), ExprId>,
-    expr: ExprId,
-    offset: u32,
-) {
-    if !memo.contains_key(&(expr, offset)) {
-        stack.push((expr, offset, false));
-    }
-}
-
-fn push_pending_flat(
-    stack: &mut Vec<(ExprId, bool)>,
-    memo: &BTreeMap<ExprId, ExprId>,
-    expr: ExprId,
-) {
-    if !memo.contains_key(&expr) {
-        stack.push((expr, false));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
@@ -773,6 +711,14 @@ mod tests {
         let ef0 = exprs.fvar(f0).ok_or(SubstError::ArenaExhausted)?;
         let ef1 = exprs.fvar(f1).ok_or(SubstError::ArenaExhausted)?;
         let b0 = exprs.bvar(0).ok_or(SubstError::ArenaExhausted)?;
+        assert_eq!(
+            instantiate(
+                &mut exprs,
+                sort0,
+                &[ef0, crate::expr::ExprId(u32::MAX), ef1]
+            ),
+            Err(SubstError::InvalidExpr)
+        );
         let inner = exprs.app(b0, ef1).ok_or(SubstError::ArenaExhausted)?;
         let term = exprs
             .lam(x, ef0, inner, BinderInfo::Default)
@@ -841,6 +787,30 @@ mod tests {
             instantiate_level_params(&mut levels, &mut exprs, app, &[u], &[zero, one]),
             Err(SubstError::LevelParamCountMismatch)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn nested_lift_failure_does_not_leak_substitutions() -> Result<(), SubstError> {
+        let mut exprs = ExprArena::new();
+        let b0 = exprs.bvar(0).ok_or(SubstError::ArenaExhausted)?;
+        let b1 = exprs.bvar(1).ok_or(SubstError::ArenaExhausted)?;
+        let max = exprs.bvar(u32::MAX).ok_or(SubstError::ArenaExhausted)?;
+        let term = exprs
+            .lam(crate::level::NameId(0), b0, b1, BinderInfo::Default)
+            .ok_or(SubstError::ArenaExhausted)?;
+        assert_eq!(
+            instantiate1(&mut exprs, term, max),
+            Err(SubstError::BVarOverflow)
+        );
+        assert_eq!(instantiate1(&mut exprs, term, b0)?, term);
+        let sort = exprs
+            .sort(crate::level::LevelId(0))
+            .ok_or(SubstError::ArenaExhausted)?;
+        let closed = exprs
+            .lam(crate::level::NameId(0), sort, sort, BinderInfo::Default)
+            .ok_or(SubstError::ArenaExhausted)?;
+        assert_eq!(instantiate1(&mut exprs, term, sort)?, closed);
         Ok(())
     }
 }

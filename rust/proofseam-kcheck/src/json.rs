@@ -1,21 +1,72 @@
-use std::collections::BTreeMap;
+use std::borrow::Cow;
 use std::fmt;
 
 const MAX_JSON_DEPTH: usize = 64;
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct JsonObject<'a>(Vec<(Cow<'a, str>, JsonValue<'a>)>);
+
+impl<'a> JsonObject<'a> {
+    pub const fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.get(key).is_some()
+    }
+
+    pub fn get(&self, key: &str) -> Option<&JsonValue<'a>> {
+        self.0.iter().find_map(|(k, v)| (k == key).then_some(v))
+    }
+
+    fn finish(mut self) -> Result<JsonValue<'a>, JsonError> {
+        if self.len() > 8 {
+            self.0.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            if self
+                .0
+                .chunk_by(|a, b| a.0 == b.0)
+                .any(|group| group.len() > 1)
+            {
+                return Err(JsonError::new("duplicate key in JSON object"));
+            }
+        }
+        Ok(JsonValue::Object(self))
+    }
+}
+
+#[derive(Default)]
+pub struct JsonBuffers<'a> {
+    outer: JsonObject<'a>,
+    inner: JsonObject<'a>,
+}
+
+impl<'a> JsonBuffers<'a> {
+    pub fn recycle(&mut self, value: JsonValue<'a>) {
+        if let JsonValue::Object(mut obj) = value {
+            for (_, field) in obj.0.drain(..) {
+                if let JsonValue::Object(mut child) = field {
+                    child.0.clear();
+                    self.inner = child;
+                }
+            }
+            self.outer = obj;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum JsonValue {
+pub enum JsonValue<'a> {
     Null,
     Bool(bool),
     UInt(u64),
     OtherNumber,
-    Str(String),
+    Str(Cow<'a, str>),
     Array(Vec<Self>),
-    Object(BTreeMap<String, Self>),
+    Object(JsonObject<'a>),
 }
 
-impl JsonValue {
-    pub const fn as_object(&self) -> Option<&BTreeMap<String, Self>> {
+impl<'a> JsonValue<'a> {
+    pub const fn as_object(&self) -> Option<&JsonObject<'a>> {
         match self {
             Self::Object(map) => Some(map),
             _ => None,
@@ -29,9 +80,9 @@ impl JsonValue {
         }
     }
 
-    pub const fn as_str(&self) -> Option<&str> {
+    pub fn as_str(&self) -> Option<&str> {
         match self {
-            Self::Str(s) => Some(s.as_str()),
+            Self::Str(s) => Some(s),
             _ => None,
         }
     }
@@ -70,28 +121,33 @@ impl fmt::Display for JsonError {
     }
 }
 
-pub fn parse_json(input: &str) -> Result<JsonValue, JsonError> {
+pub fn parse_json<'a>(
+    input: &'a str,
+    buffers: &mut JsonBuffers<'a>,
+) -> Result<JsonValue<'a>, JsonError> {
     let mut parser = Parser {
-        bytes: input.as_bytes(),
+        input,
         pos: 0,
+        buffers,
     };
     parser.skip_ws();
     let value = parser.parse_value(0)?;
     parser.skip_ws();
-    if parser.pos != parser.bytes.len() {
+    if parser.pos != parser.input.len() {
         return Err(JsonError::new("trailing characters after JSON value"));
     }
     Ok(value)
 }
 
-struct Parser<'a> {
-    bytes: &'a [u8],
+struct Parser<'a, 'b> {
+    buffers: &'b mut JsonBuffers<'a>,
+    input: &'a str,
     pos: usize,
 }
 
-impl Parser<'_> {
+impl<'a> Parser<'a, '_> {
     fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.pos).copied()
+        self.input.as_bytes().get(self.pos).copied()
     }
 
     fn next_byte(&mut self) -> Option<u8> {
@@ -119,7 +175,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn parse_value(&mut self, depth: usize) -> Result<JsonValue, JsonError> {
+    fn parse_value(&mut self, depth: usize) -> Result<JsonValue<'a>, JsonError> {
         if depth > MAX_JSON_DEPTH {
             return Err(JsonError::new("JSON nesting depth limit exceeded"));
         }
@@ -146,10 +202,14 @@ impl Parser<'_> {
         }
     }
 
-    fn parse_object(&mut self, depth: usize) -> Result<JsonValue, JsonError> {
+    fn parse_object(&mut self, depth: usize) -> Result<JsonValue<'a>, JsonError> {
         let _ = self.next_byte();
         self.skip_ws();
-        let mut map = BTreeMap::new();
+        let mut map = match depth {
+            1 => std::mem::take(&mut self.buffers.outer),
+            2 => std::mem::take(&mut self.buffers.inner),
+            _ => JsonObject::default(),
+        };
         if self.peek() == Some(b'}') {
             let _ = self.next_byte();
             return Ok(JsonValue::Object(map));
@@ -165,19 +225,20 @@ impl Parser<'_> {
                 return Err(JsonError::new("expected ':' in JSON object"));
             }
             let val = self.parse_value(depth)?;
-            if map.insert(key, val).is_some() {
+            if map.len() < 8 && map.contains_key(&key) {
                 return Err(JsonError::new("duplicate key in JSON object"));
             }
+            map.0.push((key, val));
             self.skip_ws();
             match self.next_byte() {
                 Some(b',') => {}
-                Some(b'}') => return Ok(JsonValue::Object(map)),
+                Some(b'}') => return map.finish(),
                 _ => return Err(JsonError::new("expected ',' or '}' in JSON object")),
             }
         }
     }
 
-    fn parse_array(&mut self, depth: usize) -> Result<JsonValue, JsonError> {
+    fn parse_array(&mut self, depth: usize) -> Result<JsonValue<'a>, JsonError> {
         let _ = self.next_byte();
         self.skip_ws();
         let mut items = Vec::new();
@@ -196,36 +257,31 @@ impl Parser<'_> {
         }
     }
 
-    fn parse_string(&mut self) -> Result<String, JsonError> {
+    fn parse_string(&mut self) -> Result<Cow<'a, str>, JsonError> {
         if self.next_byte() != Some(b'"') {
             return Err(JsonError::new("expected '\"'"));
         }
+        let mut start = self.pos;
         let mut out = String::new();
         while let Some(b) = self.next_byte() {
             match b {
-                b'"' => return Ok(out),
-                b'\\' => self.parse_escape(&mut out)?,
-                0..=0x1f => return Err(JsonError::new("unescaped control character in string")),
-                _ if b.is_ascii() => out.push(char::from(b)),
-                _ => {
-                    let start = self.pos.saturating_sub(1);
-                    let rest = self
-                        .bytes
-                        .get(start..)
+                b'"' | b'\\' => {
+                    let chunk = self
+                        .input
+                        .get(start..self.pos.saturating_sub(1))
                         .ok_or_else(|| JsonError::new("invalid UTF-8 slice"))?;
-                    let s = std::str::from_utf8(rest).or_else(|err| {
-                        let valid = err.valid_up_to();
-                        rest.get(..valid)
-                            .and_then(|slice| std::str::from_utf8(slice).ok())
-                            .ok_or_else(|| JsonError::new("invalid UTF-8 in string"))
-                    })?;
-                    let ch = s
-                        .chars()
-                        .next()
-                        .ok_or_else(|| JsonError::new("invalid UTF-8 character"))?;
-                    out.push(ch);
-                    self.pos = start.saturating_add(ch.len_utf8());
+                    if b == b'"' && out.is_empty() {
+                        return Ok(Cow::Borrowed(chunk));
+                    }
+                    out.push_str(chunk);
+                    if b == b'"' {
+                        return Ok(Cow::Owned(out));
+                    }
+                    self.parse_escape(&mut out)?;
+                    start = self.pos;
                 }
+                0..=0x1f => return Err(JsonError::new("unescaped control character in string")),
+                _ => {}
             }
         }
         Err(JsonError::new("unterminated JSON string"))
@@ -290,7 +346,7 @@ impl Parser<'_> {
         Ok(value)
     }
 
-    fn parse_number(&mut self) -> Result<JsonValue, JsonError> {
+    fn parse_number(&mut self) -> Result<JsonValue<'a>, JsonError> {
         let start = self.pos;
         let negative = self.peek() == Some(b'-');
         if negative {
@@ -339,12 +395,10 @@ impl Parser<'_> {
         if !is_int {
             return Ok(JsonValue::OtherNumber);
         }
-        let slice = self
-            .bytes
+        let text = self
+            .input
             .get(start..self.pos)
             .ok_or_else(|| JsonError::new("invalid JSON number slice"))?;
-        let text = std::str::from_utf8(slice)
-            .map_err(|_| JsonError::new("invalid UTF-8 in JSON number"))?;
         text.parse::<u64>()
             .map_or(Ok(JsonValue::OtherNumber), |n| Ok(JsonValue::UInt(n)))
     }
