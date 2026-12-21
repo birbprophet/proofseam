@@ -19,7 +19,6 @@ const N = "PROOFSEAM_NONDETERMINISM" as const;
 const F = "PROOFSEAM_FLOAT_ARITHMETIC" as const;
 const D = "PROOFSEAM_UNVERIFIED_DEPENDENCY" as const;
 const P = "PROOFSEAM_UNPINNED_ALLOWLIST" as const;
-
 const BoundaryCode = S.Literals([D, F, P]);
 type CliDiagnosticCode = C.ProofseamDiagnosticCode | typeof BoundaryCode.Type;
 type CliRepairRecipe = Omit<C.RepairRecipe, "code"> & {
@@ -100,6 +99,18 @@ const chain = (v: unknown): string => {
   const o = chain(v["object"]);
   return o === "" ? p : `${o}.${p}`;
 };
+const walk = (n: unknown, fn: (x: Record<string, unknown>) => void): void => {
+  if (A.isArray(n)) {
+    for (const c of n) walk(c, fn);
+  } else if (isRec(n)) {
+    fn(n);
+    const t = n["computed"] === true ? "" : (str(n, "type") ?? "");
+    let skip = "";
+    if (t === "Property" || t === "MethodDefinition") skip = "key";
+    else if (t === "MemberExpression") skip = "property";
+    for (const [k, v] of Rec.toEntries(n)) if (k !== skip) walk(v, fn);
+  }
+};
 const confined = (root: string, cand: string): string | null => {
   try {
     if (!fs.statSync(cand).isFile()) return null;
@@ -110,17 +121,6 @@ const confined = (root: string, cand: string): string | null => {
       : real;
   } catch {
     return null;
-  }
-};
-const walk = (n: unknown, fn: (x: Record<string, unknown>) => void): void => {
-  if (A.isArray(n)) for (const c of n) walk(c, fn);
-  else if (isRec(n)) {
-    fn(n);
-    const t = n["computed"] === true ? "" : (str(n, "type") ?? "");
-    let skip = "";
-    if (t === "Property" || t === "MethodDefinition") skip = "key";
-    else if (t === "MemberExpression") skip = "property";
-    for (const [k, v] of Rec.toEntries(n)) if (k !== skip) walk(v, fn);
   }
 };
 
@@ -216,10 +216,10 @@ const scanSource = (filename: string, source: string) => {
 
 const pickExp = (v: unknown): string | null => {
   if (typeof v === "string") return v;
-  return isRec(v)
-    ? pickExp(v["bun"] ?? v["import"] ?? v["default"] ?? v["module"])
-    : null;
+  if (!isRec(v)) return null;
+  return pickExp(v["bun"] ?? v["import"] ?? v["default"] ?? v["module"]);
 };
+
 const makeResolver = (root: string) => {
   const pkgs = new Map<string, { dir: string; exp: Map<string, string> }>();
   const jsonOf = (f: string | null) => {
