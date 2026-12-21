@@ -80,3 +80,11 @@ export type { DiagnosticFinding, DiscrepancyKind } from "./text.ts";
 export type { GateEvidence, GateVerdictInput } from "./receipt.ts";
 export type { WitnessEnvelopeInput } from "./receipt.ts";
 export type { TraceDiffReceiptBody } from "./transcript.ts";
+export { Obligation, ObligationVerdict } from "./verdict-lattice.ts";
+export { OutsideProfileDiagnostic, ProfileSpec } from "./verdict-lattice.ts";
+export { SolverProvenance, UndecidedReason } from "./verdict-lattice.ts";
+export {
+  gatePasses,
+  obligationBucket,
+  renderVerdict,
+} from "./verdict-lattice.ts";

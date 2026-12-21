@@ -16,4 +16,5 @@ import proofseam.specaudit
 import proofseam.strengthening
 import proofseam.transcript
 import proofseam.vacuitygate
+import proofseam.verdictlattice
 import proofseam.zygotepool
