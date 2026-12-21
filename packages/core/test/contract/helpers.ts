@@ -12,6 +12,8 @@ export const PIN = {
 } as const;
 export const must = <A, E>(r: Result.Result<A, E>): A =>
   Result.isSuccess(r) ? r.success : assert.fail("expected success");
+export const errOf = <A, E>(r: Result.Result<A, E>): E =>
+  Result.isFailure(r) ? r.failure : assert.fail("expected failure");
 export const allFail = (rs: ReadonlyArray<Result.Result<unknown, unknown>>) =>
   assert.isTrue(Arr.every(rs, Result.isFailure));
 export const F = {
@@ -39,12 +41,10 @@ export const F = {
     entries: ReadonlyArray<C.AssumptionEntry>
   ) => C.makeAssumptionsLedger({ status, sealed, entries }),
 };
-const { ax, mkL } = F;
 export const baseReceipt: C.VerificationReceipt = F.J(
   C.VerificationReceipt,
   `{"moduleName":"Arith","specHash":"${h("spec")}","backend":"lean4","toolchain":"${PIN.toolchain}","tcbLoc":950,"deBruijnBudgetLoc":${String(C.DEFAULT_DE_BRUIJN_BUDGET_LOC)},"theoremCount":2,"claims":[{"name":"Arith.comm","status":"proven","evidence":"Arith.comm"},{"name":"Arith.assoc","status":"proven","evidence":"Arith.assoc"}]}`
 );
-const verifiedLedger = must(mkL("verified", true, [ax("ax:p"), ax("ax:q")]));
 export const manifestInput = {
   moduleName: "Arith",
   specSources: [{ path: "Spec.lean", digest: h("spec") }],
@@ -55,7 +55,7 @@ export const manifestInput = {
   receiptDigest: C.receiptDigest(baseReceipt),
   artifacts: [{ path: "a.ts", role: "realized" as const, digest: h("art") }],
   toolchain: PIN,
-  assumptions: verifiedLedger,
+  assumptions: must(F.mkL("verified", true, [F.ax("ax:p"), F.ax("ax:q")])),
   intent: must(C.makeIntentLedger([])),
   differentialVectors: [
     { caseId: S.decodeSync(C.CaseId)("v1"), digest: h("v") },
@@ -67,6 +67,6 @@ export const mkManifest = (p: Patch = {}) =>
 export const emptyProof: Patch = {
   theorems: [],
   artifacts: [],
-  assumptions: must(mkL("verified", true, [ax("pre:n", "precondition")])),
+  assumptions: must(F.mkL("verified", true, [F.ax("pre:n", "precondition")])),
   receiptDigest: h("receipt"),
 };

@@ -3,11 +3,9 @@ import * as C from "@proofseam/core/contract";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
-const base = {
-  witnessHash: C.sha256Digest("witness"),
-  owner: "@team",
-  reason: "tracked",
-};
+import { h } from "./helpers.ts";
+
+const base = { witnessHash: h("witness"), owner: "@team", reason: "tracked" };
 const seam: C.KnownViolationEntry = { seamId: "seam:balance", ...base };
 const theorem: C.KnownViolationEntry = { theorem: "rule", ...base };
 
@@ -17,9 +15,9 @@ describe("known violation manifests", () => {
       schemaVersion: C.KNOWN_VIOLATIONS_SCHEMA_VERSION,
       entries: [seam, theorem],
     });
-    assert.isTrue(Result.isSuccess(decoded));
-    if (Result.isSuccess(decoded))
-      assert.strictEqual(decoded.success.entries.length, 2);
+    assert.isTrue(
+      Result.isSuccess(decoded) && decoded.success.entries.length === 2
+    );
     for (const bad of [
       base,
       { ...seam, witnessHash: "bad" },

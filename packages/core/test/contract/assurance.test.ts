@@ -55,17 +55,15 @@ describe("AssuranceManifest", () => {
   });
 
   it("seals verified manifests only with matching evidence and rejects tampering", () => {
-    assert.isTrue(
-      must(m()).status === "verified" &&
-        must(m(H.emptyProof)).status === "inconclusive"
-    );
     const unproved = {
       ...H.baseReceipt,
       claims: [claim("Arith.comm", "assumed"), claim("Arith.assoc")],
     };
     assert.isTrue(
-      must(m({ receipt: unproved, receiptDigest: C.receiptDigest(unproved) }))
-        .status === "inconclusive" &&
+      must(m()).status === "verified" &&
+        must(m(H.emptyProof)).status === "inconclusive" &&
+        must(m({ receipt: unproved, receiptDigest: C.receiptDigest(unproved) }))
+          .status === "inconclusive" &&
         must(m({ receipt: H.baseReceipt, receiptDigest: h("other") }))
           .status === "inconclusive"
     );
@@ -108,13 +106,7 @@ describe("AssuranceManifest", () => {
           ...ledger,
           entries: [ax("a"), ax("a")],
         }) &&
-        Result.isFailure(
-          C.makeAssumptionsLedger({
-            status: "assumed",
-            sealed: true,
-            entries: [{ ...ax("a"), scope: "" }],
-          })
-        ) &&
+        Result.isFailure(mkL("assumed", true, [{ ...ax("a"), scope: "" }])) &&
         intent.entries[0]?.seamId === "a" &&
         !S.is(C.IntentLedger)({ ...intent, ledgerDigest: h("bad") }) &&
         S.is(C.DifferentialVectorDigest)({

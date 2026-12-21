@@ -9,39 +9,49 @@ import * as Str from "effect/String";
 
 import {
   AssuranceRung,
-  Sha256Digest,
+  Sha256Digest as H,
+  WellFormedString as NE,
+  Nat,
+  Pos,
   ToolchainPin,
   TrustStatus,
   VerifierBackendKind,
-  WellFormedString,
+  by,
   digestOf,
   isSettledTrustStatus,
+  kit,
   satisfiesRung,
+  strict,
   strictlySorted,
   strictlySortedStrings,
 } from "./text.ts";
-const NE = WellFormedString;
+
+const { Struct: St, Array: A, makeFilter: F, Union: U } = S;
+const { Literals: Lit, optionalKey: Opt, Literal: L, Boolean: B } = S;
+const { keysSorted, sortBy, uniqueBy } = kit;
 export const DEFAULT_DE_BRUIJN_BUDGET_LOC = 2_200;
 export const MAX_CEGIS_ROUNDS = 3;
-export const ProbeId = WellFormedString.pipe(S.brand("ProbeId"));
+export const ProbeId = NE.pipe(S.brand("ProbeId"));
 export type ProbeId = typeof ProbeId.Type;
-export const CandidateId = WellFormedString.pipe(S.brand("CandidateId"));
+export const CandidateId = NE.pipe(S.brand("CandidateId"));
 export type CandidateId = typeof CandidateId.Type;
-export const ReceiptMode = S.Literals(["strict", "diagnostic"]);
-export const VacuityStatus = S.Literals([
+export const CaseId = NE.pipe(S.brand("CaseId"));
+export type CaseId = typeof CaseId.Type;
+const ReceiptMode = Lit(["strict", "diagnostic"]);
+export const VacuityStatus = Lit([
   "unconditioned",
   "witnessed",
   "unwitnessed",
   "vacuous",
 ]);
 export type VacuityStatus = typeof VacuityStatus.Type;
-export const NonVacuityMode = S.Literals(["refute-vacuous", "require-witness"]);
+export const NonVacuityMode = Lit(["refute-vacuous", "require-witness"]);
 export type NonVacuityMode = typeof NonVacuityMode.Type;
-export const TheoremVacuityOutcome = S.Struct({
-  name: WellFormedString,
-  hypothesisCount: S.Int.check(S.isGreaterThanOrEqualTo(0)),
+export const TheoremVacuityOutcome = St({
+  name: NE,
+  hypothesisCount: Nat,
   status: VacuityStatus,
-  witnessTheorem: S.optionalKey(WellFormedString),
+  witnessTheorem: Opt(NE),
 });
 export type TheoremVacuityOutcome = typeof TheoremVacuityOutcome.Type;
 export const nonVacuityFailure: {
@@ -51,71 +61,64 @@ export const nonVacuityFailure: {
   (outcome: TheoremVacuityOutcome, mode: NonVacuityMode): string | undefined;
 } = dual(
   2,
-  (
-    outcome: TheoremVacuityOutcome,
-    mode: NonVacuityMode
-  ): string | undefined => {
-    if (outcome.hypothesisCount === 0)
-      return outcome.status === "unconditioned"
+  (o: TheoremVacuityOutcome, mode: NonVacuityMode): string | undefined => {
+    if (o.hypothesisCount === 0)
+      return o.status === "unconditioned"
         ? undefined
         : "unconditioned theorem has unexpected vacuity status";
-    if (outcome.status === "unconditioned")
+    if (o.status === "unconditioned")
       return "conditioned theorem marked unconditioned";
-    if (outcome.status === "vacuous")
+    if (o.status === "vacuous")
       return "vacuous theorem hypotheses are unsatisfiable";
-    if (outcome.status === "witnessed" && outcome.witnessTheorem === undefined)
+    if (o.status === "witnessed" && o.witnessTheorem === undefined)
       return "witnessed theorem missing witness theorem name";
-    if (mode === "require-witness" && outcome.status === "unwitnessed")
+    if (mode === "require-witness" && o.status === "unwitnessed")
       return "missing non-vacuity witness for conditioned theorem";
     return undefined;
   }
 );
-export const SurfaceStatus = S.Literals([
+export const SurfaceStatus = Lit([
   "proven",
   "assumed",
   "unverified",
   "inconclusive",
 ]);
 export type SurfaceStatus = typeof SurfaceStatus.Type;
-export const SurfaceClaim = S.Struct({
-  name: WellFormedString,
+export const SurfaceClaim = St({
+  name: NE,
   status: SurfaceStatus,
-  evidence: WellFormedString,
+  evidence: NE,
 });
 export type SurfaceClaim = typeof SurfaceClaim.Type;
-const ReceiptFields = S.Struct({
-  moduleName: WellFormedString,
-  specHash: WellFormedString,
+const ReceiptFields = St({
+  moduleName: NE,
+  specHash: NE,
   backend: VerifierBackendKind,
-  toolchain: WellFormedString,
-  tcbLoc: S.Int.check(S.isGreaterThanOrEqualTo(0)),
-  deBruijnBudgetLoc: S.Int.check(S.isGreaterThan(0)),
-  theoremCount: S.Int.check(S.isGreaterThanOrEqualTo(0)),
-  claims: S.Array(SurfaceClaim),
-  rung: S.optionalKey(AssuranceRung),
-  mode: S.optionalKey(ReceiptMode),
-  vacuity: S.optionalKey(S.Array(TheoremVacuityOutcome)),
+  toolchain: NE,
+  tcbLoc: Nat,
+  deBruijnBudgetLoc: Pos,
+  theoremCount: Nat,
+  claims: A(SurfaceClaim),
+  rung: Opt(AssuranceRung),
+  mode: Opt(ReceiptMode),
+  vacuity: Opt(A(TheoremVacuityOutcome)),
 });
-const vacuityUnique = (
-  vacuity: ReadonlyArray<TheoremVacuityOutcome> | undefined
-): boolean =>
-  vacuity === undefined ||
-  new Set(Arr.map(vacuity, (v) => v.name)).size === vacuity.length;
+const vacuityUnique = (vs: ReadonlyArray<TheoremVacuityOutcome> | undefined) =>
+  vs === undefined || uniqueBy(vs, (v) => v.name);
+const vacuityOk = (vs: ReadonlyArray<TheoremVacuityOutcome> | undefined) =>
+  vs === undefined ||
+  Arr.every(vs, (v) => nonVacuityFailure(v, "refute-vacuous") === undefined);
 export const receiptDischargesAll = (r: typeof ReceiptFields.Type): boolean =>
   r.mode !== "diagnostic" &&
   r.theoremCount >= 1 &&
   r.claims.length === r.theoremCount &&
-  new Set(Arr.map(r.claims, (c) => c.name)).size === r.claims.length &&
+  uniqueBy(r.claims, (c) => c.name) &&
   Arr.every(r.claims, (c) => c.status === "proven") &&
   vacuityUnique(r.vacuity) &&
-  (r.vacuity === undefined ||
-    Arr.every(
-      r.vacuity,
-      (v) => nonVacuityFailure(v, "refute-vacuous") === undefined
-    )) &&
+  vacuityOk(r.vacuity) &&
   r.tcbLoc <= r.deBruijnBudgetLoc;
 export const VerificationReceipt = ReceiptFields.check(
-  S.makeFilter((r) => {
+  F((r) => {
     if (!vacuityUnique(r.vacuity)) return "duplicate theorem vacuity entry";
     return (
       r.rung === undefined ||
@@ -125,74 +128,65 @@ export const VerificationReceipt = ReceiptFields.check(
   })
 );
 export type VerificationReceipt = typeof VerificationReceipt.Type;
-export const withinAuditBudget = (receipt: VerificationReceipt): boolean =>
-  receipt.tcbLoc <= receipt.deBruijnBudgetLoc;
+export const withinAuditBudget = (r: VerificationReceipt) =>
+  r.tcbLoc <= r.deBruijnBudgetLoc;
 export const countByStatus: {
   (status: SurfaceStatus): (receipt: VerificationReceipt) => number;
   (receipt: VerificationReceipt, status: SurfaceStatus): number;
-} = dual(2, (receipt: VerificationReceipt, status: SurfaceStatus): number => {
-  let count = 0;
-  for (const claim of receipt.claims) {
-    if (claim.status === status) count += 1;
-  }
-  return count;
-});
-const NonNeg = S.Int.check(S.isGreaterThanOrEqualTo(0));
-export const VacuityReport = S.Struct({
+} = dual(
+  2,
+  (r: VerificationReceipt, s: SurfaceStatus) =>
+    Arr.filter(r.claims, (c) => c.status === s).length
+);
+export const VacuityReport = St({
   candidateId: CandidateId,
-  preAndPostSat: S.Boolean,
-  preAndNotPostSat: S.Boolean,
-  mutantsTotal: NonNeg,
-  mutantsKilled: NonNeg,
-}).check(S.makeFilter((r) => r.mutantsKilled <= r.mutantsTotal || "bad"));
+  preAndPostSat: B,
+  preAndNotPostSat: B,
+  mutantsTotal: Nat,
+  mutantsKilled: Nat,
+}).check(F((r) => r.mutantsKilled <= r.mutantsTotal || "bad"));
 export type VacuityReport = typeof VacuityReport.Type;
-export const TheoremSignature = S.Struct({
+export const TheoremSignature = St({
   name: NE,
   statementHash: NE,
   statement: NE,
-  allowedAxioms: S.Array(NE),
+  allowedAxioms: A(NE),
 });
 export type TheoremSignature = typeof TheoremSignature.Type;
-export const CaseId = WellFormedString.pipe(S.brand("CaseId"));
-export type CaseId = typeof CaseId.Type;
-export const RealizationKind = S.Literals(["schema-vectors", "no-std-rust"]);
+export const RealizationKind = Lit(["schema-vectors", "no-std-rust"]);
 export type RealizationKind = typeof RealizationKind.Type;
-export const ConformanceVector = S.Struct({
+export const ConformanceVector = St({
   caseId: CaseId,
-  inputJson: WellFormedString,
-  expectedJson: WellFormedString,
+  inputJson: NE,
+  expectedJson: NE,
 });
 export type ConformanceVector = typeof ConformanceVector.Type;
-export const conformanceVectorDigest = (v: ConformanceVector): Sha256Digest =>
+export const conformanceVectorDigest = (v: ConformanceVector) =>
   digestOf("differential-vector/1", [v.caseId, v.inputJson, v.expectedJson]);
-const vectorOrder: Order.Order<ConformanceVector> = Order.mapInput(
-  Order.String,
-  (v: ConformanceVector) => v.caseId
-);
 export const differentialVectorsDigest = (
-  vectors: ReadonlyArray<ConformanceVector>
-): Sha256Digest =>
+  vs: ReadonlyArray<ConformanceVector>
+) =>
   digestOf("differential-vectors/1", [
-    Arr.map(Arr.sort(vectors, vectorOrder), (v) => [
-      v.caseId,
-      conformanceVectorDigest(v),
-    ]),
+    Arr.map(
+      sortBy(vs, (v) => v.caseId),
+      (v) => [v.caseId, conformanceVectorDigest(v)]
+    ),
   ]);
 export const checkedDifferentialVectorsDigest = (
-  vectors: ReadonlyArray<ConformanceVector>
-): Result.Result<Sha256Digest, "empty-vectors" | "duplicate-case-id"> => {
-  if (vectors.length === 0) return Result.fail("empty-vectors");
-  const ids = Arr.map(vectors, (v) => v.caseId);
-  if (new Set(ids).size !== ids.length) return Result.fail("duplicate-case-id");
-  return Result.succeed(differentialVectorsDigest(vectors));
+  vs: ReadonlyArray<ConformanceVector>
+): Result.Result<H, "empty-vectors" | "duplicate-case-id"> => {
+  if (vs.length === 0) return Result.fail("empty-vectors");
+  return uniqueBy(vs, (v) => v.caseId)
+    ? Result.succeed(differentialVectorsDigest(vs))
+    : Result.fail("duplicate-case-id");
 };
-export const RealizedArtifact = S.Struct({
-  moduleName: WellFormedString,
-  specHash: WellFormedString,
+export const RealizedArtifact = St({
+  moduleName: NE,
+  specHash: NE,
   kind: RealizationKind,
-  relativePath: WellFormedString,
-  contentHash: WellFormedString,
-  vectors: S.Array(ConformanceVector),
+  relativePath: NE,
+  contentHash: NE,
+  vectors: A(ConformanceVector),
 });
 export type RealizedArtifact = typeof RealizedArtifact.Type;
 export const STANDARD_KERNEL_AXIOMS = [
@@ -200,10 +194,10 @@ export const STANDARD_KERNEL_AXIOMS = [
   "Quot.sound",
   "propext",
 ] as const;
-export const KernelAxiom = S.Literals(STANDARD_KERNEL_AXIOMS);
+export const KernelAxiom = Lit(STANDARD_KERNEL_AXIOMS);
 export type KernelAxiom = typeof KernelAxiom.Type;
 type EvidenceBody = Omit<RealizationEvidenceBinding, "evidenceDigest">;
-const computeEvidenceDigest = (b: EvidenceBody): Sha256Digest =>
+const computeEvidenceDigest = (b: EvidenceBody) =>
   digestOf("rust-equiv-evidence/1", [
     b.schemaVersion,
     b.moduleName,
@@ -217,27 +211,26 @@ const computeEvidenceDigest = (b: EvidenceBody): Sha256Digest =>
     b.wasmChecked,
     b.axioms,
   ]);
-export const RealizationEvidenceBinding = S.Struct({
-  schemaVersion: S.Literal("rust-equiv-evidence/1"),
-  moduleName: WellFormedString,
+export const RealizationEvidenceBinding = St({
+  schemaVersion: L("rust-equiv-evidence/1"),
+  moduleName: NE,
   kind: RealizationKind,
-  artifactDigest: Sha256Digest,
-  extractionDigest: Sha256Digest,
-  theoremDigest: Sha256Digest,
-  vectorsDigest: Sha256Digest,
-  specHash: Sha256Digest,
-  toolchain: WellFormedString,
-  wasmChecked: S.Boolean,
-  axioms: S.Array(KernelAxiom),
-  evidenceDigest: Sha256Digest,
+  artifactDigest: H,
+  extractionDigest: H,
+  theoremDigest: H,
+  vectorsDigest: H,
+  specHash: H,
+  toolchain: NE,
+  wasmChecked: B,
+  axioms: A(KernelAxiom),
+  evidenceDigest: H,
 }).check(
-  S.makeFilter((b) => {
-    if (!strictlySortedStrings(b.axioms)) return "non-canonical kernel axioms";
-    return (
-      b.evidenceDigest === computeEvidenceDigest(b) ||
-      "evidence digest mismatch"
-    );
-  })
+  F((b) =>
+    !strictlySortedStrings(b.axioms)
+      ? "non-canonical kernel axioms"
+      : b.evidenceDigest === computeEvidenceDigest(b) ||
+        "evidence digest mismatch"
+  )
 );
 export type RealizationEvidenceBinding = typeof RealizationEvidenceBinding.Type;
 const EVIDENCE_PREFIX = "proofseam:rust-equiv/1:";
@@ -251,25 +244,24 @@ export const parseRealizationEvidence = (
 > => {
   if (!Str.startsWith(EVIDENCE_PREFIX)(raw))
     return Result.fail("malformed-evidence");
-  const payload = Str.slice(EVIDENCE_PREFIX.length)(raw);
-  const decoded = S.decodeResult(evidenceJson)(payload, {
-    onExcessProperty: "error",
-  });
+  const decoded = S.decodeResult(evidenceJson)(
+    Str.slice(EVIDENCE_PREFIX.length)(raw),
+    strict
+  );
   if (Result.isFailure(decoded)) return decoded;
-  const canonical = `${EVIDENCE_PREFIX}${encodeEvidence(decoded.success)}`;
-  return raw === canonical ? decoded : Result.fail("non-canonical-evidence");
+  return raw === `${EVIDENCE_PREFIX}${encodeEvidence(decoded.success)}`
+    ? decoded
+    : Result.fail("non-canonical-evidence");
 };
-const St = S.Struct;
-const A = S.Array;
 const claimOrder = Order.Tuple([Order.String, Order.String, Order.String]);
-const by = <T>(k: (a: T) => string) => Order.mapInput(Order.String, k);
-const sortBy = <T>(xs: ReadonlyArray<T>, k: (a: T) => string) =>
-  Arr.sort(xs, by(k));
-const AK = ["axiom", "assumption", "precondition", "ignored-domain"] as const;
-const AS = ["verified", "assumed", "inconclusive"] as const;
-export const AssumptionKind = S.Literals(AK);
+export const AssumptionKind = Lit([
+  "axiom",
+  "assumption",
+  "precondition",
+  "ignored-domain",
+]);
 export type AssumptionKind = typeof AssumptionKind.Type;
-export const AssuranceStatus = S.Literals(AS);
+export const AssuranceStatus = Lit(["verified", "assumed", "inconclusive"]);
 export type AssuranceStatus = typeof AssuranceStatus.Type;
 export const AssumptionEntry = St({
   id: NE,
@@ -277,37 +269,40 @@ export const AssumptionEntry = St({
   scope: NE,
   statement: NE,
   evidence: NE,
-  trustStatus: S.optionalKey(TrustStatus),
+  trustStatus: Opt(TrustStatus),
 });
 export type AssumptionEntry = typeof AssumptionEntry.Type;
-const axO = by((e: AssumptionEntry) => e.id);
-const axEntryHashPart = (e: AssumptionEntry) =>
-  e.trustStatus === undefined
-    ? [e.id, e.kind, e.scope, e.statement, e.evidence]
-    : [e.id, e.kind, e.scope, e.statement, e.evidence, e.trustStatus];
 const axH = (l: Omit<AssumptionsLedger, "ledgerDigest">) =>
   digestOf("assumptions-ledger/1", [
     l.schemaVersion,
     l.status,
     l.sealed,
-    Arr.map(l.entries, axEntryHashPart),
+    Arr.map(l.entries, (e) =>
+      e.trustStatus === undefined
+        ? [e.id, e.kind, e.scope, e.statement, e.evidence]
+        : [e.id, e.kind, e.scope, e.statement, e.evidence, e.trustStatus]
+    ),
   ]);
 export const AssumptionsLedger = St({
-  schemaVersion: S.Literal("assumptions-ledger/1"),
+  schemaVersion: L("assumptions-ledger/1"),
   status: AssuranceStatus,
-  sealed: S.Boolean,
+  sealed: B,
   entries: A(AssumptionEntry),
-  ledgerDigest: Sha256Digest,
+  ledgerDigest: H,
 }).check(
-  S.makeFilter((l) => {
-    if (!strictlySorted(l.entries, axO)) return "non-canonical assumptions";
+  F((l) => {
+    if (!keysSorted(l.entries, (e) => e.id)) return "non-canonical assumptions";
     if (l.entries.length === 0 && l.status !== "inconclusive")
       return "explicit entries required";
     if (l.status === "verified" && !l.sealed)
       return "verified ledger must be sealed";
-    const u = (e: AssumptionEntry) =>
-      e.kind === "assumption" || e.kind === "ignored-domain";
-    if (l.status === "verified" && Arr.some(l.entries, u))
+    if (
+      l.status === "verified" &&
+      Arr.some(
+        l.entries,
+        (e) => e.kind === "assumption" || e.kind === "ignored-domain"
+      )
+    )
       return "verified forbids assumption or ignored-domain";
     if (
       l.status === "verified" &&
@@ -328,18 +323,18 @@ export const makeAssumptionsLedger = (
   const b = {
     ...i,
     schemaVersion: "assumptions-ledger/1" as const,
-    entries: Arr.sort(i.entries, axO),
+    entries: sortBy(i.entries, (e) => e.id),
   };
   return S.decodeResult(AssumptionsLedger)({ ...b, ledgerDigest: axH(b) });
 };
-export const IntentLedgerEntry = St({
+const IntentLedgerEntry = St({
   symbolId: NE,
   seamId: NE,
   justification: NE,
   approvedBy: NE,
-  evidenceDigest: Sha256Digest,
+  evidenceDigest: H,
 });
-export type IntentLedgerEntry = typeof IntentLedgerEntry.Type;
+type IntentLedgerEntry = typeof IntentLedgerEntry.Type;
 const inO = Order.mapInput(
   Order.Tuple([Order.String, Order.String]),
   (e: IntentLedgerEntry) => [e.seamId, e.symbolId] as const
@@ -356,11 +351,11 @@ const inH = (es: ReadonlyArray<IntentLedgerEntry>) =>
     ]),
   ]);
 export const IntentLedger = St({
-  schemaVersion: S.Literal("intent-ledger/1"),
+  schemaVersion: L("intent-ledger/1"),
   entries: A(IntentLedgerEntry),
-  ledgerDigest: Sha256Digest,
+  ledgerDigest: H,
 }).check(
-  S.makeFilter((l) =>
+  F((l) =>
     !strictlySorted(l.entries, inO)
       ? "non-canonical intent"
       : l.ledgerDigest === inH(l.entries) || "intent digest mismatch"
@@ -375,17 +370,14 @@ export const makeIntentLedger = (es: ReadonlyArray<IntentLedgerEntry>) => {
     ledgerDigest: inH(entries),
   });
 };
-export const AssuranceSource = St({ path: NE, digest: Sha256Digest });
-export const AssuranceTheorem = St({ name: NE, digest: Sha256Digest });
+export const AssuranceSource = St({ path: NE, digest: H });
+export const AssuranceTheorem = St({ name: NE, digest: H });
 export const AssuranceArtifact = St({
   path: NE,
-  role: S.Literals(["realized", "verified"]),
-  digest: Sha256Digest,
+  role: Lit(["realized", "verified"]),
+  digest: H,
 });
-export const DifferentialVectorDigest = St({
-  caseId: CaseId,
-  digest: Sha256Digest,
-});
+export const DifferentialVectorDigest = St({ caseId: CaseId, digest: H });
 export type DifferentialVectorDigest = typeof DifferentialVectorDigest.Type;
 type AssuranceBody = Omit<
   AssuranceManifest,
@@ -393,18 +385,14 @@ type AssuranceBody = Omit<
 > & { readonly specSources: ReadonlyArray<typeof AssuranceSource.Type> };
 type AssuranceInput = Omit<
   AssuranceBody,
-  | "schemaVersion"
-  | "status"
-  | "allowedExternalDeps"
-  | "vectorCount"
-  | "trustClosure"
+  "schemaVersion" | "status" | "allowedExternalDeps" | "vectorCount"
 > & {
   readonly status?: AssuranceStatus;
   readonly allowedExternalDeps?: ReadonlyArray<string>;
   readonly receipt?: VerificationReceipt;
   readonly rung?: AssuranceRung;
 };
-const bodyDigest = (b: AssuranceBody): Sha256Digest =>
+const bodyDigest = (b: AssuranceBody) =>
   digestOf("assurance-manifest", [
     b.schemaVersion,
     b.status,
@@ -421,14 +409,9 @@ const bodyDigest = (b: AssuranceBody): Sha256Digest =>
     Arr.map(b.differentialVectors, (v) => [v.caseId, v.digest]),
     ...(b.rung === undefined ? [] : [["rung", b.rung]]),
   ]);
-const rungAdmissible = (b: AssuranceBody): boolean =>
-  b.rung === undefined ||
-  (b.status === "verified"
-    ? true
-    : b.vectorCount >= 1 && b.rung === "Differential");
 export const solidSpecHash = (
   m: Pick<AssuranceManifest, "moduleName" | "specSources" | "theorems">
-): Sha256Digest =>
+) =>
   digestOf("solid-spec/1", [
     m.moduleName,
     Arr.map(
@@ -441,12 +424,12 @@ export const solidSpecHash = (
     ),
   ]);
 const canonical = (b: AssuranceBody) =>
-  strictlySortedStrings(Arr.map(b.specSources, (s) => s.path)) &&
-  strictlySortedStrings(Arr.map(b.theorems, (t) => t.name)) &&
-  strictlySortedStrings(Arr.map(b.artifacts, (a) => a.path)) &&
+  keysSorted(b.specSources, (s) => s.path) &&
+  keysSorted(b.theorems, (t) => t.name) &&
+  keysSorted(b.artifacts, (a) => a.path) &&
   strictlySortedStrings(b.allowedExternalDeps) &&
-  strictlySortedStrings(Arr.map(b.differentialVectors, (v) => v.caseId));
-const validSeal = (b: AssuranceBody): boolean =>
+  keysSorted(b.differentialVectors, (v) => v.caseId);
+const validSeal = (b: AssuranceBody) =>
   b.vectorCount === b.differentialVectors.length &&
   (b.status === "verified"
     ? b.vectorCount >= 1 &&
@@ -456,33 +439,38 @@ const validSeal = (b: AssuranceBody): boolean =>
       b.assumptions.sealed
     : b.status !== "assumed" || b.assumptions.status === "assumed");
 export const AssuranceManifest = St({
-  schemaVersion: S.Literal("assurance/2"),
+  schemaVersion: L("assurance/2"),
   status: AssuranceStatus,
   moduleName: NE,
   specSources: S.NonEmptyArray(AssuranceSource),
   theorems: A(AssuranceTheorem),
-  receiptDigest: Sha256Digest,
+  receiptDigest: H,
   artifacts: A(AssuranceArtifact),
   toolchain: ToolchainPin,
   allowedExternalDeps: A(NE),
   assumptions: AssumptionsLedger,
   intent: IntentLedger,
   differentialVectors: A(DifferentialVectorDigest),
-  vectorCount: S.Int.check(S.isGreaterThanOrEqualTo(0)),
-  rung: S.optionalKey(AssuranceRung),
-  manifestDigest: Sha256Digest,
+  vectorCount: Nat,
+  rung: Opt(AssuranceRung),
+  manifestDigest: H,
 }).check(
-  S.makeFilter((m) => {
+  F((m) => {
     if (!canonical(m)) return "non-canonical order or duplicate key";
     if (m.manifestDigest !== bodyDigest(m)) return "manifest digest mismatch";
     if (!validSeal(m))
       return "assurance seal requires proved theorems, artifacts, vectors and matching assumptions status";
-    if (!rungAdmissible(m)) return "assurance rung exceeds evidence ceiling";
+    if (
+      m.rung !== undefined &&
+      m.status !== "verified" &&
+      !(m.vectorCount >= 1 && m.rung === "Differential")
+    )
+      return "assurance rung exceeds evidence ceiling";
     return true;
   })
 );
 export type AssuranceManifest = typeof AssuranceManifest.Type;
-export const theoremSignatureDigest = (t: TheoremSignature): Sha256Digest =>
+export const theoremSignatureDigest = (t: TheoremSignature) =>
   digestOf("theorem-signature/1", [
     t.name,
     t.statementHash,
@@ -495,7 +483,7 @@ const vacuityOrder = Order.Tuple([
   Order.String,
   Order.String,
 ]);
-export const receiptDigest = (r: VerificationReceipt): Sha256Digest =>
+export const receiptDigest = (r: VerificationReceipt) =>
   digestOf("verification-receipt/1", [
     r.moduleName,
     r.specHash,
@@ -531,24 +519,28 @@ export const receiptDigest = (r: VerificationReceipt): Sha256Digest =>
           ],
         ]),
   ]);
-const autoStatus = (
+const receiptProved = (
+  r: VerificationReceipt,
+  thms: ReadonlyArray<{ readonly name: string }>
+) => {
+  const proven = new Set(
+    Arr.map(
+      Arr.filter(r.claims, (c) => c.status === "proven"),
+      (c) => c.name
+    )
+  );
+  return proven.size >= 1 && Arr.every(thms, (t) => proven.has(t.name));
+};
+const schemaFail = (message: string, value: unknown) =>
+  Result.fail(
+    new S.SchemaError(new SchemaIssue.InvalidValue({ message }, value))
+  );
+const deriveStatus = (
   eligible: boolean,
   a: AssumptionsLedger
 ): AssuranceStatus => {
   if (eligible) return "verified";
   return a.status === "assumed" ? "assumed" : "inconclusive";
-};
-const receiptProved = (
-  receipt: VerificationReceipt,
-  theorems: ReadonlyArray<{ readonly name: string }>
-): boolean => {
-  const proven = new Set(
-    Arr.map(
-      Arr.filter(receipt.claims, (c) => c.status === "proven"),
-      (c) => c.name
-    )
-  );
-  return proven.size >= 1 && Arr.every(theorems, (t) => proven.has(t.name));
 };
 export const makeAssuranceManifest = (
   input: AssuranceInput
@@ -558,11 +550,6 @@ export const makeAssuranceManifest = (
     const decoded = S.decodeResult(VerificationReceipt)(receipt);
     if (Result.isFailure(decoded)) return Result.fail(decoded.failure);
   }
-  const receiptRungBelow =
-    rung !== undefined &&
-    receipt !== undefined &&
-    ((receipt.rung !== undefined && !satisfiesRung(receipt.rung, rung)) ||
-      (rung === "Kernel-Proven" && !receiptDischargesAll(receipt)));
   const differentialVectors = sortBy(rest.differentialVectors, (v) => v.caseId);
   const vectorCount = differentialVectors.length;
   const sortedTheorems = sortBy(rest.theorems, (t) => t.name);
@@ -584,7 +571,7 @@ export const makeAssuranceManifest = (
   const body: AssuranceBody = {
     ...rest,
     schemaVersion: "assurance/2",
-    status: rest.status ?? autoStatus(eligible, rest.assumptions),
+    status: rest.status ?? deriveStatus(eligible, rest.assumptions),
     specSources: sortBy(rest.specSources, (s) => s.path),
     theorems: sortedTheorems,
     artifacts: sortBy(rest.artifacts, (x) => x.path),
@@ -593,26 +580,17 @@ export const makeAssuranceManifest = (
     vectorCount,
     ...(rung === undefined ? {} : { rung }),
   };
-  if (receiptRungBelow)
-    return Result.fail(
-      new S.SchemaError(
-        new SchemaIssue.InvalidValue(
-          { message: "manifest rung exceeds receipt evidence" },
-          body
-        )
-      )
-    );
+  if (
+    rung !== undefined &&
+    receipt !== undefined &&
+    ((receipt.rung !== undefined && !satisfiesRung(receipt.rung, rung)) ||
+      (rung === "Kernel-Proven" && !receiptDischargesAll(receipt)))
+  )
+    return schemaFail("manifest rung exceeds receipt evidence", body);
   if (rest.status === "verified" && !eligible)
-    return Result.fail(
-      new S.SchemaError(
-        new SchemaIssue.InvalidValue(
-          {
-            message:
-              "assurance seal requires proved theorems, artifacts, vectors and matching assumptions status",
-          },
-          body
-        )
-      )
+    return schemaFail(
+      "assurance seal requires proved theorems, artifacts, vectors and matching assumptions status",
+      body
     );
   return S.decodeUnknownResult(AssuranceManifest)({
     ...body,
@@ -622,40 +600,29 @@ export const makeAssuranceManifest = (
 export const checkReceiptEvidenceStructure = (input: {
   readonly moduleName: string;
   readonly kind?: RealizationKind;
-  readonly specHash: Sha256Digest;
+  readonly specHash: H;
   readonly backend: VerifierBackendKind;
   readonly toolchain: string;
-  readonly artifactDigest: Sha256Digest;
-  readonly extractionDigest: Sha256Digest;
-  readonly vectorsDigest: Sha256Digest;
+  readonly artifactDigest: H;
+  readonly extractionDigest: H;
+  readonly vectorsDigest: H;
   readonly theorems: ReadonlyArray<typeof AssuranceTheorem.Type>;
   readonly receipt: VerificationReceipt;
-  readonly expectedReceiptDigest: Sha256Digest;
+  readonly expectedReceiptDigest: H;
   readonly allowedAxioms?: ReadonlyArray<KernelAxiom>;
   readonly maxTcbLoc?: number;
 }): Result.Result<ReadonlyArray<RealizationEvidenceBinding>, string> => {
-  if (!S.is(Sha256Digest)(input.expectedReceiptDigest))
+  if (!S.is(H)(input.expectedReceiptDigest))
     return Result.fail("receipt-digest-mismatch");
   const maxTcb = input.maxTcbLoc ?? DEFAULT_DE_BRUIJN_BUDGET_LOC;
   if (!Number.isInteger(maxTcb) || maxTcb <= 0)
     return Result.fail("invalid-policy");
-  const expectedKind = input.kind ?? "no-std-rust";
-  const policy = new Set(input.allowedAxioms ?? STANDARD_KERNEL_AXIOMS);
-  const decoded = S.decodeResult(VerificationReceipt)(input.receipt, {
-    onExcessProperty: "error",
-  });
+  const decoded = S.decodeResult(VerificationReceipt)(input.receipt, strict);
   if (Result.isFailure(decoded)) return Result.fail("invalid-receipt");
   const r = decoded.success;
   if (r.mode === "diagnostic")
     return Result.fail("diagnostic-receipt-rejected");
-  if (
-    r.vacuity !== undefined &&
-    Arr.some(
-      r.vacuity,
-      (v) => nonVacuityFailure(v, "refute-vacuous") !== undefined
-    )
-  )
-    return Result.fail("vacuous-theorem");
+  if (!vacuityOk(r.vacuity)) return Result.fail("vacuous-theorem");
   if (
     !withinAuditBudget(r) ||
     r.tcbLoc > maxTcb ||
@@ -672,17 +639,18 @@ export const checkReceiptEvidenceStructure = (input: {
     return Result.fail("receipt-spec-mismatch");
   if (r.toolchain !== input.toolchain)
     return Result.fail("receipt-toolchain-mismatch");
-  const claimNames = Arr.map(r.claims, (c) => c.name);
-  if (new Set(claimNames).size !== claimNames.length)
-    return Result.fail("duplicate-claim");
-  const thmNames = Arr.map(input.theorems, (t) => t.name);
-  if (input.theorems.length === 0 || new Set(thmNames).size !== thmNames.length)
+  if (!uniqueBy(r.claims, (c) => c.name)) return Result.fail("duplicate-claim");
+  if (input.theorems.length === 0 || !uniqueBy(input.theorems, (t) => t.name))
     return Result.fail("missing-theorems");
   if (
     r.theoremCount !== input.theorems.length ||
     r.claims.length !== input.theorems.length
   )
     return Result.fail("theorem-count-mismatch");
+  const [expectedKind, policy] = [
+    input.kind ?? "no-std-rust",
+    new Set(input.allowedAxioms ?? STANDARD_KERNEL_AXIOMS),
+  ];
   const bindings: Array<RealizationEvidenceBinding> = [];
   for (const thm of input.theorems) {
     const claim = Arr.findFirst(
@@ -697,7 +665,7 @@ export const checkReceiptEvidenceStructure = (input: {
     if (!Arr.every(b.axioms, (ax) => policy.has(ax)))
       return Result.fail("disallowed-axiom-policy");
     if (!b.wasmChecked) return Result.fail("wasm-check-required");
-    const matches =
+    const ok =
       b.moduleName === input.moduleName &&
       b.kind === expectedKind &&
       b.artifactDigest === input.artifactDigest &&
@@ -706,67 +674,72 @@ export const checkReceiptEvidenceStructure = (input: {
       b.vectorsDigest === input.vectorsDigest &&
       b.specHash === input.specHash &&
       b.toolchain === input.toolchain;
-    if (!matches) return Result.fail("evidence-binding-mismatch");
+    if (!ok) return Result.fail("evidence-binding-mismatch");
     bindings.push(b);
   }
   return Result.succeed(bindings);
 };
-const WITNESS_VERSION = "seam-witness/1";
-const VERDICT_VERSION = "seam-verdict/1";
-export const MAX_BOUNDARY_WITNESSES = 5;
-export const GATE_EXIT_CODES = {
+const [WITNESS_VERSION, VERDICT_VERSION, MAX_BOUNDARY_WITNESSES] = [
+  "seam-witness/1",
+  "seam-verdict/1",
+  5,
+] as const;
+const GATE_EXIT_CODES = {
   PASS_SEALED: 0,
   INFRA_ERROR: 1,
   IMPL_VIOLATION: 2,
   BOUNDARY_CHANGE: 3,
   VACUOUS_CHECK: 2,
 } as const;
-const isJsonArray = (value: S.Json): value is S.JsonArray => Arr.isArray(value);
-const byKey = Order.mapInput(
-  Order.String,
-  (e: readonly [string, S.Json]) => e[0]
-);
+const isJsonArray = (v: S.Json): v is S.JsonArray => Arr.isArray(v);
+const byKey = by((e: readonly [string, S.Json]) => e[0]);
 const encodeScalar = S.encodeResult(S.fromJsonString(S.Json));
-const scalarText = (value: S.Json): string =>
-  Result.getOrElse(encodeScalar(value), () => "!non-json");
-export const canonicalJson = (value: S.Json): string => {
-  if (isJsonArray(value))
-    return `[${Arr.join(Arr.map(value, canonicalJson), ",")}]`;
-  if (value === null || typeof value !== "object") return scalarText(value);
-  const fields = Arr.map(
-    Arr.sort(Rec.toEntries(value), byKey),
-    ([k, v]) => `${scalarText(k)}:${canonicalJson(v)}`
-  );
-  return `{${Arr.join(fields, ",")}}`;
+const scalarText = (v: S.Json) =>
+  Result.getOrElse(encodeScalar(v), () => "!non-json");
+export const canonicalJson = (v: S.Json): string => {
+  if (isJsonArray(v))
+    return `[${Arr.join(
+      Arr.map(v, (x) => canonicalJson(x)),
+      ","
+    )}]`;
+  if (v === null || typeof v !== "object") return scalarText(v);
+  return `{${Arr.join(
+    Arr.map(
+      Arr.sort(Rec.toEntries(v), byKey),
+      ([k, x]) => `${scalarText(k)}:${canonicalJson(x)}`
+    ),
+    ","
+  )}}`;
 };
-const optionalJson = (v: S.Json | undefined): ReadonlyArray<string> =>
+const optionalJson = (v: S.Json | undefined) =>
   v === undefined ? [] : [canonicalJson(v)];
 const witnessHeader = {
-  schemaVersion: S.Literal(WITNESS_VERSION),
+  schemaVersion: L(WITNESS_VERSION),
   seamId: NE,
   property: NE,
 };
-const CounterexampleWitness = St({
-  ...witnessHeader,
-  kind: S.Literal("counterexample"),
-  input: S.Json,
-  expected: S.optionalKey(S.Json),
-  observed: S.optionalKey(S.Json),
-  witnessDigest: Sha256Digest,
-});
-const TraceWitness = St({
-  ...witnessHeader,
-  kind: S.Literal("trace"),
-  initialState: S.Json,
-  events: S.NonEmptyArray(S.Json),
-  witnessDigest: Sha256Digest,
-});
-const WitnessShape = S.Union([CounterexampleWitness, TraceWitness]);
+const WitnessShape = U([
+  St({
+    ...witnessHeader,
+    kind: L("counterexample"),
+    input: S.Json,
+    expected: Opt(S.Json),
+    observed: Opt(S.Json),
+    witnessDigest: H,
+  }),
+  St({
+    ...witnessHeader,
+    kind: L("trace"),
+    initialState: S.Json,
+    events: S.NonEmptyArray(S.Json),
+    witnessDigest: H,
+  }),
+]);
 type Unsealed<T> = T extends unknown
   ? Omit<T, "schemaVersion" | "witnessDigest" | "verdictDigest">
   : never;
 export type WitnessEnvelopeInput = Unsealed<typeof WitnessShape.Type>;
-export const witnessEnvelopeDigest = (w: WitnessEnvelopeInput): Sha256Digest =>
+const witnessEnvelopeDigest = (w: WitnessEnvelopeInput) =>
   digestOf(WITNESS_VERSION, [
     w.seamId,
     w.property,
@@ -780,7 +753,7 @@ export const witnessEnvelopeDigest = (w: WitnessEnvelopeInput): Sha256Digest =>
       : [canonicalJson(w.initialState), Arr.map(w.events, canonicalJson)]),
   ]);
 export const WitnessEnvelope = WitnessShape.check(
-  S.makeFilter(
+  F(
     (w) =>
       w.witnessDigest === witnessEnvelopeDigest(w) || "witness digest mismatch"
   )
@@ -794,48 +767,41 @@ export const makeWitnessEnvelope = (
     schemaVersion: WITNESS_VERSION,
     witnessDigest: witnessEnvelopeDigest(input),
   });
-const verdictHeader = { schemaVersion: S.Literal(VERDICT_VERSION) };
-const specPair = {
-  baseSolidSpecHash: Sha256Digest,
-  headSolidSpecHash: Sha256Digest,
-};
-const PassSealed = St({
-  ...verdictHeader,
-  verdict: S.Literal("PASS_SEALED"),
-  ...specPair,
-  manifestDigest: Sha256Digest,
-  rung: AssuranceRung,
-  requiredRung: AssuranceRung,
-  verdictDigest: Sha256Digest,
-});
-const InfraError = St({
-  ...verdictHeader,
-  verdict: S.Literals(["INFRA_ERROR", "VACUOUS_CHECK"]),
-  reason: NE,
-  verdictDigest: Sha256Digest,
-});
-const ImplViolation = St({
-  ...verdictHeader,
-  verdict: S.Literal("IMPL_VIOLATION"),
-  ...specPair,
-  counterexample: WitnessEnvelope,
-  verdictDigest: Sha256Digest,
-});
-const BoundaryChange = St({
-  ...verdictHeader,
-  verdict: S.Literal("BOUNDARY_CHANGE"),
-  ...specPair,
-  witnesses: S.Array(WitnessEnvelope).check(
-    S.isMinLength(1),
-    S.isMaxLength(MAX_BOUNDARY_WITNESSES)
-  ),
-  verdictDigest: Sha256Digest,
-});
-const VerdictShape = S.Union([
-  PassSealed,
-  InfraError,
-  ImplViolation,
-  BoundaryChange,
+const vh = { schemaVersion: L(VERDICT_VERSION) };
+const sp = { baseSolidSpecHash: H, headSolidSpecHash: H };
+const VerdictShape = U([
+  St({
+    ...vh,
+    verdict: L("PASS_SEALED"),
+    ...sp,
+    manifestDigest: H,
+    rung: AssuranceRung,
+    requiredRung: AssuranceRung,
+    verdictDigest: H,
+  }),
+  St({
+    ...vh,
+    verdict: Lit(["INFRA_ERROR", "VACUOUS_CHECK"]),
+    reason: NE,
+    verdictDigest: H,
+  }),
+  St({
+    ...vh,
+    verdict: L("IMPL_VIOLATION"),
+    ...sp,
+    counterexample: WitnessEnvelope,
+    verdictDigest: H,
+  }),
+  St({
+    ...vh,
+    verdict: L("BOUNDARY_CHANGE"),
+    ...sp,
+    witnesses: A(WitnessEnvelope).check(
+      S.isMinLength(1),
+      S.isMaxLength(MAX_BOUNDARY_WITNESSES)
+    ),
+    verdictDigest: H,
+  }),
 ]);
 export type GateVerdictInput = Unsealed<typeof VerdictShape.Type>;
 const byWitnessDigest = by((w: WitnessEnvelope) => w.witnessDigest);
@@ -866,12 +832,13 @@ const verdictParts = (v: GateVerdictInput): ReadonlyArray<S.Json> => {
       ];
   }
 };
-export const gateVerdictDigest = (v: GateVerdictInput): Sha256Digest =>
+const gateVerdictDigest = (v: GateVerdictInput) =>
   digestOf(VERDICT_VERSION, [v.verdict, ...verdictParts(v)]);
 const verdictProblem = (v: GateVerdictInput): string | undefined => {
-  if (v.verdict === "INFRA_ERROR" || v.verdict === "VACUOUS_CHECK")
-    return undefined;
   switch (v.verdict) {
+    case "INFRA_ERROR":
+    case "VACUOUS_CHECK":
+      return undefined;
     case "PASS_SEALED":
       if (v.baseSolidSpecHash !== v.headSolidSpecHash)
         return "PASS_SEALED requires an unchanged solid spec hash";
@@ -891,7 +858,7 @@ const verdictProblem = (v: GateVerdictInput): string | undefined => {
   }
 };
 export const GateVerdict = VerdictShape.check(
-  S.makeFilter(
+  F(
     (v) =>
       verdictProblem(v) ??
       (v.verdictDigest === gateVerdictDigest(v) || "verdict digest mismatch")
@@ -922,7 +889,7 @@ export const makeGateVerdict = (
 export const gateExitCode = (v: GateVerdict): 0 | 1 | 2 | 3 =>
   GATE_EXIT_CODES[v.verdict];
 export interface GateEvidence {
-  readonly baseSolidSpecHash: Sha256Digest;
+  readonly baseSolidSpecHash: H;
   readonly requiredRung: AssuranceRung;
   readonly manifest?: unknown;
   readonly infraError?: string;
@@ -943,13 +910,10 @@ const infra = (reason: string): GateVerdict => {
 const orInfra = (
   r: Result.Result<GateVerdict, S.SchemaError>,
   reason: string
-): GateVerdict => (Result.isSuccess(r) ? r.success : infra(reason));
+) => (Result.isSuccess(r) ? r.success : infra(reason));
 export const decideGate = (e: GateEvidence): GateVerdict => {
   if (e.infraError !== undefined) return infra(e.infraError);
-  if (
-    !S.is(Sha256Digest)(e.baseSolidSpecHash) ||
-    !S.is(AssuranceRung)(e.requiredRung)
-  )
+  if (!S.is(H)(e.baseSolidSpecHash) || !S.is(AssuranceRung)(e.requiredRung))
     return infra("invalid-gate-request");
   const decoded = S.decodeUnknownResult(AssuranceManifest)(e.manifest);
   if (Result.isFailure(decoded)) return infra("invalid-manifest");
@@ -961,26 +925,25 @@ export const decideGate = (e: GateEvidence): GateVerdict => {
   const witnesses = e.boundaryWitnesses ?? [];
   if (!Arr.every(witnesses, S.is(WitnessEnvelope)))
     return infra("invalid-boundary-witness");
-  if (pair.baseSolidSpecHash !== pair.headSolidSpecHash) {
-    if (witnesses.length === 0) return infra("boundary-witnesses-required");
-    return orInfra(
-      makeGateVerdict({ verdict: "BOUNDARY_CHANGE", ...pair, witnesses }),
-      "boundary-witness-budget-exceeded"
-    );
-  }
+  if (pair.baseSolidSpecHash !== pair.headSolidSpecHash)
+    return witnesses.length === 0
+      ? infra("boundary-witnesses-required")
+      : orInfra(
+          makeGateVerdict({ verdict: "BOUNDARY_CHANGE", ...pair, witnesses }),
+          "boundary-witness-budget-exceeded"
+        );
   if (witnesses.length > 0) return infra("unexpected-boundary-witnesses");
-  if (e.counterexample !== undefined) {
-    if (!S.is(WitnessEnvelope)(e.counterexample))
-      return infra("invalid-counterexample");
-    return orInfra(
-      makeGateVerdict({
-        verdict: "IMPL_VIOLATION",
-        ...pair,
-        counterexample: e.counterexample,
-      }),
-      "invalid-counterexample"
-    );
-  }
+  if (e.counterexample !== undefined)
+    return !S.is(WitnessEnvelope)(e.counterexample)
+      ? infra("invalid-counterexample")
+      : orInfra(
+          makeGateVerdict({
+            verdict: "IMPL_VIOLATION",
+            ...pair,
+            counterexample: e.counterexample,
+          }),
+          "invalid-counterexample"
+        );
   if (
     manifest.rung === undefined ||
     !satisfiesRung(manifest.rung, e.requiredRung)

@@ -7,46 +7,57 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
 import {
-  Sha256Digest,
-  WellFormedString,
-  WellFormedText,
+  Nat,
+  Pos,
+  Sha256Digest as H,
+  WellFormedString as NE,
+  WellFormedText as Txt,
+  decodeStrict,
+  kit,
+  parseJson,
   sha256Digest,
 } from "./text.ts";
-const Nat = S.Int.check(S.isGreaterThanOrEqualTo(0));
-export const TranscriptEventSource = S.Literals([
+
+const {
+  Struct: St,
+  Array: A,
+  makeFilter: F,
+  Union: U,
+  Literals: Lit,
+  optionalKey: Opt,
+  Literal: L,
+  NullOr: Null,
+} = S;
+export const TranscriptEventSource = Lit([
   "untrusted-ai",
   "kernel-verified",
   "human-acknowledged",
 ]);
 export type TranscriptEventSource = typeof TranscriptEventSource.Type;
-export const TranscriptHumanVerdict = S.Literals(["intended", "regression"]);
+export const TranscriptHumanVerdict = Lit(["intended", "regression"]);
 export type TranscriptHumanVerdict = typeof TranscriptHumanVerdict.Type;
-export const TranscriptClaimStatus = S.Literals([
+export const TranscriptClaimStatus = Lit([
   "unverified",
   "inconclusive",
   "proven",
   "refuted",
 ]);
 export type TranscriptClaimStatus = typeof TranscriptClaimStatus.Type;
-const witnessFields = {
-  claimHash: WellFormedString,
-  input: WellFormedText,
-  beforeOutcome: WellFormedText,
-  afterOutcome: WellFormedText,
+const wf = {
+  claimHash: NE,
+  input: Txt,
+  beforeOutcome: Txt,
+  afterOutcome: Txt,
   verdict: TranscriptHumanVerdict,
 };
-const TranscriptWitnessRecord = S.Struct(witnessFields);
-type TranscriptWitnessRecord = typeof TranscriptWitnessRecord.Type;
-export const TranscriptEvent = S.Struct({
-  ...witnessFields,
+export const TranscriptEvent = St({
+  ...wf,
   source: TranscriptEventSource,
   status: TranscriptClaimStatus,
 });
 export type TranscriptEvent = typeof TranscriptEvent.Type;
-export const stripUntrusted = (
-  events: ReadonlyArray<TranscriptEvent>
-): ReadonlyArray<TranscriptEvent> =>
-  Arr.filter(events, (e) => e.source !== "untrusted-ai");
+export const stripUntrusted = (es: ReadonlyArray<TranscriptEvent>) =>
+  Arr.filter(es, (e) => e.source !== "untrusted-ai");
 export const projectStatus: {
   (
     claimHash: string
@@ -58,44 +69,37 @@ export const projectStatus: {
 } = dual(
   2,
   (
-    events: ReadonlyArray<TranscriptEvent>,
+    es: ReadonlyArray<TranscriptEvent>,
     claimHash: string
   ): TranscriptClaimStatus =>
     Arr.reduce<TranscriptEvent, TranscriptClaimStatus>(
-      stripUntrusted(events),
+      stripUntrusted(es),
       "unverified",
-      (status, e) =>
+      (s, e) =>
         e.source === "kernel-verified" && e.claimHash === claimHash
           ? e.status
-          : status
+          : s
     )
 );
-const toWitnessRecord = (e: TranscriptEvent): TranscriptWitnessRecord => ({
-  claimHash: e.claimHash,
-  input: e.input,
-  beforeOutcome: e.beforeOutcome,
-  afterOutcome: e.afterOutcome,
-  verdict: e.verdict,
-});
-export const acknowledgedWitnesses = (
-  events: ReadonlyArray<TranscriptEvent>
-): ReadonlyArray<TranscriptWitnessRecord> =>
+export const acknowledgedWitnesses = (es: ReadonlyArray<TranscriptEvent>) =>
   Arr.map(
-    Arr.filter(
-      stripUntrusted(events),
-      (e) => e.source === "human-acknowledged"
-    ),
-    toWitnessRecord
+    Arr.filter(stripUntrusted(es), (e) => e.source === "human-acknowledged"),
+    ({ claimHash, input, beforeOutcome, afterOutcome, verdict }) => ({
+      claimHash,
+      input,
+      beforeOutcome,
+      afterOutcome,
+      verdict,
+    })
   );
 export const lengthFrame: {
   (rest: string): (s: string) => string;
   (s: string, rest: string): string;
 } = dual(
   2,
-  (s: string, rest: string): string =>
-    `${String(Array.from(s).length)}_${s}${rest}`
+  (s: string, rest: string) => `${String(Array.from(s).length)}_${s}${rest}`
 );
-export const encodeTranscriptEvent = (e: TranscriptEvent): string =>
+export const encodeTranscriptEvent = (e: TranscriptEvent) =>
   Arr.reduceRight(
     [
       e.source,
@@ -107,37 +111,32 @@ export const encodeTranscriptEvent = (e: TranscriptEvent): string =>
       e.verdict,
     ],
     "",
-    (rest, part) => lengthFrame(part, rest)
+    (rest, p) => lengthFrame(p, rest)
   );
-export const TRANSCRIPT_GENESIS: Sha256Digest = sha256Digest(
-  "proofseam:witness-transcript/1"
-);
-const entryDigest = (prevHash: string, payloadHash: string): Sha256Digest =>
-  sha256Digest(lengthFrame(prevHash, payloadHash));
-export const TranscriptChainEntry = S.Struct({
+const GENESIS = sha256Digest("proofseam:witness-transcript/1");
+const entryDigest = (prev: string, payload: string) =>
+  sha256Digest(lengthFrame(prev, payload));
+export const TranscriptChainEntry = St({
   event: TranscriptEvent,
-  prevHash: Sha256Digest,
-  payloadHash: Sha256Digest,
-  entryHash: Sha256Digest,
+  prevHash: H,
+  payloadHash: H,
+  entryHash: H,
 });
 export type TranscriptChainEntry = typeof TranscriptChainEntry.Type;
-export const WitnessTranscript = S.Struct({
-  claimHash: WellFormedString,
-  entries: S.Array(TranscriptChainEntry),
-  headHash: Sha256Digest,
+export const WitnessTranscript = St({
+  claimHash: NE,
+  entries: A(TranscriptChainEntry),
+  headHash: H,
 });
 export type WitnessTranscript = typeof WitnessTranscript.Type;
-export const decodeWitnessTranscript = (input: unknown) =>
-  S.decodeUnknownResult(WitnessTranscript)(input, {
-    onExcessProperty: "error",
-  });
+export const decodeWitnessTranscript = decodeStrict(WitnessTranscript);
 export const sealWitnessTranscript = (seal: {
   readonly claimHash: string;
   readonly events: ReadonlyArray<TranscriptEvent>;
-  readonly genesis?: Sha256Digest;
+  readonly genesis?: H;
 }): WitnessTranscript => {
   const entries: Array<TranscriptChainEntry> = [];
-  let prevHash = seal.genesis ?? TRANSCRIPT_GENESIS;
+  let prevHash = seal.genesis ?? GENESIS;
   for (const event of seal.events) {
     const payloadHash = sha256Digest(encodeTranscriptEvent(event));
     const entryHash = entryDigest(prevHash, payloadHash);
@@ -156,18 +155,13 @@ const CHECKS = [
   "kernel-proven",
 ] as const;
 type CheckId = (typeof CHECKS)[number];
-type CheckResult = { check: CheckId; passed: boolean; reason: string };
-const TranscriptRefusal = S.Struct({
-  check: S.Literals(CHECKS),
-  reason: S.String,
-});
-export const TranscriptVerdict = S.Struct({
+export const TranscriptVerdict = St({
   accepted: S.Boolean,
   status: TranscriptClaimStatus,
   validPrefix: Nat,
-  refusals: S.Array(TranscriptRefusal),
+  refusals: A(St({ check: Lit(CHECKS), reason: S.String })),
 }).check(
-  S.makeFilter((v) =>
+  F((v) =>
     v.accepted === (v.refusals.length === 0) &&
     (!v.accepted || v.status === "proven")
       ? undefined
@@ -175,21 +169,14 @@ export const TranscriptVerdict = S.Struct({
   )
 );
 export type TranscriptVerdict = typeof TranscriptVerdict.Type;
-const badIndices = (
-  entries: ReadonlyArray<TranscriptChainEntry>,
-  ok: (e: TranscriptChainEntry, i: number) => boolean
-): ReadonlyArray<number> =>
-  Arr.flatMap(entries, (e, i) => (ok(e, i) ? [] : [i]));
-const indexFailure = (
+const idxFail = (
   label: string,
-  bad: ReadonlyArray<number>
-): string | undefined =>
-  bad.length === 0
-    ? undefined
-    : `${label} at ${Arr.join(
-        Arr.map(bad, (i) => `${i}`),
-        ","
-      )}`;
+  es: ReadonlyArray<TranscriptChainEntry>,
+  ok: (e: TranscriptChainEntry, i: number) => boolean
+) => {
+  const bad = Arr.flatMap(es, (e, i) => (ok(e, i) ? [] : [`${i}`]));
+  return bad.length === 0 ? undefined : `${label} at ${Arr.join(bad, ",")}`;
+};
 const payloadOk = (e: TranscriptChainEntry) =>
   e.payloadHash === sha256Digest(encodeTranscriptEvent(e.event));
 const entryOk = (e: TranscriptChainEntry) =>
@@ -198,7 +185,10 @@ const linkOk =
   (entries: ReadonlyArray<TranscriptChainEntry>) =>
   (e: TranscriptChainEntry, i: number) =>
     i === 0 ? true : e.prevHash === entries[i - 1]?.entryHash;
-const failures = {
+const failures: Record<
+  CheckId,
+  (t: WitnessTranscript, genesis: H) => string | undefined
+> = {
   "non-empty": (t) =>
     t.entries.length > 0 ? undefined : "empty transcript chain",
   "genesis-link": (t, genesis) => {
@@ -208,11 +198,10 @@ const failures = {
       : "first entry does not link to genesis";
   },
   "payload-integrity": (t) =>
-    indexFailure("payload hash mismatch", badIndices(t.entries, payloadOk)),
-  "entry-integrity": (t) =>
-    indexFailure("entry hash mismatch", badIndices(t.entries, entryOk)),
+    idxFail("payload hash mismatch", t.entries, payloadOk),
+  "entry-integrity": (t) => idxFail("entry hash mismatch", t.entries, entryOk),
   "chain-continuity": (t) =>
-    indexFailure("broken link", badIndices(t.entries, linkOk(t.entries))),
+    idxFail("broken link", t.entries, linkOk(t.entries)),
   "head-anchor": (t, genesis) =>
     t.headHash === (t.entries.at(-1)?.entryHash ?? genesis)
       ? undefined
@@ -225,76 +214,29 @@ const failures = {
     );
     return status === "proven" ? undefined : `trusted status ${status}`;
   },
-} satisfies Record<
-  CheckId,
-  (t: WitnessTranscript, genesis: Sha256Digest) => string | undefined
->;
-export const evaluateTranscriptChecks: {
-  (
-    genesis?: Sha256Digest
-  ): (transcript: WitnessTranscript) => ReadonlyArray<CheckResult>;
-  (
-    transcript: WitnessTranscript,
-    genesis?: Sha256Digest
-  ): ReadonlyArray<CheckResult>;
-} = dual(
-  (args) =>
-    args.length >= 1 && typeof args[0] !== "string" && args[0] !== undefined,
-  (
-    transcript: WitnessTranscript,
-    genesis: Sha256Digest = TRANSCRIPT_GENESIS
-  ): ReadonlyArray<CheckResult> =>
-    Arr.map(CHECKS, (check) => {
-      const reason = failures[check](transcript, genesis);
-      return reason === undefined
-        ? { check, passed: true, reason: "ok" }
-        : { check, passed: false, reason };
-    })
-);
-export const transcriptValidPrefix: {
-  (
-    genesis?: Sha256Digest
-  ): (entries: ReadonlyArray<TranscriptChainEntry>) => number;
-  (
-    entries: ReadonlyArray<TranscriptChainEntry>,
-    genesis?: Sha256Digest
-  ): number;
-} = dual(
-  (args) =>
-    args.length >= 1 && typeof args[0] !== "string" && args[0] !== undefined,
-  (
-    entries: ReadonlyArray<TranscriptChainEntry>,
-    genesis: Sha256Digest = TRANSCRIPT_GENESIS
-  ): number => {
-    const link = linkOk(entries);
-    let n = 0;
-    for (const e of entries) {
-      const anchored = n === 0 ? e.prevHash === genesis : link(e, n);
-      if (!(anchored && payloadOk(e) && entryOk(e))) break;
-      n += 1;
-    }
-    return n;
+};
+const validPrefix = (es: ReadonlyArray<TranscriptChainEntry>, g: H) => {
+  const link = linkOk(es);
+  let n = 0;
+  for (const e of es) {
+    if (!(
+      (n === 0 ? e.prevHash === g : link(e, n)) &&
+      payloadOk(e) &&
+      entryOk(e)
+    ))
+      break;
+    n += 1;
   }
-);
+  return n;
+};
 export const verifyWitnessTranscript: {
-  (
-    genesis?: Sha256Digest
-  ): (transcript: WitnessTranscript) => TranscriptVerdict;
-  (transcript: WitnessTranscript, genesis?: Sha256Digest): TranscriptVerdict;
+  (genesis?: H): (transcript: WitnessTranscript) => TranscriptVerdict;
+  (transcript: WitnessTranscript, genesis?: H): TranscriptVerdict;
 } = dual(
   (args) =>
     args.length >= 1 && typeof args[0] !== "string" && args[0] !== undefined,
-  (
-    transcript: WitnessTranscript,
-    genesis: Sha256Digest = TRANSCRIPT_GENESIS
-  ): TranscriptVerdict => {
-    const refusals = Arr.map(
-      Arr.filter(
-        evaluateTranscriptChecks(transcript, genesis),
-        (c) => !c.passed
-      ),
-      (c) => ({ check: c.check, reason: c.reason })
-    );
+  (t: WitnessTranscript, g: H = GENESIS): TranscriptVerdict => {
+    const refusals = kit.refusals(CHECKS, (c) => failures[c](t, g));
     const intact = !Arr.some(
       refusals,
       (r) => r.check !== "kernel-proven" && r.check !== "non-empty"
@@ -303,51 +245,43 @@ export const verifyWitnessTranscript: {
       accepted: refusals.length === 0,
       status: intact
         ? projectStatus(
-            Arr.map(transcript.entries, (e) => e.event),
-            transcript.claimHash
+            Arr.map(t.entries, (e) => e.event),
+            t.claimHash
           )
         : "unverified",
-      validPrefix: transcriptValidPrefix(transcript.entries, genesis),
+      validPrefix: validPrefix(t.entries, g),
       refusals,
     };
   }
 );
-const Pos = S.Int.check(S.isGreaterThanOrEqualTo(1));
-const NonNegativeFinite = S.Finite.check(S.isGreaterThanOrEqualTo(0));
 export const TRACE_DIFF_SCHEMA_VERSION = "proofseam.trace-diff.v1";
 export const TRACE_SEAMS_SCHEMA_VERSION = "proofseam.trace-seams.v1";
-export const TraceStep = S.Struct({
+export const TRACE_VECTOR_SCHEMA_VERSION = "proofseam.trace-diff-vector.v1";
+export const TraceStep = St({
   tick: Nat,
   state: S.Record(S.String, S.Unknown),
-  actions: S.optionalKey(S.Unknown),
-  events: S.optionalKey(S.Array(S.Unknown)),
+  actions: Opt(S.Unknown),
+  events: Opt(A(S.Unknown)),
 });
 export type TraceStep = typeof TraceStep.Type;
-export const TracePrecision = S.Literals(["f64", "f32"]);
+export const TracePrecision = Lit(["f64", "f32"]);
 export type TracePrecision = typeof TracePrecision.Type;
-const exactFields = { mode: S.Literal("exact") };
-const ulpFields = {
-  mode: S.Literal("ulp"),
-  maxUlps: Nat,
-  precision: S.optionalKey(TracePrecision),
+const exactF = { mode: L("exact") };
+const ulpF = { mode: L("ulp"), maxUlps: Nat, precision: Opt(TracePrecision) };
+const absF = {
+  mode: L("abs"),
+  epsilon: S.Finite.check(S.isGreaterThanOrEqualTo(0)),
 };
-const absFields = { mode: S.Literal("abs"), epsilon: NonNegativeFinite };
-export const TraceFieldTolerance = S.Union([
-  S.Struct(exactFields),
-  S.Struct(ulpFields),
-  S.Struct(absFields),
-]);
+export const TraceFieldTolerance = U([St(exactF), St(ulpF), St(absF)]);
 export type TraceFieldTolerance = typeof TraceFieldTolerance.Type;
-const overrides = {
-  fieldTolerances: S.optionalKey(S.Record(S.String, TraceFieldTolerance)),
-};
-export const TraceTolerance = S.Union([
-  S.Struct({ ...exactFields, ...overrides }),
-  S.Struct({ ...ulpFields, ...overrides }),
-  S.Struct({ ...absFields, ...overrides }),
+const ov = { fieldTolerances: Opt(S.Record(S.String, TraceFieldTolerance)) };
+export const TraceTolerance = U([
+  St({ ...exactF, ...ov }),
+  St({ ...ulpF, ...ov }),
+  St({ ...absF, ...ov }),
 ]);
 export type TraceTolerance = typeof TraceTolerance.Type;
-export const TraceDivergencePhase = S.Literals([
+export const TraceDivergencePhase = Lit([
   "actions",
   "state",
   "events",
@@ -356,68 +290,66 @@ export const TraceDivergencePhase = S.Literals([
   "schema",
 ]);
 export type TraceDivergencePhase = typeof TraceDivergencePhase.Type;
-export const TraceDivergence = S.Struct({
+export const TraceDivergence = St({
   tick: Nat,
   phase: TraceDivergencePhase,
   fieldPath: S.String,
-  refValue: S.optionalKey(S.Unknown),
-  portValue: S.optionalKey(S.Unknown),
-  ulpDelta: S.optionalKey(S.Number),
-  absDelta: S.optionalKey(S.Number),
+  refValue: Opt(S.Unknown),
+  portValue: Opt(S.Unknown),
+  ulpDelta: Opt(S.Number),
+  absDelta: Opt(S.Number),
   minimalPrefixLength: Pos,
   message: S.String,
 });
 export type TraceDivergence = typeof TraceDivergence.Type;
-export const TraceDiffVerdict = S.Literals([
+export const TraceDiffVerdict = Lit([
   "equivalent",
   "diverged",
   "incomplete",
   "VACUOUS_CHECK",
 ]);
 export type TraceDiffVerdict = typeof TraceDiffVerdict.Type;
-export const TraceDiffReceipt = S.Struct({
-  schemaVersion: S.Literal(TRACE_DIFF_SCHEMA_VERSION),
-  seamId: WellFormedString,
-  referenceEntrypoint: WellFormedString,
-  referenceDigest: Sha256Digest,
-  portEntrypoint: WellFormedString,
-  portDigest: Sha256Digest,
-  seed: S.optionalKey(S.Union([S.Finite, S.String])),
+export const TraceDiffReceipt = St({
+  schemaVersion: L(TRACE_DIFF_SCHEMA_VERSION),
+  seamId: NE,
+  referenceEntrypoint: NE,
+  referenceDigest: H,
+  portEntrypoint: NE,
+  portDigest: H,
+  seed: Opt(U([S.Finite, S.String])),
   ticksChecked: Nat,
   expectedMinTicks: Pos,
   tolerance: TraceTolerance,
   verdict: TraceDiffVerdict,
-  firstDivergence: S.NullOr(TraceDivergence),
-  minimalPrefix: S.Array(TraceStep),
-  receiptDigest: Sha256Digest,
+  firstDivergence: Null(TraceDivergence),
+  minimalPrefix: A(TraceStep),
+  receiptDigest: H,
 });
 export type TraceDiffReceipt = typeof TraceDiffReceipt.Type;
 export type TraceDiffReceiptBody = Omit<TraceDiffReceipt, "receiptDigest">;
-export const TRACE_VECTOR_SCHEMA_VERSION = "proofseam.trace-diff-vector.v1";
-export const TraceFailingVector = S.Struct({
-  schemaVersion: S.Literal(TRACE_VECTOR_SCHEMA_VERSION),
-  seamId: WellFormedString,
-  receiptDigest: Sha256Digest,
+export const TraceFailingVector = St({
+  schemaVersion: L(TRACE_VECTOR_SCHEMA_VERSION),
+  seamId: NE,
+  receiptDigest: H,
   tolerance: TraceTolerance,
   divergence: TraceDivergence,
-  referenceSteps: S.Array(TraceStep),
-  portSteps: S.Array(TraceStep),
+  referenceSteps: A(TraceStep),
+  portSteps: A(TraceStep),
 });
 export type TraceFailingVector = typeof TraceFailingVector.Type;
-export const TraceSeamRequirement = S.Struct({
-  seamId: WellFormedString,
-  referenceEntrypoint: WellFormedString,
-  portEntrypoint: WellFormedString,
+export const TraceSeamRequirement = St({
+  seamId: NE,
+  referenceEntrypoint: NE,
+  portEntrypoint: NE,
   minTicks: Pos,
   tolerance: TraceTolerance,
 });
 export type TraceSeamRequirement = typeof TraceSeamRequirement.Type;
-export const TraceSeamManifest = S.Struct({
-  schemaVersion: S.Literal(TRACE_SEAMS_SCHEMA_VERSION),
-  seams: S.Array(TraceSeamRequirement),
+const TraceSeamManifest = St({
+  schemaVersion: L(TRACE_SEAMS_SCHEMA_VERSION),
+  seams: A(TraceSeamRequirement),
 });
-export type TraceSeamManifest = typeof TraceSeamManifest.Type;
-export const TraceSeamRefusalReason = S.Literals([
+export const TraceSeamRefusalReason = Lit([
   "empty-manifest",
   "duplicate-seam",
   "missing-receipt",
@@ -433,68 +365,68 @@ export const TraceSeamRefusalReason = S.Literals([
   "tolerance-weakened",
 ]);
 export type TraceSeamRefusalReason = typeof TraceSeamRefusalReason.Type;
-export const TraceSeamRefusal = S.Struct({
-  seamId: WellFormedString,
+export const TraceSeamRefusal = St({
+  seamId: NE,
   reason: TraceSeamRefusalReason,
   message: S.String,
 });
 export type TraceSeamRefusal = typeof TraceSeamRefusal.Type;
-export const TraceSeamAuditReport = S.Struct({
-  schemaVersion: S.Literal(TRACE_SEAMS_SCHEMA_VERSION),
+export const TraceSeamAuditReport = St({
+  schemaVersion: L(TRACE_SEAMS_SCHEMA_VERSION),
   ok: S.Boolean,
   seamsChecked: Nat,
-  passedSeams: S.Array(WellFormedString),
-  refusals: S.Array(TraceSeamRefusal),
+  passedSeams: A(NE),
+  refusals: A(TraceSeamRefusal),
 });
 export type TraceSeamAuditReport = typeof TraceSeamAuditReport.Type;
-const POS_INF_BITS = "7ff0000000000000";
-const NEG_INF_BITS = "fff0000000000000";
-const NAN_BITS = "7ff8000000000000";
-const NEG_ZERO_BITS = "8000000000000000";
-const floatTag = (n: number): string | undefined => {
+const floatTag = (n: number) => {
   if (Number.isNaN(n)) return "NaN";
   if (!Number.isFinite(n)) return n > 0 ? "Infinity" : "-Infinity";
   return Object.is(n, -0) ? "-0" : undefined;
 };
-const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
+const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
-const sortedKeys = (o: Record<string, unknown>): ReadonlyArray<string> =>
-  Arr.sort(Rec.keys(o), Order.String);
-const jsonString = S.encodeSync(S.fromJsonString(S.String));
-const encodeValue = (v: unknown): string => {
+const js = S.encodeSync(S.fromJsonString(S.String));
+export const encodeTraceJson = (v: unknown): string => {
   if (v === undefined) return '{"$undefined":true}';
   if (v === null) return "null";
-  if (typeof v === "boolean") return v ? "true" : "false";
+  if (typeof v === "boolean") return String(v);
   if (typeof v === "number") {
     const tag = floatTag(v);
     return tag === undefined ? String(v) : `{"$f64":"${tag}"}`;
   }
-  if (typeof v === "string") return jsonString(v);
+  if (typeof v === "string") return js(v);
   if (typeof v === "bigint") return `{"$bigint":"${v.toString()}"}`;
   if (Arr.isArray(v))
     return `[${Arr.join(
-      Arr.map(v, (x: unknown) => encodeValue(x)),
+      Arr.map(v, (x: unknown) => encodeTraceJson(x)),
       ","
     )}]`;
-  if (isPlainRecord(v)) {
-    const parts = Arr.flatMap(sortedKeys(v), (k) => {
-      const x = v[k];
-      return x === undefined ? [] : [`${jsonString(k)}:${encodeValue(x)}`];
-    });
-    return `{${Arr.join(parts, ",")}}`;
+  if (isRec(v)) {
+    const keys: ReadonlyArray<string> = Arr.sort(Rec.keys(v), Order.String);
+    return `{${Arr.join(
+      Arr.flatMap(keys, (k) =>
+        v[k] === undefined ? [] : [`${js(k)}:${encodeTraceJson(v[k])}`]
+      ),
+      ","
+    )}}`;
   }
-  return `{"$unsupported":${jsonString(typeof v)}}`;
+  return `{"$unsupported":${js(typeof v)}}`;
 };
-export const encodeTraceJson = (value: unknown): string => encodeValue(value);
-const HEX64 = /^[0-9a-f]{16}$/u;
-const HEX32 = /^[0-9a-f]{8}$/u;
-const DECIMAL = /^-?(?:0|[1-9]\d*)$/u;
-const NAMED_BITS = {
-  NaN: NAN_BITS,
-  Infinity: POS_INF_BITS,
-  "-Infinity": NEG_INF_BITS,
-  "-0": NEG_ZERO_BITS,
-} as const;
+const namedBit = (raw: string): string | undefined => {
+  switch (raw) {
+    case "NaN":
+      return "7ff8000000000000";
+    case "Infinity":
+      return "7ff0000000000000";
+    case "-Infinity":
+      return "fff0000000000000";
+    case "-0":
+      return "8000000000000000";
+    default:
+      return undefined;
+  }
+};
 const bitsToFloat = (hex: string, wide: boolean): number => {
   const view = new DataView(new ArrayBuffer(8));
   if (wide) {
@@ -511,37 +443,35 @@ const reviveTag = (o: Record<string, unknown>): Option.Option<unknown> => {
   const raw = o[tag];
   if (tag === "$undefined" && raw === true) return Option.some(undefined);
   if (typeof raw !== "string") return Option.none();
-  if (tag === "$bigint" && DECIMAL.test(raw)) return Option.some(BigInt(raw));
-  const named = Arr.findFirst(Rec.toEntries(NAMED_BITS), ([k]) => k === raw);
-  if (tag === "$f64" && Option.isSome(named))
-    return Option.some(bitsToFloat(named.value[1], true));
-  if (tag === "$f64" && HEX64.test(raw))
+  if (tag === "$bigint" && /^-?(?:0|[1-9]\d*)$/u.test(raw))
+    return Option.some(BigInt(raw));
+  const named = tag === "$f64" ? namedBit(raw) : undefined;
+  if (named !== undefined) return Option.some(bitsToFloat(named, true));
+  if (tag === "$f64" && /^[0-9a-f]{16}$/u.test(raw))
     return Option.some(bitsToFloat(raw, true));
-  if (tag === "$f32" && HEX32.test(raw))
+  if (tag === "$f32" && /^[0-9a-f]{8}$/u.test(raw))
     return Option.some(bitsToFloat(raw, false));
   return Option.none();
 };
-export const reviveTraceValue = (v: unknown): unknown => {
-  if (Arr.isArray(v)) return Arr.map(v, (x: unknown) => reviveTraceValue(x));
-  if (!isPlainRecord(v)) return v;
+const revive = (v: unknown): unknown => {
+  if (Arr.isArray(v)) return Arr.map(v, (x: unknown) => revive(x));
+  if (!isRec(v)) return v;
   const tagged = reviveTag(v);
-  if (Option.isSome(tagged)) return tagged.value;
-  return Rec.fromEntries(
-    Arr.map(Rec.keys(v), (k) => [k, reviveTraceValue(v[k])] as const)
-  );
+  return Option.isSome(tagged)
+    ? tagged.value
+    : Rec.fromEntries(Arr.map(Rec.keys(v), (k) => [k, revive(v[k])] as const));
 };
-const parseJson = S.decodeUnknownResult(S.fromJsonString(S.Unknown));
 export const decodeTraceJson = (text: string): Result.Result<unknown, string> =>
   Result.mapBoth(parseJson(text), {
     onFailure: (e) => e.message,
-    onSuccess: reviveTraceValue,
+    onSuccess: revive,
   });
 export const computeTraceDiffReceiptDigest = (
-  receipt: TraceDiffReceiptBody | TraceDiffReceipt
-): Sha256Digest => {
+  r: TraceDiffReceiptBody | TraceDiffReceipt
+): H => {
   const { receiptDigest: _ignored, ...body } = {
     receiptDigest: undefined,
-    ...receipt,
+    ...r,
   };
   return sha256Digest(encodeTraceJson(["proofseam:trace-diff/1", body]));
 };
@@ -555,34 +485,45 @@ export const traceDiffReceiptProblems = (
   r: TraceDiffReceipt
 ): ReadonlyArray<string> => {
   const d = r.firstDivergence;
-  const problems: Array<string> = [];
-  if (r.verdict === "equivalent" && d !== null)
-    problems.push("equivalent receipt carries a divergence");
-  if (r.verdict === "VACUOUS_CHECK" && d !== null)
-    problems.push("VACUOUS_CHECK receipt carries a divergence");
-  if (r.verdict === "equivalent" && r.ticksChecked < r.expectedMinTicks)
-    problems.push("equivalent receipt checked fewer ticks than required");
-  if (r.verdict === "diverged" && (d === null || d.phase === "length"))
-    problems.push("diverged receipt lacks a content divergence");
-  if (r.verdict === "incomplete" && d !== null && d.phase !== "length")
-    problems.push("incomplete receipt carries a content divergence");
-  if (
+  const out: Array<string> = [];
+  const add = (bad: boolean, msg: string) => {
+    if (bad) out.push(msg);
+  };
+  add(
+    r.verdict === "equivalent" && d !== null,
+    "equivalent receipt carries a divergence"
+  );
+  add(
+    r.verdict === "VACUOUS_CHECK" && d !== null,
+    "VACUOUS_CHECK receipt carries a divergence"
+  );
+  add(
+    r.verdict === "equivalent" && r.ticksChecked < r.expectedMinTicks,
+    "equivalent receipt checked fewer ticks than required"
+  );
+  add(
+    r.verdict === "diverged" && (d === null || d.phase === "length"),
+    "diverged receipt lacks a content divergence"
+  );
+  add(
+    r.verdict === "incomplete" && d !== null && d.phase !== "length",
+    "incomplete receipt carries a content divergence"
+  );
+  add(
     r.verdict === "incomplete" &&
-    d === null &&
-    r.ticksChecked >= r.expectedMinTicks
-  )
-    problems.push("incomplete receipt met its tick floor");
-  if (d === null && r.minimalPrefix.length > 0)
-    problems.push("minimal prefix without a divergence");
-  if (d !== null && r.minimalPrefix.length > d.minimalPrefixLength)
-    problems.push("minimal prefix exceeds its declared length");
-  return problems;
+      d === null &&
+      r.ticksChecked >= r.expectedMinTicks,
+    "incomplete receipt met its tick floor"
+  );
+  add(
+    d === null && r.minimalPrefix.length > 0,
+    "minimal prefix without a divergence"
+  );
+  add(
+    d !== null && r.minimalPrefix.length > d.minimalPrefixLength,
+    "minimal prefix exceeds its declared length"
+  );
+  return out;
 };
-export const decodeTraceDiffReceipt = (input: unknown) =>
-  S.decodeUnknownResult(TraceDiffReceipt)(input, {
-    onExcessProperty: "error",
-  });
-export const decodeTraceSeamManifest = (input: unknown) =>
-  S.decodeUnknownResult(TraceSeamManifest)(input, {
-    onExcessProperty: "error",
-  });
+export const decodeTraceDiffReceipt = decodeStrict(TraceDiffReceipt);
+export const decodeTraceSeamManifest = decodeStrict(TraceSeamManifest);

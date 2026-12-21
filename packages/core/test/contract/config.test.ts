@@ -5,6 +5,8 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import { must } from "./helpers.ts";
+
 const dec = C.decodeProofseamConfig;
 const enc = S.encodeSync(C.ProofseamConfigJson);
 const ok = (raw: string) => Result.isSuccess(dec(raw));
@@ -18,14 +20,12 @@ describe("proofseam.json config", () => {
       mode: "advisory",
     });
     const full = `{"version":1,"mode":"gate","witness":{"specRoots":["Spec","Core.Model"],"baseline":".proofseam/baseline.json","immutability":true,"theorems":["Spec.t1"]},"realize":{"crates":[{"path":"."},{"path":"rust/core","trimWorkspace":true,"excludeCfgTest":true,"maxFileBytes":${String(C.MAX_CRATE_FILE_BYTES)}}]}}`;
-    const got = dec(full);
-    assert.isTrue(Result.isSuccess(got));
-    if (Result.isSuccess(got)) assert.strictEqual(enc(got.success), full);
+    assert.strictEqual(enc(must(dec(full))), full);
   });
 
   it("rejects invalid versions, modes, unknown keys, and escaping paths", () => {
     const bad = Str.split("|")(
-      '{}|{"version":2}|{"version":1,"mode":"strict"}|{"version":1,"extra":true}|{"version":1,"witness":{"specroots":["X"]}}|{"version":1,"realize":{}}|not json'
+      '{}|{"version":2}|{"version":1,"mode":"strict"}|{"version":1,"extra":true}|{"version":1,"witness":{"specroots":["X"]}}|{"version":1,"realize":{}}|not json|{"version":1,"witness":{"baseline":"../outside.json"}}'
     );
     const paths = Str.split("|")(`..|../x|a/../../b|/abs|C:/x|a\\b|\0|\uD800`);
     assert.isTrue(
@@ -34,7 +34,6 @@ describe("proofseam.json config", () => {
         Arr.every([".", "rust", "rust/core", "a/./b", "..a/b"], (path) =>
           ok(crate({ path }))
         ) &&
-        !ok('{"version":1,"witness":{"baseline":"../outside.json"}}') &&
         !ok(crate({ path: "a", maxFileBytes: 0 })) &&
         !ok(crate({ path: "a", maxFileBytes: C.MAX_CRATE_FILE_BYTES + 1 })) &&
         ok(crate({ path: "a", maxFileBytes: 1 }))

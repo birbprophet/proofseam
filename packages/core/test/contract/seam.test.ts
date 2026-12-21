@@ -34,6 +34,17 @@ const trace = (k: number) =>
       events: Arr.map(Arr.range(1, k), (i) => ({ dec: i })),
     })
   );
+const reason = (v: C.GateVerdict) =>
+  v.verdict === "INFRA_ERROR" ? v.reason : v.verdict;
+const gateAt = (p: Partial<C.GateEvidence>) =>
+  reason(
+    C.decideGate({
+      baseSolidSpecHash: solid,
+      requiredRung: "Differential",
+      manifest: kernel,
+      ...p,
+    })
+  );
 
 describe("Assurance rungs and gate verdicts", () => {
   it("orders rungs and seals only up to the evidence ceiling", () => {
@@ -107,10 +118,12 @@ describe("Assurance rungs and gate verdicts", () => {
       manifest: kernel,
       infraError: "sandbox-timeout",
     });
-    const vacuous = C.makeGateVerdict({
-      verdict: "VACUOUS_CHECK",
-      reason: "negative control passed",
-    });
+    const vacuous = must(
+      C.makeGateVerdict({
+        verdict: "VACUOUS_CHECK",
+        reason: "negative control passed",
+      })
+    );
     assert.deepStrictEqual(
       Arr.map([sealed, infra, violation, boundary], (v) => [
         v.verdict,
@@ -123,40 +136,26 @@ describe("Assurance rungs and gate verdicts", () => {
         ["BOUNDARY_CHANGE", 3],
       ]
     );
-    assert.isTrue(
-      Result.isSuccess(vacuous) &&
-        vacuous.success.verdict === "VACUOUS_CHECK" &&
-        C.gateExitCode(vacuous.success) === 2
+    assert.deepStrictEqual(
+      [
+        gateAt({ infraError: "" }),
+        gateAt({ baseSolidSpecHash: "bad" }),
+        gateAt({ counterexample: { ...cex, witnessDigest: h("wrong") } }),
+        gateAt({ baseSolidSpecHash: h("old"), boundaryWitnesses: [] }),
+      ],
+      [
+        "unspecified-infra-error",
+        "invalid-gate-request",
+        "invalid-counterexample",
+        "boundary-witnesses-required",
+      ]
     );
     assert.isTrue(
-      boundary.verdict === "BOUNDARY_CHANGE" &&
+      vacuous.verdict === "VACUOUS_CHECK" &&
+        C.gateExitCode(vacuous) === 2 &&
+        boundary.verdict === "BOUNDARY_CHANGE" &&
         boundary.witnesses.length === 3 &&
-        Arr.every([sealed, infra, violation, boundary], S.is(C.GateVerdict))
-    );
-    const reason = (v: C.GateVerdict) =>
-      v.verdict === "INFRA_ERROR" ? v.reason : v.verdict;
-    const at = (p: Partial<C.GateEvidence>) =>
-      reason(
-        C.decideGate({
-          baseSolidSpecHash: solid,
-          requiredRung: "Differential",
-          manifest: kernel,
-          ...p,
-        })
-      );
-    assert.isTrue(
-      at({ infraError: "" }) === "unspecified-infra-error" &&
-        at({ baseSolidSpecHash: "bad" }) === "invalid-gate-request" &&
-        at({ counterexample: { ...cex, witnessDigest: h("wrong") } }) ===
-          "invalid-counterexample" &&
-        reason(
-          C.decideGate({
-            baseSolidSpecHash: h("old"),
-            requiredRung: "Differential",
-            manifest: kernel,
-            boundaryWitnesses: [],
-          })
-        ) === "boundary-witnesses-required" &&
+        Arr.every([sealed, infra, violation, boundary], S.is(C.GateVerdict)) &&
         Result.isFailure(
           C.makeGateVerdict({
             verdict: "PASS_SEALED",
