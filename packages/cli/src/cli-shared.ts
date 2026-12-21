@@ -48,8 +48,9 @@ zero-cache kernel-elaborated transitive closure for every public theorem (or --t
 Exit 0 on a kernel-checked receipt, 1 on usage error, 2 on rejection.`;
 
 export const GATE_USAGE = `proofseam gate anti-theater|transcript|quorum|boundary [INPUT] [--input PATH] [--json]
-proofseam gate stateful-drift [INPUT] [--input PATH] [--json]
+proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
 Stateful drift exits 0 sealed, 2 violation, 3 boundary change, 1 infrastructure error.
+--known-violations pins reproducing violations and fails stale entries with STALE_KNOWN_VIOLATION.
 INPUT is a JSON input file. Use - or omit INPUT to read stdin.
 Gate verdicts and IO/schema errors are structured JSON; usage errors are text on stderr. Exit 0 on acceptance, 1 on usage, IO, or schema error, 2 on gate refusal.
 Trace seam receipts are gated by proofseam trace-audit --manifest PATH [RECEIPT...].`;
@@ -125,6 +126,7 @@ export const GateReport = S.Struct({
   ok: S.Boolean,
   verdict: S.NullOr(S.Unknown),
   error: S.NullOr(GateError),
+  knownViolations: S.optionalKey(S.Array(C.KnownViolationAnnotation)),
 });
 export type GateReport = typeof GateReport.Type;
 
@@ -188,7 +190,7 @@ export const decJson = (input: unknown) => decJsonRaw(input);
 
 const NON_EMPTY_FLAGS = new Set(
   Str.split(" ")(
-    "--cwd --config --project --source --sandbox --spec-hash --input --cache-dir --key --dag --cache-key --receipt --baseline --theorem"
+    "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem"
   )
 );
 const BOOL_FLAGS = new Set(

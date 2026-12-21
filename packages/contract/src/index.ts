@@ -75,3 +75,11 @@ export { QuorumKernelSpec, QuorumVerdict } from "./quorum.ts";
 export { decodeKernelQuorumInput, evalQuorum } from "./quorum.ts";
 export { evaluateKernelQuorum } from "./quorum.ts";
 export { CegisTrajectoryRecord } from "./trajectory.ts";
+export {
+  KNOWN_VIOLATIONS_SCHEMA_VERSION,
+  KnownViolationAnnotation,
+  KnownViolationEntry,
+  KnownViolationsManifest,
+  decodeKnownViolations,
+  decodeKnownViolationsJson,
+} from "./known-violations.ts";

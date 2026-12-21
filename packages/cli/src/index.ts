@@ -2,12 +2,14 @@ import { NodeServices } from "@effect/platform-node";
 import { runFormalCli } from "@milkenjoyer/formal/cli";
 import * as R from "@proofseam/realize/cli";
 import * as W from "@proofseam/witness";
+import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
 import { Argument, CliError, CliOutput, Command, Flag } from "effect/cli";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
@@ -34,6 +36,11 @@ import {
   validateCliTokens,
 } from "./cli-shared.ts";
 import { type CliServices, cliTerminalLayer } from "./cli-shared.ts";
+import {
+  applyTraceDiffKnownViolations,
+  applyWitnessKnownViolations,
+  extractKnownViolationsFlag,
+} from "./known-violations.ts";
 import * as M from "./mcp.ts";
 
 export {
@@ -135,7 +142,7 @@ Commands:
   witness ...                                delegate to proofseam-witness
   verify MODULE [--project DIR] ...          kernel-check a Lean module
   gate anti-theater|transcript|quorum|boundary ...  validate a contract/boundary gate
-  gate stateful-drift [INPUT]                check persisted states or bounded event traces
+  gate stateful-drift [INPUT] [--known-violations FILE]  check persisted states or bounded event traces
   cache key|put|get|verify ...               Merkle content-hash receipt cache
   mcp                                        run MCP JSON-RPC 2.0 diagnostics server on stdio
   help                                       print this help
@@ -249,6 +256,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
       name: Argument.String("gate").pipe(Argument.optional),
       inputArg: Argument.String("input").pipe(Argument.optional),
       inputFlag: Flag.String("input").pipe(Flag.optional),
+      knownViolations: Flag.String("known-violations").pipe(Flag.optional),
       json: Flag.Boolean("json").pipe(Flag.withDefault(false)),
     },
     (cfg) => executeGate(cfg).pipe(E.tap(tapResult(state)))
@@ -398,8 +406,33 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
   if (command === "formal") return E.runPromise(runFormal(rest));
   if (command === "realize")
     return emit(await E.runPromiseExit(R.runCli(rest)), "realize");
-  if (command === "trace-diff" || command === "trace-audit")
-    return emit(await E.runPromiseExit(R.runCli([command, ...rest])), command);
+  if (command === "trace-diff" || command === "trace-audit") {
+    if (command !== "trace-diff")
+      return emit(
+        await E.runPromiseExit(R.runCli([command, ...rest])),
+        command
+      );
+    const extracted = extractKnownViolationsFlag(rest);
+    if (Result.isFailure(extracted)) {
+      process.stderr.write(`trace-diff: ${extracted.failure}\n`);
+      return 1;
+    }
+    const exit = await E.runPromiseExit(
+      R.runCli([command, ...extracted.success.args])
+    );
+    if (Exit.isFailure(exit)) return emit(exit, command);
+    if (extracted.success.file === undefined) return emit(exit, command);
+    const applied = applyTraceDiffKnownViolations({
+      result: exit.value,
+      file: extracted.success.file,
+      args: extracted.success.args,
+    });
+    if (Result.isFailure(applied)) {
+      process.stderr.write(`trace-diff: ${applied.failure.message}\n`);
+      return 1;
+    }
+    return emit(Exit.succeed(applied.success), command);
+  }
   if (command === "witness") {
     const code = rest[1] ?? "";
     if (
@@ -417,7 +450,25 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
         "witness"
       );
     }
-    return emit(await E.runPromiseExit(W.runCli(rest)), "witness");
+    const extracted = extractKnownViolationsFlag(rest);
+    if (Result.isFailure(extracted)) {
+      process.stderr.write(`witness: ${extracted.failure}\n`);
+      return 1;
+    }
+    const exit = await E.runPromiseExit(W.runCli(extracted.success.args));
+    if (Exit.isFailure(exit)) return emit(exit, "witness");
+    const applied = applyWitnessKnownViolations({
+      result: exit.value,
+      json: A.contains(extracted.success.args, "--json"),
+      ...(extracted.success.file === undefined
+        ? {}
+        : { file: extracted.success.file }),
+    });
+    if (Result.isFailure(applied)) {
+      process.stderr.write(`witness: ${applied.failure.message}\n`);
+      return 1;
+    }
+    return emit(Exit.succeed(applied.success), "witness");
   }
   if (command === "mcp" && rest.length === 0) return M.runMcpServer();
   return emit(
