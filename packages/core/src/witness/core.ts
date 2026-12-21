@@ -302,6 +302,7 @@ export const WitnessReport = S.Struct({
   durationMs: S.Number,
   findings: S.Array(DeclFinding),
   unmentionedSymbols: sa,
+  assurance: S.optionalKey(C.AssuranceManifest),
 });
 export type WitnessReport = typeof WitnessReport.Type;
 

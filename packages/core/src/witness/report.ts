@@ -1,6 +1,9 @@
 import * as A from "effect/Array";
+import * as Match from "effect/Match";
+import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import * as C from "../contract/index.ts";
 import {
   type DeclFinding,
   type DriftKind,
@@ -8,6 +11,253 @@ import {
   type WitnessReport,
 } from "./core.ts";
 import { renderSpecDriftRepro, type WitnessReproSnippet } from "./repro.ts";
+
+const cl = (v: string) => rpl(/[|`\r\n]+/g, " ")(v);
+
+export const ASSURANCE_LEDGER_BUCKETS = [
+  "proven",
+  "tested",
+  "trusted",
+  "not-applicable",
+] as const;
+export const AssuranceLedgerBucket = S.Literals(ASSURANCE_LEDGER_BUCKETS);
+export type AssuranceLedgerBucket = typeof AssuranceLedgerBucket.Type;
+
+export const AssuranceLedgerRow = S.Struct({
+  bucket: AssuranceLedgerBucket,
+  label: S.String,
+  count: S.Int.check(S.isGreaterThanOrEqualTo(0)),
+  summary: S.String,
+  items: S.Array(S.String),
+});
+export type AssuranceLedgerRow = typeof AssuranceLedgerRow.Type;
+
+const canonicalBucketOrder = (rows: ReadonlyArray<AssuranceLedgerRow>) =>
+  rows.length === ASSURANCE_LEDGER_BUCKETS.length &&
+  A.every(rows, (row, i) => row.bucket === ASSURANCE_LEDGER_BUCKETS[i]);
+
+const AssuranceRung = S.Literals(C.ASSURANCE_RUNGS);
+type AssuranceRung = typeof AssuranceRung.Type;
+
+export const AssuranceLedger = S.Struct({
+  status: C.AssuranceStatus,
+  sealed: S.Boolean,
+  rung: S.optionalKey(AssuranceRung),
+  rows: S.Array(AssuranceLedgerRow).check(
+    S.isMinLength(ASSURANCE_LEDGER_BUCKETS.length),
+    S.isMaxLength(ASSURANCE_LEDGER_BUCKETS.length),
+    S.makeFilter((rows) =>
+      canonicalBucketOrder(rows)
+        ? undefined
+        : "ledger rows must cover all 4 buckets in canonical order"
+    )
+  ),
+});
+export type AssuranceLedger = typeof AssuranceLedger.Type;
+
+export interface AssuranceLedgerInput {
+  readonly report?: WitnessReport | undefined;
+  readonly assurance?: C.AssuranceManifest | undefined;
+  readonly assumptions?: C.AssumptionsLedger | undefined;
+  readonly status?: C.AssuranceStatus | undefined;
+  readonly notApplicable?: ReadonlyArray<string> | undefined;
+}
+
+const bucketLabel = (bucket: AssuranceLedgerBucket): string =>
+  Match.value(bucket).pipe(
+    Match.when("proven", () => "Proven"),
+    Match.when("tested", () => "Tested"),
+    Match.when("trusted", () => "Trusted (TCB)"),
+    Match.when("not-applicable", () => "Not applicable"),
+    Match.exhaustive
+  );
+
+const bucketDescription = (bucket: AssuranceLedgerBucket): string =>
+  Match.value(bucket).pipe(
+    Match.when(
+      "proven",
+      () =>
+        "Theorems verified by Lean kernel + independent kernel quorum under stated assumptions."
+    ),
+    Match.when(
+      "tested",
+      () =>
+        "Properties checked via stateful MBT, conformance vectors, or boundary smokes."
+    ),
+    Match.when(
+      "trusted",
+      () =>
+        "Unproved assumptions (axiom, opaque, FFI/external boundaries) explicitly enumerated."
+    ),
+    Match.when("not-applicable", () => "Out-of-scope properties."),
+    Match.exhaustive
+  );
+
+const statusText = (status: C.AssuranceStatus): string =>
+  Match.value(status).pipe(
+    Match.when("verified", () => "verified"),
+    Match.when("assumed", () => "assumed"),
+    Match.when("inconclusive", () => "inconclusive"),
+    Match.exhaustive
+  );
+
+const rungText = (rung: AssuranceRung): string =>
+  Match.value(rung).pipe(
+    Match.when("Kernel-Proven", () => "Kernel-Proven"),
+    Match.when("SMT-Bounded", () => "SMT-Bounded"),
+    Match.when("Differential", () => "Differential"),
+    Match.exhaustive
+  );
+
+const assumptionBucket = (
+  kind: C.AssumptionKind
+): "trusted" | "not-applicable" =>
+  Match.value(kind).pipe(
+    Match.when("axiom", () => "trusted" as const),
+    Match.when("assumption", () => "trusted" as const),
+    Match.when("precondition", () => "trusted" as const),
+    Match.when("ignored-domain", () => "not-applicable" as const),
+    Match.exhaustive
+  );
+
+const formatAssumptionEntry = (entry: C.AssumptionEntry): string => {
+  const trust =
+    entry.trustStatus === undefined ? "" : ` [${entry.trustStatus}]`;
+  return `${entry.kind} ${entry.id} (${entry.scope})${trust}: ${entry.statement}`;
+};
+
+const ledgerRow = (
+  bucket: AssuranceLedgerBucket,
+  items: ReadonlyArray<string>,
+  note?: string
+): AssuranceLedgerRow => {
+  const unique = A.dedupe(items);
+  const suffix = note === undefined ? "" : ` (${note})`;
+  return {
+    bucket,
+    label: bucketLabel(bucket),
+    count: unique.length,
+    summary: `${bucketDescription(bucket)}${suffix}`,
+    items: unique,
+  };
+};
+
+const witnessTestedItems = (report?: WitnessReport): ReadonlyArray<string> =>
+  report === undefined
+    ? []
+    : A.flatMap(report.findings, (f) => {
+        const hasWitness =
+          f.witness !== undefined ||
+          (f.clauses !== undefined &&
+            A.some(f.clauses, (c) => c.witness !== undefined));
+        return hasWitness ? [`witness ${f.name}`] : [];
+      });
+
+const reportAxiomItems = (report?: WitnessReport): ReadonlyArray<string> =>
+  report === undefined
+    ? []
+    : A.flatMap(report.findings, (f) =>
+        f.declKind === "axiom" ? [`axiom ${f.name}`] : []
+      );
+
+const provenNoteFor = (manifest?: C.AssuranceManifest): string => {
+  if (manifest === undefined) return "no sealed AssuranceManifest attached";
+  if (manifest.status === "verified") return "sealed";
+  return `status is ${statusText(manifest.status)}; ${String(manifest.theorems.length)} listed theorem(s) not counted as verified`;
+};
+
+const trustedNoteFor = (
+  assumptions: C.AssumptionsLedger | undefined,
+  itemCount: number,
+  sealed: boolean
+): string => {
+  if (assumptions === undefined)
+    return itemCount === 0 ? "no AssumptionsLedger attached" : "unsealed";
+  return sealed ? "sealed" : "unsealed";
+};
+
+export const buildAssuranceLedger = (
+  input: AssuranceLedgerInput
+): AssuranceLedger => {
+  const manifest = input.assurance ?? input.report?.assurance;
+  const assumptions = manifest?.assumptions ?? input.assumptions;
+  const status: C.AssuranceStatus =
+    manifest?.status ??
+    assumptions?.status ??
+    (input.status === "assumed" ? "assumed" : "inconclusive");
+  const sealed = assumptions?.sealed ?? false;
+  const entries = assumptions?.entries ?? [];
+  const trustedEntries: Array<string> = [];
+  const notApplicableEntries: Array<string> = [];
+  for (const entry of entries) {
+    const target = assumptionBucket(entry.kind);
+    if (target === "trusted") trustedEntries.push(formatAssumptionEntry(entry));
+    else notApplicableEntries.push(formatAssumptionEntry(entry));
+  }
+  const provenItems =
+    manifest !== undefined && manifest.status === "verified"
+      ? A.map(manifest.theorems, (t) => t.name)
+      : [];
+  const vectorItems =
+    manifest === undefined
+      ? []
+      : A.map(manifest.differentialVectors, (v) => `vector ${v.caseId}`);
+  const externalItems =
+    manifest === undefined
+      ? []
+      : A.map(manifest.allowedExternalDeps, (dep) => `external-dep ${dep}`);
+  const testedItems = [...vectorItems, ...witnessTestedItems(input.report)];
+  const trustedItems = [
+    ...trustedEntries,
+    ...externalItems,
+    ...reportAxiomItems(input.report),
+  ];
+  const notApplicableItems = [
+    ...notApplicableEntries,
+    ...(input.notApplicable ?? []),
+  ];
+  const rows: ReadonlyArray<AssuranceLedgerRow> = [
+    ledgerRow("proven", provenItems, provenNoteFor(manifest)),
+    ledgerRow(
+      "tested",
+      testedItems,
+      testedItems.length === 0 ? "none recorded" : undefined
+    ),
+    ledgerRow(
+      "trusted",
+      trustedItems,
+      trustedNoteFor(assumptions, trustedItems.length, sealed)
+    ),
+    ledgerRow(
+      "not-applicable",
+      notApplicableItems,
+      notApplicableItems.length === 0 ? "none declared" : undefined
+    ),
+  ];
+  return {
+    status,
+    sealed,
+    ...(manifest?.rung === undefined ? {} : { rung: manifest.rung }),
+    rows,
+  };
+};
+
+export const renderAssuranceLedger = (ledger: AssuranceLedger): string => {
+  const rung =
+    ledger.rung === undefined ? "" : ` | Rung: \`${rungText(ledger.rung)}\``;
+  const header = `#### Assurance & TCB Ledger\n\nStatus: \`${statusText(ledger.status)}\` | Sealed: \`${ledger.sealed ? "yes" : "no"}\`${rung}\n\n| Bucket | Count | Summary | Items |\n| --- | --- | --- | --- |`;
+  const rows = A.map(ledger.rows, (row) => {
+    const items =
+      row.items.length === 0
+        ? "—"
+        : A.join(
+            A.map(row.items, (item) => `\`${cl(item)}\``),
+            ", "
+          );
+    return `| **${row.label}** | ${String(row.count)} | ${cl(row.summary)} | ${items} |`;
+  });
+  return `${header}\n${A.join(rows, "\n")}`;
+};
 
 const renOf = (f: DeclFinding): string | undefined => {
   const direct = f.renamedTo ? Str.trim(f.renamedTo) : "";
@@ -98,7 +348,6 @@ const reportFacts = (r: WitnessReport) => {
 export const effectiveBlocking = (r: WitnessReport): boolean =>
   reportFacts(r).effBlock;
 
-const cl = (v: string) => rpl(/[|`\r\n]+/g, " ")(v);
 const fenceFor = (source: string) => {
   let longest = 2;
   for (const match of Str.matchAll(/`+/g)(source))
@@ -141,6 +390,9 @@ export const renderPrReport = (r: WitnessReport): string => {
     effBlock,
     isUnres,
   } = reportFacts(r);
+  const ledger = `\n\n${renderAssuranceLedger(
+    buildAssuranceLedger({ report: r })
+  )}`;
   const repro = reproMarkdown(r);
   const hd = `### Proofseam Spec-Drift Witness: \`${r.verdict}\` (${effBlock ? "BLOCK" : "PASS"})\nMode: \`${r.mode}\` | Toolchain: \`${cl(r.toolchain)}\` | Elapsed: \`${String(r.durationMs)}ms\``;
   const warns: Array<string> = A.map(
@@ -191,7 +443,7 @@ export const renderPrReport = (r: WitnessReport): string => {
       ? "No behavioral drift detected."
       : "No actionable findings rendered; the report verdict remains unresolved.";
     const unr0 = A.length(A.filter(r.findings, isUnres));
-    return `${hd}${warn}\n\n${msg}\n\nObligations: removed=0, weakened=0, introduced=0, unresolved=${String(unr0)}. ${discLine}${unm}${addedLine}${repro}`;
+    return `${hd}${warn}\n\n${msg}\n\nObligations: removed=0, weakened=0, introduced=0, unresolved=${String(unr0)}. ${discLine}${unm}${addedLine}${ledger}${repro}`;
   }
   const counts = {
     removed: 0,
@@ -246,8 +498,8 @@ export const renderPrReport = (r: WitnessReport): string => {
   const dirA = A.filter(act, (f) => f.origin !== "propagated");
   const propA = A.filter(act, (f) => f.origin === "propagated");
   if (propA.length === 0)
-    return `${hd}${warn}${summary}${tbl("Witness / Detail", act, false)}${unm}${addedLine}${repro}`;
+    return `${hd}${warn}${summary}${tbl("Witness / Detail", act, false)}${unm}${addedLine}${ledger}${repro}`;
   const dT = dirA.length > 0 ? tbl("Witness / Detail", dirA, false) : "";
   const pT = `\n\n#### Propagated Drift (${String(propA.length)})${tbl("Root Cause / Detail", propA, true)}`;
-  return `${hd}${warn}${summary}${dT}${pT}${unm}${addedLine}${repro}`;
+  return `${hd}${warn}${summary}${dT}${pT}${unm}${addedLine}${ledger}${repro}`;
 };

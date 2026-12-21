@@ -54,7 +54,17 @@ import {
   gateFinding,
   runLean,
 } from "./plan.ts";
-import { effectiveBlocking, renderPrReport } from "./report.ts";
+import {
+  ASSURANCE_LEDGER_BUCKETS,
+  AssuranceLedger,
+  AssuranceLedgerBucket,
+  type AssuranceLedgerInput,
+  AssuranceLedgerRow,
+  buildAssuranceLedger,
+  effectiveBlocking,
+  renderAssuranceLedger,
+  renderPrReport,
+} from "./report.ts";
 import { renderSpecDriftRepro } from "./repro.ts";
 import {
   type Ctx,
@@ -260,6 +270,11 @@ export const verifyStatementImmutability = E.fn(
 });
 
 export {
+  ASSURANCE_LEDGER_BUCKETS,
+  AssuranceLedger,
+  AssuranceLedgerBucket,
+  AssuranceLedgerRow,
+  buildAssuranceLedger,
   ClauseVerdict,
   DeclFinding,
   DriftKind,
@@ -271,6 +286,7 @@ export {
   MAX_TIMEOUT_MS,
   parseImports,
   parseToml,
+  renderAssuranceLedger,
   renderPrReport,
   StatementImmutabilityReport,
   TheoremHashEntry,
@@ -280,6 +296,7 @@ export {
 };
 export type {
   AmbPlan,
+  AssuranceLedgerInput,
   DiffLeanSpecsInput,
   FindAmbInput,
   VerifyStatementImmutabilityInput,
