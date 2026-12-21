@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "mode": "gate",
+  "witness": { "baseline": "proofseam-baseline.json" }
+}

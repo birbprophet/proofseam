@@ -19,6 +19,7 @@
     },
     "packages/cli": {
       "entry": ["scripts/smoke-pack-cli.ts"],
+      "ignoreBinaries": ["lean"],
       "project": ["src/**/*.ts!", "scripts/**/*.ts"],
       "ignoreDependencies": [
         "@babel/parser",

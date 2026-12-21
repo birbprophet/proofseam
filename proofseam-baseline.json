@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "proofseam-baseline/1",
+  "entries": [
+    {
+      "file": "examples/quickstart/src/risky.ts",
+      "codes": ["PROOFSEAM_NONDETERMINISM"]
+    }
+  ],
+  "digest": "sha256:a8e5389f994fae8d84f6f2a9b52e8cc0fbec0e7a47886ca1a2edee7dbccc6491"
+}

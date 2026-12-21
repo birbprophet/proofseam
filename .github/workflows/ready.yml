@@ -570,6 +570,9 @@ jobs:
           set -euo pipefail
           vp run rust:check
           vp run rust:test
+      - name: Self-check ledger
+        if: matrix.shard.id == 'core-mbt'
+        run: vp run dogfood
       - name: Run shard tests
         if: matrix.shard.test_args
         env:
