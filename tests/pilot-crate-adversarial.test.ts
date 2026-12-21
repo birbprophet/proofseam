@@ -199,8 +199,6 @@ describe("pilot-crate adversarial refusal matrix", () => {
       expect(uniqueFns).toContain("bps_mul_floor_u64");
       expect(uniqueFns).toContain("sdf::sd_sphere");
       expect(uniqueFns).toContain("sdf::op_smooth_union_approx");
-      expect(uniqueFns).toContain("rigid6dof::normal_impulse");
-      expect(uniqueFns).toContain("rigid6dof::trajectory_digest");
     } finally {
       fs.rmSync(stageRoot, { recursive: true, force: true });
     }

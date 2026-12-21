@@ -195,10 +195,9 @@ const forbidden: ReadonlyArray<readonly [RegExp, string]> = [
   ],
 ];
 const leanImport = [
-  /\bimport\s+(?:all\s+)?(?:Lean|proofseam\.(?:wire|envenum))(?:\s|\.|$)/u,
+  /\bimport\s+(?:all\s+)?Lean(?:\s|\.|$)/u,
   "Lean metaprogramming import",
 ] as const;
-const wireFile = /^lean\/proofseam\/(?:wire|envenum)\.lean$/u;
 const rootFile = /^lean\/[^/]+\.lean$/u;
 const leanIdent = /^[\p{L}_«][\p{L}\p{N}_'.!?«»]*$/u;
 
@@ -248,7 +247,7 @@ const leanAntiSlopFindings = (
   isRoot: boolean
 ): Array<string> => {
   const stripped = stripLeanStrings(Str.replaceAll(/[«»]/gu, "")(source));
-  const rules = wireFile.test(file) ? forbidden : [...forbidden, leanImport];
+  const rules = [...forbidden, leanImport];
   const ruleHits = Arr.flatMap(rules, ([pattern, label]) => {
     const match = pattern.exec(stripped);
     if (match === null) return [];
@@ -433,14 +432,7 @@ const graph = new Map(
     ),
   ])
 );
-const companions = Arr.map(
-  Arr.filter(modules, ({ rel }) => wireFile.test(`lean/${rel}.lean`)),
-  ({ moduleName }) => moduleName
-);
-for (const orphan of Arr.filter(
-  orphanModules(libRoots, graph),
-  (name) => !Arr.contains(companions, name)
-))
+for (const orphan of orphanModules(libRoots, graph))
   violations.push(`lean:check: ${orphan} unreachable from library roots`);
 if (violations.length > 0) fail(Arr.join(violations, "\n"));
 
