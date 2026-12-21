@@ -6,14 +6,16 @@ import * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness/stateful-drift";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
-import * as Config from "effect/Config";
+import * as Cfg from "effect/Config";
 import * as E from "effect/Effect";
 import { FileSystem } from "effect/FileSystem";
 import * as Num from "effect/Number";
-import * as Order from "effect/Order";
-import * as Rec from "effect/Record";
+import * as Ord from "effect/Order";
+import * as D from "effect/Record";
 import * as S from "effect/Schema";
-import * as Str from "effect/String";
+import * as T from "effect/String";
+
+import { isRec, STRICT } from "./cli-shared.ts";
 
 const solver = `
 import {readFileSync} from "node:fs";
@@ -42,11 +44,9 @@ if (process.env.SPEC) {
 }
 console.log(JSON.stringify(values));`;
 
-const DEFAULT_SOLVER_TIMEOUT_MS = 60_000;
-const SOLVER_TIMEOUT_ENV = "PROOFSEAM_STATEFUL_DRIFT_TIMEOUT_MS";
-
-class StatefulDriftCliError extends S.TaggedError<
-  StatefulDriftCliError,
+const TIMEOUT_ENV = "PROOFSEAM_STATEFUL_DRIFT_TIMEOUT_MS";
+class DriftErr extends S.TaggedError<
+  DriftErr,
   { readonly brand: unique symbol }
 >()("StatefulDriftCliError", {
   code: S.Literals([
@@ -57,47 +57,40 @@ class StatefulDriftCliError extends S.TaggedError<
   ]),
   message: S.String,
 }) {}
-
-const driftError = (code: StatefulDriftCliError["code"], message: string) =>
-  StatefulDriftCliError.make({ code, message });
-
-const resolveSolverTimeoutMs = E.gen(function* () {
-  const raw = yield* Config.String(SOLVER_TIMEOUT_ENV).pipe(
-    Config.withDefault("")
-  );
-  const trimmed = Str.trim(raw);
-  if (trimmed === "") return DEFAULT_SOLVER_TIMEOUT_MS;
-  const parsed = Number(trimmed);
-  if (!/^\d+$/.test(trimmed) || !Number.isSafeInteger(parsed) || parsed < 1)
-    return yield* driftError("config", `Invalid ${SOLVER_TIMEOUT_ENV}: ${raw}`);
-  return parsed;
+const err = (code: DriftErr["code"], message: string) =>
+  DriftErr.make({ code, message });
+const getTimeout = E.gen(function* () {
+  const raw = yield* Cfg.String(TIMEOUT_ENV).pipe(Cfg.withDefault(""));
+  const s = T.trim(raw);
+  if (s === "") return 60_000;
+  const n = Number(s);
+  if (!/^\d+$/.test(s) || !Number.isSafeInteger(n) || n < 1)
+    return yield* err("config", `Invalid ${TIMEOUT_ENV}: ${raw}`);
+  return n;
 });
-
-const resolveFormalDir = () => {
-  let dir = import.meta.dirname;
+const formalDir = () => {
+  let d = import.meta.dirname;
   for (;;) {
-    for (const rel of [
+    for (const r of [
       "node_modules/@milkenjoyer/formal/package.json",
       "@milkenjoyer/formal/package.json",
     ]) {
-      const pkg = join(dir, rel);
-      if (existsSync(pkg)) return dirname(realpathSync(pkg));
+      const p = join(d, r);
+      if (existsSync(p)) return dirname(realpathSync(p));
     }
-    const parent = dirname(dir);
-    if (parent === dir)
-      throw new Error("Unable to resolve @milkenjoyer/formal");
-    dir = parent;
+    const p = dirname(d);
+    if (p === d) throw new Error("Unable to resolve @milkenjoyer/formal");
+    d = p;
   }
 };
-
 const solve = (
   constraints: string,
   count: number,
-  example: S.Json,
+  ex: S.Json,
   timeoutMs: number,
   spec = ""
 ) => {
-  const declarations = A.join(
+  const decls = A.join(
     A.makeBy(count, (i) => `(declare-const x${i} Int)`),
     "\n"
   );
@@ -105,8 +98,8 @@ const solve = (
     process.execPath,
     ["--input-type=module", "-e", solver],
     {
-      cwd: resolveFormalDir(),
-      input: declarations + "\n" + constraints,
+      cwd: formalDir(),
+      input: `${decls}\n${constraints}`,
       encoding: "utf8",
       timeout: timeoutMs,
       env: {
@@ -119,16 +112,16 @@ const solve = (
   );
   if (run.status !== 0)
     throw new Error(
-      `formal obstruction at ${C.canonicalJson(example)}: ${run.error?.message ?? run.stderr}`
+      `formal obstruction at ${C.canonicalJson(ex)}: ${run.error?.message ?? run.stderr}`
     );
-  const vector = S.Array(S.Int).check(S.isBetweenLength(count, count));
-  return S.decodeSync(S.fromJsonString(S.NullOr(vector)))(run.stdout);
+  const vec = S.Array(S.Int).check(S.isBetweenLength(count, count));
+  return S.decodeSync(S.fromJsonString(S.NullOr(vec)))(run.stdout);
 };
 
 const Key = C.WellFormedString.check(S.makeFilter((k) => !(k in {})));
 const Field = S.Union([W.Interval, S.NonEmptyArray(C.WellFormedText)]);
 const Shape = S.Record(Key, Field).check(S.isBetweenProperties(1, 32));
-const Migration = S.Struct({
+const Mig = S.Struct({
   kind: S.Literal("migration"),
   seamId: C.WellFormedString,
   base: Shape,
@@ -136,175 +129,157 @@ const Migration = S.Struct({
   invariant: S.optionalKey(S.Record(Key, W.Interval)),
   offset: S.optionalKey(S.Record(Key, S.Int)),
 });
-const Input = S.Union([Migration, W.Aggregate]);
-const schema = (fields: typeof Shape.Type) =>
+const Input = S.Union([Mig, W.Aggregate]);
+const toSchema = (fs: typeof Shape.Type) =>
   S.Struct(
-    Rec.map(fields, (f) =>
+    D.map(fs, (f) =>
       "min" in f
         ? S.Int.check(S.isBetween({ minimum: f.min, maximum: f.max }))
         : S.Literals(f)
     )
   );
-const inside = (v: string, r: typeof W.Interval.Type) =>
-  `(<= ${r.min} ${v} ${r.max})`;
-const and = (terms: ReadonlyArray<string>) =>
-  `(and true ${A.join(terms, " ")})`;
+const and = (ts: ReadonlyArray<string>) => `(and true ${A.join(ts, " ")})`;
 
-const migration = E.fnUntraced(function* (m: typeof Migration.Type) {
+const runMig = E.fnUntraced(function* (m: typeof Mig.Type) {
   const { base, head, invariant = {}, offset = {} } = m;
-  const keys = A.sort(Rec.keys(base), Order.String);
-  const fields = [...Rec.values(base), ...Rec.values(head)];
-  const variants = A.flatMap(fields, (f) => ("min" in f ? [] : f));
-  const labels = A.sort(A.dedupe(variants), Order.String);
+  const keys = A.sort(D.keys(base), Ord.String);
+  const labels = A.sort(
+    A.dedupe(
+      A.flatMap([...D.values(base), ...D.values(head)], (f) =>
+        "min" in f ? [] : f
+      )
+    ),
+    Ord.String
+  );
   const tag = 1_000_000_001;
-  const variable = (k: string) => `x${keys.indexOf(k) + 1}`;
-  const smallest = Rec.map(base, (f) =>
+  const v = (k: string) => `x${keys.indexOf(k) + 1}`;
+  const minVal = D.map(base, (f) =>
     "min" in f
       ? Num.clamp(0, { minimum: f.min, maximum: f.max })
-      : A.sort(f, Order.String)[0]
+      : A.sort(f, Ord.String)[0]
   );
-  const unsupported = A.findFirst(
-    [...Rec.keys(offset), ...Rec.keys(invariant)],
-    (k) => {
-      const field = base[k];
-      return !field || !("min" in field);
-    }
+  const unsup = A.findFirst(
+    [...D.keys(offset), ...D.keys(invariant)],
+    (k) => !base[k] || !("min" in base[k])
   );
-  if (unsupported._tag === "Some")
-    return yield* driftError(
+  if (unsup._tag === "Some")
+    return yield* err(
       "unsupported",
-      `unsupported arithmetic field ${unsupported.value} at ${C.canonicalJson(smallest)}`
+      `unsupported arithmetic field ${unsup.value} at ${C.canonicalJson(minVal)}`
     );
-  const shifted = (k: string) => `(+ ${variable(k)} ${offset[k] ?? 0})`;
-  const accepts = (fields: typeof Shape.Type, term = variable) =>
+  const sh = (k: string) => `(+ ${v(k)} ${offset[k] ?? 0})`;
+  const acc = (fs: typeof Shape.Type, term = v) =>
     and(
-      A.map(Rec.toEntries(fields), ([k, f]) => {
+      A.map(D.toEntries(fs), ([k, f]) => {
         const x = term(k);
         return "min" in f
-          ? inside(x, f)
+          ? `(<= ${f.min} ${x} ${f.max})`
           : `(or ${A.join(
-              A.map(f, (v) => `(= ${x} ${tag + labels.indexOf(v)})`),
+              A.map(f, (val) => `(= ${x} ${tag + labels.indexOf(val)})`),
               " "
             )})`;
       })
     );
-  const sameKeys =
-    keys.length === Rec.keys(head).length &&
-    A.every(keys, (k) => Rec.has(head, k));
-  const unchanged = A.map(
-    Rec.keys(offset),
-    (k) => `(= ${shifted(k)} ${variable(k)})`
-  );
-  const safe = sameKeys
-    ? and([accepts(head, shifted), accepts(invariant, shifted), ...unchanged])
+  const same =
+    keys.length === D.keys(head).length && A.every(keys, (k) => D.has(head, k));
+  const safe = same
+    ? and([
+        acc(head, sh),
+        acc(invariant, sh),
+        ...A.map(D.keys(offset), (k) => `(= ${sh(k)} ${v(k)})`),
+      ])
     : "false";
-  const widened = sameKeys
-    ? `(and ${accepts(head)} (not ${accepts(base)}))`
-    : "false";
-  const minimize = A.map(
-    keys,
-    (k) => `(minimize (abs ${variable(k)}))(minimize ${variable(k)})`
+  const widened = same ? `(and ${acc(head)} (not ${acc(base)}))` : "false";
+  const min = A.join(
+    A.map(keys, (k) => `(minimize (abs ${v(k)}))(minimize ${v(k)})`),
+    " "
   );
   const spec = {
     seamId: m.seamId,
-    v1: schema(base),
-    v2: schema(head),
+    v1: toSchema(base),
+    v2: toSchema(head),
     migrate: (s: Readonly<Record<string, number | string>>) =>
-      Rec.map(s, (v, k) => (typeof v === "number" ? v + (offset[k] ?? 0) : v)),
-    invariant: S.is(schema(invariant)),
+      D.map(s, (val, k) =>
+        typeof val === "number" ? val + (offset[k] ?? 0) : val
+      ),
+    invariant: S.is(toSchema(invariant)),
   };
-  const timeoutMs = yield* resolveSolverTimeoutMs;
+  const timeoutMs = yield* getTimeout;
   const hit = yield* W.checkMigration(spec);
-  const values = solve(
-    `(assert (or (and (= x0 0) ${accepts(base)} (not ${safe}))
-      (and (= x0 1) ${widened}))) (minimize x0) ${A.join(minimize, " ")}`,
+  const vals = solve(
+    `(assert (or (and (= x0 0) ${acc(base)} (not ${safe})) (and (= x0 1) ${widened}))) (minimize x0) ${min}`,
     keys.length + 1,
-    hit ?? smallest,
+    hit ?? minVal,
     timeoutMs
   );
-  if (values === null) {
+  if (vals === null) {
     if (hit)
-      return yield* driftError(
-        "replay-mismatch",
-        `Z3 missed ${C.canonicalJson(hit)}`
-      );
+      return yield* err("replay-mismatch", `Z3 missed ${C.canonicalJson(hit)}`);
     return undefined;
   }
-  const input = Rec.fromEntries(
+  const input = D.fromEntries(
     A.map(keys, (k, i) => {
-      const n = values[i + 1] ?? 0;
+      const n = vals[i + 1] ?? 0;
       return [k, labels[n - tag] ?? n] as const;
     })
   );
   return (
     W.inspectMigration(spec)(input) ??
-    (yield* driftError(
+    (yield* err(
       "replay-mismatch",
       `Z3 replay failed at ${C.canonicalJson(input)}`
     ))
   );
 });
 
-const aggregate = E.fnUntraced(function* (m: typeof W.Aggregate.Type) {
+const runAgg = E.fnUntraced(function* (m: typeof W.Aggregate.Type) {
   const { initial, depth, head, base } = m;
   const edges = head.transitions;
   const lo = Math.max(base.invariant.min, head.invariant.min);
   const hi = Math.min(base.invariant.max, head.invariant.max);
   const steps = A.map(A.range(1, depth), (i) => {
-    const choices = A.map(
+    const cs = A.map(
       edges,
       (e) => `(and (= x${i} ${e.from}) (= x${i + 1} ${e.to}))`
     );
-    return `(assert (ite (<= ${i} x0) (or false ${A.join(choices, " ")}) (= x${i} x${i + 1})))`;
+    return `(assert (ite (<= ${i} x0) (or false ${A.join(cs, " ")}) (= x${i} x${i + 1})))`;
   });
-  const constraints = `(assert (= x1 ${initial}))(assert (<= 0 x0 ${depth}))
-    ${depth === 0 ? "" : A.join(steps, "\n")}
-    (assert (not (<= ${lo} x${depth + 1} ${hi})))(minimize x0)`;
-  const actions = A.map(edges, (e) => `self.move(${e.from},${e.to}),`);
-  const source = `struct State { n: Int, d: Int, }
-impl State {
-  action init() -> State { State { n: ${initial}, d: 0, } }
-  action move(self, a: Int, b: Int) -> State {
-    require(self.n == a && self.d < ${depth});
-    State { n: b, d: self.d + 1, }
-  }
-  action next(self) -> State { any { ${A.join(actions, " ")} self.move(self.n,self.n), } }
-  fn valid(self) -> Bool { self.n >= ${lo} && self.n <= ${hi} }
-}
-model drift { init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }`;
+  const q = `(assert (= x1 ${initial}))(assert (<= 0 x0 ${depth})) ${depth === 0 ? "" : A.join(steps, "\n")} (assert (not (<= ${lo} x${depth + 1} ${hi})))(minimize x0)`;
+  const acts = A.join(
+    A.map(edges, (e) => `self.move(${e.from},${e.to}),`),
+    " "
+  );
+  const src = `struct State { n: Int, d: Int, }\nimpl State {\n  action init() -> State { State { n: ${initial}, d: 0, } }\n  action move(self, a: Int, b: Int) -> State {\n    require(self.n == a && self.d < ${depth});\n    State { n: b, d: self.d + 1, }\n  }\n  action next(self) -> State { any { ${acts} self.move(self.n,self.n), } }\n  fn valid(self) -> Bool { self.n >= ${lo} && self.n <= ${hi} }\n}\nmodel drift { init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }`;
   const fs = yield* FileSystem;
   const dir = yield* fs.makeTempDirectoryScoped();
   const file = join(dir, "drift.spock");
-  yield* fs.writeFileString(file, source);
-  const timeoutMs = yield* resolveSolverTimeoutMs;
+  yield* fs.writeFileString(file, src);
+  const timeoutMs = yield* getTimeout;
   const hit = W.traceDrift(m);
-  const values = solve(constraints, depth + 2, hit ?? initial, timeoutMs, file);
-  const length = hit?.kind === "trace" ? hit.events.length : 0;
-  const reachable = hit && hit.property !== "invariant-domain";
-  if ((values?.[0] ?? -1) !== (reachable ? length : -1))
-    return yield* driftError(
+  const vals = solve(q, depth + 2, hit ?? initial, timeoutMs, file);
+  let exp = -1;
+  if (hit && hit.property !== "invariant-domain")
+    exp = hit.kind === "trace" ? hit.events.length : 0;
+  if ((vals?.[0] ?? -1) !== exp)
+    return yield* err(
       "replay-mismatch",
       `trace replay disagrees at ${C.canonicalJson(hit ?? initial)}`
     );
   return hit;
 });
 
-const digest = (value: S.Json) => C.sha256Digest(C.canonicalJson(value));
-const verdict = (v: C.GateVerdictInput) => E.fromResult(C.makeGateVerdict(v));
-const Integer = S.Int.check(
+const dig = (v: S.Json) => C.sha256Digest(C.canonicalJson(v));
+const mkV = (v: C.GateVerdictInput) => E.fromResult(C.makeGateVerdict(v));
+const Int = S.Int.check(
   S.isBetween({ minimum: -1_000_000_000, maximum: 1_000_000_000 })
 );
-const Transition = S.Struct({
-  from: Integer,
-  to: Integer,
-  event: S.optionalKey(S.Json),
-});
-const fixTransition = (t: typeof Transition.Type) => ({
+const Tr = S.Struct({ from: Int, to: Int, event: S.optionalKey(S.Json) });
+const fixTr = (t: typeof Tr.Type) => ({
   from: t.from,
   to: t.to,
   event: t.event ?? "negative-control",
 });
-const MigrationPatch = S.Struct({
+const MigPatch = S.Struct({
   kind: S.optionalKey(S.Literal("migration")),
   seamId: S.optionalKey(C.WellFormedString),
   base: S.optionalKey(Shape),
@@ -312,161 +287,137 @@ const MigrationPatch = S.Struct({
   invariant: S.optionalKey(S.Record(Key, W.Interval)),
   offset: S.optionalKey(S.Record(Key, S.Int)),
 });
-const MachinePatch = S.Struct({
+const MacPatch = S.Struct({
   invariant: S.optionalKey(W.Interval),
-  transitions: S.optionalKey(S.Array(Transition).check(S.isMaxLength(128))),
+  transitions: S.optionalKey(S.Array(Tr).check(S.isMaxLength(128))),
 });
-const AggregateControl = S.Struct({
+const AggCtrl = S.Struct({
   kind: S.optionalKey(S.Literal("aggregate")),
   seamId: S.optionalKey(C.WellFormedString),
-  initial: S.optionalKey(Integer),
+  initial: S.optionalKey(Int),
   depth: S.optionalKey(S.Int.check(S.isBetween({ minimum: 0, maximum: 32 }))),
-  base: S.optionalKey(MachinePatch),
-  head: S.optionalKey(MachinePatch),
-  transition: S.optionalKey(Transition),
+  base: S.optionalKey(MacPatch),
+  head: S.optionalKey(MacPatch),
+  transition: S.optionalKey(Tr),
 });
-const AggregateControlInput = S.Union([AggregateControl, Transition]);
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !A.isArray(v);
-const negativeControl = E.fnUntraced(function* (
+const negCtrl = E.fnUntraced(function* (
   primary: typeof Input.Type,
   raw: unknown
 ) {
   if (primary.kind === "migration") {
-    const c = yield* S.decodeUnknownEffect(MigrationPatch)(raw, {
-      onExcessProperty: "error",
-    });
-    const invariant = c.invariant ?? primary.invariant;
-    const offset = c.offset ?? primary.offset;
-    return yield* S.decodeEffect(Migration)(
+    const c = yield* S.decodeUnknownEffect(MigPatch)(raw, STRICT);
+    const inv = c.invariant ?? primary.invariant;
+    const off = c.offset ?? primary.offset;
+    return yield* S.decodeEffect(Mig)(
       {
         kind: "migration",
         seamId: c.seamId ?? primary.seamId,
         base: c.base ?? primary.base,
         head: c.head ?? primary.head,
-        ...(invariant === undefined ? {} : { invariant }),
-        ...(offset === undefined ? {} : { offset }),
+        ...(inv === undefined ? {} : { invariant: inv }),
+        ...(off === undefined ? {} : { offset: off }),
       },
-      { onExcessProperty: "error" }
+      STRICT
     );
   }
-  const c = yield* S.decodeUnknownEffect(AggregateControlInput)(raw, {
-    onExcessProperty: "error",
-  });
+  const c = yield* S.decodeUnknownEffect(S.Union([AggCtrl, Tr]))(raw, STRICT);
   if ("from" in c)
     return yield* S.decodeEffect(W.Aggregate)(
       {
         ...primary,
         head: {
           ...primary.head,
-          transitions: [...primary.head.transitions, fixTransition(c)],
+          transitions: [...primary.head.transitions, fixTr(c)],
         },
       },
-      { onExcessProperty: "error" }
+      STRICT
     );
-  const mergeMachine = (
-    base: typeof primary.base,
-    patch: typeof MachinePatch.Type | undefined
+  const merge = (
+    b: typeof primary.base,
+    p: typeof MacPatch.Type | undefined
   ) => ({
-    invariant: patch?.invariant ?? base.invariant,
-    transitions: A.map(patch?.transitions ?? base.transitions, fixTransition),
+    invariant: p?.invariant ?? b.invariant,
+    transitions: A.map(p?.transitions ?? b.transitions, fixTr),
   });
-  const headTransitions = A.map(
-    c.head?.transitions ?? primary.head.transitions,
-    fixTransition
-  );
-  const transitions =
-    c.transition === undefined
-      ? headTransitions
-      : [...headTransitions, fixTransition(c.transition)];
+  const h = merge(primary.head, c.head);
   return yield* S.decodeEffect(W.Aggregate)(
     {
       kind: "aggregate",
       seamId: c.seamId ?? primary.seamId,
       initial: c.initial ?? primary.initial,
       depth: c.depth ?? primary.depth,
-      base: mergeMachine(primary.base, c.base),
-      head: {
-        invariant: c.head?.invariant ?? primary.head.invariant,
-        transitions,
-      },
+      base: merge(primary.base, c.base),
+      head:
+        c.transition === undefined
+          ? h
+          : { ...h, transitions: [...h.transitions, fixTr(c.transition)] },
     },
-    { onExcessProperty: "error" }
+    STRICT
   );
 });
-const evaluateOne = E.fnUntraced(function* (m: typeof Input.Type) {
-  const hit =
-    m.kind === "aggregate" ? yield* aggregate(m) : yield* migration(m);
-  const solid = (side: "base" | "head") => {
-    const boundary =
-      m.kind === "aggregate"
-        ? m[side].invariant
-        : [
-            Rec.map(m[side], (f) =>
-              "min" in f ? f : A.sort(A.dedupe(f), Order.String)
-            ),
-            m.invariant ?? {},
-          ];
-    return C.solidSpecHash({
+const evalOne = E.fnUntraced(function* (m: typeof Input.Type) {
+  const hit = m.kind === "aggregate" ? yield* runAgg(m) : yield* runMig(m);
+  const solid = (side: "base" | "head") =>
+    C.solidSpecHash({
       moduleName: m.seamId,
-      specSources: [{ path: m.kind, digest: digest(boundary) }],
+      specSources: [
+        {
+          path: m.kind,
+          digest: dig(
+            m.kind === "aggregate"
+              ? m[side].invariant
+              : [
+                  D.map(m[side], (f) =>
+                    "min" in f ? f : A.sort(A.dedupe(f), Ord.String)
+                  ),
+                  m.invariant ?? {},
+                ]
+          ),
+        },
+      ],
       theorems: [],
     });
-  };
   const pair = {
     baseSolidSpecHash: solid("base"),
     headSolidSpecHash: solid("head"),
   };
-  if (pair.baseSolidSpecHash !== pair.headSolidSpecHash) {
-    if (!hit)
-      return yield* driftError(
-        "missing-witness",
-        "boundary change without witness"
-      );
-    return yield* verdict({
-      verdict: "BOUNDARY_CHANGE",
-      ...pair,
-      witnesses: [hit],
-    });
-  }
-  if (hit)
-    return yield* verdict({
-      verdict: "IMPL_VIOLATION",
-      ...pair,
-      counterexample: hit,
-    });
-  return yield* verdict({
-    verdict: "PASS_SEALED",
-    ...pair,
-    manifestDigest: digest(m),
-    rung: "SMT-Bounded",
-    requiredRung: "SMT-Bounded",
-  });
+  if (pair.baseSolidSpecHash !== pair.headSolidSpecHash)
+    return hit
+      ? yield* mkV({ verdict: "BOUNDARY_CHANGE", ...pair, witnesses: [hit] })
+      : yield* err("missing-witness", "boundary change without witness");
+  return hit
+    ? yield* mkV({ verdict: "IMPL_VIOLATION", ...pair, counterexample: hit })
+    : yield* mkV({
+        verdict: "PASS_SEALED",
+        ...pair,
+        manifestDigest: dig(m),
+        rung: "SMT-Bounded",
+        requiredRung: "SMT-Bounded",
+      });
 });
-const evaluate = E.fnUntraced(function* (raw: unknown) {
-  const control = isRec(raw) ? raw["negativeControl"] : undefined;
-  const primary = isRec(raw) ? Rec.remove(raw, "negativeControl") : raw;
-  const m = yield* S.decodeUnknownEffect(Input)(primary, {
-    onExcessProperty: "error",
-  });
-  if (control === undefined) return yield* evaluateOne(m);
-  const c = yield* negativeControl(m, control);
-  const controlVerdict = yield* evaluateOne(c);
-  if (controlVerdict.verdict === "PASS_SEALED")
-    return yield* verdict({
+const evalAll = E.fnUntraced(function* (raw: unknown) {
+  const ctrl = isRec(raw) ? raw["negativeControl"] : undefined;
+  const m = yield* S.decodeUnknownEffect(Input)(
+    isRec(raw) ? D.remove(raw, "negativeControl") : raw,
+    STRICT
+  );
+  if (ctrl === undefined) return yield* evalOne(m);
+  const target = yield* negCtrl(m, ctrl);
+  const cv = yield* evalOne(target);
+  if (cv.verdict === "PASS_SEALED")
+    return yield* mkV({
       verdict: "VACUOUS_CHECK",
       reason: `negative control unexpectedly passed for ${m.seamId}`,
     });
-  return yield* evaluateOne(m);
+  return yield* evalOne(m);
 });
-
 export const statefulDrift = (input: unknown) =>
-  E.scoped(evaluate(input)).pipe(
-    E.catchCause((cause) =>
+  E.scoped(evalAll(input)).pipe(
+    E.catchCause((c) =>
       E.succeed(
         C.decideGate({
-          infraError: Cause.pretty(cause),
-          baseSolidSpecHash: digest(null),
+          infraError: Cause.pretty(c),
+          baseSolidSpecHash: dig(null),
           requiredRung: "SMT-Bounded",
         })
       )

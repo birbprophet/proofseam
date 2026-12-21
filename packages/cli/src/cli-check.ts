@@ -3,40 +3,24 @@ import * as path from "node:path";
 
 import { formal } from "@milkenjoyer/formal/cli";
 import * as C from "@proofseam/core/contract";
-import * as R from "@proofseam/core/realize/cli";
+import * as Rl from "@proofseam/core/realize/cli";
 import * as W from "@proofseam/core/witness";
 import * as A from "effect/Array";
-import * as Console from "effect/Console";
+import * as Con from "effect/Console";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Result from "effect/Result";
+import * as R from "effect/Result";
 import * as S from "effect/Schema";
-import * as Str from "effect/String";
+import * as T from "effect/String";
 
-import {
-  CheckReport,
-  type CliServices,
-  errorMessage,
-  fail,
-  insideCwd,
-  isRec,
-  type ProofseamCliError,
-  regularFile,
-  type Tier,
-  type TierOutcome,
-  TIERS,
-  UNPINNED,
-  verifyModules,
-} from "./cli-shared.ts";
+import * as Sh from "./cli-shared.ts";
 
-const cliFail = (code: ProofseamCliError["code"], message: string) =>
-  fail({ code, message });
-
+const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
+  Sh.fail({ code, message });
 export interface LoadedConfig {
   readonly file: string;
   readonly config: C.ProofseamConfig;
 }
-
 export const loadConfig = E.fnUntraced(function* (
   cwd: string,
   explicit: string | undefined,
@@ -45,96 +29,57 @@ export const loadConfig = E.fnUntraced(function* (
   const rel =
     explicit === undefined
       ? C.PROOFSEAM_CONFIG_FILE
-      : (insideCwd({ cwd, file: path.resolve(cwd, explicit) }) ??
-        insideCwd({ cwd: rawCwd, file: path.resolve(rawCwd, explicit) }));
+      : (Sh.insideCwd({ cwd, file: path.resolve(cwd, explicit) }) ??
+        Sh.insideCwd({ cwd: rawCwd, file: path.resolve(rawCwd, explicit) }));
   if (rel === undefined)
-    return yield* cliFail(
+    return yield* cf(
       "config",
       `Config escapes --cwd: ${explicit ?? path.resolve(cwd, C.PROOFSEAM_CONFIG_FILE)}`
     );
   const file = path.resolve(cwd, rel);
-  const exists = yield* regularFile({ cwd, rel });
-  if (!exists && explicit === undefined) return undefined;
-  if (!exists)
-    return yield* cliFail("config", `Config not found: ${explicit ?? ""}`);
+  const ok = yield* Sh.regularFile({ cwd, rel });
+  if (!ok && explicit === undefined) return undefined;
+  if (!ok) return yield* cf("config", `Config not found: ${explicit ?? ""}`);
   const raw = yield* E.try({
     try: () => fs.readFileSync(file, "utf8"),
-    catch: () => cliFail("io", `Config unreadable: ${file}`),
+    catch: () => cf("io", `Config unreadable: ${file}`),
   });
   const dec = C.decodeProofseamConfig(raw);
-  if (Result.isFailure(dec))
-    return yield* cliFail(
+  if (R.isFailure(dec))
+    return yield* cf(
       "config",
       `Invalid config ${file}: ${dec.failure.message}`
     );
-  const loaded: LoadedConfig = { file, config: dec.success };
-  return loaded;
+  return { file, config: dec.success } satisfies LoadedConfig;
 });
-
 export const leanLibRoots = (lakefile: string): ReadonlyArray<string> => {
-  const parsed = W.parseToml(lakefile);
-  if (Result.isFailure(parsed)) return [];
-  const libs = parsed.success["lean_lib"];
-  if (!A.isArray(libs)) return [];
-  const roots: Array<string> = [];
-  for (const lib of libs) {
-    if (!isRec(lib)) continue;
-    const explicit = lib["roots"];
-    if (A.isArray(explicit)) {
-      for (const item of explicit)
-        if (typeof item === "string" && item !== "") roots.push(item);
-    } else if (typeof lib["name"] === "string" && lib["name"] !== "")
-      roots.push(lib["name"]);
+  const p = W.parseToml(lakefile);
+  if (R.isFailure(p) || !A.isArray(p.success["lean_lib"])) return [];
+  const out: Array<string> = [];
+  for (const lib of p.success["lean_lib"]) {
+    if (!Sh.isRec(lib)) continue;
+    const xs = A.isArray(lib["roots"]) ? lib["roots"] : [lib["name"]];
+    for (const x of xs) if (typeof x === "string" && x !== "") out.push(x);
   }
-  return A.dedupe(roots);
+  return A.dedupe(out);
 };
 
-interface TierPlan {
-  readonly formal: boolean;
-  readonly witness: boolean;
-  readonly realize: boolean;
-  readonly verifier: boolean;
-  readonly rootSpecs: boolean;
-}
-
-const ROOT_SPECS = "specs.json";
-const FORMAL_SPECS = path.join("formal", "specs.json");
-const LAKEFILE = path.join("lean", "lakefile.toml");
-
-const planTiers = E.fnUntraced(function* (
-  cwd: string,
-  config: C.ProofseamConfig | undefined
-) {
-  const rootSpecs = yield* regularFile({ cwd, rel: ROOT_SPECS });
-  const formalSpecs = yield* regularFile({ cwd, rel: FORMAL_SPECS });
-  const lakefile = yield* regularFile({ cwd, rel: LAKEFILE });
-  const plan: TierPlan = {
-    formal: rootSpecs || formalSpecs,
-    rootSpecs,
-    witness: config?.witness !== undefined,
-    realize: (config?.realize?.crates.length ?? 0) > 0,
-    verifier: lakefile,
-  };
-  return plan;
-});
-
 const TIMING = /\s+in\s+\d+(?:\.\d+)?\s*m?s\b/gu;
-
-const outcome = (
-  tier: Tier,
+const BASE = "proofseam-baseline.json";
+const out = (
+  tier: Sh.Tier,
   ok: boolean,
   exitCode: number,
   summary: string,
   report?: unknown
-): TierOutcome => ({
+): Sh.TierOutcome => ({
   tier,
   ok,
   exitCode,
-  summary: Str.replace(TIMING, "")(summary),
+  summary: T.replace(TIMING, "")(summary),
   ...(report === undefined ? {} : { report }),
 });
-
-const captureConsole = (lines: Array<string>): Console.Console => {
+const capCon = (lines: Array<string>): Con.Console => {
   const push = (...args: ReadonlyArray<unknown>) => {
     lines.push(A.join(A.map(args, String), " "));
   };
@@ -146,181 +91,175 @@ const captureConsole = (lines: Array<string>): Console.Console => {
     warn: push,
   };
 };
-
-const runFormalTier = (cwd: string, rootSpecs: boolean) =>
-  E.gen(function* () {
-    if (!rootSpecs)
-      return outcome(
+const runTier = <X, Err, Env>(
+  tier: Sh.Tier,
+  failCode: number,
+  eff: E.Effect<X, Err, Env>,
+  ok: (v: X) => Sh.TierOutcome
+) =>
+  E.map(E.exit(eff), (ex) =>
+    Exit.isFailure(ex)
+      ? out(tier, false, failCode, Sh.errorMessage(ex.cause))
+      : ok(ex.value)
+  );
+const runFormal = (cwd: string, hasRoot: boolean) => {
+  if (!hasRoot)
+    return E.succeed(
+      out(
         "formal",
         false,
         1,
         "formal/specs.json is not loaded by @milkenjoyer/formal; declare specs in the root specs.json or sibling *.spec.json manifests"
+      )
+    );
+  const lines: Array<string> = [];
+  return runTier(
+    "formal",
+    1,
+    formal(cwd).pipe(E.scoped, E.provideService(Con.Console, capCon(lines))),
+    (c) => out("formal", c === 0, c, A.join(lines, "\n"))
+  );
+};
+const runWitness = (cwd: string, cfg: C.ProofseamConfig) => {
+  const b = cfg.witness?.baseline;
+  if (b !== undefined && path.posix.normalize(b) !== BASE)
+    return E.succeed(
+      out("witness", false, 1, `witness.baseline must be ${BASE}; got ${b}`)
+    );
+  return runTier("witness", 1, W.runCli(["analyze", "--cwd", cwd]), (v) =>
+    out("witness", v.exitCode === 0, v.exitCode, v.output)
+  );
+};
+const runRealize = (cwd: string, file: string) =>
+  runTier(
+    "realize",
+    1,
+    Rl.runCli(["audit", "--cwd", cwd, "--config", file]),
+    (v) => {
+      const ok = v.audit?.ok === true && v.exitCode === 0;
+      return out(
+        "realize",
+        ok,
+        ok ? 0 : Math.max(v.exitCode, 1),
+        v.output,
+        v.audit
       );
-    const lines: Array<string> = [];
-    const exit = yield* formal(cwd).pipe(
-      E.scoped,
-      E.provideService(Console.Console, captureConsole(lines)),
-      E.exit
-    );
-    return Exit.isFailure(exit)
-      ? outcome("formal", false, 1, errorMessage(exit.cause))
-      : outcome("formal", exit.value === 0, exit.value, A.join(lines, "\n"));
-  });
-
-const DEFAULT_BASELINE = "proofseam-baseline.json";
-
-const runWitnessTier = (cwd: string, config: C.ProofseamConfig) =>
-  E.gen(function* () {
-    const baseline = config.witness?.baseline;
-    if (
-      baseline !== undefined &&
-      path.posix.normalize(baseline) !== DEFAULT_BASELINE
-    )
-      return outcome(
-        "witness",
-        false,
-        1,
-        `witness.baseline must be ${DEFAULT_BASELINE}; got ${baseline}`
-      );
-    const exit = yield* E.exit(W.runCli(["analyze", "--cwd", cwd]));
-    return Exit.isFailure(exit)
-      ? outcome("witness", false, 1, errorMessage(exit.cause))
-      : outcome(
-          "witness",
-          exit.value.exitCode === 0,
-          exit.value.exitCode,
-          exit.value.output
-        );
-  });
-
-const runRealizeTier = (cwd: string, file: string) =>
-  E.gen(function* () {
-    const exit = yield* E.exit(
-      R.runCli(["audit", "--cwd", cwd, "--config", file])
-    );
-    if (Exit.isFailure(exit))
-      return outcome("realize", false, 1, errorMessage(exit.cause));
-    const audit = exit.value.audit;
-    const ok = audit?.ok === true && exit.value.exitCode === 0;
-    return outcome(
-      "realize",
-      ok,
-      ok ? 0 : Math.max(exit.value.exitCode, 1),
-      exit.value.output,
-      audit
-    );
-  });
-
-const runVerifierTier = (cwd: string) =>
-  E.gen(function* () {
-    const projectDir = path.join(cwd, "lean");
-    const lakefile = fs.readFileSync(
-      path.join(projectDir, "lakefile.toml"),
-      "utf8"
-    );
-    const roots = leanLibRoots(lakefile);
-    if (roots.length === 0)
-      return outcome(
+    }
+  );
+const runVerifier = (cwd: string) => {
+  const projectDir = path.join(cwd, "lean");
+  const roots = leanLibRoots(
+    fs.readFileSync(path.join(projectDir, "lakefile.toml"), "utf8")
+  );
+  if (roots.length === 0)
+    return E.succeed(
+      out(
         "verifier",
         false,
         1,
         "lean/lakefile.toml declares no [[lean_lib]] name"
-      );
-    const requests = A.map(roots, (moduleName) => ({
-      moduleName,
-      specHash: UNPINNED,
-      sourcePath: path.join(
-        "lean",
-        `${Str.replaceAll(".", "/")(moduleName)}.lean`
-      ),
-    }));
-    const exit = yield* E.exit(
-      verifyModules({ config: { projectDir, workspaceDir: cwd }, requests })
+      )
     );
-    if (Exit.isFailure(exit))
-      return outcome("verifier", false, 2, errorMessage(exit.cause));
-    return outcome(
-      "verifier",
-      true,
-      0,
-      A.join(
-        A.map(
-          exit.value,
-          (r) =>
-            `${r.moduleName}: ${String(r.theoremCount)} theorems, ${r.specHash}`
+  const requests = A.map(roots, (m) => ({
+    moduleName: m,
+    specHash: Sh.UNPINNED,
+    sourcePath: path.join("lean", `${T.replaceAll(".", "/")(m)}.lean`),
+  }));
+  return runTier(
+    "verifier",
+    2,
+    Sh.verifyModules({ config: { projectDir, workspaceDir: cwd }, requests }),
+    (res) =>
+      out(
+        "verifier",
+        true,
+        0,
+        A.join(
+          A.map(
+            res,
+            (r) => `${r.moduleName}: ${r.theoremCount} theorems, ${r.specHash}`
+          ),
+          "\n"
         ),
-        "\n"
-      ),
-      exit.value
-    );
-  });
+        res
+      )
+  );
+};
 
 export interface RunCheckInput {
   readonly cwd: string;
   readonly config?: string | undefined;
 }
-
 export const runCheck = E.fn("Proofseam.runCheck")(function* (
   input: RunCheckInput
-): E.fn.Return<CheckReport, ProofseamCliError, CliServices> {
+): E.fn.Return<Sh.CheckReport, Sh.ProofseamCliError, Sh.CliServices> {
   const rawCwd = path.resolve(input.cwd);
-  const st = fs.statSync(rawCwd, { throwIfNoEntry: false });
-  if (st?.isDirectory() !== true)
-    return yield* cliFail("io", `Not a directory: ${rawCwd}`);
+  if (!Sh.isDir(rawCwd)) return yield* cf("io", `Not a directory: ${rawCwd}`);
   const cwd = fs.realpathSync(rawCwd);
   const loaded = yield* loadConfig(cwd, input.config, rawCwd);
-  const config = loaded?.config;
-  const plan = yield* planTiers(cwd, config);
-  const tiers: Array<TierOutcome> = [];
+  const cfg = loaded?.config;
+  const rootSpecs = yield* Sh.regularFile({ cwd, rel: "specs.json" });
+  const formalSpecs = yield* Sh.regularFile({
+    cwd,
+    rel: path.join("formal", "specs.json"),
+  });
+  const lakefile = yield* Sh.regularFile({
+    cwd,
+    rel: path.join("lean", "lakefile.toml"),
+  });
+  const plan: Record<Sh.Tier, boolean> = {
+    formal: rootSpecs || formalSpecs,
+    witness: cfg?.witness !== undefined,
+    realize: (cfg?.realize?.crates.length ?? 0) > 0,
+    verifier: lakefile,
+  };
+  const tiers: Array<Sh.TierOutcome> = [];
   if (plan.formal) {
-    const t = yield* runFormalTier(cwd, plan.rootSpecs);
+    const t = yield* runFormal(cwd, rootSpecs);
     tiers.push(t);
   }
-  if (plan.witness && config !== undefined) {
-    const t = yield* runWitnessTier(cwd, config);
+  if (plan.witness && cfg !== undefined) {
+    const t = yield* runWitness(cwd, cfg);
     tiers.push(t);
   }
   if (plan.realize && loaded !== undefined) {
-    const t = yield* runRealizeTier(cwd, loaded.file);
+    const t = yield* runRealize(cwd, loaded.file);
     tiers.push(t);
   }
   if (plan.verifier) {
-    const t = yield* runVerifierTier(cwd);
+    const t = yield* runVerifier(cwd);
     tiers.push(t);
   }
   return {
     tool: "proofseam",
     command: "check",
-    mode: config?.mode ?? "advisory",
+    mode: cfg?.mode ?? "advisory",
     config: loaded === undefined ? null : path.relative(cwd, loaded.file),
     ok: A.every(tiers, (t) => t.ok),
-    ran: A.filter(TIERS, (t) => plan[t]),
-    skipped: A.filter(TIERS, (t) => !plan[t]),
+    ran: A.filter(Sh.TIERS, (t) => plan[t]),
+    skipped: A.filter(Sh.TIERS, (t) => !plan[t]),
     tiers,
   };
 });
-
-const encCheckRaw = S.encodeEffect(S.fromJsonString(CheckReport));
-export const encCheck = (report: CheckReport) => encCheckRaw(report);
-const indent = (text: string) =>
-  A.join(
-    A.map(
-      A.filter(Str.split("\n")(text), (l) => l !== ""),
-      (l) => `    ${l}`
-    ),
-    "\n"
-  );
-
-export const renderCheck = (r: CheckReport): string =>
+export const encCheck = S.encodeEffect(S.fromJsonString(Sh.CheckReport));
+const fmtList = (xs: ReadonlyArray<string>) =>
+  xs.length === 0 ? "-" : A.join(xs, ", ");
+export const renderCheck = (r: Sh.CheckReport) =>
   A.join(
     [
       `proofseam check: ${r.ok ? "PASS" : "FAIL"} (mode: ${r.mode}, config: ${r.config ?? "none"})`,
       ...A.map(r.tiers, (t) =>
         t.ok
           ? `  ${t.tier}: PASS`
-          : `  ${t.tier}: FAIL (exit ${String(t.exitCode)})\n${indent(t.summary)}`
+          : `  ${t.tier}: FAIL (exit ${t.exitCode})\n${A.join(
+              A.map(
+                A.filter(T.split("\n")(t.summary), (l) => l !== ""),
+                (l) => `    ${l}`
+              ),
+              "\n"
+            )}`
       ),
-      `  ran: ${r.ran.length === 0 ? "-" : A.join(r.ran, ", ")} | skipped: ${r.skipped.length === 0 ? "-" : A.join(r.skipped, ", ")}`,
+      `  ran: ${fmtList(r.ran)} | skipped: ${fmtList(r.skipped)}`,
     ],
     "\n"
   );

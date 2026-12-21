@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node";
 import { runFormalCli } from "@milkenjoyer/formal/cli";
-import * as R from "@proofseam/core/realize/cli";
+import * as Rl from "@proofseam/core/realize/cli";
 import * as W from "@proofseam/core/witness";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
@@ -8,48 +8,29 @@ import { Argument, CliError, CliOutput, Command, Flag } from "effect/cli";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Result from "effect/Result";
+import * as O from "effect/Option";
+import * as R from "effect/Result";
 import * as S from "effect/Schema";
-import * as Str from "effect/String";
+import * as T from "effect/String";
 
-import {
-  encodeAnalyzeReport,
-  renderAnalyzeReport,
-  runAnalyzeReport,
-} from "./analyze.ts";
+import * as Az from "./analyze.ts";
 import * as B from "./boundary-gate.ts";
 import { CACHE_USAGE, executeCache } from "./cache.ts";
-import { encCheck, renderCheck, runCheck } from "./cli-check.ts";
-import { type CliResult, executeGate, executeVerify } from "./cli-commands.ts";
-import {
-  ANALYZE_USAGE,
-  CHECK_USAGE,
-  GATE_USAGE,
-  MCP_USAGE,
-  VERIFY_USAGE,
-} from "./cli-shared.ts";
-import {
-  cliErrMessage,
-  fail as failObj,
-  ProofseamCliError,
-  validateCliTokens,
-} from "./cli-shared.ts";
-import { type CliServices, cliTerminalLayer } from "./cli-shared.ts";
-import {
-  applyTraceDiffKnownViolations,
-  applyWitnessKnownViolations,
-  extractKnownViolationsFlag,
-} from "./known-violations.ts";
+import * as Ch from "./cli-check.ts";
+import * as Cmd from "./cli-commands.ts";
+import * as Sh from "./cli-shared.ts";
+import * as Kv from "./known-violations.ts";
 import * as M from "./mcp.ts";
 
 export {
+  type AnalyzeBaselineSummary,
   AnalyzeCliError,
   AnalyzeCodeGroup,
   AnalyzeErrorKind,
   AnalyzeFinding,
   AnalyzeFix,
   AnalyzeMode,
+  type AnalyzeOptions,
   AnalyzeReport,
   applyTextEdits,
   DiagnosticRemediation,
@@ -60,20 +41,6 @@ export {
   resolveAnalyzeCliMode,
   runAnalyzeReport,
 } from "./analyze.ts";
-export type { AnalyzeBaselineSummary, AnalyzeOptions } from "./analyze.ts";
-export {
-  callMcpTool,
-  handleMcpLine,
-  handleMcpMessage,
-  MCP_PROTOCOL_VERSION,
-  MCP_TOOLS,
-  runMcpServer,
-} from "./mcp.ts";
-export type {
-  JsonRpcResponse,
-  McpToolCallResult,
-  McpToolDefinition,
-} from "./mcp.ts";
 export {
   CLI_DIAGNOSTIC_CODES,
   evaluateBoundaryGate,
@@ -83,53 +50,68 @@ export {
 export {
   CACHE_USAGE,
   CacheAction,
-  CacheReport,
   cacheEntryPath,
-} from "./cache.ts";
-export { computeKey, computeMerkleCacheEntryHash } from "./cache.ts";
-export { decodeMerkleCacheKey, decodeMerkleCacheKeyInput } from "./cache.ts";
-export {
+  CacheReport,
+  computeKey,
+  computeMerkleCacheEntryHash,
+  decodeMerkleCacheKey,
+  decodeMerkleCacheKeyInput,
   decodeVerificationReceipt,
   DEFAULT_MERKLE_CACHE_DIR,
-} from "./cache.ts";
-export { formatMerkleDagError, getCachedReceipt } from "./cache.ts";
-export {
+  formatMerkleDagError,
+  getCachedReceipt,
+  type LookupCachedReceiptInput,
   MERKLE_CACHE_ENTRY_SCHEMA_VERSION,
   MerkleCacheInvalidReason,
+  MerkleCacheKeyInput,
+  MerkleCacheLookupResult,
+  MerkleCacheStoreError,
+  MerkleCacheStoreErrorCode,
+  MerkleCacheVerifyResult,
+  MerkleReceiptCacheEntry,
+  putCachedReceipt,
+  type PutCachedReceiptInput,
+  type PutCachedReceiptResult,
+  verifyCachedReceipt,
 } from "./cache.ts";
-export { MerkleCacheKeyInput, MerkleCacheLookupResult } from "./cache.ts";
-export { MerkleCacheStoreError, MerkleCacheStoreErrorCode } from "./cache.ts";
-export { MerkleCacheVerifyResult, MerkleReceiptCacheEntry } from "./cache.ts";
-export { putCachedReceipt, verifyCachedReceipt } from "./cache.ts";
-export type {
-  LookupCachedReceiptInput,
-  PutCachedReceiptInput,
-} from "./cache.ts";
-export type { PutCachedReceiptResult } from "./cache.ts";
-export {
-  ANALYZE_USAGE,
-  CHECK_USAGE,
-  GATE_USAGE,
-  MCP_USAGE,
-  VERIFY_USAGE,
-} from "./cli-shared.ts";
-export { CheckReport, GateError, GateName, GateReport } from "./cli-shared.ts";
-export { ProofseamCliError, Tier, TierOutcome, TIERS } from "./cli-shared.ts";
 export {
   leanLibRoots,
   loadConfig,
+  type LoadedConfig,
   renderCheck,
   runCheck,
+  type RunCheckInput,
 } from "./cli-check.ts";
-export type { CliServices } from "./cli-shared.ts";
-export type { LoadedConfig, RunCheckInput } from "./cli-check.ts";
 export type { CliResult } from "./cli-commands.ts";
-
-const fail = (code: ProofseamCliError["code"], message: string) =>
-  failObj({ code, message });
+export {
+  ANALYZE_USAGE,
+  CHECK_USAGE,
+  CheckReport,
+  type CliServices,
+  GATE_USAGE,
+  GateError,
+  GateName,
+  GateReport,
+  MCP_USAGE,
+  ProofseamCliError,
+  Tier,
+  TierOutcome,
+  TIERS,
+  VERIFY_USAGE,
+} from "./cli-shared.ts";
+export {
+  callMcpTool,
+  handleMcpLine,
+  handleMcpMessage,
+  type JsonRpcResponse,
+  MCP_PROTOCOL_VERSION,
+  MCP_TOOLS,
+  type McpToolCallResult,
+  type McpToolDefinition,
+  runMcpServer,
+} from "./mcp.ts";
 
 export const packageName = "@proofseam/cli";
-
 export const USAGE = `proofseam <command> [...args]
 
 Commands:
@@ -153,236 +135,221 @@ lean/lakefile.toml exists; realize and witness run only when declared.
 Exit 0 on success, 1 on usage, IO, or config error, 2 on a failed tier.
 trace-diff and trace-audit exit 1 on a non-equivalent verdict or refused seam.`;
 
-const usageFor = (sub: string | undefined): string => {
-  switch (sub ?? "") {
-    case "check":
-      return CHECK_USAGE;
-    case "analyze":
-      return ANALYZE_USAGE;
-    case "verify":
-      return VERIFY_USAGE;
-    case "gate":
-      return GATE_USAGE;
-    case "cache":
-      return CACHE_USAGE;
-    case "mcp":
-      return MCP_USAGE;
-    default:
-      return USAGE;
-  }
-};
+const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
+  Sh.fail({ code, message });
+const SUB_USAGES = new Map([
+  ["check", Sh.CHECK_USAGE],
+  ["analyze", Sh.ANALYZE_USAGE],
+  ["verify", Sh.VERIFY_USAGE],
+  ["gate", Sh.GATE_USAGE],
+  ["cache", CACHE_USAGE],
+  ["mcp", Sh.MCP_USAGE],
+]);
+const BUILTINS = new Set(["help", "--help", "-h", ...SUB_USAGES.keys()]);
+const optS = (n: string) => Flag.String(n).pipe(Flag.optional);
+const boolF = (n: string) => Flag.Boolean(n).pipe(Flag.withDefault(false));
+const optA = (n: string) => Argument.String(n).pipe(Argument.optional);
 
-interface CliDispatchState {
-  result?: CliResult;
+interface State {
+  result?: Cmd.CliResult;
   helpPath?: ReadonlyArray<string>;
 }
-
-const tapResult = (state: CliDispatchState) => (r: CliResult) =>
+const put = (st: State, r: Cmd.CliResult) =>
   E.sync(() => {
-    state.result = r;
+    st.result = r;
   });
+const tap = (st: State) => (r: Cmd.CliResult) => put(st, r);
 
 export const runCli = E.fn("Proofseam.runCli")(function* (
   av: ReadonlyArray<string>
-): E.fn.Return<CliResult, ProofseamCliError, CliServices> {
-  if (av.length === 0) return yield* fail("usage", `Missing command\n${USAGE}`);
+): E.fn.Return<Cmd.CliResult, Sh.ProofseamCliError, Sh.CliServices> {
+  if (av.length === 0) return yield* cf("usage", `Missing command\n${USAGE}`);
   if (av.length === 1 && av[0] === "--version")
-    return { output: "1.0.2", exitCode: 0 };
+    return { output: Sh.CLI_VERSION, exitCode: 0 };
   const first = av[0] ?? "";
-  if (
-    ![
-      "help",
-      "--help",
-      "-h",
-      "check",
-      "analyze",
-      "verify",
-      "gate",
-      "cache",
-      "mcp",
-    ].includes(first)
-  )
-    return yield* fail("usage", `Unknown command: ${first}\n${USAGE}`);
-  const tokens = yield* validateCliTokens(av);
-  const state: CliDispatchState = {};
-  const helpCmd = Command.make("help", {}, () =>
-    E.sync(() => {
-      state.result = { output: USAGE, exitCode: 0 };
-    })
-  );
-  const checkCmd = Command.make(
-    "check",
-    {
-      cwd: Flag.String("cwd").pipe(Flag.optional),
-      config: Flag.String("config").pipe(Flag.optional),
-      json: Flag.Boolean("json").pipe(Flag.withDefault(false)),
-    },
-    (cfg) =>
-      E.gen(function* () {
-        const report = yield* runCheck({
-          cwd: Option.getOrUndefined(cfg.cwd) ?? ".",
-          config: Option.getOrUndefined(cfg.config),
-        });
-        const output = cfg.json
-          ? yield* encCheck(report).pipe(
-              E.mapError((e) => fail("encode", String(e)))
-            )
-          : renderCheck(report);
-        state.result = {
-          output,
-          exitCode: report.ok ? 0 : 2,
-          check: report,
-        };
-      })
-  );
-  const verifyCmd = Command.make(
-    "verify",
-    {
-      moduleName: Argument.String("module").pipe(Argument.optional),
-      project: Flag.String("project").pipe(Flag.optional),
-      source: Flag.String("source").pipe(Flag.optional),
-      cwd: Flag.String("cwd").pipe(Flag.optional),
-      sandbox: Flag.String("sandbox").pipe(Flag.optional),
-      specHash: Flag.String("spec-hash").pipe(Flag.optional),
-      show: Flag.Boolean("show").pipe(Flag.withDefault(false)),
-      theorem: Flag.String("theorem").pipe(Flag.atLeast(0)),
-      json: Flag.Boolean("json").pipe(Flag.withDefault(false)),
-    },
-    (cfg) => executeVerify(cfg).pipe(E.tap(tapResult(state)))
-  );
-  const gateCmd = Command.make(
-    "gate",
-    {
-      name: Argument.String("gate").pipe(Argument.optional),
-      inputArg: Argument.String("input").pipe(Argument.optional),
-      inputFlag: Flag.String("input").pipe(Flag.optional),
-      knownViolations: Flag.String("known-violations").pipe(Flag.optional),
-      json: Flag.Boolean("json").pipe(Flag.withDefault(false)),
-    },
-    (cfg) => executeGate(cfg).pipe(E.tap(tapResult(state)))
-  );
-  const cacheCmd = Command.make(
-    "cache",
-    {
-      action: Argument.String("action").pipe(Argument.optional),
-      inputArg: Argument.String("input").pipe(Argument.optional),
-      inputFlag: Flag.String("input").pipe(Flag.optional),
-      key: Flag.String("key").pipe(Flag.optional),
-      dag: Flag.String("dag").pipe(Flag.optional),
-      cacheKey: Flag.String("cache-key").pipe(Flag.optional),
-      receipt: Flag.String("receipt").pipe(Flag.optional),
-      cacheDir: Flag.String("cache-dir").pipe(Flag.optional),
-      json: Flag.Boolean("json").pipe(Flag.withDefault(false)),
-    },
-    (cfg) => executeCache(cfg).pipe(E.tap(tapResult(state)))
-  );
-  const analyzeCmd = Command.make(
-    "analyze",
-    {
-      cwd: Flag.String("cwd").pipe(Flag.optional),
-      preview: Flag.Boolean("preview").pipe(Flag.withDefault(false)),
-      fix: Flag.Boolean("fix").pipe(Flag.withDefault(false)),
-      dryRun: Flag.Boolean("dry-run").pipe(Flag.withDefault(false)),
-      baseline: Flag.String("baseline").pipe(Flag.optional),
-      json: Flag.Boolean("json").pipe(Flag.withDefault(false)),
-    },
-    (cfg) =>
-      E.gen(function* () {
-        const bmRaw = Option.getOrUndefined(cfg.baseline);
-        if (bmRaw !== undefined && bmRaw !== "init" && bmRaw !== "update")
-          return yield* fail("usage", `Invalid --baseline: ${bmRaw}`);
-        const ran = yield* runAnalyzeReport({
-          cwd: Option.getOrUndefined(cfg.cwd) ?? ".",
-          preview: cfg.preview,
-          fix: cfg.fix,
-          dryRun: cfg.dryRun,
-          baselineMode: bmRaw,
-        }).pipe(
-          E.mapError((e) => {
-            const code: ProofseamCliError["code"] =
-              e.code === "usage" || e.code === "io" || e.code === "config"
-                ? e.code
-                : "schema";
-            return fail(code, e.message);
-          })
-        );
-        const output = cfg.json
-          ? yield* encodeAnalyzeReport(ran.report).pipe(
-              E.mapError((e) => fail("encode", e.message))
-            )
-          : renderAnalyzeReport(ran.report);
-        state.result = {
-          output,
-          exitCode: ran.exitCode,
-          analyze: ran.report,
-        };
-      })
-  );
-  const mcpCmd = Command.make("mcp", {}, () =>
-    E.sync(() => {
-      state.result = { output: MCP_USAGE, exitCode: 0 };
-    })
-  );
+  if (!BUILTINS.has(first))
+    return yield* cf("usage", `Unknown command: ${first}\n${USAGE}`);
+  const tokens = yield* Sh.validateCliTokens(av);
+  const st: State = {};
+  const g = O.getOrUndefined;
   const rootCmd = Command.make("proofseam").pipe(
     Command.withSubcommands([
-      helpCmd,
-      checkCmd,
-      analyzeCmd,
-      verifyCmd,
-      gateCmd,
-      cacheCmd,
-      mcpCmd,
+      Command.make("help", {}, () => put(st, { output: USAGE, exitCode: 0 })),
+      Command.make("mcp", {}, () =>
+        put(st, { output: Sh.MCP_USAGE, exitCode: 0 })
+      ),
+      Command.make(
+        "check",
+        { cwd: optS("cwd"), config: optS("config"), json: boolF("json") },
+        (c) =>
+          E.gen(function* () {
+            const check = yield* Ch.runCheck({
+              cwd: g(c.cwd) ?? ".",
+              config: g(c.config),
+            });
+            const output = c.json
+              ? yield* Ch.encCheck(check).pipe(
+                  E.mapError((e) => cf("encode", String(e)))
+                )
+              : Ch.renderCheck(check);
+            st.result = { output, exitCode: check.ok ? 0 : 2, check };
+          })
+      ),
+      Command.make(
+        "verify",
+        {
+          moduleName: optA("module"),
+          project: optS("project"),
+          source: optS("source"),
+          cwd: optS("cwd"),
+          sandbox: optS("sandbox"),
+          specHash: optS("spec-hash"),
+          show: boolF("show"),
+          theorem: Flag.String("theorem").pipe(Flag.atLeast(0)),
+          json: boolF("json"),
+        },
+        (c) => Cmd.executeVerify(c).pipe(E.tap(tap(st)))
+      ),
+      Command.make(
+        "gate",
+        {
+          name: optA("gate"),
+          inputArg: optA("input"),
+          inputFlag: optS("input"),
+          knownViolations: optS("known-violations"),
+          json: boolF("json"),
+        },
+        (c) => Cmd.executeGate(c).pipe(E.tap(tap(st)))
+      ),
+      Command.make(
+        "cache",
+        {
+          action: optA("action"),
+          inputArg: optA("input"),
+          inputFlag: optS("input"),
+          key: optS("key"),
+          dag: optS("dag"),
+          cacheKey: optS("cache-key"),
+          receipt: optS("receipt"),
+          cacheDir: optS("cache-dir"),
+          json: boolF("json"),
+        },
+        (c) => executeCache(c).pipe(E.tap(tap(st)))
+      ),
+      Command.make(
+        "analyze",
+        {
+          cwd: optS("cwd"),
+          preview: boolF("preview"),
+          fix: boolF("fix"),
+          dryRun: boolF("dry-run"),
+          baseline: optS("baseline"),
+          json: boolF("json"),
+        },
+        (c) =>
+          E.gen(function* () {
+            const bm = g(c.baseline);
+            if (bm !== undefined && bm !== "init" && bm !== "update")
+              return yield* cf("usage", `Invalid --baseline: ${bm}`);
+            const ran = yield* Az.runAnalyzeReport({
+              cwd: g(c.cwd) ?? ".",
+              preview: c.preview,
+              fix: c.fix,
+              dryRun: c.dryRun,
+              baselineMode: bm,
+            }).pipe(
+              E.mapError((e) =>
+                cf(
+                  e.code === "usage" || e.code === "io" || e.code === "config"
+                    ? e.code
+                    : "schema",
+                  e.message
+                )
+              )
+            );
+            const output = c.json
+              ? yield* Az.encodeAnalyzeReport(ran.report).pipe(
+                  E.mapError((e) => cf("encode", e.message))
+                )
+              : Az.renderAnalyzeReport(ran.report);
+            st.result = { output, exitCode: ran.exitCode, analyze: ran.report };
+          })
+      ),
     ])
   );
   yield* E.scoped(
     E.gen(function* () {
-      const termServices = yield* Layer.build(cliTerminalLayer);
+      const term = yield* Layer.build(Sh.cliTerminalLayer);
       yield* Command.runWith(rootCmd, {
-        version: "1.0.2",
+        version: Sh.CLI_VERSION,
         renderErrors: false,
       })(tokens).pipe(
         E.provideService(CliOutput.Presenter, {
-          present: (event) =>
+          present: (ev) =>
             E.sync(() => {
-              if (event._tag === "Help" && event.reason === "Requested")
-                state.helpPath = event.commandPath;
+              if (ev._tag === "Help" && ev.reason === "Requested")
+                st.helpPath = ev.commandPath;
             }),
         }),
-        E.provide(termServices)
+        E.provide(term)
       );
     })
   ).pipe(
-    E.mapError((e) => {
-      if (S.is(ProofseamCliError)(e)) return e;
-      if (CliError.isCliError(e)) return fail("usage", cliErrMessage(e));
-      return fail("usage", String(e));
-    })
+    E.mapError((e) =>
+      S.is(Sh.ProofseamCliError)(e)
+        ? e
+        : cf("usage", CliError.isCliError(e) ? Sh.cliErrMessage(e) : String(e))
+    )
   );
-  if (state.helpPath !== undefined)
-    return { output: usageFor(state.helpPath[1]), exitCode: 0 };
-  if (state.result === undefined)
-    return yield* fail("usage", `Missing command\n${USAGE}`);
-  return state.result;
+  if (st.helpPath !== undefined)
+    return {
+      output: SUB_USAGES.get(st.helpPath[1] ?? "") ?? USAGE,
+      exitCode: 0,
+    };
+  return st.result ?? (yield* cf("usage", `Missing command\n${USAGE}`));
 });
 
-type Emit = (
-  exit: Exit.Exit<
-    { readonly output: string; readonly exitCode: number },
-    unknown
-  >,
+const emit = <Err>(
+  ex: Exit.Exit<{ readonly output: string; readonly exitCode: number }, Err>,
   label: string
-) => number;
-
-const emit: Emit = (exit, label) => {
-  if (Exit.isSuccess(exit)) {
-    const { output, exitCode } = exit.value;
-    process.stdout.write(`${output}\n`);
-    return exitCode;
+) => {
+  if (Exit.isSuccess(ex)) {
+    process.stdout.write(`${ex.value.output}\n`);
+    return ex.value.exitCode;
   }
-  process.stderr.write(`${label}: ${String(Cause.squash(exit.cause))}\n`);
+  process.stderr.write(`${label}: ${String(Cause.squash(ex.cause))}\n`);
   return 1;
 };
-
+const withKnown = async <
+  X extends { readonly output: string; readonly exitCode: number },
+  Err,
+>(
+  label: string,
+  rest: ReadonlyArray<string>,
+  exec: (args: ReadonlyArray<string>) => E.Effect<X, Err>,
+  apply: (
+    res: X,
+    file: string | undefined,
+    args: ReadonlyArray<string>
+  ) => R.Result<
+    { readonly output: string; readonly exitCode: number },
+    { readonly message: string }
+  >
+) => {
+  const ext = Kv.extractKnownViolationsFlag(rest);
+  if (R.isFailure(ext)) {
+    process.stderr.write(`${label}: ${ext.failure}\n`);
+    return 1;
+  }
+  const ex = await E.runPromiseExit(exec(ext.success.args));
+  if (Exit.isFailure(ex)) return emit(ex, label);
+  const app = apply(ex.value, ext.success.file, ext.success.args);
+  if (R.isFailure(app)) {
+    process.stderr.write(`${label}: ${app.failure.message}\n`);
+    return 1;
+  }
+  return emit(Exit.succeed(app.success), label);
+};
 const runFormal = (rest: ReadonlyArray<string>) =>
   E.acquireUseRelease(
     E.sync(() => {
@@ -402,47 +369,32 @@ const runFormal = (rest: ReadonlyArray<string>) =>
   );
 
 export const main = async (av: ReadonlyArray<string>): Promise<number> => {
-  const [command, ...rest] = av;
-  if (command === "formal") return E.runPromise(runFormal(rest));
-  if (command === "realize")
-    return emit(await E.runPromiseExit(R.runCli(rest)), "realize");
-  if (command === "trace-diff" || command === "trace-audit") {
-    if (command !== "trace-diff")
-      return emit(
-        await E.runPromiseExit(R.runCli([command, ...rest])),
-        command
-      );
-    const extracted = extractKnownViolationsFlag(rest);
-    if (Result.isFailure(extracted)) {
-      process.stderr.write(`trace-diff: ${extracted.failure}\n`);
-      return 1;
-    }
-    const exit = await E.runPromiseExit(
-      R.runCli([command, ...extracted.success.args])
+  const [cmd, ...rest] = av;
+  if (cmd === "formal") return E.runPromise(runFormal(rest));
+  if (cmd === "realize")
+    return emit(await E.runPromiseExit(Rl.runCli(rest)), "realize");
+  if (cmd === "trace-audit")
+    return emit(await E.runPromiseExit(Rl.runCli([cmd, ...rest])), cmd);
+  if (cmd === "trace-diff")
+    return withKnown(
+      cmd,
+      rest,
+      (a) => Rl.runCli([cmd, ...a]),
+      (result, file, args) =>
+        file === undefined
+          ? R.succeed(result)
+          : Kv.applyTraceDiffKnownViolations({ result, file, args })
     );
-    if (Exit.isFailure(exit)) return emit(exit, command);
-    if (extracted.success.file === undefined) return emit(exit, command);
-    const applied = applyTraceDiffKnownViolations({
-      result: exit.value,
-      file: extracted.success.file,
-      args: extracted.success.args,
-    });
-    if (Result.isFailure(applied)) {
-      process.stderr.write(`trace-diff: ${applied.failure.message}\n`);
-      return 1;
-    }
-    return emit(Exit.succeed(applied.success), command);
-  }
-  if (command === "witness") {
+  if (cmd === "witness") {
     const code = rest[1] ?? "";
     if (
       rest[0] === "explain" &&
       rest.length === 2 &&
-      !Str.startsWith("-")(code)
+      !T.startsWith("-")(code)
     ) {
       const hit = B.explainCliDiagnostic(code);
       return emit(
-        Option.isSome(hit)
+        O.isSome(hit)
           ? Exit.succeed({ output: B.formatCliExplain(hit.value), exitCode: 0 })
           : Exit.fail(
               W.WitnessError.make({ message: `Unknown diagnostic: ${code}` })
@@ -450,27 +402,19 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
         "witness"
       );
     }
-    const extracted = extractKnownViolationsFlag(rest);
-    if (Result.isFailure(extracted)) {
-      process.stderr.write(`witness: ${extracted.failure}\n`);
-      return 1;
-    }
-    const exit = await E.runPromiseExit(W.runCli(extracted.success.args));
-    if (Exit.isFailure(exit)) return emit(exit, "witness");
-    const applied = applyWitnessKnownViolations({
-      result: exit.value,
-      json: A.contains(extracted.success.args, "--json"),
-      ...(extracted.success.file === undefined
-        ? {}
-        : { file: extracted.success.file }),
-    });
-    if (Result.isFailure(applied)) {
-      process.stderr.write(`witness: ${applied.failure.message}\n`);
-      return 1;
-    }
-    return emit(Exit.succeed(applied.success), "witness");
+    return withKnown(
+      "witness",
+      rest,
+      (a) => W.runCli(a),
+      (result, file, args) =>
+        Kv.applyWitnessKnownViolations({
+          result,
+          json: A.contains(args, "--json"),
+          ...(file === undefined ? {} : { file }),
+        })
+    );
   }
-  if (command === "mcp" && rest.length === 0) return M.runMcpServer();
+  if (cmd === "mcp" && rest.length === 0) return M.runMcpServer();
   return emit(
     await runCli(av).pipe(E.provide(NodeServices.layer), E.runPromiseExit),
     "proofseam"

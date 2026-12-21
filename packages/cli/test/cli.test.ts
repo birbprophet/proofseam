@@ -8,19 +8,21 @@ import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Rec from "effect/Record";
 import * as S from "effect/Schema";
-import * as Str from "effect/String";
 
-import { bin, CONFIG_ONLY, REPO, run, tree } from "./cli-test-helpers.ts";
+import * as H from "./cli-test-helpers.ts";
 
-const report = (out: string) =>
-  S.decodeSync(S.fromJsonString(CheckReport))(out);
-const gateReport = (out: string) =>
-  S.decodeSync(S.fromJsonString(GateReport))(out);
-const tierOf = (r: CheckReport, tier: string) => {
-  const hit = A.findFirst(r.tiers, (t) => t.tier === tier);
-  return hit._tag === "Some" ? hit.value : assert.fail(`missing ${tier}`);
+const rep = H.decJson(CheckReport);
+const gRep = H.decJson(GateReport);
+const vOf = S.decodeUnknownSync(
+  S.Struct({
+    accepted: S.Boolean,
+    refusals: S.Array(S.Struct({ check: S.String, reason: S.String })),
+  })
+);
+const tier = (r: CheckReport, name: string) => {
+  const h = A.findFirst(r.tiers, (t) => t.tier === name);
+  return h._tag === "Some" ? h.value : assert.fail(`missing ${name}`);
 };
-
 const transcript = C.sealWitnessTranscript({
   claimHash: "c",
   events: [
@@ -36,11 +38,6 @@ const transcript = C.sealWitnessTranscript({
   ],
 });
 const spec = C.sha256Digest("spec");
-const attest = (
-  kernelId: string,
-  toolchain: string,
-  verdict: C.QuorumCheckerVerdict = "accept"
-): C.KernelAttestation => ({ kernelId, verdict, specHash: spec, toolchain });
 const quorum: C.KernelQuorumInput = {
   specHash: spec,
   policy: {
@@ -56,105 +53,104 @@ const quorum: C.KernelQuorumInput = {
     mutantScore: 9,
     mutantFloor: 8,
   },
-  attestations: [attest("k1", "t1"), attest("k2", "t2")],
+  attestations: [
+    { kernelId: "k1", verdict: "accept", specHash: spec, toolchain: "t1" },
+    { kernelId: "k2", verdict: "accept", specHash: spec, toolchain: "t2" },
+  ],
 };
-const gateInputs = { transcript, quorum } as const;
-const gateFile = (value: unknown) => {
-  const root = tree({ "input.json": JSON.stringify(value) });
-  return join(root, "input.json");
-};
-const VerdictView = S.Struct({
-  accepted: S.Boolean,
-  refusals: S.Array(S.Struct({ check: S.String, reason: S.String })),
-});
-const verdictOf = (input: unknown) => S.decodeUnknownSync(VerdictView)(input);
 
 describe("proofseam check", () => {
   it.effect("reports zero-tier repos, config, and symlinked cwd", () =>
     E.gen(function* () {
-      const root = tree({
+      const root = H.tree({
         "package.json": '{"name":"ts-only","type":"module"}\n',
         "src/index.ts": "export const one = 1;\n",
       });
-      const out = report(
-        (yield* run(["check", "--cwd", root, "--json"])).output
+      const out = rep(
+        (yield* H.run(["check", "--cwd", root, "--json"])).output
       );
-      assert.isTrue(out.ok);
-      assert.deepStrictEqual(out.ran, []);
-      assert.deepStrictEqual(out.tiers, []);
-      assert.isNull(out.config);
-      const configured = tree({ "proofseam.json": CONFIG_ONLY });
-      const direct = yield* run(["check", "--cwd", configured, "--json"]);
-      assert.strictEqual(report(direct.output).config, "proofseam.json");
-      const link = join(tree({}), "repo-link");
-      fs.symlinkSync(configured, link, "dir");
-      const linked = yield* run(["check", "--cwd", link, "--json"]);
-      assert.strictEqual(report(linked.output).config, "proofseam.json");
+      H.ok(out.ok && out.config === null);
+      H.deq([out.ran, out.tiers], [[], []]);
+      const cfg = H.tree({ "proofseam.json": H.CONFIG_ONLY });
+      H.eq(
+        rep((yield* H.run(["check", "--cwd", cfg, "--json"])).output).config,
+        "proofseam.json"
+      );
+      const lnk = join(H.tree({}), "repo-link");
+      fs.symlinkSync(cfg, lnk, "dir");
+      H.eq(
+        rep((yield* H.run(["check", "--cwd", lnk, "--json"])).output).config,
+        "proofseam.json"
+      );
     })
   );
 
-  it.effect("fails closed on config errors, symlinks, escapes, and usage", () =>
+  it.effect("fails closed on bad configs, symlinks, escapes, and usage", () =>
     E.gen(function* () {
-      for (const [config, message] of [
+      for (const [cfg, sub] of [
         ["{", "Invalid config"],
         ['{"version":1,"extra":true}', "excess property"],
       ] as const) {
-        const root = tree({ "proofseam.json": config });
-        const err = yield* E.flip(run(["check", "--cwd", root, "--json"]));
-        assert.strictEqual(err.code, "config", config);
-        assert.isTrue(Str.includes(message)(err.message), err.message);
+        const e = yield* E.flip(
+          H.run(["check", "--cwd", H.tree({ "proofseam.json": cfg }), "--json"])
+        );
+        assert.isTrue(
+          e.code === "config" && H.has({ s: e.message, sub }),
+          e.message
+        );
       }
-      assert.strictEqual(
-        (yield* E.flip(run(["check", "--bogus"]))).code,
-        "usage"
+      H.eq((yield* E.flip(H.run(["check", "--bogus"]))).code, "usage");
+      const out = H.tree({ "proofseam.json": H.CONFIG_ONLY });
+      const lnk = H.tree({});
+      fs.symlinkSync(join(out, "proofseam.json"), join(lnk, "proofseam.json"));
+      const sym = yield* E.flip(H.run(["check", "--cwd", lnk, "--json"]));
+      H.ok(
+        sym.code === "config" &&
+          H.has({ s: sym.message, sub: "must not traverse a symlink" })
       );
-      const outside = tree({ "proofseam.json": CONFIG_ONLY });
-      const linked = tree({});
-      fs.symlinkSync(
-        join(outside, "proofseam.json"),
-        join(linked, "proofseam.json")
+      const p = H.tree({ "outside.json": H.CONFIG_ONLY, "inner/a.ts": "" });
+      const esc = yield* E.flip(
+        H.run([
+          "check",
+          "--cwd",
+          join(p, "inner"),
+          "--config",
+          "../outside.json",
+        ])
       );
-      const sym = yield* E.flip(run(["check", "--cwd", linked, "--json"]));
-      assert.strictEqual(sym.code, "config");
-      assert.isTrue(Str.includes("must not traverse a symlink")(sym.message));
-      const parent = tree({ "outside.json": CONFIG_ONLY, "inner/a.ts": "" });
-      const inner = join(parent, "inner");
-      const escape = yield* E.flip(
-        run(["check", "--cwd", inner, "--config", "../outside.json"])
+      H.ok(
+        esc.code === "config" &&
+          H.has({ s: esc.message, sub: "Config escapes --cwd" })
       );
-      assert.strictEqual(escape.code, "config");
-      assert.isTrue(Str.includes("Config escapes --cwd")(escape.message));
-      const inside = yield* run([
-        "check",
-        "--cwd",
-        parent,
-        "--config",
-        "outside.json",
-      ]);
-      assert.strictEqual(inside.check?.config, "outside.json");
+      H.eq(
+        (yield* H.run(["check", "--cwd", p, "--config", "outside.json"])).check
+          ?.config,
+        "outside.json"
+      );
     })
   );
 
   it.effect("runs witness tier only when configured", () =>
     E.gen(function* () {
-      const clean = tree({
+      const clean = H.tree({
         "proofseam.json": '{"version":1,"witness":{}}',
         "src/a.ts": "export const a = 1;\n",
       });
-      assert.deepStrictEqual(
-        report((yield* run(["check", "--cwd", clean, "--json"])).output).ran,
+      H.deq(
+        rep((yield* H.run(["check", "--cwd", clean, "--json"])).output).ran,
         ["witness"]
       );
-      const dirty = tree({
+      const dirty = H.tree({
         "proofseam.json": '{"version":1,"witness":{}}',
         "src/a.ts": "export const a = Math.random();\n",
       });
-      const bad = yield* run(["check", "--cwd", dirty, "--json"]);
-      assert.strictEqual(bad.exitCode, 2);
-      assert.isTrue(
-        Str.includes("PROOFSEAM_NONDETERMINISM")(
-          tierOf(report(bad.output), "witness").summary
-        )
+      const bad = yield* H.run(["check", "--cwd", dirty, "--json"]);
+      H.ok(
+        bad.exitCode === 2 &&
+          H.has({
+            s: tier(rep(bad.output), "witness").summary,
+            sub: "PROOFSEAM_NONDETERMINISM",
+          })
       );
     })
   );
@@ -163,34 +159,32 @@ describe("proofseam check", () => {
 describe("proofseam gate", () => {
   it.effect("accepts valid gates and rejects bad verdicts", () =>
     E.gen(function* () {
-      for (const [gate, input] of Rec.toEntries(gateInputs)) {
-        const file = gateFile(input);
-        const r = yield* run(["gate", gate, file, "--json"]);
-        const out = gateReport(r.output);
-        assert.strictEqual(r.exitCode, 0, gate);
-        assert.isTrue(out.ok && out.error === null);
-        assert.deepStrictEqual(verdictOf(out.verdict), {
-          accepted: true,
-          refusals: [],
-        });
+      for (const [gate, value] of Rec.toEntries({ transcript, quorum })) {
+        const r = yield* H.run([
+          "gate",
+          gate,
+          H.writeJson({ root: H.tree({}), rel: "i.json", value }),
+          "--json",
+        ]);
+        const out = gRep(r.output);
+        assert.isTrue(r.exitCode === 0 && out.ok && out.error === null, gate);
+        H.deq(vOf(out.verdict), { accepted: true, refusals: [] });
       }
-      const bad = {
-        ...transcript,
-        headHash: C.sha256Digest("broken"),
-      };
-      const r = yield* run(["gate", "transcript", gateFile(bad)]);
-      assert.strictEqual(r.exitCode, 2);
-      assert.isFalse(verdictOf(gateReport(r.output).verdict).accepted);
+      const bad = { ...transcript, headHash: C.sha256Digest("broken") };
+      const r = yield* H.run([
+        "gate",
+        "transcript",
+        H.writeJson({ root: H.tree({}), rel: "i.json", value: bad }),
+      ]);
+      H.ok(r.exitCode === 2 && !vOf(gRep(r.output).verdict).accepted);
     })
   );
 
   it("reads stdin with dash or no INPUT", () => {
     const input = JSON.stringify(transcript);
-    const dashed = bin({ args: ["gate", "transcript", "-"], input });
-    assert.strictEqual(dashed.status, 0, dashed.stderr);
-    assert.isTrue(gateReport(dashed.stdout).ok);
-    const implicit = bin({ args: ["gate", "transcript"], input });
-    assert.strictEqual(implicit.stdout, dashed.stdout);
+    const d = H.bin({ args: ["gate", "transcript", "-"], input });
+    assert.isTrue(d.status === 0 && gRep(d.stdout).ok, d.stderr);
+    H.eq(H.bin({ args: ["gate", "transcript"], input }).stdout, d.stdout);
   });
 });
 
@@ -198,7 +192,7 @@ describe("leanLibRoots", () => {
   it("reads [[lean_lib]] roots and names", () => {
     assert.deepStrictEqual(
       leanLibRoots(
-        fs.readFileSync(join(REPO, "lean", "lakefile.toml"), "utf8")
+        fs.readFileSync(join(H.REPO, "lean", "lakefile.toml"), "utf8")
       ),
       ["proofseam"]
     );

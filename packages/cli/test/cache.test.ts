@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -15,133 +15,115 @@ import {
 import * as C from "@proofseam/core/contract";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
-import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
-import { errCode, run, tree } from "./cli-test-helpers.ts";
+import * as H from "./cli-test-helpers.ts";
 
-const depId = (raw: string) => S.decodeSync(C.DepNodeId)(raw);
-const must = <T, E>(r: Result.Result<T, E>): T =>
-  Result.isSuccess(r) ? r.success : assert.fail(String(r.failure));
-const failOf = <T, E>(r: Result.Result<T, E>): E =>
-  Result.isFailure(r) ? r.failure : assert.fail("expected failure");
+const id = (s: string) => S.decodeSync(C.DepNodeId)(s);
 const PIN: C.ToolchainPin = {
   toolchain: "leanprover/lean4:v4.36.0",
   backend: "lean4",
   kernelVersion: "leanchecker:v4.36.0",
 };
-const node = (
-  id: string,
+const nd = (
+  x: string,
   body: string,
   deps: ReadonlyArray<string> = [],
   kind: C.DepNodeKind = "module"
 ): C.DepNode => ({
-  id: depId(id),
+  id: id(x),
   kind,
   contentHash: C.sha256Digest(body),
-  deps: A.map(deps, depId),
+  deps: A.map(deps, id),
 });
-const diamond = (): ReadonlyArray<C.DepNode> => [
-  node("Base", "base-v1"),
-  node("Left", "left-v1", ["Base"]),
-  node("Right", "right-v1", ["Base"]),
-  node("Top", "top-mod-v1", ["Left", "Right"], "module"),
-  node("Top.invariant", "top-thm-v1", ["Top"], "theorem"),
+const diamond = () => [
+  nd("Base", "base-v1"),
+  nd("Left", "left-v1", ["Base"]),
+  nd("Right", "right-v1", ["Base"]),
+  nd("Top", "top-mod-v1", ["Left", "Right"], "module"),
+  nd("Top.invariant", "top-thm-v1", ["Top"], "theorem"),
 ];
-const receipt = (
-  key: C.MerkleCacheKey,
-  overrides: Partial<C.VerificationReceipt> = {}
+const rec = (
+  k: C.MerkleCacheKey,
+  o: Partial<C.VerificationReceipt> = {}
 ): C.VerificationReceipt => ({
   moduleName: "Top",
-  specHash: key.closureHash,
-  backend: key.pin.backend,
-  toolchain: key.pin.toolchain,
+  specHash: k.closureHash,
+  backend: k.pin.backend,
+  toolchain: k.pin.toolchain,
   tcbLoc: 420,
   deBruijnBudgetLoc: C.DEFAULT_DE_BRUIJN_BUDGET_LOC,
   theoremCount: 4,
   claims: [
     { name: "Top.invariant", status: "proven", evidence: "leanchecker" },
   ],
-  ...overrides,
+  ...o,
 });
-const encodeAny = S.encodeSync(S.fromJsonString(S.Unknown));
-const writeJson = (root: string, rel: string, value: unknown) => {
-  const file = join(root, rel);
-  fs.mkdirSync(dirname(file), { recursive: true });
-  fs.writeFileSync(file, encodeAny(value));
-  return file;
-};
-const parseReport = (raw: string) =>
-  S.decodeSync(S.fromJsonString(CacheReport))(raw);
+const pRep = H.decJson(CacheReport);
 
 describe("cache store", () => {
   it("computes keys and rejects malformed or tampered entries", () => {
-    const key = must(
-      computeKey({
-        nodes: diamond(),
-        targetId: depId("Top.invariant"),
-        pin: PIN,
-      })
+    const key = H.must(
+      computeKey({ nodes: diamond(), targetId: id("Top.invariant"), pin: PIN })
     );
-    for (const [nodes, targetId, tag] of [
-      [[node("A", "a", ["B"]), node("B", "b", ["A"])], "A", "CycleDetected"],
-      [[node("A", "a", ["Ghost"])], "A", "MissingNode"],
-      [[node("A", "a1"), node("A", "a2")], "A", "DuplicateNode"],
-    ] as const) {
-      const bad = computeKey({ nodes, targetId: depId(targetId), pin: PIN });
-      assert.strictEqual(failOf(bad)._tag, tag);
-    }
-    const root = tree({});
-    const cacheDir = join(root, "cache");
-    const modKey = must(
-      computeKey({ nodes: diamond(), targetId: depId("Top"), pin: PIN })
+    for (const [nodes, target, tag] of [
+      [[nd("A", "a", ["B"]), nd("B", "b", ["A"])], "A", "CycleDetected"],
+      [[nd("A", "a", ["Ghost"])], "A", "MissingNode"],
+      [[nd("A", "a1"), nd("A", "a2")], "A", "DuplicateNode"],
+    ] as const)
+      H.eq(
+        H.failOf(computeKey({ nodes, targetId: id(target), pin: PIN }))._tag,
+        tag
+      );
+    const root = H.tree({});
+    const cd = join(root, "cache");
+    const mk = H.must(
+      computeKey({ nodes: diamond(), targetId: id("Top"), pin: PIN })
     );
-    assert.strictEqual(
-      failOf(cacheEntryPath("../escape", key.cacheKey)).code,
+    H.eq(
+      H.failOf(cacheEntryPath("../escape", key.cacheKey)).code,
       "unsafe-path"
     );
-    const link = join(root, "link");
+    const lnk = join(root, "link");
     fs.mkdirSync(join(root, "real"));
-    fs.symlinkSync(join(root, "real"), link, "dir");
-    const linked = putCachedReceipt({
-      cacheDir: link,
-      key,
-      receipt: receipt(key),
-    });
-    assert.strictEqual(failOf(linked).code, "unsafe-path");
-    for (const k of [modKey, key]) {
-      const r = receipt(k);
-      assert.strictEqual(
-        must(verifyCachedReceipt({ cacheDir, key: k })).status,
+    fs.symlinkSync(join(root, "real"), lnk, "dir");
+    H.eq(
+      H.failOf(putCachedReceipt({ cacheDir: lnk, key, receipt: rec(key) }))
+        .code,
+      "unsafe-path"
+    );
+    for (const k of [mk, key]) {
+      H.eq(
+        H.must(verifyCachedReceipt({ cacheDir: cd, key: k })).status,
         "miss"
       );
-      must(putCachedReceipt({ cacheDir, key: k, receipt: r }));
+      H.must(putCachedReceipt({ cacheDir: cd, key: k, receipt: rec(k) }));
     }
-    const modReceipt = receipt(modKey);
-    must(putCachedReceipt({ cacheDir, key: modKey, receipt: modReceipt }));
-    const duplicate = must(
-      putCachedReceipt({ cacheDir, key: modKey, receipt: modReceipt })
+    const mr = rec(mk);
+    H.must(putCachedReceipt({ cacheDir: cd, key: mk, receipt: mr }));
+    H.ok(
+      H.must(putCachedReceipt({ cacheDir: cd, key: mk, receipt: mr }))
+        .alreadyCached
     );
-    assert.isTrue(duplicate.alreadyCached);
-    const conflict = putCachedReceipt({
-      cacheDir,
-      key: modKey,
-      receipt: receipt(modKey, { theoremCount: 99 }),
-    });
-    assert.strictEqual(failOf(conflict).code, "conflict");
-    const tamperDir = join(root, "tamper");
-    const item = must(
-      putCachedReceipt({
-        cacheDir: tamperDir,
-        key: modKey,
-        receipt: modReceipt,
-      })
+    H.eq(
+      H.failOf(
+        putCachedReceipt({
+          cacheDir: cd,
+          key: mk,
+          receipt: rec(mk, { theoremCount: 99 }),
+        })
+      ).code,
+      "conflict"
     );
-    fs.writeFileSync(item.entryPath, "{bad");
-    const got = must(getCachedReceipt({ cacheDir: tamperDir, key: modKey }));
-    assert.strictEqual(got._tag, "Invalid");
-    assert.strictEqual(
-      must(verifyCachedReceipt({ cacheDir: tamperDir, key: modKey })).status,
+    const td = join(root, "tamper");
+    fs.writeFileSync(
+      H.must(putCachedReceipt({ cacheDir: td, key: mk, receipt: mr }))
+        .entryPath,
+      "{bad"
+    );
+    H.eq(H.must(getCachedReceipt({ cacheDir: td, key: mk }))._tag, "Invalid");
+    H.eq(
+      H.must(verifyCachedReceipt({ cacheDir: td, key: mk })).status,
       "tampered"
     );
   });
@@ -150,98 +132,79 @@ describe("cache store", () => {
 describe("cache CLI", () => {
   it.effect("runs key, put, get, verify and reports errors", () =>
     E.gen(function* () {
-      const help = yield* run(["cache", "--help"]);
-      assert.strictEqual(help.output, CACHE_USAGE);
-      const root = tree({});
-      const cacheDir = join(root, "cache");
-      const dag = writeJson(root, "dag.json", {
-        nodes: diamond(),
-        targetId: "Top.invariant",
-        pin: PIN,
-      });
-      const keyRun = yield* run(["cache", "key", dag, "--json"]);
-      assert.strictEqual(keyRun.exitCode, 0);
-      const keyReport = parseReport(keyRun.output);
-      if (keyReport.key === null) assert.fail("missing key");
-      const receiptFile = writeJson(
+      H.eq((yield* H.run(["cache", "--help"])).output, CACHE_USAGE);
+      const root = H.tree({});
+      const cd = join(root, "cache");
+      const dag = H.writeJson({
         root,
-        "receipt.json",
-        receipt(keyReport.key)
-      );
-      const keyFile = writeJson(root, "key.json", keyReport.key);
-      const miss = yield* run([
+        rel: "dag.json",
+        value: { nodes: diamond(), targetId: "Top.invariant", pin: PIN },
+      });
+      const kr = yield* H.run(["cache", "key", dag, "--json"]);
+      const k = pRep(kr.output).key ?? assert.fail("missing key");
+      H.eq(kr.exitCode, 0);
+      const rf = H.writeJson({ root, rel: "r.json", value: rec(k) });
+      const kf = H.writeJson({ root, rel: "k.json", value: k });
+      const m = yield* H.run([
         "cache",
         "get",
         "--key",
-        keyFile,
+        kf,
         "--cache-dir",
-        cacheDir,
+        cd,
         "--json",
       ]);
-      assert.strictEqual(miss.exitCode, 2);
-      assert.strictEqual(parseReport(miss.output).status, "miss");
-      const put = yield* run([
-        "cache",
-        "put",
-        "--dag",
-        dag,
-        "--receipt",
-        receiptFile,
-        "--cache-dir",
-        cacheDir,
-        "--json",
-      ]);
-      assert.strictEqual(put.exitCode, 0);
-      const hit = yield* run([
+      H.ok(m.exitCode === 2 && pRep(m.output).status === "miss");
+      H.eq(
+        (yield* H.run([
+          "cache",
+          "put",
+          "--dag",
+          dag,
+          "--receipt",
+          rf,
+          "--cache-dir",
+          cd,
+          "--json",
+        ])).exitCode,
+        0
+      );
+      const h = yield* H.run([
         "cache",
         "verify",
         "--dag",
         dag,
         "--cache-dir",
-        cacheDir,
+        cd,
         "--json",
       ]);
-      assert.strictEqual(hit.exitCode, 0);
-      assert.strictEqual(parseReport(hit.output).status, "hit");
-      assert.strictEqual(yield* errCode(["cache", "bogus"]), "usage");
+      H.ok(h.exitCode === 0 && pRep(h.output).status === "hit");
+      H.eq(yield* H.errCode(["cache", "bogus"]), "usage");
     })
   );
 
   it("returns exit codes through main()", async () => {
-    const root = tree({});
-    const cacheDir = join(root, "cache");
-    const dag = writeJson(root, "dag.json", {
-      nodes: diamond(),
-      targetId: "Top.invariant",
-      pin: PIN,
+    const root = H.tree({});
+    const dag = H.writeJson({
+      root,
+      rel: "dag.json",
+      value: { nodes: diamond(), targetId: "Top.invariant", pin: PIN },
     });
-    const captured = async (args: ReadonlyArray<string>) => {
-      const out: Array<string> = [];
-      const origOut = process.stdout.write.bind(process.stdout);
-      const origErr = process.stderr.write.bind(process.stderr);
-      process.stdout.write = (c: string | Uint8Array) => {
-        out.push(String(c));
-        return true;
-      };
-      process.stderr.write = () => true;
-      try {
-        return { exitCode: await main(args), stdout: A.join(out, "") };
-      } finally {
-        process.stdout.write = origOut;
-        process.stderr.write = origErr;
-      }
-    };
-    const miss = await captured([
-      "cache",
-      "get",
-      "--dag",
-      dag,
-      "--cache-dir",
-      cacheDir,
-      "--json",
-    ]);
-    assert.strictEqual(miss.exitCode, 2);
-    assert.strictEqual(parseReport(miss.stdout).status, "miss");
-    assert.strictEqual((await captured(["cache", "bogus"])).exitCode, 1);
+    const m = await H.captureOut(() =>
+      main([
+        "cache",
+        "get",
+        "--dag",
+        dag,
+        "--cache-dir",
+        join(root, "cache"),
+        "--json",
+      ])
+    );
+    H.ok(m.value === 2 && pRep(m.stdout).status === "miss");
+    assert.strictEqual(
+      (await H.captureOut(() => main(["cache", "bogus"]))).value,
+      1
+    );
   });
 });
