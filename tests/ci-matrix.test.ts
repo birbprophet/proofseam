@@ -192,19 +192,79 @@ afterAll(() => {
 });
 
 describe("ready.yml affected-path matrix selector", () => {
-  it("fails closed on non-PR events, missing base, invalid base, and empty diff", () => {
+  it("scopes push with a valid ancestor base and fails closed on invalid bases, non-ancestors, empty diffs, and workflow_dispatch", () => {
+    const pushScopedDoc = runSelector(
+      (dir) => writeRel(dir, "README.md", "doc\n"),
+      { EVENT_NAME: "push", BASE: baseSha }
+    );
+    expect(pushScopedDoc.hasShards).toBe("false");
+    expect(pushScopedDoc.ids).toStrictEqual([]);
+
+    const pushScopedCli = runSelector(
+      (dir) => writeRel(dir, "packages/cli/src/index.ts", "export {};\n"),
+      { EVENT_NAME: "push", BASE: baseSha }
+    );
+    expect(pushScopedCli.hasShards).toBe("true");
+    expect(pushScopedCli.ids).toStrictEqual(["packages", ...WITNESS_IDS]);
+
+    git(repo, ["checkout", "-q", "-B", "ci/diverged", baseSha]);
+    git(repo, ["clean", "-fdx"]);
+    writeRel(repo, "docs/diverged.md", "diverged\n");
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-q", "-m", "diverged"]);
+    const divergedSha = git(repo, ["rev-parse", "HEAD"]);
+
+    const pushDiverged = runSelector(
+      (dir) => writeRel(dir, "README.md", "doc\n"),
+      { EVENT_NAME: "push", BASE: divergedSha }
+    );
+    expect(pushDiverged.hasShards).toBe("true");
+    expect(pushDiverged.ids).toStrictEqual([...ALL_IDS]);
+
+    const prDiverged = runSelector(
+      (dir) => writeRel(dir, "README.md", "doc\n"),
+      { EVENT_NAME: "pull_request", BASE: divergedSha }
+    );
+    expect(prDiverged.hasShards).toBe("false");
+    expect(prDiverged.ids).toStrictEqual([]);
+
+    git(repo, ["checkout", "-q", "--orphan", "ci/orphan"]);
+    git(repo, ["clean", "-fdx"]);
+    writeRel(repo, "README.md", "orphan\n");
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-q", "-m", "orphan"]);
+    const orphanSha = git(repo, ["rev-parse", "HEAD"]);
+
     for (const env of [
-      { EVENT_NAME: "push" },
-      { EVENT_NAME: "workflow_dispatch" },
-      { BASE: "" },
-      { BASE: "0000000000000000000000000000000000000000" },
+      { EVENT_NAME: "push", BASE: "" },
+      { EVENT_NAME: "push", BASE: "0000000000000000000000000000000000000000" },
+      { EVENT_NAME: "push", BASE: "1111111111111111111111111111111111111111" },
+      { EVENT_NAME: "push", BASE: "main" },
+      { EVENT_NAME: "push", BASE: "--all" },
+      { EVENT_NAME: "push", BASE: orphanSha },
+      { EVENT_NAME: "workflow_dispatch", BASE: baseSha },
+      { EVENT_NAME: "workflow_dispatch", BASE: "" },
+      { EVENT_NAME: "schedule", BASE: baseSha },
+      { EVENT_NAME: "pull_request", BASE: "" },
+      {
+        EVENT_NAME: "pull_request",
+        BASE: "0000000000000000000000000000000000000000",
+      },
+      {
+        EVENT_NAME: "pull_request",
+        BASE: "1111111111111111111111111111111111111111",
+      },
+      { EVENT_NAME: "pull_request", BASE: "main" },
+      { EVENT_NAME: "pull_request", BASE: "--all" },
     ]) {
       const res = runSelector(
         (dir) => writeRel(dir, "README.md", "doc\n"),
         env
       );
-      expect(res.hasShards).toBe("true");
-      expect(res.ids).toStrictEqual([...ALL_IDS]);
+      expect(res.hasShards, `${env.EVENT_NAME}:${env.BASE}`).toBe("true");
+      expect(res.ids, `${env.EVENT_NAME}:${env.BASE}`).toStrictEqual([
+        ...ALL_IDS,
+      ]);
     }
     const empty = runSelector(() => undefined);
     expect(empty.hasShards).toBe("true");
@@ -226,7 +286,7 @@ describe("ready.yml affected-path matrix selector", () => {
       const s = byId.get(`verifier-${String(i)}`);
       expect(s?.lean).toBe(true);
       expect(s?.test_args).toBe(
-        `--project integration-verifier --shard=${String(i)}/4 --maxWorkers=1`
+        `--project integration-verifier --shard=${String(i)}/4 --maxWorkers=2`
       );
     }
   });
@@ -320,6 +380,8 @@ describe("ready.yml affected-path matrix selector", () => {
       [["formal/seam-run.spock"], ["formal"]],
       [["formal/README.md"], ["formal"]],
       [["specs.json"], ["formal"]],
+      [["packages/core/src/realize/z.spock"], ["formal", "packages"]],
+      [["docs/extra.spock"], ["formal"]],
       [
         ["lean/proofseam.lean"],
         ["lean-rust", "packages", ...WITNESS_IDS, ...VERIFIER_IDS],
@@ -426,6 +488,130 @@ describe("ready.yml affected-path matrix selector", () => {
     });
     expect(corrupt.hasShards).toBe("true");
     expect(corrupt.ids).toStrictEqual([...ALL_IDS]);
+
+    const invalidSpecs: ReadonlyArray<readonly [string, string]> = [
+      [
+        "unknown top-level key",
+        JSON.stringify({ includes: ["packages/core/src/realize/more.json"] }),
+      ],
+      [
+        "proofs key",
+        JSON.stringify({
+          proofs: {
+            "packages/core/test/realize/a.proof.ts": {
+              kind: "every",
+              covers: ["packages/core/src/realize/m.ts"],
+            },
+          },
+        }),
+      ],
+      [
+        "unknown spec entry key",
+        JSON.stringify({
+          specs: {
+            "formal/a.spock": {
+              mode: "gate",
+              conform: { trace: "packages/core/test/realize/t.ndjson" },
+            },
+          },
+        }),
+      ],
+      [
+        "unknown mbt entry key",
+        JSON.stringify({
+          mbt: {
+            "packages/core/test/realize/g.test.ts": {
+              generated: ["packages/core/src/realize/gen.ts"],
+            },
+          },
+        }),
+      ],
+      [
+        "glob cover",
+        JSON.stringify({
+          mbt: {
+            "packages/core/test/realize/g.test.ts": {
+              covers: ["packages/core/src/realize/**"],
+              breaks: [],
+            },
+          },
+        }),
+      ],
+      [
+        "synced #symbol",
+        JSON.stringify({
+          specs: {
+            "formal/a.spock": {
+              synced: {
+                "packages/core/src/realize/s.ts#foo": "deadbeef",
+              },
+            },
+          },
+        }),
+      ],
+    ];
+    for (const [label, json] of invalidSpecs) {
+      const res = runSelector((dir) => {
+        writeRel(dir, "specs.json", json);
+        writeRel(dir, "docs/guide.md", "doc\n");
+      });
+      expect(res.hasShards, label).toBe("true");
+      expect(res.ids, label).toStrictEqual([...ALL_IDS]);
+    }
+  });
+
+  it("fails closed to all shards when HEAD tracks any *.spec.json sidecar manifest", () => {
+    for (const file of [
+      "sidecar.spec.json",
+      "formal/x.spec.json",
+      "packages/core/src/realize/z.spec.json",
+      "docs/extra.SPEC.JSON",
+    ]) {
+      const added = selectFiles([file]);
+      expect(added.hasShards, `added:${file}`).toBe("true");
+      expect(added.ids, `added:${file}`).toStrictEqual([...ALL_IDS]);
+    }
+
+    for (const sidecar of ["formal/x.spec.json", "docs/extra.SPEC.JSON"]) {
+      git(repo, ["checkout", "-q", "-B", "ci/sidecar-base", baseSha]);
+      git(repo, ["clean", "-fdx"]);
+      writeRel(
+        repo,
+        sidecar,
+        JSON.stringify({ covers: ["packages/core/src/realize/rust-crate.ts"] })
+      );
+      git(repo, ["add", "-A"]);
+      git(repo, ["commit", "-q", "-m", "track sidecar"]);
+      const sidecarBase = git(repo, ["rev-parse", "HEAD"]);
+
+      const prDoc = runSelectorAt(sidecarBase, (dir) =>
+        writeRel(dir, "docs/guide.md", "doc\n")
+      );
+      expect(prDoc.hasShards, `pr-doc:${sidecar}`).toBe("true");
+      expect(prDoc.ids, `pr-doc:${sidecar}`).toStrictEqual([...ALL_IDS]);
+
+      const prCovered = runSelectorAt(sidecarBase, (dir) =>
+        writeRel(dir, "packages/core/src/realize/rust-crate.ts", "x\n")
+      );
+      expect(prCovered.hasShards, `pr-covered:${sidecar}`).toBe("true");
+      expect(prCovered.ids, `pr-covered:${sidecar}`).toStrictEqual([
+        ...ALL_IDS,
+      ]);
+
+      const pushDoc = runSelectorAt(
+        sidecarBase,
+        (dir) => writeRel(dir, "docs/guide.md", "doc\n"),
+        { EVENT_NAME: "push", BASE: sidecarBase }
+      );
+      expect(pushDoc.hasShards, `push-doc:${sidecar}`).toBe("true");
+      expect(pushDoc.ids, `push-doc:${sidecar}`).toStrictEqual([...ALL_IDS]);
+
+      const removed = runSelectorAt(sidecarBase, (dir) => {
+        git(dir, ["rm", "-q", sidecar]);
+      });
+      expect(removed.hasShards, `removed:${sidecar}`).toBe("true");
+      expect(removed.ids, `removed:${sidecar}`).toStrictEqual(["formal"]);
+    }
   });
 
   it("handles renames and deletions fail-closed", () => {
@@ -456,36 +642,61 @@ describe("ready.yml affected-path matrix selector", () => {
   });
 
   it("enforces fail-closed ready gate semantics and workflow invariants", () => {
-    const cases: ReadonlyArray<readonly [string, string, string, number]> = [
-      ["success", "true", "success", 0],
-      ["success", "false", "skipped", 0],
-      ["success", "false", "success", 0],
-      ["success", "true", "skipped", 1],
-      ["success", "", "skipped", 1],
-      ["success", "false", "failure", 1],
-      ["success", "false", "cancelled", 1],
-      ["success", "true", "failure", 1],
-      ["failure", "false", "skipped", 1],
-      ["cancelled", "false", "skipped", 1],
-      ["skipped", "true", "success", 1],
+    const cases: ReadonlyArray<
+      readonly [string, string, string, string, number]
+    > = [
+      ["success", "success", "true", "success", 0],
+      ["success", "success", "false", "skipped", 0],
+      ["success", "success", "false", "success", 0],
+      ["success", "success", "true", "skipped", 1],
+      ["success", "success", "", "skipped", 1],
+      ["success", "success", "false", "failure", 1],
+      ["success", "success", "false", "cancelled", 1],
+      ["success", "success", "true", "failure", 1],
+      ["success", "failure", "false", "skipped", 1],
+      ["success", "cancelled", "false", "skipped", 1],
+      ["success", "skipped", "true", "success", 1],
+      ["failure", "success", "false", "skipped", 1],
+      ["cancelled", "success", "false", "skipped", 1],
+      ["skipped", "success", "true", "success", 1],
     ];
-    for (const [st, has, sh, code] of cases) {
+    for (const [pl, st, has, sh, code] of cases) {
       const r = spawnSync("bash", ["-c", READY_GATE], {
         encoding: "utf8",
         env: {
           ...process.env,
+          PLAN_RESULT: pl,
           STATIC_RESULT: st,
           HAS_SHARDS: has,
           SHARDS_RESULT: sh,
         },
       });
-      expect(r.status, `${st}/${has}/${sh}`).toBe(code);
+      expect(r.status, `${pl}/${st}/${has}/${sh}`).toBe(code);
     }
+    const planStart = findFrom(WORKFLOW, "\n  plan:\n", 0);
+    const staticStart = findFrom(WORKFLOW, "\n  static:\n", 0);
+    const shardsStart = findFrom(WORKFLOW, "\n  shards:\n", 0);
+    const readyStart = findFrom(WORKFLOW, "\n  ready:\n", 0);
+    const planBlock = Str.slice(planStart, staticStart)(WORKFLOW);
+    const staticBlock = Str.slice(staticStart, shardsStart)(WORKFLOW);
+    const shardsBlock = Str.slice(shardsStart, readyStart)(WORKFLOW);
+    const readyBlock = Str.slice(readyStart)(WORKFLOW);
+
+    expect(planStart).toBeGreaterThan(-1);
+    expect(planBlock).not.toContain("setup-vp");
+    expect(planBlock).not.toContain("toolchain lint");
+    expect(planBlock).not.toContain("toolchain guard");
+    expect(staticBlock).not.toContain("needs:");
+    expect(shardsBlock).toContain("needs: [plan]");
+    expect(readyBlock).toContain("needs: [plan, static, shards]");
     expect(WORKFLOW).toContain(
-      "if: needs.static.result == 'success' && needs.static.outputs.has_shards == 'true'"
+      "if: needs.plan.result == 'success' && needs.plan.outputs.has_shards == 'true'"
     );
     expect(WORKFLOW).toContain(
-      "matrix: ${{ fromJson(needs.static.outputs.matrix) }}"
+      "matrix: ${{ fromJson(needs.plan.outputs.matrix) }}"
+    );
+    expect(WORKFLOW).toContain(
+      "formal|formal/*|specs.json|*.spock|*.spec.json)"
     );
     expect(WORKFLOW).toContain("persist-credentials: false");
     expect(WORKFLOW).toContain("runs-on: ubuntu-latest");
