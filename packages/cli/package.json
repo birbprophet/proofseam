@@ -44,13 +44,18 @@
     "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE','LICENSE')\" && vp pack"
   },
   "dependencies": {
+    "@babel/parser": "catalog:",
     "@effect/platform-node": "catalog:",
     "@milkenjoyer/formal": "catalog:",
-    "@proofseam/core": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "fast-check": "catalog:",
+    "smol-toml": "1.9.1",
+    "tree-sitter-rust": "0.24.0",
+    "web-tree-sitter": "0.27.3"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
+    "@proofseam/core": "workspace:*",
     "vite-plus": "catalog:"
   },
   "engines": {

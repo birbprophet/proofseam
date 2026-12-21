@@ -1,6 +1,7 @@
 {
   "name": "@proofseam/core",
   "version": "1.0.3",
+  "private": true,
   "description": "Shared Effect 4 contracts, sandboxed Lean verifier, Rust realization auditor, and spec-drift witness toolkit.",
   "homepage": "https://github.com/birbprophet/proofseam#readme",
   "bugs": {
@@ -67,10 +68,6 @@
       "types": "./dist/witness/stateful-drift.d.mts",
       "default": "./dist/witness/stateful-drift.mjs"
     }
-  },
-  "publishConfig": {
-    "access": "public",
-    "provenance": true
   },
   "scripts": {
     "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE','LICENSE')\" && vp pack"

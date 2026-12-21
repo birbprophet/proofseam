@@ -20,9 +20,9 @@ import * as Arr from "effect/Array";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
+import { parseSync } from "oxc-parser";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
-const CORE_DIR = join(ROOT, "packages/core");
 const CLI_DIR = join(ROOT, "packages/cli");
 
 const ManifestSchema = Schema.Struct({
@@ -69,6 +69,49 @@ const findUnresolvedProtocols = (
     }
   }
   return bad;
+};
+
+const isCoreSpecifier = (specifier: string): boolean =>
+  specifier === "@proofseam/core" ||
+  Str.startsWith("@proofseam/core/")(specifier);
+
+const findCoreImports = (dir: string): Array<string> => {
+  const hits: Array<string> = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      hits.push(...findCoreImports(full));
+      continue;
+    }
+    if (!entry.isFile() || !/\.(?:mjs|d\.mts)$/u.test(entry.name)) continue;
+    const source = readFileSync(full, "utf8");
+    const parsed = parseSync(full, source);
+    for (const imp of parsed.module.staticImports) {
+      if (isCoreSpecifier(imp.moduleRequest.value)) {
+        hits.push(`${entry.name}: import ${imp.moduleRequest.value}`);
+      }
+    }
+    for (const exp of parsed.module.staticExports) {
+      for (const item of exp.entries) {
+        if (
+          item.moduleRequest !== null &&
+          isCoreSpecifier(item.moduleRequest.value)
+        ) {
+          hits.push(`${entry.name}: export ${item.moduleRequest.value}`);
+        }
+      }
+    }
+    for (const dyn of parsed.module.dynamicImports) {
+      const slice = Str.slice(
+        dyn.moduleRequest.start,
+        dyn.moduleRequest.end
+      )(source);
+      if (Str.includes("@proofseam/core")(slice)) {
+        hits.push(`${entry.name}: dynamic import ${slice}`);
+      }
+    }
+  }
+  return hits;
 };
 
 const packPackage = (cwd: string, destination: string): string => {
@@ -134,31 +177,24 @@ const runNode = (args: ReadonlyArray<string>, cwd: string) =>
   });
 
 describe("packed tarball consumer smoke test", () => {
-  it("packs @proofseam/core and @proofseam/cli with working node bins and assets", () => {
+  it("packs standalone @proofseam/cli with working node bins and bundled driver.lean", () => {
     const work = mkdtempSync(join(tmpdir(), "proofseam-smoke-"));
     try {
-      const coreTgz = packPackage(CORE_DIR, join(work, "tar-core"));
       const cliTgz = packPackage(CLI_DIR, join(work, "tar-cli"));
 
       const consumerDir = join(work, "consumer");
       const consumerNodeModules = join(consumerDir, "node_modules");
-      const coreUnpacked = join(consumerNodeModules, "@proofseam/core");
       const cliUnpacked = join(consumerNodeModules, "@proofseam/cli");
-      unpackTarball(coreTgz, coreUnpacked);
       unpackTarball(cliTgz, cliUnpacked);
 
-      const coreManifest = readManifest(join(coreUnpacked, "package.json"));
       const cliManifest = readManifest(join(cliUnpacked, "package.json"));
 
-      expect(coreManifest.name).toBe("@proofseam/core");
       expect(cliManifest.name).toBe("@proofseam/cli");
-      expect(coreManifest.version).toBe(cliManifest.version);
-
-      expect(findUnresolvedProtocols(coreManifest)).toStrictEqual([]);
+      expect(cliManifest.version).toBe("1.0.3");
       expect(findUnresolvedProtocols(cliManifest)).toStrictEqual([]);
-
-      expect(cliManifest.dependencies?.["@proofseam/core"]).toBe(
-        coreManifest.version
+      expect(cliManifest.dependencies?.["@proofseam/core"]).toBeUndefined();
+      expect(existsSync(join(consumerNodeModules, "@proofseam/core"))).toBe(
+        false
       );
 
       expect(cliManifest.bin).toStrictEqual({
@@ -172,6 +208,7 @@ describe("packed tarball consumer smoke test", () => {
 
       for (const file of [
         "LICENSE",
+        "dist/driver.lean",
         "dist/index.mjs",
         "dist/index.d.mts",
         "dist/cli.mjs",
@@ -182,14 +219,7 @@ describe("packed tarball consumer smoke test", () => {
         expect(existsSync(join(cliUnpacked, file)), `cli:${file}`).toBe(true);
       }
       expect(existsSync(join(cliUnpacked, "src"))).toBe(false);
-
-      expect(existsSync(join(coreUnpacked, "LICENSE"))).toBe(true);
-      expect(existsSync(join(coreUnpacked, "src"))).toBe(false);
-
-      const driverWitness = join(coreUnpacked, "dist/witness/driver.lean");
-      const driverRoot = join(coreUnpacked, "dist/driver.lean");
-      expect(existsSync(driverWitness)).toBe(true);
-      expect(existsSync(driverRoot)).toBe(true);
+      expect(findCoreImports(join(cliUnpacked, "dist"))).toStrictEqual([]);
 
       for (const [binName, relPath] of Record.toEntries(
         cliManifest.bin ?? {}
@@ -202,14 +232,13 @@ describe("packed tarball consumer smoke test", () => {
         expect(firstLine, `${binName} shebang`).toBe("#!/usr/bin/env node");
       }
 
-      const searchRoots = [CLI_DIR, CORE_DIR, ROOT];
-      for (const dep of Record.keys(coreManifest.dependencies ?? {})) {
-        linkExternalDep(dep, searchRoots, consumerNodeModules);
-      }
+      const searchRoots = [CLI_DIR, ROOT];
       for (const dep of Record.keys(cliManifest.dependencies ?? {})) {
-        if (dep === "@proofseam/core") continue;
         linkExternalDep(dep, searchRoots, consumerNodeModules);
       }
+      expect(existsSync(join(consumerNodeModules, "@proofseam/core"))).toBe(
+        false
+      );
 
       const cliBin = join(cliUnpacked, cliManifest.bin?.proofseam ?? "");
       const witnessBin = join(
@@ -223,7 +252,7 @@ describe("packed tarball consumer smoke test", () => {
 
       const cliVersion = runNode([cliBin, "--version"], consumerDir);
       expect(cliVersion.status, cliVersion.stderr).toBe(0);
-      expect(Str.trim(cliVersion.stdout)).toBe(cliManifest.version);
+      expect(Str.trim(cliVersion.stdout)).toBe("1.0.3");
 
       const witnessHelp = runNode([witnessBin, "--help"], consumerDir);
       expect(witnessHelp.status, witnessHelp.stderr).toBe(0);
@@ -233,10 +262,9 @@ describe("packed tarball consumer smoke test", () => {
 
       const witnessVersion = runNode([witnessBin, "--version"], consumerDir);
       expect(witnessVersion.status, witnessVersion.stderr).toBe(0);
-      expect(Str.trim(witnessVersion.stdout)).toBe(cliManifest.version);
+      expect(Str.trim(witnessVersion.stdout)).toBe("1.0.3");
     } finally {
       rmSync(work, { recursive: true, force: true });
-      rmSync(join(CORE_DIR, "dist"), { recursive: true, force: true });
       rmSync(join(CLI_DIR, "dist"), { recursive: true, force: true });
     }
   });

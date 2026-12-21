@@ -22,6 +22,7 @@ const ManifestSchema = Schema.fromJsonString(
   Schema.Struct({
     name: Schema.String,
     version: Schema.optionalKey(Schema.String),
+    private: Schema.optionalKey(Schema.Boolean),
     dependencies: DepRecord,
     devDependencies: DepRecord,
     peerDependencies: DepRecord,
@@ -257,6 +258,8 @@ const collectViolations = (
   entries: ReadonlyArray<WorkspaceEntry>
 ) => {
   const violations: Array<string> = [];
+  const loaded = new Map<string, typeof ManifestSchema.Type>();
+  const privatePkgs = new Set<string>();
   for (const entry of entries) {
     let manifest: typeof ManifestSchema.Type;
     try {
@@ -273,6 +276,12 @@ const collectViolations = (
       );
       continue;
     }
+    loaded.set(entry.path, manifest);
+    if (manifest.private === true) privatePkgs.add(manifest.name);
+  }
+  for (const entry of entries) {
+    const manifest = loaded.get(entry.path);
+    if (manifest === undefined) continue;
     const allowed = entry.allowedInternalEdges;
     const runtime = proofDeps(manifest.dependencies);
     const declaredAll = new Set([
@@ -329,7 +338,7 @@ const collectViolations = (
         if (!declaredAll.has(pkg)) bad(`undeclared import ${pkg}`);
         if (!isTest && !Arr.contains(allowed, pkg))
           bad(`Axiom 1 violation ${manifest.name} -> ${pkg}`);
-        if (!isTest && !runtime.includes(pkg))
+        if (!isTest && !runtime.includes(pkg) && !privatePkgs.has(pkg))
           bad(`runtime ${pkg} not in dependencies`);
       }
     }
@@ -408,6 +417,7 @@ describe("MIT Axiomatic Design Axiom 1 boundary checks", () => {
     );
     expect(manifest.name).toBe(CORE);
     expect(manifest.version).toBe("1.0.3");
+    expect(manifest.private).toBe(true);
     for (const field of [
       "dependencies",
       "devDependencies",
@@ -438,9 +448,12 @@ describe("MIT Axiomatic Design Axiom 1 boundary checks", () => {
     expect(DERIVED_MAP.length).toBeGreaterThan(0);
     expect(collectViolations(ROOT, DERIVED_MAP)).toStrictEqual([]);
     const okRoot = makeFixture();
+    setPackage(okRoot, "packages/core", { private: true });
     setPackage(okRoot, "packages/cli", {
-      devDependencies: { "@proofseam/legacy": CW },
+      dependencies: {},
+      devDependencies: { [CORE]: CW, "@proofseam/legacy": CW },
     });
+    wfile(okRoot, "packages/cli/src/index.ts", imp(CORE));
     wfile(okRoot, "packages/cli/test/cli.test.ts", imp("@proofseam/legacy"));
     wfile(
       okRoot,
