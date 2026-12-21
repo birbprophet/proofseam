@@ -67,9 +67,41 @@ import {
   WITNESS_MEMORY_MAX_MIB,
   WitnessError,
   words,
+  wr,
 } from "./core.ts";
 
 const DRIVER = fileURLToPath(new URL("./driver.lean", import.meta.url));
+interface EmbeddedFile extends Blob {
+  readonly name?: string;
+}
+declare const Bun:
+  | {
+      readonly embeddedFiles?: ReadonlyArray<EmbeddedFile>;
+    }
+  | undefined;
+const embeddedDriver = (): EmbeddedFile | undefined => {
+  const files = typeof Bun !== "undefined" ? Bun.embeddedFiles : undefined;
+  if (files === undefined) return undefined;
+  for (const f of files) {
+    if (
+      f.name === "driver.lean" ||
+      (f.name !== undefined && Str.endsWith("/driver.lean")(f.name))
+    )
+      return f;
+  }
+  return undefined;
+};
+const hasDiskDriver = () => !Str.includes("$bunfs")(DRIVER) && ex(DRIVER);
+const readDriver = (): E.Effect<string, WitnessError> => {
+  if (hasDiskDriver()) return sync(() => rd(DRIVER));
+  const emb = embeddedDriver();
+  if (emb !== undefined)
+    return E.tryPromise({
+      try: () => emb.text(),
+      catch: (e) => err(String(e)),
+    });
+  return sync(() => rd(DRIVER));
+};
 const TC_RE = /^leanprover\/lean4:v\d+\.\d+\.\d+(?:-rc\d+)?$/;
 
 const byDescLen = Order.mapInput(Order.Number, (x: string) => -x.length);
@@ -380,7 +412,7 @@ const clearStaleLock = (lock: string, now: number): E.Effect<void> =>
 
 const binM = new Map<string, Def.Deferred<string, WitnessError>>();
 export const ensureBin = E.fnUntraced(function* (rt: Rt) {
-  const src = yield* sync(() => rd(DRIVER));
+  const src = yield* readDriver();
   const h = createHash("sha256").update(`${rt.sr}\0${src}`);
   const bin = j(rt.bC, `drv-${Str.slice(0, 16)(h.digest("hex"))}`);
   if (ex(bin)) return bin;
@@ -415,11 +447,14 @@ export const ensureBin = E.fnUntraced(function* (rt: Rt) {
     };
     const rF = `-Wl,-rpath,${j(rt.sr, "lib/lean")}`;
     const lc = ["-O0", cf, "-o", of, "-lleanshared", rF];
+    const onDisk = hasDiskDriver();
+    const df = onDisk ? DRIVER : j(st, "driver.lean");
+    if (!onDisk) yield* wr({ f: df, c: src });
     const lnA = leanThreadArgs(rt.jobs, [
-      `--root=${p.dirname(DRIVER)}`,
+      `--root=${p.dirname(df)}`,
       "-c",
       cf,
-      DRIVER,
+      df,
     ]);
     yield* exec([rt.q("lean"), lnA], o1, "build-driver");
     yield* exec([rt.q("leanc"), lc], o1, "build-driver");

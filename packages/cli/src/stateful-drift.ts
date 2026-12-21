@@ -1,7 +1,6 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
+import { runSpockCheck } from "@milkenjoyer/formal/spock";
 import * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness/stateful-drift";
 import * as A from "effect/Array";
@@ -14,35 +13,34 @@ import * as Ord from "effect/Order";
 import * as D from "effect/Record";
 import * as S from "effect/Schema";
 import * as T from "effect/String";
+import { init, killThreads } from "z3-solver";
 
-import { isRec, STRICT } from "./cli-shared.ts";
+import { causeMsg, isRec, STRICT } from "./cli-shared.ts";
 
-const solver = `
-import {readFileSync} from "node:fs";
-import {init,killThreads} from "z3-solver";
-const api = await init();
-const z = new api.Context("drift");
-const opt = new z.Optimize();
-opt.set("timeout",Number(process.env.TIMEOUT)||4000);
-opt.fromString(readFileSync(0,"utf8"));
-const status = await opt.check();
-if (status === "unknown") throw new Error("Z3 unknown");
-const model = status === "sat" ? opt.model() : null;
-const values = model && Array.from({length:Number(process.env.COUNT)},(_,i) =>
-  Number(model.eval(z.Int.const("x"+i),true).value()));
-await killThreads(api.em);
-if (process.env.SPEC) {
-  const {runSpockCheck} = await import("@milkenjoyer/formal/spock");
-  const {NodeServices} = await import("@effect/platform-node");
-  const E = await import("effect/Effect");
-  const check = runSpockCheck({spec:process.env.SPEC,workers:1,noCache:true,timeoutSeconds:4});
-  const result = await E.runPromise(E.provide(check,NodeServices.layer));
-  if (result.status !== "ok" && result.status !== "invariant")
-    throw new Error(result.message ?? result.status);
-  if ((values?.[0] ?? -1) !== (result.status === "ok" ? -1 : result.trace.length-1))
-    throw new Error("Spock and Z3 disagree");
+interface EmbeddedFile extends Blob {
+  readonly name?: string;
 }
-console.log(JSON.stringify(values));`;
+declare const Bun:
+  | {
+      readonly embeddedFiles?: ReadonlyArray<EmbeddedFile>;
+    }
+  | undefined;
+let cachedZ3Wasm: Uint8Array | undefined;
+const loadZ3Wasm = async (): Promise<Uint8Array | undefined> => {
+  if (cachedZ3Wasm !== undefined) return cachedZ3Wasm;
+  const files = typeof Bun !== "undefined" ? Bun.embeddedFiles : undefined;
+  if (files === undefined) return undefined;
+  for (const f of files) {
+    if (
+      f.name === "z3-built.wasm" ||
+      (f.name !== undefined && T.endsWith("/z3-built.wasm")(f.name))
+    ) {
+      cachedZ3Wasm = new Uint8Array(await f.arrayBuffer());
+      return cachedZ3Wasm;
+    }
+  }
+  return undefined;
+};
 
 const TIMEOUT_ENV = "PROOFSEAM_STATEFUL_DRIFT_TIMEOUT_MS";
 class DriftErr extends S.TaggedError<
@@ -54,6 +52,7 @@ class DriftErr extends S.TaggedError<
     "unsupported",
     "replay-mismatch",
     "missing-witness",
+    "obstruction",
   ]),
   message: S.String,
 }) {}
@@ -68,55 +67,86 @@ const getTimeout = E.gen(function* () {
     return yield* err("config", `Invalid ${TIMEOUT_ENV}: ${raw}`);
   return n;
 });
-const formalDir = () => {
-  let d = import.meta.dirname;
-  for (;;) {
-    for (const r of [
-      "node_modules/@milkenjoyer/formal/package.json",
-      "@milkenjoyer/formal/package.json",
-    ]) {
-      const p = join(d, r);
-      if (existsSync(p)) return dirname(realpathSync(p));
-    }
-    const p = dirname(d);
-    if (p === d) throw new Error("Unable to resolve @milkenjoyer/formal");
-    d = p;
-  }
-};
-const solve = (
+const runZ3 = (
+  smt: string,
+  count: number,
+  timeoutMs: number,
+  fail: (e: unknown) => DriftErr
+) =>
+  E.acquireUseRelease(
+    E.tryPromise({
+      try: async () => {
+        const wasmBinary = await loadZ3Wasm();
+        return init(wasmBinary === undefined ? {} : { wasmBinary });
+      },
+      catch: fail,
+    }),
+    (api) =>
+      E.tryPromise({
+        try: async () => {
+          const z = new api.Context("drift");
+          const opt = new z.Optimize();
+          opt.set("timeout", timeoutMs > 0 ? timeoutMs : 4000);
+          opt.fromString(smt);
+          const status = await opt.check();
+          if (status === "unknown") throw new Error("Z3 unknown");
+          if (status !== "sat") return null;
+          const model = opt.model();
+          return A.makeBy(count, (i) => {
+            const val = model.eval(z.Int.const(`x${i}`), true);
+            if (!z.isIntVal(val))
+              throw new Error(`Z3 returned non-integer for x${i}`);
+            return Number(val.value());
+          });
+        },
+        catch: fail,
+      }),
+    (api) =>
+      E.tryPromise({
+        try: () => killThreads(api.em),
+        catch: fail,
+      }).pipe(E.orElseSucceed(() => undefined))
+  );
+const solve = E.fnUntraced(function* (
   constraints: string,
   count: number,
   ex: S.Json,
   timeoutMs: number,
-  spec = ""
-) => {
+  spec: string = ""
+) {
   const decls = A.join(
     A.makeBy(count, (i) => `(declare-const x${i} Int)`),
     "\n"
   );
-  const run = spawnSync(
-    process.execPath,
-    ["--input-type=module", "-e", solver],
-    {
-      cwd: formalDir(),
-      input: `${decls}\n${constraints}`,
-      encoding: "utf8",
-      timeout: timeoutMs,
-      env: {
-        ...process.env,
-        COUNT: String(count),
-        SPEC: spec,
-        TIMEOUT: String(timeoutMs),
-      },
-    }
-  );
-  if (run.status !== 0)
-    throw new Error(
-      `formal obstruction at ${C.canonicalJson(ex)}: ${run.error?.message ?? run.stderr}`
+  const fail = (e: unknown) =>
+    err(
+      "obstruction",
+      `formal obstruction at ${C.canonicalJson(ex)}: ${causeMsg(e)}`
     );
+  const raw = yield* runZ3(`${decls}\n${constraints}`, count, timeoutMs, fail);
   const vec = S.Array(S.Int).check(S.isBetweenLength(count, count));
-  return S.decodeSync(S.fromJsonString(S.NullOr(vec)))(run.stdout);
-};
+  const values = yield* S.decodeEffect(S.NullOr(vec))(raw).pipe(
+    E.mapError(fail)
+  );
+  if (spec !== "") {
+    const result = yield* runSpockCheck({
+      spec,
+      workers: 1,
+      noCache: true,
+      timeoutSeconds: 4,
+    }).pipe(E.mapError(fail));
+    if (result.status !== "ok" && result.status !== "invariant")
+      return yield* fail(
+        result._tag === "Error" ? result.message : result.status
+      );
+    if (
+      (values?.[0] ?? -1) !==
+      (result.status === "ok" ? -1 : result.trace.length - 1)
+    )
+      return yield* fail("Spock and Z3 disagree");
+  }
+  return values;
+});
 
 const Key = C.WellFormedString.check(S.makeFilter((k) => !(k in {})));
 const Field = S.Union([W.Interval, S.NonEmptyArray(C.WellFormedText)]);
@@ -206,7 +236,7 @@ const runMig = E.fnUntraced(function* (m: typeof Mig.Type) {
   };
   const timeoutMs = yield* getTimeout;
   const hit = yield* W.checkMigration(spec);
-  const vals = solve(
+  const vals = yield* solve(
     `(assert (or (and (= x0 0) ${acc(base)} (not ${safe})) (and (= x0 1) ${widened}))) (minimize x0) ${min}`,
     keys.length + 1,
     hit ?? minVal,
@@ -256,7 +286,7 @@ const runAgg = E.fnUntraced(function* (m: typeof W.Aggregate.Type) {
   yield* fs.writeFileString(file, src);
   const timeoutMs = yield* getTimeout;
   const hit = W.traceDrift(m);
-  const vals = solve(q, depth + 2, hit ?? initial, timeoutMs, file);
+  const vals = yield* solve(q, depth + 2, hit ?? initial, timeoutMs, file);
   let exp = -1;
   if (hit && hit.property !== "invariant-domain")
     exp = hit.kind === "trace" ? hit.events.length : 0;
