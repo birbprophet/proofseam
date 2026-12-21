@@ -16,6 +16,7 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 const solver = `
+import {readFileSync} from "node:fs";
 import {init,killThreads} from "z3-solver";
 import {runSpockCheck} from "@milkenjoyer/formal/spock";
 import {NodeServices} from "@effect/platform-node";
@@ -24,7 +25,7 @@ const api = await init();
 const z = new api.Context("drift");
 const opt = new z.Optimize();
 opt.set("timeout",Number(process.env.TIMEOUT)||4000);
-opt.fromString(await Bun.stdin.text());
+opt.fromString(readFileSync(0,"utf8"));
 const status = await opt.check();
 if (status === "unknown") throw new Error("Z3 unknown");
 const model = status === "sat" ? opt.model() : null;
@@ -100,18 +101,22 @@ const solve = (
     A.makeBy(count, (i) => `(declare-const x${i} Int)`),
     "\n"
   );
-  const run = spawnSync("bun", ["--no-install", "-e", solver], {
-    cwd: resolveFormalDir(),
-    input: declarations + "\n" + constraints,
-    encoding: "utf8",
-    timeout: timeoutMs,
-    env: {
-      ...process.env,
-      COUNT: String(count),
-      SPEC: spec,
-      TIMEOUT: String(timeoutMs),
-    },
-  });
+  const run = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", solver],
+    {
+      cwd: resolveFormalDir(),
+      input: declarations + "\n" + constraints,
+      encoding: "utf8",
+      timeout: timeoutMs,
+      env: {
+        ...process.env,
+        COUNT: String(count),
+        SPEC: spec,
+        TIMEOUT: String(timeoutMs),
+      },
+    }
+  );
   if (run.status !== 0)
     throw new Error(
       `formal obstruction at ${C.canonicalJson(example)}: ${run.error?.message ?? run.stderr}`
