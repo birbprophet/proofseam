@@ -72,7 +72,10 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-witness",
-          include: ["packages/witness/test/**/*.test.ts"],
+          include: [
+            "packages/witness/test/**/*.test.ts",
+            "tests/quickstart.test.ts",
+          ],
           testTimeout: 30_000,
         },
       },
@@ -109,7 +112,7 @@ export default defineConfig({
           name: "guards",
           isolate: false,
           include: ["tests/**/*.test.ts"],
-          exclude: ["tests/sdf-equiv.test.ts"],
+          exclude: ["tests/sdf-equiv.test.ts", "tests/quickstart.test.ts"],
         },
       },
     ],
