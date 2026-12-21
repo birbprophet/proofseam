@@ -733,7 +733,7 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
             bad: string,
             good: string,
             label: string,
-            verdict?: "reject" | "escapeDetected",
+            verdict?: "reject" | "escapeDetected" | undefined,
             coldBad?: boolean,
             probe?: boolean,
           ];
