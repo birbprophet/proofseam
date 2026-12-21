@@ -49,7 +49,7 @@ jobs:
           set -euo pipefail
           node --input-type=module <<'EOF'
           import { execFileSync } from "node:child_process";
-          import { appendFileSync } from "node:fs";
+          import { appendFileSync, readFileSync } from "node:fs";
 
           const SHARDS = [
             { id: "formal", formal: true },
@@ -133,6 +133,65 @@ jobs:
             file.includes("\n") ||
             file.split("/").some((seg) => seg === "..");
 
+          const isPlainObject = (v) =>
+            v !== null && typeof v === "object" && !Array.isArray(v);
+
+          const loadFormalTriggers = () => {
+            const raw = JSON.parse(readFileSync("specs.json", "utf8"));
+            if (!isPlainObject(raw)) throw new Error("invalid specs.json");
+            const triggers = new Set();
+            const addPath = (p) => {
+              if (typeof p !== "string" || isUnsafePath(p)) {
+                throw new Error("invalid formal trigger path");
+              }
+              triggers.add(p);
+            };
+            if (raw.critical !== undefined) {
+              if (!Array.isArray(raw.critical)) throw new Error("invalid critical");
+              for (const p of raw.critical) addPath(p);
+            }
+            if (raw.specs !== undefined) {
+              if (!isPlainObject(raw.specs)) throw new Error("invalid specs");
+              for (const [specPath, entry] of Object.entries(raw.specs)) {
+                addPath(specPath);
+                if (!isPlainObject(entry)) throw new Error("invalid spec entry");
+                if (entry.covers !== undefined) {
+                  if (!Array.isArray(entry.covers)) throw new Error("invalid covers");
+                  for (const p of entry.covers) addPath(p);
+                }
+                if (entry.twinTestRef !== undefined) {
+                  if (!isPlainObject(entry.twinTestRef)) {
+                    throw new Error("invalid twinTestRef");
+                  }
+                  addPath(entry.twinTestRef.path);
+                }
+                if (entry.synced !== undefined) {
+                  if (!isPlainObject(entry.synced)) throw new Error("invalid synced");
+                  for (const p of Object.keys(entry.synced)) addPath(p);
+                }
+              }
+            }
+            if (raw.mbt !== undefined) {
+              if (!isPlainObject(raw.mbt)) throw new Error("invalid mbt");
+              for (const [mbtPath, entry] of Object.entries(raw.mbt)) {
+                addPath(mbtPath);
+                if (!isPlainObject(entry)) throw new Error("invalid mbt entry");
+                if (entry.covers !== undefined) {
+                  if (!Array.isArray(entry.covers)) throw new Error("invalid covers");
+                  for (const p of entry.covers) addPath(p);
+                }
+                if (entry.breaks !== undefined) {
+                  if (!Array.isArray(entry.breaks)) throw new Error("invalid breaks");
+                  for (const b of entry.breaks) {
+                    if (!isPlainObject(b)) throw new Error("invalid break");
+                    addPath(b.file);
+                  }
+                }
+              }
+            }
+            return triggers;
+          };
+
           const isFailClosedPath = (file) =>
             isUnsafePath(file) ||
             FAIL_CLOSED_EXACT.has(file) ||
@@ -146,11 +205,12 @@ jobs:
             for (const id of ids) set.add(id);
           };
 
-          const selectShardIds = (files) => {
+          const selectShardIds = (files, formalTriggers) => {
             if (files.length === 0) return ALL_IDS;
             const selected = new Set();
             for (const file of files) {
               if (isFailClosedPath(file)) return ALL_IDS;
+              if (formalTriggers.has(file)) selected.add("formal");
               if (file === "tests/package-smoke.test.ts") {
                 selected.add("packages");
                 continue;
@@ -167,14 +227,10 @@ jobs:
               if (file === "docs" || file.startsWith("docs/")) continue;
               if (file === "apps/web" || file.startsWith("apps/web/")) continue;
               if (file === "examples" || file.startsWith("examples/")) continue;
-              if (file.endsWith(".md")) continue;
+              if (!file.includes("/") && file.endsWith(".md")) continue;
               if (file === "packages/cli" || file.startsWith("packages/cli/")) {
                 selected.add("packages");
-                continue;
-              }
-              if (file === "packages/core/src/realize/index.ts") {
-                selected.add("packages");
-                selected.add("formal");
+                addAll(selected, WITNESS_IDS);
                 continue;
               }
               if (
@@ -186,6 +242,7 @@ jobs:
               }
               if (file.startsWith("packages/core/src/witness/")) {
                 addAll(selected, WITNESS_IDS);
+                addAll(selected, VERIFIER_IDS);
                 selected.add("packages");
                 continue;
               }
@@ -212,6 +269,7 @@ jobs:
               }
               if (file === "lean" || file.startsWith("lean/")) {
                 selected.add("lean-rust");
+                selected.add("packages");
                 addAll(selected, VERIFIER_IDS);
                 addAll(selected, WITNESS_IDS);
                 continue;
@@ -223,8 +281,15 @@ jobs:
                 file === "deny.toml"
               ) {
                 selected.add("lean-rust");
-                if (file.startsWith("rust/proofseam-core/"))
+                if (
+                  file === "rust/proofseam-core" ||
+                  file.startsWith("rust/proofseam-core/") ||
+                  file === "rust/Cargo.toml" ||
+                  file === "rust/Cargo.lock" ||
+                  file === "rust-toolchain.toml"
+                ) {
                   selected.add("packages");
+                }
                 continue;
               }
               return ALL_IDS;
@@ -259,7 +324,8 @@ jobs:
                   { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
                 );
                 const files = diff.split("\0").filter((f) => f.length > 0);
-                emit(selectShardIds(files));
+                const formalTriggers = loadFormalTriggers();
+                emit(selectShardIds(files, formalTriggers));
               }
             } catch {
               emit(ALL_IDS);
