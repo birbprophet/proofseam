@@ -45,8 +45,7 @@
     "@proofseam/realize": "workspace:*",
     "@proofseam/verifier": "workspace:*",
     "@proofseam/witness": "workspace:*",
-    "effect": "catalog:",
-    "oxc-parser": "catalog:"
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

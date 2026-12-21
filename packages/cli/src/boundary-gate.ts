@@ -10,7 +10,6 @@ import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
-import { parseSync } from "oxc-parser";
 
 const NE = C.WellFormedString;
 const ws = (s: string) => new Set(Str.split(" ")(s));
@@ -141,7 +140,7 @@ const PRIO: ReadonlyArray<readonly [CliDiagnosticCode, W.EffectTag]> = [
 ];
 
 const scanSource = (filename: string, source: string) => {
-  const parsed = parseSync(filename, source);
+  const parsed = W.parseJsSync({ filename, source });
   const findings: Array<Hit> = [];
   const seen = new Set<string>();
   const add = (off: number, code: CliDiagnosticCode, message: string) => {

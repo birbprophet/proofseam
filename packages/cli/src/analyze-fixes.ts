@@ -1,11 +1,11 @@
 import * as C from "@proofseam/contract";
+import { parseJsSync } from "@proofseam/witness";
 import * as A from "effect/Array";
 import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
-import { parseSync } from "oxc-parser";
 
 const JS_RE = /\.[cm]?[jt]sx?$/u;
 const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
@@ -140,7 +140,7 @@ const parseProgram = (
   filename: string,
   source: string
 ): ReadonlyArray<unknown> | null => {
-  const parsed = parseSync(filename, source);
+  const parsed = parseJsSync({ filename, source });
   return parsed.errors.length > 0 ? null : parsed.program.body;
 };
 
@@ -302,7 +302,7 @@ export const planSourceFixes = (input: {
   readonly source: string;
 }): ReadonlyArray<TextEdit> => {
   if (!JS_RE.test(input.filename)) return [];
-  const parsed = parseSync(input.filename, input.source);
+  const parsed = parseJsSync(input);
   if (parsed.errors.length > 0) return [];
   const candidates: Array<TextEdit> = [];
   walkAst(parsed.program, (node) => {
@@ -349,7 +349,7 @@ export const applyTextEdits = (input: {
     Order.mapInput(Order.Number, (e: TextEdit) => -e.start)
   ))
     next = `${Str.slice(0, edit.start)(next)}${edit.replacement}${Str.slice(edit.end)(next)}`;
-  return parseSync(filename, next).errors.length > 0
+  return parseJsSync({ filename, source: next }).errors.length > 0
     ? Result.fail(`Mechanical rewrite produced invalid syntax in ${filename}`)
     : Result.succeed(next);
 };

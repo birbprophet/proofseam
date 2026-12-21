@@ -11,9 +11,9 @@ import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
-import { parseSync } from "oxc-parser";
 
 import { leanAdmitTacticLines } from "./admit-scan.ts";
+import { parseJsSync } from "./js-parse.ts";
 
 const SKIP = /(?:^|[\\/])(?:\.git|\.lake|node_modules|dist)(?:[\\/]|$)/;
 const SKIP_DIRS = new Set([".git", ".lake", "node_modules", "dist"]);
@@ -362,7 +362,7 @@ export const collectDiagnostics = (i: {
     return out;
   }
   if (JS_RE.test(i.filename)) {
-    const parsed = parseSync(i.filename, i.source);
+    const parsed = parseJsSync({ filename: i.filename, source: i.source });
     const starts = lineOffsets(i.source);
     walkAst(parsed.program, (node) => {
       const start = typeof node["start"] === "number" ? node["start"] : 0;
