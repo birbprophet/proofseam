@@ -124,12 +124,6 @@ const BADGE: Record<LaneStatus, string> = {
   failed: "[FAIL]",
   skipped: "[SKIP]",
 };
-const PANEL = {
-  border: true,
-  flexDirection: "column",
-  padding: 1,
-  flexGrow: 1,
-} as const;
 const decCache = S.decodeUnknownResult(
   S.fromJsonString(MerkleReceiptCacheEntry)
 );
@@ -497,11 +491,22 @@ export const ProofseamWatchTui = OpenTui.component({
     const snap = model.snapshot;
     const rate = rateOf(snap.cache);
     const active = snap.witnesses[model.selectedWitness];
+    const panel = () =>
+      h.box
+        .prop("border", true)
+        .prop("flexDirection", "column")
+        .prop("padding", 1)
+        .prop("flexGrow", 1);
     return h.box
-      .style({ flexDirection: "column", padding: 1, gap: 1, flexGrow: 1 })
+      .prop("flexDirection", "column")
+      .prop("padding", 1)
+      .prop("gap", 1)
+      .prop("flexGrow", 1)
       .children(
         h.box
-          .style({ border: true, padding: 1, flexDirection: "column" })
+          .prop("border", true)
+          .prop("padding", 1)
+          .prop("flexDirection", "column")
           .title("Proofseam Watch TUI")
           .children(
             h.text(
@@ -515,7 +520,7 @@ export const ProofseamWatchTui = OpenTui.component({
               h.text(`error: ${model.lastError.value}`)
           ),
         h.tabSelect
-          .style({ height: 2 })
+          .prop("height", 2)
           .options(TAB_OPTS)
           .selectedIndex(Math.max(0, TABS.indexOf(model.tab)))
           .focused(model.tab !== "witness")
@@ -523,8 +528,7 @@ export const ProofseamWatchTui = OpenTui.component({
             WatchMsg.SelectedTab({ tab: TABS[index] ?? "progress" })
           ),
         model.tab === "progress" &&
-          h.box
-            .style(PANEL)
+          panel()
             .title("Lean 4 / Z3 / Witness / Quorum")
             .children(
               ...A.map(snap.lanes, (l) =>
@@ -535,48 +539,50 @@ export const ProofseamWatchTui = OpenTui.component({
               )
             ),
         model.tab === "witness" &&
-          h.box.style({ flexDirection: "row", gap: 1, flexGrow: 1 }).children(
-            h.box
-              .style({ ...PANEL, flexGrow: 0, width: "35%" })
-              .title(`Witnesses (${snap.witnesses.length})`)
-              .children(
-                snap.witnesses.length === 0
-                  ? h.text("No counterexample witnesses.")
-                  : h.select
-                      .style({ flexGrow: 1 })
-                      .options(
-                        A.map(snap.witnesses, (w) => ({
-                          name: w.title,
-                          description: `${w.source} ${w.verdict}`,
-                        }))
-                      )
-                      .selectedIndex(model.selectedWitness)
-                      .focused(true)
-                      .on("selectionChanged", ({ index }) =>
-                        WatchMsg.SelectedWitness({ index })
-                      )
-              ),
-            h.box
-              .style(PANEL)
-              .title(
-                active === undefined
-                  ? "Diff Explorer"
-                  : `${active.title} [${model.diffView}]`
-              )
-              .children(
-                active === undefined
-                  ? h.text("Select a witness to inspect its diff.")
-                  : h.diff.style({
-                      diff: active.diff,
-                      view: model.diffView,
-                      showLineNumbers: true,
-                      flexGrow: 1,
-                    })
-              )
-          ),
-        model.tab === "cache" &&
           h.box
-            .style(PANEL)
+            .prop("flexDirection", "row")
+            .prop("gap", 1)
+            .prop("flexGrow", 1)
+            .children(
+              panel()
+                .prop("flexGrow", 0)
+                .prop("width", "35%")
+                .title(`Witnesses (${snap.witnesses.length})`)
+                .children(
+                  snap.witnesses.length === 0
+                    ? h.text("No counterexample witnesses.")
+                    : h.select
+                        .prop("flexGrow", 1)
+                        .options(
+                          A.map(snap.witnesses, (w) => ({
+                            name: w.title,
+                            description: `${w.source} ${w.verdict}`,
+                          }))
+                        )
+                        .selectedIndex(model.selectedWitness)
+                        .focused(true)
+                        .on("selectionChanged", ({ index }) =>
+                          WatchMsg.SelectedWitness({ index })
+                        )
+                ),
+              panel()
+                .title(
+                  active === undefined
+                    ? "Diff Explorer"
+                    : `${active.title} [${model.diffView}]`
+                )
+                .children(
+                  active === undefined
+                    ? h.text("Select a witness to inspect its diff.")
+                    : h.diff
+                        .prop("diff", active.diff)
+                        .prop("view", model.diffView)
+                        .prop("showLineNumbers", true)
+                        .prop("flexGrow", 1)
+                )
+            ),
+        model.tab === "cache" &&
+          panel()
             .title("Merkle Receipt Cache")
             .children(
               h.text(
@@ -587,7 +593,7 @@ export const ProofseamWatchTui = OpenTui.component({
               snap.cache.entries.length === 0
                 ? h.text("No receipt cache lookups recorded yet.")
                 : h.scrollbox
-                    .style({ flexGrow: 1 })
+                    .prop("flexGrow", 1)
                     .children(
                       ...A.map(snap.cache.entries, (e) =>
                         h.text(
