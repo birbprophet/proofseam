@@ -1,3 +1,4 @@
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::check::{KernelError, TypeChecker};
@@ -827,14 +828,14 @@ impl TypeChecker<'_> {
                 .app(cons_head, list)
                 .ok_or(KernelError::ArenaExhausted)?;
         }
-        let ctor_name = if self.env.contains("String.ofList") {
-            "String.ofList"
-        } else {
-            "String.mk"
-        };
+        if !self.env.contains("String.ofList") {
+            return Err(KernelError::UnknownConst {
+                name: String::from("String.ofList"),
+            });
+        }
         let str_ctor_name = self
             .names
-            .intern(ctor_name)
+            .intern("String.ofList")
             .ok_or(KernelError::ArenaExhausted)?;
         let str_ctor = self
             .exprs
