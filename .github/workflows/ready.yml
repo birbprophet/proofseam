@@ -11,12 +11,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  static:
-    name: static
+  plan:
+    name: plan
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 10
+    timeout-minutes: 5
     defaults: { run: { shell: bash } }
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
@@ -29,17 +29,6 @@ jobs:
           filter: blob:none
           fetch-tags: false
           persist-credentials: false
-      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
-        with:
-          node-version-file: .node-version
-          run-install: |
-            args: ["--frozen-lockfile"]
-      - name: Lint phase
-        run: vp exec toolchain lint
-      - name: Semguard layer isolation
-        run: vp run semguard:check
-      - name: Guard phase
-        run: vp exec toolchain guard
       - name: Select affected shards
         id: select
         env:
@@ -77,22 +66,22 @@ jobs:
             {
               id: "verifier-1",
               lean: true,
-              test_args: "--project integration-verifier --shard=1/4 --maxWorkers=1",
+              test_args: "--project integration-verifier --shard=1/4 --maxWorkers=2",
             },
             {
               id: "verifier-2",
               lean: true,
-              test_args: "--project integration-verifier --shard=2/4 --maxWorkers=1",
+              test_args: "--project integration-verifier --shard=2/4 --maxWorkers=2",
             },
             {
               id: "verifier-3",
               lean: true,
-              test_args: "--project integration-verifier --shard=3/4 --maxWorkers=1",
+              test_args: "--project integration-verifier --shard=3/4 --maxWorkers=2",
             },
             {
               id: "verifier-4",
               lean: true,
-              test_args: "--project integration-verifier --shard=4/4 --maxWorkers=1",
+              test_args: "--project integration-verifier --shard=4/4 --maxWorkers=2",
             },
           ];
 
@@ -124,6 +113,20 @@ jobs:
             "tests/ci-matrix.test.ts",
           ]);
 
+          const SPECS_TOP_KEYS = new Set(["critical", "specs", "mbt"]);
+          const SPEC_ENTRY_KEYS = new Set([
+            "covers",
+            "mode",
+            "minStates",
+            "minStatesReason",
+            "designOnly",
+            "twinTestRef",
+            "synced",
+          ]);
+          const TWIN_REF_KEYS = new Set(["path", "test"]);
+          const MBT_ENTRY_KEYS = new Set(["covers", "breaks"]);
+          const BREAK_KEYS = new Set(["file", "find", "replace"]);
+
           const isUnsafePath = (file) =>
             file.length === 0 ||
             file.startsWith("/") ||
@@ -133,15 +136,32 @@ jobs:
             file.includes("\n") ||
             file.split("/").some((seg) => seg === "..");
 
+          const hasUnsupportedPattern = (file) =>
+            /[*?[\]{}!]/u.test(file) || file.includes("#");
+
           const isPlainObject = (v) =>
             v !== null && typeof v === "object" && !Array.isArray(v);
+
+          const assertAllowedKeys = (obj, allowed, label) => {
+            for (const key of Object.keys(obj)) {
+              if (!allowed.has(key)) throw new Error(`unknown ${label} key`);
+            }
+          };
+
+          const isValidBaseSha = (sha) =>
+            /^[0-9a-f]{40,64}$/iu.test(sha) && !/^0+$/u.test(sha);
 
           const loadFormalTriggers = () => {
             const raw = JSON.parse(readFileSync("specs.json", "utf8"));
             if (!isPlainObject(raw)) throw new Error("invalid specs.json");
+            assertAllowedKeys(raw, SPECS_TOP_KEYS, "specs.json");
             const triggers = new Set();
             const addPath = (p) => {
-              if (typeof p !== "string" || isUnsafePath(p)) {
+              if (
+                typeof p !== "string" ||
+                isUnsafePath(p) ||
+                hasUnsupportedPattern(p)
+              ) {
                 throw new Error("invalid formal trigger path");
               }
               triggers.add(p);
@@ -155,6 +175,7 @@ jobs:
               for (const [specPath, entry] of Object.entries(raw.specs)) {
                 addPath(specPath);
                 if (!isPlainObject(entry)) throw new Error("invalid spec entry");
+                assertAllowedKeys(entry, SPEC_ENTRY_KEYS, "spec entry");
                 if (entry.covers !== undefined) {
                   if (!Array.isArray(entry.covers)) throw new Error("invalid covers");
                   for (const p of entry.covers) addPath(p);
@@ -163,6 +184,7 @@ jobs:
                   if (!isPlainObject(entry.twinTestRef)) {
                     throw new Error("invalid twinTestRef");
                   }
+                  assertAllowedKeys(entry.twinTestRef, TWIN_REF_KEYS, "twinTestRef");
                   addPath(entry.twinTestRef.path);
                 }
                 if (entry.synced !== undefined) {
@@ -176,6 +198,7 @@ jobs:
               for (const [mbtPath, entry] of Object.entries(raw.mbt)) {
                 addPath(mbtPath);
                 if (!isPlainObject(entry)) throw new Error("invalid mbt entry");
+                assertAllowedKeys(entry, MBT_ENTRY_KEYS, "mbt entry");
                 if (entry.covers !== undefined) {
                   if (!Array.isArray(entry.covers)) throw new Error("invalid covers");
                   for (const p of entry.covers) addPath(p);
@@ -184,6 +207,7 @@ jobs:
                   if (!Array.isArray(entry.breaks)) throw new Error("invalid breaks");
                   for (const b of entry.breaks) {
                     if (!isPlainObject(b)) throw new Error("invalid break");
+                    assertAllowedKeys(b, BREAK_KEYS, "break");
                     addPath(b.file);
                   }
                 }
@@ -210,7 +234,14 @@ jobs:
             const selected = new Set();
             for (const file of files) {
               if (isFailClosedPath(file)) return ALL_IDS;
-              if (formalTriggers.has(file)) selected.add("formal");
+              const lower = file.toLowerCase();
+              if (
+                formalTriggers.has(file) ||
+                lower.endsWith(".spock") ||
+                lower.endsWith(".spec.json")
+              ) {
+                selected.add("formal");
+              }
               if (file === "tests/package-smoke.test.ts") {
                 selected.add("packages");
                 continue;
@@ -307,7 +338,10 @@ jobs:
 
           const eventName = process.env.EVENT_NAME ?? "";
           const base = process.env.BASE ?? "";
-          if (eventName !== "pull_request" || base.length === 0) {
+          const canDiff =
+            (eventName === "pull_request" || eventName === "push") &&
+            isValidBaseSha(base);
+          if (!canDiff) {
             emit(ALL_IDS);
           } else {
             try {
@@ -315,7 +349,11 @@ jobs:
                 encoding: "utf8",
                 stdio: ["ignore", "pipe", "pipe"],
               }).trim();
-              if (mergeBase.length === 0) {
+              if (
+                mergeBase.length === 0 ||
+                (eventName === "push" &&
+                  mergeBase.toLowerCase() !== base.toLowerCase())
+              ) {
                 emit(ALL_IDS);
               } else {
                 const diff = execFileSync(
@@ -332,10 +370,36 @@ jobs:
             }
           }
           EOF
+  static:
+    name: static
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          fetch-tags: false
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
+        with:
+          node-version-file: .node-version
+          run-install: |
+            args: ["--frozen-lockfile"]
+      - name: Lint phase
+        run: vp exec toolchain lint
+      - name: Semguard layer isolation
+        run: vp run semguard:check
+      - name: Guard phase
+        run: vp exec toolchain guard
   shards:
     name: shard (${{ matrix.shard.id }})
-    needs: [static]
-    if: needs.static.result == 'success' && needs.static.outputs.has_shards == 'true'
+    needs: [plan]
+    if: needs.plan.result == 'success' && needs.plan.outputs.has_shards == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -343,7 +407,7 @@ jobs:
     defaults: { run: { shell: bash } }
     strategy:
       fail-fast: true
-      matrix: ${{ fromJson(needs.static.outputs.matrix) }}
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     env:
       BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
     steps:
@@ -495,7 +559,7 @@ jobs:
             [ -z "$file" ] && continue
             lower="$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')"
             case "$lower" in
-              formal|formal/*|specs.json)
+              formal|formal/*|specs.json|*.spock|*.spec.json)
                 use_full=1
                 ;;
             esac
@@ -523,7 +587,7 @@ jobs:
         run: vp test run ${{ matrix.shard.test_args }} --reporter=default --reporter=github-actions
   ready:
     name: ready
-    needs: [static, shards]
+    needs: [plan, static, shards]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -533,13 +597,14 @@ jobs:
     steps:
       - name: Confirm all required checks passed
         env:
+          PLAN_RESULT: ${{ needs.plan.result }}
           STATIC_RESULT: ${{ needs.static.result }}
           SHARDS_RESULT: ${{ needs.shards.result }}
-          HAS_SHARDS: ${{ needs.static.outputs.has_shards }}
+          HAS_SHARDS: ${{ needs.plan.outputs.has_shards }}
         run: |
           set -euo pipefail
-          if [ "$STATIC_RESULT" != "success" ]; then
-            echo "::error::static=$STATIC_RESULT shards=$SHARDS_RESULT has_shards=$HAS_SHARDS" >&2
+          if [ "$PLAN_RESULT" != "success" ] || [ "$STATIC_RESULT" != "success" ]; then
+            echo "::error::plan=$PLAN_RESULT static=$STATIC_RESULT shards=$SHARDS_RESULT has_shards=$HAS_SHARDS" >&2
             exit 1
           fi
           if [ "$SHARDS_RESULT" = "success" ]; then
@@ -548,5 +613,5 @@ jobs:
           if [ "$HAS_SHARDS" = "false" ] && [ "$SHARDS_RESULT" = "skipped" ]; then
             exit 0
           fi
-          echo "::error::static=$STATIC_RESULT shards=$SHARDS_RESULT has_shards=$HAS_SHARDS" >&2
+          echo "::error::plan=$PLAN_RESULT static=$STATIC_RESULT shards=$SHARDS_RESULT has_shards=$HAS_SHARDS" >&2
           exit 1
