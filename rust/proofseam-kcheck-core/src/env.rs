@@ -178,6 +178,7 @@ pub struct Environment {
     declarations: BTreeMap<String, Declaration>,
     axioms: BTreeSet<String>,
     counts: EnvCounts,
+    pub(crate) primitives: BTreeSet<&'static str>,
 }
 
 impl Default for Environment {
@@ -193,6 +194,7 @@ impl Environment {
             policy,
             declarations: BTreeMap::new(),
             axioms: BTreeSet::new(),
+            primitives: BTreeSet::new(),
             counts: EnvCounts {
                 axioms: 0,
                 definitions: 0,
@@ -234,6 +236,10 @@ impl Environment {
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&Declaration> {
         self.declarations.get(name)
+    }
+
+    pub(crate) fn has_quot(&self, name: &str, expected: QuotKind) -> bool {
+        matches!(self.get(name), Some(Declaration::Quot { kind, .. }) if *kind == expected)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Declaration)> {

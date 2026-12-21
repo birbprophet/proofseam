@@ -575,6 +575,7 @@ fn rejects_forged_primitive_and_missing_recursor() -> Result<(), String> {
     reject(&format!("{prefix}\"recs\":[]}}}}"), "missing recursors")
 }
 
+#[derive(Clone)]
 struct NdjsonBuilder {
     lines: Vec<String>,
     next_name: u64,
@@ -590,8 +591,12 @@ const fn take_id(slot: &mut u64) -> u64 {
 
 impl NdjsonBuilder {
     fn new() -> Self {
+        Self::version("3.2.0")
+    }
+
+    fn version(version: &str) -> Self {
         Self {
-            lines: vec![meta_line("3.2.0")],
+            lines: vec![meta_line(version)],
             next_name: 1,
             next_level: 1,
             next_expr: 0,
@@ -671,6 +676,25 @@ impl NdjsonBuilder {
             r#"{{"ie":{id},"lam":{{"name":{name},"type":{ty},"body":{body},"binderInfo":"{info}"}}}}"#
         ));
         id
+    }
+
+    fn level_pair(&mut self, kind: &str, lhs: u64, rhs: u64) -> u64 {
+        let id = take_id(&mut self.next_level);
+        self.push(format!(r#"{{"il":{id},"{kind}":[{lhs},{rhs}]}}"#));
+        id
+    }
+
+    fn definition(&mut self, name: u64, levels: &str, ty: u64, value: u64) {
+        self.push(format!(
+            r#"{{"def":{{"name":{name},"levelParams":[{levels}],"type":{ty},"value":{value},"hints":"abbrev","safety":"safe","all":[{name}]}}}}"#
+        ));
+    }
+
+    fn theorem(&mut self, name: &str, ty: u64, value: u64) {
+        let name = self.name(0, name);
+        self.push(format!(
+            r#"{{"thm":{{"name":{name},"levelParams":[],"type":{ty},"value":{value},"all":[{name}]}}}}"#
+        ));
     }
 
     fn nat_lit(&mut self, n: &str) -> u64 {
@@ -784,12 +808,12 @@ fn emit_nat(b: &mut NdjsonBuilder, ids: &CoreIds) -> u64 {
     nat_c
 }
 
-fn emit_char(b: &mut NdjsonBuilder, ids: &CoreIds, nat_c: u64) -> (u64, u64) {
+fn emit_char(b: &mut NdjsonBuilder, ids: &CoreIds, nat_c: u64, field: u64) -> (u64, u64) {
     let ch = b.name(0, "Char");
     let ch_of_nat = b.name(ch, "ofNat");
     let ch_rec = b.name(ch, "rec");
     let ch_c = b.c(ch, &[]);
-    let ch_of_nat_ty = b.forall(0, nat_c, ch_c, "default");
+    let ch_of_nat_ty = b.forall(0, field, ch_c, "default");
     let ch_of_nat_c = b.c(ch_of_nat, &[]);
     let ch_motive_ty = b.forall(0, ch_c, ids.sort_u, "default");
     let ch_ctor_b0 = b.app(ch_of_nat_c, ids.b0);
@@ -945,11 +969,331 @@ fn emit_eq_and_false(b: &mut NdjsonBuilder, ids: &CoreIds) -> (u64, u64, u64, u6
     (eq_n, eq_refl, eq_rec, false_c)
 }
 
+fn accept(stream: &str) -> Result<(), String> {
+    let out = run_cli(&["--strict-axioms", "-"], stream)?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("axioms=0"));
+    Ok(())
+}
+
+fn emit_bool(b: &mut NdjsonBuilder, ids: &CoreIds) -> (u64, u64, u64, u64) {
+    let name = b.name(0, "Bool");
+    let no = b.name(name, "false");
+    let yes = b.name(name, "true");
+    let rec = b.name(name, "rec");
+    let ty = b.c(name, &[]);
+    let f = b.c(no, &[]);
+    let t = b.c(yes, &[]);
+    let motive = b.forall(0, ty, ids.sort_u, "default");
+    let mf = b.app(ids.b0, f);
+    let mt = b.app(ids.b1, t);
+    let major = b.app(ids.b3, ids.b0);
+    let sig = b.forall(0, ty, major, "default");
+    let sig = b.forall(0, mt, sig, "default");
+    let sig = b.forall(0, mf, sig, "default");
+    let sig = b.forall(0, motive, sig, "implicit");
+    let mut rule = |rhs| {
+        let rhs = b.lam(0, mt, rhs, "default");
+        let rhs = b.lam(0, mf, rhs, "default");
+        b.lam(0, motive, rhs, "implicit")
+    };
+    let rf = rule(ids.b1);
+    let rt = rule(ids.b0);
+    let u = ids.u;
+    let sort = ids.type0;
+    b.push(format!(
+        r#"{{"inductive":{{"types":[{{"name":{name},"levelParams":[],"type":{sort},"isUnsafe":false,"numParams":0,"numIndices":0,"numNested":0,"all":[{name}],"ctors":[{no},{yes}],"isRec":false,"isReflexive":false}}],"ctors":[{{"name":{no},"levelParams":[],"type":{ty},"isUnsafe":false,"induct":{name},"cidx":0,"numParams":0,"numFields":0}},{{"name":{yes},"levelParams":[],"type":{ty},"isUnsafe":false,"induct":{name},"cidx":1,"numParams":0,"numFields":0}}],"recs":[{{"name":{rec},"levelParams":[{u}],"type":{sig},"isUnsafe":false,"all":[{name}],"numParams":0,"numIndices":0,"numMotives":1,"numMinors":2,"k":false,"rules":[{{"ctor":{no},"nfields":0,"rhs":{rf}}},{{"ctor":{yes},"nfields":0,"rhs":{rt}}}]}}]}}}}"#
+    ));
+    (ty, f, t, rec)
+}
+
+#[test]
+fn rejects_forged_nat_beq_zero_axiom_false() -> Result<(), String> {
+    let mut b = NdjsonBuilder::version("3.1.0");
+    let ids = CoreIds::new(&mut b);
+    let nat = emit_nat(&mut b, &ids);
+    let (boolean, f, _, rec) = emit_bool(&mut b, &ids);
+    let (_, _, _, bottom) = emit_eq_and_false(&mut b, &ids);
+    let n = b.name(0, "Nat");
+    let beq = b.name(n, "beq");
+    let ty = b.forall(0, nat, boolean, "default");
+    let ty = b.forall(0, nat, ty, "default");
+    let value = b.lam(0, nat, f, "default");
+    let value = b.lam(0, nat, value, "default");
+    b.definition(beq, "", ty, value);
+    let identity = b.forall(0, ids.b0, ids.b1, "default");
+    let trivial = b.forall(0, ids.prop, identity, "default");
+    let identity = b.lam(0, ids.b0, ids.b0, "default");
+    let proof = b.lam(0, ids.prop, identity, "default");
+    let motive = b.lam(0, boolean, ids.prop, "default");
+    let cases = b.c(rec, &[ids.l1]);
+    let predicate = b.app3(cases, motive, trivial, bottom);
+    let op = b.c(beq, &[]);
+    let test = b.app2(op, ids.b0, ids.b0);
+    let goal = b.app(predicate, test);
+    let goal = b.forall(0, nat, goal, "default");
+    let witness = b.lam(0, nat, proof, "default");
+    b.theorem("witness", goal, witness);
+    let witness = b.name(0, "witness");
+    let witness = b.c(witness, &[]);
+    let zero = b.nat_lit("0");
+    let applied = b.app(witness, zero);
+    let mut control = b.clone();
+    control.theorem("control", trivial, applied);
+    accept(&control.finish())?;
+    b.theorem("invalid", bottom, applied);
+    reject(&b.finish(), "type mismatch")
+}
+
+#[test]
+fn noncanonical_operations_follow_their_declared_bodies() -> Result<(), String> {
+    for (part, lhs, rhs, native) in [
+        ("add", "1", "2", "3"),
+        ("sub", "4", "1", "3"),
+        ("mul", "2", "3", "6"),
+        ("div", "9", "3", "3"),
+        ("mod", "5", "3", "2"),
+        ("beq", "0", "0", "true"),
+        ("ble", "0", "1", "true"),
+    ] {
+        let mut b = NdjsonBuilder::version("3.1.0");
+        let ids = CoreIds::new(&mut b);
+        let nat = emit_nat(&mut b, &ids);
+        let (boolean, f, t, _) = emit_bool(&mut b, &ids);
+        let (eq, refl, _, _) = emit_eq_and_false(&mut b, &ids);
+        let (result, constant, wrong) = if native == "true" {
+            (boolean, f, t)
+        } else {
+            (nat, b.nat_lit("0"), b.nat_lit(native))
+        };
+        let prefix = b.name(0, "Nat");
+        let name = b.name(prefix, part);
+        let ty = b.forall(0, nat, result, "default");
+        let ty = b.forall(0, nat, ty, "default");
+        let body = b.lam(0, nat, constant, "default");
+        let body = b.lam(0, nat, body, "default");
+        b.definition(name, "", ty, body);
+        let left = b.nat_lit(lhs);
+        let right = b.nat_lit(rhs);
+        let op = b.c(name, &[]);
+        let call = b.app2(op, left, right);
+        let eq = b.c(eq, &[ids.l1]);
+        let refl = b.c(refl, &[ids.l1]);
+        let proof = b.app2(refl, result, call);
+        let correct = b.app3(eq, result, call, constant);
+        let mut control = b.clone();
+        control.theorem("control", correct, proof);
+        accept(&control.finish())?;
+        let incorrect = b.app3(eq, result, call, wrong);
+        b.theorem("invalid", incorrect, proof);
+        reject(&b.finish(), "type mismatch")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn checks_primitive_constructor_names_and_large_recursive_add() -> Result<(), String> {
+    let mut b = NdjsonBuilder::version("3.1.0");
+    let ids = CoreIds::new(&mut b);
+    let nat = emit_nat(&mut b, &ids);
+    emit_bool(&mut b, &ids);
+    let families = b.lines.join("\n");
+    for ctor in ["zero", "succ", "false", "true"] {
+        reject(
+            &families.replace(&format!(r#""str":"{ctor}""#), r#""str":"other""#),
+            "invalid primitive constructors",
+        )?;
+    }
+    let (eq, refl, _, _) = emit_eq_and_false(&mut b, &ids);
+    let n = b.name(0, "Nat");
+    let rec = b.name(n, "rec");
+    let succ = b.name(n, "succ");
+    let add = b.name(n, "add");
+    let rec = b.c(rec, &[ids.l1]);
+    let succ = b.c(succ, &[]);
+    let motive = b.lam(0, nat, nat, "default");
+    let step = b.app(succ, ids.b0);
+    let step = b.lam(0, nat, step, "default");
+    let step = b.lam(0, nat, step, "default");
+    let body = b.app3(rec, motive, ids.b1, step);
+    let body = b.app(body, ids.b0);
+    let body = b.lam(0, nat, body, "default");
+    let body = b.lam(0, nat, body, "default");
+    let ty = b.forall(0, nat, nat, "default");
+    let ty = b.forall(0, nat, ty, "default");
+    b.definition(add, "", ty, body);
+    let add = b.c(add, &[]);
+    let x = b.nat_lit("5");
+    let y = b.nat_lit("10000000");
+    let sum = b.nat_lit("10000005");
+    let call = b.app2(add, x, y);
+    let eq = b.c(eq, &[ids.l1]);
+    let refl = b.c(refl, &[ids.l1]);
+    let ty = b.app3(eq, nat, call, sum);
+    let proof = b.app2(refl, nat, sum);
+    b.theorem("large", ty, proof);
+    accept(&b.finish())
+}
+
+fn emit_lift(b: &mut NdjsonBuilder, ids: &CoreIds, quot: u64, rel: u64) {
+    let (eq, _, _, _) = emit_eq_and_false(b, ids);
+    let lift_name = b.name(quot, "lift");
+    let eq = b.c(eq, &[ids.lu1]);
+    let quot = b.c(quot, &[ids.lu]);
+    let source = b.app2(quot, ids.b4, ids.b3);
+    let result = b.forall(0, source, ids.b3, "default");
+    let left = b.app(ids.b3, ids.b2);
+    let right = b.app(ids.b3, ids.b1);
+    let equal = b.app3(eq, ids.b4, left, right);
+    let related = b.app2(ids.b4, ids.b1, ids.b0);
+    let respects = b.forall(0, related, equal, "default");
+    let respects = b.forall(0, ids.b4, respects, "default");
+    let respects = b.forall(0, ids.b3, respects, "default");
+    let function = b.forall(0, ids.b2, ids.b1, "default");
+    let ty = b.forall(0, respects, result, "default");
+    let ty = b.forall(0, function, ty, "default");
+    let ty = b.forall(0, ids.sort_u1, ty, "implicit");
+    let ty = b.forall(0, rel, ty, "implicit");
+    let ty = b.forall(0, ids.sort_u, ty, "implicit");
+    let (u, v) = (ids.u, ids.u1);
+    b.push(format!(
+        r#"{{"quot":{{"kind":"lift","levelParams":[{u},{v}],"name":{lift_name},"type":{ty}}}}}"#
+    ));
+}
+
+#[test]
+fn quotient_constructor_requires_the_primitive_quotient() -> Result<(), String> {
+    for forged in [false, true] {
+        let mut b = NdjsonBuilder::version("3.1.0");
+        let ids = CoreIds::new(&mut b);
+        let quot = b.name(0, "Quot");
+        let mk = b.name(quot, "mk");
+        let u = ids.u;
+        let rel = b.forall(0, ids.b1, ids.prop, "default");
+        let rel = b.forall(0, ids.b0, rel, "default");
+        let ty = b.forall(0, rel, ids.sort_u, "default");
+        let ty = b.forall(0, ids.sort_u, ty, "implicit");
+        if forged {
+            let body = b.lam(0, rel, ids.b1, "default");
+            let body = b.lam(0, ids.sort_u, body, "implicit");
+            b.definition(quot, &u.to_string(), ty, body);
+        } else {
+            b.push(format!(
+                r#"{{"quot":{{"kind":"type","levelParams":[{u}],"name":{quot},"type":{ty}}}}}"#
+            ));
+        }
+        let head = b.c(quot, &[ids.lu]);
+        let result = b.app2(head, ids.b2, ids.b1);
+        let ty = b.forall(0, ids.b1, result, "default");
+        let ty = b.forall(0, rel, ty, "default");
+        let ty = b.forall(0, ids.sort_u, ty, "implicit");
+        let mut fake_ctor = b.clone();
+        b.push(format!(
+            r#"{{"quot":{{"kind":"ctor","levelParams":[{u}],"name":{mk},"type":{ty}}}}}"#
+        ));
+        if forged {
+            reject(&b.finish(), "invalid quotient declaration: Quot.mk")?;
+        } else {
+            emit_lift(&mut b, &ids, quot, rel);
+            let valid = b.finish();
+            accept(&valid)?;
+            reject(
+                &valid.replace(r#""str":"refl""#, r#""str":"other""#),
+                "invalid quotient declaration: Quot.lift",
+            )?;
+            let ty = fake_ctor.forall(0, ids.prop, ids.prop, "default");
+            let body = fake_ctor.lam(0, ids.prop, ids.b0, "default");
+            fake_ctor.definition(mk, "", ty, body);
+            emit_lift(&mut fake_ctor, &ids, quot, rel);
+            reject(
+                &fake_ctor.finish(),
+                "invalid quotient declaration: Quot.lift",
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn recursors_strip_only_definitionally_equal_annotations() -> Result<(), String> {
+    for wrapper in ["optParam", "autoParam", "semiOutParam", "outParam"] {
+        for forged in [false, true] {
+            let mut b = NdjsonBuilder::version("3.1.0");
+            let ids = CoreIds::new(&mut b);
+            let nat = emit_nat(&mut b, &ids);
+            let (boolean, _, _, _) = emit_bool(&mut b, &ids);
+            let name = b.name(0, wrapper);
+            let head = b.c(name, &[]);
+            let field = b.app(head, nat);
+            let (result, body, field) = if matches!(wrapper, "optParam" | "autoParam") {
+                let domain = if wrapper == "optParam" { ids.b0 } else { nat };
+                let result = b.forall(0, domain, ids.type0, "default");
+                let body = b.lam(0, domain, if forged { boolean } else { ids.b1 }, "default");
+                let zero = b.nat_lit("0");
+                (result, body, b.app(field, zero))
+            } else {
+                (ids.type0, if forged { boolean } else { ids.b0 }, field)
+            };
+            let ty = b.forall(0, ids.type0, result, "default");
+            let value = b.lam(0, ids.type0, body, "default");
+            b.definition(name, "", ty, value);
+            emit_char(&mut b, &ids, nat, field);
+            if forged {
+                reject(&b.finish(), "recursor signature mismatch")?;
+            } else {
+                accept(&b.finish())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn constructor_elimination_sort_with_nested_imax() -> Result<(), String> {
+    let mut b = NdjsonBuilder::version("3.1.0");
+    let ids = CoreIds::new(&mut b);
+    let r = b.name(0, "R");
+    let elim = b.name(r, "ctorElimType");
+    let su = b.lvl_succ(ids.lu);
+    let inner = b.level_pair("imax", su, ids.lu1);
+    let nested = b.level_pair("imax", su, inner);
+    let declared = b.level_pair("max", ids.l1, nested);
+    let reduced = b.level_pair("max", ids.l1, inner);
+    let declared = b.sort(declared);
+    let reduced = b.sort(reduced);
+    let domain = b.sort(inner);
+    let lift = b.forall(0, domain, reduced, "default");
+    let fields = b.forall(0, ids.b3, ids.b3, "default");
+    let fields = b.forall(0, ids.b2, fields, "default");
+    let branch = b.app(ids.b0, fields);
+    let value = b.lam(0, lift, branch, "default");
+    let value = b.lam(0, ids.sort_u1, value, "default");
+    let value = b.lam(0, ids.type_u, value, "default");
+    let ty = b.forall(0, lift, declared, "default");
+    let ty = b.forall(0, ids.sort_u1, ty, "default");
+    let ty = b.forall(0, ids.type_u, ty, "default");
+    b.definition(elim, &format!("{},{}", ids.u, ids.u1), ty, value);
+    let stream = b.finish();
+    accept(&stream)?;
+    reject(
+        &stream.replace(
+            &format!(r#""imax":[{su},{inner}]"#),
+            &format!(r#""max":[{su},{inner}]"#),
+        ),
+        "type mismatch",
+    )
+}
+
 fn str_lit_env_toggle_exploit_stream() -> String {
     let mut b = NdjsonBuilder::new();
     let ids = CoreIds::new(&mut b);
     let nat_c = emit_nat(&mut b, &ids);
-    let (ch_c, ch_of_nat_c) = emit_char(&mut b, &ids, nat_c);
+    let (ch_c, ch_of_nat_c) = emit_char(&mut b, &ids, nat_c, nat_c);
     let (list, list_nil, list_cons, list_rec) = emit_list(&mut b, &ids);
     let list_zero = b.c(list, &[0]);
     let list_char = b.app(list_zero, ch_c);

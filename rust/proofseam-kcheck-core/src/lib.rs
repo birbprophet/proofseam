@@ -14,4 +14,5 @@ pub mod policy;
 pub mod subst;
 pub mod whnf;
 
+mod primitive;
 pub(crate) mod table;

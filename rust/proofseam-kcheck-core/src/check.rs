@@ -156,6 +156,7 @@ pub struct TypeChecker<'a> {
     pub(crate) eq_cache: BTreeSet<(ExprId, ExprId)>,
     buffers: Vec<Vec<ExprId>>,
     pub(crate) rec_instances: BTreeMap<(NameId, crate::expr::ConstArgsId, ExprId), ExprId>,
+    pub(crate) checking_decl: bool,
     pub(crate) steps: u32,
     pub(crate) max_steps: u32,
     pub(crate) depth: u32,
@@ -201,6 +202,7 @@ impl<'a> TypeChecker<'a> {
             eq_cache: BTreeSet::new(),
             buffers: Vec::new(),
             rec_instances: BTreeMap::new(),
+            checking_decl: false,
             steps: 0,
             max_steps,
             depth: 0,
@@ -286,7 +288,7 @@ impl<'a> TypeChecker<'a> {
             Expr::Forall { .. } => self.infer_forall(expr),
             Expr::Let { .. } => self.infer_let(expr),
             Expr::Lit(Literal::Nat(_)) => {
-                if !matches!(self.env.get("Nat"), Some(Declaration::Inductive { .. })) {
+                if !self.env.primitives.contains("Nat") {
                     return Err(KernelError::UnknownConst {
                         name: String::from("Nat"),
                     });
@@ -771,6 +773,7 @@ impl<'a> TypeChecker<'a> {
         &mut self,
         header: &crate::env::DeclarationHeader,
     ) -> Result<Vec<NameId>, KernelError> {
+        self.checking_decl = true;
         if header.name.is_empty() {
             return Err(KernelError::Env(EnvError::EmptyName));
         }
@@ -883,7 +886,10 @@ impl<'a> TypeChecker<'a> {
                 self.mk_quot_type_sig(u)?
             }
             QuotKind::Ctor => {
-                if name != "Quot.mk" || params.len() != 1 || !self.env.contains("Quot") {
+                if name != "Quot.mk"
+                    || params.len() != 1
+                    || !self.env.has_quot("Quot", QuotKind::Type)
+                {
                     return Err(invalid());
                 }
                 let u_param = *params.first().ok_or_else(invalid)?;
@@ -896,8 +902,9 @@ impl<'a> TypeChecker<'a> {
             QuotKind::Lift => {
                 if name != "Quot.lift"
                     || params.len() != 2
-                    || !self.env.contains("Quot")
-                    || !self.env.contains("Eq")
+                    || !self.env.has_quot("Quot", QuotKind::Type)
+                    || !self.env.has_quot("Quot.mk", QuotKind::Ctor)
+                    || !self.env.primitives.contains("Eq")
                 {
                     return Err(invalid());
                 }
@@ -916,8 +923,8 @@ impl<'a> TypeChecker<'a> {
             QuotKind::Ind => {
                 if name != "Quot.ind"
                     || params.len() != 1
-                    || !self.env.contains("Quot")
-                    || !self.env.contains("Quot.mk")
+                    || !self.env.has_quot("Quot", QuotKind::Type)
+                    || !self.env.has_quot("Quot.mk", QuotKind::Ctor)
                 {
                     return Err(invalid());
                 }
@@ -1222,11 +1229,13 @@ pub fn check_and_insert_decl(
     exprs: &mut ExprArena,
     decl: Declaration,
 ) -> Result<(), KernelError> {
-    {
-        let mut tc = TypeChecker::new(env, names, levels, exprs);
-        tc.check_decl(&decl)?;
-    }
+    let mut tc = TypeChecker::new(env, names, levels, exprs);
+    tc.check_decl(&decl)?;
+    let primitive = tc.certify_primitive(&decl).ok().flatten();
     env.insert(decl)?;
+    if let Some(name) = primitive {
+        env.primitives.insert(name);
+    }
     Ok(())
 }
 
@@ -1755,6 +1764,11 @@ mod tests {
             .ok_or(KernelError::ArenaExhausted)?;
 
         let mut tc = TypeChecker::new(&env, &mut names, &mut levels, &mut exprs);
+        assert_eq!(tc.whnf(mdata_add)?, add_2_3);
+        assert!(matches!(
+            tc.infer_type(add_2_3),
+            Err(KernelError::UnknownConst { .. })
+        ));
         assert!(tc.is_def_eq(mdata_add, lit5)?);
         assert!(tc.is_def_eq(sub_2_5, lit0)?);
         assert!(tc.is_def_eq(mul_2_3, lit6)?);
