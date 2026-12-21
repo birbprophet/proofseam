@@ -47,6 +47,7 @@
   "dependencies": {
     "@babel/parser": "catalog:",
     "@effect/platform-node": "catalog:",
+    "@effect/ui-opentui": "catalog:",
     "@milkenjoyer/formal": "catalog:",
     "effect": "catalog:",
     "smol-toml": "1.9.1",
@@ -55,6 +56,7 @@
     "z3-solver": "5.5.0"
   },
   "devDependencies": {
+    "@effect/language-service": "catalog:",
     "@effect/vitest": "catalog:",
     "@proofseam/core": "workspace:*",
     "vite-plus": "catalog:"

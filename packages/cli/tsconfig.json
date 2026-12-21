@@ -2,6 +2,17 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "types": ["bun", "node", "vite/client"],
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "diagnostics": false,
+        "allowedExperimentalApis": [
+          "@effect/ui",
+          "@effect/ui-opentui",
+          "effect/ui"
+        ]
+      }
+    ],
     "paths": {
       "@proofseam/core": ["../core/src/index.ts"],
       "@proofseam/core/contract": ["../core/src/contract/index.ts"],

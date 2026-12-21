@@ -10,8 +10,10 @@
     ],
     "catalog": {
       "@babel/parser": "8.1.9",
+      "@effect/language-service": "0.87.5",
       "@effect/platform-node": "4.2.1",
       "@effect/tsgo": "0.79.0",
+      "@effect/ui-opentui": "4.2.1",
       "@effect/vitest": "4.2.1",
       "@milkenjoyer/ci-runtime": "0.16.1",
       "@milkenjoyer/formal": "0.13.0",
@@ -122,6 +124,13 @@
           ".claude/settings.json"
         ],
         "reason": "Repository does not commit editor-specific settings files."
+      },
+      "exact-versions": {
+        "files": [
+          "package.json",
+          "packages/cli/package.json"
+        ],
+        "reason": "Pin published @effect/ui-opentui@4.2.1 matching effect@4.2.1 for public npm publishing, and @effect/language-service@0.87.5 as a CLI devDependency for the effect/ui experimental-API tsconfig plugin."
       },
       "no-template-style-tag": {
         "files": [
