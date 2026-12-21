@@ -12,6 +12,7 @@ import * as T from "effect/String";
 import { remediationForCode, runAnalyzeReport } from "./analyze.ts";
 import * as B from "./boundary-gate.ts";
 import { CLI_VERSION, decJson, encJson, isRec, STRICT } from "./cli-shared.ts";
+import * as Audit from "./mcp-audit.ts";
 
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
 const ExplainArgs = S.Struct({ code: S.String });
@@ -54,6 +55,16 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
     "proofseam_gate_boundary",
     "Evaluate the transitive seamDependencies boundary gate and return structured PROOFSEAM_* diagnostics with remediation hints.",
     B.BoundaryGateInput
+  ),
+  def(
+    "audit_assumptions",
+    "Scan Lean and Rust source dependencies for axiom, opaque and FFI boundaries. Filter by name or ID and attach evidence by returned ID.",
+    Audit.AssumptionArgs
+  ),
+  def(
+    "spec_audit",
+    "Plan Lean mutations and flag weak specifications. Supply one theorem name or ID to execute the strict sandboxed vacuity gate.",
+    Audit.SpecArgs
   ),
 ];
 export interface McpToolCallResult {
@@ -175,6 +186,10 @@ export const callMcpTool: {
     return E.map(handleAnalyze(args), R.succeed);
   if (name === "proofseam_gate_boundary")
     return E.succeed(R.succeed(handleBoundary(args)));
+  if (name === "audit_assumptions" || name === "spec_audit")
+    return E.map(Audit.runAudit({ name, raw: args }), (payload) =>
+      R.succeed(okRes(payload, "code" in payload))
+    );
   return E.succeed(R.fail(`Unknown MCP tool: ${name}`));
 });
 const rpcOk = (
