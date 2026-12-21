@@ -109,6 +109,8 @@ jobs:
           const STATIC_ONLY_EXACT = new Set([
             ".github/workflows/stitch-guard.yml",
             ".github/workflows/release.yml",
+            "tests/stitch-guard.test.ts",
+            "tests/ci-matrix.test.ts",
           ]);
 
           const SPECS_TOP_KEYS = new Set(["critical", "specs", "mbt"]);
@@ -240,18 +242,12 @@ jobs:
               ) {
                 selected.add("formal");
               }
-              if (STATIC_ONLY_EXACT.has(file)) continue;
-              if (
-                file === "packages/core/scripts/lean-check.ts" ||
-                file === "packages/core/test/realize/sdf-equiv.test.ts"
-              ) {
-                selected.add("lean-rust");
-                continue;
-              }
-              if (file === "packages/cli/test/package-smoke.test.ts") {
+              if (file === "tests/package-smoke.test.ts") {
                 selected.add("packages");
                 continue;
               }
+              if (STATIC_ONLY_EXACT.has(file)) continue;
+              if (file === "tests" || file.startsWith("tests/")) return ALL_IDS;
               if (
                 file === "examples/quickstart" ||
                 file.startsWith("examples/quickstart/")
