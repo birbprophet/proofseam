@@ -10,6 +10,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -176,6 +177,50 @@ const runNode = (args: ReadonlyArray<string>, cwd: string) =>
     timeout: 60_000,
   });
 
+const runBin = (
+  bin: string,
+  args: ReadonlyArray<string>,
+  cwd: string,
+  input?: string
+) => {
+  const res = spawnSync(bin, args, {
+    cwd,
+    encoding: "utf8",
+    timeout: 60_000,
+    ...(input === undefined ? {} : { input }),
+  });
+  expect(
+    Str.includes("ERR_FEATURE_REMOVED")(`${res.stdout}${res.stderr}`),
+    res.stderr
+  ).toBe(false);
+  return res;
+};
+
+const AnalyzeSmokeSchema = Schema.Struct({
+  ok: Schema.Boolean,
+  scannedFiles: Schema.Int,
+});
+
+const RealizeSmokeSchema = Schema.Struct({
+  ok: Schema.Boolean,
+  crates: Schema.Array(
+    Schema.Struct({
+      crate: Schema.String,
+      verdict: Schema.String,
+      functions: Schema.Array(Schema.String),
+    })
+  ),
+});
+
+const DriftSmokeSchema = Schema.Struct({
+  gate: Schema.Literal("stateful-drift"),
+  ok: Schema.Boolean,
+  verdict: Schema.Struct({
+    verdict: Schema.String,
+  }),
+  error: Schema.Null,
+});
+
 describe("packed tarball consumer smoke test", () => {
   it("packs standalone @proofseam/cli with working node bins and bundled driver.lean", () => {
     const work = mkdtempSync(join(tmpdir(), "proofseam-smoke-"));
@@ -266,6 +311,126 @@ describe("packed tarball consumer smoke test", () => {
     } finally {
       rmSync(work, { recursive: true, force: true });
       rmSync(join(CLI_DIR, "dist"), { recursive: true, force: true });
+    }
+  });
+
+  it("compiles a relocatable native binary via bun build --compile --trim", () => {
+    const work = mkdtempSync(join(tmpdir(), "proofseam-native-smoke-"));
+    try {
+      const bin = join(work, "proofseam");
+      const compiled = spawnSync(
+        "bun",
+        ["run", "compile:native", "--", "--outfile", bin],
+        { cwd: CLI_DIR, encoding: "utf8", timeout: 120_000 }
+      );
+      expect(compiled.status, `${compiled.stdout}${compiled.stderr}`).toBe(0);
+      expect(existsSync(bin)).toBe(true);
+      expect((statSync(bin).mode & 0o111) !== 0).toBe(true);
+      expect(existsSync(join(work, "node_modules"))).toBe(false);
+
+      const help = runBin(bin, ["--help"], work);
+      expect(help.status, help.stderr).toBe(0);
+      expect(Str.startsWith("proofseam <command>")(help.stdout)).toBe(true);
+
+      const version = runBin(bin, ["--version"], work);
+      expect(version.status, version.stderr).toBe(0);
+      expect(Str.trim(version.stdout)).toBe("1.0.3");
+
+      const witnessHelp = runBin(bin, ["witness", "--help"], work);
+      expect(witnessHelp.status, witnessHelp.stderr).toBe(0);
+      expect(
+        Str.startsWith("proofseam-witness BASE HEAD")(witnessHelp.stdout)
+      ).toBe(true);
+
+      const tsDir = join(work, "ts-fixture");
+      mkdirSync(join(tsDir, "src"), { recursive: true });
+      writeFileSync(
+        join(tsDir, "src", "clean.ts"),
+        "export const add = (a: number, b: number) => a + b;\n"
+      );
+      const analyzed = runBin(bin, ["analyze", "--cwd", tsDir, "--json"], work);
+      expect(analyzed.status, analyzed.stderr).toBe(0);
+      expect(
+        Schema.decodeSync(Schema.fromJsonString(AnalyzeSmokeSchema))(
+          analyzed.stdout
+        )
+      ).toMatchObject({ ok: true, scannedFiles: 1 });
+
+      const rustDir = join(work, "rust-fixture");
+      mkdirSync(join(rustDir, "c", "src"), { recursive: true });
+      writeFileSync(
+        join(rustDir, "c", "Cargo.toml"),
+        '[package]\nname = "fixture_ok"\nversion = "0.1.0"\nedition = "2024"\n'
+      );
+      writeFileSync(
+        join(rustDir, "c", "src", "lib.rs"),
+        "#![no_std]\n#![forbid(unsafe_code)]\npub fn add(a: u64, b: u64) -> u64 { a.wrapping_add(b) }\n"
+      );
+      const realized = runBin(
+        bin,
+        ["realize", "audit", "c", "--cwd", rustDir, "--json"],
+        work
+      );
+      expect(realized.status, realized.stderr).toBe(0);
+      expect(
+        Schema.decodeSync(Schema.fromJsonString(RealizeSmokeSchema))(
+          realized.stdout
+        )
+      ).toMatchObject({
+        ok: true,
+        crates: [{ crate: "c", verdict: "pass", functions: ["add"] }],
+      });
+
+      const base = { count: { min: 0, max: 1_000_000 }, kind: ["a", "b"] };
+      const driftOk = runBin(
+        bin,
+        ["gate", "stateful-drift", "--json"],
+        work,
+        JSON.stringify({
+          kind: "migration",
+          seamId: "record",
+          base,
+          head: { ...base, kind: ["b", "a"] },
+          negativeControl: { offset: { count: 1 } },
+        })
+      );
+      expect(driftOk.status, driftOk.stderr).toBe(0);
+      expect(
+        Schema.decodeSync(Schema.fromJsonString(DriftSmokeSchema))(
+          driftOk.stdout
+        )
+      ).toMatchObject({
+        gate: "stateful-drift",
+        ok: true,
+        verdict: { verdict: "PASS_SEALED" },
+        error: null,
+      });
+
+      const driftBad = runBin(
+        bin,
+        ["gate", "stateful-drift", "--json"],
+        work,
+        JSON.stringify({
+          kind: "migration",
+          seamId: "record",
+          base,
+          head: base,
+          offset: { count: 1 },
+        })
+      );
+      expect(driftBad.status, driftBad.stderr).toBe(2);
+      expect(
+        Schema.decodeSync(Schema.fromJsonString(DriftSmokeSchema))(
+          driftBad.stdout
+        )
+      ).toMatchObject({
+        gate: "stateful-drift",
+        ok: false,
+        verdict: { verdict: "IMPL_VIOLATION" },
+        error: null,
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
     }
   });
 });

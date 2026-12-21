@@ -1,6 +1,5 @@
 import { NodeServices } from "@effect/platform-node";
 import { runFormalCli } from "@milkenjoyer/formal/cli";
-import * as Rl from "@proofseam/core/realize/cli";
 import * as W from "@proofseam/core/witness";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
@@ -371,11 +370,16 @@ const runFormal = (rest: ReadonlyArray<string>) =>
 export const main = async (av: ReadonlyArray<string>): Promise<number> => {
   const [cmd, ...rest] = av;
   if (cmd === "formal") return E.runPromise(runFormal(rest));
-  if (cmd === "realize")
+  if (cmd === "realize") {
+    const Rl = await import("@proofseam/core/realize/cli");
     return emit(await E.runPromiseExit(Rl.runCli(rest)), "realize");
-  if (cmd === "trace-audit")
+  }
+  if (cmd === "trace-audit") {
+    const Rl = await import("@proofseam/core/realize/cli");
     return emit(await E.runPromiseExit(Rl.runCli([cmd, ...rest])), cmd);
-  if (cmd === "trace-diff")
+  }
+  if (cmd === "trace-diff") {
+    const Rl = await import("@proofseam/core/realize/cli");
     return withKnown(
       cmd,
       rest,
@@ -385,6 +389,7 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
           ? R.succeed(result)
           : Kv.applyTraceDiffKnownViolations({ result, file, args })
     );
+  }
   if (cmd === "witness") {
     const code = rest[1] ?? "";
     if (

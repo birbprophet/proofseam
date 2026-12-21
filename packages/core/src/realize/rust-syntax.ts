@@ -10,22 +10,48 @@ import { Language, type Node, Parser, type Tree } from "web-tree-sitter";
 export type RustNode = Node;
 type Span = readonly [number, number];
 
-const asset = (pkg: string, file: string): string => {
+interface EmbeddedFile extends Blob {
+  readonly name?: string;
+}
+
+declare const Bun:
+  | {
+      readonly embeddedFiles?: ReadonlyArray<EmbeddedFile>;
+    }
+  | undefined;
+
+const embeddedAsset = (file: string): EmbeddedFile | undefined => {
+  const files = typeof Bun !== "undefined" ? Bun.embeddedFiles : undefined;
+  if (files === undefined) return undefined;
+  for (const f of files) {
+    if (
+      f.name === file ||
+      (f.name !== undefined && S.endsWith(`/${file}`)(f.name))
+    )
+      return f;
+  }
+  return undefined;
+};
+
+const loadWasm = async (pkg: string, file: string): Promise<Uint8Array> => {
+  const embedded = embeddedAsset(file);
+  if (embedded !== undefined)
+    return new Uint8Array(await embedded.arrayBuffer());
   for (let cur = dirname(fileURLToPath(import.meta.url)); ;) {
     const p = join(cur, "node_modules", pkg, file);
-    if (existsSync(p)) return p;
+    if (existsSync(p)) return readFileSync(p);
     const par = dirname(cur);
     if (par === cur) throw new Error(`Missing WASM asset ${pkg}/${file}`);
     cur = par;
   }
 };
 await Parser.init({
-  wasmBinary: readFileSync(asset("web-tree-sitter", "web-tree-sitter.wasm")),
+  wasmBinary: await loadWasm("web-tree-sitter", "web-tree-sitter.wasm"),
 });
 const parser = new Parser();
 parser.setLanguage(
   await Language.load(
-    readFileSync(asset("tree-sitter-rust", "tree-sitter-rust.wasm"))
+    await loadWasm("tree-sitter-rust", "tree-sitter-rust.wasm")
   )
 );
 

@@ -3,7 +3,6 @@ import * as path from "node:path";
 
 import { formal } from "@milkenjoyer/formal/cli";
 import * as C from "@proofseam/core/contract";
-import * as Rl from "@proofseam/core/realize/cli";
 import * as W from "@proofseam/core/witness";
 import * as A from "effect/Array";
 import * as Con from "effect/Console";
@@ -134,7 +133,10 @@ const runRealize = (cwd: string, file: string) =>
   runTier(
     "realize",
     1,
-    Rl.runCli(["audit", "--cwd", cwd, "--config", file]),
+    E.flatMap(
+      E.promise(() => import("@proofseam/core/realize/cli")),
+      (Rl) => Rl.runCli(["audit", "--cwd", cwd, "--config", file])
+    ),
     (v) => {
       const ok = v.audit?.ok === true && v.exitCode === 0;
       return out(
