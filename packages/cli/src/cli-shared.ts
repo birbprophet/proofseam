@@ -13,6 +13,7 @@ import type { FileSystem } from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type { Path } from "effect/Path";
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
+import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
@@ -236,6 +237,30 @@ export const validateCliTokens = (
   }
   return E.succeed(out);
 };
+
+export const readGateInput = E.fnUntraced(function* (
+  input: string | undefined
+) {
+  const label = input === undefined || input === "-" ? "stdin" : input;
+  const unreadable = `Input unreadable: ${label}`;
+  if (input === undefined || input === "-")
+    return yield* E.result(
+      E.try({ try: () => fs.readFileSync(0, "utf8"), catch: () => unreadable })
+    );
+  const file = path.resolve(input);
+  const st = yield* E.result(
+    E.try({
+      try: () => fs.lstatSync(file, { throwIfNoEntry: false }),
+      catch: () => unreadable,
+    })
+  );
+  if (Result.isFailure(st)) return Result.fail(st.failure);
+  if (st.success === undefined || !st.success.isFile())
+    return Result.fail(`Input is not a regular file: ${input}`);
+  return yield* E.result(
+    E.try({ try: () => fs.readFileSync(file, "utf8"), catch: () => unreadable })
+  );
+});
 
 const cliStdioLayer = Layer.succeed(
   Stdio.Stdio,

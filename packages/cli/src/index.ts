@@ -17,14 +17,9 @@ import {
   runAnalyzeReport,
 } from "./analyze.ts";
 import * as B from "./boundary-gate.ts";
-import {
-  CACHE_USAGE,
-  type CliResult,
-  executeCache,
-  executeGate,
-  executeVerify,
-} from "./cache.ts";
+import { CACHE_USAGE, executeCache } from "./cache.ts";
 import { encCheck, renderCheck, runCheck } from "./cli-check.ts";
+import { type CliResult, executeGate, executeVerify } from "./cli-commands.ts";
 import {
   ANALYZE_USAGE,
   CHECK_USAGE,
@@ -121,7 +116,7 @@ export {
 } from "./cli-check.ts";
 export type { CliServices } from "./cli-shared.ts";
 export type { LoadedConfig, RunCheckInput } from "./cli-check.ts";
-export type { CliResult } from "./cache.ts";
+export type { CliResult } from "./cli-commands.ts";
 
 const fail = (code: ProofseamCliError["code"], message: string) =>
   failObj({ code, message });
