@@ -17,6 +17,79 @@
     }
   },
   "mbt": {
+    "packages/core/test/verifier/lean-ts-conformance.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/nanoda-quorum.ts",
+        "packages/core/src/contract/quorum.ts",
+        "packages/core/src/realize/counterexample-replay.ts",
+        "packages/core/src/contract/verdict-lattice.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/verdict-axioms.ts",
+        "packages/core/src/verifier/vacuity-gate.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "find": "ids.length < 2 ||",
+          "replace": "ids.length < 1 ||"
+        },
+        {
+          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "find": "new Set(Arr.map(required, (k) => k.kernelFamily)).size !== ids.length",
+          "replace": "new Set(Arr.map(required, (k) => k.kernelFamily)).size > ids.length"
+        },
+        {
+          "file": "packages/core/src/contract/quorum.ts",
+          "find": "!hasResult(results, c, \"timeout\")",
+          "replace": "hasResult(results, c, \"timeout\")"
+        },
+        {
+          "file": "packages/core/src/contract/quorum.ts",
+          "find": "? \"disagreement\" : \"rejected\"",
+          "replace": "? \"rejected\" : \"disagreement\""
+        },
+        {
+          "file": "packages/core/src/realize/counterexample-replay.ts",
+          "find": "C.canonicalJson(output.success) === C.canonicalJson(witness.expected)",
+          "replace": "C.canonicalJson(output.success) === C.canonicalJson(witness.input)"
+        },
+        {
+          "file": "packages/core/src/realize/counterexample-replay.ts",
+          "find": "if (result.code !== 0)",
+          "replace": "if (result.code < 0)"
+        },
+        {
+          "file": "packages/core/src/contract/verdict-lattice.ts",
+          "find": "Match.when(\"undecided\", () => !strict)",
+          "replace": "Match.when(\"undecided\", () => strict)"
+        },
+        {
+          "file": "packages/core/src/contract/verdict-lattice.ts",
+          "find": "if (verdict.kind === \"outside-profile\")",
+          "replace": "if (verdict.kind === \"undecided\")"
+        },
+        {
+          "file": "packages/core/src/contract/verdict-lattice.ts",
+          "find": "A.join(assumptions, \", \")",
+          "replace": "A.join(assumptions, \",\")"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "if (!seen.has(ref)) todo.push(ref);",
+          "replace": "if (seen.has(ref)) todo.push(ref);"
+        },
+        {
+          "file": "packages/core/src/verifier/verdict-axioms.ts",
+          "find": "const entries = sortUnique(rawEntries, entryOrder);",
+          "replace": "const entries = sortUnique(rawEntries.slice(1), entryOrder);"
+        },
+        {
+          "file": "packages/core/src/verifier/vacuity-gate.ts",
+          "find": "if (Arr.some(results, (r) => r.outcome === \"survived\"))",
+          "replace": "if (Arr.every(results, (r) => r.outcome === \"survived\"))"
+        }
+      ]
+    },
     "packages/core/test/realize/counterexample-replay-mbt.test.ts": {
       "covers": [
         "packages/core/src/realize/counterexample-replay.ts",
