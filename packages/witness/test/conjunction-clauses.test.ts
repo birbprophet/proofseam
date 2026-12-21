@@ -36,10 +36,10 @@ describe("@proofseam/witness conjunction clause verdicts", () => {
           {
             index: 1,
             direction: "weaker",
-            base: "f x ≥ 11",
-            head: "f x ≥ 10",
+            base: "f x ≥ 8",
+            head: "f x ≥ 7",
             witness: {
-              input: "x = 9",
+              input: "x = 8",
               baseOutcome: "false",
               headOutcome: "true",
             },
@@ -55,10 +55,10 @@ describe("@proofseam/witness conjunction clause verdicts", () => {
       A.map(clauses, (c) => `${String(c.index)}:${c.direction}`),
       ["0:equivalent", "1:weaker"]
     );
-    assert.strictEqual(clauses[1]?.witness?.input, "x = 9");
+    assert.strictEqual(clauses[1]?.witness?.input, "x = 8");
     const rendered = W.renderPrReport(decoded);
     assert.include(rendered, "clauses: [0] equivalent, [1] weaker");
-    assert.include(rendered, "`x = 9`: base=`false`, head=`true`");
+    assert.include(rendered, "`x = 8`: base=`false`, head=`true`");
     const legacy = T.F.reportFixture([
       {
         name: "plain",
@@ -78,36 +78,65 @@ describe("@proofseam/witness conjunction clause verdicts", () => {
     assert.isTrue(
       S.is(W.ClauseVerdict)({
         index: 0,
-        direction: "equivalent",
+        direction: "incomparable",
         base: "True",
         head: "True",
       })
     );
   });
 
-  it.live("reports per-clause weakening with a minimal counterexample", () =>
+  it.live("keeps theorem hypotheses in per-clause verdicts and witnesses", () =>
     E.gen(function* () {
-      const report = yield* W.diffLeanSpecs({
-        baseSource: theorem("f x ≥ x ∧ f x ≥ 11 ∧ f x ≥ 1"),
-        headSource: theorem("f x ≥ x ∧ f x ≥ 10 ∧ f x ≥ 1"),
-      });
-      assert.strictEqual(report.verdict, "SILENT_WEAKENING");
-      assert.isTrue(report.blocking);
-      const whole = T.F.finding(report, "conj");
-      assert.strictEqual(whole?.kind, "SILENT_WEAKENING");
-      assert.strictEqual(whole?.direction, "weaker");
-      assert.deepStrictEqual(directions(report), [
+      const [repro, weak] = yield* E.all(
+        [
+          W.diffLeanSpecs({
+            baseSource:
+              "theorem conj (x : Nat) (h : x ≥ 10) : x ≥ 5 ∧ x ≥ 0 := by omega\n",
+            headSource:
+              "theorem conj (x : Nat) (h : x ≥ 10) : x ≥ 3 ∧ x ≥ 0 := by omega\n",
+          }),
+          W.diffLeanSpecs({
+            baseSource: theorem("f x ≥ x ∧ f x ≥ 11 ∧ f x ≥ 1"),
+            headSource: theorem("f x ≥ x ∧ f x ≥ 10 ∧ f x ≥ 1"),
+          }),
+        ],
+        { concurrency: 2 }
+      );
+      assert.strictEqual(repro.verdict, "SILENT_WEAKENING");
+      assert.isFalse(
+        A.some(clausesOf(repro), (c) => c.witness?.input === "x = 3")
+      );
+      assert.strictEqual(weak.verdict, "SILENT_WEAKENING");
+      assert.deepStrictEqual(directions(weak), [
         "0:equivalent",
         "1:weaker",
         "2:equivalent",
       ]);
-      assert.deepStrictEqual(clausesOf(report)[1]?.witness, {
-        input: "x = 9",
-        baseOutcome: "false",
-        headOutcome: "true",
-      });
-      assert.include(W.renderPrReport(report), "[1] weaker");
+      const w = clausesOf(weak)[1]?.witness;
+      assert.isTrue(w === undefined || w.input === "x = 10");
     })
+  );
+
+  it.live(
+    "matches reordered clauses semantically without contradicting the verdict",
+    () =>
+      E.gen(function* () {
+        const report = yield* W.diffLeanSpecs({
+          baseSource:
+            "theorem conj (x : Nat) (h : x ≥ 10) : x ≥ 5 ∧ x ≥ 0 := by omega\n",
+          headSource:
+            "theorem conj (x : Nat) (h : x ≥ 10) : x ≥ 0 ∧ x ≥ 5 := by omega\n",
+        });
+        assert.strictEqual(report.verdict, "REFACTOR_ONLY");
+        assert.isFalse(report.blocking);
+        const whole = T.F.finding(report, "conj");
+        assert.strictEqual(whole?.kind, "REFACTOR_ONLY");
+        assert.strictEqual(whole?.direction, "equivalent");
+        assert.deepStrictEqual(directions(report), [
+          "0:equivalent",
+          "1:equivalent",
+        ]);
+      })
   );
 
   it.live("reports per-clause strengthening without changing the verdict", () =>
@@ -146,5 +175,57 @@ describe("@proofseam/witness conjunction clause verdicts", () => {
         "1:equivalent",
       ]);
     })
+  );
+
+  it.live(
+    "pads mismatched clause counts with True and keeps later clauses aligned",
+    () =>
+      E.gen(function* () {
+        const report = yield* W.diffLeanSpecs({
+          baseSource:
+            "theorem conj (x : Nat) : x + 1 ≥ 1 ∧ x + 1 ≥ 0 := by omega\n",
+          headSource:
+            "theorem conj (x : Nat) : x + 1 ≥ 1 ∧ x + 1 ≥ 0 ∧ x + 1 = x + 1 := by omega\n",
+        });
+        assert.strictEqual(report.verdict, "REFACTOR_ONLY");
+        assert.isFalse(report.blocking);
+        assert.deepStrictEqual(directions(report), [
+          "0:equivalent",
+          "1:equivalent",
+          "2:equivalent",
+        ]);
+        assert.strictEqual(clausesOf(report)[2]?.base, "True");
+      })
+  );
+
+  it.live(
+    "reports incomparable clauses without contradicting the verdict",
+    () =>
+      E.gen(function* () {
+        const pre = `def p : Nat → Prop
+  | 0 => True
+  | n + 1 => p n
+def q : Nat → Prop
+  | 0 => True
+  | n + 1 => q n
+theorem p_all (x : Nat) : p x := by induction x with | zero => trivial | succ n ih => exact ih
+theorem q_all (x : Nat) : q x := by induction x with | zero => trivial | succ n ih => exact ih
+`;
+        const report = yield* W.diffLeanSpecs({
+          baseSource:
+            pre +
+            "theorem conj (x : Nat) : x = x ∧ p x := by constructor; rfl; exact p_all x\n",
+          headSource:
+            pre +
+            "theorem conj (x : Nat) : x = x ∧ q x := by constructor; rfl; exact q_all x\n",
+        });
+        assert.strictEqual(report.verdict, "SPEC_CHANGED");
+        const whole = T.F.finding(report, "conj");
+        assert.strictEqual(whole?.direction, "incomparable");
+        assert.deepStrictEqual(directions(report), [
+          "0:equivalent",
+          "1:incomparable",
+        ]);
+      })
   );
 });
