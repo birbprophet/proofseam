@@ -9,11 +9,7 @@ import * as E from "effect/Effect";
 import { F } from "./helpers.ts";
 
 const finding = F.finding;
-const check = (report: W.WitnessReport, block: boolean) => {
-  assert.strictEqual(report.blocking, block);
-  assert.strictEqual(W.effectiveBlocking(report), block);
-  assert.include(W.renderPrReport(report), block ? "(BLOCK)" : "(PASS)");
-};
+const check = F.check;
 
 const f3 = "def f (x : Nat) : Nat := x + 3\n";
 const posBase = `${f3}theorem positive (x : Nat) : f x ≥ 3 := by unfold f; omega\n`;

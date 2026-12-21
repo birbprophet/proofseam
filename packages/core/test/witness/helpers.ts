@@ -100,7 +100,13 @@ export const toolchainBin = (name: string) =>
     "bin",
     name
   );
+const check = (report: W.WitnessReport, block: boolean) => {
+  assert.strictEqual(report.blocking, block);
+  assert.strictEqual(W.effectiveBlocking(report), block);
+  assert.include(W.renderPrReport(report), block ? "(BLOCK)" : "(PASS)");
+};
 export const F = {
+  check,
   finding,
   reportFixture,
   wf,

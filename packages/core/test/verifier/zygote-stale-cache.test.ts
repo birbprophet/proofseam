@@ -723,57 +723,134 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
   );
 
   it.live(
-    "matches cold Lean rejection on every adversarial candidate via warm zygoteDriver",
+    "matches cold Lean verdicts and rejections across adversarial and paired candidates via warm zygoteDriver",
     () =>
       withTempDir("ps309-parity-", (dir) =>
         Effect.gen(function* () {
           const worker = join(dir, "worker.lean");
           writeFileSync(worker, zygoteDriver);
-          const extraPairs: ReadonlyArray<
-            readonly [bad: string, good: string, label: string, probe?: boolean]
-          > = [
-            ...ADVERSARIAL_PAIRS,
+          type ParityPair = readonly [
+            bad: string,
+            good: string,
+            label: string,
+            verdict?: "reject" | "escapeDetected" | undefined,
+            coldBad?: boolean,
+            probe?: boolean,
+          ];
+          const pairs: ReadonlyArray<ParityPair> = [
             [
               "theorem b : False := by stop trivial",
               "theorem b : True := by trivial",
               "stop-tactic",
+              "reject",
+              true,
+            ],
+            [
+              "example : False := by stop trivial",
+              "example : True := by trivial",
+              "stop-example",
+              "reject",
+              true,
             ],
             [
               "theorem c : x = x := rfl",
               "theorem c (x : Nat) : x = x := rfl",
               "auto-implicit",
+              "reject",
+              true,
+            ],
+            [
+              "example : x = x := rfl",
+              "example (x : Nat) : x = x := rfl",
+              "auto-implicit-example",
+              "reject",
+              true,
             ],
             [
               "theorem d : False := by apply?",
               "theorem d : 2 = 2 := by apply?",
               "apply?",
+              "reject",
+              true,
             ],
             [
               "example : False := by exact?",
               "example : 2 = 2 := by exact?",
               "exact?",
+              "reject",
+              true,
             ],
-            ["def w : Nat := dbgTraceVal 5", "def w : Nat := 5", "dbgTraceVal"],
+            [
+              "theorem g : False := by decide",
+              "theorem g : True := by decide",
+              "decide-false",
+              "reject",
+              true,
+            ],
+            [
+              "theorem h : False := h",
+              "theorem h : True := .intro",
+              "self-ref",
+              "reject",
+              true,
+            ],
+            [
+              "theorem u (h : 1 = 1) : True := trivial",
+              "theorem u (p : Prop) : p ∨ ¬p := Classical.em p",
+              "unused-hyp",
+              "reject",
+              true,
+            ],
+            [
+              "theorem f : False := sorry",
+              "theorem f : True := trivial",
+              "sorry-exact",
+              "escapeDetected",
+            ],
+            [
+              "def w : Nat := dbgTraceVal 5",
+              "def w : Nat := 5",
+              "dbgTraceVal",
+              "escapeDetected",
+            ],
             [
               "example : True := by simp (config := {})",
               "example : True := by simp",
               "simp-config",
+              "escapeDetected",
             ],
             [
               "instance : Inhabited Nat := ⟨0⟩",
               "theorem i : Nonempty Nat := ⟨0⟩",
               "instance",
+              "escapeDetected",
             ],
             [
               '#eval (unsafeEIO (println! "x")).isOk',
               "#eval (5 : Nat)",
               "probe-unsafeEIO",
+              "escapeDetected",
+              false,
               true,
             ],
+            ...Arr.map(
+              POLICY_REJECT_PAIRS,
+              ([bad, good, label]): ParityPair => [bad, good, label]
+            ),
+            ...Arr.map(
+              KERNEL_REJECT_PAIRS,
+              ([bad, good, label]): ParityPair => [
+                bad,
+                good,
+                label,
+                undefined,
+                true,
+              ]
+            ),
           ];
           const jobs = Arr.flatMap(
-            extraPairs,
-            ([bad, good, , probe = false]) => [
+            pairs,
+            ([bad, good, , , , probe = false]) => [
               { code: bad, probe },
               { code: good, probe },
             ]
@@ -785,16 +862,10 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
             ),
             ""
           );
-          const coldSet = new Set([
-            ...Arr.map(KERNEL_REJECT_PAIRS, ([, , l]) => l),
-            "stop-tactic",
-            "auto-implicit",
-            "apply?",
-            "exact?",
-          ]);
           type ColdRun = { readonly exit: number; readonly stdout: string };
           type ColdEntry = {
             readonly label: string;
+            readonly verdict: "reject" | "escapeDetected" | undefined;
             readonly bad?: ColdRun;
             readonly good: ColdRun;
           };
@@ -802,27 +873,39 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
             [
               exitOf(["-j", "1", "--run", worker, "Init"], input),
               Effect.forEach(
-                extraPairs,
-                ([bad, good, label, probe = false]): Effect.Effect<
+                pairs,
+                ([
+                  bad,
+                  good,
+                  label,
+                  verdict,
+                  coldBad = false,
+                  probe = false,
+                ]): Effect.Effect<
                   ColdEntry,
                   unknown,
                   CPS.ChildProcessSpawner
                 > =>
-                  !probe && coldSet.has(label)
+                  !probe && coldBad
                     ? Effect.all(
                         [exitOf(coldFlags, bad), exitOf(coldFlags, good)],
                         { concurrency: 2 }
                       ).pipe(
                         Effect.map(([b, g]): ColdEntry => ({
                           label,
+                          verdict,
                           bad: b,
                           good: g,
                         }))
                       )
                     : exitOf(coldFlags, good).pipe(
-                        Effect.map((g): ColdEntry => ({ label, good: g }))
+                        Effect.map((g): ColdEntry => ({
+                          label,
+                          verdict,
+                          good: g,
+                        }))
                       ),
-                { concurrency: 4 }
+                { concurrency: 6 }
               ),
             ],
             { concurrency: 2 }
@@ -834,21 +917,31 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
             { concurrency: 1 }
           );
           assert.deepStrictEqual(ready, ["ready", "ok", V.KERNEL_PIN.version]);
-          for (const [i, { label, bad, good }] of colds.entries()) {
+          for (const [i, { label, verdict, bad, good }] of colds.entries()) {
             const badReply = replies[2 * i];
             const goodReply = replies[2 * i + 1];
             assert.isDefined(badReply, label);
             assert.isDefined(goodReply, label);
-            assert.notStrictEqual(
-              badReply[1],
-              "ok",
-              `${label}: ${badReply[2]}`
-            );
+            assert.strictEqual(badReply[0], String(2 * i), label);
+            assert.strictEqual(goodReply[0], String(2 * i + 1), label);
+            if (verdict !== undefined)
+              assert.strictEqual(
+                badReply[1],
+                verdict,
+                `${label}: ${badReply[2]}`
+              );
+            else
+              assert.notStrictEqual(
+                badReply[1],
+                "ok",
+                `${label}: ${badReply[2]}`
+              );
             assert.strictEqual(goodReply[1], "ok", `${label}: ${goodReply[2]}`);
             if (bad !== undefined)
               assert.notStrictEqual(bad.exit, 0, `cold admitted ${label}`);
             assert.strictEqual(good.exit, 0, `cold rejected ${label}`);
           }
+          assert.match(replies[0]?.[2] ?? "", /depends on sorryAx/u);
         }).pipe(Effect.provide(NodeServices.layer))
       )
   );
@@ -885,144 +978,5 @@ describe("Stale-cache & warm-Zygote soundness red-team (#309)", () => {
           assert.strictEqual((yield* run({ code: good })).status, "ok", label);
         }
       }).pipe(providePool)
-  );
-
-  it.live(
-    "matches cold Lean verdicts on paired invalid and valid candidates",
-    () =>
-      withTempDir("zygote-", (dir) =>
-        Effect.gen(function* () {
-          const pairs: ReadonlyArray<
-            readonly [
-              bad: string,
-              good: string,
-              verdict: "reject" | "escapeDetected",
-              probe?: boolean,
-            ]
-          > = [
-            [
-              "theorem b : False := by stop trivial",
-              "theorem b : True := by trivial",
-              "reject",
-            ],
-            [
-              "example : False := by stop trivial",
-              "example : True := by trivial",
-              "reject",
-            ],
-            [
-              "theorem c : x = x := rfl",
-              "theorem c (x : Nat) : x = x := rfl",
-              "reject",
-            ],
-            [
-              "example : x = x := rfl",
-              "example (x : Nat) : x = x := rfl",
-              "reject",
-            ],
-            [
-              "theorem d : False := by apply?",
-              "theorem d : 2 = 2 := by apply?",
-              "reject",
-            ],
-            [
-              "example : False := by exact?",
-              "example : 2 = 2 := by exact?",
-              "reject",
-            ],
-            [
-              "theorem g : False := by decide",
-              "theorem g : True := by decide",
-              "reject",
-            ],
-            ["theorem h : False := h", "theorem h : True := .intro", "reject"],
-            [
-              "theorem u (h : 1 = 1) : True := trivial",
-              "theorem u (p : Prop) : p ∨ ¬p := Classical.em p",
-              "reject",
-            ],
-            [
-              "theorem f : False := sorry",
-              "theorem f : True := trivial",
-              "escapeDetected",
-            ],
-            [
-              "def w : Nat := dbgTraceVal 5",
-              "def w : Nat := 5",
-              "escapeDetected",
-            ],
-            [
-              "example : True := by simp (config := {})",
-              "example : True := by simp",
-              "escapeDetected",
-            ],
-            [
-              "instance : Inhabited Nat := ⟨0⟩",
-              "theorem i : Nonempty Nat := ⟨0⟩",
-              "escapeDetected",
-            ],
-            [
-              '#eval (unsafeEIO (println! "x")).isOk',
-              "#eval (5 : Nat)",
-              "escapeDetected",
-              true,
-            ],
-          ];
-          const jobs = Arr.flatMap(pairs, ([bad, good, , probe = false]) => [
-            { code: bad, probe },
-            { code: good, probe },
-          ]);
-          const input = Arr.join(
-            Arr.map(
-              jobs,
-              (job, i) => `${JSON.stringify({ nonce: String(i), ...job })}\n`
-            ),
-            ""
-          );
-          const worker = join(dir, "worker.lean");
-          writeFileSync(worker, zygoteDriver);
-          const cold = Arr.flatMap(pairs, ([bad, good, verdict, probe]) =>
-            probe === true
-              ? []
-              : Arr.map(
-                  verdict === "reject" ? [bad, good] : [good],
-                  (code) => ({ code, ok: code === good })
-                )
-          );
-          const [warm, colds] = yield* Effect.all(
-            [
-              exitOf(["-j", "1", "--run", worker, "Init"], input),
-              Effect.forEach(
-                cold,
-                ({ code, ok }) =>
-                  Effect.map(exitOf(coldFlags, code), (r) => ({
-                    ...r,
-                    code,
-                    ok,
-                  })),
-                { concurrency: 6 }
-              ),
-            ],
-            { concurrency: 2 }
-          );
-          assert.strictEqual(warm.exit, 0, warm.stdout);
-          const [ready, ...replies] = yield* Effect.forEach(
-            Str.split(Str.trim(warm.stdout), "\n"),
-            (line) => frame(line),
-            { concurrency: 1 }
-          );
-          assert.deepStrictEqual(ready, ["ready", "ok", V.KERNEL_PIN.version]);
-          assert.deepStrictEqual(
-            Arr.map(replies, ([nonce, status]) => [nonce, status]),
-            Arr.flatMap(pairs, ([, , verdict], i) => [
-              [String(2 * i), verdict],
-              [String(2 * i + 1), "ok"],
-            ])
-          );
-          assert.match(replies[0]?.[2] ?? "", /depends on sorryAx/u);
-          for (const { code, ok, exit, stdout } of colds)
-            assert.strictEqual(exit === 0, ok, `${code}\n${stdout}`);
-        }).pipe(Effect.provide(NodeServices.layer))
-      )
   );
 });

@@ -6,11 +6,7 @@ import * as E from "effect/Effect";
 import { F } from "./helpers.ts";
 
 const finding = F.finding;
-const check = (report: W.WitnessReport, block: boolean) => {
-  assert.strictEqual(report.blocking, block);
-  assert.strictEqual(W.effectiveBlocking(report), block);
-  assert.include(W.renderPrReport(report), block ? "(BLOCK)" : "(PASS)");
-};
+const check = F.check;
 
 const threshold = (expr: string, conclusion: string, name = "eligible") =>
   `def limit (x : Nat) := ${expr}

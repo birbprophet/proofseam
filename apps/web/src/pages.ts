@@ -108,13 +108,10 @@ export const SUBPAGES: readonly SubpageDef[] = [
       {
         heading: "Architecture",
         paragraphs: [
-          "The repository is organized as a strict lower-triangular dependency DAG across Effect 4 TypeScript packages, standalone Lean 4 tools, and #![no_std] Rust verification surfaces.",
+          "The repository is organized as a strict lower-triangular dependency DAG across two Effect 4 TypeScript packages, standalone Lean 4 tools, and #![no_std] Rust verification surfaces.",
         ],
         bullets: [
-          "@proofseam/contract — shared Effect 4 schemas with zero internal workspace dependencies.",
-          "@proofseam/verifier — kernel verification and receipt checks.",
-          "@proofseam/realize — schema-vector realization and #![no_std] Rust crate auditing.",
-          "@proofseam/witness — Lean 4 and Lake specification-drift witness synthesis.",
+          "@proofseam/core — zero internal workspace dependencies; organizes contract (Effect 4 schemas), verifier (kernel and receipt checks), realize (conformance vectors and #![no_std] Rust auditing), and witness (Lean 4/Lake spec-drift synthesis).",
           "@proofseam/cli — composition root for the CLI and stdio MCP server.",
         ],
       },
