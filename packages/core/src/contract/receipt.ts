@@ -90,6 +90,29 @@ export const SurfaceClaim = St({
   evidence: NE,
 });
 export type SurfaceClaim = typeof SurfaceClaim.Type;
+export const GitSha = NE.check(S.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
+export type GitSha = typeof GitSha.Type;
+const TOOL_BINARY_NAMES = [
+  "proofseam-kcheck",
+  "nanoda",
+  "con-leche",
+  "lean",
+] as const;
+export const ToolBinaryDigests = St({
+  "proofseam-kcheck": Opt(H),
+  nanoda: Opt(H),
+  "con-leche": Opt(H),
+  lean: Opt(H),
+});
+export type ToolBinaryDigests = typeof ToolBinaryDigests.Type;
+export const ReceiptProvenance = St({
+  gitSha: GitSha,
+  gitDirty: B,
+  cliFlags: A(NE),
+  unitDigest: H,
+  toolBinaryDigests: ToolBinaryDigests,
+});
+export type ReceiptProvenance = typeof ReceiptProvenance.Type;
 const ReceiptFields = St({
   moduleName: NE,
   specHash: NE,
@@ -102,6 +125,7 @@ const ReceiptFields = St({
   rung: Opt(AssuranceRung),
   mode: Opt(ReceiptMode),
   vacuity: Opt(A(TheoremVacuityOutcome)),
+  provenance: Opt(ReceiptProvenance),
 });
 const vacuityUnique = (vs: ReadonlyArray<TheoremVacuityOutcome> | undefined) =>
   vs === undefined || uniqueBy(vs, (v) => v.name);
@@ -487,6 +511,20 @@ const vacuityOrder = Order.Tuple([
   Order.String,
   Order.String,
 ]);
+const provenancePart = (p: ReceiptProvenance): ReadonlyArray<S.Json> => [
+  "provenance",
+  p.gitSha,
+  p.gitDirty,
+  p.cliFlags,
+  p.unitDigest,
+  Arr.flatMap(
+    TOOL_BINARY_NAMES,
+    (name): ReadonlyArray<readonly [string, H]> => {
+      const digest = p.toolBinaryDigests[name];
+      return digest === undefined ? [] : [[name, digest]];
+    }
+  ),
+];
 export const receiptDigest = (r: VerificationReceipt) =>
   digestOf("verification-receipt/1", [
     r.moduleName,
@@ -522,6 +560,7 @@ export const receiptDigest = (r: VerificationReceipt) =>
             ),
           ],
         ]),
+    ...(r.provenance === undefined ? [] : [provenancePart(r.provenance)]),
   ]);
 const receiptProved = (
   r: VerificationReceipt,
