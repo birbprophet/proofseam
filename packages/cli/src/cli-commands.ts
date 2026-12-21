@@ -27,6 +27,10 @@ import {
   VERIFY_USAGE,
   verifyModules,
 } from "./cli-shared.ts";
+import {
+  applyStatefulDriftKnownViolations,
+  loadKnownViolations,
+} from "./known-violations.ts";
 import { statefulDrift } from "./stateful-drift.ts";
 
 const STRICT = { onExcessProperty: "error" } as const;
@@ -141,10 +145,13 @@ const gateReport = (
 });
 
 const gateExitCode = (report: GateReport) => {
-  if (report.gate === "stateful-drift" && S.is(C.GateVerdict)(report.verdict))
+  if (report.error !== null) return 1;
+  if (report.gate === "stateful-drift" && S.is(C.GateVerdict)(report.verdict)) {
+    if (report.knownViolations !== undefined) return report.ok ? 0 : 2;
     return C.gateExitCode(report.verdict);
+  }
   if (report.ok) return 0;
-  return report.error === null ? 2 : 1;
+  return 2;
 };
 
 const finishGate = (report: GateReport) =>
@@ -267,6 +274,7 @@ export const executeGate = (cfg: {
   readonly name: Option.Option<string>;
   readonly inputArg: Option.Option<string>;
   readonly inputFlag: Option.Option<string>;
+  readonly knownViolations: Option.Option<string>;
   readonly json: boolean;
 }) =>
   E.gen(function* () {
@@ -295,9 +303,28 @@ export const executeGate = (cfg: {
       });
     if (name === "stateful-drift") {
       const verdict = yield* statefulDrift(json.success);
-      return yield* finishGate(
-        gateReport(name, verdict.verdict === "PASS_SEALED", verdict)
-      );
+      const knownFile = g(cfg.knownViolations);
+      if (knownFile === undefined)
+        return yield* finishGate(
+          gateReport(name, verdict.verdict === "PASS_SEALED", verdict)
+        );
+      const loaded = loadKnownViolations({ file: knownFile });
+      if (Result.isFailure(loaded))
+        return yield* gateFail({
+          code: loaded.failure.code,
+          message: loaded.failure.message,
+        });
+      const applied = applyStatefulDriftKnownViolations({
+        rawInput: json.success,
+        verdict,
+        manifest: loaded.success,
+      });
+      if (applied === undefined)
+        return yield* finishGate(gateReport(name, false, verdict));
+      return yield* finishGate({
+        ...gateReport(name, applied.ok, verdict),
+        knownViolations: applied.annotations,
+      });
     }
     const evaluated = evaluateGate(name, json.success);
     if (Result.isFailure(evaluated))
