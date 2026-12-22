@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use super::heap::Clos;
 use super::table::index;
 use super::term::{Node, TermId};
-use super::{Constant, Core, Fail, Kind, Mode, Proof, Res, Word};
+use super::{Constant, Core, Fail, Kind, Mode, Res, Word};
 use crate::level::{LevelId, NameId};
 
 const CHECKED: u32 = 1 << 31;
@@ -141,22 +141,68 @@ impl Core {
     fn infer_app(&mut self, at: Clos, check: bool, base: usize) -> Res<Clos> {
         let mut head = at.term;
         while let Node::App(f, x) = self.node(head) {
-            let arg = self.heap.close(x, at.env)?;
+            let mut arg = self.heap.close(x, at.env)?;
+            if check {
+                arg = self.settle(arg)?;
+            }
             self.stack.push(arg);
             head = f;
         }
         let head = self.heap.close(head, at.env)?;
         let mut ty = self.infer(head, check)?;
         while self.stack.len() > base {
-            let arg = self.stack.pop().ok_or(Fail::Invalid)?;
-            let (domain, body, env) = self.pi(ty)?.ok_or(Fail::NotFunction(at.term))?;
-            if check {
-                self.check(arg, domain)?;
+            if ty.as_local().is_some() || !matches!(self.node(ty.term), Node::Pi(..)) {
+                ty = self.whnf(ty, Mode::Full)?;
+                if ty.as_local().is_some() || !matches!(self.node(ty.term), Node::Pi(..)) {
+                    return Err(Fail::NotFunction(at.term));
+                }
             }
-            let env = self.bind(env, body, arg)?;
-            ty = self.heap.close(body, env)?;
+            ty = self.apply_type(ty, check, base)?;
         }
         Ok(ty)
+    }
+
+    fn apply_type(&mut self, ty: Clos, check: bool, base: usize) -> Res<Clos> {
+        let top = self.stack.len();
+        let mut body = ty.term;
+        let mut chain = ty.env;
+        let mut count = 0_usize;
+        let mut linked = 0_usize;
+        while count < top.saturating_sub(base)
+            && let Node::Pi(domain, inner) = self.node(body)
+        {
+            if check {
+                let info = self.heap.terms.get(domain);
+                if !info.closed() {
+                    while linked < count {
+                        let entry = self.arg(base, top, linked).ok_or(Fail::Invalid)?;
+                        chain = self.heap.push(chain, entry)?;
+                        linked = linked.saturating_add(1);
+                    }
+                }
+                let domain = self.heap.close(domain, chain)?;
+                let arg = self.arg(base, top, count).ok_or(Fail::Invalid)?;
+                self.check(arg, domain)?;
+                if arg.env != 0 && self.heap.terms.get(inner).uses(0) {
+                    let arg = self.solid(arg)?;
+                    let slot = top.saturating_sub(count).saturating_sub(1);
+                    *self.stack.get_mut(slot).ok_or(Fail::Invalid)? = arg;
+                }
+            }
+            if !self.heap.terms.get(inner).uses(0) {
+                let slot = top.saturating_sub(count).saturating_sub(1);
+                *self.stack.get_mut(slot).ok_or(Fail::Invalid)? = Clos::closed(self.placeholder);
+            }
+            body = inner;
+            count = count.saturating_add(1);
+        }
+        self.frame.clear();
+        let from = top.saturating_sub(count);
+        self.frame
+            .extend(self.stack.get(from..).ok_or(Fail::Invalid)?.iter().rev());
+        self.stack.truncate(from);
+        let env = self.heap.extend(ty.env, &self.frame)?;
+        self.heap.close(body, env)
     }
 
     fn check_lambda(&mut self, at: Clos) -> Res<()> {
@@ -170,7 +216,7 @@ impl Core {
             let env = self.open(at.env, body, domain, 0)?;
             at = self.heap.close(body, env)?;
         }
-        let body = self.solid(at)?;
+        let body = self.settle(at)?;
         self.infer(body, true)?;
         Ok(())
     }
@@ -216,7 +262,7 @@ impl Core {
             at = self.heap.close(body, env)?;
         }
         if check {
-            at = self.solid(at)?;
+            at = self.settle(at)?;
         }
         self.infer(at, check)
     }
@@ -261,7 +307,7 @@ impl Core {
             let outer = self.bind(env, codomain, local)?;
             expected = self.heap.close(codomain, outer)?;
         }
-        let at = self.solid(at)?;
+        let at = self.settle(at)?;
         self.check(at, expected)
     }
 
@@ -286,24 +332,6 @@ impl Core {
             return self.level_zero(level);
         }
         Ok(false)
-    }
-
-    pub(super) fn proof_type(&mut self, at: Clos) -> Res<Option<Clos>> {
-        if at.as_local().is_none() {
-            match self.node(at.term) {
-                Node::Sort(_) | Node::Pi(..) | Node::Nat(_) | Node::Str(_) => return Ok(None),
-                _ => {}
-            }
-        }
-        if let Some((name, _, _)) = self.head_const(at)? {
-            match self.constant(name).map(|c| c.proof) {
-                Some(Proof::Never) => return Ok(None),
-                Some(Proof::Always) => return self.infer(at, false).map(Some),
-                _ => {}
-            }
-        }
-        let ty = self.infer(at, false)?;
-        Ok(self.is_prop(ty)?.then_some(ty))
     }
 
     fn infer_proj(&mut self, name: NameId, idx: u32, subject: Clos, check: bool) -> Res<Clos> {

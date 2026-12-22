@@ -9,12 +9,16 @@ use crate::nat::Nat;
 
 const FUEL: u32 = 48;
 
-struct Delta {
+#[derive(Clone, Copy)]
+struct Look {
+    head: Clos,
     name: NameId,
     levels: u32,
-    head: Clos,
-    rank: u64,
+    kind: Kind,
+    proof: Proof,
 }
+
+const NAMELESS: NameId = NameId(u32::MAX);
 
 enum Step {
     Decided(bool),
@@ -206,26 +210,43 @@ impl Core {
         }
     }
 
-    fn static_proof(&self, at: Clos) -> Res<Proof> {
-        if at.as_local().is_some() {
-            return Ok(Proof::Maybe);
+    fn look(&self, at: Clos) -> Res<Look> {
+        let head = self.head(at)?;
+        let mut look = Look {
+            head,
+            name: NAMELESS,
+            levels: 0,
+            kind: Kind::Opaque,
+            proof: Proof::Maybe,
+        };
+        if head.as_local().is_some() {
+            return Ok(look);
         }
-        if let Some((name, _, _)) = self.head_const(at)? {
-            return Ok(self.constant(name).map_or(Proof::Maybe, |c| c.proof));
+        match self.node(head.term) {
+            Node::Const { name, levels } => {
+                let constant = self.constant(name).ok_or(Fail::Unknown(name))?;
+                look.name = name;
+                look.levels = levels;
+                look.kind = constant.kind;
+                look.proof = constant.proof;
+            }
+            Node::Sort(_) | Node::Pi(..) | Node::Nat(_) | Node::Str(_) => {
+                look.proof = Proof::Never;
+            }
+            _ => {}
         }
-        Ok(match self.node(at.term) {
-            Node::Sort(_) | Node::Pi(..) | Node::Nat(_) | Node::Str(_) => Proof::Never,
-            _ => Proof::Maybe,
-        })
+        Ok(look)
     }
 
     fn irrelevant(&mut self, a: Clos, b: Clos) -> Res<Option<bool>> {
-        if self.static_proof(a)? == Proof::Never || self.static_proof(b)? == Proof::Never {
+        let left = self.look(a)?.proof;
+        if left == Proof::Never || self.look(b)?.proof == Proof::Never {
             return Ok(None);
         }
-        let Some(ty) = self.proof_type(a)? else {
+        let ty = self.infer(a, false)?;
+        if left == Proof::Maybe && !self.is_prop(ty)? {
             return Ok(None);
-        };
+        }
         let other = self.infer(b, false)?;
         self.conv(ty, other).map(Some)
     }
@@ -279,93 +300,92 @@ impl Core {
             || self.unit_eta(left, right)?)
     }
 
-    fn delta(&self, at: Clos) -> Res<Option<Delta>> {
-        let Some((name, levels, head)) = self.head_const(at)? else {
-            return Ok(None);
-        };
-        let rank = match self.constant(name).ok_or(Fail::Unknown(name))?.kind {
-            Kind::Definition { rank, .. } => rank,
-            Kind::Theorem { .. } if !self.v320 => 0,
-            _ => return Ok(None),
-        };
-        Ok(Some(Delta {
-            name,
-            levels,
-            head,
-            rank,
-        }))
+    fn rank(&self, look: &Look) -> Option<u64> {
+        match look.kind {
+            Kind::Definition { rank, .. } => Some(rank),
+            Kind::Theorem { .. } if !self.v320 => Some(0),
+            _ => None,
+        }
     }
 
-    fn unfold(&mut self, at: Clos, delta: &Delta) -> Res<Clos> {
-        if let Some(known) = self.caches.unfold.get(at.key()) {
-            return Ok(Clos::from_key(known));
-        }
-        let value = match self.constant(delta.name).ok_or(Fail::Invalid)?.kind {
+    fn unfold(&mut self, at: Clos, look: &Look) -> Res<(Clos, Look)> {
+        let value = match look.kind {
             Kind::Definition { value, .. } | Kind::Theorem { value } => value,
             _ => return Err(Fail::Invalid),
         };
-        let env = self.const_root(delta.head, delta.name, delta.levels)?;
-        let value = self.heap.close(value, env)?;
-        let result = self.nested(|core, base| {
-            core.spine(at)?;
-            core.run(value, base, Mode::Cheap)
-        })?;
-        self.caches.unfold.set(at.key(), result.key());
-        Ok(result)
+        let result = if let Some(known) = self.caches.unfold.get(at.key()) {
+            Clos::from_key(known)
+        } else {
+            let env = self.const_root(look.head, look.name, look.levels)?;
+            let value = self.heap.close(value, env)?;
+            let result = self.nested(|core, base| {
+                core.spine(at)?;
+                core.run(value, base, Mode::Cheap)
+            })?;
+            self.caches.unfold.set(at.key(), result.key());
+            result
+        };
+        Ok((result, self.look(result)?))
     }
 
-    fn projected(&mut self, at: Clos) -> Res<Option<Clos>> {
-        let head = self.head(at)?;
-        if head.as_local().is_some() || !matches!(self.node(head.term), Node::Proj { .. }) {
+    fn projected(&mut self, at: Clos, look: &Look) -> Res<Option<(Clos, Look)>> {
+        if look.head.as_local().is_some()
+            || !matches!(self.node(look.head.term), Node::Proj { .. })
+        {
             return Ok(None);
         }
         let next = self.whnf(at, Mode::Core)?;
-        Ok((next != at).then_some(next))
+        if next == at {
+            return Ok(None);
+        }
+        Ok(Some((next, self.look(next)?)))
     }
 
     fn lazy_delta(&mut self, a: Clos, b: Clos) -> Res<Step> {
         let (mut a, mut b) = (a, b);
+        let mut left = self.look(a)?;
+        let mut right = self.look(b)?;
         loop {
             self.tick()?;
-            if let Some(result) = self.offset(a, b)? {
+            if let Some(result) = self.offset(a, &left, b, &right)? {
                 return Ok(Step::Decided(result));
             }
-            if let Some(value) = self.native_try(a)? {
+            if let Some(value) = self.native_try(a, left.kind)? {
                 return self.conv(value, b).map(Step::Decided);
             }
-            if let Some(value) = self.native_try(b)? {
+            if let Some(value) = self.native_try(b, right.kind)? {
                 return self.conv(a, value).map(Step::Decided);
             }
-            if self.text_equal(a, b)? || self.text_equal(b, a)? {
+            if self.text_equal(a, b, &right)? || self.text_equal(b, a, &left)? {
                 return Ok(Step::Decided(true));
             }
-            match (self.delta(a)?, self.delta(b)?) {
+            match (self.rank(&left), self.rank(&right)) {
                 (None, None) => return Ok(Step::Stuck(a, b)),
-                (Some(left), None) => {
-                    if let Some(next) = self.projected(b)? {
-                        b = next;
+                (Some(_), None) => {
+                    if let Some(next) = self.projected(b, &right)? {
+                        (b, right) = next;
                     } else {
-                        a = self.unfold(a, &left)?;
+                        (a, left) = self.unfold(a, &left)?;
                     }
                 }
-                (None, Some(right)) => {
-                    if let Some(next) = self.projected(a)? {
-                        a = next;
+                (None, Some(_)) => {
+                    if let Some(next) = self.projected(a, &left)? {
+                        (a, left) = next;
                     } else {
-                        b = self.unfold(b, &right)?;
+                        (b, right) = self.unfold(b, &right)?;
                     }
                 }
-                (Some(left), Some(right)) => {
-                    if left.rank > right.rank {
-                        a = self.unfold(a, &left)?;
-                    } else if left.rank < right.rank {
-                        b = self.unfold(b, &right)?;
+                (Some(first), Some(second)) => {
+                    if first > second {
+                        (a, left) = self.unfold(a, &left)?;
+                    } else if first < second {
+                        (b, right) = self.unfold(b, &right)?;
                     } else {
                         if left.name == right.name && self.same_head(a, b, &left, &right)? {
                             return Ok(Step::Decided(true));
                         }
-                        a = self.unfold(a, &left)?;
-                        b = self.unfold(b, &right)?;
+                        (a, left) = self.unfold(a, &left)?;
+                        (b, right) = self.unfold(b, &right)?;
                     }
                 }
             }
@@ -375,7 +395,7 @@ impl Core {
         }
     }
 
-    fn same_head(&mut self, a: Clos, b: Clos, left: &Delta, right: &Delta) -> Res<bool> {
+    fn same_head(&mut self, a: Clos, b: Clos, left: &Look, right: &Look) -> Res<bool> {
         let first = self.list_at(left.levels, left.head.env)?;
         let second = self.list_at(right.levels, right.head.env)?;
         if !self.lists_equal(first, second)? {
@@ -433,7 +453,7 @@ impl Core {
         let left = self.head(a)?;
         let right = self.head(b)?;
         if left.as_local().is_some() || right.as_local().is_some() {
-            return Ok(left == right && self.spines(a, b, NameId(u32::MAX))?);
+            return Ok(left == right && self.spines(a, b, NAMELESS)?);
         }
         match (self.node(left.term), self.node(right.term)) {
             (
@@ -457,7 +477,7 @@ impl Core {
             ) if name == other && idx == at => {
                 let first = self.heap.close(value, left.env)?;
                 let second = self.heap.close(inner, right.env)?;
-                Ok(self.conv(first, second)? && self.spines(a, b, NameId(u32::MAX))?)
+                Ok(self.conv(first, second)? && self.spines(a, b, NAMELESS)?)
             }
             _ => Ok(false),
         }
@@ -468,39 +488,48 @@ impl Core {
             .map_or_else(|| self.is_word(at, Word::Zero), Nat::is_zero)
     }
 
-    fn predecessor(&mut self, at: Clos) -> Res<Option<Clos>> {
+    fn predecessor(&mut self, at: Clos, look: &Look) -> Res<Option<Clos>> {
         if let Some(value) = self.nat_literal(at) {
             return match value.pred() {
                 Some(pred) => self.nat_clos(pred).map(Some),
                 None => Ok(None),
             };
         }
-        self.succ_arg(at)
+        if self.is(look.name, Word::Succ) {
+            return self.succ_arg(at);
+        }
+        Ok(None)
     }
 
-    fn offset(&mut self, a: Clos, b: Clos) -> Res<Option<bool>> {
-        if !self.certified(Word::Nat) {
+    fn offset(&mut self, a: Clos, left: &Look, b: Clos, right: &Look) -> Res<Option<bool>> {
+        let counts = |look: &Look| {
+            look.name == NAMELESS || self.is(look.name, Word::Succ) || self.is(look.name, Word::Zero)
+        };
+        if !self.certified(Word::Nat) || !counts(left) || !counts(right) {
             return Ok(None);
         }
         if self.zero(a) && self.zero(b) {
             return Ok(Some(true));
         }
         let (mut a, mut b) = (a, b);
+        let (mut left, mut right) = (*left, *right);
         let mut stripped = false;
         while !(self.nat_literal(a).is_some() && self.nat_literal(b).is_some()) {
-            let Some(left) = self.predecessor(a)? else {
+            let Some(first) = self.predecessor(a, &left)? else {
                 break;
             };
-            let Some(right) = self.predecessor(b)? else {
+            let Some(second) = self.predecessor(b, &right)? else {
                 break;
             };
             self.tick()?;
-            a = left;
-            b = right;
+            a = first;
+            b = second;
             stripped = true;
             if a == b {
                 return Ok(Some(true));
             }
+            left = self.look(a)?;
+            right = self.look(b)?;
         }
         if stripped {
             return self.conv(a, b).map(Some);
@@ -508,21 +537,15 @@ impl Core {
         Ok(None)
     }
 
-    fn text_equal(&mut self, literal: Clos, other: Clos) -> Res<bool> {
-        if literal.as_local().is_some() {
+    fn text_equal(&mut self, literal: Clos, other: Clos, look: &Look) -> Res<bool> {
+        if literal.as_local().is_some() || !self.is(look.name, Word::OfList) {
             return Ok(false);
         }
         let Node::Str(id) = self.node(literal.term) else {
             return Ok(false);
         };
-        let Some((name, _, _)) = self.head_const(other)? else {
-            return Ok(false);
-        };
-        if !self.is(name, Word::OfList) {
-            return Ok(false);
-        }
         let text = self.text_clos(id)?;
-        self.spines(text, other, name)
+        self.spines(text, other, look.name)
     }
 
     fn eta(&mut self, a: Clos, b: Clos) -> Res<bool> {

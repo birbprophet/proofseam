@@ -114,9 +114,7 @@ impl Core {
                     if self.stack.len() <= base {
                         break;
                     }
-                    let arg = self.stack.pop().ok_or(Fail::Invalid)?;
-                    let env = self.bind(env, body, arg)?;
-                    head = self.heap.close(body, env)?;
+                    head = self.beta(env, body, base)?;
                     origin = None;
                 }
                 Node::Let(_, value, body) => {
@@ -158,6 +156,26 @@ impl Core {
             Some((at, len)) => self.wrap(at, base, len),
             None => self.wrap(head, base, self.stack.len()),
         }
+    }
+
+    fn beta(&mut self, env: u32, body: TermId, base: usize) -> Res<Clos> {
+        let mut body = body;
+        self.frame.clear();
+        loop {
+            let arg = self.stack.pop().ok_or(Fail::Invalid)?;
+            let info = self.heap.terms.get(body);
+            self.frame.push(if info.uses(0) {
+                arg
+            } else {
+                Clos::closed(self.placeholder)
+            });
+            match info.node {
+                Node::Lam(_, inner) if self.stack.len() > base => body = inner,
+                _ => break,
+            }
+        }
+        let env = self.heap.extend(env, &self.frame)?;
+        self.heap.close(body, env)
     }
 
     pub(super) fn bind(&mut self, env: u32, body: TermId, value: Clos) -> Res<u32> {
@@ -234,12 +252,14 @@ impl Core {
             }
             return Ok(Clos::closed(term));
         }
-        let mut env = self.heap.push(0, head)?;
+        self.frame.clear();
+        self.frame.push(head);
+        let args = self.stack.get(base..end).ok_or(Fail::Invalid)?;
+        self.frame.extend(args.iter().rev());
+        let env = self.heap.extend(0, &self.frame)?;
         let count = u32::try_from(count).map_err(|_| Fail::Nodes)?;
         let mut term = self.make(Node::BVar(count))?;
         for at in 0..count {
-            let arg = self.arg(base, end, index(at)).ok_or(Fail::Invalid)?;
-            env = self.heap.push(env, arg)?;
             let idx = count.saturating_sub(at).saturating_sub(1);
             let var = self.make(Node::BVar(idx))?;
             term = self.make(Node::App(term, var))?;
@@ -406,18 +426,34 @@ impl Core {
                 None => return Ok(None),
             }
         };
-        let env = self.const_root(head, name, levels)?;
-        let rhs = self.heap.close(rule.rhs, env)?;
         let fields = self.stack.len().saturating_sub(end);
+        let minor = self.arg(base, end, rule.minor).ok_or(Fail::Invalid)?;
         let keep = end.saturating_sub(major_at).saturating_sub(1);
-        for at in (0..prefix).rev() {
-            let arg = self.arg(base, end, at).ok_or(Fail::Invalid)?;
-            self.stack.push(arg);
+        let (start, calls) = rule.calls;
+        if calls == 0 {
+            self.stack.copy_within(end.., keep);
+            self.stack.truncate(keep.saturating_add(fields));
+            return Ok(Some(minor));
         }
-        let total = fields.saturating_add(prefix);
-        self.stack.copy_within(end..end.saturating_add(total), keep);
-        self.stack.truncate(keep.saturating_add(total));
-        Ok(Some(rhs))
+        let env = self.const_root(head, name, levels)?;
+        self.frame.clear();
+        let args = self
+            .stack
+            .get(end.saturating_sub(prefix)..)
+            .ok_or(Fail::Invalid)?;
+        let (args, found) = args.split_at_checked(prefix).ok_or(Fail::Invalid)?;
+        self.frame.extend(args.iter().rev());
+        self.frame.extend(found.iter().rev());
+        let env = self.heap.extend(env, &self.frame)?;
+        self.stack.truncate(keep);
+        for at in (start..start.saturating_add(calls)).rev() {
+            let call = *self.calls.get(at).ok_or(Fail::Invalid)?;
+            self.stack.push(self.heap.close(call, env)?);
+        }
+        let from = self.frame.len().saturating_sub(fields);
+        self.stack
+            .extend(self.frame.get(from..).ok_or(Fail::Invalid)?.iter().rev());
+        Ok(Some(minor))
     }
 
     fn major_fields(&mut self, value: Clos, at: u32) -> Res<Option<super::Rule>> {

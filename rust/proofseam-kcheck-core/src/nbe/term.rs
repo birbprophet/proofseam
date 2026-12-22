@@ -10,6 +10,8 @@ use crate::nat::Nat;
 const SCRATCH: u32 = 1 << 31;
 const FAR: u32 = 1 << 31;
 const DELAYED: u32 = 1 << 31;
+const BINDER: u32 = 1 << 30;
+const FLAGS: u32 = DELAYED | BINDER;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct TermId(pub(super) u32);
@@ -72,7 +74,11 @@ impl Term {
     }
 
     pub(super) const fn level(&self) -> u32 {
-        self.depth & !DELAYED
+        self.depth & !FLAGS
+    }
+
+    pub(super) const fn has_binder(&self) -> bool {
+        self.depth & BINDER != 0
     }
 
     pub(super) const fn delayed(&self) -> bool {
@@ -322,7 +328,14 @@ impl Terms {
                 params: 0,
                 depth: 0,
             },
-            Node::FVar { level, .. } => Term { depth: level, ..leaf(0) },
+            Node::FVar { level, .. } => Term {
+                depth: if level & FLAGS == 0 {
+                    level
+                } else {
+                    return Err(Fail::Nodes);
+                },
+                ..leaf(0)
+            },
             Node::Sort(level) => leaf(self.level_params(arena, level)?),
             Node::Const { levels, .. } => {
                 let mut params = 0;
@@ -384,7 +397,7 @@ impl Terms {
             },
             range,
             params: self.union(first.params, second.params)?,
-            depth: deeper(first.depth, second.depth),
+            depth: deeper(first.depth, second.depth) | if binds { BINDER } else { 0 },
         })
     }
 
@@ -455,9 +468,9 @@ impl Terms {
 }
 
 const fn deeper(a: u32, b: u32) -> u32 {
-    let (left, right) = (a & !DELAYED, b & !DELAYED);
+    let (left, right) = (a & !FLAGS, b & !FLAGS);
     let level = if left > right { left } else { right };
-    level | ((a | b) & DELAYED)
+    level | ((a | b) & FLAGS)
 }
 
 #[inline]

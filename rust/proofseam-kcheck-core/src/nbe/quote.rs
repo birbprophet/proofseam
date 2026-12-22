@@ -29,6 +29,13 @@ impl Core {
         self.heap.close(term, 0)
     }
 
+    pub(super) fn settle(&mut self, at: Clos) -> Res<Clos> {
+        if at.as_local().is_none() && self.heap.terms.get(at.term).has_binder() {
+            return Ok(at);
+        }
+        self.solid(at)
+    }
+
     fn quote_at(&mut self, term: TermId, env: u32, depth: u32) -> Res<TermId> {
         let info = self.heap.terms.get(term);
         if !info.reaches(depth) && term.is_base() && (info.params == 0 || self.heap.root_of(env) == 0)

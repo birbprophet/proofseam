@@ -227,19 +227,15 @@ impl Core {
                 .inductive(induct)
                 .map_or((false, false), |i| (i.eta, i.proposition));
             let id = count(self.recursors.len())?;
+            let mut rules = Vec::with_capacity(decl.rules.len());
+            for rule in &decl.rules {
+                rules.push(self.compile_rule(rule, prefix)?);
+            }
             self.recursors.push(Recursor {
                 prefix,
                 major: prefix.saturating_add(index(decl.indices)),
                 params: index(decl.params),
-                rules: decl
-                    .rules
-                    .iter()
-                    .map(|rule| Rule {
-                        ctor: rule.ctor,
-                        fields: index(rule.fields),
-                        rhs: rule.rhs,
-                    })
-                    .collect(),
+                rules,
                 k: decl.k,
                 induct,
                 eta: eta && decl.motives == 1,
@@ -248,6 +244,40 @@ impl Core {
             self.add(&decl.header, Kind::Recursor(id))?;
         }
         Ok(())
+    }
+
+    fn compile_rule(&mut self, rule: &RuleDecl, prefix: usize) -> Res<Rule> {
+        let fields = index(rule.fields);
+        let total = prefix.saturating_add(fields);
+        let mut body = rule.rhs;
+        for _ in 0..total {
+            let Node::Lam(_, inner) = self.node(body) else {
+                return Err(Fail::Invalid);
+            };
+            body = inner;
+        }
+        let (head, args) = self.unwind(body);
+        let Node::BVar(minor) = self.node(head) else {
+            return Err(Fail::Invalid);
+        };
+        let (plain, calls) = args.split_at_checked(fields).ok_or(Fail::Invalid)?;
+        for (var, idx) in plain.iter().rev().zip(0..) {
+            if self.node(*var) != Node::BVar(idx) {
+                return Err(Fail::Invalid);
+            }
+        }
+        let start = self.calls.len();
+        self.calls.extend(calls);
+        Ok(Rule {
+            ctor: rule.ctor,
+            fields,
+            minor: total
+                .checked_sub(index(minor))
+                .and_then(|at| at.checked_sub(1))
+                .filter(|&at| at < prefix)
+                .ok_or(Fail::Invalid)?,
+            calls: (start, calls.len()),
+        })
     }
 
     fn major_name(&self, decl: &RecDecl) -> Res<NameId> {

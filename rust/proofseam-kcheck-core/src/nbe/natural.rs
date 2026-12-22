@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use super::heap::Clos;
 use super::term::Node;
-use super::{Core, Fail, Mode, Native, Res, Word};
+use super::{Core, Fail, Kind, Mode, Native, Res, Word};
 use crate::limits::MAX_NAT_BITS;
 use crate::nat::Nat;
 
@@ -190,16 +190,13 @@ impl Core {
         Ok(value)
     }
 
-    pub(super) fn native_try(&mut self, at: Clos) -> Res<Option<Clos>> {
-        let Some((name, _, _)) = self.head_const(at)? else {
+    pub(super) fn native_try(&mut self, at: Clos, kind: Kind) -> Res<Option<Clos>> {
+        let Kind::Definition {
+            native: Some(native),
+            ..
+        } = kind
+        else {
             return Ok(None);
-        };
-        let native = match self.constant(name).map(|c| c.kind) {
-            Some(super::Kind::Definition {
-                native: Some(native),
-                ..
-            }) => native,
-            _ => return Ok(None),
         };
         if !self.ground(at)? {
             return Ok(None);

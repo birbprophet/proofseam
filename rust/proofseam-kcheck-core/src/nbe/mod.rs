@@ -118,7 +118,8 @@ pub(super) struct Inductive {
 pub(super) struct Rule {
     ctor: NameId,
     fields: usize,
-    rhs: TermId,
+    minor: usize,
+    calls: (usize, usize),
 }
 
 #[derive(Clone, Debug)]
@@ -284,6 +285,8 @@ pub struct Core {
     by_name: Vec<u32>,
     inductives: Vec<Inductive>,
     recursors: Vec<Recursor>,
+    calls: Vec<TermId>,
+    frame: Vec<Clos>,
     param_lists: BTreeMap<Vec<NameId>, u32>,
     param_names: Vec<Vec<NameId>>,
     known: Vec<NameId>,
@@ -316,6 +319,8 @@ impl Core {
             by_name: Vec::new(),
             inductives: Vec::new(),
             recursors: Vec::new(),
+            calls: Vec::new(),
+            frame: Vec::new(),
             param_lists: BTreeMap::new(),
             param_names: Vec::new(),
             known,
