@@ -167,7 +167,7 @@ pub struct TypeChecker<'a> {
     inferred_types: Cache,
     pub(crate) equal: Cache,
     pub(crate) unequal: Cache,
-    pub(crate) instances: Cache,
+    instances: Cache,
     decl_index: Cache,
     decls: Vec<Option<&'a Declaration>>,
     buffers: Vec<Vec<ExprId>>,
@@ -299,15 +299,18 @@ impl<'a> TypeChecker<'a> {
         &mut self,
         expr: ExprId,
         params: &[String],
-        levels: ConstArgsId,
+        constant: ExprId,
     ) -> Result<ExprId, KernelError> {
         if params.is_empty() || !self.exprs.may_have_level_param(expr) {
             return Ok(expr);
         }
-        let key = pair_key(expr.0, levels.0);
+        let key = pair_key(expr.0, constant.0);
         if let Some(known) = self.instances.get(key) {
             return Ok(ExprId(known));
         }
+        let Some(Expr::Const { levels, .. }) = self.exprs.get(constant) else {
+            return Err(KernelError::InvalidExpr);
+        };
         let args = self
             .exprs
             .get_levels(levels)
@@ -368,7 +371,7 @@ impl<'a> TypeChecker<'a> {
                 let next = self.levels.succ(lvl).ok_or(KernelError::ArenaExhausted)?;
                 self.exprs.sort(next).ok_or(KernelError::ArenaExhausted)
             }
-            Expr::Const { name, levels } => self.infer_const(name, levels),
+            Expr::Const { name, levels } => self.infer_const(expr, name, levels),
             Expr::App { .. } => {
                 self.with_app(expr, |tc, head, args| tc.infer_app(head, args, mode))
             }
@@ -410,7 +413,12 @@ impl<'a> TypeChecker<'a> {
         Ok(expected)
     }
 
-    fn infer_const(&mut self, name: NameId, levels: ConstArgsId) -> Result<ExprId, KernelError> {
+    fn infer_const(
+        &mut self,
+        constant: ExprId,
+        name: NameId,
+        levels: ConstArgsId,
+    ) -> Result<ExprId, KernelError> {
         let env_header = self.decl(name).map(Declaration::header);
         let name_str = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
         let pending;
@@ -437,7 +445,7 @@ impl<'a> TypeChecker<'a> {
                 got,
             });
         }
-        self.instantiate_params(header.ty, &header.level_params, levels)
+        self.instantiate_params(header.ty, &header.level_params, constant)
     }
 
     fn infer_app(
@@ -725,12 +733,11 @@ impl<'a> TypeChecker<'a> {
                 header, num_fields, ..
             }) = self.env.get(ctor)
             && idx < *num_fields
-            && self
-                .exprs
-                .get_levels(levels)
-                .is_some_and(|args| args.len() == header.level_params.len())
+            && let Some(levels) = self.exprs.get_levels(levels).map(<[_]>::to_vec)
+            && levels.len() == header.level_params.len()
         {
-            let ty = self.instantiate_params(header.ty, &header.level_params, levels)?;
+            let constant = self.mk_const_expr(ctor, &levels)?;
+            let ty = self.instantiate_params(header.ty, &header.level_params, constant)?;
             return Ok((ty, args));
         }
         Err(self.invalid_projection(type_name, idx))
