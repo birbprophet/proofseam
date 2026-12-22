@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 
 const EMPTY: u64 = 0;
 const START: usize = 1 << 6;
+const LARGE: usize = 1 << 22;
 const MULTIPLIER: u64 = 0x9e37_79b9_7f4a_7c15;
 const SECOND: u64 = 0xd6e8_feb8_6659_fd93;
 
@@ -67,11 +68,20 @@ impl Interner {
     }
 
     pub(super) fn add(&mut self, hash: u32, id: u32) {
-        if self.len.wrapping_mul(2) >= self.slots.len() {
+        if self.len >= self.room() {
             self.rebuild(self.slots.len().wrapping_mul(2).max(START));
         }
         self.place(pair(hash, id.wrapping_add(1)));
         self.len = self.len.wrapping_add(1);
+    }
+
+    const fn room(&self) -> usize {
+        let size = self.slots.len();
+        if size > LARGE {
+            size.saturating_sub(size.wrapping_shr(3))
+        } else {
+            size.wrapping_shr(1)
+        }
     }
 
     fn rebuild(&mut self, size: usize) {

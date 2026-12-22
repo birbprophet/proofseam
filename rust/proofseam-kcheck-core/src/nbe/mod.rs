@@ -28,8 +28,8 @@ use term::{Node, TermId};
 pub use import::Checker;
 pub use term::Terms;
 
-const EPOCH: usize = 1 << 23;
-const MEMO_LIMIT: usize = 1 << 22;
+const EPOCH: usize = 1 << 21;
+const MEMO_LIMIT: usize = 1 << 20;
 
 macro_rules! reasons {
     ($($name:ident = $text:literal),* $(,)?) => {
