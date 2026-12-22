@@ -378,6 +378,7 @@ fn reads_from_file_path() -> Result<(), String> {
 }
 
 const SCALING: &str = include_str!("scaling.ndjson");
+const SHIFT_RIGHT: &str = include_str!("shift-right.ndjson");
 const FAMILIES: &str = include_str!("families.ndjson");
 const FLAGS_320: &str = include_str!("flags320.ndjson");
 const NESTED_320: &str = include_str!("nested320.ndjson");
@@ -1191,6 +1192,27 @@ fn certified_shift_and_power_evaluate_large_literals() -> Result<(), String> {
             &SCALING.replace(&from, &format!(r#""natVal":"{wrong}""#)),
             "type mismatch",
         )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn right_shift_by_a_huge_count_requires_certified_division() -> Result<(), String> {
+    accept(SHIFT_RIGHT)?;
+    for (from, to, reason) in [
+        (
+            r#""natVal":"0""#,
+            r#""natVal":"1""#,
+            "line 301: type mismatch",
+        ),
+        (
+            "div_rec_fuel_lemma",
+            "renamed_fuel_lemma",
+            "line 301: kernel recursion depth limit exceeded",
+        ),
+    ] {
+        assert_eq!(SHIFT_RIGHT.matches(from).count(), 1);
+        reject(&SHIFT_RIGHT.replace(from, to), reason)?;
     }
     Ok(())
 }
