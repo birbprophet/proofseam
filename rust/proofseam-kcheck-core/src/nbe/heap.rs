@@ -243,11 +243,7 @@ impl Heap {
             level,
         });
         self.entries.extend_from_slice(added);
-        let (envs, entries) = (&self.envs, &self.entries);
-        self.known_envs.add(hash, id, |id| {
-            envs.get(index(id))
-                .map_or(0, |e| hash_env(e.parent, slice(entries, *e)))
-        });
+        self.known_envs.add(hash, id);
         Ok(id)
     }
 
@@ -293,12 +289,7 @@ impl Heap {
             },
         )?;
         self.locals.push(Local { level, ty, term });
-        let locals = &self.locals;
-        self.known_locals.add(hash, id, |id| {
-            locals
-                .get(index(id))
-                .map_or(0, |l| hash2(l.ty.key(), pair(1, l.level)))
-        });
+        self.known_locals.add(hash, id);
         Ok(id)
     }
 

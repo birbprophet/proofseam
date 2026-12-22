@@ -1,7 +1,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-const EMPTY: u64 = u64::MAX;
+const EMPTY: u64 = 0;
 const START: usize = 1 << 6;
 const MULTIPLIER: u64 = 0x9e37_79b9_7f4a_7c15;
 const SECOND: u64 = 0xd6e8_feb8_6659_fd93;
@@ -36,7 +36,7 @@ pub(super) fn hash2(first: u64, second: u64) -> u32 {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Interner {
-    slots: Vec<u32>,
+    slots: Vec<u64>,
     len: usize,
 }
 
@@ -54,34 +54,47 @@ impl Interner {
         let mut at = index(hash) & mask;
         loop {
             let &slot = self.slots.get(at)?;
-            let id = slot.checked_sub(1)?;
-            if same(id) {
+            if slot == EMPTY {
+                return None;
+            }
+            let (tag, next) = split(slot);
+            let id = next.wrapping_sub(1);
+            if tag == hash && same(id) {
                 return Some(id);
             }
             at = at.wrapping_add(1) & mask;
         }
     }
 
-    pub(super) fn add(&mut self, hash: u32, id: u32, hash_of: impl Fn(u32) -> u32) {
+    pub(super) fn add(&mut self, hash: u32, id: u32) {
         if self.len.wrapping_mul(2) >= self.slots.len() {
-            let size = self.slots.len().wrapping_mul(2).max(START);
-            let old = core::mem::replace(&mut self.slots, vec![0; size]);
-            for slot in old {
-                if let Some(known) = slot.checked_sub(1) {
-                    self.place(hash_of(known), slot);
-                }
-            }
+            self.rebuild(self.slots.len().wrapping_mul(2).max(START), |_| true);
         }
-        self.place(hash, id.wrapping_add(1));
+        self.place(pair(hash, id.wrapping_add(1)));
         self.len = self.len.wrapping_add(1);
     }
 
+    pub(super) fn retain(&mut self, keep: impl Fn(u32) -> bool) {
+        self.rebuild(self.slots.len(), keep);
+    }
+
+    fn rebuild(&mut self, size: usize, keep: impl Fn(u32) -> bool) {
+        let old = core::mem::replace(&mut self.slots, vec![EMPTY; size]);
+        self.len = 0;
+        for slot in old {
+            if slot != EMPTY && keep(split(slot).1.wrapping_sub(1)) {
+                self.place(slot);
+                self.len = self.len.wrapping_add(1);
+            }
+        }
+    }
+
     #[inline]
-    fn place(&mut self, hash: u32, value: u32) {
+    fn place(&mut self, value: u64) {
         let mask = self.slots.len().wrapping_sub(1);
-        let mut at = index(hash) & mask;
+        let mut at = index(split(value).0) & mask;
         while let Some(slot) = self.slots.get_mut(at) {
-            if *slot == 0 {
+            if *slot == EMPTY {
                 *slot = value;
                 return;
             }

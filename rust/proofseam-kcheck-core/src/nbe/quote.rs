@@ -61,7 +61,7 @@ impl Core {
             if let Some(id) = entry.as_local() {
                 return self.local_term(id);
             }
-            return self.quote(entry);
+            return Ok(self.solid(entry)?.term);
         }
         if info.size() <= SMALL {
             self.tick()?;

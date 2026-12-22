@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use super::decl::{Header, check_params};
 use super::table::index;
 use super::term::{Node, TermId};
-use super::{Core, Ctor, Fail, Inductive, Kind, Proof, Recursor, Res, Rule, Word};
+use super::{Core, Ctor, Fail, Inductive, Kind, Proof, Reason, Recursor, Res, Rule, Word};
 use crate::env::InductiveFlags;
 use crate::level::{LevelId, NameId, NameTable};
 
@@ -99,7 +99,7 @@ struct Shape {
     impredicative: bool,
 }
 
-const fn require(valid: bool, reason: &'static str) -> Res<()> {
+const fn require(valid: bool, reason: Reason) -> Res<()> {
     if valid {
         Ok(())
     } else {
@@ -129,7 +129,10 @@ impl Core {
     }
 
     fn check_family(&mut self, names: &mut NameTable, block: &Block) -> Res<Option<Word>> {
-        let first = block.types.first().ok_or(Fail::Inductive("empty family"))?;
+        let first = block
+            .types
+            .first()
+            .ok_or(Fail::Inductive(Reason::EmptyFamily))?;
         let fresh: BTreeSet<NameId> = block
             .types
             .iter()
@@ -142,7 +145,7 @@ impl Core {
             .len()
             .saturating_add(block.ctors.len())
             .saturating_add(block.recs.len());
-        require(fresh.len() == total, "duplicate declaration")?;
+        require(fresh.len() == total, Reason::DuplicateDeclaration)?;
         for decl in &block.types {
             self.check_header(&decl.header)?;
         }
@@ -173,22 +176,33 @@ impl Core {
 
     fn install(&mut self, block: &Block, shape: Shape) -> Res<()> {
         for (at, decl) in block.types.iter().enumerate() {
-            let flags = match decl.flags {
-                InductiveFlags::V320 {
-                    is_impredicative,
-                    is_k,
-                    has_projections,
-                    has_eta,
-                    ..
-                } => (is_impredicative, is_k, has_projections, has_eta),
-                InductiveFlags::V310 => (
-                    shape.impredicative,
-                    shape.k,
-                    decl.ctors.len() == 1 && decl.indices == 0,
-                    shape.eta && at == 0,
-                ),
+            let mut info = Inductive {
+                params: index(decl.params),
+                indices: index(decl.indices),
+                ctors: decl.ctors.clone(),
+                all: decl.all.clone(),
+                projections: decl.ctors.len() == 1 && decl.indices == 0,
+                guarded: false,
+                eta: shape.eta && at == 0,
+                impredicative: shape.impredicative,
+                k: shape.k,
+                large: shape.large,
+                proof: Proof::Maybe,
             };
-            let (impredicative, k, projections, eta) = flags;
+            if let InductiveFlags::V320 {
+                is_impredicative,
+                is_k,
+                has_projections,
+                has_eta,
+                has_large_elim,
+            } = decl.flags
+            {
+                info.impredicative = is_impredicative;
+                info.k = is_k;
+                info.projections = has_projections;
+                info.eta = has_eta;
+                info.large = has_large_elim;
+            }
             let mut result = decl.header.ty;
             while let Node::Pi(_, body) = self.node(result) {
                 result = body;
@@ -197,22 +211,14 @@ impl Core {
                 Node::Sort(level) => Some(level),
                 _ => None,
             };
-            let info = Inductive {
-                params: index(decl.params),
-                indices: index(decl.indices),
-                ctors: decl.ctors.clone(),
-                all: decl.all.clone(),
-                projections,
-                guarded: !shape.v320 && !sort.is_some_and(|l| self.levels.is_nonzero(l)),
-                eta,
-                impredicative,
-                k,
-                proof: match sort {
-                    Some(level) if self.levels.is_always_zero(level) => Proof::Always,
-                    Some(level) if self.levels.is_nonzero(level) => Proof::Never,
-                    _ => Proof::Maybe,
-                },
-            };
+            if let Some(level) = sort {
+                if self.levels.is_always_zero(level) {
+                    info.proof = Proof::Always;
+                } else if self.levels.is_nonzero(level) {
+                    info.proof = Proof::Never;
+                }
+            }
+            info.guarded = !shape.v320 && info.proof != Proof::Never;
             let id = count(self.inductives.len())?;
             self.inductives.push(info);
             let slot = *self
@@ -324,30 +330,30 @@ impl Core {
                     && decl.header.params == first.header.params
                     && decl.params == first.params
                     && decl.nested == first.nested,
-                "inconsistent mutual family",
+                Reason::InconsistentMutualFamily,
             )?;
             let head = self.con(decl.header.name, &levels)?;
             let base = self.apps(head, &params)?;
             let tail = self.type_of(base, true)?;
             let (indices, sort) = self.telescope(tail, decl.indices)?;
             let Node::Sort(level) = self.node(sort) else {
-                return Err(Fail::Inductive("invalid index telescope"));
+                return Err(Fail::Inductive(Reason::InvalidIndexTelescope));
             };
             require(
                 self.levels_equal(*result.get_or_insert(level), level)?,
-                "inconsistent result universes",
+                Reason::InconsistentResultUniverses,
             )?;
             for (at, &name) in decl.ctors.iter().enumerate() {
                 let ctor = constructors
                     .next()
-                    .ok_or(Fail::Inductive("missing constructor"))?;
+                    .ok_or(Fail::Inductive(Reason::MissingConstructor))?;
                 require(
                     ctor.header.name == name
                         && ctor.induct == decl.header.name
                         && ctor.cidx == count(at)?
                         && ctor.params == decl.params
                         && ctor.header.params == decl.header.params,
-                    "constructor metadata mismatch",
+                    Reason::ConstructorMetadataMismatch,
                 )?;
             }
             members.push(Member {
@@ -357,7 +363,7 @@ impl Core {
                 cases: Vec::new(),
             });
         }
-        require(constructors.next().is_none(), "extra constructor")?;
+        require(constructors.next().is_none(), Reason::ExtraConstructor)?;
         Ok(Family {
             block,
             pending: all,
@@ -373,7 +379,7 @@ impl Core {
             self.tick()?;
             ty = self.reduce(ty)?;
             let Node::Pi(domain, body) = self.node(ty) else {
-                return Err(Fail::Inductive("truncated telescope"));
+                return Err(Fail::Inductive(Reason::TruncatedTelescope));
             };
             let var = self.binder(domain)?;
             vars.push(var);
@@ -434,7 +440,7 @@ impl Core {
         Ok(false)
     }
 
-    fn exact(&mut self, actual: TermId, expected: TermId, reason: &'static str) -> Res<()> {
+    fn exact(&mut self, actual: TermId, expected: TermId, reason: Reason) -> Res<()> {
         let mut todo = Vec::from([(actual, expected)]);
         let mut seen = BTreeSet::new();
         while let Some((a, b)) = todo.pop() {
@@ -474,14 +480,14 @@ impl Family<'_> {
     fn free(&self, core: &mut Core, term: TermId) -> Res<()> {
         require(
             !core.mentions(term, &self.pending)?,
-            "non-positive occurrence in domain or index",
+            Reason::NonPositiveOccurrenceInDomainOrIndex,
         )
     }
 
     fn split(&self, core: &mut Core, term: TermId) -> Res<(TermId, Vec<TermId>)> {
         let (head, args) = core.unwind(term);
         let Node::Const { name, .. } = core.node(head) else {
-            return Err(Fail::Inductive("expected inductive application"));
+            return Err(Fail::Inductive(Reason::ExpectedInductiveApplication));
         };
         let params = if self.pending.contains(&name) {
             self.params.len()
@@ -489,12 +495,12 @@ impl Family<'_> {
             info.params
         } else {
             return Err(Fail::Inductive(
-                "non-positive occurrence under unknown type former",
+                Reason::NonPositiveOccurrenceUnderUnknownTypeFormer,
             ));
         };
         let (params, indices) = args
             .split_at_checked(params)
-            .ok_or(Fail::Inductive("missing parameters"))?;
+            .ok_or(Fail::Inductive(Reason::MissingParameters))?;
         for &arg in indices {
             self.free(core, arg)?;
         }
@@ -526,13 +532,13 @@ impl Family<'_> {
         let nested = self.block.types.first().ok_or(Fail::Invalid)?.nested;
         require(
             count(self.members.len().saturating_sub(roots))? == nested,
-            "nested family count mismatch",
+            Reason::NestedFamilyCountMismatch,
         )?;
         for decl in &self.block.types {
-            require(decl.recursive == recursive, "incorrect recursive flag")?;
+            require(decl.recursive == recursive, Reason::IncorrectRecursiveFlag)?;
             require(
                 decl.flags != InductiveFlags::V310 || decl.reflexive == reflexive,
-                "incorrect reflexive flag",
+                Reason::IncorrectReflexiveFlag,
             )?;
         }
         Ok(recursive)
@@ -553,12 +559,12 @@ impl Family<'_> {
         for &param in &params {
             let pi = core.reduce(ty)?;
             let Node::Pi(domain, body) = core.node(pi) else {
-                return Err(Fail::Inductive("constructor missing parameter"));
+                return Err(Fail::Inductive(Reason::ConstructorMissingParameter));
             };
             let expected = core.type_of(param, true)?;
             require(
                 core.equal(domain, expected)?,
-                "constructor parameter type mismatch",
+                Reason::ConstructorParameterTypeMismatch,
             )?;
             ty = core.instantiated(body, param)?;
         }
@@ -566,7 +572,7 @@ impl Family<'_> {
         let (target, result) = self.split(core, target)?;
         require(
             target == base,
-            "wrong constructor result or nonuniform parameters",
+            Reason::WrongConstructorResultOrNonuniformParameters,
         )?;
         let mut case = Case {
             name: ctor,
@@ -611,7 +617,7 @@ impl Family<'_> {
         };
         require(
             self.members.get(target).ok_or(Fail::Invalid)?.indices.len() == args.len(),
-            "recursive index count mismatch",
+            Reason::RecursiveIndexCountMismatch,
         )?;
         args.push(core.apps(field, &binders)?);
         Ok(Call {
@@ -666,19 +672,19 @@ impl Family<'_> {
         let levels = core.heap.terms.levels(levels).to_vec();
         let info = core
             .inductive(name)
-            .ok_or(Fail::Inductive("nonuniform recursive application"))?;
+            .ok_or(Fail::Inductive(Reason::NonuniformRecursiveApplication))?;
         require(
             info.params == params.len(),
-            "nested family parameter mismatch",
+            Reason::NestedFamilyParameterMismatch,
         )?;
         let mut target = None;
         for sibling in info.all.clone() {
             let info = core
                 .inductive(sibling)
-                .ok_or(Fail::Inductive("nested member not inductive"))?;
+                .ok_or(Fail::Inductive(Reason::NestedMemberNotInductive))?;
             require(
                 info.params == params.len(),
-                "nested family parameter mismatch",
+                Reason::NestedFamilyParameterMismatch,
             )?;
             let indices = count(info.indices)?;
             let head = core.con(sibling, &levels)?;
@@ -691,7 +697,7 @@ impl Family<'_> {
                 target = Some(at);
             }
         }
-        target.ok_or(Fail::Inductive("nested member missing"))
+        target.ok_or(Fail::Inductive(Reason::NestedMemberMissing))
     }
 
     fn add_nested(
@@ -706,12 +712,12 @@ impl Family<'_> {
         let nested = self.block.types.first().ok_or(Fail::Invalid)?.nested;
         require(
             count(extra)? <= nested && at < self.block.recs.len(),
-            "unexpected nested inductive",
+            Reason::UnexpectedNestedInductive,
         )?;
         let closed = core.bound(&self.params, base, true)?;
         require(
             !core.heap.terms.get(closed).has_local(),
-            "nested parameter captures a local field",
+            Reason::NestedParameterCapturesALocalField,
         )?;
         let tail = core.type_of(base, true)?;
         let (indices, sort) = core.telescope(tail, indices)?;
@@ -724,7 +730,7 @@ impl Family<'_> {
         };
         require(
             core.levels_equal(level, self.level)?,
-            "nested universe mismatch",
+            Reason::NestedUniverseMismatch,
         )?;
         self.members.push(Member {
             name,
@@ -764,7 +770,7 @@ impl Family<'_> {
         let predicative = self.predicative(core)?;
         require(
             predicative || zero,
-            "field universe exceeds inductive universe",
+            Reason::FieldUniverseExceedsInductiveUniverse,
         )?;
         let single = self.members.len() == 1;
         let member = self.members.first().ok_or(Fail::Invalid)?;
@@ -772,14 +778,14 @@ impl Family<'_> {
         if first.flags == InductiveFlags::V310 {
             require(
                 nonzero || zero || self.singleton(),
-                "universe may specialize to Prop",
+                Reason::UniverseMaySpecializeToProp,
             )?;
             require(
                 self.block
                     .types
                     .iter()
                     .all(|t| t.flags == InductiveFlags::V310),
-                "mixed inductive flag formats",
+                Reason::MixedInductiveFlagFormats,
             )?;
             return Ok(Shape {
                 v320: false,
@@ -803,31 +809,28 @@ impl Family<'_> {
                 has_large_elim: large,
             } = decl.flags
             else {
-                return Err(Fail::Inductive("mixed inductive flag formats"));
+                return Err(Fail::Inductive(Reason::MixedInductiveFlagFormats));
             };
             let own = self.members.get(at).ok_or(Fail::Invalid)?;
-            require(!impredicative || zero, "incorrect impredicativity flag")?;
+            require(!impredicative || zero, Reason::IncorrectImpredicativityFlag)?;
             require(
                 impredicative || predicative,
-                "field universe exceeds inductive universe",
+                Reason::FieldUniverseExceedsInductiveUniverse,
             )?;
             require(
                 !projections || (own.cases.len() == 1 && own.indices.is_empty() && !impredicative),
-                "incorrect projections flag",
+                Reason::IncorrectProjectionsFlag,
             )?;
             require(
                 !eta || (projections && !own.cases.iter().any(|c| c.mentions) && !recursive),
-                "incorrect eta flag",
+                Reason::IncorrectEtaFlag,
             )?;
-            require(
-                !k || (single && zero && !impredicative && empty),
-                "incorrect K-like flag",
-            )?;
+            require(!k || (single && zero && empty), Reason::IncorrectKLikeFlag)?;
             require(
                 !large
                     || nonzero
                     || (single && !impredicative && (own.cases.is_empty() || eta || k)),
-                "incorrect large-elimination flag",
+                Reason::IncorrectLargeEliminationFlag,
             )?;
             let found = Shape {
                 v320: true,
@@ -839,20 +842,24 @@ impl Family<'_> {
             let known = *shape.get_or_insert(found);
             require(
                 known.large == large && known.impredicative == impredicative && known.k == k,
-                "inconsistent mutual flags",
+                Reason::InconsistentMutualFlags,
             )?;
         }
         let shape = shape.ok_or(Fail::Invalid)?;
         for member in self.members.iter().skip(self.block.types.len()) {
             let info = core.inductive(member.name).ok_or(Fail::Invalid)?;
-            require(!info.k, "incorrect nested K-like flag")?;
+            require(!info.k, Reason::IncorrectNestedKLikeFlag)?;
+            require(
+                info.large || !shape.large,
+                Reason::LargeEliminationOverASmallEliminatingContainer,
+            )?;
             require(
                 !(shape.impredicative && info.projections),
-                "incorrect nested projections flag",
+                Reason::IncorrectNestedProjectionsFlag,
             )?;
             require(
                 !info.impredicative || shape.impredicative,
-                "incorrect nested impredicativity flag",
+                Reason::IncorrectNestedImpredicativityFlag,
             )?;
         }
         Ok(shape)
@@ -866,7 +873,7 @@ impl Family<'_> {
                 continue;
             }
             let [first, second] = member.cases.as_slice() else {
-                return Err(Fail::Inductive("invalid primitive constructors"));
+                return Err(Fail::Inductive(Reason::InvalidPrimitiveConstructors));
             };
             let plain = self.members.len() == 1
                 && self.params.is_empty()
@@ -887,7 +894,7 @@ impl Family<'_> {
                     && core.is(second.name, Word::True)
                     && second.fields.is_empty()
             };
-            require(plain && shaped, "invalid primitive family")?;
+            require(plain && shaped, Reason::InvalidPrimitiveFamily)?;
             return Ok(Some(if nat { Word::Nat } else { Word::Bool }));
         }
         let [member] = self.members.as_slice() else {
@@ -977,12 +984,12 @@ impl Family<'_> {
         let first = block.types.first().ok_or(Fail::Invalid)?;
         let recs = block.recs.first();
         let universes = &recs
-            .ok_or(Fail::Inductive("missing recursors"))?
+            .ok_or(Fail::Inductive(Reason::MissingRecursors))?
             .header
             .params;
         require(
             universes.get(usize::from(shape.large)..) == Some(first.header.params.as_slice()),
-            "forbidden large elimination or wrong elimination level",
+            Reason::ForbiddenLargeEliminationOrWrongEliminationLevel,
         )?;
         let mut levels = Vec::new();
         for &name in universes {
@@ -1024,7 +1031,7 @@ impl Family<'_> {
         }
         require(
             block.recs.len() == self.members.len(),
-            "missing or extra recursor",
+            Reason::MissingOrExtraRecursor,
         )?;
         let mut next = 0;
         for ((member, &motive), name) in self.members.iter().zip(&motives).zip(rec_names) {
@@ -1032,7 +1039,7 @@ impl Family<'_> {
                 .recs
                 .iter()
                 .find(|r| r.header.name == name)
-                .ok_or(Fail::Inductive("incorrect recursor name"))?;
+                .ok_or(Fail::Inductive(Reason::IncorrectRecursorName))?;
             require(
                 core.constant(name).is_none()
                     && decl.header.params == *universes
@@ -1042,17 +1049,17 @@ impl Family<'_> {
                     && index(decl.motives) == motives.len()
                     && index(decl.minors) == minors.len()
                     && decl.k == shape.k,
-                "recursor metadata mismatch",
+                Reason::RecursorMetadataMismatch,
             )?;
             check_params(&decl.header)?;
             core.check_scope(&decl.header, decl.header.ty)?;
             let tail = self.major_type(core, member, Some(motive), sort)?;
             let ty = core.bound(&prefix, tail, false)?;
-            core.exact(decl.header.ty, ty, "recursor signature mismatch")?;
+            core.exact(decl.header.ty, ty, Reason::RecursorSignatureMismatch)?;
             let ruled = !shape.v320 || shape.large;
             require(
                 decl.rules.len() == if ruled { member.cases.len() } else { 0 },
-                "recursor rule count mismatch",
+                Reason::RecursorRuleCountMismatch,
             )?;
             for (at, case) in member.cases.iter().enumerate() {
                 let minor = *minors.get(next).ok_or(Fail::Invalid)?;
@@ -1063,7 +1070,7 @@ impl Family<'_> {
                 let rule = decl.rules.get(at).ok_or(Fail::Invalid)?;
                 require(
                     rule.ctor == case.name && index(rule.fields) == case.fields.len(),
-                    "rule constructor or arity mismatch",
+                    Reason::RuleConstructorOrArityMismatch,
                 )?;
                 core.check_scope(&decl.header, rule.rhs)?;
                 let mut body = core.apps(minor, &case.fields)?;
@@ -1074,7 +1081,7 @@ impl Family<'_> {
                 let mut vars = prefix.clone();
                 vars.extend(&case.fields);
                 let rhs = core.bound(&vars, body, true)?;
-                core.exact(rule.rhs, rhs, "recursor rule mismatch")?;
+                core.exact(rule.rhs, rhs, Reason::RecursorRuleMismatch)?;
             }
         }
         Ok(())

@@ -10,6 +10,7 @@ impl Core {
         if self.is_value(at, mode)? {
             return Ok(at);
         }
+        let at = self.solid(at)?;
         let key = at.key();
         let known = match mode {
             Mode::Full => self.caches.full.get(key),

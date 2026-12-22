@@ -23,7 +23,7 @@ const ALL: u32 = u32::MAX;
 const SWITCHES: u32 = 9;
 const SHARED_LOCALS: u32 = 1 << 8;
 const WORKERS: u64 = 4;
-const STRICTER: [&str; 2] = ["K-like flag", "nested impredicativity flag"];
+const STRICTER: [&str; 2] = ["small-eliminating container", "nested impredicativity flag"];
 
 type Result<T> = std::result::Result<T, String>;
 

@@ -50,7 +50,7 @@ fn describe(names: &NameTable, fail: Fail) -> KernelError {
             type_name: text(name),
             idx,
         },
-        Fail::Inductive(reason) => KernelError::InvalidInductive(reason),
+        Fail::Inductive(reason) => KernelError::InvalidInductive(reason.text()),
         Fail::Duplicate(name) => {
             KernelError::Env(EnvError::DuplicateDeclaration { name: text(name) })
         }

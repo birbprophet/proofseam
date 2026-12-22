@@ -257,10 +257,6 @@ impl Core {
                     let domain = self.heap.close(domain, chain)?;
                     self.check(arg, domain)?;
                 }
-                if used && arg.env != 0 {
-                    let arg = self.solid(arg)?;
-                    *self.stack.get_mut(slot).ok_or(Fail::Invalid)? = arg;
-                }
             }
             if !self.heap.terms.get(inner).uses(0) {
                 let slot = top.saturating_sub(count).saturating_sub(1);

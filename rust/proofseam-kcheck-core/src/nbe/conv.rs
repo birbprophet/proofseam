@@ -7,8 +7,6 @@ use super::{Core, Fail, Kind, Mode, Proof, Res, Word};
 use crate::level::NameId;
 use crate::nat::Nat;
 
-const FUEL: u32 = 48;
-
 #[derive(Clone, Copy)]
 struct Look {
     head: Clos,
@@ -30,8 +28,8 @@ impl Core {
         if a == b {
             return Ok(true);
         }
-        let mut fuel = FUEL;
-        if self.same(a, b, &mut fuel)? {
+        let (a, b) = (self.solid(a)?, self.solid(b)?);
+        if a == b {
             return Ok(true);
         }
         let (first, second) = if a.key() <= b.key() {

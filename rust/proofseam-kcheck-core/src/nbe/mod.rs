@@ -29,6 +29,73 @@ pub use import::Checker;
 const EPOCH: usize = 1 << 23;
 const MEMO_LIMIT: usize = 1 << 22;
 
+macro_rules! reasons {
+    ($($name:ident = $text:literal),* $(,)?) => {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub(super) enum Reason { $($name),* }
+
+        impl Reason {
+            const fn text(self) -> &'static str {
+                match self { $(Self::$name => $text),* }
+            }
+        }
+    };
+}
+
+reasons! {
+    EmptyFamily = "empty family",
+    DuplicateDeclaration = "duplicate declaration",
+    InconsistentMutualFamily = "inconsistent mutual family",
+    InvalidIndexTelescope = "invalid index telescope",
+    InconsistentResultUniverses = "inconsistent result universes",
+    MissingConstructor = "missing constructor",
+    ConstructorMetadataMismatch = "constructor metadata mismatch",
+    ExtraConstructor = "extra constructor",
+    TruncatedTelescope = "truncated telescope",
+    NonPositiveOccurrenceInDomainOrIndex = "non-positive occurrence in domain or index",
+    ExpectedInductiveApplication = "expected inductive application",
+    NonPositiveOccurrenceUnderUnknownTypeFormer = "non-positive occurrence under unknown type former",
+    MissingParameters = "missing parameters",
+    NestedFamilyCountMismatch = "nested family count mismatch",
+    IncorrectRecursiveFlag = "incorrect recursive flag",
+    IncorrectReflexiveFlag = "incorrect reflexive flag",
+    ConstructorMissingParameter = "constructor missing parameter",
+    ConstructorParameterTypeMismatch = "constructor parameter type mismatch",
+    WrongConstructorResultOrNonuniformParameters = "wrong constructor result or nonuniform parameters",
+    RecursiveIndexCountMismatch = "recursive index count mismatch",
+    NonuniformRecursiveApplication = "nonuniform recursive application",
+    NestedFamilyParameterMismatch = "nested family parameter mismatch",
+    NestedMemberNotInductive = "nested member not inductive",
+    NestedMemberMissing = "nested member missing",
+    UnexpectedNestedInductive = "unexpected nested inductive",
+    NestedParameterCapturesALocalField = "nested parameter captures a local field",
+    NestedUniverseMismatch = "nested universe mismatch",
+    FieldUniverseExceedsInductiveUniverse = "field universe exceeds inductive universe",
+    UniverseMaySpecializeToProp = "universe may specialize to Prop",
+    MixedInductiveFlagFormats = "mixed inductive flag formats",
+    IncorrectImpredicativityFlag = "incorrect impredicativity flag",
+    IncorrectProjectionsFlag = "incorrect projections flag",
+    IncorrectEtaFlag = "incorrect eta flag",
+    IncorrectKLikeFlag = "incorrect K-like flag",
+    IncorrectLargeEliminationFlag = "incorrect large-elimination flag",
+    InconsistentMutualFlags = "inconsistent mutual flags",
+    IncorrectNestedKLikeFlag = "incorrect nested K-like flag",
+    LargeEliminationOverASmallEliminatingContainer = "large elimination over a small-eliminating container",
+    IncorrectNestedProjectionsFlag = "incorrect nested projections flag",
+    IncorrectNestedImpredicativityFlag = "incorrect nested impredicativity flag",
+    InvalidPrimitiveConstructors = "invalid primitive constructors",
+    InvalidPrimitiveFamily = "invalid primitive family",
+    MissingRecursors = "missing recursors",
+    ForbiddenLargeEliminationOrWrongEliminationLevel = "forbidden large elimination or wrong elimination level",
+    MissingOrExtraRecursor = "missing or extra recursor",
+    IncorrectRecursorName = "incorrect recursor name",
+    RecursorMetadataMismatch = "recursor metadata mismatch",
+    RecursorSignatureMismatch = "recursor signature mismatch",
+    RecursorRuleCountMismatch = "recursor rule count mismatch",
+    RuleConstructorOrArityMismatch = "rule constructor or arity mismatch",
+    RecursorRuleMismatch = "recursor rule mismatch",
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Fail {
     Steps,
@@ -43,13 +110,15 @@ pub(super) enum Fail {
     NotFunction(TermId),
     Mismatch(TermId),
     Projection(NameId, u32),
-    Inductive(&'static str),
+    Inductive(Reason),
     Duplicate(NameId),
     Undeclared(NameId),
     NotProp(NameId),
     Quot(NameId),
     Standard(NameId),
 }
+
+const _: () = assert!(core::mem::size_of::<Res<Clos>>() <= 16);
 
 type Res<T> = core::result::Result<T, Fail>;
 
@@ -117,6 +186,7 @@ pub(super) struct Inductive {
     eta: bool,
     impredicative: bool,
     k: bool,
+    large: bool,
     proof: Proof,
 }
 
