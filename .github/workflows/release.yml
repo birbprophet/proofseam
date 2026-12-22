@@ -33,7 +33,8 @@ jobs:
           set -euo pipefail
           pack_dir="$(mktemp -d)"
           smoke_dir="$(mktemp -d)"
-          trap 'rm -rf "$pack_dir" "$smoke_dir"' EXIT
+          npx_dir="$(mktemp -d)"
+          trap 'rm -rf "$pack_dir" "$smoke_dir" "$npx_dir"' EXIT
           mkdir -p "${pack_dir}/cli"
           bun pm pack --cwd packages/cli --destination "${pack_dir}/cli" --quiet
           cli_tgz="$(ls "${pack_dir}/cli"/*.tgz)"
@@ -50,6 +51,12 @@ jobs:
             ./node_modules/.bin/proofseam-witness --help >/dev/null
             got_witness_version="$(./node_modules/.bin/proofseam-witness --version)"
             test "$got_witness_version" = "$cli_version"
+          )
+          (
+            cd "$npx_dir"
+            got_npx_version="$(npx --yes --ignore-scripts "file:$cli_tgz" --version)"
+            test "$got_npx_version" = "$cli_version"
+            npx --yes --ignore-scripts "file:$cli_tgz" help >/dev/null
           )
   publish:
     name: Publish @proofseam/cli to npm (OIDC)
