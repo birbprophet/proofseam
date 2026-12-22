@@ -12,7 +12,7 @@ use proofseam_kcheck_core::expr::{BinderInfo, ExprArena, ExprId};
 use proofseam_kcheck_core::inductive::check_and_insert_inductive;
 use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
-use proofseam_kcheck_core::nat::Nat;
+use proofseam_kcheck_core::nat::{Nat, decimal_parse_cost};
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use crate::json::{JsonBuffers, JsonObject, JsonValue, parse_json};
@@ -22,6 +22,8 @@ const MAX_NAT_DIGITS: usize = 1 << 20;
 const _: () = assert!(MAX_NAT_DIGITS * 4 <= MAX_NAT_BITS);
 const EXPR_LIMIT: &str = "expression limit exceeded";
 const LEVEL_LIMIT: &str = "universe level limit exceeded";
+const ID_LIMIT: &str = "external id limit exceeded";
+const LITERAL_STEP_LIMIT: &str = "natural literal conversion step limit exceeded";
 const ANONYMOUS: NameId = NameId(0);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -109,6 +111,8 @@ struct StreamState {
     level_ids: Vec<LevelId>,
     level_args: Vec<LevelId>,
     expr_ids: Vec<ExprId>,
+    free_ids: u32,
+    literal_steps: u64,
     levels: LevelArena,
     exprs: ExprArena,
     env: Environment,
@@ -129,6 +133,8 @@ impl StreamState {
             level_ids: vec![zero],
             level_args: Vec::new(),
             expr_ids: Vec::new(),
+            free_ids: limits.max_nodes,
+            literal_steps: limits.max_steps,
             levels,
             exprs: ExprArena::with_max_nodes(limits.max_nodes),
             env: Environment::with_limits(policy, limits),
@@ -157,6 +163,14 @@ impl StreamState {
             return self.handle_expr(line_no, obj);
         }
         self.handle_decl(line_no, obj)
+    }
+
+    fn admit_id(&mut self, line_no: usize) -> Result<(), CheckError> {
+        self.free_ids = self
+            .free_ids
+            .checked_sub(1)
+            .ok_or_else(|| CheckError::parse(line_no, ID_LIMIT))?;
+        Ok(())
     }
 
     fn handle_meta(&mut self, line_no: usize, obj: &JsonObject<'_>) -> Result<(), CheckError> {
@@ -268,6 +282,7 @@ impl StreamState {
             .names
             .intern_name(full)
             .ok_or_else(|| CheckError::parse(line_no, "name limit exceeded"))?;
+        self.admit_id(line_no)?;
         self.name_ids.push(interned);
         Ok(())
     }
@@ -306,6 +321,7 @@ impl StreamState {
         } else {
             return Err(CheckError::parse(line_no, "unknown level record variant"));
         };
+        self.admit_id(line_no)?;
         self.level_ids.push(level_id);
         Ok(())
     }
@@ -322,6 +338,7 @@ impl StreamState {
             ));
         }
         let expr_id = self.decode_expr_variant(line_no, obj)?;
+        self.admit_id(line_no)?;
         self.expr_ids.push(expr_id);
         Ok(())
     }
@@ -402,6 +419,10 @@ impl StreamState {
             if raw.len() > MAX_NAT_DIGITS {
                 return Err(CheckError::parse(line_no, "natural literal limit exceeded"));
             }
+            self.literal_steps = self
+                .literal_steps
+                .checked_sub(decimal_parse_cost(raw.len()))
+                .ok_or_else(|| CheckError::parse(line_no, LITERAL_STEP_LIMIT))?;
             let nat = Nat::parse_decimal_canonical(raw)
                 .map_err(|err| CheckError::parse(line_no, err.to_string()))?;
             return self

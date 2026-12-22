@@ -1518,7 +1518,11 @@ fn resource_limits_fail_closed_with_a_diagnostic() -> Result<(), String> {
 
     let deep = nested_applications(100_000);
     reject(&deep, "recursion depth limit exceeded")?;
-    reject_standard(&["--max-nodes", "1000"], &deep, "expression limit exceeded")?;
+    reject_standard(
+        &["--max-nodes", "1000"],
+        &deep,
+        "external id limit exceeded",
+    )?;
     let shallow = nested_applications(100);
     accept(&shallow)?;
     reject_standard(
@@ -1561,6 +1565,51 @@ fn quadratic_names_and_literals_fail_closed() -> Result<(), String> {
     reject(
         &squared("18446744073709551616", 40, "0"),
         "kernel reduction step limit exceeded",
+    )
+}
+
+#[test]
+fn repeated_records_and_literal_conversion_fail_closed() -> Result<(), String> {
+    for (key, first, record) in [
+        ("in", 1, r#""str":{"pre":0,"str":"a"}"#),
+        ("il", 1, r#""succ":0"#),
+        ("ie", 0, r#""sort":0"#),
+    ] {
+        let lines: Vec<String> = std::iter::once(meta_line("3.1.0"))
+            .chain((first..first + 9).map(|id| format!("{{\"{key}\":{id},{record}}}")))
+            .collect();
+        reject_standard(
+            &["--parse-only", "--max-nodes", "8"],
+            &lines.join("\n"),
+            "external id limit exceeded",
+        )?;
+    }
+    let mut mixed = NdjsonBuilder::new();
+    for _ in 0..3 {
+        let name = mixed.name(0, "a");
+        let level = mixed.lvl_param(name);
+        mixed.sort(level);
+    }
+    reject_standard(
+        &["--max-nodes", "8"],
+        &mixed.finish(),
+        "external id limit exceeded",
+    )?;
+    let mut large = NdjsonBuilder::new();
+    large.nat_lit(&"9".repeat(1 << 20));
+    reject_standard(
+        &["--max-steps", "50"],
+        &large.finish(),
+        "natural literal conversion step limit exceeded",
+    )?;
+    let mut many = NdjsonBuilder::new();
+    for _ in 0..51 {
+        many.nat_lit("7");
+    }
+    reject_standard(
+        &["--max-steps", "50"],
+        &many.finish(),
+        "natural literal conversion step limit exceeded",
     )
 }
 

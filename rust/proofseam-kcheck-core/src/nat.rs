@@ -326,6 +326,12 @@ impl Nat {
     }
 }
 
+#[must_use]
+pub fn decimal_parse_cost(digits: usize) -> u64 {
+    let chunks = u64::try_from(digits.div_ceil(DECIMAL_CHUNK_DIGITS)).unwrap_or(u64::MAX);
+    chunks.saturating_mul(chunks.div_euclid(4).saturating_add(1))
+}
+
 fn parse_validated_digits(bytes: &[u8]) -> Nat {
     let mut acc = Nat::ZERO;
     let mut idx = 0_usize;
