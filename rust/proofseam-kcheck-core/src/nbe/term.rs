@@ -131,6 +131,7 @@ pub struct Terms {
     lists: Vec<Vec<LevelId>>,
     known_lists: Interner,
     sets: Vec<Vec<NameId>>,
+    known_sets: Interner,
     unions: Memo,
     nats: Vec<Nat>,
     known_nats: Interner,
@@ -163,20 +164,8 @@ fn hash_node(node: Node) -> u32 {
     hash2(pair(a, b), pair(c, tag))
 }
 
-fn hash_slice(items: &[u32]) -> u32 {
-    let mut state = 0;
-    for &item in items {
-        state = hash1(pair(state, item));
-    }
-    state
-}
-
-fn hash_levels(levels: &[LevelId]) -> u32 {
-    let mut state = 0;
-    for &level in levels {
-        state = hash1(pair(state, level.0));
-    }
-    state
+fn hash_ids(ids: impl IntoIterator<Item = u32>) -> u32 {
+    ids.into_iter().fold(0, |state, id| hash1(pair(state, id)))
 }
 
 fn hash_nat(value: &Nat) -> u32 {
@@ -198,7 +187,9 @@ fn hash_text(value: &str) -> u32 {
 impl Terms {
     pub(super) fn new(max_nodes: u32, caches: bool) -> Self {
         let mut known_lists = Interner::new();
-        known_lists.add(hash_slice(&[]), 0);
+        known_lists.add(hash_ids([]), 0);
+        let mut known_sets = Interner::new();
+        known_sets.add(hash_ids([]), 0);
         Self {
             base: Vec::new(),
             scratch: Vec::new(),
@@ -207,6 +198,7 @@ impl Terms {
             lists: vec![Vec::new()],
             known_lists,
             sets: vec![Vec::new()],
+            known_sets,
             unions: Memo::new(1 << 16, caches),
             nats: Vec::new(),
             known_nats: Interner::new(),
@@ -290,7 +282,7 @@ impl Terms {
     }
 
     pub(super) fn level_list(&mut self, levels: &[LevelId]) -> Result<u32, Fail> {
-        let hash = hash_levels(levels);
+        let hash = hash_ids(levels.iter().map(|level| level.0));
         let lists = &self.lists;
         if let Some(id) = self
             .known_lists
@@ -313,14 +305,20 @@ impl Terms {
     }
 
     fn param_set(&mut self, set: Vec<NameId>) -> Result<u32, Fail> {
-        if let Some(at) = self.sets.iter().position(|known| *known == set) {
-            return u32::try_from(at).map_err(|_| Fail::Nodes);
+        let hash = hash_ids(set.iter().map(|name| name.0));
+        if let Some(id) = self
+            .known_sets
+            .find(hash, |id| self.sets.get(index(id)) == Some(&set))
+        {
+            return Ok(id);
         }
+        self.charge(set.len().saturating_mul(4).saturating_add(24))?;
         let id = self.admit(self.sets.len())?;
         if id > u32::MAX.wrapping_shr(SIZE_BITS) {
             return Err(Fail::Nodes);
         }
         self.sets.push(set);
+        self.known_sets.add(hash, id);
         Ok(id)
     }
 
