@@ -14,6 +14,7 @@ import * as A from "effect/Arbitrary";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as N from "effect/Number";
+import * as Option from "effect/Option";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
@@ -58,6 +59,30 @@ const OUTCOMES: ReadonlyArray<VG.MutationOutcome> = [
   "error",
 ];
 
+const FATES = {
+  killed: "sound",
+  survived: "vacuous",
+  timeout: "inconclusive",
+  error: "inconclusive",
+  missing: "inconclusive",
+} as const;
+const FATE_KEYS = [...OUTCOMES, "missing"] as const;
+const mutant = (
+  id: string,
+  fate: keyof typeof FATES,
+  kind: VG.MutationClass = "dropHypothesis"
+) => ({
+  spec: { target: "t", kind, sourceHash: h("src"), mutantHash: h(id) },
+  fate,
+});
+const LEDGERS = [
+  [],
+  ...Arr.flatMap(MUTATION_CLASSES, (kind) =>
+    Arr.map(FATE_KEYS, (fate) => [mutant("a", fate, kind)])
+  ),
+  ...Arr.map(FATE_KEYS, (fate) => [mutant("a", "killed"), mutant("b", fate)]),
+];
+
 const PERMITTED_AXIOMS = Q.NANODA_STRICT_AXIOM_CONFIG.permitted_axioms;
 
 const FAKE_KCHECK =
@@ -98,6 +123,7 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
           },
         ];
         const fault = A.schema(S.Literals(["reject", "timeout", "error"]));
+        let completed = 0;
         const verdict = yield* checkTape({
           seed: 0x61_05,
           runs: 60,
@@ -170,9 +196,11 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
                 ),
                 "Inconclusive"
               );
+              completed += 1;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(completed, 60);
       })
   );
 
@@ -180,6 +208,7 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
     "rejects forged exports, prohibited axioms, wildcard approvals, and quorum dissent",
     () =>
       Effect.gen(function* () {
+        let completed = 0;
         const verdict = yield* checkTape({
           seed: 0x01ea_2410,
           runs: 120,
@@ -286,9 +315,11 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
                 })
               );
               assert.isTrue(VA.isForbiddenKernelAxiom(`${name}._native.run`));
+              completed += 1;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(completed, 120);
       })
   );
 
@@ -302,6 +333,7 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
         const axiomSet = A.schema(
           S.Array(S.Literals(["propext", "Classical.choice", "Quot.sound"]))
         );
+        let completed = 0;
         const verdict = yield* checkTape({
           seed: 0x6b_c4e3,
           runs: 120,
@@ -412,10 +444,12 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
               else if (accepts) assert.strictEqual(outcome, "Proven");
               else if (code === 1) assert.strictEqual(outcome, "Disagreement");
               else assert.strictEqual(outcome, "Inconclusive");
+              completed += 1;
             }),
         });
         fs.rmSync(dir, { recursive: true, force: true });
         assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(completed, 120);
       })
   );
 
@@ -426,6 +460,7 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
         const kinds = A.schema(
           S.Literals(["proofseam-kcheck", "nanoda", "con-leche", "con-ron"])
         );
+        let completed = 0;
         const verdict = yield* checkTape({
           seed: 0x0c_f9e1,
           runs: 80,
@@ -448,6 +483,34 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
               const distinct = new Set(drawn).size === drawn.length;
               const res = IK.checkCfg({ checkers });
               assert.strictEqual(res.ok, distinct && drawn.length >= 2);
+              const kcheck = kcheckChecker("/opt/kernels/proofseam-kcheck");
+              for (const kind of ["nanoda", "con-leche", "con-ron"] as const)
+                for (const kernelId of ["peer-1", kcheck.kernelId])
+                  assert.strictEqual(
+                    IK.checkCfg({
+                      checkers: [
+                        kcheck,
+                        { ...kcheck, kind, kernelId, kernelFamily: kind },
+                      ],
+                    }).ok,
+                    kernelId === "peer-1"
+                  );
+              for (const requireCompare of [false, true])
+                assert.strictEqual(
+                  IK.checkCfg({
+                    compareExportPath: "/opt/export.ndjson",
+                    checkers: [
+                      { ...kcheck, requireCompare },
+                      {
+                        ...kcheck,
+                        kind: "con-leche",
+                        kernelId: "peer-1",
+                        kernelFamily: "con-leche",
+                      },
+                    ],
+                  }).ok,
+                  !requireCompare
+                );
               const withKcheck = IK.checkCfg({
                 checkers: [
                   kcheckChecker("/opt/kernels/proofseam-kcheck"),
@@ -474,9 +537,11 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
                   ],
                 }).ok
               );
+              completed += 1;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(completed, 80);
       })
   );
 
@@ -485,6 +550,7 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
     () =>
       Effect.gen(function* () {
         const peerKinds = ["nanoda", "con-leche", "con-ron"] as const;
+        let completed = 0;
         const verdict = yield* checkTape({
           seed: 0x0b_1d6e,
           runs: 80,
@@ -597,9 +663,11 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
               assert.isFalse(IK.measuredTcbFits(10, 0));
               assert.isTrue(IK.measuredTcbFits(2_200, 2_200));
               assert.isFalse(IK.measuredTcbFits(2_201, 2_200));
+              completed += 1;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(completed, 80);
       })
   );
 
@@ -607,6 +675,8 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
     "enforces vacuity gate precedence, non-negation requirement, and tamper-evident digests",
     () =>
       Effect.gen(function* () {
+        const pending = new Set(LEDGERS);
+        let completed = 0;
         const verdict = yield* checkTape({
           seed: 0x0ac0_7a1e,
           runs: 120,
@@ -624,64 +694,76 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
               spec,
               outcome: OUTCOMES[t.int(0, OUTCOMES.length - 1)] ?? "error",
             }));
-            return { required, results };
+            const lost = t.int(0, count - 1);
+            return { required, results, lost, sample: t.pick([...pending]) };
           },
-          prop: ({ required, results }) =>
+          prop: ({ required: specs, results: drawn, lost, sample }) =>
             Effect.sync(() => {
-              const digest = VG.computeMutationLedgerDigest({
-                required,
-                results,
-              });
-              assert.strictEqual(
-                digest,
-                VG.computeMutationLedgerDigest({
-                  required: Arr.reverse(required),
-                  results: Arr.reverse(results),
-                })
+              const plan = Arr.map(drawn, ({ spec, outcome }) => ({
+                spec,
+                fate: outcome,
+              }));
+              const partial = Arr.map(plan, (m, i) =>
+                i === lost ? { ...m, fate: "missing" as const } : m
               );
-              const hasNonNeg = Arr.some(
-                required,
-                (s) => s.kind !== "negateConclusion"
+              assert.deepStrictEqual(
+                Arr.map(plan, (m) => m.spec),
+                specs
               );
-              const anySurvived = Arr.some(
-                results,
-                (r) => r.outcome === "survived"
-              );
-              const allKilled = Arr.every(
-                results,
-                (r) => r.outcome === "killed"
-              );
-              let expected: VG.VacuityVerdict = "inconclusive";
-              if (anySurvived) expected = "vacuous";
-              else if (allKilled && hasNonNeg) expected = "sound";
-              assert.strictEqual(
-                VG.evaluateVacuityGate({
+              for (const mutants of [plan, partial, sample ?? []]) {
+                const required = Arr.map(mutants, (m) => m.spec);
+                const results = Arr.flatMap(
+                  mutants,
+                  ({ spec, fate: outcome }) =>
+                    outcome === "missing" ? [] : [{ spec, outcome }]
+                );
+                const digest = VG.computeMutationLedgerDigest({
                   required,
                   results,
+                });
+                assert.strictEqual(
                   digest,
-                  expectedDigest: digest,
-                }),
-                expected
-              );
-              assert.strictEqual(
-                VG.evaluateVacuityGate({
-                  required,
-                  results,
-                  digest: h("tampered"),
-                }),
-                "inconclusive"
-              );
-              assert.strictEqual(
-                VG.evaluateVacuityGate({
-                  required,
-                  results,
-                  digest: undefined,
-                }),
-                "inconclusive"
-              );
+                  VG.computeMutationLedgerDigest({
+                    required: Arr.reverse(required),
+                    results: Arr.reverse(results),
+                  })
+                );
+                const reached = new Set<VG.VacuityVerdict>(
+                  Arr.map(mutants, (m) => FATES[m.fate])
+                );
+                if (Arr.every(required, (m) => m.kind === "negateConclusion"))
+                  reached.add("inconclusive");
+                const verdict = Option.getOrUndefined(
+                  Arr.findFirst(
+                    ["vacuous", "inconclusive", "sound"] as const,
+                    (v) => reached.has(v)
+                  )
+                );
+                const other = h("tampered");
+                for (const [seal, expected] of [
+                  [{ digest }, verdict],
+                  [{ digest, expectedDigest: digest }, verdict],
+                  [{ digest: undefined }, "inconclusive"],
+                  [
+                    { digest: undefined, expectedDigest: digest },
+                    "inconclusive",
+                  ],
+                  [{ digest: other }, "inconclusive"],
+                  [{ digest: other, expectedDigest: digest }, "inconclusive"],
+                  [{ digest, expectedDigest: other }, "inconclusive"],
+                ] as const)
+                  assert.strictEqual(
+                    VG.evaluateVacuityGate({ required, results, ...seal }),
+                    expected
+                  );
+              }
+              if (sample !== undefined) pending.delete(sample);
+              completed += 1;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(completed, 120);
+        assert.strictEqual(pending.size, 0);
       })
   );
 });

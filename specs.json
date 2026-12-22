@@ -24,6 +24,11 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/arena.ts",
           "find": "REJECTION.test(r.stderr)",
           "replace": "true"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/arena.ts",
+          "find": "return loadIndex(input);",
+          "replace": "return Result.succeed([]);"
         }
       ]
     },
@@ -454,6 +459,11 @@
           "file": "packages/core/src/contract/transcript.ts",
           "find": "t.headHash === (t.entries.at(-1)?.entryHash ?? genesis)",
           "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/transcript.ts",
+          "find": "Array.from(s).length",
+          "replace": "s.length"
         }
       ]
     },
@@ -559,7 +569,8 @@
       "covers": [
         "packages/core/src/verifier/independent-kernel.ts",
         "packages/core/src/verifier/nanoda-quorum.ts",
-        "packages/core/src/verifier/verdict-axioms.ts"
+        "packages/core/src/verifier/verdict-axioms.ts",
+        "packages/core/src/verifier/vacuity-gate.ts"
       ],
       "breaks": [
         {
@@ -641,6 +652,26 @@
           "file": "packages/core/src/verifier/verdict-axioms.ts",
           "find": "FORBIDDEN_AXIOM_NAMES.has(name) || NATIVE_AXIOM_RE.test(name)",
           "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/vacuity-gate.ts",
+          "find": "(ledger.expectedDigest ?? digest) !== digest",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/vacuity-gate.ts",
+          "find": "Arr.every(required, (m) => killed.has(key(m)))",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "if (ids.has(ch.kernelId))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "        ch.requireCompare === true &&\n        (ch.kind",
+          "replace": "        false &&\n        (ch.kind"
         }
       ]
     },
@@ -661,6 +692,21 @@
           "file": "packages/core/src/witness/transcript-binding.ts",
           "find": "transcriptKey(binding.transcript) !== transcriptKey(projected)",
           "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/transcript-binding.ts",
+          "find": "binding.claimHash !== witnessObligationHash(binding.evidence)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/transcript-binding.ts",
+          "find": "onExcessProperty: \"error\"",
+          "replace": "onExcessProperty: \"ignore\""
+        },
+        {
+          "file": "packages/core/src/witness/transcript-binding.ts",
+          "find": "source === trusted ? trusted : \"untrusted-ai\"",
+          "replace": "trusted"
         }
       ]
     },

@@ -104,6 +104,7 @@ describe("@proofseam/core/realize counterexample-replay MBT oracle", () => {
         ({ dir, echo, nonzero, multi, unsafe, slow }) =>
           Effect.gen(function* () {
             let index = 0;
+            let completed = 0;
             const verdict = yield* checkTape({
               seed: 0x51a7_94c2,
               runs: MODES.length * 2,
@@ -280,9 +281,11 @@ describe("@proofseam/core/realize counterexample-replay MBT oracle", () => {
                       })
                     );
                   }
+                  completed += 1;
                 }),
             });
             assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+            assert.strictEqual(completed, 14);
           }),
         ({ dir }) =>
           Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))

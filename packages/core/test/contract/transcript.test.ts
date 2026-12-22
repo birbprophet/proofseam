@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+
 import { assert, describe, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
@@ -238,5 +240,37 @@ describe("WitnessTranscript MBT oracle", () => {
         assert.strictEqual(verdict._tag, "Passed");
         assert.strictEqual(completed, 120);
       })
+  );
+
+  it.effect("frames text by code points at every split", () =>
+    Effect.gen(function* () {
+      const text = ["7", "_", "é", "e\u0301", "中", "😀", "\u{10FFFF}"];
+      let completed = 0;
+      const verdict = yield* checkTape({
+        seed: 0x7a1e_f4a3,
+        runs: 30,
+        gen: (t) =>
+          Arr.join([...text, ...Arr.makeBy(4, () => t.pick(text) ?? "")], ""),
+        prop: (input) =>
+          Effect.sync(() => {
+            const points = Array.from(input);
+            const frames = Arr.map([0, ...points], (_, i) => {
+              const [head, tail] = Arr.splitAt(points, i);
+              const [s, rest] = [Arr.join(head, ""), Arr.join(tail, "")];
+              const starts = Arr.filter(
+                [...Buffer.from(s, "utf8")],
+                (byte) => byte < 0x80 || byte >= 0xc0
+              );
+              const frame = C.lengthFrame(s, rest);
+              assert.strictEqual(frame, `${starts.length}_${input}`);
+              return frame;
+            });
+            assert.lengthOf(Arr.dedupe(frames), frames.length);
+            completed += 1;
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(completed, 30);
+    })
   );
 });
