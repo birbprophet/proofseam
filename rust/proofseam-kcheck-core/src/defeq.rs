@@ -22,6 +22,9 @@ enum Lazy {
 
 impl TypeChecker<'_> {
     pub fn is_def_eq(&mut self, lhs: ExprId, rhs: ExprId) -> Result<bool, KernelError> {
+        if lhs == rhs {
+            return Ok(true);
+        }
         let t = self.strip_mdata(lhs)?;
         let s = self.strip_mdata(rhs)?;
         if t == s {
@@ -33,20 +36,34 @@ impl TypeChecker<'_> {
             (t, s)
         };
         let key = pair_key(t.0.min(s.0), t.0.max(s.0));
-        if self.equal.get(key).is_some() {
+        if self.exprs.equal.get(key).is_some() {
             return Ok(true);
         }
-        if self.unequal.get(key).is_some() {
+        if self.exprs.unequal.get(key).is_some() {
             return Ok(false);
+        }
+        let global = self.is_global(t) && self.is_global(s);
+        if global
+            && let Some(known) = self.exprs.global_defeq.get(key)
+        {
+            if known == 0 {
+                self.exprs.unequal.insert(key, 0);
+                return Ok(false);
+            }
+            self.exprs.equal.insert(key, 0);
+            return Ok(true);
         }
         self.enter_depth()?;
         let result = self.is_def_eq_core(t, s);
         self.leave_depth();
         let equal = result?;
         if equal {
-            self.equal.insert(key, 0);
+            self.exprs.equal.insert(key, 0);
         } else {
-            self.unequal.insert(key, 0);
+            self.exprs.unequal.insert(key, 0);
+        }
+        if global {
+            self.exprs.global_defeq.insert(key, u32::from(equal));
         }
         Ok(equal)
     }
@@ -69,7 +86,7 @@ impl TypeChecker<'_> {
         let Some(Expr::Const { name, levels }) = self.exprs.get(fn_expr) else {
             return Ok(term);
         };
-        let key = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
+        let key = self.names.get(name).ok_or_else(|| KernelError::InvalidExpr)?;
         if self.env.contains(key)
             || self.pending.contains_key(key)
             || self.exprs.get_levels(levels) != Some(&[])
@@ -79,13 +96,17 @@ impl TypeChecker<'_> {
         {
             return Ok(term);
         }
-        Ok(self.eval_nat_builtin(name, &[a, b])?.unwrap_or(term))
+        let code = self.names.kind(name) & 0x0f;
+        if code == 0 {
+            return Ok(term);
+        }
+        Ok(self.eval_nat_builtin(code, &[a, b])?.unwrap_or(term))
     }
 
     pub fn is_prop(&mut self, ty: ExprId) -> Result<bool, KernelError> {
         let sort = self.infer_only(ty)?;
         let sort = self.whnf(sort)?;
-        match self.exprs.get(sort).ok_or(KernelError::InvalidExpr)? {
+        match self.exprs.get(sort).ok_or_else(|| KernelError::InvalidExpr)? {
             Expr::Sort(level) => Ok(self.levels.is_zero_equiv(level)),
             _ => Ok(false),
         }
@@ -131,18 +152,44 @@ impl TypeChecker<'_> {
     }
 
     fn is_true_const(&self, expr: ExprId) -> bool {
-        matches!(self.exprs.get(expr), Some(Expr::Const { name, .. }) if self.is_name(name, "Bool.true"))
+        matches!(self.exprs.get(expr), Some(Expr::Const { name, .. }) if self.names.is_bool_true(name))
     }
 
     fn quick_def_eq(&mut self, t: ExprId, s: ExprId) -> Result<Option<bool>, KernelError> {
         if t == s {
             return Ok(Some(true));
         }
-        let left = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
-        let right = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
+        let left = self.exprs.get(t).ok_or_else(|| KernelError::InvalidExpr)?;
+        let right = self.exprs.get(s).ok_or_else(|| KernelError::InvalidExpr)?;
         match (left, right) {
             (Expr::Sort(a), Expr::Sort(b)) => Ok(Some(self.levels.is_equiv(a, b))),
             (Expr::Lit(a), Expr::Lit(b)) => Ok(Some(a == b)),
+            (
+                Expr::Const {
+                    name: an,
+                    levels: al,
+                },
+                Expr::Const {
+                    name: bn,
+                    levels: bl,
+                },
+            ) => {
+                if an == bn && self.is_def_eq_levels(al, bl)? {
+                    return Ok(Some(true));
+                }
+                let a_unfolds = matches!(
+                    self.decl(an),
+                    Some(Declaration::Definition { .. } | Declaration::Theorem { .. })
+                );
+                let b_unfolds = matches!(
+                    self.decl(bn),
+                    Some(Declaration::Definition { .. } | Declaration::Theorem { .. })
+                );
+                if !a_unfolds && !b_unfolds {
+                    return Ok(Some(false));
+                }
+                Ok(None)
+            }
             (Expr::Forall { .. }, Expr::Forall { .. }) | (Expr::Lam { .. }, Expr::Lam { .. }) => {
                 self.scoped(|tc| tc.with_buffer(|tc, vars| tc.compare_binders(t, s, vars)))
                     .map(Some)
@@ -159,8 +206,8 @@ impl TypeChecker<'_> {
     ) -> Result<bool, KernelError> {
         loop {
             self.tick()?;
-            let left = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
-            let right = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
+            let left = self.exprs.get(t).ok_or_else(|| KernelError::InvalidExpr)?;
+            let right = self.exprs.get(s).ok_or_else(|| KernelError::InvalidExpr)?;
             let ((name, ty, body), (other_ty, other_body)) = match (left, right) {
                 (
                     Expr::Forall { name, ty, body, .. },
@@ -194,8 +241,8 @@ impl TypeChecker<'_> {
             let fvar = self
                 .lctx
                 .push_cdecl(name, domain, BinderInfo::Default)
-                .ok_or(KernelError::ArenaExhausted)?;
-            vars.push(self.exprs.fvar(fvar).ok_or(KernelError::ArenaExhausted)?);
+                .ok_or_else(|| KernelError::ArenaExhausted)?;
+            vars.push(self.exprs.fvar(fvar).ok_or_else(|| KernelError::ArenaExhausted)?);
             t = self.strip_mdata(body)?;
             s = self.strip_mdata(other_body)?;
             if t == s {
@@ -258,7 +305,7 @@ impl TypeChecker<'_> {
     fn unfold_core(&mut self, expr: ExprId) -> Result<ExprId, KernelError> {
         let unfolded = self
             .unfold_definition(expr)?
-            .ok_or(KernelError::InvalidExpr)?;
+            .ok_or_else(|| KernelError::InvalidExpr)?;
         self.whnf_core(unfolded, true)
     }
 
@@ -340,14 +387,14 @@ impl TypeChecker<'_> {
             return Ok(false);
         }
         let key = pair_key(t.0.max(s.0), t.0.min(s.0));
-        if self.unequal.get(key).is_some() {
+        if self.exprs.unequal.get(key).is_some() {
             return Ok(false);
         }
         let equal = self.with_app(t, |tc, _, lhs| {
             tc.with_app(s, |tc, _, rhs| tc.is_def_eq_args(lhs, rhs))
         })?;
         if !equal {
-            self.unequal.insert(key, 0);
+            self.exprs.unequal.insert(key, 0);
         }
         Ok(equal)
     }
@@ -372,8 +419,8 @@ impl TypeChecker<'_> {
         if lhs == rhs {
             return Ok(true);
         }
-        let l1 = self.exprs.get_levels(lhs).ok_or(KernelError::InvalidExpr)?;
-        let l2 = self.exprs.get_levels(rhs).ok_or(KernelError::InvalidExpr)?;
+        let l1 = self.exprs.get_levels(lhs).ok_or_else(|| KernelError::InvalidExpr)?;
+        let l2 = self.exprs.get_levels(rhs).ok_or_else(|| KernelError::InvalidExpr)?;
         if l1.len() != l2.len() {
             return Ok(false);
         }
@@ -390,10 +437,10 @@ impl TypeChecker<'_> {
             let pred = self
                 .exprs
                 .get_nat_lit(lit)
-                .ok_or(KernelError::InvalidExpr)?
+                .ok_or_else(|| KernelError::InvalidExpr)?
                 .pred();
             return pred
-                .map(|pred| self.exprs.nat_lit(pred).ok_or(KernelError::ArenaExhausted))
+                .map(|pred| self.exprs.nat_lit(pred).ok_or_else(|| KernelError::ArenaExhausted))
                 .transpose();
         }
         self.succ_argument(expr)
@@ -405,13 +452,13 @@ impl TypeChecker<'_> {
                 .exprs
                 .get_nat_lit(lit)
                 .is_some_and(crate::nat::Nat::is_zero),
-            Some(Expr::Const { name, .. }) => self.is_name(name, "Nat.zero"),
+            Some(Expr::Const { name, .. }) => self.names.is_nat_zero(name),
             _ => false,
         }
     }
 
     fn is_def_eq_offset(&mut self, t: ExprId, s: ExprId) -> Result<Option<bool>, KernelError> {
-        if !self.env.primitives.contains("Nat") {
+        if !self.env.has_primitive("Nat") {
             return Ok(None);
         }
         if self.is_nat_zero(t) && self.is_nat_zero(s) {
@@ -444,7 +491,7 @@ impl TypeChecker<'_> {
             return Ok(false);
         };
         let head = self.app_head(other)?;
-        if !matches!(self.exprs.get(head), Some(Expr::Const { name, .. }) if self.is_name(name, "String.ofList"))
+        if !matches!(self.exprs.get(head), Some(Expr::Const { name, .. }) if self.names.is_string_of_list(name))
         {
             return Ok(false);
         }
@@ -455,8 +502,8 @@ impl TypeChecker<'_> {
     }
 
     fn is_def_eq_atom(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
-        let left = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
-        let right = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
+        let left = self.exprs.get(t).ok_or_else(|| KernelError::InvalidExpr)?;
+        let right = self.exprs.get(s).ok_or_else(|| KernelError::InvalidExpr)?;
         match (left, right) {
             (
                 Expr::Const { name, levels },
@@ -534,13 +581,13 @@ impl TypeChecker<'_> {
         if !self.is_def_eq(ty, other_ty)? || self.is_prop(ty)? {
             return Ok(false);
         }
-        let name = self.names.lookup(induct).ok_or(KernelError::InvalidExpr)?;
+        let name = self.names.lookup(induct).ok_or_else(|| KernelError::InvalidExpr)?;
         let offset = usize::try_from(*num_params).map_err(|_| KernelError::InvalidExpr)?;
         for (idx, &field) in (0..*num_fields).zip(args.iter().skip(offset)) {
             let proj = self
                 .exprs
                 .proj(name, idx, other)
-                .ok_or(KernelError::ArenaExhausted)?;
+                .ok_or_else(|| KernelError::ArenaExhausted)?;
             if !self.is_def_eq(field, proj)? {
                 return Ok(false);
             }
@@ -549,8 +596,8 @@ impl TypeChecker<'_> {
     }
 
     fn is_def_eq_eta(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
-        let left = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
-        let right = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
+        let left = self.exprs.get(t).ok_or_else(|| KernelError::InvalidExpr)?;
+        let right = self.exprs.get(s).ok_or_else(|| KernelError::InvalidExpr)?;
         match (left, right) {
             (Expr::Lam { .. }, Expr::Lam { .. }) => Ok(false),
             (Expr::Lam { ty, body, .. }, _) => self.compare_eta(ty, body, s),
@@ -579,7 +626,7 @@ impl TypeChecker<'_> {
             let applied = tc
                 .exprs
                 .app(other, var)
-                .ok_or(KernelError::ArenaExhausted)?;
+                .ok_or_else(|| KernelError::ArenaExhausted)?;
             tc.is_def_eq(body, applied)
         })
     }

@@ -13,9 +13,44 @@ pub struct NameId(pub u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct LevelId(pub u32);
 
+pub(crate) const KIND_BOOL_TRUE: u8 = 1 << 4;
+pub(crate) const KIND_BOOL_FALSE: u8 = 1 << 5;
+pub(crate) const KIND_NAT_ZERO: u8 = 1 << 6;
+pub(crate) const KIND_STRING_OF_LIST: u8 = 1 << 7;
+
+const fn name_kind(name: &str) -> u8 {
+    let mut kind = match name.as_bytes() {
+        b"Nat.succ" => 1,
+        b"Nat.add" => 2,
+        b"Nat.sub" => 3,
+        b"Nat.mul" => 4,
+        b"Nat.beq" => 5,
+        b"Nat.ble" => 6,
+        b"Nat.div" => 7,
+        b"Nat.modCore" => 8,
+        b"Nat.mod" => 9,
+        _ => 0,
+    };
+    if let b"Bool.true" = name.as_bytes() {
+        kind |= KIND_BOOL_TRUE;
+    }
+    if let b"Bool.false" = name.as_bytes() {
+        kind |= KIND_BOOL_FALSE;
+    }
+    if let b"Nat.zero" = name.as_bytes() {
+        kind |= KIND_NAT_ZERO;
+    }
+    if let b"String.ofList" = name.as_bytes() {
+        kind |= KIND_STRING_OF_LIST;
+    }
+    kind
+}
+
 #[derive(Clone, Debug)]
 pub struct NameTable {
     names: Vec<String>,
+    kinds: Vec<u8>,
+    decls: Vec<Option<u32>>,
     by_name: InternTable,
     bytes: usize,
     max_bytes: usize,
@@ -37,6 +72,8 @@ impl NameTable {
     pub fn with_max_bytes(max_bytes: usize) -> Self {
         let mut table = Self {
             names: Vec::new(),
+            kinds: Vec::new(),
+            decls: Vec::new(),
             by_name: InternTable::new(),
             bytes: 0,
             max_bytes,
@@ -56,9 +93,33 @@ impl NameTable {
     }
 
     #[must_use]
+    #[inline(always)]
     pub fn get(&self, id: NameId) -> Option<&str> {
         let idx = usize::try_from(id.0).ok()?;
         self.names.get(idx).map(String::as_str)
+    }
+
+    #[inline(always)]
+    pub(crate) fn kind(&self, id: NameId) -> u8 {
+        usize::try_from(id.0)
+            .ok()
+            .and_then(|idx| self.kinds.get(idx).copied())
+            .unwrap_or(0)
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_bool_true(&self, id: NameId) -> bool {
+        self.kind(id) & KIND_BOOL_TRUE != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_nat_zero(&self, id: NameId) -> bool {
+        self.kind(id) & KIND_NAT_ZERO != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_string_of_list(&self, id: NameId) -> bool {
+        self.kind(id) & KIND_STRING_OF_LIST != 0
     }
 
     #[must_use]
@@ -72,6 +133,20 @@ impl NameTable {
         self.intern_name(Cow::Borrowed(name))
     }
 
+    #[inline]
+    pub(crate) fn decl_index(&self, id: NameId) -> Option<u32> {
+        self.decls.get(usize::try_from(id.0).ok()?).copied().flatten()
+    }
+
+    pub(crate) fn set_decl_index(&mut self, id: NameId, index: u32) {
+        let Ok(idx) = usize::try_from(id.0) else {
+            return;
+        };
+        if let Some(slot) = self.decls.get_mut(idx) {
+            *slot = Some(index);
+        }
+    }
+
     pub fn intern_name(&mut self, name: Cow<'_, str>) -> Option<NameId> {
         match self.by_name.entry(&self.names, name.as_ref(), hash_name)? {
             Entry::Occupied(id) => Some(NameId(id)),
@@ -81,9 +156,12 @@ impl NameTable {
                     return None;
                 }
                 self.bytes = bytes;
-                self.by_name
-                    .insert(slot, &mut self.names, name.into_owned())
-                    .map(NameId)
+                self.kinds.push(name_kind(name.as_ref()));
+                let id = self
+                    .by_name
+                    .insert(slot, &mut self.names, name.into_owned())?;
+                self.decls.push(None);
+                Some(NameId(id))
             }
         }
     }
@@ -125,6 +203,11 @@ pub struct LevelArena {
     max_height: u32,
     fuel: u64,
     exhausted: bool,
+    marks: Vec<u32>,
+    vals: Vec<LevelId>,
+    epoch: u32,
+    stack: Vec<LevelId>,
+    scope_base: u32,
 }
 
 impl Default for LevelArena {
@@ -151,6 +234,11 @@ impl LevelArena {
             max_height: limits.max_depth.min(MAX_LEVEL_HEIGHT),
             fuel: limits.max_steps,
             exhausted: false,
+            marks: Vec::new(),
+            vals: Vec::new(),
+            epoch: 0,
+            stack: Vec::new(),
+            scope_base: 0,
         };
         let _ = arena.intern_node(Level::Zero);
         arena
@@ -172,6 +260,7 @@ impl LevelArena {
     }
 
     #[must_use]
+    #[inline(always)]
     pub fn get(&self, id: LevelId) -> Option<Level> {
         let idx = usize::try_from(id.0).ok()?;
         self.nodes.get(idx).copied()
@@ -198,6 +287,15 @@ impl LevelArena {
         self.intern_node(Level::Param(name))
     }
 
+    pub(crate) fn set_scope_base(&mut self, base: usize) {
+        self.scope_base = u32::try_from(base).unwrap_or(u32::MAX);
+    }
+
+    #[must_use]
+    pub(crate) const fn scope_base(&self) -> u32 {
+        self.scope_base
+    }
+
     pub(crate) const fn refuel(&mut self, fuel: u64) {
         self.fuel = fuel;
         self.exhausted = false;
@@ -208,6 +306,7 @@ impl LevelArena {
         self.exhausted
     }
 
+    #[inline]
     const fn burn(&mut self) -> bool {
         if self.fuel == 0 {
             self.exhausted = true;
@@ -234,16 +333,19 @@ impl LevelArena {
         Some(())
     }
 
+    #[inline(always)]
     fn get_meta(&self, id: LevelId) -> Option<LevelMeta> {
         self.meta.get(usize::try_from(id.0).ok()?).copied()
     }
 
     #[must_use]
+    #[inline(always)]
     pub fn is_nonzero(&self, id: LevelId) -> bool {
         self.get_meta(id).is_some_and(|meta| meta.nonzero)
     }
 
     #[must_use]
+    #[inline(always)]
     pub fn is_always_zero(&self, id: LevelId) -> bool {
         self.get_meta(id).is_some_and(|meta| meta.zero)
     }
@@ -358,6 +460,69 @@ impl LevelArena {
         true
     }
 
+    fn subst_fast(
+        &mut self,
+        id: LevelId,
+        params: &[NameId],
+        args: &[LevelId],
+        budget: &mut u32,
+    ) -> Option<LevelId> {
+        *budget = budget.checked_sub(1)?;
+        match self.get(id)? {
+            Level::Zero => Some(id),
+            Level::Param(name) => Some(
+                params
+                    .iter()
+                    .zip(args)
+                    .find_map(|(&param, &arg)| (param == name).then_some(arg))
+                    .unwrap_or(id),
+            ),
+            Level::Succ(inner) => {
+                let next = self.subst_fast(inner, params, args, budget)?;
+                self.succ(next)
+            }
+            Level::Max(lhs, rhs) => {
+                let b = self.subst_fast(rhs, params, args, budget)?;
+                let a = self.subst_fast(lhs, params, args, budget)?;
+                if (a, b) == (lhs, rhs) {
+                    Some(id)
+                } else {
+                    self.mk_max(a, b)
+                }
+            }
+            Level::IMax(lhs, rhs) => {
+                let b = self.subst_fast(rhs, params, args, budget)?;
+                let a = self.subst_fast(lhs, params, args, budget)?;
+                if (a, b) == (lhs, rhs) {
+                    Some(id)
+                } else {
+                    self.mk_imax(a, b)
+                }
+            }
+        }
+    }
+
+    fn next_epoch(&mut self) -> u32 {
+        let epoch = self.epoch.wrapping_add(1);
+        if epoch == 0 {
+            self.marks.fill(0);
+            self.vals.fill(LevelId(0));
+            self.epoch = 1;
+        } else {
+            self.epoch = epoch;
+        }
+        self.epoch
+    }
+
+    fn memo_get(&self, id: LevelId, epoch: u32) -> Option<LevelId> {
+        let idx = usize::try_from(id.0).ok()?;
+        if self.marks.get(idx).copied() == Some(epoch) {
+            self.vals.get(idx).copied()
+        } else {
+            None
+        }
+    }
+
     pub fn subst_params(
         &mut self,
         id: LevelId,
@@ -367,12 +532,37 @@ impl LevelArena {
         if params.len() != args.len() {
             return None;
         }
-        if params.is_empty() || !self.get_meta(id)?.has_param {
+        if params.is_empty() {
             return Some(id);
         }
-        let mut memo: BTreeMap<LevelId, LevelId> = BTreeMap::new();
-        let mut stack = vec![id];
-        while let Some(&cur) = stack.last() {
+        match self.get(id)? {
+            Level::Zero => return Some(id),
+            Level::Param(name) => {
+                return Some(
+                    params
+                        .iter()
+                        .zip(args)
+                        .find_map(|(&param, &arg)| (param == name).then_some(arg))
+                        .unwrap_or(id),
+                );
+            }
+            _ => {}
+        }
+        if !self.get_meta(id)?.has_param {
+            return Some(id);
+        }
+        let mut budget = 64_u32;
+        if let Some(value) = self.subst_fast(id, params, args, &mut budget) {
+            return Some(value);
+        }
+        let epoch = self.next_epoch();
+        let len = self.nodes.len();
+        self.marks.resize(len, 0);
+        self.vals.resize(len, LevelId(0));
+        self.stack.clear();
+        self.stack.push(id);
+        while let Some(&cur) = self.stack.last() {
+            let cur_idx = usize::try_from(cur.0).ok()?;
             let value = match self.get(cur)? {
                 Level::Zero => cur,
                 Level::Param(name) => params
@@ -381,15 +571,18 @@ impl LevelArena {
                     .find_map(|(&param, &arg)| (param == name).then_some(arg))
                     .unwrap_or(cur),
                 Level::Succ(inner) => {
-                    let Some(&next) = memo.get(&inner) else {
-                        stack.push(inner);
+                    let Some(next) = self.memo_get(inner, epoch) else {
+                        self.stack.push(inner);
                         continue;
                     };
                     self.succ(next)?
                 }
                 Level::Max(lhs, rhs) | Level::IMax(lhs, rhs) => {
-                    let (Some(&a), Some(&b)) = (memo.get(&lhs), memo.get(&rhs)) else {
-                        stack.extend([lhs, rhs]);
+                    let (Some(a), Some(b)) =
+                        (self.memo_get(lhs, epoch), self.memo_get(rhs, epoch))
+                    else {
+                        self.stack.push(lhs);
+                        self.stack.push(rhs);
                         continue;
                     };
                     if (a, b) == (lhs, rhs) {
@@ -401,10 +594,11 @@ impl LevelArena {
                     }
                 }
             };
-            memo.insert(cur, value);
-            stack.pop();
+            *self.marks.get_mut(cur_idx)? = epoch;
+            *self.vals.get_mut(cur_idx)? = value;
+            self.stack.pop();
         }
-        memo.get(&id).copied()
+        self.memo_get(id, epoch)
     }
 
     fn mk_max_normalized(&mut self, lhs: LevelId, rhs: LevelId) -> Option<LevelId> {

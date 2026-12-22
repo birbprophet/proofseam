@@ -900,9 +900,9 @@ fn map_env_err(line_no: usize, err: EnvError) -> CheckError {
         EnvError::DuplicateDeclaration { .. } | EnvError::DuplicateLevelParam { .. } => {
             CheckError::duplicate(line_no, err.to_string())
         }
-        EnvError::EmptyName | EnvError::EmptyLevelParam { .. } => {
-            CheckError::parse(line_no, err.to_string())
-        }
+        EnvError::EmptyName
+        | EnvError::EmptyLevelParam { .. }
+        | EnvError::TooManyDeclarations => CheckError::parse(line_no, err.to_string()),
     }
 }
 
@@ -929,27 +929,66 @@ pub fn check_ndjson_stream<R: BufRead>(
         }
         let len = buf.len();
         let mut buffers = JsonBuffers::default();
-        let mut lines = buf.split(|&b| b == b'\n').peekable();
-        while let Some(line) = lines.next() {
+        let mut start = 0_usize;
+        while let Some(rel) = find_newline(buf.get(start..).unwrap_or(&[])) {
+            let Some(end) = start.checked_add(rel) else {
+                return Err(CheckError::parse(line_no, "line length limit exceeded"));
+            };
+            let line = buf.get(start..end).unwrap_or(&[]);
+            if spill.is_empty() {
+                if line.len() > MAX_LINE_BYTES {
+                    return Err(CheckError::parse(line_no, "line length limit exceeded"));
+                }
+                handle_bytes(&mut state, line_no, line, &mut buffers)?;
+            } else {
+                if spill.len().saturating_add(line.len()) > MAX_LINE_BYTES {
+                    return Err(CheckError::parse(line_no, "line length limit exceeded"));
+                }
+                spill.extend_from_slice(line);
+                handle_bytes(&mut state, line_no, &spill, &mut JsonBuffers::default())?;
+                spill.clear();
+            }
+            line_no = line_no.saturating_add(1);
+            start = end.saturating_add(1);
+        }
+        if start < len {
+            let line = buf.get(start..).unwrap_or(&[]);
             if spill.len().saturating_add(line.len()) > MAX_LINE_BYTES {
                 return Err(CheckError::parse(line_no, "line length limit exceeded"));
             }
-            if lines.peek().is_none() {
-                spill.extend_from_slice(line);
-            } else {
-                if spill.is_empty() {
-                    handle_bytes(&mut state, line_no, line, &mut buffers)?;
-                } else {
-                    spill.extend_from_slice(line);
-                    handle_bytes(&mut state, line_no, &spill, &mut JsonBuffers::default())?;
-                    spill.clear();
-                }
-                line_no = line_no.saturating_add(1);
-            }
+            spill.extend_from_slice(line);
         }
         reader.consume(len);
     }
     state.finish()
+}
+
+#[inline]
+fn find_newline(bytes: &[u8]) -> Option<usize> {
+    const ONES: u64 = 0x0101_0101_0101_0101_u64;
+    const HIGHS: u64 = 0x8080_8080_8080_8080_u64;
+    const NEWLINES: u64 = 0x0a0a_0a0a_0a0a_0a0a_u64;
+    let mut base = 0_usize;
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        let Ok(array) = <[u8; 8]>::try_from(chunk) else {
+            return None;
+        };
+        let word = u64::from_le_bytes(array) ^ NEWLINES;
+        let mask = word.wrapping_sub(ONES) & !word & HIGHS;
+        if mask != 0 {
+            let shift = u32::try_from(mask.trailing_zeros()).ok()?;
+            let rel = usize::try_from(shift.wrapping_shr(3)).ok()?;
+            return base.checked_add(rel);
+        }
+        base = base.checked_add(8)?;
+    }
+    for (i, &byte) in chunks.remainder().iter().enumerate() {
+        if byte == b'\n' {
+            return base.checked_add(i);
+        }
+    }
+    None
 }
 
 fn handle_bytes<'a>(
@@ -958,6 +997,22 @@ fn handle_bytes<'a>(
     bytes: &'a [u8],
     buffers: &mut JsonBuffers<'a>,
 ) -> Result<(), CheckError> {
+    let Some(&first) = bytes.first() else {
+        return Ok(());
+    };
+    if matches!(first, b' ' | b'\t' | b'\r')
+        && bytes.iter().all(|&b| matches!(b, b' ' | b'\t' | b'\r'))
+    {
+        return Ok(());
+    }
+    if state.format_version.is_some() {
+        if try_fast_expr(state, line_no, bytes)? {
+            return Ok(());
+        }
+        if try_fast_name(state, line_no, bytes)? {
+            return Ok(());
+        }
+    }
     let line = std::str::from_utf8(bytes)
         .map_err(|_| CheckError::io(line_no, "stream did not contain valid UTF-8"))?
         .trim();
@@ -968,6 +1023,436 @@ fn handle_bytes<'a>(
     state.handle_line(line_no, &value)?;
     buffers.recycle(value);
     Ok(())
+}
+
+#[inline]
+fn eat(bytes: &[u8], pos: &mut usize, lit: &[u8]) -> Option<()> {
+    let rest = bytes.get(*pos..)?;
+    if !rest.starts_with(lit) {
+        return None;
+    }
+    *pos = pos.wrapping_add(lit.len());
+    Some(())
+}
+
+#[inline(always)]
+fn eat_u32(bytes: &[u8], pos: &mut usize) -> Option<u32> {
+    let mut at = *pos;
+    let first = *bytes.get(at)?;
+    if !first.is_ascii_digit() {
+        return None;
+    }
+    at = at.wrapping_add(1);
+    let mut value = u64::from(first.wrapping_sub(b'0'));
+    if first == b'0' {
+        if bytes.get(at).is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        *pos = at;
+        return Some(0);
+    }
+    let mut digits = 1_u32;
+    while let Some(&b) = bytes.get(at) {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        if digits >= 10 {
+            return None;
+        }
+        value = value
+            .wrapping_mul(10)
+            .wrapping_add(u64::from(b.wrapping_sub(b'0')));
+        digits = digits.wrapping_add(1);
+        at = at.wrapping_add(1);
+    }
+    *pos = at;
+    u32::try_from(value).ok()
+}
+
+#[inline(always)]
+fn eat_u64(bytes: &[u8], pos: &mut usize) -> Option<u64> {
+    let mut at = *pos;
+    let first = *bytes.get(at)?;
+    if !first.is_ascii_digit() {
+        return None;
+    }
+    at = at.wrapping_add(1);
+    let mut value = u128::from(first.wrapping_sub(b'0'));
+    if first == b'0' {
+        if bytes.get(at).is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        *pos = at;
+        return Some(0);
+    }
+    let mut digits = 1_u32;
+    while let Some(&b) = bytes.get(at) {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        if digits >= 20 {
+            return None;
+        }
+        value = value
+            .wrapping_mul(10)
+            .wrapping_add(u128::from(b.wrapping_sub(b'0')));
+        digits = digits.wrapping_add(1);
+        at = at.wrapping_add(1);
+    }
+    *pos = at;
+    u64::try_from(value).ok()
+}
+
+#[inline(always)]
+fn eat_binder_info(bytes: &[u8], pos: &mut usize) -> Option<()> {
+    for info in [
+        b"\"default\"".as_slice(),
+        b"\"implicit\"".as_slice(),
+        b"\"strictImplicit\"".as_slice(),
+        b"\"instImplicit\"".as_slice(),
+    ] {
+        if bytes.get(*pos..).is_some_and(|rest| rest.starts_with(info)) {
+            *pos = pos.checked_add(info.len())?;
+            return Some(());
+        }
+    }
+    None
+}
+
+fn try_fast_expr(
+    state: &mut StreamState,
+    line_no: usize,
+    bytes: &[u8],
+) -> Result<bool, CheckError> {
+    let mut pos = 0_usize;
+    let parsed = (|| -> Option<(u32, FastKind)> {
+        let kind = match bytes.get(2).copied() {
+            Some(b'a') => {
+                eat(bytes, &mut pos, b"{\"app\":{\"arg\":")?;
+            let arg = eat_u32(bytes, &mut pos)?;
+            eat(bytes, &mut pos, b",\"fn\":")?;
+            let fun = eat_u32(bytes, &mut pos)?;
+            eat(bytes, &mut pos, b"},\"ie\":")?;
+            let id = eat_u32(bytes, &mut pos)?;
+            eat(bytes, &mut pos, b"}")?;
+            Some((id, FastKind::App(fun, arg)))
+            }
+            Some(b'b') => {
+                eat(bytes, &mut pos, b"{\"bvar\":")?;
+            let idx = eat_u32(bytes, &mut pos)?;
+            eat(bytes, &mut pos, b",\"ie\":")?;
+            let id = eat_u32(bytes, &mut pos)?;
+            eat(bytes, &mut pos, b"}")?;
+            Some((id, FastKind::BVar(idx)))
+            }
+            Some(b'c') => {
+                eat(bytes, &mut pos, b"{\"const\":{\"name\":")?;
+            let name = eat_u32(bytes, &mut pos)?;
+            eat(bytes, &mut pos, b",\"us\":[")?;
+            let mut levels = [LevelId(0); 4];
+            let mut len = 0_usize;
+            if !bytes.get(pos..).is_some_and(|r| r.starts_with(b"]")) {
+                loop {
+                    let lvl = eat_u32(bytes, &mut pos)?;
+                    *levels.get_mut(len)? = LevelId(lvl);
+                    len = len.checked_add(1)?;
+                    match bytes.get(pos)? {
+                        b',' => pos = pos.checked_add(1)?,
+                        b']' => break,
+                        _ => return None,
+                    }
+                }
+            }
+            eat(bytes, &mut pos, b"]},\"ie\":")?;
+            let id = eat_u32(bytes, &mut pos)?;
+            eat(bytes, &mut pos, b"}")?;
+            Some((id, FastKind::Const(name, levels, len)))
+            }
+            Some(b'f') => {
+                eat(bytes, &mut pos, b"{\"forallE\":{\"binderInfo\":")?;
+            eat_binder_info(bytes, &mut pos)?;
+            eat(bytes, &mut pos, b",\"body\":")?;
+            let body = eat_u32(bytes, &mut pos)?;
+            eat(bytes, &mut pos, b",\"name\":")?;
+            let name = eat_u32(bytes, &mut pos)?;
+            eat(bytes, &mut pos, b",\"type\":")?;
+            let ty = eat_u32(bytes, &mut pos)?;
+            eat(bytes, &mut pos, b"},\"ie\":")?;
+            let id = eat_u32(bytes, &mut pos)?;
+            eat(bytes, &mut pos, b"}")?;
+            Some((id, FastKind::Binder(name, ty, body, true)))
+            }
+            Some(b'i') => {
+                eat(bytes, &mut pos, b"{\"ie\":")?;
+            let id = eat_u32(bytes, &mut pos)?;
+            if bytes.get(pos..).is_some_and(|r| r.starts_with(b",\"lam\":{")) {
+                eat(bytes, &mut pos, b",\"lam\":{\"binderInfo\":")?;
+                eat_binder_info(bytes, &mut pos)?;
+                eat(bytes, &mut pos, b",\"body\":")?;
+                let body = eat_u32(bytes, &mut pos)?;
+                eat(bytes, &mut pos, b",\"name\":")?;
+                let name = eat_u32(bytes, &mut pos)?;
+                eat(bytes, &mut pos, b",\"type\":")?;
+                let ty = eat_u32(bytes, &mut pos)?;
+                eat(bytes, &mut pos, b"}}")?;
+                Some((id, FastKind::Binder(name, ty, body, false)))
+            } else if bytes.get(pos..).is_some_and(|r| r.starts_with(b",\"proj\":{")) {
+                eat(bytes, &mut pos, b",\"proj\":{\"idx\":")?;
+                let idx = eat_u32(bytes, &mut pos)?;
+                eat(bytes, &mut pos, b",\"struct\":")?;
+                let st = eat_u32(bytes, &mut pos)?;
+                eat(bytes, &mut pos, b",\"typeName\":")?;
+                let ty_name = eat_u32(bytes, &mut pos)?;
+                eat(bytes, &mut pos, b"}}")?;
+                Some((id, FastKind::Proj(ty_name, idx, st)))
+            } else if bytes.get(pos..).is_some_and(|r| r.starts_with(b",\"sort\":")) {
+                eat(bytes, &mut pos, b",\"sort\":")?;
+                let lvl = eat_u32(bytes, &mut pos)?;
+                eat(bytes, &mut pos, b"}")?;
+                Some((id, FastKind::Sort(lvl)))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if pos != bytes.len() {
+            return None;
+        }
+        kind
+    })();
+    let Some((id, kind)) = parsed else {
+        return Ok(false);
+    };
+    if usize::try_from(id).ok() != Some(state.expr_ids.len()) {
+        return Ok(false);
+    }
+    let expr_id = match kind {
+        FastKind::BVar(idx) => state.exprs.bvar(idx),
+        FastKind::Sort(lvl) => {
+            let Ok(idx) = usize::try_from(lvl) else {
+                return Ok(false);
+            };
+            let Some(&level) = state.level_ids.get(idx) else {
+                return Ok(false);
+            };
+            state.exprs.sort(level)
+        }
+        FastKind::App(fun, arg) => {
+            let (Ok(fun), Ok(arg)) = (usize::try_from(fun), usize::try_from(arg)) else {
+                return Ok(false);
+            };
+            let (Some(&fn_id), Some(&arg_id)) =
+                (state.expr_ids.get(fun), state.expr_ids.get(arg))
+            else {
+                return Ok(false);
+            };
+            state.exprs.app(fn_id, arg_id)
+        }
+        FastKind::Binder(name, ty, body, is_forall) => {
+            let Ok(name_idx) = usize::try_from(name) else {
+                return Ok(false);
+            };
+            if state.name_ids.get(name_idx).is_none() {
+                return Ok(false);
+            }
+            let (Ok(ty_idx), Ok(body_idx)) =
+                (usize::try_from(ty), usize::try_from(body))
+            else {
+                return Ok(false);
+            };
+            let (Some(&ty_id), Some(&body_id)) =
+                (state.expr_ids.get(ty_idx), state.expr_ids.get(body_idx))
+            else {
+                return Ok(false);
+            };
+            if is_forall {
+                state.exprs.forall(ANONYMOUS, ty_id, body_id, BinderInfo::Default)
+            } else {
+                state.exprs.lam(ANONYMOUS, ty_id, body_id, BinderInfo::Default)
+            }
+        }
+        FastKind::Const(name, levels, len) => {
+            if name == 0 {
+                return Ok(false);
+            }
+            let Ok(name_idx) = usize::try_from(name) else {
+                return Ok(false);
+            };
+            let Some(&name_id) = state.name_ids.get(name_idx) else {
+                return Ok(false);
+            };
+            let Some(slice) = levels.get(..len) else {
+                return Ok(false);
+            };
+            let mut resolved = [LevelId(0); 4];
+            for (dst, lvl) in resolved.iter_mut().zip(slice) {
+                let Ok(idx) = usize::try_from(lvl.0) else {
+                    return Ok(false);
+                };
+                let Some(&level) = state.level_ids.get(idx) else {
+                    return Ok(false);
+                };
+                *dst = level;
+            }
+            let Some(slice) = resolved.get(..len) else {
+                return Ok(false);
+            };
+            state.exprs.const_expr(name_id, slice)
+        }
+        FastKind::Proj(name, idx, st) => {
+            if name == 0 {
+                return Ok(false);
+            }
+            let Ok(name_idx) = usize::try_from(name) else {
+                return Ok(false);
+            };
+            let Ok(st_idx) = usize::try_from(st) else {
+                return Ok(false);
+            };
+            let Some(&name_id) = state.name_ids.get(name_idx) else {
+                return Ok(false);
+            };
+            let Some(&st_id) = state.expr_ids.get(st_idx) else {
+                return Ok(false);
+            };
+            state.exprs.proj(name_id, idx, st_id)
+        }
+    };
+    let expr_id = expr_id.ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT))?;
+    state.admit_id(line_no)?;
+    state.expr_ids.push(expr_id);
+    Ok(true)
+}
+
+fn try_fast_name(
+    state: &mut StreamState,
+    line_no: usize,
+    bytes: &[u8],
+) -> Result<bool, CheckError> {
+    let parsed = (|| -> Option<(u32, TextOrNum<'_>)> {
+        let mut pos = 0_usize;
+        eat(bytes, &mut pos, b"{\"in\":")?;
+        let id = eat_u32(bytes, &mut pos)?;
+        match bytes.get(pos)? {
+            b',' => {
+                if bytes.get(pos..)?.starts_with(b",\"str\":{\"pre\":") {
+                    eat(bytes, &mut pos, b",\"str\":{\"pre\":")?;
+                    let pre = eat_u32(bytes, &mut pos)?;
+                    eat(bytes, &mut pos, b",\"str\":\"")?;
+                    let start = pos;
+                    while let Some(&b) = bytes.get(pos) {
+                        if b == b'"' {
+                            break;
+                        }
+                        if b == b'\\' || b < 0x20 {
+                            return None;
+                        }
+                        pos = pos.wrapping_add(1);
+                    }
+                    let part = bytes.get(start..pos)?;
+                    eat(bytes, &mut pos, b"\"}}")?;
+                    if pos != bytes.len() {
+                        return None;
+                    }
+                    Some((id, TextOrNum::Str(pre, part)))
+                } else if bytes.get(pos..)?.starts_with(b",\"num\":{\"i\":") {
+                    eat(bytes, &mut pos, b",\"num\":{\"i\":")?;
+                    let num = eat_u64(bytes, &mut pos)?;
+                    eat(bytes, &mut pos, b",\"pre\":")?;
+                    let pre = eat_u32(bytes, &mut pos)?;
+                    eat(bytes, &mut pos, b"}}")?;
+                    if pos != bytes.len() {
+                        return None;
+                    }
+                    Some((id, TextOrNum::Num(pre, num)))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    })();
+    let Some((id, kind)) = parsed else {
+        return Ok(false);
+    };
+    let Ok(id_usize) = usize::try_from(id) else {
+        return Ok(false);
+    };
+    if id_usize != state.name_ids.len() {
+        return Ok(false);
+    }
+    let full = match kind {
+        TextOrNum::Str(pre_idx, part_bytes) => {
+            let Ok(part) = std::str::from_utf8(part_bytes) else {
+                return Ok(false);
+            };
+            let Ok(pre_usize) = usize::try_from(pre_idx) else {
+                return Ok(false);
+            };
+            let Some(pre) = state.resolve_name_str_by_idx(pre_usize, line_no).ok() else {
+                return Ok(false);
+            };
+            if part.is_empty() {
+                return Ok(false);
+            }
+            let numeric = part.bytes().all(|b| b.is_ascii_digit());
+            if pre.is_empty() && !numeric && !part.contains(['.', '\\']) {
+                Cow::Borrowed(part)
+            } else {
+                let mut full = String::with_capacity(
+                    pre.len().saturating_add(part.len()).saturating_add(2),
+                );
+                if !pre.is_empty() {
+                    full.push_str(pre);
+                    full.push('.');
+                }
+                if numeric {
+                    full.push('\\');
+                }
+                for c in part.chars() {
+                    if matches!(c, '.' | '\\') {
+                        full.push('\\');
+                    }
+                    full.push(c);
+                }
+                Cow::Owned(full)
+            }
+        }
+        TextOrNum::Num(pre_idx, num) => {
+            let Ok(pre_usize) = usize::try_from(pre_idx) else {
+                return Ok(false);
+            };
+            let Some(pre) = state.resolve_name_str_by_idx(pre_usize, line_no).ok() else {
+                return Ok(false);
+            };
+            if pre.is_empty() {
+                Cow::Owned(num.to_string())
+            } else {
+                Cow::Owned(format!("{pre}.{num}"))
+            }
+        }
+    };
+    let Some(interned) = state.names.intern_name(full) else {
+        return Err(CheckError::parse(line_no, "name limit exceeded"));
+    };
+    state.admit_id(line_no)?;
+    state.name_ids.push(interned);
+    Ok(true)
+}
+
+enum TextOrNum<'a> {
+    Str(u32, &'a [u8]),
+    Num(u32, u64),
+}
+
+enum FastKind {
+    BVar(u32),
+    Sort(u32),
+    App(u32, u32),
+    Binder(u32, u32, u32, bool),
+    Const(u32, [LevelId; 4], usize),
+    Proj(u32, u32, u32),
 }
 
 fn check_binder_info(raw: &str, line_no: usize) -> Result<(), CheckError> {

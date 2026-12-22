@@ -1,5 +1,6 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt;
 
 use crate::expr::ExprId;
@@ -154,6 +155,7 @@ pub enum EnvError {
     EmptyLevelParam { decl: String },
     DuplicateDeclaration { name: String },
     DuplicateLevelParam { decl: String, param: String },
+    TooManyDeclarations,
     PolicyViolation(PolicyError),
 }
 
@@ -179,6 +181,7 @@ impl fmt::Display for EnvError {
                     "duplicate universe parameter {param} in declaration {decl}"
                 )
             }
+            Self::TooManyDeclarations => f.write_str("too many declarations"),
             Self::PolicyViolation(err) => fmt::Display::fmt(err, f),
         }
     }
@@ -198,15 +201,35 @@ pub struct EnvCounts {
     pub recursors: usize,
 }
 
+const fn primitive_bit(name: &str) -> u16 {
+    match name.as_bytes() {
+        b"Nat" => 1 << 0,
+        b"Bool" => 1 << 1,
+        b"Eq" => 1 << 2,
+        b"Iff" => 1 << 3,
+        b"Nonempty" => 1 << 4,
+        b"Nat.add" => 1 << 5,
+        b"Nat.sub" => 1 << 6,
+        b"Nat.mul" => 1 << 7,
+        b"Nat.beq" => 1 << 8,
+        b"Nat.ble" => 1 << 9,
+        b"Nat.div" => 1 << 10,
+        b"Nat.modCore" => 1 << 11,
+        b"Nat.mod" => 1 << 12,
+        _ => 0,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Environment {
     policy: AxiomPolicy,
-    declarations: BTreeMap<String, Declaration>,
+    declarations: BTreeMap<String, u32>,
+    ordered: Vec<Declaration>,
     axioms: BTreeSet<String>,
     counts: EnvCounts,
     limits: Limits,
     v320: bool,
-    pub(crate) primitives: BTreeSet<&'static str>,
+    primitives: u16,
 }
 
 impl Default for Environment {
@@ -227,9 +250,10 @@ impl Environment {
             policy,
             limits,
             declarations: BTreeMap::new(),
+            ordered: Vec::new(),
             axioms: BTreeSet::new(),
             v320: false,
-            primitives: BTreeSet::new(),
+            primitives: 0,
             counts: EnvCounts {
                 axioms: 0,
                 definitions: 0,
@@ -277,6 +301,34 @@ impl Environment {
         self.counts
     }
 
+    #[inline]
+    pub(crate) const fn has_primitive(&self, name: &str) -> bool {
+        let bit = primitive_bit(name);
+        bit != 0 && (self.primitives & bit) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn has_nat_builtin(&self, code: u8) -> bool {
+        let bit = match code {
+            1 => 1 << 0,
+            2 => 1 << 5,
+            3 => 1 << 6,
+            4 => 1 << 7,
+            5 => 1 << 8,
+            6 => 1 << 9,
+            7 => 1 << 10,
+            8 => 1 << 11,
+            9 => 1 << 12,
+            _ => 0,
+        };
+        bit != 0 && (self.primitives & bit) != 0
+    }
+
+    #[inline]
+    pub(crate) fn add_primitive(&mut self, name: &'static str) {
+        self.primitives |= primitive_bit(name);
+    }
+
     #[must_use]
     pub fn contains(&self, name: &str) -> bool {
         self.declarations.contains_key(name)
@@ -284,7 +336,13 @@ impl Environment {
 
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&Declaration> {
-        self.declarations.get(name)
+        let &idx = self.declarations.get(name)?;
+        self.get_by_index(idx)
+    }
+
+    #[must_use]
+    pub(crate) fn get_by_index(&self, idx: u32) -> Option<&Declaration> {
+        self.ordered.get(usize::try_from(idx).ok()?)
     }
 
     pub(crate) fn has_quot(&self, name: &str, expected: QuotKind) -> bool {
@@ -292,7 +350,9 @@ impl Environment {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Declaration)> {
-        self.declarations.iter().map(|(k, v)| (k.as_str(), v))
+        self.declarations.iter().filter_map(|(k, &idx)| {
+            self.get_by_index(idx).map(|decl| (k.as_str(), decl))
+        })
     }
 
     pub fn axioms(&self) -> impl Iterator<Item = &str> {
@@ -300,6 +360,10 @@ impl Environment {
     }
 
     pub fn insert(&mut self, decl: Declaration) -> Result<(), EnvError> {
+        self.insert_get_index(decl).map(|_| ())
+    }
+
+    pub(crate) fn insert_get_index(&mut self, decl: Declaration) -> Result<u32, EnvError> {
         let header = decl.header();
         if header.name.is_empty() {
             return Err(EnvError::EmptyName);
@@ -353,9 +417,11 @@ impl Environment {
                 self.counts.recursors = self.counts.recursors.saturating_add(1);
             }
         }
+        let idx = u32::try_from(self.ordered.len()).map_err(|_| EnvError::TooManyDeclarations)?;
         let key = header.name.clone();
-        self.declarations.insert(key, decl);
-        Ok(())
+        self.ordered.push(decl);
+        self.declarations.insert(key, idx);
+        Ok(idx)
     }
 }
 

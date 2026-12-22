@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::expr::{BinderInfo, Expr, ExprArena, ExprId, FVarId};
-use crate::level::{LevelArena, LevelId, NameId};
+use crate::level::{Level, LevelArena, LevelId, NameId};
 use crate::table::{Cache, pair_key};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -87,6 +87,7 @@ impl LocalDecl {
 #[derive(Clone, Debug, Default)]
 pub struct LocalContext {
     decls: Vec<LocalDecl>,
+    by_id: Vec<Option<LocalDecl>>,
     next_id: u32,
 }
 
@@ -95,6 +96,7 @@ impl LocalContext {
     pub const fn new() -> Self {
         Self {
             decls: Vec::new(),
+            by_id: Vec::new(),
             next_id: 0,
         }
     }
@@ -114,13 +116,20 @@ impl LocalContext {
         self.decls.as_slice()
     }
 
-    #[must_use]
+    #[inline(always)]
     pub fn get(&self, fvar: FVarId) -> Option<LocalDecl> {
-        let pos = self
-            .decls
-            .binary_search_by_key(&fvar, |decl| decl.fvar())
-            .ok()?;
-        self.decls.get(pos).copied()
+        let idx = usize::try_from(fvar.0).ok()?;
+        self.by_id.get(idx).copied().flatten()
+    }
+
+    fn record(&mut self, decl: LocalDecl) -> Option<()> {
+        let idx = usize::try_from(decl.fvar().0).ok()?;
+        if self.by_id.len() <= idx {
+            self.by_id.resize(idx.checked_add(1)?, None);
+        }
+        *self.by_id.get_mut(idx)? = Some(decl);
+        self.decls.push(decl);
+        Some(())
     }
 
     pub fn push_cdecl(
@@ -130,12 +139,12 @@ impl LocalContext {
         binder_info: BinderInfo,
     ) -> Option<FVarId> {
         let fvar = self.alloc_fvar()?;
-        self.decls.push(LocalDecl::CDecl {
+        self.record(LocalDecl::CDecl {
             fvar,
             name,
             ty,
             binder_info,
-        });
+        })?;
         Some(fvar)
     }
 
@@ -147,22 +156,35 @@ impl LocalContext {
         non_dep: bool,
     ) -> Option<FVarId> {
         let fvar = self.alloc_fvar()?;
-        self.decls.push(LocalDecl::LDecl {
+        self.record(LocalDecl::LDecl {
             fvar,
             name,
             ty,
             val,
             non_dep,
-        });
+        })?;
         Some(fvar)
     }
 
     pub fn pop(&mut self) -> Option<LocalDecl> {
-        self.decls.pop()
+        let decl = self.decls.pop()?;
+        if let Ok(idx) = usize::try_from(decl.fvar().0)
+            && let Some(slot) = self.by_id.get_mut(idx)
+        {
+            *slot = None;
+        }
+        Some(decl)
     }
 
     pub fn truncate(&mut self, len: usize) {
-        self.decls.truncate(len);
+        while self.decls.len() > len {
+            if let Some(decl) = self.decls.pop()
+                && let Ok(idx) = usize::try_from(decl.fvar().0)
+                && let Some(slot) = self.by_id.get_mut(idx)
+            {
+                *slot = None;
+            }
+        }
     }
 
     fn alloc_fvar(&mut self) -> Option<FVarId> {
@@ -230,10 +252,8 @@ fn instantiate_with_order(
     subst: &[ExprId],
     reverse: bool,
 ) -> Result<ExprId, SubstError> {
-    if exprs.get(expr).is_none() {
-        return Err(SubstError::InvalidExpr);
-    }
-    if subst.iter().any(|&id| exprs.get(id).is_none()) {
+    let limit = u32::try_from(exprs.len()).unwrap_or(u32::MAX);
+    if expr.0 >= limit || subst.iter().any(|&id| id.0 >= limit) {
         return Err(SubstError::InvalidExpr);
     }
     if subst.is_empty() || !exprs.has_loose_bvar_ge(expr, 0) {
@@ -243,19 +263,425 @@ fn instantiate_with_order(
     if let Some(Expr::BVar(idx)) = exprs.get(expr) {
         return replace_bvar(exprs, expr, idx, 0, n, subst, reverse);
     }
-    transform(
-        exprs,
-        expr,
-        0,
-        true,
-        |exprs, cur, offset| !exprs.has_loose_bvar_ge(cur, offset),
-        |exprs, cur, offset, node| match node {
-            Expr::BVar(idx) => replace_bvar(exprs, cur, idx, offset, n, subst, reverse),
-            _ => Ok(cur),
-        },
-    )
+    let mut scratch = core::mem::take(&mut exprs.subst);
+    let result = run_instantiate(exprs, &mut scratch, expr, subst, n, reverse);
+    scratch.frames.clear();
+    scratch.memo.clear();
+    exprs.subst = scratch;
+    result
 }
 
+const FRAME_APP: u32 = 0;
+const FRAME_LAM: u32 = 1;
+const FRAME_FORALL: u32 = 2;
+const FRAME_LET: u32 = 3;
+const FRAME_PROJ: u32 = 4;
+const FRAME_MDATA: u32 = 5;
+
+#[derive(Clone, Copy, Debug)]
+struct Frame {
+    cur: ExprId,
+    offset: u32,
+    a: ExprId,
+    b: u32,
+    c: ExprId,
+    d: u32,
+    flags: u32,
+}
+
+const fn frame_flags(kind: u32, state: u32, extra: u32) -> u32 {
+    kind | state.wrapping_shl(4) | extra.wrapping_shl(8)
+}
+
+fn frame_state(flags: u32, state: u32) -> u32 {
+    (flags & !0xf0) | state.wrapping_shl(4)
+}
+
+fn binder_info(flags: u32) -> BinderInfo {
+    match flags.wrapping_shr(8) & 0xf {
+        1 => BinderInfo::Implicit,
+        2 => BinderInfo::StrictImplicit,
+        3 => BinderInfo::InstImplicit,
+        _ => BinderInfo::Default,
+    }
+}
+
+const fn binder_code(info: BinderInfo) -> u32 {
+    match info {
+        BinderInfo::Default => 0,
+        BinderInfo::Implicit => 1,
+        BinderInfo::StrictImplicit => 2,
+        BinderInfo::InstImplicit => 3,
+    }
+}
+
+fn finish(
+    unshared: &mut u32,
+    scratch: &mut Scratch,
+    cur: ExprId,
+    offset: u32,
+    value: ExprId,
+) {
+    if *unshared > 0 {
+        *unshared = unshared.saturating_sub(1);
+    } else if !scratch.frames.is_empty() {
+        scratch.memo.insert(pair_key(cur.0, offset), value.0);
+    }
+}
+
+fn run_instantiate(
+    exprs: &mut ExprArena,
+    scratch: &mut Scratch,
+    root: ExprId,
+    subst: &[ExprId],
+    n: u32,
+    reverse: bool,
+) -> Result<ExprId, SubstError> {
+    let mut unshared = 64_u32;
+    let mut cur = root;
+    let mut offset = 0_u32;
+    let mut deliver: Option<ExprId> = None;
+    let mut known_open = false;
+    loop {
+        if let Some(mut value) = deliver.take() {
+            loop {
+                let Some(frame) = scratch.frames.last().copied() else {
+                    return Ok(value);
+                };
+                let kind = frame.flags & 0xf;
+                let state = frame.flags.wrapping_shr(4) & 0xf;
+                match kind {
+                    FRAME_APP => {
+                        if state == 0 {
+                            let Some(top) = scratch.frames.last_mut() else {
+                                return Err(SubstError::InvalidExpr);
+                            };
+                            top.a = value;
+                            top.flags = frame_flags(FRAME_APP, 1, 0);
+                            cur = top.c;
+                            offset = top.offset;
+                            known_open = true;
+                            break;
+                        }
+                        let (function, arg) = if state == 2 {
+                            (value, frame.c)
+                        } else {
+                            (frame.a, value)
+                        };
+                        let built = exprs
+                            .app(function, arg)
+                            .ok_or(SubstError::ArenaExhausted)?;
+                        scratch.frames.pop();
+                        finish(&mut unshared, scratch, frame.cur, frame.offset, built);
+                        value = built;
+                    }
+                    FRAME_LAM | FRAME_FORALL => {
+                        if state == 0 {
+                            let next = frame
+                                .offset
+                                .checked_add(1)
+                                .ok_or(SubstError::BVarOverflow)?;
+                            let Some(top) = scratch.frames.last_mut() else {
+                                return Err(SubstError::InvalidExpr);
+                            };
+                            top.a = value;
+                            top.flags = frame_state(frame.flags, 1);
+                            cur = top.c;
+                            offset = next;
+                            known_open = true;
+                            break;
+                        }
+                        let (ty, body) = if state == 2 {
+                            (value, frame.c)
+                        } else {
+                            (frame.a, value)
+                        };
+                        let built = if kind == FRAME_LAM {
+                            exprs.lam(NameId(frame.b), ty, body, binder_info(frame.flags))
+                        } else {
+                            exprs.forall(NameId(frame.b), ty, body, binder_info(frame.flags))
+                        }
+                        .ok_or(SubstError::ArenaExhausted)?;
+                        scratch.frames.pop();
+                        finish(&mut unshared, scratch, frame.cur, frame.offset, built);
+                        value = built;
+                    }
+                    FRAME_LET => {
+                        if state == 0 {
+                            let Some(top) = scratch.frames.last_mut() else {
+                                return Err(SubstError::InvalidExpr);
+                            };
+                            top.d = value.0;
+                            top.flags = frame_state(frame.flags, 1);
+                            cur = top.a;
+                            offset = frame.offset;
+                            break;
+                        }
+                        if state == 1 {
+                            let next = frame
+                                .offset
+                                .checked_add(1)
+                                .ok_or(SubstError::BVarOverflow)?;
+                            let Some(top) = scratch.frames.last_mut() else {
+                                return Err(SubstError::InvalidExpr);
+                            };
+                            top.a = value;
+                            top.flags = frame_state(frame.flags, 2);
+                            cur = top.c;
+                            offset = next;
+                            break;
+                        }
+                        let built = exprs
+                            .let_expr(
+                                NameId(frame.b),
+                                ExprId(frame.d),
+                                frame.a,
+                                value,
+                                frame.flags & 0x100 != 0,
+                            )
+                            .ok_or(SubstError::ArenaExhausted)?;
+                        scratch.frames.pop();
+                        finish(&mut unshared, scratch, frame.cur, frame.offset, built);
+                        value = built;
+                    }
+                    FRAME_PROJ => {
+                        let built = exprs
+                            .proj(NameId(frame.b), frame.d, value)
+                            .ok_or(SubstError::ArenaExhausted)?;
+                        scratch.frames.pop();
+                        finish(&mut unshared, scratch, frame.cur, frame.offset, built);
+                        value = built;
+                    }
+                    _ => {
+                        let built = exprs.mdata(value).ok_or(SubstError::ArenaExhausted)?;
+                        scratch.frames.pop();
+                        finish(&mut unshared, scratch, frame.cur, frame.offset, built);
+                        value = built;
+                    }
+                }
+            }
+            continue;
+        }
+        if !known_open && !exprs.has_loose_bvar_ge(cur, offset) {
+            deliver = Some(cur);
+            continue;
+        }
+        known_open = false;
+        let Some(node) = exprs.get(cur) else {
+            return Err(SubstError::InvalidExpr);
+        };
+        if let Expr::BVar(idx) = node {
+            let value = replace_bvar(exprs, cur, idx, offset, n, subst, reverse)?;
+            deliver = Some(value);
+            continue;
+        }
+        if unshared == 0
+            && let Some(known) = scratch.memo.get(pair_key(cur.0, offset))
+        {
+            deliver = Some(ExprId(known));
+            continue;
+        }
+        if !exprs.burn() {
+            return Err(SubstError::WorkLimitExceeded);
+        }
+        match node {
+            Expr::App { fn_expr, arg_expr } => {
+                let fn_open = exprs.has_loose_bvar_ge(fn_expr, offset);
+                let arg_open = exprs.has_loose_bvar_ge(arg_expr, offset);
+                if !fn_open {
+                    if !arg_open {
+                        deliver = Some(cur);
+                        continue;
+                    }
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: fn_expr,
+                        b: 0,
+                        c: arg_expr,
+                        d: 0,
+                        flags: frame_flags(FRAME_APP, 1, 0),
+                    });
+                    cur = arg_expr;
+                } else if !arg_open {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ExprId(0),
+                        b: 0,
+                        c: arg_expr,
+                        d: 0,
+                        flags: frame_flags(FRAME_APP, 2, 0),
+                    });
+                    cur = fn_expr;
+                } else {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ExprId(0),
+                        b: 0,
+                        c: arg_expr,
+                        d: 0,
+                        flags: frame_flags(FRAME_APP, 0, 0),
+                    });
+                    cur = fn_expr;
+                }
+                known_open = true;
+            }
+            Expr::Lam {
+                name,
+                ty,
+                body,
+                binder_info,
+            } => {
+                let next = offset.checked_add(1).ok_or(SubstError::BVarOverflow)?;
+                let ty_open = exprs.has_loose_bvar_ge(ty, offset);
+                let body_open = exprs.has_loose_bvar_ge(body, next);
+                if !ty_open && !body_open {
+                    deliver = Some(cur);
+                    continue;
+                }
+                if !ty_open {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ty,
+                        b: name.0,
+                        c: body,
+                        d: 0,
+                        flags: frame_flags(FRAME_LAM, 1, binder_code(binder_info)),
+                    });
+                    cur = body;
+                    offset = next;
+                } else if !body_open {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ExprId(0),
+                        b: name.0,
+                        c: body,
+                        d: 0,
+                        flags: frame_flags(FRAME_LAM, 2, binder_code(binder_info)),
+                    });
+                    cur = ty;
+                } else {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ExprId(0),
+                        b: name.0,
+                        c: body,
+                        d: 0,
+                        flags: frame_flags(FRAME_LAM, 0, binder_code(binder_info)),
+                    });
+                    cur = ty;
+                }
+                known_open = true;
+            }
+            Expr::Forall {
+                name,
+                ty,
+                body,
+                binder_info,
+            } => {
+                let next = offset.checked_add(1).ok_or(SubstError::BVarOverflow)?;
+                let ty_open = exprs.has_loose_bvar_ge(ty, offset);
+                let body_open = exprs.has_loose_bvar_ge(body, next);
+                if !ty_open && !body_open {
+                    deliver = Some(cur);
+                    continue;
+                }
+                if !ty_open {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ty,
+                        b: name.0,
+                        c: body,
+                        d: 0,
+                        flags: frame_flags(FRAME_FORALL, 1, binder_code(binder_info)),
+                    });
+                    cur = body;
+                    offset = next;
+                } else if !body_open {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ExprId(0),
+                        b: name.0,
+                        c: body,
+                        d: 0,
+                        flags: frame_flags(FRAME_FORALL, 2, binder_code(binder_info)),
+                    });
+                    cur = ty;
+                } else {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ExprId(0),
+                        b: name.0,
+                        c: body,
+                        d: 0,
+                        flags: frame_flags(FRAME_FORALL, 0, binder_code(binder_info)),
+                    });
+                    cur = ty;
+                }
+                known_open = true;
+            }
+            Expr::Let {
+                name,
+                ty,
+                val,
+                body,
+                non_dep,
+            } => {
+                scratch.frames.push(Frame {
+                    cur,
+                    offset,
+                    a: val,
+                    b: name.0,
+                    c: body,
+                    d: 0,
+                    flags: frame_flags(FRAME_LET, 0, u32::from(non_dep)),
+                });
+                cur = ty;
+            }
+            Expr::Proj {
+                type_name,
+                idx,
+                struct_expr,
+            } => {
+                scratch.frames.push(Frame {
+                    cur,
+                    offset,
+                    a: ExprId(0),
+                    b: type_name.0,
+                    c: cur,
+                    d: idx,
+                    flags: frame_flags(FRAME_PROJ, 0, 0),
+                });
+                cur = struct_expr;
+            }
+            Expr::MData { expr: inner } => {
+                scratch.frames.push(Frame {
+                    cur,
+                    offset,
+                    a: ExprId(0),
+                    b: 0,
+                    c: cur,
+                    d: 0,
+                    flags: frame_flags(FRAME_MDATA, 0, 0),
+                });
+                cur = inner;
+            }
+            _ => {
+                deliver = Some(cur);
+            }
+        }
+    }
+}
+
+#[inline(always)]
 fn replace_bvar(
     exprs: &mut ExprArena,
     cur: ExprId,
@@ -359,6 +785,16 @@ pub fn instantiate_level_params(
     if params.is_empty() || !exprs.may_have_level_param(expr) {
         return Ok(expr);
     }
+    let mut identity = true;
+    for (&param, &arg) in params.iter().zip(args) {
+        if levels.get(arg) != Some(Level::Param(param)) {
+            identity = false;
+            break;
+        }
+    }
+    if identity {
+        return Ok(expr);
+    }
     transform(
         exprs,
         expr,
@@ -408,6 +844,76 @@ fn subst_const_levels(
     })
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct VisitedBits {
+    bits: Vec<u64>,
+    words: Vec<u32>,
+}
+
+impl VisitedBits {
+    fn clear(&mut self) -> Option<()> {
+        for &word in &self.words {
+            let idx = usize::try_from(word).ok()?;
+            *self.bits.get_mut(idx)? = 0;
+        }
+        self.words.clear();
+        Some(())
+    }
+
+    #[inline(always)]
+    fn test_set(&mut self, idx: usize) -> Option<bool> {
+        let word_idx = idx.wrapping_shr(6);
+        if self.bits.len() <= word_idx {
+            self.bits.resize(word_idx.checked_add(1)?, 0);
+        }
+        let bit = 1_u64.wrapping_shl(u32::try_from(idx & 63).ok()?);
+        let word = self.bits.get_mut(word_idx)?;
+        let seen = (*word & bit) != 0;
+        if !seen {
+            if *word == 0 {
+                self.words.push(u32::try_from(word_idx).ok()?);
+            }
+            *word |= bit;
+        }
+        Some(seen)
+    }
+}
+
+fn level_params_declared(
+    levels: &LevelArena,
+    start: LevelId,
+    declared: &[NameId],
+    visited: &mut VisitedBits,
+    stack: &mut Vec<LevelId>,
+) -> Result<bool, SubstError> {
+    stack.push(start);
+    while let Some(cur) = stack.pop() {
+        let Ok(idx) = usize::try_from(cur.0) else {
+            return Err(SubstError::InvalidLevel);
+        };
+        if idx >= levels.len() {
+            return Err(SubstError::InvalidLevel);
+        }
+        if visited.test_set(idx).ok_or(SubstError::InvalidLevel)? {
+            continue;
+        }
+        match levels.get(cur).ok_or(SubstError::InvalidLevel)? {
+            Level::Zero => {}
+            Level::Param(name) => {
+                if !declared.contains(&name) {
+                    return Ok(false);
+                }
+            }
+            Level::Succ(inner) => stack.push(inner),
+            Level::Max(lhs, rhs) | Level::IMax(lhs, rhs) => {
+                stack.push(lhs);
+                stack.push(rhs);
+            }
+        }
+    }
+    Ok(true)
+}
+
 pub fn check_expr_level_params(
     levels: &LevelArena,
     exprs: &ExprArena,
@@ -415,18 +921,85 @@ pub fn check_expr_level_params(
     declared: &[NameId],
 ) -> Result<bool, SubstError> {
     let mut stack = vec![expr];
-    let mut visited = Cache::new();
+    let mut levels_stack = Vec::new();
+    let mut visited = VisitedBits::default();
+    let mut level_visited = VisitedBits::default();
+    check_expr_level_params_impl(
+        levels,
+        exprs,
+        declared,
+        &mut stack,
+        &mut levels_stack,
+        &mut visited,
+        &mut level_visited,
+    )
+}
+
+pub(crate) fn check_expr_level_params_cached(
+    levels: &LevelArena,
+    exprs: &mut ExprArena,
+    expr: ExprId,
+    declared: &[NameId],
+) -> Result<bool, SubstError> {
+    let mut stack = core::mem::take(&mut exprs.level_check_stack);
+    let mut levels_stack = core::mem::take(&mut exprs.level_check_levels);
+    let mut visited = core::mem::take(&mut exprs.level_check_visited);
+    let mut level_visited = core::mem::take(&mut exprs.level_check_levels_visited);
+    stack.clear();
+    levels_stack.clear();
+    let _ = visited.clear();
+    let _ = level_visited.clear();
+    stack.push(expr);
+    let result = check_expr_level_params_impl(
+        levels,
+        exprs,
+        declared,
+        &mut stack,
+        &mut levels_stack,
+        &mut visited,
+        &mut level_visited,
+    );
+    let _ = visited.clear();
+    let _ = level_visited.clear();
+    exprs.level_check_stack = stack;
+    exprs.level_check_levels = levels_stack;
+    exprs.level_check_visited = visited;
+    exprs.level_check_levels_visited = level_visited;
+    result
+}
+
+fn check_expr_level_params_impl(
+    levels: &LevelArena,
+    exprs: &ExprArena,
+    declared: &[NameId],
+    stack: &mut Vec<ExprId>,
+    levels_stack: &mut Vec<LevelId>,
+    visited: &mut VisitedBits,
+    level_visited: &mut VisitedBits,
+) -> Result<bool, SubstError> {
     while let Some(cur) = stack.pop() {
-        let key = u64::from(cur.0);
-        if !exprs.may_have_level_param(cur) || visited.get(key).is_some() {
+        let Ok(idx) = usize::try_from(cur.0) else {
+            return Err(SubstError::InvalidExpr);
+        };
+        if idx >= exprs.len() {
+            return Err(SubstError::InvalidExpr);
+        }
+        if !exprs.may_have_level_param(cur)
+            || visited.test_set(idx).ok_or(SubstError::InvalidExpr)?
+        {
             continue;
         }
-        visited.insert(key, 0);
         let node = exprs.get(cur).ok_or(SubstError::InvalidExpr)?;
         match node {
             Expr::BVar(_) | Expr::FVar(_) | Expr::Lit(_) => {}
             Expr::Sort(lvl) => {
-                if !levels.all_params_declared(lvl, declared) {
+                if !level_params_declared(
+                    levels,
+                    lvl,
+                    declared,
+                    level_visited,
+                    levels_stack,
+                )? {
                     return Ok(false);
                 }
             }
@@ -435,7 +1008,13 @@ pub fn check_expr_level_params(
             } => {
                 let args = exprs.get_levels(args_id).ok_or(SubstError::InvalidExpr)?;
                 for &lvl in args {
-                    if !levels.all_params_declared(lvl, declared) {
+                    if !level_params_declared(
+                        levels,
+                        lvl,
+                        declared,
+                        level_visited,
+                        levels_stack,
+                    )? {
                         return Ok(false);
                     }
                 }
@@ -460,17 +1039,25 @@ pub fn check_expr_level_params(
     Ok(true)
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Task {
-    Visit(ExprId, u32),
-    Build(ExprId, u32),
-}
-
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Scratch {
-    tasks: Vec<Task>,
-    values: Vec<ExprId>,
+    frames: Vec<Frame>,
     memo: Cache,
+}
+
+#[inline]
+fn finish_build(
+    unshared: &mut u32,
+    scratch: &mut Scratch,
+    cur: ExprId,
+    offset: u32,
+    value: ExprId,
+) {
+    if *unshared > 0 {
+        *unshared = unshared.saturating_sub(1);
+    } else if !scratch.frames.is_empty() {
+        scratch.memo.insert(pair_key(cur.0, offset), value.0);
+    }
 }
 
 fn transform(
@@ -479,162 +1066,470 @@ fn transform(
     cutoff: u32,
     under_binders: bool,
     keep: impl Fn(&ExprArena, ExprId, u32) -> bool,
-    mut leaf: impl FnMut(&mut ExprArena, ExprId, u32, Expr) -> Result<ExprId, SubstError>,
+    leaf: impl FnMut(&mut ExprArena, ExprId, u32, Expr) -> Result<ExprId, SubstError>,
 ) -> Result<ExprId, SubstError> {
     let mut scratch = core::mem::take(&mut exprs.subst);
-    scratch.tasks.push(Task::Visit(expr, cutoff));
-    let result = run_tasks(exprs, &mut scratch, under_binders, keep, &mut leaf);
-    scratch.tasks.clear();
-    scratch.values.clear();
+    let result = run_transform(
+        exprs,
+        &mut scratch,
+        expr,
+        cutoff,
+        under_binders,
+        &keep,
+        leaf,
+    );
+    scratch.frames.clear();
     scratch.memo.clear();
     exprs.subst = scratch;
     result
 }
 
-fn run_tasks(
+fn run_transform(
     exprs: &mut ExprArena,
     scratch: &mut Scratch,
+    root: ExprId,
+    root_offset: u32,
     under_binders: bool,
-    keep: impl Fn(&ExprArena, ExprId, u32) -> bool,
-    leaf: &mut impl FnMut(&mut ExprArena, ExprId, u32, Expr) -> Result<ExprId, SubstError>,
+    keep: &impl Fn(&ExprArena, ExprId, u32) -> bool,
+    mut leaf: impl FnMut(&mut ExprArena, ExprId, u32, Expr) -> Result<ExprId, SubstError>,
 ) -> Result<ExprId, SubstError> {
-    let mut unshared = 16_u32;
-    while let Some(task) = scratch.tasks.pop() {
-        let value = match task {
-            Task::Visit(cur, offset) => {
-                if keep(exprs, cur, offset) {
-                    scratch.values.push(cur);
-                    continue;
-                }
-                let node = exprs.get(cur).ok_or(SubstError::InvalidExpr)?;
-                let (first, second, body) = match node {
-                    Expr::App { fn_expr, arg_expr } => (fn_expr, Some(arg_expr), None),
-                    Expr::Lam { ty, body, .. } | Expr::Forall { ty, body, .. } => {
-                        (ty, None, Some(body))
+    let mut unshared = 64_u32;
+    let mut cur = root;
+    let mut offset = root_offset;
+    let mut deliver: Option<ExprId> = None;
+    let mut known_open = false;
+    loop {
+        if let Some(mut value) = deliver.take() {
+            loop {
+                let Some(frame) = scratch.frames.last().copied() else {
+                    return Ok(value);
+                };
+                let kind = frame.flags & 0xf;
+                let state = frame.flags.wrapping_shr(4) & 0xf;
+                match kind {
+                    FRAME_APP => {
+                        if state == 0 {
+                            let Some(top) = scratch.frames.last_mut() else {
+                                return Err(SubstError::InvalidExpr);
+                            };
+                            top.a = value;
+                            top.flags = frame_flags(FRAME_APP, 1, 0);
+                            cur = top.c;
+                            offset = top.offset;
+                            known_open = true;
+                            break;
+                        }
+                        let (function, arg) = if state == 2 {
+                            (value, frame.c)
+                        } else {
+                            (frame.a, value)
+                        };
+                        let built = match exprs.get(frame.cur) {
+                            Some(Expr::App { fn_expr, arg_expr })
+                                if fn_expr == function && arg_expr == arg => frame.cur,
+                            _ => exprs
+                                .app(function, arg)
+                                .ok_or(SubstError::ArenaExhausted)?,
+                        };
+                        scratch.frames.pop();
+                        finish_build(&mut unshared, scratch, frame.cur, frame.offset, built);
+                        value = built;
                     }
-                    Expr::Let { ty, val, body, .. } => (ty, Some(val), Some(body)),
-                    Expr::Proj { struct_expr, .. } | Expr::MData { expr: struct_expr } => {
-                        (struct_expr, None, None)
+                    FRAME_LAM | FRAME_FORALL => {
+                        if state == 0 {
+                            let next = if under_binders {
+                                frame
+                                    .offset
+                                    .checked_add(1)
+                                    .ok_or(SubstError::BVarOverflow)?
+                            } else {
+                                frame.offset
+                            };
+                            let Some(top) = scratch.frames.last_mut() else {
+                                return Err(SubstError::InvalidExpr);
+                            };
+                            top.a = value;
+                            top.flags = frame_state(frame.flags, 1);
+                            cur = top.c;
+                            offset = next;
+                            known_open = true;
+                            break;
+                        }
+                        let (ty, body) = if state == 2 {
+                            (value, frame.c)
+                        } else {
+                            (frame.a, value)
+                        };
+                        let built = match exprs.get(frame.cur) {
+                            Some(Expr::Lam {
+                                name,
+                                ty: ty0,
+                                body: body0,
+                                binder_info: info0,
+                            }) if kind == FRAME_LAM
+                                && name.0 == frame.b
+                                && ty0 == ty
+                                && body0 == body
+                                && info0 == binder_info(frame.flags) =>
+                            {
+                                frame.cur
+                            }
+                            Some(Expr::Forall {
+                                name,
+                                ty: ty0,
+                                body: body0,
+                                binder_info: info0,
+                            }) if kind == FRAME_FORALL
+                                && name.0 == frame.b
+                                && ty0 == ty
+                                && body0 == body
+                                && info0 == binder_info(frame.flags) =>
+                            {
+                                frame.cur
+                            }
+                            _ => {
+                                if kind == FRAME_LAM {
+                                    exprs.lam(NameId(frame.b), ty, body, binder_info(frame.flags))
+                                } else {
+                                    exprs.forall(
+                                        NameId(frame.b),
+                                        ty,
+                                        body,
+                                        binder_info(frame.flags),
+                                    )
+                                }
+                                .ok_or(SubstError::ArenaExhausted)?
+                            }
+                        };
+                        scratch.frames.pop();
+                        finish_build(&mut unshared, scratch, frame.cur, frame.offset, built);
+                        value = built;
+                    }
+                    FRAME_LET => {
+                        if state == 0 {
+                            let Some(top) = scratch.frames.last_mut() else {
+                                return Err(SubstError::InvalidExpr);
+                            };
+                            top.d = value.0;
+                            top.flags = frame_state(frame.flags, 1);
+                            cur = top.a;
+                            offset = frame.offset;
+                            break;
+                        }
+                        if state == 1 {
+                            let next = if under_binders {
+                                frame
+                                    .offset
+                                    .checked_add(1)
+                                    .ok_or(SubstError::BVarOverflow)?
+                            } else {
+                                frame.offset
+                            };
+                            let Some(top) = scratch.frames.last_mut() else {
+                                return Err(SubstError::InvalidExpr);
+                            };
+                            top.a = value;
+                            top.flags = frame_state(frame.flags, 2);
+                            cur = top.c;
+                            offset = next;
+                            break;
+                        }
+                        let built = match exprs.get(frame.cur) {
+                            Some(Expr::Let {
+                                name,
+                                ty,
+                                val,
+                                body,
+                                non_dep,
+                            }) if name.0 == frame.b
+                                && ty == ExprId(frame.d)
+                                && val == frame.a
+                                && body == value
+                                && non_dep == (frame.flags & 0x100 != 0) =>
+                            {
+                                frame.cur
+                            }
+                            _ => exprs
+                                .let_expr(
+                                    NameId(frame.b),
+                                    ExprId(frame.d),
+                                    frame.a,
+                                    value,
+                                    frame.flags & 0x100 != 0,
+                                )
+                                .ok_or(SubstError::ArenaExhausted)?,
+                        };
+                        scratch.frames.pop();
+                        finish_build(&mut unshared, scratch, frame.cur, frame.offset, built);
+                        value = built;
+                    }
+                    FRAME_PROJ => {
+                        let built = match exprs.get(frame.cur) {
+                            Some(Expr::Proj {
+                                type_name,
+                                idx,
+                                struct_expr,
+                            }) if type_name.0 == frame.b
+                                && idx == frame.d
+                                && struct_expr == value =>
+                            {
+                                frame.cur
+                            }
+                            _ => exprs
+                                .proj(NameId(frame.b), frame.d, value)
+                                .ok_or(SubstError::ArenaExhausted)?,
+                        };
+                        scratch.frames.pop();
+                        finish_build(&mut unshared, scratch, frame.cur, frame.offset, built);
+                        value = built;
                     }
                     _ => {
-                        let value = leaf(exprs, cur, offset, node)?;
-                        scratch.values.push(value);
+                        let built = match exprs.get(frame.cur) {
+                            Some(Expr::MData { expr }) if expr == value => frame.cur,
+                            _ => exprs.mdata(value).ok_or(SubstError::ArenaExhausted)?,
+                        };
+                        scratch.frames.pop();
+                        finish_build(&mut unshared, scratch, frame.cur, frame.offset, built);
+                        value = built;
+                    }
+                }
+            }
+            continue;
+        }
+        if !known_open && keep(exprs, cur, offset) {
+            deliver = Some(cur);
+            continue;
+        }
+        known_open = false;
+        let Some(node) = exprs.get(cur) else {
+            return Err(SubstError::InvalidExpr);
+        };
+        let internal = matches!(
+            node,
+            Expr::App { .. }
+                | Expr::Lam { .. }
+                | Expr::Forall { .. }
+                | Expr::Let { .. }
+                | Expr::Proj { .. }
+                | Expr::MData { .. }
+        );
+        if !internal {
+            let value = leaf(exprs, cur, offset, node)?;
+            deliver = Some(value);
+            continue;
+        }
+        if unshared == 0
+            && let Some(known) = scratch.memo.get(pair_key(cur.0, offset))
+        {
+            deliver = Some(ExprId(known));
+            continue;
+        }
+        if !exprs.burn() {
+            return Err(SubstError::WorkLimitExceeded);
+        }
+        match node {
+            Expr::App { fn_expr, arg_expr } => {
+                let fn_open = !keep(exprs, fn_expr, offset);
+                let arg_open = !keep(exprs, arg_expr, offset);
+                if !fn_open {
+                    if !arg_open {
+                        deliver = Some(cur);
                         continue;
                     }
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: fn_expr,
+                        b: 0,
+                        c: arg_expr,
+                        d: 0,
+                        flags: frame_flags(FRAME_APP, 1, 0),
+                    });
+                    cur = arg_expr;
+                } else if !arg_open {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ExprId(0),
+                        b: 0,
+                        c: arg_expr,
+                        d: 0,
+                        flags: frame_flags(FRAME_APP, 2, 0),
+                    });
+                    cur = fn_expr;
+                } else {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ExprId(0),
+                        b: 0,
+                        c: arg_expr,
+                        d: 0,
+                        flags: frame_flags(FRAME_APP, 0, 0),
+                    });
+                    cur = fn_expr;
+                }
+                known_open = true;
+            }
+            Expr::Lam {
+                name,
+                ty,
+                body,
+                binder_info,
+            } => {
+                let next = if under_binders {
+                    offset.checked_add(1).ok_or(SubstError::BVarOverflow)?
+                } else {
+                    offset
                 };
-                if unshared == 0
-                    && let Some(known) = scratch.memo.get(pair_key(cur.0, offset))
-                {
-                    scratch.values.push(ExprId(known));
+                let ty_open = !keep(exprs, ty, offset);
+                let body_open = !keep(exprs, body, next);
+                if !ty_open && !body_open {
+                    deliver = Some(cur);
                     continue;
                 }
-                if !exprs.burn() {
-                    return Err(SubstError::WorkLimitExceeded);
+                if !ty_open {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ty,
+                        b: name.0,
+                        c: body,
+                        d: 0,
+                        flags: frame_flags(FRAME_LAM, 1, binder_code(binder_info)),
+                    });
+                    cur = body;
+                    offset = next;
+                } else if !body_open {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ExprId(0),
+                        b: name.0,
+                        c: body,
+                        d: 0,
+                        flags: frame_flags(FRAME_LAM, 2, binder_code(binder_info)),
+                    });
+                    cur = ty;
+                } else {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ExprId(0),
+                        b: name.0,
+                        c: body,
+                        d: 0,
+                        flags: frame_flags(FRAME_LAM, 0, binder_code(binder_info)),
+                    });
+                    cur = ty;
                 }
-                scratch.tasks.push(Task::Build(cur, offset));
-                if let Some(body) = body {
-                    let next = offset
-                        .checked_add(u32::from(under_binders))
-                        .ok_or(SubstError::BVarOverflow)?;
-                    scratch.tasks.push(Task::Visit(body, next));
-                }
-                if let Some(second) = second {
-                    scratch.tasks.push(Task::Visit(second, offset));
-                }
-                scratch.tasks.push(Task::Visit(first, offset));
-                continue;
+                known_open = true;
             }
-            Task::Build(cur, offset) => {
-                let node = exprs.get(cur).ok_or(SubstError::InvalidExpr)?;
-                let value = rebuild_node(exprs, cur, node, &mut scratch.values)?;
-                if unshared > 0 {
-                    unshared = unshared.saturating_sub(1);
-                } else if !scratch.tasks.is_empty() {
-                    scratch.memo.insert(pair_key(cur.0, offset), value.0);
+            Expr::Forall {
+                name,
+                ty,
+                body,
+                binder_info,
+            } => {
+                let next = if under_binders {
+                    offset.checked_add(1).ok_or(SubstError::BVarOverflow)?
+                } else {
+                    offset
+                };
+                let ty_open = !keep(exprs, ty, offset);
+                let body_open = !keep(exprs, body, next);
+                if !ty_open && !body_open {
+                    deliver = Some(cur);
+                    continue;
                 }
-                value
+                if !ty_open {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ty,
+                        b: name.0,
+                        c: body,
+                        d: 0,
+                        flags: frame_flags(FRAME_FORALL, 1, binder_code(binder_info)),
+                    });
+                    cur = body;
+                    offset = next;
+                } else if !body_open {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ExprId(0),
+                        b: name.0,
+                        c: body,
+                        d: 0,
+                        flags: frame_flags(FRAME_FORALL, 2, binder_code(binder_info)),
+                    });
+                    cur = ty;
+                } else {
+                    scratch.frames.push(Frame {
+                        cur,
+                        offset,
+                        a: ExprId(0),
+                        b: name.0,
+                        c: body,
+                        d: 0,
+                        flags: frame_flags(FRAME_FORALL, 0, binder_code(binder_info)),
+                    });
+                    cur = ty;
+                }
+                known_open = true;
             }
-        };
-        scratch.values.push(value);
+            Expr::Let {
+                name,
+                ty,
+                val,
+                body,
+                non_dep,
+            } => {
+                scratch.frames.push(Frame {
+                    cur,
+                    offset,
+                    a: val,
+                    b: name.0,
+                    c: body,
+                    d: 0,
+                    flags: frame_flags(FRAME_LET, 0, u32::from(non_dep)),
+                });
+                cur = ty;
+            }
+            Expr::Proj {
+                type_name,
+                idx,
+                struct_expr,
+            } => {
+                scratch.frames.push(Frame {
+                    cur,
+                    offset,
+                    a: ExprId(0),
+                    b: type_name.0,
+                    c: cur,
+                    d: idx,
+                    flags: frame_flags(FRAME_PROJ, 0, 0),
+                });
+                cur = struct_expr;
+            }
+            Expr::MData { expr: inner } => {
+                scratch.frames.push(Frame {
+                    cur,
+                    offset,
+                    a: ExprId(0),
+                    b: 0,
+                    c: cur,
+                    d: 0,
+                    flags: frame_flags(FRAME_MDATA, 0, 0),
+                });
+                cur = inner;
+            }
+            _ => {
+                deliver = Some(cur);
+            }
+        }
     }
-    scratch.values.pop().ok_or(SubstError::InvalidExpr)
-}
-
-fn rebuild_node(
-    exprs: &mut ExprArena,
-    cur: ExprId,
-    node: Expr,
-    values: &mut Vec<ExprId>,
-) -> Result<ExprId, SubstError> {
-    let mut pop = || values.pop().ok_or(SubstError::InvalidExpr);
-    let rebuilt = match node {
-        Expr::App { fn_expr, arg_expr } => {
-            let (arg, function) = (pop()?, pop()?);
-            if (function, arg) == (fn_expr, arg_expr) {
-                return Ok(cur);
-            }
-            exprs.app(function, arg)
-        }
-        Expr::Lam {
-            name,
-            ty: old_ty,
-            body: old_body,
-            binder_info,
-        } => {
-            let (body, ty) = (pop()?, pop()?);
-            if (ty, body) == (old_ty, old_body) {
-                return Ok(cur);
-            }
-            exprs.lam(name, ty, body, binder_info)
-        }
-        Expr::Forall {
-            name,
-            ty: old_ty,
-            body: old_body,
-            binder_info,
-        } => {
-            let (body, ty) = (pop()?, pop()?);
-            if (ty, body) == (old_ty, old_body) {
-                return Ok(cur);
-            }
-            exprs.forall(name, ty, body, binder_info)
-        }
-        Expr::Let {
-            name,
-            ty: old_ty,
-            val: old_val,
-            body: old_body,
-            non_dep,
-        } => {
-            let (body, val, ty) = (pop()?, pop()?, pop()?);
-            if (ty, val, body) == (old_ty, old_val, old_body) {
-                return Ok(cur);
-            }
-            exprs.let_expr(name, ty, val, body, non_dep)
-        }
-        Expr::Proj {
-            type_name,
-            idx,
-            struct_expr,
-        } => {
-            let value = pop()?;
-            if value == struct_expr {
-                return Ok(cur);
-            }
-            exprs.proj(type_name, idx, value)
-        }
-        Expr::MData { expr } => {
-            let value = pop()?;
-            if value == expr {
-                return Ok(cur);
-            }
-            exprs.mdata(value)
-        }
-        Expr::BVar(_) | Expr::FVar(_) | Expr::Sort(_) | Expr::Const { .. } | Expr::Lit(_) => {
-            return Err(SubstError::InvalidExpr);
-        }
-    };
-    rebuilt.ok_or(SubstError::ArenaExhausted)
 }
 
 #[cfg(test)]

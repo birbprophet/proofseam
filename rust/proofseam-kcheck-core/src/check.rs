@@ -8,8 +8,8 @@ use crate::expr::{BinderInfo, ConstArgsId, Expr, ExprArena, ExprId, FVarId, LitI
 use crate::level::{LevelArena, LevelId, NameId, NameTable};
 use crate::policy::PolicyError;
 use crate::subst::{
-    LocalContext, SubstError, abstract_fvars, check_expr_level_params, instantiate_level_params,
-    instantiate_rev,
+    LocalContext, SubstError, abstract_fvars, check_expr_level_params_cached,
+    instantiate_level_params, instantiate_rev,
 };
 use crate::table::{Cache, pair_key};
 
@@ -160,17 +160,9 @@ pub struct TypeChecker<'a> {
     pub(crate) exprs: &'a mut ExprArena,
     pub(crate) lctx: LocalContext,
     pub(crate) pending: BTreeMap<String, crate::env::DeclarationHeader>,
-    pub(crate) whnf_cache: Cache,
-    pub(crate) core_cache: Cache,
-    pub(crate) cheap_cache: Cache,
-    checked_types: Cache,
-    inferred_types: Cache,
-    pub(crate) equal: Cache,
-    pub(crate) unequal: Cache,
-    pub(crate) instances: Cache,
-    decl_index: Cache,
-    decls: Vec<Option<&'a Declaration>>,
     buffers: Vec<Vec<ExprId>>,
+    pub(crate) global_base: u32,
+    pub(crate) level_base: u32,
     pub(crate) checking_decl: bool,
     pub(crate) steps: u64,
     pub(crate) max_steps: u64,
@@ -186,7 +178,7 @@ pub(crate) enum Mode {
 
 impl<'a> TypeChecker<'a> {
     #[must_use]
-    pub const fn new(
+    pub fn new(
         env: &'a Environment,
         names: &'a mut NameTable,
         levels: &'a mut LevelArena,
@@ -195,6 +187,9 @@ impl<'a> TypeChecker<'a> {
         let limits = env.limits();
         levels.refuel(limits.max_steps);
         exprs.refuel(limits.max_steps);
+        let global_base = exprs.global_base();
+        let level_base = levels.scope_base();
+        exprs.clear_local_caches();
         Self {
             env,
             names,
@@ -202,17 +197,9 @@ impl<'a> TypeChecker<'a> {
             exprs,
             lctx: LocalContext::new(),
             pending: BTreeMap::new(),
-            whnf_cache: Cache::new(),
-            core_cache: Cache::new(),
-            cheap_cache: Cache::new(),
-            checked_types: Cache::new(),
-            inferred_types: Cache::new(),
-            equal: Cache::new(),
-            unequal: Cache::new(),
-            instances: Cache::new(),
-            decl_index: Cache::new(),
-            decls: Vec::new(),
             buffers: Vec::new(),
+            global_base,
+            level_base,
             checking_decl: false,
             steps: 0,
             max_steps: limits.max_steps,
@@ -227,17 +214,7 @@ impl<'a> TypeChecker<'a> {
     }
 
     pub fn lctx_mut(&mut self) -> &mut LocalContext {
-        for cache in [
-            &mut self.whnf_cache,
-            &mut self.core_cache,
-            &mut self.cheap_cache,
-            &mut self.checked_types,
-            &mut self.inferred_types,
-            &mut self.equal,
-            &mut self.unequal,
-        ] {
-            cache.clear();
-        }
+        self.exprs.clear_global_caches();
         &mut self.lctx
     }
 
@@ -254,10 +231,12 @@ impl<'a> TypeChecker<'a> {
         result
     }
 
+#[inline]
     pub(crate) const fn tick(&mut self) -> Result<(), KernelError> {
         self.spend(1)
     }
 
+#[inline]
     pub(crate) const fn spend(&mut self, cost: u64) -> Result<(), KernelError> {
         self.steps = self.steps.saturating_add(cost);
         if self.steps > self.max_steps || self.levels.exhausted() {
@@ -266,6 +245,7 @@ impl<'a> TypeChecker<'a> {
         Ok(())
     }
 
+#[inline]
     pub(crate) const fn enter_depth(&mut self) -> Result<(), KernelError> {
         if self.depth >= self.max_depth {
             return Err(KernelError::DepthLimitExceeded);
@@ -274,25 +254,31 @@ impl<'a> TypeChecker<'a> {
         Ok(())
     }
 
+#[inline]
     pub(crate) const fn leave_depth(&mut self) {
         self.depth = self.depth.saturating_sub(1);
     }
 
+#[inline]
     pub(crate) fn decl(&mut self, name: NameId) -> Option<&'a Declaration> {
-        let key = u64::from(name.0);
-        if let Some(idx) = self.decl_index.get(key) {
-            return self.decls.get(usize::try_from(idx).ok()?).copied()?;
+        if let Some(idx) = self.names.decl_index(name) {
+            return self.env.get_by_index(idx);
         }
-        let found = self.names.get(name).and_then(|name| self.env.get(name));
-        if let Ok(idx) = u32::try_from(self.decls.len()) {
-            self.decls.push(found);
-            self.decl_index.insert(key, idx);
-        }
-        found
+        let name = self.names.get(name)?;
+        self.env.get(name)
     }
 
+#[inline]
     pub(crate) fn is_name(&self, name: NameId, expected: &str) -> bool {
         self.names.get(name) == Some(expected)
+    }
+
+    fn params_match(&self, stored: &[NameId], params: &[String]) -> bool {
+        stored.len() == params.len()
+            && stored
+                .iter()
+                .zip(params)
+                .all(|(&id, param)| self.names.get(id) == Some(param.as_str()))
     }
 
     pub(crate) fn instantiate_params(
@@ -301,29 +287,90 @@ impl<'a> TypeChecker<'a> {
         params: &[String],
         levels: ConstArgsId,
     ) -> Result<ExprId, KernelError> {
+        const GLOBAL_TAG: u32 = 1 << 31;
         if params.is_empty() || !self.exprs.may_have_level_param(expr) {
             return Ok(expr);
         }
         let key = pair_key(expr.0, levels.0);
-        if let Some(known) = self.instances.get(key) {
-            return Ok(ExprId(known));
+        if let Some(idx) = self.exprs.instances.get(key) {
+            let found = if idx & GLOBAL_TAG != 0 {
+                usize::try_from(idx & !GLOBAL_TAG)
+                    .ok()
+                    .and_then(|entry_idx| self.exprs.global_instance_entries.get(entry_idx))
+                    .filter(|entry| self.params_match(&entry.0, params))
+                    .map(|entry| entry.1)
+            } else {
+                usize::try_from(idx)
+                    .ok()
+                    .and_then(|entry_idx| self.exprs.instance_entries.get(entry_idx))
+                    .filter(|entry| self.params_match(&entry.0, params))
+                    .map(|entry| entry.1)
+            };
+            if let Some(value) = found {
+                return Ok(value);
+            }
         }
-        let args = self
-            .exprs
-            .get_levels(levels)
-            .ok_or(KernelError::InvalidExpr)?
-            .to_vec();
-        let mut ids = Vec::with_capacity(params.len());
-        for param in params {
-            ids.push(
-                self.names
-                    .intern(param)
-                    .ok_or(KernelError::ArenaExhausted)?,
-            );
-        }
-        let value = instantiate_level_params(self.levels, self.exprs, expr, &ids, &args)?;
-        self.instances.insert(key, value.0);
-        Ok(value)
+        let mut args = core::mem::take(&mut self.exprs.level_args_scratch);
+        let mut ids = core::mem::take(&mut self.exprs.param_ids_scratch);
+        args.clear();
+        ids.clear();
+        let result = (|| -> Result<ExprId, KernelError> {
+            let (all_levels_global, levels_global) = {
+                let level_args = self
+                    .exprs
+                    .get_levels(levels)
+                    .ok_or_else(|| KernelError::InvalidExpr)?;
+                let all = level_args.iter().all(|lvl| lvl.0 < self.level_base);
+                args.extend_from_slice(level_args);
+                (all, self.exprs.is_global_levels(levels))
+            };
+            let persistent = self.is_global(expr) && levels_global && all_levels_global;
+            if persistent
+                && let Some(gidx) = self.exprs.global_instances.get(key)
+                && let Some(entry) = usize::try_from(gidx & !GLOBAL_TAG)
+                    .ok()
+                    .and_then(|entry_idx| self.exprs.global_instance_entries.get(entry_idx))
+                && self.params_match(&entry.0, params)
+            {
+                if let Ok(idx) = u32::try_from(gidx & !GLOBAL_TAG) {
+                    self.exprs.instances.insert(key, idx | GLOBAL_TAG);
+                }
+                return Ok(entry.1);
+            }
+            for param in params {
+                ids.push(
+                    self.names
+                        .intern(param)
+                        .ok_or_else(|| KernelError::ArenaExhausted)?,
+                );
+            }
+            let value =
+                instantiate_level_params(self.levels, self.exprs, expr, &ids, &args)?;
+            if let Ok(idx) = u32::try_from(self.exprs.instance_entries.len()) {
+                self.exprs
+                    .instance_entries
+                    .push((ids.clone(), value));
+                self.exprs.instances.insert(key, idx);
+            }
+            if persistent {
+                if self.is_global(value) {
+                    if let Ok(idx) = u32::try_from(self.exprs.global_instance_entries.len()) {
+                        self.exprs
+                            .global_instance_entries
+                            .push((ids.clone(), value));
+                        self.exprs.global_instances.insert(key, idx);
+                    }
+                } else {
+                    self.exprs
+                        .pending_promotions
+                        .push_back((key, ids.clone(), value));
+                }
+            }
+            Ok(value)
+        })();
+        self.exprs.level_args_scratch = args;
+        self.exprs.param_ids_scratch = ids;
+        result
     }
 
     pub fn infer_type(&mut self, expr: ExprId) -> Result<ExprId, KernelError> {
@@ -334,30 +381,54 @@ impl<'a> TypeChecker<'a> {
         self.infer(expr, Mode::Infer)
     }
 
+    #[inline]
+    pub(crate) const fn is_global(&self, id: ExprId) -> bool {
+        id.0 < self.global_base
+    }
+
     pub(crate) fn infer(&mut self, expr: ExprId, mode: Mode) -> Result<ExprId, KernelError> {
         let key = u64::from(expr.0);
-        if let Some(known) = self.checked_types.get(key) {
+        if let Some(known) = self.exprs.checked_types.get(key) {
             return Ok(ExprId(known));
         }
         if mode == Mode::Infer
-            && let Some(known) = self.inferred_types.get(key)
+            && let Some(known) = self.exprs.inferred_types.get(key)
         {
             return Ok(ExprId(known));
+        }
+        let global = self.is_global(expr);
+        if global {
+            if let Some(known) = self.exprs.global_checked.get(key) {
+                self.exprs.checked_types.insert(key, known);
+                return Ok(ExprId(known));
+            }
+            if mode == Mode::Infer
+                && let Some(known) = self.exprs.global_inferred.get(key)
+            {
+                self.exprs.inferred_types.insert(key, known);
+                return Ok(ExprId(known));
+            }
         }
         self.enter_depth()?;
         let result = self.infer_core(expr, mode);
         self.leave_depth();
         let ty = result?;
         match mode {
-            Mode::Check => self.checked_types.insert(key, ty.0),
-            Mode::Infer => self.inferred_types.insert(key, ty.0),
+            Mode::Check => self.exprs.checked_types.insert(key, ty.0),
+            Mode::Infer => self.exprs.inferred_types.insert(key, ty.0),
+        }
+        if global && self.is_global(ty) {
+            match mode {
+                Mode::Check => self.exprs.global_checked.insert(key, ty.0),
+                Mode::Infer => self.exprs.global_inferred.insert(key, ty.0),
+            }
         }
         Ok(ty)
     }
 
     fn infer_core(&mut self, expr: ExprId, mode: Mode) -> Result<ExprId, KernelError> {
         self.tick()?;
-        match self.exprs.get(expr).ok_or(KernelError::InvalidExpr)? {
+        match self.exprs.get(expr).ok_or_else(|| KernelError::InvalidExpr)? {
             Expr::BVar(idx) => Err(KernelError::LooseBVar { idx }),
             Expr::FVar(fvar) => self
                 .lctx
@@ -365,8 +436,8 @@ impl<'a> TypeChecker<'a> {
                 .map(crate::subst::LocalDecl::ty)
                 .ok_or(KernelError::UnknownFVar { fvar }),
             Expr::Sort(lvl) => {
-                let next = self.levels.succ(lvl).ok_or(KernelError::ArenaExhausted)?;
-                self.exprs.sort(next).ok_or(KernelError::ArenaExhausted)
+                let next = self.levels.succ(lvl).ok_or_else(|| KernelError::ArenaExhausted)?;
+                self.exprs.sort(next).ok_or_else(|| KernelError::ArenaExhausted)
             }
             Expr::Const { name, levels } => self.infer_const(name, levels),
             Expr::App { .. } => {
@@ -376,7 +447,7 @@ impl<'a> TypeChecker<'a> {
             Expr::Forall { .. } => self.infer_forall(expr, mode),
             Expr::Let { .. } => self.infer_let(expr, mode),
             Expr::Lit(Literal::Nat(_)) => {
-                if !self.env.primitives.contains("Nat") {
+                if !self.env.has_primitive("Nat") {
                     return Err(KernelError::UnknownConst {
                         name: String::from("Nat"),
                     });
@@ -412,7 +483,7 @@ impl<'a> TypeChecker<'a> {
 
     fn infer_const(&mut self, name: NameId, levels: ConstArgsId) -> Result<ExprId, KernelError> {
         let env_header = self.decl(name).map(Declaration::header);
-        let name_str = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
+        let name_str = self.names.get(name).ok_or_else(|| KernelError::InvalidExpr)?;
         let pending;
         let header =
             if let Some(header) = env_header {
@@ -428,7 +499,7 @@ impl<'a> TypeChecker<'a> {
         let got = self
             .exprs
             .get_levels(levels)
-            .ok_or(KernelError::InvalidExpr)?
+            .ok_or_else(|| KernelError::InvalidExpr)?
             .len();
         if got != header.level_params.len() {
             return Err(KernelError::LevelParamCountMismatch {
@@ -464,6 +535,7 @@ impl<'a> TypeChecker<'a> {
         self.apply_range(fn_ty, args, base, args.len())
     }
 
+#[inline]
     fn apply_range(
         &mut self,
         body: ExprId,
@@ -471,10 +543,14 @@ impl<'a> TypeChecker<'a> {
         base: usize,
         end: usize,
     ) -> Result<ExprId, KernelError> {
-        let applied = args.get(base..end).ok_or(KernelError::InvalidExpr)?;
+        let applied = args.get(base..end).ok_or_else(|| KernelError::InvalidExpr)?;
+        if applied.is_empty() {
+            return Ok(body);
+        }
         Ok(instantiate_rev(self.exprs, body, applied)?)
     }
 
+#[inline]
     fn next_binder(
         &mut self,
         ty: ExprId,
@@ -503,8 +579,8 @@ impl<'a> TypeChecker<'a> {
         let fvar = self
             .lctx
             .push_cdecl(name, ty, BinderInfo::Default)
-            .ok_or(KernelError::ArenaExhausted)?;
-        vars.push(self.exprs.fvar(fvar).ok_or(KernelError::ArenaExhausted)?);
+            .ok_or_else(|| KernelError::ArenaExhausted)?;
+        vars.push(self.exprs.fvar(fvar).ok_or_else(|| KernelError::ArenaExhausted)?);
         Ok(fvar)
     }
 
@@ -525,7 +601,7 @@ impl<'a> TypeChecker<'a> {
         let body_ty = self.scoped(|tc| {
             let mut cur = expr;
             loop {
-                match tc.exprs.get(cur).ok_or(KernelError::InvalidExpr)? {
+                match tc.exprs.get(cur).ok_or_else(|| KernelError::InvalidExpr)? {
                     Expr::Lam {
                         name,
                         ty,
@@ -564,7 +640,7 @@ impl<'a> TypeChecker<'a> {
             let mut vars: Vec<ExprId> = Vec::new();
             let mut cur = expr;
             loop {
-                match tc.exprs.get(cur).ok_or(KernelError::InvalidExpr)? {
+                match tc.exprs.get(cur).ok_or_else(|| KernelError::InvalidExpr)? {
                     Expr::Forall { name, ty, body, .. } => {
                         let dom = instantiate_rev(tc.exprs, ty, &vars)?;
                         domains.push(tc.sort_of(dom, mode)?);
@@ -592,7 +668,7 @@ impl<'a> TypeChecker<'a> {
         self.with_buffer(|tc, values| {
             let mut cur = expr;
             loop {
-                match tc.exprs.get(cur).ok_or(KernelError::InvalidExpr)? {
+                match tc.exprs.get(cur).ok_or_else(|| KernelError::InvalidExpr)? {
                     Expr::Let { ty, val, body, .. } => {
                         let value = instantiate_rev(tc.exprs, val, values)?;
                         if mode == Mode::Check {
@@ -674,7 +750,7 @@ impl<'a> TypeChecker<'a> {
                 return Err(self.invalid_projection(type_name, idx));
             };
             if pos >= params {
-                let field = fields.next().ok_or(KernelError::InvalidExpr)?;
+                let field = fields.next().ok_or_else(|| KernelError::InvalidExpr)?;
                 if field == idx || (guarded && self.exprs.has_loose_bvar(body, 0)) {
                     let dom = self.apply_range(dom, &args, base, pos)?;
                     if guarded && !self.is_prop(dom)? {
@@ -743,7 +819,7 @@ impl<'a> TypeChecker<'a> {
     fn sort_of(&mut self, expr: ExprId, mode: Mode) -> Result<LevelId, KernelError> {
         let ty = self.infer(expr, mode)?;
         let ty_whnf = self.whnf(ty)?;
-        match self.exprs.get(ty_whnf).ok_or(KernelError::InvalidExpr)? {
+        match self.exprs.get(ty_whnf).ok_or_else(|| KernelError::InvalidExpr)? {
             Expr::Sort(lvl) => Ok(lvl),
             _ => Err(KernelError::ExpectedSort { expr }),
         }
@@ -837,7 +913,7 @@ impl<'a> TypeChecker<'a> {
                 decl: header.name.clone(),
             });
         }
-        if !check_expr_level_params(self.levels, self.exprs, header.ty, &declared_param_ids)? {
+        if !check_expr_level_params_cached(self.levels, self.exprs, header.ty, &declared_param_ids)? {
             return Err(KernelError::UndeclaredLevelParam {
                 decl: header.name.clone(),
             });
@@ -846,7 +922,7 @@ impl<'a> TypeChecker<'a> {
     }
 
     pub(crate) fn check_recursor_rules(
-        &self,
+        &mut self,
         decl_name: &str,
         rules: &[crate::env::RecursorRule],
         declared_param_ids: &[NameId],
@@ -857,7 +933,7 @@ impl<'a> TypeChecker<'a> {
                     decl: String::from(decl_name),
                 });
             }
-            if !check_expr_level_params(self.levels, self.exprs, rule.rhs, declared_param_ids)? {
+            if !check_expr_level_params_cached(self.levels, self.exprs, rule.rhs, declared_param_ids)? {
                 return Err(KernelError::UndeclaredLevelParam {
                     decl: String::from(decl_name),
                 });
@@ -878,7 +954,7 @@ impl<'a> TypeChecker<'a> {
                 decl: String::from(decl_name),
             });
         }
-        if !check_expr_level_params(self.levels, self.exprs, value, declared_params)? {
+        if !check_expr_level_params_cached(self.levels, self.exprs, value, declared_params)? {
             return Err(KernelError::UndeclaredLevelParam {
                 decl: String::from(decl_name),
             });
@@ -950,7 +1026,7 @@ impl<'a> TypeChecker<'a> {
                     || params.len() != 2
                     || !self.env.has_quot("Quot", QuotKind::Type)
                     || !self.env.has_quot("Quot.mk", QuotKind::Ctor)
-                    || !self.env.primitives.contains("Eq")
+                    || !self.env.has_primitive("Eq")
                 {
                     return Err(invalid());
                 }
@@ -1193,8 +1269,8 @@ impl<'a> TypeChecker<'a> {
         header: &crate::env::DeclarationHeader,
     ) -> Result<Option<ExprId>, KernelError> {
         if !header.level_params.is_empty()
-            || !self.env.primitives.contains("Iff")
-            || !self.env.primitives.contains("Eq")
+            || !self.env.has_primitive("Iff")
+            || !self.env.has_primitive("Eq")
         {
             return Ok(None);
         }
@@ -1218,7 +1294,7 @@ impl<'a> TypeChecker<'a> {
         let Some(u) = self.axiom_level(header)? else {
             return Ok(None);
         };
-        if !self.env.primitives.contains("Nonempty") {
+        if !self.env.has_primitive("Nonempty") {
             return Ok(None);
         }
         let sort = self.exprs.sort(u).ok_or(KernelError::ArenaExhausted)?;
@@ -1237,7 +1313,7 @@ impl<'a> TypeChecker<'a> {
         let Some(u) = self.axiom_level(header)? else {
             return Ok(None);
         };
-        if !self.env.primitives.contains("Eq")
+        if !self.env.has_primitive("Eq")
             || !self.env.has_quot("Quot", QuotKind::Type)
             || !self.env.has_quot("Quot.mk", QuotKind::Ctor)
         {
@@ -1417,14 +1493,13 @@ pub(crate) fn isolated<T>(
     f: impl FnOnce(&mut NameTable, &mut LevelArena, &mut ExprArena) -> Result<T, KernelError>,
 ) -> Result<T, KernelError> {
     let level_mark = levels.len();
+    levels.set_scope_base(level_mark);
     let expr_mark = exprs.open_scope();
     let result = f(names, levels, exprs);
     exprs
         .close_scope(expr_mark)
-        .ok_or(KernelError::InvalidExpr)?;
-    levels
-        .rollback(level_mark)
-        .ok_or(KernelError::InvalidExpr)?;
+        .ok_or_else(|| KernelError::InvalidExpr)?;
+    let _ = level_mark;
     result
 }
 
@@ -1441,9 +1516,13 @@ pub fn check_and_insert_decl(
         tc.finish()?;
         Ok(tc.certify_primitive(&decl).ok().flatten())
     })?;
-    env.insert(decl)?;
+    let name_id = names.lookup(decl.name());
+    let idx = env.insert_get_index(decl)?;
+    if let Some(id) = name_id {
+        names.set_decl_index(id, idx);
+    }
     if let Some(name) = primitive {
-        env.primitives.insert(name);
+        env.add_primitive(name);
     }
     Ok(())
 }

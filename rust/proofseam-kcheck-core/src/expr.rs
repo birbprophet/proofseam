@@ -1,4 +1,4 @@
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeSet, VecDeque};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -34,7 +34,7 @@ pub enum Literal {
     Str(LitId),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, Hash)]
 pub enum Expr {
     BVar(u32),
     FVar(FVarId),
@@ -75,6 +75,96 @@ pub enum Expr {
     MData {
         expr: ExprId,
     },
+}
+
+impl PartialEq for Expr {
+    #[inline(always)]
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::BVar(a), Self::BVar(b)) => a == b,
+            (Self::FVar(a), Self::FVar(b)) => a == b,
+            (Self::Sort(a), Self::Sort(b)) => a == b,
+            (
+                Self::Const {
+                    name: an,
+                    levels: al,
+                },
+                Self::Const {
+                    name: bn,
+                    levels: bl,
+                },
+            ) => an == bn && al == bl,
+            (
+                Self::App {
+                    fn_expr: af,
+                    arg_expr: aa,
+                },
+                Self::App {
+                    fn_expr: bf,
+                    arg_expr: ba,
+                },
+            ) => af == bf && aa == ba,
+            (
+                Self::Lam {
+                    name: an,
+                    ty: at,
+                    body: ab,
+                    binder_info: ai,
+                },
+                Self::Lam {
+                    name: bn,
+                    ty: bt,
+                    body: bb,
+                    binder_info: bi,
+                },
+            )
+            | (
+                Self::Forall {
+                    name: an,
+                    ty: at,
+                    body: ab,
+                    binder_info: ai,
+                },
+                Self::Forall {
+                    name: bn,
+                    ty: bt,
+                    body: bb,
+                    binder_info: bi,
+                },
+            ) => an == bn && at == bt && ab == bb && ai == bi,
+            (
+                Self::Let {
+                    name: an,
+                    ty: at,
+                    val: av,
+                    body: ab,
+                    non_dep: ad,
+                },
+                Self::Let {
+                    name: bn,
+                    ty: bt,
+                    val: bv,
+                    body: bb,
+                    non_dep: bd,
+                },
+            ) => an == bn && at == bt && av == bv && ab == bb && ad == bd,
+            (Self::Lit(a), Self::Lit(b)) => a == b,
+            (
+                Self::Proj {
+                    type_name: an,
+                    idx: ai,
+                    struct_expr: as_,
+                },
+                Self::Proj {
+                    type_name: bn,
+                    idx: bi,
+                    struct_expr: bs,
+                },
+            ) => an == bn && ai == bi && as_ == bs,
+            (Self::MData { expr: a }, Self::MData { expr: b }) => a == b,
+            _ => false,
+        }
+    }
 }
 
 const _: () = assert!(core::mem::size_of::<Expr>() <= 24);
@@ -133,16 +223,44 @@ pub struct ExprMark {
     nat_lits: usize,
     str_lits: usize,
     payload: usize,
+    level_payload: usize,
 }
 
 #[derive(Clone, Debug)]
 pub struct ExprArena {
+    pub(crate) whnf_cache: crate::table::Cache,
+    pub(crate) core_cache: crate::table::Cache,
+    pub(crate) cheap_cache: crate::table::Cache,
+    pub(crate) checked_types: crate::table::Cache,
+    pub(crate) inferred_types: crate::table::Cache,
+    pub(crate) equal: crate::table::Cache,
+    pub(crate) unequal: crate::table::Cache,
+    pub(crate) instances: crate::table::Cache,
+    pub(crate) level_check_visited: crate::subst::VisitedBits,
+    pub(crate) level_check_levels_visited: crate::subst::VisitedBits,
+    pub(crate) level_check_stack: Vec<ExprId>,
+    pub(crate) level_check_levels: Vec<LevelId>,
+    pub(crate) level_args_scratch: Vec<LevelId>,
+    pub(crate) param_ids_scratch: Vec<NameId>,
+    pub(crate) global_checked: crate::table::Cache,
+    pub(crate) global_inferred: crate::table::Cache,
+    pub(crate) global_whnf: crate::table::Cache,
+    pub(crate) global_core: crate::table::Cache,
+    pub(crate) global_cheap: crate::table::Cache,
+    pub(crate) global_defeq: crate::table::Cache,
+    pub(crate) global_instances: crate::table::Cache,
+    pub(crate) instance_entries: Vec<(Vec<NameId>, ExprId)>,
+    pub(crate) global_instance_entries: Vec<(Vec<NameId>, ExprId)>,
+    pub(crate) pending_promotions: VecDeque<(u64, Vec<NameId>, ExprId)>,
+    level_payload: usize,
     pub(crate) subst: crate::subst::Scratch,
     nodes: Vec<Expr>,
     meta: Vec<ExprMeta>,
     intern: InternTable,
     scoped: InternTable,
     scope: Option<usize>,
+    scope_base: u32,
+    level_lists_base: u32,
     level_lists: Vec<Vec<LevelId>>,
     level_list_intern: InternTable,
     nat_lits: Vec<Nat>,
@@ -172,12 +290,39 @@ impl ExprArena {
             max_nodes,
             payload: 0,
             fuel: u64::MAX,
+            whnf_cache: crate::table::Cache::new(),
+            core_cache: crate::table::Cache::new(),
+            cheap_cache: crate::table::Cache::new(),
+            checked_types: crate::table::Cache::new(),
+            inferred_types: crate::table::Cache::new(),
+            equal: crate::table::Cache::new(),
+            unequal: crate::table::Cache::new(),
+            instances: crate::table::Cache::new(),
+            level_check_visited: crate::subst::VisitedBits::default(),
+            level_check_levels_visited: crate::subst::VisitedBits::default(),
+            level_check_stack: Vec::new(),
+            level_check_levels: Vec::new(),
+            level_args_scratch: Vec::new(),
+            param_ids_scratch: Vec::new(),
+            global_checked: crate::table::Cache::new(),
+            global_inferred: crate::table::Cache::new(),
+            global_whnf: crate::table::Cache::new(),
+            global_core: crate::table::Cache::new(),
+            global_cheap: crate::table::Cache::new(),
+            global_defeq: crate::table::Cache::new(),
+            global_instances: crate::table::Cache::new(),
+            instance_entries: Vec::new(),
+            global_instance_entries: Vec::new(),
+            pending_promotions: VecDeque::new(),
+            level_payload: 0,
             subst: crate::subst::Scratch::default(),
             nodes: Vec::new(),
             meta: Vec::new(),
             intern: InternTable::new(),
             scoped: InternTable::new(),
             scope: None,
+            scope_base: u32::MAX,
+            level_lists_base: u32::MAX,
             level_lists: Vec::new(),
             level_list_intern: InternTable::new(),
             nat_lits: Vec::new(),
@@ -185,6 +330,48 @@ impl ExprArena {
             str_lits: Vec::new(),
             str_lit_intern: InternTable::new(),
         }
+    }
+
+    #[inline]
+    pub(crate) const fn global_base(&self) -> u32 {
+        self.scope_base
+    }
+
+    #[inline]
+    pub(crate) const fn is_global_levels(&self, id: ConstArgsId) -> bool {
+        id.0 < self.level_lists_base
+    }
+
+    pub(crate) fn clear_local_caches(&mut self) {
+        self.instance_entries.clear();
+        for cache in [
+            &mut self.whnf_cache,
+            &mut self.core_cache,
+            &mut self.cheap_cache,
+            &mut self.checked_types,
+            &mut self.inferred_types,
+            &mut self.equal,
+            &mut self.unequal,
+            &mut self.instances,
+        ] {
+            cache.clear();
+        }
+    }
+
+    pub(crate) fn clear_global_caches(&mut self) {
+        self.clear_local_caches();
+        for cache in [
+            &mut self.global_checked,
+            &mut self.global_inferred,
+            &mut self.global_whnf,
+            &mut self.global_core,
+            &mut self.global_cheap,
+            &mut self.global_defeq,
+            &mut self.global_instances,
+        ] {
+            cache.clear();
+        }
+        self.global_instance_entries.clear();
     }
 
     #[must_use]
@@ -198,6 +385,7 @@ impl ExprArena {
     }
 
     #[must_use]
+    #[inline(always)]
     pub fn get(&self, id: ExprId) -> Option<Expr> {
         let idx = usize::try_from(id.0).ok()?;
         self.nodes.get(idx).copied()
@@ -221,14 +409,19 @@ impl ExprArena {
         self.str_lits.get(idx).map(String::as_str)
     }
 
-    pub const fn open_scope(&mut self) -> ExprMark {
+    pub fn open_scope(&mut self) -> ExprMark {
+        self.scope_base = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
+        self.level_lists_base =
+            u32::try_from(self.level_lists.len()).unwrap_or(u32::MAX);
         self.scope = Some(self.nodes.len());
+        self.pending_promotions.clear();
         ExprMark {
             nodes: self.nodes.len(),
             level_lists: self.level_lists.len(),
             nat_lits: self.nat_lits.len(),
             str_lits: self.str_lits.len(),
             payload: self.payload,
+            level_payload: self.level_payload,
         }
     }
 
@@ -236,19 +429,176 @@ impl ExprArena {
         if self.scope.take() != Some(mark.nodes) {
             return None;
         }
-        self.scoped.clear(self.nodes.len().checked_sub(mark.nodes)?);
+        let _ = self.nodes.len().checked_sub(mark.nodes)?;
+        let pending = core::mem::take(&mut self.pending_promotions);
+        let mut promoted_roots: Vec<(u64, Vec<NameId>, ExprId)> = Vec::new();
+        let mut raw_nodes: Vec<Expr> = Vec::new();
+        let mut raw_metas: Vec<ExprMeta> = Vec::new();
+        let mut old_ids: Vec<u32> = Vec::new();
+        let base = u32::try_from(mark.nodes).ok()?;
+        if !pending.is_empty() {
+            let mut reachable: BTreeSet<u32> = BTreeSet::new();
+            let mut stack: Vec<ExprId> = Vec::new();
+            for item in &pending {
+                let root = item.2;
+                if root.0 >= base {
+                    stack.push(root);
+                }
+            }
+            while let Some(id) = stack.pop() {
+                if !reachable.insert(id.0) {
+                    continue;
+                }
+                let node = self.get(id)?;
+                let mut push_child = |child: ExprId| {
+                    if child.0 >= base {
+                        stack.push(child);
+                    }
+                };
+                match node {
+                    Expr::App { fn_expr, arg_expr } => {
+                        push_child(fn_expr);
+                        push_child(arg_expr);
+                    }
+                    Expr::Lam { ty, body, .. } | Expr::Forall { ty, body, .. } => {
+                        push_child(ty);
+                        push_child(body);
+                    }
+                    Expr::Let { ty, val, body, .. } => {
+                        push_child(ty);
+                        push_child(val);
+                        push_child(body);
+                    }
+                    Expr::Proj { struct_expr, .. } | Expr::MData { expr: struct_expr } => {
+                        push_child(struct_expr);
+                    }
+                    _ => {}
+                }
+            }
+            old_ids = reachable.into_iter().collect();
+            raw_nodes.reserve(old_ids.len());
+            raw_metas.reserve(old_ids.len());
+            for &old in &old_ids {
+                let old_idx = usize::try_from(old).ok()?;
+                raw_nodes.push(self.get(ExprId(old))?);
+                raw_metas.push(*self.meta.get(old_idx)?);
+            }
+        }
+        self.scoped.clear_tracked()?;
         self.nodes.truncate(mark.nodes);
         self.meta.truncate(mark.nodes);
-        self.level_list_intern.rollback::<_, [LevelId]>(
-            &mut self.level_lists,
-            mark.level_lists,
-            hash_level_list,
-        )?;
+        let mut new_ids: Vec<u32> = Vec::new();
+        if !old_ids.is_empty() {
+            new_ids.resize(old_ids.len(), u32::MAX);
+            for (rank, &old) in old_ids.iter().enumerate() {
+                let raw = *raw_nodes.get(rank)?;
+                let meta = *raw_metas.get(rank)?;
+                let remap = |child: ExprId| -> Option<ExprId> {
+                    if child.0 < base {
+                        return Some(child);
+                    }
+                    if child.0 >= old {
+                        return None;
+                    }
+                    let pos = old_ids.binary_search(&child.0).ok()?;
+                    let mapped = *new_ids.get(pos)?;
+                    Some(ExprId(mapped))
+                };
+                let rewritten = match raw {
+                    Expr::App { fn_expr, arg_expr } => Expr::App {
+                        fn_expr: remap(fn_expr)?,
+                        arg_expr: remap(arg_expr)?,
+                    },
+                    Expr::Lam {
+                        name,
+                        ty,
+                        body,
+                        binder_info,
+                    } => Expr::Lam {
+                        name,
+                        ty: remap(ty)?,
+                        body: remap(body)?,
+                        binder_info,
+                    },
+                    Expr::Forall {
+                        name,
+                        ty,
+                        body,
+                        binder_info,
+                    } => Expr::Forall {
+                        name,
+                        ty: remap(ty)?,
+                        body: remap(body)?,
+                        binder_info,
+                    },
+                    Expr::Let {
+                        name,
+                        ty,
+                        val,
+                        body,
+                        non_dep,
+                    } => Expr::Let {
+                        name,
+                        ty: remap(ty)?,
+                        val: remap(val)?,
+                        body: remap(body)?,
+                        non_dep,
+                    },
+                    Expr::Proj {
+                        type_name,
+                        idx,
+                        struct_expr,
+                    } => Expr::Proj {
+                        type_name,
+                        idx,
+                        struct_expr: remap(struct_expr)?,
+                    },
+                    Expr::MData { expr } => Expr::MData {
+                        expr: remap(expr)?,
+                    },
+                    other => other,
+                };
+                let hash = hash_expr(rewritten);
+                let id = if let Some(existing) =
+                    self.intern.find_expr(&self.nodes, hash, rewritten)
+                {
+                    existing
+                } else {
+                    let next = u32::try_from(self.nodes.len()).ok()?;
+                    if next >= self.max_nodes {
+                        return None;
+                    }
+                    self.nodes.push(rewritten);
+                    self.meta.push(meta);
+                    self.intern.insert_existing_node(&self.nodes, hash)?;
+                    next
+                };
+                *new_ids.get_mut(rank)? = id;
+            }
+            for (key, params_ids, root) in pending {
+                let new_root = if root.0 < base {
+                    root
+                } else {
+                    let pos = old_ids.binary_search(&root.0).ok()?;
+                    ExprId(*new_ids.get(pos)?)
+                };
+                promoted_roots.push((key, params_ids, new_root));
+            }
+        }
+        for (key, params_ids, root) in promoted_roots {
+            if let Ok(idx) = u32::try_from(self.global_instance_entries.len()) {
+                self.global_instance_entries.push((params_ids, root));
+                self.global_instances.insert(key, idx);
+            }
+        }
         self.nat_lit_intern
             .rollback(&mut self.nat_lits, mark.nat_lits, hash_nat)?;
         self.str_lit_intern
             .rollback::<_, str>(&mut self.str_lits, mark.str_lits, hash_str)?;
-        self.payload = mark.payload;
+        let kept_levels = self.level_payload.saturating_sub(mark.level_payload);
+        self.payload = mark.payload.saturating_add(kept_levels);
+        self.scope_base = u32::MAX;
+        self.level_lists_base = u32::MAX;
         Some(())
     }
 
@@ -256,6 +606,7 @@ impl ExprArena {
         self.fuel = fuel;
     }
 
+    #[inline]
     pub(crate) const fn burn(&mut self) -> bool {
         let Some(fuel) = self.fuel.checked_sub(1) else {
             return false;
@@ -274,21 +625,25 @@ impl ExprArena {
     }
 
     #[must_use]
+    #[inline(always)]
     pub fn is_closed(&self, id: ExprId) -> bool {
         self.get_meta(id).is_some_and(|meta| meta.range() == 0)
     }
 
     #[must_use]
+    #[inline(always)]
     pub fn has_fvar(&self, id: ExprId) -> bool {
         self.get_meta(id).is_some_and(|meta| meta.has(FVAR_BIT))
     }
 
     #[must_use]
+    #[inline(always)]
     pub fn may_have_level_param(&self, id: ExprId) -> bool {
         self.get_meta(id).is_none_or(|meta| meta.has(LEVEL_BIT))
     }
 
     #[must_use]
+    #[inline(always)]
     pub fn has_loose_bvar_ge(&self, id: ExprId, min_idx: u32) -> bool {
         self.get_meta(id).is_some_and(|meta| meta.reaches(min_idx))
     }
@@ -323,6 +678,7 @@ impl ExprArena {
         false
     }
 
+    #[inline]
     pub fn bvar(&mut self, idx: u32) -> Option<ExprId> {
         self.intern_expr(Expr::BVar(idx))
     }
@@ -331,10 +687,12 @@ impl ExprArena {
         self.intern_expr(Expr::FVar(id))
     }
 
+    #[inline]
     pub fn sort(&mut self, level: LevelId) -> Option<ExprId> {
         self.intern_expr(Expr::Sort(level))
     }
 
+    #[inline]
     pub fn const_expr(&mut self, name: NameId, levels: &[LevelId]) -> Option<ExprId> {
         let levels =
             match self
@@ -343,7 +701,9 @@ impl ExprArena {
             {
                 Entry::Occupied(id) => id,
                 Entry::Vacant(slot) => {
-                    self.charge(levels.len().saturating_mul(4).saturating_add(24))?;
+                    let bytes = levels.len().saturating_mul(4).saturating_add(24);
+                    self.charge(bytes)?;
+                    self.level_payload = self.level_payload.saturating_add(bytes);
                     self.level_list_intern
                         .insert(slot, &mut self.level_lists, levels.to_vec())?
                 }
@@ -354,10 +714,12 @@ impl ExprArena {
         })
     }
 
+    #[inline]
     pub fn app(&mut self, fn_expr: ExprId, arg_expr: ExprId) -> Option<ExprId> {
         self.intern_expr(Expr::App { fn_expr, arg_expr })
     }
 
+    #[inline]
     pub fn lam(
         &mut self,
         name: NameId,
@@ -373,6 +735,7 @@ impl ExprArena {
         })
     }
 
+    #[inline]
     pub fn forall(
         &mut self,
         name: NameId,
@@ -388,6 +751,7 @@ impl ExprArena {
         })
     }
 
+    #[inline]
     pub fn let_expr(
         &mut self,
         name: NameId,
@@ -439,6 +803,7 @@ impl ExprArena {
         self.intern_expr(Expr::Lit(Literal::Str(LitId(id))))
     }
 
+    #[inline]
     pub fn proj(&mut self, type_name: NameId, idx: u32, struct_expr: ExprId) -> Option<ExprId> {
         self.intern_expr(Expr::Proj {
             type_name,
@@ -447,15 +812,18 @@ impl ExprArena {
         })
     }
 
+    #[inline]
     pub fn mdata(&mut self, expr: ExprId) -> Option<ExprId> {
         self.intern_expr(Expr::MData { expr })
     }
 
+    #[inline(always)]
     fn get_meta(&self, id: ExprId) -> Option<ExprMeta> {
         let idx = usize::try_from(id.0).ok()?;
         self.meta.get(idx).copied()
     }
 
+    #[inline(always)]
     fn node_meta(&self, node: Expr) -> Option<ExprMeta> {
         Some(match node {
             Expr::BVar(idx) => ExprMeta::new(idx.saturating_add(1), 0),
@@ -482,26 +850,25 @@ impl ExprArena {
         })
     }
 
+    #[inline(always)]
     fn intern_expr(&mut self, node: Expr) -> Option<ExprId> {
         let base = self.scope.unwrap_or_default();
-        if self.scope.is_some() && !is_scoped(node, base) {
-            let known = self.intern.find(hash_expr(node), |id| {
-                self.get(ExprId(id)).is_some_and(|known| known == node)
-            });
-            if let Some(id) = known {
+        let scoped = self.scope.is_some();
+        let hash = hash_expr(node);
+        if scoped && !is_scoped(node, base) {
+            if let Some(id) = self.intern.find_expr(&self.nodes, hash, node) {
                 return Some(ExprId(id));
             }
         }
-        let table = if self.scope.is_some() {
-            &mut self.scoped
+        let entry = if scoped {
+            self.scoped
+                .entry_expr(&self.nodes, base, hash, node, true)?
         } else {
-            &mut self.intern
+            self.intern
+                .entry_expr(&self.nodes, base, hash, node, false)?
         };
-        let entry = table.entry(self.nodes.get(base..)?, &node, |&v| hash_expr(v))?;
         let slot = match entry {
-            Entry::Occupied(id) => {
-                return id.checked_add(u32::try_from(base).ok()?).map(ExprId);
-            }
+            Entry::Occupied(id) => return Some(ExprId(id)),
             Entry::Vacant(slot) => slot,
         };
         let id = u32::try_from(self.nodes.len()).ok()?;
@@ -509,18 +876,23 @@ impl ExprArena {
             return None;
         }
         let meta = self.node_meta(node)?;
-        let table = if self.scope.is_some() {
+        let table = if scoped {
             &mut self.scoped
         } else {
             &mut self.intern
         };
-        table.occupy(slot, id.checked_sub(u32::try_from(base).ok()?)?)?;
+        if scoped {
+            table.occupy_tracked(slot, id)?;
+        } else {
+            table.occupy(slot, id)?;
+        }
         self.nodes.push(node);
         self.meta.push(meta);
         Some(ExprId(id))
     }
 }
 
+#[inline(always)]
 fn is_scoped(node: Expr, base: usize) -> bool {
     let fresh = |id: ExprId| usize::try_from(id.0).is_ok_and(|id| id >= base);
     match node {
@@ -533,9 +905,10 @@ fn is_scoped(node: Expr, base: usize) -> bool {
     }
 }
 
-fn hash_expr(node: Expr) -> u64 {
+#[inline(always)]
+pub(crate) fn hash_expr(node: Expr) -> u64 {
     let (tag, a, b, c) = match node {
-        Expr::BVar(idx) => (0, idx, 0, 0),
+        Expr::BVar(idx) => (0_u32, idx, 0, 0),
         Expr::Sort(level) => (1, level.0, 0, 0),
         Expr::Const { name, levels } => (2, name.0, levels.0, 0),
         Expr::App { fn_expr, arg_expr } => (3, fn_expr.0, arg_expr.0, 0),
@@ -552,10 +925,12 @@ fn hash_expr(node: Expr) -> u64 {
         Expr::MData { expr } => (10, expr.0, 0, 0),
         Expr::FVar(id) => (11, id.0, 0, 0),
     };
-    let mut mixer = HashMixer::new(tag);
-    mixer.mix_u64(u64::from(a).wrapping_shl(32) | u64::from(b));
-    mixer.mix_u64(u64::from(c));
-    mixer.finish()
+    let lo = u64::from(a).wrapping_shl(32) | u64::from(b);
+    let hi = u64::from(c).wrapping_shl(32) | u64::from(tag);
+    let mut h = lo ^ hi.wrapping_mul(0x85eb_ca87_u64);
+    h ^= h.wrapping_shr(29);
+    h = h.wrapping_mul(0x9e37_79b1_u64);
+    h ^ h.wrapping_shr(32)
 }
 
 fn hash_level_list(levels: &[LevelId]) -> u64 {

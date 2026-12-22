@@ -40,10 +40,14 @@ pub fn check_and_insert_inductive(
         )
     })?;
     for decl in declarations {
-        env.insert(decl)?;
+        let name_id = names.lookup(decl.name());
+        let idx = env.insert_get_index(decl)?;
+        if let Some(id) = name_id {
+            names.set_decl_index(id, idx);
+        }
     }
     if let Some(name) = primitive {
-        env.primitives.insert(name);
+        env.add_primitive(name);
     }
     Ok(())
 }

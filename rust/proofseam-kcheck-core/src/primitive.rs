@@ -25,13 +25,13 @@ impl TypeChecker<'_> {
         .find(|s| *s == header.name) else {
             return Ok(None);
         };
-        if !self.env.primitives.contains("Nat") || !header.level_params.is_empty() {
+        if !self.env.has_primitive("Nat") || !header.level_params.is_empty() {
             return Ok(None);
         }
         let nat = self.mk_const_expr("Nat", &[])?;
         let comparison = matches!(name, "Nat.beq" | "Nat.ble");
         let result = if comparison {
-            if !self.env.primitives.contains("Bool") {
+            if !self.env.has_primitive("Bool") {
                 return Ok(None);
             }
             self.mk_const_expr("Bool", &[])?
@@ -62,7 +62,7 @@ impl TypeChecker<'_> {
                 let base = if name == "Nat.mul" { zero } else { x };
                 let step = match name {
                     "Nat.add" => self.named_app("Nat.succ", &[xy])?,
-                    "Nat.mul" if self.env.primitives.contains("Nat.add") => {
+                    "Nat.mul" if self.env.has_primitive("Nat.add") => {
                         self.named_app("Nat.add", &[xy, x])?
                     }
                     "Nat.sub" => {
@@ -87,12 +87,12 @@ impl TypeChecker<'_> {
                     && self.equation(*value, sx, sy, xy)?
             }
             "Nat.div" | "Nat.modCore"
-                if self.env.primitives.contains("Nat.ble")
-                    && self.env.primitives.contains("Nat.sub") =>
+                if self.env.has_primitive("Nat.ble")
+                    && self.env.has_primitive("Nat.sub") =>
             {
                 self.division_equations(name, xy, x, y, zero)?
             }
-            "Nat.mod" if self.env.primitives.contains("Nat.modCore") => {
+            "Nat.mod" if self.env.has_primitive("Nat.modCore") => {
                 let body = self.rebuild_app(*value, &[sx, y])?;
                 let core = self.named_app("Nat.modCore", &[sx, y])?;
                 let (_, yes) = self.ble_branches(body, y, sx, sx)?;
