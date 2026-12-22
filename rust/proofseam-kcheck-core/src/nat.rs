@@ -267,6 +267,34 @@ impl Nat {
     }
 
     #[must_use]
+    pub fn shl(&self, bits: usize) -> Self {
+        let shift = u32::try_from(bits & 63).unwrap_or(0);
+        let mut out = alloc::vec![0_u64; bits.wrapping_shr(6)];
+        let mut carry = 0_u64;
+        for &limb in self.as_limbs() {
+            let wide = u128::from(limb).wrapping_shl(shift) | u128::from(carry);
+            let (low, high) = split_u128(wide);
+            out.push(low);
+            carry = high;
+        }
+        out.push(carry);
+        Self::from_limbs(out)
+    }
+
+    #[must_use]
+    pub fn shr(&self, bits: usize) -> Self {
+        let shift = u32::try_from(bits & 63).unwrap_or(0);
+        let kept = self.as_limbs().get(bits.wrapping_shr(6)..).unwrap_or(&[]);
+        let mut out = Vec::with_capacity(kept.len());
+        for (idx, &limb) in kept.iter().enumerate() {
+            let next = kept.get(idx.saturating_add(1)).copied().unwrap_or(0);
+            let wide = u128::from(next).wrapping_shl(64) | u128::from(limb);
+            out.push(split_u128(wide.wrapping_shr(shift)).0);
+        }
+        Self::from_limbs(out)
+    }
+
+    #[must_use]
     pub fn div_rem_u64(&self, divisor: u64) -> (Self, u64) {
         if divisor == 0 {
             return (Self::ZERO, 0);

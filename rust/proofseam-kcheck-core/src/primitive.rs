@@ -20,6 +20,9 @@ impl TypeChecker<'_> {
             "Nat.div",
             "Nat.modCore",
             "Nat.mod",
+            "Nat.shiftLeft",
+            "Nat.shiftRight",
+            "Nat.pow",
         ]
         .into_iter()
         .find(|s| *s == header.name) else {
@@ -77,6 +80,9 @@ impl TypeChecker<'_> {
                 };
                 self.equation(*value, x, zero, base)? && self.equation(*value, x, sy, step)?
             }
+            "Nat.shiftLeft" | "Nat.shiftRight" | "Nat.pow" => {
+                self.scaling_equations(name, *value, x, y)?
+            }
             "Nat.beq" | "Nat.ble" => {
                 let t = self.mk_const_expr("Bool.true", &[])?;
                 let f = self.mk_const_expr("Bool.false", &[])?;
@@ -118,6 +124,37 @@ impl TypeChecker<'_> {
         let a = self.infer_type(lhs)?;
         let b = self.infer_type(rhs)?;
         Ok(self.is_def_eq(a, nat)? && self.is_def_eq(b, nat)? && self.is_def_eq(lhs, rhs)?)
+    }
+
+    fn scaling_equations(
+        &mut self,
+        name: &str,
+        value: ExprId,
+        x: ExprId,
+        y: ExprId,
+    ) -> Result<bool> {
+        let operation = if name == "Nat.shiftRight" {
+            "Nat.div"
+        } else {
+            "Nat.mul"
+        };
+        if !self.env.primitives.contains(operation) {
+            return Ok(false);
+        }
+        let zero = self.mk_const_expr("Nat.zero", &[])?;
+        let one = self.named_app("Nat.succ", &[zero])?;
+        let two = self.named_app("Nat.succ", &[one])?;
+        let next = self.named_app("Nat.succ", &[y])?;
+        let previous = self.rebuild_app(value, &[x, y])?;
+        let (base, step) = match name {
+            "Nat.pow" => (one, self.named_app(operation, &[previous, x])?),
+            "Nat.shiftRight" => (x, self.named_app(operation, &[previous, two])?),
+            _ => {
+                let doubled = self.named_app(operation, &[two, x])?;
+                (x, self.rebuild_app(value, &[doubled, y])?)
+            }
+        };
+        Ok(self.equation(value, x, zero, base)? && self.equation(value, x, next, step)?)
     }
 
     fn proof_argument(&mut self, function: ExprId) -> Result<ExprId> {
