@@ -35,6 +35,7 @@ const KERNEL_CLEAN = [
   "proofseam.arith",
   "proofseam.compare",
   "proofseam.ir",
+  "proofseam.kcheck.arena",
   "proofseam.kcheck.defeq",
   "proofseam.kcheck.inductive",
   "proofseam.kcheck.level",

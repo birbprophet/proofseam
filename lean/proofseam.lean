@@ -4,6 +4,7 @@ import proofseam.cligate
 import proofseam.compare
 import proofseam.controlmatrix
 import proofseam.ir
+import proofseam.kcheck.arena
 import proofseam.kcheck.conformance
 import proofseam.kcheck.defeq
 import proofseam.kcheck.inductive
