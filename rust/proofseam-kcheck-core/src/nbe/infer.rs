@@ -134,7 +134,7 @@ impl Core {
             env,
         };
         let level = self.heap.level(probe).max(self.heap.level(ty)).max(above);
-        let local = self.heap.new_local(level, ty)?;
+        let local = self.new_local(level, ty)?;
         self.heap.push(env, Clos::local(local))
     }
 
@@ -381,7 +381,7 @@ impl Core {
             }
             let level = self.heap.level(at).max(self.heap.level(expected));
             let level = level.max(self.heap.level(own));
-            let local = Clos::local(self.heap.new_local(level, own)?);
+            let local = Clos::local(self.new_local(level, own)?);
             let inner = self.bind(at.env, body, local)?;
             at = self.heap.close(body, inner)?;
             let outer = self.bind(env, codomain, local)?;

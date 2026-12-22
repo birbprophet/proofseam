@@ -150,7 +150,7 @@ impl Core {
                 .level(a)
                 .max(self.heap.level(b))
                 .max(self.heap.level(domain));
-            Clos::local(self.heap.new_local(level, domain)?)
+            Clos::local(self.new_local(level, domain)?)
         } else {
             Clos::closed(self.placeholder)
         };
@@ -335,6 +335,19 @@ impl Core {
         Ok((result, self.look(result)?))
     }
 
+    fn unfold_all(&mut self, at: Clos, look: &Look, other: &Look) -> Res<(Clos, Look)> {
+        let fixed = matches!(other.kind, Kind::Constructor(_) | Kind::Inductive(_))
+            || (other.head.as_local().is_none()
+                && matches!(self.node(other.head.term), Node::Nat(_) | Node::Sort(_) | Node::Pi(..)));
+        if fixed {
+            let next = self.whnf(at, Mode::Full)?;
+            if next != at {
+                return Ok((next, self.look(next)?));
+            }
+        }
+        self.unfold(at, look)
+    }
+
     fn projected(&mut self, at: Clos, look: &Look) -> Res<Option<(Clos, Look)>> {
         if look.head.as_local().is_some()
             || !matches!(self.node(look.head.term), Node::Proj { .. })
@@ -372,14 +385,14 @@ impl Core {
                     if let Some(next) = self.projected(b, &right)? {
                         (b, right) = next;
                     } else {
-                        (a, left) = self.unfold(a, &left)?;
+                        (a, left) = self.unfold_all(a, &left, &right)?;
                     }
                 }
                 (None, Some(_)) => {
                     if let Some(next) = self.projected(a, &left)? {
                         (a, left) = next;
                     } else {
-                        (b, right) = self.unfold(b, &right)?;
+                        (b, right) = self.unfold_all(b, &right, &left)?;
                     }
                 }
                 (Some(first), Some(second)) => {
@@ -585,7 +598,7 @@ impl Core {
 
     fn fresh(&mut self, near: &[Clos], ty: Clos) -> Res<Clos> {
         let level = near.iter().map(|&at| self.heap.level(at)).max();
-        let id = self.heap.new_local(level.unwrap_or(0), ty)?;
+        let id = self.new_local(level.unwrap_or(0), ty)?;
         Ok(Clos::local(id))
     }
 

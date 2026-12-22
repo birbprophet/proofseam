@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 
 use super::Fail;
+use crate::level::LevelArena;
 use super::table::{Interner, hash2, index, pair, split};
 use super::term::{Node, TermId, Terms};
 
@@ -34,11 +35,13 @@ impl Clos {
         }
     }
 
-    pub(super) const fn key(self) -> u64 {
+    #[inline]
+    pub(super) fn key(self) -> u64 {
         pair(self.term.0, self.env)
     }
 
-    pub(super) const fn from_key(key: u64) -> Self {
+    #[inline]
+    pub(super) fn from_key(key: u64) -> Self {
         let (term, env) = split(key);
         Self {
             term: TermId(term),
@@ -60,6 +63,7 @@ struct Env {
 pub(super) struct Local {
     pub(super) level: u32,
     pub(super) ty: Clos,
+    pub(super) term: TermId,
 }
 
 #[derive(Clone, Debug)]
@@ -256,7 +260,7 @@ impl Heap {
         self.add_env(hash, NONE, &entry, id, 0)
     }
 
-    pub(super) fn new_local(&mut self, level: u32, ty: Clos) -> Result<u32, Fail> {
+    pub(super) fn new_local(&mut self, arena: &LevelArena, level: u32, ty: Clos) -> Result<u32, Fail> {
         let hash = hash2(ty.key(), pair(1, level));
         let locals = &self.locals;
         if let Some(id) = self.known_locals.find(hash, |id| {
@@ -270,7 +274,14 @@ impl Heap {
             return Err(Fail::Nodes);
         }
         let id = u32::try_from(self.locals.len()).map_err(|_| Fail::Nodes)?;
-        self.locals.push(Local { level, ty });
+        let term = self.terms.make(
+            arena,
+            Node::FVar {
+                id,
+                level: level.wrapping_add(1),
+            },
+        )?;
+        self.locals.push(Local { level, ty, term });
         let locals = &self.locals;
         self.known_locals.add(hash, id, |id| {
             locals

@@ -11,9 +11,8 @@ const SMALL: u32 = 12;
 type Map = BTreeMap<(TermId, u32), TermId>;
 
 impl Core {
-    pub(super) fn local_term(&mut self, id: u32) -> Res<TermId> {
-        let level = self.heap.level(Clos::local(id));
-        self.make(Node::FVar { id, level })
+    pub(super) fn local_term(&self, id: u32) -> Res<TermId> {
+        Ok(self.heap.local(id).ok_or(Fail::Invalid)?.term)
     }
 
     pub(super) fn quote(&mut self, at: Clos) -> Res<TermId> {
@@ -27,7 +26,12 @@ impl Core {
         if at.env == 0 || at.as_local().is_some() {
             return Ok(at);
         }
+        let key = at.key();
+        if let Some(known) = self.caches.quote.get(key, 0) {
+            return self.heap.close(TermId(known), 0);
+        }
         let term = self.quote(at)?;
+        self.caches.quote.set(key, 0, term.0);
         self.heap.close(term, 0)
     }
 
@@ -51,6 +55,9 @@ impl Core {
             let entry = self.heap.lookup(env, outer)?;
             if entry.env == 0 && entry.term.is_base() {
                 return Ok(entry.term);
+            }
+            if let Some(id) = entry.as_local() {
+                return self.local_term(id);
             }
             return self.quote(entry);
         }
@@ -102,7 +109,7 @@ impl Core {
                     .heap
                     .level(Clos { term, env })
                     .max(self.heap.level(domain));
-                let id = self.heap.new_local(level, domain)?;
+                let id = self.new_local(level, domain)?;
                 let inner = self.bind(env, body, Clos::local(id))?;
                 let inner = self.heap.close(body, inner)?;
                 let inner = self.quote(inner)?;
@@ -228,7 +235,7 @@ impl Core {
     pub(super) fn var(&mut self, ty: TermId) -> Res<TermId> {
         let ty = self.open_term(ty)?;
         let level = self.heap.level(ty).max(self.fresh_level);
-        let id = self.heap.new_local(level, ty)?;
+        let id = self.new_local(level, ty)?;
         self.fresh_level = level.checked_add(1).ok_or(Fail::Nodes)?;
         self.local_term(id)
     }

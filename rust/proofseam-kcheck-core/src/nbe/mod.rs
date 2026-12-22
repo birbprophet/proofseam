@@ -459,6 +459,10 @@ impl Core {
         self.heap.terms.make(&self.levels, node)
     }
 
+    fn new_local(&mut self, level: u32, ty: Clos) -> Res<u32> {
+        self.heap.new_local(&self.levels, level, ty)
+    }
+
     fn reset(&mut self) {
         self.caches.clear();
         self.spare.clear();

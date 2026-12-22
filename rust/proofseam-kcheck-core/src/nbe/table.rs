@@ -10,28 +10,28 @@ pub(super) fn index(value: u32) -> usize {
     usize::try_from(value).unwrap_or(usize::MAX)
 }
 
-pub(super) const fn pair(high: u32, low: u32) -> u64 {
-    let [a, b, c, d] = high.to_le_bytes();
-    let [e, f, g, h] = low.to_le_bytes();
-    u64::from_le_bytes([e, f, g, h, a, b, c, d])
+#[inline]
+pub(super) fn pair(high: u32, low: u32) -> u64 {
+    u64::from(high).wrapping_shl(32) | u64::from(low)
 }
 
-pub(super) const fn split(key: u64) -> (u32, u32) {
-    let [e, f, g, h, a, b, c, d] = key.to_le_bytes();
-    (
-        u32::from_le_bytes([a, b, c, d]),
-        u32::from_le_bytes([e, f, g, h]),
-    )
+#[inline]
+pub(super) fn split(key: u64) -> (u32, u32) {
+    let low = u32::try_from(key & u64::from(u32::MAX)).unwrap_or(0);
+    let high = u32::try_from(key.wrapping_shr(32)).unwrap_or(0);
+    (high, low)
 }
 
-pub(super) const fn hash1(key: u64) -> u32 {
+#[inline]
+pub(super) fn hash1(key: u64) -> u32 {
     let mixed = (key ^ key.wrapping_shr(32)).wrapping_mul(MULTIPLIER);
     split(mixed ^ mixed.wrapping_shr(29)).0
 }
 
-pub(super) const fn hash2(first: u64, second: u64) -> u32 {
+#[inline]
+pub(super) fn hash2(first: u64, second: u64) -> u32 {
     let mixed = first.wrapping_mul(MULTIPLIER).rotate_left(23) ^ second;
-    hash1(mixed.wrapping_mul(SECOND))
+    split(mixed.wrapping_mul(SECOND)).0
 }
 
 #[derive(Clone, Debug, Default)]
@@ -76,6 +76,7 @@ impl Interner {
         self.len = self.len.wrapping_add(1);
     }
 
+    #[inline]
     fn place(&mut self, hash: u32, value: u32) {
         let mask = self.slots.len().wrapping_sub(1);
         let mut at = index(hash) & mask;

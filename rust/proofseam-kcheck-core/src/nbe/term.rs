@@ -133,7 +133,7 @@ pub struct Terms {
     max_nodes: usize,
 }
 
-const fn hash_node(node: Node) -> u32 {
+fn hash_node(node: Node) -> u32 {
     let (tag, a, b, c) = match node {
         Node::BVar(i) => (0, i, 0, 0),
         Node::FVar { id, .. } => (1, id, 0, 0),

@@ -35,7 +35,7 @@ pub(super) fn check_params(header: &Header) -> Res<()> {
     Ok(())
 }
 
-const fn rank(hint: ReducibilityHint) -> u64 {
+fn rank(hint: ReducibilityHint) -> u64 {
     match hint {
         ReducibilityHint::Opaque => 0,
         ReducibilityHint::Regular(height) => super::table::pair(1, height),
