@@ -1685,7 +1685,7 @@ fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity() -> Re
 }
 
 #[test]
-fn rejects_predicative_families_nested_in_impredicative_ones() -> Result<(), String> {
+fn rejects_families_declared_predicative_around_impredicative_ones() -> Result<(), String> {
     reject(
         FORGED_NESTED_IMPREDICATIVE_320,
         "incorrect nested impredicativity flag",
