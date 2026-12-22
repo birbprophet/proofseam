@@ -5,9 +5,11 @@ import proofseam.compare
 import proofseam.controlmatrix
 import proofseam.ir
 import proofseam.kcheck.conformance
+import proofseam.kcheck.defeq
 import proofseam.kcheck.inductive
 import proofseam.kcheck.level
 import proofseam.kcheck.policy
+import proofseam.kcheck.subst
 import proofseam.merkle
 import proofseam.quorum
 import proofseam.quorumkcheck

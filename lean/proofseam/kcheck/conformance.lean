@@ -173,6 +173,215 @@ theorem canEliminate_sound {α : Type} (indices : Nat → α) (ctors : List (Lis
     (h : canEliminate ctors = true) : Subsingleton (Alternatives indices ctors) :=
   largeElimination_sound indices h
 
+def hintOrderCheck (a b c : ReducibilityHint) : Bool :=
+  !ReducibilityHint.gt a a &&
+  (!ReducibilityHint.gt a b || !ReducibilityHint.gt b a) &&
+  (!(ReducibilityHint.gt a b && ReducibilityHint.gt b c) || ReducibilityHint.gt a c) &&
+  (ReducibilityHint.gt a b || ReducibilityHint.gt b a || decide (a = b)) &&
+  decide (ReducibilityHint.gt a b =
+    decide (b.rank.1 < a.rank.1 ∨ (a.rank.1 = b.rank.1 ∧ b.rank.2 < a.rank.2)))
+
+theorem hint_gt_trichotomy (a b : ReducibilityHint) :
+    ReducibilityHint.gt a b = true ∨ ReducibilityHint.gt b a = true ∨ a = b := by
+  cases a with
+  | irreducible =>
+    cases b with
+    | irreducible => exact Or.inr (Or.inr rfl)
+    | regular h => exact Or.inr (Or.inl (ReducibilityHint.regular_beats_irreducible h))
+    | abbrevHint => exact Or.inr (Or.inl ReducibilityHint.abbrev_beats_irreducible)
+  | regular h1 =>
+    cases b with
+    | irreducible => exact Or.inl (ReducibilityHint.regular_beats_irreducible h1)
+    | regular h2 =>
+      by_cases hlt : h2 < h1
+      · exact Or.inl (by rw [ReducibilityHint.regular_height_order]; exact decide_eq_true hlt)
+      · by_cases hgt : h1 < h2
+        · exact Or.inr (Or.inl (by rw [ReducibilityHint.regular_height_order]; exact decide_eq_true hgt))
+        · have heq : h1 = h2 := by omega
+          exact Or.inr (Or.inr (congrArg ReducibilityHint.regular heq))
+    | abbrevHint => exact Or.inr (Or.inl (ReducibilityHint.abbrev_beats_regular h1))
+  | abbrevHint =>
+    cases b with
+    | irreducible => exact Or.inl ReducibilityHint.abbrev_beats_irreducible
+    | regular h => exact Or.inl (ReducibilityHint.abbrev_beats_regular h)
+    | abbrevHint => exact Or.inr (Or.inr rfl)
+
+theorem hintOrderCheck_true (a b c : ReducibilityHint) : hintOrderCheck a b c = true := by
+  unfold hintOrderCheck
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true']
+  refine ⟨⟨⟨⟨ReducibilityHint.gt_irrefl a, ?_⟩, ?_⟩, ?_⟩, decide_eq_true rfl⟩
+  · cases hab : ReducibilityHint.gt a b
+    · exact Or.inl rfl
+    · exact Or.inr (ReducibilityHint.gt_asymm a b hab)
+  · cases hab : ReducibilityHint.gt a b
+    · exact Or.inl rfl
+    · cases hbc : ReducibilityHint.gt b c
+      · exact Or.inl rfl
+      · exact Or.inr (ReducibilityHint.gt_trans a b c hab hbc)
+  · rcases hint_gt_trichotomy a b with h | h | h
+    · exact Or.inl (Or.inl h)
+    · exact Or.inl (Or.inr h)
+    · exact Or.inr (decide_eq_true h)
+
+def natDivModCheck (a b : Nat) : Bool :=
+  decide (b * natKernelDiv a b + natKernelMod a b = a) &&
+  (decide (b ≠ 0) || decide (natKernelDiv a b = 0 ∧ natKernelMod a b = a)) &&
+  (decide (b = 0) || decide (natKernelMod a b < b))
+
+theorem natDivModCheck_true (a b : Nat) : natDivModCheck a b = true := by
+  unfold natDivModCheck
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq]
+  refine ⟨⟨natKernelDiv_mod_identity a b, ?_⟩, ?_⟩
+  · by_cases hb : b = 0
+    · subst hb
+      exact Or.inr ⟨natKernelDiv_zero a, natKernelMod_zero a⟩
+    · exact Or.inl hb
+  · by_cases hb : b = 0
+    · exact Or.inl hb
+    · refine Or.inr ?_
+      simp only [natKernelMod, hb, ↓reduceIte]
+      exact Nat.mod_lt a (Nat.pos_of_ne_zero hb)
+
+def isMData : Expr → Bool
+  | .mdata _ => true
+  | _ => false
+
+theorem stripMData_not_mdata (e : Expr) : isMData (Expr.stripMData e) = false := by
+  induction e with
+  | mdata _ ih => exact ih
+  | _ => rfl
+
+theorem liftLooseBVars_add (e : Expr) (c a b : Nat) :
+    Expr.liftLooseBVars c b (Expr.liftLooseBVars c a e) = Expr.liftLooseBVars c (a + b) e := by
+  induction e generalizing c with
+  | bvar idx =>
+    by_cases hle : c ≤ idx
+    · have hle' : c ≤ idx + a := Nat.le_trans hle (Nat.le_add_right idx a)
+      simp only [Expr.liftLooseBVars, hle, hle', ↓reduceIte, Nat.add_assoc]
+    · simp only [Expr.liftLooseBVars, hle, ↓reduceIte]
+  | fvar _ => rfl
+  | sort _ => rfl
+  | app _ _ ihf iha => simp only [Expr.liftLooseBVars, ihf c, iha c]
+  | lam _ _ iht ihb => simp only [Expr.liftLooseBVars, iht c, ihb (c + 1)]
+  | forallE _ _ iht ihb => simp only [Expr.liftLooseBVars, iht c, ihb (c + 1)]
+  | letE _ _ _ iht ihv ihb => simp only [Expr.liftLooseBVars, iht c, ihv c, ihb (c + 1)]
+  | mdata _ ih => simp only [Expr.liftLooseBVars, ih c]
+
+theorem liftLooseBVars_stripMData (e : Expr) (c a : Nat) :
+    Expr.stripMData (Expr.liftLooseBVars c a e) = Expr.liftLooseBVars c a (Expr.stripMData e) := by
+  induction e with
+  | bvar _ =>
+    simp only [Expr.liftLooseBVars, Expr.stripMData]
+    split <;> rfl
+  | mdata _ ih => exact ih
+  | _ => rfl
+
+theorem instantiateAt_stripMData_of_clean (e v : Expr) (offset : Nat) (hv : isMData v = false) :
+    Expr.stripMData (Expr.instantiateAt offset v e) =
+    Expr.instantiateAt offset v (Expr.stripMData e) := by
+  induction e with
+  | bvar _ =>
+    simp only [Expr.instantiateAt, Expr.stripMData]
+    split
+    · rfl
+    · split
+      · cases v with
+        | bvar _ =>
+          simp only [Expr.liftLooseBVars]
+          split <;> rfl
+        | mdata _ => exact Bool.noConfusion hv
+        | _ => rfl
+      · rfl
+  | mdata _ ih => exact ih
+  | _ => rfl
+
+theorem stripMData_instantiateAt (e v : Expr) (offset : Nat) :
+    Expr.stripMData (Expr.instantiateAt offset v e) =
+    Expr.stripMData (Expr.instantiateAt offset v (Expr.stripMData e)) := by
+  induction e with
+  | mdata _ ih => exact ih
+  | _ => rfl
+
+theorem abstractAt_stripMData (e : Expr) (offset fv : Nat) :
+    Expr.stripMData (Expr.abstractAt offset fv e) = Expr.abstractAt offset fv (Expr.stripMData e) := by
+  induction e with
+  | bvar _ =>
+    simp only [Expr.abstractAt, Expr.stripMData]
+    split <;> rfl
+  | fvar _ =>
+    simp only [Expr.abstractAt, Expr.stripMData]
+    split <;> rfl
+  | mdata _ ih => exact ih
+  | _ => rfl
+
+def substCheck (e v : Expr) (c a b offset fv : Nat) : Bool :=
+  decide (Expr.liftLooseBVars c 0 e = e) &&
+  decide (Expr.liftLooseBVars c b (Expr.liftLooseBVars c a e) = Expr.liftLooseBVars c (a + b) e) &&
+  (e.hasLooseBVarGe c || decide (Expr.liftLooseBVars c a e = e)) &&
+  (e.hasLooseBVarGe offset || decide (Expr.instantiateAt offset v e = e)) &&
+  (e.hasFVar || e.hasLooseBVarGe offset || decide (Expr.abstractAt offset fv e = e)) &&
+  decide (Expr.instantiateAt offset (.fvar fv) (Expr.abstractAt offset fv e) = e) &&
+  decide (Expr.stripMData (Expr.stripMData e) = Expr.stripMData e) &&
+  !isMData (Expr.stripMData e) &&
+  decide (Expr.stripMData (Expr.liftLooseBVars c a e) = Expr.liftLooseBVars c a (Expr.stripMData e)) &&
+  decide (Expr.stripMData (Expr.instantiateAt offset v e) =
+    Expr.stripMData (Expr.instantiateAt offset v (Expr.stripMData e))) &&
+  (isMData v || decide (Expr.stripMData (Expr.instantiateAt offset v e) =
+    Expr.instantiateAt offset v (Expr.stripMData e))) &&
+  decide (Expr.stripMData (Expr.abstractAt offset fv e) = Expr.abstractAt offset fv (Expr.stripMData e))
+
+theorem substCheck_true (e v : Expr) (c a b offset fv : Nat) :
+    substCheck e v c a b offset fv = true := by
+  unfold substCheck
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq]
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨Expr.liftLooseBVars_zero e c, liftLooseBVars_add e c a b⟩, ?_⟩, ?_⟩, ?_⟩,
+    Expr.instantiateAt_abstractAt e offset fv⟩, Expr.stripMData_idempotent e⟩,
+    stripMData_not_mdata e⟩, liftLooseBVars_stripMData e c a⟩,
+    stripMData_instantiateAt e v offset⟩, ?_⟩, abstractAt_stripMData e offset fv⟩
+  · cases h : e.hasLooseBVarGe c
+    · exact Or.inr (Expr.liftLooseBVars_closed e c a h)
+    · exact Or.inl rfl
+  · cases h : e.hasLooseBVarGe offset
+    · exact Or.inr (Expr.instantiateAt_closed e v offset h)
+    · exact Or.inl rfl
+  · cases hf : e.hasFVar
+    · cases hb : e.hasLooseBVarGe offset
+      · exact Or.inr (Expr.abstractAt_no_fvar_closed e offset fv hf hb)
+      · exact Or.inl (Or.inr rfl)
+    · exact Or.inl (Or.inl rfl)
+  · cases hv : isMData v
+    · exact Or.inr (instantiateAt_stripMData_of_clean e v offset hv)
+    · exact Or.inl rfl
+
+def defeqHintFixtures : Bool :=
+  let hints : List ReducibilityHint :=
+    [.irreducible, .regular 0, .regular 1, .regular 4, .abbrevHint]
+  hints.all fun a => hints.all fun b => hints.all fun c => hintOrderCheck a b c
+
+theorem defeqHintFixtures_true : defeqHintFixtures = true := by
+  decide
+
+def defeqArithmeticFixtures : Bool :=
+  let pairs : List (Nat × Nat) :=
+    [(0, 0), (7, 0), (0, 5), (3, 5), (17, 5), (25, 5), (1024, 37)]
+  pairs.all fun (a, b) => natDivModCheck a b
+
+theorem defeqArithmeticFixtures_true : defeqArithmeticFixtures = true := by
+  decide
+
+def substFixtures : Bool :=
+  let ty := Expr.sort .zero
+  let val := Expr.app (.bvar 0) (.fvar 9)
+  let terms : List Expr := [
+    .mdata (.mdata (.bvar 0)),
+    .lam ty (.app (.bvar 0) (.bvar 1)),
+    .forallE ty (.mdata (.app (.bvar 0) (.fvar 2))),
+    .letE ty (.fvar 2) (.lam ty (.mdata (.app (.bvar 0) (.bvar 2))))]
+  terms.all fun e => substCheck e val 0 2 3 0 2
+
+theorem substFixtures_true : substFixtures = true := by
+  decide
+
 private def row (domain : String) (verdict : Bool) (tokens : List String) : String :=
   "[" ++ domain.quote ++ "," ++ toString verdict ++ "," ++ (String.intercalate " " tokens).quote ++ "]"
 
