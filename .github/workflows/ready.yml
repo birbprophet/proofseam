@@ -57,7 +57,6 @@ jobs:
             }
           - {
               id: core-mbt,
-              lean: true,
               test_args: "--project integration-witness --project integration-verifier --maxWorkers=2",
             }
     env:
@@ -110,8 +109,7 @@ jobs:
           const event = process.env.EVENT_NAME ?? "", base = process.env.BASE ?? "", target = process.env.TARGET_SHARD ?? ""; if (!ALL.includes(target)) throw 0; const canDiff = (event === "pull_request" || event === "push") && /^[0-9a-f]{40,64}$/iu.test(base) && !/^0+$/u.test(base);
           const git = (args, trim = true) => { const out = execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); return trim ? out.trim() : out; };
           let ids = ALL; if (canDiff) try {
-            const mb = git(["merge-base", base, "HEAD"]);
-            const sidecars = git(["ls-tree", "-r", "-z", "--name-only", "HEAD"], false).split("\0").some((f) => f.toLowerCase().endsWith(".spec.json"));
+            const mb = git(["merge-base", base, "HEAD"]); const sidecars = git(["ls-tree", "-r", "-z", "--name-only", "HEAD"], false).split("\0").some((f) => f.toLowerCase().endsWith(".spec.json"));
             if (mb.length > 0 && (event !== "push" || mb.toLowerCase() === base.toLowerCase()) && !sidecars) ids = select(git(["diff", "--name-only", "--no-renames", "-z", mb, "HEAD"], false).split("\0").filter((f) => f.length > 0), triggers());
           } catch { ids = ALL; }
           const payload = `selected=${ids.includes(target) ? "true" : "false"}\n`, out = process.env.GITHUB_OUTPUT;
@@ -160,7 +158,7 @@ jobs:
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Install pinned Lean and minimal Rust toolchains
-        if: steps.select.outputs.selected == 'true' && (matrix.shard.lean == true || matrix.shard.id == 'formal')
+        if: steps.select.outputs.selected == 'true' && (matrix.shard.lean == true || matrix.shard.id == 'formal' || matrix.shard.id == 'core-mbt')
         env:
           NEEDS_RUST: ${{ matrix.shard.id == 'lean' || matrix.shard.id == 'formal' }}
         run: |
@@ -246,7 +244,7 @@ jobs:
           fi
           echo "$cargo_bin" >> "$GITHUB_PATH"
       - name: Prebuild Lean workspace
-        if: steps.select.outputs.selected == 'true' && matrix.shard.lean == true
+        if: steps.select.outputs.selected == 'true' && matrix.shard.id == 'lean'
         working-directory: lean
         env:
           LEAN_NUM_THREADS: "4"
@@ -300,9 +298,9 @@ jobs:
           vp run rust:test
       - name: Self-check ledger
         if: steps.select.outputs.selected == 'true' && matrix.shard.id == 'core-mbt'
-        run: vp run dogfood
+        run: vp run dogfood & pid=$!; status=0; VITEST_FS_MODULE_CACHE_PATH="${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-core-mbt" vp test run --project integration-witness --project integration-verifier --maxWorkers=2 --reporter=default --reporter=github-actions || status=$?; wait "$pid" || status=$?; exit "$status"
       - name: Run shard tests
-        if: steps.select.outputs.selected == 'true' && matrix.shard.test_args
+        if: steps.select.outputs.selected == 'true' && matrix.shard.test_args && matrix.shard.id != 'core-mbt'
         env:
           VITEST_FS_MODULE_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard.id }}
         run: vp test run ${{ matrix.shard.test_args }} --reporter=default --reporter=github-actions
