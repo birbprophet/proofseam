@@ -568,7 +568,7 @@ impl Family {
             !large || (!impredicative && (tc.levels.is_nonzero(self.level) || eliminates)),
             "incorrect large-elimination flag",
         )?;
-        self.check_v320_nested_members(tc, block.types.len(), *impredicative)?;
+        self.check_v320_nested_members(tc, block.types.len(), *impredicative, *large)?;
         Ok(FamilyDerived {
             v320: true,
             large: *large,
@@ -598,6 +598,7 @@ impl Family {
         tc: &TypeChecker<'_>,
         root_len: usize,
         impredicative: bool,
+        large: bool,
     ) -> Result<()> {
         for member in self.members.iter().skip(root_len) {
             let Some(Declaration::Inductive {
@@ -606,6 +607,7 @@ impl Family {
                         is_impredicative: nested_impredicative,
                         is_k: nested_k,
                         has_projections: nested_projections,
+                        has_large_elim: nested_large,
                         ..
                     },
                 ..
@@ -616,6 +618,10 @@ impl Family {
             require(
                 impredicative || !*nested_impredicative,
                 "incorrect nested impredicativity flag",
+            )?;
+            require(
+                !large || *nested_large,
+                "incorrect nested large-elimination flag",
             )?;
             require(!*nested_k, "incorrect nested K-like flag")?;
             require(
