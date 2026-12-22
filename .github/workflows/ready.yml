@@ -224,25 +224,38 @@ jobs:
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
             echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
           fi
-      - name: Lint, guard, packages, and Rust checks
+      - name: Start lint, guard, and packages checks
         env:
           RUN_PACKAGES: ${{ needs.select.outputs.packages == 'true' }}
-          RUN_RUST: ${{ needs.select.outputs.rust == 'true' }}
           PACKAGES_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-packages
         run: |
           set -euo pipefail
-          status=0
-          pids=()
-          if [ "$RUN_RUST" = "true" ]; then
-            (vp run rust:check && vp run rust:test) &
-            pids+=($!)
-          fi
-          (vp exec toolchain lint && vp run semguard:check && vp exec toolchain guard && { [ "$RUN_PACKAGES" != "true" ] || VITEST_FS_MODULE_CACHE_PATH="$PACKAGES_CACHE_PATH" vp test run --project packages --project integration-realize --project integration-cli --reporter=default --reporter=github-actions; }) &
-          pids+=($!)
-          for pid in "${pids[@]}"; do
-            wait "$pid" || status=$?
-          done
-          exit "$status"
+          dir="$(mktemp -d "$RUNNER_TEMP/staticchecks.XXXXXX")"
+          echo "STATIC_DIR=$dir" >> "$GITHUB_ENV"
+          (
+            set -euo pipefail
+            vp exec toolchain lint
+            vp run semguard:check
+            vp exec toolchain guard
+            if [ "$RUN_PACKAGES" = "true" ]; then
+              VITEST_FS_MODULE_CACHE_PATH="$PACKAGES_CACHE_PATH" vp test run --project packages --project integration-realize --project integration-cli --reporter=default --reporter=github-actions
+            fi
+            touch "$dir/ok"
+          ) > "$dir/log" 2>&1 < /dev/null &
+          echo "$!" > "$dir/pid"
+      - name: Check Rust
+        if: needs.select.outputs.rust == 'true'
+        run: |
+          set -euo pipefail
+          vp run rust:check
+          vp run rust:test
+      - name: Finish lint, guard, and packages checks
+        if: always() && env.STATIC_DIR != ''
+        run: |
+          set -euo pipefail
+          tail --pid="$(cat "$STATIC_DIR/pid")" -f /dev/null
+          cat "$STATIC_DIR/log"
+          test -f "$STATIC_DIR/ok"
   shards:
     name: shard (${{ matrix.shard.id }})
     needs: [select]
