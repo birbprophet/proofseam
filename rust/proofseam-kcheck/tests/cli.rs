@@ -30,7 +30,7 @@ fn meta_line(format_version: &str) -> String {
 }
 
 fn valid_stream(format_version: &str) -> String {
-    [
+    let mut lines = [
         meta_line(format_version),
         String::from("{\"in\":1,\"str\":{\"pre\":0,\"str\":\"identity\"}}"),
         String::from("{\"in\":2,\"str\":{\"pre\":0,\"str\":\"u\"}}"),
@@ -87,9 +87,15 @@ fn valid_stream(format_version: &str) -> String {
         String::from(r#"{"ie":19,"app":{"fn":3,"arg":17}}"#),
         String::from(r#"{"ie":20,"bvar":2}"#),
         String::from(r#"{"ie":21,"app":{"fn":20,"arg":3}}"#),
-        String::from(r#"{"ie":22,"forallE":{"name":0,"type":16,"body":21,"binderInfo":"default"}}"#),
-        String::from(r#"{"ie":23,"forallE":{"name":0,"type":19,"body":22,"binderInfo":"default"}}"#),
-        String::from(r#"{"ie":24,"forallE":{"name":0,"type":18,"body":23,"binderInfo":"default"}}"#),
+        String::from(
+            r#"{"ie":22,"forallE":{"name":0,"type":16,"body":21,"binderInfo":"default"}}"#,
+        ),
+        String::from(
+            r#"{"ie":23,"forallE":{"name":0,"type":19,"body":22,"binderInfo":"default"}}"#,
+        ),
+        String::from(
+            r#"{"ie":24,"forallE":{"name":0,"type":18,"body":23,"binderInfo":"default"}}"#,
+        ),
         String::from(r#"{"ie":25,"lam":{"name":0,"type":19,"body":3,"binderInfo":"default"}}"#),
         String::from(r#"{"ie":26,"lam":{"name":0,"type":18,"body":25,"binderInfo":"default"}}"#),
         String::from("{\"axiom\":{\"name\":1,\"levelParams\":[],\"type\":9,\"isUnsafe\":false}}"),
@@ -106,40 +112,43 @@ fn valid_stream(format_version: &str) -> String {
         String::from(
             "{\"inductive\":{\"types\":[{\"name\":7,\"levelParams\":[],\"type\":2,\"isUnsafe\":false,\"numParams\":0,\"numIndices\":0,\"numNested\":0,\"all\":[7],\"ctors\":[8],\"isRec\":false,\"isReflexive\":false}],\"ctors\":[{\"name\":8,\"levelParams\":[],\"type\":16,\"isUnsafe\":false,\"induct\":7,\"cidx\":0,\"numParams\":0,\"numFields\":0}],\"recs\":[{\"name\":9,\"levelParams\":[2],\"type\":24,\"isUnsafe\":false,\"all\":[7],\"numParams\":0,\"numIndices\":0,\"numMotives\":1,\"numMinors\":1,\"k\":false,\"rules\":[{\"ctor\":8,\"nfields\":0,\"rhs\":26}]}]}}",
         ),
-    ]
-    .join("\n")
+    ];
+    if format_version == "3.2.0" {
+        let old = r#""isRec":false,"isReflexive":false"#;
+        let new = r#""isRec":false,"isImpredicative":false,"isK":false,"hasProjections":true,"hasEta":true,"hasLargeElim":true"#;
+        if let Some(last) = lines.last_mut() {
+            *last = last.replacen(old, new, 1);
+        }
+    }
+    lines.join("\n")
 }
 
 #[test]
-fn accepts_valid_310_and_rejects_320_streams_from_stdin() -> Result<(), String> {
-    for parse_only in [false, true] {
-        let mut args = vec!["--allow-axiom", "identity", "-"];
-        if parse_only {
-            args.push("--parse-only");
+fn accepts_valid_310_and_320_streams_from_stdin() -> Result<(), String> {
+    for format in ["3.1.0", "3.2.0"] {
+        for parse_only in [false, true] {
+            let mut args = vec!["--allow-axiom", "identity", "-"];
+            if parse_only {
+                args.push("--parse-only");
+            }
+            let out = run_cli(&args, &valid_stream(format))?;
+            assert!(
+                out.status.success(),
+                "stderr: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(stdout.contains(&format!("format={format}")));
+            assert!(stdout.contains("decls=8"));
+            assert!(stdout.contains("axioms=1"));
+            assert!(stdout.contains("defs=1"));
+            assert!(stdout.contains("thms=1"));
+            assert!(stdout.contains("opaques=1"));
+            assert!(stdout.contains("quots=1"));
+            assert!(stdout.contains("inductives=1"));
+            assert!(stdout.contains("ctors=1"));
+            assert!(stdout.contains("recs=1"));
         }
-        let unsupported = run_cli(&args, &valid_stream("3.2.0"))?;
-        assert_eq!(unsupported.status.code(), Some(1));
-        assert!(
-            String::from_utf8_lossy(&unsupported.stderr)
-                .contains("unsupported format version: 3.2.0")
-        );
-        let out = run_cli(&args, &valid_stream("3.1.0"))?;
-        assert!(
-            out.status.success(),
-            "stderr: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(stdout.contains("format=3.1.0"));
-        assert!(stdout.contains("decls=8"));
-        assert!(stdout.contains("axioms=1"));
-        assert!(stdout.contains("defs=1"));
-        assert!(stdout.contains("thms=1"));
-        assert!(stdout.contains("opaques=1"));
-        assert!(stdout.contains("quots=1"));
-        assert!(stdout.contains("inductives=1"));
-        assert!(stdout.contains("ctors=1"));
-        assert!(stdout.contains("recs=1"));
     }
     Ok(())
 }
@@ -223,10 +232,12 @@ fn rejects_duplicate_and_open_expr_and_bad_format() -> Result<(), String> {
     assert_eq!(open.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&open.stderr).contains("loose bound variables"));
 
-    let bad_ver_stream = format!("{}\n", meta_line("3.0.0"));
-    let bad = run_cli(&["-"], &bad_ver_stream)?;
-    assert_eq!(bad.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&bad.stderr).contains("unsupported format version"));
+    for version in ["3.0.0", "3.2", "3.2.0.0", "3.1.1", "3.2.1"] {
+        let bad_ver_stream = format!("{}\n", meta_line(version));
+        let bad = run_cli(&["-"], &bad_ver_stream)?;
+        assert_eq!(bad.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&bad.stderr).contains("unsupported format version"));
+    }
     Ok(())
 }
 
@@ -367,6 +378,10 @@ fn reads_from_file_path() -> Result<(), String> {
 }
 
 const FAMILIES: &str = include_str!("families.ndjson");
+const FLAGS_320: &str = include_str!("flags320.ndjson");
+const NESTED_320: &str = include_str!("nested320.ndjson");
+const FORGED_NESTED_320: &str = include_str!("forged-nested320.ndjson");
+const FORGED_ERASED_NESTED_320: &str = include_str!("forged-erased-nested320.ndjson");
 const ANNOTATIONS: &str = include_str!("annotations.ndjson");
 const FORGED: &str = include_str!("forged.ndjson");
 const STANDARD_AXIOMS: [&str; 7] = [
@@ -535,29 +550,31 @@ fn rejects_nested_capture_and_negative_container_arguments() -> Result<(), Strin
 
 #[test]
 fn rejects_negative_bad_and_oversized_fields() -> Result<(), String> {
-    let input = valid_stream("3.1.0").replace("MyInd", "Bad");
-    let (prefix, block) = input
-        .split_once(r#"{"inductive":"#)
-        .ok_or("missing inductive")?;
-    let block = block
-        .replace(r#""type":16,"isUnsafe""#, r#""type":29,"isUnsafe""#)
-        .replace(r#""numFields":0"#, r#""numFields":1"#);
-    let prefix = prefix
-        .lines()
-        .filter(|s| !s.starts_with(r#"{"axiom":"#))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let bad = r#"{"ie":27,"forallE":{"name":0,"type":0,"body":3,"binderInfo":"default"}}
+    for version in ["3.1.0", "3.2.0"] {
+        let input = valid_stream(version).replace("MyInd", "Bad");
+        let (prefix, block) = input
+            .split_once(r#"{"inductive":"#)
+            .ok_or("missing inductive")?;
+        let block = block
+            .replace(r#""type":16,"isUnsafe""#, r#""type":29,"isUnsafe""#)
+            .replace(r#""numFields":0"#, r#""numFields":1"#);
+        let prefix = prefix
+            .lines()
+            .filter(|s| !s.starts_with(r#"{"axiom":"#))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let bad = r#"{"ie":27,"forallE":{"name":0,"type":0,"body":3,"binderInfo":"default"}}
 {"ie":28,"forallE":{"name":0,"type":16,"body":27,"binderInfo":"default"}}
 {"ie":29,"forallE":{"name":0,"type":28,"body":16,"binderInfo":"default"}}"#;
-    let stream = format!("{prefix}\n{bad}\n{{\"inductive\":{block}");
-    reject(&stream, "non-positive occurrence")?;
-    reject(
-        &stream.replace(r#""type":28,"body":16"#, r#""type":2,"body":16"#),
-        "field universe",
-    )
+        let stream = format!("{prefix}\n{bad}\n{{\"inductive\":{block}");
+        reject(&stream, "non-positive occurrence")?;
+        reject(
+            &stream.replace(r#""type":28,"body":16"#, r#""type":2,"body":16"#),
+            "field universe",
+        )?;
+    }
+    Ok(())
 }
-
 #[test]
 fn rejects_unrelated_axiom_using_a_qualified_name_as_one_component() -> Result<(), String> {
     let stream = [
@@ -1488,6 +1505,78 @@ fn rejects_unvalidated_record_fields() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn accepts_real_320_fixture_and_rejects_forged_inductive_flags() -> Result<(), String> {
+    accept(FLAGS_320)?;
+    for (from, to) in [
+        (r#""isRec":true"#, r#""isRec":false"#),
+        (r#""isImpredicative":false"#, r#""isImpredicative":true"#),
+        (r#""isImpredicative":true"#, r#""isImpredicative":false"#),
+        (r#""hasProjections":true"#, r#""hasProjections":false"#),
+        (r#""hasEta":true"#, r#""hasEta":false"#),
+        (r#""hasLargeElim":true"#, r#""hasLargeElim":false"#),
+        (r#""isK":true"#, r#""isK":false"#),
+        (r#""isK":false,"isRec":true"#, r#""isK":true,"isRec":true"#),
+    ] {
+        reject(&FLAGS_320.replacen(from, to, 1), "incorrect")?;
+    }
+    reject(
+        &FLAGS_320.replace(r#""k":true"#, r#""k":false"#),
+        "recursor metadata",
+    )?;
+    reject(
+        &FLAGS_320.replace(r#""isUnsafe":false"#, r#""isUnsafe":true"#),
+        "unsafe",
+    )?;
+    let line = r#""isK":true,"isRec":false,"isUnsafe":false,"levelParams":[],"name":1,"numIndices":0,"numNested":0,"numParams":0,"type":0"#;
+    for unknown in [r#","isReflexive":false"#, r#","isNested":true"#] {
+        let with_unknown = format!("{line}{unknown}");
+        assert!(FLAGS_320.contains(line));
+        reject(
+            &FLAGS_320.replace(line, &with_unknown),
+            "unexpected field in 'inductive.type'",
+        )?;
+    }
+    reject(
+        &FLAGS_320.replace(r#""isK":true,"#, ""),
+        "missing 'isK' field",
+    )?;
+    let nested = FLAGS_320.replacen(
+        r#""name":13,"numIndices":0,"numNested":0"#,
+        r#""name":13,"numIndices":0,"numNested":1"#,
+        1,
+    );
+    reject(&nested, "nested family count mismatch")?;
+    reject(
+        &FAMILIES.replace(
+            r#""isRec":true,"isReflexive":false"#,
+            r#""isRec":true,"isReflexive":true"#,
+        ),
+        "incorrect recursion flags",
+    )
+}
+
+#[test]
+fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity() -> Result<(), String> {
+    accept(NESTED_320)?;
+    reject(FORGED_NESTED_320, "incorrect impredicativity flag")?;
+    reject(
+        &FORGED_NESTED_320.replace(
+            r#""hasEta":false,"hasLargeElim":false,"hasProjections":true,"isImpredicative":false,"isK":false,"isRec":true"#,
+            r#""hasEta":false,"hasLargeElim":false,"hasProjections":false,"isImpredicative":true,"isK":false,"isRec":true"#,
+        ),
+        "incorrect nested projections flag",
+    )?;
+    reject(
+        &NESTED_320.replace(
+            r#""hasEta":false,"hasLargeElim":false,"hasProjections":false,"isImpredicative":true,"isK":false,"isRec":true"#,
+            r#""hasEta":false,"hasLargeElim":false,"hasProjections":false,"isImpredicative":false,"isK":false,"isRec":true"#,
+        ),
+        "incorrect impredicativity flag",
+    )?;
+    reject(FORGED_ERASED_NESTED_320, "unexpected nested inductive")
 }
 
 fn nested_applications(count: u32) -> String {

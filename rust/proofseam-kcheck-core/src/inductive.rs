@@ -5,7 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::check::{KernelError, TypeChecker, isolated};
-use crate::env::{Declaration, DeclarationHeader, Environment, RecursorRule};
+use crate::env::{Declaration, DeclarationHeader, Environment, InductiveFlags, RecursorRule};
 use crate::expr::{BinderInfo, Expr, ExprArena, ExprId};
 use crate::level::{LevelArena, LevelId, NameId, NameTable};
 use crate::subst::{abstract_fvars, instantiate_level_params, instantiate1};
@@ -54,12 +54,12 @@ fn check_family(
 ) -> Result<Option<&'static str>> {
     let block = Block::read(tc, declarations)?;
     let mut family = block.open(tc)?;
-    family.check_constructors(tc, &block)?;
+    let flags = family.check_constructors(tc, &block)?;
     let rec = block
         .recs
         .first()
         .ok_or(InvalidInductive("missing recursors"))?;
-    let derived = family.derive(tc, &block, &rec.header().level_params)?;
+    let derived = family.derive(tc, &block, &rec.header().level_params, flags)?;
     require(
         derived.len() == block.recs.len(),
         "missing or extra recursor",
@@ -95,7 +95,7 @@ pub(crate) fn add_test_family(
     let mut tc = TypeChecker::new(env, names, levels, exprs);
     let block = Block::read(&mut tc, &decls)?;
     let mut family = block.open(&mut tc)?;
-    family.check_constructors(&mut tc, &block)?;
+    let flags = family.check_constructors(&mut tc, &block)?;
     let mut params = block
         .types
         .first()
@@ -106,7 +106,7 @@ pub(crate) fn add_test_family(
     if tc.levels.is_nonzero(family.level) || family.singleton() {
         params.insert(0, String::from("elim"));
     }
-    let generated = family.derive(&mut tc, &block, &params)?;
+    let generated = family.derive(&mut tc, &block, &params, flags)?;
     decls.extend(generated);
     check_and_insert_inductive(env, names, levels, exprs, decls)
 }
@@ -137,10 +137,20 @@ struct Member {
 struct Case {
     name: String,
     fields: Vec<ExprId>,
+    sorts: Vec<LevelId>,
+    domains: Vec<ExprId>,
+    mentions: bool,
     result: Vec<ExprId>,
     value: ExprId,
     calls: Vec<Call>,
     singleton: bool,
+}
+
+#[derive(Clone, Copy)]
+struct FamilyDerived {
+    v320: bool,
+    large: bool,
+    is_k: bool,
 }
 
 struct Call {
@@ -389,6 +399,58 @@ impl TypeChecker<'_> {
         Ok(false)
     }
 
+    fn has_impredicative_nested(&mut self, root: ExprId) -> Result<bool> {
+        let mut todo = vec![root];
+        let mut seen = BTreeSet::new();
+        while let Some(id) = todo.pop() {
+            let id = self.whnf(id)?;
+            if !seen.insert(id) {
+                continue;
+            }
+            self.tick()?;
+            let node = self.exprs.get(id).ok_or(InvalidExpr)?;
+            match node {
+                Expr::App { fn_expr, arg_expr } => {
+                    let (head, args) = self.unwind_app(id)?;
+                    if let Some(Expr::Const { name, .. }) = self.exprs.get(head) {
+                        let key = self.names.get(name).ok_or(InvalidExpr)?;
+                        let impredicative = matches!(
+                            self.env.get(key),
+                            Some(Declaration::Inductive {
+                                flags: InductiveFlags::V320 {
+                                    is_impredicative: true,
+                                    ..
+                                },
+                                ..
+                            })
+                        );
+                        if impredicative {
+                            for &arg in &args {
+                                if self.mentions_family(arg)? {
+                                    return Ok(true);
+                                }
+                            }
+                        }
+                    }
+                    todo.extend([fn_expr, arg_expr]);
+                }
+                Expr::Forall { ty, body, .. } | Expr::Lam { ty, body, .. } => {
+                    todo.extend([ty, body]);
+                }
+                Expr::Let { ty, val, body, .. } => todo.extend([ty, val, body]),
+                Expr::Proj { struct_expr, .. } | Expr::MData { expr: struct_expr } => {
+                    todo.push(struct_expr);
+                }
+                Expr::Lit(_)
+                | Expr::BVar(_)
+                | Expr::FVar(_)
+                | Expr::Sort(_)
+                | Expr::Const { .. } => {}
+            }
+        }
+        Ok(false)
+    }
+
     fn check_free(&mut self, term: ExprId) -> Result<()> {
         require(
             !self.mentions_family(term)?,
@@ -422,7 +484,27 @@ impl TypeChecker<'_> {
 }
 
 impl Family {
-    fn check_constructors(&mut self, tc: &mut TypeChecker<'_>, block: &Block<'_>) -> Result<()> {
+    fn check_constructors(
+        &mut self,
+        tc: &mut TypeChecker<'_>,
+        block: &Block<'_>,
+    ) -> Result<FamilyDerived> {
+        let is_v320 = matches!(
+            block.types.first(),
+            Some(Declaration::Inductive {
+                flags: InductiveFlags::V320 { .. },
+                ..
+            })
+        );
+        for ty in &block.types {
+            let Declaration::Inductive { flags, .. } = ty else {
+                return Err(InvalidExpr);
+            };
+            require(
+                matches!(flags, InductiveFlags::V320 { .. }) == is_v320,
+                "mixed inductive flag formats",
+            )?;
+        }
         let mut pos = 0;
         let mut recursive = false;
         let mut reflexive = false;
@@ -455,27 +537,191 @@ impl Family {
             count(self.members.len().saturating_sub(block.types.len()))? == block.nested,
             "nested family count mismatch",
         )?;
-        for ty in &block.types {
+        let derived = if is_v320 {
+            self.check_v320_flags(tc, block, recursive)?
+        } else {
+            for ty in &block.types {
+                let Declaration::Inductive {
+                    is_rec,
+                    is_reflexive,
+                    ..
+                } = ty
+                else {
+                    return Err(InvalidExpr);
+                };
+                require(
+                    *is_rec == recursive && *is_reflexive == reflexive,
+                    "incorrect recursion flags",
+                )?;
+            }
+            FamilyDerived {
+                v320: false,
+                large: tc.levels.is_nonzero(self.level) || self.singleton(),
+                is_k: false,
+            }
+        };
+        if !is_v320 {
+            require(
+                tc.levels.is_nonzero(self.level)
+                    || tc.levels.is_zero_equiv(self.level)
+                    || self.singleton(),
+                "universe may specialize to Prop",
+            )?;
+        }
+        self.check_primitive_shapes(tc, block)?;
+        Ok(derived)
+    }
+
+    fn has_nested_impredicative(&self, tc: &mut TypeChecker<'_>) -> Result<bool> {
+        for member in &self.members {
+            for case in &member.cases {
+                for &domain in &case.domains {
+                    let domain = tc.whnf(domain)?;
+                    if tc.has_impredicative_nested(domain)? {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn has_large_field(&self, tc: &mut TypeChecker<'_>) -> bool {
+        for member in &self.members {
+            for case in &member.cases {
+                for &sort in &case.sorts {
+                    if !tc.levels.leq(sort, self.level) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn check_v320_flags(
+        &self,
+        tc: &mut TypeChecker<'_>,
+        block: &Block<'_>,
+        recursive: bool,
+    ) -> Result<FamilyDerived> {
+        let root_len = block.types.len();
+        let always_prop = tc.levels.is_always_zero(self.level);
+        let nested = always_prop && self.has_nested_impredicative(tc)?;
+        let large_field = always_prop && !nested && self.has_large_field(tc);
+        let impredicative = always_prop && (nested || large_field);
+        let is_k = root_len == 1
+            && !impredicative
+            && always_prop
+            && self
+                .members
+                .first()
+                .is_some_and(|m| matches!(m.cases.as_slice(), [case] if case.fields.is_empty()));
+        let mut projections = Vec::with_capacity(root_len);
+        for member in self.members.iter().take(root_len) {
+            projections
+                .push(member.cases.len() == 1 && !impredicative && member.indices.is_empty());
+        }
+        let has_eta = root_len == 1
+            && projections.first().is_some_and(|&value| value)
+            && self
+                .members
+                .first()
+                .is_some_and(|m| m.cases.iter().all(|case| !case.mentions));
+        let has_large_elim = if tc.levels.is_nonzero(self.level) {
+            true
+        } else if self.members.len() != 1 || impredicative {
+            false
+        } else {
+            self.members
+                .first()
+                .is_some_and(|m| m.cases.is_empty() || has_eta || is_k)
+        };
+        self.check_v320_universes(tc, impredicative)?;
+        for (idx, ty) in block.types.iter().enumerate() {
             let Declaration::Inductive {
                 is_rec,
-                is_reflexive,
+                flags:
+                    InductiveFlags::V320 {
+                        is_impredicative,
+                        is_k: claimed_k,
+                        has_projections,
+                        has_eta: claimed_eta,
+                        has_large_elim: claimed_large,
+                    },
                 ..
             } = ty
             else {
                 return Err(InvalidExpr);
             };
+            let expected_projections = projections.get(idx).copied().unwrap_or(false);
+            require(*is_rec == recursive, "incorrect recursive flag")?;
             require(
-                *is_rec == recursive && *is_reflexive == reflexive,
-                "incorrect recursion flags",
+                *is_impredicative == impredicative,
+                "incorrect impredicativity flag",
+            )?;
+            require(*claimed_k == is_k, "incorrect K-like flag")?;
+            require(
+                *has_projections == expected_projections,
+                "incorrect projections flag",
+            )?;
+            require(*claimed_eta == has_eta, "incorrect eta flag")?;
+            require(
+                *claimed_large == has_large_elim,
+                "incorrect large-elimination flag",
             )?;
         }
-        require(
-            tc.levels.is_nonzero(self.level)
-                || tc.levels.is_zero_equiv(self.level)
-                || self.singleton(),
-            "universe may specialize to Prop",
-        )?;
-        self.check_primitive_shapes(tc, block)
+        self.check_v320_nested_members(tc, root_len, impredicative)?;
+        Ok(FamilyDerived {
+            v320: true,
+            large: has_large_elim,
+            is_k,
+        })
+    }
+
+    fn check_v320_universes(&self, tc: &mut TypeChecker<'_>, impredicative: bool) -> Result<()> {
+        if impredicative {
+            return Ok(());
+        }
+        for member in &self.members {
+            for case in &member.cases {
+                for &sort in &case.sorts {
+                    require(
+                        tc.levels.leq(sort, self.level),
+                        "field universe exceeds inductive universe",
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_v320_nested_members(
+        &self,
+        tc: &TypeChecker<'_>,
+        root_len: usize,
+        impredicative: bool,
+    ) -> Result<()> {
+        for member in self.members.iter().skip(root_len) {
+            let Some(Declaration::Inductive {
+                flags:
+                    InductiveFlags::V320 {
+                        is_k: nested_k,
+                        has_projections: nested_projections,
+                        ..
+                    },
+                ..
+            }) = tc.env.get(&member.name)
+            else {
+                return Err(InvalidInductive("nested member flag format"));
+            };
+            require(!*nested_k, "incorrect nested K-like flag")?;
+            require(
+                !(impredicative && *nested_projections),
+                "incorrect nested projections flag",
+            )?;
+        }
+        Ok(())
     }
 
     fn canonical_eq(&self, tc: &mut TypeChecker<'_>, block: &Block<'_>) -> Result<bool> {
@@ -591,6 +837,94 @@ impl Family {
         }
     }
 
+    fn discover_nested(
+        &mut self,
+        tc: &mut TypeChecker<'_>,
+        block: &Block<'_>,
+        root: ExprId,
+    ) -> Result<()> {
+        let mut todo = vec![root];
+        let mut seen = BTreeSet::new();
+        while let Some(id) = todo.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            tc.tick()?;
+            let node = tc.exprs.get(id).ok_or(InvalidExpr)?;
+            match node {
+                Expr::App { .. } => {
+                    let mut head = id;
+                    let mut args = Vec::new();
+                    let mut first = true;
+                    loop {
+                        if first {
+                            first = false;
+                        } else {
+                            tc.tick()?;
+                        }
+                        match tc.exprs.get(head).ok_or(InvalidExpr)? {
+                            Expr::App { fn_expr, arg_expr } => {
+                                args.push(arg_expr);
+                                head = fn_expr;
+                            }
+                            Expr::MData { expr: inner } => head = inner,
+                            _ => break,
+                        }
+                    }
+                    args.reverse();
+                    let nested_params = if let Some(Expr::Const { name, .. }) = tc.exprs.get(head) {
+                        let key = String::from(tc.names.get(name).ok_or(InvalidExpr)?);
+                        match tc.env.get(&key) {
+                            Some(Declaration::Inductive { num_params, .. }) => Some(*num_params),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(num_params) = nested_params {
+                        let n = usize::try_from(num_params).map_err(|_| InvalidExpr)?;
+                        if let Some(params) = args.get(..n) {
+                            let mut mentions = false;
+                            for &param in params {
+                                if tc.mentions_family(param)? {
+                                    mentions = true;
+                                    break;
+                                }
+                            }
+                            if mentions {
+                                let base = tc.rebuild_app(head, params)?;
+                                self.nested_member(tc, block, base)?;
+                                continue;
+                            }
+                        }
+                    }
+                    for &arg in args.iter().rev() {
+                        todo.push(arg);
+                    }
+                    todo.push(head);
+                }
+                Expr::Forall { ty, body, .. } | Expr::Lam { ty, body, .. } => {
+                    todo.push(body);
+                    todo.push(ty);
+                }
+                Expr::Let { ty, val, body, .. } => {
+                    todo.push(body);
+                    todo.push(val);
+                    todo.push(ty);
+                }
+                Expr::Proj { struct_expr, .. } | Expr::MData { expr: struct_expr } => {
+                    todo.push(struct_expr);
+                }
+                Expr::Lit(_)
+                | Expr::BVar(_)
+                | Expr::FVar(_)
+                | Expr::Sort(_)
+                | Expr::Const { .. } => {}
+            }
+        }
+        Ok(())
+    }
+
     fn check_case(
         &mut self,
         tc: &mut TypeChecker<'_>,
@@ -636,9 +970,13 @@ impl Family {
             "wrong constructor result or nonuniform parameters",
         )?;
         let mut calls = Vec::new();
+        let mut sorts = Vec::with_capacity(fields.len());
+        let mut domains = Vec::with_capacity(fields.len());
+        let mut mentions = false;
         let mut singleton = true;
         for &field in &fields {
             let domain = tc.infer_type(field)?;
+            self.discover_nested(tc, block, domain)?;
             let u = tc.ensure_sort_of(domain)?;
             let proof = tc.levels.is_zero_equiv(u);
             require(
@@ -646,7 +984,10 @@ impl Family {
                 "field universe exceeds inductive universe",
             )?;
             singleton &= proof || result.contains(&field);
+            domains.push(domain);
+            sorts.push(u);
             if tc.mentions_family(domain)? {
+                mentions = true;
                 calls.push(self.positive_call(tc, block, field, domain)?);
             }
         }
@@ -654,6 +995,9 @@ impl Family {
         Ok(Case {
             name: header.name.clone(),
             fields,
+            sorts,
+            domains,
+            mentions,
             result,
             value,
             calls,
@@ -701,47 +1045,96 @@ impl Family {
         block: &Block<'_>,
         base: ExprId,
     ) -> Result<usize> {
-        let head = tc.app_head(base)?;
-        let Some(Expr::Const { name, .. }) = tc.exprs.get(head) else {
+        let (head, params) = tc.unwind_app(base)?;
+        let Expr::Const { name, levels } = tc.exprs.get(head).ok_or(InvalidExpr)? else {
             return Err(InvalidExpr);
         };
+        let level_args = tc.exprs.get_levels(levels).ok_or(InvalidExpr)?.to_vec();
         let key = String::from(tc.names.get(name).ok_or(InvalidExpr)?);
-        let Some(Declaration::Inductive { num_indices, .. }) = tc.env.get(&key) else {
+        let Some(Declaration::Inductive {
+            num_params,
+            num_indices,
+            all,
+            ..
+        }) = tc.env.get(&key)
+        else {
             return Err(InvalidInductive("nonuniform recursive application"));
         };
-        let pos = self.members.len();
-        let n = pos.saturating_sub(block.types.len()).saturating_add(1);
+        let num_params = *num_params;
+        let root_indices = *num_indices;
+        let member_names = all.clone();
         require(
-            count(n)? <= block.nested && pos < block.recs.len(),
-            "unexpected nested inductive",
+            count(params.len())? == num_params,
+            "nested family parameter mismatch",
         )?;
-        let closed = tc.bind(&self.params, base, true)?;
-        require(
-            !tc.exprs.has_fvar(closed),
-            "nested parameter captures a local field",
-        )?;
-        let tail = tc.infer_type(base)?;
-        let (indices, sort) = tc.telescope(tail, *num_indices)?;
-        for &index in &indices {
-            let domain = tc.infer_type(index)?;
-            tc.check_free(domain)?;
+        let first = String::from(block.all.first().ok_or(InvalidExpr)?);
+        let mut target = None;
+        for member_name in member_names {
+            let num_indices = if member_name == key {
+                root_indices
+            } else {
+                let Some(Declaration::Inductive {
+                    num_params: sibling_params,
+                    num_indices,
+                    ..
+                }) = tc.env.get(&member_name)
+                else {
+                    return Err(InvalidInductive("nested member not inductive"));
+                };
+                require(
+                    *sibling_params == num_params,
+                    "nested family parameter mismatch",
+                )?;
+                *num_indices
+            };
+            let sibling_head = tc.mk_const_expr(&member_name, &level_args)?;
+            let sibling_base = tc.rebuild_app(sibling_head, &params)?;
+            if let Some(pos) = self
+                .members
+                .iter()
+                .position(|m| m.name == member_name && m.base == sibling_base)
+            {
+                if member_name == key {
+                    target = Some(pos);
+                }
+                continue;
+            }
+            let pos = self.members.len();
+            let n = pos.saturating_sub(block.types.len()).saturating_add(1);
+            require(
+                count(n)? <= block.nested && pos < block.recs.len(),
+                "unexpected nested inductive",
+            )?;
+            let closed = tc.bind(&self.params, sibling_base, true)?;
+            require(
+                !tc.exprs.has_fvar(closed),
+                "nested parameter captures a local field",
+            )?;
+            let tail = tc.infer_type(sibling_base)?;
+            let (indices, sort) = tc.telescope(tail, num_indices)?;
+            for &index in &indices {
+                let domain = tc.infer_type(index)?;
+                tc.check_free(domain)?;
+            }
+            let Some(Expr::Sort(u)) = tc.exprs.get(sort) else {
+                return Err(InvalidExpr);
+            };
+            require(
+                tc.levels.is_equiv(u, self.level),
+                "nested universe mismatch",
+            )?;
+            self.members.push(Member {
+                name: member_name.clone(),
+                rec: format!("{first}.rec_{n}"),
+                base: sibling_base,
+                indices,
+                cases: Vec::new(),
+            });
+            if member_name == key {
+                target = Some(pos);
+            }
         }
-        let Some(Expr::Sort(u)) = tc.exprs.get(sort) else {
-            return Err(InvalidExpr);
-        };
-        require(
-            tc.levels.is_equiv(u, self.level),
-            "nested universe mismatch",
-        )?;
-        let first = block.all.first().ok_or(InvalidExpr)?;
-        self.members.push(Member {
-            name: key,
-            rec: format!("{first}.rec_{n}"),
-            base,
-            indices,
-            cases: Vec::new(),
-        });
-        Ok(pos)
+        target.ok_or(InvalidInductive("nested member missing"))
     }
 }
 
@@ -758,8 +1151,9 @@ impl Family {
         tc: &mut TypeChecker<'_>,
         block: &Block<'_>,
         universes: &[String],
+        flags: FamilyDerived,
     ) -> Result<Vec<Declaration>> {
-        let large = tc.levels.is_nonzero(self.level) || self.singleton();
+        let large = flags.large;
         let params = &block
             .types
             .first()
@@ -781,15 +1175,21 @@ impl Family {
         let mut minors = recs.minors.iter();
         let mut result = Vec::new();
         for (member, &motive) in self.members.iter().zip(&recs.motives) {
-            let k = self.members.len() == 1
-                && tc.levels.is_zero_equiv(self.level)
-                && matches!(member.cases.as_slice(),[case] if case.fields.is_empty());
+            let k = if flags.v320 {
+                flags.is_k
+            } else {
+                self.members.len() == 1
+                    && tc.levels.is_zero_equiv(self.level)
+                    && matches!(member.cases.as_slice(),[case] if case.fields.is_empty())
+            };
             let tail = member.major_type(tc, Some(motive), sort)?;
             let ty = tc.bind(&recs.prefix, tail, false)?;
             let mut rules = Vec::new();
             for case in &member.cases {
                 let minor = *minors.next().ok_or(InvalidExpr)?;
-                rules.push(recs.rule(tc, minor, case)?);
+                if !flags.v320 || large {
+                    rules.push(recs.rule(tc, minor, case)?);
+                }
             }
             result.push(Declaration::Recursor {
                 header: DeclarationHeader {

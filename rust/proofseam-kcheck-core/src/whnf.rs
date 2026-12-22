@@ -2,7 +2,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::check::{KernelError, TypeChecker};
-use crate::env::{Declaration, QuotKind, RecursorRule};
+use crate::env::{Declaration, InductiveFlags, QuotKind, RecursorRule};
 use crate::expr::{ConstArgsId, Expr, ExprId, Literal};
 use crate::level::NameId;
 use crate::limits::MAX_NAT_BITS;
@@ -532,15 +532,23 @@ impl TypeChecker<'_> {
     }
 
     pub(crate) fn is_structure_like(&self, induct: &str) -> bool {
-        matches!(
-            self.env.get(induct),
-            Some(Declaration::Inductive {
-                num_indices: 0,
-                is_rec: false,
-                ctors,
-                ..
-            }) if ctors.len() == 1
-        )
+        let Some(Declaration::Inductive {
+            num_indices,
+            is_rec,
+            flags,
+            ctors,
+            ..
+        }) = self.env.get(induct)
+        else {
+            return false;
+        };
+        if ctors.len() != 1 {
+            return false;
+        }
+        match flags {
+            InductiveFlags::V320 { has_eta, .. } => *has_eta,
+            InductiveFlags::V310 => *num_indices == 0 && !*is_rec,
+        }
     }
 
     pub(crate) fn reduce_nat(&mut self, expr: ExprId) -> Result<Option<ExprId>, KernelError> {
