@@ -1,6 +1,6 @@
 use proofseam_kcheck_core::check::KernelError::{
     self, ArenaExhausted, DepthLimitExceeded, InvalidProjection, LooseBVar, StepLimitExceeded,
-    TypeMismatch, UndeclaredLevelParam, UnknownConst,
+    TheoremNotProp, TypeMismatch, UndeclaredLevelParam, UnknownConst,
 };
 use proofseam_kcheck_core::check::{TypeChecker, check_and_insert_decl};
 use proofseam_kcheck_core::env::{
@@ -10,11 +10,12 @@ use proofseam_kcheck_core::expr::{BinderInfo, ExprId};
 use proofseam_kcheck_core::level::{LevelId, NameId};
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::nat::Nat;
-use proofseam_kcheck_core::policy::AxiomPolicy;
+use proofseam_kcheck_core::policy::{AxiomPolicy, PolicyError};
 
 use super::{Field, Generator, Kernel, Result, header};
 
 const ROUNDS: u32 = 400;
+const ABBREV: Option<ReducibilityHint> = Some(ReducibilityHint::Abbrev);
 
 impl Generator {
     fn below(&mut self, bound: u32) -> u32 {
@@ -164,14 +165,7 @@ fn values_use_declared_levels_and_honest_annotations() -> Result<()> {
     };
     let (u, v) = (param("u")?, param("v")?);
     let undeclared = |decl: &str| Err(UndeclaredLevelParam { decl: decl.into() });
-    let sort_u = k.exprs.sort(u).ok_or(ArenaExhausted)?;
-    let original = value_decl(
-        header("undeclared_u", type0),
-        sort_u,
-        Some(ReducibilityHint::Abbrev),
-    );
-    assert_eq!(k.insert(original), undeclared("undeclared_u"));
-    let mut reached = [0; 3];
+    let mut reached = [0; 5];
     for round in 0..ROUNDS {
         let (mut level, mut uses_v) = (k.levels.zero(), false);
         for _ in 0..generator.below(4) {
@@ -190,7 +184,8 @@ fn values_use_declared_levels_and_honest_annotations() -> Result<()> {
         let annotation = k.exprs.sort(if honest { above } else { level });
         let annotation = annotation.ok_or(ArenaExhausted)?;
         let bound = k.exprs.sort(level).ok_or(ArenaExhausted)?;
-        let value = if generator.below(2) == 0 {
+        let binds = generator.below(2);
+        let value = if binds == 0 {
             let value = k.exprs.let_expr(NameId(0), annotation, bound, prop, false);
             value.ok_or(ArenaExhausted)?
         } else {
@@ -204,20 +199,191 @@ fn values_use_declared_levels_and_honest_annotations() -> Result<()> {
             .level_params
             .extend(declares_v.then(|| String::from("v")));
         let name = header.name.clone();
-        let hints = generator.pick(&[None, Some(ReducibilityHint::Abbrev)])?;
+        let hints = generator.pick(&[None, ABBREV])?;
         let actual = k.insert(value_decl(header, value, hints));
         if uses_v && !declares_v {
             assert_eq!(actual, undeclared(&name));
             count(&mut reached, 0);
         } else if honest {
             assert_eq!(actual, Ok(()));
-            count(&mut reached, 1);
+            count(&mut reached, if binds == 0 { 1 } else { 2 });
         } else {
             assert!(matches!(actual, Err(TypeMismatch { .. })), "{actual:?}");
-            count(&mut reached, 2);
+            count(&mut reached, if binds == 0 { 3 } else { 4 });
         }
     }
     assert_reached(&reached, ROUNDS);
+    Ok(())
+}
+
+#[test]
+fn values_have_their_stated_types() -> Result<()> {
+    let mut k = Kernel::default();
+    let mut generator = Generator(0x7374_6174);
+    let id = k.names.intern("u").ok_or(ArenaExhausted)?;
+    let u = k.levels.param(id).ok_or(ArenaExhausted)?;
+    let sort_u = k.exprs.sort(u).ok_or(ArenaExhausted)?;
+    let sorts = [k.sort(0)?, k.sort(1)?, k.sort(2)?];
+    let [prop, type0, type1] = sorts;
+    let var = k.exprs.bvar(0).ok_or(ArenaExhausted)?;
+    let under = k.exprs.bvar(1).ok_or(ArenaExhausted)?;
+    let arrow = k.pi(var, under)?;
+    let inner = k.lam(var, var)?;
+    let id_ty = k.exprs.forall(id, sort_u, arrow, BinderInfo::Implicit);
+    let id_ty = id_ty.ok_or(ArenaExhausted)?;
+    let id_value = k.exprs.lam(id, sort_u, inner, BinderInfo::Implicit);
+    let id_value = id_value.ok_or(ArenaExhausted)?;
+    let polymorphic = |name| DeclarationHeader {
+        level_params: vec!["u".into()],
+        ..header(name, id_ty)
+    };
+    let theorem = |header: DeclarationHeader, value| Declaration::Theorem {
+        all: vec![header.name.clone()],
+        header,
+        value,
+    };
+    k.insert(value_decl(polymorphic("id"), id_value, ABBREV))?;
+    let prop_id = k.pi(prop, arrow)?;
+    let at_prop = k.constant("id", &[k.levels.zero()])?;
+    let proof = k.exprs.let_expr(NameId(0), prop_id, at_prop, var, false);
+    let proof = proof.ok_or(ArenaExhausted)?;
+    k.insert(theorem(header("prop_id", prop_id), proof))?;
+    let refused = k.insert(theorem(polymorphic("bad_thm"), id_value));
+    let decl = "bad_thm".into();
+    assert_eq!(refused, Err(TheoremNotProp { decl }));
+    let false_ty = k.pi(prop, var)?;
+    let bogus = k.lam(prop, prop)?;
+    let forged = k.insert(theorem(header("forged_false", false_ty), bogus));
+    assert!(matches!(forged, Err(TypeMismatch { .. })), "{forged:?}");
+    let undeclared = k.insert(value_decl(header("undeclared_u", type0), sort_u, ABBREV));
+    let decl = "undeclared_u".into();
+    assert_eq!(undeclared, Err(UndeclaredLevelParam { decl }));
+    let wrong = k.insert(value_decl(header("wrong_level", prop), type0, ABBREV));
+    assert!(matches!(wrong, Err(TypeMismatch { .. })), "{wrong:?}");
+    let name = "sorryAx".into();
+    let denied = KernelError::Policy(PolicyError::DisallowedAxiom { name });
+    let sorry = k.insert(Declaration::Axiom {
+        header: header("sorryAx", prop),
+        is_unsafe: false,
+    });
+    assert_eq!(sorry, Err(denied));
+
+    k.add_nat()?;
+    let nat = k.constant("Nat", &[])?;
+    let zero = k.constant("Nat.zero", &[])?;
+    let succ = k.constant("Nat.succ", &[])?;
+    let (unary, endo) = (k.pi(nat, nat)?, k.pi(prop, prop)?);
+    let (on_nat, on_prop) = (k.lam(nat, var)?, k.lam(prop, var)?);
+    let one = k.apps(succ, [zero])?;
+    let choices = [prop, type0, type1, nat, unary, endo];
+    let values = [
+        [(prop, type0), (type0, type1)],
+        [(on_nat, unary), (on_prop, endo)],
+        [(zero, nat), (succ, unary)],
+        [(one, nat), (unary, type0)],
+    ];
+    let mut reached = [0; 8];
+    for round in 0..ROUNDS {
+        let kind = generator.below(4).try_into()?;
+        let (value, ty) = generator.pick(values.get::<usize>(kind).ok_or("kind")?)?;
+        assert_eq!(k.tc().infer_type(value)?, ty);
+        let other = generator.pick(&choices)?;
+        let stated = generator.pick(&[ty, other])?;
+        let hints = generator.pick(&[None, ABBREV])?;
+        let actual = k.insert(value_decl(
+            header(&format!("v{round}"), stated),
+            value,
+            hints,
+        ));
+        if stated == ty {
+            assert_eq!(actual, Ok(()));
+            count(&mut reached, kind);
+        } else {
+            let expected = stated;
+            assert_eq!(
+                actual,
+                Err(TypeMismatch {
+                    expected,
+                    actual: ty
+                })
+            );
+            count(&mut reached, kind.saturating_add(4));
+        }
+    }
+    assert_reached(&reached, ROUNDS);
+    Ok(())
+}
+
+#[test]
+fn native_arithmetic_matches_machine_integers() -> Result<()> {
+    let mut k = Kernel::default();
+    let mut generator = Generator(0x6e61_7469);
+    k.data()?;
+    let no = k.constant("Bool.false", &[])?;
+    let yes = k.constant("Bool.true", &[])?;
+    let originals = [
+        ("add", 2, 3),
+        ("sub", 2, 5),
+        ("mul", 2, 3),
+        ("div", 7, 3),
+        ("mod", 7, 3),
+        ("div", 7, 0),
+        ("mod", 7, 0),
+        ("beq", 3, 3),
+        ("ble", 5, 3),
+    ];
+    let (two, three) = (k.lit(2)?, k.lit(3)?);
+    assert!(!k.equal(two, three)?);
+    let mut reached = [0; 12];
+    let total = ROUNDS.saturating_mul(3);
+    for round in 0..total {
+        let original = originals.get(usize::try_from(round)?);
+        let (op, lhs, rhs) = if let Some(&original) = original {
+            original
+        } else {
+            let mut operand = || {
+                let high = u64::from(generator.next()) << 32;
+                (high | u64::from(generator.next())) >> generator.below(64)
+            };
+            let (lhs, rhs) = (operand(), operand());
+            let rhs = generator.pick(&[rhs, rhs, lhs, 0])?;
+            let ops = ["add", "sub", "mul", "div", "mod", "beq", "ble"];
+            (generator.pick(&ops)?, lhs, rhs)
+        };
+        let (x, y) = (u128::from(lhs), u128::from(rhs));
+        let (case, value) = match op {
+            "add" => (0, Ok(x.wrapping_add(y))),
+            "sub" => (if x < y { 1 } else { 2 }, Ok(x.saturating_sub(y))),
+            "mul" => (3, Ok(x.wrapping_mul(y))),
+            "div" => (
+                if y == 0 { 4 } else { 5 },
+                Ok(x.checked_div(y).unwrap_or(0)),
+            ),
+            "mod" => (
+                if y == 0 { 6 } else { 7 },
+                Ok(x.checked_rem(y).unwrap_or(x)),
+            ),
+            "beq" => (if x == y { 8 } else { 9 }, Err(x == y)),
+            _ => (if x <= y { 10 } else { 11 }, Err(x <= y)),
+        };
+        let mut literal = |value: u128| -> Result<ExprId> {
+            let low = u64::try_from(value & u128::from(u64::MAX))?;
+            let nat = Nat::from_limbs(vec![low, u64::try_from(value >> 64)?]);
+            Ok(k.exprs.nat_lit(nat).ok_or(ArenaExhausted)?)
+        };
+        let args = [literal(x)?, literal(y)?];
+        let (right, wrong) = match value {
+            Ok(value) => (literal(value)?, literal(value ^ 1)?),
+            Err(true) => (yes, no),
+            Err(false) => (no, yes),
+        };
+        let head = k.constant(&format!("Nat.{op}"), &[])?;
+        let call = k.apps(head, args)?;
+        assert!(k.equal(call, right)?, "{op} {lhs} {rhs}");
+        assert!(!k.equal(call, wrong)?, "{op} {lhs} {rhs}");
+        count(&mut reached, case);
+    }
+    assert_reached(&reached, total);
     Ok(())
 }
 
@@ -250,7 +416,7 @@ fn eta_and_proof_irrelevance_compare_types() -> Result<()> {
     let eta_succ = expand(&mut k, succ, nat)?;
     let [(p1, _), (p2, _), ..] = proofs;
     assert!(k.equal(p1, p2)? && k.equal(eta_succ, succ)?);
-    let mut reached = [0; 4];
+    let mut reached = [0; 6];
     for _ in 0..ROUNDS {
         let (left, right) = (generator.pick(&heads)?, generator.pick(&heads)?);
         let mut expanded = left;
@@ -259,12 +425,17 @@ fn eta_and_proof_irrelevance_compare_types() -> Result<()> {
         }
         let honest = generator.below(3) > 0;
         expanded = expand(&mut k, expanded, if honest { nat } else { bool_ty })?;
-        let same = left == right && honest;
-        assert_eq!(k.equal(expanded, right)?, same);
-        count(&mut reached, usize::from(same));
+        let case = match (left == right, honest) {
+            (true, true) => 0,
+            (false, true) => 1,
+            (true, false) => 2,
+            (false, false) => 3,
+        };
+        assert_eq!(k.equal(expanded, right)?, case == 0);
+        count(&mut reached, case);
         let (one, other) = (generator.pick(&proofs)?, generator.pick(&proofs)?);
         assert_eq!(k.equal(one.0, other.0)?, one.1 == other.1);
-        count(&mut reached, if one.1 == other.1 { 2 } else { 3 });
+        count(&mut reached, if one.1 == other.1 { 4 } else { 5 });
     }
     assert_reached(&reached, ROUNDS.saturating_mul(2));
     Ok(())
@@ -378,7 +549,7 @@ fn projections_reach_their_field_unless_it_leaks_from_a_proof() -> Result<()> {
         let tys: Vec<_> = fields.iter().map(|&(ty, _)| (ty, ty != truth)).collect();
         let ctor = k.structure(&name, is_prop, &tys)?;
         let mut value = k.apps(ctor, fields.iter().map(|&(_, value)| value))?;
-        if generator.below(2) == 0 {
+        if original.is_none() && generator.below(2) == 0 {
             let ty = k.constant(&name, &[])?;
             let hints = Some(ReducibilityHint::Regular(1));
             value = k.define(&format!("{name}.value"), ty, value, hints)?;
