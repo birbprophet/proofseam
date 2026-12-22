@@ -87,6 +87,12 @@ impl Core {
         let Some(b) = self.eval_nat(right)? else {
             return Ok(None);
         };
+        if matches!(native, Native::Pow | Native::ShiftLeft | Native::ShiftRight) {
+            return match self.scale_nat(native, &a, &b)? {
+                Some(value) => self.nat_clos(value).map(Some),
+                None => Ok(None),
+            };
+        }
         let scale = if matches!(native, Native::Div | Native::Mod) {
             8
         } else {
@@ -111,12 +117,77 @@ impl Core {
             Native::Mod => a.div_rem(&b).1,
             Native::Beq => return self.truth(a == b).map(Some),
             Native::Ble => return self.truth(a <= b).map(Some),
+            Native::Pow | Native::ShiftLeft | Native::ShiftRight => return Err(Fail::Invalid),
         };
         self.nat_clos(value).map(Some)
     }
 
+    fn scale_nat(&mut self, native: Native, a: &Nat, b: &Nat) -> Res<Option<Nat>> {
+        let count = b.to_u64().and_then(|count| usize::try_from(count).ok());
+        let growth = match native {
+            Native::ShiftRight => {
+                return Ok(Some(count.map_or(Nat::ZERO, |count| a.shr(count))));
+            }
+            Native::Pow if b.is_zero() => return Ok(Some(Nat::ONE)),
+            Native::Pow if a.bit_len() <= 1 => return Ok(Some(a.clone())),
+            _ if a.is_zero() => return Ok(Some(Nat::ZERO)),
+            Native::Pow => count.and_then(|count| count.checked_mul(a.bit_len())),
+            _ => count.and_then(|count| count.checked_add(a.bit_len())),
+        };
+        let (Some(count), Some(_)) = (count, growth.filter(|&bits| bits <= MAX_NAT_BITS)) else {
+            return Ok(None);
+        };
+        if native != Native::Pow {
+            self.spend(u64::try_from(count.wrapping_shr(6)).unwrap_or(u64::MAX))?;
+            return Ok(Some(a.shl(count)));
+        }
+        let mut value = Nat::ONE;
+        for bit in (0..usize::BITS.saturating_sub(count.leading_zeros())).rev() {
+            self.spend_nat(&value, &value)?;
+            value = value.mul(&value);
+            if count.wrapping_shr(bit) & 1 == 1 {
+                self.spend_nat(&value, a)?;
+                value = value.mul(a);
+            }
+        }
+        Ok(Some(value))
+    }
+
+    fn spend_nat(&mut self, a: &Nat, b: &Nat) -> Res<()> {
+        let cost = a.as_limbs().len().saturating_mul(b.as_limbs().len());
+        self.spend(u64::try_from(cost).unwrap_or(u64::MAX))
+    }
+
     fn truth(&mut self, value: bool) -> Res<Clos> {
         self.named(if value { Word::True } else { Word::False })
+    }
+
+    pub(super) fn ground(&mut self, at: Clos) -> Res<bool> {
+        if self.heap.level(at) == 0 {
+            return Ok(true);
+        }
+        let info = *self.heap.terms.get(at.term);
+        if at.as_local().is_some() || info.has_local() {
+            return Ok(false);
+        }
+        if let Some(known) = self.caches.ground.get(at.key()) {
+            return Ok(known != 0);
+        }
+        let value = self.nested(|core, _| {
+            let mut idx = 0;
+            while info.reaches(idx) {
+                if info.uses(idx) {
+                    let entry = core.heap.lookup(at.env, idx)?;
+                    if !core.ground(entry)? {
+                        return Ok(false);
+                    }
+                }
+                idx = idx.checked_add(1).ok_or(Fail::Nodes)?;
+            }
+            Ok(true)
+        })?;
+        self.caches.ground.set(at.key(), u64::from(value));
+        Ok(value)
     }
 
     pub(super) fn native_try(&mut self, at: Clos) -> Res<Option<Clos>> {
@@ -130,7 +201,7 @@ impl Core {
             }) => native,
             _ => return Ok(None),
         };
-        if self.heap.level(at) != 0 {
+        if !self.ground(at)? {
             return Ok(None);
         }
         self.nested(|core, base| {

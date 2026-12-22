@@ -71,10 +71,7 @@ impl Core {
                 let ty = self.infer(subject, false)?;
                 return self.quote(ty);
             }
-            Node::Lam(ty, body) | Node::Pi(ty, body) if !term.is_base() => {
-                if depth != 0 {
-                    return Err(Fail::Invalid);
-                }
+            Node::Lam(ty, body) | Node::Pi(ty, body) if depth == 0 && !term.is_base() => {
                 let domain = self.heap.close(ty, env)?;
                 let level = self
                     .heap

@@ -123,6 +123,9 @@ impl Core {
                     a = left;
                     b = right;
                 }
+                (Node::Nat(left), Node::Nat(right)) | (Node::Str(left), Node::Str(right)) => {
+                    return Ok(left == right);
+                }
                 _ => return Ok(false),
             }
         }
@@ -168,10 +171,10 @@ impl Core {
                 let right = self.level_at(right, b.env)?;
                 self.levels_equal(left, right).map(Some)
             }
-            (Node::Nat(_), Node::Nat(_))
-            | (Node::Str(_), Node::Str(_))
-            | (Node::Sort(_), Node::Pi(..))
-            | (Node::Pi(..), Node::Sort(_)) => Ok(Some(false)),
+            (Node::Nat(left), Node::Nat(right)) | (Node::Str(left), Node::Str(right)) => {
+                Ok(Some(left == right))
+            }
+            (Node::Sort(_), Node::Pi(..)) | (Node::Pi(..), Node::Sort(_)) => Ok(Some(false)),
             (Node::Pi(..), Node::Pi(..)) | (Node::Lam(..), Node::Lam(..)) => {
                 self.binders(a, b).map(Some)
             }
@@ -238,9 +241,9 @@ impl Core {
             return Ok(result);
         }
         for (value, goal) in [(a, b), (b, a)] {
-            if self.is_word(goal, Word::True) && self.heap.level(value) == 0 {
+            if self.is_word(goal, Word::True) && self.ground(value)? {
                 let value = self.whnf(value, Mode::Full)?;
-                if value == goal {
+                if self.is_word(value, Word::True) {
                     return Ok(true);
                 }
             }

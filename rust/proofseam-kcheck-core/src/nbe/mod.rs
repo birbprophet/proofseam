@@ -87,6 +87,9 @@ pub(super) enum Native {
     Mod,
     Beq,
     Ble,
+    Pow,
+    ShiftLeft,
+    ShiftRight,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -170,6 +173,7 @@ struct Caches {
     roots: Memo,
     levels: Memo,
     unit: Memo,
+    ground: Memo,
     quote: Memo,
 }
 
@@ -185,6 +189,7 @@ impl Caches {
             roots: Memo::new(MEMO_LIMIT, on.has(5)),
             levels: Memo::new(MEMO_LIMIT, on.has(5)),
             unit: Memo::new(MEMO_LIMIT, on.has(6)),
+            ground: Memo::new(MEMO_LIMIT, on.has(6)),
             quote: Memo::new(MEMO_LIMIT, on.has(7)),
         }
     }
@@ -199,6 +204,7 @@ impl Caches {
             &mut self.roots,
             &mut self.levels,
             &mut self.unit,
+            &mut self.ground,
             &mut self.quote,
         ] {
             memo.clear();
@@ -261,16 +267,12 @@ known! {
     Choice = 35 "Classical.choice",
     Sound = 36 "Quot.sound",
     Pow = 37 "Nat.pow",
-    Gcd = 38 "Nat.gcd",
-    Land = 39 "Nat.land",
-    Lor = 40 "Nat.lor",
-    Xor = 41 "Nat.xor",
-    ShiftLeft = 42 "Nat.shiftLeft",
-    ShiftRight = 43 "Nat.shiftRight",
-    OutParam = 44 "outParam",
-    SemiOutParam = 45 "semiOutParam",
-    OptParam = 46 "optParam",
-    AutoParam = 47 "autoParam",
+    ShiftLeft = 38 "Nat.shiftLeft",
+    ShiftRight = 39 "Nat.shiftRight",
+    OutParam = 40 "outParam",
+    SemiOutParam = 41 "semiOutParam",
+    OptParam = 42 "optParam",
+    AutoParam = 43 "autoParam",
 }
 
 pub struct Core {

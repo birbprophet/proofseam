@@ -17,9 +17,13 @@ impl Core {
             (Word::Div, Some(Native::Div)),
             (Word::ModCore, None),
             (Word::Mod, Some(Native::Mod)),
+            (Word::Pow, Some(Native::Pow)),
+            (Word::ShiftLeft, Some(Native::ShiftLeft)),
+            (Word::ShiftRight, Some(Native::ShiftRight)),
         ]
         .into_iter()
         .find(|(word, _)| self.is(header.name, *word))?;
+        self.reset();
         match self.satisfies(word, header, value) {
             Ok(true) => Some((word, native)),
             Ok(false) => None,
@@ -97,6 +101,27 @@ impl Core {
                 let core = self.word_app(Word::ModCore, &[sx, y])?;
                 let (_, yes) = self.branches(body, y, sx, sx)?;
                 Ok(self.equation(value, zero, y, zero)? && self.nat_equal(yes, core)?)
+            }
+            Word::Pow | Word::ShiftLeft | Word::ShiftRight => {
+                let operation = if word == Word::ShiftRight {
+                    Word::Div
+                } else {
+                    Word::Mul
+                };
+                if !self.certified(operation) {
+                    return Ok(false);
+                }
+                let one = self.word_app(Word::Succ, &[zero])?;
+                let two = self.word_app(Word::Succ, &[one])?;
+                let (base, step) = match word {
+                    Word::Pow => (one, self.word_app(operation, &[xy, x])?),
+                    Word::ShiftRight => (x, self.word_app(operation, &[xy, two])?),
+                    _ => {
+                        let doubled = self.word_app(operation, &[two, x])?;
+                        (x, self.apps(value, &[doubled, y])?)
+                    }
+                };
+                Ok(self.equation(value, x, zero, base)? && self.equation(value, x, sy, step)?)
             }
             _ => Ok(false),
         }
