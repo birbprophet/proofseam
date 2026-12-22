@@ -86,6 +86,7 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
+    "@milkenjoyer/lint": "catalog:",
     "vite-plus": "catalog:"
   },
   "engines": {
