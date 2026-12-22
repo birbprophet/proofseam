@@ -1,7 +1,7 @@
 use super::heap::Clos;
 use super::table::index;
 use super::term::{Node, TermId};
-use super::{Core, Ctor, Fail, Kind, Mode, Res, Word};
+use super::{Core, Ctor, Fail, Kind, Mode, Proof, Res, Word};
 use crate::env::QuotKind;
 use crate::level::NameId;
 
@@ -426,12 +426,12 @@ impl Core {
     ) -> Res<Option<Clos>> {
         let end = self.stack.len();
         let rec = self.recursors.get(index(at)).ok_or(Fail::Invalid)?;
-        let (major_at, prefix, k, eta, proposition, induct, params) = (
+        let (major_at, prefix, k, eta, proof, induct, params) = (
             rec.major,
             rec.prefix,
             rec.k,
             rec.eta,
-            rec.proposition,
+            rec.proof,
             rec.induct,
             rec.params,
         );
@@ -448,14 +448,15 @@ impl Core {
             }
             first
         } else {
+            let proven = eta && self.is_proof(major, proof)?;
             let mut found = None;
-            if !(eta && proposition) {
+            if !(proven && self.v320) {
                 let value = self.whnf(major, Mode::Full)?;
                 found = self.major_fields(value, at)?;
             }
             match found {
                 Some(rule) => rule,
-                None if eta => {
+                None if eta && (self.v320 || !proven) => {
                     self.push_projections(induct, first.fields, major)?;
                     first
                 }
@@ -490,6 +491,17 @@ impl Core {
         self.stack
             .extend(self.frame.get(from..).ok_or(Fail::Invalid)?.iter().rev());
         Ok(Some(minor))
+    }
+
+    fn is_proof(&mut self, at: Clos, known: Proof) -> Res<bool> {
+        match known {
+            Proof::Always => Ok(true),
+            Proof::Never => Ok(false),
+            Proof::Maybe => {
+                let ty = self.infer(at, false)?;
+                self.is_prop(ty)
+            }
+        }
     }
 
     fn major_fields(&mut self, value: Clos, at: u32) -> Res<Option<super::Rule>> {

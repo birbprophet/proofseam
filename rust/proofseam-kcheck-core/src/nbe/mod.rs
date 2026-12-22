@@ -117,7 +117,7 @@ pub(super) struct Inductive {
     eta: bool,
     impredicative: bool,
     k: bool,
-    proposition: bool,
+    proof: Proof,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -137,7 +137,7 @@ pub(super) struct Recursor {
     k: bool,
     induct: NameId,
     eta: bool,
-    proposition: bool,
+    proof: Proof,
 }
 
 #[derive(Clone, Copy, Debug)]

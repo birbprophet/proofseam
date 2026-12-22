@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use super::decl::{Header, check_params};
 use super::table::index;
 use super::term::{Node, TermId};
-use super::{Core, Ctor, Fail, Inductive, Kind, Recursor, Res, Rule, Word};
+use super::{Core, Ctor, Fail, Inductive, Kind, Proof, Recursor, Res, Rule, Word};
 use crate::env::InductiveFlags;
 use crate::level::{LevelId, NameId, NameTable};
 
@@ -207,7 +207,11 @@ impl Core {
                 eta,
                 impredicative,
                 k,
-                proposition: sort.is_some_and(|l| self.levels.is_always_zero(l)),
+                proof: match sort {
+                    Some(level) if self.levels.is_always_zero(level) => Proof::Always,
+                    Some(level) if self.levels.is_nonzero(level) => Proof::Never,
+                    _ => Proof::Maybe,
+                },
             };
             let id = count(self.inductives.len())?;
             self.inductives.push(info);
@@ -225,9 +229,9 @@ impl Core {
                 .saturating_add(index(decl.motives))
                 .saturating_add(index(decl.minors));
             let induct = self.major_name(decl)?;
-            let (eta, proposition) = self
+            let (eta, proof) = self
                 .inductive(induct)
-                .map_or((false, false), |i| (i.eta, i.proposition));
+                .map_or((false, Proof::Maybe), |i| (i.eta, i.proof));
             let id = count(self.recursors.len())?;
             let mut rules = Vec::with_capacity(decl.rules.len());
             for rule in &decl.rules {
@@ -241,7 +245,7 @@ impl Core {
                 k: decl.k,
                 induct,
                 eta: eta && decl.motives == 1,
-                proposition,
+                proof,
             });
             self.add(&decl.header, Kind::Recursor(id))?;
         }
