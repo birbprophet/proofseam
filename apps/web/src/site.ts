@@ -27,7 +27,7 @@ import {
 } from "./ui.ts";
 
 const claim =
-  "grid grid-cols-[2fr_3fr] gap-x-14 items-start *:min-w-0 max-wide:grid-cols-1";
+  "grid grid-cols-[2fr_3fr] gap-x-14 items-start *:min-w-0 max-wide:grid-cols-1 gap-y-7";
 
 const promptButton = <M>(h: Html.H<M>, id: string) =>
   copyButton({
@@ -365,7 +365,7 @@ const Site = Html.component({
             ),
           ...Arr.map(boundaries, ({ title, copy, command, item }) =>
             h.article
-              .class(`${claim} mt-20 gap-y-7 max-phone:mt-14`)
+              .class(`${claim} mt-20 max-phone:mt-14`)
               .children(
                 h.div.children(
                   h.h3.class(`${heading} text-heading`).children(title),
