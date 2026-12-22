@@ -1,18 +1,21 @@
 use proofseam_kcheck_core::check::KernelError::{
-    self, ArenaExhausted, DepthLimitExceeded, InvalidProjection, LooseBVar, StepLimitExceeded,
-    TheoremNotProp, TypeMismatch, UndeclaredLevelParam, UnknownConst,
+    self, ArenaExhausted, DepthLimitExceeded, InvalidProjection, InvalidQuot, LooseBVar,
+    StepLimitExceeded, TheoremNotProp, TypeMismatch, UndeclaredLevelParam, UnknownConst,
+    UnknownFVar,
 };
 use proofseam_kcheck_core::check::{TypeChecker, check_and_insert_decl};
 use proofseam_kcheck_core::env::{
-    Declaration, DeclarationHeader, Environment, ReducibilityHint, Safety,
+    Declaration, DeclarationHeader, Environment, InductiveFlags, QuotKind, RecursorRule,
+    ReducibilityHint, Safety,
 };
-use proofseam_kcheck_core::expr::{BinderInfo, ExprId};
+use proofseam_kcheck_core::expr::{BinderInfo, Expr, ExprId, FVarId};
 use proofseam_kcheck_core::level::{LevelId, NameId};
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::nat::Nat;
 use proofseam_kcheck_core::policy::{AxiomPolicy, PolicyError};
+use proofseam_kcheck_core::subst::LocalContext;
 
-use super::{Field, Generator, Kernel, Result, header};
+use super::{Field, Generator, Kernel, Result, Var, header};
 
 const ROUNDS: u32 = 400;
 const ABBREV: Option<ReducibilityHint> = Some(ReducibilityHint::Abbrev);
@@ -114,6 +117,210 @@ impl Kernel {
         let block = self.block(name, prop, vec![(ctor.clone(), fields.collect())])?;
         self.check(block)?;
         self.constant(&ctor, &[])
+    }
+}
+
+impl Kernel {
+    fn level(&mut self, name: &str) -> Result<(LevelId, ExprId)> {
+        let id = self.names.intern(name).ok_or(ArenaExhausted)?;
+        let level = self.levels.param(id).ok_or(ArenaExhausted)?;
+        Ok((level, self.exprs.sort(level).ok_or(ArenaExhausted)?))
+    }
+
+    fn add_eq(&mut self) -> Result<()> {
+        let ((u, sort_u), (motive_level, target)) = (self.level("u")?, self.level("v")?);
+        let prop = self.sort(0)?;
+        let alpha = self.var(sort_u)?;
+        let (left, right) = (self.var(alpha.term)?, self.var(alpha.term)?);
+        let params = [alpha.term, left.term];
+        let family = self.constant("Eq", &[u])?;
+        let family = self.apps(family, params)?;
+        let related = self.apps(family, [right.term])?;
+        let reflexive = self.apps(family, [left.term])?;
+        let refl = self.constant("Eq.refl", &[u])?;
+        let refl = self.apps(refl, params)?;
+        let major = self.var(related)?;
+        let motive = self.bind(&[right, major], target, false)?;
+        let motive = self.var(motive)?;
+        let minor = self.apps(motive.term, [left.term, refl])?;
+        let minor = self.var(minor)?;
+        let goal = self.apps(motive.term, [right.term, major.term])?;
+        let telescope = [alpha, left, motive, minor, right, major];
+        let ty = self.bind(&[alpha, left, right], prop, false)?;
+        let ctor = self.bind(&[alpha, left], reflexive, false)?;
+        let rec = self.bind(&telescope, goal, false)?;
+        let rhs = self.bind(&[alpha, left, motive, minor], minor.term, true)?;
+        assert_ne!(u, motive_level);
+        let header = |name, params: &[&str], ty| DeclarationHeader {
+            level_params: params.iter().map(|&name| name.into()).collect(),
+            ..header(name, ty)
+        };
+        self.check(vec![
+            Declaration::Inductive {
+                header: header("Eq", &["u"], ty),
+                is_unsafe: false,
+                num_params: 2,
+                num_indices: 1,
+                num_nested: 0,
+                all: vec!["Eq".into()],
+                ctors: vec!["Eq.refl".into()],
+                is_rec: false,
+                is_reflexive: false,
+                flags: InductiveFlags::V310,
+            },
+            Declaration::Constructor {
+                header: header("Eq.refl", &["u"], ctor),
+                is_unsafe: false,
+                induct: "Eq".into(),
+                cidx: 0,
+                num_params: 2,
+                num_fields: 0,
+            },
+            Declaration::Recursor {
+                header: header("Eq.rec", &["v", "u"], rec),
+                is_unsafe: false,
+                all: vec!["Eq".into()],
+                num_params: 2,
+                num_indices: 1,
+                num_motives: 1,
+                num_minors: 1,
+                rules: vec![RecursorRule {
+                    ctor: "Eq.refl".into(),
+                    nfields: 0,
+                    rhs,
+                }],
+                k: true,
+            },
+        ])?;
+        Ok(())
+    }
+
+    fn quotients(&mut self, newer: bool) -> Result<[Quotient; 4]> {
+        let ((u, sort_u), (v, sort_v)) = (self.level("u")?, self.level("v")?);
+        let one = self.levels.succ(self.levels.zero()).ok_or(ArenaExhausted)?;
+        let raised = self.levels.max(one, u).ok_or(ArenaExhausted)?;
+        let raised = self.exprs.sort(raised).ok_or(ArenaExhausted)?;
+        let (prop, type0) = (self.sort(0)?, self.sort(1)?);
+        let alpha = self.var(sort_u)?;
+        let (a, b) = (self.var(alpha.term)?, self.var(alpha.term)?);
+        let relation = self.bind(&[a, b], prop, false)?;
+        let rel = self.var(relation)?;
+        let class = self.constant("Quot", &[u])?;
+        let class = self.apps(class, [alpha.term, rel.term])?;
+        let major = self.var(class)?;
+        let made = self.constant("Quot.mk", &[u])?;
+        let made = self.apps(made, [alpha.term, rel.term, a.term])?;
+
+        let canonical = self.bind(&[alpha, rel], sort_u, false)?;
+        let Some(Expr::Forall { name, ty, body, .. }) = self.exprs.get(canonical) else {
+            return Err("canonical type".into());
+        };
+        let implicit = self.exprs.forall(name, ty, body, BinderInfo::Implicit);
+        let lifted = self.bind(&[alpha, rel], raised, false)?;
+        let constant = self.bind(&[alpha, rel], type0, false)?;
+        let mut kinds = Quotient {
+            name: "Quot",
+            kind: QuotKind::Type,
+            params: &["u"],
+            telescope: vec![alpha, rel],
+            goal: sort_u,
+            valid: vec![implicit.ok_or(ArenaExhausted)?, canonical],
+            forged: vec![prop, constant],
+        };
+        let raised_types = if newer {
+            &mut kinds.valid
+        } else {
+            &mut kinds.forged
+        };
+        raised_types.push(lifted);
+
+        let escaped = self.bind(&[alpha, rel, a], alpha.term, false)?;
+        let mk = Quotient {
+            name: "Quot.mk",
+            kind: QuotKind::Ctor,
+            telescope: vec![alpha, rel, a],
+            goal: class,
+            valid: vec![],
+            forged: vec![prop, canonical, escaped],
+            ..kinds
+        };
+
+        let beta = self.var(sort_v)?;
+        let function = self.pi(alpha.term, beta.term)?;
+        let function = self.var(function)?;
+        let images = [a, b].map(|var| self.apps(function.term, [var.term]));
+        let [on_a, on_b] = images;
+        let (on_a, on_b) = (on_a?, on_b?);
+        let related = self.apps(rel.term, [a.term, b.term])?;
+        let related = self.var(related)?;
+        let equality = self.constant("Eq", &[v])?;
+        let mut respects = |sides| -> Result<Var> {
+            let equal = self.apps(equality, sides)?;
+            let ty = self.bind(&[a, b, related], equal, false)?;
+            self.var(ty)
+        };
+        let respected = respects([beta.term, on_a, on_b])?;
+        let trivial = respects([beta.term, on_a, on_a])?;
+        let swapped = respects([beta.term, on_b, on_a])?;
+        let mut forged = vec![prop, canonical];
+        for premises in [&[][..], &[trivial], &[swapped], &[respected, respected]] {
+            let telescope = [&[alpha, rel, beta, function], premises, &[major]].concat();
+            forged.push(self.bind(&telescope, beta.term, false)?);
+        }
+        let lift = Quotient {
+            name: "Quot.lift",
+            kind: QuotKind::Lift,
+            params: &["u", "v"],
+            telescope: vec![alpha, rel, beta, function, respected, major],
+            goal: beta.term,
+            valid: vec![],
+            forged,
+        };
+
+        let motive = self.pi(class, prop)?;
+        let motive = self.var(motive)?;
+        let on_made = self.apps(motive.term, [made])?;
+        let step = self.bind(&[a], on_made, false)?;
+        let step = self.var(step)?;
+        let goal = self.apps(motive.term, [major.term])?;
+        let unproved = self.bind(&[alpha, rel, motive, major], goal, false)?;
+        let one_element = self.bind(&[alpha, rel, motive, a, major], goal, false)?;
+        let ind = Quotient {
+            name: "Quot.ind",
+            kind: QuotKind::Ind,
+            params: &["u"],
+            telescope: vec![alpha, rel, motive, step, major],
+            goal,
+            valid: vec![],
+            forged: vec![prop, canonical, unproved, one_element],
+        };
+        let mut quotients = [kinds, mk, lift, ind];
+        for quotient in &mut quotients {
+            let ty = self.bind(&quotient.telescope, quotient.goal, false)?;
+            quotient.valid.push(ty);
+        }
+        Ok(quotients)
+    }
+}
+
+struct Quotient {
+    name: &'static str,
+    kind: QuotKind,
+    params: &'static [&'static str],
+    telescope: Vec<Var>,
+    goal: ExprId,
+    valid: Vec<ExprId>,
+    forged: Vec<ExprId>,
+}
+
+impl Quotient {
+    fn declare(&self, k: &mut Kernel, ty: ExprId) -> std::result::Result<(), KernelError> {
+        let mut header = header(self.name, ty);
+        header.level_params = self.params.iter().map(|&name| name.into()).collect();
+        k.insert(Declaration::Quot {
+            header,
+            kind: self.kind,
+        })
     }
 }
 
@@ -678,5 +885,123 @@ fn refusals_leave_the_checker_usable() -> Result<()> {
         count(&mut reached, query.try_into()?);
     }
     assert_reached(&reached, ROUNDS);
+    Ok(())
+}
+
+#[test]
+fn quotients_need_their_canonical_types() -> Result<()> {
+    let mut generator = Generator(0x7175_6f74);
+    let (mut reached, mut refused) = ([0; 8], 0_u32);
+    for round in 0..ROUNDS {
+        let newer = round & 1 == 1;
+        let mut k = Kernel::default();
+        k.add_eq()?;
+        k.env.set_v320(newer);
+        let choices = [k.sort(0)?, k.sort(1)?, k.level("u")?.1];
+        for (at, quotient) in k.quotients(newer)?.iter().enumerate() {
+            let mut telescope = quotient.telescope.clone();
+            let extra = k.var(generator.pick(&choices)?)?;
+            let position = generator.below(u32::try_from(telescope.len())?.saturating_add(1));
+            telescope.insert(position.try_into()?, extra);
+            let padded = k.bind(&telescope, quotient.goal, false)?;
+            let before = k.env.counts();
+            for &ty in quotient.forged.iter().chain([&padded]) {
+                let decl = quotient.name.into();
+                assert_eq!(quotient.declare(&mut k, ty), Err(InvalidQuot { decl }));
+                assert!(!k.env.contains(quotient.name));
+                refused = refused.saturating_add(1);
+            }
+            assert_eq!(k.env.counts(), before);
+            let first = quotient.valid.first().copied().ok_or("valid type")?;
+            let ty = if round < 2 {
+                first
+            } else {
+                generator.pick(&quotient.valid)?
+            };
+            assert_eq!(quotient.declare(&mut k, ty), Ok(()), "{}", quotient.name);
+            assert!(k.env.contains(quotient.name));
+            count(&mut reached, at.saturating_add(if newer { 4 } else { 0 }));
+        }
+        assert_eq!(k.env.counts().quots, 4);
+    }
+    assert_reached(&reached, ROUNDS.saturating_mul(4));
+    assert_eq!(refused, 7_800);
+    Ok(())
+}
+
+#[test]
+fn answers_follow_replaced_local_bindings() -> Result<()> {
+    let mut k = Kernel::default();
+    let mut generator = Generator(0x6361_6368);
+    let sorts = (0..5).map(|n| k.sort(n)).collect::<Result<Vec<_>>>()?;
+    let [prop, small, large, ..] = *sorts.as_slice() else {
+        return Err("sorts".into());
+    };
+    let first = FVarId(0);
+    let x = k.exprs.fvar(first).ok_or(ArenaExhausted)?;
+    let mut tc = k.tc();
+    let bind = |tc: &mut TypeChecker<'_>, ty, value: Option<ExprId>| {
+        *tc.lctx_mut() = LocalContext::new();
+        let lctx = tc.lctx_mut();
+        let bound = match value {
+            Some(value) => lctx.push_ldecl(NameId(0), ty, value, false),
+            None => lctx.push_cdecl(NameId(0), ty, BinderInfo::Default),
+        };
+        assert_eq!(bound, Some(first));
+    };
+    bind(&mut tc, small, Some(prop));
+    assert_eq!(tc.infer_type(x)?, small);
+    assert_eq!(tc.whnf(x)?, prop);
+    assert!(tc.is_def_eq(prop, x)?);
+    bind(&mut tc, large, Some(small));
+    assert!(!tc.is_def_eq(x, prop)?);
+    assert_eq!(tc.whnf(x)?, small);
+    assert_eq!(tc.infer_type(x)?, large);
+    tc.lctx_mut().truncate(0);
+    assert_eq!(tc.infer_type(x), Err(UnknownFVar { fvar: first }));
+
+    let ask = |tc: &mut TypeChecker<'_>, query, (ty, value): (ExprId, Option<ExprId>)| {
+        let reduced = value.unwrap_or(x);
+        match query {
+            0 => assert_eq!(tc.infer_type(x), Ok(ty)),
+            1 => assert_eq!(tc.whnf(x), Ok(reduced)),
+            2 => assert_eq!(tc.whnf_core(x, true), Ok(reduced)),
+            3 => assert_eq!(tc.whnf_core(x, false), Ok(reduced)),
+            4 => assert_eq!(tc.is_prop(x), Ok(ty == prop)),
+            _ => {
+                for &sort in &sorts {
+                    assert_eq!(tc.is_def_eq(x, sort), Ok(reduced == sort));
+                }
+            }
+        }
+    };
+    let mut bindings = Vec::new();
+    for pair in sorts.windows(2) {
+        let &[value, ty] = pair else {
+            return Err("pair of sorts".into());
+        };
+        bindings.extend([(ty, Some(value)), (value, None)]);
+    }
+    for query in 0..6 {
+        for &(ty, value) in &bindings {
+            for &(next_ty, next) in &bindings {
+                bind(&mut tc, ty, value);
+                ask(&mut tc, query, (ty, value));
+                bind(&mut tc, next_ty, next);
+                ask(&mut tc, query, (next_ty, next));
+            }
+        }
+    }
+    let mut reached = [0; 6];
+    for _ in 0..ROUNDS {
+        let (ty, value) = generator.pick(&bindings)?;
+        bind(&mut tc, ty, value);
+        for _ in 0..4 {
+            let query = generator.below(6);
+            ask(&mut tc, query, (ty, value));
+            count(&mut reached, query.try_into()?);
+        }
+    }
+    assert_reached(&reached, ROUNDS.saturating_mul(4));
     Ok(())
 }
