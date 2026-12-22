@@ -386,6 +386,7 @@ const IMPREDICATIVE_320: &str = include_str!("impredicative320.ndjson");
 const FORGED_IMPREDICATIVE_320: &str = include_str!("forged-impredicative320.ndjson");
 const CHOICES_320: &str = include_str!("choices320.ndjson");
 const FORGED_CHOICES_320: &str = include_str!("forged-choices320.ndjson");
+const PROP_ETA_320: &str = include_str!("prop-eta320.ndjson");
 const FORGED_NESTED_320: &str = include_str!("forged-nested320.ndjson");
 const FORGED_ERASED_NESTED_320: &str = include_str!("forged-erased-nested320.ndjson");
 const ANNOTATIONS: &str = include_str!("annotations.ndjson");
@@ -1672,6 +1673,36 @@ fn accepts_declared_impredicativity_within_its_universe_bounds() -> Result<(), S
         ),
         "incorrect impredicativity flag",
     )
+}
+
+#[test]
+fn expands_proofs_of_structures_with_eta_before_reducing_them() -> Result<(), String> {
+    let limited =
+        |stream: &str| run_cli(&["--strict-axioms", "--max-steps", "100000", "-"], stream);
+    let forged = PROP_ETA_320.rfind(r#"{"thm":"#).ok_or("missing theorem")?;
+    let output = limited(PROP_ETA_320.get(..forged).ok_or("bad offset")?)?;
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{message}");
+    reject(PROP_ETA_320, "line 414: type mismatch")?;
+    for (flag, reason) in [
+        ("hasEta", "incorrect eta flag"),
+        ("hasProjections", "incorrect projections flag"),
+        ("hasLargeElim", "incorrect large-elimination flag"),
+    ] {
+        let (denied, granted) = (format!(r#""{flag}":false"#), format!(r#""{flag}":true"#));
+        assert!(IMPREDICATIVE_320.contains(&denied));
+        reject(&IMPREDICATIVE_320.replacen(&denied, &granted, 1), reason)?;
+    }
+    let old = [
+        r#""hasEta":true,"hasLargeElim":true,"hasProjections":true,"isImpredicative":false,"isK":false,"#,
+        r#""hasEta":false,"hasLargeElim":true,"hasProjections":false,"isImpredicative":false,"isK":true,"#,
+    ]
+    .iter()
+    .fold(
+        PROP_ETA_320.replace(r#""version":"3.2.0""#, r#""version":"3.1.0""#),
+        |stream, flags| stream.replace(flags, r#""isReflexive":false,"#),
+    );
+    reject(&old, "line 162: type mismatch")
 }
 
 #[test]
