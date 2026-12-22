@@ -103,6 +103,7 @@ jobs:
               else if (below(f, "packages/core/src/verifier")) add("core-mbt", "packages"); else if (below(f, "packages/core/test/verifier")) add("core-mbt"); else if (under(f, "formal") || f === "specs.json") add("formal"); else if (under(f, "lean")) add("lean", "packages", "core-mbt");
               else if (under(f, "rust") || f === "rust-toolchain.toml" || f === "deny.toml") {
                 add("rust"); if (under(f, "rust/proofseam-kcheck") || under(f, "rust/proofseam-kcheck-core") || under(f, "rust/proofseam-core/src")) add("core-mbt");
+                if (f.startsWith("rust/proofseam-kcheck")) add("lean");
                 if (under(f, "rust/proofseam-core") || f === "rust/Cargo.toml" || f === "rust/Cargo.lock" || f === "rust-toolchain.toml") add("packages", "lean");
               } else return ALL; } return ALL.filter((id) => s.has(id));
           };
@@ -290,6 +291,11 @@ jobs:
           set -euo pipefail
           vp run lean:check
           vp test run --project integration-sdf --reporter=default --reporter=github-actions
+      - name: Self-check Lean library with proofseam-kcheck
+        if: steps.select.outputs.selected == 'true' && matrix.shard.id == 'lean'
+        env:
+          PROOFSEAM_LEAN_PREBUILT: "1"
+        run: bun run packages/core/scripts/kcheck-self-check.ts
       - name: Check Rust
         if: steps.select.outputs.selected == 'true' && matrix.shard.id == 'rust'
         run: |
