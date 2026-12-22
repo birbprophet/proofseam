@@ -3,8 +3,10 @@ import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
+import * as Str from "effect/String";
 
 const h = C.sha256Digest;
 
@@ -43,36 +45,40 @@ describe("WitnessTranscript MBT oracle", () => {
               source,
               status,
             });
-            const events: ReadonlyArray<C.TranscriptEvent> = [
-              mk("kernel-verified", "proven"),
-              mk("human-acknowledged", "unverified"),
-              mk("untrusted-ai", "proven"),
-            ];
-            return { claim, events, mk };
+            const events = Arr.makeBy(t.int(1, 5), () =>
+              mk(
+                t.pick(C.TranscriptEventSource.literals) ?? "untrusted-ai",
+                t.pick(C.TranscriptClaimStatus.literals) ?? "proven",
+                t.pick([claim, claim, "foreign"])
+              )
+            );
+            const index = t.int(0, events.length - 1);
+            return { claim, events, mk, index };
           },
-          prop: ({ claim, events, mk }) =>
+          prop: ({ claim, events, mk, index }) =>
             Effect.sync(() => {
               const good = C.sealWitnessTranscript({
                 claimHash: claim,
                 events,
               });
               const v = C.verifyWitnessTranscript(good);
-              assert.isTrue(
-                v.accepted &&
-                  v.status === "proven" &&
-                  v.validPrefix === events.length &&
-                  C.acknowledgedWitnesses(events).length === 1 &&
-                  C.stripUntrusted([mk("untrusted-ai", "proven")]).length ===
-                    0 &&
-                  C.projectStatus(
-                    [mk("human-acknowledged", "proven")],
-                    claim
-                  ) === "unverified" &&
-                  C.projectStatus([mk("untrusted-ai", "proven")], claim) ===
-                    "unverified" &&
-                  C.projectStatus([mk("kernel-verified", "refuted")], claim) ===
-                    "refuted" &&
-                  C.lengthFrame("ab", "c") !== C.lengthFrame("a", "bc")
+              const status =
+                Arr.filter(
+                  events,
+                  (e) => e.source === "kernel-verified" && e.claimHash === claim
+                ).at(-1)?.status ?? "unverified";
+              assert.deepStrictEqual(
+                [v.status, v.accepted, v.validPrefix],
+                [status, status === "proven", events.length]
+              );
+              const noise = mk("untrusted-ai", "proven");
+              const noisy = [noise, ...events, noise];
+              assert.strictEqual(C.projectStatus(noisy, claim), status);
+              assert.notInclude(C.stripUntrusted(noisy), noise);
+              assert.lengthOf(
+                C.acknowledgedWitnesses(noisy),
+                Arr.filter(events, (e) => e.source === "human-acknowledged")
+                  .length
               );
               assert.include(checks(good, h("other-genesis")), "genesis-link");
               assert.include(
@@ -81,23 +87,45 @@ describe("WitnessTranscript MBT oracle", () => {
                 ),
                 "non-empty"
               );
-              assert.include(
-                checks(
-                  at(good, 0, (e) => ({
-                    ...e,
-                    event: { ...e.event, input: `${e.event.input}-tampered` },
-                  }))
+              const event = events[index];
+              assert.isDefined(event);
+              const wrong = h("wrong");
+              const spliced = C.sealWitnessTranscript({
+                claimHash: claim,
+                events: events.slice(index),
+                genesis: wrong,
+              });
+              const frames = Arr.makeBy(event.input.length + 1, (i) =>
+                C.lengthFrame(
+                  Str.slice(0, i)(event.input),
+                  Str.slice(i)(event.input)
+                )
+              );
+              assert.lengthOf(Arr.dedupe(frames), frames.length);
+              for (const [check, patch] of [
+                ...Arr.map(
+                  Rec.toEntries(event),
+                  ([k, x]) =>
+                    [
+                      "payload-integrity",
+                      { event: { ...event, [k]: `${x}-` } },
+                    ] as const
                 ),
-                "payload-integrity"
-              );
-              assert.include(
-                checks(at(good, 1, (e) => ({ ...e, entryHash: h("wrong") }))),
-                "entry-integrity"
-              );
-              assert.include(
-                checks(at(good, 1, (e) => ({ ...e, prevHash: h("wrong") }))),
-                "chain-continuity"
-              );
+                ["entry-integrity", { entryHash: wrong }],
+                [
+                  index === 0 ? "genesis-link" : "chain-continuity",
+                  spliced.entries[0],
+                ],
+              ] as const) {
+                const bad = at(good, index, (e) => ({ ...e, ...patch }));
+                assert.include(checks(bad), check);
+                const { status: trusted, validPrefix } =
+                  C.verifyWitnessTranscript(bad);
+                assert.deepStrictEqual(
+                  [trusted, validPrefix],
+                  ["unverified", index]
+                );
+              }
               assert.include(
                 checks({ ...good, headHash: h("wrong") }),
                 "head-anchor"
@@ -116,6 +144,11 @@ describe("WitnessTranscript MBT oracle", () => {
                   Result.isFailure(
                     C.decodeWitnessTranscript({ ...good, extra: 1 })
                   ) &&
+                  !S.is(C.TranscriptVerdict)({
+                    ...v,
+                    status: "proven",
+                    accepted: !v.accepted,
+                  }) &&
                   !S.is(C.TranscriptVerdict)({
                     status: "unverified",
                     validPrefix: 1,

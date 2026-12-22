@@ -6,10 +6,38 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
-const refused = (receipt: C.AntiTheaterReceipt, check: string) => {
-  const v = C.acceptAntiTheaterReceipt(receipt);
-  assert.isTrue(!v.accepted && Arr.some(v.refusals, (r) => r.check === check));
-};
+type R = C.AntiTheaterReceipt;
+type Check = C.AntiTheaterVerdict["refusals"][number]["check"];
+const all = (p: Partial<R>) => (r: R) => ({ ...r, ...p });
+const part =
+  <K extends "surface" | "ratio" | "ledger">(k: K, p: Partial<R[K]>) =>
+  (r: R): R => ({ ...r, [k]: { ...r[k], ...p } });
+
+const FAULTS: ReadonlyArray<readonly [Check, (r: R) => R]> = [
+  ["non-vacuity", all({ witness: null })],
+  ["non-vacuity", all({ witness: 99 })],
+  ["universal-statement", all({ kind: "groundRfl" })],
+  ["callgraph-binding", part("surface", { calls: [[7, 1]] })],
+  ["callgraph-binding", part("surface", { flows: [[2, 4]] })],
+  [
+    "mutant-floor",
+    (r) => part("ratio", { mutantsKilled: r.ratio.mutantsKilled - 1 })(r),
+  ],
+  ["mutant-floor", part("ratio", { mutantsKilled: 201 })],
+  ["mutant-floor", part("ratio", { mutantsKilled: 0, minPct: 0 })],
+  [
+    "mutant-floor",
+    part("ratio", { mutantsKilled: 0, mutantsTotal: 0, minPct: 0 }),
+  ],
+  ["conclusive-status", all({ claimed: "assumed" })],
+  ["conclusive-status", all({ observed: "inconclusive" })],
+  ["assumptions-closed", part("ledger", { differentialWitnesses: [] })],
+  ["assumptions-closed", part("ledger", { humanSignOffs: [] })],
+  ["kernel-replay", all({ source: "static" })],
+  ["kernel-replay", all({ replayDigest: null })],
+  ["kernel-replay", all({ replayDigest: "" })],
+  ["digest-integrity", all({ headHash: "drift" })],
+];
 
 describe("AntiTheaterReceipt MBT oracle", () => {
   it.effect(
@@ -24,10 +52,6 @@ describe("AntiTheaterReceipt MBT oracle", () => {
             const total = t.int(10, 200);
             const minPct = t.int(50, 95);
             const killed = Math.ceil((total * minPct) / 100);
-            const badKilled = Math.max(
-              0,
-              Math.floor((total * minPct) / 100) - 1
-            );
             const hash = `h-${String(t.int(1, 999))}`;
             const surface = {
               productionEntries: [0],
@@ -48,45 +72,30 @@ describe("AntiTheaterReceipt MBT oracle", () => {
               ledger: {
                 entries: [
                   { id, active: true },
-                  { id: id + 1, active: false },
+                  { id: id + 1, active: true },
+                  { id: id + 2, active: false },
                 ],
                 differentialWitnesses: [id],
-                humanSignOffs: [],
+                humanSignOffs: [id + 1],
               },
               source: "kernel",
               replayDigest: `replay-${String(id)}`,
               baseHash: hash,
               headHash: hash,
             };
-            return { base, surface, badKilled, missingWitness: id + 99 };
+            const faults = Arr.filter(FAULTS, () => t.int(0, 5) === 0);
+            return { base, faults };
           },
-          prop: ({ base, surface, badKilled, missingWitness }) =>
+          prop: ({ base, faults }) =>
             Effect.sync(() => {
-              const clean = C.acceptAntiTheaterReceipt(base);
-              assert.isTrue(clean.accepted && clean.refusals.length === 0);
-              refused({ ...base, witness: null }, "non-vacuity");
-              refused({ ...base, witness: missingWitness }, "non-vacuity");
-              refused({ ...base, kind: "groundRfl" }, "universal-statement");
-              refused(
-                { ...base, surface: { ...surface, flows: [], liveSinks: [4] } },
-                "callgraph-binding"
+              const v = C.acceptAntiTheaterReceipt(
+                Arr.reduce(faults, base, (r, [, fault]) => fault(r))
               );
-              refused(
-                { ...base, ratio: { ...base.ratio, mutantsKilled: badKilled } },
-                "mutant-floor"
+              assert.deepStrictEqual(
+                Arr.map(v.refusals, (r) => r.check),
+                Arr.dedupe(Arr.map(faults, ([check]) => check))
               );
-              refused(
-                {
-                  ...base,
-                  ledger: { ...base.ledger, differentialWitnesses: [] },
-                },
-                "assumptions-closed"
-              );
-              refused({ ...base, source: "static" }, "kernel-replay");
-              refused(
-                { ...base, headHash: `${base.baseHash}-drift` },
-                "digest-integrity"
-              );
+              assert.strictEqual(v.accepted, faults.length === 0);
               assert.isTrue(
                 S.is(C.AntiTheaterReceipt)(base) &&
                   Result.isFailure(
