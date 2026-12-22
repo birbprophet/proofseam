@@ -18,6 +18,7 @@ import {
   SUBPAGES,
   SUBPAGE_CSS,
   renderLlmsTxt,
+  renderShareTags,
   renderSubpageHtml,
 } from "./src/pages.ts";
 import { SiteView } from "./src/site.ts";
@@ -30,6 +31,10 @@ const gitSha = Str.trim(
     encoding: "utf8",
   })
 );
+const imageVersion = Str.slice(
+  0,
+  12
+)(createHash("sha256").update(readFileSync("public/og.png")).digest("hex"));
 const { html } = await Effect.runPromise(
   HtmlServer.renderToHtml(SiteView.component, {})
 );
@@ -99,7 +104,7 @@ const writeOut = (path: string, content: string) =>
 
 await writeOut(
   "index.html",
-  `<!doctype html><html lang="en" class="${rootClass}"><head><meta charset="utf-8"><meta name="x-build" content="${gitSha}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><meta name="description" content="${description}"><meta name="robots" content="index, follow"><meta name="theme-color" content="${themeColor}"><meta name="agent:endpoint" content="${SITE_URL}/.well-known/search"><link rel="canonical" href="${SITE_URL}/"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="alternate" type="text/markdown" href="${SITE_URL}/" title="Markdown"><link rel="describedby" href="${SITE_URL}/llms.txt"><link rel="sitemap" type="application/xml" href="${SITE_URL}/sitemap.xml"><link rel="api-catalog" href="${SITE_URL}/.well-known/api-catalog"><link rel="preload" href="/face2.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/face0.woff2" as="font" type="font/woff2" crossorigin><meta property="og:type" content="website"><meta property="og:site_name" content="Proofseam"><meta property="og:title" content="${title}"><meta property="og:description" content="${description}"><meta property="og:url" content="${SITE_URL}/"><meta property="og:image" content="${SITE_URL}/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Proofseam: Compare Lean specifications"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${title}"><meta name="twitter:description" content="${description}"><meta name="twitter:image" content="${SITE_URL}/og.png"><script type="application/ld+json">${jsonLd}</script><link rel="stylesheet" href="/src/site.css"></head><body class="${bodyClass}">${Str.replace(html, '<div id="lab-root"></div>', '<div id="lab-root">' + lab.html + "</div>")}<script type="application/json" id="state">${HtmlServer.serializeState(lab.state)}</script><script type="module" src="/src/client.ts"></script></body></html>`
+  `<!doctype html><html lang="en" class="${rootClass}"><head><meta charset="utf-8"><meta name="x-build" content="${gitSha}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><meta name="description" content="${description}"><meta name="robots" content="index, follow"><meta name="theme-color" content="${themeColor}"><meta name="agent:endpoint" content="${SITE_URL}/.well-known/search"><link rel="canonical" href="${SITE_URL}/"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="alternate" type="text/markdown" href="${SITE_URL}/" title="Markdown"><link rel="describedby" href="${SITE_URL}/llms.txt"><link rel="sitemap" type="application/xml" href="${SITE_URL}/sitemap.xml"><link rel="api-catalog" href="${SITE_URL}/.well-known/api-catalog"><link rel="preload" href="/face2.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/face0.woff2" as="font" type="font/woff2" crossorigin>${renderShareTags({ title, description, url: `${SITE_URL}/`, imageVersion })}<script type="application/ld+json">${jsonLd}</script><link rel="stylesheet" href="/src/site.css"></head><body class="${bodyClass}">${Str.replace(html, '<div id="lab-root"></div>', '<div id="lab-root">' + lab.html + "</div>")}<script type="application/json" id="state">${HtmlServer.serializeState(lab.state)}</script><script type="module" src="/src/client.ts"></script></body></html>`
 );
 
 const brand = await Effect.runPromise(
@@ -114,7 +119,7 @@ const brandDescription =
 
 await writeOut(
   "brand.html",
-  `<!doctype html><html lang="en" class="${rootClass}"><head><meta charset="utf-8"><meta name="x-build" content="${gitSha}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${brandTitle}</title><meta name="description" content="${brandDescription}"><meta name="robots" content="index, follow"><meta name="theme-color" content="${themeColor}"><link rel="canonical" href="${SITE_URL}/brand"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="preload" href="/face2.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/face0.woff2" as="font" type="font/woff2" crossorigin><meta property="og:type" content="website"><meta property="og:site_name" content="Proofseam"><meta property="og:title" content="${brandTitle}"><meta property="og:description" content="${brandDescription}"><meta property="og:url" content="${SITE_URL}/brand"><meta property="og:image" content="${SITE_URL}/og.png"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="/${brandCss}"></head><body class="${bodyClass}">${brand.html}<script type="module" src="/${brandScript}"></script></body></html>`
+  `<!doctype html><html lang="en" class="${rootClass}"><head><meta charset="utf-8"><meta name="x-build" content="${gitSha}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${brandTitle}</title><meta name="description" content="${brandDescription}"><meta name="robots" content="index, follow"><meta name="theme-color" content="${themeColor}"><link rel="canonical" href="${SITE_URL}/brand"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="preload" href="/face2.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/face0.woff2" as="font" type="font/woff2" crossorigin>${renderShareTags({ title: brandTitle, description: brandDescription, url: `${SITE_URL}/brand`, imageVersion })}<link rel="stylesheet" href="/${brandCss}"></head><body class="${bodyClass}">${brand.html}<script type="module" src="/${brandScript}"></script></body></html>`
 );
 
 await writeOut("public/llms.txt", renderLlmsTxt());
@@ -283,6 +288,12 @@ for (const page of SUBPAGES) {
   mkdirSync(`public/${page.slug}`, { recursive: true });
   await writeOut(
     `public/${page.slug}/index.html`,
-    renderSubpageHtml({ page, buildSha: gitSha, style, themeColor })
+    renderSubpageHtml({
+      page,
+      buildSha: gitSha,
+      style,
+      themeColor,
+      imageVersion,
+    })
   );
 }
