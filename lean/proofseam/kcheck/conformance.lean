@@ -1,5 +1,6 @@
 import proofseam.kcheck.inductive
 import proofseam.kcheck.policy
+import proofseam.kcheck.whnf
 
 namespace Proofseam.KCheck.Conformance
 
@@ -242,15 +243,6 @@ theorem natDivModCheck_true (a b : Nat) : natDivModCheck a b = true := by
       simp only [natKernelMod, hb, ↓reduceIte]
       exact Nat.mod_lt a (Nat.pos_of_ne_zero hb)
 
-def isMData : Expr → Bool
-  | .mdata _ => true
-  | _ => false
-
-theorem stripMData_not_mdata (e : Expr) : isMData (Expr.stripMData e) = false := by
-  induction e with
-  | mdata _ ih => exact ih
-  | _ => rfl
-
 theorem liftLooseBVars_add (e : Expr) (c a b : Nat) :
     Expr.liftLooseBVars c b (Expr.liftLooseBVars c a e) = Expr.liftLooseBVars c (a + b) e := by
   induction e generalizing c with
@@ -381,6 +373,29 @@ def substFixtures : Bool :=
 
 theorem substFixtures_true : substFixtures = true := by
   decide
+
+private def identityLam : Expr := .lam (.sort .zero) (.bvar 0)
+
+private def deltaAt (height : Nat) : DeltaEnv where
+  lookup id := if id = 7 then some (.regular 3, identityLam) else none
+  threshold := .regular height
+
+example : whnfFuel {} 0 identityLam = none := by decide
+example : whnfFuel {} 1 (.mdata (.mdata identityLam)) = some identityLam := by decide
+example : whnfFuel {} 2 (.letE (.sort .zero) (.fvar 1) (.bvar 0)) = some (.fvar 1) := by decide
+example : whnfFuel {} 2 (.app (.lam (.sort .zero) (.lam (.sort .zero) (.bvar 1))) (.bvar 0)) =
+    some (.lam (.sort .zero) (.bvar 1)) := by decide
+example : whnfFuel {} 2 (.app (.mdata (.fvar 1)) (.mdata (.fvar 2))) =
+    some (.app (.fvar 1) (.mdata (.fvar 2))) := by decide
+example : whnfFuel (deltaAt 3) 2 (.fvar 7) = some (.fvar 7) := by decide
+example : whnfFuel (deltaAt 2) 2 (.app (.fvar 7) (.fvar 1)) = none := by decide
+example : whnfFuel (deltaAt 2) 3 (.app (.fvar 7) (.fvar 1)) = some (.fvar 1) := by decide
+example : isDefEqFuel {} 0 identityLam identityLam = false := by decide
+example : isDefEqFuel {} 1 identityLam (.mdata identityLam) = true := by decide
+example : isDefEqFuel {} 1 (.app identityLam (.fvar 1)) (.app identityLam (.fvar 2)) = false := by
+  decide
+example : isDefEqFuel {} 2 (.app identityLam (.fvar 1)) (.fvar 1) = true := by decide
+example : isDefEqFuel {} 2 (.fvar 1) (.app identityLam (.fvar 1)) = true := by decide
 
 private def row (domain : String) (verdict : Bool) (tokens : List String) : String :=
   "[" ++ domain.quote ++ "," ++ toString verdict ++ "," ++ (String.intercalate " " tokens).quote ++ "]"
