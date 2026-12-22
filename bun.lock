@@ -45,8 +45,9 @@
     },
     "packages/cli": {
       "name": "@proofseam/cli",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "bin": {
+        "cli": "./dist/cli.mjs",
         "proofseam": "./dist/cli.mjs",
         "proofseam-witness": "./dist/witness-cli.mjs",
       },
@@ -70,7 +71,7 @@
     },
     "packages/core": {
       "name": "@proofseam/core",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "dependencies": {
         "@babel/parser": "catalog:",
         "@effect/platform-node": "catalog:",
