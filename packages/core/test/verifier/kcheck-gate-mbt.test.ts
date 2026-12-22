@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -8,6 +9,7 @@ import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import * as G from "../../scripts/kcheck-optimize-gate/arena.ts";
@@ -18,6 +20,7 @@ const run = (status: number | null, text = "", error?: Error): G.Run => {
   return { status, signal, stdout: "", stderr, ...(error && { error }) };
 };
 const MISMATCH = "type mismatch: expected expr #1, got expr #2";
+const SURROGATE = "missing low surrogate in JSON string";
 const RUNS = [
   { run: run(0), want: "accept" },
   { run: run(1, `${MISMATCH}\n`), want: "reject" },
@@ -29,6 +32,9 @@ const RUNS = [
       "type mismatch: \n",
       `${MISMATCH}\nwarning: more\n`,
       `unsupported exporter: ${MISMATCH}\n`,
+      "unknown constant: Foo and more\n",
+      `${SURROGATE}\n`,
+      "duplicate key in JSON object\n",
       "kernel reduction step limit exceeded\n",
       "invalid inductive block: some new reason\n",
     ],
@@ -37,6 +43,18 @@ const RUNS = [
 ];
 const GATE = "../../scripts/kcheck-optimize-gate";
 const MANIFEST = path.join(import.meta.dirname, GATE, "manifest.json");
+const decodeManifest = S.decodeUnknownSync(
+  S.fromJsonString(S.Struct({ arena: G.ArenaPin }))
+);
+const decodeReport = S.decodeUnknownSync(
+  S.fromJsonString(
+    S.Struct({
+      stdout: S.String,
+      stderr: S.String,
+      instructions: S.NullOr(S.Finite),
+    })
+  )
+);
 const FAULTS = ["none", "missing", "symlink", "empty", "altered"] as const;
 
 it.effect("scores only judged content from the pinned corpus", () =>
@@ -72,17 +90,16 @@ it.effect("scores only judged content from the pinned corpus", () =>
             axioms: ["propext"],
             axiomExceptions: { sorryAx: ["g/3"] },
           };
-          const loads = (p: Partial<G.ArenaPin>, manifest = MANIFEST) => {
+          const loads = (p: Partial<G.ArenaPin>) => {
             const index = JSON.stringify({
               meta: { git_revision: "r" },
               tests: cases,
             });
             return Result.isSuccess(
-              G.loadIndex({ index, manifest, pin: { ...pin, ...p } })
+              G.loadIndex({ index, pin: { ...pin, ...p } })
             );
           };
           assert.isTrue(loads({}));
-          assert.isFalse(loads({}, import.meta.filename));
           assert.isFalse(loads({ revision: "s" }));
           assert.isFalse(loads({ groups: { ...pin.groups, soundness: {} } }));
           assert.isFalse(loads({ corpusSha256: "0" }));
@@ -101,7 +118,19 @@ it.effect("scores only judged content from the pinned corpus", () =>
               summaryOk: () => true,
             });
           const report = score(cases);
-          assert.isFalse(score([]).ok);
+          const lost = new Set(
+            Arr.map([...report.failures, ...report.notRun], (f) => f.name)
+          );
+          for (const side of ["soundness", "completeness"]) {
+            const kept = (c: G.ArenaCase) =>
+              c.side === side && !lost.has(c.name);
+            assert.isFalse(score(Arr.filter(cases, kept)).ok);
+          }
+          assert.deepStrictEqual(report.totals, {
+            soundness: 3,
+            completeness: 3,
+          });
+          assert.strictEqual(report.corpusSha256, pin.corpusSha256);
           const want = Arr.map(specs, ({ name, side, kind, fault }) => {
             const got = fault === "none" ? RUNS[kind]?.want : "notRun";
             const { error, signal, stderr } = RUNS[kind]?.run ?? run(0);
@@ -127,3 +156,50 @@ it.effect("scores only judged content from the pinned corpus", () =>
     assert.strictEqual(verdict._tag, "Passed");
   })
 );
+
+it("binds the manifest pin to the reviewed code", () => {
+  const { arena } = decodeManifest(fs.readFileSync(MANIFEST, "utf8"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kcheck-pin-"));
+  const [link, copy] = [path.join(dir, "link"), path.join(dir, "copy")];
+  fs.symlinkSync(MANIFEST, link);
+  fs.copyFileSync(MANIFEST, copy);
+  const refused = (pin: G.ArenaPin, manifest = MANIFEST) => {
+    const loaded = G.loadCorpus({ index: "{}", manifest, pin });
+    return Result.isFailure(loaded) && Str.includes("reviewed")(loaded.failure);
+  };
+  assert.isFalse(refused(arena));
+  assert.isTrue(refused(arena, link));
+  assert.isTrue(refused(arena, copy));
+  const { soundness } = arena.groups;
+  for (const edit of [
+    { revision: "r" },
+    { corpusSha256: "0" },
+    { groups: { ...arena.groups, soundness: { ...soundness, bugs: 1 } } },
+    { axioms: [...arena.axioms, "sorryAx"] },
+    {
+      axiomExceptions: { sorryAx: ["init", "init-prelude", "std", "mathlib"] },
+    },
+  ])
+    assert.isTrue(refused({ ...arena, ...edit }));
+  const malformed = run(1, `${SURROGATE}\n`);
+  assert.strictEqual(
+    G.classify({ ...malformed, name: "other/name-lone-surrogate" }),
+    "reject"
+  );
+  fs.rmSync(dir, { recursive: true });
+});
+
+it("keeps checker output out of the measurement channel", () => {
+  const forged = '{"instructions":7}';
+  const script = `echo '${forged}'; echo '${forged}' >&2`;
+  const counter = path.join(path.dirname(MANIFEST), "counter.py");
+  const args = ["-I", counter, "0", "0", "/bin/sh", "-c", script];
+  const r = spawnSync("python3", args, { encoding: "utf8" });
+  const report = decodeReport(r.stdout);
+  assert.strictEqual(r.stderr, "");
+  assert.deepStrictEqual(
+    [report.stdout, report.stderr],
+    [`${forged}\n`, `${forged}\n`]
+  );
+  assert.notStrictEqual(report.instructions, 7);
+});

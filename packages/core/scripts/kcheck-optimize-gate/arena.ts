@@ -9,8 +9,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 import * as Arr from "effect/Array";
+import * as Num from "effect/Number";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -50,15 +52,52 @@ export type Run = Pick<
 >;
 
 const REJECTION =
-  /^error: line \d+: (?:type mismatch: expected expr #\d+, got expr #\d+|loose bound variable #\d+|unknown constant: .+|expected (?:Sort|function type) for expression #\d+|universe level argument count mismatch for .+: expected \d+, got \d+|universe level parameter count mismatch|undeclared universe parameter in declaration .+|duplicate declaration: .+|duplicate universe parameter .+ in declaration .+|duplicate key in JSON object|open expression with loose bound variables in .+|expression '\w+' contains loose bound variables|theorem .+ must have type in Prop \(Sort 0\)|unsafe or non-safe declaration rejected: .+|non-safe definition rejected|unsafe (?:axiom|opaque|inductive|constructor|recursor) rejected|invalid projection .+\.\d+|invalid quotient declaration: .+|standard axiom does not have its canonical type: .+|(?:missing|invalid|unpaired) low surrogate in JSON string|(?:name|name prefix|level|expr) id out of bounds|expected lowercase hex bytes for 'byteArrayVal'|invalid inductive block: (?:constructor metadata mismatch|constructor missing parameter|constructor parameter type mismatch|duplicate declaration|empty family|expected inductive application|extra constructor|field universe exceeds inductive universe|forbidden large elimination or wrong elimination level|inconsistent mutual family|inconsistent result universes|incorrect K-like flag|incorrect eta flag|incorrect impredicativity flag|incorrect large-elimination flag|incorrect nested K-like flag|incorrect nested projections flag|incorrect projections flag|incorrect recursion flags|incorrect recursive flag|incorrect recursor name|invalid index telescope|invalid primitive constructors|invalid primitive family|missing constructor|missing or extra recursor|missing parameters|missing recursors|nested family count mismatch|nested family parameter mismatch|nested member missing|nested member not inductive|nested parameter captures a local field|nested universe mismatch|non-positive occurrence in domain or index|non-positive occurrence under unknown type former|nonuniform recursive application|recursive index count mismatch|recursor metadata mismatch|recursor rule mismatch|recursor signature mismatch|rule constructor or arity mismatch|truncated telescope|unexpected nested inductive|universe may specialize to Prop|unsafe or unrelated declaration|wrong constructor result or nonuniform parameters))\n$/u;
+  /^error: line \d+: (?:type mismatch: expected expr #\d+, got expr #\d+|loose bound variable #\d+|unknown constant: \S+|expected (?:Sort|function type) for expression #\d+|universe level argument count mismatch for \S+: expected \d+, got \d+|universe level parameter count mismatch|undeclared universe parameter in declaration \S+|duplicate declaration: \S+|duplicate universe parameter \S+ in declaration \S+|open expression with loose bound variables in \S+|expression '\w+' contains loose bound variables|theorem \S+ must have type in Prop \(Sort 0\)|unsafe or non-safe declaration rejected: \S+|non-safe definition rejected|unsafe (?:axiom|opaque|inductive|constructor|recursor) rejected|invalid projection \S+\.\d+|invalid quotient declaration: \S+|standard axiom does not have its canonical type: \S+|invalid inductive block: (?:constructor metadata mismatch|constructor missing parameter|constructor parameter type mismatch|duplicate declaration|empty family|expected inductive application|extra constructor|field universe exceeds inductive universe|forbidden large elimination or wrong elimination level|inconsistent mutual family|inconsistent result universes|incorrect K-like flag|incorrect eta flag|incorrect impredicativity flag|incorrect large-elimination flag|incorrect nested K-like flag|incorrect nested projections flag|incorrect projections flag|incorrect recursion flags|incorrect recursive flag|incorrect recursor name|invalid index telescope|invalid primitive constructors|invalid primitive family|missing constructor|missing or extra recursor|missing parameters|missing recursors|nested family count mismatch|nested family parameter mismatch|nested member missing|nested member not inductive|nested parameter captures a local field|nested universe mismatch|non-positive occurrence in domain or index|non-positive occurrence under unknown type former|nonuniform recursive application|recursive index count mismatch|recursor metadata mismatch|recursor rule mismatch|recursor signature mismatch|rule constructor or arity mismatch|truncated telescope|unexpected nested inductive|universe may specialize to Prop|unsafe or unrelated declaration|wrong constructor result or nonuniform parameters))\n$/u;
+const MALFORMED = [
+  {
+    message: "(?:missing|invalid|unpaired) low surrogate in JSON string",
+    reason: "the case itself is a lone or misordered surrogate escape",
+    cases: [
+      "other/name-lone-surrogate",
+      "other/str-lone-low-surrogates",
+      "other/str-lone-surrogate",
+      "other/str-lone-surrogates",
+      "other/str-reversed-surrogate-pair",
+    ],
+  },
+  {
+    message: "expected lowercase hex bytes for 'byteArrayVal'",
+    reason: "the case itself is a byte array literal the format forbids",
+    cases: [
+      "renovation/165_byteArrayHexUpper",
+      "renovation/166_byteArrayHexOdd",
+      "renovation/167_byteArrayHexNonHex",
+      "renovation/168_byteArrayHexPrefix",
+      "renovation/169_byteArrayNotString",
+    ],
+  },
+];
+const REVIEWED = {
+  revision: "c145eacc41cb876d265acbdb584b7c55cd6b1e40",
+  corpusSha256:
+    "6cbb77d00135a62042fce9e197c85ca1d702dedada9295cceeb51ba4f32d80b6",
+  totals: { soundness: 218, completeness: 258 },
+  axioms: ["propext", "Classical.choice", "Quot.sound"],
+  axiomExceptions: { sorryAx: ["init", "init-prelude", "std"] },
+};
 const PINNED = fileURLToPath(new URL("manifest.json", import.meta.url));
 
-export const classify = (r: Run) => {
+export const classify = (r: Run & { readonly name?: string }) => {
   if (r.error !== undefined || r.signal !== null) return "decline";
   if (r.status === 0) return "accept";
-  return r.status === 1 && r.stdout === "" && REJECTION.test(r.stderr)
-    ? "reject"
-    : "decline";
+  const judged =
+    REJECTION.test(r.stderr) ||
+    MALFORMED.some(
+      ({ message, cases }) =>
+        cases.includes(r.name ?? "") &&
+        new RegExp(`^error: line \\d+: ${message}\\n$`, "u").test(r.stderr)
+    );
+  return r.status === 1 && r.stdout === "" && judged ? "reject" : "decline";
 };
 
 const groupOf = ({ name }: { readonly name: string }) =>
@@ -70,14 +109,31 @@ export const corpusDigest = (cases: ReadonlyArray<ArenaCase>) => {
   return createHash("sha256").update(lines.sort().join("")).digest("hex");
 };
 
-export const loadIndex = (input: {
+export const loadCorpus = (input: {
   readonly index: string;
   readonly manifest: string;
   readonly pin: ArenaPin;
+}) => {
+  const { groups, ...rest } = input.pin;
+  const total = (side: Side) => Num.sumAll(Object.values(groups[side]));
+  const totals = {
+    soundness: total("soundness"),
+    completeness: total("completeness"),
+  };
+  if (
+    lstatSync(input.manifest).isSymbolicLink() ||
+    realpathSync(input.manifest) !== realpathSync(PINNED) ||
+    !isDeepStrictEqual({ ...rest, totals }, REVIEWED)
+  )
+    return Result.fail(`${input.manifest} is not the reviewed arena pin`);
+  return loadIndex(input);
+};
+
+export const loadIndex = (input: {
+  readonly index: string;
+  readonly pin: ArenaPin;
 }): Result.Result<ReadonlyArray<ArenaCase>, string> => {
-  const { index, manifest, pin } = input;
-  if (realpathSync(manifest) !== realpathSync(PINNED))
-    return Result.fail(`arena scoring refuses manifest ${manifest}`);
+  const { index, pin } = input;
   const decoded = decodeIndex(index);
   if (Result.isFailure(decoded)) return Result.fail(String(decoded.failure));
   const { meta, tests } = decoded.success;
@@ -143,7 +199,7 @@ export const scoreArena = (input: {
       ),
     ];
     const r = input.run(join(dir, pathOf(c)), axioms);
-    const verdict = classify(r);
+    const verdict = classify({ ...r, name: c.name });
     const why = r.error?.message ?? r.signal ?? `${r.stdout}${r.stderr}`;
     const pass =
       verdict === SIDES[c.side] &&
@@ -164,10 +220,18 @@ export const scoreArena = (input: {
       groups: Rec.map(Arr.groupBy(mine, groupOf), count),
     };
   };
+  const total = (side: Side) => results.filter((r) => r.side === side).length;
+  const totals = {
+    soundness: total("soundness"),
+    completeness: total("completeness"),
+  };
   const failed = results.filter((r) => !r.pass);
   return {
     revision: pin.revision,
-    ok: results.length > 0 && failed.length === 0,
+    corpusSha256: pin.corpusSha256,
+    totals,
+    malformed: MALFORMED,
+    ok: totals.soundness > 0 && totals.completeness > 0 && failed.length === 0,
     soundness: tally("soundness"),
     completeness: tally("completeness"),
     notRun: failed.filter((r) => r.verdict === "notRun"),

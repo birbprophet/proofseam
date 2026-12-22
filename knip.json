@@ -10,7 +10,6 @@
       "project": ["src/**/*.ts!", "test/**/*.ts"]
     },
     "packages/core": {
-      "ignoreBinaries": ["perf"],
       "entry": [
         "scripts/smoke-kernel-quorum.ts",
         "src/verifier/zygote-pool.ts"

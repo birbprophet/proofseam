@@ -16,7 +16,6 @@ import * as Arena from "./kcheck-optimize-gate/arena.ts";
 
 const Policy = Schema.Literals(["strict", "standard"]);
 type Policy = typeof Policy.Type;
-type Collector = "perf" | "time-l" | "time-f" | "python-wait4" | "hrtime";
 type Metric = "wallMs" | "cpuMs" | "instructionsRetired";
 const PosFx = Schema.Struct({
   id: Schema.String,
@@ -129,10 +128,6 @@ const sha256 = (d: string | Buffer) =>
 const r4 = (n: number) => Num.round(n, 4);
 const posInt = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v > 0;
-const num = (re: RegExp, s: string) => {
-  const m = re.exec(s);
-  return m === null ? null : Number(m[1]);
-};
 const exec = (cmd: string, args: ReadonlyArray<string>, timeout: number) =>
   spawnSync(cmd, args, {
     encoding: "utf8",
@@ -458,7 +453,7 @@ const runArena = (m: Manifest, dir: string) => {
   return Arena.scoreArena({
     dir,
     pin,
-    cases: orFail("arena index", Arena.loadIndex({ index, manifest, pin })),
+    cases: orFail("arena index", Arena.loadCorpus({ index, manifest, pin })),
     run: (path, axioms) => {
       const allow = axioms.flatMap((a) => ["--allow-axiom", a]);
       return exec(bin, [...allow, ...kcArgs(m, "strict", path)], m.timeoutMs);
@@ -482,93 +477,17 @@ const counterFault = () => {
   return d.success.instructions === null ? d.success.reason : null;
 };
 
-const detectCollector = (): Collector => {
-  if (counterFault() === null) return "python-wait4";
-  if (
-    spawnSync("perf", ["stat", "-x,", "-e", "instructions:u", "--", "true"])
-      .status === 0
-  )
-    return "perf";
-  if (
-    process.platform === "darwin" &&
-    spawnSync("/usr/bin/time", ["-l", "true"]).status === 0
-  )
-    return "time-l";
-  if (spawnSync("/usr/bin/time", ["-f", "%e %U %S %M", "true"]).status === 0)
-    return "time-f";
-  return "hrtime";
-};
-
-const measureOne = (bin: string, m: Manifest, fx: PosFx, col: Collector) => {
-  const args = kcArgs(m, fx.policy, fx.path);
-  let stdout = "";
-  let wallMs = 0;
-  let cpuMs: number | null = null;
-  let ins: number | null = null;
-  let rss: number | null = null;
-  const t0 = process.hrtime.bigint();
-  const mustOk = (r: {
-    error?: Error;
-    status: number | null;
-    stderr: string;
-  }) => {
-    if (r.error !== undefined || r.status !== 0)
-      fail(`bench failed: ${r.stderr.trim()}`);
-  };
-  if (col === "perf") {
-    const r = exec(
-      "perf",
-      ["stat", "-x,", "-e", "instructions:u,task-clock", "--", bin, ...args],
-      m.timeoutMs
-    );
-    wallMs = Number(process.hrtime.bigint() - t0) / 1e6;
-    mustOk(r);
-    stdout = r.stdout;
-    ins = num(/^(\d+),[^,]*,instructions/mu, r.stderr);
-    const clk = num(/^([0-9.]+),[^,]*,task-clock/mu, r.stderr);
-    cpuMs = clk === null ? null : r4(clk);
-  } else if (col === "time-l") {
-    const r = exec("/usr/bin/time", ["-l", bin, ...args], m.timeoutMs);
-    wallMs = Number(process.hrtime.bigint() - t0) / 1e6;
-    mustOk(r);
-    stdout = r.stdout;
-    const u = num(/([0-9.]+)\s+user/u, r.stderr);
-    const s = num(/([0-9.]+)\s+sys/u, r.stderr);
-    const rm = num(/(\d+)\s+maximum resident set size/u, r.stderr);
-    cpuMs = u !== null && s !== null ? r4((u + s) * 1000) : null;
-    rss = rm === null ? null : r4(rm / 1024);
-    ins = num(/(\d+)\s+instructions retired/u, r.stderr);
-  } else if (col === "time-f") {
-    const r = exec(
-      "/usr/bin/time",
-      ["-f", "__GATE__ %U %S %M", bin, ...args],
-      m.timeoutMs
-    );
-    wallMs = Number(process.hrtime.bigint() - t0) / 1e6;
-    mustOk(r);
-    const gm = /__GATE__ ([0-9.]+) ([0-9.]+) (\d+)/u.exec(r.stderr);
-    if (gm === null) fail("failed to parse /usr/bin/time -f output");
-    stdout = r.stdout;
-    cpuMs = r4((Number(gm[1]) + Number(gm[2])) * 1000);
-    rss = Number(gm[3]);
-  } else if (col === "python-wait4") {
-    const r = execCounter([resolve(bin), ...args], m.timeoutMs);
-    mustOk(r);
-    const d = orFail("wait4 output", decodeWait4(r.stdout));
-    if (d.code !== 0) fail(`bench failed: ${d.stderr.trim()}`);
-    stdout = d.stdout;
-    wallMs = d.wallMs;
-    cpuMs = r4(d.cpuMs);
-    rss = d.peakRssKiB;
-    ins = d.instructions;
-  } else {
-    const r = exec(bin, args, m.timeoutMs);
-    wallMs = Number(process.hrtime.bigint() - t0) / 1e6;
-    mustOk(r);
-    stdout = r.stdout;
-  }
+const measureOne = (bin: string, m: Manifest, fx: PosFx) => {
+  const r = execCounter(
+    [resolve(bin), ...kcArgs(m, fx.policy, fx.path)],
+    m.timeoutMs
+  );
+  if (r.error !== undefined || r.status !== 0)
+    fail(`bench failed: ${r.error?.message ?? r.stderr.trim()}`);
+  const d = orFail("counter output", decodeWait4(r.stdout));
+  if (d.code !== 0) fail(`bench failed: ${d.stderr.trim()}`);
   const ok = verifyOut(
-    stdout,
+    d.stdout,
     fx.policy,
     [fx.format],
     fx.minDecls,
@@ -576,10 +495,10 @@ const measureOne = (bin: string, m: Manifest, fx: PosFx, col: Collector) => {
   );
   if (!ok.ok) fail(`bench output invalid for ${fx.id}: ${String(ok.reason)}`);
   return {
-    wallMs: r4(wallMs),
-    cpuMs,
-    instructionsRetired: ins,
-    peakRssKiB: rss,
+    wallMs: r4(d.wallMs),
+    cpuMs: r4(d.cpuMs),
+    instructionsRetired: d.instructions,
+    peakRssKiB: d.peakRssKiB,
   };
 };
 
@@ -664,7 +583,6 @@ const runBench = (
   runs: number,
   basePath?: string
 ) => {
-  const col = detectCollector();
   const byId = new Map(m.positiveFixtures.map((f) => [f.id, f]));
   const base =
     basePath === undefined
@@ -678,9 +596,7 @@ const runBench = (
     xs.flatMap((v) => (v === null ? [] : [v]));
   m.benchWorkloads.forEach((id, idx) => {
     const fx = byId.get(id) ?? fail(`missing workload ${id}`);
-    const samples = Array.from({ length: runs }, () =>
-      measureOne(bin, m, fx, col)
-    );
+    const samples = Array.from({ length: runs }, () => measureOne(bin, m, fx));
     const s0 = m.seed + idx * 17;
     const w = {
       wallMs: statsOf(
@@ -728,7 +644,7 @@ const runBench = (
     );
   return {
     speed,
-    collector: col,
+    collector: "counter",
     runs,
     workloads,
     comparison:
