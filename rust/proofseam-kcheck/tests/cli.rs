@@ -388,6 +388,7 @@ const CHOICES_320: &str = include_str!("choices320.ndjson");
 const FORGED_CHOICES_320: &str = include_str!("forged-choices320.ndjson");
 const PROP_ETA_320: &str = include_str!("prop-eta320.ndjson");
 const FORGED_NESTED_320: &str = include_str!("forged-nested320.ndjson");
+const FORGED_NESTED_IMPREDICATIVE_320: &str = include_str!("forged-nested-impredicative320.ndjson");
 const FORGED_ERASED_NESTED_320: &str = include_str!("forged-erased-nested320.ndjson");
 const ANNOTATIONS: &str = include_str!("annotations.ndjson");
 const FORGED: &str = include_str!("forged.ndjson");
@@ -1681,6 +1682,28 @@ fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity() -> Re
         "field universe exceeds inductive universe",
     )?;
     reject(FORGED_ERASED_NESTED_320, "unexpected nested inductive")
+}
+
+#[test]
+fn rejects_predicative_families_nested_in_impredicative_ones() -> Result<(), String> {
+    reject(
+        FORGED_NESTED_IMPREDICATIVE_320,
+        "incorrect nested impredicativity flag",
+    )?;
+    for (from, to) in [
+        (
+            r#""isImpredicative":false,"isK":false,"isRec":true"#,
+            r#""isImpredicative":true,"isK":false,"isRec":true"#,
+        ),
+        (
+            r#""isImpredicative":true,"isK":false,"isRec":false"#,
+            r#""isImpredicative":false,"isK":false,"isRec":false"#,
+        ),
+    ] {
+        assert_eq!(FORGED_NESTED_IMPREDICATIVE_320.matches(from).count(), 1);
+        accept(&FORGED_NESTED_IMPREDICATIVE_320.replace(from, to))?;
+    }
+    Ok(())
 }
 
 #[test]
