@@ -4,6 +4,8 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt::{self, Write};
 
+use crate::limbs::product;
+
 const DECIMAL_CHUNK_BASE: u64 = 1_000_000_000;
 const DECIMAL_CHUNK_DIGITS: usize = 9;
 
@@ -230,38 +232,7 @@ impl Nat {
         {
             return Self(Repr::Small(prod));
         }
-        let lhs = self.as_limbs();
-        let rhs = other.as_limbs();
-        let out_len = lhs.len().saturating_add(rhs.len());
-        let mut out = vec![0_u64; out_len];
-        for (i, &a_limb) in lhs.iter().enumerate() {
-            let a = u128::from(a_limb);
-            let mut carry = 0_u128;
-            for (j, &b_limb) in rhs.iter().enumerate() {
-                let target_idx = i.saturating_add(j);
-                let cur = u128::from(out.get(target_idx).copied().unwrap_or(0));
-                let prod = a.wrapping_mul(u128::from(b_limb));
-                let sum = prod.wrapping_add(cur).wrapping_add(carry);
-                let (lo, hi) = split_u128(sum);
-                if let Some(slot) = out.get_mut(target_idx) {
-                    *slot = lo;
-                }
-                carry = u128::from(hi);
-            }
-            let mut k = i.saturating_add(rhs.len());
-            while carry != 0 {
-                let cur = u128::from(out.get(k).copied().unwrap_or(0));
-                let sum = cur.wrapping_add(carry);
-                let (lo, hi) = split_u128(sum);
-                if let Some(slot) = out.get_mut(k) {
-                    *slot = lo;
-                } else {
-                    out.push(lo);
-                }
-                carry = u128::from(hi);
-                k = k.saturating_add(1);
-            }
-        }
+        let out = product(self.as_limbs(), other.as_limbs());
         Self::from_limbs(out)
     }
 

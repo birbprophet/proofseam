@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 use super::heap::Clos;
 use super::term::{Node, TermId};
 use super::{Core, Fail, Kind, Mode, Native, Res, Word};
+use crate::limbs::product_cost;
 use crate::limits::MAX_NAT_BITS;
 use crate::nat::{Nat, NatOp};
 
@@ -181,7 +182,10 @@ impl Core {
 
     fn spend_op(&mut self, op: NatOp, a: &Nat, b: &Nat) -> Res<()> {
         let limbs = |nat: &Nat| u64::try_from(nat.as_limbs().len()).ok();
-        let cost = limbs(a).zip(limbs(b)).and_then(|(a, b)| op.cost(a, b));
+        let cost = limbs(a).zip(limbs(b)).and_then(|(a, b)| match op {
+            NatOp::Mul => product_cost(a, b),
+            _ => op.cost(a, b),
+        });
         self.spend(cost.ok_or(Fail::Steps)?)
     }
 
