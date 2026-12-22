@@ -40,7 +40,7 @@ const readEnv = (key: string): string | undefined =>
 const env = {
   ...process.env,
   ELAN_TOOLCHAIN: leanToolchain,
-  LEAN_NUM_THREADS: "4",
+  LEAN_NUM_THREADS: "1",
   PATH: `${join(readEnv("ELAN_HOME") ?? join(homedir(), ".elan"), "bin")}${delimiter}${readEnv("PATH") ?? ""}`,
 };
 
@@ -646,21 +646,41 @@ const checkRustEmission = async (): Promise<void> => {
 };
 
 const runCheckers = async (): Promise<void> => {
-  const runs = Arr.map(modules, ({ moduleName }) => [
-    "env",
-    "leanchecker",
-    ...(Arr.some(modules, (m) => Str.startsWith(`${moduleName}.`)(m.moduleName))
-      ? ["--fresh"]
-      : []),
-    moduleName,
-  ]);
-  const drain = async (): Promise<void> => {
-    const args = runs.shift();
-    if (args === undefined) return;
-    await capture("lake", args);
-    await drain();
-  };
-  await Promise.all(Arr.map(Arr.range(1, 4), drain));
+  const expected = Arr.map(modules, ({ moduleName }) => moduleName);
+  const outputs = await Promise.all(
+    Arr.map(Arr.range(0, 3), (worker) => {
+      const group = Arr.filter(modules, (_, index) => index % 4 === worker);
+      const script = Arr.join(
+        [
+          "import LeanChecker",
+          "open Lean",
+          "unsafe def run : IO Unit := do",
+          ...Arr.flatMap(group, ({ moduleName }) => [
+            `  replayFromImports \`${moduleName}`,
+            `  IO.println "replayed ${moduleName}"`,
+          ]),
+          "#eval run",
+        ],
+        "\n"
+      );
+      return capture("lake", ["env", "lean", "--stdin"], script);
+    })
+  );
+  const replayed = new Set(
+    Arr.flatMap(outputs, (output) =>
+      Arr.map(
+        Arr.fromIterable(Str.matchAll(output, /^replayed (\S+)$/gmu)),
+        (match) => match[1] ?? ""
+      )
+    )
+  );
+  if (
+    replayed.size !== expected.length ||
+    Arr.some(expected, (moduleName) => !replayed.has(moduleName))
+  )
+    fail(
+      `lean:check: replayed ${String(replayed.size)} of ${String(expected.length)} modules`
+    );
 };
 
 const kcheckGoldenPath = join(
