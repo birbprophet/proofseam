@@ -11,57 +11,131 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  static:
-    name: static
+  select:
+    name: select
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 10
+    timeout-minutes: 5
     defaults: { run: { shell: bash } }
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+      has_shards: ${{ steps.select.outputs.has_shards }}
+      packages: ${{ steps.select.outputs.packages }}
+      rust: ${{ steps.select.outputs.rust }}
+    env:
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           filter: blob:none
+          sparse-checkout: specs.json
+          sparse-checkout-cone-mode: false
           fetch-tags: false
           persist-credentials: false
-      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
-        with:
-          node-version-file: .node-version
-          run-install: |
-            args: ["--frozen-lockfile"]
-      - name: Lint phase
-        run: vp exec toolchain lint
-      - name: Semguard layer isolation
-        run: vp run semguard:check
-      - name: Guard phase
-        run: vp exec toolchain guard
-  shards:
-    name: shard (${{ matrix.shard.id }})
+      - name: Select affected shards
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'EOF'
+          import { execFileSync } from "node:child_process";
+          import { appendFileSync, readFileSync } from "node:fs";
+          const ALL = ["formal", "lean", "rust", "packages", "core-mbt"];
+          const FAIL = new Set(["bun.lock", "toolchain.manifest.json", ".node-version", ".github/workflows/ready.yml", "specs.json", "lean/lakefile.toml", "lean/lake-manifest.json", "lean/lean-toolchain", "rust/Cargo.lock", "rust-toolchain.toml", "packages/core/src/index.ts", "packages/core/src/mem.ts"]);
+          const FAIL_BASENAME = /(^|\/)(package\.json|tsconfig[^/]*\.json|vite\.config\.ts|Cargo\.toml)$/u;
+          const STATIC = new Set([".github/workflows/stitch-guard.yml", ".github/workflows/release.yml"]);
+          const obj = (v) => v !== null && typeof v === "object" && !Array.isArray(v), BAD = /[*?[\]{}!#]/u;
+          const unsafe = (f) => typeof f !== "string" || !f || f.startsWith("/") || f.startsWith("./") || f.includes("\\") || /[\r\n]/u.test(f) || f.split("/").includes("..");
+          const keys = (o, ks) => { for (const k of Object.keys(o)) if (!ks.includes(k)) throw 0; };
+          const put = (p, t) => { if (unsafe(p) || BAD.test(p)) throw 0; t.add(p); };
+          const puts = (a, t) => { if (!Array.isArray(a)) throw 0; for (const p of a) put(p, t); };
+          const triggers = () => {
+            const raw = JSON.parse(readFileSync("specs.json", "utf8")), t = new Set();
+            if (!obj(raw)) throw 0;
+            keys(raw, ["critical", "specs", "mbt"]);
+            if (raw.critical !== undefined) puts(raw.critical, t);
+            for (const [g, ek] of [["specs", ["covers", "mode", "minStates", "minStatesReason", "designOnly", "twinTestRef", "synced"]], ["mbt", ["covers", "breaks"]]]) if (raw[g] !== undefined) {
+              if (!obj(raw[g])) throw 0;
+              for (const [p, e] of Object.entries(raw[g])) {
+                put(p, t);
+                if (!obj(e)) throw 0;
+                keys(e, ek);
+                if (e.covers !== undefined) puts(e.covers, t);
+                if (e.twinTestRef !== undefined) { if (!obj(e.twinTestRef)) throw 0; keys(e.twinTestRef, ["path", "test"]); put(e.twinTestRef.path, t); }
+                if (e.synced !== undefined) { if (!obj(e.synced)) throw 0; Object.keys(e.synced).forEach((s) => put(s, t)); }
+                if (e.breaks !== undefined) { if (!Array.isArray(e.breaks)) throw 0; for (const b of e.breaks) { if (!obj(b)) throw 0; keys(b, ["file", "find", "replace"]); put(b.file, t); } }
+              }
+            }
+            return t;
+          };
+          const under = (f, p) => f === p || f.startsWith(`${p}/`), below = (f, p) => f.startsWith(`${p}/`);
+          const select = (files, tr) => {
+            if (files.length === 0) return ALL;
+            const s = new Set(), add = (...x) => x.forEach((i) => s.add(i));
+            for (const f of files) {
+              if (unsafe(f) || FAIL.has(f) || FAIL_BASENAME.test(f) || under(f, ".semguard") || under(f, "packages/core/src/contract")) return ALL;
+              const l = f.toLowerCase();
+              if (tr.has(f) || l.endsWith(".spock") || l.endsWith(".spec.json")) add("formal");
+              if (STATIC.has(f)) continue;
+              if (f === "packages/core/scripts/lean-check.ts" || f === "packages/core/test/realize/sdf-equiv.test.ts") { add("lean"); continue; }
+              if (f === "packages/cli/test/package-smoke.test.ts") { add("packages"); continue; }
+              if (under(f, "examples/quickstart")) { add("core-mbt"); continue; }
+              if (under(f, "docs") || under(f, "apps/web") || under(f, "examples") || (!f.includes("/") && f.endsWith(".md"))) continue;
+              if (under(f, "packages/cli")) add("packages", "core-mbt");
+              else if (below(f, "packages/core/src/realize") || below(f, "packages/core/test/realize")) add("packages");
+              else if (below(f, "packages/core/src/witness")) add("core-mbt", "packages");
+              else if (below(f, "packages/core/test/witness")) add("core-mbt");
+              else if (below(f, "packages/core/src/verifier")) add("core-mbt", "packages");
+              else if (below(f, "packages/core/test/verifier")) add("core-mbt");
+              else if (under(f, "formal")) add("formal");
+              else if (under(f, "lean")) add("lean", "packages", "core-mbt");
+              else if (under(f, "rust") || f === "deny.toml") {
+                add("rust");
+                if (under(f, "rust/proofseam-kcheck/tests")) {
+                  if (f === "rust/proofseam-kcheck/tests/conformance.jsonl") add("lean");
+                } else {
+                  if (under(f, "rust/proofseam-kcheck") || under(f, "rust/proofseam-kcheck-core")) add("core-mbt", "lean");
+                  else if (under(f, "rust/proofseam-core/src")) add("core-mbt");
+                }
+                if (under(f, "rust/proofseam-core")) add("packages", "lean");
+              } else return ALL;
+            }
+            return ALL.filter((id) => s.has(id));
+          };
+          const event = process.env.EVENT_NAME ?? "", base = process.env.BASE ?? "";
+          const canDiff = (event === "pull_request" || event === "push") && /^[0-9a-f]{40,64}$/iu.test(base) && !/^0+$/u.test(base);
+          const git = (args, trim = true) => { const out = execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); return trim ? out.trim() : out; };
+          let ids = ALL;
+          if (canDiff) try {
+            const mb = git(["merge-base", base, "HEAD"]);
+            const sidecars = git(["ls-tree", "-r", "-z", "--name-only", "HEAD"], false).split("\0").some((f) => f.toLowerCase().endsWith(".spec.json"));
+            if (mb.length > 0 && (event !== "push" || mb.toLowerCase() === base.toLowerCase()) && !sidecars) {
+              ids = select(git(["diff", "--name-only", "--no-renames", "-z", mb, "HEAD"], false).split("\0").filter((f) => f.length > 0), triggers());
+            }
+          } catch { ids = ALL; }
+          const selected = new Set(ids);
+          const matrix = [];
+          if (selected.has("formal")) matrix.push({ id: "formal", formal: true, lean: false, core_mbt: false });
+          if (selected.has("lean") || selected.has("core-mbt")) {
+            matrix.push({ id: "core", formal: false, lean: selected.has("lean"), core_mbt: selected.has("core-mbt") });
+          }
+          const payload = `matrix=${JSON.stringify(matrix)}\nhas_shards=${matrix.length > 0 ? "true" : "false"}\npackages=${selected.has("packages") ? "true" : "false"}\nrust=${selected.has("rust") ? "true" : "false"}\n`;
+          const out = process.env.GITHUB_OUTPUT;
+          if (out) appendFileSync(out, payload, "utf8");
+          else process.stdout.write(payload);
+          EOF
+  static:
+    name: static
+    needs: [select]
     runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 15
     defaults: { run: { shell: bash } }
-    strategy:
-      fail-fast: true
-      matrix:
-        shard:
-          - { id: formal, formal: true }
-          - { id: lean, lean: true }
-          - { id: rust, rust: true }
-          - {
-              id: packages,
-              test_args: "--project packages --project integration-realize --project integration-cli",
-            }
-          - {
-              id: core-mbt,
-              test_args: "--project integration-witness --project integration-verifier --maxWorkers=2",
-            }
-    env:
-      BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
-      LEAN_NUM_THREADS: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -70,133 +144,24 @@ jobs:
           filter: blob:none
           fetch-tags: false
           persist-credentials: false
-      - name: Select affected shard
-        id: select
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          TARGET_SHARD: ${{ matrix.shard.id }}
+      - name: Start installing pinned Rust toolchain
+        if: needs.select.outputs.rust == 'true'
         run: |
           set -euo pipefail
-          node --input-type=module <<'EOF'
-          import { execFileSync } from "node:child_process"; import { appendFileSync, readFileSync } from "node:fs";
-          const ALL = ["formal", "lean", "rust", "packages", "core-mbt"], FAIL = new Set(["package.json", "bun.lock", "vite.config.ts", "toolchain.manifest.json", ".node-version", ".github/workflows/ready.yml", "packages/core/package.json", "packages/core/src/index.ts", "packages/core/src/mem.ts"]), STATIC = new Set([".github/workflows/stitch-guard.yml", ".github/workflows/release.yml"]);
-          const obj = (v) => v !== null && typeof v === "object" && !Array.isArray(v), BAD = /[*?[\]{}!#]/u;
-          const unsafe = (f) => typeof f !== "string" || !f || f.startsWith("/") || f.startsWith("./") || f.includes("\\") || /[\r\n]/u.test(f) || f.split("/").includes("..");
-          const keys = (o, ks) => { for (const k of Object.keys(o)) if (!ks.includes(k)) throw 0; }, put = (p, t) => { if (unsafe(p) || BAD.test(p)) throw 0; t.add(p); }, puts = (a, t) => { if (!Array.isArray(a)) throw 0; for (const p of a) put(p, t); };
-          const triggers = () => { const raw = JSON.parse(readFileSync("specs.json", "utf8")), t = new Set();
-            if (!obj(raw)) throw 0; keys(raw, ["critical", "specs", "mbt"]); if (raw.critical !== undefined) puts(raw.critical, t);
-            for (const [g, ek] of [["specs", ["covers", "mode", "minStates", "minStatesReason", "designOnly", "twinTestRef", "synced"]], ["mbt", ["covers", "breaks"]]]) if (raw[g] !== undefined) {
-              if (!obj(raw[g])) throw 0; for (const [p, e] of Object.entries(raw[g])) {
-                put(p, t); if (!obj(e)) throw 0; keys(e, ek); if (e.covers !== undefined) puts(e.covers, t);
-                if (e.twinTestRef !== undefined) { if (!obj(e.twinTestRef)) throw 0; keys(e.twinTestRef, ["path", "test"]); put(e.twinTestRef.path, t); }
-                if (e.synced !== undefined) { if (!obj(e.synced)) throw 0; Object.keys(e.synced).forEach((s) => put(s, t)); }
-                if (e.breaks !== undefined) { if (!Array.isArray(e.breaks)) throw 0; for (const b of e.breaks) { if (!obj(b)) throw 0; keys(b, ["file", "find", "replace"]); put(b.file, t); } }
-              } } return t; };
-          const under = (f, p) => f === p || f.startsWith(`${p}/`), below = (f, p) => f.startsWith(`${p}/`);
-          const select = (files, tr) => { if (files.length === 0) return ALL; const s = new Set(), add = (...x) => x.forEach((i) => s.add(i));
-            for (const f of files) { if (unsafe(f) || FAIL.has(f) || /^tsconfig[^/]*\.json$/u.test(f) || under(f, ".semguard") || under(f, "packages/core/src/contract")) return ALL;
-              const l = f.toLowerCase(); if (tr.has(f) || l.endsWith(".spock") || l.endsWith(".spec.json")) add("formal"); if (STATIC.has(f)) continue;
-              if (f === "packages/core/scripts/lean-check.ts" || f === "packages/core/test/realize/sdf-equiv.test.ts") { add("lean"); continue; }
-              if (f === "packages/cli/test/package-smoke.test.ts") { add("packages"); continue; } if (under(f, "examples/quickstart")) { add("core-mbt"); continue; }
-              if (under(f, "docs") || under(f, "apps/web") || under(f, "examples") || (!f.includes("/") && f.endsWith(".md"))) continue;
-              if (under(f, "packages/cli")) add("packages", "core-mbt"); else if (below(f, "packages/core/src/realize") || below(f, "packages/core/test/realize")) add("packages"); else if (below(f, "packages/core/src/witness")) add("core-mbt", "packages"); else if (below(f, "packages/core/test/witness")) add("core-mbt");
-              else if (below(f, "packages/core/src/verifier")) add("core-mbt", "packages"); else if (below(f, "packages/core/test/verifier")) add("core-mbt"); else if (under(f, "formal") || f === "specs.json") add("formal"); else if (under(f, "lean")) add("lean", "packages", "core-mbt");
-              else if (under(f, "rust") || f === "rust-toolchain.toml" || f === "deny.toml") {
-                add("rust"); if (under(f, "rust/proofseam-kcheck") || under(f, "rust/proofseam-kcheck-core") || under(f, "rust/proofseam-core/src")) add("core-mbt");
-                if (f.startsWith("rust/proofseam-kcheck")) add("lean");
-                if (under(f, "rust/proofseam-core") || f === "rust/Cargo.toml" || f === "rust/Cargo.lock" || f === "rust-toolchain.toml") add("packages", "lean");
-              } else return ALL; } return ALL.filter((id) => s.has(id));
-          };
-          const event = process.env.EVENT_NAME ?? "", base = process.env.BASE ?? "", target = process.env.TARGET_SHARD ?? ""; if (!ALL.includes(target)) throw 0; const canDiff = (event === "pull_request" || event === "push") && /^[0-9a-f]{40,64}$/iu.test(base) && !/^0+$/u.test(base);
-          const git = (args, trim = true) => { const out = execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); return trim ? out.trim() : out; };
-          let ids = ALL; if (canDiff) try {
-            const mb = git(["merge-base", base, "HEAD"]); const sidecars = git(["ls-tree", "-r", "-z", "--name-only", "HEAD"], false).split("\0").some((f) => f.toLowerCase().endsWith(".spec.json"));
-            if (mb.length > 0 && (event !== "push" || mb.toLowerCase() === base.toLowerCase()) && !sidecars) ids = select(git(["diff", "--name-only", "--no-renames", "-z", mb, "HEAD"], false).split("\0").filter((f) => f.length > 0), triggers());
-          } catch { ids = ALL; }
-          const payload = `selected=${ids.includes(target) ? "true" : "false"}\n`, out = process.env.GITHUB_OUTPUT;
-          if (out) appendFileSync(out, payload, "utf8"); else process.stdout.write(payload);
-          EOF
-      - name: Start installing pinned Lean and minimal Rust toolchains
-        if: steps.select.outputs.selected == 'true' && (matrix.shard.lean == true || matrix.shard.id == 'formal' || matrix.shard.id == 'core-mbt')
-        env:
-          NEEDS_RUST: ${{ matrix.shard.id == 'lean' || matrix.shard.id == 'formal' }}
-        run: |
-          set -euo pipefail
-          rust_tc=""
-          if [ "$NEEDS_RUST" = "true" ]; then
-            rust_tc="$(grep -m1 -E '^\s*channel\s*=' rust-toolchain.toml | sed -E 's/.*"([^"]+)".*/\1/')"
-            echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
-            echo "RUSTUP_TOOLCHAIN=$rust_tc" >> "$GITHUB_ENV"
-          fi
-          echo "${ELAN_HOME:-$HOME/.elan}/bin" >> "$GITHUB_PATH"
-          dir="$(mktemp -d "$RUNNER_TEMP/toolchains.XXXXXX")"
-          echo "TOOLCHAINS_DIR=$dir" >> "$GITHUB_ENV"
-          cat > "$dir/install.sh" <<'EOF'
-          set -euo pipefail
-          rust_pid=""
-          if [ -n "$1" ]; then
-            rustup toolchain install "$1" --profile minimal --no-self-update &
-            rust_pid=$!
-          fi
-          elan_home="${ELAN_HOME:-$HOME/.elan}"
-          if [ ! -x "$elan_home/bin/elan" ]; then
-            case "$(uname -s)-$(uname -m)" in
-              Linux-x86_64) triple=x86_64-unknown-linux-gnu; sha=0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2 ;;
-              Linux-aarch64) triple=aarch64-unknown-linux-gnu; sha=45cde3006f82f98804c94cf2ca4949d117060a5f3cc8afa62f523759947ee21f ;;
-              Darwin-arm64) triple=aarch64-apple-darwin; sha=27af24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87 ;;
-              Darwin-x86_64) triple=x86_64-apple-darwin; sha=a5123096d662216ceaf69d68d6bbabb118c024d20d270bf0d639a830dd4ff97e ;;
-              *) echo "Unsupported platform" >&2; exit 1 ;;
-            esac
-            tmp="$(mktemp -d)"
-            trap 'rm -rf "$tmp"' EXIT
-            curl -fsSL --retry 3 "https://github.com/leanprover/elan/releases/download/v4.4.0/elan-${triple}.tar.gz" -o "$tmp/elan.tar.gz"
-            echo "${sha}  $tmp/elan.tar.gz" | sha256sum -c -
-            tar -xzf "$tmp/elan.tar.gz" -C "$tmp"
-            if [ "$(uname -s)" = "Linux" ]; then
-              mkdir -p "$elan_home"
-              sudo mount -t tmpfs -o "size=6g,mode=755,uid=$(id -u),gid=$(id -g)" tmpfs "$elan_home"
-            fi
-            "$tmp/elan-init" -y --default-toolchain none --no-modify-path
-          fi
-          tc="$(tr -d '[:space:]' < lean/lean-toolchain)"
-          if ! grep -Fxq "$tc" <<< "$("$elan_home/bin/elan" toolchain list)"; then
-            "$elan_home/bin/elan" toolchain install "$tc"
-          fi
-          if [ -n "$rust_pid" ]; then
-            wait "$rust_pid"
-          fi
-          touch "$2/ok"
-          EOF
-          bash "$dir/install.sh" "$rust_tc" "$dir" > "$dir/log" 2>&1 < /dev/null &
+          rust_tc="$(grep -m1 -E '^\s*channel\s*=' rust-toolchain.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          echo "RUSTUP_TOOLCHAIN=$rust_tc" >> "$GITHUB_ENV"
+          dir="$(mktemp -d "$RUNNER_TEMP/rusttc.XXXXXX")"
+          echo "RUSTTC_DIR=$dir" >> "$GITHUB_ENV"
+          (rustup toolchain install "$rust_tc" --profile minimal --no-self-update --component rustfmt --component clippy --target wasm32-unknown-unknown && touch "$dir/ok") > "$dir/log" 2>&1 < /dev/null &
           echo "$!" > "$dir/pid"
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
-        if: steps.select.outputs.selected == 'true'
         with:
           node-version-file: .node-version
           run-install: |
             args: ["--frozen-lockfile"]
-      - name: Cache Lean build artifacts
-        if: steps.select.outputs.selected == 'true' && matrix.shard.id == 'lean'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            lean/.lake/build
-            lean/.lake/packages
-          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
-          restore-keys: |
-            lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
-      - name: Restore Lean build cache
-        if: steps.select.outputs.selected == 'true' && matrix.shard.lean == true && matrix.shard.id != 'lean'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            lean/.lake/build
-            lean/.lake/packages
-          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
-          restore-keys: |
-            lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
       - name: Cache Cargo and mold
-        if: steps.select.outputs.selected == 'true' && matrix.shard.rust == true
+        if: needs.select.outputs.rust == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -211,21 +176,15 @@ jobs:
           restore-keys: |
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
-      - name: Finish installing pinned Lean and minimal Rust toolchains
-        if: steps.select.outputs.selected == 'true' && (matrix.shard.lean == true || matrix.shard.id == 'formal' || matrix.shard.id == 'core-mbt')
+      - name: Finish installing pinned Rust toolchain and tools
+        if: needs.select.outputs.rust == 'true'
         run: |
           set -euo pipefail
-          tail --pid="$(cat "$TOOLCHAINS_DIR/pid")" -f /dev/null
-          cat "$TOOLCHAINS_DIR/log"
-          test -f "$TOOLCHAINS_DIR/ok"
-      - name: Install pinned Rust toolchain and tools
-        if: steps.select.outputs.selected == 'true' && matrix.shard.rust == true
-        run: |
-          set -euo pipefail
+          tail --pid="$(cat "$RUSTTC_DIR/pid")" -f /dev/null
+          cat "$RUSTTC_DIR/log"
+          test -f "$RUSTTC_DIR/ok"
           cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
           mkdir -p "$cargo_bin"
-          tc="$(grep -m1 -E '^\s*channel\s*=' rust-toolchain.toml | sed -E 's/.*"([^"]+)".*/\1/')"
-          rustup toolchain install "$tc" --profile minimal --no-self-update --component rustfmt --component clippy --target wasm32-unknown-unknown
           if [ "$(uname -s)" = "Linux" ]; then
             case "$(uname -m)" in
               x86_64)
@@ -265,15 +224,155 @@ jobs:
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
             echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
           fi
-          echo "$cargo_bin" >> "$GITHUB_PATH"
+      - name: Start lint, guard, and packages checks
+        env:
+          RUN_PACKAGES: ${{ needs.select.outputs.packages == 'true' }}
+          PACKAGES_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-packages
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/staticchecks.XXXXXX")"
+          echo "STATIC_DIR=$dir" >> "$GITHUB_ENV"
+          (
+            set -euo pipefail
+            vp exec toolchain lint
+            vp run semguard:check
+            vp exec toolchain guard
+            if [ "$RUN_PACKAGES" = "true" ]; then
+              VITEST_FS_MODULE_CACHE_PATH="$PACKAGES_CACHE_PATH" vp test run --project packages --project integration-realize --project integration-cli --reporter=default --reporter=github-actions
+            fi
+            touch "$dir/ok"
+          ) > "$dir/log" 2>&1 < /dev/null &
+          echo "$!" > "$dir/pid"
+      - name: Check Rust
+        if: needs.select.outputs.rust == 'true'
+        run: |
+          set -euo pipefail
+          vp run rust:check
+          vp run rust:test
+      - name: Finish lint, guard, and packages checks
+        if: always() && env.STATIC_DIR != ''
+        run: |
+          set -euo pipefail
+          tail --pid="$(cat "$STATIC_DIR/pid")" -f /dev/null
+          cat "$STATIC_DIR/log"
+          test -f "$STATIC_DIR/ok"
+  shards:
+    name: shard (${{ matrix.shard.id }})
+    needs: [select]
+    if: needs.select.outputs.has_shards == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ${{ fromJSON(needs.select.outputs.matrix) }}
+    env:
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+      LEAN_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          fetch-tags: false
+          persist-credentials: false
+      - name: Start installing pinned Lean and minimal Rust toolchains
+        env:
+          NEEDS_MIN_RUST: ${{ matrix.shard.lean == true || matrix.shard.formal == true }}
+        run: |
+          set -euo pipefail
+          rust_tc=""
+          if [ "$NEEDS_MIN_RUST" = "true" ]; then
+            rust_tc="$(grep -m1 -E '^\s*channel\s*=' rust-toolchain.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+            echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+            echo "RUSTUP_TOOLCHAIN=$rust_tc" >> "$GITHUB_ENV"
+          fi
+          echo "${ELAN_HOME:-$HOME/.elan}/bin" >> "$GITHUB_PATH"
+          dir="$(mktemp -d "$RUNNER_TEMP/toolchains.XXXXXX")"
+          echo "TOOLCHAINS_DIR=$dir" >> "$GITHUB_ENV"
+          cat > "$dir/install.sh" <<'EOF'
+          set -euo pipefail
+          rust_tc="$1"
+          out_dir="$2"
+          rust_pid=""
+          if [ -n "$rust_tc" ]; then
+            rustup toolchain install "$rust_tc" --profile minimal --no-self-update &
+            rust_pid=$!
+          fi
+          elan_home="${ELAN_HOME:-$HOME/.elan}"
+          if [ ! -x "$elan_home/bin/elan" ]; then
+            case "$(uname -s)-$(uname -m)" in
+              Linux-x86_64) triple=x86_64-unknown-linux-gnu; sha=0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2 ;;
+              Linux-aarch64) triple=aarch64-unknown-linux-gnu; sha=45cde3006f82f98804c94cf2ca4949d117060a5f3cc8afa62f523759947ee21f ;;
+              Darwin-arm64) triple=aarch64-apple-darwin; sha=27af24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87 ;;
+              Darwin-x86_64) triple=x86_64-apple-darwin; sha=a5123096d662216ceaf24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87 ;;
+              *) echo "Unsupported platform" >&2; exit 1 ;;
+            esac
+            tmp="$(mktemp -d)"
+            trap 'rm -rf "$tmp"' EXIT
+            curl -fsSL --retry 3 "https://github.com/leanprover/elan/releases/download/v4.4.0/elan-${triple}.tar.gz" -o "$tmp/elan.tar.gz"
+            echo "${sha}  $tmp/elan.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp/elan.tar.gz" -C "$tmp"
+            if [ "$(uname -s)" = "Linux" ]; then
+              mkdir -p "$elan_home"
+              sudo mount -t tmpfs -o "size=6g,mode=755,uid=$(id -u),gid=$(id -g)" tmpfs "$elan_home"
+            fi
+            "$tmp/elan-init" -y --default-toolchain none --no-modify-path
+          fi
+          tc="$(tr -d '[:space:]' < lean/lean-toolchain)"
+          if ! grep -Fxq "$tc" <<< "$("$elan_home/bin/elan" toolchain list)"; then
+            "$elan_home/bin/elan" toolchain install "$tc"
+          fi
+          if [ -n "$rust_pid" ]; then
+            wait "$rust_pid"
+          fi
+          touch "$out_dir/ok"
+          EOF
+          bash "$dir/install.sh" "$rust_tc" "$dir" > "$dir/log" 2>&1 < /dev/null &
+          echo "$!" > "$dir/pid"
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
+        with:
+          node-version-file: .node-version
+          run-install: |
+            args: ["--frozen-lockfile"]
+      - name: Cache Lean build artifacts
+        if: matrix.shard.lean == true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            lean/.lake/build
+            lean/.lake/packages
+          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
+          restore-keys: |
+            lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
+      - name: Restore Lean build cache
+        if: matrix.shard.lean != true && matrix.shard.core_mbt == true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            lean/.lake/build
+            lean/.lake/packages
+          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
+          restore-keys: |
+            lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
+      - name: Finish installing pinned Lean and minimal Rust toolchains
+        run: |
+          set -euo pipefail
+          tail --pid="$(cat "$TOOLCHAINS_DIR/pid")" -f /dev/null
+          cat "$TOOLCHAINS_DIR/log"
+          test -f "$TOOLCHAINS_DIR/ok"
       - name: Prebuild Lean workspace
-        if: steps.select.outputs.selected == 'true' && matrix.shard.id == 'lean'
+        if: matrix.shard.lean == true
         working-directory: lean
         env:
           LEAN_NUM_THREADS: "4"
         run: lake build --wfail proofseam Assay
       - name: Check formal models
-        if: steps.select.outputs.selected == 'true' && matrix.shard.formal == true
+        if: matrix.shard.formal == true
         run: |
           set -euo pipefail
           base="$(git merge-base "$BASE" HEAD 2>/dev/null || true)"
@@ -304,37 +403,35 @@ jobs:
           else
             vp exec formal "${args[@]}"
           fi
-      - name: Check Lean and SDF equivalence
-        if: steps.select.outputs.selected == 'true' && matrix.shard.id == 'lean'
+      - name: Check Lean and core MBT
+        if: matrix.shard.id == 'core'
         env:
+          RUN_LEAN: ${{ matrix.shard.lean == true }}
+          RUN_CORE_MBT: ${{ matrix.shard.core_mbt == true }}
           PROOFSEAM_LEAN_PREBUILT: "1"
-          VITEST_FS_MODULE_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard.id }}
+          CORE_MBT_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-core-mbt
+          SDF_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-sdf
         run: |
           set -euo pipefail
-          vp run lean:check
-          vp test run --project integration-sdf --reporter=default --reporter=github-actions
-      - name: Self-check Lean library with proofseam-kcheck
-        if: steps.select.outputs.selected == 'true' && matrix.shard.id == 'lean'
-        env:
-          PROOFSEAM_LEAN_PREBUILT: "1"
-        run: bun run packages/core/scripts/kcheck-self-check.ts
-      - name: Check Rust
-        if: steps.select.outputs.selected == 'true' && matrix.shard.id == 'rust'
-        run: |
-          set -euo pipefail
-          vp run rust:check
-          vp run rust:test
-      - name: Self-check ledger
-        if: steps.select.outputs.selected == 'true' && matrix.shard.id == 'core-mbt'
-        run: vp run dogfood & pid=$!; status=0; VITEST_FS_MODULE_CACHE_PATH="${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-core-mbt" vp test run --project integration-witness --project integration-verifier --maxWorkers=2 --reporter=default --reporter=github-actions || status=$?; wait "$pid" || status=$?; exit "$status"
-      - name: Run shard tests
-        if: steps.select.outputs.selected == 'true' && matrix.shard.test_args && matrix.shard.id != 'core-mbt'
-        env:
-          VITEST_FS_MODULE_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard.id }}
-        run: vp test run ${{ matrix.shard.test_args }} --reporter=default --reporter=github-actions
+          status=0
+          pids=()
+          if [ "$RUN_CORE_MBT" = "true" ]; then
+            vp run dogfood &
+            pids+=($!)
+            VITEST_FS_MODULE_CACHE_PATH="$CORE_MBT_CACHE_PATH" vp test run --project integration-witness --project integration-verifier --maxWorkers=2 --reporter=default --reporter=github-actions &
+            pids+=($!)
+          fi
+          if [ "$RUN_LEAN" = "true" ]; then
+            (vp run lean:check && VITEST_FS_MODULE_CACHE_PATH="$SDF_CACHE_PATH" vp test run --project integration-sdf --reporter=default --reporter=github-actions && bun run packages/core/scripts/kcheck-self-check.ts) &
+            pids+=($!)
+          fi
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=$?
+          done
+          exit "$status"
   ready:
     name: ready
-    needs: [static, shards]
+    needs: [select, static, shards]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -344,11 +441,17 @@ jobs:
     steps:
       - name: Confirm all required checks passed
         env:
+          SELECT_RESULT: ${{ needs.select.result }}
           STATIC_RESULT: ${{ needs.static.result }}
           SHARDS_RESULT: ${{ needs.shards.result }}
+          HAS_SHARDS: ${{ needs.select.outputs.has_shards }}
         run: |
           set -euo pipefail
-          if [ "$STATIC_RESULT" != "success" ] || [ "$SHARDS_RESULT" != "success" ]; then
-            echo "::error::static=$STATIC_RESULT shards=$SHARDS_RESULT" >&2
+          if [ "$SELECT_RESULT" != "success" ] || [ "$STATIC_RESULT" != "success" ]; then
+            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT shards=$SHARDS_RESULT has_shards=$HAS_SHARDS" >&2
+            exit 1
+          fi
+          if [ "$SHARDS_RESULT" != "success" ] && { [ "$SHARDS_RESULT" != "skipped" ] || [ "$HAS_SHARDS" != "false" ]; }; then
+            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT shards=$SHARDS_RESULT has_shards=$HAS_SHARDS" >&2
             exit 1
           fi

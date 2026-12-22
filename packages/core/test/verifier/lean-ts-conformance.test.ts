@@ -78,6 +78,13 @@ const quorum = ([, ids, families, voters, votes, expected, accepted]: Extract<
   assert.strictEqual(actual === "Proven", accepted);
 };
 
+const usePosixEcho = process.platform !== "win32";
+const ECHO_ENTRY = usePosixEcho ? "echo.sh" : "echo.mjs";
+const ECHO_KIND = usePosixEcho ? "rust" : "typescript";
+const ECHO_SOURCE = usePosixEcho
+  ? '#!/bin/sh\nin=$(cat)\nprintf "%s\\n" "$in"\nif [ "$in" = "null" ]; then exit 3; fi\n'
+  : 'import {readFileSync} from "node:fs"; const input=readFileSync(0,"utf8"); process.stdout.write(input); if(input.trim()==="null") process.exitCode=3;';
+
 const replay = (
   cwd: string,
   [, expected, input, tag, retained]: Extract<
@@ -97,7 +104,7 @@ const replay = (
     );
     const actual = yield* R.replayCounterexample({
       witness,
-      realization: { kind: "typescript", cwd, entry: "echo.mjs" },
+      realization: { kind: ECHO_KIND, cwd, entry: ECHO_ENTRY },
     });
     assert.strictEqual(actual._tag, tag);
     assert.strictEqual(actual.code === "IMPL_VIOLATION", retained);
@@ -288,10 +295,9 @@ describe("Lean differential conformance", () => {
         const cwd = fs.mkdtempSync(
           path.join(os.tmpdir(), "proofseam-conformance-")
         );
-        fs.writeFileSync(
-          path.join(cwd, "echo.mjs"),
-          'import {readFileSync} from "node:fs"; const input=readFileSync(0,"utf8"); process.stdout.write(input); if(input.trim()==="null") process.exitCode=3;'
-        );
+        fs.writeFileSync(path.join(cwd, ECHO_ENTRY), ECHO_SOURCE, {
+          mode: 0o755,
+        });
         return cwd;
       }),
       (cwd) =>
@@ -304,7 +310,12 @@ describe("Lean differential conformance", () => {
             decode(line)
           );
           assert.strictEqual(vectors.length, 411);
-          for (const index of vectors.keys()) {
+          const replayIndices: Array<number> = [];
+          for (const [index, vec] of vectors.entries()) {
+            if (vec[0] === "replay") {
+              replayIndices.push(index);
+              continue;
+            }
             const result = yield* checkTape({
               token: encodeTape([index]),
               gen: (t) => Arr.getUnsafe(vectors, t.int(0, vectors.length - 1)),
@@ -312,6 +323,24 @@ describe("Lean differential conformance", () => {
             });
             assert.strictEqual(result._tag, "Passed", JSON.stringify(result));
           }
+          yield* Effect.forEach(
+            replayIndices,
+            (index) =>
+              Effect.gen(function* () {
+                const result = yield* checkTape({
+                  token: encodeTape([index]),
+                  gen: (t) =>
+                    Arr.getUnsafe(vectors, t.int(0, vectors.length - 1)),
+                  prop: (v) => compare(cwd, v),
+                });
+                assert.strictEqual(
+                  result._tag,
+                  "Passed",
+                  JSON.stringify(result)
+                );
+              }),
+            { concurrency: 8, discard: true }
+          );
         }),
       (cwd) =>
         Effect.sync(() => fs.rmSync(cwd, { recursive: true, force: true }))

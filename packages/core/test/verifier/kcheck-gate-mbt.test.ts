@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -316,36 +316,55 @@ it.effect("credits malformed input only in its named case", () =>
   })
 );
 
-it.effect("keeps checker output out of the measurement channel", () =>
+const runPython = (args: ReadonlyArray<string>) =>
+  Effect.promise(
+    () =>
+      new Promise<{ readonly stdout: string; readonly stderr: string }>(
+        (resolve, reject) => {
+          const child = spawn("python3", [...args], {
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+          let stdout = "";
+          let stderr = "";
+          child.stdout.setEncoding("utf8");
+          child.stderr.setEncoding("utf8");
+          child.stdout.on("data", (chunk: string) => {
+            stdout += chunk;
+          });
+          child.stderr.on("data", (chunk: string) => {
+            stderr += chunk;
+          });
+          child.on("error", reject);
+          child.on("close", () => {
+            resolve({ stdout, stderr });
+          });
+        }
+      )
+  );
+
+it.live("keeps checker output out of the measurement channel", () =>
   Effect.gen(function* () {
     const forged = '{"instructions":7}';
     const texts = [`${forged}\n`, forged, `${forged}\n{"stdout":"é\\"}\n`, ""];
     const script = 'printf %s "$1"; printf %s "$2" >&2; exit "$3"';
     const counter = path.join(path.dirname(MANIFEST), "counter.py");
     const args = ["-I", counter, "0", "0", "/bin/sh", "-c", script, "sh"];
-    const pending = new Set(
-      Arr.map(Arr.cartesian(texts, texts), ([out, err], code) => ({
-        out,
-        err,
-        code,
-      }))
-    );
+    const cases = Arr.map(Arr.cartesian(texts, texts), ([out, err], code) => ({
+      out,
+      err,
+      code,
+    }));
+    const pending = new Set(cases);
+    const drawnCases: Array<(typeof cases)[number]> = [];
     let completed = 0;
     const verdict = yield* checkTape({
       seed: 0x6a_7e02,
-      runs: pending.size,
+      runs: cases.length,
       gen: (t) => t.pick([...pending]),
       prop: (said) =>
         Effect.sync(() => {
           assert.isDefined(said);
-          const { out, err, code } = said;
-          const r = spawnSync("python3", [...args, out, err, String(code)], {
-            encoding: "utf8",
-          });
-          const { instructions, ...report } = decodeReport(r.stdout);
-          assert.strictEqual(r.stderr, "");
-          assert.deepStrictEqual(report, { stdout: out, stderr: err, code });
-          assert.notStrictEqual(instructions, 7);
+          drawnCases.push(said);
           pending.delete(said);
           completed += 1;
         }),
@@ -353,6 +372,17 @@ it.effect("keeps checker output out of the measurement channel", () =>
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     assert.strictEqual(pending.size, 0);
     assert.strictEqual(completed, 16);
+    yield* Effect.forEach(
+      drawnCases,
+      ({ out, err, code }) =>
+        Effect.map(runPython([...args, out, err, String(code)]), (r) => {
+          const { instructions, ...report } = decodeReport(r.stdout);
+          assert.strictEqual(r.stderr, "");
+          assert.deepStrictEqual(report, { stdout: out, stderr: err, code });
+          assert.notStrictEqual(instructions, 7);
+        }),
+      { concurrency: 4, discard: true }
+    );
   })
 );
 

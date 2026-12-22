@@ -1,15 +1,8 @@
-import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import type { Worker } from "@alchemy.run/cloudflare/Workers";
-import { LiveWorkerProvider } from "@alchemy.run/cloudflare/Workers/WorkerProvider";
 import { fromApiToken } from "@distilled.cloud/cloudflare/Credentials";
 import * as Retry from "@distilled.cloud/cloudflare/Retry";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
-import { Unowned } from "alchemy/AdoptPolicy";
-import { Provider } from "alchemy/Provider";
-import { Stack } from "alchemy/Stack";
-import { Stage } from "alchemy/Stage";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -339,77 +332,96 @@ const inspect = (
     return { ...report, codes: Arr.map(report.refusals, (r) => r.code) };
   });
 
-const runtime = (client: HttpClient.HttpClient) =>
-  LiveWorkerProvider().pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        environment(client),
-        Layer.succeed(
-          CloudflareEnvironment,
-          Effect.succeed({
-            type: "apiToken",
-            apiToken: token,
-            accountId: ACCOUNT,
-            source: { type: "env" },
-          })
-        ),
-        Layer.succeed(Stack, {
-          name: site.stack,
-          stage: STAGE,
-          resources: {},
-          bindings: {},
-          actions: {},
-        }),
-        Layer.succeed(Stage, STAGE),
-        NodeServices.layer
-      )
-    )
-  );
-
-const applyWith = (requests: ReadonlyArray<string>) =>
-  Effect.gen(function* () {
-    const provider = yield* Provider<Worker>("Cloudflare.Worker");
-    const props = {
-      name: site.workerName,
-      script: "export default { fetch: () => new Response() };",
-      workersDev: false,
-      domain: site.domain,
-    };
-    const identity = { id: site.id, fqn: site.id, instanceId: "instance" };
-    const live =
-      provider.read === undefined
-        ? undefined
-        : yield* provider.read({ ...identity, olds: props, output: undefined });
-    const applied = yield* provider
-      .reconcile({
-        ...identity,
-        news: props,
-        olds: undefined,
-        output: undefined,
-        session: { note: () => Effect.void },
-        bindings: [],
-      })
-      .pipe(Effect.timeout("10 seconds"), Effect.result);
-    return {
-      owned: live !== undefined && !Unowned.is(live),
-      applied: Result.isSuccess(applied),
-      writes: Arr.filter(
-        requests,
-        (request) =>
-          !Str.startsWith("GET ")(request) &&
-          /\/workers\/domains|\/rulesets/.test(request)
-      ),
-    };
-  });
+const loadDeployDeps = () =>
+  Promise.all([
+    import("@alchemy.run/cloudflare/CloudflareEnvironment"),
+    import("@alchemy.run/cloudflare/Workers/WorkerProvider"),
+    import("@effect/platform-node/NodeServices"),
+    import("alchemy/AdoptPolicy"),
+    import("alchemy/Provider"),
+    import("alchemy/Stack"),
+    import("alchemy/Stage"),
+  ]);
 
 const deploy = (
   world: World,
   faults: { readonly [K in Endpoint]?: Fault } = {}
 ) =>
-  Effect.suspend(() => {
+  Effect.gen(function* () {
+    const [
+      { CloudflareEnvironment },
+      { LiveWorkerProvider },
+      NodeServices,
+      { Unowned },
+      { Provider },
+      { Stack },
+      { Stage },
+    ] = yield* Effect.promise(loadDeployDeps);
     const { client, requests } = makeApi({ world, faults });
-    return applyWith(requests).pipe(
-      Effect.provide(runtime(client)),
+    const runtimeLayer = LiveWorkerProvider().pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          environment(client),
+          Layer.succeed(
+            CloudflareEnvironment,
+            Effect.succeed({
+              type: "apiToken",
+              apiToken: token,
+              accountId: ACCOUNT,
+              source: { type: "env" },
+            })
+          ),
+          Layer.succeed(Stack, {
+            name: site.stack,
+            stage: STAGE,
+            resources: {},
+            bindings: {},
+            actions: {},
+          }),
+          Layer.succeed(Stage, STAGE),
+          NodeServices.layer
+        )
+      )
+    );
+    return yield* Effect.gen(function* () {
+      const provider = yield* Provider<Worker>("Cloudflare.Worker");
+      const props = {
+        name: site.workerName,
+        script: "export default { fetch: () => new Response() };",
+        workersDev: false,
+        domain: site.domain,
+      };
+      const identity = { id: site.id, fqn: site.id, instanceId: "instance" };
+      const live =
+        provider.read === undefined
+          ? undefined
+          : yield* provider.read({
+              ...identity,
+              olds: props,
+              output: undefined,
+            });
+      const applied = yield* provider
+        .reconcile({
+          ...identity,
+          news: props,
+          olds: undefined,
+          output: undefined,
+          session: { note: () => Effect.void },
+          bindings: [],
+        })
+        .pipe(Effect.timeout("10 seconds"), Effect.result);
+      return {
+        owned: live !== undefined && !Unowned.is(live),
+        applied: Result.isSuccess(applied),
+        writes: Arr.filter(
+          requests,
+          (request) =>
+            !Str.startsWith("GET ")(request) &&
+            /\/workers\/domains|\/rulesets/.test(request)
+        ),
+      };
+    }).pipe(
+      Effect.provide(runtimeLayer),
       Effect.provideService(MinimumLogLevel, "None")
     );
   });
@@ -483,46 +495,6 @@ const mismatches: ReadonlyArray<{
 ];
 
 describe("deploy preflight MBT oracle", () => {
-  it.effect("accepts matching state and refuses each generated mutation", () =>
-    Effect.gen(function* () {
-      const verdict = yield* checkTape({
-        seed: 0x0de9_10ad,
-        runs: 200,
-        gen: (t) => {
-          const previews = t.pick([false, null, undefined]);
-          const domains = [
-            domain(WWW, { previews_enabled: previews }),
-            domain(APEX, { previews_enabled: previews }),
-          ];
-          const world: World = {
-            tags: [...clean.tags, `team:${t.int(0, 9)}`],
-            versions: clean.versions,
-            domains: t.int(0, 1) === 0 ? domains : Arr.reverse(domains),
-            resultInfo: t.pick([
-              undefined,
-              null,
-              {},
-              { count: 2, page: 1, total_count: 2, total_pages: 1 },
-            ]),
-            rules: clean.rules,
-          };
-          return { world, mutation: t.pick(mutations) };
-        },
-        prop: ({ world, mutation }) =>
-          Effect.gen(function* () {
-            const accepted = yield* inspect(world);
-            assert.deepStrictEqual(accepted.refusals, []);
-            assert.strictEqual(accepted.record.length, 5);
-            assert.isDefined(mutation);
-            const refused = yield* inspect(mutation.change(world));
-            assert.include(refused.codes, mutation.code, mutation.name);
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed");
-      assert.strictEqual(verdict.runs, 200);
-    })
-  );
-
   it.effect("refuses every mutation, fault, and declaration mismatch", () =>
     Effect.gen(function* () {
       const seen = new Set<string>();
@@ -563,6 +535,46 @@ describe("deploy preflight MBT oracle", () => {
       });
       assert.strictEqual(mismatchRun.runs, mismatches.length);
       assert.sameMembers([...seen], Record.keys(covered));
+    })
+  );
+
+  it.effect("accepts matching state and refuses each generated mutation", () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x0de9_10ad,
+        runs: 200,
+        gen: (t) => {
+          const previews = t.pick([false, null, undefined]);
+          const domains = [
+            domain(WWW, { previews_enabled: previews }),
+            domain(APEX, { previews_enabled: previews }),
+          ];
+          const world: World = {
+            tags: [...clean.tags, `team:${t.int(0, 9)}`],
+            versions: clean.versions,
+            domains: t.int(0, 1) === 0 ? domains : Arr.reverse(domains),
+            resultInfo: t.pick([
+              undefined,
+              null,
+              {},
+              { count: 2, page: 1, total_count: 2, total_pages: 1 },
+            ]),
+            rules: clean.rules,
+          };
+          return { world, mutation: t.pick(mutations) };
+        },
+        prop: ({ world, mutation }) =>
+          Effect.gen(function* () {
+            const accepted = yield* inspect(world);
+            assert.deepStrictEqual(accepted.refusals, []);
+            assert.strictEqual(accepted.record.length, 5);
+            assert.isDefined(mutation);
+            const refused = yield* inspect(mutation.change(world));
+            assert.include(refused.codes, mutation.code, mutation.name);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed");
+      assert.strictEqual(verdict.runs, 200);
     })
   );
 

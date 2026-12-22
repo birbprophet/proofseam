@@ -100,6 +100,9 @@ describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
   it.effect("accepts exactly the legal seam-run traces as trajectory/1", () =>
     Effect.gen(function* () {
       let completed = 0;
+      const decodeTrajectory = S.decodeResult(
+        S.fromJsonString(C.CegisTrajectoryRecord)
+      );
       const reached = new Set<string>();
       const verdict = yield* checkTape({
         seed: 0x7a_ce01,
@@ -175,8 +178,7 @@ describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
         },
         prop: ({ record, legal }) =>
           Effect.sync(() => {
-            const codec = S.fromJsonString(C.CegisTrajectoryRecord);
-            const decoded = S.decodeResult(codec)(record);
+            const decoded = decodeTrajectory(record);
             assert.strictEqual(Result.isSuccess(decoded), legal);
             completed += 1;
           }),
