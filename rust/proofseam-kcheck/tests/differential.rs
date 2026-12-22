@@ -6,7 +6,7 @@ use std::thread;
 
 use proofseam_kcheck_core::nat::Nat;
 
-const FIXTURES: [&str; 12] = [
+const FIXTURES: [&str; 13] = [
     include_str!("annotations.ndjson"),
     include_str!("families.ndjson"),
     include_str!("levels.ndjson"),
@@ -18,6 +18,7 @@ const FIXTURES: [&str; 12] = [
     include_str!("choices320.ndjson"),
     include_str!("impredicative320.ndjson"),
     include_str!("prop-eta320.ndjson"),
+    include_str!("nested-eta320.ndjson"),
     SCALING,
 ];
 const SCALING: &str = include_str!("scaling.ndjson");
@@ -633,5 +634,18 @@ fn literals_read_after_the_same_value_was_computed_still_agree() -> Result<()> {
         }
         Ok(accepted)
     })?;
+    Ok(())
+}
+
+#[test]
+fn nested_scrutinees_expand_in_field_order() -> Result<()> {
+    let masks = [0, ALL & !KEPT_ARENAS];
+    let honest = compare("nested", include_str!("nested-eta320.ndjson"), &masks)?;
+    let forged = compare(
+        "forged",
+        include_str!("forged-nested-eta320.ndjson"),
+        &masks,
+    )?;
+    assert_eq!((honest, forged), (Some(true), Some(false)));
     Ok(())
 }

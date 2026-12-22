@@ -262,7 +262,7 @@ impl Core {
                 rules,
                 k: decl.k,
                 induct,
-                eta: eta && decl.motives == 1,
+                eta,
                 proof,
             });
             self.add(&decl.header, Kind::Recursor(id))?;
