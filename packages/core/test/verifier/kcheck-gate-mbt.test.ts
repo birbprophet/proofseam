@@ -311,3 +311,45 @@ it.effect("keeps checker output out of the measurement channel", () =>
     assert.strictEqual(completed, 16);
   })
 );
+
+it.effect("credits every inductive rejection the checker can give", () =>
+  Effect.gen(function* () {
+    const root = path.join(import.meta.dirname, "../../../..");
+    const file = path.join(root, "rust/proofseam-kcheck-core/src/inductive.rs");
+    const given = /(?:InvalidInductive\(|,)\s*"([^"]+)",?\s*\)/gu;
+    const found = Str.matchAll(given)(fs.readFileSync(file, "utf8"));
+    const pending = new Set(Arr.map([...found], (m) => m[1] ?? ""));
+    const total = pending.size;
+    assert.isTrue(pending.has("incorrect nested impredicativity flag"));
+    const uncredited = new Set<string>();
+    let completed = 0;
+    const verdict = yield* checkTape({
+      seed: 0x6a_7e05,
+      runs: total,
+      gen: (t) => ({
+        reason: t.pick([...pending]),
+        line: t.int(1, 9_999_999),
+        noise: t.pick(["x", " ", "\n", "0", "\nwarning: more"]),
+      }),
+      prop: ({ reason, line, noise }) =>
+        Effect.sync(() => {
+          assert.isDefined(reason);
+          assert.isDefined(noise);
+          const said = `error: line ${String(line)}: invalid inductive block: ${reason}`;
+          const judge = (stderr: string) => G.classify({ ...run(1), stderr });
+          if (judge(`${said}\n`) !== "reject") uncredited.add(reason);
+          assert.strictEqual(judge(`${said}${noise}\n`), "decline");
+          assert.strictEqual(judge(`${noise}${said}\n`), "decline");
+          pending.delete(reason);
+          completed += 1;
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    assert.strictEqual(pending.size, 0);
+    assert.strictEqual(completed, total);
+    assert.sameMembers(
+      [...uncredited],
+      ["mixed inductive flag formats", "nested member flag format"]
+    );
+  })
+);
