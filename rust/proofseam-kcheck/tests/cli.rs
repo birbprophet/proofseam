@@ -1694,16 +1694,25 @@ fn accepts_declared_flag_choices_and_honors_them() -> Result<(), String> {
             r#""isK":false,"hasProjections":true,"hasEta":false,"hasLargeElim":false"#,
             "incorrect projections flag",
         ),
-        (
-            r#""isK":false,"hasProjections":false,"hasEta":false,"hasLargeElim":false"#,
-            r#""isK":true,"hasProjections":false,"hasEta":false,"hasLargeElim":false"#,
-            "incorrect K-like flag",
-        ),
     ] {
         assert!(CHOICES_320.contains(from));
         reject(&CHOICES_320.replacen(from, to, 1), reason)?;
     }
-    Ok(())
+    let mut forged_k = String::from(CHOICES_320);
+    for (from, to) in [
+        (
+            r#""isK":false,"hasProjections":false,"hasEta":false,"hasLargeElim":false"#,
+            r#""isK":true,"hasProjections":false,"hasEta":false,"hasLargeElim":false"#,
+        ),
+        (
+            r#""numMinors":2,"k":false,"rules":[]"#,
+            r#""numMinors":2,"k":true,"rules":[]"#,
+        ),
+    ] {
+        assert_eq!(forged_k.matches(from).count(), 1);
+        forged_k = forged_k.replace(from, to);
+    }
+    reject(&forged_k, "incorrect K-like flag")
 }
 
 fn nested_applications(count: u32) -> String {
