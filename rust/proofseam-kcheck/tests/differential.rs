@@ -664,3 +664,13 @@ fn byte_literals_need_uniformly_typed_list_constructors() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn the_export_limit_and_the_session_limit_are_separate() -> Result<()> {
+    let run = |limits: &[&str]| check(SCALING, &[&["--nbe"], limits].concat());
+    assert_eq!(run(&[])?, Verdict::Accept);
+    assert_eq!(run(&["--max-export-nodes=100"])?, Verdict::Limit);
+    assert_eq!(run(&["--max-nodes=5"])?, Verdict::Limit);
+    assert_eq!(run(&["--max-nodes=5000"])?, Verdict::Accept);
+    Ok(())
+}

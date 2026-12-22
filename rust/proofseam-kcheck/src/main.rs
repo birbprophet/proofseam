@@ -8,7 +8,7 @@ use std::io::{self, BufReader, Write};
 use std::process::ExitCode;
 use std::str::FromStr;
 
-use proofseam_kcheck_core::limits::Limits;
+use proofseam_kcheck_core::limits::{DEFAULT_MAX_EXPORT_NODES, Limits};
 use proofseam_kcheck_core::policy::{AxiomPolicy, STANDARD_AXIOMS};
 
 use proofseam_kcheck_core::nbe::Switches;
@@ -48,6 +48,35 @@ fn set_limit(limits: &mut Limits, flag: &str, raw: &str) -> Result<(), String> {
     Ok(())
 }
 
+struct NbeArgs {
+    switches: Option<Switches>,
+    export: u32,
+}
+
+impl NbeArgs {
+    fn accept(&mut self, arg: &str) -> Result<bool, String> {
+        if arg == "--nbe" {
+            self.switches = Some(Switches::ALL);
+        } else if let Some(mask) = arg.strip_prefix("--nbe-caches=") {
+            let mask = mask
+                .parse()
+                .map_err(|_| String::from("--nbe-caches requires a bit mask"))?;
+            self.switches = Some(Switches(mask));
+        } else if let Some(raw) = arg.strip_prefix("--max-export-nodes=") {
+            self.export = parse_limit("--max-export-nodes", raw)?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn engine(&self) -> Engine {
+        self.switches.map_or(Engine::Current, |switches| {
+            Engine::Nbe(switches, self.export)
+        })
+    }
+}
+
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
 where
     I: IntoIterator<Item = String>,
@@ -57,21 +86,20 @@ where
     let mut strict_axioms = false;
     let mut allowed_axioms = Vec::new();
     let mut limits = LIMITS;
-    let mut engine = Engine::Current;
+    let mut nbe = NbeArgs {
+        switches: None,
+        export: DEFAULT_MAX_EXPORT_NODES,
+    };
     let mut show_help = false;
     let mut iter = args.into_iter();
     let _ = iter.next();
     while let Some(arg) = iter.next() {
+        if nbe.accept(&arg)? {
+            continue;
+        }
         match arg.as_str() {
             "-h" | "--help" => {
                 show_help = true;
-            }
-            "--nbe" => engine = Engine::Nbe(Switches::ALL),
-            _ if let Some(mask) = arg.strip_prefix("--nbe-caches=") => {
-                let mask = mask
-                    .parse()
-                    .map_err(|_| String::from("--nbe-caches requires a bit mask"))?;
-                engine = Engine::Nbe(Switches(mask));
             }
             "--parse-only" => {
                 parse_only = true;
@@ -125,6 +153,7 @@ where
             }
         }
     }
+    let engine = nbe.engine();
     if show_help {
         return Ok(CliArgs {
             input: String::new(),

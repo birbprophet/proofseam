@@ -109,7 +109,7 @@ pub struct StreamSummary {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Engine {
     Current,
-    Nbe(Switches),
+    Nbe(Switches, u32),
 }
 
 mod store;
@@ -138,24 +138,28 @@ struct StreamState {
 
 impl StreamState {
     fn new(policy: AxiomPolicy, limits: Limits, parse_only: bool, engine: Engine) -> Self {
+        let export = match engine {
+            Engine::Current => limits.max_nodes,
+            Engine::Nbe(_, export) => export,
+        };
         let levels = LevelArena::with_limits(limits);
         let zero = levels.zero();
         Self {
             engine,
             checker: None,
             name_ids: vec![NameId(0)],
-            names: NameTable::with_max_bytes(payload_limit(limits.max_nodes)),
+            names: NameTable::with_max_bytes(payload_limit(export)),
             level_ids: vec![zero],
             level_args: Vec::new(),
             expr_ids: Vec::new(),
-            free_ids: limits.max_nodes,
+            free_ids: export,
             literal_steps: limits.max_steps,
             exprs: Store::new(engine, limits, &levels),
             levels,
             env: Environment::with_limits(policy, limits),
             parse_only,
             payload: Cell::new(0),
-            max_payload: payload_limit(limits.max_nodes),
+            max_payload: payload_limit(export),
             format_version: None,
             lean_version: None,
         }
@@ -225,7 +229,7 @@ impl StreamState {
         let lean_version = req_str(lean, "version", line_no)?;
         let _ = req_str(lean, "githash", line_no)?;
         self.env.set_v320(format_version == "3.2.0");
-        if let Engine::Nbe(switches) = self.engine {
+        if let Engine::Nbe(switches, _) = self.engine {
             let checker = Checker::new(
                 &mut self.names,
                 self.env.policy().clone(),

@@ -143,6 +143,7 @@ pub struct Terms {
     strings: Vec<String>,
     known_strings: Interner,
     max_nodes: usize,
+    max_scratch: usize,
 }
 
 fn hash_node(node: Node) -> u32 {
@@ -185,7 +186,7 @@ fn hash_text(value: &str) -> u32 {
 }
 
 impl Terms {
-    pub(super) fn new(max_nodes: u32, caches: bool) -> Self {
+    pub(super) fn new(max_nodes: u32, max_scratch: u32, caches: bool) -> Self {
         let mut known_lists = Interner::new();
         known_lists.add(hash_ids([]), 0);
         let mut known_sets = Interner::new();
@@ -210,6 +211,7 @@ impl Terms {
             strings: Vec::new(),
             known_strings: Interner::new(),
             max_nodes: index(max_nodes.min(SCRATCH - 1)),
+            max_scratch: index(max_scratch.min(SCRATCH - 1)),
         }
     }
 
@@ -298,10 +300,11 @@ impl Terms {
     }
 
     fn admit(&self, len: usize) -> Result<u32, Fail> {
-        if len >= self.max_nodes {
-            return Err(Fail::Nodes);
-        }
-        u32::try_from(len).map_err(|_| Fail::Nodes)
+        admit(len, self.max_nodes)
+    }
+
+    fn admit_scratch(&self, len: usize) -> Result<u32, Fail> {
+        admit(len, self.max_scratch)
     }
 
     fn param_set(&mut self, set: Vec<NameId>) -> Result<u32, Fail> {
@@ -532,7 +535,7 @@ impl Terms {
     }
 
     fn insert(&mut self, hash: u32, term: Term) -> Result<TermId, Fail> {
-        let id = self.admit(self.scratch.len())?;
+        let id = self.admit_scratch(self.scratch.len())?;
         self.scratch.push(term);
         self.known_scratch.add(hash, id);
         Ok(TermId(id | SCRATCH))
@@ -590,7 +593,7 @@ impl Terms {
         if self.fresh_payload > self.max_payload {
             return Err(Fail::Nodes);
         }
-        let id = self.admit(self.fresh_nats.len())?;
+        let id = self.admit_scratch(self.fresh_nats.len())?;
         self.fresh_nats.push(value);
         self.known_fresh_nats.add(hash, id);
         Ok(id | SCRATCH)
@@ -610,6 +613,13 @@ impl Terms {
         self.known_strings.add(hash, id);
         Ok(id)
     }
+}
+
+fn admit(len: usize, cap: usize) -> Result<u32, Fail> {
+    if len >= cap {
+        return Err(Fail::Nodes);
+    }
+    u32::try_from(len).map_err(|_| Fail::Nodes)
 }
 
 const fn needs_scratch(node: Node) -> bool {

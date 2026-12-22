@@ -19,7 +19,7 @@ impl Store {
     pub fn new(engine: Engine, limits: Limits, levels: &LevelArena) -> Self {
         let shared = match engine {
             Engine::Current => None,
-            Engine::Nbe(_) => Terms::source(limits.max_nodes, levels),
+            Engine::Nbe(_, export) => Terms::source(export, limits.max_nodes, levels),
         };
         shared.map_or_else(
             || Self::Tree(Box::new(ExprArena::with_max_nodes(limits.max_nodes))),

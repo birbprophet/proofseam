@@ -96,7 +96,7 @@ fn slice(entries: &[Clos], env: Env) -> &[Clos] {
 impl Heap {
     pub(super) fn new(max_nodes: u32, caches: bool, share_locals: bool) -> Self {
         let mut heap = Self {
-            terms: Terms::new(max_nodes, caches),
+            terms: Terms::new(max_nodes, max_nodes, caches),
             envs: Vec::new(),
             entries: Vec::new(),
             known_envs: Interner::new(),

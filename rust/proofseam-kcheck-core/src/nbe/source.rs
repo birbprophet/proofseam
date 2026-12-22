@@ -15,8 +15,8 @@ const fn term(expr: ExprId) -> TermId {
 
 impl Terms {
     #[must_use]
-    pub fn source(max_nodes: u32, levels: &LevelArena) -> Option<Self> {
-        let mut terms = Self::new(max_nodes, true);
+    pub fn source(max_export: u32, max_scratch: u32, levels: &LevelArena) -> Option<Self> {
+        let mut terms = Self::new(max_export, max_scratch, true);
         terms.base(levels, Node::Sort(levels.zero())).ok()?;
         Some(terms)
     }
