@@ -22,6 +22,7 @@ jobs:
       matrix: ${{ steps.select.outputs.matrix }}
       has_shards: ${{ steps.select.outputs.has_shards }}
       packages: ${{ steps.select.outputs.packages }}
+      rust: ${{ steps.select.outputs.rust }}
     env:
       BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
     steps:
@@ -117,12 +118,11 @@ jobs:
           } catch { ids = ALL; }
           const selected = new Set(ids);
           const matrix = [];
-          if (selected.has("formal")) matrix.push({ id: "formal", formal: true, lean: false, core_mbt: false, rust: false });
-          if (selected.has("rust")) matrix.push({ id: "rust", formal: false, lean: false, core_mbt: false, rust: true });
+          if (selected.has("formal")) matrix.push({ id: "formal", formal: true, lean: false, core_mbt: false });
           if (selected.has("lean") || selected.has("core-mbt")) {
-            matrix.push({ id: "core", formal: false, lean: selected.has("lean"), core_mbt: selected.has("core-mbt"), rust: false });
+            matrix.push({ id: "core", formal: false, lean: selected.has("lean"), core_mbt: selected.has("core-mbt") });
           }
-          const payload = `matrix=${JSON.stringify(matrix)}\nhas_shards=${matrix.length > 0 ? "true" : "false"}\npackages=${selected.has("packages") ? "true" : "false"}\n`;
+          const payload = `matrix=${JSON.stringify(matrix)}\nhas_shards=${matrix.length > 0 ? "true" : "false"}\npackages=${selected.has("packages") ? "true" : "false"}\nrust=${selected.has("rust") ? "true" : "false"}\n`;
           const out = process.env.GITHUB_OUTPUT;
           if (out) appendFileSync(out, payload, "utf8");
           else process.stdout.write(payload);
@@ -133,48 +133,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 10
-    defaults: { run: { shell: bash } }
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          filter: blob:none
-          fetch-tags: false
-          persist-credentials: false
-      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
-        with:
-          node-version-file: .node-version
-          run-install: |
-            args: ["--frozen-lockfile"]
-      - name: Lint phase
-        run: vp exec toolchain lint
-      - name: Semguard layer isolation
-        run: vp run semguard:check
-      - name: Guard phase
-        run: vp exec toolchain guard
-      - name: Run packages tests
-        if: needs.select.outputs.packages == 'true'
-        env:
-          VITEST_FS_MODULE_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-packages
-        run: vp test run --project packages --project integration-realize --project integration-cli --reporter=default --reporter=github-actions
-  shards:
-    name: shard (${{ matrix.shard.id }})
-    needs: [select]
-    if: needs.select.outputs.has_shards == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
     timeout-minutes: 15
     defaults: { run: { shell: bash } }
-    strategy:
-      fail-fast: true
-      matrix:
-        shard: ${{ fromJSON(needs.select.outputs.matrix) }}
-    env:
-      BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
-      LEAN_NUM_THREADS: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -183,99 +143,24 @@ jobs:
           filter: blob:none
           fetch-tags: false
           persist-credentials: false
-      - name: Start installing pinned Lean and Rust toolchains
-        env:
-          NEEDS_LEAN: ${{ matrix.shard.lean == true || matrix.shard.core_mbt == true || matrix.shard.formal == true }}
-          NEEDS_MIN_RUST: ${{ matrix.shard.lean == true || matrix.shard.formal == true }}
-          NEEDS_FULL_RUST: ${{ matrix.shard.rust == true }}
+      - name: Start installing pinned Rust toolchain
+        if: needs.select.outputs.rust == 'true'
         run: |
           set -euo pipefail
-          rust_tc=""
-          if [ "$NEEDS_MIN_RUST" = "true" ] || [ "$NEEDS_FULL_RUST" = "true" ]; then
-            rust_tc="$(grep -m1 -E '^\s*channel\s*=' rust-toolchain.toml | sed -E 's/.*"([^"]+)".*/\1/')"
-            echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
-            echo "RUSTUP_TOOLCHAIN=$rust_tc" >> "$GITHUB_ENV"
-          fi
-          if [ "$NEEDS_LEAN" = "true" ]; then
-            echo "${ELAN_HOME:-$HOME/.elan}/bin" >> "$GITHUB_PATH"
-          fi
-          dir="$(mktemp -d "$RUNNER_TEMP/toolchains.XXXXXX")"
-          echo "TOOLCHAINS_DIR=$dir" >> "$GITHUB_ENV"
-          cat > "$dir/install.sh" <<'EOF'
-          set -euo pipefail
-          rust_tc="$1"
-          full_rust="$2"
-          needs_lean="$3"
-          out_dir="$4"
-          rust_pid=""
-          if [ -n "$rust_tc" ]; then
-            if [ "$full_rust" = "true" ]; then
-              rustup toolchain install "$rust_tc" --profile minimal --no-self-update --component rustfmt --component clippy --target wasm32-unknown-unknown &
-            else
-              rustup toolchain install "$rust_tc" --profile minimal --no-self-update &
-            fi
-            rust_pid=$!
-          fi
-          if [ "$needs_lean" = "true" ]; then
-            elan_home="${ELAN_HOME:-$HOME/.elan}"
-            if [ ! -x "$elan_home/bin/elan" ]; then
-              case "$(uname -s)-$(uname -m)" in
-                Linux-x86_64) triple=x86_64-unknown-linux-gnu; sha=0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2 ;;
-                Linux-aarch64) triple=aarch64-unknown-linux-gnu; sha=45cde3006f82f98804c94cf2ca4949d117060a5f3cc8afa62f523759947ee21f ;;
-                Darwin-arm64) triple=aarch64-apple-darwin; sha=27af24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87 ;;
-                Darwin-x86_64) triple=x86_64-apple-darwin; sha=a5123096d662216ceaf24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87 ;;
-                *) echo "Unsupported platform" >&2; exit 1 ;;
-              esac
-              tmp="$(mktemp -d)"
-              trap 'rm -rf "$tmp"' EXIT
-              curl -fsSL --retry 3 "https://github.com/leanprover/elan/releases/download/v4.4.0/elan-${triple}.tar.gz" -o "$tmp/elan.tar.gz"
-              echo "${sha}  $tmp/elan.tar.gz" | sha256sum -c -
-              tar -xzf "$tmp/elan.tar.gz" -C "$tmp"
-              if [ "$(uname -s)" = "Linux" ]; then
-                mkdir -p "$elan_home"
-                sudo mount -t tmpfs -o "size=6g,mode=755,uid=$(id -u),gid=$(id -g)" tmpfs "$elan_home"
-              fi
-              "$tmp/elan-init" -y --default-toolchain none --no-modify-path
-            fi
-            tc="$(tr -d '[:space:]' < lean/lean-toolchain)"
-            if ! grep -Fxq "$tc" <<< "$("$elan_home/bin/elan" toolchain list)"; then
-              "$elan_home/bin/elan" toolchain install "$tc"
-            fi
-          fi
-          if [ -n "$rust_pid" ]; then
-            wait "$rust_pid"
-          fi
-          touch "$out_dir/ok"
-          EOF
-          bash "$dir/install.sh" "$rust_tc" "$NEEDS_FULL_RUST" "$NEEDS_LEAN" "$dir" > "$dir/log" 2>&1 < /dev/null &
+          rust_tc="$(grep -m1 -E '^\s*channel\s*=' rust-toolchain.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          echo "RUSTUP_TOOLCHAIN=$rust_tc" >> "$GITHUB_ENV"
+          dir="$(mktemp -d "$RUNNER_TEMP/rusttc.XXXXXX")"
+          echo "RUSTTC_DIR=$dir" >> "$GITHUB_ENV"
+          (rustup toolchain install "$rust_tc" --profile minimal --no-self-update --component rustfmt --component clippy --target wasm32-unknown-unknown && touch "$dir/ok") > "$dir/log" 2>&1 < /dev/null &
           echo "$!" > "$dir/pid"
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
         with:
           node-version-file: .node-version
           run-install: |
             args: ["--frozen-lockfile"]
-      - name: Cache Lean build artifacts
-        if: matrix.shard.lean == true
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            lean/.lake/build
-            lean/.lake/packages
-          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
-          restore-keys: |
-            lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
-      - name: Restore Lean build cache
-        if: matrix.shard.lean != true && matrix.shard.core_mbt == true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            lean/.lake/build
-            lean/.lake/packages
-          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
-          restore-keys: |
-            lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
       - name: Cache Cargo and mold
-        if: matrix.shard.rust == true
+        if: needs.select.outputs.rust == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -290,16 +175,13 @@ jobs:
           restore-keys: |
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
-      - name: Finish installing pinned Lean and Rust toolchains
+      - name: Finish installing pinned Rust toolchain and tools
+        if: needs.select.outputs.rust == 'true'
         run: |
           set -euo pipefail
-          tail --pid="$(cat "$TOOLCHAINS_DIR/pid")" -f /dev/null
-          cat "$TOOLCHAINS_DIR/log"
-          test -f "$TOOLCHAINS_DIR/ok"
-      - name: Configure Rust tools
-        if: matrix.shard.rust == true
-        run: |
-          set -euo pipefail
+          tail --pid="$(cat "$RUSTTC_DIR/pid")" -f /dev/null
+          cat "$RUSTTC_DIR/log"
+          test -f "$RUSTTC_DIR/ok"
           cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
           mkdir -p "$cargo_bin"
           if [ "$(uname -s)" = "Linux" ]; then
@@ -341,6 +223,134 @@ jobs:
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
             echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
           fi
+      - name: Lint, guard, packages, and Rust checks
+        env:
+          RUN_PACKAGES: ${{ needs.select.outputs.packages == 'true' }}
+          RUN_RUST: ${{ needs.select.outputs.rust == 'true' }}
+          PACKAGES_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-packages
+        run: |
+          set -euo pipefail
+          status=0
+          pids=()
+          if [ "$RUN_RUST" = "true" ]; then
+            (vp run rust:check && vp run rust:test) &
+            pids+=($!)
+          fi
+          (vp exec toolchain lint && vp run semguard:check && vp exec toolchain guard && { [ "$RUN_PACKAGES" != "true" ] || VITEST_FS_MODULE_CACHE_PATH="$PACKAGES_CACHE_PATH" vp test run --project packages --project integration-realize --project integration-cli --reporter=default --reporter=github-actions; }) &
+          pids+=($!)
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=$?
+          done
+          exit "$status"
+  shards:
+    name: shard (${{ matrix.shard.id }})
+    needs: [select]
+    if: needs.select.outputs.has_shards == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ${{ fromJSON(needs.select.outputs.matrix) }}
+    env:
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+      LEAN_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          fetch-tags: false
+          persist-credentials: false
+      - name: Start installing pinned Lean and minimal Rust toolchains
+        env:
+          NEEDS_MIN_RUST: ${{ matrix.shard.lean == true || matrix.shard.formal == true }}
+        run: |
+          set -euo pipefail
+          rust_tc=""
+          if [ "$NEEDS_MIN_RUST" = "true" ]; then
+            rust_tc="$(grep -m1 -E '^\s*channel\s*=' rust-toolchain.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+            echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+            echo "RUSTUP_TOOLCHAIN=$rust_tc" >> "$GITHUB_ENV"
+          fi
+          echo "${ELAN_HOME:-$HOME/.elan}/bin" >> "$GITHUB_PATH"
+          dir="$(mktemp -d "$RUNNER_TEMP/toolchains.XXXXXX")"
+          echo "TOOLCHAINS_DIR=$dir" >> "$GITHUB_ENV"
+          cat > "$dir/install.sh" <<'EOF'
+          set -euo pipefail
+          rust_tc="$1"
+          out_dir="$2"
+          rust_pid=""
+          if [ -n "$rust_tc" ]; then
+            rustup toolchain install "$rust_tc" --profile minimal --no-self-update &
+            rust_pid=$!
+          fi
+          elan_home="${ELAN_HOME:-$HOME/.elan}"
+          if [ ! -x "$elan_home/bin/elan" ]; then
+            case "$(uname -s)-$(uname -m)" in
+              Linux-x86_64) triple=x86_64-unknown-linux-gnu; sha=0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2 ;;
+              Linux-aarch64) triple=aarch64-unknown-linux-gnu; sha=45cde3006f82f98804c94cf2ca4949d117060a5f3cc8afa62f523759947ee21f ;;
+              Darwin-arm64) triple=aarch64-apple-darwin; sha=27af24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87 ;;
+              Darwin-x86_64) triple=x86_64-apple-darwin; sha=a5123096d662216ceaf24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87 ;;
+              *) echo "Unsupported platform" >&2; exit 1 ;;
+            esac
+            tmp="$(mktemp -d)"
+            trap 'rm -rf "$tmp"' EXIT
+            curl -fsSL --retry 3 "https://github.com/leanprover/elan/releases/download/v4.4.0/elan-${triple}.tar.gz" -o "$tmp/elan.tar.gz"
+            echo "${sha}  $tmp/elan.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp/elan.tar.gz" -C "$tmp"
+            if [ "$(uname -s)" = "Linux" ]; then
+              mkdir -p "$elan_home"
+              sudo mount -t tmpfs -o "size=6g,mode=755,uid=$(id -u),gid=$(id -g)" tmpfs "$elan_home"
+            fi
+            "$tmp/elan-init" -y --default-toolchain none --no-modify-path
+          fi
+          tc="$(tr -d '[:space:]' < lean/lean-toolchain)"
+          if ! grep -Fxq "$tc" <<< "$("$elan_home/bin/elan" toolchain list)"; then
+            "$elan_home/bin/elan" toolchain install "$tc"
+          fi
+          if [ -n "$rust_pid" ]; then
+            wait "$rust_pid"
+          fi
+          touch "$out_dir/ok"
+          EOF
+          bash "$dir/install.sh" "$rust_tc" "$dir" > "$dir/log" 2>&1 < /dev/null &
+          echo "$!" > "$dir/pid"
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
+        with:
+          node-version-file: .node-version
+          run-install: |
+            args: ["--frozen-lockfile"]
+      - name: Cache Lean build artifacts
+        if: matrix.shard.lean == true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            lean/.lake/build
+            lean/.lake/packages
+          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
+          restore-keys: |
+            lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
+      - name: Restore Lean build cache
+        if: matrix.shard.lean != true && matrix.shard.core_mbt == true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            lean/.lake/build
+            lean/.lake/packages
+          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
+          restore-keys: |
+            lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
+      - name: Finish installing pinned Lean and minimal Rust toolchains
+        run: |
+          set -euo pipefail
+          tail --pid="$(cat "$TOOLCHAINS_DIR/pid")" -f /dev/null
+          cat "$TOOLCHAINS_DIR/log"
+          test -f "$TOOLCHAINS_DIR/ok"
       - name: Prebuild Lean workspace
         if: matrix.shard.lean == true
         working-directory: lean
@@ -379,12 +389,6 @@ jobs:
           else
             vp exec formal "${args[@]}"
           fi
-      - name: Check Rust
-        if: matrix.shard.rust == true
-        run: |
-          set -euo pipefail
-          vp run rust:check
-          vp run rust:test
       - name: Check Lean and core MBT
         if: matrix.shard.id == 'core'
         env:
