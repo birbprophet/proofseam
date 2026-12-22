@@ -403,12 +403,13 @@ const orphanModules = (
 const capture = (
   cmd: string,
   args: ReadonlyArray<string>,
-  input?: string
+  input?: string,
+  envOverrides?: Readonly<Record<string, string>>
 ): Promise<string> =>
   new Promise((resolve, reject) => {
     const child = spawn(cmd, [...args], {
       cwd: leanDir,
-      env,
+      env: envOverrides === undefined ? env : { ...env, ...envOverrides },
       stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";
@@ -646,21 +647,51 @@ const checkRustEmission = async (): Promise<void> => {
 };
 
 const runCheckers = async (): Promise<void> => {
-  const runs = Arr.map(modules, ({ moduleName }) => [
-    "env",
-    "leanchecker",
-    ...(Arr.some(modules, (m) => Str.startsWith(`${moduleName}.`)(m.moduleName))
-      ? ["--fresh"]
-      : []),
-    moduleName,
-  ]);
-  const drain = async (): Promise<void> => {
-    const args = runs.shift();
-    if (args === undefined) return;
-    await capture("lake", args);
-    await drain();
-  };
-  await Promise.all(Arr.map(Arr.range(1, 4), drain));
+  const expectedModules = Arr.map(modules, ({ moduleName }) => moduleName);
+  const workerCount = 4;
+  const workers = Arr.map(Arr.range(0, workerCount - 1), (worker) =>
+    Arr.filter(modules, (_, index) => index % workerCount === worker)
+  );
+  const outputs = await Promise.all(
+    Arr.map(workers, (worker) => {
+      const script = Arr.join(
+        [
+          "import LeanChecker",
+          "open Lean",
+          "unsafe def run : IO Unit := do",
+          ...Arr.flatMap(worker, ({ moduleName }) => [
+            `  replayFromImports \`${moduleName}`,
+            `  IO.println "replayed ${moduleName}"`,
+          ]),
+          "#eval run",
+        ],
+        "\n"
+      );
+      return capture("lake", ["env", "lean", "--stdin"], script, {
+        LEAN_NUM_THREADS: "1",
+      });
+    })
+  );
+  const replayed = new Set(
+    Arr.flatMap(outputs, (output) =>
+      Arr.map(
+        Arr.filter(Str.split("\n")(output), (line) =>
+          Str.startsWith("replayed ")(line)
+        ),
+        (line) => line.slice("replayed ".length)
+      )
+    )
+  );
+  const missing = Arr.filter(
+    expectedModules,
+    (moduleName) => !replayed.has(moduleName)
+  );
+  if (missing.length > 0)
+    fail(`lean:check: replay skipped ${Arr.join(missing, ", ")}`);
+  if (replayed.size !== expectedModules.length)
+    fail(
+      `lean:check: replayed ${String(replayed.size)} of ${String(expectedModules.length)} modules`
+    );
 };
 
 const kcheckGoldenPath = join(

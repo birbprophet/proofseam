@@ -539,6 +539,8 @@ jobs:
         run: lake build --wfail proofseam Assay
       - name: Check formal models
         if: matrix.shard.formal == true
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
         run: |
           set -euo pipefail
           base="$(git merge-base "$BASE" HEAD 2>/dev/null || true)"
