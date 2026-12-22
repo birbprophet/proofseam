@@ -383,6 +383,8 @@ const FLAGS_320: &str = include_str!("flags320.ndjson");
 const NESTED_320: &str = include_str!("nested320.ndjson");
 const IMPREDICATIVE_320: &str = include_str!("impredicative320.ndjson");
 const FORGED_IMPREDICATIVE_320: &str = include_str!("forged-impredicative320.ndjson");
+const CHOICES_320: &str = include_str!("choices320.ndjson");
+const FORGED_CHOICES_320: &str = include_str!("forged-choices320.ndjson");
 const FORGED_NESTED_320: &str = include_str!("forged-nested320.ndjson");
 const FORGED_ERASED_NESTED_320: &str = include_str!("forged-erased-nested320.ndjson");
 const ANNOTATIONS: &str = include_str!("annotations.ndjson");
@@ -1557,9 +1559,6 @@ fn accepts_real_320_fixture_and_rejects_forged_inductive_flags() -> Result<(), S
         (r#""isRec":true"#, r#""isRec":false"#),
         (r#""isImpredicative":false"#, r#""isImpredicative":true"#),
         (r#""hasProjections":true"#, r#""hasProjections":false"#),
-        (r#""hasEta":true"#, r#""hasEta":false"#),
-        (r#""hasLargeElim":true"#, r#""hasLargeElim":false"#),
-        (r#""isK":true"#, r#""isK":false"#),
         (r#""isK":false,"isRec":true"#, r#""isK":true,"isRec":true"#),
     ] {
         reject(&FLAGS_320.replacen(from, to, 1), "incorrect")?;
@@ -1567,6 +1566,15 @@ fn accepts_real_320_fixture_and_rejects_forged_inductive_flags() -> Result<(), S
     reject(
         &FLAGS_320.replacen(r#""isImpredicative":true"#, r#""isImpredicative":false"#, 1),
         "field universe exceeds inductive universe",
+    )?;
+    accept(&FLAGS_320.replacen(r#""hasEta":true"#, r#""hasEta":false"#, 1))?;
+    reject(
+        &FLAGS_320.replacen(r#""hasLargeElim":true"#, r#""hasLargeElim":false"#, 1),
+        "forbidden large elimination",
+    )?;
+    reject(
+        &FLAGS_320.replacen(r#""isK":true"#, r#""isK":false"#, 1),
+        "recursor metadata mismatch",
     )?;
     reject(
         &FLAGS_320.replace(r#""k":true"#, r#""k":false"#),
@@ -1642,6 +1650,38 @@ fn accepts_declared_impredicativity_within_its_universe_bounds() -> Result<(), S
         ),
         "incorrect impredicativity flag",
     )
+}
+
+#[test]
+fn accepts_declared_flag_choices_and_honors_them() -> Result<(), String> {
+    accept(CHOICES_320)?;
+    reject(FORGED_CHOICES_320, "type mismatch")?;
+    for (from, to, reason) in [
+        (
+            r#""isK":false,"hasProjections":true,"hasEta":true,"hasLargeElim":true"#,
+            r#""isK":false,"hasProjections":true,"hasEta":false,"hasLargeElim":true"#,
+            "incorrect large-elimination flag",
+        ),
+        (
+            r#""isK":false,"hasProjections":false,"hasEta":false,"hasLargeElim":true"#,
+            r#""isK":false,"hasProjections":false,"hasEta":true,"hasLargeElim":true"#,
+            "incorrect eta flag",
+        ),
+        (
+            r#""isK":false,"hasProjections":false,"hasEta":false,"hasLargeElim":false"#,
+            r#""isK":false,"hasProjections":true,"hasEta":false,"hasLargeElim":false"#,
+            "incorrect projections flag",
+        ),
+        (
+            r#""isK":false,"hasProjections":false,"hasEta":false,"hasLargeElim":false"#,
+            r#""isK":true,"hasProjections":false,"hasEta":false,"hasLargeElim":false"#,
+            "incorrect K-like flag",
+        ),
+    ] {
+        assert!(CHOICES_320.contains(from));
+        reject(&CHOICES_320.replacen(from, to, 1), reason)?;
+    }
+    Ok(())
 }
 
 fn nested_applications(count: u32) -> String {

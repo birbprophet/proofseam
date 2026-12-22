@@ -138,7 +138,6 @@ struct Case {
     name: String,
     fields: Vec<ExprId>,
     sorts: Vec<LevelId>,
-    mentions: bool,
     result: Vec<ExprId>,
     value: ExprId,
     calls: Vec<Call>,
@@ -525,88 +524,82 @@ impl Family {
         block: &Block<'_>,
         recursive: bool,
     ) -> Result<FamilyDerived> {
-        let root_len = block.types.len();
-        let always_prop = tc.levels.is_always_zero(self.level);
-        let impredicative = matches!(
-            block.types.first(),
-            Some(Declaration::Inductive {
-                flags: InductiveFlags::V320 {
-                    is_impredicative: true,
+        let Some(Declaration::Inductive {
+            flags:
+                InductiveFlags::V320 {
+                    is_impredicative: impredicative,
+                    is_k: k_like,
+                    has_large_elim: large,
                     ..
                 },
-                ..
-            })
-        );
+            ..
+        }) = block.types.first().copied()
+        else {
+            return Err(InvalidExpr);
+        };
+        let always_prop = tc.levels.is_always_zero(self.level);
         require(
             !impredicative || always_prop,
             "incorrect impredicativity flag",
         )?;
-        let is_k = root_len == 1
-            && !impredicative
-            && always_prop
-            && self
-                .members
-                .first()
-                .is_some_and(|m| matches!(m.cases.as_slice(), [case] if case.fields.is_empty()));
-        let mut projections = Vec::with_capacity(root_len);
-        for member in self.members.iter().take(root_len) {
-            projections
-                .push(member.cases.len() == 1 && !impredicative && member.indices.is_empty());
-        }
-        let has_eta = root_len == 1
-            && projections.first().is_some_and(|&value| value)
-            && self
-                .members
-                .first()
-                .is_some_and(|m| m.cases.iter().all(|case| !case.mentions));
-        let has_large_elim = if tc.levels.is_nonzero(self.level) {
-            true
-        } else if self.members.len() != 1 || impredicative {
-            false
-        } else {
-            self.members
-                .first()
-                .is_some_and(|m| m.cases.is_empty() || has_eta || is_k)
-        };
-        self.check_v320_universes(tc, impredicative)?;
-        for (idx, ty) in block.types.iter().enumerate() {
+        self.check_v320_universes(tc, *impredicative)?;
+        let mut eta = false;
+        for (ty, member) in block.types.iter().zip(&self.members) {
             let Declaration::Inductive {
                 is_rec,
                 flags:
                     InductiveFlags::V320 {
                         is_impredicative,
-                        is_k: claimed_k,
+                        is_k,
                         has_projections,
-                        has_eta: claimed_eta,
-                        has_large_elim: claimed_large,
+                        has_eta,
+                        has_large_elim,
                     },
                 ..
             } = ty
             else {
                 return Err(InvalidExpr);
             };
-            let expected_projections = projections.get(idx).copied().unwrap_or(false);
             require(*is_rec == recursive, "incorrect recursive flag")?;
             require(
-                *is_impredicative == impredicative,
+                is_impredicative == impredicative,
                 "incorrect impredicativity flag",
             )?;
-            require(*claimed_k == is_k, "incorrect K-like flag")?;
+            require(is_k == k_like, "incorrect K-like flag")?;
+            require(has_large_elim == large, "incorrect large-elimination flag")?;
             require(
-                *has_projections == expected_projections,
+                !has_projections
+                    || (member.cases.len() == 1 && member.indices.is_empty() && !impredicative),
                 "incorrect projections flag",
             )?;
-            require(*claimed_eta == has_eta, "incorrect eta flag")?;
             require(
-                *claimed_large == has_large_elim,
-                "incorrect large-elimination flag",
+                !has_eta || (*has_projections && !recursive),
+                "incorrect eta flag",
             )?;
+            eta = *has_eta;
         }
-        self.check_v320_nested_members(tc, root_len, impredicative)?;
+        let single = match self.members.as_slice() {
+            [member] => Some(member.cases.as_slice()),
+            _ => None,
+        };
+        require(
+            !k_like || (always_prop && matches!(single, Some([case]) if case.fields.is_empty())),
+            "incorrect K-like flag",
+        )?;
+        let eliminates = match single {
+            Some([]) => true,
+            Some([_]) => eta || *k_like,
+            _ => false,
+        };
+        require(
+            !large || (!impredicative && (tc.levels.is_nonzero(self.level) || eliminates)),
+            "incorrect large-elimination flag",
+        )?;
+        self.check_v320_nested_members(tc, block.types.len(), *impredicative)?;
         Ok(FamilyDerived {
             v320: true,
-            large: has_large_elim,
-            is_k,
+            large: *large,
+            is_k: *k_like,
         })
     }
 
@@ -902,7 +895,6 @@ impl Family {
         )?;
         let mut calls = Vec::new();
         let mut sorts = Vec::with_capacity(fields.len());
-        let mut mentions = false;
         let mut singleton = true;
         for &field in &fields {
             let domain = tc.infer_type(field)?;
@@ -916,7 +908,6 @@ impl Family {
             singleton &= proof || result.contains(&field);
             sorts.push(u);
             if tc.mentions_family(domain)? {
-                mentions = true;
                 calls.push(self.positive_call(tc, block, field, domain)?);
             }
         }
@@ -925,7 +916,6 @@ impl Family {
             name: header.name.clone(),
             fields,
             sorts,
-            mentions,
             result,
             value,
             calls,

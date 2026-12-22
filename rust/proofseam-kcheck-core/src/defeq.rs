@@ -220,15 +220,12 @@ impl TypeChecker<'_> {
         let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
             return Ok(false);
         };
-        let Some(Declaration::Inductive {
-            is_rec: false,
-            num_indices: 0,
-            ctors,
-            ..
-        }) = self.decl(name)
-        else {
+        let Some(Declaration::Inductive { header, ctors, .. }) = self.decl(name) else {
             return Ok(false);
         };
+        if !self.is_structure_like(&header.name) {
+            return Ok(false);
+        }
         let [ctor] = ctors.as_slice() else {
             return Ok(false);
         };
