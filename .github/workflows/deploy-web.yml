@@ -84,7 +84,7 @@ jobs:
             local body
             for attempt in $(seq 1 12); do
               if body="$(curl -fsSL --max-time 15 "$url")"; then
-                if printf '%s' "$body" | grep -Fq "$expect_substring"; then
+                if [[ "$body" == *"$expect_substring"* ]]; then
                   echo "ok: ${url}"
                   return 0
                 fi
@@ -96,6 +96,7 @@ jobs:
             return 1
           }
           verify_url "https://www.proofseam.com/" "Proofseam"
+          verify_url "https://www.proofseam.com/" "<meta name=\"x-build\" content=\"${GITHUB_SHA}\">"
           verify_url "https://www.proofseam.com/robots.txt" "Sitemap:"
           verify_url "https://www.proofseam.com/openapi.json" "openapi"
           verify_url "https://www.proofseam.com/api/examples" "base"
