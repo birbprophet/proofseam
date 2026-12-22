@@ -1,11 +1,12 @@
-import ctypes, json, os, platform, struct, sys, time
+import ctypes, json, os, platform, struct, sys, tempfile, time
 
 uid, gid, argv = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3:]
+linux = sys.platform == "linux"
 libc = ctypes.CDLL(None, use_errno=True)
 flags = 1 << 0 | 1 << 1 | 1 << 5 | 1 << 6 | 1 << 12
 attr = ctypes.create_string_buffer(struct.pack("IIQQQQQ", 0, 128, 1, 0, 0, 3, flags), 128)
 gate, release = os.pipe()
-files = [os.memfd_create("stdout"), os.memfd_create("stderr")]
+files = [tempfile.TemporaryFile(), tempfile.TemporaryFile()]
 child = os.fork()
 if child == 0:
     try:
@@ -15,14 +16,17 @@ if child == 0:
             os.setgroups([gid])
             os.setresgid(gid, gid, gid)
             os.setresuid(uid, uid, uid)
-        libc.prctl(1, 9, 0, 0, 0)
-        os.dup2(files[0], 1)
-        os.dup2(files[1], 2)
+        if linux:
+            libc.prctl(1, 9, 0, 0, 0)
+        os.dup2(files[0].fileno(), 1)
+        os.dup2(files[1].fileno(), 2)
         os.execv(argv[0], argv)
     finally:
         os._exit(127)
-fd = libc.syscall({"x86_64": 298, "aarch64": 241}[platform.machine()], attr, child, -1, -1, 0)
-count, reason = None, None if fd >= 0 else os.strerror(ctypes.get_errno())
+fd, count, reason = -1, None, "instruction counting needs Linux"
+if linux:
+    fd = libc.syscall({"x86_64": 298, "aarch64": 241}[platform.machine()], attr, child, -1, -1, 0)
+    reason = None if fd >= 0 else os.strerror(ctypes.get_errno())
 start = time.perf_counter_ns()
 os.write(release, b"x")
 _, status, usage = os.wait4(child, 0)
@@ -32,7 +36,7 @@ if fd >= 0:
     if count == 0 or enabled != running:
         count, reason = None, "counter was not scheduled for the whole run"
 for name, handle in zip(("stdout", "stderr"), files):
-    os.lseek(handle, 0, os.SEEK_SET)
-    report[name] = open(handle, "rb").read().decode("utf-8", "replace")
+    handle.seek(0)
+    report[name] = handle.read().decode("utf-8", "replace")
 report["cpuMs"] = (usage.ru_utime + usage.ru_stime) * 1e3
 print(json.dumps({**report, "peakRssKiB": usage.ru_maxrss, "instructions": count, "reason": reason}))
