@@ -258,6 +258,21 @@ const mutations: ReadonlyArray<Mutation> = [
     withRules(redirect({ description: "manual" })),
   ],
   [
+    "shared phase before",
+    "redirect-phase-shared",
+    withRules(foreignRule, redirect()),
+  ],
+  [
+    "shared phase after",
+    "redirect-phase-shared",
+    withRules(redirect(), { ...foreignRule, enabled: true }),
+  ],
+  [
+    "shared phase without description",
+    "redirect-phase-shared",
+    withRules(redirect(), { ...foreignRule, description: null }),
+  ],
+  [
     "stale owned rule",
     "redirect-rule-extra",
     withRules(
@@ -406,9 +421,12 @@ const applyWith = (requests: ReadonlyArray<string>) =>
     };
   });
 
-const deploy = (world: World) =>
+const deploy = (
+  world: World,
+  faults: { readonly [K in Endpoint]?: Fault } = {}
+) =>
   Effect.suspend(() => {
-    const { client, requests } = makeApi({ world });
+    const { client, requests } = makeApi({ world, faults });
     return applyWith(requests).pipe(
       Effect.provide(runtime(client)),
       Effect.provideService(MinimumLogLevel, "None")
@@ -458,6 +476,7 @@ const covered: Readonly<Record<RefusalCode, true>> = {
   "domain-previews-differ": true,
   "domain-zone-differs": true,
   "redirect-ruleset-missing": true,
+  "redirect-phase-shared": true,
   "redirect-rule-missing": true,
   "redirect-rule-extra": true,
   "redirect-rule-differs": true,
@@ -486,7 +505,7 @@ describe("deploy preflight MBT oracle", () => {
               {},
               { count: 2, page: 1, total_count: 2, total_pages: 1 },
             ]),
-            rules: t.int(0, 1) === 0 ? [redirect()] : [foreignRule, redirect()],
+            rules: clean.rules,
           };
           return { world, mutation: t.pick(mutations) };
         },
@@ -552,7 +571,6 @@ describe("deploy preflight MBT oracle", () => {
         const accepted: ReadonlyArray<World> = [
           clean,
           { ...clean, domains: Arr.reverse(clean.domains) },
-          { ...clean, rules: [foreignRule, redirect()] },
           ...Arr.map([false, null], (previews_enabled) => ({
             ...clean,
             domains: Arr.map(clean.domains, (live) => ({
@@ -593,6 +611,26 @@ describe("deploy preflight MBT oracle", () => {
             )
           );
         }
+        const shared = withRules(redirect(), foreignRule)(clean);
+        const { refusals } = yield* inspect(shared);
+        assert.deepStrictEqual(
+          Arr.map(refusals, (found) => found.code),
+          ["redirect-phase-shared"]
+        );
+        const replaced = yield* deploy(shared, {
+          rules: replyWith(
+            403,
+            failure({ code: 10001, message: "Method not allowed for token" })
+          ),
+        });
+        assert.isTrue(
+          Arr.some(
+            replaced.writes,
+            (request) =>
+              Str.startsWith("PUT ")(request) &&
+              Str.endsWith("/entrypoint")(request)
+          )
+        );
         const disabled = yield* deploy(
           withRules(redirect({ enabled: false }))(clean)
         );

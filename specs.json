@@ -112,6 +112,11 @@
         },
         {
           "file": "apps/web/deploy/preflight.ts",
+          "find": "rules.length > owned.length",
+          "replace": "rules.length > 9"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
           "find": "owned.length > hosts.length",
           "replace": "owned.length > 9"
         },

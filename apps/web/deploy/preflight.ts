@@ -29,6 +29,7 @@ export type RefusalCode =
   | "domain-previews-differ"
   | "domain-zone-differs"
   | "redirect-ruleset-missing"
+  | "redirect-phase-shared"
   | "redirect-rule-missing"
   | "redirect-rule-extra"
   | "redirect-rule-differs"
@@ -312,6 +313,14 @@ const inspectZone = Effect.fn("inspectZone")(function* (
   );
   return {
     refusals: [
+      ...(rules.length > owned.length
+        ? [
+            refusal(
+              "redirect-phase-shared",
+              `${rules.length - owned.length} other rules in ${zoneName}`
+            ),
+          ]
+        : []),
       ...(owned.length > hosts.length
         ? [refusal("redirect-rule-extra", `${owned.length} owned rules`)]
         : []),
