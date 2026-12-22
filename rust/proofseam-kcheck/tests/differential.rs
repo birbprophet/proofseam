@@ -649,3 +649,18 @@ fn nested_scrutinees_expand_in_field_order() -> Result<()> {
     assert_eq!((honest, forged), (Some(true), Some(false)));
     Ok(())
 }
+
+#[test]
+fn byte_literals_need_uniformly_typed_list_constructors() -> Result<()> {
+    let masks = [0, ALL & !KEPT_ARENAS];
+    let honest = compare("bytes", include_str!("bytes320.ndjson"), &masks)?;
+    assert_eq!(honest, Some(true));
+    for forged in [
+        include_str!("forged-bytes-extra-field320.ndjson"),
+        include_str!("forged-bytes-late320.ndjson"),
+        include_str!("forged-bytes-collapsed320.ndjson"),
+    ] {
+        assert_eq!(compare("forged bytes", forged, &masks)?, Some(false));
+    }
+    Ok(())
+}

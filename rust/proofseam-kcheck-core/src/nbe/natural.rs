@@ -282,6 +282,41 @@ impl Core {
         Ok(Clos::closed(self.make(Node::App(outer, list))?))
     }
 
+    fn literal_typed(&mut self, word: Word, expected: Clos) -> Res<bool> {
+        let (element, wrap) = if word == Word::Str {
+            (Word::Char, Word::OfNat)
+        } else {
+            (Word::Byte, Word::ByteOf)
+        };
+        let zero = self.heap.terms.level_list(&[self.levels.zero()])?;
+        let element = self.declared_const(element, 0)?;
+        let nil = self.declared_const(Word::Nil, zero)?;
+        let nil = self.app(nil, element)?;
+        let list = self.type_of(nil, true)?;
+        let nat = self.declared_const(Word::Nat, 0)?;
+        let (code, tail) = (self.var(nat)?, self.var(list)?);
+        let wrap = self.declared_const(wrap, 0)?;
+        let item = self.app(wrap, code)?;
+        let cons = self.declared_const(Word::Cons, zero)?;
+        let longer = self.apps(cons, &[element, item, tail])?;
+        let ty = self.type_of(longer, true)?;
+        if !self.equal(ty, list)? {
+            return Ok(false);
+        }
+        let whole = if word == Word::Str {
+            let outer = self.declared_const(Word::OfList, 0)?;
+            self.app(outer, tail)?
+        } else {
+            let array = self.declared_const(Word::ArrayMk, zero)?;
+            let array = self.apps(array, &[element, tail])?;
+            let outer = self.declared_const(Word::BytesMk, 0)?;
+            self.app(outer, array)?
+        };
+        let ty = self.type_of(whole, true)?;
+        let ty = self.open_term(ty)?;
+        self.conv(ty, expected)
+    }
+
     fn declared_const(&mut self, word: Word, levels: u32) -> Res<TermId> {
         let name = self.require_declared(word)?;
         self.make(Node::Const { name, levels })
@@ -305,9 +340,7 @@ impl Core {
             if self.inductive(name).is_none() {
                 return Err(Fail::Unknown(name));
             }
-            let form = self.literal_form(self.node(at.term))?;
-            let actual = self.infer(form, true)?;
-            if !self.conv(actual, expected)? {
+            if !self.literal_typed(word, expected)? {
                 return Err(Fail::Mismatch(at.term));
             }
         }
