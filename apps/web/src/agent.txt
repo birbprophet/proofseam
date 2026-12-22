@@ -1,8 +1,8 @@
 Review my changes with Proofseam. Inspect the working tree and identify the intended guarantee first. Ask before installing anything, writing files, or changing code. Leave my working tree intact.
 
-Use Proofseam CLI 1.0.3 and Lean 4.36.0. If setup is needed, explain what is missing and ask for approval. With approval, install the Lean toolchain with elan toolchain install leanprover/lean4:v4.36.0 and use npm exec --yes --package=@proofseam/cli@1.0.3 -- proofseam help. Skip any setup already in place.
+Use Proofseam CLI 1.0.4 and Lean 4.36.0. If setup is needed, explain what is missing and ask for approval. With approval, install the Lean toolchain with elan toolchain install leanprover/lean4:v4.36.0 and use npx -y @proofseam/cli@1.0.4 help. Skip any setup already in place.
 
-For Lean, compare the relevant base and head files with proofseam witness base.lean head.lean --gate --json, substituting their real paths and using the npm exec prefix if needed. For #![no_std] Rust crates, run proofseam realize audit CRATE_DIR --gate --json. For TypeScript, run proofseam analyze --cwd . --json. Skip any language my changes don't touch, and install the Lean toolchain only for Lean changes.
+For Lean, compare the relevant base and head files with proofseam witness base.lean head.lean --gate --json, substituting their real paths and using npx -y @proofseam/cli@1.0.4 in place of proofseam if needed. For #![no_std] Rust crates, run proofseam realize audit CRATE_DIR --gate --json. For TypeScript, run proofseam analyze --cwd . --json. Skip any language my changes don't touch, and install the Lean toolchain only for Lean changes.
 
 Report each changed guarantee, which implication holds, the exact command, exit code and any witness. Distinguish a weaker statement from an implementation bug. Explain anything you couldn't verify. Stop after reporting and ask before making edits.
 Read https://www.proofseam.com/llms.txt for the CLI workflow and trust boundaries.
