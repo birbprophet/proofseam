@@ -87,10 +87,10 @@ where
                 allowed_axioms.push(name.to_string());
             }
             "--max-steps" | "--max-depth" | "--max-nodes" => {
-                let raw = iter
+                let value = iter
                     .next()
                     .ok_or_else(|| format!("{arg} requires a value"))?;
-                set_limit(&mut limits, &arg, &raw)?;
+                set_limit(&mut limits, &arg, &value)?;
             }
             _ if let Some((flag @ ("--max-steps" | "--max-depth" | "--max-nodes"), raw)) =
                 arg.split_once('=') =>
