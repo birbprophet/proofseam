@@ -170,36 +170,41 @@ it("binds the manifest pin to the reviewed code", () => {
   assert.isFalse(refused(arena));
   assert.isTrue(refused(arena, link));
   assert.isTrue(refused(arena, copy));
-  const { soundness } = arena.groups;
-  for (const edit of [
-    { revision: "r" },
-    { corpusSha256: "0" },
-    { groups: { ...arena.groups, soundness: { ...soundness, bugs: 1 } } },
-    { axioms: [...arena.axioms, "sorryAx"] },
-    {
-      axiomExceptions: { sorryAx: ["init", "init-prelude", "std", "mathlib"] },
-    },
-  ])
-    assert.isTrue(refused({ ...arena, ...edit }));
+  const text = JSON.stringify({ arena });
+  const scalars = /(?<=[:[,])(?:"[^"]*"|\d+)(?!:)/gu;
+  for (const { 0: scalar, index = 0 } of Str.matchAll(scalars)(text)) {
+    const swap = Str.startsWith('"')(scalar) ? '"x"' : `1${scalar}`;
+    const listed = text[index - 1] !== ":";
+    for (const edit of [swap, ...(listed ? [`${scalar},"sorryAx"`] : [])]) {
+      const rest = Str.slice(index + scalar.length)(text);
+      const edited = decodeManifest(Str.slice(0, index)(text) + edit + rest);
+      assert.isTrue(refused(edited.arena), `${scalar} ${edit}`);
+    }
+  }
   const malformed = run(1, `${SURROGATE}\n`);
   assert.strictEqual(
     G.classify({ ...malformed, name: "other/name-lone-surrogate" }),
     "reject"
   );
+  for (const noise of [{ stdout: "x" }, { stderr: `x${malformed.stderr}` }])
+    assert.strictEqual(
+      G.classify({ ...malformed, ...noise, name: "other/name-lone-surrogate" }),
+      "decline"
+    );
   fs.rmSync(dir, { recursive: true });
 });
 
 it("keeps checker output out of the measurement channel", () => {
   const forged = '{"instructions":7}';
-  const script = `echo '${forged}'; echo '${forged}' >&2`;
+  const texts = [forged, `${forged}\n`, `${forged}\n{"stdout":"é\\"}\n`, ""];
+  const script = 'printf %s "$1"; printf %s "$2" >&2';
   const counter = path.join(path.dirname(MANIFEST), "counter.py");
-  const args = ["-I", counter, "0", "0", "/bin/sh", "-c", script];
-  const r = spawnSync("python3", args, { encoding: "utf8" });
-  const report = decodeReport(r.stdout);
-  assert.strictEqual(r.stderr, "");
-  assert.deepStrictEqual(
-    [report.stdout, report.stderr],
-    [`${forged}\n`, `${forged}\n`]
-  );
-  assert.notStrictEqual(report.instructions, 7);
+  const args = ["-I", counter, "0", "0", "/bin/sh", "-c", script, "sh"];
+  for (const said of Arr.cartesian(texts, texts)) {
+    const r = spawnSync("python3", [...args, ...said], { encoding: "utf8" });
+    const report = decodeReport(r.stdout);
+    assert.strictEqual(r.stderr, "");
+    assert.deepStrictEqual([report.stdout, report.stderr], said);
+    assert.notStrictEqual(report.instructions, 7);
+  }
 });

@@ -4,16 +4,12 @@ import { createHmac } from "node:crypto";
 import { assert, describe, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
-import * as Arbitrary from "effect/Arbitrary";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
-
-const intIn = (min: number, max: number) =>
-  Arbitrary.schema(S.Int.check(S.isBetween({ minimum: min, maximum: max })));
 
 const flipFirstHex = (tag: string): string => {
   const prefix = "hmac-sha256:";
@@ -99,60 +95,126 @@ const verifyBoth = (receipt: unknown, secret: string | Uint8Array) => {
 };
 
 describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
-  it.prop(
-    "enforces SeamIrModule, decimals, --compare, CEGIS, and trajectory/1",
-    [intIn(2, 20), intIn(1, 20), intIn(0, 10)],
-    ([initial, total, killed]) => {
-      const clampedKilled = Math.min(killed, total);
-      const vac = {
-        candidateId: S.decodeSync(C.CandidateId)(`c${String(initial)}`),
-        preAndPostSat: true,
-        preAndNotPostSat: true,
-        mutantsTotal: total,
-        mutantsKilled: clampedKilled,
-      };
-      assert.isTrue(S.is(C.VacuityReport)(vac));
-      assert.isFalse(
-        S.is(C.VacuityReport)({ ...vac, mutantsKilled: total + 1 })
-      );
-      const tr = JSON.stringify({
-        schemaVersion: "trajectory/1",
-        trajectoryId: `t${String(initial)}`,
-        runId: "r1",
-        moduleName: "A",
-        promptHash: "h",
-        initialCandidates: initial,
-        rounds: [
-          {
-            round: 1,
-            probeId: "p1",
-            chosenOutcomeJson: "0",
-            candidatesBefore: initial,
-            candidatesAfter: 1,
-            compilerDiagnostics: [],
-          },
-        ],
-        outcome: "sealed",
-        sealedSpecHash: "s1",
-        vacuousFiltered: 0,
-        tcbLoc: 640,
-        recordedAtIso: "2026-12-10T05:00:00Z",
+  it.effect("accepts exactly the legal seam-run traces as trajectory/1", () =>
+    Effect.gen(function* () {
+      const reached = new Set<string>();
+      const verdict = yield* checkTape({
+        seed: 0x7a_ce01,
+        runs: 2000,
+        gen: (t) => {
+          const rare = () => t.int(0, 11) === 0;
+          const faults = new Set<string>();
+          const fault = (name: string, bad: boolean) => {
+            if (bad) faults.add(name);
+          };
+          const initial = t.int(0, 7);
+          fault("no candidates", initial === 0);
+          let left = initial;
+          const rounds = Arr.map(Arr.take([0, 1, 2, 3], t.int(0, 4)), (i) => {
+            const before = rare() ? t.int(0, 7) : left;
+            const next = Math.max(1, left - t.int(1, 3));
+            const after = rare() ? left * t.int(0, 1) : next;
+            const round = rare() ? i + 2 : i + 1;
+            fault("round order", round !== i + 1);
+            fault("round cap", i >= 3);
+            fault("emptied", after === 0);
+            fault("not narrowed", after > 0 && after >= before);
+            fault("regrown", before > left);
+            left = after;
+            return {
+              round,
+              probeId: "p1",
+              chosenOutcomeJson: "0",
+              candidatesBefore: before,
+              candidatesAfter: after,
+              compilerDiagnostics: [],
+            };
+          });
+          const ends = left === 1 ? "sealed" : "exhausted";
+          const outcome =
+            t.pick([ends, "rejected", "sealed", "exhausted"]) ?? ends;
+          const sealed = (outcome === "sealed") !== rare();
+          fault(`${outcome} early`, outcome !== "rejected" && outcome !== ends);
+          fault(
+            sealed ? "stray hash" : "missing hash",
+            sealed !== (outcome === "sealed")
+          );
+          const [year, month] = [t.int(2020, 2030), t.int(1, 12)];
+          const day = t.int(27, 31);
+          fault(
+            "no such day",
+            day > new Date(Date.UTC(year, month, 0)).getUTCDate()
+          );
+          const zone = rare() ? "+00:00" : "Z";
+          fault("not UTC", zone !== "Z");
+          if (faults.size === 0) {
+            reached.add(`legal ${outcome}`);
+            reached.add(`legal in ${rounds.length}`);
+          } else if (faults.size === 1) for (const f of faults) reached.add(f);
+          const date = `${year}-${Str.padStart(2, "0")(String(month))}-${day}`;
+          const record = JSON.stringify({
+            schemaVersion: "trajectory/1",
+            trajectoryId: `t${String(initial)}`,
+            runId: "r1",
+            moduleName: "A",
+            promptHash: "h",
+            initialCandidates: initial,
+            rounds,
+            outcome,
+            sealedSpecHash: sealed ? "s1" : null,
+            vacuousFiltered: 0,
+            tcbLoc: 640,
+            recordedAtIso: `${date}T05:00:00${zone}`,
+          });
+          return { record, legal: faults.size === 0, total: t.int(1, 20) };
+        },
+        prop: ({ record, legal, total }) =>
+          Effect.sync(() => {
+            const codec = S.fromJsonString(C.CegisTrajectoryRecord);
+            const decoded = S.decodeResult(codec)(record);
+            assert.strictEqual(Result.isSuccess(decoded), legal);
+            for (const [mutantsKilled, possible] of [
+              [0, true],
+              [total, true],
+              [total + 1, false],
+            ] as const) {
+              const report = {
+                candidateId: "c",
+                preAndPostSat: true,
+                preAndNotPostSat: true,
+                mutantsTotal: total,
+                mutantsKilled,
+              };
+              assert.strictEqual(S.is(C.VacuityReport)(report), possible);
+            }
+          }),
       });
-      const decodeTr = (raw: string) =>
-        Result.isSuccess(
-          S.decodeResult(S.fromJsonString(C.CegisTrajectoryRecord))(raw)
-        );
-      assert.isTrue(decodeTr(tr));
-      assert.isFalse(
-        decodeTr(
-          Str.replace("2026-12-10T05:00:00Z", "2026-02-30T00:00:00Z")(tr)
-        )
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers(
+        [...reached],
+        [
+          "legal sealed",
+          "legal exhausted",
+          "legal rejected",
+          "legal in 0",
+          "legal in 1",
+          "legal in 2",
+          "legal in 3",
+          "no candidates",
+          "round order",
+          "round cap",
+          "emptied",
+          "not narrowed",
+          "regrown",
+          "sealed early",
+          "exhausted early",
+          "stray hash",
+          "missing hash",
+          "no such day",
+          "not UTC",
+        ]
       );
-      assert.isFalse(decodeTr(Str.replace('"s1"', "null")(tr)));
-      assert.isFalse(
-        decodeTr(Str.replace('"candidatesAfter":1', '"candidatesAfter":2')(tr))
-      );
-    }
+    })
   );
 });
 

@@ -178,6 +178,16 @@ const leanEval = (vectors: ReadonlyArray<string>): string => {
   );
 };
 
+const SHAPES = new Map(
+  Arr.map(buildSdfVectors(), (v) => [Str.split(" ")(v)[0], v])
+);
+const OPS = Str.split(" ")(
+  "abs neg tr isqrt nsq sphsq sph box plane un in sub sun"
+);
+const TRAILING = Arr.flatMap(OPS, (op) =>
+  Arr.map(["0", "trailing"], (token) => `${SHAPES.get(op) ?? op} ${token}`)
+);
+
 describe("SDF Rust-Lean mechanical differential MBT", () => {
   it("matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors", () => {
     const vectors = buildSdfVectors();
@@ -219,7 +229,7 @@ describe("SDF Rust-Lean mechanical differential MBT", () => {
     expect(mismatches).toStrictEqual([]);
   }, 45_000);
 
-  it("rejects trailing garbage tokens in sdf_eval", () => {
+  it.each(TRAILING)("refuses a trailing token: %s", (line) => {
     const res = spawnSync(
       "cargo",
       [
@@ -230,8 +240,9 @@ describe("SDF Rust-Lean mechanical differential MBT", () => {
         "--example",
         "sdf_eval",
       ],
-      { cwd: ROOT, encoding: "utf8", input: "abs -5 trailing\n" }
+      { cwd: ROOT, encoding: "utf8", input: `${line}\n` }
     );
-    expect(res.status).not.toBe(0);
+    expect(SHAPES.size).toBe(OPS.length);
+    expect([res.status, res.signal, res.stdout]).toStrictEqual([1, null, ""]);
   });
 });
