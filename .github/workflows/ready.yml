@@ -368,6 +368,8 @@ jobs:
             args: ["--frozen-lockfile"]
       - name: Lint phase
         run: vp exec toolchain lint
+      - name: Semguard layer isolation
+        run: vp run semguard:check
       - name: Guard phase
         run: vp exec toolchain guard
   shards:
