@@ -505,6 +505,7 @@ export const makeGetDrv = ({
   readonly shared?: InternalDriverCache | undefined;
 }) => {
   const cache = new Map<string, Pair>();
+  let root = "";
   return ({
     s,
     fs,
@@ -535,11 +536,23 @@ export const makeGetDrv = ({
             const k = P.isAbsolute(lean) ? canon(lean) : lean;
             const key = `${sandboxBin}|${k}`;
             const hit = cache.get(key);
-            if (hit !== undefined && existsSync(P.join(hit[0], "d.lean")))
-              return hit;
-            const d0 = yield* fs.makeTempDirectoryScoped({ prefix: "ps-d-" });
-            yield* fs.writeFileString(P.join(d0, "d.lean"), drvSrc);
-            const d = realpathSync(d0);
+            if (hit !== undefined && isExec(hit[1])) return hit;
+            if (root === "") {
+              const r0 = yield* fs
+                .makeTempDirectoryScoped({ prefix: "ps-d-" })
+                .pipe(Scope.provide(scope));
+              root = realpathSync(r0);
+            }
+            let unkeptDrv = "";
+            yield* Effect.addFinalizer(() =>
+              Effect.sync(() => {
+                if (unkeptDrv !== "")
+                  rmSync(unkeptDrv, { recursive: true, force: true });
+              })
+            );
+            const d = realpathSync(mkdtempSync(P.join(root, "d-")));
+            unkeptDrv = d;
+            yield* fs.writeFileString(P.join(d, "d.lean"), drvSrc);
             const sr = env.LEAN_SYSROOT;
             const lc = P.isAbsolute(lean) ? P.join(P.dirname(k), "leanc") : "";
             let bin = "";
@@ -563,8 +576,11 @@ export const makeGetDrv = ({
               if (r._tag === "Success" && isExec(out)) bin = out;
             }
             const pair: Pair = [d, bin];
-            cache.set(key, pair);
+            if (bin !== "") {
+              cache.set(key, pair);
+              unkeptDrv = "";
+            }
             return pair;
-          }).pipe(Scope.provide(scope))
+          })
         );
 };

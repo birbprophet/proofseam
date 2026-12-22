@@ -747,6 +747,16 @@
           "file": "packages/core/src/verifier/sandbox.ts",
           "find": "const key = `${sandboxBin}|${k}|${sr}",
           "replace": "const key = `${k}|${sr}"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "            unkeptDrv = d;\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "            if (bin !== \"\") {\n              cache.set(key, pair);\n              unkeptDrv = \"\";\n            }",
+          "replace": "            cache.set(key, pair);\n            unkeptDrv = \"\";"
         }
       ]
     }

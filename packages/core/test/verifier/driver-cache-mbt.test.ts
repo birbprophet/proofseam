@@ -7,17 +7,23 @@ import { assert, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Rec from "effect/Record";
 import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
 
 const LEAN = `#!/bin/sh
 root="$(dirname "$(dirname "$0")")"
 while [ "$1" != "-R" ] && [ "$1" != "--run" ]; do shift; done
-if [ "$1" = "--run" ]; then echo "use $2" >> "$root/log"; exit 1; fi
+if [ "$1" = "--run" ]; then
+  if [ -f "$2" ]; then echo "use $2" >> "$root/log"; else echo "missing $2" >> "$root/log"; fi
+  exit 1
+fi
 echo "build $2" >> "$root/log"
 case "$(cat "$root/compile")" in
   fail) exit 1 ;;
@@ -49,11 +55,16 @@ const MODE_KEYS = [
   "degraded",
   "off",
 ] as const;
+const LONG_MODES = ["strictA", "auto", "degraded", "off"] as const;
+const LONG_CONFIGS = Arr.flatMap(LONG_MODES, (mode) =>
+  Arr.map([false, true] as const, (withCache) => ({ mode, withCache }))
+);
 const COMPILES = ["ok", "ok", "fail", "hang"] as const;
 interface Step {
   readonly mode: (typeof MODE_KEYS)[number];
   readonly compile: (typeof COMPILES)[number];
 }
+type CompileMode = (typeof COMPILES)[number];
 
 const write = (file: string, text: string) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -80,13 +91,14 @@ const CASES = Arr.flatMap(Rec.toEntries(MODES), ([mode, { shared }]) => [
   ...(shared ? [`${mode} reused`] : []),
 ]);
 
-const replay = Effect.fnUntraced(function* (
-  root: string,
-  driverCache: V.LeanDriverCache,
-  steps: ReadonlyArray<Step>,
-  seen: Set<string>
-) {
-  install(root);
+const LONG_CASES = Arr.flatMap(LONG_CONFIGS, ({ mode, withCache }) =>
+  Arr.map(
+    ["ok", "fail", "hang", "reused"],
+    (outcome) => `${mode} ${withCache ? "cached" : "uncached"} ${outcome}`
+  )
+);
+
+const makeLog = (root: string) => {
   const logged = (tag: string) =>
     Arr.map(
       Arr.filter(
@@ -95,13 +107,48 @@ const replay = Effect.fnUntraced(function* (
       ),
       Str.slice(tag.length)
     );
-  const builds = () => logged("build ");
-  const uses = () => logged("use ");
+  return {
+    builds: () => logged("build "),
+    uses: () => logged("use "),
+    missing: () => logged("missing "),
+  };
+};
+
+const runCall = Effect.fnUntraced(function* (
+  verify: Effect.Effect<unknown>,
+  log: ReturnType<typeof makeLog>,
+  built: ReadonlyArray<string>,
+  used: ReadonlyArray<string>,
+  interrupt: boolean
+) {
+  if (interrupt) {
+    const fiber = yield* Effect.forkChild(verify);
+    yield* Effect.sync(
+      () =>
+        log.builds().length > built.length || log.uses().length > used.length
+    ).pipe(
+      Effect.repeat({
+        until: (started) => started,
+        schedule: Schedule.spaced(5),
+      })
+    );
+    yield* Fiber.interrupt(fiber);
+  } else yield* verify;
+});
+
+const replay = Effect.fnUntraced(function* (
+  root: string,
+  driverCache: V.LeanDriverCache,
+  steps: ReadonlyArray<Step>,
+  seen: Set<string>
+) {
+  install(root);
+  const log = makeLog(root);
   const held = new Map<string, string>();
   for (const { mode, compile } of steps) {
     const { sandboxMode, command, shared } = MODES[mode];
     fs.writeFileSync(path.join(root, "compile"), compile);
-    const [built, used] = [builds(), uses()];
+    const [built, used] = [log.builds(), log.uses()];
     const verify = Effect.flatMap(V.VerifierBackend, (backend) =>
       backend.verifyModule({
         moduleName: "Sample",
@@ -123,20 +170,16 @@ const replay = Effect.fnUntraced(function* (
     );
     const reused = shared ? held.get(command) : undefined;
     seen.add(`${mode} ${reused === undefined ? compile : "reused"}`);
-    if (reused === undefined && compile === "hang") {
-      const fiber = yield* Effect.forkChild(verify);
-      yield* Effect.sync(
-        () => builds().length > built.length || uses().length > used.length
-      ).pipe(
-        Effect.repeat({
-          until: (started) => started,
-          schedule: Schedule.spaced(5),
-        })
-      );
-      yield* Fiber.interrupt(fiber);
-    } else yield* verify;
-    const fresh = Arr.drop(builds(), built.length);
-    const drivers = Arr.drop(uses(), used.length);
+    yield* runCall(
+      verify,
+      log,
+      built,
+      used,
+      reused === undefined && compile === "hang"
+    );
+    assert.deepStrictEqual(log.missing(), [], `${mode} ${compile}`);
+    const fresh = Arr.drop(log.builds(), built.length);
+    const drivers = Arr.drop(log.uses(), used.length);
     if (reused !== undefined) {
       assert.deepStrictEqual([fresh, drivers], [[], [reused]], mode);
     } else {
@@ -152,12 +195,131 @@ const replay = Effect.fnUntraced(function* (
         held.set(command, driver);
     }
     assert.sameMembers(
-      Arr.filter(builds(), (dir) => fs.existsSync(dir)),
+      Arr.filter(log.builds(), (dir) => fs.existsSync(dir)),
       Arr.map([...held.values()], path.dirname),
       `${mode} ${compile}`
     );
   }
 });
+
+const replayLongLived = Effect.fnUntraced(function* (
+  root: string,
+  mode: (typeof LONG_MODES)[number],
+  withCache: boolean,
+  steps: ReadonlyArray<CompileMode>,
+  seen: Set<string>
+) {
+  install(root);
+  const log = makeLog(root);
+  const { sandboxMode, command, shared } = MODES[mode];
+  const usesShared = withCache && shared;
+  const label = `${mode} ${withCache ? "cached" : "uncached"}`;
+  const driverCache = withCache ? V.makeLeanDriverCache() : undefined;
+  const layerScope = yield* Scope.make();
+  yield* Effect.addFinalizer(() =>
+    Effect.andThen(
+      Scope.close(layerScope, Exit.void),
+      Effect.sync(() => driverCache?.dispose())
+    )
+  );
+  const services = yield* Layer.build(
+    V.makeLean4VerifierLayer({
+      projectDir: path.join(root, "project"),
+      workspaceDir: path.join(root, "project"),
+      lakeCommand: path.join(root, "bin/lake"),
+      sandboxMode,
+      sandboxCommand: path.join(root, command),
+      ...(driverCache !== undefined ? { driverCache } : {}),
+    }).pipe(Layer.provide(NodeServices.layer))
+  ).pipe(Scope.provide(layerScope));
+  const backend = Context.get(services, V.VerifierBackend);
+  let held: string | undefined = undefined;
+  for (const compile of steps) {
+    fs.writeFileSync(path.join(root, "compile"), compile);
+    const [built, used] = [log.builds(), log.uses()];
+    const verify = backend
+      .verifyModule({
+        moduleName: "Sample",
+        specHash: "unpinned",
+        sourcePath: "Sample.lean",
+      })
+      .pipe(Effect.result);
+    seen.add(`${label} ${held === undefined ? compile : "reused"}`);
+    yield* runCall(
+      verify,
+      log,
+      built,
+      used,
+      held === undefined && compile === "hang"
+    );
+    assert.deepStrictEqual(log.missing(), [], `${label} ${compile}`);
+    const fresh = Arr.drop(log.builds(), built.length);
+    const drivers = Arr.drop(log.uses(), used.length);
+    if (held !== undefined) {
+      assert.deepStrictEqual([fresh, drivers], [[], [held]], label);
+    } else {
+      assert.strictEqual(fresh.length, 1, label);
+      const [dir] = fresh;
+      assert.notInclude(built, dir);
+      if (compile === "fail") {
+        assert.deepStrictEqual(
+          drivers,
+          dir !== undefined ? [path.join(dir, "d.lean")] : [],
+          `${label} fail`
+        );
+        assert.isFalse(
+          dir !== undefined && fs.existsSync(dir),
+          `${label} fail`
+        );
+      } else if (compile === "hang") {
+        assert.deepStrictEqual(drivers, [], `${label} hang`);
+        assert.isFalse(
+          dir !== undefined && fs.existsSync(dir),
+          `${label} hang`
+        );
+      } else {
+        assert.deepStrictEqual(Arr.map(drivers, path.dirname), fresh, label);
+        const [driver] = drivers;
+        if (driver !== undefined) held = driver;
+      }
+    }
+    assert.sameMembers(
+      Arr.filter(log.builds(), (dir) => fs.existsSync(dir)),
+      held !== undefined ? [path.dirname(held)] : [],
+      `${label} ${compile}`
+    );
+  }
+  yield* Scope.close(layerScope, Exit.void);
+  assert.sameMembers(
+    Arr.filter(log.builds(), (dir) => fs.existsSync(dir)),
+    usesShared && held !== undefined ? [path.dirname(held)] : [],
+    `${label} after layer close`
+  );
+  if (driverCache !== undefined) {
+    driverCache.dispose();
+    assert.deepStrictEqual(
+      Arr.filter(log.builds(), (dir) => fs.existsSync(dir)),
+      [],
+      `${label} after cache dispose`
+    );
+  }
+});
+
+const withRoot = <A, E, R>(f: (root: string) => Effect.Effect<A, E, R>) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          fs.realpathSync(
+            fs.mkdtempSync(path.join(os.tmpdir(), "driver-cache-"))
+          )
+        ),
+        (dir) =>
+          Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
+      );
+      return yield* f(root);
+    })
+  );
 
 it.live(
   "shares a driver only inside one effective sandbox and leaves no failed build behind",
@@ -173,19 +335,8 @@ it.live(
             compile: t.pick(COMPILES) ?? "ok",
           })),
         prop: (steps) =>
-          Effect.scoped(
+          withRoot((root) =>
             Effect.gen(function* () {
-              const root = yield* Effect.acquireRelease(
-                Effect.sync(() =>
-                  fs.realpathSync(
-                    fs.mkdtempSync(path.join(os.tmpdir(), "driver-cache-"))
-                  )
-                ),
-                (dir) =>
-                  Effect.sync(() =>
-                    fs.rmSync(dir, { recursive: true, force: true })
-                  )
-              );
               const cache = yield* Effect.acquireRelease(
                 Effect.sync(() => V.makeLeanDriverCache()),
                 (c) => Effect.sync(() => c.dispose())
@@ -196,6 +347,42 @@ it.live(
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       assert.sameMembers([...seen], CASES);
+    }),
+  60_000
+);
+
+it.live(
+  "cleans up failed and interrupted builds immediately on a long-lived verifier backend",
+  () =>
+    Effect.gen(function* () {
+      const seen = new Set<string>();
+      yield* Effect.forEach(
+        LONG_CONFIGS,
+        ({ mode, withCache }, idx) =>
+          Effect.gen(function* () {
+            const verdict = yield* checkTape({
+              seed: 0x51a_7c1 + idx,
+              runs: 1,
+              gen: (t): ReadonlyArray<CompileMode> => {
+                const first = t.pick(["fail", "hang"] as const) ?? "fail";
+                const second = first === "fail" ? "hang" : "fail";
+                const tail = t.pick(["ok", "fail", "hang"] as const) ?? "ok";
+                return [first, second, "ok", tail];
+              },
+              prop: (steps) =>
+                withRoot((root) =>
+                  replayLongLived(root, mode, withCache, steps, seen)
+                ),
+            });
+            assert.strictEqual(
+              verdict._tag,
+              "Passed",
+              `${mode} ${String(withCache)}: ${JSON.stringify(verdict)}`
+            );
+          }),
+        { concurrency: 1 }
+      );
+      assert.sameMembers([...seen], LONG_CASES);
     }),
   60_000
 );
