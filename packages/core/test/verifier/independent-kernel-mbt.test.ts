@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -323,7 +323,7 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
       })
   );
 
-  it.effect(
+  it.live(
     "maps proofseam-kcheck exits, stdout, stderr, and axiom policy to fail-closed quorum votes",
     () =>
       Effect.gen(function* () {
@@ -333,6 +333,42 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
         const axiomSet = A.schema(
           S.Array(S.Literals(["propext", "Classical.choice", "Quot.sound"]))
         );
+        const runFake = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) =>
+          Effect.promise(
+            () =>
+              new Promise<{
+                readonly status: number | null;
+                readonly signal: NodeJS.Signals | null;
+                readonly stdout: string;
+                readonly stderr: string;
+              }>((resolve, reject) => {
+                const child = spawn(bin, [...args], {
+                  env,
+                  stdio: ["ignore", "pipe", "pipe"],
+                });
+                let stdout = "";
+                let stderr = "";
+                child.stdout.setEncoding("utf8");
+                child.stderr.setEncoding("utf8");
+                child.stdout.on("data", (chunk: string) => {
+                  stdout += chunk;
+                });
+                child.stderr.on("data", (chunk: string) => {
+                  stderr += chunk;
+                });
+                child.on("error", reject);
+                child.on("close", (status, signal) => {
+                  resolve({ status, signal, stdout, stderr });
+                });
+              })
+          );
+        const drawnRuns: Array<{
+          readonly seed: number;
+          readonly term: (typeof TERMINATIONS)[number];
+          readonly shape: (typeof STDOUT_SHAPES)[number];
+          readonly noisy: boolean;
+          readonly forbidden: string;
+        }> = [];
         let completed = 0;
         const verdict = yield* checkTape({
           seed: 0x6b_c4e3,
@@ -345,7 +381,15 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
             forbidden:
               t.int(0, 4) === 0 ? (t.pick(FORBIDDEN_AXIOMS) ?? "sorryAx") : "",
           }),
-          prop: ({ seed, term, shape, noisy, forbidden }) =>
+          prop: (entry) =>
+            Effect.sync(() => {
+              drawnRuns.push(entry);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed");
+        yield* Effect.forEach(
+          drawnRuns,
+          ({ seed, term, shape, noisy, forbidden }) =>
             Effect.gen(function* () {
               const [drawn] = yield* A.sampleEffect(axiomSet, {
                 seed,
@@ -378,14 +422,11 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
                 empty: "",
               }[shape];
               const signal = Str.startsWith("SIG")(term) ? term : "";
-              const run = spawnSync(bin, args, {
-                encoding: "utf8",
-                env: {
-                  KC_OUT: stdout,
-                  KC_ERR: noisy ? "warning: slow path\n" : "",
-                  KC_SIG: Str.slice(3)(signal),
-                  KC_CODE: signal === "" ? term : "0",
-                },
+              const run = yield* runFake(args, {
+                KC_OUT: stdout,
+                KC_ERR: noisy ? "warning: slow path\n" : "",
+                KC_SIG: Str.slice(3)(signal),
+                KC_CODE: signal === "" ? term : "0",
               });
               const code =
                 run.status ??
@@ -446,9 +487,9 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
               else assert.strictEqual(outcome, "Inconclusive");
               completed += 1;
             }),
-        });
+          { concurrency: 8, discard: true }
+        );
         fs.rmSync(dir, { recursive: true, force: true });
-        assert.strictEqual(verdict._tag, "Passed");
         assert.strictEqual(completed, 120);
       })
   );

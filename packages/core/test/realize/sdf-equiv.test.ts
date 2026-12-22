@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "@effect/vitest";
+import { beforeAll, describe, expect, it } from "@effect/vitest";
 import { checkTape, makeTape } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -192,27 +192,65 @@ const TRAILING = [
   ),
 ];
 
+const resolveSdfBin = (): string => {
+  const targetDir =
+    process.env["CARGO_TARGET_DIR"] ?? join(ROOT, "rust", "target");
+  const ext = process.platform === "win32" ? ".exe" : "";
+  return join(targetDir, "debug", "examples", `sdf_eval${ext}`);
+};
+
+let cachedSdfBin: string | undefined;
+const ensureSdfBin = (): string => {
+  if (cachedSdfBin !== undefined && fs.existsSync(cachedSdfBin))
+    return cachedSdfBin;
+  runCmd(
+    "cargo",
+    [
+      "build",
+      "--quiet",
+      "--manifest-path",
+      join(ROOT, "rust", "Cargo.toml"),
+      "--example",
+      "sdf_eval",
+    ],
+    { cwd: ROOT }
+  );
+  cachedSdfBin = resolveSdfBin();
+  return cachedSdfBin;
+};
+
 describe("SDF Rust-Lean mechanical differential MBT", () => {
+  beforeAll(() => {
+    cachedSdfBin = undefined;
+    ensureSdfBin();
+  });
+
   it("matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors", () => {
     const vectors = buildSdfVectors();
+    const sdfBin = ensureSdfBin();
     const rustOut = Str.split("\n")(
       Str.trim(
-        runCmd(
-          "cargo",
-          [
-            "run",
-            "--quiet",
-            "--manifest-path",
-            join(ROOT, "rust", "Cargo.toml"),
-            "--example",
-            "sdf_eval",
-          ],
-          { cwd: ROOT, input: `${Arr.join(vectors, "\n")}\n` }
-        )
+        runCmd(sdfBin, [], {
+          cwd: ROOT,
+          input: `${Arr.join(vectors, "\n")}\n`,
+        })
       )
     );
     const env = leanEnv();
-    runCmd("lake", ["build", "proofseam.sdf"], { cwd: LEAN_DIR, env });
+    const oleanPath = join(
+      LEAN_DIR,
+      ".lake",
+      "build",
+      "lib",
+      "lean",
+      "proofseam",
+      "sdf.olean"
+    );
+    if (
+      process.env["PROOFSEAM_LEAN_PREBUILT"] !== "1" ||
+      !fs.existsSync(oleanPath)
+    )
+      runCmd("lake", ["build", "proofseam.sdf"], { cwd: LEAN_DIR, env });
     const leanOut = Str.split("\n")(
       Str.trim(
         runCmd("lake", ["env", "lean", "--stdin"], {
@@ -235,6 +273,7 @@ describe("SDF Rust-Lean mechanical differential MBT", () => {
 
   it.live("refuses a trailing token after every sdf_eval operation", () =>
     Effect.gen(function* () {
+      const sdfBin = ensureSdfBin();
       const pending = new Set(TRAILING);
       let completed = 0;
       expect(SHAPES.size).toBe(OPS.length);
@@ -245,18 +284,11 @@ describe("SDF Rust-Lean mechanical differential MBT", () => {
         gen: (t) => t.pick([...pending]) ?? "",
         prop: (line) =>
           Effect.sync(() => {
-            const res = spawnSync(
-              "cargo",
-              [
-                "run",
-                "--quiet",
-                "--manifest-path",
-                join(ROOT, "rust", "Cargo.toml"),
-                "--example",
-                "sdf_eval",
-              ],
-              { cwd: ROOT, encoding: "utf8", input: `${line}\n` }
-            );
+            const res = spawnSync(sdfBin, [], {
+              cwd: ROOT,
+              encoding: "utf8",
+              input: `${line}\n`,
+            });
             expect([line, res.status, res.signal, res.stdout]).toStrictEqual([
               line,
               1,
