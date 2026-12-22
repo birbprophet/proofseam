@@ -17,6 +17,16 @@
     }
   },
   "mbt": {
+    "packages/core/test/verifier/kcheck-gate-mbt.test.ts": {
+      "covers": ["packages/core/scripts/kcheck-optimize-gate/arena.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/arena.ts",
+          "find": "r.status === 1 && REJECTION.test(r.stderr)",
+          "replace": "r.status === 1"
+        }
+      ]
+    },
     "apps/web/test/deploy-preflight-mbt.test.ts": {
       "covers": ["apps/web/deploy/preflight.ts", "apps/web/deploy/site.ts"],
       "breaks": [

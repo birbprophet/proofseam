@@ -3,6 +3,30 @@
   "seed": 612026,
   "allowedFormats": ["3.1.0", "3.2.0"],
   "standardAxioms": ["propext", "Classical.choice", "Quot.sound"],
+  "arena": {
+    "revision": "c145eacc41cb876d265acbdb584b7c55cd6b1e40",
+    "corpusSha256": "6cbb77d00135a62042fce9e197c85ca1d702dedada9295cceeb51ba4f32d80b6",
+    "groups": {
+      "soundness": {
+        "bad-prelude": 26,
+        "bugs": 44,
+        "other": 23,
+        "perf": 8,
+        "renovation": 70,
+        "tutorial": 47
+      },
+      "completeness": {
+        "bugs": 3,
+        "other": 15,
+        "perf": 42,
+        "renovation": 98,
+        "top": 9,
+        "tutorial": 91
+      }
+    },
+    "axioms": ["propext", "Classical.choice", "Quot.sound"],
+    "axiomExceptions": { "sorryAx": ["init", "init-prelude", "std"] }
+  },
   "limits": { "maxSteps": 10000000, "maxDepth": 32768, "maxNodes": 16777216 },
   "timeoutMs": 60000,
   "bootstrapSamples": 1000,

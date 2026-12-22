@@ -12,6 +12,8 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
+import * as Arena from "./kcheck-optimize-gate/arena.ts";
+
 const Policy = Schema.Literals(["strict", "standard"]);
 type Policy = typeof Policy.Type;
 type Collector = "perf" | "time-l" | "time-f" | "python-wait4" | "hrtime";
@@ -46,6 +48,7 @@ const Manifest = Schema.Struct({
   seed: Schema.Finite,
   allowedFormats: Schema.Array(Schema.String),
   standardAxioms: Schema.Array(Schema.String),
+  arena: Arena.ArenaPin,
   limits: Schema.Struct({
     maxSteps: Schema.Finite,
     maxDepth: Schema.Finite,
@@ -89,6 +92,9 @@ const Wait4 = Schema.Struct({
   stderr: Schema.String,
   wallMs: Schema.Finite,
   cpuMs: Schema.Finite,
+  peakRssKiB: Schema.Finite,
+  instructions: Schema.NullOr(Schema.Finite),
+  reason: Schema.NullOr(Schema.String),
 });
 const decodeJson = Schema.decodeUnknownResult(
   Schema.fromJsonString(Schema.Unknown)
@@ -107,8 +113,8 @@ const DEFAULT_MANIFEST =
 const OK_RE =
   /^ok format=(\S+) lean=\S+ names=\d+ levels=\d+ exprs=\d+ decls=(\d+) axioms=(\d+) defs=\d+ thms=\d+ opaques=\d+ quots=\d+ inductives=\d+ ctors=\d+ recs=\d+$/u;
 const CHAR_RE = /^'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.)|[^'\\])'/u;
-const PY_WAIT4 =
-  "import json,os,subprocess,sys,time\nt0=time.perf_counter_ns()\np=subprocess.Popen(sys.argv[1:],stdout=subprocess.PIPE,stderr=subprocess.PIPE)\n_,st,ru=os.wait4(p.pid,0)\nsys.stdout.write(json.dumps({'code':os.waitstatus_to_exitcode(st),'stdout':p.stdout.read().decode('utf-8','replace'),'stderr':p.stderr.read().decode('utf-8','replace'),'wallMs':(time.perf_counter_ns()-t0)/1e6,'cpuMs':(ru.ru_utime+ru.ru_stime)*1e3}))\n";
+const COUNTER = "packages/core/scripts/kcheck-optimize-gate/counter.py";
+const SUDO_COUNTER = "--sudo-counter";
 
 const fail: (msg: string) => never = (msg) => {
   process.stderr.write(`kcheck:optimize-gate: ${msg}\n`);
@@ -181,7 +187,7 @@ const parseArgs = (argv: ReadonlyArray<string>) => {
       const v = take(a, i);
       if (!/^[1-9]\d*$/u.test(v)) fail("--runs must be a positive integer");
       runs = Number.parseInt(v, 10);
-    } else fail(`unknown argument: ${String(a)}`);
+    } else if (a !== SUDO_COUNTER) fail(`unknown argument: ${String(a)}`);
   }
   return { bin, mode, manifestPath, arenaDir, runs, baselinePath, outputPath };
 };
@@ -291,7 +297,8 @@ const listFiles = (dir: string, keep: (n: string) => boolean): Array<string> =>
     .flatMap((e) => {
       const p = join(dir, e.name);
       if (e.isDirectory()) return listFiles(p, keep);
-      return e.isFile() && keep(e.name) ? [p] : [];
+      if (!e.isFile()) return fail(`not a regular file: ${p}`);
+      return keep(e.name) ? [p] : [];
     })
     .sort();
 
@@ -421,7 +428,10 @@ const runOffline = (bin: string, m: Manifest) =>
       }
       const r = exec(bin, kcArgs(m, fx.policy, target), m.timeoutMs);
       const exit = r.status ?? -1;
-      const ok = r.error === undefined && exit === fx.expectedExit;
+      const ok =
+        r.error === undefined &&
+        exit === fx.expectedExit &&
+        (exit !== 1 || Arena.classify(r) === "reject");
       if (ok) sound += 1;
       cases.push({
         id: fx.id,
@@ -441,41 +451,37 @@ const runOffline = (bin: string, m: Manifest) =>
     };
   }).pipe(Effect.scoped);
 
-const runArena = (bin: string, m: Manifest, arenaDir: string) => {
-  const isFx = (n: string) => n.endsWith(".ndjson") || n.endsWith(".export");
-  const sFiles = listFiles(join(arenaDir, "soundness"), isFx);
-  const cFiles = listFiles(join(arenaDir, "completeness"), isFx);
-  if (sFiles.length === 0 || cFiles.length === 0)
-    fail("arena-dir requires non-empty soundness/ and completeness/ dirs");
-  let sound = 0;
-  let comp = 0;
-  for (const f of sFiles) {
-    const r = exec(bin, kcArgs(m, "standard", f), m.timeoutMs);
-    if (r.error === undefined && r.status !== null && r.status !== 0)
-      sound += 1;
-  }
-  for (const f of cFiles)
-    if (
-      checkPos(
-        bin,
-        m,
-        f,
-        "standard",
-        m.allowedFormats,
-        1,
-        Number.MAX_SAFE_INTEGER
-      ).ok
-    )
-      comp += 1;
-  return {
-    dir: arenaDir,
-    ok: sound === sFiles.length && comp === cFiles.length,
-    soundness: `${String(sound)}/${String(sFiles.length)}`,
-    completeness: `${String(comp)}/${String(cFiles.length)}`,
-  };
+const runArena = (bin: string, m: Manifest, dir: string) => {
+  const index = readFileSync(join(dir, "results.json"), "utf8");
+  return Arena.scoreArena({
+    dir,
+    pin: m.arena,
+    cases: orFail("arena index", Arena.loadIndex({ index, pin: m.arena })),
+    run: (path, axioms) => {
+      const allow = axioms.flatMap((a) => ["--allow-axiom", a]);
+      return exec(bin, [...allow, ...kcArgs(m, "strict", path)], m.timeoutMs);
+    },
+    summaryOk: (out, axioms) =>
+      verifyOut(out, "standard", m.allowedFormats, 1, axioms.length).ok,
+  });
+};
+
+const execCounter = (args: ReadonlyArray<string>, timeout: number) => {
+  const ids = [process.getuid?.() ?? 0, process.getgid?.() ?? 0].map(String);
+  const argv = ["python3", "-I", COUNTER, ...ids, ...args];
+  return process.argv.includes(SUDO_COUNTER)
+    ? exec("sudo", ["-n", ...argv], timeout)
+    : exec("python3", argv.slice(1), timeout);
+};
+const counterFault = () => {
+  const r = execCounter(["/bin/true"], 10_000);
+  const d = decodeWait4(r.stdout);
+  if (Result.isFailure(d)) return r.error?.message ?? r.stderr.trim();
+  return d.success.instructions === null ? d.success.reason : null;
 };
 
 const detectCollector = (): Collector => {
+  if (counterFault() === null) return "python-wait4";
   if (
     spawnSync("perf", ["stat", "-x,", "-e", "instructions:u", "--", "true"])
       .status === 0
@@ -488,11 +494,6 @@ const detectCollector = (): Collector => {
     return "time-l";
   if (spawnSync("/usr/bin/time", ["-f", "%e %U %S %M", "true"]).status === 0)
     return "time-f";
-  if (
-    spawnSync("python3", ["-c", "import os;assert hasattr(os,'wait4')"])
-      .status === 0
-  )
-    return "python-wait4";
   return "hrtime";
 };
 
@@ -549,13 +550,15 @@ const measureOne = (bin: string, m: Manifest, fx: PosFx, col: Collector) => {
     cpuMs = r4((Number(gm[1]) + Number(gm[2])) * 1000);
     rss = Number(gm[3]);
   } else if (col === "python-wait4") {
-    const r = exec("python3", ["-c", PY_WAIT4, bin, ...args], m.timeoutMs);
+    const r = execCounter([resolve(bin), ...args], m.timeoutMs);
     mustOk(r);
     const d = orFail("wait4 output", decodeWait4(r.stdout));
     if (d.code !== 0) fail(`bench failed: ${d.stderr.trim()}`);
     stdout = d.stdout;
     wallMs = d.wallMs;
     cpuMs = r4(d.cpuMs);
+    rss = d.peakRssKiB;
+    ins = d.instructions;
   } else {
     const r = exec(bin, args, m.timeoutMs);
     wallMs = Number(process.hrtime.bigint() - t0) / 1e6;
@@ -712,11 +715,17 @@ const runBench = (
           b !== null &&
           b.samples.length > 0
           ? [compare(k, b.samples, c.samples, s0 + 5 + o, m.bootstrapSamples)]
-          : [];
+          : [{ metric: k, verdict: "unresolved" }];
       });
     }
   });
+  const speed = Arena.speedOf({ workloads: Object.values(workloads), runs });
+  if (speed.status !== "measured")
+    process.stderr.write(
+      `kcheck:optimize-gate: instructions unavailable, speed unresolved: ${counterFault() ?? "samples missing"}\n`
+    );
   return {
+    speed,
     collector: col,
     runs,
     workloads,
@@ -780,7 +789,10 @@ if (!antiGaming.ok) {
           opts.baselinePath
         )
       : null;
-  const ok = offline.ok && (arena === null || arena.ok);
+  const ok =
+    offline.ok &&
+    arena?.ok !== false &&
+    (bench === null || bench.speed.status === "measured");
   await emit(
     {
       ...head,
