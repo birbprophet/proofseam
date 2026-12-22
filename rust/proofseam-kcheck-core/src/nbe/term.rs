@@ -11,6 +11,8 @@ const SCRATCH: u32 = 1 << 31;
 const FAR: u32 = 1 << 31;
 const DELAYED: u32 = 1 << 31;
 const BINDER: u32 = 1 << 30;
+const SIZE_BITS: u32 = 8;
+const SIZE_MAX: u32 = (1 << SIZE_BITS) - 1;
 const FLAGS: u32 = DELAYED | BINDER;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -52,7 +54,7 @@ pub(super) struct Term {
     pub(super) node: Node,
     pub(super) mask: u32,
     range: u32,
-    pub(super) params: u32,
+    shape: u32,
     depth: u32,
 }
 
@@ -60,11 +62,19 @@ const INVALID: Term = Term {
     node: Node::BVar(u32::MAX),
     mask: FAR,
     range: u32::MAX,
-    params: 0,
+    shape: 0,
     depth: 0,
 };
 
 impl Term {
+    pub(super) const fn params(&self) -> u32 {
+        self.shape.wrapping_shr(SIZE_BITS)
+    }
+
+    pub(super) const fn size(&self) -> u32 {
+        self.shape & SIZE_MAX
+    }
+
     pub(super) const fn closed(&self) -> bool {
         self.range == 0
     }
@@ -230,7 +240,7 @@ impl Terms {
 
     pub(super) fn params_declared(&self, id: TermId, declared: &[NameId]) -> bool {
         self.sets
-            .get(index(self.get(id).params))
+            .get(index(self.get(id).params()))
             .is_some_and(|set| set.iter().all(|name| declared.contains(name)))
     }
 
@@ -264,6 +274,9 @@ impl Terms {
             return u32::try_from(at).map_err(|_| Fail::Nodes);
         }
         let id = self.admit(self.sets.len())?;
+        if id > u32::MAX.wrapping_shr(SIZE_BITS) {
+            return Err(Fail::Nodes);
+        }
         self.sets.push(set);
         Ok(id)
     }
@@ -313,11 +326,11 @@ impl Terms {
     }
 
     fn describe(&mut self, arena: &LevelArena, node: Node) -> Result<Term, Fail> {
-        let leaf = |params| Term {
+        let leaf = |params: u32| Term {
             node,
             mask: 0,
             range: 0,
-            params,
+            shape: params.wrapping_shl(SIZE_BITS) | 1,
             depth: 0,
         };
         Ok(match node {
@@ -325,7 +338,7 @@ impl Terms {
                 node,
                 mask: 1_u32.wrapping_shl(idx.min(31)),
                 range: idx.checked_add(1).ok_or(Fail::Nodes)?,
-                params: 0,
+                shape: 1,
                 depth: 0,
             },
             Node::FVar { level, .. } => Term {
@@ -355,7 +368,7 @@ impl Terms {
                     node,
                     mask: first.mask | second.mask,
                     range: first.range.max(second.range),
-                    params: self.union(first.params, second.params)?,
+                    shape: self.joined(&first, &second)?,
                     depth: deeper(first.depth, second.depth),
                 }
             }
@@ -373,6 +386,16 @@ impl Terms {
                 }
             }
         })
+    }
+
+    fn joined(&mut self, first: &Term, second: &Term) -> Result<u32, Fail> {
+        let params = self.union(first.params(), second.params())?;
+        let size = first
+            .size()
+            .wrapping_add(second.size())
+            .wrapping_add(1)
+            .min(SIZE_MAX);
+        Ok(params.wrapping_shl(SIZE_BITS) | size)
     }
 
     fn join(&mut self, node: Node, a: TermId, b: TermId, binds: bool) -> Result<Term, Fail> {
@@ -396,7 +419,7 @@ impl Terms {
                 mask
             },
             range,
-            params: self.union(first.params, second.params)?,
+            shape: self.joined(&first, &second)?,
             depth: deeper(first.depth, second.depth) | if binds { BINDER } else { 0 },
         })
     }
@@ -417,7 +440,9 @@ impl Terms {
 
     pub(super) fn make(&mut self, arena: &LevelArena, node: Node) -> Result<TermId, Fail> {
         let hash = hash_node(node);
-        if let Some(id) = find(&self.base, hash, node) {
+        if !needs_scratch(node)
+            && let Some(id) = find(&self.base, hash, node)
+        {
             return Ok(TermId(id));
         }
         if let Some(id) = find(&self.scratch, hash, node) {
@@ -464,6 +489,16 @@ impl Terms {
             strings.get(index(id)).map_or(0, |s| hash_text(s))
         });
         Ok(id)
+    }
+}
+
+const fn needs_scratch(node: Node) -> bool {
+    match node {
+        Node::FVar { .. } | Node::TypeOf(_) => true,
+        Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => (a.0 | b.0) & SCRATCH != 0,
+        Node::Let(a, b, c) => (a.0 | b.0 | c.0) & SCRATCH != 0,
+        Node::Proj { value, .. } => !value.is_base(),
+        Node::BVar(_) | Node::Sort(_) | Node::Const { .. } | Node::Nat(_) | Node::Str(_) => false,
     }
 }
 

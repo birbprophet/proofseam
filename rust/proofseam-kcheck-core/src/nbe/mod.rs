@@ -67,6 +67,7 @@ pub(super) enum Kind {
         value: TermId,
         rank: u64,
         native: Option<Native>,
+        method: usize,
     },
     Theorem {
         value: TermId,
@@ -170,6 +171,7 @@ struct Caches {
     core: Memo,
     full: Memo,
     unfold: Memo,
+    methods: Memo,
     conv: PairMemo,
     roots: Memo,
     levels: Memo,
@@ -186,6 +188,7 @@ impl Caches {
             core: Memo::new(MEMO_LIMIT, on.has(1)),
             full: Memo::new(MEMO_LIMIT, on.has(2)),
             unfold: Memo::new(MEMO_LIMIT, on.has(3)),
+            methods: Memo::new(MEMO_LIMIT, on.has(3)),
             conv: PairMemo::new(MEMO_LIMIT, on.has(4)),
             roots: Memo::new(MEMO_LIMIT, on.has(5)),
             levels: Memo::new(MEMO_LIMIT, on.has(5)),
@@ -202,6 +205,7 @@ impl Caches {
             &mut self.core,
             &mut self.full,
             &mut self.unfold,
+            &mut self.methods,
             &mut self.roots,
             &mut self.levels,
             &mut self.unit,
@@ -299,6 +303,7 @@ pub struct Core {
     depth: u32,
     placeholder: TermId,
     fresh_level: u32,
+    declared: usize,
 }
 
 impl Core {
@@ -333,6 +338,7 @@ impl Core {
             depth: 0,
             placeholder,
             fresh_level: 0,
+            declared: usize::MAX,
         })
     }
 
@@ -359,6 +365,20 @@ impl Core {
     fn constant(&self, name: NameId) -> Option<&Constant> {
         let &at = self.by_name.get(index(name.0))?;
         self.constants.get(index(at.checked_sub(1)?))
+    }
+
+    fn require_declared(&self, word: Word) -> Res<NameId> {
+        let name = self.word(word);
+        let known = self
+            .by_name
+            .get(index(name.0))
+            .and_then(|at| at.checked_sub(1))
+            .is_some_and(|at| index(at) < self.declared);
+        if known {
+            Ok(name)
+        } else {
+            Err(Fail::Unknown(name))
+        }
     }
 
     fn inductive(&self, name: NameId) -> Option<&Inductive> {

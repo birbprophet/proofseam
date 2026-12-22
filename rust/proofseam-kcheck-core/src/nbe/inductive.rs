@@ -116,7 +116,9 @@ impl Core {
         self.begin();
         core::mem::swap(&mut self.caches, &mut self.spare);
         self.caches.clear();
+        self.declared = self.constants.len();
         let certified = self.check_family(names, block);
+        self.declared = usize::MAX;
         self.caches.clear();
         core::mem::swap(&mut self.caches, &mut self.spare);
         if let Some(word) = certified? {

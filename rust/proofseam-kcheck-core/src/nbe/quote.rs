@@ -6,6 +6,8 @@ use super::term::{Node, TermId};
 use super::{Core, Fail, Mode, Res, Word};
 use crate::level::{LevelId, NameId};
 
+const SMALL: u32 = 12;
+
 type Map = BTreeMap<(TermId, u32), TermId>;
 
 impl Core {
@@ -38,7 +40,7 @@ impl Core {
 
     fn quote_at(&mut self, term: TermId, env: u32, depth: u32) -> Res<TermId> {
         let info = self.heap.terms.get(term);
-        if !info.reaches(depth) && term.is_base() && (info.params == 0 || self.heap.root_of(env) == 0)
+        if !info.reaches(depth) && term.is_base() && (info.params() == 0 || self.heap.root_of(env) == 0)
         {
             return Ok(term);
         }
@@ -51,6 +53,10 @@ impl Core {
                 return Ok(entry.term);
             }
             return self.quote(entry);
+        }
+        if info.size() <= SMALL {
+            self.tick()?;
+            return self.quote_node(term, env, depth);
         }
         let key = Clos { term, env }.key();
         if let Some(known) = self.caches.quote.get(key, u64::from(depth)) {

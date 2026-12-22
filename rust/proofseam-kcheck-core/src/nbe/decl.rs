@@ -135,6 +135,7 @@ impl Core {
                     value,
                     rank: rank(hint),
                     native: None,
+                    method: self.method_arity(value),
                 }
             }
             Body::Theorem(value) => {
@@ -160,6 +161,19 @@ impl Core {
             self.reset();
         }
         Ok(())
+    }
+
+    fn method_arity(&self, value: TermId) -> usize {
+        let mut body = value;
+        let mut count = 0_usize;
+        while let Node::Lam(_, inner) = self.node(body) {
+            body = inner;
+            count = count.saturating_add(1);
+        }
+        match self.node(body) {
+            Node::Proj { value, .. } if self.node(value) == Node::BVar(0) => count,
+            _ => 0,
+        }
     }
 
     fn set_native(&mut self, name: NameId, found: Native) -> Res<()> {

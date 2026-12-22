@@ -47,7 +47,7 @@ impl Core {
         Ok(equal)
     }
 
-    fn same(&mut self, a: Clos, b: Clos, fuel: &mut u32) -> Res<bool> {
+    pub(super) fn same(&mut self, a: Clos, b: Clos, fuel: &mut u32) -> Res<bool> {
         let (mut a, mut b) = (a, b);
         loop {
             if a == b {
@@ -320,7 +320,14 @@ impl Core {
             let value = self.heap.close(value, env)?;
             let result = self.nested(|core, base| {
                 core.spine(at)?;
-                core.run(value, base, Mode::Cheap)
+                let mut start = value;
+                if let Kind::Definition { value, method, .. } = look.kind
+                    && method != 0
+                    && core.stack.len().saturating_sub(base) >= method
+                {
+                    start = core.method(look.head, look.name, look.levels, value, method)?;
+                }
+                core.run(start, base, Mode::Cheap)
             })?;
             self.caches.unfold.set(at.key(), result.key());
             result

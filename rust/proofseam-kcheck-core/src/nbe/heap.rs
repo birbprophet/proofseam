@@ -179,7 +179,7 @@ impl Heap {
             Node::BVar(idx) => self.lookup(env, idx),
             Node::FVar { id, .. } => Ok(Clos::local(id)),
             _ if !info.closed() => Ok(Clos { term, env }),
-            _ if info.params == 0 || env == 0 => Ok(Clos::closed(term)),
+            _ if info.params() == 0 || env == 0 => Ok(Clos::closed(term)),
             _ => Ok(Clos {
                 term,
                 env: self.root_of(env),
@@ -288,7 +288,7 @@ impl Heap {
         if info.uses_far() {
             return false;
         }
-        if info.params != 0 && self.root_of(a) != self.root_of(b) {
+        if info.params() != 0 && self.root_of(a) != self.root_of(b) {
             return false;
         }
         let mut mask = info.mask;

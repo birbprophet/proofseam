@@ -8,6 +8,27 @@ use crate::level::{LevelId, NameId};
 
 const CHECKED: u32 = 1 << 31;
 
+const FIT_FUEL: u32 = 64;
+
+#[derive(Clone, Copy)]
+struct Frame {
+    top: usize,
+    count: usize,
+    env: u32,
+}
+
+impl Frame {
+    fn count_bits(self) -> u32 {
+        u32::try_from(self.count).unwrap_or(u32::MAX)
+    }
+
+    fn slot(self, idx: u32) -> usize {
+        self.top
+            .wrapping_sub(self.count)
+            .wrapping_add(index(idx))
+    }
+}
+
 impl Core {
     pub(super) fn infer(&mut self, at: Clos, check: bool) -> Res<Clos> {
         if let Some(id) = at.as_local() {
@@ -141,10 +162,7 @@ impl Core {
     fn infer_app(&mut self, at: Clos, check: bool, base: usize) -> Res<Clos> {
         let mut head = at.term;
         while let Node::App(f, x) = self.node(head) {
-            let mut arg = self.heap.close(x, at.env)?;
-            if check {
-                arg = self.settle(arg)?;
-            }
+            let arg = self.heap.close(x, at.env)?;
             self.stack.push(arg);
             head = f;
         }
@@ -162,6 +180,50 @@ impl Core {
         Ok(ty)
     }
 
+    fn fits(&mut self, term: TermId, frame: Frame, actual: Clos, fuel: &mut u32) -> Res<bool> {
+        let (mut term, mut actual) = (term, actual);
+        loop {
+            let info = self.heap.terms.get(term);
+            let node = info.node;
+            if info.closed() {
+                let own = self.heap.close(term, frame.env)?;
+                return self.same(own, actual, fuel);
+            }
+            if let Node::BVar(idx) = node {
+                let entry = match idx.checked_sub(frame.count_bits()) {
+                    Some(outer) => self.heap.lookup(frame.env, outer)?,
+                    None => *self
+                        .stack
+                        .get(frame.slot(idx))
+                        .ok_or(Fail::Invalid)?,
+                };
+                return self.same(entry, actual, fuel);
+            }
+            let Some(left) = fuel.checked_sub(1) else {
+                return Ok(false);
+            };
+            *fuel = left;
+            if actual.as_local().is_some() {
+                return Ok(false);
+            }
+            match (node, self.node(actual.term)) {
+                (_, Node::TypeOf(inner)) => {
+                    let subject = self.heap.close(inner, actual.env)?;
+                    actual = self.infer(subject, false)?;
+                }
+                (Node::App(f, x), Node::App(g, y)) => {
+                    let head = self.heap.close(g, actual.env)?;
+                    if !self.fits(f, frame, head, fuel)? {
+                        return Ok(false);
+                    }
+                    term = x;
+                    actual = self.heap.close(y, actual.env)?;
+                }
+                _ => return Ok(false),
+            }
+        }
+    }
+
     fn apply_type(&mut self, ty: Clos, check: bool, base: usize) -> Res<Clos> {
         let top = self.stack.len();
         let mut body = ty.term;
@@ -172,20 +234,38 @@ impl Core {
             && let Node::Pi(domain, inner) = self.node(body)
         {
             if check {
-                let info = self.heap.terms.get(domain);
-                if !info.closed() {
+                let slot = top.saturating_sub(count).saturating_sub(1);
+                let mut arg = *self.stack.get(slot).ok_or(Fail::Invalid)?;
+                let used = self.heap.terms.get(inner).uses(0);
+                if used {
+                    arg = self.settle(arg)?;
+                    *self.stack.get_mut(slot).ok_or(Fail::Invalid)? = arg;
+                }
+                let lambda = arg.as_local().is_none() && matches!(self.node(arg.term), Node::Lam(..));
+                let mut fits = false;
+                if !lambda {
+                    let actual = self.infer(arg, true)?;
+                    let mut fuel = FIT_FUEL;
+                    let frame = Frame {
+                        top,
+                        count,
+                        env: ty.env,
+                    };
+                    fits = self.fits(domain, frame, actual, &mut fuel)?;
+                }
+                if !fits && !self.heap.terms.get(domain).closed() {
                     while linked < count {
                         let entry = self.arg(base, top, linked).ok_or(Fail::Invalid)?;
                         chain = self.heap.push(chain, entry)?;
                         linked = linked.saturating_add(1);
                     }
                 }
-                let domain = self.heap.close(domain, chain)?;
-                let arg = self.arg(base, top, count).ok_or(Fail::Invalid)?;
-                self.check(arg, domain)?;
-                if arg.env != 0 && self.heap.terms.get(inner).uses(0) {
+                if !fits {
+                    let domain = self.heap.close(domain, chain)?;
+                    self.check(arg, domain)?;
+                }
+                if used && arg.env != 0 {
                     let arg = self.solid(arg)?;
-                    let slot = top.saturating_sub(count).saturating_sub(1);
                     *self.stack.get_mut(slot).ok_or(Fail::Invalid)? = arg;
                 }
             }

@@ -219,6 +219,9 @@ impl Core {
             .chars()
             .map(u32::from)
             .collect();
+        for word in [Word::Char, Word::OfNat, Word::Nil, Word::Cons, Word::OfList] {
+            self.require_declared(word)?;
+        }
         let zero = self.heap.terms.level_list(&[self.levels.zero()])?;
         let char_ty = self.named(Word::Char)?.term;
         let of_nat = self.named(Word::OfNat)?.term;
@@ -258,8 +261,9 @@ impl Core {
             let Node::Str(id) = self.node(at.term) else {
                 return Err(Fail::Invalid);
             };
-            if self.inductive(self.word(Word::Str)).is_none() {
-                return Err(Fail::Unknown(self.word(Word::Str)));
+            let name = self.require_declared(Word::Str)?;
+            if self.inductive(name).is_none() {
+                return Err(Fail::Unknown(name));
             }
             let text = self.text_clos(id)?;
             let actual = self.infer(text, true)?;

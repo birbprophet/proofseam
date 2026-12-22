@@ -197,13 +197,21 @@ impl Core {
     ) -> Res<Option<Clos>> {
         let kind = self.constant(name).ok_or(Fail::Unknown(name))?.kind;
         match kind {
-            Kind::Definition { value, native, .. } if mode == Mode::Full => {
+            Kind::Definition {
+                value,
+                native,
+                method,
+                ..
+            } if mode == Mode::Full => {
                 if let Some(native) = native
                     && self.stack.len() == base.saturating_add(2)
                     && let Some(result) = self.native_step(native, base)?
                 {
                     self.stack.truncate(base);
                     return Ok(Some(result));
+                }
+                if method != 0 && self.stack.len().saturating_sub(base) >= method {
+                    return self.method(head, name, levels, value, method).map(Some);
                 }
                 let env = self.const_root(head, name, levels)?;
                 Ok(Some(self.heap.close(value, env)?))
@@ -235,6 +243,34 @@ impl Core {
             Some(id) => self.local_term(id),
             None => Ok(at.term),
         }
+    }
+
+    pub(super) fn method(
+        &mut self,
+        head: Clos,
+        name: NameId,
+        levels: u32,
+        value: TermId,
+        count: usize,
+    ) -> Res<Clos> {
+        let env = self.const_root(head, name, levels)?;
+        let value = self.heap.close(value, env)?;
+        let base = self.stack.len().saturating_sub(count);
+        self.frame.clear();
+        self.frame.push(value);
+        self.frame
+            .extend(self.stack.get(base..).ok_or(Fail::Invalid)?.iter().rev());
+        let key = u64::from(self.heap.extend(0, &self.frame)?);
+        if let Some(known) = self.caches.methods.get(key) {
+            self.stack.truncate(base);
+            return Ok(Clos::from_key(known));
+        }
+        self.enter()?;
+        let result = self.run(value, base, Mode::Core)?;
+        self.leave();
+        self.stack.truncate(base);
+        self.caches.methods.set(key, result.key());
+        Ok(result)
     }
 
     pub(super) fn wrap(&mut self, head: Clos, base: usize, end: usize) -> Res<Clos> {
