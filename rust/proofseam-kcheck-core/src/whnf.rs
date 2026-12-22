@@ -157,7 +157,9 @@ impl TypeChecker<'_> {
             }
             Expr::Const { name, levels } if reduced == head => match self.decl(name) {
                 Some(Declaration::Quot { kind, .. }) => self.reduce_quot(*kind, args),
-                Some(Declaration::Recursor { .. }) => self.reduce_recursor(name, levels, args),
+                Some(Declaration::Recursor { .. }) => {
+                    self.reduce_recursor(head, name, levels, args)
+                }
                 _ => Ok(None),
             },
             _ if reduced == head => Ok(None),
@@ -266,7 +268,7 @@ impl TypeChecker<'_> {
                 got,
             });
         }
-        let body = self.instantiate_params(*value, &header.level_params, levels)?;
+        let body = self.instantiate_params(*value, &header.level_params, head)?;
         self.rebuild_app(body, args).map(Some)
     }
 
@@ -363,6 +365,7 @@ impl TypeChecker<'_> {
 
     fn reduce_recursor(
         &mut self,
+        constant: ExprId,
         name: NameId,
         levels: ConstArgsId,
         args: &[ExprId],
@@ -405,7 +408,7 @@ impl TypeChecker<'_> {
             let Some(rule) = tc.major_rule(major, rules, *k, fields)? else {
                 return Ok(None);
             };
-            let rhs = tc.instantiate_params(rule.rhs, &header.level_params, levels)?;
+            let rhs = tc.instantiate_params(rule.rhs, &header.level_params, constant)?;
             let rhs = tc.rebuild_app(rhs, prefix)?;
             let rhs = tc.rebuild_app(rhs, fields)?;
             tc.rebuild_app(rhs, extra).map(Some)

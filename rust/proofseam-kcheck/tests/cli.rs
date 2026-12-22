@@ -384,6 +384,11 @@ const FORGED_NESTED_320: &str = include_str!("forged-nested320.ndjson");
 const FORGED_ERASED_NESTED_320: &str = include_str!("forged-erased-nested320.ndjson");
 const ANNOTATIONS: &str = include_str!("annotations.ndjson");
 const FORGED: &str = include_str!("forged.ndjson");
+const LEVELS: &str = include_str!("levels.ndjson");
+const LEVEL_TYPES: &str = include_str!("level-types.ndjson");
+const FORGED_LEVELS: &str = include_str!("forged-levels.ndjson");
+const FORGED_LEVEL_NAMES: &str = include_str!("forged-level-names.ndjson");
+const FORGED_LEVEL_TYPES: &str = include_str!("forged-level-types.ndjson");
 const STANDARD_AXIOMS: [&str; 7] = [
     "--strict-axioms",
     "--allow-axiom",
@@ -442,6 +447,15 @@ fn accepts_lean_export_with_mutual_nested_higher_order_iota_eta_and_k() -> Resul
     assert!(summary.contains("axioms=0 defs=7 thms=11"));
     assert!(summary.contains("inductives=16 ctors=22 recs=17"));
     Ok(())
+}
+
+#[test]
+fn instantiates_shared_terms_by_their_own_universe_parameters() -> Result<(), String> {
+    accept(LEVELS)?;
+    accept(LEVEL_TYPES)?;
+    reject(FORGED_LEVELS, "line 46: type mismatch")?;
+    reject(FORGED_LEVEL_NAMES, "line 45: type mismatch")?;
+    reject(FORGED_LEVEL_TYPES, "line 29: type mismatch")
 }
 
 #[test]
