@@ -157,54 +157,118 @@ it.effect("scores only judged content from the pinned corpus", () =>
   })
 );
 
-it("binds the manifest pin to the reviewed code", () => {
-  const { arena } = decodeManifest(fs.readFileSync(MANIFEST, "utf8"));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kcheck-pin-"));
-  const [link, copy] = [path.join(dir, "link"), path.join(dir, "copy")];
-  fs.symlinkSync(MANIFEST, link);
-  fs.copyFileSync(MANIFEST, copy);
-  const refused = (pin: G.ArenaPin, manifest = MANIFEST) => {
-    const loaded = G.loadCorpus({ index: "{}", manifest, pin });
-    return Result.isFailure(loaded) && Str.includes("reviewed")(loaded.failure);
-  };
-  assert.isFalse(refused(arena));
-  assert.isTrue(refused(arena, link));
-  assert.isTrue(refused(arena, copy));
-  const text = JSON.stringify({ arena });
-  const scalars = /(?<=[:[,])(?:"[^"]*"|\d+)(?!:)/gu;
-  for (const { 0: scalar, index = 0 } of Str.matchAll(scalars)(text)) {
-    const swap = Str.startsWith('"')(scalar) ? '"x"' : `1${scalar}`;
-    const listed = text[index - 1] !== ":";
-    for (const edit of [swap, ...(listed ? [`${scalar},"sorryAx"`] : [])]) {
-      const rest = Str.slice(index + scalar.length)(text);
-      const edited = decodeManifest(Str.slice(0, index)(text) + edit + rest);
-      assert.isTrue(refused(edited.arena), `${scalar} ${edit}`);
-    }
-  }
-  const malformed = run(1, `${SURROGATE}\n`);
-  assert.strictEqual(
-    G.classify({ ...malformed, name: "other/name-lone-surrogate" }),
-    "reject"
-  );
-  for (const noise of [{ stdout: "x" }, { stderr: `x${malformed.stderr}` }])
-    assert.strictEqual(
-      G.classify({ ...malformed, ...noise, name: "other/name-lone-surrogate" }),
-      "decline"
+it.effect("binds the manifest pin to the reviewed code", () =>
+  Effect.gen(function* () {
+    const { arena } = decodeManifest(fs.readFileSync(MANIFEST, "utf8"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kcheck-pin-"));
+    const [link, copy] = [path.join(dir, "link"), path.join(dir, "copy")];
+    fs.symlinkSync(MANIFEST, link);
+    fs.copyFileSync(MANIFEST, copy);
+    const text = JSON.stringify({ arena });
+    const scalars = /(?<=[:[,])(?:"[^"]*"|\d+)(?!:)/gu;
+    const edits = Arr.flatMap(
+      [...Str.matchAll(scalars)(text)],
+      ({ 0: scalar, index = 0 }) => {
+        const swap = Str.startsWith('"')(scalar) ? '"x"' : `1${scalar}`;
+        const listed = text[index - 1] !== ":";
+        const rest = Str.slice(index + scalar.length)(text);
+        return Arr.map(
+          [swap, ...(listed ? [`${scalar},"sorryAx"`] : [])],
+          (edit) => Str.slice(0, index)(text) + edit + rest
+        );
+      }
     );
-  fs.rmSync(dir, { recursive: true });
-});
+    const pending = new Set([
+      { manifest: MANIFEST, pin: text, refused: false },
+      { manifest: link, pin: text, refused: true },
+      { manifest: copy, pin: text, refused: true },
+      ...Arr.map(edits, (pin) => ({ manifest: MANIFEST, pin, refused: true })),
+    ]);
+    const verdict = yield* checkTape({
+      seed: 0x6a_7e03,
+      runs: pending.size,
+      gen: (t) => t.pick([...pending]),
+      prop: (drawn) =>
+        Effect.sync(() => {
+          assert.isDefined(drawn);
+          const { manifest, pin, refused } = drawn;
+          const loaded = G.loadCorpus({
+            index: "{}",
+            manifest,
+            pin: decodeManifest(pin).arena,
+          });
+          assert.isTrue(Result.isFailure(loaded));
+          const why = Result.isFailure(loaded) ? loaded.failure : "";
+          assert.strictEqual(Str.includes("reviewed")(why), refused, pin);
+          pending.delete(drawn);
+        }),
+    });
+    fs.rmSync(dir, { recursive: true });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    assert.strictEqual(pending.size, 0);
+  })
+);
 
-it("keeps checker output out of the measurement channel", () => {
-  const forged = '{"instructions":7}';
-  const texts = [forged, `${forged}\n`, `${forged}\n{"stdout":"é\\"}\n`, ""];
-  const script = 'printf %s "$1"; printf %s "$2" >&2';
-  const counter = path.join(path.dirname(MANIFEST), "counter.py");
-  const args = ["-I", counter, "0", "0", "/bin/sh", "-c", script, "sh"];
-  for (const said of Arr.cartesian(texts, texts)) {
-    const r = spawnSync("python3", [...args, ...said], { encoding: "utf8" });
-    const report = decodeReport(r.stdout);
-    assert.strictEqual(r.stderr, "");
-    assert.deepStrictEqual([report.stdout, report.stderr], said);
-    assert.notStrictEqual(report.instructions, 7);
-  }
-});
+it.effect("credits malformed input only in its named case", () =>
+  Effect.gen(function* () {
+    const malformed = run(1, `${SURROGATE}\n`);
+    const pending = new Set(
+      Arr.cartesian(
+        ["other/name-lone-surrogate", "g/0"],
+        [
+          malformed,
+          { ...malformed, stdout: "x" },
+          { ...malformed, stderr: `x${malformed.stderr}` },
+          { ...malformed, stderr: `${malformed.stderr}x` },
+        ]
+      )
+    );
+    const verdict = yield* checkTape({
+      seed: 0x6a_7e04,
+      runs: pending.size,
+      gen: (t) => t.pick([...pending]),
+      prop: (drawn) =>
+        Effect.sync(() => {
+          assert.isDefined(drawn);
+          const [name, said] = drawn;
+          assert.strictEqual(
+            G.classify({ ...said, name }),
+            said === malformed && name !== "g/0" ? "reject" : "decline"
+          );
+          pending.delete(drawn);
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    assert.strictEqual(pending.size, 0);
+  })
+);
+
+it.effect("keeps checker output out of the measurement channel", () =>
+  Effect.gen(function* () {
+    const forged = '{"instructions":7}';
+    const texts = [forged, `${forged}\n`, `${forged}\n{"stdout":"é\\"}\n`, ""];
+    const script = 'printf %s "$1"; printf %s "$2" >&2';
+    const counter = path.join(path.dirname(MANIFEST), "counter.py");
+    const args = ["-I", counter, "0", "0", "/bin/sh", "-c", script, "sh"];
+    const pending = new Set(Arr.cartesian(texts, texts));
+    const verdict = yield* checkTape({
+      seed: 0x6a_7e02,
+      runs: pending.size,
+      gen: (t) => t.pick([...pending]),
+      prop: (said) =>
+        Effect.sync(() => {
+          assert.isDefined(said);
+          const r = spawnSync("python3", [...args, ...said], {
+            encoding: "utf8",
+          });
+          const report = decodeReport(r.stdout);
+          assert.strictEqual(r.stderr, "");
+          assert.deepStrictEqual([report.stdout, report.stderr], said);
+          assert.notStrictEqual(report.instructions, 7);
+          pending.delete(said);
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    assert.strictEqual(pending.size, 0);
+  })
+);

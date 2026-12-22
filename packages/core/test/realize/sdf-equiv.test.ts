@@ -5,8 +5,9 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "@effect/vitest";
-import { makeTape } from "@milkenjoyer/formal/mbt";
+import { checkTape, makeTape } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -229,20 +230,40 @@ describe("SDF Rust-Lean mechanical differential MBT", () => {
     expect(mismatches).toStrictEqual([]);
   }, 45_000);
 
-  it.each(TRAILING)("refuses a trailing token: %s", (line) => {
-    const res = spawnSync(
-      "cargo",
-      [
-        "run",
-        "--quiet",
-        "--manifest-path",
-        join(ROOT, "rust", "Cargo.toml"),
-        "--example",
-        "sdf_eval",
-      ],
-      { cwd: ROOT, encoding: "utf8", input: `${line}\n` }
-    );
-    expect(SHAPES.size).toBe(OPS.length);
-    expect([res.status, res.signal, res.stdout]).toStrictEqual([1, null, ""]);
-  });
+  it.live("refuses a trailing token after every sdf_eval operation", () =>
+    Effect.gen(function* () {
+      const pending = new Set(TRAILING);
+      expect(SHAPES.size).toBe(OPS.length);
+      const verdict = yield* checkTape({
+        seed: 0x5d_f001,
+        runs: pending.size,
+        maxShrinks: 0,
+        gen: (t) => t.pick([...pending]) ?? "",
+        prop: (line) =>
+          Effect.sync(() => {
+            const res = spawnSync(
+              "cargo",
+              [
+                "run",
+                "--quiet",
+                "--manifest-path",
+                join(ROOT, "rust", "Cargo.toml"),
+                "--example",
+                "sdf_eval",
+              ],
+              { cwd: ROOT, encoding: "utf8", input: `${line}\n` }
+            );
+            expect([line, res.status, res.signal, res.stdout]).toStrictEqual([
+              line,
+              1,
+              null,
+              "",
+            ]);
+            pending.delete(line);
+          }),
+      });
+      expect(verdict._tag, JSON.stringify(verdict)).toBe("Passed");
+      expect([...pending]).toStrictEqual([]);
+    })
+  );
 });
