@@ -231,7 +231,7 @@ const ensureSdfOleanDir = (env: NodeJS.ProcessEnv): string => {
   const dir = join(tmpdir(), `proofseam-sdf-olean-${key}`);
   const oleanFile = join(dir, "proofseam", "sdf.olean");
   if (fs.existsSync(oleanFile)) return dir;
-  const stage = `${dir}.${String(process.pid)}.${String(Date.now())}`;
+  const stage = fs.mkdtempSync(join(tmpdir(), "proofseam-sdf-stage-"));
   const stageOlean = join(stage, "proofseam", "sdf.olean");
   fs.mkdirSync(join(stage, "proofseam"), { recursive: true });
   try {
