@@ -396,6 +396,7 @@ jobs:
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     env:
       BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+      LEAN_NUM_THREADS: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -539,8 +540,6 @@ jobs:
         run: lake build --wfail proofseam Assay
       - name: Check formal models
         if: matrix.shard.formal == true
-        env:
-          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
         run: |
           set -euo pipefail
           base="$(git merge-base "$BASE" HEAD 2>/dev/null || true)"
