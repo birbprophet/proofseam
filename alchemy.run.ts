@@ -7,14 +7,12 @@ import { Config, Effect, Layer, Option } from "effect";
 const state = Layer.unwrap(
   Effect.gen(function* () {
     const isCI = yield* Config.Boolean("CI").pipe(Config.withDefault(false));
-    const stage = yield* Config.String("ALCHEMY_STAGE").pipe(
-      Config.withDefault("")
-    );
+    const stage = yield* Alchemy.Stage;
     const accountId = yield* Config.String("CLOUDFLARE_ACCOUNT_ID").pipe(
       Config.option,
       Effect.map(Option.getOrUndefined)
     );
-    const useRemoteState = isCI || stage === "production";
+    const useRemoteState = isCI || stage === "prod";
     return (
       useRemoteState
         ? Cloudflare.state(
