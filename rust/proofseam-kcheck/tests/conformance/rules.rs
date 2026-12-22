@@ -621,6 +621,7 @@ fn refusals_leave_the_checker_usable() -> Result<()> {
     for (steps, depth, tries, expected) in [
         (12, 1, 1, Some(DepthLimitExceeded)),
         (1, 10, 20, Some(StepLimitExceeded)),
+        (0, 1, 20, Some(StepLimitExceeded)),
         (12, 10, 1, None),
     ] {
         let mut k = limited(steps, depth);
@@ -628,6 +629,11 @@ fn refusals_leave_the_checker_usable() -> Result<()> {
         let mut tc = k.tc();
         for _ in 0..tries {
             assert_eq!(tc.whnf(app), expected.clone().map_or(Ok(sort), Err));
+            if steps == 0 {
+                assert_eq!(tc.whnf_core(app, false), Err(StepLimitExceeded));
+                assert_eq!(tc.infer_type(sort), Err(StepLimitExceeded));
+                assert_eq!(tc.is_def_eq(app, sort), Err(StepLimitExceeded));
+            }
         }
         if steps == 12 {
             assert!(tc.infer_type(sort).is_ok());
