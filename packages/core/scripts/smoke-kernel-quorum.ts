@@ -3,6 +3,8 @@ import {
   accessSync,
   constants,
   mkdirSync,
+  readdirSync,
+  readFileSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -52,6 +54,28 @@ const findBinary = (
 
 const repoRoot = join(import.meta.dirname, "../../..");
 const releaseDir = join(repoRoot, "rust", "target", "release");
+
+const rustSourceFiles = (dir: string): Array<string> =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) return rustSourceFiles(full);
+    if (entry.isFile() && Str.endsWith(".rs")(entry.name)) return [full];
+    return [];
+  });
+
+const productionRustLoc = (dir: string): number =>
+  rustSourceFiles(dir).reduce((sum, file) => {
+    const lines = Str.split("\n")(readFileSync(file, "utf8"));
+    if (lines.at(-1) === "") lines.pop();
+    const testAt = lines.findIndex((line) =>
+      /^\s*#\[cfg\(test\)\]/u.test(line)
+    );
+    return sum + (testAt === -1 ? lines.length : testAt);
+  }, 0);
+
+const kcheckProductionLoc = () =>
+  productionRustLoc(join(repoRoot, "rust", "proofseam-kcheck-core", "src")) +
+  productionRustLoc(join(repoRoot, "rust", "proofseam-kcheck", "src"));
 
 const locateKcheck = (pathDirs: ReadonlyArray<string>) =>
   Effect.gen(function* () {
@@ -153,12 +177,13 @@ const program = Effect.gen(function* () {
     "bad",
     "axiom boom : False\ntheorem t : False := boom\n"
   );
+  const kcheckNominalLoc = kcheckProductionLoc();
   const kcheck: K.IndependentKernelBinaryChecker = {
     kind: "proofseam-kcheck",
     kernelId: "proofseam-kcheck-1",
     kernelFamily: "proofseam-kcheck",
     command: kcheckBin,
-    tcbLoc: 900,
+    nominalLoc: kcheckNominalLoc,
     jobs: 4,
   };
   const checkers: ReadonlyArray<V.IndependentKernelChecker> = [
@@ -168,7 +193,6 @@ const program = Effect.gen(function* () {
       kernelId: `${peer.kind}-1`,
       kernelFamily: peer.kind,
       command: peer.command,
-      tcbLoc: 1200,
       jobs: 4,
     },
     ...(nanodaBin === undefined
@@ -179,7 +203,6 @@ const program = Effect.gen(function* () {
             kernelId: "nanoda-1",
             kernelFamily: "nanoda",
             command: nanodaBin,
-            tcbLoc: 900,
             jobs: 4,
           },
         ]),
@@ -210,8 +233,13 @@ const program = Effect.gen(function* () {
   const firstClaim = receipt.claims[0];
   if (
     receipt.backend !== "independent-kernel" ||
+    receipt.deBruijnBudgetLoc !== C.DEFAULT_DE_BRUIJN_BUDGET_LOC ||
+    receipt.tcbLoc > receipt.deBruijnBudgetLoc ||
     firstClaim === undefined ||
-    firstClaim.status !== "proven"
+    firstClaim.status !== "proven" ||
+    !firstClaim.evidence.includes(
+      `checkerNominalLoc=proofseam-kcheck-1:${String(kcheckNominalLoc)}`
+    )
   ) {
     return yield* fail(`Unexpected receipt: ${JSON.stringify(receipt)}`);
   }

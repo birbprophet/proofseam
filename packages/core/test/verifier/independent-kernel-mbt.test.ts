@@ -13,6 +13,7 @@ import * as VA from "@proofseam/core/verifier/verdict-axioms";
 import * as A from "effect/Arbitrary";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as N from "effect/Number";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
@@ -81,7 +82,6 @@ const kcheckChecker = (command: string): IK.IndependentKernelBinaryChecker => ({
   kernelId: "kcheck-1",
   kernelFamily: "proofseam-kcheck",
   command,
-  tcbLoc: 900,
 });
 
 describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracle", () => {
@@ -443,7 +443,6 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
                   kernelId: `${kind}-${String(i)}`,
                   kernelFamily: `${kind}-${String(i)}`,
                   command: `/opt/kernels/${kind}`,
-                  tcbLoc: 900,
                 })
               );
               const distinct = new Set(drawn).size === drawn.length;
@@ -475,6 +474,129 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
                   ],
                 }).ok
               );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed");
+      })
+  );
+
+  it.effect(
+    "binds the de Bruijn budget to measured TCB LOC rather than checker nominal LOC",
+    () =>
+      Effect.gen(function* () {
+        const peerKinds = ["nanoda", "con-leche", "con-ron"] as const;
+        const verdict = yield* checkTape({
+          seed: 0x0b_1d6e,
+          runs: 80,
+          gen: (t) => ({
+            budget: t.int(-5, 2_600),
+            measured: t.int(-5, 4_000),
+            nominalA: t.int(0, 4) === 0 ? t.int(-2, 0) : t.int(1, 50_000),
+            nominalB: t.int(0, 4) === 0 ? t.int(-2, 0) : t.int(1, 50_000),
+            omitA: t.int(0, 2) === 0,
+            omitB: t.int(0, 2) === 0,
+            kindB: t.pick(peerKinds) ?? "nanoda",
+          }),
+          prop: ({
+            budget,
+            measured,
+            nominalA,
+            nominalB,
+            omitA,
+            omitB,
+            kindB,
+          }) =>
+            Effect.sync(() => {
+              const mk = (
+                kind: IK.IndependentKernelBinaryKind,
+                kernelId: string,
+                nominalLoc: number | undefined
+              ): IK.IndependentKernelBinaryChecker => ({
+                kind,
+                kernelId,
+                kernelFamily: kernelId,
+                command: `/opt/kernels/${kernelId}`,
+                ...(nominalLoc === undefined ? {} : { nominalLoc }),
+              });
+              const checkers = [
+                mk(
+                  "proofseam-kcheck",
+                  "kcheck-1",
+                  omitA ? undefined : nominalA
+                ),
+                mk(kindB, `${kindB}-1`, omitB ? undefined : nominalB),
+              ];
+              const nominalOk = Arr.every(
+                [...(omitA ? [] : [nominalA]), ...(omitB ? [] : [nominalB])],
+                (n) => n > 0
+              );
+              const budgetOk =
+                N.between(budget, {
+                  minimum: 1,
+                  maximum: C.DEFAULT_DE_BRUIJN_BUDGET_LOC,
+                }) && nominalOk;
+              assert.strictEqual(
+                IK.checkCfg({ checkers, deBruijnBudgetLoc: budget }).ok,
+                budgetOk
+              );
+              assert.strictEqual(
+                IK.measuredTcbFits(measured, budget),
+                measured >= 0 &&
+                  N.between(budget, {
+                    minimum: 1,
+                    maximum: C.DEFAULT_DE_BRUIJN_BUDGET_LOC,
+                  }) &&
+                  measured <= budget
+              );
+              const validCheckers = [
+                mk("proofseam-kcheck", "kcheck-1", 50_000),
+                mk("nanoda", "nanoda-1", 300),
+              ];
+              assert.isTrue(IK.checkCfg({ checkers: validCheckers }).ok);
+              assert.isTrue(
+                IK.checkCfg({
+                  checkers: [
+                    mk("proofseam-kcheck", "kcheck-1", undefined),
+                    mk("nanoda", "nanoda-1", 50_000),
+                  ],
+                }).ok
+              );
+              assert.isFalse(
+                IK.checkCfg({
+                  checkers: validCheckers,
+                  deBruijnBudgetLoc: C.DEFAULT_DE_BRUIJN_BUDGET_LOC + 1,
+                }).ok
+              );
+              assert.isFalse(
+                IK.checkCfg({
+                  checkers: [
+                    mk("proofseam-kcheck", "kcheck-1", 0),
+                    mk("nanoda", "nanoda-1", 300),
+                  ],
+                }).ok
+              );
+              assert.isFalse(
+                IK.checkCfg({
+                  checkers: [
+                    mk("proofseam-kcheck", "kcheck-1", -1),
+                    mk("nanoda", "nanoda-1", 300),
+                  ],
+                }).ok
+              );
+              assert.isFalse(
+                IK.checkCfg({
+                  checkers: [
+                    mk("proofseam-kcheck", "kcheck-1", 1.5),
+                    mk("nanoda", "nanoda-1", 300),
+                  ],
+                }).ok
+              );
+              assert.isFalse(IK.measuredTcbFits(-1, 100));
+              assert.isFalse(IK.measuredTcbFits(Number.NaN, 100));
+              assert.isFalse(IK.measuredTcbFits(10, 2_201));
+              assert.isFalse(IK.measuredTcbFits(10, 0));
+              assert.isTrue(IK.measuredTcbFits(2_200, 2_200));
+              assert.isFalse(IK.measuredTcbFits(2_201, 2_200));
             }),
         });
         assert.strictEqual(verdict._tag, "Passed");

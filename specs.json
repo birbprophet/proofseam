@@ -350,6 +350,26 @@
           "replace": "        \"--allow-axiom\",\n        \"propext\","
         },
         {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "if (ch.nominalLoc !== undefined && !isPos(ch.nominalLoc))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "budget > C.DEFAULT_DE_BRUIJN_BUDGET_LOC ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "    budget <= C.DEFAULT_DE_BRUIJN_BUDGET_LOC &&\n    tcbLoc <= budget",
+          "replace": "    budget <= C.DEFAULT_DE_BRUIJN_BUDGET_LOC &&\n    true"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "    budget <= C.DEFAULT_DE_BRUIJN_BUDGET_LOC &&\n    tcbLoc <= budget",
+          "replace": "    true &&\n    tcbLoc <= budget"
+        },
+        {
           "file": "packages/core/src/verifier/nanoda-quorum.ts",
           "find": "!validateLeanExportArtifact(artifact) ||",
           "replace": "false ||"
