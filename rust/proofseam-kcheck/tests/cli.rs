@@ -380,6 +380,8 @@ fn reads_from_file_path() -> Result<(), String> {
 const FAMILIES: &str = include_str!("families.ndjson");
 const FLAGS_320: &str = include_str!("flags320.ndjson");
 const NESTED_320: &str = include_str!("nested320.ndjson");
+const IMPREDICATIVE_320: &str = include_str!("impredicative320.ndjson");
+const FORGED_IMPREDICATIVE_320: &str = include_str!("forged-impredicative320.ndjson");
 const FORGED_NESTED_320: &str = include_str!("forged-nested320.ndjson");
 const FORGED_ERASED_NESTED_320: &str = include_str!("forged-erased-nested320.ndjson");
 const ANNOTATIONS: &str = include_str!("annotations.ndjson");
@@ -1533,7 +1535,6 @@ fn accepts_real_320_fixture_and_rejects_forged_inductive_flags() -> Result<(), S
     for (from, to) in [
         (r#""isRec":true"#, r#""isRec":false"#),
         (r#""isImpredicative":false"#, r#""isImpredicative":true"#),
-        (r#""isImpredicative":true"#, r#""isImpredicative":false"#),
         (r#""hasProjections":true"#, r#""hasProjections":false"#),
         (r#""hasEta":true"#, r#""hasEta":false"#),
         (r#""hasLargeElim":true"#, r#""hasLargeElim":false"#),
@@ -1542,6 +1543,10 @@ fn accepts_real_320_fixture_and_rejects_forged_inductive_flags() -> Result<(), S
     ] {
         reject(&FLAGS_320.replacen(from, to, 1), "incorrect")?;
     }
+    reject(
+        &FLAGS_320.replacen(r#""isImpredicative":true"#, r#""isImpredicative":false"#, 1),
+        "field universe exceeds inductive universe",
+    )?;
     reject(
         &FLAGS_320.replace(r#""k":true"#, r#""k":false"#),
         "recursor metadata",
@@ -1581,7 +1586,10 @@ fn accepts_real_320_fixture_and_rejects_forged_inductive_flags() -> Result<(), S
 #[test]
 fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity() -> Result<(), String> {
     accept(NESTED_320)?;
-    reject(FORGED_NESTED_320, "incorrect impredicativity flag")?;
+    reject(
+        FORGED_NESTED_320,
+        "field universe exceeds inductive universe",
+    )?;
     reject(
         &FORGED_NESTED_320.replace(
             r#""hasEta":false,"hasLargeElim":false,"hasProjections":true,"isImpredicative":false,"isK":false,"isRec":true"#,
@@ -1594,9 +1602,25 @@ fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity() -> Re
             r#""hasEta":false,"hasLargeElim":false,"hasProjections":false,"isImpredicative":true,"isK":false,"isRec":true"#,
             r#""hasEta":false,"hasLargeElim":false,"hasProjections":false,"isImpredicative":false,"isK":false,"isRec":true"#,
         ),
-        "incorrect impredicativity flag",
+        "field universe exceeds inductive universe",
     )?;
     reject(FORGED_ERASED_NESTED_320, "unexpected nested inductive")
+}
+
+#[test]
+fn accepts_declared_impredicativity_within_its_universe_bounds() -> Result<(), String> {
+    accept(IMPREDICATIVE_320)?;
+    reject(
+        FORGED_IMPREDICATIVE_320,
+        "field universe exceeds inductive universe",
+    )?;
+    reject(
+        &FLAGS_320.replace(
+            r#""hasEta":false,"hasLargeElim":true,"hasProjections":false,"isImpredicative":false"#,
+            r#""hasEta":false,"hasLargeElim":true,"hasProjections":false,"isImpredicative":true"#,
+        ),
+        "incorrect impredicativity flag",
+    )
 }
 
 fn nested_applications(count: u32) -> String {

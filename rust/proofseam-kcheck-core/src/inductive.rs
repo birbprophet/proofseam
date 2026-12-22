@@ -138,7 +138,6 @@ struct Case {
     name: String,
     fields: Vec<ExprId>,
     sorts: Vec<LevelId>,
-    domains: Vec<ExprId>,
     mentions: bool,
     result: Vec<ExprId>,
     value: ExprId,
@@ -399,58 +398,6 @@ impl TypeChecker<'_> {
         Ok(false)
     }
 
-    fn has_impredicative_nested(&mut self, root: ExprId) -> Result<bool> {
-        let mut todo = vec![root];
-        let mut seen = BTreeSet::new();
-        while let Some(id) = todo.pop() {
-            let id = self.whnf(id)?;
-            if !seen.insert(id) {
-                continue;
-            }
-            self.tick()?;
-            let node = self.exprs.get(id).ok_or(InvalidExpr)?;
-            match node {
-                Expr::App { fn_expr, arg_expr } => {
-                    let (head, args) = self.unwind_app(id)?;
-                    if let Some(Expr::Const { name, .. }) = self.exprs.get(head) {
-                        let key = self.names.get(name).ok_or(InvalidExpr)?;
-                        let impredicative = matches!(
-                            self.env.get(key),
-                            Some(Declaration::Inductive {
-                                flags: InductiveFlags::V320 {
-                                    is_impredicative: true,
-                                    ..
-                                },
-                                ..
-                            })
-                        );
-                        if impredicative {
-                            for &arg in &args {
-                                if self.mentions_family(arg)? {
-                                    return Ok(true);
-                                }
-                            }
-                        }
-                    }
-                    todo.extend([fn_expr, arg_expr]);
-                }
-                Expr::Forall { ty, body, .. } | Expr::Lam { ty, body, .. } => {
-                    todo.extend([ty, body]);
-                }
-                Expr::Let { ty, val, body, .. } => todo.extend([ty, val, body]),
-                Expr::Proj { struct_expr, .. } | Expr::MData { expr: struct_expr } => {
-                    todo.push(struct_expr);
-                }
-                Expr::Lit(_)
-                | Expr::BVar(_)
-                | Expr::FVar(_)
-                | Expr::Sort(_)
-                | Expr::Const { .. } => {}
-            }
-        }
-        Ok(false)
-    }
-
     fn check_free(&mut self, term: ExprId) -> Result<()> {
         require(
             !self.mentions_family(term)?,
@@ -572,33 +519,6 @@ impl Family {
         Ok(derived)
     }
 
-    fn has_nested_impredicative(&self, tc: &mut TypeChecker<'_>) -> Result<bool> {
-        for member in &self.members {
-            for case in &member.cases {
-                for &domain in &case.domains {
-                    let domain = tc.whnf(domain)?;
-                    if tc.has_impredicative_nested(domain)? {
-                        return Ok(true);
-                    }
-                }
-            }
-        }
-        Ok(false)
-    }
-
-    fn has_large_field(&self, tc: &mut TypeChecker<'_>) -> bool {
-        for member in &self.members {
-            for case in &member.cases {
-                for &sort in &case.sorts {
-                    if !tc.levels.leq(sort, self.level) {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
-    }
-
     fn check_v320_flags(
         &self,
         tc: &mut TypeChecker<'_>,
@@ -607,9 +527,20 @@ impl Family {
     ) -> Result<FamilyDerived> {
         let root_len = block.types.len();
         let always_prop = tc.levels.is_always_zero(self.level);
-        let nested = always_prop && self.has_nested_impredicative(tc)?;
-        let large_field = always_prop && !nested && self.has_large_field(tc);
-        let impredicative = always_prop && (nested || large_field);
+        let impredicative = matches!(
+            block.types.first(),
+            Some(Declaration::Inductive {
+                flags: InductiveFlags::V320 {
+                    is_impredicative: true,
+                    ..
+                },
+                ..
+            })
+        );
+        require(
+            !impredicative || always_prop,
+            "incorrect impredicativity flag",
+        )?;
         let is_k = root_len == 1
             && !impredicative
             && always_prop
@@ -971,7 +902,6 @@ impl Family {
         )?;
         let mut calls = Vec::new();
         let mut sorts = Vec::with_capacity(fields.len());
-        let mut domains = Vec::with_capacity(fields.len());
         let mut mentions = false;
         let mut singleton = true;
         for &field in &fields {
@@ -984,7 +914,6 @@ impl Family {
                 "field universe exceeds inductive universe",
             )?;
             singleton &= proof || result.contains(&field);
-            domains.push(domain);
             sorts.push(u);
             if tc.mentions_family(domain)? {
                 mentions = true;
@@ -996,7 +925,6 @@ impl Family {
             name: header.name.clone(),
             fields,
             sorts,
-            domains,
             mentions,
             result,
             value,
