@@ -17,6 +17,9 @@ enum NatOp {
     Mod,
     Beq,
     Ble,
+    ShiftLeft,
+    ShiftRight,
+    Pow,
 }
 
 impl TypeChecker<'_> {
@@ -600,6 +603,9 @@ impl TypeChecker<'_> {
             "Nat.mod" => NatOp::Mod,
             "Nat.beq" => NatOp::Beq,
             "Nat.ble" => NatOp::Ble,
+            "Nat.shiftLeft" => NatOp::ShiftLeft,
+            "Nat.shiftRight" => NatOp::ShiftRight,
+            "Nat.pow" => NatOp::Pow,
             _ => return Ok(None),
         };
         if matches!(op, NatOp::Beq | NatOp::Ble) && !self.env.primitives.contains("Bool") {
@@ -626,8 +632,45 @@ impl TypeChecker<'_> {
             NatOp::Mod => self.mk_nat_lit(a.div_rem(&b).1),
             NatOp::Beq => self.mk_bool_const(a == b),
             NatOp::Ble => self.mk_bool_const(a <= b),
+            NatOp::ShiftLeft | NatOp::ShiftRight | NatOp::Pow => {
+                let Some(value) = self.scale_nat(&op, &a, &b)? else {
+                    return Ok(None);
+                };
+                self.mk_nat_lit(value)
+            }
         }
         .map(Some)
+    }
+
+    fn scale_nat(&mut self, op: &NatOp, a: &Nat, b: &Nat) -> Result<Option<Nat>, KernelError> {
+        let count = b.to_u64().and_then(|count| usize::try_from(count).ok());
+        let growth = match op {
+            NatOp::ShiftRight => {
+                return Ok(Some(count.map_or(Nat::ZERO, |count| a.shr(count))));
+            }
+            NatOp::Pow if b.is_zero() => return Ok(Some(Nat::ONE)),
+            NatOp::Pow if a.bit_len() <= 1 => return Ok(Some(a.clone())),
+            _ if a.is_zero() => return Ok(Some(Nat::ZERO)),
+            NatOp::Pow => count.and_then(|count| count.checked_mul(a.bit_len())),
+            _ => count.and_then(|count| count.checked_add(a.bit_len())),
+        };
+        let (Some(count), Some(_)) = (count, growth.filter(|&bits| bits <= MAX_NAT_BITS)) else {
+            return Ok(None);
+        };
+        if !matches!(op, NatOp::Pow) {
+            self.spend(u64::try_from(count.wrapping_shr(6)).unwrap_or(u64::MAX))?;
+            return Ok(Some(a.shl(count)));
+        }
+        let mut value = Nat::ONE;
+        for bit in (0..usize::BITS.saturating_sub(count.leading_zeros())).rev() {
+            self.spend_nat(&value, &value, 1)?;
+            value = value.mul(&value);
+            if count.wrapping_shr(bit) & 1 == 1 {
+                self.spend_nat(&value, a, 1)?;
+                value = value.mul(a);
+            }
+        }
+        Ok(Some(value))
     }
 
     fn spend_nat(&mut self, a: &Nat, b: &Nat, scale: usize) -> Result<(), KernelError> {

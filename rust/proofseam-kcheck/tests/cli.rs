@@ -377,6 +377,7 @@ fn reads_from_file_path() -> Result<(), String> {
     Ok(())
 }
 
+const SCALING: &str = include_str!("scaling.ndjson");
 const FAMILIES: &str = include_str!("families.ndjson");
 const FLAGS_320: &str = include_str!("flags320.ndjson");
 const NESTED_320: &str = include_str!("nested320.ndjson");
@@ -1134,6 +1135,9 @@ fn noncanonical_operations_follow_their_declared_bodies() -> Result<(), String> 
         ("mul", "2", "3", "6"),
         ("div", "9", "3", "3"),
         ("mod", "5", "3", "2"),
+        ("shiftLeft", "3", "2", "12"),
+        ("shiftRight", "12", "2", "3"),
+        ("pow", "2", "3", "8"),
         ("beq", "0", "0", "true"),
         ("ble", "0", "1", "true"),
     ] {
@@ -1168,6 +1172,23 @@ fn noncanonical_operations_follow_their_declared_bodies() -> Result<(), String> 
         let incorrect = b.app3(eq, result, call, wrong);
         b.theorem("invalid", incorrect, proof);
         reject(&b.finish(), "type mismatch")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn certified_shift_and_power_evaluate_large_literals() -> Result<(), String> {
+    accept(SCALING)?;
+    for (value, wrong) in [
+        ("3541774862152233910272", "3541774862152233910273"),
+        ("717897987691852588770249", "717897987691852588770248"),
+    ] {
+        let from = format!(r#""natVal":"{value}""#);
+        assert_eq!(SCALING.matches(&from).count(), 1);
+        reject(
+            &SCALING.replace(&from, &format!(r#""natVal":"{wrong}""#)),
+            "type mismatch",
+        )?;
     }
     Ok(())
 }
