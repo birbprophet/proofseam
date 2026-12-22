@@ -225,6 +225,7 @@ const check = (p: Program, seed: number) => {
 it.live("replays bounded branch obligations against concrete execution", () =>
   Effect.gen(function* () {
     const totals = { PROVEN: 0, REFUTED: 0, UNDECIDED: 0 };
+    let completed = 0;
     const verdict = yield* checkTape({
       runs: 64,
       seed: 0x89ab,
@@ -239,9 +240,11 @@ it.live("replays bounded branch obligations against concrete execution", () =>
             totals.REFUTED += counts.REFUTED;
             totals.UNDECIDED += counts.UNDECIDED;
           }
+          completed += 1;
         }),
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    assert.strictEqual(completed, 64);
     yield* Console.log({ programs: verdict.runs, ...totals });
   })
 );

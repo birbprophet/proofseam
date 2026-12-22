@@ -17,14 +17,25 @@ const WEAK_SOURCES = [
 const checks = (v: W.WitnessTranscriptBindingVerdict) =>
   Arr.map(v.refusals, (r) => r.check);
 
+const PAIRINGS = Arr.flatMap(W.WitnessBindingSource.literals, (human) =>
+  Arr.flatMap(W.WitnessBindingSource.literals, (source) =>
+    Arr.map(C.TranscriptClaimStatus.literals, (status) => ({
+      human,
+      kernel: { source, status },
+    }))
+  )
+);
+
 describe("@proofseam/core/witness transcript-binding MBT oracle", () => {
   it.effect(
     "binds valid witnesses and rejects weaker sources, role swaps, mutations, and re-sealed injections",
     () =>
       Effect.gen(function* () {
+        const pending = new Set(PAIRINGS);
+        let completed = 0;
         const verdict = yield* checkTape({
           seed: 0x0b1d_5ea1,
-          runs: 120,
+          runs: PAIRINGS.length,
           gen: (t) => {
             const n = String(t.int(1, 500));
             const evidence: W.SpecDriftWitnessEvidence = {
@@ -47,9 +58,10 @@ describe("@proofseam/core/witness transcript-binding MBT oracle", () => {
             };
             const weak = t.pick(WEAK_SOURCES) ?? "untrusted-ai";
             const mutation = t.int(0, 7);
-            return { evidence, replay, weak, mutation };
+            const pairing = t.pick([...pending]);
+            return { evidence, replay, weak, mutation, pairing };
           },
-          prop: ({ evidence, replay, weak, mutation }) =>
+          prop: ({ evidence, replay, weak, mutation, pairing }) =>
             Effect.sync(() => {
               const bound = W.bindWitnessTranscript({ evidence, replay });
               assert.deepStrictEqual(
@@ -133,9 +145,58 @@ describe("@proofseam/core/witness transcript-binding MBT oracle", () => {
               assert.isTrue(C.verifyWitnessTranscript(resealed).accepted);
               assert.isFalse(inj.accepted);
               assert.include(checks(inj), "decision-binding");
+              const rebound = { ...bound, claimHash: h("other-claim") };
+              assert.include(
+                checks(W.verifyWitnessTranscriptBinding(rebound)),
+                "obligation-binding"
+              );
+              for (const extra of [
+                { ...bound, extra: 1 },
+                { ...bound, replay: { ...bound.replay, extra: 1 } },
+                { ...bound, evidence: { ...bound.evidence, extra: 1 } },
+              ])
+                assert.deepStrictEqual(
+                  checks(W.verifyWitnessTranscriptBinding(extra)),
+                  ["binding-schema"]
+                );
+              assert.isDefined(pairing);
+              const { human, kernel } = pairing;
+              const drawn = W.bindWitnessTranscript({
+                evidence: { ...evidence, source: human },
+                replay: kernel,
+              });
+              const acknowledged = human === "human-acknowledged";
+              const replayed = kernel.source === "kernel-verified";
+              assert.deepStrictEqual(
+                Arr.map(drawn.transcript.entries, (e) => [
+                  e.event.source,
+                  e.event.status,
+                ]),
+                [
+                  [acknowledged ? human : "untrusted-ai", "unverified"],
+                  replayed
+                    ? ["kernel-verified", kernel.status]
+                    : ["untrusted-ai", "unverified"],
+                ]
+              );
+              const judged = W.verifyWitnessTranscriptBinding(drawn);
+              const found = checks(judged);
+              assert.strictEqual(
+                found.includes("acknowledgement-source"),
+                !acknowledged
+              );
+              assert.strictEqual(found.includes("replay-source"), !replayed);
+              assert.strictEqual(
+                judged.accepted,
+                acknowledged && replayed && kernel.status === "proven"
+              );
+              pending.delete(pairing);
+              completed += 1;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(completed, 144);
+        assert.strictEqual(pending.size, 0);
       })
   );
 });
