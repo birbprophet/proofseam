@@ -45,7 +45,8 @@ jobs:
           import { execFileSync } from "node:child_process";
           import { appendFileSync, readFileSync } from "node:fs";
           const ALL = ["formal", "lean", "rust", "packages", "core-mbt"];
-          const FAIL = new Set(["package.json", "bun.lock", "vite.config.ts", "toolchain.manifest.json", ".node-version", ".github/workflows/ready.yml", "packages/core/package.json", "packages/core/src/index.ts", "packages/core/src/mem.ts"]);
+          const FAIL = new Set(["bun.lock", "toolchain.manifest.json", ".node-version", ".github/workflows/ready.yml", "specs.json", "lean/lakefile.toml", "lean/lake-manifest.json", "lean/lean-toolchain", "rust/Cargo.lock", "rust-toolchain.toml", "packages/core/src/index.ts", "packages/core/src/mem.ts"]);
+          const FAIL_BASENAME = /(^|\/)(package\.json|tsconfig[^/]*\.json|vite\.config\.ts|Cargo\.toml)$/u;
           const STATIC = new Set([".github/workflows/stitch-guard.yml", ".github/workflows/release.yml"]);
           const obj = (v) => v !== null && typeof v === "object" && !Array.isArray(v), BAD = /[*?[\]{}!#]/u;
           const unsafe = (f) => typeof f !== "string" || !f || f.startsWith("/") || f.startsWith("./") || f.includes("\\") || /[\r\n]/u.test(f) || f.split("/").includes("..");
@@ -76,7 +77,7 @@ jobs:
             if (files.length === 0) return ALL;
             const s = new Set(), add = (...x) => x.forEach((i) => s.add(i));
             for (const f of files) {
-              if (unsafe(f) || FAIL.has(f) || /^tsconfig[^/]*\.json$/u.test(f) || under(f, ".semguard") || under(f, "packages/core/src/contract")) return ALL;
+              if (unsafe(f) || FAIL.has(f) || FAIL_BASENAME.test(f) || under(f, ".semguard") || under(f, "packages/core/src/contract")) return ALL;
               const l = f.toLowerCase();
               if (tr.has(f) || l.endsWith(".spock") || l.endsWith(".spec.json")) add("formal");
               if (STATIC.has(f)) continue;
@@ -90,9 +91,9 @@ jobs:
               else if (below(f, "packages/core/test/witness")) add("core-mbt");
               else if (below(f, "packages/core/src/verifier")) add("core-mbt", "packages");
               else if (below(f, "packages/core/test/verifier")) add("core-mbt");
-              else if (under(f, "formal") || f === "specs.json") add("formal");
+              else if (under(f, "formal")) add("formal");
               else if (under(f, "lean")) add("lean", "packages", "core-mbt");
-              else if (under(f, "rust") || f === "rust-toolchain.toml" || f === "deny.toml") {
+              else if (under(f, "rust") || f === "deny.toml") {
                 add("rust");
                 if (under(f, "rust/proofseam-kcheck/tests")) {
                   if (f === "rust/proofseam-kcheck/tests/conformance.jsonl") add("lean");
@@ -100,7 +101,7 @@ jobs:
                   if (under(f, "rust/proofseam-kcheck") || under(f, "rust/proofseam-kcheck-core")) add("core-mbt", "lean");
                   else if (under(f, "rust/proofseam-core/src")) add("core-mbt");
                 }
-                if (under(f, "rust/proofseam-core") || f === "rust/Cargo.toml" || f === "rust/Cargo.lock" || f === "rust-toolchain.toml") add("packages", "lean");
+                if (under(f, "rust/proofseam-core")) add("packages", "lean");
               } else return ALL;
             }
             return ALL.filter((id) => s.has(id));
