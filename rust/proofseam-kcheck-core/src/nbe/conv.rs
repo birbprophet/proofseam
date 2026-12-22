@@ -24,6 +24,15 @@ enum Step {
     Stuck(Clos, Clos),
 }
 
+fn ordered(a: Clos, b: Clos) -> (u64, u64) {
+    let (first, second) = (a.key(), b.key());
+    if first <= second {
+        (first, second)
+    } else {
+        (second, first)
+    }
+}
+
 impl Core {
     pub(super) fn conv(&mut self, a: Clos, b: Clos) -> Res<bool> {
         if a == b {
@@ -33,17 +42,18 @@ impl Core {
         if a == b {
             return Ok(true);
         }
-        let (first, second) = if a.key() <= b.key() {
-            (a.key(), b.key())
-        } else {
-            (b.key(), a.key())
-        };
+        let (first, second) = ordered(a, b);
         if let Some(known) = self.caches.conv.get(first, second) {
             return Ok(known != 0);
         }
         let equal = self.nested(|core, _| core.compare(a, b))?;
         self.caches.conv.set(first, second, u32::from(equal));
         Ok(equal)
+    }
+
+    fn known_equal(&self, a: Clos, b: Clos) -> bool {
+        let (first, second) = ordered(a, b);
+        self.caches.conv.get(first, second) == Some(1)
     }
 
     pub(super) fn same(&mut self, a: Clos, b: Clos, fuel: &mut u32) -> Res<bool> {
@@ -60,6 +70,9 @@ impl Core {
                 return Ok(false);
             }
             if a.term == b.term && self.heap.same_env(a.term, a.env, b.env) {
+                return Ok(true);
+            }
+            if a.env == 0 && b.env == 0 && self.known_equal(a, b) {
                 return Ok(true);
             }
             match (self.node(a.term), self.node(b.term)) {
