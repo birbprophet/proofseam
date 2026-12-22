@@ -150,6 +150,10 @@ jobs:
             curl -fsSL --retry 3 "https://github.com/leanprover/elan/releases/download/v4.4.0/elan-${triple}.tar.gz" -o "$tmp/elan.tar.gz"
             echo "${sha}  $tmp/elan.tar.gz" | sha256sum -c -
             tar -xzf "$tmp/elan.tar.gz" -C "$tmp"
+            if [ "$(uname -s)" = "Linux" ]; then
+              mkdir -p "$elan_home"
+              sudo mount -t tmpfs -o "size=6g,mode=755,uid=$(id -u),gid=$(id -g)" tmpfs "$elan_home"
+            fi
             "$tmp/elan-init" -y --default-toolchain none --no-modify-path
           fi
           tc="$(tr -d '[:space:]' < lean/lean-toolchain)"
