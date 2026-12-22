@@ -84,33 +84,6 @@ fn check_family(
     Ok(primitive)
 }
 
-#[cfg(test)]
-pub(crate) fn add_test_family(
-    env: &mut Environment,
-    names: &mut NameTable,
-    levels: &mut LevelArena,
-    exprs: &mut ExprArena,
-    mut decls: Vec<Declaration>,
-) -> Result<()> {
-    let mut tc = TypeChecker::new(env, names, levels, exprs);
-    let block = Block::read(&mut tc, &decls)?;
-    let mut family = block.open(&mut tc)?;
-    let flags = family.check_constructors(&mut tc, &block)?;
-    let mut params = block
-        .types
-        .first()
-        .ok_or(InvalidExpr)?
-        .header()
-        .level_params
-        .clone();
-    if tc.levels.is_nonzero(family.level) || family.singleton() {
-        params.insert(0, String::from("elim"));
-    }
-    let generated = family.derive(&mut tc, &block, &params, flags)?;
-    decls.extend(generated);
-    check_and_insert_inductive(env, names, levels, exprs, decls)
-}
-
 struct Block<'a> {
     types: Vec<&'a Declaration>,
     ctors: Vec<&'a Declaration>,
