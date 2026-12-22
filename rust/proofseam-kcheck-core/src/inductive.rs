@@ -630,6 +630,7 @@ impl Family {
             let Some(Declaration::Inductive {
                 flags:
                     InductiveFlags::V320 {
+                        is_impredicative: nested_impredicative,
                         is_k: nested_k,
                         has_projections: nested_projections,
                         ..
@@ -639,6 +640,10 @@ impl Family {
             else {
                 return Err(InvalidInductive("nested member flag format"));
             };
+            require(
+                impredicative || !*nested_impredicative,
+                "incorrect nested impredicativity flag",
+            )?;
             require(!*nested_k, "incorrect nested K-like flag")?;
             require(
                 !(impredicative && *nested_projections),

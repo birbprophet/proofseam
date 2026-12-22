@@ -297,6 +297,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
     "binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification",
     () =>
       Effect.gen(function* () {
+        let completed = 0;
         const verdict = yield* checkTape({
           seed: 0x484d_4143,
           runs: 120,
@@ -512,9 +513,11 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                 );
                 refuses(signedLoose, "empty-hmac-key", key);
               }
+              completed += 1;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(completed, 120);
       })
   );
 });
