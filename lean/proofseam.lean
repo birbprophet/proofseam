@@ -10,6 +10,7 @@ import proofseam.kcheck.defeq
 import proofseam.kcheck.inductive
 import proofseam.kcheck.level
 import proofseam.kcheck.policy
+import proofseam.kcheck.session
 import proofseam.kcheck.subst
 import proofseam.kcheck.whnf
 import proofseam.kcheck.whnfconformance
