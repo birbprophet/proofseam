@@ -398,6 +398,10 @@ const FORGED_LEVELS: &str = include_str!("forged-levels.ndjson");
 const FORGED_LEVEL_NAMES: &str = include_str!("forged-level-names.ndjson");
 const FORGED_LEVEL_TYPES: &str = include_str!("forged-level-types.ndjson");
 const FORGED_LEVEL_PROJECTIONS: &str = include_str!("forged-level-projections.ndjson");
+const BYTES_320: &str = include_str!("bytes320.ndjson");
+const FORGED_BYTES_EXTRA_FIELD_320: &str = include_str!("forged-bytes-extra-field320.ndjson");
+const FORGED_BYTES_LATE_320: &str = include_str!("forged-bytes-late320.ndjson");
+const FORGED_BYTES_COLLAPSED_320: &str = include_str!("forged-bytes-collapsed320.ndjson");
 const STANDARD_AXIOMS: [&str; 7] = [
     "--strict-axioms",
     "--allow-axiom",
@@ -468,6 +472,26 @@ fn instantiates_shared_terms_by_their_own_universe_parameters() -> Result<(), St
     reject(FORGED_LEVEL_NAMES, "line 45: type mismatch")?;
     reject(FORGED_LEVEL_TYPES, "line 29: type mismatch")?;
     reject(FORGED_LEVEL_PROJECTIONS, "line 79: type mismatch")
+}
+
+#[test]
+fn byte_array_literals_equal_their_typed_constructor_form() -> Result<(), String> {
+    accept(BYTES_320)?;
+    let literal = r#""byteArrayVal":"01ff""#;
+    assert_eq!(BYTES_320.matches(literal).count(), 1);
+    reject(
+        &BYTES_320.replace(literal, r#""byteArrayVal":"01fe""#),
+        "type mismatch",
+    )?;
+    for malformed in [r#""01FF""#, r#""01f""#, r#""0x01""#, r#""01fg""#, "[1,255]"] {
+        reject(
+            &BYTES_320.replace(literal, &format!(r#""byteArrayVal":{malformed}"#)),
+            "expected lowercase hex bytes",
+        )?;
+    }
+    reject(FORGED_BYTES_EXTRA_FIELD_320, "type mismatch")?;
+    reject(FORGED_BYTES_LATE_320, "unknown constant: UInt8.ofNat")?;
+    reject(FORGED_BYTES_COLLAPSED_320, "type mismatch")
 }
 
 #[test]

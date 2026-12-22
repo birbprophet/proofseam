@@ -8,7 +8,7 @@ use proofseam_kcheck_core::env::{
     Declaration, DeclarationHeader, EnvCounts, EnvError, Environment, InductiveFlags, QuotKind,
     RecursorRule, ReducibilityHint, Safety,
 };
-use proofseam_kcheck_core::expr::{BinderInfo, ExprArena, ExprId};
+use proofseam_kcheck_core::expr::{BinderInfo, ExprArena, ExprId, is_byte_hex};
 use proofseam_kcheck_core::inductive::check_and_insert_inductive;
 use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
@@ -438,12 +438,24 @@ impl StreamState {
                 .intern_str(Cow::Borrowed(raw))
                 .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
         }
+        if let (true, Some(v)) = (self.env.is_v320(), obj.get("byteArrayVal")) {
+            return self.decode_bytes(v, line_no);
+        }
         if let Some(v) = obj.get("mdata") {
             let m_obj = record(v, 2, "mdata", line_no)?;
             let _ = req_obj(m_obj, "data", line_no)?;
             return self.resolve_expr_key(m_obj, "expr", line_no);
         }
         Err(CheckError::parse(line_no, "unknown expr record variant"))
+    }
+
+    fn decode_bytes(&mut self, val: &JsonValue<'_>, line_no: usize) -> Result<ExprId, CheckError> {
+        let raw = val.as_str().filter(|raw| is_byte_hex(raw)).ok_or_else(|| {
+            CheckError::parse(line_no, "expected lowercase hex bytes for 'byteArrayVal'")
+        })?;
+        self.exprs
+            .bytes_lit(Cow::Borrowed(raw))
+            .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT))
     }
 
     fn decode_binder(
