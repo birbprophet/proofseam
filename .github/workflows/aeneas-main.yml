@@ -82,7 +82,7 @@ jobs:
             "$tmp/elan-init" -y --default-toolchain none --no-modify-path
           fi
           tc="$(tr -d '[:space:]' < lean/lean-toolchain)"
-          if ! "$elan_home/bin/elan" toolchain list | grep -Fxq "$tc"; then
+          if ! grep -Fxq "$tc" <<< "$("$elan_home/bin/elan" toolchain list)"; then
             "$elan_home/bin/elan" toolchain install "$tc"
           fi
           echo "$elan_home/bin" >> "$GITHUB_PATH"
@@ -92,7 +92,7 @@ jobs:
           cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
           elan_home="${ELAN_HOME:-$HOME/.elan}"
           mkdir -p "$cargo_bin"
-          tc="$(grep -E '^\s*channel\s*=' rust-toolchain.toml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          tc="$(grep -m1 -E '^\s*channel\s*=' rust-toolchain.toml | sed -E 's/.*"([^"]+)".*/\1/')"
           rustup toolchain install "$tc" --profile minimal --no-self-update --component rustfmt --component clippy --target wasm32-unknown-unknown
           charon_rust="nightly-2026-11-25"
           aeneas_ver="nightly-2026.12.13-b89ab1e"
@@ -138,7 +138,7 @@ jobs:
             if [ -d "$tmp/aeneas/libs" ]; then mv "$tmp/aeneas/libs" "$bin_dir/libs"; fi
             for f in charon charon-driver rust-toolchain; do mv "$tmp/charon/$f" "$bin_dir/$f"; done
             mv "$tmp/aeneas/backends/lean" "$lean_dir"
-            bundled_rust="$(grep -E '^channel\s*=' "$bin_dir/rust-toolchain" | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+            bundled_rust="$(grep -m1 -E '^channel\s*=' "$bin_dir/rust-toolchain" | sed -E 's/.*"([^"]+)".*/\1/')"
             if [ "$bundled_rust" != "$charon_rust" ]; then
               echo "Charon bundles Rust $bundled_rust, expected $charon_rust" >&2
               exit 1
