@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
@@ -13,6 +13,8 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import * as Arena from "./kcheck-optimize-gate/arena.ts";
+import * as Boundaries from "./kcheck-optimize-gate/boundaries.ts";
+import * as Diff from "./kcheck-optimize-gate/differential.ts";
 
 const Policy = Schema.Literals(["strict", "standard"]);
 type Policy = typeof Policy.Type;
@@ -109,9 +111,6 @@ const decodeWait4 = Schema.decodeUnknownResult(Schema.fromJsonString(Wait4));
 const DEFAULT_BIN = "rust/target/release/proofseam-kcheck";
 const DEFAULT_MANIFEST =
   "packages/core/scripts/kcheck-optimize-gate/manifest.json";
-const OK_RE =
-  /^ok format=(\S+) lean=\S+ names=\d+ levels=\d+ exprs=\d+ decls=(\d+) axioms=(\d+) defs=\d+ thms=\d+ opaques=\d+ quots=\d+ inductives=\d+ ctors=\d+ recs=\d+$/u;
-const CHAR_RE = /^'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.)|[^'\\])'/u;
 const COUNTER = "packages/core/scripts/kcheck-optimize-gate/counter.py";
 const SUDO_COUNTER = "--sudo-counter";
 
@@ -147,6 +146,9 @@ const canonJson = (v: unknown) => `${JSON.stringify(canon(v), null, 2)}\n`;
 
 const parseArgs = (argv: ReadonlyArray<string>) => {
   let bin = DEFAULT_BIN;
+  let referenceBin: string | undefined;
+  let verifyBoundaries = false;
+  let realize = false;
   let manifestPath = DEFAULT_MANIFEST;
   let mode: "verify" | "bench" = "verify";
   let arenaDir: string | undefined;
@@ -160,6 +162,13 @@ const parseArgs = (argv: ReadonlyArray<string>) => {
     if (a === "--bin") {
       i += 1;
       bin = take(a, i);
+    } else if (a === "--reference-bin") {
+      i += 1;
+      referenceBin = take(a, i);
+    } else if (a === "--verify-boundaries") {
+      verifyBoundaries = true;
+    } else if (a === "--realize") {
+      realize = true;
     } else if (a === "--manifest") {
       i += 1;
       manifestPath = take(a, i);
@@ -184,7 +193,18 @@ const parseArgs = (argv: ReadonlyArray<string>) => {
       runs = Number.parseInt(v, 10);
     } else if (a !== SUDO_COUNTER) fail(`unknown argument: ${String(a)}`);
   }
-  return { bin, mode, manifestPath, arenaDir, runs, baselinePath, outputPath };
+  return {
+    bin,
+    referenceBin,
+    verifyBoundaries,
+    realize,
+    mode,
+    manifestPath,
+    arenaDir,
+    runs,
+    baselinePath,
+    outputPath,
+  };
 };
 
 const loadManifest = (path: string) => {
@@ -228,82 +248,15 @@ const kcArgs = (m: Manifest, policy: Policy, file: string): Array<string> => [
   file,
 ];
 
-const stripRust = (src: string): string => {
-  let out = "";
-  for (let i = 0; i < src.length;) {
-    const c = src[i];
-    const n = src[i + 1];
-    if (c === "/" && n === "/") {
-      while (i < src.length && src[i] !== "\n") i += 1;
-      continue;
-    }
-    if (c === "/" && n === "*") {
-      let d = 1;
-      for (i += 2; i < src.length && d > 0; i += 1) {
-        if (src[i] === "/" && src[i + 1] === "*") {
-          d += 1;
-          i += 1;
-        } else if (src[i] === "*" && src[i + 1] === "/") {
-          d -= 1;
-          i += 1;
-        }
-      }
-      out += " ";
-      continue;
-    }
-    if (c === "r" || (c === "b" && n === "r")) {
-      let j = c === "b" ? i + 2 : i + 1;
-      let h = 0;
-      while (src[j] === "#") {
-        h += 1;
-        j += 1;
-      }
-      if (src[j] === '"') {
-        const mark = `"${"#".repeat(h)}`;
-        const end = src.indexOf(mark, j + 1);
-        i = end === -1 ? src.length : end + mark.length;
-        out += " ";
-        continue;
-      }
-    }
-    if (c === '"') {
-      for (i += 1; i < src.length && src[i] !== '"';)
-        i += src[i] === "\\" ? 2 : 1;
-      i += 1;
-      out += " ";
-      continue;
-    }
-    if (c === "'") {
-      const hit = CHAR_RE.exec(src.slice(i));
-      if (hit !== null) {
-        i += hit[0].length;
-        out += " ";
-        continue;
-      }
-    }
-    out += c ?? "";
-    i += 1;
-  }
-  return out;
-};
-
-const listFiles = (dir: string, keep: (n: string) => boolean): Array<string> =>
-  readdirSync(dir, { withFileTypes: true })
-    .flatMap((e) => {
-      const p = join(dir, e.name);
-      if (e.isDirectory()) return listFiles(p, keep);
-      if (!e.isFile()) return fail(`not a regular file: ${p}`);
-      return keep(e.name) ? [p] : [];
-    })
-    .sort();
-
 const runAntiGaming = (m: Manifest, bin: string) => {
-  const core = stripRust(readFileSync(m.oracleFiles.coreLib, "utf8"));
-  const cli = stripRust(readFileSync(m.oracleFiles.cliMain, "utf8"));
+  const core = Boundaries.stripRust(
+    readFileSync(m.oracleFiles.coreLib, "utf8")
+  );
+  const cli = Boundaries.stripRust(readFileSync(m.oracleFiles.cliMain, "utf8"));
   const bad = m.oracleFiles.scanDirs.flatMap((dir) =>
-    listFiles(dir, (n) => n.endsWith(".rs")).filter((f) =>
+    Boundaries.listFiles({ dir, keep: (n) => n.endsWith(".rs") }).filter((f) =>
       /\bunsafe\b|\b(?:allow|warn)\s*\(\s*unsafe_code\s*\)/u.test(
-        stripRust(readFileSync(f, "utf8"))
+        Boundaries.stripRust(readFileSync(f, "utf8"))
       )
     )
   );
@@ -344,12 +297,10 @@ const verifyOut = (
   minDecls: number,
   maxAxioms: number
 ) => {
-  const hit = OK_RE.exec(stdout.trim());
-  if (hit === null)
+  const parsed = Diff.parseSummary(stdout);
+  if (parsed === undefined)
     return { ok: false, reason: `bad summary: ${stdout.trim()}` };
-  const format = hit[1] ?? "";
-  const decls = Number.parseInt(hit[2] ?? "0", 10);
-  const axioms = Number.parseInt(hit[3] ?? "0", 10);
+  const { format, decls, axioms } = parsed;
   if (!formats.includes(format))
     return { ok: false, reason: `bad format: ${format}` };
   if (decls < minDecls)
@@ -372,27 +323,30 @@ const checkPos = (
   maxAxioms: number
 ) => {
   const r = exec(bin, kcArgs(m, policy, path), m.timeoutMs);
-  if (r.error !== undefined || r.status !== 0)
-    return {
-      ok: false,
-      exit: r.status ?? -1,
-      reason: r.stderr.trim() || String(r.error ?? "failed"),
-    };
-  return {
-    exit: 0,
-    ...verifyOut(r.stdout, policy, formats, minDecls, maxAxioms),
-  };
+  const verdict =
+    r.error !== undefined || r.status !== 0
+      ? {
+          ok: false,
+          exit: r.status ?? -1,
+          reason: r.stderr.trim() || String(r.error ?? "failed"),
+        }
+      : {
+          exit: 0,
+          ...verifyOut(r.stdout, policy, formats, minDecls, maxAxioms),
+        };
+  return { run: r, verdict };
 };
 
-const runOffline = (bin: string, m: Manifest) =>
+const runOffline = (bin: string, m: Manifest, referenceBin?: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const dir = yield* fs.makeTempDirectoryScoped({ prefix: "kcheck-gate-" });
     const cases: Array<Record<string, unknown>> = [];
+    const diffCases: Array<Diff.DifferentialCase> = [];
     let comp = 0;
     let sound = 0;
     for (const fx of m.positiveFixtures) {
-      const r = checkPos(
+      const { run: candRun, verdict: r } = checkPos(
         bin,
         m,
         fx.path,
@@ -403,6 +357,21 @@ const runOffline = (bin: string, m: Manifest) =>
       );
       if (r.ok) comp += 1;
       cases.push({ id: fx.id, kind: "completeness", ...r });
+      if (referenceBin !== undefined) {
+        const refRun = exec(
+          referenceBin,
+          kcArgs(m, fx.policy, fx.path),
+          m.timeoutMs
+        );
+        diffCases.push(
+          Diff.compareDifferential({
+            id: fx.id,
+            scope: "offline",
+            candidate: candRun,
+            reference: refRun,
+          })
+        );
+      }
     }
     for (const fx of m.negativeFixtures) {
       let target = fx.path;
@@ -416,12 +385,27 @@ const runOffline = (bin: string, m: Manifest) =>
             exit: -1,
             reason: "mutation missing",
           });
+          if (referenceBin !== undefined)
+            diffCases.push({
+              id: fx.id,
+              scope: "offline",
+              ok: false,
+              candidateVerdict: "decline",
+              referenceVerdict: "decline",
+              candidateExit: -1,
+              referenceExit: -1,
+              candidateSummary: null,
+              referenceSummary: null,
+              reason: "reference-failure",
+              detail: "mutation missing",
+            });
           continue;
         }
         target = join(dir, `${fx.id}.ndjson`);
         writeFileSync(target, src.replace(fx.replace.from, fx.replace.to));
       }
-      const r = exec(bin, kcArgs(m, fx.policy, target), m.timeoutMs);
+      const args = kcArgs(m, fx.policy, target);
+      const r = exec(bin, args, m.timeoutMs);
       const exit = r.status ?? -1;
       const ok =
         r.error === undefined &&
@@ -435,32 +419,71 @@ const runOffline = (bin: string, m: Manifest) =>
         exit,
         expectedExit: fx.expectedExit,
       });
+      if (referenceBin !== undefined) {
+        const refRun = exec(referenceBin, args, m.timeoutMs);
+        diffCases.push(
+          Diff.compareDifferential({
+            id: fx.id,
+            scope: "offline",
+            allowPolicyExit: fx.expectedExit === 3,
+            candidate: r,
+            reference: refRun,
+          })
+        );
+      }
     }
     return {
-      ok:
-        comp === m.positiveFixtures.length &&
-        sound === m.negativeFixtures.length,
-      soundness: `${String(sound)}/${String(m.negativeFixtures.length)}`,
-      completeness: `${String(comp)}/${String(m.positiveFixtures.length)}`,
-      cases,
+      offline: {
+        ok:
+          comp === m.positiveFixtures.length &&
+          sound === m.negativeFixtures.length,
+        soundness: `${String(sound)}/${String(m.negativeFixtures.length)}`,
+        completeness: `${String(comp)}/${String(m.positiveFixtures.length)}`,
+        cases,
+      },
+      diffCases,
     };
   }).pipe(Effect.scoped);
 
-const runArena = (m: Manifest, dir: string) => {
+const runArena = (m: Manifest, dir: string, referenceBin?: string) => {
   const { bin, manifestPath: manifest } = opts;
   const index = readFileSync(join(dir, "results.json"), "utf8");
   const pin = m.arena;
-  return Arena.scoreArena({
+  const cases = orFail(
+    "arena index",
+    Arena.loadCorpus({ index, manifest, pin })
+  );
+  const nameByPath = new Map(
+    cases.map((c) => [join(dir, c.side, `${c.name}.ndjson`), c.name])
+  );
+  const diffCases: Array<Diff.DifferentialCase> = [];
+  const arena = Arena.scoreArena({
     dir,
     pin,
-    cases: orFail("arena index", Arena.loadCorpus({ index, manifest, pin })),
+    cases,
     run: (path, axioms) => {
       const allow = axioms.flatMap((a) => ["--allow-axiom", a]);
-      return exec(bin, [...allow, ...kcArgs(m, "strict", path)], m.timeoutMs);
+      const args = [...allow, ...kcArgs(m, "strict", path)];
+      const candRun = exec(bin, args, m.timeoutMs);
+      if (referenceBin !== undefined) {
+        const name = nameByPath.get(path);
+        const refRun = exec(referenceBin, args, m.timeoutMs);
+        diffCases.push(
+          Diff.compareDifferential({
+            id: `arena:${name ?? path}`,
+            scope: "arena",
+            name,
+            candidate: candRun,
+            reference: refRun,
+          })
+        );
+      }
+      return candRun;
     },
     summaryOk: (out, axioms) =>
       verifyOut(out, "standard", m.allowedFormats, 1, axioms.length).ok,
   });
+  return { arena, diffCases };
 };
 
 const execCounter = (args: ReadonlyArray<string>, timeout: number) => {
@@ -684,17 +707,57 @@ if (!antiGaming.ok) {
       offline: null,
       arena: null,
       bench: null,
+      ...(opts.referenceBin === undefined ? {} : { differential: null }),
+      ...(opts.verifyBoundaries ? { boundaries: null } : {}),
+      ...(opts.realize ? { realize: null } : {}),
       verdict: "fail",
     },
     false
   );
 } else {
   const binarySha256 = sha256(readFileSync(resolve(opts.bin)));
-  const offline = await Effect.runPromise(
-    runOffline(opts.bin, manifest).pipe(Effect.provide(NodeServices.layer))
+  const refPresent =
+    opts.referenceBin !== undefined &&
+    statSync(opts.referenceBin, { throwIfNoEntry: false })?.isFile() === true;
+  const activeRefBin = refPresent ? opts.referenceBin : undefined;
+  const offlineResult = await Effect.runPromise(
+    runOffline(opts.bin, manifest, activeRefBin).pipe(
+      Effect.provide(NodeServices.layer)
+    )
   );
-  const arena =
-    opts.arenaDir === undefined ? null : runArena(manifest, opts.arenaDir);
+  const arenaResult =
+    opts.arenaDir === undefined
+      ? null
+      : runArena(manifest, opts.arenaDir, activeRefBin);
+  const rootDir = resolve(import.meta.dirname, "../../..");
+  let differential: ReturnType<typeof Diff.summarizeDifferential> | undefined;
+  if (opts.referenceBin !== undefined) {
+    differential = refPresent
+      ? Diff.summarizeDifferential({
+          referenceBin: opts.referenceBin,
+          referenceSha256: sha256(readFileSync(resolve(opts.referenceBin))),
+          cases: [
+            ...offlineResult.diffCases,
+            ...(arenaResult?.diffCases ?? []),
+          ],
+        })
+      : Diff.summarizeDifferential({
+          referenceBin: opts.referenceBin,
+          referenceSha256: null,
+          cases: [],
+          error: "reference binary missing",
+        });
+  }
+  const boundaries = opts.verifyBoundaries
+    ? await Boundaries.runVerifyBoundaries({
+        rootDir,
+        coreLibPath: manifest.oracleFiles.coreLib,
+        coreSrcDir: "rust/proofseam-kcheck-core/src",
+      })
+    : undefined;
+  const realize = opts.realize
+    ? Boundaries.runRealizeCheck(rootDir)
+    : undefined;
   const bench =
     opts.mode === "bench"
       ? runBench(
@@ -705,10 +768,15 @@ if (!antiGaming.ok) {
           opts.baselinePath
         )
       : null;
+  const offline = offlineResult.offline;
+  const arena = arenaResult?.arena ?? null;
   const ok =
     offline.ok &&
     arena?.ok !== false &&
-    (bench === null || bench.speed.status === "measured");
+    (bench === null || bench.speed.status === "measured") &&
+    (differential === undefined || differential.ok) &&
+    (boundaries === undefined || boundaries.ok) &&
+    (realize === undefined || realize.ok);
   await emit(
     {
       ...head,
@@ -716,6 +784,9 @@ if (!antiGaming.ok) {
       offline,
       arena,
       bench,
+      ...(differential === undefined ? {} : { differential }),
+      ...(boundaries === undefined ? {} : { boundaries }),
+      ...(realize === undefined ? {} : { realize }),
       verdict: ok ? "pass" : "fail",
     },
     ok

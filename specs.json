@@ -18,7 +18,11 @@
   },
   "mbt": {
     "packages/core/test/verifier/kcheck-gate-mbt.test.ts": {
-      "covers": ["packages/core/scripts/kcheck-optimize-gate/arena.ts"],
+      "covers": [
+        "packages/core/scripts/kcheck-optimize-gate/arena.ts",
+        "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/arena.ts",
@@ -29,6 +33,91 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/arena.ts",
           "find": "return loadIndex(input);",
           "replace": "return Result.succeed([]);"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "if (reference.error !== undefined || reference.signal !== null)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "if (candidateVerdict !== referenceVerdict)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "if (candidateSummary.axioms !== referenceSummary.axioms)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "if (!isDeepStrictEqual(candidateSummary, referenceSummary))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "if (candPolicy === undefined || candPolicy !== refPolicy)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "input.cases.length > 0 &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "if (referenceExit !== 0 && referenceExit !== 1 && referenceExit !== 3)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "missing.length === 0 && unclassified.length === 0",
+          "replace": "missing.length === 0"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (decoded.success.length !== 1 || decoded.success[0] === undefined)",
+          "replace": "if (decoded.success[0] === undefined)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (openClaims.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (prohibitedAxioms.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (!C.receiptDischargesAll(receipt))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "ok: NO_STD_RE.test(strippedCore),",
+          "replace": "ok: true,"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "ok: FORBID_UNSAFE_RE.test(strippedCore),",
+          "replace": "ok: true,"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "ok: bad.length === 0,",
+          "replace": "ok: true,"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (charonPath === null || aeneasPath === null || leanCount === 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "input.modules.length > 0 &&",
+          "replace": "true &&"
         }
       ]
     },
