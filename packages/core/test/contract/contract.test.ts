@@ -11,6 +11,8 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+const candidateId = S.decodeSync(C.CandidateId);
+
 const flipFirstHex = (tag: string): string => {
   const prefix = "hmac-sha256:";
   const body = Str.slice(prefix.length)(tag);
@@ -97,6 +99,7 @@ const verifyBoth = (receipt: unknown, secret: string | Uint8Array) => {
 describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
   it.effect("accepts exactly the legal seam-run traces as trajectory/1", () =>
     Effect.gen(function* () {
+      let completed = 0;
       const reached = new Set<string>();
       const verdict = yield* checkTape({
         seed: 0x7a_ce01,
@@ -107,12 +110,12 @@ describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
           const fault = (name: string, bad: boolean) => {
             if (bad) faults.add(name);
           };
-          const initial = t.int(0, 7);
+          const initial = t.int(0, 20);
           fault("no candidates", initial === 0);
           let left = initial;
           const rounds = Arr.map(Arr.take([0, 1, 2, 3], t.int(0, 4)), (i) => {
-            const before = rare() ? t.int(0, 7) : left;
-            const next = Math.max(1, left - t.int(1, 3));
+            const before = rare() ? t.int(0, 21) : left;
+            const next = rare() ? 1 : t.int(1, Math.max(1, left - 1));
             const after = rare() ? left * t.int(0, 1) : next;
             const round = rare() ? i + 2 : i + 1;
             fault("round order", round !== i + 1);
@@ -134,7 +137,8 @@ describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
           const outcome =
             t.pick([ends, "rejected", "sealed", "exhausted"]) ?? ends;
           const sealed = (outcome === "sealed") !== rare();
-          fault(`${outcome} early`, outcome !== "rejected" && outcome !== ends);
+          const early = left === 2 ? "sealed with 2 left" : `${outcome} early`;
+          fault(early, outcome !== "rejected" && outcome !== ends);
           fault(
             sealed ? "stray hash" : "missing hash",
             sealed !== (outcome === "sealed")
@@ -150,6 +154,7 @@ describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
           if (faults.size === 0) {
             reached.add(`legal ${outcome}`);
             reached.add(`legal in ${rounds.length}`);
+            reached.add(`legal from ${initial}`);
           } else if (faults.size === 1) for (const f of faults) reached.add(f);
           const date = `${year}-${Str.padStart(2, "0")(String(month))}-${day}`;
           const record = JSON.stringify({
@@ -166,33 +171,22 @@ describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
             tcbLoc: 640,
             recordedAtIso: `${date}T05:00:00${zone}`,
           });
-          return { record, legal: faults.size === 0, total: t.int(1, 20) };
+          return { record, legal: faults.size === 0 };
         },
-        prop: ({ record, legal, total }) =>
+        prop: ({ record, legal }) =>
           Effect.sync(() => {
             const codec = S.fromJsonString(C.CegisTrajectoryRecord);
             const decoded = S.decodeResult(codec)(record);
             assert.strictEqual(Result.isSuccess(decoded), legal);
-            for (const [mutantsKilled, possible] of [
-              [0, true],
-              [total, true],
-              [total + 1, false],
-            ] as const) {
-              const report = {
-                candidateId: "c",
-                preAndPostSat: true,
-                preAndNotPostSat: true,
-                mutantsTotal: total,
-                mutantsKilled,
-              };
-              assert.strictEqual(S.is(C.VacuityReport)(report), possible);
-            }
+            completed += 1;
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(completed, 2000);
       assert.sameMembers(
         [...reached],
         [
+          ...Arr.makeBy(20, (i) => `legal from ${i + 1}`),
           "legal sealed",
           "legal exhausted",
           "legal rejected",
@@ -207,6 +201,7 @@ describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
           "not narrowed",
           "regrown",
           "sealed early",
+          "sealed with 2 left",
           "exhausted early",
           "stray hash",
           "missing hash",
@@ -214,6 +209,85 @@ describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
           "not UTC",
         ]
       );
+    })
+  );
+
+  it.effect("keeps every original trajectory and vacuity example", () =>
+    Effect.gen(function* () {
+      const pending = new Set(
+        Arr.flatMap(Arr.range(2, 20), (initial) =>
+          Arr.map(Arr.range(1, 20), (total) => ({ initial, total }))
+        )
+      );
+      let completed = 0;
+      const verdict = yield* checkTape({
+        seed: 0x7a_ce02,
+        runs: pending.size,
+        gen: (t) => ({ drawn: t.pick([...pending]), killed: t.int(0, 10) }),
+        prop: ({ drawn, killed }) =>
+          Effect.sync(() => {
+            assert.isDefined(drawn);
+            const { initial, total } = drawn;
+            const clampedKilled = Math.min(killed, total);
+            const vac = {
+              candidateId: candidateId(`c${String(initial)}`),
+              preAndPostSat: true,
+              preAndNotPostSat: true,
+              mutantsTotal: total,
+              mutantsKilled: clampedKilled,
+            };
+            assert.isTrue(S.is(C.VacuityReport)(vac));
+            assert.isFalse(
+              S.is(C.VacuityReport)({ ...vac, mutantsKilled: total + 1 })
+            );
+            const tr = JSON.stringify({
+              schemaVersion: "trajectory/1",
+              trajectoryId: `t${String(initial)}`,
+              runId: "r1",
+              moduleName: "A",
+              promptHash: "h",
+              initialCandidates: initial,
+              rounds: [
+                {
+                  round: 1,
+                  probeId: "p1",
+                  chosenOutcomeJson: "0",
+                  candidatesBefore: initial,
+                  candidatesAfter: 1,
+                  compilerDiagnostics: [],
+                },
+              ],
+              outcome: "sealed",
+              sealedSpecHash: "s1",
+              vacuousFiltered: 0,
+              tcbLoc: 640,
+              recordedAtIso: "2026-12-10T05:00:00Z",
+            });
+            const decodeTr = (raw: string) =>
+              Result.isSuccess(
+                S.decodeResult(S.fromJsonString(C.CegisTrajectoryRecord))(raw)
+              );
+            assert.isTrue(decodeTr(tr));
+            assert.isFalse(
+              decodeTr(
+                Str.replace("2026-12-10T05:00:00Z", "2026-02-30T00:00:00Z")(tr)
+              )
+            );
+            assert.isFalse(decodeTr(Str.replace('"s1"', "null")(tr)));
+            assert.isFalse(
+              decodeTr(
+                Str.replace('"candidatesAfter":1', '"candidatesAfter":2')(tr)
+              )
+            );
+            for (const mutantsKilled of Arr.range(0, total))
+              assert.isTrue(S.is(C.VacuityReport)({ ...vac, mutantsKilled }));
+            pending.delete(drawn);
+            completed += 1;
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(completed, 380);
+      assert.strictEqual(pending.size, 0);
     })
   );
 });

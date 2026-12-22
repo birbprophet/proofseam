@@ -185,9 +185,12 @@ const SHAPES = new Map(
 const OPS = Str.split(" ")(
   "abs neg tr isqrt nsq sphsq sph box plane un in sub sun"
 );
-const TRAILING = Arr.flatMap(OPS, (op) =>
-  Arr.map(["0", "trailing"], (token) => `${SHAPES.get(op) ?? op} ${token}`)
-);
+const TRAILING = [
+  "abs -5 trailing",
+  ...Arr.flatMap(OPS, (op) =>
+    Arr.map(["0", "trailing"], (token) => `${SHAPES.get(op) ?? op} ${token}`)
+  ),
+];
 
 describe("SDF Rust-Lean mechanical differential MBT", () => {
   it("matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors", () => {
@@ -233,6 +236,7 @@ describe("SDF Rust-Lean mechanical differential MBT", () => {
   it.live("refuses a trailing token after every sdf_eval operation", () =>
     Effect.gen(function* () {
       const pending = new Set(TRAILING);
+      let completed = 0;
       expect(SHAPES.size).toBe(OPS.length);
       const verdict = yield* checkTape({
         seed: 0x5d_f001,
@@ -260,10 +264,12 @@ describe("SDF Rust-Lean mechanical differential MBT", () => {
               "",
             ]);
             pending.delete(line);
+            completed += 1;
           }),
       });
       expect(verdict._tag, JSON.stringify(verdict)).toBe("Passed");
       expect([...pending]).toStrictEqual([]);
+      expect(completed).toBe(27);
     })
   );
 });
