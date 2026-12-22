@@ -867,7 +867,7 @@ impl Family<'_> {
             require(!own.has(Traits::K), Reason::IncorrectNestedKLikeFlag)?;
             require(
                 own.has(Traits::LARGE) || !traits.has(Traits::LARGE),
-                Reason::LargeEliminationOverASmallEliminatingContainer,
+                Reason::IncorrectNestedLargeEliminationFlag,
             )?;
             require(
                 !(traits.has(Traits::IMPREDICATIVE) && own.has(Traits::PROJECTIONS)),

@@ -80,7 +80,7 @@ reasons! {
     IncorrectLargeEliminationFlag = "incorrect large-elimination flag",
     InconsistentMutualFlags = "inconsistent mutual flags",
     IncorrectNestedKLikeFlag = "incorrect nested K-like flag",
-    LargeEliminationOverASmallEliminatingContainer = "large elimination over a small-eliminating container",
+    IncorrectNestedLargeEliminationFlag = "incorrect nested large-elimination flag",
     IncorrectNestedProjectionsFlag = "incorrect nested projections flag",
     IncorrectNestedImpredicativityFlag = "incorrect nested impredicativity flag",
     InvalidPrimitiveConstructors = "invalid primitive constructors",

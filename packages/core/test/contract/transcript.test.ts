@@ -3,8 +3,10 @@ import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
+import * as Str from "effect/String";
 
 const h = C.sha256Digest;
 
@@ -25,6 +27,7 @@ describe("WitnessTranscript MBT oracle", () => {
     "enforces hash-chain integrity, source projection, and injection refusal",
     () =>
       Effect.gen(function* () {
+        let completed = 0;
         const verdict = yield* checkTape({
           seed: 0x7a1e_5ea1,
           runs: 120,
@@ -48,9 +51,29 @@ describe("WitnessTranscript MBT oracle", () => {
               mk("human-acknowledged", "unverified"),
               mk("untrusted-ai", "proven"),
             ];
-            return { claim, events, mk };
+            const samples = (): ReadonlyArray<
+              ReadonlyArray<C.TranscriptEvent>
+            > => {
+              const drawn = Arr.makeBy(t.int(1, 4), () =>
+                mk(
+                  t.pick(C.TranscriptEventSource.literals) ?? "untrusted-ai",
+                  t.pick(C.TranscriptClaimStatus.literals) ?? "proven",
+                  t.pick([claim, claim, "foreign"])
+                )
+              );
+              const singles = Arr.flatMap(
+                C.TranscriptEventSource.literals,
+                (source) =>
+                  Arr.flatMap(C.TranscriptClaimStatus.literals, (status) => [
+                    [mk(source, status)],
+                    [mk(source, status, "foreign")],
+                  ])
+              );
+              return [[], ...singles, events, [...events, ...drawn]];
+            };
+            return { claim, events, mk, samples };
           },
-          prop: ({ claim, events, mk }) =>
+          prop: ({ claim, events, mk, samples }) =>
             Effect.sync(() => {
               const good = C.sealWitnessTranscript({
                 claimHash: claim,
@@ -117,15 +140,103 @@ describe("WitnessTranscript MBT oracle", () => {
                     C.decodeWitnessTranscript({ ...good, extra: 1 })
                   ) &&
                   !S.is(C.TranscriptVerdict)({
+                    status: "proven",
+                    validPrefix: 1,
+                    refusals: [{ check: "non-empty", reason: "no" }],
+                    accepted: true,
+                  }) &&
+                  !S.is(C.TranscriptVerdict)({
                     status: "unverified",
                     validPrefix: 1,
                     refusals: [],
                     accepted: true,
                   })
               );
+              const seal = (es: ReadonlyArray<C.TranscriptEvent>) =>
+                C.sealWitnessTranscript({ claimHash: claim, events: es });
+              const noise = mk("untrusted-ai", "proven");
+              for (const sample of samples()) {
+                const v = C.verifyWitnessTranscript(seal(sample));
+                const of = (source: C.TranscriptEventSource) =>
+                  Arr.filter(sample, (e) => e.source === source);
+                const status =
+                  Arr.filter(
+                    of("kernel-verified"),
+                    (e) => e.claimHash === claim
+                  ).at(-1)?.status ?? "unverified";
+                assert.deepStrictEqual(
+                  [v.status, v.accepted, v.validPrefix],
+                  [status, status === "proven", sample.length]
+                );
+                const strip = ({
+                  source: _source,
+                  status: _status,
+                  ...rest
+                }: C.TranscriptEvent) => rest;
+                const noisy = [
+                  noise,
+                  ...Arr.flatMap(sample, (e) => [e, noise]),
+                ];
+                for (const seen of [sample, noisy]) {
+                  assert.strictEqual(C.projectStatus(seen, claim), status);
+                  assert.deepStrictEqual(
+                    C.stripUntrusted(seen),
+                    Arr.filter(sample, (e) => e.source !== "untrusted-ai")
+                  );
+                  assert.deepStrictEqual(
+                    C.acknowledgedWitnesses(seen),
+                    Arr.map(of("human-acknowledged"), strip)
+                  );
+                }
+              }
+              const wrong = h("wrong");
+              for (const [index, event] of events.entries()) {
+                const spliced = C.sealWitnessTranscript({
+                  claimHash: claim,
+                  events: events.slice(index),
+                  genesis: wrong,
+                });
+                const frames = Arr.makeBy(event.input.length + 1, (i) =>
+                  C.lengthFrame(
+                    Str.slice(0, i)(event.input),
+                    Str.slice(i)(event.input)
+                  )
+                );
+                assert.lengthOf(Arr.dedupe(frames), frames.length);
+                for (const [check, patch] of [
+                  ...Arr.map(
+                    Rec.toEntries(event),
+                    ([k, x]) =>
+                      [
+                        "payload-integrity",
+                        { event: { ...event, [k]: `${x}-` } },
+                      ] as const
+                  ),
+                  ["entry-integrity", { entryHash: wrong }],
+                  [
+                    index === 0 ? "genesis-link" : "chain-continuity",
+                    { prevHash: wrong },
+                  ],
+                  [
+                    index === 0 ? "genesis-link" : "chain-continuity",
+                    spliced.entries[0],
+                  ],
+                ] as const) {
+                  const bad = at(good, index, (e) => ({ ...e, ...patch }));
+                  assert.include(checks(bad), check);
+                  const { status: trusted, validPrefix } =
+                    C.verifyWitnessTranscript(bad);
+                  assert.deepStrictEqual(
+                    [trusted, validPrefix],
+                    ["unverified", index]
+                  );
+                }
+              }
+              completed += 1;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(completed, 120);
       })
   );
 });

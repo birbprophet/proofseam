@@ -130,10 +130,6 @@ pub fn parse_json<'a>(
         pos: 0,
         buffers,
     };
-    if let Some(value) = parser.parse_app() {
-        return Ok(value);
-    }
-    parser.pos = 0;
     let value = parser.parse_value(0)?;
     parser.skip_ws();
     if parser.pos != parser.input.len() {
@@ -159,6 +155,22 @@ const fn eight_digits(ones: u64) -> u64 {
     let pairs = ones.wrapping_mul(10).wrapping_add(ones >> 8) & 0x00ff_00ff_00ff_00ff;
     let quads = pairs.wrapping_mul(100).wrapping_add(pairs >> 16) & 0x0000_ffff_0000_ffff;
     quads.wrapping_mul(10_000).wrapping_add(quads >> 32) & 0xffff_ffff
+}
+
+pub struct Cursor<'a>(pub &'a [u8]);
+
+impl Cursor<'_> {
+    pub fn skip<const N: usize>(&mut self, expected: &[u8; N]) -> Option<()> {
+        let (found, rest) = self.0.split_first_chunk()?;
+        (found == expected).then(|| self.0 = rest)
+    }
+
+    pub fn index_after<const N: usize>(&mut self, prefix: &[u8; N]) -> Option<usize> {
+        self.skip(prefix)?;
+        let (value, end) = Parser::short_uint(self.0, 0)?;
+        self.0 = self.0.get(end..)?;
+        usize::try_from(value).ok()
+    }
 }
 
 struct Parser<'a, 'b> {
@@ -189,8 +201,7 @@ impl<'a> Parser<'a, '_> {
         self.next_byte()
     }
 
-    fn word_at(&self, pos: usize) -> Option<u64> {
-        let bytes = self.input.as_bytes();
+    fn word_at(bytes: &[u8], pos: usize) -> Option<u64> {
         let rest = bytes.get(pos..)?;
         if let Some(word) = rest.first_chunk() {
             return Some(u64::from_le_bytes(*word));
@@ -200,7 +211,7 @@ impl<'a> Parser<'a, '_> {
     }
 
     fn skip_plain(&mut self) {
-        while let Some(word) = self.word_at(self.pos) {
+        while let Some(word) = Self::word_at(self.input.as_bytes(), self.pos) {
             let plain = plain_bytes(word);
             self.pos = self.pos.wrapping_add(plain);
             if plain < 8 {
@@ -236,52 +247,32 @@ impl<'a> Parser<'a, '_> {
         Ok(key)
     }
 
-    fn parse_short_uint(&mut self) -> Option<u64> {
-        let digits = self.word_at(self.pos)? ^ (ONES * 0x30);
+    fn short_uint(bytes: &[u8], pos: usize) -> Option<(u64, usize)> {
+        let digits = Self::word_at(bytes, pos)? ^ (ONES * 0x30);
         let marks = (digits.wrapping_add(ONES * 0x76) | digits) & HIGH_BITS;
         let count = leading_bytes(marks);
         if count == 0 || digits.trailing_zeros() >= 8 && count != 1 {
             return None;
         }
-        let mut end = self.pos.wrapping_add(count);
+        let mut end = pos.wrapping_add(count);
         let unused = (marks.trailing_zeros() & !7).wrapping_neg();
         let mut value = eight_digits(digits.wrapping_shl(unused));
         if marks == 0 {
-            while let Some(b @ b'0'..=b'9') = self.input.as_bytes().get(end) {
+            while let Some(b @ b'0'..=b'9') = bytes.get(end) {
                 value = value.checked_mul(10)?.checked_add(u64::from(b & 0xf))?;
                 end = end.wrapping_add(1);
             }
         }
+        Some((value, end))
+    }
+
+    fn parse_short_uint(&mut self) -> Option<u64> {
+        let (value, end) = Self::short_uint(self.input.as_bytes(), self.pos)?;
         if !matches!(self.input.as_bytes().get(end), Some(b',' | b'}' | b']')) {
             return None;
         }
         self.pos = end;
         Some(value)
-    }
-
-    fn parse_uint_after<const N: usize>(&mut self, prefix: &[u8; N]) -> Option<u64> {
-        let rest = self.input.as_bytes().get(self.pos..)?;
-        if rest.first_chunk() != Some(prefix) {
-            return None;
-        }
-        self.pos = self.pos.wrapping_add(N);
-        self.parse_short_uint()
-    }
-
-    fn parse_app(&mut self) -> Option<JsonValue<'a>> {
-        let arg = self.parse_uint_after(b"{\"app\":{\"arg\":")?;
-        let function = self.parse_uint_after(b",\"fn\":")?;
-        let id = self.parse_uint_after(b"},\"ie\":")?;
-        if self.input.as_bytes().get(self.pos..)? != b"}" {
-            return None;
-        }
-        let mut app = std::mem::take(&mut self.buffers.inner);
-        app.0.push((Cow::Borrowed("arg"), JsonValue::UInt(arg)));
-        app.0.push((Cow::Borrowed("fn"), JsonValue::UInt(function)));
-        let mut line = std::mem::take(&mut self.buffers.outer);
-        line.0.push((Cow::Borrowed("app"), JsonValue::Object(app)));
-        line.0.push((Cow::Borrowed("ie"), JsonValue::UInt(id)));
-        Some(JsonValue::Object(line))
     }
 
     fn expect_bytes(&mut self, expected: &[u8]) -> Result<(), JsonError> {
@@ -527,4 +518,4 @@ impl<'a> Parser<'a, '_> {
 }
 
 #[cfg(test)]
-mod model;
+pub mod model;

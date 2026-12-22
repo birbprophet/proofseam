@@ -204,7 +204,7 @@ impl Model<'_> {
     }
 }
 
-fn model(line: &str) -> Parsed<JsonValue<'static>> {
+pub fn model(line: &str) -> Parsed<JsonValue<'static>> {
     let mut model = Model(line.as_bytes());
     let value = model.value(0)?;
     match model.token() {
@@ -213,10 +213,10 @@ fn model(line: &str) -> Parsed<JsonValue<'static>> {
     }
 }
 
-struct Generator(u64);
+pub struct Generator(pub u64);
 
 impl Generator {
-    fn below(&mut self, bound: usize) -> usize {
+    pub fn below(&mut self, bound: usize) -> usize {
         self.0 = self
             .0
             .wrapping_mul(6_364_136_223_846_793_005)
@@ -227,7 +227,7 @@ impl Generator {
             .unwrap_or(0)
     }
 
-    fn pick(&mut self, items: &'static str) -> &'static str {
+    pub fn pick(&mut self, items: &'static str) -> &'static str {
         let count = items.split('|').count();
         let item = items.split('|').nth(self.below(count));
         item.unwrap_or_default().trim_end_matches('\n')
@@ -260,7 +260,7 @@ impl Generator {
     }
 
     fn line(&mut self) -> String {
-        let mut line = match self.below(8) {
+        let line = match self.below(8) {
             0 => {
                 let nesting = self.below(4).saturating_add(62);
                 let object = self.below(2) == 0;
@@ -274,6 +274,10 @@ impl Generator {
             }
             _ => self.value(3),
         };
+        self.mutate(line)
+    }
+
+    pub fn mutate(&mut self, mut line: String) -> String {
         for _ in 0..self.below(3) {
             let at = line.floor_char_boundary(self.below(line.len().saturating_add(1)));
             match self.below(4) {
