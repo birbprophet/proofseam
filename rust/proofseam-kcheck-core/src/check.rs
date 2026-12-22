@@ -646,14 +646,7 @@ impl<'a> TypeChecker<'a> {
         let Some(Declaration::Inductive { header, .. }) = self.decl(type_name) else {
             return Ok(());
         };
-        let mut sort = header.ty;
-        while let Some(Expr::Forall { body: next, .. } | Expr::MData { expr: next }) =
-            self.exprs.get(sort)
-        {
-            sort = next;
-        }
-        if matches!(self.exprs.get(sort), Some(Expr::Sort(level)) if self.levels.is_nonzero(level))
-        {
+        if self.result_is_nonzero(header.ty) {
             return Ok(());
         }
         let struct_ty = self.infer_only(struct_expr)?;
@@ -662,6 +655,15 @@ impl<'a> TypeChecker<'a> {
             self.projection_type(type_name, idx, struct_expr, struct_ty, true)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn result_is_nonzero(&self, mut sort: ExprId) -> bool {
+        while let Some(Expr::Forall { body: next, .. } | Expr::MData { expr: next }) =
+            self.exprs.get(sort)
+        {
+            sort = next;
+        }
+        matches!(self.exprs.get(sort), Some(Expr::Sort(level)) if self.levels.is_nonzero(level))
     }
 
     fn projection_type(

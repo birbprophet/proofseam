@@ -431,6 +431,12 @@ impl TypeChecker<'_> {
         {
             return Ok(Some(rule));
         }
+        if self.env.is_v320()
+            && let [rule] = rules
+            && self.expand_structure(major, rule, fields, true)?
+        {
+            return Ok(Some(rule));
+        }
         let mut value = self.whnf(major)?;
         match self.exprs.get(value) {
             Some(Expr::Lit(Literal::Nat(lit))) => {
@@ -471,7 +477,9 @@ impl TypeChecker<'_> {
         let [rule] = rules else {
             return Ok(None);
         };
-        Ok(self.expand_structure(value, rule, fields)?.then_some(rule))
+        Ok(self
+            .expand_structure(value, rule, fields, false)?
+            .then_some(rule))
     }
 
     fn nullary_major(&mut self, major: ExprId, rule: &RecursorRule) -> Result<bool, KernelError> {
@@ -511,11 +519,12 @@ impl TypeChecker<'_> {
         value: ExprId,
         rule: &RecursorRule,
         fields: &mut Vec<ExprId>,
+        proof: bool,
     ) -> Result<bool, KernelError> {
         let Some(Declaration::Constructor { induct, .. }) = self.env.get(&rule.ctor) else {
             return Ok(false);
         };
-        if !self.is_structure_like(induct) {
+        if !self.is_structure_like(induct) || (proof && self.never_prop(induct)) {
             return Ok(false);
         }
         let ty = self.infer_only(value)?;
@@ -524,7 +533,7 @@ impl TypeChecker<'_> {
         let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
             return Ok(false);
         };
-        if !self.is_name(name, induct) || self.is_prop(ty)? {
+        if !self.is_name(name, induct) || self.is_prop(ty)? != proof {
             return Ok(false);
         }
         for idx in 0..rule.nfields {
@@ -535,6 +544,12 @@ impl TypeChecker<'_> {
             );
         }
         Ok(true)
+    }
+
+    fn never_prop(&self, induct: &str) -> bool {
+        self.env
+            .get(induct)
+            .is_some_and(|decl| self.result_is_nonzero(decl.header().ty))
     }
 
     pub(crate) fn is_structure_like(&self, induct: &str) -> bool {
