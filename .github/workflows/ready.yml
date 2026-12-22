@@ -435,10 +435,20 @@ jobs:
           restore-keys: |
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
-      - name: Install pinned Lean toolchain
+      - name: Install pinned Lean and minimal Rust toolchains
         if: matrix.shard.lean == true || matrix.shard.id == 'formal'
+        env:
+          NEEDS_RUST: ${{ matrix.shard.id == 'lean' || matrix.shard.id == 'formal' }}
         run: |
           set -euo pipefail
+          rust_pid=""
+          if [ "$NEEDS_RUST" = "true" ]; then
+            tc="$(grep -E '^\s*channel\s*=' rust-toolchain.toml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+            rustup toolchain install "$tc" --profile minimal --no-self-update &
+            rust_pid=$!
+            echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+            echo "RUSTUP_TOOLCHAIN=$tc" >> "$GITHUB_ENV"
+          fi
           elan_home="${ELAN_HOME:-$HOME/.elan}"
           if [ ! -x "$elan_home/bin/elan" ]; then
             case "$(uname -s)-$(uname -m)" in
@@ -460,15 +470,9 @@ jobs:
             "$elan_home/bin/elan" toolchain install "$tc"
           fi
           echo "$elan_home/bin" >> "$GITHUB_PATH"
-      - name: Install minimal pinned Rust toolchain
-        if: matrix.shard.id == 'lean' || matrix.shard.id == 'formal'
-        run: |
-          set -euo pipefail
-          cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
-          tc="$(grep -E '^\s*channel\s*=' rust-toolchain.toml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
-          rustup toolchain install "$tc" --profile minimal --no-self-update
-          echo "$cargo_bin" >> "$GITHUB_PATH"
-          echo "RUSTUP_TOOLCHAIN=$tc" >> "$GITHUB_ENV"
+          if [ -n "$rust_pid" ]; then
+            wait "$rust_pid"
+          fi
       - name: Install pinned Rust toolchain and tools
         if: matrix.shard.rust == true
         run: |
