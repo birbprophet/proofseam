@@ -13,11 +13,9 @@ import {
   sep,
 } from "node:path";
 
-import {
-  NodeChildProcessSpawner,
-  NodeFileSystem,
-  NodePath,
-} from "@effect/platform-node";
+import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as A from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as E from "effect/Effect";

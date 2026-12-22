@@ -1,9 +1,9 @@
+import type { WorkerProps } from "@alchemy.run/cloudflare/Workers";
 import {
   resolveWorkerDomain,
   shouldRecreateWorkerDomainAttachment,
   type ResolvedWorkerDomain,
-  type WorkerProps,
-} from "@alchemy.run/cloudflare/Workers";
+} from "@alchemy.run/cloudflare/Workers/WorkerProvider";
 import * as rulesets from "@distilled.cloud/cloudflare/rulesets";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as Arr from "effect/Array";

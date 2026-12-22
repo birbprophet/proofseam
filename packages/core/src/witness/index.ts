@@ -1,7 +1,7 @@
 import { availableParallelism } from "node:os";
 import * as p from "node:path";
 
-import { NodeServices } from "@effect/platform-node";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as A from "effect/Array";
 import { Argument, CliError, CliOutput, Command, Flag } from "effect/cli";
 import * as Clock from "effect/Clock";

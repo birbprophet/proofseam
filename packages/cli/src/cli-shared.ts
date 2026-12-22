@@ -227,12 +227,15 @@ export const regularFile = (i: {
 };
 export const errorMessage = (c: Cause.Cause<unknown>) =>
   causeMsg(Cause.squash(c));
+const DRIVER_CACHE = V.makeLeanDriverCache();
 export const verifyModules = (i: {
   readonly config: V.Lean4VerifierConfig;
   readonly requests: ReadonlyArray<V.VerifyRequest>;
 }) =>
   E.gen(function* () {
-    const svc = yield* Layer.build(V.makeLean4VerifierLayer(i.config));
+    const svc = yield* Layer.build(
+      V.makeLean4VerifierLayer({ driverCache: DRIVER_CACHE, ...i.config })
+    );
     const backend = Ctx.get(svc, V.VerifierBackend);
     return yield* E.forEach(i.requests, (r) => backend.verifyModule(r), {
       concurrency: 1,
