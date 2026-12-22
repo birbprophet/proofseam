@@ -105,17 +105,16 @@ await writeOut(
 const brand = await Effect.runPromise(
   HtmlServer.renderToHtml(BrandView.component, {})
 );
-const brandCss = relative(
-  import.meta.dirname,
-  fileURLToPath(new URL("./src/brand.css", import.meta.url))
-);
+const local = (url: URL) => relative(import.meta.dirname, fileURLToPath(url));
+const brandCss = local(new URL("./src/brand.css", import.meta.url));
+const brandScript = local(new URL("./src/brand-client.ts", import.meta.url));
 const brandTitle = "Brand system · Proofseam";
 const brandDescription =
-  "Proofseam voice, type scale, color roles, corner geometry and motion, with contrast ratios computed from the live tokens.";
+  "Proofseam voice, type scale, color roles, corner geometry, motion and controls, with contrast ratios computed from the live tokens.";
 
 await writeOut(
   "brand.html",
-  `<!doctype html><html lang="en" class="${rootClass}"><head><meta charset="utf-8"><meta name="x-build" content="${gitSha}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${brandTitle}</title><meta name="description" content="${brandDescription}"><meta name="robots" content="index, follow"><meta name="theme-color" content="${themeColor}"><link rel="canonical" href="${SITE_URL}/brand"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="preload" href="/face2.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/face0.woff2" as="font" type="font/woff2" crossorigin><meta property="og:type" content="website"><meta property="og:site_name" content="Proofseam"><meta property="og:title" content="${brandTitle}"><meta property="og:description" content="${brandDescription}"><meta property="og:url" content="${SITE_URL}/brand"><meta property="og:image" content="${SITE_URL}/og.png"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="/${brandCss}"></head><body class="${bodyClass}">${brand.html}</body></html>`
+  `<!doctype html><html lang="en" class="${rootClass}"><head><meta charset="utf-8"><meta name="x-build" content="${gitSha}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${brandTitle}</title><meta name="description" content="${brandDescription}"><meta name="robots" content="index, follow"><meta name="theme-color" content="${themeColor}"><link rel="canonical" href="${SITE_URL}/brand"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="preload" href="/face2.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/face0.woff2" as="font" type="font/woff2" crossorigin><meta property="og:type" content="website"><meta property="og:site_name" content="Proofseam"><meta property="og:title" content="${brandTitle}"><meta property="og:description" content="${brandDescription}"><meta property="og:url" content="${SITE_URL}/brand"><meta property="og:image" content="${SITE_URL}/og.png"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="/${brandCss}"></head><body class="${bodyClass}">${brand.html}<script type="module" src="/${brandScript}"></script></body></html>`
 );
 
 await writeOut("public/llms.txt", renderLlmsTxt());

@@ -3,7 +3,16 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import { Html } from "effect/ui/html";
 
-import { copyText, field, heading, mono, press } from "./ui.ts";
+import {
+  choice as choiceButton,
+  copyText,
+  field,
+  heading,
+  mono,
+  press,
+  tab,
+  tap,
+} from "./ui.ts";
 
 export const groups = [
   ["base", "onlyif", "if"],
@@ -44,14 +53,12 @@ function compare(m: typeof Model.Type, i: number) {
   return [i > 4, [i > 4, i >= 4, i === 5][choice]];
 }
 const truth = (b: boolean) => (b ? "True" : "False");
-const tab = `${press} group relative flex items-center gap-2.5 text-body min-h-15.5 text-ink-muted aria-pressed:text-ink after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-revised after:opacity-0 after:scale-x-35 after:origin-center after:transition-compositor after:duration-state aria-pressed:after:opacity-100 aria-pressed:after:scale-x-100 max-phone:flex-col max-phone:gap-1.5 max-phone:py-2.5 max-phone:px-1.25 max-phone:text-label`;
 const tabIcon =
   "w-6 stroke-current stroke-[1.6] fill-none transition-compositor duration-state group-aria-pressed:text-revised group-aria-pressed:-translate-y-px max-phone:w-5";
-const choiceButton = `${press} min-h-11.5 border border-line-control rounded-control font-plex leading-[normal] text-ui hover:text-original hover:bg-surface-raised aria-pressed:border-revised aria-pressed:bg-revised-wash aria-pressed:text-revised max-phone:text-note max-mini:px-0.5`;
 const tableRow =
   "grid grid-cols-[1fr_1fr_1.25fr_1.25fr] items-center text-center border-b border-line font-plex leading-[normal]";
 const rowButton = `${press} ${tableRow} hover:text-original w-full relative min-h-11.25 text-ink text-ui hover:bg-surface-raised aria-pressed:bg-surface-active active:scale-[0.992] before:absolute before:left-0 before:inset-y-1.5 before:w-0.75 before:bg-original before:opacity-0 before:scale-y-35 before:origin-center before:transition-compositor before:duration-state aria-pressed:before:opacity-100 aria-pressed:before:scale-y-100 max-phone:text-note`;
-const tick = `${press} flex-1 min-w-0 h-10.5 relative text-ink-muted pb-2.5 hover:bg-surface-active hover:text-ink aria-pressed:bg-surface-active aria-pressed:text-ink before:absolute before:inset-x-0 before:h-0.75 before:bg-line before:bottom-2 before:transition-compositor before:duration-state after:absolute after:inset-x-0 after:h-0.75 after:bg-line after:bottom-0.5 after:transition-compositor after:duration-state data-[base=true]:before:bg-original data-[head=true]:after:bg-revised`;
+const tick = `${tap} flex-1 min-w-0 h-10.5 touch:h-hit relative text-ink-muted pb-2.5 hover:bg-surface-active hover:text-ink aria-pressed:bg-surface-active aria-pressed:text-ink before:absolute before:inset-x-0 before:h-0.75 before:bg-line before:bottom-2 before:transition-compositor before:duration-state after:absolute after:inset-x-0 after:h-0.75 after:bg-line after:bottom-0.5 after:transition-compositor after:duration-state data-[base=true]:before:bg-original data-[head=true]:after:bg-revised`;
 const walkButton = `${press} font-semibold min-h-11 whitespace-nowrap hover:underline hover:underline-offset-5`;
 const Lab = Html.component({
   name: "Lab",
@@ -279,7 +286,9 @@ const Lab = Html.component({
                         .children(String(y))
                     ),
                   h.input
-                    .class(`${field} mt-2 w-full accent-revised h-7`)
+                    .class(
+                      `${field} relative -mb-2 h-hit w-full accent-revised touch:mb-0`
+                    )
                     .attr("type", "range")
                     .attr("min", "0")
                     .attr("max", "12")

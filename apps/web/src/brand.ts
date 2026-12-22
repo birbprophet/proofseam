@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
 
 import { groups, labels } from "./lab.ts";
 import records from "./records.json" with { type: "json" };
@@ -14,7 +15,30 @@ import {
   ratio,
   token,
 } from "./theme.ts";
-import { copyText, heading, link, mono, navLink, press, rail } from "./ui.ts";
+import {
+  badge,
+  button,
+  choice,
+  copyDone,
+  copyIdle,
+  copyText,
+  dialog,
+  dialogBar,
+  dialogText,
+  disclosure,
+  entry,
+  focusProxy,
+  heading,
+  linkRow,
+  mono,
+  navLink,
+  primary,
+  rail,
+  secondary,
+  summary,
+  swap,
+  tab,
+} from "./ui.ts";
 
 const decodeVerdict = Schema.decodeSync(
   Schema.fromJsonString(Schema.Struct({ verdict: Schema.String }))
@@ -114,8 +138,10 @@ const section = `${rail} px-gutter pt-28 max-phone:pt-20`;
 const meta = `${mono} text-note text-ink-muted`;
 const flank = "grid gap-0.75 font-plex";
 const motionRow = `${block} grid grid-cols-[13rem_5rem_1fr] items-center gap-x-12 gap-y-5 border-t border-line py-8 max-wide:grid-cols-[1fr_4rem]`;
-const toggle =
-  "group relative block cursor-pointer touch-manipulation rounded-control has-focus-visible:outline-2 has-focus-visible:outline-offset-4 has-focus-visible:outline-focus";
+const toggle = `group relative block cursor-pointer touch-manipulation rounded-control ${focusProxy}`;
+const COMMAND = "proofseam witness base.lean head.lean --gate";
+const controlRow = `${block} grid grid-cols-[13rem_1fr] gap-x-12 gap-y-5 border-t border-line py-8 max-wide:grid-cols-1`;
+const cluster = "flex min-w-0 flex-wrap items-center gap-x-5 gap-y-4";
 
 const Brand = Html.component({
   name: "Brand",
@@ -170,6 +196,20 @@ const Brand = Html.component({
             .attr("vector-effect", "non-scaling-stroke")
         ),
     ];
+    const control = (
+      name: string,
+      use: string,
+      ...specimen: View.Input<never>[]
+    ) =>
+      h.div
+        .class(controlRow)
+        .children(
+          h.div.children(
+            h.h3.class("text-subhead tracking-label").children(name),
+            h.p.class(`${copyText} mt-1 text-label`).children(use)
+          ),
+          h.div.class(cluster).children(...specimen)
+        );
     return h.div.children(
       h.header
         .class(
@@ -219,7 +259,7 @@ const Brand = Html.component({
                   "col-start-2 mt-5 max-w-[34ch] pl-seam text-lead leading-[1.4] text-pretty max-wide:col-start-1 max-wide:max-w-[36ch] max-wide:pl-0"
                 )
                 .children(
-                  "The Proofseam brand system: words, type, color, shape and motion. Every contrast ratio below is computed from the tokens at build time."
+                  "The Proofseam brand system: words, type, color, shape, motion and controls. Every contrast ratio below is computed from the tokens at build time."
                 )
             ),
           h.div
@@ -606,9 +646,7 @@ const Brand = Html.component({
                             .children("head weaker than base")
                         ),
                       h.a
-                        .class(
-                          `${press} flex h-12 items-center justify-center rounded-control bg-surface-inverse font-semibold text-ink-inverse`
-                        )
+                        .class(`${primary} h-12 w-full`)
                         .attr("data-radius", "control")
                         .attr("href", "/#check")
                         .children("Replay this verdict")
@@ -636,9 +674,7 @@ const Brand = Html.component({
                     .children(
                       h.button
                         .attr("type", "button")
-                        .class(
-                          `${press} h-12 rounded-control border border-line-control px-6`
-                        )
+                        .class(`${secondary} h-12 px-6`)
                         .children("Press and hold")
                     )
                 ),
@@ -654,7 +690,7 @@ const Brand = Html.component({
                     .class("max-wide:col-span-2")
                     .children(
                       h.label
-                        .class(`${toggle} w-fit py-3`)
+                        .class(`${toggle} w-fit min-h-hit py-3`)
                         .children(
                           h.input
                             .class("peer sr-only")
@@ -700,19 +736,218 @@ const Brand = Html.component({
                         )
                     )
                 )
+            ),
+          h.section
+            .class(
+              `${section} has-[#targets:checked]:[&_.hit]:after:outline has-[#targets:checked]:[&_.hit]:after:outline-dashed has-[#targets:checked]:[&_.hit]:after:outline-original`
             )
+            .children(
+              opening(
+                "Controls hold their place.",
+                `Every control answers a touch across at least ${token("spacing-hit")} each way, even when it is drawn smaller. Copying, selecting and focusing never move what sits next to them.`
+              ),
+              h.div
+                .class(`${block} border-t border-line py-4`)
+                .children(
+                  h.label
+                    .class(
+                      `${toggle} flex w-fit min-h-hit items-center gap-3 text-ui`
+                    )
+                    .children(
+                      h.input
+                        .attr("id", "targets")
+                        .class("size-4.5 accent-original outline-none")
+                        .attr("type", "checkbox"),
+                      "Outline the touch areas"
+                    )
+                ),
+              control(
+                "Button",
+                "One primary action to a view",
+                h.a
+                  .class(`${primary} h-12 px-6`)
+                  .attr("href", "/#check")
+                  .children("Replay this verdict"),
+                h.button
+                  .attr("type", "button")
+                  .class(`${secondary} h-10 px-4 text-ui`)
+                  .children("Download recording"),
+                h.button
+                  .attr("type", "button")
+                  .class(`${button} text-ui`)
+                  .children("Clear"),
+                h.button
+                  .attr("type", "button")
+                  .class(`${secondary} h-10 px-4 text-ui`)
+                  .attr("disabled", "")
+                  .children("Unavailable")
+              ),
+              control(
+                "Copy",
+                "The longest label sets the width",
+                h.button
+                  .attr("id", "copy")
+                  .attr("type", "button")
+                  .class(`${primary} group h-12 px-6 data-copied:bg-pass`)
+                  .children(
+                    h.span
+                      .class(swap)
+                      .children(
+                        h.span.class(copyIdle).children("Copy command"),
+                        h.span
+                          .class(copyDone)
+                          .attr("aria-hidden", "true")
+                          .children("Copied")
+                      )
+                  ),
+                h.code
+                  .class(`${mono} min-w-0 text-label wrap-anywhere`)
+                  .children(COMMAND),
+                h.p
+                  .attr("id", "copy-status")
+                  .class("sr-only")
+                  .attr("role", "status")
+              ),
+              control(
+                "Tab",
+                "Arrow keys move the selection",
+                h.div
+                  .attr("id", "tabs")
+                  .attr("data-select", "")
+                  .attr("role", "group")
+                  .attr("aria-label", "Example")
+                  .class("flex gap-9 border-b border-line max-phone:gap-4")
+                  .children(
+                    ...Arr.map(
+                      ["Implication", "Bounds", "Progress"],
+                      (label, i) =>
+                        h.button
+                          .attr("type", "button")
+                          .class(tab)
+                          .attr("aria-pressed", i === 0 ? "true" : "false")
+                          .children(label)
+                    )
+                  )
+              ),
+              control(
+                "Choice",
+                "Orange marks the revision in play",
+                h.div
+                  .attr("data-select", "")
+                  .attr("role", "group")
+                  .attr("aria-label", "Head statement")
+                  .class("grid w-full max-w-120 grid-cols-3 gap-2")
+                  .children(
+                    ...Arr.map(groups[0], (key, i) =>
+                      h.button
+                        .attr("type", "button")
+                        .class(choice)
+                        .attr("aria-pressed", i === 1 ? "true" : "false")
+                        .children(labels[key])
+                    )
+                  )
+              ),
+              control(
+                "Field",
+                "The hint keeps its line when it changes",
+                h.div
+                  .class("w-full max-w-120")
+                  .children(
+                    h.label
+                      .class("mb-2 block text-ui")
+                      .attr("for", "command")
+                      .children("Replay command"),
+                    h.input
+                      .attr("id", "command")
+                      .class(
+                        `${entry} peer block w-full rounded-control border border-line-control bg-surface-sunken px-3 font-plex user-invalid:border-revised`
+                      )
+                      .attr("type", "text")
+                      .attr("pattern", "run|json|help")
+                      .attr("placeholder", "run")
+                      .attr("autocomplete", "off")
+                      .attr("autocapitalize", "off")
+                      .attr("spellcheck", "false")
+                      .attr("aria-describedby", "command-hint"),
+                    h.p
+                      .attr("id", "command-hint")
+                      .class(
+                        `${swap} mt-2 text-label text-ink-muted peer-user-invalid:text-revised peer-user-invalid:*:first:invisible peer-user-invalid:*:last:visible`
+                      )
+                      .children(
+                        h.span.children("Type run, json or help."),
+                        h.span
+                          .class("invisible")
+                          .children("Unknown command. Type run, json or help.")
+                      )
+                  )
+              ),
+              control(
+                "Badge",
+                "Verdicts as the CLI prints them",
+                h.span
+                  .class(`${badge} text-revised`)
+                  .children("SILENT_WEAKENING · exit 2"),
+                h.span
+                  .class(`${badge} text-pass`)
+                  .children("REFACTOR_ONLY · exit 0")
+              ),
+              control(
+                "Disclosure",
+                "Opens below its own line",
+                h.details
+                  .class(`${disclosure} w-full max-w-120`)
+                  .children(
+                    h.summary.class(`${summary} text-body`).children("Limits"),
+                    h.p
+                      .class(`${copyText} pb-5 text-ui`)
+                      .children(
+                        "One kernel replay does not satisfy a policy that asks for several kernels."
+                      )
+                  )
+              ),
+              control(
+                "Dialog",
+                "Escape or a click outside closes it",
+                h.button
+                  .attr("type", "button")
+                  .class(`${secondary} h-12 px-6`)
+                  .attr("command", "show-modal")
+                  .attr("commandfor", "copy-dialog")
+                  .attr("aria-haspopup", "dialog")
+                  .children("Copy by hand")
+              )
+            )
+        ),
+      h.dialog
+        .attr("id", "copy-dialog")
+        .class(dialog)
+        .attr("aria-labelledby", "dialog-title")
+        .attr("closedby", "any")
+        .children(
+          h.form
+            .attr("method", "dialog")
+            .class(dialogBar)
+            .children(
+              h.h2
+                .attr("id", "dialog-title")
+                .children("Select and copy the command"),
+              h.button.class(button).children("Close")
+            ),
+          h.textarea
+            .class(dialogText)
+            .attr("aria-labelledby", "dialog-title")
+            .attr("readonly", "")
+            .value(COMMAND)
         ),
       h.footer
         .class(
-          `${rail} flex flex-wrap items-center justify-between gap-x-5.5 gap-y-3 px-gutter py-6 text-label text-ink-muted`
+          `${rail} flex flex-wrap items-center justify-between gap-x-5.5 gap-y-3 touch:gap-y-5.5 px-gutter py-6 text-label text-ink-muted`
         )
         .children(
-          h.a
-            .class(`${link} inline-flex min-h-6 items-center`)
-            .attr("href", "/")
-            .children("← Interactive demo"),
+          h.a.class(navLink).attr("href", "/").children("← Interactive demo"),
           h.nav
-            .class("flex flex-wrap gap-x-4.5 gap-y-2.5")
+            .class(linkRow)
             .attr("aria-label", "Footer")
             .children(
               ...Arr.map(
@@ -722,10 +957,7 @@ const Brand = Html.component({
                   ["/contact", "Contact"],
                 ] as const,
                 ([href, label]) =>
-                  h.a
-                    .class(`${navLink} inline-flex items-center`)
-                    .attr("href", href)
-                    .children(label)
+                  h.a.class(navLink).attr("href", href).children(label)
               )
             )
         )

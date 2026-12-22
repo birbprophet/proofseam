@@ -5,18 +5,26 @@ import { Html } from "effect/ui/html";
 import {
   button,
   centerX,
+  copyDone,
+  copyIdle,
   copyText,
+  dialog,
+  dialogBar,
+  dialogText,
   disclosure,
-  field,
+  entry,
   focusRing,
   heading,
   link,
+  linkRow,
   mono,
   navLink,
   overlay,
-  press,
+  placedLink,
+  primary,
   rail,
   summary,
+  swap,
   terminal,
   toolbar,
 } from "./ui.ts";
@@ -44,7 +52,7 @@ const Site = Html.component({
             .children(
               h.a
                 .class(
-                  `${field} transition-compositor hover:text-original min-h-6 flex items-center gap-2.25 text-subhead tracking-brand font-semibold max-phone:gap-1.5`
+                  `${link} min-h-6 flex items-center gap-2.25 text-subhead tracking-brand font-semibold max-phone:gap-1.5`
                 )
                 .attr("href", "#top")
                 .children(
@@ -107,7 +115,7 @@ const Site = Html.component({
                 .children(
                   h.span
                     .class(
-                      "absolute top-[66%] left-1/2 -translate-1/2 grid place-items-center bg-surface-inverse text-ink-inverse rounded-full size-12 shadow-raised transition-compositor duration-state group-hover:scale-106 group-active:scale-95 group-focus-within:outline-3 group-focus-within:outline-offset-4 group-focus-within:outline-focus group-focus-within:ring-4 group-focus-within:ring-surface max-phone:size-10.5"
+                      "absolute top-[66%] left-1/2 -translate-1/2 grid place-items-center bg-surface-inverse text-ink-inverse rounded-full size-12 shadow-raised transition-compositor duration-state group-hover:scale-106 group-active:scale-95 group-has-focus-visible:outline-2 group-has-focus-visible:outline-offset-4 group-has-focus-visible:outline-focus group-has-focus-visible:ring-4 group-has-focus-visible:ring-surface max-phone:size-10.5"
                     )
                     .children(
                       h.svg
@@ -179,7 +187,7 @@ const Site = Html.component({
           h.a
             .attr("href", "#case")
             .class(
-              `${link} text-label text-ink-muted absolute bottom-[8%] ${centerX} whitespace-nowrap max-phone:bottom-[2%] max-phone:text-note`
+              `${placedLink} text-label text-ink-muted absolute bottom-[8%] ${centerX} whitespace-nowrap max-phone:bottom-[2%] max-phone:text-note`
             )
             .children("Test a statement ↓")
         ),
@@ -285,9 +293,7 @@ const Site = Html.component({
                         .attr("for", "line")
                         .children("❯"),
                       h.input
-                        .class(
-                          "cursor-pointer touch-manipulation outline-none flex-1 min-w-0 text-body placeholder:text-ink-muted bg-transparent border-0 caret-pass focus:border-b focus:border-line-control"
-                        )
+                        .class(`${entry} -my-2.25 flex-1`)
                         .attr("id", "line")
                         .attr("aria-label", "Replay command")
                         .attr("placeholder", "help")
@@ -383,12 +389,12 @@ const Site = Html.component({
           h.button
             .attr("id", "copy")
             .class(
-              `${press} group inline-flex gap-3 items-center justify-center rounded-control bg-surface-inverse text-ink-inverse min-w-52.5 h-12.5 font-semibold hover:text-ink-inverse hover:-translate-y-px active:translate-y-0 [&.copied]:bg-pass`
+              `${primary} group min-w-52.5 h-12.5 gap-3 hover:-translate-y-px active:translate-y-0 data-copied:bg-pass`
             )
             .children(
               h.svg
                 .class(
-                  "transition-transform duration-state group-[.copied]:scale-108"
+                  "transition-transform duration-state group-data-copied:scale-108"
                 )
                 .attr("width", "18")
                 .attr("height", "18")
@@ -405,22 +411,29 @@ const Site = Html.component({
                     .attr("rx", "1.5"),
                   h.path.attr("d", "M12 4V2H2v10h2")
                 ),
-              h.span.attr("aria-live", "polite").children("Copy agent prompt")
-            )
+              h.span
+                .class(swap)
+                .children(
+                  h.span.class(copyIdle).children("Copy agent prompt"),
+                  h.span
+                    .class(copyDone)
+                    .attr("aria-hidden", "true")
+                    .children("Prompt copied")
+                )
+            ),
+          h.p.attr("id", "copy-status").class("sr-only").attr("role", "status")
         ),
       h.footer
         .class(
-          `${rail} flex items-center justify-between flex-wrap gap-x-5.5 gap-y-3 py-6 px-gutter text-label text-ink-muted max-phone:text-note`
+          `${rail} flex items-center justify-between flex-wrap gap-x-5.5 gap-y-3 touch:gap-y-5.5 py-6 px-gutter text-label text-ink-muted max-phone:text-note`
         )
         .children(
           h.a
-            .class(`${link} inline-flex items-center min-h-6`)
+            .class(navLink)
             .attr("href", "#top")
             .children("Back to the lake ↑"),
           h.nav
-            .class(
-              "flex flex-wrap items-center justify-between gap-x-4.5 gap-y-2.5"
-            )
+            .class(`${linkRow} justify-between`)
             .attr("aria-label", "Site")
             .children(
               ...Arr.map(
@@ -435,13 +448,10 @@ const Site = Html.component({
                   ["/openapi.json", "OpenAPI"],
                 ] as const,
                 ([href, label]) =>
-                  h.a
-                    .class(`${navLink} inline-flex items-center`)
-                    .attr("href", href)
-                    .children(label)
+                  h.a.class(navLink).attr("href", href).children(label)
               ),
               h.a
-                .class(`${navLink} inline-flex items-center`)
+                .class(navLink)
                 .attr("href", "https://github.com/birbprophet/proofseam")
                 .attr("target", "_blank")
                 .attr("rel", "noopener")
@@ -449,21 +459,22 @@ const Site = Html.component({
             )
         ),
       h.dialog
-        .class(
-          "w-dialog bg-surface-raised border border-line-control rounded-panel p-5 text-ink motion-safe:open:animate-surface-in backdrop:bg-surface-scrim"
-        )
+        .class(dialog)
+        .attr("aria-labelledby", "dialog-title")
+        .attr("closedby", "any")
         .children(
           h.form
             .attr("method", "dialog")
-            .class("flex items-center justify-between")
+            .class(dialogBar)
             .children(
-              h.span.children("Select and copy the prompt"),
+              h.h2
+                .attr("id", "dialog-title")
+                .children("Select and copy the prompt"),
               h.button.class(button).children("Close")
             ),
           h.textarea
-            .class(
-              `${focusRing} block w-full h-57.5 mt-3.75 ${mono} text-label bg-surface-sunken text-ink`
-            )
+            .class(dialogText)
+            .attr("aria-labelledby", "dialog-title")
             .attr("readonly", "")
         )
     ),
