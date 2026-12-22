@@ -582,58 +582,75 @@ export type ReceiptHmacError =
   | "empty-hmac-key"
   | "missing-hmac"
   | "hmac-mismatch";
+const usableHmacKey = (key: Uint8Array): Uint8Array | undefined =>
+  key.some((byte) => byte !== 0) ? key : undefined;
 const normalizeHmacKey = (
   secret: string | Uint8Array
 ): Uint8Array | undefined => {
   if (typeof secret === "string")
-    return secret.length > 0 &&
-      Str.trim(secret).length > 0 &&
-      secret.isWellFormed()
-      ? Buffer.from(secret, "utf8")
+    return Str.trim(secret).length > 0 && secret.isWellFormed()
+      ? usableHmacKey(Buffer.from(secret, "utf8"))
       : undefined;
-  if (secret instanceof Uint8Array)
-    return secret.byteLength > 0 ? secret : undefined;
-  return undefined;
+  return secret instanceof Uint8Array ? usableHmacKey(secret) : undefined;
 };
 const computeReceiptHmacBytes = (
   r: VerificationReceipt,
   key: Uint8Array
 ): Buffer => createHmac("sha256", key).update(receiptDigest(r)).digest();
-export const signReceiptHmac = (
-  receipt: VerificationReceipt,
-  secret: string | Uint8Array
-): Result.Result<VerificationReceipt, "invalid-receipt" | "empty-hmac-key"> => {
-  const key = normalizeHmacKey(secret);
-  if (key === undefined) return Result.fail("empty-hmac-key");
-  const decoded = S.decodeResult(VerificationReceipt)(receipt, strict);
-  if (Result.isFailure(decoded)) return Result.fail("invalid-receipt");
-  const r = decoded.success;
-  const hex = computeReceiptHmacBytes(r, key).toString("hex");
-  const hmacSha256: HmacSha256Tag = `${HMAC_PREFIX}${hex}`;
-  return Result.succeed({ ...r, hmacSha256 });
-};
-export const verifyReceiptHmac = (
-  receipt: unknown,
-  secret: string | Uint8Array
-): Result.Result<VerificationReceipt, ReceiptHmacError> => {
-  const key = normalizeHmacKey(secret);
-  if (key === undefined) return Result.fail("empty-hmac-key");
-  const decoded = S.decodeUnknownResult(VerificationReceipt)(receipt, strict);
-  if (Result.isFailure(decoded)) return Result.fail("invalid-receipt");
-  const r = decoded.success;
-  if (r.hmacSha256 === undefined) return Result.fail("missing-hmac");
-  const actual = computeReceiptHmacBytes(r, key);
-  const expected = Buffer.from(
-    Str.slice(HMAC_PREFIX.length)(r.hmacSha256),
-    "hex"
-  );
-  if (
-    actual.byteLength !== expected.byteLength ||
-    !timingSafeEqual(actual, expected)
-  )
-    return Result.fail("hmac-mismatch");
-  return Result.succeed(r);
-};
+type ReceiptHmacSigned = Result.Result<
+  VerificationReceipt,
+  "invalid-receipt" | "empty-hmac-key"
+>;
+type ReceiptHmacVerified = Result.Result<VerificationReceipt, ReceiptHmacError>;
+export const signReceiptHmac: {
+  (
+    secret: string | Uint8Array
+  ): (receipt: VerificationReceipt) => ReceiptHmacSigned;
+  (
+    receipt: VerificationReceipt,
+    secret: string | Uint8Array
+  ): ReceiptHmacSigned;
+} = dual(
+  2,
+  (
+    receipt: VerificationReceipt,
+    secret: string | Uint8Array
+  ): ReceiptHmacSigned => {
+    const key = normalizeHmacKey(secret);
+    if (key === undefined) return Result.fail("empty-hmac-key");
+    const decoded = S.decodeResult(VerificationReceipt)(receipt, strict);
+    if (Result.isFailure(decoded)) return Result.fail("invalid-receipt");
+    const r = decoded.success;
+    const hex = computeReceiptHmacBytes(r, key).toString("hex");
+    const hmacSha256: HmacSha256Tag = `${HMAC_PREFIX}${hex}`;
+    return Result.succeed({ ...r, hmacSha256 });
+  }
+);
+export const verifyReceiptHmac: {
+  (secret: string | Uint8Array): (receipt: unknown) => ReceiptHmacVerified;
+  (receipt: unknown, secret: string | Uint8Array): ReceiptHmacVerified;
+} = dual(
+  2,
+  (receipt: unknown, secret: string | Uint8Array): ReceiptHmacVerified => {
+    const key = normalizeHmacKey(secret);
+    if (key === undefined) return Result.fail("empty-hmac-key");
+    const decoded = S.decodeUnknownResult(VerificationReceipt)(receipt, strict);
+    if (Result.isFailure(decoded)) return Result.fail("invalid-receipt");
+    const r = decoded.success;
+    if (r.hmacSha256 === undefined) return Result.fail("missing-hmac");
+    const actual = computeReceiptHmacBytes(r, key);
+    const expected = Buffer.from(
+      Str.slice(HMAC_PREFIX.length)(r.hmacSha256),
+      "hex"
+    );
+    if (
+      actual.byteLength !== expected.byteLength ||
+      !timingSafeEqual(actual, expected)
+    )
+      return Result.fail("hmac-mismatch");
+    return Result.succeed(r);
+  }
+);
 const receiptProved = (
   r: VerificationReceipt,
   thms: ReadonlyArray<{ readonly name: string }>

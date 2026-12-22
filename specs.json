@@ -330,8 +330,28 @@
         },
         {
           "file": "packages/core/src/contract/receipt.ts",
-          "find": "return secret.byteLength > 0 ? secret : undefined;",
-          "replace": "return secret;"
+          "find": "key.some((byte) => byte !== 0) ? key : undefined",
+          "replace": "key"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "Str.trim(secret).length > 0 && secret.isWellFormed()",
+          "replace": "secret.isWellFormed()"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "Str.trim(secret).length > 0 && secret.isWellFormed()",
+          "replace": "Str.trim(secret).length > 0"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": ".update(receiptDigest(r))",
+          "replace": ".update(r.moduleName)"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "...(r.provenance === undefined ? [] : [provenancePart(r.provenance)]),",
+          "replace": "...(r.provenance === undefined ? [] : [provenancePart(r.provenance)]), ...(r.hmacSha256 === undefined ? [] : [r.hmacSha256]),"
         }
       ]
     },

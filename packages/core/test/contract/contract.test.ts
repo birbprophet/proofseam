@@ -54,6 +54,21 @@ const legacyDigest = (
 const failureOf = <A, E>(r: Result.Result<A, E>): E | undefined =>
   Result.isFailure(r) ? r.failure : undefined;
 
+const signBoth = (
+  receipt: C.VerificationReceipt,
+  secret: string | Uint8Array
+) => {
+  const direct = C.signReceiptHmac(receipt, secret);
+  assert.deepStrictEqual(C.signReceiptHmac(secret)(receipt), direct);
+  return direct;
+};
+
+const verifyBoth = (receipt: unknown, secret: string | Uint8Array) => {
+  const direct = C.verifyReceiptHmac(receipt, secret);
+  assert.deepStrictEqual(C.verifyReceiptHmac(secret)(receipt), direct);
+  return direct;
+};
+
 describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
   it.prop(
     "enforces SeamIrModule, decimals, --compare, CEGIS, and trajectory/1",
@@ -252,7 +267,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                 })
               );
 
-              const signedRes = C.signReceiptHmac(full, secret);
+              const signedRes = signBoth(full, secret);
               assert.isTrue(Result.isSuccess(signedRes));
               if (Result.isFailure(signedRes)) return;
               const signed = signedRes.success;
@@ -260,7 +275,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
               assert.isTrue(S.is(C.HmacSha256Tag)(signed.hmacSha256));
               assert.strictEqual(C.receiptDigest(signed), digestFull);
 
-              const resigned = C.signReceiptHmac(signed, secret);
+              const resigned = signBoth(signed, secret);
               assert.isTrue(Result.isSuccess(resigned));
               if (Result.isSuccess(resigned))
                 assert.strictEqual(
@@ -268,25 +283,23 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                   signed.hmacSha256
                 );
 
-              assert.isTrue(
-                Result.isSuccess(C.verifyReceiptHmac(signed, secret))
-              );
+              assert.isTrue(Result.isSuccess(verifyBoth(signed, secret)));
               assert.isTrue(
                 Result.isSuccess(
-                  C.verifyReceiptHmac(signed, Buffer.from(secret, "utf8"))
+                  verifyBoth(signed, Buffer.from(secret, "utf8"))
                 )
               );
               assert.strictEqual(
-                failureOf(C.verifyReceiptHmac(full, secret)),
+                failureOf(verifyBoth(full, secret)),
                 "missing-hmac"
               );
               assert.strictEqual(
-                failureOf(C.verifyReceiptHmac(signed, otherSecret)),
+                failureOf(verifyBoth(signed, otherSecret)),
                 "hmac-mismatch"
               );
               assert.strictEqual(
                 failureOf(
-                  C.verifyReceiptHmac(
+                  verifyBoth(
                     {
                       ...signed,
                       hmacSha256: flipFirstHex(signed.hmacSha256 ?? ""),
@@ -298,7 +311,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
               );
               assert.strictEqual(
                 failureOf(
-                  C.verifyReceiptHmac(
+                  verifyBoth(
                     {
                       ...signed,
                       provenance: {
@@ -313,7 +326,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
               );
               assert.strictEqual(
                 failureOf(
-                  C.verifyReceiptHmac(
+                  verifyBoth(
                     {
                       ...signed,
                       provenance: {
@@ -326,36 +339,45 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                 ),
                 "hmac-mismatch"
               );
+              for (const altered of [
+                { ...signed, specHash: otherVcSetDigest },
+                { ...signed, tcbLoc: signed.tcbLoc + 1 },
+                {
+                  ...signed,
+                  claims: Arr.map(signed.claims, (c) => ({
+                    ...c,
+                    status: "assumed",
+                  })),
+                },
+              ])
+                assert.strictEqual(
+                  failureOf(verifyBoth(altered, secret)),
+                  "hmac-mismatch"
+                );
+              for (const key of [
+                "",
+                "   ",
+                "\0",
+                `${secret}\ud800`,
+                new Uint8Array(0),
+                new Uint8Array(32),
+              ]) {
+                assert.strictEqual(
+                  failureOf(signBoth(full, key)),
+                  "empty-hmac-key"
+                );
+                assert.strictEqual(
+                  failureOf(verifyBoth(signed, key)),
+                  "empty-hmac-key"
+                );
+              }
               assert.strictEqual(
-                failureOf(C.verifyReceiptHmac(signed, "")),
-                "empty-hmac-key"
-              );
-              assert.strictEqual(
-                failureOf(C.verifyReceiptHmac(signed, "   ")),
-                "empty-hmac-key"
-              );
-              assert.strictEqual(
-                failureOf(C.verifyReceiptHmac(signed, new Uint8Array(0))),
-                "empty-hmac-key"
-              );
-              assert.strictEqual(
-                failureOf(C.signReceiptHmac(full, "")),
-                "empty-hmac-key"
-              );
-              assert.strictEqual(
-                failureOf(C.signReceiptHmac(full, new Uint8Array(0))),
-                "empty-hmac-key"
-              );
-              assert.strictEqual(
-                failureOf(C.verifyReceiptHmac({ ...signed, extra: 1 }, secret)),
+                failureOf(verifyBoth({ ...signed, extra: 1 }, secret)),
                 "invalid-receipt"
               );
               assert.strictEqual(
                 failureOf(
-                  C.verifyReceiptHmac(
-                    { ...signed, hmacSha256: vcSetDigest },
-                    secret
-                  )
+                  verifyBoth({ ...signed, hmacSha256: vcSetDigest }, secret)
                 ),
                 "invalid-receipt"
               );
