@@ -15,7 +15,7 @@ use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
 use proofseam_kcheck_core::nat::{Nat, decimal_parse_cost};
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
-use crate::json::{JsonBuffers, JsonObject, JsonValue, parse_json};
+use crate::json::{Cursor, JsonBuffers, JsonObject, JsonValue, parse_json};
 
 const MAX_LINE_BYTES: usize = 32 << 20;
 const MAX_NAT_DIGITS: usize = 1 << 20;
@@ -342,6 +342,69 @@ impl StreamState {
         Ok(())
     }
 
+    fn expr_after<const N: usize>(&self, at: &mut Cursor<'_>, prefix: &[u8; N]) -> Option<ExprId> {
+        self.expr_ids.get(at.index_after(prefix)?).copied()
+    }
+
+    fn next_id_after<const N: usize>(&self, at: &mut Cursor<'_>, prefix: &[u8; N]) -> Option<()> {
+        (at.index_after(prefix)? == self.expr_ids.len()).then_some(())
+    }
+
+    fn read_app(&mut self, at: &mut Cursor<'_>) -> Option<ExprId> {
+        let arg = self.expr_after(at, b"{\"app\":{\"arg\":")?;
+        let function = self.expr_after(at, b",\"fn\":")?;
+        self.next_id_after(at, b"},\"ie\":")?;
+        at.skip(b"}\n")?;
+        self.exprs.app(function, arg)
+    }
+
+    fn read_binder(&mut self, at: &mut Cursor<'_>) -> Option<ExprId> {
+        let is_forall = at.skip(b"{\"forallE\":{").is_some();
+        if !is_forall {
+            self.next_id_after(at, b"{\"ie\":")?;
+            at.skip(b",\"lam\":{")?;
+        }
+        at.skip(b"\"binderInfo\":\"")?;
+        at.skip(b"default")
+            .or_else(|| at.skip(b"implicit"))
+            .or_else(|| at.skip(b"instImplicit"))
+            .or_else(|| at.skip(b"strictImplicit"))?;
+        let body = self.expr_after(at, b"\",\"body\":")?;
+        self.name_ids.get(at.index_after(b",\"name\":")?)?;
+        let ty = self.expr_after(at, b",\"type\":")?;
+        if is_forall {
+            self.next_id_after(at, b"},\"ie\":")?;
+            at.skip(b"}\n")?;
+        } else {
+            at.skip(b"}}\n")?;
+        }
+        self.binder(is_forall, ty, body)
+    }
+
+    fn read_record<'a>(&mut self, bytes: &'a [u8]) -> Option<&'a [u8]> {
+        let free_ids = self.free_ids.checked_sub(1)?;
+        if self.exprs.is_full() {
+            return None;
+        }
+        let mut at = Cursor(bytes);
+        let created = self.read_app(&mut at).or_else(|| {
+            at = Cursor(bytes);
+            self.read_binder(&mut at)
+        })?;
+        self.free_ids = free_ids;
+        self.expr_ids.push(created);
+        Some(at.0)
+    }
+
+    fn binder(&mut self, is_forall: bool, ty: ExprId, body: ExprId) -> Option<ExprId> {
+        let info = BinderInfo::Default;
+        if is_forall {
+            self.exprs.forall(ANONYMOUS, ty, body, info)
+        } else {
+            self.exprs.lam(ANONYMOUS, ty, body, info)
+        }
+    }
+
     fn decode_expr_variant(
         &mut self,
         line_no: usize,
@@ -469,13 +532,8 @@ impl StreamState {
         let ty_id = self.resolve_expr_key(obj, "type", line_no)?;
         let body_id = self.resolve_expr_key(obj, "body", line_no)?;
         check_binder_info(req_str(obj, "binderInfo", line_no)?, line_no)?;
-        let info = BinderInfo::Default;
-        let created = if is_forall {
-            self.exprs.forall(ANONYMOUS, ty_id, body_id, info)
-        } else {
-            self.exprs.lam(ANONYMOUS, ty_id, body_id, info)
-        };
-        created.ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT))
+        self.binder(is_forall, ty_id, body_id)
+            .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT))
     }
 
     fn handle_decl(&mut self, line_no: usize, obj: &JsonObject<'_>) -> Result<(), CheckError> {
@@ -925,6 +983,11 @@ pub fn check_ndjson_stream<R: BufRead>(
     parse_only: bool,
 ) -> Result<StreamSummary, CheckError> {
     let mut state = StreamState::new(policy, limits, parse_only);
+    read_stream(&mut reader, &mut state)?;
+    state.finish()
+}
+
+fn read_stream<R: BufRead>(reader: &mut R, state: &mut StreamState) -> Result<(), CheckError> {
     let mut spill = Vec::with_capacity(256);
     let mut line_no = 1_usize;
     loop {
@@ -935,33 +998,44 @@ pub fn check_ndjson_stream<R: BufRead>(
         };
         if buf.is_empty() {
             if !spill.is_empty() {
-                handle_bytes(&mut state, line_no, &spill, &mut JsonBuffers::default())?;
+                handle_bytes(state, line_no, &spill, &mut JsonBuffers::default())?;
             }
-            break;
+            return Ok(());
         }
         let len = buf.len();
         let mut buffers = JsonBuffers::default();
-        let mut lines = buf.split(|&b| b == b'\n').peekable();
-        while let Some(line) = lines.next() {
+        let mut rest = buf;
+        loop {
+            if spill.is_empty()
+                && let Some(next) = state.read_record(rest)
+            {
+                rest = next;
+                line_no = line_no.saturating_add(1);
+                continue;
+            }
+            let line = rest;
+            let taken = rest.skip_until(b'\n').unwrap_or(0);
+            let line = line.get(..taken).unwrap_or(line);
+            let ended = line.strip_suffix(b"\n");
+            let line = ended.unwrap_or(line);
             if spill.len().saturating_add(line.len()) > MAX_LINE_BYTES {
                 return Err(CheckError::parse(line_no, "line length limit exceeded"));
             }
-            if lines.peek().is_none() {
+            if ended.is_none() {
                 spill.extend_from_slice(line);
-            } else {
-                if spill.is_empty() {
-                    handle_bytes(&mut state, line_no, line, &mut buffers)?;
-                } else {
-                    spill.extend_from_slice(line);
-                    handle_bytes(&mut state, line_no, &spill, &mut JsonBuffers::default())?;
-                    spill.clear();
-                }
-                line_no = line_no.saturating_add(1);
+                break;
             }
+            if spill.is_empty() {
+                handle_bytes(state, line_no, line, &mut buffers)?;
+            } else {
+                spill.extend_from_slice(line);
+                handle_bytes(state, line_no, &spill, &mut JsonBuffers::default())?;
+                spill.clear();
+            }
+            line_no = line_no.saturating_add(1);
         }
         reader.consume(len);
     }
-    state.finish()
 }
 
 fn handle_bytes<'a>(
@@ -1151,12 +1225,15 @@ fn req_usize(obj: &JsonObject<'_>, key: &str, line_no: usize) -> Result<usize, C
 }
 
 #[cfg(test)]
+mod model;
+
+#[cfg(test)]
 mod tests {
     use std::io::BufReader;
 
     use super::{AxiomPolicy, CheckError, CheckErrorKind, Limits, check_ndjson_stream};
 
-    const META: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"version":"4","githash":"0"}}}"#;
+    pub const META: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"version":"4","githash":"0"}}}"#;
 
     #[test]
     fn every_buffer_boundary_preserves_strings_and_final_record() -> Result<(), CheckError> {

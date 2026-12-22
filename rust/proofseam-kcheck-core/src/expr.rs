@@ -194,6 +194,11 @@ impl ExprArena {
     }
 
     #[must_use]
+    pub fn is_full(&self) -> bool {
+        u32::try_from(self.nodes.len()).map_or(true, |len| len >= self.max_nodes)
+    }
+
+    #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
