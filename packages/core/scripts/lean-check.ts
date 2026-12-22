@@ -654,14 +654,13 @@ const runCheckers = async (): Promise<void> => {
       : []),
     moduleName,
   ]);
-  const runBatch = async (index: number): Promise<void> => {
-    if (index >= runs.length) return;
-    await Promise.all(
-      Arr.map(runs.slice(index, index + 4), (args) => capture("lake", args))
-    );
-    await runBatch(index + 4);
+  const drain = async (): Promise<void> => {
+    const args = runs.shift();
+    if (args === undefined) return;
+    await capture("lake", args);
+    await drain();
   };
-  await runBatch(0);
+  await Promise.all(Arr.map(Arr.range(1, 4), drain));
 };
 
 const kcheckGoldenPath = join(
