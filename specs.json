@@ -1,8 +1,12 @@
 {
-  "critical": ["packages/core/src/contract/trajectory.ts"],
+  "critical": [
+    "packages/core/src/contract/trajectory.ts"
+  ],
   "specs": {
     "formal/seam-run.spock": {
-      "covers": ["packages/core/src/contract/trajectory.ts"],
+      "covers": [
+        "packages/core/src/contract/trajectory.ts"
+      ],
       "mode": "gate",
       "minStates": 10,
       "minStatesReason": "bounded model has only 15 reachable distinct states in exact exploration; floor 10 preserves at least two thirds of the exact state space",
@@ -142,7 +146,10 @@
       ]
     },
     "apps/web/test/deploy-preflight-mbt.test.ts": {
-      "covers": ["apps/web/deploy/preflight.ts", "apps/web/deploy/site.ts"],
+      "covers": [
+        "apps/web/deploy/preflight.ts",
+        "apps/web/deploy/site.ts"
+      ],
       "breaks": [
         {
           "file": "apps/web/deploy/site.ts",
@@ -447,7 +454,9 @@
       ]
     },
     "packages/core/test/realize/vectors.test.ts": {
-      "covers": ["packages/core/src/realize/index.ts"],
+      "covers": [
+        "packages/core/src/realize/index.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/realize/index.ts",
@@ -462,7 +471,9 @@
       ]
     },
     "packages/core/test/contract/anti-theater.test.ts": {
-      "covers": ["packages/core/src/contract/anti-theater.ts"],
+      "covers": [
+        "packages/core/src/contract/anti-theater.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/contract/anti-theater.ts",
@@ -502,7 +513,9 @@
       ]
     },
     "packages/core/test/contract/quorum.test.ts": {
-      "covers": ["packages/core/src/contract/quorum.ts"],
+      "covers": [
+        "packages/core/src/contract/quorum.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/contract/quorum.ts",
@@ -537,7 +550,9 @@
       ]
     },
     "packages/core/test/contract/transcript.test.ts": {
-      "covers": ["packages/core/src/contract/transcript.ts"],
+      "covers": [
+        "packages/core/src/contract/transcript.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/contract/transcript.ts",
@@ -785,7 +800,9 @@
       ]
     },
     "packages/core/test/witness/transcript-binding-mbt.test.ts": {
-      "covers": ["packages/core/src/witness/transcript-binding.ts"],
+      "covers": [
+        "packages/core/src/witness/transcript-binding.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/witness/transcript-binding.ts",
@@ -820,7 +837,9 @@
       ]
     },
     "packages/core/test/realize/sdf-equiv.test.ts": {
-      "covers": ["rust/proofseam-core/src/sdf.rs"],
+      "covers": [
+        "rust/proofseam-core/src/sdf.rs"
+      ],
       "breaks": [
         {
           "file": "rust/proofseam-core/src/sdf.rs",
@@ -840,7 +859,9 @@
       ]
     },
     "packages/core/test/verifier/driver-cache-mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/sandbox.ts"],
+      "covers": [
+        "packages/core/src/verifier/sandbox.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/sandbox.ts",
@@ -870,7 +891,9 @@
       ]
     },
     "packages/core/test/realize/select-shards-mbt.test.ts": {
-      "covers": [".github/scripts/select-shards.ts"],
+      "covers": [
+        ".github/scripts/select-shards.ts"
+      ],
       "breaks": [
         {
           "file": ".github/scripts/select-shards.ts",
@@ -968,7 +991,9 @@
       ]
     },
     "packages/core/test/verifier/executable-identity-mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/sandbox.ts"],
+      "covers": [
+        "packages/core/src/verifier/sandbox.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/sandbox.ts",
@@ -1213,6 +1238,121 @@
           "file": "rust/proofseam-kcheck-core/src/whnf.rs",
           "find": "NatOp::Div => self.mk_nat_lit(a.div_rem(&b).0),",
           "replace": "NatOp::Div => self.mk_nat_lit(a.div_rem(&b).1),"
+        }
+      ]
+    },
+    "packages/core/test/verifier/anti-theater-gate-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/anti-theater-gate.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "if (gate.digest !== expectedDigest)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "if (holes > 0 || holeMessages.length > 0) verdict = \"vacuous\";",
+          "replace": "if (false) verdict = \"vacuous\";"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "const hasWarn = Arr.some(r.warnings, (w) =>\n    ASSAY_INCONCLUSIVE_WARN_RE.test(w)\n  );",
+          "replace": "const hasWarn = false;"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "reports.length > 0 && Arr.every(reports, (r) => evaluateAssayReport(r).sound);",
+          "replace": "Arr.every(reports, (r) => evaluateAssayReport(r).sound);"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "return hasQuantifier && !trivial ? \"universal\" : \"groundRfl\";",
+          "replace": "return hasQuantifier ? \"universal\" : \"groundRfl\";"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "(d) => d.moduleName === moduleName && d.kind === \"def\"",
+          "replace": "(d) => d.moduleName === moduleName"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "(d) => !DERIVED_INST_RE.test(d.name)",
+          "replace": "() => true"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "if (receipt.mode !== \"strict\") return \"inconclusive\";",
+          "replace": "if (false) return \"inconclusive\";"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "value >= 1 &&",
+          "replace": "value >= 0 &&"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "Arr.every(scopedTheorems, (name) => theoremKinds.get(name) === \"universal\")",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "(d) => d !== undefined && d.copyStatus.status !== \"left-out\"",
+          "replace": "(d) => d !== undefined"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "if (assayRes !== undefined && !assayRes.sound) return false;",
+          "replace": "if (false) return false;"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "linkable: !isStd && !forbidden,",
+          "replace": "linkable: !isStd,"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "Arr.every(receipt.claims, (c) => isKernelEvidence(c.evidence)) &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "input.assaySpecHash !== undefined &&\n    input.assaySpecHash !== headHash",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "if (sandboxMode !== \"strict\" && sandboxMode !== \"auto\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "return probed.code !== 0 && report.verdict === \"sound\"",
+          "replace": "return false"
+        }
+      ]
+    },
+    "packages/cli/test/verify-anti-theater-mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/core/src/contract/text.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (!Number.isSafeInteger(n) || n < min || n > max)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "cfg.show &&\n      (gateMode || samples !== undefined || minMutantKillPct !== undefined)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "S.Int.check(S.isBetween({ minimum: 1, maximum: 100 }))",
+          "replace": "S.Int"
         }
       ]
     }

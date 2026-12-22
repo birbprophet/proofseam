@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as Arr from "effect/Array";
@@ -18,14 +18,31 @@ import * as Str from "effect/String";
 import * as C from "../contract/index.ts";
 import { nodeProbeHost, probeMemGuard, spawnOk } from "../mem.ts";
 import {
+  AntiTheaterGateReport,
+  AssayReport,
+  assayGatePassed,
+  classifyTheoremKindsFromSources,
+  evaluateAntiTheaterGate,
+  ModuleAssayReport,
+  parseAssayOutput,
+  runModuleDefinitionHoleGate,
+  selectModuleEmitterTargets,
+  synthesizeAntiTheaterReceipt,
+  type VacuityGateOutcome,
+} from "./anti-theater-gate.ts";
+import {
+  type Lean4VerifierConfig,
+  type LeanAuditReport,
   type LeanDriverCache,
   makeLean4VerifierLayer,
+  runStrictLeanAudit,
   scanStatementSource,
   type SandboxMode,
   VerifierBackend,
   VerifierError,
+  type VerifyRequest,
 } from "./index.ts";
-import { prepareLeanEnv } from "./lean-audit.ts";
+import { prepareLeanEnv, scanClosure } from "./lean-audit.ts";
 import {
   buildSandboxInvocation,
   execRaw,
@@ -34,7 +51,14 @@ import {
   resolveSb,
   wrapErr,
 } from "./sandbox.ts";
-import { canon, CONST_RE, DEFAULT_MEMORY_MAX_MIB, leanJ } from "./types.ts";
+import {
+  canon,
+  CONST_RE,
+  DEFAULT_MEMORY_MAX_MIB,
+  leanJ,
+  toErr,
+} from "./types.ts";
+import type { VerdictAxiomApproval } from "./verdict-axioms.ts";
 
 export const MutationOutcome = S.Literals([
   "killed",
@@ -481,10 +505,12 @@ export const runVacuityGate = Effect.fn("runVacuityGate")(function* ({
   sandboxMode = "strict",
   timeoutMs,
   driverCache,
+  extraFiles = [],
 }: Target & {
   readonly sandboxMode?: SandboxMode;
   readonly timeoutMs?: number;
   readonly driverCache?: LeanDriverCache;
+  readonly extraFiles?: ReadonlyArray<readonly [string, string]>;
 }) {
   if (sandboxMode !== "strict" && sandboxMode !== "auto")
     return yield* failure("sandbox-unavailable", "OS sandbox required");
@@ -495,6 +521,17 @@ export const runVacuityGate = Effect.fn("runVacuityGate")(function* ({
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "ps-gate-" });
+      yield* Effect.forEach(
+        extraFiles,
+        ([m, text]) => {
+          const dst = join(dir, `${Str.replaceAll(".", sep)(m)}.lean`);
+          return Effect.andThen(
+            fs.makeDirectory(dirname(dst), { recursive: true }),
+            fs.writeFileString(dst, text)
+          );
+        },
+        { concurrency: 1 }
+      );
       const layer = makeLean4VerifierLayer({
         projectDir: dir,
         workspaceDir: dir,
@@ -599,27 +636,18 @@ export const runVacuityGate = Effect.fn("runVacuityGate")(function* ({
   );
 });
 
-export const AssayReport = S.Struct({
-  target: C.WellFormedString,
-  verdict: VacuityVerdict,
-  total: S.Int,
-  killed: S.Int,
-  holes: S.Int,
-  untested: S.Int,
-  equivalent: S.Int,
-  timedOut: S.Int,
-  stillborn: S.Int,
-  holeMessages: S.Array(S.String),
-  warnings: S.Array(S.String),
-});
-export type AssayReport = typeof AssayReport.Type;
+export {
+  AntiTheaterGateReport,
+  AssayReport,
+  assayGatePassed,
+  evaluateAntiTheaterGate,
+  ModuleAssayReport,
+  parseAssayOutput,
+  runModuleDefinitionHoleGate,
+  selectModuleEmitterTargets,
+  synthesizeAntiTheaterReceipt,
+};
 
-const ASSAY_SUMMARY_RE =
-  /^(\d+)\s+mutants?:\s+(\d+)\s+killed,\s+(\d+)\s+holes?,\s+(\d+)\s+untested,\s+(\d+)\s+equivalent,\s+(\d+)\s+timed\s+out,\s+(\d+)\s+stillborn$/u;
-const ASSAY_HOLE_RE = /error:\s+hole:\s+(.+)$/u;
-const ASSAY_WARN_RE = /warning:\s+(.+)$/u;
-const ASSAY_INCONCLUSIVE_WARN_RE =
-  /no input satisfies|killed no broken version|not shown to constrain/iu;
 const DEFAULT_LEAN_DIR = fileURLToPath(
   new URL("../../../../lean", import.meta.url)
 );
@@ -641,84 +669,6 @@ const PLAUSIBLE_LIB_REL = join(
   "lib",
   "lean"
 );
-
-const inconclusiveAssay = (
-  target: string,
-  holeMessages: ReadonlyArray<string> = [],
-  warnings: ReadonlyArray<string> = []
-): AssayReport => ({
-  target,
-  verdict: holeMessages.length > 0 ? "vacuous" : "inconclusive",
-  total: 0,
-  killed: 0,
-  holes: holeMessages.length,
-  untested: 0,
-  equivalent: 0,
-  timedOut: 0,
-  stillborn: 0,
-  holeMessages,
-  warnings,
-});
-
-const collectMatches = (
-  lines: ReadonlyArray<string>,
-  re: RegExp
-): ReadonlyArray<string> =>
-  Arr.flatMap(lines, (line) => {
-    const match = re.exec(line)?.[1];
-    return match === undefined ? [] : [match];
-  });
-
-export const parseAssayOutput = ({
-  target,
-  output,
-}: {
-  readonly target: string;
-  readonly output: string;
-}): AssayReport => {
-  const lines = Arr.map(Str.split(output, "\n"), (line) => Str.trim(line));
-  const holeMessages = collectMatches(lines, ASSAY_HOLE_RE);
-  const warnings = collectMatches(lines, ASSAY_WARN_RE);
-  const summaries = Arr.flatMap(lines, (line) => {
-    const match = ASSAY_SUMMARY_RE.exec(line);
-    return match === null ? [] : [match];
-  });
-  const [summary] = summaries;
-  if (summary === undefined || summaries.length !== 1)
-    return inconclusiveAssay(target, holeMessages, warnings);
-  const total = Number(summary[1]);
-  const killed = Number(summary[2]);
-  const holes = Number(summary[3]);
-  const untested = Number(summary[4]);
-  const equivalent = Number(summary[5]);
-  const timedOut = Number(summary[6]);
-  const stillborn = Number(summary[7]);
-  const sum = killed + holes + untested + equivalent + timedOut + stillborn;
-  if (!Number.isSafeInteger(total) || total <= 0 || sum !== total)
-    return inconclusiveAssay(target, holeMessages, warnings);
-  let verdict: VacuityVerdict = "sound";
-  if (holes > 0 || holeMessages.length > 0) verdict = "vacuous";
-  else if (
-    untested > 0 ||
-    timedOut > 0 ||
-    killed === 0 ||
-    Arr.some(warnings, (w) => ASSAY_INCONCLUSIVE_WARN_RE.test(w))
-  )
-    verdict = "inconclusive";
-  return {
-    target,
-    verdict,
-    total,
-    killed,
-    holes,
-    untested,
-    equivalent,
-    timedOut,
-    stillborn,
-    holeMessages,
-    warnings,
-  };
-};
 
 const assayOpt = (name: string, value: number | undefined) =>
   value === undefined ? [] : [`set_option ${name} ${String(value)} in`];
@@ -892,3 +842,182 @@ export const runDefinitionHoleGate = Effect.fn("runDefinitionHoleGate")(
     );
   }
 );
+
+export interface VerifyModuleWithGatesInput {
+  readonly config: Lean4VerifierConfig;
+  readonly request: VerifyRequest;
+  readonly assayTargets?: ReadonlyArray<string> | undefined;
+  readonly checkEmitters?: boolean | undefined;
+  readonly runVacuity?: boolean | undefined;
+  readonly minMutantKillPct?: number | undefined;
+  readonly samples?: number | undefined;
+  readonly maxSize?: number | undefined;
+  readonly seed?: number | undefined;
+  readonly leanDir?: string | undefined;
+  readonly approvedAssumptions?:
+    | ReadonlyArray<VerdictAxiomApproval>
+    | undefined;
+  readonly differentialWitnessAssumptions?: ReadonlyArray<string> | undefined;
+}
+
+export interface VerifyModuleWithGatesResult {
+  readonly ok: boolean;
+  readonly audit: LeanAuditReport;
+  readonly gateReport: AntiTheaterGateReport;
+}
+
+export const verifyModuleWithAntiTheaterGate = Effect.fn(
+  "verifyModuleWithAntiTheaterGate"
+)(function* (
+  input: VerifyModuleWithGatesInput
+): Effect.fn.Return<
+  VerifyModuleWithGatesResult,
+  VerifierError,
+  CPS.ChildProcessSpawner | FS.FileSystem
+> {
+  const mod = input.request.moduleName;
+  const projectDir = resolve(input.config.projectDir);
+  const sc = yield* Effect.try({
+    try: () =>
+      scanClosure({ c: input.config, dir: projectDir, req: input.request }),
+    catch: toErr(mod),
+  });
+  const expectedSpecHash: C.Sha256Digest =
+    input.request.specHash === "unpinned"
+      ? sc.specHash
+      : input.request.specHash;
+  if (
+    input.request.specHash !== "unpinned" &&
+    input.request.specHash !== sc.specHash
+  )
+    return yield* VerifierError.make({
+      backend: "lean4",
+      moduleName: mod,
+      code: "invalid-input",
+      message: `spec hash ${sc.specHash} != pinned ${input.request.specHash}`,
+    });
+  const audit = yield* runStrictLeanAudit({
+    config: input.config,
+    request: input.request,
+  });
+  const theoremNames = Arr.map(audit.vacuity, (v) => v.name);
+  const theoremKinds = classifyTheoremKindsFromSources({
+    files: sc.files,
+    theoremNames,
+  });
+
+  const explicitTargets = Arr.dedupe(input.assayTargets ?? []);
+  const assayRequested =
+    explicitTargets.length > 0 || input.checkEmitters === true;
+  let resolvedTargets: ReadonlyArray<string> = [];
+  if (explicitTargets.length > 0) {
+    resolvedTargets = explicitTargets;
+  } else if (input.checkEmitters === true) {
+    resolvedTargets = selectModuleEmitterTargets({ audit, moduleName: mod });
+  }
+
+  let assaySpecHash: C.Sha256Digest | undefined = undefined;
+  let assayReports: ReadonlyArray<AssayReport> = [];
+  if (resolvedTargets.length > 0) {
+    const assayRes = yield* runModuleDefinitionHoleGate({
+      config: input.config,
+      request: input.request,
+      targets: resolvedTargets,
+      samples: input.samples,
+      maxSize: input.maxSize,
+      seed: input.seed,
+      leanDir: input.leanDir,
+    });
+    assaySpecHash = assayRes.specHash;
+    assayReports = assayRes.reports;
+  }
+
+  const shouldRunVacuity =
+    input.runVacuity === true ||
+    (!assayRequested && input.runVacuity !== false);
+  let vacuityGates: ReadonlyArray<VacuityGateOutcome> = [];
+  if (shouldRunVacuity) {
+    const targetEntry = Arr.findFirst(sc.files, ([m]) => m === mod);
+    const extraFiles = Arr.filter(sc.files, ([m]) => m !== mod);
+    if (targetEntry._tag === "Some") {
+      const [, modSource] = targetEntry.value;
+      const sourceHash = C.sha256Digest(modSource);
+      const targetsToCheck = Arr.filter(
+        theoremNames,
+        (thm) => locate(modSource, thm) !== undefined
+      );
+      vacuityGates = yield* Effect.forEach(
+        targetsToCheck,
+        (thm) =>
+          Effect.gen(function* () {
+            const ran = yield* Effect.result(
+              runVacuityGate({
+                source: modSource,
+                target: thm,
+                sandboxMode: input.config.sandboxMode ?? "strict",
+                ...(input.config.timeoutMs === undefined
+                  ? {}
+                  : { timeoutMs: input.config.timeoutMs }),
+                ...(input.config.driverCache === undefined
+                  ? {}
+                  : { driverCache: input.config.driverCache }),
+                extraFiles,
+              }).pipe(Effect.mapError(toErr(mod)))
+            );
+            if (Result.isSuccess(ran)) {
+              return {
+                target: thm,
+                required: ran.success.required,
+                results: ran.success.results,
+                verdict: ran.success.verdict,
+                digest: ran.success.digest,
+              } satisfies VacuityGateOutcome;
+            }
+            if (ran.failure.code === "sandbox-unavailable")
+              return yield* ran.failure;
+            const spec: MutationSpec = {
+              target: thm,
+              kind: "negateConclusion",
+              sourceHash,
+              mutantHash: C.sha256Digest(`${thm}:${ran.failure.code}`),
+            };
+            let outcome: MutationOutcome = "error";
+            if (ran.failure.code === "vacuous-theorem") outcome = "survived";
+            else if (ran.failure.code === "timeout") outcome = "timeout";
+            const ledger: MutationLedger = {
+              required: [spec],
+              results: [{ spec, outcome }],
+            };
+            return {
+              target: thm,
+              required: ledger.required,
+              results: ledger.results,
+              verdict: outcome === "survived" ? "vacuous" : "inconclusive",
+              digest: computeMutationLedgerDigest(ledger),
+            } satisfies VacuityGateOutcome;
+          }),
+        { concurrency: 1 }
+      );
+    }
+  }
+
+  const gateReport = evaluateAntiTheaterGate({
+    audit,
+    theoremKinds,
+    expectedSpecHash,
+    assaySpecHash,
+    vacuityGates,
+    assayReports,
+    assayTargets: resolvedTargets.length > 0 ? resolvedTargets : undefined,
+    minMutantKillPct: input.minMutantKillPct,
+    nonVacuityMode: input.config.nonVacuityMode,
+    approvedAssumptions: input.approvedAssumptions,
+    differentialWitnessAssumptions: input.differentialWitnessAssumptions,
+  });
+
+  const ok =
+    gateReport.verdict.accepted &&
+    (!assayRequested || assayGatePassed(gateReport.assayReports));
+
+  return { ok, audit, gateReport };
+});

@@ -176,6 +176,25 @@ export {
   VerifierError,
   VerifyRequest,
 } from "./types.ts";
+export {
+  AntiTheaterGateReport,
+  AssayReport,
+  assayGatePassed,
+  classifyTheoremKindsFromSources,
+  classifyTheoremUniversality,
+  DEFAULT_MIN_MUTANT_KILL_PCT,
+  evaluateAntiTheaterGate,
+  ModuleAssayReport,
+  parseAssayOutput,
+  runModuleDefinitionHoleGate,
+  selectModuleEmitterTargets,
+  synthesizeAntiTheaterReceipt,
+  VacuityGateSummary,
+} from "./anti-theater-gate.ts";
+export type {
+  SynthesizeAntiTheaterInput,
+  VacuityGateOutcome,
+} from "./anti-theater-gate.ts";
 export type {
   ActiveSandbox,
   KernelPin,
@@ -393,6 +412,22 @@ const makeLeanAuditRunner = (
     stage: LeanAuditStage
   ) => Effect.Effect<LeanAuditReport, VerifierError>
 ) => makeLeanAudit(c, ctx, strictInternal, onStage);
+
+export const runStrictLeanAudit = ({
+  config,
+  request,
+}: {
+  readonly config: Lean4VerifierConfig;
+  readonly request: VerifyRequest;
+}): Effect.Effect<
+  LeanAuditReport,
+  VerifierError,
+  CPS.ChildProcessSpawner | Fs
+> =>
+  Effect.gen(function* () {
+    const ctx = yield* makeLeanAuditContext(config);
+    return yield* makeLeanAudit(config, ctx, true)(request);
+  }).pipe(Effect.scoped);
 
 export const makeLean4VerifierLayer = (
   c: Lean4VerifierConfig

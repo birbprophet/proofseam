@@ -2,6 +2,7 @@ import * as path from "node:path";
 
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
+import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as O from "effect/Option";
@@ -24,6 +25,7 @@ const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
 const encReceipts = S.encodeEffect(
   S.fromJsonString(S.Array(C.VerificationReceipt))
 );
+const encVerifyGate = S.encodeEffect(S.fromJsonString(Sh.VerifyGateReport));
 const encInspect = S.encodeEffect(S.fromJsonString(V.StatementInspectReport));
 const encGate = S.encodeEffect(S.fromJsonString(Sh.GateReport));
 const decSandbox = S.decodeUnknownResult(V.SandboxMode);
@@ -91,21 +93,52 @@ const finishGate = (rep: Sh.GateReport) =>
       onSuccess: (output) => ({ output, exitCode: gateCode(rep), gate: rep }),
     })
   );
-const parseThms = (raw: ReadonlyArray<string>) =>
+const parseNameList = (flag: string, raw: ReadonlyArray<string>) =>
   E.try({
     try: () => {
       const out: Array<string> = [];
       for (const item of raw)
         for (const p of T.split(",")(item)) {
           const n = T.trim(p);
-          if (n === "") throw cf("usage", "Empty theorem name in --theorem");
+          if (n === "") throw cf("usage", `Empty name in ${flag}`);
           out.push(n);
         }
       return out;
     },
     catch: (e) =>
-      S.is(Sh.ProofseamCliError)(e) ? e : cf("usage", "Invalid --theorem"),
+      S.is(Sh.ProofseamCliError)(e) ? e : cf("usage", `Invalid ${flag}`),
   });
+
+const parseIntRange = (
+  flag: string,
+  raw: string | undefined,
+  min: number,
+  max: number
+) =>
+  E.try({
+    try: () => {
+      if (raw === undefined) return undefined;
+      if (!/^\d+$/u.test(raw)) throw cf("usage", `Invalid ${flag}: ${raw}`);
+      const n = Number(raw);
+      if (!Number.isSafeInteger(n) || n < min || n > max)
+        throw cf("usage", `Out-of-range ${flag}: ${raw}`);
+      return n;
+    },
+    catch: (e) =>
+      S.is(Sh.ProofseamCliError)(e) ? e : cf("usage", `Invalid ${flag}`),
+  });
+
+const renderVerifyGateText = (rep: Sh.VerifyGateReport): string => {
+  const head = `verify: ${rep.moduleName} ${rep.ok ? "PASS" : "FAIL"} | theorems ${String(rep.receipt.theoremCount)} | spec ${rep.specHash} | assay ${Sh.formatAssaySummary(rep.assay)} | anti-theater ${rep.verdict.accepted ? "accepted" : "refused"}`;
+  const lines: Array<string> = [head];
+  for (const r of rep.assay) {
+    for (const h of r.holeMessages) lines.push(`  hole [${r.target}]: ${h}`);
+    for (const w of r.warnings) lines.push(`  warning [${r.target}]: ${w}`);
+  }
+  for (const ref of rep.verdict.refusals)
+    lines.push(`  refusal [${ref.check}]: ${ref.reason}`);
+  return A.join(lines, "\n");
+};
 
 export const executeVerify = (cfg: {
   readonly moduleName: O.Option<string>;
@@ -116,6 +149,11 @@ export const executeVerify = (cfg: {
   readonly specHash: O.Option<string>;
   readonly show: boolean;
   readonly theorem: ReadonlyArray<string>;
+  readonly assay: ReadonlyArray<string>;
+  readonly checkEmitters: boolean;
+  readonly antiTheater: boolean;
+  readonly assaySamples: O.Option<string>;
+  readonly minMutantPct: O.Option<string>;
   readonly json: boolean;
 }) =>
   E.gen(function* () {
@@ -132,6 +170,29 @@ export const executeVerify = (cfg: {
       return yield* cf("usage", `Invalid --sandbox: ${sbRaw ?? ""}`);
     if (!cfg.show && cfg.theorem.length > 0)
       return yield* cf("usage", "--theorem requires --show");
+    const assayTargets = yield* parseNameList("--assay", cfg.assay);
+    const samples = yield* parseIntRange(
+      "--assay-samples",
+      g(cfg.assaySamples),
+      1,
+      100_000
+    );
+    const minMutantKillPct = yield* parseIntRange(
+      "--min-mutant-pct",
+      g(cfg.minMutantPct),
+      1,
+      100
+    );
+    const gateMode =
+      assayTargets.length > 0 || cfg.checkEmitters || cfg.antiTheater;
+    if (
+      cfg.show &&
+      (gateMode || samples !== undefined || minMutantKillPct !== undefined)
+    )
+      return yield* cf(
+        "usage",
+        "--show cannot be combined with --assay, --check-emitters, or --anti-theater"
+      );
     const cwd = path.resolve(g(cfg.cwd) ?? ".");
     const project = g(cfg.project) ?? "lean";
     const sourcePath =
@@ -152,7 +213,7 @@ export const executeVerify = (cfg: {
         ? ef.pipe(E.mapError((e) => cf("encode", String(e))))
         : E.succeed(raw());
     if (cfg.show) {
-      const theorems = yield* parseThms(cfg.theorem);
+      const theorems = yield* parseNameList("--theorem", cfg.theorem);
       const ex = yield* E.exit(
         V.inspectStatements({
           config: { ...config, zeroCache: true },
@@ -178,6 +239,40 @@ export const executeVerify = (cfg: {
         : S.decodeResult(C.Sha256Digest)(pin);
     if (R.isFailure(specPin))
       return vf(`${mod} invalid spec hash pin: ${pin ?? ""}`);
+    if (gateMode) {
+      const ex = yield* E.exit(
+        Sh.verifyModuleWithGates({
+          config,
+          request: { moduleName: mod, specHash: specPin.success, sourcePath },
+          assayTargets,
+          checkEmitters: cfg.checkEmitters,
+          runVacuity:
+            cfg.antiTheater && assayTargets.length === 0 && !cfg.checkEmitters,
+          samples,
+          minMutantKillPct,
+        })
+      );
+      if (Exit.isFailure(ex)) return vf(Sh.errorMessage(ex.cause));
+      const { ok, audit, gateReport } = ex.value;
+      const report: Sh.VerifyGateReport = {
+        tool: "proofseam",
+        command: "verify",
+        ok,
+        moduleName: gateReport.moduleName,
+        specHash: gateReport.specHash,
+        receipt: audit.receipt,
+        antiTheater: gateReport.receipt,
+        verdict: gateReport.verdict,
+        assay: gateReport.assayReports,
+        vacuity: gateReport.vacuityGates,
+      };
+      return {
+        output: yield* enc(encVerifyGate(report), () =>
+          renderVerifyGateText(report)
+        ),
+        exitCode: ok ? 0 : 2,
+      } satisfies CliResult;
+    }
     const ex = yield* E.exit(
       Sh.verifyModules({
         config,

@@ -150,7 +150,16 @@ const runRealize = (cwd: string, file: string) =>
       );
     }
   );
-const runVerifier = (cwd: string) => {
+const runVerifier = (
+  cwd: string,
+  cfg: C.ProofseamConfig | undefined,
+  opts: {
+    readonly antiTheater?: boolean | undefined;
+    readonly checkEmitters?: boolean | undefined;
+    readonly assayTargets?: ReadonlyArray<string> | undefined;
+    readonly minMutantKillPct?: number | undefined;
+  }
+) => {
   const projectDir = path.join(cwd, "lean");
   const roots = leanLibRoots(
     fs.readFileSync(path.join(projectDir, "lakefile.toml"), "utf8")
@@ -169,6 +178,59 @@ const runVerifier = (cwd: string) => {
     specHash: Sh.UNPINNED,
     sourcePath: path.join("lean", `${T.replaceAll(".", "/")(m)}.lean`),
   }));
+  const assayTargets =
+    opts.assayTargets !== undefined && opts.assayTargets.length > 0
+      ? opts.assayTargets
+      : (cfg?.verifier?.assayTargets ?? []);
+  const checkEmitters =
+    opts.checkEmitters === true || cfg?.verifier?.checkEmitters === true;
+  const antiTheater =
+    opts.antiTheater === true ||
+    cfg?.verifier?.antiTheater === true ||
+    assayTargets.length > 0 ||
+    checkEmitters;
+  const minMutantKillPct =
+    opts.minMutantKillPct ?? cfg?.verifier?.minMutantKillPct;
+  if (antiTheater) {
+    return runTier(
+      "verifier",
+      2,
+      E.forEach(
+        requests,
+        (request) =>
+          Sh.verifyModuleWithGates({
+            config: { projectDir, workspaceDir: cwd },
+            request,
+            assayTargets,
+            checkEmitters,
+            runVacuity: assayTargets.length === 0 && !checkEmitters,
+            minMutantKillPct,
+          }),
+        { concurrency: 1 }
+      ),
+      (results) => {
+        const ok = A.every(results, (r) => r.ok);
+        const summary = A.join(
+          A.map(results, (r) => {
+            const g = r.gateReport;
+            const status = r.ok ? "PASS" : "FAIL";
+            const refusals = g.verdict.accepted
+              ? "accepted"
+              : `refused (${Sh.formatAntiTheaterRefusals(g.verdict)})`;
+            return `${g.moduleName}: ${status} | ${String(r.audit.receipt.theoremCount)} theorems | assay ${Sh.formatAssaySummary(g.assayReports)} | anti-theater ${refusals}`;
+          }),
+          "\n"
+        );
+        return out(
+          "verifier",
+          ok,
+          ok ? 0 : 2,
+          summary,
+          A.map(results, (r) => r.gateReport)
+        );
+      }
+    );
+  }
   return runTier(
     "verifier",
     2,
@@ -213,6 +275,10 @@ export interface RunCheckInput {
   readonly strict?: boolean;
   readonly cwd: string;
   readonly config?: string | undefined;
+  readonly antiTheater?: boolean | undefined;
+  readonly checkEmitters?: boolean | undefined;
+  readonly assayTargets?: ReadonlyArray<string> | undefined;
+  readonly minMutantKillPct?: number | undefined;
   readonly onTier?: ((event: TierProgressEvent) => void) | undefined;
 }
 export const runCheck = E.fn("Proofseam.runCheck")(function* (
@@ -266,7 +332,16 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
     yield* execTier("witness", runWitness(cwd, cfg));
   if (plan.realize && loaded !== undefined)
     yield* execTier("realize", runRealize(cwd, loaded.file));
-  if (plan.verifier) yield* execTier("verifier", runVerifier(cwd));
+  if (plan.verifier)
+    yield* execTier(
+      "verifier",
+      runVerifier(cwd, cfg, {
+        antiTheater: input.antiTheater,
+        checkEmitters: input.checkEmitters,
+        assayTargets: input.assayTargets,
+        minMutantKillPct: input.minMutantKillPct,
+      })
+    );
   if (input.strict) {
     for (const d of yield* scanProfile(cwd)) verdicts.push(outsideVerdict(d));
     if (tiers.length === 0 && verdicts.length === 0)

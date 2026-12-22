@@ -286,6 +286,16 @@ export const ProofseamConfig = St({
     })
   ),
   realize: Opt(St({ crates: A(Crate) })),
+  verifier: Opt(
+    St({
+      antiTheater: Opt(B),
+      checkEmitters: Opt(B),
+      assayTargets: Opt(A(NE)),
+      minMutantKillPct: Opt(
+        S.Int.check(S.isBetween({ minimum: 1, maximum: 100 }))
+      ),
+    })
+  ),
 });
 export type ProofseamConfig = typeof ProofseamConfig.Type;
 export const ProofseamConfigJson = S.fromJsonString(ProofseamConfig);
