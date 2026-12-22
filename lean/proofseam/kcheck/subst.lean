@@ -215,4 +215,13 @@ theorem stripMData_idempotent (e : Expr) : stripMData (stripMData e) = stripMDat
 
 end Expr
 
+def isMData : Expr → Bool
+  | .mdata _ => true
+  | _ => false
+
+theorem stripMData_not_mdata (e : Expr) : isMData (Expr.stripMData e) = false := by
+  induction e with
+  | mdata _ ih => exact ih
+  | _ => rfl
+
 end Proofseam.KCheck
