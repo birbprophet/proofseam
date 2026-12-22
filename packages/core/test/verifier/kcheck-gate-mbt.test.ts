@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -13,6 +13,9 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import * as G from "../../scripts/kcheck-optimize-gate/arena.ts";
+import * as B from "../../scripts/kcheck-optimize-gate/boundaries.ts";
+import * as D from "../../scripts/kcheck-optimize-gate/differential.ts";
+import * as C from "../../src/contract/index.ts";
 
 const run = (status: number | null, text = "", error?: Error): G.Run => {
   const signal = status === null ? "SIGSEGV" : null;
@@ -426,4 +429,630 @@ it.effect("credits every inductive rejection the checker can give", () =>
       ["mixed inductive flag formats", "nested member flag format"]
     );
   })
+);
+
+const formatSummary = (s: D.ParsedSummary): string =>
+  `ok format=${s.format} lean=${s.lean} names=${String(s.names)} levels=${String(s.levels)} exprs=${String(s.exprs)} decls=${String(s.decls)} axioms=${String(s.axioms)} defs=${String(s.defs)} thms=${String(s.thms)} opaques=${String(s.opaques)} quots=${String(s.quots)} inductives=${String(s.inductives)} ctors=${String(s.ctors)} recs=${String(s.recs)}\n`;
+
+const baseSummary = (over?: Partial<D.ParsedSummary>): D.ParsedSummary => ({
+  format: "3.2.0",
+  lean: "4.36.0",
+  names: 20,
+  levels: 5,
+  exprs: 30,
+  decls: 10,
+  axioms: 0,
+  defs: 4,
+  thms: 6,
+  opaques: 0,
+  quots: 0,
+  inductives: 0,
+  ctors: 0,
+  recs: 0,
+  ...over,
+});
+
+const okRun = (stdout: string): G.Run => ({
+  status: 0,
+  signal: null,
+  stdout,
+  stderr: "",
+});
+
+const policyRun = (axiom: string, line = 1): G.Run => ({
+  status: 3,
+  signal: null,
+  stdout: "",
+  stderr: `error: line ${String(line)}: disallowed axiom: ${axiom}\n`,
+});
+
+const receiptOf = (over?: Partial<C.VerificationReceipt>) => ({
+  moduleName: "proofseam.kcheck.level",
+  specHash: `sha256:${Str.repeat(64)("a")}`,
+  backend: "lean4" as const,
+  toolchain: "leanprover/lean4:v4.36.0",
+  tcbLoc: 120,
+  deBruijnBudgetLoc: 2200,
+  theoremCount: 2,
+  claims: [
+    {
+      name: "thm_a",
+      status: "proven" as const,
+      evidence: "kernel; axioms: propext, Quot.sound;",
+    },
+    {
+      name: "thm_b",
+      status: "proven" as const,
+      evidence: "kernel; axioms: Classical.choice;",
+    },
+  ],
+  ...over,
+});
+
+const SUMMARY_FIELDS = [
+  "format",
+  "lean",
+  "names",
+  "levels",
+  "exprs",
+  "decls",
+  "axioms",
+  "defs",
+  "thms",
+  "opaques",
+  "quots",
+  "inductives",
+  "ctors",
+  "recs",
+] as const;
+
+it.effect("enforces fail-closed dual-checker differential parity", () =>
+  Effect.gen(function* () {
+    let completed = 0;
+    const verdict = yield* checkTape({
+      seed: 0x6a_7e06,
+      runs: 80,
+      gen: (t) => ({
+        scope: t.pick(["offline", "arena"] as const) ?? "offline",
+        field: t.pick(SUMMARY_FIELDS) ?? "decls",
+        delta: t.int(1, 5),
+        lineA: t.int(1, 500),
+        lineB: t.int(1, 500),
+        badExit: t.pick([2, 4, -1] as const) ?? 2,
+        axiomA: t.pick(["propext", "sorryAx", "forged"] as const) ?? "propext",
+        axiomB: t.pick(["propext", "sorryAx", "forged"] as const) ?? "propext",
+        allowPolicyExit: t.int(0, 1) === 1,
+        badStdout:
+          t.pick(["", "ok format=3.2.0\n", "ok garbage\n"] as const) ?? "",
+      }),
+      prop: ({
+        scope,
+        field,
+        delta,
+        lineA,
+        lineB,
+        badExit,
+        axiomA,
+        axiomB,
+        allowPolicyExit,
+        badStdout,
+      }) =>
+        Effect.sync(() => {
+          const base = baseSummary();
+          const baseOut = formatSummary(base);
+          assert.deepStrictEqual(D.parseSummary(baseOut), base);
+          assert.isUndefined(D.parseSummary(badStdout));
+          const same = D.compareDifferential({
+            id: "same",
+            scope,
+            candidate: okRun(baseOut),
+            reference: okRun(baseOut),
+          });
+          assert.isTrue(same.ok);
+          assert.isNull(same.reason);
+          assert.deepStrictEqual(same.candidateSummary, base);
+          assert.deepStrictEqual(same.referenceSummary, base);
+          const changed: Partial<D.ParsedSummary> =
+            field === "format" || field === "lean"
+              ? { [field]: `${base[field]}.drift` }
+              : { [field]: base[field] + delta };
+          const drifted = D.compareDifferential({
+            id: "drift",
+            scope,
+            candidate: okRun(formatSummary(baseSummary(changed))),
+            reference: okRun(baseOut),
+          });
+          assert.isFalse(drifted.ok);
+          assert.strictEqual(
+            drifted.reason,
+            field === "axioms" ? "axiom-mismatch" : "summary-mismatch"
+          );
+          const invalidSum = D.compareDifferential({
+            id: "invalid-sum",
+            scope,
+            candidate: okRun(badStdout),
+            reference: okRun(baseOut),
+          });
+          assert.isFalse(invalidSum.ok);
+          assert.strictEqual(invalidSum.reason, "invalid-summary");
+          const verdictDiff = D.compareDifferential({
+            id: "verdict",
+            scope,
+            candidate: okRun(baseOut),
+            reference: run(1, `${MISMATCH}\n`),
+          });
+          assert.isFalse(verdictDiff.ok);
+          assert.strictEqual(verdictDiff.reason, "verdict-mismatch");
+          const bothReject = D.compareDifferential({
+            id: "reject",
+            scope,
+            candidate: run(1, `${MISMATCH}\n`),
+            reference: run(1, `${MISMATCH}\n`),
+          });
+          assert.isTrue(bothReject.ok);
+          const refErr = D.compareDifferential({
+            id: "ref-err",
+            scope,
+            candidate: okRun(baseOut),
+            reference: run(0, "", new Error("boom")),
+          });
+          assert.isFalse(refErr.ok);
+          assert.strictEqual(refErr.reason, "reference-error");
+          const candErr = D.compareDifferential({
+            id: "cand-err",
+            scope,
+            candidate: run(0, "", new Error("boom")),
+            reference: okRun(baseOut),
+          });
+          assert.isFalse(candErr.ok);
+          assert.strictEqual(candErr.reason, "candidate-error");
+          const refBadExit = D.compareDifferential({
+            id: "ref-exit",
+            scope,
+            candidate: run(badExit, "io error\n"),
+            reference: run(badExit, "io error\n"),
+          });
+          assert.isFalse(refBadExit.ok);
+          assert.strictEqual(refBadExit.reason, "reference-failure");
+          assert.strictEqual(
+            refBadExit.detail,
+            `unexpected reference exit ${String(badExit)}`
+          );
+          const refDecline = D.compareDifferential({
+            id: "ref-decline",
+            scope,
+            candidate: run(1, "uncredited\n"),
+            reference: run(1, "uncredited\n"),
+          });
+          assert.isFalse(refDecline.ok);
+          assert.strictEqual(refDecline.reason, "reference-failure");
+          const policyCmp = D.compareDifferential({
+            id: "policy",
+            scope,
+            allowPolicyExit,
+            candidate: policyRun(axiomA, lineA),
+            reference: policyRun(axiomB, lineB),
+          });
+          if (!allowPolicyExit) {
+            assert.isFalse(policyCmp.ok);
+            assert.strictEqual(policyCmp.reason, "reference-failure");
+          } else if (axiomA === axiomB) {
+            assert.isTrue(policyCmp.ok);
+          } else {
+            assert.isFalse(policyCmp.ok);
+            assert.strictEqual(policyCmp.reason, "policy-mismatch");
+          }
+          const emptySum = D.summarizeDifferential({
+            referenceBin: "ref",
+            referenceSha256: "abc",
+            cases: [],
+          });
+          assert.isFalse(emptySum.ok);
+          const errSum = D.summarizeDifferential({
+            referenceBin: "ref",
+            referenceSha256: null,
+            cases: [same],
+            error: "missing",
+          });
+          assert.isFalse(errSum.ok);
+          const passSum = D.summarizeDifferential({
+            referenceBin: "ref",
+            referenceSha256: "abc",
+            cases: [same, bothReject],
+          });
+          assert.isTrue(passSum.ok);
+          assert.strictEqual(passSum.matched, 2);
+          assert.strictEqual(passSum.mismatched, 0);
+          const failSum = D.summarizeDifferential({
+            referenceBin: "ref",
+            referenceSha256: "abc",
+            cases: [same, drifted],
+          });
+          assert.isFalse(failSum.ok);
+          assert.strictEqual(failSum.matched, 1);
+          assert.strictEqual(failSum.mismatched, 1);
+          assert.strictEqual(failSum.mismatches.length, 1);
+          completed += 1;
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    assert.strictEqual(completed, 80);
+  })
+);
+
+it.effect("resolves binary paths once without PATH shadowing", () =>
+  Effect.gen(function* () {
+    let completed = 0;
+    const verdict = yield* checkTape({
+      seed: 0x6a_7e08,
+      runs: 20,
+      gen: (t) => ({
+        bareName: t.pick(["true", "false", "echo"] as const) ?? "true",
+        marker: `local-bin-${String(t.int(1, 999_999))}`,
+      }),
+      prop: ({ bareName, marker }) =>
+        Effect.sync(() => {
+          const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kcheck-bin-"));
+          const emptyDir = path.join(dir, "empty");
+          fs.mkdirSync(emptyDir);
+          try {
+            const localPath = path.join(dir, bareName);
+            const body = `#!/bin/sh\nprintf '%s\\n' "${marker}"\n`;
+            fs.writeFileSync(localPath, body, { mode: 0o755 });
+            const expectedSha = createHash("sha256").update(body).digest("hex");
+            const resolved = D.resolveBinary({
+              rawPath: bareName,
+              cwd: dir,
+            });
+            assert.isTrue(resolved.exists);
+            assert.isTrue(path.isAbsolute(resolved.path));
+            assert.strictEqual(resolved.path, localPath);
+            assert.strictEqual(resolved.sha256, expectedSha);
+            const out = spawnSync(resolved.path, [], { encoding: "utf8" });
+            assert.isUndefined(out.error);
+            assert.strictEqual(out.status, 0);
+            assert.strictEqual(out.stdout, `${marker}\n`);
+            const missing = D.resolveBinary({
+              rawPath: bareName,
+              cwd: emptyDir,
+            });
+            assert.isFalse(missing.exists);
+            assert.isTrue(path.isAbsolute(missing.path));
+            assert.strictEqual(missing.path, path.join(emptyDir, bareName));
+            assert.isNull(missing.sha256);
+            const emptyRaw = D.resolveBinary({ rawPath: "", cwd: dir });
+            assert.isFalse(emptyRaw.exists);
+            assert.isNull(emptyRaw.sha256);
+          } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+          }
+          completed += 1;
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    assert.strictEqual(completed, 20);
+  })
+);
+
+it.effect(
+  "enforces fail-closed boundary receipts, coverage, scope, and realize guards",
+  () =>
+    Effect.gen(function* () {
+      const baseClean = [
+        "proofseam.kcheck.defeq",
+        "proofseam.kcheck.inductive",
+        "proofseam.kcheck.level",
+        "proofseam.kcheck.subst",
+        "proofseam.kcheck.whnf",
+      ] as const;
+      const allModules = [...baseClean, ...B.KCHECK_GAPS];
+      let completed = 0;
+      const verdict = yield* checkTape({
+        seed: 0x6a_7e07,
+        runs: 80,
+        gen: (t) => ({
+          dropGap: t.pick(B.KCHECK_GAPS) ?? "proofseam.kcheck.policy",
+          newMod:
+            t.pick([
+              "proofseam.kcheck.whnfconformance",
+              "proofseam.kcheck.session",
+              "proofseam.kcheck.arena",
+              `proofseam.kcheck.extra_${String(t.int(1, 999))}`,
+            ] as const) ?? "proofseam.kcheck.whnfconformance",
+          openStatus:
+            t.pick(["assumed", "unverified", "inconclusive"] as const) ??
+            "assumed",
+          badAxiom:
+            t.pick(["sorryAx", "Lean.ofReduceBool", "customAx"] as const) ??
+            "sorryAx",
+          unsafeToken:
+            t.pick([
+              "unsafe fn f() {}",
+              "#[allow(unsafe_code)]",
+              "#[warn(unsafe_code)]",
+            ] as const) ?? "unsafe fn f() {}",
+          leadingAttr:
+            t.pick([
+              "",
+              '//! crate doc\n#![cfg_attr(feature = "x", allow(dead_code))]\n',
+              '/* hdr */ #![doc = "contains ] bracket"]\n',
+            ] as const) ?? "",
+          sneakyLib:
+            t.pick([
+              "macro_rules! fake { () => { #![no_std] #![forbid(unsafe_code)] }; }\n",
+              "#![no_std]\nmacro_rules! fake { () => { #![forbid(unsafe_code)] }; }\n",
+              "#![forbid(unsafe_code)]\nmacro_rules! fake { () => { #![no_std] }; }\n",
+              "pub mod inner { #![no_std] #![forbid(unsafe_code)] }\n",
+              "extern crate alloc;\n#![no_std]\n#![forbid(unsafe_code)]\n",
+              "#[cfg(false)]\n#![no_std]\n#![forbid(unsafe_code)]\n",
+              "{ #![no_std] #![forbid(unsafe_code)] }\n",
+              "(#![no_std] #![forbid(unsafe_code)])\n",
+              "[#![no_std] #![forbid(unsafe_code)]]\n",
+              "#![cfg_attr(false, no_std)]\n#![cfg_attr(false, forbid(unsafe_code))]\n",
+              "#![custom(#![no_std], #![forbid(unsafe_code)])]\n",
+            ] as const) ??
+            "macro_rules! fake { () => { #![no_std] #![forbid(unsafe_code)] }; }\n",
+          hasCharon: t.int(0, 1) === 1,
+          hasAeneas: t.int(0, 1) === 1,
+          hasLeanPath: t.int(0, 1) === 1,
+        }),
+        prop: ({
+          dropGap,
+          newMod,
+          openStatus,
+          badAxiom,
+          unsafeToken,
+          leadingAttr,
+          sneakyLib,
+          hasCharon,
+          hasAeneas,
+          hasLeanPath,
+        }) =>
+          Effect.sync(() => {
+            assert.isTrue(B.ALLOWED_KERNEL_AXIOMS.has("propext"));
+            assert.isFalse(B.ALLOWED_KERNEL_AXIOMS.has(badAxiom));
+            assert.deepStrictEqual(
+              B.axiomsOfEvidence("kernel; axioms: propext, Quot.sound;"),
+              ["propext", "Quot.sound"]
+            );
+            assert.deepStrictEqual(B.axiomsOfEvidence("kernel only"), []);
+            const covOk = B.checkKcheckModuleCoverage({ found: allModules });
+            assert.isTrue(covOk.ok);
+            assert.deepStrictEqual(covOk.clean, [...baseClean]);
+            assert.deepStrictEqual(covOk.missingGaps, []);
+            const covMissingGap = B.checkKcheckModuleCoverage({
+              found: Arr.filter(allModules, (m) => m !== dropGap),
+            });
+            assert.isFalse(covMissingGap.ok);
+            assert.deepStrictEqual(covMissingGap.missingGaps, [dropGap]);
+            const covExpanded = B.checkKcheckModuleCoverage({
+              found: [...allModules, newMod],
+            });
+            assert.isTrue(covExpanded.ok);
+            assert.isTrue(Arr.contains(covExpanded.clean, newMod));
+            assert.deepStrictEqual(covExpanded.missingGaps, []);
+            const covOnlyGaps = B.checkKcheckModuleCoverage({
+              found: B.KCHECK_GAPS,
+            });
+            assert.isFalse(covOnlyGaps.ok);
+            assert.deepStrictEqual(covOnlyGaps.clean, []);
+            const covEmpty = B.checkKcheckModuleCoverage({ found: [] });
+            assert.isFalse(covEmpty.ok);
+            const modName = "proofseam.kcheck.level";
+            const goodRec = receiptOf();
+            const okRes = B.validateReceiptJson({
+              moduleName: modName,
+              rawJson: JSON.stringify([goodRec]),
+            });
+            assert.isTrue(okRes.ok);
+            assert.isNull(okRes.reason);
+            assert.isNotNull(okRes.receiptDigest);
+            assert.strictEqual(okRes.theoremCount, 2);
+            const badJson = B.validateReceiptJson({
+              moduleName: modName,
+              rawJson: "{not-json",
+            });
+            assert.isFalse(badJson.ok);
+            assert.strictEqual(badJson.reason, "invalid-receipt");
+            const emptyArr = B.validateReceiptJson({
+              moduleName: modName,
+              rawJson: "[]",
+            });
+            assert.isFalse(emptyArr.ok);
+            assert.strictEqual(emptyArr.reason, "missing-receipt");
+            const twoArr = B.validateReceiptJson({
+              moduleName: modName,
+              rawJson: JSON.stringify([goodRec, goodRec]),
+            });
+            assert.isFalse(twoArr.ok);
+            assert.strictEqual(twoArr.reason, "missing-receipt");
+            const modMismatch = B.validateReceiptJson({
+              moduleName: modName,
+              rawJson: JSON.stringify([
+                receiptOf({ moduleName: "proofseam.kcheck.whnf" }),
+              ]),
+            });
+            assert.isFalse(modMismatch.ok);
+            assert.strictEqual(modMismatch.reason, "module-mismatch");
+            const openRes = B.validateReceiptJson({
+              moduleName: modName,
+              rawJson: JSON.stringify([
+                receiptOf({
+                  claims: [
+                    {
+                      name: "thm_a",
+                      status: openStatus,
+                      evidence: "kernel;",
+                    },
+                    {
+                      name: "thm_b",
+                      status: "proven",
+                      evidence: "kernel;",
+                    },
+                  ],
+                }),
+              ]),
+            });
+            assert.isFalse(openRes.ok);
+            assert.strictEqual(openRes.reason, "unproven-claim");
+            assert.deepStrictEqual(openRes.openClaims, ["thm_a"]);
+            const axRes = B.validateReceiptJson({
+              moduleName: modName,
+              rawJson: JSON.stringify([
+                receiptOf({
+                  claims: [
+                    {
+                      name: "thm_a",
+                      status: "proven",
+                      evidence: `kernel; axioms: propext, ${badAxiom};`,
+                    },
+                    {
+                      name: "thm_b",
+                      status: "proven",
+                      evidence: "kernel;",
+                    },
+                  ],
+                }),
+              ]),
+            });
+            assert.isFalse(axRes.ok);
+            assert.strictEqual(axRes.reason, "prohibited-axiom");
+            assert.deepStrictEqual(axRes.prohibitedAxioms, [badAxiom]);
+            const diagRes = B.validateReceiptJson({
+              moduleName: modName,
+              rawJson: JSON.stringify([receiptOf({ mode: "diagnostic" })]),
+            });
+            assert.isFalse(diagRes.ok);
+            assert.strictEqual(diagRes.reason, "incomplete-receipt");
+            const overBudget = B.validateReceiptJson({
+              moduleName: modName,
+              rawJson: JSON.stringify([receiptOf({ tcbLoc: 3000 })]),
+            });
+            assert.isFalse(overBudget.ok);
+            assert.strictEqual(overBudget.reason, "incomplete-receipt");
+            const cleanLib = `${leadingAttr}#![no_std]\n#![forbid(unsafe_code)]\npub mod a;\n`;
+            const cleanScope = B.checkRustScope({
+              coreLibPath: "rust/proofseam-kcheck-core/src/lib.rs",
+              coreLibSource: cleanLib,
+              files: [
+                {
+                  path: "rust/proofseam-kcheck-core/src/lib.rs",
+                  source: cleanLib,
+                },
+                {
+                  path: "rust/proofseam-kcheck-core/src/a.rs",
+                  source: 'pub fn ok() -> &\'static str { "unsafe" }\n',
+                },
+              ],
+            });
+            assert.isTrue(cleanScope.ok);
+            const macroHidden =
+              "macro_rules! unused { () => { #![no_std] #![forbid(unsafe_code)] }; }\n";
+            assert.isFalse(
+              B.checkRustScope({
+                coreLibPath: "lib.rs",
+                coreLibSource: macroHidden,
+                files: [{ path: "lib.rs", source: macroHidden }],
+              }).ok
+            );
+            assert.isFalse(
+              B.checkRustScope({
+                coreLibPath: "lib.rs",
+                coreLibSource: sneakyLib,
+                files: [{ path: "lib.rs", source: sneakyLib }],
+              }).ok,
+              sneakyLib
+            );
+            const noStdMissing = B.checkRustScope({
+              coreLibPath: "lib.rs",
+              coreLibSource: "#![forbid(unsafe_code)]\n",
+              files: [{ path: "lib.rs", source: "#![forbid(unsafe_code)]\n" }],
+            });
+            assert.isFalse(noStdMissing.ok);
+            const forbidMissing = B.checkRustScope({
+              coreLibPath: "lib.rs",
+              coreLibSource: "#![no_std]\n",
+              files: [{ path: "lib.rs", source: "#![no_std]\n" }],
+            });
+            assert.isFalse(forbidMissing.ok);
+            const unsafeScope = B.checkRustScope({
+              coreLibPath: "lib.rs",
+              coreLibSource: cleanLib,
+              files: [
+                { path: "lib.rs", source: cleanLib },
+                { path: "a.rs", source: `${unsafeToken}\n` },
+              ],
+            });
+            assert.isFalse(unsafeScope.ok);
+            const realizeRes = B.evaluateRealizeStatus({
+              charonPath: hasCharon ? "/opt/bin/charon" : undefined,
+              aeneasPath: hasAeneas ? "/opt/bin/aeneas" : undefined,
+              leanPaths: hasLeanPath ? ["/opt/lean"] : [],
+            });
+            assert.isFalse(realizeRes.ok);
+            assert.strictEqual(
+              realizeRes.status,
+              hasCharon && hasAeneas && hasLeanPath
+                ? "unverified"
+                : "unavailable"
+            );
+            const expandedResults = Arr.map(covExpanded.clean, (m) =>
+              B.validateReceiptJson({
+                moduleName: m,
+                rawJson: JSON.stringify([receiptOf({ moduleName: m })]),
+              })
+            );
+            assert.isFalse(
+              B.summarizeBoundaries({
+                coverage: covExpanded,
+                modules: [],
+                rustScope: cleanScope,
+              }).ok
+            );
+            assert.isFalse(
+              B.summarizeBoundaries({
+                coverage: {
+                  ok: true,
+                  clean: [],
+                  gaps: B.KCHECK_GAPS,
+                  missingGaps: [],
+                },
+                modules: [],
+                rustScope: cleanScope,
+              }).ok
+            );
+            assert.isTrue(
+              B.summarizeBoundaries({
+                coverage: covExpanded,
+                modules: expandedResults,
+                rustScope: cleanScope,
+              }).ok
+            );
+            assert.isFalse(
+              B.summarizeBoundaries({
+                coverage: covExpanded,
+                modules: Arr.filter(
+                  expandedResults,
+                  (r) => r.moduleName !== newMod
+                ),
+                rustScope: cleanScope,
+              }).ok
+            );
+            assert.isFalse(
+              B.summarizeBoundaries({
+                coverage: covExpanded,
+                modules: Arr.map(expandedResults, (r) =>
+                  r.moduleName === newMod
+                    ? { ...openRes, moduleName: newMod }
+                    : r
+                ),
+                rustScope: cleanScope,
+              }).ok
+            );
+            completed += 1;
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(completed, 80);
+    })
 );
