@@ -4,7 +4,7 @@ use super::heap::Clos;
 use super::term::{Node, TermId};
 use super::{Core, Fail, Kind, Mode, Native, Res, Word};
 use crate::limits::MAX_NAT_BITS;
-use crate::nat::Nat;
+use crate::nat::{Nat, NatOp};
 
 impl Core {
     pub(super) fn nat_clos(&mut self, value: Nat) -> Res<Clos> {
@@ -45,7 +45,9 @@ impl Core {
         loop {
             self.tick()?;
             at = self.whnf(at, Mode::Full)?;
-            if let Some(value) = self.nat_literal(at) {
+            if let Some(limbs) = self.nat_literal(at).map(|value| value.as_limbs().len()) {
+                self.spend(u64::try_from(limbs.wrapping_shr(3)).unwrap_or(u64::MAX))?;
+                let value = self.nat_literal(at).ok_or(Fail::Invalid)?;
                 return Ok(Some(value.add(&Nat::from_u64(extra))));
             }
             let Some((name, _, _)) = self.head_const(at)? else {
@@ -99,7 +101,7 @@ impl Core {
                 return self.nat_clos(value).map(Some);
             }
             Native::Land | Native::Lor | Native::Xor => {
-                self.spend_native(native, &a, &b)?;
+                self.spend_op(NatOp::Add, &a, &b)?;
                 let op = match native {
                     Native::Land => |x, y| x & y,
                     Native::Lor => |x, y| x | y,
@@ -109,7 +111,12 @@ impl Core {
             }
             _ => {}
         }
-        self.spend_native(native, &a, &b)?;
+        let cost = match native {
+            Native::Mul => NatOp::Mul,
+            Native::Div | Native::Mod => NatOp::Mod,
+            _ => NatOp::Add,
+        };
+        self.spend_op(cost, &a, &b)?;
         let value = match native {
             Native::Add => a.add(&b),
             Native::Sub => a.sub(&b),
@@ -131,7 +138,7 @@ impl Core {
     fn gcd(&mut self, a: Nat, b: Nat) -> Res<Nat> {
         let (mut a, mut b) = (a, b);
         while !a.is_zero() {
-            self.spend_nat(&a, &b)?;
+            self.spend_op(NatOp::Mod, &b, &a)?;
             let rest = b.div_rem(&a).1;
             b = a;
             a = rest;
@@ -141,6 +148,7 @@ impl Core {
     }
 
     fn scale_nat(&mut self, native: Native, a: &Nat, b: &Nat) -> Res<Option<Nat>> {
+        self.spend_op(NatOp::ShiftRight, a, b)?;
         let count = b.to_u64().and_then(|count| usize::try_from(count).ok());
         let growth = match native {
             Native::ShiftRight => {
@@ -161,29 +169,20 @@ impl Core {
         }
         let mut value = Nat::ONE;
         for bit in (0..usize::BITS.saturating_sub(count.leading_zeros())).rev() {
-            self.spend_nat(&value, &value)?;
+            self.spend_op(NatOp::Mul, &value, &value)?;
             value = value.mul(&value);
             if count.wrapping_shr(bit) & 1 == 1 {
-                self.spend_nat(&value, a)?;
+                self.spend_op(NatOp::Mul, &value, a)?;
                 value = value.mul(a);
             }
         }
         Ok(Some(value))
     }
 
-    fn spend_native(&mut self, native: Native, a: &Nat, b: &Nat) -> Res<()> {
-        let (left, right) = (a.as_limbs().len(), b.as_limbs().len());
-        let cost = match native {
-            Native::Mul => left.saturating_mul(right),
-            Native::Div | Native::Mod => left.saturating_mul(right).saturating_mul(8),
-            _ => left.saturating_add(right),
-        };
-        self.spend(u64::try_from(cost).unwrap_or(u64::MAX))
-    }
-
-    fn spend_nat(&mut self, a: &Nat, b: &Nat) -> Res<()> {
-        let cost = a.as_limbs().len().saturating_mul(b.as_limbs().len());
-        self.spend(u64::try_from(cost).unwrap_or(u64::MAX))
+    fn spend_op(&mut self, op: NatOp, a: &Nat, b: &Nat) -> Res<()> {
+        let limbs = |nat: &Nat| u64::try_from(nat.as_limbs().len()).ok();
+        let cost = limbs(a).zip(limbs(b)).and_then(|(a, b)| op.cost(a, b));
+        self.spend(cost.ok_or(Fail::Steps)?)
     }
 
     fn truth(&mut self, value: bool) -> Res<Clos> {
