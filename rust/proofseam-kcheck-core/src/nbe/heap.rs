@@ -1,9 +1,9 @@
 use alloc::vec::Vec;
 
 use super::Fail;
-use crate::level::LevelArena;
 use super::table::{Interner, hash2, index, pair, split};
 use super::term::{Node, TermId, Terms};
+use crate::level::LevelArena;
 
 const LOCAL: u32 = u32::MAX;
 const NONE: u32 = u32::MAX;
@@ -75,6 +75,7 @@ pub struct Heap {
     locals: Vec<Local>,
     known_locals: Interner,
     max_nodes: usize,
+    share_locals: bool,
 }
 
 fn hash_env(parent: u32, entries: &[Clos]) -> u32 {
@@ -93,7 +94,7 @@ fn slice(entries: &[Clos], env: Env) -> &[Clos] {
 }
 
 impl Heap {
-    pub(super) fn new(max_nodes: u32, caches: bool) -> Self {
+    pub(super) fn new(max_nodes: u32, caches: bool, share_locals: bool) -> Self {
         let mut heap = Self {
             terms: Terms::new(max_nodes, caches),
             envs: Vec::new(),
@@ -102,6 +103,7 @@ impl Heap {
             locals: Vec::new(),
             known_locals: Interner::new(),
             max_nodes: index(max_nodes.min(ID_LIMIT)),
+            share_locals,
         };
         heap.clear();
         heap
@@ -153,7 +155,9 @@ impl Heap {
                 return Err(Fail::Loose);
             }
             if idx < node.len {
-                let at = node.start.wrapping_add(node.len.wrapping_sub(idx).wrapping_sub(1));
+                let at = node
+                    .start
+                    .wrapping_add(node.len.wrapping_sub(idx).wrapping_sub(1));
                 return self.entries.get(index(at)).copied().ok_or(Fail::Invalid);
             }
             idx = idx.wrapping_sub(node.len);
@@ -260,14 +264,21 @@ impl Heap {
         self.add_env(hash, NONE, &entry, id, 0)
     }
 
-    pub(super) fn new_local(&mut self, arena: &LevelArena, level: u32, ty: Clos) -> Result<u32, Fail> {
+    pub(super) fn new_local(
+        &mut self,
+        arena: &LevelArena,
+        level: u32,
+        ty: Clos,
+    ) -> Result<u32, Fail> {
         let hash = hash2(ty.key(), pair(1, level));
         let locals = &self.locals;
-        if let Some(id) = self.known_locals.find(hash, |id| {
-            locals
-                .get(index(id))
-                .is_some_and(|l| l.level == level && l.ty == ty)
-        }) {
+        if self.share_locals
+            && let Some(id) = self.known_locals.find(hash, |id| {
+                locals
+                    .get(index(id))
+                    .is_some_and(|l| l.level == level && l.ty == ty)
+            })
+        {
             return Ok(id);
         }
         if self.locals.len() >= self.max_nodes || level == u32::MAX {

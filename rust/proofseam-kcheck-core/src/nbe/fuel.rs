@@ -105,17 +105,12 @@ impl Core {
         Ok(true)
     }
 
-    fn find_loop(
-        &mut self,
-        value: TermId,
-        x: TermId,
-        y: TermId,
-        sx: TermId,
-    ) -> Res<Option<Loop>> {
+    fn find_loop(&mut self, value: TermId, x: TermId, y: TermId, sx: TermId) -> Res<Option<Loop>> {
         let applied = self.apps(value, &[x, y])?;
         let stuck = self.reduce(applied)?;
         let (head, args) = self.unwind(stuck);
-        let recursor = matches!(self.node(head), Node::Const { name, .. } if self.is(name, Word::NatRec));
+        let recursor =
+            matches!(self.node(head), Node::Const { name, .. } if self.is(name, Word::NatRec));
         let [motive, base, step, fuel, pair, _] = args.as_slice() else {
             return Ok(None);
         };

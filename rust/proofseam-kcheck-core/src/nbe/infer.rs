@@ -23,9 +23,7 @@ impl Frame {
     }
 
     fn slot(self, idx: u32) -> usize {
-        self.top
-            .wrapping_sub(self.count)
-            .wrapping_add(index(idx))
+        self.top.wrapping_sub(self.count).wrapping_add(index(idx))
     }
 }
 
@@ -125,16 +123,12 @@ impl Core {
         self.heap.close(ty, env)
     }
 
-    pub(super) fn open(&mut self, env: u32, body: TermId, ty: Clos, above: u32) -> Res<u32> {
+    pub(super) fn open(&mut self, env: u32, body: TermId, ty: Clos) -> Res<u32> {
         if !self.heap.terms.get(body).uses(0) {
             return self.heap.push(env, Clos::closed(self.placeholder));
         }
-        let probe = Clos {
-            term: self.placeholder,
-            env,
-        };
-        let level = self.heap.level(probe).max(self.heap.level(ty)).max(above);
-        let local = self.new_local(level, ty)?;
+        let scope = self.heap.level(Clos { term: body, env });
+        let local = self.new_local(scope.max(self.heap.level(ty)), ty)?;
         self.heap.push(env, Clos::local(local))
     }
 
@@ -192,10 +186,7 @@ impl Core {
             if let Node::BVar(idx) = node {
                 let entry = match idx.checked_sub(frame.count_bits()) {
                     Some(outer) => self.heap.lookup(frame.env, outer)?,
-                    None => *self
-                        .stack
-                        .get(frame.slot(idx))
-                        .ok_or(Fail::Invalid)?,
+                    None => *self.stack.get(frame.slot(idx)).ok_or(Fail::Invalid)?,
                 };
                 return self.same(entry, actual, fuel);
             }
@@ -241,7 +232,8 @@ impl Core {
                     arg = self.settle(arg)?;
                     *self.stack.get_mut(slot).ok_or(Fail::Invalid)? = arg;
                 }
-                let lambda = arg.as_local().is_none() && matches!(self.node(arg.term), Node::Lam(..));
+                let lambda =
+                    arg.as_local().is_none() && matches!(self.node(arg.term), Node::Lam(..));
                 let mut fits = false;
                 if !lambda {
                     let actual = self.infer(arg, true)?;
@@ -293,7 +285,7 @@ impl Core {
             let domain = self.heap.close(ty, at.env)?;
             let domain = self.solid(domain)?;
             self.sort_of(domain, true)?;
-            let env = self.open(at.env, body, domain, 0)?;
+            let env = self.open(at.env, body, domain)?;
             at = self.heap.close(body, env)?;
         }
         let body = self.settle(at)?;
@@ -312,7 +304,7 @@ impl Core {
                 domain = self.solid(domain)?;
             }
             domains.push(self.sort_of(domain, check)?);
-            let env = self.open(at.env, body, domain, 0)?;
+            let env = self.open(at.env, body, domain)?;
             at = self.heap.close(body, env)?;
         }
         if check {

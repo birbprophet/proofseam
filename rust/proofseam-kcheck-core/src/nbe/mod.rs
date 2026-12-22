@@ -318,7 +318,7 @@ pub struct Core {
 
 impl Core {
     fn new(names: &mut NameTable, policy: AxiomPolicy, limits: Limits, on: Switches) -> Res<Self> {
-        let mut heap = Heap::new(limits.max_nodes, on.has(5));
+        let mut heap = Heap::new(limits.max_nodes, on.has(5), on.has(8));
         let levels = LevelArena::with_limits(limits);
         let placeholder = heap.terms.base(&levels, Node::Sort(levels.zero()))?;
         let mut known = Vec::new();

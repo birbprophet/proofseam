@@ -27,7 +27,10 @@ impl TermId {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Node {
     BVar(u32),
-    FVar { id: u32, level: u32 },
+    FVar {
+        id: u32,
+        level: u32,
+    },
     Sort(LevelId),
     Const {
         name: NameId,
@@ -413,11 +416,7 @@ impl Terms {
         let mask = first.mask | mask;
         Ok(Term {
             node,
-            mask: if range <= 31 {
-                mask & !FAR
-            } else {
-                mask
-            },
+            mask: if range <= 31 { mask & !FAR } else { mask },
             range,
             shape: self.joined(&first, &second)?,
             depth: deeper(first.depth, second.depth) | if binds { BINDER } else { 0 },

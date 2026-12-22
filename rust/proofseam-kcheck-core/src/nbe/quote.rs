@@ -44,7 +44,9 @@ impl Core {
 
     fn quote_at(&mut self, term: TermId, env: u32, depth: u32) -> Res<TermId> {
         let info = self.heap.terms.get(term);
-        if !info.reaches(depth) && term.is_base() && (info.params() == 0 || self.heap.root_of(env) == 0)
+        if !info.reaches(depth)
+            && term.is_base()
+            && (info.params() == 0 || self.heap.root_of(env) == 0)
         {
             return Ok(term);
         }
@@ -86,10 +88,9 @@ impl Core {
                 name,
                 levels: self.list_at(levels, env)?,
             },
-            Node::App(f, x) => Node::App(
-                self.quote_at(f, env, depth)?,
-                self.quote_at(x, env, depth)?,
-            ),
+            Node::App(f, x) => {
+                Node::App(self.quote_at(f, env, depth)?, self.quote_at(x, env, depth)?)
+            }
             Node::Proj { name, idx, value } => Node::Proj {
                 name,
                 idx,
@@ -103,7 +104,9 @@ impl Core {
                 let ty = self.infer(subject, false)?;
                 return self.quote(ty);
             }
-            Node::Lam(ty, body) | Node::Pi(ty, body) if depth == 0 && self.heap.terms.get(term).delayed() => {
+            Node::Lam(ty, body) | Node::Pi(ty, body)
+                if depth == 0 && self.heap.terms.get(term).delayed() =>
+            {
                 let domain = self.heap.close(ty, env)?;
                 let level = self
                     .heap

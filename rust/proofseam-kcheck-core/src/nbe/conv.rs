@@ -342,7 +342,10 @@ impl Core {
     fn unfold_all(&mut self, at: Clos, look: &Look, other: &Look) -> Res<(Clos, Look)> {
         let fixed = matches!(other.kind, Kind::Constructor(_) | Kind::Inductive(_))
             || (other.head.as_local().is_none()
-                && matches!(self.node(other.head.term), Node::Nat(_) | Node::Sort(_) | Node::Pi(..)));
+                && matches!(
+                    self.node(other.head.term),
+                    Node::Nat(_) | Node::Sort(_) | Node::Pi(..)
+                ));
         if fixed {
             let next = self.whnf(at, Mode::Full)?;
             if next != at {
@@ -353,8 +356,7 @@ impl Core {
     }
 
     fn projected(&mut self, at: Clos, look: &Look) -> Res<Option<(Clos, Look)>> {
-        if look.head.as_local().is_some()
-            || !matches!(self.node(look.head.term), Node::Proj { .. })
+        if look.head.as_local().is_some() || !matches!(self.node(look.head.term), Node::Proj { .. })
         {
             return Ok(None);
         }
@@ -530,7 +532,9 @@ impl Core {
 
     fn offset(&mut self, a: Clos, left: &Look, b: Clos, right: &Look) -> Res<Option<bool>> {
         let counts = |look: &Look| {
-            look.name == NAMELESS || self.is(look.name, Word::Succ) || self.is(look.name, Word::Zero)
+            look.name == NAMELESS
+                || self.is(look.name, Word::Succ)
+                || self.is(look.name, Word::Zero)
         };
         if !self.certified(Word::Nat) || !counts(left) || !counts(right) {
             return Ok(None);
@@ -698,7 +702,7 @@ impl Core {
         }
         if let Node::Pi(domain, body) = self.node(at.term) {
             let domain = self.heap.close(domain, at.env)?;
-            let env = self.open(at.env, body, domain, 0)?;
+            let env = self.open(at.env, body, domain)?;
             let inner = self.heap.close(body, env)?;
             return self.unit_like(inner);
         }

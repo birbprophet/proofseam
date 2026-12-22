@@ -103,7 +103,7 @@ impl Core {
                 skip |= bit;
             }
             bit = bit.wrapping_shl(1);
-            let env = self.open(at.env, body, domain, 0)?;
+            let env = self.open(at.env, body, domain)?;
             at = self.heap.close(body, env)?;
         }
         let sort = self.sort_of(at, false)?;

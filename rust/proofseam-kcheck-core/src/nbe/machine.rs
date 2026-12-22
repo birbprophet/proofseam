@@ -56,7 +56,9 @@ impl Core {
                     continue;
                 }
                 Node::Lam(..) => !applied,
-                Node::Sort(_) | Node::Pi(..) | Node::Nat(_) | Node::Str(_) | Node::FVar { .. } => true,
+                Node::Sort(_) | Node::Pi(..) | Node::Nat(_) | Node::Str(_) | Node::FVar { .. } => {
+                    true
+                }
                 Node::BVar(idx) => self.heap.lookup(at.env, idx)?.as_local().is_some(),
                 Node::Const { name, .. } => match self.constant(name).map(|c| c.kind) {
                     Some(Kind::Definition { .. } | Kind::Theorem { .. }) => mode != Mode::Full,
@@ -427,13 +429,7 @@ impl Core {
         let end = self.stack.len();
         let rec = self.recursors.get(index(at)).ok_or(Fail::Invalid)?;
         let (major_at, prefix, k, eta, proof, induct, params) = (
-            rec.major,
-            rec.prefix,
-            rec.k,
-            rec.eta,
-            rec.proof,
-            rec.induct,
-            rec.params,
+            rec.major, rec.prefix, rec.k, rec.eta, rec.proof, rec.induct, rec.params,
         );
         if rec.rules.is_empty() {
             return Ok(None);
