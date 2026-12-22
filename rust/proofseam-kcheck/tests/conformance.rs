@@ -1,5 +1,7 @@
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -10,7 +12,8 @@ use proofseam_kcheck_core::env::{Declaration, DeclarationHeader, Environment, Re
 use proofseam_kcheck_core::expr::{BinderInfo, ExprArena, ExprId, FVarId};
 use proofseam_kcheck_core::inductive::check_and_insert_inductive;
 use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
-use proofseam_kcheck_core::nat::Nat;
+use proofseam_kcheck_core::limits::Limits;
+use proofseam_kcheck_core::nat::{Nat, NatOp};
 use proofseam_kcheck_core::policy::AxiomPolicy;
 use proofseam_kcheck_core::subst::{abstract1, instantiate};
 
@@ -720,6 +723,41 @@ impl Generator {
         Ok(())
     }
 
+    fn wide(&mut self, limbs: u32) -> Nat {
+        let count = self.next().checked_rem(limbs).unwrap_or(0);
+        let limbs = (0..count).map(|_| match self.next() & 3 {
+            0 => 0,
+            1 => u64::MAX,
+            _ => u64::from(self.next()) << 32 | u64::from(self.next()),
+        });
+        Nat::from_limbs(limbs.collect())
+    }
+
+    fn division(&mut self) {
+        for (a, b) in [
+            (self.wide(9), self.wide(6)),
+            (Nat::from_u64(10), Nat::from_limbs(vec![2, 0])),
+        ] {
+            let (quotient, remainder) = a.div_rem(&b);
+            assert_eq!(quotient.mul(&b).add(&remainder), a);
+            if b.is_zero() {
+                assert_eq!(quotient, Nat::ZERO);
+            } else {
+                assert!(remainder < b);
+            }
+            for nat in [a, b] {
+                let zeros = usize::try_from(self.next() & 3);
+                let mut limbs = nat.as_limbs().to_vec();
+                limbs.resize(limbs.len().saturating_add(zeros.unwrap_or(1)), 0);
+                let padded = Nat::from_limbs(limbs);
+                let hash = |nat: &Nat| BuildHasherDefault::<DefaultHasher>::default().hash_one(nat);
+                assert_eq!(padded, nat);
+                assert_eq!(padded.cmp(&nat), Ordering::Equal);
+                assert_eq!(hash(&padded), hash(&nat));
+            }
+        }
+    }
+
     fn monotonicity(&mut self) {
         let base = match self.next() & 3 {
             0 => AxiomPolicy::strict(),
@@ -746,9 +784,127 @@ fn seeded_invariants() -> Result<()> {
     k.add_nat()?;
     for _ in 0..1024 {
         generator.scaling(&mut k)?;
+        generator.division();
         generator.equivalence()?;
         generator.round_trip()?;
         generator.monotonicity();
+    }
+    Ok(())
+}
+
+#[test]
+fn big_number_costs_are_exact_or_out_of_steps() {
+    let mut generator = Generator(0x636f_7374);
+    let mut size = || {
+        let wide = u64::from(generator.next()) << 32 | u64::from(generator.next());
+        wide >> (generator.next() & 63)
+    };
+    let mut refused = 0;
+    for round in 0..4096 {
+        let (dividend, divisor) = match round {
+            0 => (20_000, 10_000),
+            _ => (size(), size()),
+        };
+        let (lhs, rhs) = (u128::from(dividend), u128::from(divisor));
+        let long = match rhs {
+            _ if lhs < rhs => lhs,
+            0 | 1 => 8 * lhs,
+            _ => (64 * (lhs - rhs + 1)).saturating_mul(rhs + 8),
+        };
+        for (op, exact) in [
+            (NatOp::Add, lhs + rhs),
+            (NatOp::Sub, lhs + rhs),
+            (NatOp::Beq, lhs + rhs),
+            (NatOp::Ble, lhs + rhs),
+            (NatOp::Mul, lhs * rhs),
+            (NatOp::Div, long),
+            (NatOp::Mod, long),
+        ] {
+            let cost = op.cost(dividend, divisor);
+            assert_eq!(cost, u64::try_from(exact).ok(), "{op:?} {lhs} {rhs}");
+            refused += usize::from(cost.is_none());
+        }
+        if round == 0 {
+            assert_eq!(NatOp::Div.cost(dividend, divisor), Some(6_405_760_512));
+        }
+    }
+    assert!(refused > 0);
+}
+
+#[test]
+fn big_number_steps_follow_the_work_done() -> Result<()> {
+    let mut generator = Generator(0x6e61_7473);
+    let mut size = || usize::try_from(256 + (generator.next() & 127));
+    for _ in 0..8 {
+        let (extra, limbs) = (size()?, size()?);
+        let (big, small) = (
+            Nat::from_limbs(vec![5; extra + limbs]),
+            Nat::from_limbs(vec![3; limbs]),
+        );
+        let within = |limbs: usize| limbs - 1..2 * limbs;
+        let linear = within(extra + 2 * limbs);
+        let product = (extra + limbs) * limbs;
+        let (quotient, remainder) = big.div_rem(&small);
+        let long = 64 * (extra + 1) * limbs..128 * (extra + 1) * (limbs + 8);
+        for (name, lhs, rhs, expected, budget) in [
+            (
+                "Nat.add",
+                &big,
+                &small,
+                Some(big.add(&small)),
+                linear.clone(),
+            ),
+            (
+                "Nat.sub",
+                &big,
+                &small,
+                Some(big.sub(&small)),
+                linear.clone(),
+            ),
+            ("Nat.beq", &big, &big, None, within(2 * (extra + limbs))),
+            ("Nat.ble", &small, &big, None, linear),
+            ("Nat.div", &small, &big, Some(Nat::ZERO), within(limbs)),
+            ("Nat.mod", &small, &big, Some(small.clone()), within(limbs)),
+            (
+                "Nat.mul",
+                &big,
+                &small,
+                Some(big.mul(&small)),
+                product..2 * product,
+            ),
+            ("Nat.div", &big, &small, Some(quotient), long.clone()),
+            ("Nat.mod", &big, &small, Some(remainder), long),
+        ] {
+            let evaluate = |max_steps| -> Result<_> {
+                let limits = Limits {
+                    max_steps: u64::try_from(max_steps)?,
+                    ..Limits::DEFAULT
+                };
+                let mut k = Kernel {
+                    env: Environment::with_limits(AxiomPolicy::strict(), limits),
+                    ..Kernel::default()
+                };
+                k.add_nat()?;
+                let bools = ["Bool.false", "Bool.true"].map(|c| (c.into(), vec![]));
+                let block = k.block("Bool", false, bools.into())?;
+                k.check(block)?;
+                let head = k.constant(name, &[])?;
+                let mut literal =
+                    |value: &Nat| k.exprs.nat_lit(value.clone()).ok_or(ArenaExhausted);
+                let args = [literal(lhs)?, literal(rhs)?];
+                let value = expected.as_ref().map(literal).transpose()?;
+                let value = value.map_or_else(|| k.constant("Bool.true", &[]), Ok)?;
+                let call = k.apps(head, args)?;
+                let mut tc = TypeChecker::new(&k.env, &mut k.names, &mut k.levels, &mut k.exprs);
+                Ok(tc.is_def_eq(call, value))
+            };
+            assert_eq!(evaluate(budget.end)?, Ok(true), "{name} {extra} {limbs}");
+            assert_eq!(
+                evaluate(budget.start)?,
+                Err(KernelError::StepLimitExceeded),
+                "{name} {extra} {limbs}"
+            );
+        }
     }
     Ok(())
 }
