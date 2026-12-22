@@ -301,7 +301,7 @@ interface SearchResult {
 
 const searchIndex = (): readonly SearchResult[] => [
   {
-    title: "Proofseam · Compare Lean specifications",
+    title: "Proofseam · Catch silent spec drift",
     url: `${SITE_URL}/`,
     kind: "page",
     snippet:

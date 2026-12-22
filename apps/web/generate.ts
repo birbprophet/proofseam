@@ -36,9 +36,9 @@ const { html } = await Effect.runPromise(
 const lab = await Effect.runPromise(
   HtmlServer.renderToHtml(LabView.component, {})
 );
-const title = "Proofseam · Compare Lean specifications";
+const title = "Proofseam · Catch silent spec drift";
 const description =
-  "Compare Lean theorems and see which guarantees changed, even when both proofs compile. Explore three examples and replay Proofseam CLI results.";
+  "Catch weakened proofs, spec drift and unsafe boundaries in Lean 4, Rust and TypeScript. Explore three Lean examples and replay recorded Proofseam CLI results.";
 const encodePretty = Schema.encodeSync(
   Schema.fromJsonString(Schema.Unknown, { space: 2 })
 );

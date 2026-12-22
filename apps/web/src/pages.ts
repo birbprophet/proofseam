@@ -378,9 +378,9 @@ export const renderLlmsTxt = (): string =>
 export const renderHomeMarkdown = (): string =>
   Arr.join(
     [
-      "# Proofseam · Compare Lean specifications",
+      "# Proofseam · Catch silent spec drift",
       "",
-      "> Lean accepts both proofs. Proofseam checks whether the revised theorem still implies the original.",
+      "> It still compiles. It proves less. Proofseam catches the edits a compiler accepts and a reviewer misses.",
       "",
       "Catch silent specification drift and weakened guarantees in Lean 4, `#![no_std]` Rust, and Effect 4 TypeScript.",
       "",

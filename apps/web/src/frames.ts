@@ -15,15 +15,18 @@ import {
   transcript,
 } from "./ui.ts";
 
-export interface Comparison {
+export interface Verdict {
+  readonly verdict: string;
+  readonly exit: number;
+  readonly blocking: boolean;
+}
+
+export interface Comparison extends Verdict {
   readonly id: string;
   readonly original: string;
   readonly revised: string;
   readonly base: string;
   readonly head: string;
-  readonly verdict: string;
-  readonly exit: number;
-  readonly blocking: boolean;
   readonly detail: string;
 }
 
@@ -31,13 +34,13 @@ const shell =
   "w-full overflow-hidden rounded-panel border border-line bg-surface-sunken font-plex shadow-raised";
 const stack = "grid grid-cols-1 *:col-start-1 *:row-start-1";
 const panel = "group/panel invisible data-active:visible";
-const outcome = ({ verdict, exit }: Comparison) => `${verdict} · exit ${exit}`;
-const tone = ({ blocking }: Comparison) =>
+const outcome = ({ verdict, exit }: Verdict) => `${verdict} · exit ${exit}`;
+const tone = ({ blocking }: Verdict) =>
   blocking ? "text-revised" : "text-pass";
 
 export interface VerdictOptions<M> {
   readonly h: Html.H<M>;
-  readonly item: Comparison;
+  readonly item: Verdict;
 }
 
 export const verdictBadge = <M>({ h, item }: VerdictOptions<M>) =>
@@ -115,7 +118,9 @@ export const terminalFrame = <M>({
         )
     );
 
-export interface TranscriptOptions<M> extends VerdictOptions<M> {
+export interface TranscriptOptions<M> {
+  readonly h: Html.H<M>;
+  readonly item: Comparison;
   readonly command: string;
 }
 
@@ -238,6 +243,50 @@ export const codeFrame = <M>({ h, item, language }: CodeOptions<M>) => {
           h.span.class(badge).children(language)
         )
     );
+};
+
+export interface Edit extends Verdict {
+  readonly file: string;
+  readonly language: string;
+  readonly base: string;
+  readonly head: string;
+}
+
+export interface DiffOptions<M> {
+  readonly h: Html.H<M>;
+  readonly item: Edit;
+}
+
+export const diffFrame = <M>({ h, item }: DiffOptions<M>) => {
+  const before = Str.split(Str.trimEnd(item.base), "\n");
+  const after = Str.split(Str.trimEnd(item.head), "\n");
+  const row = (mark: string, line: string, className: string) =>
+    h.span
+      .class(`grid grid-cols-[1.75rem_1fr] px-4.5 max-phone:px-3 ${className}`)
+      .children(h.span.children(mark), h.span.children(`${line}\n`));
+  return h.div.class(shell).children(
+    h.div
+      .class(`${toolbar} text-note`)
+      .children(item.file, h.span.class(badge).children(item.language)),
+    h.pre
+      .attr("role", "region")
+      .attr("aria-label", `Changes to ${item.file}`)
+      .attr("tabindex", "0")
+      .class(
+        `${insetRing} overflow-x-auto py-4 text-code leading-[1.9] [&>span]:min-w-fit`
+      )
+      .children(
+        ...Arr.flatMap(before, (line, i) =>
+          line === after[i]
+            ? [row(" ", line, "")]
+            : [
+                row("−", line, "bg-original-wash text-original"),
+                row("+", after[i], "bg-revised-wash text-revised"),
+              ]
+        )
+      ),
+    h.div.class(`${toolbar} text-note`).children(verdictBadge({ h, item }))
+  );
 };
 
 const statement = <M>(
