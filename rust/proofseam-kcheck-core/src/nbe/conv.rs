@@ -335,6 +335,10 @@ impl Core {
         Ok((result, self.look(result)?))
     }
 
+    const fn compares_first(&self, look: &Look) -> bool {
+        matches!(look.kind, Kind::Definition { method, .. } if method != 0)
+    }
+
     fn unfold_all(&mut self, at: Clos, look: &Look, other: &Look) -> Res<(Clos, Look)> {
         let fixed = matches!(other.kind, Kind::Constructor(_) | Kind::Inductive(_))
             || (other.head.as_local().is_none()
@@ -402,7 +406,7 @@ impl Core {
                         (b, right) = self.unfold(b, &right)?;
                     } else {
                         if left.name == right.name
-                            && (first != u64::MAX || left.head == a)
+                            && (first != u64::MAX || self.compares_first(&left))
                             && self.same_head(a, b, &left, &right)?
                         {
                             return Ok(Step::Decided(true));
