@@ -126,9 +126,10 @@ impl Core {
                     a = left;
                     b = right;
                 }
-                (Node::Nat(left), Node::Nat(right))
-                | (Node::Str(left), Node::Str(right))
-                | (Node::Bytes(left), Node::Bytes(right)) => {
+                (Node::Nat(left), Node::Nat(right)) => {
+                    return self.nats_equal(left, right);
+                }
+                (Node::Str(left), Node::Str(right)) | (Node::Bytes(left), Node::Bytes(right)) => {
                     return Ok(left == right);
                 }
                 _ => return Ok(false),
@@ -176,15 +177,23 @@ impl Core {
                 let right = self.level_at(right, b.env)?;
                 self.levels_equal(left, right).map(Some)
             }
-            (Node::Nat(left), Node::Nat(right))
-            | (Node::Str(left), Node::Str(right))
-            | (Node::Bytes(left), Node::Bytes(right)) => Ok(Some(left == right)),
+            (Node::Nat(left), Node::Nat(right)) => self.nats_equal(left, right).map(Some),
+            (Node::Str(left), Node::Str(right)) | (Node::Bytes(left), Node::Bytes(right)) => {
+                Ok(Some(left == right))
+            }
             (Node::Sort(_), Node::Pi(..)) | (Node::Pi(..), Node::Sort(_)) => Ok(Some(false)),
             (Node::Pi(..), Node::Pi(..)) | (Node::Lam(..), Node::Lam(..)) => {
                 self.binders(a, b).map(Some)
             }
             _ => Ok(None),
         }
+    }
+
+    fn nats_equal(&self, left: u32, right: u32) -> Res<bool> {
+        let terms = &self.heap.terms;
+        let first = terms.nat_value(left).ok_or(Fail::Invalid)?;
+        let second = terms.nat_value(right).ok_or(Fail::Invalid)?;
+        Ok(left == right || first == second)
     }
 
     fn binders(&mut self, a: Clos, b: Clos) -> Res<bool> {

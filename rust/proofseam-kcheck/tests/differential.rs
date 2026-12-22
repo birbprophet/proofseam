@@ -4,6 +4,8 @@ use std::io::{ErrorKind, Write as _};
 use std::process::{Command, Stdio};
 use std::thread;
 
+use proofseam_kcheck_core::nat::Nat;
+
 const FIXTURES: [&str; 12] = [
     include_str!("annotations.ndjson"),
     include_str!("families.ndjson"),
@@ -16,8 +18,9 @@ const FIXTURES: [&str; 12] = [
     include_str!("choices320.ndjson"),
     include_str!("impredicative320.ndjson"),
     include_str!("prop-eta320.ndjson"),
-    include_str!("scaling.ndjson"),
+    SCALING,
 ];
+const SCALING: &str = include_str!("scaling.ndjson");
 const META: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"version":"4","githash":"0"}}}"#;
 const ALL: u32 = u32::MAX;
 const SWITCHES: u32 = 10;
@@ -553,5 +556,82 @@ fn mutated_fixtures_agree_across_cores_and_sharing_modes() -> Result<()> {
         compare(&format!("mutant {seed}"), &stream, &[0, ALL & !KEPT_ARENAS])
     })?;
     assert!(accepted > 5 && rejected > 300, "{accepted} {rejected}");
+    Ok(())
+}
+
+fn computed_then_read(random: &mut Random) -> (String, String) {
+    let base = random.below(9).saturating_add(2);
+    let power = random.below(20).saturating_add(41);
+    let value = (0..power).fold(Nat::ONE, |n, _| n.mul(&Nat::from_u64(as_u64(base))));
+    let before = value.pred().unwrap_or(Nat::ZERO);
+    let stream = |literal: &Nat| {
+        let mut text = String::from(SCALING);
+        let nat = |id: usize, n: &str| format!("{{\"ie\":{id},\"natVal\":\"{n}\"}}\n");
+        let app = |id: usize, f: usize, x: usize| {
+            format!("{{\"ie\":{id},\"app\":{{\"fn\":{f},\"arg\":{x}}}}}\n")
+        };
+        let bind = |id: usize, kind: &str, ty: usize, body: usize| {
+            format!(
+                "{{\"ie\":{id},\"{kind}\":{{\"name\":0,\"type\":{ty},\"body\":{body},\"binderInfo\":\"default\"}}}}\n"
+            )
+        };
+        let theorem = |name: usize, ty: usize, value: usize| {
+            format!(
+                "{{\"in\":{name},\"str\":{{\"pre\":0,\"str\":\"n{name}\"}}}}\n{{\"thm\":{{\"name\":{name},\"levelParams\":[],\"type\":{ty},\"value\":{value},\"all\":[{name}]}}}}\n"
+            )
+        };
+        text += &nat(129, &base.to_string());
+        text += &nat(130, &power.to_string());
+        text += &app(131, 109, 129);
+        text += &app(132, 131, 130);
+        text += "{\"in\":14,\"str\":{\"pre\":0,\"str\":\"v\"}}\n{\"def\":{\"name\":14,\"levelParams\":[],\"type\":0,\"value\":132,\"hints\":{\"regular\":9},\"safety\":\"safe\",\"all\":[14]}}\n";
+        text += "{\"ie\":133,\"const\":{\"name\":14,\"us\":[]}}\n";
+        text += &app(134, 3, 133);
+        text += &nat(135, &decimal(&before));
+        text += &app(136, 9, 135);
+        text += &app(137, 10, 136);
+        text += &bind(138, "forallE", 134, 137);
+        text += &bind(139, "forallE", 86, 138);
+        text += &bind(140, "lam", 134, 3);
+        text += &bind(141, "lam", 86, 140);
+        text += &theorem(15, 139, 141);
+        text += &nat(142, &decimal(literal));
+        text += &app(143, 10, 142);
+        text += &bind(144, "forallE", 134, 143);
+        text += &bind(145, "forallE", 86, 144);
+        text += &theorem(16, 145, 141);
+        text
+    };
+    (stream(&value), stream(&value.succ()))
+}
+
+fn as_u64(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(0)
+}
+
+fn decimal(value: &Nat) -> String {
+    let mut digits = Vec::new();
+    let mut rest = value.clone();
+    while !rest.is_zero() {
+        let (next, digit) = rest.div_rem_u64(10);
+        digits.push(char::from_digit(u32::try_from(digit).unwrap_or(0), 10).unwrap_or('0'));
+        rest = next;
+    }
+    digits.iter().rev().collect()
+}
+
+#[test]
+fn literals_read_after_the_same_value_was_computed_still_agree() -> Result<()> {
+    let masks = [0, ALL & !KEPT_ARENAS];
+    sweep(40, |seed| {
+        let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let (right, wrong) = computed_then_read(&mut random);
+        let accepted = compare(&format!("value {seed}"), &right, &masks)?;
+        let refused = compare(&format!("successor {seed}"), &wrong, &masks)?;
+        if (accepted, refused) != (Some(true), Some(false)) {
+            return Err(format!("value {seed}: {accepted:?} {refused:?}\n{right}"));
+        }
+        Ok(accepted)
+    })?;
     Ok(())
 }

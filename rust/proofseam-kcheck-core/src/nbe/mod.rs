@@ -258,6 +258,7 @@ impl Switches {
 
 #[derive(Clone, Debug)]
 struct Caches {
+    switches: Switches,
     infer: Memo,
     cheap: Memo,
     core: Memo,
@@ -275,6 +276,7 @@ struct Caches {
 impl Caches {
     const fn new(on: Switches) -> Self {
         Self {
+            switches: on,
             infer: Memo::new(MEMO_LIMIT, on.has(0)),
             cheap: Memo::new(MEMO_LIMIT, on.has(1)),
             core: Memo::new(MEMO_LIMIT, on.has(1)),
@@ -291,22 +293,7 @@ impl Caches {
     }
 
     fn clear(&mut self) {
-        for memo in [
-            &mut self.infer,
-            &mut self.cheap,
-            &mut self.core,
-            &mut self.full,
-            &mut self.unfold,
-            &mut self.methods,
-            &mut self.roots,
-            &mut self.levels,
-            &mut self.unit,
-            &mut self.ground,
-        ] {
-            memo.clear();
-        }
-        self.conv.clear();
-        self.quote.clear();
+        *self = Self::new(self.switches);
     }
 }
 
