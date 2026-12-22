@@ -347,9 +347,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                 "empty-hmac-key"
               );
               assert.strictEqual(
-                failureOf(
-                  C.verifyReceiptHmac({ ...signed, extra: 1 }, secret)
-                ),
+                failureOf(C.verifyReceiptHmac({ ...signed, extra: 1 }, secret)),
                 "invalid-receipt"
               );
               assert.strictEqual(
