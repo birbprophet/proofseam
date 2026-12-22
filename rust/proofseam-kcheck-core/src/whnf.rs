@@ -290,6 +290,9 @@ impl TypeChecker<'_> {
         if let Some(Expr::Lit(Literal::Str(lit_id))) = self.exprs.get(value) {
             let expanded = self.expand_str_lit(lit_id)?;
             value = self.whnf(expanded)?;
+        } else if let Some(Expr::Lit(Literal::Bytes(lit_id))) = self.exprs.get(value) {
+            let expanded = self.expand_bytes_lit(lit_id)?;
+            value = self.whnf(expanded)?;
         }
         self.with_app(value, |tc, head, args| {
             tc.project_field(type_name, idx, head, args)
@@ -443,6 +446,10 @@ impl TypeChecker<'_> {
             }
             Some(Expr::Lit(Literal::Str(lit))) => {
                 let expanded = self.expand_str_lit(lit)?;
+                value = self.whnf(expanded)?;
+            }
+            Some(Expr::Lit(Literal::Bytes(lit))) => {
+                let expanded = self.expand_bytes_lit(lit)?;
                 value = self.whnf(expanded)?;
             }
             _ => {}
@@ -795,6 +802,46 @@ impl TypeChecker<'_> {
                 .ok_or(KernelError::ArenaExhausted)?;
             Ok(Some(zero_const))
         }
+    }
+
+    pub(crate) fn expand_bytes_lit(
+        &mut self,
+        lit_id: crate::expr::LitId,
+    ) -> Result<ExprId, KernelError> {
+        let digits = self
+            .exprs
+            .get_str_lit(lit_id)
+            .ok_or(KernelError::InvalidExpr)?
+            .len();
+        self.spend(u64::try_from(digits).unwrap_or(u64::MAX))?;
+        let values: Option<Vec<u32>> = self
+            .exprs
+            .get_str_lit(lit_id)
+            .ok_or(KernelError::InvalidExpr)?
+            .as_bytes()
+            .chunks(2)
+            .map(|pair| {
+                pair.iter().try_fold(0_u32, |value, &digit| {
+                    let digit = char::from(digit).to_digit(16)?;
+                    value.checked_mul(16)?.checked_add(digit)
+                })
+            })
+            .collect();
+        let zero = self.levels.zero();
+        let bytes = self.mk_declared_const("ByteArray.mk", &[])?;
+        let array = self.mk_declared_const("Array.mk", &[zero])?;
+        let byte = self.mk_declared_const("UInt8", &[])?;
+        let of_nat = self.mk_declared_const("UInt8.ofNat", &[])?;
+        let nil = self.mk_declared_const("List.nil", &[zero])?;
+        let cons = self.mk_declared_const("List.cons", &[zero])?;
+        let mut list = self.rebuild_app(nil, &[byte])?;
+        for value in values.ok_or(KernelError::InvalidExpr)?.into_iter().rev() {
+            let code = self.mk_nat_lit(Nat::from_u64(u64::from(value)))?;
+            let head = self.rebuild_app(of_nat, &[code])?;
+            list = self.rebuild_app(cons, &[byte, head, list])?;
+        }
+        let array = self.rebuild_app(array, &[byte, list])?;
+        self.rebuild_app(bytes, &[array])
     }
 
     pub(crate) fn expand_str_lit(

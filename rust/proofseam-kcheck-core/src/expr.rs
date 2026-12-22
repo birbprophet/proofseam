@@ -32,6 +32,7 @@ pub enum BinderInfo {
 pub enum Literal {
     Nat(LitId),
     Str(LitId),
+    Bytes(LitId),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -425,6 +426,19 @@ impl ExprArena {
     }
 
     pub fn intern_str(&mut self, value: alloc::borrow::Cow<'_, str>) -> Option<ExprId> {
+        let id = self.intern_text(value)?;
+        self.intern_expr(Expr::Lit(Literal::Str(id)))
+    }
+
+    pub fn bytes_lit(&mut self, hex: alloc::borrow::Cow<'_, str>) -> Option<ExprId> {
+        if !is_byte_hex(&hex) {
+            return None;
+        }
+        let id = self.intern_text(hex)?;
+        self.intern_expr(Expr::Lit(Literal::Bytes(id)))
+    }
+
+    fn intern_text(&mut self, value: alloc::borrow::Cow<'_, str>) -> Option<LitId> {
         let id = match self
             .str_lit_intern
             .entry(&self.str_lits, value.as_ref(), hash_str)?
@@ -436,7 +450,7 @@ impl ExprArena {
                     .insert(slot, &mut self.str_lits, value.into_owned())?
             }
         };
-        self.intern_expr(Expr::Lit(Literal::Str(LitId(id))))
+        Some(LitId(id))
     }
 
     pub fn proj(&mut self, type_name: NameId, idx: u32, struct_expr: ExprId) -> Option<ExprId> {
@@ -521,6 +535,11 @@ impl ExprArena {
     }
 }
 
+#[must_use]
+pub fn is_byte_hex(text: &str) -> bool {
+    text.len().is_multiple_of(2) && text.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn is_scoped(node: Expr, base: usize) -> bool {
     let fresh = |id: ExprId| usize::try_from(id.0).is_ok_and(|id| id >= base);
     match node {
@@ -544,6 +563,7 @@ fn hash_expr(node: Expr) -> u64 {
         Expr::Let { ty, val, body, .. } => (6, ty.0, val.0, body.0),
         Expr::Lit(Literal::Nat(lit)) => (7, lit.0, 0, 0),
         Expr::Lit(Literal::Str(lit)) => (8, lit.0, 0, 0),
+        Expr::Lit(Literal::Bytes(lit)) => (12, lit.0, 0, 0),
         Expr::Proj {
             type_name,
             idx,
