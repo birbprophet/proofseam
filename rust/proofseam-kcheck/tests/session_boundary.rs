@@ -16,7 +16,7 @@ use proofseam_kcheck_core::subst::LocalContext;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-const GOLDEN_VECTORS: &str = include_str!("session_boundary.jsonl");
+const GOLDEN_VECTORS: &str = include_str!("session-boundary.jsonl");
 const ORACLE_SEED: u32 = 175;
 const MULTI_SEED_COUNT: u32 = 64;
 
@@ -38,8 +38,9 @@ fn live_oracle(seed: u32) -> Result<Option<String>> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    let script =
-        format!("import proofseam.kcheck.session\n#eval Proofseam.KCheck.Session.emit {seed}\n");
+    let script = format!(
+        "import proofseam.kcheck.session\n#eval (Proofseam.KCheck.Session.vectors {seed}).forM IO.println\n"
+    );
     child
         .stdin
         .take()
@@ -698,7 +699,7 @@ fn lean_session_oracle_conformance() -> Result<()> {
     if let Some(live) = live_oracle(ORACLE_SEED)? {
         assert_eq!(
             live, GOLDEN_VECTORS,
-            "session_boundary.jsonl drifted from live Lean session oracle"
+            "session-boundary.jsonl drifted from live Lean session oracle"
         );
     }
 

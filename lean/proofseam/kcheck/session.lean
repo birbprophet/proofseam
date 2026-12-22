@@ -233,7 +233,7 @@ theorem envPrefix_cons {env : Env} {d : Decl} (hf : containsConst env d.name = f
   have hbf : (d.name == c) = false := beq_false_of_ne hne
   simp only [lookupDecl, hbf, Bool.false_eq_true, ↓reduceIte, h]
 
-theorem envClosed_empty : EnvClosed [] := by
+private theorem envClosed_empty : EnvClosed [] := by
   intro c d h
   cases h
 
@@ -1453,15 +1453,15 @@ def dropEveryOther {α : Type} : List α → List α
   | x :: _ :: rest => x :: dropEveryOther rest
 
 theorem dropEveryOther_sub {α : Type} (xs : List α) (x : α)
-    (h : x ∈ dropEveryOther xs) : x ∈ xs := by
-  induction xs using dropEveryOther.induct with
-  | case1 => exact nomatch h
-  | case2 a => exact h
-  | case3 a b rest ih =>
+    (h : x ∈ dropEveryOther xs) : x ∈ xs :=
+  match xs, h with
+  | [], h => nomatch h
+  | [_], h => h
+  | _ :: _ :: rest, h => by
     simp only [dropEveryOther, List.mem_cons] at h ⊢
     rcases h with rfl | hr
     · exact Or.inl rfl
-    · exact Or.inr (Or.inr (ih hr))
+    · exact Or.inr (Or.inr (dropEveryOther_sub rest x hr))
 
 def evictSession (s : SessionState) (policy : EvictPolicy) : SessionState :=
   match policy with
@@ -1926,12 +1926,7 @@ theorem empty_session_equiv_fresh (F D S : Nat) (events : List SessionEvent) :
   exact ⟨h.1, h.2.1⟩
 
 def constIgnoringEnv : Env :=
-  [{ name := 1
-     levelParams := []
-     ty := .forallE (.sort (.succ .zero)) (.sort (.succ .zero))
-     val := some (.lam (.sort (.succ .zero)) (.sort .zero))
-     hint := .regular 1
-     isTheorem := false }]
+  [{ name := 1, levelParams := [], ty := .forallE (.sort (.succ .zero)) (.sort (.succ .zero)), val := some (.lam (.sort (.succ .zero)) (.sort .zero)), hint := .regular 1, isTheorem := false }]
 
 def specWitnessLhs : SExpr := .app (.const 1 []) (.sort .zero)
 def specWitnessRhs : SExpr := .app (.const 1 []) (.sort (.succ .zero))
@@ -1947,15 +1942,10 @@ theorem spec_failure_isolation_witness :
 private def row (domain : String) (verdict : Bool) (tokens : List String) : String :=
   "[" ++ domain.quote ++ "," ++ toString verdict ++ "," ++ (String.intercalate " " tokens).quote ++ "]"
 
-private def lcg (s : Nat) : Nat :=
-  (1664525 * s + 1013904223) % 4294967296
+private def lcg (s : Nat) : Nat := (1664525 * s + 1013904223) % 4294967296
 
 private def levelOfNat (n : Nat) : Level :=
-  match n % 4 with
-  | 0 => .zero
-  | 1 => .succ .zero
-  | 2 => .succ (.succ .zero)
-  | _ => .succ (.succ (.succ .zero))
+  match n % 4 with | 0 => .zero | 1 => .succ .zero | 2 => .succ (.succ .zero) | _ => .succ (.succ (.succ .zero))
 
 private def typingIsolationRows (seed : Nat) : List String :=
   let u := seed % 3
@@ -1971,53 +1961,27 @@ private def typingIsolationRows (seed : Nat) : List String :=
   let v1 := (inferTypeWithWhnfCache [] 6 wcache [] 6 erasedBad).isSome
   let v2 := (inferTypeWithWhnfCache [] 6 wcache [] 6 erasedWrong).isSome
   let v3 := (inferTypeWithWhnfCache [] 6 wcache [] 6 goodApp).isSome
-  [row "typing_isolation" v1 ["erased_ill_typed", toString u, toString ((u + 1) % 4)],
-   row "typing_isolation" v2 ["erased_type_mismatch", toString u, toString ((u + 1) % 4)],
-   row "typing_isolation" v3 ["well_typed_erased", toString u, toString ((u + 1) % 4)]]
+  let pair := [toString u, toString ((u + 1) % 4)]
+  [row "typing_isolation" v1 ("erased_ill_typed" :: pair), row "typing_isolation" v2 ("erased_type_mismatch" :: pair), row "typing_isolation" v3 ("well_typed_erased" :: pair)]
 
 private def scopeGuardRows (seed : Nat) : List String :=
-  let u := seed % 5 + 1
-  let v := u + 1
-  let c1 := seed % 7 + 10
-  let c2 := c1 + 1
-  let baseDecl : Decl :=
-    { name := c1
-      levelParams := []
-      ty := .sort (.succ .zero)
-      val := some (.sort .zero)
-      hint := .regular 1
-      isTheorem := false }
+  let u := seed % 5 + 1; let v := u + 1; let c1 := seed % 7 + 10; let c2 := c1 + 1
+  let baseDecl : Decl := { name := c1, levelParams := [], ty := .sort (.succ .zero), val := some (.sort .zero), hint := .regular 1, isTheorem := false }
   let env : Env := [baseDecl]
   let scope1 : DeclScope := { env := env, levelParams := [u] }
   let scopeRenamed : DeclScope := { env := env, levelParams := [v] }
   let scopeEmptyEnv : DeclScope := { env := [], levelParams := [u] }
   let mValid : CacheInfo := { usedLevels := [u], usedConsts := [c1] }
   let mMissingConst : CacheInfo := { usedLevels := [u], usedConsts := [c2] }
-  [row "scope_guard" (scopeVisibleGuard scope1 mValid)
-    ["valid", toString u, toString u, toString c1, toString c1],
-   row "scope_guard" (scopeVisibleGuard scopeRenamed mValid)
-    ["univ_mismatch", toString v, toString u, toString c1, toString c1],
-   row "scope_guard" (scopeVisibleGuard scope1 mMissingConst)
-    ["const_missing", toString u, toString u, toString c1, toString c2],
-   row "scope_guard" (scopeVisibleGuard scopeEmptyEnv mValid)
-    ["env_rolled_back", toString u, toString u, toString 0, toString c1]]
+  [row "scope_guard" (scopeVisibleGuard scope1 mValid) ["valid", toString u, toString u, toString c1, toString c1],
+   row "scope_guard" (scopeVisibleGuard scopeRenamed mValid) ["univ_mismatch", toString v, toString u, toString c1, toString c1],
+   row "scope_guard" (scopeVisibleGuard scope1 mMissingConst) ["const_missing", toString u, toString u, toString c1, toString c2],
+   row "scope_guard" (scopeVisibleGuard scopeEmptyEnv mValid) ["env_rolled_back", toString u, toString u, toString 0, toString c1]]
 
 private def specIsolationRows (seed : Nat) : List String :=
   let h := seed % 4 + 1
-  let ignoreDecl : Decl :=
-    { name := 1
-      levelParams := []
-      ty := .forallE (.sort (.succ (.succ .zero))) (.sort (.succ .zero))
-      val := some (.lam (.sort (.succ (.succ .zero))) (.sort .zero))
-      hint := .regular h
-      isTheorem := false }
-  let idDecl : Decl :=
-    { name := 2
-      levelParams := []
-      ty := .forallE (.sort (.succ (.succ .zero))) (.sort (.succ (.succ .zero)))
-      val := some (.lam (.sort (.succ (.succ .zero))) (.bvar 0))
-      hint := .regular h
-      isTheorem := false }
+  let ignoreDecl : Decl := { name := 1, levelParams := [], ty := .forallE (.sort (.succ (.succ .zero))) (.sort (.succ .zero)), val := some (.lam (.sort (.succ (.succ .zero))) (.sort .zero)), hint := .regular h, isTheorem := false }
+  let idDecl : Decl := { name := 2, levelParams := [], ty := .forallE (.sort (.succ (.succ .zero))) (.sort (.succ (.succ .zero))), val := some (.lam (.sort (.succ (.succ .zero))) (.bvar 0)), hint := .regular h, isTheorem := false }
   let env : Env := [idDecl, ignoreDecl]
   let lhsIgnore := SExpr.app (.const 1 []) (.sort .zero)
   let rhsIgnore := SExpr.app (.const 1 []) (.sort (.succ .zero))
@@ -2028,114 +1992,32 @@ private def specIsolationRows (seed : Nat) : List String :=
   let r3 := isDefEqWithSpecCache env 8 4 r2.2 lhsId rhsIdDiff
   let r4 := isDefEqWithSpecCache env 8 4 r3.2 lhsId rhsIdDiff
   let r5 := isDefEqWithSpecCache env 8 4 r4.2 lhsId lhsId
-  [row "spec_isolation" (r1.1 && r2.1) ["ignore_arg_diff", toString h],
-   row "spec_isolation" (r3.1 || r4.1) ["id_arg_diff", toString h],
-   row "spec_isolation" r5.1 ["id_arg_same", toString h]]
+  [row "spec_isolation" (r1.1 && r2.1) ["ignore_arg_diff", toString h], row "spec_isolation" (r3.1 || r4.1) ["id_arg_diff", toString h], row "spec_isolation" r5.1 ["id_arg_same", toString h]]
 
-private def boolDigit (b : Bool) : String :=
-  if b then "1" else "0"
+private def boolDigit (b : Bool) : String := if b then "1" else "0"
 
 private def evictTag : EvictPolicy → String
-  | .all => "evict_all"
-  | .whnfOnly => "evict_whnf"
-  | .typeOnly => "evict_type"
-  | .specOnly => "evict_spec"
-  | .keepEveryOther => "evict_half"
+  | .all => "evict_all" | .whnfOnly => "evict_whnf" | .typeOnly => "evict_type" | .specOnly => "evict_spec" | .keepEveryOther => "evict_half"
 
 private def rollbackStreamRow (seed : Nat) (idx : Nat) : String :=
-  let s := lcg (seed + idx * 17)
-  let u := (s / 7 + idx) % 3 + 1
-  let v := u + 1
-  let baseId := 100 + idx * 10
+  let s := lcg (seed + idx * 17); let u := (s / 7 + idx) % 3 + 1; let v := u + 1; let baseId := 100 + idx * 10
   let evictPol : EvictPolicy :=
-    match (s / 16 + idx) % 5 with
-    | 0 => .all
-    | 1 => .whnfOnly
-    | 2 => .typeOnly
-    | 3 => .specOnly
-    | _ => .keepEveryOther
-  let dValidBase : Decl :=
-    { name := baseId
-      levelParams := [u]
-      ty := .sort (.succ (.param u))
-      val := some (.sort (.param u))
-      hint := .regular 1
-      isTheorem := false }
-  let dBadType : Decl :=
-    { name := baseId + 1
-      levelParams := [u]
-      ty := .sort (.param u)
-      val := some (.sort (.param u))
-      hint := .regular 1
-      isTheorem := false }
-  let dUnknownConst : Decl :=
-    { name := baseId + 2
-      levelParams := []
-      ty := .sort (.succ .zero)
-      val := some (.const (baseId + 99) [])
-      hint := .regular 1
-      isTheorem := false }
-  let dUnivMismatch : Decl :=
-    { name := baseId + 3
-      levelParams := [v]
-      ty := .sort (.succ (.param u))
-      val := some (.sort (.param u))
-      hint := .regular 1
-      isTheorem := false }
-  let dReuseAfterReject : Decl :=
-    { name := baseId + 1
-      levelParams := [u]
-      ty := .sort (.succ (.param u))
-      val := some (.const baseId [.param u])
-      hint := .regular 2
-      isTheorem := false }
-  let dDuplicate : Decl :=
-    { name := baseId
-      levelParams := [u]
-      ty := .sort (.succ (.param u))
-      val := some (.sort (.param u))
-      hint := .regular 1
-      isTheorem := false }
-  let dBadThm : Decl :=
-    { name := baseId + 4
-      levelParams := []
-      ty := .sort (.succ .zero)
-      val := some (.sort .zero)
-      hint := .irreducible
-      isTheorem := true }
-  let dValidAfterEvict : Decl :=
-    { name := baseId + 5
-      levelParams := [u]
-      ty := .sort (.succ (.param u))
-      val := some (.const (baseId + 1) [.param u])
-      hint := .regular 3
-      isTheorem := false }
-  let events : List SessionEvent :=
-    [.checkDecl dValidBase,
-     .checkDecl dBadType,
-     .checkDecl dUnknownConst,
-     .evict evictPol,
-     .checkDecl dUnivMismatch,
-     .checkDecl dReuseAfterReject,
-     .checkDecl dDuplicate,
-     .evict .all,
-     .checkDecl dBadThm,
-     .checkDecl dValidAfterEvict]
+    match (s / 16 + idx) % 5 with | 0 => .all | 1 => .whnfOnly | 2 => .typeOnly | 3 => .specOnly | _ => .keepEveryOther
+  let dValidBase : Decl := { name := baseId, levelParams := [u], ty := .sort (.succ (.param u)), val := some (.sort (.param u)), hint := .regular 1, isTheorem := false }
+  let dBadType : Decl := { name := baseId + 1, levelParams := [u], ty := .sort (.param u), val := some (.sort (.param u)), hint := .regular 1, isTheorem := false }
+  let dUnknownConst : Decl := { name := baseId + 2, levelParams := [], ty := .sort (.succ .zero), val := some (.const (baseId + 99) []), hint := .regular 1, isTheorem := false }
+  let dUnivMismatch : Decl := { name := baseId + 3, levelParams := [v], ty := .sort (.succ (.param u)), val := some (.sort (.param u)), hint := .regular 1, isTheorem := false }
+  let dReuseAfterReject : Decl := { name := baseId + 1, levelParams := [u], ty := .sort (.succ (.param u)), val := some (.const baseId [.param u]), hint := .regular 2, isTheorem := false }
+  let dDuplicate : Decl := { name := baseId, levelParams := [u], ty := .sort (.succ (.param u)), val := some (.sort (.param u)), hint := .regular 1, isTheorem := false }
+  let dBadThm : Decl := { name := baseId + 4, levelParams := [], ty := .sort (.succ .zero), val := some (.sort .zero), hint := .irreducible, isTheorem := true }
+  let dValidAfterEvict : Decl := { name := baseId + 5, levelParams := [u], ty := .sort (.succ (.param u)), val := some (.const (baseId + 1) [.param u]), hint := .regular 3, isTheorem := false }
+  let events : List SessionEvent := [.checkDecl dValidBase, .checkDecl dBadType, .checkDecl dUnknownConst, .evict evictPol, .checkDecl dUnivMismatch, .checkDecl dReuseAfterReject, .checkDecl dDuplicate, .evict .all, .checkDecl dBadThm, .checkDecl dValidAfterEvict]
   let sessRes := runSession SessionState.empty 10 8 4 events
   let freshRes := runFresh [] 10 8 4 events
   let equiv := decide (sessRes.1 = freshRes.1 && sessRes.2.env = freshRes.2)
-  let bits := String.intercalate "" (sessRes.1.map boolDigit)
-  row "rollback_stream" equiv [toString idx, toString u, toString v, evictTag evictPol, bits]
+  row "rollback_stream" equiv [toString idx, toString u, toString v, evictTag evictPol, String.intercalate "" (sessRes.1.map boolDigit)]
 
 def vectors (seed : Nat) : List String :=
-  (List.range 8).flatMap fun n =>
-    let s := lcg (seed + n * 31)
-    typingIsolationRows s ++
-    scopeGuardRows s ++
-    specIsolationRows s ++
-    [rollbackStreamRow seed n]
-
-def emit (seed : Nat) : IO Unit :=
-  (vectors seed).forM IO.println
+  (List.range 8).flatMap fun n => let s := lcg (seed + n * 31); typingIsolationRows s ++ scopeGuardRows s ++ specIsolationRows s ++ [rollbackStreamRow seed n]
 
 end Proofseam.KCheck.Session
