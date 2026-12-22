@@ -29,6 +29,11 @@ inductive WhnfOutcome where
   | exhausted
 deriving DecidableEq, Repr
 
+inductive ExhaustOutcome where
+  | boundary (value : Expr)
+  | invalid
+deriving DecidableEq, Repr
+
 structure WhnfCase where
   tag : String
   table : DeltaTable
@@ -69,10 +74,15 @@ def evalDefEq (c : DefEqCase) : Bool :=
 def evalHintBeats (c : HintOrderCase) : Bool :=
   c.lhs.gt c.rhs
 
-def evalExhaustBoundary (c : ExhaustCase) : Bool :=
+def evalExhaust (c : ExhaustCase) : ExhaustOutcome :=
   match whnfFuel c.table.toEnv c.lowFuel c.expr, whnfFuel c.table.toEnv c.highFuel c.expr with
-  | none, some _ => true
-  | _, _ => false
+  | none, some r => .boundary r
+  | _, _ => .invalid
+
+def evalExhaustBoundary (c : ExhaustCase) : Bool :=
+  match evalExhaust c with
+  | .boundary _ => true
+  | .invalid => false
 
 theorem lookupBinding_nil (id : Nat) : lookupBinding id [] = none := rfl
 
@@ -192,20 +202,48 @@ theorem evalHintBeats_trans (tag : String) (a b c : ReducibilityHint)
     evalHintBeats { tag, lhs := a, rhs := c } = true :=
   ReducibilityHint.gt_trans a b c hab hbc
 
+theorem evalExhaust_boundary_iff (c : ExhaustCase) (r : Expr) :
+    evalExhaust c = .boundary r ↔
+      whnfFuel c.table.toEnv c.lowFuel c.expr = none ∧
+        whnfFuel c.table.toEnv c.highFuel c.expr = some r := by
+  unfold evalExhaust
+  cases hlo : whnfFuel c.table.toEnv c.lowFuel c.expr with
+  | some _ => simp
+  | none =>
+    cases hhi : whnfFuel c.table.toEnv c.highFuel c.expr with
+    | none => simp
+    | some v => simp [eq_comm]
+
+theorem evalExhaust_invalid_iff (c : ExhaustCase) :
+    evalExhaust c = .invalid ↔
+      (∃ r, whnfFuel c.table.toEnv c.lowFuel c.expr = some r) ∨
+        whnfFuel c.table.toEnv c.highFuel c.expr = none := by
+  unfold evalExhaust
+  cases hlo : whnfFuel c.table.toEnv c.lowFuel c.expr with
+  | some r => simp
+  | none =>
+    cases hhi : whnfFuel c.table.toEnv c.highFuel c.expr with
+    | none => simp
+    | some v => simp
+
+theorem evalExhaustBoundary_iff (c : ExhaustCase) :
+    evalExhaustBoundary c = true ↔
+      whnfFuel c.table.toEnv c.lowFuel c.expr = none ∧
+        ∃ r, whnfFuel c.table.toEnv c.highFuel c.expr = some r := by
+  unfold evalExhaustBoundary evalExhaust
+  cases hlo : whnfFuel c.table.toEnv c.lowFuel c.expr with
+  | some _ => simp
+  | none =>
+    cases hhi : whnfFuel c.table.toEnv c.highFuel c.expr with
+    | none => simp
+    | some v => simp
+
 theorem evalExhaustBoundary_sound (c : ExhaustCase) (h : evalExhaustBoundary c = true) :
     whnfFuel c.table.toEnv c.lowFuel c.expr = none ∧
       ∃ r, whnfFuel c.table.toEnv c.highFuel c.expr = some r ∧
         Convertible c.table.toEnv c.expr r ∧ IsWhnf c.table.toEnv r := by
-  unfold evalExhaustBoundary at h
-  cases hlo : whnfFuel c.table.toEnv c.lowFuel c.expr with
-  | some _ =>
-    simp [hlo] at h
-  | none =>
-    cases hhi : whnfFuel c.table.toEnv c.highFuel c.expr with
-    | none =>
-      simp [hlo, hhi] at h
-    | some r =>
-      exact ⟨rfl, r, rfl, whnfFuel_sound _ _ _ _ hhi, whnfFuel_isWhnf _ _ _ _ hhi⟩
+  obtain ⟨hlo, r, hhi⟩ := (evalExhaustBoundary_iff c).mp h
+  exact ⟨hlo, r, hhi, whnfFuel_sound _ _ _ _ hhi, whnfFuel_isWhnf _ _ _ _ hhi⟩
 
 private def ty0 : Expr := .sort (.succ .zero)
 
@@ -505,14 +543,14 @@ def exhaustCases (seed : Nat) : List ExhaustCase :=
     { tag := "seeded-delta", table := tbl, lowFuel := len, highFuel := len + 1, expr := .fvar startId }
   fixed ++ seeded
 
-private def levelTokens : Level → List String
+def levelTokens : Level → List String
   | .zero => ["zero"]
   | .param i => ["param", toString i]
   | .succ a => "succ" :: levelTokens a
   | .max a b => "max" :: levelTokens a ++ levelTokens b
   | .imax a b => "imax" :: levelTokens a ++ levelTokens b
 
-private def exprTokens : Expr → List String
+def exprTokens : Expr → List String
   | .bvar i => ["b", toString i]
   | .fvar i => ["f", toString i]
   | .sort l => "sort" :: levelTokens l
@@ -522,85 +560,636 @@ private def exprTokens : Expr → List String
   | .letE a b c => "let" :: exprTokens a ++ exprTokens b ++ exprTokens c
   | .mdata a => "meta" :: exprTokens a
 
-private def hintTokens : ReducibilityHint → List String
+def hintTokens : ReducibilityHint → List String
   | .irreducible => ["irred"]
   | .regular h => ["reg", toString h]
   | .abbrevHint => ["abbrev"]
 
-private def bindingTokens (b : DeltaBinding) : List String :=
+def bindingTokens (b : DeltaBinding) : List String :=
   toString b.id :: hintTokens b.hint ++ exprTokens b.value
 
-private def tableTokens (t : DeltaTable) : List String :=
+def tableTokens (t : DeltaTable) : List String :=
   hintTokens t.threshold ++ (toString t.bindings.length :: t.bindings.flatMap bindingTokens)
 
-private def jsonRow (domain verdict tag : String) (tokens : List String) : String :=
-  "[" ++ domain.quote ++ "," ++ verdict.quote ++ "," ++ tag.quote ++ "," ++
-    (String.intercalate " " tokens).quote ++ "]"
+def quoteChars : List Char → List Char
+  | [] => []
+  | c :: cs =>
+    if c == '"' then '\\' :: '"' :: quoteChars cs
+    else if c == '\\' then '\\' :: '\\' :: quoteChars cs
+    else c :: quoteChars cs
 
-def whnfRow (c : WhnfCase) : String :=
+def jsonQuote (s : String) : String :=
+  "\"" ++ String.ofList (quoteChars s.toList) ++ "\""
+
+def jsonRow (domain verdict tag : String) (tokens : List String) : String :=
+  "[" ++ jsonQuote domain ++ "," ++ jsonQuote verdict ++ "," ++ jsonQuote tag ++ "," ++
+    jsonQuote (String.intercalate " " tokens) ++ "]"
+
+structure RowRecord where
+  domain : String
+  verdict : String
+  tag : String
+  tokens : List String
+deriving DecidableEq, Repr
+
+def RowRecord.render (r : RowRecord) : String :=
+  jsonRow r.domain r.verdict r.tag r.tokens
+
+def whnfRecord (c : WhnfCase) : RowRecord :=
   match evalWhnf c with
   | .reduced r =>
-    jsonRow "whnf" "ok" c.tag (tableTokens c.table ++ (toString c.fuel :: exprTokens c.expr ++ exprTokens r))
+    { domain := "whnf"
+      verdict := "ok"
+      tag := c.tag
+      tokens := tableTokens c.table ++ (toString c.fuel :: exprTokens c.expr ++ exprTokens r) }
   | .exhausted =>
-    jsonRow "whnf" "exhausted" c.tag (tableTokens c.table ++ (toString c.fuel :: exprTokens c.expr))
+    { domain := "whnf"
+      verdict := "exhausted"
+      tag := c.tag
+      tokens := tableTokens c.table ++ (toString c.fuel :: exprTokens c.expr) }
+
+def defEqRecord (c : DefEqCase) : RowRecord :=
+  { domain := "defeq"
+    verdict := if evalDefEq c then "true" else "false"
+    tag := c.tag
+    tokens := tableTokens c.table ++ (toString c.fuel :: exprTokens c.lhs ++ exprTokens c.rhs) }
+
+def hintRecord (c : HintOrderCase) : RowRecord :=
+  { domain := "hint"
+    verdict := if evalHintBeats c then "true" else "false"
+    tag := c.tag
+    tokens := hintTokens c.lhs ++ hintTokens c.rhs }
+
+def exhaustRecord (c : ExhaustCase) : RowRecord :=
+  match evalExhaust c with
+  | .boundary r =>
+    { domain := "exhaust"
+      verdict := "boundary"
+      tag := c.tag
+      tokens := tableTokens c.table ++
+        (toString c.lowFuel :: toString c.highFuel :: exprTokens c.expr ++ exprTokens r) }
+  | .invalid =>
+    { domain := "exhaust"
+      verdict := "invalid"
+      tag := c.tag
+      tokens := tableTokens c.table ++
+        (toString c.lowFuel :: toString c.highFuel :: exprTokens c.expr) }
+
+def whnfRow (c : WhnfCase) : String :=
+  (whnfRecord c).render
 
 def defEqRow (c : DefEqCase) : String :=
-  let verdict := if evalDefEq c then "true" else "false"
-  jsonRow "defeq" verdict c.tag
-    (tableTokens c.table ++ (toString c.fuel :: exprTokens c.lhs ++ exprTokens c.rhs))
+  (defEqRecord c).render
 
 def hintRow (c : HintOrderCase) : String :=
-  let verdict := if evalHintBeats c then "true" else "false"
-  jsonRow "hint" verdict c.tag (hintTokens c.lhs ++ hintTokens c.rhs)
+  (hintRecord c).render
 
 def exhaustRow (c : ExhaustCase) : String :=
-  match whnfFuel c.table.toEnv c.highFuel c.expr with
-  | some r =>
-    jsonRow "exhaust" "boundary" c.tag
-      (tableTokens c.table ++ (toString c.lowFuel :: toString c.highFuel :: exprTokens c.expr ++ exprTokens r))
-  | none =>
-    jsonRow "exhaust" "invalid" c.tag
-      (tableTokens c.table ++ (toString c.lowFuel :: toString c.highFuel :: exprTokens c.expr))
+  (exhaustRecord c).render
+
+def vectorRecords (seed : Nat) : List RowRecord :=
+  (whnfCases seed).map whnfRecord ++
+    (defEqCases seed).map defEqRecord ++
+    (hintCases seed).map hintRecord ++
+    (exhaustCases seed).map exhaustRecord
 
 def vectors (seed : Nat) : List String :=
-  (whnfCases seed).map whnfRow ++
-    (defEqCases seed).map defEqRow ++
-    (hintCases seed).map hintRow ++
-    (exhaustCases seed).map exhaustRow
+  (vectorRecords seed).map RowRecord.render
+
+private theorem list_append_ne_of_zip_ne :
+    ∀ (xs ys a b : List Char),
+      (xs.zip ys).any (fun p => p.1 != p.2) = true → xs ++ a ≠ ys ++ b
+  | [], _, _, _, h => by simp at h
+  | _, [], _, _, h => by simp at h
+  | x :: xs, y :: ys, a, b, h => by
+    simp only [List.zip_cons_cons, List.any_cons, Bool.or_eq_true, bne_iff_ne, ne_eq] at h
+    intro heq
+    injection heq with hxy hrest
+    rcases h with hne | htail
+    · exact hne hxy
+    · exact list_append_ne_of_zip_ne xs ys a b htail hrest
+
+private theorem jsonRow_ne_of_verdict_prefix (d v1 v2 t1 t2 : String) (p1 p2 : List String)
+    (hne : ((("[" ++ jsonQuote d ++ "," ++ jsonQuote v1 ++ ",").toList).zip
+      (("[" ++ jsonQuote d ++ "," ++ jsonQuote v2 ++ ",").toList)).any (fun p => p.1 != p.2) = true) :
+    jsonRow d v1 t1 p1 ≠ jsonRow d v2 t2 p2 := by
+  intro h
+  unfold jsonRow at h
+  let pfx1 := "[" ++ jsonQuote d ++ "," ++ jsonQuote v1 ++ ","
+  let pfx2 := "[" ++ jsonQuote d ++ "," ++ jsonQuote v2 ++ ","
+  let sfx1 := jsonQuote t1 ++ "," ++ jsonQuote (String.intercalate " " p1) ++ "]"
+  let sfx2 := jsonQuote t2 ++ "," ++ jsonQuote (String.intercalate " " p2) ++ "]"
+  have hstr : pfx1 ++ sfx1 = pfx2 ++ sfx2 := by
+    simp only [pfx1, pfx2, sfx1, sfx2, String.append_assoc] at h ⊢
+    exact h
+  have hlist : pfx1.toList ++ sfx1.toList = pfx2.toList ++ sfx2.toList := by
+    rw [← String.toList_append, ← String.toList_append]
+    exact congrArg String.toList hstr
+  exact list_append_ne_of_zip_ne pfx1.toList pfx2.toList sfx1.toList sfx2.toList hne hlist
+
+private theorem quoteChars_inj : ∀ {xs ys : List Char}, quoteChars xs = quoteChars ys → xs = ys
+  | [], [], _ => rfl
+  | [], y :: ys, h => by
+    unfold quoteChars at h
+    split at h
+    · cases h
+    · split at h <;> cases h
+  | x :: xs, [], h => by
+    unfold quoteChars at h
+    split at h
+    · cases h
+    · split at h <;> cases h
+  | x :: xs, y :: ys, h => by
+    unfold quoteChars at h
+    by_cases hx1 : x == '"'
+    · by_cases hy1 : y == '"'
+      · simp only [hx1, hy1, ↓reduceIte] at h
+        injection h with _ h2
+        injection h2 with _ h3
+        rw [beq_iff_eq.mp hx1, beq_iff_eq.mp hy1, quoteChars_inj h3]
+      · by_cases hy2 : y == '\\'
+        · simp [hx1, hy1, hy2] at h
+        · simp only [hx1, hy1, hy2, ↓reduceIte] at h
+          injection h with hxy _
+          exact absurd (beq_iff_eq.mpr hxy.symm) hy2
+    · by_cases hx2 : x == '\\'
+      · by_cases hy1 : y == '"'
+        · simp [hx1, hx2, hy1] at h
+        · by_cases hy2 : y == '\\'
+          · simp only [hx1, hx2, hy1, hy2, ↓reduceIte] at h
+            injection h with _ h2
+            injection h2 with _ h3
+            rw [beq_iff_eq.mp hx2, beq_iff_eq.mp hy2, quoteChars_inj h3]
+          · simp only [hx1, hx2, hy1, hy2, ↓reduceIte] at h
+            injection h with hxy _
+            exact absurd (beq_iff_eq.mpr hxy.symm) hy2
+      · by_cases hy1 : y == '"'
+        · simp only [hx1, hx2, hy1, ↓reduceIte] at h
+          injection h with hxy _
+          exact absurd (beq_iff_eq.mpr hxy) hx2
+        · by_cases hy2 : y == '\\'
+          · simp only [hx1, hx2, hy1, hy2, ↓reduceIte] at h
+            injection h with hxy _
+            exact absurd (beq_iff_eq.mpr hxy) hx2
+          · simp only [hx1, hx2, hy1, hy2] at h
+            injection h with hxy hrest
+            rw [hxy, quoteChars_inj hrest]
+
+private theorem jsonQuote_inj {a b : String} (h : jsonQuote a = jsonQuote b) : a = b := by
+  unfold jsonQuote at h
+  have hl := congrArg String.toList h
+  simp only [String.toList_append, String.toList_ofList] at hl
+  have hm := List.append_cancel_left (List.append_cancel_right hl)
+  exact String.ext_iff.mpr (quoteChars_inj hm)
+
+private theorem jsonRow_payload_inj {d v t : String} {p1 p2 : List String}
+    (h : jsonRow d v t p1 = jsonRow d v t p2) :
+    String.intercalate " " p1 = String.intercalate " " p2 := by
+  unfold jsonRow at h
+  have hl := congrArg String.toList h
+  simp only [String.toList_append] at hl
+  have hq : (jsonQuote (String.intercalate " " p1)).toList =
+      (jsonQuote (String.intercalate " " p2)).toList :=
+    List.append_cancel_left (List.append_cancel_right hl)
+  exact jsonQuote_inj (String.ext_iff.mpr hq)
+
+theorem vectors_eq_rows (seed : Nat) :
+    vectors seed =
+      (whnfCases seed).map whnfRow ++
+        (defEqCases seed).map defEqRow ++
+        (hintCases seed).map hintRow ++
+        (exhaustCases seed).map exhaustRow := by
+  simp only [vectors, vectorRecords, List.map_append, List.map_map]
+  rfl
 
 theorem vectors_length (seed : Nat) :
     (vectors seed).length =
       (whnfCases seed).length + (defEqCases seed).length +
         (hintCases seed).length + (exhaustCases seed).length := by
-  simp [vectors, Nat.add_assoc]
+  rw [vectors_eq_rows]
+  simp [Nat.add_assoc]
 
-theorem emitted_whnf_sound (seed : Nat) (c : WhnfCase) (r : Expr)
-    (_hc : c ∈ whnfCases seed) (hr : evalWhnf c = .reduced r) :
-    Convertible c.table.toEnv c.expr r ∧ IsWhnf c.table.toEnv r :=
-  evalWhnf_sound c r hr
+theorem whnfRecord_domain (c : WhnfCase) : (whnfRecord c).domain = "whnf" := by
+  unfold whnfRecord
+  cases evalWhnf c <;> rfl
 
-theorem emitted_defEq_sound (seed : Nat) (c : DefEqCase)
-    (_hc : c ∈ defEqCases seed) (ht : evalDefEq c = true) :
-    Convertible c.table.toEnv c.lhs c.rhs :=
-  evalDefEq_sound c ht
+theorem whnfRecord_ok_iff (c : WhnfCase) :
+    (whnfRecord c).verdict = "ok" ↔ ∃ r, whnfFuel c.table.toEnv c.fuel c.expr = some r := by
+  unfold whnfRecord evalWhnf
+  cases whnfFuel c.table.toEnv c.fuel c.expr with
+  | none => simp
+  | some r => simp
 
-theorem emitted_exhaust_all_valid :
-    (exhaustCases 174).all evalExhaustBoundary = true := by
-  decide
+theorem whnfRecord_exhausted_iff (c : WhnfCase) :
+    (whnfRecord c).verdict = "exhausted" ↔ whnfFuel c.table.toEnv c.fuel c.expr = none := by
+  unfold whnfRecord evalWhnf
+  cases whnfFuel c.table.toEnv c.fuel c.expr with
+  | none => simp
+  | some r => simp
+
+theorem whnfRecord_ok_sound (c : WhnfCase) (h : (whnfRecord c).verdict = "ok") :
+    ∃ r,
+      whnfFuel c.table.toEnv c.fuel c.expr = some r ∧
+      Convertible c.table.toEnv c.expr r ∧
+      IsWhnf c.table.toEnv r ∧
+      whnfRecord c =
+        { domain := "whnf"
+          verdict := "ok"
+          tag := c.tag
+          tokens := tableTokens c.table ++ (toString c.fuel :: exprTokens c.expr ++ exprTokens r) } ∧
+      whnfRow c = jsonRow "whnf" "ok" c.tag
+        (tableTokens c.table ++ (toString c.fuel :: exprTokens c.expr ++ exprTokens r)) := by
+  obtain ⟨r, hr⟩ := (whnfRecord_ok_iff c).mp h
+  refine ⟨r, hr, whnfFuel_sound _ _ _ _ hr, whnfFuel_isWhnf _ _ _ _ hr, ?_, ?_⟩
+  · simp [whnfRecord, evalWhnf, hr]
+  · simp [whnfRow, RowRecord.render, whnfRecord, evalWhnf, hr]
+
+theorem whnfRow_of_reduced (c : WhnfCase) (r : Expr)
+    (hr : whnfFuel c.table.toEnv c.fuel c.expr = some r) :
+    whnfRow c = jsonRow "whnf" "ok" c.tag
+      (tableTokens c.table ++ (toString c.fuel :: exprTokens c.expr ++ exprTokens r)) ∧
+    Convertible c.table.toEnv c.expr r ∧
+    IsWhnf c.table.toEnv r := by
+  refine ⟨?_, whnfFuel_sound _ _ _ _ hr, whnfFuel_isWhnf _ _ _ _ hr⟩
+  simp [whnfRow, RowRecord.render, whnfRecord, evalWhnf, hr]
+
+theorem whnfRow_exhausted_iff (c : WhnfCase) :
+    whnfRow c = jsonRow "whnf" "exhausted" c.tag
+      (tableTokens c.table ++ (toString c.fuel :: exprTokens c.expr)) ↔
+      whnfFuel c.table.toEnv c.fuel c.expr = none := by
+  unfold whnfRow RowRecord.render whnfRecord evalWhnf
+  cases h : whnfFuel c.table.toEnv c.fuel c.expr with
+  | none =>
+    simp
+  | some r =>
+    simp only [reduceCtorEq, iff_false]
+    exact jsonRow_ne_of_verdict_prefix "whnf" "ok" "exhausted" c.tag c.tag _ _ (by decide)
+
+theorem whnfRow_ok_sound (c : WhnfCase) (toks : List String)
+    (h : whnfRow c = jsonRow "whnf" "ok" c.tag toks) :
+    ∃ r,
+      whnfFuel c.table.toEnv c.fuel c.expr = some r ∧
+      Convertible c.table.toEnv c.expr r ∧
+      IsWhnf c.table.toEnv r ∧
+      String.intercalate " " toks =
+        String.intercalate " "
+          (tableTokens c.table ++ (toString c.fuel :: exprTokens c.expr ++ exprTokens r)) := by
+  unfold whnfRow RowRecord.render whnfRecord evalWhnf at h
+  cases hr : whnfFuel c.table.toEnv c.fuel c.expr with
+  | none =>
+    simp only [hr] at h
+    exact absurd h (jsonRow_ne_of_verdict_prefix "whnf" "exhausted" "ok" c.tag c.tag _ _ (by decide))
+  | some r =>
+    simp only [hr] at h
+    exact ⟨r, rfl, whnfFuel_sound _ _ _ _ hr, whnfFuel_isWhnf _ _ _ _ hr,
+      (jsonRow_payload_inj h).symm⟩
+
+theorem defEqRecord_domain (c : DefEqCase) : (defEqRecord c).domain = "defeq" := rfl
+
+theorem defEqRecord_true_iff (c : DefEqCase) :
+    (defEqRecord c).verdict = "true" ↔ isDefEqFuel c.table.toEnv c.fuel c.lhs c.rhs = true := by
+  unfold defEqRecord evalDefEq
+  cases isDefEqFuel c.table.toEnv c.fuel c.lhs c.rhs <;> simp
+
+theorem defEqRecord_false_iff (c : DefEqCase) :
+    (defEqRecord c).verdict = "false" ↔ isDefEqFuel c.table.toEnv c.fuel c.lhs c.rhs = false := by
+  unfold defEqRecord evalDefEq
+  cases isDefEqFuel c.table.toEnv c.fuel c.lhs c.rhs <;> simp
+
+theorem defEqRow_true_iff (c : DefEqCase) :
+    defEqRow c = jsonRow "defeq" "true" c.tag
+      (tableTokens c.table ++ (toString c.fuel :: exprTokens c.lhs ++ exprTokens c.rhs)) ↔
+      isDefEqFuel c.table.toEnv c.fuel c.lhs c.rhs = true := by
+  unfold defEqRow RowRecord.render defEqRecord evalDefEq
+  cases h : isDefEqFuel c.table.toEnv c.fuel c.lhs c.rhs with
+  | true =>
+    simp
+  | false =>
+    simp only [Bool.false_eq_true, iff_false]
+    exact jsonRow_ne_of_verdict_prefix "defeq" "false" "true" c.tag c.tag _ _ (by decide)
+
+theorem defEqRow_false_iff (c : DefEqCase) :
+    defEqRow c = jsonRow "defeq" "false" c.tag
+      (tableTokens c.table ++ (toString c.fuel :: exprTokens c.lhs ++ exprTokens c.rhs)) ↔
+      isDefEqFuel c.table.toEnv c.fuel c.lhs c.rhs = false := by
+  unfold defEqRow RowRecord.render defEqRecord evalDefEq
+  cases h : isDefEqFuel c.table.toEnv c.fuel c.lhs c.rhs with
+  | false =>
+    simp
+  | true =>
+    simp only [Bool.true_eq_false, iff_false]
+    exact jsonRow_ne_of_verdict_prefix "defeq" "true" "false" c.tag c.tag _ _ (by decide)
+
+theorem defEqRecord_true_sound (c : DefEqCase) (h : (defEqRecord c).verdict = "true") :
+    isDefEqFuel c.table.toEnv c.fuel c.lhs c.rhs = true ∧
+      Convertible c.table.toEnv c.lhs c.rhs := by
+  have ht := (defEqRecord_true_iff c).mp h
+  exact ⟨ht, isDefEqFuel_sound _ _ _ _ ht⟩
+
+theorem defEqRow_true_sound (c : DefEqCase)
+    (h : defEqRow c = jsonRow "defeq" "true" c.tag
+      (tableTokens c.table ++ (toString c.fuel :: exprTokens c.lhs ++ exprTokens c.rhs))) :
+    isDefEqFuel c.table.toEnv c.fuel c.lhs c.rhs = true ∧
+      Convertible c.table.toEnv c.lhs c.rhs := by
+  have ht := (defEqRow_true_iff c).mp h
+  exact ⟨ht, isDefEqFuel_sound _ _ _ _ ht⟩
+
+theorem hintRecord_domain (c : HintOrderCase) : (hintRecord c).domain = "hint" := rfl
+
+theorem hintRecord_true_iff (c : HintOrderCase) :
+    (hintRecord c).verdict = "true" ↔ c.lhs.gt c.rhs = true := by
+  unfold hintRecord evalHintBeats
+  cases c.lhs.gt c.rhs <;> simp
+
+theorem hintRecord_false_iff (c : HintOrderCase) :
+    (hintRecord c).verdict = "false" ↔ c.lhs.gt c.rhs = false := by
+  unfold hintRecord evalHintBeats
+  cases c.lhs.gt c.rhs <;> simp
+
+theorem hintRow_true_iff (c : HintOrderCase) :
+    hintRow c = jsonRow "hint" "true" c.tag (hintTokens c.lhs ++ hintTokens c.rhs) ↔
+      c.lhs.gt c.rhs = true := by
+  unfold hintRow RowRecord.render hintRecord evalHintBeats
+  cases h : c.lhs.gt c.rhs with
+  | true =>
+    simp
+  | false =>
+    simp only [Bool.false_eq_true, iff_false]
+    exact jsonRow_ne_of_verdict_prefix "hint" "false" "true" c.tag c.tag _ _ (by decide)
+
+theorem hintRow_false_iff (c : HintOrderCase) :
+    hintRow c = jsonRow "hint" "false" c.tag (hintTokens c.lhs ++ hintTokens c.rhs) ↔
+      c.lhs.gt c.rhs = false := by
+  unfold hintRow RowRecord.render hintRecord evalHintBeats
+  cases h : c.lhs.gt c.rhs with
+  | false =>
+    simp
+  | true =>
+    simp only [Bool.true_eq_false, iff_false]
+    exact jsonRow_ne_of_verdict_prefix "hint" "true" "false" c.tag c.tag _ _ (by decide)
+
+theorem hintRow_true_asymm (c : HintOrderCase)
+    (h : hintRow c = jsonRow "hint" "true" c.tag (hintTokens c.lhs ++ hintTokens c.rhs)) :
+    hintRow { tag := c.tag, lhs := c.rhs, rhs := c.lhs } =
+      jsonRow "hint" "false" c.tag (hintTokens c.rhs ++ hintTokens c.lhs) :=
+  (hintRow_false_iff { tag := c.tag, lhs := c.rhs, rhs := c.lhs }).mpr
+    (ReducibilityHint.gt_asymm c.lhs c.rhs ((hintRow_true_iff c).mp h))
+
+theorem exhaustRecord_domain (c : ExhaustCase) : (exhaustRecord c).domain = "exhaust" := by
+  unfold exhaustRecord
+  cases evalExhaust c <;> rfl
+
+theorem exhaustRecord_boundary_iff (c : ExhaustCase) :
+    (exhaustRecord c).verdict = "boundary" ↔
+      whnfFuel c.table.toEnv c.lowFuel c.expr = none ∧
+        ∃ r, whnfFuel c.table.toEnv c.highFuel c.expr = some r := by
+  unfold exhaustRecord evalExhaust
+  cases whnfFuel c.table.toEnv c.lowFuel c.expr with
+  | some _ => simp
+  | none =>
+    cases whnfFuel c.table.toEnv c.highFuel c.expr with
+    | none => simp
+    | some r => simp
+
+theorem exhaustRecord_invalid_iff (c : ExhaustCase) :
+    (exhaustRecord c).verdict = "invalid" ↔
+      (∃ r, whnfFuel c.table.toEnv c.lowFuel c.expr = some r) ∨
+        whnfFuel c.table.toEnv c.highFuel c.expr = none := by
+  unfold exhaustRecord evalExhaust
+  cases whnfFuel c.table.toEnv c.lowFuel c.expr with
+  | some r => simp
+  | none =>
+    cases whnfFuel c.table.toEnv c.highFuel c.expr with
+    | none => simp
+    | some r => simp
+
+theorem exhaustRecord_boundary_sound (c : ExhaustCase) (h : (exhaustRecord c).verdict = "boundary") :
+    whnfFuel c.table.toEnv c.lowFuel c.expr = none ∧
+      ∃ r,
+        whnfFuel c.table.toEnv c.highFuel c.expr = some r ∧
+        Convertible c.table.toEnv c.expr r ∧
+        IsWhnf c.table.toEnv r ∧
+        exhaustRecord c =
+          { domain := "exhaust"
+            verdict := "boundary"
+            tag := c.tag
+            tokens := tableTokens c.table ++
+              (toString c.lowFuel :: toString c.highFuel :: exprTokens c.expr ++ exprTokens r) } ∧
+        exhaustRow c = jsonRow "exhaust" "boundary" c.tag
+          (tableTokens c.table ++
+            (toString c.lowFuel :: toString c.highFuel :: exprTokens c.expr ++ exprTokens r)) := by
+  obtain ⟨hlo, r, hhi⟩ := (exhaustRecord_boundary_iff c).mp h
+  refine ⟨hlo, r, hhi, whnfFuel_sound _ _ _ _ hhi, whnfFuel_isWhnf _ _ _ _ hhi, ?_, ?_⟩
+  · simp [exhaustRecord, evalExhaust, hlo, hhi]
+  · simp [exhaustRow, RowRecord.render, exhaustRecord, evalExhaust, hlo, hhi]
+
+theorem exhaustRow_of_boundary (c : ExhaustCase) (r : Expr)
+    (hlo : whnfFuel c.table.toEnv c.lowFuel c.expr = none)
+    (hhi : whnfFuel c.table.toEnv c.highFuel c.expr = some r) :
+    exhaustRow c = jsonRow "exhaust" "boundary" c.tag
+      (tableTokens c.table ++
+        (toString c.lowFuel :: toString c.highFuel :: exprTokens c.expr ++ exprTokens r)) ∧
+    Convertible c.table.toEnv c.expr r ∧
+    IsWhnf c.table.toEnv r := by
+  refine ⟨?_, whnfFuel_sound _ _ _ _ hhi, whnfFuel_isWhnf _ _ _ _ hhi⟩
+  simp [exhaustRow, RowRecord.render, exhaustRecord, evalExhaust, hlo, hhi]
+
+theorem exhaustRow_invalid_iff (c : ExhaustCase) :
+    exhaustRow c = jsonRow "exhaust" "invalid" c.tag
+      (tableTokens c.table ++ (toString c.lowFuel :: toString c.highFuel :: exprTokens c.expr)) ↔
+      (∃ r, whnfFuel c.table.toEnv c.lowFuel c.expr = some r) ∨
+        whnfFuel c.table.toEnv c.highFuel c.expr = none := by
+  unfold exhaustRow RowRecord.render exhaustRecord evalExhaust
+  cases hlo : whnfFuel c.table.toEnv c.lowFuel c.expr with
+  | some r =>
+    simp
+  | none =>
+    cases hhi : whnfFuel c.table.toEnv c.highFuel c.expr with
+    | none =>
+      simp
+    | some r =>
+      simp only [reduceCtorEq, exists_false, or_self, iff_false]
+      exact jsonRow_ne_of_verdict_prefix "exhaust" "boundary" "invalid" c.tag c.tag _ _ (by decide)
+
+theorem exhaustRow_invalid_of_low_ok (c : ExhaustCase) (r : Expr)
+    (hlo : whnfFuel c.table.toEnv c.lowFuel c.expr = some r) :
+    exhaustRow c = jsonRow "exhaust" "invalid" c.tag
+      (tableTokens c.table ++ (toString c.lowFuel :: toString c.highFuel :: exprTokens c.expr)) :=
+  (exhaustRow_invalid_iff c).mpr (Or.inl ⟨r, hlo⟩)
+
+theorem exhaustRow_boundary_sound (c : ExhaustCase) (toks : List String)
+    (h : exhaustRow c = jsonRow "exhaust" "boundary" c.tag toks) :
+    whnfFuel c.table.toEnv c.lowFuel c.expr = none ∧
+      ∃ r,
+        whnfFuel c.table.toEnv c.highFuel c.expr = some r ∧
+        Convertible c.table.toEnv c.expr r ∧
+        IsWhnf c.table.toEnv r ∧
+        String.intercalate " " toks =
+          String.intercalate " "
+            (tableTokens c.table ++
+              (toString c.lowFuel :: toString c.highFuel :: exprTokens c.expr ++ exprTokens r)) := by
+  unfold exhaustRow RowRecord.render exhaustRecord evalExhaust at h
+  cases hlo : whnfFuel c.table.toEnv c.lowFuel c.expr with
+  | some _ =>
+    simp only [hlo] at h
+    exact absurd h (jsonRow_ne_of_verdict_prefix "exhaust" "invalid" "boundary" c.tag c.tag _ _ (by decide))
+  | none =>
+    cases hhi : whnfFuel c.table.toEnv c.highFuel c.expr with
+    | none =>
+      simp only [hlo, hhi] at h
+      exact absurd h (jsonRow_ne_of_verdict_prefix "exhaust" "invalid" "boundary" c.tag c.tag _ _ (by decide))
+    | some r =>
+      simp only [hlo, hhi] at h
+      exact ⟨rfl, r, rfl, whnfFuel_sound _ _ _ _ hhi, whnfFuel_isWhnf _ _ _ _ hhi,
+        (jsonRow_payload_inj h).symm⟩
+
+theorem vectors_sound (seed : Nat) (row : String) (h : row ∈ vectors seed) :
+    (∃ c ∈ whnfCases seed,
+      (∃ r, whnfFuel c.table.toEnv c.fuel c.expr = some r ∧
+        Convertible c.table.toEnv c.expr r ∧
+        IsWhnf c.table.toEnv r ∧
+        row = jsonRow "whnf" "ok" c.tag
+          (tableTokens c.table ++ (toString c.fuel :: exprTokens c.expr ++ exprTokens r))) ∨
+      (whnfFuel c.table.toEnv c.fuel c.expr = none ∧
+        row = jsonRow "whnf" "exhausted" c.tag
+          (tableTokens c.table ++ (toString c.fuel :: exprTokens c.expr)))) ∨
+    (∃ c ∈ defEqCases seed,
+      (isDefEqFuel c.table.toEnv c.fuel c.lhs c.rhs = true ∧
+        Convertible c.table.toEnv c.lhs c.rhs ∧
+        row = jsonRow "defeq" "true" c.tag
+          (tableTokens c.table ++ (toString c.fuel :: exprTokens c.lhs ++ exprTokens c.rhs))) ∨
+      (isDefEqFuel c.table.toEnv c.fuel c.lhs c.rhs = false ∧
+        row = jsonRow "defeq" "false" c.tag
+          (tableTokens c.table ++ (toString c.fuel :: exprTokens c.lhs ++ exprTokens c.rhs)))) ∨
+    (∃ c ∈ hintCases seed,
+      (c.lhs.gt c.rhs = true ∧
+        row = jsonRow "hint" "true" c.tag (hintTokens c.lhs ++ hintTokens c.rhs)) ∨
+      (c.lhs.gt c.rhs = false ∧
+        row = jsonRow "hint" "false" c.tag (hintTokens c.lhs ++ hintTokens c.rhs))) ∨
+    (∃ c ∈ exhaustCases seed,
+      (whnfFuel c.table.toEnv c.lowFuel c.expr = none ∧
+        ∃ r, whnfFuel c.table.toEnv c.highFuel c.expr = some r ∧
+          Convertible c.table.toEnv c.expr r ∧
+          IsWhnf c.table.toEnv r ∧
+          row = jsonRow "exhaust" "boundary" c.tag
+            (tableTokens c.table ++
+              (toString c.lowFuel :: toString c.highFuel :: exprTokens c.expr ++ exprTokens r))) ∨
+      (((∃ r, whnfFuel c.table.toEnv c.lowFuel c.expr = some r) ∨
+          whnfFuel c.table.toEnv c.highFuel c.expr = none) ∧
+        row = jsonRow "exhaust" "invalid" c.tag
+          (tableTokens c.table ++
+            (toString c.lowFuel :: toString c.highFuel :: exprTokens c.expr)))) := by
+  rw [vectors_eq_rows] at h
+  simp only [List.mem_append, List.mem_map] at h
+  rcases h with (((⟨c, hc, rfl⟩ | ⟨c, hc, rfl⟩) | ⟨c, hc, rfl⟩) | ⟨c, hc, rfl⟩)
+  · left
+    refine ⟨c, hc, ?_⟩
+    cases hr : whnfFuel c.table.toEnv c.fuel c.expr with
+    | some r =>
+      obtain ⟨hrow, hconv, hwhnf⟩ := whnfRow_of_reduced c r hr
+      exact Or.inl ⟨r, rfl, hconv, hwhnf, hrow⟩
+    | none =>
+      exact Or.inr ⟨rfl, (whnfRow_exhausted_iff c).mpr hr⟩
+  · right; left
+    refine ⟨c, hc, ?_⟩
+    cases hd : isDefEqFuel c.table.toEnv c.fuel c.lhs c.rhs with
+    | true =>
+      exact Or.inl ⟨rfl, isDefEqFuel_sound _ _ _ _ hd, (defEqRow_true_iff c).mpr hd⟩
+    | false =>
+      exact Or.inr ⟨rfl, (defEqRow_false_iff c).mpr hd⟩
+  · right; right; left
+    refine ⟨c, hc, ?_⟩
+    cases hh : c.lhs.gt c.rhs with
+    | true =>
+      exact Or.inl ⟨rfl, (hintRow_true_iff c).mpr hh⟩
+    | false =>
+      exact Or.inr ⟨rfl, (hintRow_false_iff c).mpr hh⟩
+  · right; right; right
+    refine ⟨c, hc, ?_⟩
+    cases hlo : whnfFuel c.table.toEnv c.lowFuel c.expr with
+    | some r =>
+      exact Or.inr ⟨Or.inl ⟨r, rfl⟩, exhaustRow_invalid_of_low_ok c r hlo⟩
+    | none =>
+      cases hhi : whnfFuel c.table.toEnv c.highFuel c.expr with
+      | none =>
+        exact Or.inr ⟨Or.inr rfl, (exhaustRow_invalid_iff c).mpr (Or.inr hhi)⟩
+      | some r =>
+        obtain ⟨hrow, hconv, hwhnf⟩ := exhaustRow_of_boundary c r hlo hhi
+        exact Or.inl ⟨rfl, r, rfl, hconv, hwhnf, hrow⟩
+
+theorem emitted_exhaust_all_boundary :
+    ((exhaustCases 174).map exhaustRecord).all (fun r => r.verdict == "boundary") = true := by
+  have h : (exhaustCases 174).all evalExhaustBoundary = true := by decide
+  rw [List.all_eq_true]
+  intro r hr
+  obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hr
+  exact beq_iff_eq.mpr
+    ((exhaustRecord_boundary_iff c).mpr ((evalExhaustBoundary_iff c).mp (List.all_eq_true.mp h c hc)))
+
+theorem emitted_exhaust_174_sound (c : ExhaustCase) (hc : c ∈ exhaustCases 174) :
+    whnfFuel c.table.toEnv c.lowFuel c.expr = none ∧
+      ∃ r,
+        whnfFuel c.table.toEnv c.highFuel c.expr = some r ∧
+        Convertible c.table.toEnv c.expr r ∧
+        IsWhnf c.table.toEnv r ∧
+        exhaustRow c = jsonRow "exhaust" "boundary" c.tag
+          (tableTokens c.table ++
+            (toString c.lowFuel :: toString c.highFuel :: exprTokens c.expr ++ exprTokens r)) := by
+  have hall := List.all_eq_true.mp emitted_exhaust_all_boundary
+  have hmem : exhaustRecord c ∈ (exhaustCases 174).map exhaustRecord := List.mem_map_of_mem hc
+  have hverd : (exhaustRecord c).verdict = "boundary" := beq_iff_eq.mp (hall (exhaustRecord c) hmem)
+  obtain ⟨hlo, r, hhi, hconv, hwhnf, _, hrow⟩ := exhaustRecord_boundary_sound c hverd
+  exact ⟨hlo, r, hhi, hconv, hwhnf, hrow⟩
 
 theorem emitted_defEq_has_both_verdicts :
-    (defEqCases 174).any (fun c => evalDefEq c) = true ∧
-      (defEqCases 174).any (fun c => !evalDefEq c) = true := by
-  decide
+    ((defEqCases 174).map defEqRecord).any (fun r => r.verdict == "true") = true ∧
+      ((defEqCases 174).map defEqRecord).any (fun r => r.verdict == "false") = true := by
+  have htrue : (defEqCases 174).any evalDefEq = true := by decide
+  have hfalse : (defEqCases 174).any (fun c => !evalDefEq c) = true := by decide
+  constructor
+  · obtain ⟨c, hc, ht⟩ := List.any_eq_true.mp htrue
+    exact List.any_eq_true.mpr
+      ⟨defEqRecord c, List.mem_map_of_mem hc, beq_iff_eq.mpr ((defEqRecord_true_iff c).mpr ht)⟩
+  · obtain ⟨c, hc, hf⟩ := List.any_eq_true.mp hfalse
+    exact List.any_eq_true.mpr
+      ⟨defEqRecord c, List.mem_map_of_mem hc,
+        beq_iff_eq.mpr ((defEqRecord_false_iff c).mpr ((Bool.not_eq_true' _).mp hf))⟩
 
 theorem emitted_hint_has_both_verdicts :
-    (hintCases 174).any evalHintBeats = true ∧
-      (hintCases 174).any (fun c => !evalHintBeats c) = true := by
-  decide
+    ((hintCases 174).map hintRecord).any (fun r => r.verdict == "true") = true ∧
+      ((hintCases 174).map hintRecord).any (fun r => r.verdict == "false") = true := by
+  have htrue : (hintCases 174).any evalHintBeats = true := by decide
+  have hfalse : (hintCases 174).any (fun c => !evalHintBeats c) = true := by decide
+  constructor
+  · obtain ⟨c, hc, ht⟩ := List.any_eq_true.mp htrue
+    exact List.any_eq_true.mpr
+      ⟨hintRecord c, List.mem_map_of_mem hc, beq_iff_eq.mpr ((hintRecord_true_iff c).mpr ht)⟩
+  · obtain ⟨c, hc, hf⟩ := List.any_eq_true.mp hfalse
+    exact List.any_eq_true.mpr
+      ⟨hintRecord c, List.mem_map_of_mem hc,
+        beq_iff_eq.mpr ((hintRecord_false_iff c).mpr ((Bool.not_eq_true' _).mp hf))⟩
 
 theorem emitted_whnf_has_reduced_and_exhausted :
-    (whnfCases 174).any (fun c => match evalWhnf c with | .reduced _ => true | .exhausted => false) = true ∧
-      (whnfCases 174).any (fun c => match evalWhnf c with | .reduced _ => false | .exhausted => true) = true := by
-  decide
+    ((whnfCases 174).map whnfRecord).any (fun r => r.verdict == "ok") = true ∧
+      ((whnfCases 174).map whnfRecord).any (fun r => r.verdict == "exhausted") = true := by
+  have hok : (whnfCases 174).any (fun c => match evalWhnf c with | .reduced _ => true | .exhausted => false) = true := by
+    decide
+  have hexh : (whnfCases 174).any (fun c => match evalWhnf c with | .reduced _ => false | .exhausted => true) = true := by
+    decide
+  constructor
+  · obtain ⟨c, hc, hred⟩ := List.any_eq_true.mp hok
+    cases hr : evalWhnf c with
+    | exhausted => simp [hr] at hred
+    | reduced r =>
+      exact List.any_eq_true.mpr
+        ⟨whnfRecord c, List.mem_map_of_mem hc,
+          beq_iff_eq.mpr ((whnfRecord_ok_iff c).mpr ⟨r, (evalWhnf_reduced_iff c r).mp hr⟩)⟩
+  · obtain ⟨c, hc, hnone⟩ := List.any_eq_true.mp hexh
+    cases hr : evalWhnf c with
+    | reduced _ => simp [hr] at hnone
+    | exhausted =>
+      exact List.any_eq_true.mpr
+        ⟨whnfRecord c, List.mem_map_of_mem hc,
+          beq_iff_eq.mpr ((whnfRecord_exhausted_iff c).mpr ((evalWhnf_exhausted_iff c).mp hr))⟩
 
 end Proofseam.KCheck.WhnfConformance
