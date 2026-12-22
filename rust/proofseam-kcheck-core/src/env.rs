@@ -3,6 +3,7 @@ use alloc::string::String;
 use core::fmt;
 
 use crate::expr::ExprId;
+use crate::limits::Limits;
 use crate::policy::{AxiomPolicy, PolicyError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -178,6 +179,7 @@ pub struct Environment {
     declarations: BTreeMap<String, Declaration>,
     axioms: BTreeSet<String>,
     counts: EnvCounts,
+    limits: Limits,
     pub(crate) primitives: BTreeSet<&'static str>,
 }
 
@@ -190,8 +192,14 @@ impl Default for Environment {
 impl Environment {
     #[must_use]
     pub const fn new(policy: AxiomPolicy) -> Self {
+        Self::with_limits(policy, Limits::DEFAULT)
+    }
+
+    #[must_use]
+    pub const fn with_limits(policy: AxiomPolicy, limits: Limits) -> Self {
         Self {
             policy,
+            limits,
             declarations: BTreeMap::new(),
             axioms: BTreeSet::new(),
             primitives: BTreeSet::new(),
@@ -211,6 +219,11 @@ impl Environment {
     #[must_use]
     pub const fn policy(&self) -> &AxiomPolicy {
         &self.policy
+    }
+
+    #[must_use]
+    pub const fn limits(&self) -> Limits {
+        self.limits
     }
 
     #[must_use]

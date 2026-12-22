@@ -3,28 +3,21 @@ use core::cmp::Ordering;
 
 use crate::check::{KernelError, TypeChecker};
 use crate::env::{Declaration, ReducibilityHint};
-use crate::expr::{BinderInfo, ConstArgsId, Expr, ExprId, FVarId, Literal};
+use crate::expr::{BinderInfo, ConstArgsId, Expr, ExprId, Literal};
 use crate::level::NameId;
-use crate::subst::{LocalDecl, instantiate_rev, instantiate1};
+use crate::subst::{instantiate_rev, instantiate1};
+use crate::table::pair_key;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum DeltaStatus {
-    None,
-    LocalLet(FVarId),
-    Def {
-        name: NameId,
-        levels: ConstArgsId,
-        hint: ReducibilityHint,
-    },
+struct Delta {
+    name: NameId,
+    levels: ConstArgsId,
+    hint: ReducibilityHint,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum UnfoldDecision {
-    Stop,
-    UnfoldLeft,
-    UnfoldRight,
-    UnfoldBoth,
-    Matched,
+enum Lazy {
+    Decided(bool),
+    Stuck(ExprId, ExprId),
 }
 
 impl TypeChecker<'_> {
@@ -39,19 +32,23 @@ impl TypeChecker<'_> {
         } else {
             (t, s)
         };
-        let key = normalize_pair(t, s);
-        let closed = !self.exprs.has_fvar(t) && !self.exprs.has_fvar(s);
-        if closed && self.eq_cache.contains(&key) {
+        let key = pair_key(t.0.min(s.0), t.0.max(s.0));
+        if self.equal.get(key).is_some() {
             return Ok(true);
         }
-        self.enter_depth()?;
-        let res = self.is_def_eq_core(t, s);
-        self.leave_depth();
-        let eq = res?;
-        if closed && eq {
-            self.eq_cache.insert(key);
+        if self.unequal.get(key).is_some() {
+            return Ok(false);
         }
-        Ok(eq)
+        self.enter_depth()?;
+        let result = self.is_def_eq_core(t, s);
+        self.leave_depth();
+        let equal = result?;
+        if equal {
+            self.equal.insert(key, 0);
+        } else {
+            self.unequal.insert(key, 0);
+        }
+        Ok(equal)
     }
 
     fn standalone_literal(&mut self, term: ExprId) -> Result<ExprId, KernelError> {
@@ -86,324 +83,280 @@ impl TypeChecker<'_> {
     }
 
     pub fn is_prop(&mut self, ty: ExprId) -> Result<bool, KernelError> {
-        let sort_ty = self.infer_type(ty)?;
-        let sort_whnf = self.whnf(sort_ty)?;
-        match self.exprs.get(sort_whnf).ok_or(KernelError::InvalidExpr)? {
-            Expr::Sort(lvl) => Ok(self.levels.is_zero_equiv(lvl)),
+        let sort = self.infer_only(ty)?;
+        let sort = self.whnf(sort)?;
+        match self.exprs.get(sort).ok_or(KernelError::InvalidExpr)? {
+            Expr::Sort(level) => Ok(self.levels.is_zero_equiv(level)),
             _ => Ok(false),
         }
     }
 
-    fn is_def_eq_core(&mut self, lhs: ExprId, rhs: ExprId) -> Result<bool, KernelError> {
+    fn is_def_eq_core(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
         self.tick()?;
-        let t_n = self.whnf_core(lhs, false)?;
-        let s_n = self.whnf_core(rhs, false)?;
-        if t_n == s_n {
+        if let Some(result) = self.quick_def_eq(t, s)? {
+            return Ok(result);
+        }
+        if self.is_true_const(s) && !self.exprs.has_fvar(t) && self.whnf(t)? == s
+            || self.is_true_const(t) && !self.exprs.has_fvar(s) && self.whnf(s)? == t
+        {
             return Ok(true);
         }
-        if let Some(res) = self.quick_def_eq(t_n, s_n)? {
-            return Ok(res);
+        let t_core = self.whnf_core(t, true)?;
+        let s_core = self.whnf_core(s, true)?;
+        if (t_core != t || s_core != s)
+            && let Some(result) = self.quick_def_eq(t_core, s_core)?
+        {
+            return Ok(result);
         }
-        if let Some(res) = self.is_def_eq_subsingleton(t_n, s_n)? {
-            return Ok(res);
+        if let Some(result) = self.proof_irrelevance(t_core, s_core)? {
+            return Ok(result);
         }
-        if let Some(res) = self.is_def_eq_lam_binding(t_n, s_n)? {
-            return Ok(res);
-        }
-        let (t_final, s_final, lazy_match) = self.lazy_delta_reduction(t_n, s_n)?;
-        if lazy_match {
+        let (t, s) = match self.lazy_delta_reduction(t_core, s_core)? {
+            Lazy::Decided(result) => return Ok(result),
+            Lazy::Stuck(t, s) => (t, s),
+        };
+        if self.is_def_eq_atom(t, s)? {
             return Ok(true);
         }
-        if t_final == s_final {
-            return Ok(true);
+        let t_full = self.whnf_core(t, false)?;
+        let s_full = self.whnf_core(s, false)?;
+        if t_full != t || s_full != s {
+            return self.is_def_eq(t_full, s_full);
         }
-        if let Some(res) = self.quick_def_eq(t_final, s_final)? {
-            return Ok(res);
-        }
-        if let Some(res) = self.is_def_eq_lam_binding(t_final, s_final)? {
-            return Ok(res);
-        }
-        if let Some(res) = self.is_def_eq_lit_ctor(t_final, s_final)? {
-            return Ok(res);
-        }
-        if self.is_def_eq_neutral(t_final, s_final)? {
-            return Ok(true);
-        }
-        if self.structure_eta(t_final, s_final)? || self.structure_eta(s_final, t_final)? {
-            return Ok(true);
-        }
-        self.is_def_eq_eta(t_final, s_final)
+        Ok(self.is_def_eq_app(t, s)?
+            || self.is_def_eq_eta(t, s)?
+            || self.structure_eta(t, s)?
+            || self.structure_eta(s, t)?
+            || self.is_def_eq_unit(t, s)?)
+    }
+
+    fn is_true_const(&self, expr: ExprId) -> bool {
+        matches!(self.exprs.get(expr), Some(Expr::Const { name, .. }) if self.is_name(name, "Bool.true"))
     }
 
     fn quick_def_eq(&mut self, t: ExprId, s: ExprId) -> Result<Option<bool>, KernelError> {
-        let tn = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
-        let sn = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
-        match (tn, sn) {
-            (Expr::Sort(l1), Expr::Sort(l2)) => Ok(Some(self.levels.is_equiv(l1, l2))),
+        if t == s {
+            return Ok(Some(true));
+        }
+        let left = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
+        let right = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
+        match (left, right) {
+            (Expr::Sort(a), Expr::Sort(b)) => Ok(Some(self.levels.is_equiv(a, b))),
             (Expr::Lit(a), Expr::Lit(b)) => Ok(Some(a == b)),
-            (Expr::Forall { .. }, Expr::Forall { .. }) => {
-                Ok(Some(self.is_def_eq_binding(t, s, true)?))
+            (Expr::Forall { .. }, Expr::Forall { .. }) | (Expr::Lam { .. }, Expr::Lam { .. }) => {
+                self.scoped(|tc| tc.with_buffer(|tc, vars| tc.compare_binders(t, s, vars)))
+                    .map(Some)
             }
             _ => Ok(None),
         }
-    }
-
-    fn is_def_eq_lam_binding(&mut self, t: ExprId, s: ExprId) -> Result<Option<bool>, KernelError> {
-        let tn = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
-        let sn = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
-        if matches!((tn, sn), (Expr::Lam { .. }, Expr::Lam { .. })) {
-            return Ok(Some(self.is_def_eq_binding(t, s, false)?));
-        }
-        Ok(None)
-    }
-
-    fn is_def_eq_binding(
-        &mut self,
-        t: ExprId,
-        s: ExprId,
-        is_forall: bool,
-    ) -> Result<bool, KernelError> {
-        let saved_len = self.lctx.len();
-        let result = self.with_buffer(|tc, vars| tc.compare_binders(t, s, is_forall, vars));
-        self.lctx.truncate(saved_len);
-        result
     }
 
     fn compare_binders(
         &mut self,
         mut t: ExprId,
         mut s: ExprId,
-        is_forall: bool,
-        fvar_exprs: &mut Vec<ExprId>,
+        vars: &mut Vec<ExprId>,
     ) -> Result<bool, KernelError> {
         loop {
             self.tick()?;
-            let tn = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
-            let sn = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
-            let pair = if is_forall {
-                match (tn, sn) {
-                    (
-                        Expr::Forall {
-                            name: n1,
-                            ty: ty1,
-                            body: b1,
-                            binder_info: bi1,
-                        },
-                        Expr::Forall {
-                            ty: ty2, body: b2, ..
-                        },
-                    ) => Some((n1, ty1, b1, bi1, ty2, b2)),
-                    _ => None,
-                }
-            } else {
-                match (tn, sn) {
-                    (
-                        Expr::Lam {
-                            name: n1,
-                            ty: ty1,
-                            body: b1,
-                            binder_info: bi1,
-                        },
-                        Expr::Lam {
-                            ty: ty2, body: b2, ..
-                        },
-                    ) => Some((n1, ty1, b1, bi1, ty2, b2)),
-                    _ => None,
+            let left = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
+            let right = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
+            let ((name, ty, body), (other_ty, other_body)) = match (left, right) {
+                (
+                    Expr::Forall { name, ty, body, .. },
+                    Expr::Forall {
+                        ty: other_ty,
+                        body: other_body,
+                        ..
+                    },
+                )
+                | (
+                    Expr::Lam { name, ty, body, .. },
+                    Expr::Lam {
+                        ty: other_ty,
+                        body: other_body,
+                        ..
+                    },
+                ) => ((name, ty, body), (other_ty, other_body)),
+                _ => {
+                    let t = instantiate_rev(self.exprs, t, vars)?;
+                    let s = instantiate_rev(self.exprs, s, vars)?;
+                    return self.is_def_eq(t, s);
                 }
             };
-            let Some((name, ty1, b1, bi1, ty2, b2)) = pair else {
-                let t_body = instantiate_rev(self.exprs, t, fvar_exprs)?;
-                let s_body = instantiate_rev(self.exprs, s, fvar_exprs)?;
-                break self.is_def_eq(t_body, s_body);
-            };
-            let ty1_inst = instantiate_rev(self.exprs, ty1, fvar_exprs)?;
-            let ty2_inst = instantiate_rev(self.exprs, ty2, fvar_exprs)?;
-            if !self.is_def_eq(ty1_inst, ty2_inst)? {
-                break Ok(false);
+            let domain = instantiate_rev(self.exprs, ty, vars)?;
+            if ty != other_ty {
+                let other = instantiate_rev(self.exprs, other_ty, vars)?;
+                if !self.is_def_eq(domain, other)? {
+                    return Ok(false);
+                }
             }
             let fvar = self
                 .lctx
-                .push_cdecl(name, ty1_inst, bi1)
+                .push_cdecl(name, domain, BinderInfo::Default)
                 .ok_or(KernelError::ArenaExhausted)?;
-            let fvar_expr = self.exprs.fvar(fvar).ok_or(KernelError::ArenaExhausted)?;
-            fvar_exprs.push(fvar_expr);
-            t = self.strip_mdata(b1)?;
-            s = self.strip_mdata(b2)?;
+            vars.push(self.exprs.fvar(fvar).ok_or(KernelError::ArenaExhausted)?);
+            t = self.strip_mdata(body)?;
+            s = self.strip_mdata(other_body)?;
+            if t == s {
+                return Ok(true);
+            }
         }
     }
 
-    fn is_def_eq_subsingleton(
-        &mut self,
-        t: ExprId,
-        s: ExprId,
-    ) -> Result<Option<bool>, KernelError> {
-        let tn = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
-        let sn = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
-        if matches!(tn, Expr::Sort(_) | Expr::Forall { .. })
-            || matches!(sn, Expr::Sort(_) | Expr::Forall { .. })
-        {
+    fn proof_irrelevance(&mut self, t: ExprId, s: ExprId) -> Result<Option<bool>, KernelError> {
+        let ty = self.infer_only(t)?;
+        if !self.is_prop(ty)? {
             return Ok(None);
         }
-        let t_ty = self.infer_type(t)?;
-        if !self.is_prop(t_ty)? {
-            let ty = self.whnf(t_ty)?;
-            let head = self.app_head(ty)?;
-            let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
-                return Ok(None);
-            };
-            let key = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
-            let Some(Declaration::Inductive {
-                is_rec: false,
-                num_indices: 0,
-                ctors,
-                ..
-            }) = self.env.get(key)
-            else {
-                return Ok(None);
-            };
-            if !matches!(ctors.as_slice(),[ctor] if matches!(self.env.get(ctor),Some(Declaration::Constructor {num_fields:0,..})))
-            {
-                return Ok(None);
-            }
-        }
-        let s_ty = self.infer_type(s)?;
-        Ok(Some(self.is_def_eq(t_ty, s_ty)?))
+        let other = self.infer_only(s)?;
+        self.is_def_eq(ty, other).map(Some)
     }
 
-    fn delta_status(&self, expr: ExprId) -> Result<DeltaStatus, KernelError> {
+    fn is_def_eq_unit(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
+        let ty = self.infer_only(t)?;
+        let ty = self.whnf(ty)?;
+        let head = self.app_head(ty)?;
+        let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
+            return Ok(false);
+        };
+        let Some(Declaration::Inductive {
+            is_rec: false,
+            num_indices: 0,
+            ctors,
+            ..
+        }) = self.decl(name)
+        else {
+            return Ok(false);
+        };
+        let [ctor] = ctors.as_slice() else {
+            return Ok(false);
+        };
+        if !matches!(
+            self.env.get(ctor),
+            Some(Declaration::Constructor { num_fields: 0, .. })
+        ) {
+            return Ok(false);
+        }
+        let other = self.infer_only(s)?;
+        self.is_def_eq(ty, other)
+    }
+
+    fn delta(&mut self, expr: ExprId) -> Result<Option<Delta>, KernelError> {
         let head = self.app_head(expr)?;
-        match self.exprs.get(head).ok_or(KernelError::InvalidExpr)? {
-            Expr::FVar(fvar) => {
-                if matches!(self.lctx.get(fvar), Some(LocalDecl::LDecl { .. })) {
-                    Ok(DeltaStatus::LocalLet(fvar))
-                } else {
-                    Ok(DeltaStatus::None)
-                }
-            }
-            Expr::Const { name, levels } => {
-                let Some(name_str) = self.names.get(name) else {
-                    return Ok(DeltaStatus::None);
-                };
-                if let Some(Declaration::Definition { hints, .. }) = self.env.get(name_str) {
-                    Ok(DeltaStatus::Def {
-                        name,
-                        levels,
-                        hint: *hints,
-                    })
-                } else {
-                    Ok(DeltaStatus::None)
-                }
-            }
-            _ => Ok(DeltaStatus::None),
-        }
+        let Some(Expr::Const { name, levels }) = self.exprs.get(head) else {
+            return Ok(None);
+        };
+        let hint = match self.decl(name) {
+            Some(Declaration::Definition { hints, .. }) => *hints,
+            Some(Declaration::Theorem { .. }) => ReducibilityHint::Opaque,
+            _ => return Ok(None),
+        };
+        Ok(Some(Delta { name, levels, hint }))
     }
 
-    fn lazy_delta_reduction(
-        &mut self,
-        mut t: ExprId,
-        mut s: ExprId,
-    ) -> Result<(ExprId, ExprId, bool), KernelError> {
+    fn unfold_core(&mut self, expr: ExprId) -> Result<ExprId, KernelError> {
+        let unfolded = self
+            .unfold_definition(expr)?
+            .ok_or(KernelError::InvalidExpr)?;
+        self.whnf_core(unfolded, true)
+    }
+
+    fn unfold_projection(&mut self, expr: ExprId) -> Result<Option<ExprId>, KernelError> {
+        let head = self.app_head(expr)?;
+        if !matches!(self.exprs.get(head), Some(Expr::Proj { .. })) {
+            return Ok(None);
+        }
+        let reduced = self.whnf_core(expr, false)?;
+        Ok((reduced != expr).then_some(reduced))
+    }
+
+    fn lazy_delta_reduction(&mut self, mut t: ExprId, mut s: ExprId) -> Result<Lazy, KernelError> {
         loop {
             self.tick()?;
-            let dt = self.delta_status(t)?;
-            let ds = self.delta_status(s)?;
-            let decision = self.decide_delta(t, s, dt, ds)?;
-            match decision {
-                UnfoldDecision::Matched => return Ok((t, s, true)),
-                UnfoldDecision::Stop => return Ok((t, s, false)),
-                UnfoldDecision::UnfoldLeft => {
-                    let Some(next_t) = self.unfold_definition(t)? else {
-                        return Ok((t, s, false));
-                    };
-                    t = self.whnf_core(next_t, false)?;
+            if let Some(result) = self.is_def_eq_offset(t, s)? {
+                return Ok(Lazy::Decided(result));
+            }
+            if !self.exprs.has_fvar(t) && !self.exprs.has_fvar(s) {
+                if let Some(value) = self.reduce_nat(t)? {
+                    return self.is_def_eq(value, s).map(Lazy::Decided);
                 }
-                UnfoldDecision::UnfoldRight => {
-                    let Some(next_s) = self.unfold_definition(s)? else {
-                        return Ok((t, s, false));
-                    };
-                    s = self.whnf_core(next_s, false)?;
-                }
-                UnfoldDecision::UnfoldBoth => {
-                    let next_t = self.unfold_definition(t)?;
-                    let next_s = self.unfold_definition(s)?;
-                    if let Some(nt) = next_t {
-                        t = self.whnf_core(nt, false)?;
-                    }
-                    if let Some(ns) = next_s {
-                        s = self.whnf_core(ns, false)?;
-                    }
-                    if next_t.is_none() && next_s.is_none() {
-                        return Ok((t, s, false));
-                    }
+                if let Some(value) = self.reduce_nat(s)? {
+                    return self.is_def_eq(t, value).map(Lazy::Decided);
                 }
             }
-            if t == s {
-                return Ok((t, s, true));
+            if self.string_literal_eq(t, s)? || self.string_literal_eq(s, t)? {
+                return Ok(Lazy::Decided(true));
+            }
+            match (self.delta(t)?, self.delta(s)?) {
+                (None, None) => return Ok(Lazy::Stuck(t, s)),
+                (Some(_), None) => {
+                    if let Some(next) = self.unfold_projection(s)? {
+                        s = next;
+                    } else {
+                        t = self.unfold_core(t)?;
+                    }
+                }
+                (None, Some(_)) => {
+                    if let Some(next) = self.unfold_projection(t)? {
+                        t = next;
+                    } else {
+                        s = self.unfold_core(s)?;
+                    }
+                }
+                (Some(left), Some(right)) => match compare_hints(left.hint, right.hint) {
+                    Ordering::Greater => t = self.unfold_core(t)?,
+                    Ordering::Less => s = self.unfold_core(s)?,
+                    Ordering::Equal => {
+                        if left.name == right.name
+                            && self.is_def_eq_levels(left.levels, right.levels)?
+                            && self.is_def_eq_same_head(t, s, left.hint)?
+                        {
+                            return Ok(Lazy::Decided(true));
+                        }
+                        t = self.unfold_core(t)?;
+                        s = self.unfold_core(s)?;
+                    }
+                },
+            }
+            if let Some(result) = self.quick_def_eq(t, s)? {
+                return Ok(Lazy::Decided(result));
             }
         }
     }
 
-    fn decide_delta(
+    fn is_def_eq_same_head(
         &mut self,
         t: ExprId,
         s: ExprId,
-        dt: DeltaStatus,
-        ds: DeltaStatus,
-    ) -> Result<UnfoldDecision, KernelError> {
-        match (dt, ds) {
-            (DeltaStatus::None, DeltaStatus::None) => Ok(UnfoldDecision::Stop),
-            (DeltaStatus::LocalLet(_) | DeltaStatus::Def { .. }, DeltaStatus::None) => {
-                Ok(UnfoldDecision::UnfoldLeft)
-            }
-            (DeltaStatus::None, DeltaStatus::LocalLet(_) | DeltaStatus::Def { .. }) => {
-                Ok(UnfoldDecision::UnfoldRight)
-            }
-            (DeltaStatus::LocalLet(f1), DeltaStatus::LocalLet(f2)) => {
-                if f1 == f2 && self.try_def_eq_same_head_args(t, s)? {
-                    return Ok(UnfoldDecision::Matched);
-                }
-                Ok(UnfoldDecision::UnfoldBoth)
-            }
-            (DeltaStatus::LocalLet(_), DeltaStatus::Def { .. }) => Ok(UnfoldDecision::UnfoldLeft),
-            (DeltaStatus::Def { .. }, DeltaStatus::LocalLet(_)) => Ok(UnfoldDecision::UnfoldRight),
-            (
-                DeltaStatus::Def {
-                    name: n1,
-                    levels: l1,
-                    hint: h1,
-                },
-                DeltaStatus::Def {
-                    name: n2,
-                    levels: l2,
-                    hint: h2,
-                },
-            ) => {
-                if n1 == n2
-                    && self.is_def_eq_levels(l1, l2)?
-                    && self.try_def_eq_same_head_args(t, s)?
-                {
-                    return Ok(UnfoldDecision::Matched);
-                }
-                match compare_hints(h1, h2) {
-                    Ordering::Greater => Ok(UnfoldDecision::UnfoldLeft),
-                    Ordering::Less => Ok(UnfoldDecision::UnfoldRight),
-                    Ordering::Equal => Ok(UnfoldDecision::UnfoldBoth),
-                }
-            }
+        hint: ReducibilityHint,
+    ) -> Result<bool, KernelError> {
+        let constants = !matches!(self.exprs.get(t), Some(Expr::App { .. }))
+            && !matches!(self.exprs.get(s), Some(Expr::App { .. }));
+        if constants {
+            return Ok(true);
         }
-    }
-
-    fn try_def_eq_same_head_args(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
-        self.with_app(t, |tc, _, lhs| {
+        if !matches!(hint, ReducibilityHint::Regular(_)) {
+            return Ok(false);
+        }
+        let key = pair_key(t.0.max(s.0), t.0.min(s.0));
+        if self.unequal.get(key).is_some() {
+            return Ok(false);
+        }
+        let equal = self.with_app(t, |tc, _, lhs| {
             tc.with_app(s, |tc, _, rhs| tc.is_def_eq_args(lhs, rhs))
-        })
+        })?;
+        if !equal {
+            self.unequal.insert(key, 0);
+        }
+        Ok(equal)
     }
 
     fn is_def_eq_args(&mut self, lhs: &[ExprId], rhs: &[ExprId]) -> Result<bool, KernelError> {
         if lhs.len() != rhs.len() {
             return Ok(false);
         }
-        for (&a, &b) in lhs.iter().zip(rhs.iter()) {
+        for (&a, &b) in lhs.iter().zip(rhs) {
             if !self.is_def_eq(a, b)? {
                 return Ok(false);
             }
@@ -432,99 +385,118 @@ impl TypeChecker<'_> {
         Ok(true)
     }
 
-    fn is_def_eq_lit_ctor(&mut self, t: ExprId, s: ExprId) -> Result<Option<bool>, KernelError> {
-        let tn = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
-        let sn = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
-        match (tn, sn) {
-            (Expr::Lit(Literal::Nat(lit_id)), _) => self.def_eq_nat_lit_with_expr(lit_id, s),
-            (_, Expr::Lit(Literal::Nat(lit_id))) => self.def_eq_nat_lit_with_expr(lit_id, t),
-            (Expr::Lit(Literal::Str(lit_id)), _) => {
-                let expanded = self.expand_str_lit(lit_id)?;
-                Ok(Some(self.is_def_eq(expanded, s)?))
-            }
-            (_, Expr::Lit(Literal::Str(lit_id))) => {
-                let expanded = self.expand_str_lit(lit_id)?;
-                Ok(Some(self.is_def_eq(t, expanded)?))
-            }
-            _ => Ok(None),
+    fn nat_predecessor(&mut self, expr: ExprId) -> Result<Option<ExprId>, KernelError> {
+        if let Some(Expr::Lit(Literal::Nat(lit))) = self.exprs.get(expr) {
+            let pred = self
+                .exprs
+                .get_nat_lit(lit)
+                .ok_or(KernelError::InvalidExpr)?
+                .pred();
+            return pred
+                .map(|pred| self.exprs.nat_lit(pred).ok_or(KernelError::ArenaExhausted))
+                .transpose();
+        }
+        self.succ_argument(expr)
+    }
+
+    fn is_nat_zero(&self, expr: ExprId) -> bool {
+        match self.exprs.get(expr) {
+            Some(Expr::Lit(Literal::Nat(lit))) => self
+                .exprs
+                .get_nat_lit(lit)
+                .is_some_and(crate::nat::Nat::is_zero),
+            Some(Expr::Const { name, .. }) => self.is_name(name, "Nat.zero"),
+            _ => false,
         }
     }
 
-    fn def_eq_nat_lit_with_expr(
-        &mut self,
-        lit_id: crate::expr::LitId,
-        other: ExprId,
-    ) -> Result<Option<bool>, KernelError> {
+    fn is_def_eq_offset(&mut self, t: ExprId, s: ExprId) -> Result<Option<bool>, KernelError> {
         if !self.env.primitives.contains("Nat") {
             return Ok(None);
         }
-        let nat = self
-            .exprs
-            .get_nat_lit(lit_id)
-            .ok_or(KernelError::InvalidExpr)?;
-        match self.exprs.get(other).ok_or(KernelError::InvalidExpr)? {
-            Expr::Const { name, .. } if self.names.get(name) == Some("Nat.zero") => {
-                Ok(Some(nat.is_zero()))
+        if self.is_nat_zero(t) && self.is_nat_zero(s) {
+            return Ok(Some(true));
+        }
+        let (mut t, mut s) = (t, s);
+        let mut stripped = false;
+        while !matches!(
+            (self.exprs.get(t), self.exprs.get(s)),
+            (Some(Expr::Lit(_)), Some(Expr::Lit(_)))
+        ) && let Some(left) = self.nat_predecessor(t)?
+            && let Some(right) = self.nat_predecessor(s)?
+        {
+            self.tick()?;
+            t = self.strip_mdata(left)?;
+            s = self.strip_mdata(right)?;
+            stripped = true;
+            if t == s {
+                return Ok(Some(true));
             }
-            Expr::App { fn_expr, arg_expr } => {
-                let fn_clean = self.strip_mdata(fn_expr)?;
-                if let Expr::Const { name, .. } =
-                    self.exprs.get(fn_clean).ok_or(KernelError::InvalidExpr)?
-                    && self.names.get(name) == Some("Nat.succ")
-                {
-                    let Some(pred) = nat.pred() else {
-                        return Ok(Some(false));
-                    };
-                    let pred_lit = self
-                        .exprs
-                        .nat_lit(pred)
-                        .ok_or(KernelError::ArenaExhausted)?;
-                    return Ok(Some(self.is_def_eq(pred_lit, arg_expr)?));
-                }
-                Ok(None)
-            }
-            _ => Ok(None),
+        }
+        if stripped {
+            return self.is_def_eq(t, s).map(Some);
+        }
+        Ok(None)
+    }
+
+    fn string_literal_eq(&mut self, literal: ExprId, other: ExprId) -> Result<bool, KernelError> {
+        let Some(Expr::Lit(Literal::Str(lit))) = self.exprs.get(literal) else {
+            return Ok(false);
+        };
+        let head = self.app_head(other)?;
+        if !matches!(self.exprs.get(head), Some(Expr::Const { name, .. }) if self.is_name(name, "String.ofList"))
+        {
+            return Ok(false);
+        }
+        let expanded = self.expand_str_lit(lit)?;
+        self.with_app(expanded, |tc, _, lhs| {
+            tc.with_app(other, |tc, _, rhs| tc.is_def_eq_args(lhs, rhs))
+        })
+    }
+
+    fn is_def_eq_atom(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
+        let left = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
+        let right = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
+        match (left, right) {
+            (
+                Expr::Const { name, levels },
+                Expr::Const {
+                    name: other,
+                    levels: other_levels,
+                },
+            ) => Ok(name == other && self.is_def_eq_levels(levels, other_levels)?),
+            (
+                Expr::Proj {
+                    type_name,
+                    idx,
+                    struct_expr,
+                },
+                Expr::Proj {
+                    type_name: other_type,
+                    idx: other_idx,
+                    struct_expr: other,
+                },
+            ) => Ok(type_name == other_type
+                && idx == other_idx
+                && self.is_def_eq(struct_expr, other)?),
+            _ => Ok(false),
         }
     }
 
-    fn is_def_eq_neutral(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
-        let tn = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
-        let sn = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
-        match (tn, sn) {
-            (
-                Expr::Const {
-                    name: n1,
-                    levels: l1,
-                },
-                Expr::Const {
-                    name: n2,
-                    levels: l2,
-                },
-            ) => Ok(n1 == n2 && self.is_def_eq_levels(l1, l2)?),
-            (Expr::FVar(a), Expr::FVar(b)) => Ok(a == b),
-            (Expr::BVar(a), Expr::BVar(b)) => Ok(a == b),
-            (
-                Expr::Proj {
-                    type_name: t1,
-                    idx: i1,
-                    struct_expr: s1,
-                },
-                Expr::Proj {
-                    type_name: t2,
-                    idx: i2,
-                    struct_expr: s2,
-                },
-            ) => Ok(t1 == t2 && i1 == i2 && self.is_def_eq(s1, s2)?),
-            (Expr::App { .. }, Expr::App { .. }) => self.with_app(t, |tc, h1, lhs| {
-                tc.with_app(s, |tc, h2, rhs| {
-                    if lhs.len() != rhs.len() || !tc.is_def_eq(h1, h2)? {
-                        return Ok(false);
-                    }
-                    tc.is_def_eq_args(lhs, rhs)
-                })
-            }),
-            _ => Ok(false),
+    fn is_def_eq_app(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
+        if !matches!(
+            (self.exprs.get(t), self.exprs.get(s)),
+            (Some(Expr::App { .. }), Some(Expr::App { .. }))
+        ) {
+            return Ok(false);
         }
+        self.with_app(t, |tc, left, lhs| {
+            tc.with_app(s, |tc, right, rhs| {
+                Ok(lhs.len() == rhs.len()
+                    && tc.is_def_eq(left, right)?
+                    && tc.is_def_eq_args(lhs, rhs)?)
+            })
+        })
     }
 
     fn structure_eta(&mut self, value: ExprId, other: ExprId) -> Result<bool, KernelError> {
@@ -543,37 +515,26 @@ impl TypeChecker<'_> {
         let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
             return Ok(false);
         };
-        let key = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
         let Some(Declaration::Constructor {
             induct,
             num_params,
             num_fields,
             ..
-        }) = self.env.get(key)
+        }) = self.decl(name)
         else {
             return Ok(false);
         };
-        let Some(Declaration::Inductive {
-            num_indices: 0,
-            is_rec: false,
-            ctors,
-            ..
-        }) = self.env.get(induct)
-        else {
-            return Ok(false);
-        };
-        if ctors.len() != 1
-            || ctors.first().map(alloc::string::String::as_str) != Some(key)
+        if !self.is_structure_like(induct)
             || u32::try_from(args.len()).ok() != num_params.checked_add(*num_fields)
         {
             return Ok(false);
         }
-        let name = self.names.lookup(induct).ok_or(KernelError::InvalidExpr)?;
-        let ty = self.infer_type(value)?;
-        let other_ty = self.infer_type(other)?;
+        let ty = self.infer_only(value)?;
+        let other_ty = self.infer_only(other)?;
         if !self.is_def_eq(ty, other_ty)? || self.is_prop(ty)? {
             return Ok(false);
         }
+        let name = self.names.lookup(induct).ok_or(KernelError::InvalidExpr)?;
         let offset = usize::try_from(*num_params).map_err(|_| KernelError::InvalidExpr)?;
         for (idx, &field) in (0..*num_fields).zip(args.iter().skip(offset)) {
             let proj = self
@@ -588,74 +549,40 @@ impl TypeChecker<'_> {
     }
 
     fn is_def_eq_eta(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
-        let tn = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
-        let sn = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
-        match (tn, sn) {
-            (
-                Expr::Lam {
-                    name,
-                    ty,
-                    body,
-                    binder_info,
-                },
-                _,
-            ) if !matches!(sn, Expr::Lam { .. }) => {
-                self.check_eta_pair(name, ty, body, binder_info, s)
-            }
-            (
-                _,
-                Expr::Lam {
-                    name,
-                    ty,
-                    body,
-                    binder_info,
-                },
-            ) if !matches!(tn, Expr::Lam { .. }) => {
-                self.check_eta_pair(name, ty, body, binder_info, t)
-            }
+        let left = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
+        let right = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
+        match (left, right) {
+            (Expr::Lam { .. }, Expr::Lam { .. }) => Ok(false),
+            (Expr::Lam { ty, body, .. }, _) => self.compare_eta(ty, body, s),
+            (_, Expr::Lam { ty, body, .. }) => self.compare_eta(ty, body, t),
             _ => Ok(false),
         }
     }
 
-    fn check_eta_pair(
+    fn compare_eta(
         &mut self,
-        name: NameId,
-        lam_ty: ExprId,
-        lam_body: ExprId,
-        binder_info: BinderInfo,
+        domain: ExprId,
+        body: ExprId,
         other: ExprId,
     ) -> Result<bool, KernelError> {
-        let other_ty = self.infer_type(other)?;
-        let other_ty_whnf = self.whnf(other_ty)?;
-        let Expr::Forall { ty: dom_ty, .. } = self
-            .exprs
-            .get(other_ty_whnf)
-            .ok_or(KernelError::InvalidExpr)?
-        else {
+        let ty = self.infer_only(other)?;
+        let ty = self.whnf(ty)?;
+        let Some(Expr::Forall { ty: expected, .. }) = self.exprs.get(ty) else {
             return Ok(false);
         };
-        if !self.is_def_eq(lam_ty, dom_ty)? {
+        if !self.is_def_eq(domain, expected)? {
             return Ok(false);
         }
-        let saved_len = self.lctx.len();
-        let fvar = self
-            .lctx
-            .push_cdecl(name, lam_ty, binder_info)
-            .ok_or(KernelError::ArenaExhausted)?;
-        let fvar_expr = self.exprs.fvar(fvar).ok_or(KernelError::ArenaExhausted)?;
-        let body_inst = instantiate1(self.exprs, lam_body, fvar_expr)?;
-        let applied = self
-            .exprs
-            .app(other, fvar_expr)
-            .ok_or(KernelError::ArenaExhausted)?;
-        let res = self.is_def_eq(body_inst, applied);
-        self.lctx.truncate(saved_len);
-        res
+        self.scoped(|tc| {
+            let var = tc.local(domain)?;
+            let body = instantiate1(tc.exprs, body, var)?;
+            let applied = tc
+                .exprs
+                .app(other, var)
+                .ok_or(KernelError::ArenaExhausted)?;
+            tc.is_def_eq(body, applied)
+        })
     }
-}
-
-const fn normalize_pair(a: ExprId, b: ExprId) -> (ExprId, ExprId) {
-    if a.0 <= b.0 { (a, b) } else { (b, a) }
 }
 
 const fn hint_rank(hint: ReducibilityHint) -> (u8, u32) {

@@ -11,9 +11,12 @@ fn run_cli(args: &[&str], stdin_data: &str) -> Result<Output, String> {
         .spawn()
         .map_err(|err| format!("spawn failed: {err}"))?;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(stdin_data.as_bytes())
-            .map_err(|err| format!("stdin write failed: {err}"))?;
+        match stdin.write_all(stdin_data.as_bytes()) {
+            Err(err) if err.kind() != std::io::ErrorKind::BrokenPipe => {
+                return Err(format!("stdin write failed: {err}"));
+            }
+            _ => {}
+        }
     }
     child
         .wait_with_output()
@@ -29,7 +32,7 @@ fn meta_line(format_version: &str) -> String {
 fn valid_stream(format_version: &str) -> String {
     [
         meta_line(format_version),
-        String::from("{\"in\":1,\"str\":{\"pre\":0,\"str\":\"propext\"}}"),
+        String::from("{\"in\":1,\"str\":{\"pre\":0,\"str\":\"identity\"}}"),
         String::from("{\"in\":2,\"str\":{\"pre\":0,\"str\":\"u\"}}"),
         String::from("{\"in\":3,\"str\":{\"pre\":0,\"str\":\"myId\"}}"),
         String::from("{\"in\":4,\"str\":{\"pre\":0,\"str\":\"propIdThm\"}}"),
@@ -108,16 +111,26 @@ fn valid_stream(format_version: &str) -> String {
 }
 
 #[test]
-fn accepts_valid_310_and_320_streams_from_stdin() -> Result<(), String> {
-    for version in ["3.1.0", "3.2.0"] {
-        let out = run_cli(&["-"], &valid_stream(version))?;
+fn accepts_valid_310_and_rejects_320_streams_from_stdin() -> Result<(), String> {
+    for parse_only in [false, true] {
+        let mut args = vec!["--allow-axiom", "identity", "-"];
+        if parse_only {
+            args.push("--parse-only");
+        }
+        let unsupported = run_cli(&args, &valid_stream("3.2.0"))?;
+        assert_eq!(unsupported.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&unsupported.stderr)
+                .contains("unsupported format version: 3.2.0")
+        );
+        let out = run_cli(&args, &valid_stream("3.1.0"))?;
         assert!(
             out.status.success(),
             "stderr: {}",
             String::from_utf8_lossy(&out.stderr)
         );
         let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(stdout.contains(&format!("format={version}")));
+        assert!(stdout.contains("format=3.1.0"));
         assert!(stdout.contains("decls=8"));
         assert!(stdout.contains("axioms=1"));
         assert!(stdout.contains("defs=1"));
@@ -133,14 +146,14 @@ fn accepts_valid_310_and_320_streams_from_stdin() -> Result<(), String> {
 
 #[test]
 fn strict_and_allow_axiom_policy_exit_codes() -> Result<(), String> {
-    let stream = valid_stream("3.2.0");
+    let stream = valid_stream("3.1.0");
 
     let strict = run_cli(&["--strict-axioms", "-"], &stream)?;
     assert_eq!(strict.status.code(), Some(3));
-    assert!(String::from_utf8_lossy(&strict.stderr).contains("propext"));
+    assert!(String::from_utf8_lossy(&strict.stderr).contains("identity"));
 
     let allowed = run_cli(
-        &["--strict-axioms", "--allow-axiom", "propext", "-"],
+        &["--strict-axioms", "--allow-axiom", "identity", "-"],
         &stream,
     )?;
     assert!(
@@ -150,7 +163,7 @@ fn strict_and_allow_axiom_policy_exit_codes() -> Result<(), String> {
     );
 
     let custom_ax_stream = [
-        meta_line("3.2.0"),
+        meta_line("3.1.0"),
         String::from("{\"in\":1,\"str\":{\"pre\":0,\"str\":\"sorryAx\"}}"),
         String::from("{\"ie\":0,\"sort\":0}"),
         String::from("{\"axiom\":{\"name\":1,\"levelParams\":[],\"type\":0,\"isUnsafe\":false}}"),
@@ -220,7 +233,7 @@ fn rejects_duplicate_and_open_expr_and_bad_format() -> Result<(), String> {
 #[test]
 fn rejects_forged_false_and_ill_typed_and_level_mismatch() -> Result<(), String> {
     let forged_false = [
-        meta_line("3.2.0"),
+        meta_line("3.1.0"),
         String::from("{\"in\":1,\"str\":{\"pre\":0,\"str\":\"forgedFalse\"}}"),
         String::from("{\"ie\":0,\"sort\":0}"),
         String::from("{\"ie\":1,\"bvar\":0}"),
@@ -243,7 +256,7 @@ fn rejects_forged_false_and_ill_typed_and_level_mismatch() -> Result<(), String>
     assert!(parse_only.status.success());
 
     let non_prop_thm = [
-        meta_line("3.2.0"),
+        meta_line("3.1.0"),
         String::from("{\"in\":1,\"str\":{\"pre\":0,\"str\":\"notAProp\"}}"),
         String::from("{\"il\":1,\"succ\":0}"),
         String::from("{\"ie\":0,\"sort\":0}"),
@@ -258,7 +271,7 @@ fn rejects_forged_false_and_ill_typed_and_level_mismatch() -> Result<(), String>
     assert!(String::from_utf8_lossy(&non_prop.stderr).contains("Prop"));
 
     let undeclared_lvl = [
-        meta_line("3.2.0"),
+        meta_line("3.1.0"),
         String::from("{\"in\":1,\"str\":{\"pre\":0,\"str\":\"badLvl\"}}"),
         String::from("{\"in\":2,\"str\":{\"pre\":0,\"str\":\"u\"}}"),
         String::from("{\"il\":1,\"param\":2}"),
@@ -279,7 +292,7 @@ fn rejects_forged_false_and_ill_typed_and_level_mismatch() -> Result<(), String>
 #[test]
 fn accepts_proof_irrelevance_and_beta_app_fixture() -> Result<(), String> {
     let stream = [
-        meta_line("3.2.0"),
+        meta_line("3.1.0"),
         String::from("{\"in\":1,\"str\":{\"pre\":0,\"str\":\"P\"}}"),
         String::from("{\"in\":2,\"str\":{\"pre\":0,\"str\":\"p1\"}}"),
         String::from("{\"in\":3,\"str\":{\"pre\":0,\"str\":\"p2\"}}"),
@@ -342,7 +355,7 @@ fn reads_from_file_path() -> Result<(), String> {
     let path = dir.join("sample.ndjson");
     std::fs::write(&path, valid_stream("3.1.0")).map_err(|err| format!("write failed: {err}"))?;
     let path_str = path.to_string_lossy().into_owned();
-    let out = run_cli(&[&path_str], "")?;
+    let out = run_cli(&["--allow-axiom", "identity", &path_str], "")?;
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),
@@ -354,6 +367,30 @@ fn reads_from_file_path() -> Result<(), String> {
 }
 
 const FAMILIES: &str = include_str!("families.ndjson");
+const ANNOTATIONS: &str = include_str!("annotations.ndjson");
+const FORGED: &str = include_str!("forged.ndjson");
+const STANDARD_AXIOMS: [&str; 7] = [
+    "--strict-axioms",
+    "--allow-axiom",
+    "propext",
+    "--allow-axiom",
+    "Classical.choice",
+    "--allow-axiom",
+    "Quot.sound",
+];
+
+fn run_standard(extra: &[&str], stream: &str) -> Result<Output, String> {
+    let args = [&STANDARD_AXIOMS, extra, &["-"]].concat();
+    run_cli(&args, stream)
+}
+
+fn reject_standard(extra: &[&str], stream: &str, reason: &str) -> Result<(), String> {
+    let output = run_standard(extra, stream)?;
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{message}");
+    assert!(message.contains(reason), "expected {reason}, got {message}");
+    Ok(())
+}
 
 fn reject(stream: &str, reason: &str) -> Result<(), String> {
     let output = run_cli(&["--strict-axioms", "-"], stream)?;
@@ -498,7 +535,7 @@ fn rejects_nested_capture_and_negative_container_arguments() -> Result<(), Strin
 
 #[test]
 fn rejects_negative_bad_and_oversized_fields() -> Result<(), String> {
-    let input = valid_stream("3.2.0").replace("MyInd", "Bad");
+    let input = valid_stream("3.1.0").replace("MyInd", "Bad");
     let (prefix, block) = input
         .split_once(r#"{"inductive":"#)
         .ok_or("missing inductive")?;
@@ -524,7 +561,7 @@ fn rejects_negative_bad_and_oversized_fields() -> Result<(), String> {
 #[test]
 fn rejects_unrelated_axiom_using_a_qualified_name_as_one_component() -> Result<(), String> {
     let stream = [
-        meta_line("3.2.0"),
+        meta_line("3.1.0"),
         String::from(r#"{"in":1,"str":{"pre":0,"str":"Classical.choice"}}"#),
         String::from(r#"{"ie":0,"sort":0}"#),
         String::from(r#"{"axiom":{"name":1,"levelParams":[],"type":0,"isUnsafe":false}}"#),
@@ -562,7 +599,7 @@ fn rejects_wrong_constructor_results_and_parameter_index_counts() -> Result<(), 
 
 #[test]
 fn rejects_forged_primitive_and_missing_recursor() -> Result<(), String> {
-    let stream = valid_stream("3.2.0")
+    let stream = valid_stream("3.1.0")
         .lines()
         .filter(|s| !s.starts_with(r#"{"axiom":"#))
         .collect::<Vec<_>>()
@@ -591,7 +628,7 @@ const fn take_id(slot: &mut u64) -> u64 {
 
 impl NdjsonBuilder {
     fn new() -> Self {
-        Self::version("3.2.0")
+        Self::version("3.1.0")
     }
 
     fn version(version: &str) -> Self {
@@ -1360,6 +1397,265 @@ fn rejects_str_lit_env_toggle_zero_axiom_false() -> Result<(), String> {
         &str_lit_env_toggle_exploit_stream(),
         "unknown constant: String.ofList",
     )
+}
+
+#[test]
+fn accepts_inner_binder_annotations_and_canonical_axioms() -> Result<(), String> {
+    let out = run_standard(&[], ANNOTATIONS)?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let summary = String::from_utf8_lossy(&out.stdout);
+    assert!(summary.contains("axioms=3 defs=5 thms=1"));
+    assert!(summary.contains("inductives=8 ctors=14 recs=9"));
+    Ok(())
+}
+
+#[test]
+fn rejects_standard_axioms_with_forged_types() -> Result<(), String> {
+    for path in [
+        vec!["propext"],
+        vec!["Classical", "choice"],
+        vec!["Quot", "sound"],
+    ] {
+        let mut b = NdjsonBuilder::new();
+        let ids = CoreIds::new(&mut b);
+        let (_, _, _, absurd) = emit_eq_and_false(&mut b, &ids);
+        let mut name = 0;
+        for part in &path {
+            name = b.name(name, part);
+        }
+        b.push(format!(
+            r#"{{"axiom":{{"name":{name},"levelParams":[],"type":{absurd},"isUnsafe":false}}}}"#
+        ));
+        let proof = b.c(name, &[]);
+        b.theorem("boom", absurd, proof);
+        let stream = b.finish();
+        let reason = format!(
+            "standard axiom does not have its canonical type: {}",
+            path.join(".")
+        );
+        reject_standard(&[], &stream, &reason)?;
+        let output = run_cli(&["-"], &stream)?;
+        assert_eq!(output.status.code(), Some(1));
+        let renamed = stream.replace(r#""str":"propext""#, r#""str":"assumed""#);
+        if path == ["propext"] {
+            let allowed = run_cli(
+                &["--strict-axioms", "--allow-axiom", "assumed", "-"],
+                &renamed,
+            )?;
+            assert!(allowed.status.success());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn rejects_standard_axioms_over_forged_families() -> Result<(), String> {
+    let reason = "standard axiom does not have its canonical type:";
+    reject_standard(&[], FORGED, &format!("{reason} Classical.choice"))?;
+    let without_choice = FORGED
+        .lines()
+        .filter(|line| {
+            !line.starts_with(r#"{"thm":"#)
+                && (!line.starts_with(r#"{"axiom":"#) || line.contains(r#""levelParams":[]"#))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    reject_standard(&[], &without_choice, &format!("{reason} propext"))
+}
+
+#[test]
+fn rejects_unvalidated_record_fields() -> Result<(), String> {
+    for flag in [
+        "hasLargeElim",
+        "hasEta",
+        "hasProjections",
+        "isK",
+        "isImpredicative",
+    ] {
+        for (record, label) in [
+            (r#""isReflexive":false"#, "inductive.type"),
+            (r#""cidx":0"#, "inductive.ctor"),
+            (r#""k":false"#, "inductive.rec"),
+        ] {
+            let stream = FAMILIES.replacen(record, &format!(r#"{record},"{flag}":true"#), 1);
+            reject(&stream, &format!("unexpected field in '{label}'"))?;
+            let parse_only = run_cli(&["--parse-only", "-"], &stream)?;
+            assert_eq!(parse_only.status.code(), Some(1));
+        }
+    }
+    Ok(())
+}
+
+fn nested_applications(count: u32) -> String {
+    let mut b = NdjsonBuilder::new();
+    let ids = CoreIds::new(&mut b);
+    let nat = emit_nat(&mut b, &ids);
+    let step = b.lam(0, nat, ids.b0, "default");
+    let mut value = b.nat_lit("0");
+    for _ in 0..count {
+        value = b.app(step, value);
+    }
+    let name = b.name(0, "nested");
+    b.definition(name, "", nat, value);
+    b.finish()
+}
+
+#[test]
+fn resource_limits_fail_closed_with_a_diagnostic() -> Result<(), String> {
+    let mut chain = NdjsonBuilder::new();
+    let mut level = 0;
+    for _ in 0..300_000 {
+        level = chain.lvl_succ(level);
+    }
+    let ty = chain.sort(level);
+    let name = chain.name(0, "chain");
+    chain.definition(name, "", ty, ty);
+    reject(&chain.finish(), "universe level limit exceeded")?;
+
+    let deep = nested_applications(100_000);
+    reject(&deep, "recursion depth limit exceeded")?;
+    reject_standard(
+        &["--max-nodes", "1000"],
+        &deep,
+        "external id limit exceeded",
+    )?;
+    let shallow = nested_applications(100);
+    accept(&shallow)?;
+    reject_standard(
+        &["--max-depth=50"],
+        &shallow,
+        "recursion depth limit exceeded",
+    )?;
+    reject_standard(&["--max-steps", "50"], &shallow, "step limit exceeded")?;
+    let raised = run_standard(&["--max-depth", "250000", "--max-steps=2000000000"], &deep)?;
+    assert!(
+        raised.status.success(),
+        "{}",
+        String::from_utf8_lossy(&raised.stderr)
+    );
+    for flag in ["--max-steps", "--max-depth", "--max-nodes"] {
+        for value in ["0", "-1", "many", "99999999999999999999"] {
+            let output = run_cli(&[flag, value, "-"], "")?;
+            assert_eq!(output.status.code(), Some(2));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn quadratic_names_and_literals_fail_closed() -> Result<(), String> {
+    let mut names = NdjsonBuilder::new();
+    let mut name = 0;
+    for _ in 0..2_000 {
+        name = names.name(name, &"n".repeat(64));
+    }
+    reject_standard(
+        &["--max-nodes", "100000"],
+        &names.finish(),
+        "name limit exceeded",
+    )?;
+    let mut literal = NdjsonBuilder::new();
+    literal.nat_lit(&"9".repeat(2 << 20));
+    reject(&literal.finish(), "natural literal limit exceeded")?;
+    accept(&squared("3", 2, "81"))?;
+    reject(
+        &squared("18446744073709551616", 40, "0"),
+        "kernel reduction step limit exceeded",
+    )
+}
+
+#[test]
+fn repeated_records_and_literal_conversion_fail_closed() -> Result<(), String> {
+    for (key, first, record) in [
+        ("in", 1, r#""str":{"pre":0,"str":"a"}"#),
+        ("il", 1, r#""succ":0"#),
+        ("ie", 0, r#""sort":0"#),
+    ] {
+        let lines: Vec<String> = std::iter::once(meta_line("3.1.0"))
+            .chain((first..first + 9).map(|id| format!("{{\"{key}\":{id},{record}}}")))
+            .collect();
+        reject_standard(
+            &["--parse-only", "--max-nodes", "8"],
+            &lines.join("\n"),
+            "external id limit exceeded",
+        )?;
+    }
+    let mut mixed = NdjsonBuilder::new();
+    for _ in 0..3 {
+        let name = mixed.name(0, "a");
+        let level = mixed.lvl_param(name);
+        mixed.sort(level);
+    }
+    reject_standard(
+        &["--max-nodes", "8"],
+        &mixed.finish(),
+        "external id limit exceeded",
+    )?;
+    let mut large = NdjsonBuilder::new();
+    large.nat_lit(&"9".repeat(1 << 20));
+    reject_standard(
+        &["--max-steps", "50"],
+        &large.finish(),
+        "natural literal conversion step limit exceeded",
+    )?;
+    let mut many = NdjsonBuilder::new();
+    for _ in 0..51 {
+        many.nat_lit("7");
+    }
+    reject_standard(
+        &["--max-steps", "50"],
+        &many.finish(),
+        "natural literal conversion step limit exceeded",
+    )
+}
+
+fn squared(base: &str, rounds: u32, expected: &str) -> String {
+    let mut b = NdjsonBuilder::new();
+    let ids = CoreIds::new(&mut b);
+    let nat = emit_nat(&mut b, &ids);
+    let (eq, refl, _, _) = emit_eq_and_false(&mut b, &ids);
+    let prefix = b.name(0, "Nat");
+    let rec = b.name(prefix, "rec");
+    let succ = b.name(prefix, "succ");
+    let rec = b.c(rec, &[ids.l1]);
+    let succ = b.c(succ, &[]);
+    let motive = b.lam(0, nat, nat, "default");
+    let ty = b.forall(0, nat, nat, "default");
+    let ty = b.forall(0, nat, ty, "default");
+    let zero = b.nat_lit("0");
+    let increment = b.app(succ, ids.b0);
+    let mut operation = 0;
+    for (label, base, step) in [("add", ids.b1, increment), ("mul", zero, 0)] {
+        let step = if label == "mul" {
+            b.app2(operation, ids.b0, ids.b3)
+        } else {
+            step
+        };
+        let step = b.lam(0, nat, step, "default");
+        let step = b.lam(0, nat, step, "default");
+        let body = b.app3(rec, motive, base, step);
+        let body = b.app(body, ids.b0);
+        let body = b.lam(0, nat, body, "default");
+        let body = b.lam(0, nat, body, "default");
+        let name = b.name(prefix, label);
+        b.definition(name, "", ty, body);
+        operation = b.c(name, &[]);
+    }
+    let mut value = b.nat_lit(base);
+    for _ in 0..rounds {
+        value = b.app2(operation, value, value);
+    }
+    let expected = b.nat_lit(expected);
+    let eq = b.c(eq, &[ids.l1]);
+    let refl = b.c(refl, &[ids.l1]);
+    let goal = b.app3(eq, nat, value, expected);
+    let proof = b.app2(refl, nat, expected);
+    b.theorem("squared", goal, proof);
+    b.finish()
 }
 
 fn deep_lambda() -> String {

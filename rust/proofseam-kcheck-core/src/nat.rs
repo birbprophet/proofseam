@@ -154,7 +154,8 @@ impl Nat {
         (quot, rem)
     }
 
-    fn bit_len(&self) -> usize {
+    #[must_use]
+    pub fn bit_len(&self) -> usize {
         let limbs = self.as_limbs();
         let Some(&top) = limbs.last() else {
             return 0;
@@ -323,6 +324,12 @@ impl Nat {
         }
         Ok(parse_validated_digits(bytes))
     }
+}
+
+#[must_use]
+pub fn decimal_parse_cost(digits: usize) -> u64 {
+    let chunks = u64::try_from(digits.div_ceil(DECIMAL_CHUNK_DIGITS)).unwrap_or(u64::MAX);
+    chunks.saturating_mul(chunks.div_euclid(4).saturating_add(1))
 }
 
 fn parse_validated_digits(bytes: &[u8]) -> Nat {

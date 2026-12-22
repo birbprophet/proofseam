@@ -6,17 +6,43 @@ mod ndjson;
 use std::fs::File;
 use std::io::{self, BufReader, Write};
 use std::process::ExitCode;
+use std::str::FromStr;
 
+use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::policy::{AxiomPolicy, STANDARD_AXIOMS};
 
-use crate::ndjson::{CheckErrorKind, check_ndjson_stream};
+use crate::ndjson::{CheckError, CheckErrorKind, StreamSummary, check_ndjson_stream};
 
 struct CliArgs {
     input: String,
     parse_only: bool,
     strict_axioms: bool,
     allowed_axioms: Vec<String>,
+    limits: Limits,
     show_help: bool,
+}
+
+const LIMITS: Limits = Limits {
+    max_depth: 1 << 15,
+    ..Limits::DEFAULT
+};
+const STACK_BASE: usize = 8 << 20;
+const STACK_PER_DEPTH: usize = 8 << 10;
+
+fn parse_limit<T: FromStr + PartialOrd + From<u8>>(flag: &str, raw: &str) -> Result<T, String> {
+    raw.parse()
+        .ok()
+        .filter(|value| *value > T::from(0))
+        .ok_or_else(|| format!("{flag} requires a positive integer in range"))
+}
+
+fn set_limit(limits: &mut Limits, flag: &str, raw: &str) -> Result<(), String> {
+    match flag {
+        "--max-steps" => limits.max_steps = parse_limit(flag, raw)?,
+        "--max-depth" => limits.max_depth = parse_limit(flag, raw)?,
+        _ => limits.max_nodes = parse_limit(flag, raw)?,
+    }
+    Ok(())
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -27,6 +53,7 @@ where
     let mut parse_only = false;
     let mut strict_axioms = false;
     let mut allowed_axioms = Vec::new();
+    let mut limits = LIMITS;
     let mut show_help = false;
     let mut iter = args.into_iter();
     let _ = iter.next();
@@ -59,6 +86,17 @@ where
                 }
                 allowed_axioms.push(name.to_string());
             }
+            "--max-steps" | "--max-depth" | "--max-nodes" => {
+                let raw = iter
+                    .next()
+                    .ok_or_else(|| format!("{arg} requires a value"))?;
+                set_limit(&mut limits, &arg, &raw)?;
+            }
+            _ if let Some((flag @ ("--max-steps" | "--max-depth" | "--max-nodes"), raw)) =
+                arg.split_once('=') =>
+            {
+                set_limit(&mut limits, flag, raw)?;
+            }
             "-" => {
                 if input.is_some() {
                     return Err(String::from("only one input path may be specified"));
@@ -82,6 +120,7 @@ where
             parse_only,
             strict_axioms,
             allowed_axioms,
+            limits,
             show_help: true,
         });
     }
@@ -93,6 +132,7 @@ where
         parse_only,
         strict_axioms,
         allowed_axioms,
+        limits,
         show_help: false,
     })
 }
@@ -140,23 +180,48 @@ fn main() -> ExitCode {
     };
     if args.show_help {
         write_line_stdout(
-            "usage: proofseam-kcheck [--parse-only] [--strict-axioms] [--allow-axiom <name>]... (<file>|-)",
+            "usage: proofseam-kcheck [--parse-only] [--strict-axioms] [--allow-axiom <name>]... [--max-steps <n>] [--max-depth <n>] [--max-nodes <n>] (<file>|-)",
         );
         return ExitCode::SUCCESS;
     }
-    let policy = build_policy(args.strict_axioms, &args.allowed_axioms);
-    let result = if args.input == "-" {
-        let stdin = io::stdin().lock();
-        check_ndjson_stream(stdin, policy, args.parse_only)
-    } else {
-        match File::open(&args.input) {
-            Ok(file) => check_ndjson_stream(BufReader::new(file), policy, args.parse_only),
-            Err(err) => {
-                write_line_stderr(&format!("error: failed to open {}: {err}", args.input));
-                return ExitCode::from(2);
-            }
+    let stack = usize::try_from(args.limits.max_depth)
+        .unwrap_or(usize::MAX)
+        .saturating_mul(STACK_PER_DEPTH)
+        .saturating_add(STACK_BASE);
+    let outcome = std::thread::Builder::new()
+        .stack_size(stack)
+        .spawn(move || check_input(&args))
+        .map(std::thread::JoinHandle::join);
+    match outcome {
+        Ok(Ok(result)) => report(result),
+        Ok(Err(_)) => {
+            write_line_stderr("error: checker thread failed");
+            ExitCode::from(2)
         }
-    };
+        Err(err) => {
+            write_line_stderr(&format!(
+                "error: failed to reserve {stack} stack bytes: {err}"
+            ));
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn check_input(args: &CliArgs) -> Result<StreamSummary, CheckError> {
+    let policy = build_policy(args.strict_axioms, &args.allowed_axioms);
+    if args.input == "-" {
+        return check_ndjson_stream(io::stdin().lock(), policy, args.limits, args.parse_only);
+    }
+    let file = File::open(&args.input).map_err(|err| CheckError {
+        kind: CheckErrorKind::Io,
+        line: 0,
+        message: format!("failed to open {}: {err}", args.input),
+    })?;
+    let reader = BufReader::with_capacity(1 << 18, file);
+    check_ndjson_stream(reader, policy, args.limits, args.parse_only)
+}
+
+fn report(result: Result<StreamSummary, CheckError>) -> ExitCode {
     match result {
         Ok(summary) => {
             let c = summary.counts;

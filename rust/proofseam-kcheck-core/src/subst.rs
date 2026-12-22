@@ -1,11 +1,10 @@
-use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
 use crate::expr::{BinderInfo, Expr, ExprArena, ExprId, FVarId};
 use crate::level::{LevelArena, LevelId, NameId};
-use crate::table::{Entry, HashMixer, InternTable};
+use crate::table::{Cache, pair_key};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SubstError {
@@ -14,6 +13,7 @@ pub enum SubstError {
     LevelParamCountMismatch,
     ArenaExhausted,
     BVarOverflow,
+    WorkLimitExceeded,
 }
 
 impl fmt::Display for SubstError {
@@ -24,6 +24,7 @@ impl fmt::Display for SubstError {
             Self::LevelParamCountMismatch => f.write_str("universe level parameter count mismatch"),
             Self::ArenaExhausted => f.write_str("arena capacity exhausted"),
             Self::BVarOverflow => f.write_str("bound variable index overflow"),
+            Self::WorkLimitExceeded => f.write_str("substitution work limit exceeded"),
         }
     }
 }
@@ -183,19 +184,20 @@ pub fn lift_loose_bvars(
     if amount == 0 || !exprs.has_loose_bvar_ge(expr, cutoff) {
         return Ok(expr);
     }
-    transform(exprs, expr, cutoff, true, |exprs, cur, offset, node| {
-        if !exprs.has_loose_bvar_ge(cur, offset) {
-            return Ok(Some(cur));
-        }
-        if let Expr::BVar(idx) = node {
-            let shifted = idx.checked_add(amount).ok_or(SubstError::BVarOverflow)?;
-            return exprs
-                .bvar(shifted)
-                .map(Some)
-                .ok_or(SubstError::ArenaExhausted);
-        }
-        Ok(None)
-    })
+    transform(
+        exprs,
+        expr,
+        cutoff,
+        true,
+        |exprs, cur, offset| !exprs.has_loose_bvar_ge(cur, offset),
+        |exprs, cur, offset, node| match node {
+            Expr::BVar(idx) if idx >= offset => {
+                let shifted = idx.checked_add(amount).ok_or(SubstError::BVarOverflow)?;
+                exprs.bvar(shifted).ok_or(SubstError::ArenaExhausted)
+            }
+            _ => Ok(cur),
+        },
+    )
 }
 
 pub fn instantiate(
@@ -231,9 +233,7 @@ fn instantiate_with_order(
     if exprs.get(expr).is_none() {
         return Err(SubstError::InvalidExpr);
     }
-    if let Some(max_id) = subst.iter().map(|id| id.0).max()
-        && exprs.get(ExprId(max_id)).is_none()
-    {
+    if subst.iter().any(|&id| exprs.get(id).is_none()) {
         return Err(SubstError::InvalidExpr);
     }
     if subst.is_empty() || !exprs.has_loose_bvar_ge(expr, 0) {
@@ -243,15 +243,17 @@ fn instantiate_with_order(
     if let Some(Expr::BVar(idx)) = exprs.get(expr) {
         return replace_bvar(exprs, expr, idx, 0, n, subst, reverse);
     }
-    transform(exprs, expr, 0, true, |exprs, cur, offset, node| {
-        if !exprs.has_loose_bvar_ge(cur, offset) {
-            return Ok(Some(cur));
-        }
-        if let Expr::BVar(idx) = node {
-            return replace_bvar(exprs, cur, idx, offset, n, subst, reverse).map(Some);
-        }
-        Ok(None)
-    })
+    transform(
+        exprs,
+        expr,
+        0,
+        true,
+        |exprs, cur, offset| !exprs.has_loose_bvar_ge(cur, offset),
+        |exprs, cur, offset, node| match node {
+            Expr::BVar(idx) => replace_bvar(exprs, cur, idx, offset, n, subst, reverse),
+            _ => Ok(cur),
+        },
+    )
 }
 
 fn replace_bvar(
@@ -305,22 +307,21 @@ pub fn abstract_fvars(
     if let Some(Expr::FVar(fv)) = exprs.get(expr) {
         return replace_fvar(exprs, expr, fv, 0, fvars);
     }
-    transform(exprs, expr, 0, true, |exprs, cur, offset, node| {
-        if !exprs.has_fvar(cur) && !exprs.has_loose_bvar_ge(cur, offset) {
-            return Ok(Some(cur));
-        }
-        match node {
-            Expr::FVar(fv) => replace_fvar(exprs, cur, fv, offset, fvars).map(Some),
-            Expr::BVar(idx) => {
+    transform(
+        exprs,
+        expr,
+        0,
+        true,
+        |exprs, cur, offset| !exprs.has_fvar(cur) && !exprs.has_loose_bvar_ge(cur, offset),
+        |exprs, cur, offset, node| match node {
+            Expr::FVar(fv) => replace_fvar(exprs, cur, fv, offset, fvars),
+            Expr::BVar(idx) if idx >= offset => {
                 let shifted = idx.checked_add(n).ok_or(SubstError::BVarOverflow)?;
-                exprs
-                    .bvar(shifted)
-                    .map(Some)
-                    .ok_or(SubstError::ArenaExhausted)
+                exprs.bvar(shifted).ok_or(SubstError::ArenaExhausted)
             }
-            _ => Ok(None),
-        }
-    })
+            _ => Ok(cur),
+        },
+    )
 }
 
 fn replace_fvar(
@@ -355,27 +356,29 @@ pub fn instantiate_level_params(
     if exprs.get(expr).is_none() {
         return Err(SubstError::InvalidExpr);
     }
-    if params.is_empty() {
+    if params.is_empty() || !exprs.may_have_level_param(expr) {
         return Ok(expr);
     }
-    transform(exprs, expr, 0, false, |exprs, cur, _, node| match node {
-        Expr::BVar(_) | Expr::FVar(_) | Expr::Lit(_) => Ok(Some(cur)),
-        Expr::Sort(lvl) => {
-            let nl = levels
-                .subst_params(lvl, params, args)
-                .ok_or(SubstError::InvalidLevel)?;
-            if nl == lvl {
-                Ok(Some(cur))
-            } else {
-                exprs.sort(nl).map(Some).ok_or(SubstError::ArenaExhausted)
+    transform(
+        exprs,
+        expr,
+        0,
+        false,
+        |exprs, cur, _| !exprs.may_have_level_param(cur),
+        |exprs, cur, _, node| match node {
+            Expr::Sort(lvl) => {
+                let next = levels
+                    .subst_params(lvl, params, args)
+                    .ok_or(SubstError::InvalidLevel)?;
+                exprs.sort(next).ok_or(SubstError::ArenaExhausted)
             }
-        }
-        Expr::Const {
-            name,
-            levels: args_id,
-        } => subst_const_levels(levels, exprs, cur, name, args_id, params, args).map(Some),
-        _ => Ok(None),
-    })
+            Expr::Const {
+                name,
+                levels: args_id,
+            } => subst_const_levels(levels, exprs, cur, name, args_id, params, args),
+            _ => Ok(cur),
+        },
+    )
 }
 
 fn subst_const_levels(
@@ -412,11 +415,13 @@ pub fn check_expr_level_params(
     declared: &[NameId],
 ) -> Result<bool, SubstError> {
     let mut stack = vec![expr];
-    let mut visited = BTreeSet::new();
+    let mut visited = Cache::new();
     while let Some(cur) = stack.pop() {
-        if !visited.insert(cur) {
+        let key = u64::from(cur.0);
+        if !exprs.may_have_level_param(cur) || visited.get(key).is_some() {
             continue;
         }
+        visited.insert(key, 0);
         let node = exprs.get(cur).ok_or(SubstError::InvalidExpr)?;
         match node {
             Expr::BVar(_) | Expr::FVar(_) | Expr::Lit(_) => {}
@@ -455,82 +460,17 @@ pub fn check_expr_level_params(
     Ok(true)
 }
 
-type Key = (ExprId, u32);
-
-#[derive(Clone, Debug)]
-struct Mapping {
-    key: Key,
-    value: ExprId,
-}
-
-impl core::borrow::Borrow<Key> for Mapping {
-    fn borrow(&self) -> &Key {
-        &self.key
-    }
-}
-
-fn hash_key((id, offset): Key) -> u64 {
-    HashMixer::new(u64::from(id.0) | u64::from(offset).wrapping_shl(32)).finish()
+#[derive(Clone, Copy, Debug)]
+enum Task {
+    Visit(ExprId, u32),
+    Build(ExprId, u32),
 }
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Scratch {
-    stack: Vec<(ExprId, u32, bool)>,
-    mappings: Vec<Mapping>,
-    index: InternTable,
-}
-
-impl Scratch {
-    fn get(&self, key: Key) -> Option<ExprId> {
-        let id = self.index.find(hash_key(key), |id| {
-            usize::try_from(id)
-                .ok()
-                .and_then(|i| self.mappings.get(i))
-                .is_some_and(|m| m.key == key)
-        })?;
-        self.mappings
-            .get(usize::try_from(id).ok()?)
-            .map(|m| m.value)
-    }
-
-    fn insert(&mut self, key: Key, value: ExprId) -> Result<(), SubstError> {
-        let entry = self
-            .index
-            .entry(&self.mappings, &key, |&k| hash_key(k))
-            .ok_or(SubstError::ArenaExhausted)?;
-        let Entry::Vacant(slot) = entry else {
-            return Err(SubstError::InvalidExpr);
-        };
-        self.index
-            .insert(slot, &mut self.mappings, Mapping { key, value })
-            .ok_or(SubstError::ArenaExhausted)?;
-        Ok(())
-    }
-
-    fn push_children(&mut self, node: Expr, offset: u32, shift: u32) -> Result<(), SubstError> {
-        match node {
-            Expr::App { fn_expr, arg_expr } => {
-                self.stack.push((arg_expr, offset, false));
-                self.stack.push((fn_expr, offset, false));
-            }
-            Expr::Lam { ty, body, .. }
-            | Expr::Forall { ty, body, .. }
-            | Expr::Let { ty, body, .. } => {
-                let next = offset.checked_add(shift).ok_or(SubstError::BVarOverflow)?;
-                self.stack.push((body, next, false));
-                if let Expr::Let { val, .. } = node {
-                    self.stack.push((val, offset, false));
-                }
-                self.stack.push((ty, offset, false));
-            }
-            Expr::Proj {
-                struct_expr: expr, ..
-            }
-            | Expr::MData { expr } => self.stack.push((expr, offset, false)),
-            _ => return Err(SubstError::InvalidExpr),
-        }
-        Ok(())
-    }
+    tasks: Vec<Task>,
+    values: Vec<ExprId>,
+    memo: Cache,
 }
 
 fn transform(
@@ -538,139 +478,163 @@ fn transform(
     expr: ExprId,
     cutoff: u32,
     under_binders: bool,
-    mut visit: impl FnMut(&mut ExprArena, ExprId, u32, Expr) -> Result<Option<ExprId>, SubstError>,
+    keep: impl Fn(&ExprArena, ExprId, u32) -> bool,
+    mut leaf: impl FnMut(&mut ExprArena, ExprId, u32, Expr) -> Result<ExprId, SubstError>,
 ) -> Result<ExprId, SubstError> {
     let mut scratch = core::mem::take(&mut exprs.subst);
-    scratch.stack.push((expr, cutoff, false));
-    let result = (|| {
-        while let Some((cur, offset, expanded)) = scratch.stack.pop() {
-            let key = (cur, offset);
-            let node = exprs.get(cur).ok_or(SubstError::InvalidExpr)?;
-            let value = if expanded {
-                rebuild_node(exprs, cur, node, |child, shift| {
-                    let next = offset
-                        .checked_add(u32::from(shift && under_binders))
-                        .ok_or(SubstError::BVarOverflow)?;
-                    scratch.get((child, next)).ok_or(SubstError::InvalidExpr)
-                })?
-            } else if scratch.get(key).is_some() {
-                continue;
-            } else if let Some(value) = visit(exprs, cur, offset, node)? {
-                value
-            } else {
-                scratch.stack.push((cur, offset, true));
-                scratch.push_children(node, offset, u32::from(under_binders))?;
-                continue;
-            };
-            if scratch.stack.is_empty() {
-                return Ok(value);
-            }
-            scratch.insert(key, value)?;
-        }
-        Err(SubstError::InvalidExpr)
-    })();
-    scratch.stack.clear();
-    scratch.mappings.clear();
-    scratch.index.clear();
+    scratch.tasks.push(Task::Visit(expr, cutoff));
+    let result = run_tasks(exprs, &mut scratch, under_binders, keep, &mut leaf);
+    scratch.tasks.clear();
+    scratch.values.clear();
+    scratch.memo.clear();
     exprs.subst = scratch;
     result
 }
 
-fn rebuild_node<F>(
+fn run_tasks(
+    exprs: &mut ExprArena,
+    scratch: &mut Scratch,
+    under_binders: bool,
+    keep: impl Fn(&ExprArena, ExprId, u32) -> bool,
+    leaf: &mut impl FnMut(&mut ExprArena, ExprId, u32, Expr) -> Result<ExprId, SubstError>,
+) -> Result<ExprId, SubstError> {
+    let mut unshared = 16_u32;
+    while let Some(task) = scratch.tasks.pop() {
+        let value = match task {
+            Task::Visit(cur, offset) => {
+                if keep(exprs, cur, offset) {
+                    scratch.values.push(cur);
+                    continue;
+                }
+                let node = exprs.get(cur).ok_or(SubstError::InvalidExpr)?;
+                let (first, second, body) = match node {
+                    Expr::App { fn_expr, arg_expr } => (fn_expr, Some(arg_expr), None),
+                    Expr::Lam { ty, body, .. } | Expr::Forall { ty, body, .. } => {
+                        (ty, None, Some(body))
+                    }
+                    Expr::Let { ty, val, body, .. } => (ty, Some(val), Some(body)),
+                    Expr::Proj { struct_expr, .. } | Expr::MData { expr: struct_expr } => {
+                        (struct_expr, None, None)
+                    }
+                    _ => {
+                        let value = leaf(exprs, cur, offset, node)?;
+                        scratch.values.push(value);
+                        continue;
+                    }
+                };
+                if unshared == 0
+                    && let Some(known) = scratch.memo.get(pair_key(cur.0, offset))
+                {
+                    scratch.values.push(ExprId(known));
+                    continue;
+                }
+                if !exprs.burn() {
+                    return Err(SubstError::WorkLimitExceeded);
+                }
+                scratch.tasks.push(Task::Build(cur, offset));
+                if let Some(body) = body {
+                    let next = offset
+                        .checked_add(u32::from(under_binders))
+                        .ok_or(SubstError::BVarOverflow)?;
+                    scratch.tasks.push(Task::Visit(body, next));
+                }
+                if let Some(second) = second {
+                    scratch.tasks.push(Task::Visit(second, offset));
+                }
+                scratch.tasks.push(Task::Visit(first, offset));
+                continue;
+            }
+            Task::Build(cur, offset) => {
+                let node = exprs.get(cur).ok_or(SubstError::InvalidExpr)?;
+                let value = rebuild_node(exprs, cur, node, &mut scratch.values)?;
+                if unshared > 0 {
+                    unshared = unshared.saturating_sub(1);
+                } else if !scratch.tasks.is_empty() {
+                    scratch.memo.insert(pair_key(cur.0, offset), value.0);
+                }
+                value
+            }
+        };
+        scratch.values.push(value);
+    }
+    scratch.values.pop().ok_or(SubstError::InvalidExpr)
+}
+
+fn rebuild_node(
     exprs: &mut ExprArena,
     cur: ExprId,
     node: Expr,
-    mut lookup: F,
-) -> Result<ExprId, SubstError>
-where
-    F: FnMut(ExprId, bool) -> Result<ExprId, SubstError>,
-{
-    match node {
+    values: &mut Vec<ExprId>,
+) -> Result<ExprId, SubstError> {
+    let mut pop = || values.pop().ok_or(SubstError::InvalidExpr);
+    let rebuilt = match node {
         Expr::App { fn_expr, arg_expr } => {
-            let nf = lookup(fn_expr, false)?;
-            let na = lookup(arg_expr, false)?;
-            if nf == fn_expr && na == arg_expr {
-                Ok(cur)
-            } else {
-                exprs.app(nf, na).ok_or(SubstError::ArenaExhausted)
+            let (arg, function) = (pop()?, pop()?);
+            if (function, arg) == (fn_expr, arg_expr) {
+                return Ok(cur);
             }
+            exprs.app(function, arg)
         }
         Expr::Lam {
             name,
-            ty,
-            body,
+            ty: old_ty,
+            body: old_body,
             binder_info,
         } => {
-            let nt = lookup(ty, false)?;
-            let nb = lookup(body, true)?;
-            if nt == ty && nb == body {
-                Ok(cur)
-            } else {
-                exprs
-                    .lam(name, nt, nb, binder_info)
-                    .ok_or(SubstError::ArenaExhausted)
+            let (body, ty) = (pop()?, pop()?);
+            if (ty, body) == (old_ty, old_body) {
+                return Ok(cur);
             }
+            exprs.lam(name, ty, body, binder_info)
         }
         Expr::Forall {
             name,
-            ty,
-            body,
+            ty: old_ty,
+            body: old_body,
             binder_info,
         } => {
-            let nt = lookup(ty, false)?;
-            let nb = lookup(body, true)?;
-            if nt == ty && nb == body {
-                Ok(cur)
-            } else {
-                exprs
-                    .forall(name, nt, nb, binder_info)
-                    .ok_or(SubstError::ArenaExhausted)
+            let (body, ty) = (pop()?, pop()?);
+            if (ty, body) == (old_ty, old_body) {
+                return Ok(cur);
             }
+            exprs.forall(name, ty, body, binder_info)
         }
         Expr::Let {
             name,
-            ty,
-            val,
-            body,
+            ty: old_ty,
+            val: old_val,
+            body: old_body,
             non_dep,
         } => {
-            let nt = lookup(ty, false)?;
-            let nv = lookup(val, false)?;
-            let nb = lookup(body, true)?;
-            if nt == ty && nv == val && nb == body {
-                Ok(cur)
-            } else {
-                exprs
-                    .let_expr(name, nt, nv, nb, non_dep)
-                    .ok_or(SubstError::ArenaExhausted)
+            let (body, val, ty) = (pop()?, pop()?, pop()?);
+            if (ty, val, body) == (old_ty, old_val, old_body) {
+                return Ok(cur);
             }
+            exprs.let_expr(name, ty, val, body, non_dep)
         }
         Expr::Proj {
             type_name,
             idx,
             struct_expr,
         } => {
-            let ns = lookup(struct_expr, false)?;
-            if ns == struct_expr {
-                Ok(cur)
-            } else {
-                exprs
-                    .proj(type_name, idx, ns)
-                    .ok_or(SubstError::ArenaExhausted)
+            let value = pop()?;
+            if value == struct_expr {
+                return Ok(cur);
             }
+            exprs.proj(type_name, idx, value)
         }
-        Expr::MData { expr: inner } => {
-            let ni = lookup(inner, false)?;
-            if ni == inner {
-                Ok(cur)
-            } else {
-                exprs.mdata(ni).ok_or(SubstError::ArenaExhausted)
+        Expr::MData { expr } => {
+            let value = pop()?;
+            if value == expr {
+                return Ok(cur);
             }
+            exprs.mdata(value)
         }
         Expr::BVar(_) | Expr::FVar(_) | Expr::Sort(_) | Expr::Const { .. } | Expr::Lit(_) => {
-            Ok(cur)
+            return Err(SubstError::InvalidExpr);
         }
-    }
+    };
+    rebuilt.ok_or(SubstError::ArenaExhausted)
 }
 
 #[cfg(test)]
