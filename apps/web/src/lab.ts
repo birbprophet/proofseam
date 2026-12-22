@@ -57,7 +57,7 @@ const tabIcon =
   "w-6 stroke-current stroke-[1.6] fill-none transition-compositor duration-state group-aria-pressed:text-revised group-aria-pressed:-translate-y-px max-phone:w-5";
 const tableRow =
   "grid grid-cols-[1fr_1fr_1.25fr_1.25fr] items-center text-center border-b border-line font-plex leading-[normal]";
-const rowButton = `${press} ${tableRow} hover:text-original w-full relative min-h-11.25 text-ink text-ui hover:bg-surface-raised aria-pressed:bg-surface-active active:scale-[0.992] before:absolute before:left-0 before:inset-y-1.5 before:w-0.75 before:bg-original before:opacity-0 before:scale-y-35 before:origin-center before:transition-compositor before:duration-state aria-pressed:before:opacity-100 aria-pressed:before:scale-y-100 max-phone:text-note`;
+const rowButton = `${press} ${tableRow} hover:text-original w-full relative min-h-13.25 text-ink text-ui hover:bg-surface-raised aria-pressed:bg-surface-active active:scale-[0.992] before:absolute before:left-0 before:inset-y-1.5 before:w-0.75 before:bg-original before:opacity-0 before:scale-y-35 before:origin-center before:transition-compositor before:duration-state aria-pressed:before:opacity-100 aria-pressed:before:scale-y-100 max-phone:text-note`;
 const tick = `${tap} flex-1 min-w-0 h-10.5 touch:h-hit relative text-ink-muted pb-2.5 hover:bg-surface-active hover:text-ink aria-pressed:bg-surface-active aria-pressed:text-ink before:absolute before:inset-x-0 before:h-0.75 before:bg-line before:bottom-2 before:transition-compositor before:duration-state after:absolute after:inset-x-0 after:h-0.75 after:bg-line after:bottom-0.5 after:transition-compositor after:duration-state data-[base=true]:before:bg-original data-[head=true]:after:bg-revised`;
 const walkButton = `${press} font-semibold min-h-11 whitespace-nowrap hover:underline hover:underline-offset-5`;
 const Lab = Html.component({
@@ -115,7 +115,7 @@ const Lab = Html.component({
             ? "P is false, so P → Q holds. The missing direction, Q → P, fails."
             : "Q is false, so Q → P holds. The missing direction, P → Q, fails.";
         if (same) return "Both columns agree on every row.";
-        const hint = left ? "P = false and Q = true" : "P = true and Q = false";
+        const hint = left ? "P = false and Q = true" : "P = true and Q = false";
         return (
           "Both statements are " +
           (a ? "true" : "false") +
@@ -189,12 +189,12 @@ const Lab = Html.component({
         ),
       h.section
         .class(
-          "grid grid-cols-[1fr_1.1fr] gap-[6%] items-start pt-12 pb-2.5 *:min-w-0 max-wide:grid-cols-1 max-wide:gap-5 max-wide:pt-9 max-phone:gap-3.75"
+          "grid grid-cols-[1.1fr_1fr] gap-[6%] items-start pt-12 pb-2.5 *:min-w-0 max-wide:grid-cols-1 max-wide:gap-5 max-wide:pt-9 max-phone:gap-3.75"
         )
         .children(
           h.div.children(
             h.h2
-              .class(`${heading} text-heading`)
+              .class(`${heading} text-heading max-tiny:min-h-heading-two`)
               .id("headline")
               .children(
                 [
@@ -233,18 +233,21 @@ const Lab = Html.component({
                 )
             )
           ),
-          h.div.class("min-h-71 max-wide:min-h-66.5").children(
+          h.div.class("min-h-79 touch:min-h-85").children(
             chapter === 0
               ? h.div.id("proof").children(
                   h.div
                     .class(
-                      `${tableRow} min-h-8.5 text-ink-muted text-label max-phone:text-note`
+                      `${tableRow} min-h-10.5 text-ink-muted text-label max-phone:text-note`
                     )
                     .children(
                       h.span.children("P"),
                       h.span.children("Q"),
-                      h.span.children(base),
-                      h.span.id("col").children(head)
+                      h.span.class("text-original").children(base),
+                      h.span
+                        .class(same ? "text-original" : "text-revised")
+                        .id("col")
+                        .children(head)
                     ),
                   h.div.id("rows").children(
                     ...Arr.map([0, 1, 2, 3], (i) => {
