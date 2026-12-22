@@ -288,7 +288,10 @@
       ]
     },
     "packages/core/test/contract/contract.test.ts": {
-      "covers": ["packages/core/src/contract/trajectory.ts"],
+      "covers": [
+        "packages/core/src/contract/trajectory.ts",
+        "packages/core/src/contract/receipt.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/contract/trajectory.ts",
@@ -299,6 +302,86 @@
           "file": "packages/core/src/contract/trajectory.ts",
           "find": "isIsoUtc(s)",
           "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "...(p.vcSetDigest === undefined ? [] : [[\"vcSetDigest\", p.vcSetDigest]]),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "[\"solverVersion\", p.solverVersion]",
+          "replace": "[\"vcSetDigest\", p.solverVersion]"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "p.solverVersion === undefined",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "if (r.hmacSha256 === undefined) return Result.fail(\"missing-hmac\");",
+          "replace": "if (r.hmacSha256 === undefined) return Result.succeed(r);"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "!timingSafeEqual(actual, expected)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "key.some((byte) => byte !== 0) ? key : undefined",
+          "replace": "key"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "Str.trim(secret).length > 0 && secret.isWellFormed()",
+          "replace": "secret.isWellFormed()"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "Str.trim(secret).length > 0 && secret.isWellFormed()",
+          "replace": "Str.trim(secret).length > 0"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "...(r.rung === undefined ? [] : [[\"rung\", r.rung]]),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "...(r.mode === undefined ? [] : [[\"mode\", r.mode]]),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "...(r.vacuity === undefined",
+          "replace": "...(r.vacuity !== null"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "return digest === undefined ? [] : [[name, digest]];",
+          "replace": "return digest === undefined || name !== \"lean\" ? [] : [[name, digest]];"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "c.evidence] as const),\n      claimOrder",
+          "replace": "c.evidence] as const),\n      () => 0"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "vacuityOrder\n            )",
+          "replace": "() => 0\n            )"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": ".update(receiptDigest(r))",
+          "replace": ".update(r.moduleName)"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "...(r.provenance === undefined ? [] : [provenancePart(r.provenance)]),",
+          "replace": "...(r.provenance === undefined ? [] : [provenancePart(r.provenance)]), ...(r.hmacSha256 === undefined ? [] : [r.hmacSha256]),"
         }
       ]
     },
