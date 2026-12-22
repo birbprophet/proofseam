@@ -1,11 +1,9 @@
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
-import {
-  LiveWorkerProvider,
-  type Worker,
-} from "@alchemy.run/cloudflare/Workers";
+import type { Worker } from "@alchemy.run/cloudflare/Workers";
+import { LiveWorkerProvider } from "@alchemy.run/cloudflare/Workers/WorkerProvider";
 import { fromApiToken } from "@distilled.cloud/cloudflare/Credentials";
 import * as Retry from "@distilled.cloud/cloudflare/Retry";
-import { NodeServices } from "@effect/platform-node";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import { Unowned } from "alchemy/AdoptPolicy";

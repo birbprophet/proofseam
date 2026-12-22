@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import * as p from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { NodeServices } from "@effect/platform-node";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";

@@ -643,121 +643,335 @@ fn hash_level(node: Level) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{LevelArena, NameId};
+    use alloc::boxed::Box;
+    use alloc::vec::Vec;
+
+    use super::{Level, LevelArena, LevelId, NameId};
     use crate::limits::Limits;
 
-    #[test]
-    fn hash_consing_deduplicates_levels() -> Result<(), &'static str> {
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    enum Term {
+        Zero,
+        Param(u32),
+        Succ(Box<Self>),
+        Max(Box<Self>, Box<Self>),
+        IMax(Box<Self>, Box<Self>),
+    }
+    use Term::{Param, Zero};
+
+    fn succ(x: &Term) -> Term {
+        Term::Succ(Box::new(x.clone()))
+    }
+
+    fn max(x: &Term, y: &Term) -> Term {
+        Term::Max(Box::new(x.clone()), Box::new(y.clone()))
+    }
+
+    fn imax(x: &Term, y: &Term) -> Term {
+        Term::IMax(Box::new(x.clone()), Box::new(y.clone()))
+    }
+
+    impl Term {
+        fn build(&self, arena: &mut LevelArena) -> Option<LevelId> {
+            match self {
+                Self::Zero => Some(arena.zero()),
+                Self::Param(p) => arena.param(NameId(*p)),
+                Self::Succ(x) => {
+                    let x = x.build(arena)?;
+                    arena.succ(x)
+                }
+                Self::Max(x, y) => {
+                    let (x, y) = (x.build(arena)?, y.build(arena)?);
+                    arena.max(x, y)
+                }
+                Self::IMax(x, y) => {
+                    let (x, y) = (x.build(arena)?, y.build(arena)?);
+                    arena.imax(x, y)
+                }
+            }
+        }
+
+        fn at(&self, params: [u32; 3]) -> u32 {
+            match self {
+                Self::Zero => 0,
+                Self::Param(p) => params
+                    .into_iter()
+                    .zip(0..)
+                    .fold(0, |found, (value, id)| if id == *p { value } else { found }),
+                Self::Succ(x) => x.at(params).saturating_add(1),
+                Self::Max(x, y) => x.at(params).max(y.at(params)),
+                Self::IMax(x, y) => match y.at(params) {
+                    0 => 0,
+                    y => x.at(params).max(y),
+                },
+            }
+        }
+
+        fn settled(&self) -> bool {
+            match self {
+                Self::Zero | Self::Param(_) => true,
+                Self::Succ(x) => x.settled(),
+                Self::Max(..) | Self::IMax(..) => false,
+            }
+        }
+
+        fn values(&self) -> Vec<u32> {
+            let side = 0..7_u32;
+            let pairs = side.clone().flat_map(|u| side.clone().map(move |v| (u, v)));
+            pairs
+                .flat_map(|(u, v)| side.clone().map(move |w| [u, v, w]))
+                .map(|params| self.at(params))
+                .collect()
+        }
+
+        fn height(&self) -> u32 {
+            match self {
+                Self::Zero | Self::Param(_) => 0,
+                Self::Succ(x) => x.height().saturating_add(1),
+                Self::Max(x, y) | Self::IMax(x, y) => x.height().max(y.height()).saturating_add(1),
+            }
+        }
+    }
+
+    fn read(arena: &LevelArena, id: LevelId) -> Option<Term> {
+        let node = |id| read(arena, id);
+        Some(match arena.get(id)? {
+            Level::Zero => Zero,
+            Level::Param(p) => Param(p.0),
+            Level::Succ(x) => succ(&node(x)?),
+            Level::Max(x, y) => max(&node(x)?, &node(y)?),
+            Level::IMax(x, y) => imax(&node(x)?, &node(y)?),
+        })
+    }
+
+    fn tallest_while_normalizing(term: &Term) -> Option<(Term, u32)> {
         let mut arena = LevelArena::new();
-        let z = arena.zero();
-        let s1 = arena.succ(z).ok_or("succ failed")?;
-        let s2 = arena.succ(z).ok_or("succ failed")?;
-        assert_eq!(s1, s2);
-        let p0 = arena.param(NameId(0)).ok_or("param failed")?;
-        let p0_dup = arena.param(NameId(0)).ok_or("param dup failed")?;
-        let p1 = arena.param(NameId(1)).ok_or("param 1 failed")?;
-        assert_eq!(p0, p0_dup);
-        assert_ne!(p0, p1);
-        let m1 = arena.mk_max(p0, p1).ok_or("mk_max failed")?;
-        let m2 = arena.mk_max(p1, p0).ok_or("mk_max comm failed")?;
-        assert!(arena.struct_eq(m1, m2));
-        Ok(())
+        let id = term.build(&mut arena)?;
+        let normal = arena.normalize(id)?;
+        let nodes = (0..u32::try_from(arena.len()).ok()?).map(|n| read(&arena, LevelId(n)));
+        let heights = nodes.map(|term| term.map(|term| term.height()));
+        let tallest = heights.collect::<Option<Vec<_>>>()?.into_iter().max()?;
+        Some((read(&arena, normal)?, tallest))
+    }
+
+    struct Draw(u32);
+
+    impl Draw {
+        const fn below(&mut self, bound: u32) -> u32 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 17;
+            self.0 ^= self.0 << 5;
+            match self.0.checked_rem(bound) {
+                Some(value) => value,
+                None => 0,
+            }
+        }
+
+        fn term(&mut self, depth: u32) -> Term {
+            let next = depth.saturating_sub(1);
+            match self.below(if depth == 0 { 4 } else { 10 }) {
+                0 => Zero,
+                p @ 1..=3 => Param(p.saturating_sub(1)),
+                4 | 5 => succ(&self.term(next)),
+                6 | 7 => max(&self.term(next), &self.term(next)),
+                _ => imax(&self.term(next), &self.term(next)),
+            }
+        }
+    }
+
+    fn known() -> Vec<(Term, Term, bool, bool)> {
+        let (u, v, w) = (Param(0), Param(1), Param(2));
+        let (one, su, sv) = (succ(&Zero), succ(&u), succ(&v));
+        let (inner, right) = (imax(&su, &v), imax(&su, &w));
+        let nested = imax(&su, &inner);
+        let (sort, reduced) = (max(&one, &nested), max(&one, &inner));
+        let distributed = imax(&su, &max(&v, &w));
+        let split = max(&inner, &right);
+        let guarded = imax(&inner, &w);
+        let lifted = imax(&sv, &v);
+        let joined = max(&one, &lifted);
+        [
+            (&Zero, &u, true, false),
+            (&one, &su, true, false),
+            (&u, &u, true, true),
+            (&u, &su, true, false),
+            (&u, &v, false, false),
+            (&u, &max(&u, &v), true, false),
+            (&v, &max(&u, &v), true, false),
+            (&max(&u, &v), &max(&v, &u), true, true),
+            (&imax(&u, &v), &max(&u, &v), true, false),
+            (&imax(&u, &sv), &max(&u, &sv), true, true),
+            (&max(&u, &one), &imax(&u, &one), true, true),
+            (&imax(&one, &u), &u, true, true),
+            (&sort, &reduced, true, true),
+            (&su, &sort, false, false),
+            (&sort, &nested, false, true),
+            (&v, &nested, true, false),
+            (&distributed, &split, true, true),
+            (&distributed, &inner, false, true),
+            (&guarded, &split, true, false),
+            (&right, &guarded, false, false),
+            (&sv, &joined, true, true),
+            (&sv, &lifted, false, true),
+        ]
+        .map(|(x, y, below, above)| (x.clone(), y.clone(), below, above))
+        .into()
     }
 
     #[test]
-    fn normalization_and_nonzero_laws() -> Result<(), &'static str> {
+    fn levels_agree_with_their_values() -> Result<(), &'static str> {
+        let mut draw = Draw(0x6c76_6c31);
         let mut arena = LevelArena::new();
-        let z = arena.zero();
-        let one = arena.succ(z).ok_or("succ failed")?;
-        let u = arena.param(NameId(0)).ok_or("u failed")?;
-        let v = arena.param(NameId(1)).ok_or("v failed")?;
-        let u_succ = arena.succ(u).ok_or("u+1 failed")?;
-        let v_succ = arena.succ(v).ok_or("v+1 failed")?;
-
-        assert!(!arena.is_nonzero(z));
-        assert!(!arena.is_nonzero(u));
-        assert!(arena.is_nonzero(one));
-        assert!(arena.is_nonzero(u_succ));
-        let max_u_one = arena.max(u, one).ok_or("max failed")?;
-        let imax_u_one = arena.imax(u, one).ok_or("imax failed")?;
-        let imax_one_u = arena.imax(one, u).ok_or("imax failed")?;
-        assert!(arena.is_nonzero(max_u_one));
-        assert!(arena.is_nonzero(imax_u_one));
-        assert!(!arena.is_nonzero(imax_one_u));
-
-        assert_eq!(arena.mk_imax(u, z), Some(z));
-        assert_eq!(arena.mk_imax(z, u), Some(u));
-        assert_eq!(arena.mk_imax(one, u), Some(u));
-        assert_eq!(arena.mk_imax(u, u), Some(u));
-        assert_eq!(arena.mk_max(u, z), Some(u));
-        assert_eq!(arena.mk_max(z, u), Some(u));
-        assert_eq!(arena.mk_max(u, u), Some(u));
-        assert_eq!(arena.mk_max(u, u_succ), Some(u_succ));
-
-        let imax_nonzero = arena.mk_imax(u, v_succ).ok_or("imax_nz failed")?;
-        let max_uv_succ = arena.mk_max(u, v_succ).ok_or("max_uvs failed")?;
-        assert_eq!(imax_nonzero, max_uv_succ);
-        Ok(())
-    }
-
-    #[test]
-    fn leq_and_equiv_laws() -> Result<(), &'static str> {
-        let mut arena = LevelArena::new();
-        let z = arena.zero();
-        let u = arena.param(NameId(0)).ok_or("u failed")?;
-        let v = arena.param(NameId(1)).ok_or("v failed")?;
-        let u_succ = arena.succ(u).ok_or("u+1 failed")?;
-        let max_uv = arena.max(u, v).ok_or("max failed")?;
-        let max_vu = arena.max(v, u).ok_or("max failed")?;
-        let imax_uv = arena.imax(u, v).ok_or("imax failed")?;
-        let v_succ = arena.succ(v).ok_or("v+1 failed")?;
-        let imax_u_vs = arena.imax(u, v_succ).ok_or("imax failed")?;
-        let max_u_vs = arena.max(u, v_succ).ok_or("max failed")?;
-
-        assert!(arena.leq(z, u));
-        assert!(arena.leq(u, u));
-        assert!(arena.leq(u, u_succ));
-        assert!(!arena.leq(u_succ, u));
-        assert!(arena.leq(u, max_uv));
-        assert!(arena.leq(v, max_uv));
-        assert!(arena.is_equiv(max_uv, max_vu));
-        assert!(arena.leq(imax_uv, max_uv));
-        assert!(!arena.leq(max_uv, imax_uv));
-        assert!(arena.is_equiv(imax_u_vs, max_u_vs));
-        assert!(!arena.leq(u, v));
-        Ok(())
-    }
-
-    #[test]
-    fn nested_imax_and_constructor_elimination() -> Result<(), &'static str> {
-        let mut arena = LevelArena::new();
-        let u = arena.param(NameId(1)).ok_or("u")?;
-        let v = arena.param(NameId(2)).ok_or("v")?;
-        let w = arena.param(NameId(3)).ok_or("w")?;
+        let known = known();
+        let mut terms: Vec<Term> = known
+            .iter()
+            .flat_map(|(x, y, ..)| [x.clone(), y.clone()])
+            .collect();
+        for (x, y, below, above) in known {
+            let (left, right) = (x.build(&mut arena), y.build(&mut arena));
+            let (left, right) = (left.ok_or("left")?, right.ok_or("right")?);
+            assert_eq!(arena.leq(left, right), below, "{x:?} <= {y:?}");
+            assert_eq!(arena.leq(right, left), above, "{y:?} <= {x:?}");
+        }
+        terms.extend((0..128).map(|_| draw.term(3)));
         let one = arena.succ(arena.zero()).ok_or("one")?;
-        let su = arena.succ(u).ok_or("succ")?;
-        let inner = arena.imax(su, v).ok_or("inner")?;
-        let nested = arena.imax(su, inner).ok_or("nested")?;
-        let sort = arena.max(one, nested).ok_or("sort")?;
-        let reduced = arena.max(one, inner).ok_or("reduced")?;
-        assert!(arena.is_equiv(sort, reduced));
-        assert!(!arena.leq(su, sort));
-        assert!(!arena.leq(sort, nested));
-        assert!(arena.leq(v, nested));
-        let vw = arena.max(v, w).ok_or("max")?;
-        let distributed = arena.imax(su, vw).ok_or("distributed")?;
-        let right = arena.imax(su, w).ok_or("right")?;
-        let split = arena.max(inner, right).ok_or("split")?;
-        assert!(arena.is_equiv(distributed, split));
-        assert!(!arena.leq(distributed, inner));
-        let guarded = arena.imax(inner, w).ok_or("guarded")?;
-        assert!(arena.leq(guarded, split));
-        assert!(!arena.leq(right, guarded));
-        let sv = arena.succ(v).ok_or("succ")?;
-        let lifted = arena.imax(sv, v).ok_or("lifted")?;
-        let joined = arena.max(one, lifted).ok_or("joined")?;
-        assert!(arena.is_equiv(sv, joined));
-        assert!(!arena.leq(sv, lifted));
+        let mut pairs = 0_u32;
+        for x in &terms {
+            let id = x.build(&mut arena).ok_or("build")?;
+            let values = x.values();
+            let normal = arena.normalize(id).ok_or("normalize")?;
+            assert_eq!(arena.normalize(normal), Some(normal), "{x:?}");
+            assert!(normal == id || !x.settled(), "{x:?}");
+            let zero = arena.zero();
+            assert_eq!(arena.is_nonzero(id), !values.contains(&0), "{x:?}");
+            assert_eq!(arena.is_always_zero(id), values.iter().all(|&n| n == 0));
+            let next = arena.succ(id).ok_or("succ")?;
+            let raised = arena.normalize(next);
+            assert_eq!(arena.mk_imax(id, zero), Some(zero), "{x:?}");
+            for (lhs, rhs) in [(zero, id), (one, id), (id, id)] {
+                assert_eq!(arena.mk_imax(lhs, rhs), Some(normal), "{x:?}");
+            }
+            for (lhs, rhs) in [(id, zero), (zero, id), (id, id)] {
+                assert_eq!(arena.mk_max(lhs, rhs), Some(normal), "{x:?}");
+            }
+            assert_eq!(arena.mk_max(id, next), raised, "{x:?}");
+            for y in &terms {
+                let other = y.build(&mut arena).ok_or("build")?;
+                assert_eq!(id == other, x == y, "{x:?} {y:?}");
+                assert_eq!(arena.struct_eq(id, other), x == y, "{x:?} {y:?}");
+                let others = y.values();
+                let below = values.iter().zip(&others).all(|(a, b)| a <= b);
+                assert_eq!(arena.leq(id, other), below, "{x:?} <= {y:?}");
+                assert_eq!(arena.is_equiv(id, other), values == others);
+                let raw = arena.max(id, other).ok_or("raw max")?;
+                assert_eq!(arena.normalize(raw), arena.mk_max(id, other));
+                let raw = arena.imax(id, other).ok_or("raw imax")?;
+                assert_eq!(arena.normalize(raw), arena.mk_imax(id, other));
+                let above = arena.succ(other).ok_or("succ")?;
+                for (lhs, rhs) in [
+                    (arena.mk_max(id, other), arena.mk_max(other, id)),
+                    (arena.mk_max(id, above), arena.mk_imax(id, above)),
+                ] {
+                    let (lhs, rhs) = (lhs.ok_or("lhs")?, rhs.ok_or("rhs")?);
+                    assert!(arena.is_equiv(lhs, rhs), "{x:?} {y:?}");
+                    if matches!((x, y), (Param(_), Param(_))) {
+                        assert_eq!(lhs, rhs, "{x:?} {y:?}");
+                        assert!(arena.struct_eq(lhs, rhs), "{x:?} {y:?}");
+                    }
+                }
+                pairs = pairs.saturating_add(1);
+            }
+        }
+        assert_eq!(pairs, 172 * 172);
+        Ok(())
+    }
+
+    #[test]
+    fn limits_and_rollback_fail_closed() -> Result<(), &'static str> {
+        let mut draw = Draw(0x6c69_6d74);
+        let (mut unbuilt, mut refused, mut kept) = (0_u32, 0_u32, 0_u32);
+        let lifted = imax(&succ(&Param(0)), &max(&Param(1), &Param(2)));
+        let lifted = succ(&succ(&succ(&lifted)));
+        for round in 0..256 {
+            let (max_depth, max_nodes) = match round {
+                0 => (8, 64),
+                1 => (5, 64),
+                _ => (draw.below(9), 1024),
+            };
+            let mut arena = LevelArena::with_limits(Limits {
+                max_steps: if round == 0 { 64 } else { 1 << 20 },
+                max_depth,
+                max_nodes,
+            });
+            let u = Param(1).build(&mut arena).ok_or("u")?;
+            let early = imax(&Param(1), &succ(&Param(2))).build(&mut arena);
+            assert_eq!(early.is_some(), max_depth >= 2);
+            let mark = arena.len();
+            for _ in 0..2 {
+                let tower = (0..max_depth).fold(Zero, |x, _| succ(&x));
+                let top = tower.build(&mut arena).ok_or("tower")?;
+                assert_eq!(arena.succ(top), None);
+                assert_eq!(arena.imax(top, u), None);
+                let term = match round {
+                    0 => imax(&Param(1), &Param(1)),
+                    1 => lifted.clone(),
+                    _ => draw.term(5),
+                };
+                let built = term.build(&mut arena);
+                assert_eq!(built.is_some(), term.height() <= max_depth, "{term:?}");
+                if let Some(id) = built {
+                    let (roomy, tallest) = tallest_while_normalizing(&term).ok_or("roomy")?;
+                    let normal = arena.normalize(id);
+                    assert_eq!(normal.is_some(), tallest <= max_depth, "{term:?}");
+                    if round == 0 {
+                        assert_eq!(normal, Some(u));
+                    }
+                    if let Some(normal) = normal {
+                        assert!(arena.is_equiv(id, normal), "{term:?}");
+                        let normal = read(&arena, normal).ok_or("normal")?;
+                        assert_eq!(normal.values(), term.values(), "{term:?}");
+                        assert_eq!(normal.height(), roomy.height(), "{term:?}");
+                        assert!(round != 0 || normal == Param(1), "{normal:?}");
+                        kept = kept.saturating_add(1);
+                    } else {
+                        refused = refused.saturating_add(1);
+                    }
+                    assert!(round != 1 || normal.is_none());
+                } else {
+                    unbuilt = unbuilt.saturating_add(1);
+                }
+                if let Some(id) = early {
+                    let normal = arena.normalize(id).ok_or("early")?;
+                    assert!(usize::try_from(normal.0).is_ok_and(|id| id >= mark));
+                }
+                arena.rollback(mark).ok_or("rollback")?;
+                assert_eq!(arena.len(), mark);
+                assert_eq!(arena.normalize(u), Some(u));
+                if let Some(id) = early {
+                    let normal = arena.normalize(id).ok_or("early")?;
+                    assert!(arena.get(normal).is_some(), "stale normal form");
+                    arena.rollback(mark).ok_or("rollback")?;
+                }
+            }
+            assert!(!arena.exhausted());
+            arena.refuel(0);
+            let other = if max_depth == 0 {
+                Param(2)
+            } else {
+                succ(&Zero)
+            };
+            let other = other.build(&mut arena).ok_or("other")?;
+            assert!(!arena.is_equiv(other, u));
+            assert!(arena.exhausted());
+            let full = usize::try_from(max_nodes).map_err(|_| "nodes")?;
+            while arena.len() < full {
+                let id = u32::try_from(arena.len()).map_err(|_| "id")?;
+                arena.param(NameId(id.saturating_add(9))).ok_or("room")?;
+            }
+            assert_eq!(arena.param(NameId(0)), None);
+            assert_eq!(arena.param(NameId(1)), Some(u));
+        }
+        assert!(unbuilt > 0 && refused > 0 && kept > 0);
         Ok(())
     }
 
@@ -822,37 +1036,6 @@ mod tests {
                 );
             }
         }
-        Ok(())
-    }
-
-    #[test]
-    fn limits_and_rollback_fail_closed() -> Result<(), &'static str> {
-        let mut arena = LevelArena::with_limits(Limits {
-            max_steps: 64,
-            max_depth: 8,
-            max_nodes: 64,
-        });
-        let u = arena.param(NameId(1)).ok_or("u")?;
-        let mark = arena.len();
-        for _ in 0..2 {
-            let mut top = arena.zero();
-            for _ in 0..8 {
-                top = arena.succ(top).ok_or("succ")?;
-            }
-            assert_eq!(arena.succ(top), None);
-            let mixed = arena.imax(top, u);
-            assert_eq!(mixed, None);
-            let small = arena.imax(u, u).ok_or("imax")?;
-            assert_eq!(arena.normalize(small), Some(u));
-            arena.rollback(mark).ok_or("rollback")?;
-            assert_eq!(arena.len(), mark);
-            assert_eq!(arena.normalize(u), Some(u));
-        }
-        assert!(!arena.exhausted());
-        arena.refuel(0);
-        let one = arena.succ(arena.zero()).ok_or("one")?;
-        assert!(!arena.is_equiv(one, u));
-        assert!(arena.exhausted());
         Ok(())
     }
 }

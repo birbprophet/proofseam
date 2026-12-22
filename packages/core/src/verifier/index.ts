@@ -256,7 +256,13 @@ const makeLeanAudit = (
       };
       yield* Effect.forEach(sc.files, put, { concurrency: 1 });
       const e1 = prepareLeanEnv({ lean, env, eh });
-      const [rD, dBin] = yield* getDrv(spawner, fs, lean, e1);
+      const [rD, dBin] = yield* getDrv({
+        s: spawner,
+        fs,
+        lean,
+        env: e1,
+        sandbox: s0,
+      });
       const [rS, rT] = [realpathSync(stg), realpathSync(tmpDir)];
       const sEnv = mkSbEnv({ e: e1, s: rS, t: rT });
       const run = (lbl: string, command: string, args: Args, o?: StepO) => {

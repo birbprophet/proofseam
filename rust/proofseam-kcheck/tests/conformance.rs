@@ -17,6 +17,9 @@ use proofseam_kcheck_core::nat::{Nat, NatOp};
 use proofseam_kcheck_core::policy::AxiomPolicy;
 use proofseam_kcheck_core::subst::{abstract1, instantiate};
 
+#[path = "conformance/rules.rs"]
+mod rules;
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const GOLDEN_VECTORS: &str = include_str!("conformance.jsonl");
@@ -182,6 +185,7 @@ struct Kernel {
     exprs: ExprArena,
     env: Environment,
     next_var: u32,
+    small_elim: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -347,7 +351,12 @@ impl Kernel {
         let major = self.var(major_ty)?;
         indices.push(major);
         let u = self.names.intern("u").ok_or(ArenaExhausted)?;
-        let elim = self.levels.param(u).ok_or(ArenaExhausted)?;
+        let (elim, level_params, levels) = if self.small_elim {
+            (zero, vec![], vec![])
+        } else {
+            let elim = self.levels.param(u).ok_or(ArenaExhausted)?;
+            (elim, vec!["u".into()], vec![elim])
+        };
         let universe = self.exprs.sort(elim).ok_or(ArenaExhausted)?;
         let motive_ty = self.bind(&indices, universe, false)?;
         let motive = self.var(motive_ty)?;
@@ -384,7 +393,7 @@ impl Kernel {
             cases.push(case);
         }
         let rec_name = format!("{name}.rec");
-        let head = self.constant(&rec_name, &[elim])?;
+        let head = self.constant(&rec_name, &levels)?;
         let rec = self.apps(head, params.iter().map(|v| v.term))?;
         let rules = cases
             .iter()
@@ -396,7 +405,7 @@ impl Kernel {
         decls.push(Declaration::Recursor {
             header: DeclarationHeader {
                 name: rec_name,
-                level_params: vec!["u".into()],
+                level_params,
                 ty: signature,
             },
             is_unsafe: false,

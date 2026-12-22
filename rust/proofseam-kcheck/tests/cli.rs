@@ -390,6 +390,8 @@ const PROP_ETA_320: &str = include_str!("prop-eta320.ndjson");
 const FORGED_NESTED_320: &str = include_str!("forged-nested320.ndjson");
 const PARAMETER_ONLY_320: &str = include_str!("parameter-only320.ndjson");
 const FORGED_NESTED_IMPREDICATIVE_320: &str = include_str!("forged-nested-impredicative320.ndjson");
+const NESTED_ELIM_320: &str = include_str!("nested-elim320.ndjson");
+const FORGED_NESTED_ELIM_320: &str = include_str!("forged-nested-elim320.ndjson");
 const FORGED_ERASED_NESTED_320: &str = include_str!("forged-erased-nested320.ndjson");
 const ANNOTATIONS: &str = include_str!("annotations.ndjson");
 const FORGED: &str = include_str!("forged.ndjson");
@@ -1683,6 +1685,15 @@ fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity() -> Re
         "field universe exceeds inductive universe",
     )?;
     reject(FORGED_ERASED_NESTED_320, "unexpected nested inductive")
+}
+
+#[test]
+fn rejects_large_elimination_around_small_eliminating_containers() -> Result<(), String> {
+    accept(NESTED_ELIM_320)?;
+    reject(
+        FORGED_NESTED_ELIM_320,
+        "incorrect nested large-elimination flag",
+    )
 }
 
 #[test]
