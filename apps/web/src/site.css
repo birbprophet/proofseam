@@ -3,5 +3,7 @@
 @source "./site.ts";
 @source "./lab.ts";
 @source "./client.ts";
+@source "./chrome.ts";
+@source "./frames.ts";
 @source "./ui.ts";
 @source "../generate.ts";

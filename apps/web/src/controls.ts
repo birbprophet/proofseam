@@ -3,7 +3,7 @@ const COPIED_MS = 1900;
 export interface CopyOptions {
   readonly button: HTMLElement;
   readonly status: HTMLElement;
-  readonly text: string;
+  readonly text: () => string;
   readonly dialog: HTMLDialogElement;
 }
 
@@ -17,9 +17,12 @@ export const bindCopy = ({ button, status, text, dialog }: CopyOptions) => {
   };
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(text());
     } catch {
-      area.value = text;
+      area.value = text();
+      dialog.addEventListener("close", () => (area.value = area.defaultValue), {
+        once: true,
+      });
       dialog.showModal();
       area.select();
       return;
@@ -31,6 +34,7 @@ export const bindCopy = ({ button, status, text, dialog }: CopyOptions) => {
     hold.onfinish = reset;
   };
   button.addEventListener("click", () => void copy());
+  return () => hold?.finish();
 };
 
 export const bindArrowKeys = (root: HTMLElement) => {

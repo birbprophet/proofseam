@@ -36,6 +36,24 @@ const pages = [
   await Effect.runPromise(HtmlServer.renderToHtml(LabView.component, {})),
 ];
 for (const { html } of pages) {
+  const ids = Array.from(Str.matchAll(/\sid="([^"]*)"/g)(html), ([, id]) => id);
+  if (new Set(ids).size !== ids.length) throw new Error("Duplicate id");
+  for (const [tag, id] of Str.matchAll(
+    /<button\s[^>]*aria-controls="([^"]*)"[^>]*>/g
+  )(html)) {
+    const panel = Arr.filter(
+      Array.from(Str.matchAll(/<[a-z]+\s[^>]*>/g)(html), ([found]) => found),
+      Str.includes(` id="${id}"`)
+    );
+    const active = Arr.some(panel, (found) =>
+      /\sdata-active[\s=>]/.test(found)
+    );
+    if (
+      panel.length !== 1 ||
+      active !== Str.includes('aria-pressed="true"')(tag)
+    )
+      throw new Error(`Control out of step with its panel: ${tag}`);
+  }
   const tags = Array.from(
     Str.matchAll(/<(?:a|button|summary)\s[^>]*>/g)(html),
     ([tag]) => tag

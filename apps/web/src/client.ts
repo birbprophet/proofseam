@@ -9,6 +9,7 @@ import { bindArrowKeys, bindCopy } from "./controls.ts";
 import { LabView, groups, labels } from "./lab.ts";
 import { bindDisclosureMotion, bindRowFeedback, nudge } from "./motion.ts";
 import records from "./records.json" with { type: "json" };
+import { transcript } from "./ui.ts";
 import { registerWebMcpTools } from "./webmcp.ts";
 
 function required<T>(value: T | null | undefined): T {
@@ -717,13 +718,13 @@ function run(s: string) {
     log.replaceChildren();
     return;
   }
-  print("❯ " + (s === cmd ? full : s), "text-ink mt-3.5 first:mt-0");
+  print("❯ " + (s === cmd ? full : s), transcript.command);
   let r = records[key],
     v = decode(r.stdout);
   if (s === cmd || s === full) {
     print(
       v.verdict + " · exit " + r.code,
-      r.code !== 0 ? "text-revised" : "text-pass"
+      v.blocking ? transcript.blocked : transcript.allowed
     );
     print(
       "rule   " +
@@ -732,7 +733,7 @@ function run(s: string) {
         labels[key] +
         "\n" +
         (v.findings[0]?.detail || "No findings."),
-      "text-ink-muted"
+      transcript.note
     );
   } else if (s === "json") print(pretty(r.stdout));
   else if (s === "cat head.lean" || s === "cat base.lean")
@@ -743,7 +744,7 @@ function run(s: string) {
     );
   else if (/^use (base|second|third)$/.test(s))
     choose(keys[chapter][["base", "second", "third"].indexOf(Str.slice(s, 4))]);
-  else print("Unknown replay command. Type help.", "text-revised");
+  else print("Unknown replay command. Type help.", transcript.blocked);
   screenBox.scrollTop = screenBox.scrollHeight;
 }
 $("#prompt").onsubmit = (e) => {
@@ -806,7 +807,7 @@ $("#download").onclick = () => {
 bindCopy({
   button: $("#copy"),
   status: $("#copy-status"),
-  text: promptText,
+  text: () => promptText,
   dialog: $<HTMLDialogElement>("dialog"),
 });
 const river = $<HTMLCanvasElement>("#river"),
