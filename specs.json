@@ -18,8 +18,13 @@
   },
   "mbt": {
     "apps/web/test/deploy-preflight-mbt.test.ts": {
-      "covers": ["apps/web/deploy/preflight.ts"],
+      "covers": ["apps/web/deploy/preflight.ts", "apps/web/deploy/site.ts"],
       "breaks": [
+        {
+          "file": "apps/web/deploy/site.ts",
+          "find": "id: \"Website\"",
+          "replace": "id: \"Site\""
+        },
         {
           "file": "apps/web/deploy/preflight.ts",
           "find": "Arr.contains(tags, `${prefix}${value}`)",

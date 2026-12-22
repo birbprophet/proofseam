@@ -546,15 +546,31 @@ describe("deploy preflight MBT oracle", () => {
   );
 
   it.live(
-    "agrees with the installed provider on every generated state",
+    "agrees with the installed provider on accepted and mutated states",
     () =>
       Effect.gen(function* () {
-        const settled = yield* deploy(clean);
-        assert.deepStrictEqual(settled, {
-          owned: true,
-          applied: true,
-          writes: [],
-        });
+        const accepted: ReadonlyArray<World> = [
+          clean,
+          { ...clean, domains: Arr.reverse(clean.domains) },
+          { ...clean, rules: [foreignRule, redirect()] },
+          ...Arr.map([false, null], (previews_enabled) => ({
+            ...clean,
+            domains: Arr.map(clean.domains, (live) => ({
+              ...live,
+              previews_enabled,
+            })),
+          })),
+        ];
+        for (const world of accepted) {
+          const { refusals } = yield* inspect(world);
+          assert.deepStrictEqual(refusals, []);
+          const settled = yield* deploy(world);
+          assert.deepStrictEqual(settled, {
+            owned: true,
+            applied: true,
+            writes: [],
+          });
+        }
         for (const [name, , change] of mutations) {
           const world = change(clean);
           const { codes } = yield* inspect(world);
