@@ -111,390 +111,6 @@ const kcheckChecker = (command: string): IK.IndependentKernelBinaryChecker => ({
 
 describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracle", () => {
   it.effect(
-    "requires one unanimous vote per independent kernel including proofseam-kcheck",
-    () =>
-      Effect.gen(function* () {
-        const required = [
-          ...REQUIRED,
-          {
-            kernelId: "kcheck-1",
-            kernelFamily: "proofseam-kcheck",
-            toolchain: "lean",
-          },
-        ];
-        const fault = A.schema(S.Literals(["reject", "timeout", "error"]));
-        let completed = 0;
-        const verdict = yield* checkTape({
-          seed: 0x61_05,
-          runs: 60,
-          gen: (t) => ({ seed: t.next(), index: t.int(0, 2) }),
-          prop: ({ seed, index }) =>
-            Effect.gen(function* () {
-              const [failure] = yield* A.sampleEffect(fault, {
-                seed,
-                count: 1,
-              });
-              assert.isDefined(failure);
-              const artifact = validExport(`thm_${String(seed)}`);
-              const reports = Arr.map(required, ({ kernelId }) => ({
-                kernelId,
-                verdict: "accept" as const,
-                digest: artifact.expectedDigest,
-                axioms: [],
-              }));
-              const evaluate = (
-                votes: ReadonlyArray<typeof Q.NanodaReport.Type>,
-                specs: ReadonlyArray<C.QuorumKernelSpec> = required
-              ) =>
-                Q.evaluateKernelQuorum({
-                  artifact,
-                  required: specs,
-                  reports: votes,
-                });
-              const duplicate = reports[index];
-              assert.isDefined(duplicate);
-              assert.strictEqual(evaluate(Arr.reverse(reports)), "Proven");
-              assert.strictEqual(
-                evaluate(
-                  Arr.map(reports, (r, i) =>
-                    i === index ? { ...r, verdict: failure } : r
-                  )
-                ),
-                failure === "reject" ? "Disagreement" : "Inconclusive"
-              );
-              assert.strictEqual(
-                evaluate([...reports, duplicate]),
-                "Inconclusive"
-              );
-              assert.strictEqual(
-                evaluate(
-                  Arr.map(reports, (r, i) =>
-                    i === (index + 1) % 3 ? duplicate : r
-                  )
-                ),
-                "Inconclusive"
-              );
-              assert.strictEqual(
-                evaluate(reports.slice(0, 1), required.slice(0, 1)),
-                "Inconclusive"
-              );
-              assert.strictEqual(
-                evaluate(
-                  reports,
-                  Arr.map(required, (r, i) =>
-                    i === 0 ? { ...r, kernelFamily: "proofseam-kcheck" } : r
-                  )
-                ),
-                "Inconclusive"
-              );
-              assert.strictEqual(
-                evaluate(
-                  reports,
-                  Arr.map(required, (r, i) =>
-                    i === 0 ? { ...r, kernelId: "kcheck-1" } : r
-                  )
-                ),
-                "Inconclusive"
-              );
-              completed += 1;
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed");
-        assert.strictEqual(completed, 60);
-      })
-  );
-
-  it.effect(
-    "rejects forged exports, prohibited axioms, wildcard approvals, and quorum dissent",
-    () =>
-      Effect.gen(function* () {
-        let completed = 0;
-        const verdict = yield* checkTape({
-          seed: 0x01ea_2410,
-          runs: 120,
-          gen: (t) => {
-            const name = `thm_${String(t.int(1, 999))}`;
-            const badAxiom = t.pick(FORBIDDEN_AXIOMS) ?? "Lean.ofReduceBool";
-            const corruption = t.int(0, 6);
-            const verdictB =
-              t.pick(["reject", "timeout", "error"] as const) ?? "reject";
-            return { name, badAxiom, corruption, verdictB };
-          },
-          prop: ({ name, badAxiom, corruption, verdictB }) =>
-            Effect.sync(() => {
-              const art = validExport(name);
-              assert.isTrue(Q.validateLeanExportArtifact(art));
-              const okA = {
-                kernelId: "nanoda-1",
-                verdict: "accept" as const,
-                digest: art.expectedDigest,
-                axioms: ["propext"],
-              };
-              const okB = { ...okA, kernelId: "con-leche-1" };
-              assert.strictEqual(
-                Q.evaluateNanodaQuorum({
-                  artifact: art,
-                  required: REQUIRED,
-                  reports: [okA, okB],
-                }),
-                "Proven"
-              );
-              assert.strictEqual(
-                Q.evaluateNanodaQuorum({
-                  artifact: art,
-                  required: Arr.map(REQUIRED, (k) => ({
-                    ...k,
-                    kernelFamily: "same",
-                  })),
-                  reports: [okA, okB],
-                }),
-                "Inconclusive"
-              );
-              assert.strictEqual(
-                Q.evaluateNanodaQuorum({
-                  artifact: art,
-                  required: REQUIRED,
-                  reports: [okA, { ...okB, axioms: [badAxiom] }],
-                }),
-                "Rejected"
-              );
-              assert.strictEqual(
-                Q.evaluateNanodaQuorum({
-                  artifact: art,
-                  required: REQUIRED,
-                  reports: [okA, { ...okB, digest: h("forged-digest") }],
-                }),
-                "Rejected"
-              );
-              assert.strictEqual(
-                Q.evaluateNanodaQuorum({
-                  artifact: art,
-                  required: REQUIRED,
-                  reports: [okA, { ...okB, verdict: verdictB }],
-                }),
-                verdictB === "reject" ? "Disagreement" : "Inconclusive"
-              );
-              const forgedPayloads: ReadonlyArray<string> = [
-                Str.replace('"3.1.0"', '"9.9.9"')(art.payload),
-                Str.replace('"sort":0', '"sort":0,"extra":1')(art.payload),
-                `${art.payload}{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0}}\n`,
-                `${HDR}{"in":1,"str":{"pre":0,"str":"${badAxiom}"}}\n{"ie":0,"sort":0}\n{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0}}\n`,
-                Str.slice(0, -10)(art.payload),
-                Str.replace('"value":0', '"value":99')(art.payload),
-                `${HDR}{"in":1,"str":{"pre":0,"str":"propext"}}\n{"ie":0,"sort":0}\n{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0}}\n`,
-              ];
-              const forged = bind(forgedPayloads[corruption] ?? "bad");
-              assert.isFalse(Q.validateLeanExportArtifact(forged));
-              assert.strictEqual(
-                Q.evaluateNanodaQuorum({
-                  artifact: forged,
-                  required: REQUIRED,
-                  reports: [
-                    { ...okA, digest: forged.expectedDigest },
-                    { ...okB, digest: forged.expectedDigest },
-                  ],
-                }),
-                "Rejected"
-              );
-              assert.isFalse(
-                S.is(VA.VerdictAxiomApproval)({
-                  target: name,
-                  kind: "axiom",
-                  name: "sorryAx",
-                  approvedBy: "reviewer",
-                  reason: "bypass",
-                })
-              );
-              assert.isFalse(
-                S.is(VA.VerdictAxiomApproval)({
-                  target: `${name}*`,
-                  kind: "extern",
-                  name: "ext",
-                  approvedBy: "reviewer",
-                  reason: "wildcard",
-                })
-              );
-              assert.isTrue(VA.isForbiddenKernelAxiom(`${name}._native.run`));
-              completed += 1;
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed");
-        assert.strictEqual(completed, 120);
-      })
-  );
-
-  it.live(
-    "maps proofseam-kcheck exits, stdout, stderr, and axiom policy to fail-closed quorum votes",
-    () =>
-      Effect.gen(function* () {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ps-kcheck-mbt-"));
-        const bin = path.join(dir, "proofseam-kcheck");
-        fs.writeFileSync(bin, FAKE_KCHECK, { mode: 0o755 });
-        const axiomSet = A.schema(
-          S.Array(S.Literals(["propext", "Classical.choice", "Quot.sound"]))
-        );
-        const runFake = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) =>
-          Effect.promise(
-            () =>
-              new Promise<{
-                readonly status: number | null;
-                readonly signal: NodeJS.Signals | null;
-                readonly stdout: string;
-                readonly stderr: string;
-              }>((resolve, reject) => {
-                const child = spawn(bin, [...args], {
-                  env,
-                  stdio: ["ignore", "pipe", "pipe"],
-                });
-                let stdout = "";
-                let stderr = "";
-                child.stdout.setEncoding("utf8");
-                child.stderr.setEncoding("utf8");
-                child.stdout.on("data", (chunk: string) => {
-                  stdout += chunk;
-                });
-                child.stderr.on("data", (chunk: string) => {
-                  stderr += chunk;
-                });
-                child.on("error", reject);
-                child.on("close", (status, signal) => {
-                  resolve({ status, signal, stdout, stderr });
-                });
-              })
-          );
-        const drawnRuns: Array<{
-          readonly seed: number;
-          readonly term: (typeof TERMINATIONS)[number];
-          readonly shape: (typeof STDOUT_SHAPES)[number];
-          readonly noisy: boolean;
-          readonly forbidden: string;
-        }> = [];
-        let completed = 0;
-        const verdict = yield* checkTape({
-          seed: 0x6b_c4e3,
-          runs: 120,
-          gen: (t) => ({
-            seed: t.next(),
-            term: t.int(0, 1) === 0 ? "0" : (t.pick(TERMINATIONS) ?? "0"),
-            shape: t.pick(STDOUT_SHAPES) ?? "valid",
-            noisy: t.int(0, 3) === 0,
-            forbidden:
-              t.int(0, 4) === 0 ? (t.pick(FORBIDDEN_AXIOMS) ?? "sorryAx") : "",
-          }),
-          prop: (entry) =>
-            Effect.sync(() => {
-              drawnRuns.push(entry);
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed");
-        yield* Effect.forEach(
-          drawnRuns,
-          ({ seed, term, shape, noisy, forbidden }) =>
-            Effect.gen(function* () {
-              const [drawn] = yield* A.sampleEffect(axiomSet, {
-                seed,
-                count: 1,
-              });
-              assert.isDefined(drawn);
-              const permitted = Arr.dedupe(drawn);
-              const ax =
-                forbidden === "" ? permitted : [...permitted, forbidden];
-              const art = validExport(`thm_${String(seed)}`);
-              const expPath = path.join(dir, "export.ndjson");
-              const args = IK.checkerArgs({
-                ch: kcheckChecker(bin),
-                dir,
-                index: 0,
-                exportPath: expPath,
-                threads: 4,
-              });
-              assert.deepStrictEqual(args, [
-                "--strict-axioms",
-                ...Arr.flatMap(PERMITTED_AXIOMS, (a) => ["--allow-axiom", a]),
-                expPath,
-              ]);
-              const stdout = {
-                valid: kcheckLine(3, ax.length),
-                "count-mismatch": kcheckLine(3, ax.length + 1),
-                "zero-decls": kcheckLine(0, ax.length),
-                "multi-line": `${kcheckLine(3, ax.length)}${kcheckLine(3, ax.length)}`,
-                malformed: `{"verdict":"accept","axioms":${String(ax.length)}}\n`,
-                empty: "",
-              }[shape];
-              const signal = Str.startsWith("SIG")(term) ? term : "";
-              const run = yield* runFake(args, {
-                KC_OUT: stdout,
-                KC_ERR: noisy ? "warning: slow path\n" : "",
-                KC_SIG: Str.slice(3)(signal),
-                KC_CODE: signal === "" ? term : "0",
-              });
-              const code =
-                run.status ??
-                128 +
-                  (signal === "SIGKILL"
-                    ? os.constants.signals.SIGKILL
-                    : os.constants.signals.SIGTERM);
-              assert.strictEqual(run.signal ?? "", signal);
-              const p = IK.parseOut({
-                kind: "proofseam-kcheck",
-                code,
-                raw: run.stdout,
-                stderr: run.stderr,
-                dig: art.expectedDigest,
-                axioms: ax,
-              });
-              const accepts =
-                code === 0 && !noisy && forbidden === "" && shape === "valid";
-              let expected: C.QuorumCheckerVerdict = "error";
-              if (accepts) expected = "accept";
-              else if (code === 1) expected = "reject";
-              assert.strictEqual(p.verdict, expected);
-              assert.strictEqual(p.digest, art.expectedDigest);
-              assert.deepStrictEqual(p.axioms, ax);
-              assert.strictEqual(
-                p.detail === "unexpected-axiom",
-                code === 3 || (code === 0 && !noisy && forbidden !== "")
-              );
-              const peer = {
-                kernelId: "nanoda-1",
-                verdict: "accept" as const,
-                digest: art.expectedDigest,
-                axioms: ax,
-              };
-              const outcome = Q.evaluateKernelQuorum({
-                artifact: art,
-                required: [
-                  REQUIRED[0],
-                  {
-                    kernelId: "kcheck-1",
-                    kernelFamily: "proofseam-kcheck",
-                    toolchain: "lean",
-                  },
-                ],
-                reports: [
-                  peer,
-                  {
-                    kernelId: "kcheck-1",
-                    verdict: p.verdict,
-                    digest: p.digest,
-                    axioms: [...p.axioms],
-                  },
-                ],
-              });
-              if (forbidden !== "") assert.strictEqual(outcome, "Rejected");
-              else if (accepts) assert.strictEqual(outcome, "Proven");
-              else if (code === 1) assert.strictEqual(outcome, "Disagreement");
-              else assert.strictEqual(outcome, "Inconclusive");
-              completed += 1;
-            }),
-          { concurrency: 8, discard: true }
-        );
-        fs.rmSync(dir, { recursive: true, force: true });
-        assert.strictEqual(completed, 120);
-      })
-  );
-
-  it.effect(
     "rejects quorum configs with duplicate backend kinds or fewer than two checkers",
     () =>
       Effect.gen(function* () {
@@ -712,6 +328,177 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
       })
   );
 
+  it.live(
+    "maps proofseam-kcheck exits, stdout, stderr, and axiom policy to fail-closed quorum votes",
+    () =>
+      Effect.gen(function* () {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ps-kcheck-mbt-"));
+        const bin = path.join(dir, "proofseam-kcheck");
+        fs.writeFileSync(bin, FAKE_KCHECK, { mode: 0o755 });
+        const axiomSet = A.schema(
+          S.Array(S.Literals(["propext", "Classical.choice", "Quot.sound"]))
+        );
+        const runFake = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) =>
+          Effect.promise(
+            () =>
+              new Promise<{
+                readonly status: number | null;
+                readonly signal: NodeJS.Signals | null;
+                readonly stdout: string;
+                readonly stderr: string;
+              }>((resolve, reject) => {
+                const child = spawn(bin, [...args], {
+                  env,
+                  stdio: ["ignore", "pipe", "pipe"],
+                });
+                let stdout = "";
+                let stderr = "";
+                child.stdout.setEncoding("utf8");
+                child.stderr.setEncoding("utf8");
+                child.stdout.on("data", (chunk: string) => {
+                  stdout += chunk;
+                });
+                child.stderr.on("data", (chunk: string) => {
+                  stderr += chunk;
+                });
+                child.on("error", reject);
+                child.on("close", (status, signal) => {
+                  resolve({ status, signal, stdout, stderr });
+                });
+              })
+          );
+        const drawnRuns: Array<{
+          readonly seed: number;
+          readonly term: (typeof TERMINATIONS)[number];
+          readonly shape: (typeof STDOUT_SHAPES)[number];
+          readonly noisy: boolean;
+          readonly forbidden: string;
+        }> = [];
+        let completed = 0;
+        const verdict = yield* checkTape({
+          seed: 0x6b_c4e3,
+          runs: 120,
+          gen: (t) => ({
+            seed: t.next(),
+            term: t.int(0, 1) === 0 ? "0" : (t.pick(TERMINATIONS) ?? "0"),
+            shape: t.pick(STDOUT_SHAPES) ?? "valid",
+            noisy: t.int(0, 3) === 0,
+            forbidden:
+              t.int(0, 4) === 0 ? (t.pick(FORBIDDEN_AXIOMS) ?? "sorryAx") : "",
+          }),
+          prop: (entry) =>
+            Effect.sync(() => {
+              drawnRuns.push(entry);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed");
+        yield* Effect.forEach(
+          drawnRuns,
+          ({ seed, term, shape, noisy, forbidden }) =>
+            Effect.gen(function* () {
+              const [drawn] = yield* A.sampleEffect(axiomSet, {
+                seed,
+                count: 1,
+              });
+              assert.isDefined(drawn);
+              const permitted = Arr.dedupe(drawn);
+              const ax =
+                forbidden === "" ? permitted : [...permitted, forbidden];
+              const art = validExport(`thm_${String(seed)}`);
+              const expPath = path.join(dir, "export.ndjson");
+              const args = IK.checkerArgs({
+                ch: kcheckChecker(bin),
+                dir,
+                index: 0,
+                exportPath: expPath,
+                threads: 4,
+              });
+              assert.deepStrictEqual(args, [
+                "--strict-axioms",
+                ...Arr.flatMap(PERMITTED_AXIOMS, (a) => ["--allow-axiom", a]),
+                expPath,
+              ]);
+              const stdout = {
+                valid: kcheckLine(3, ax.length),
+                "count-mismatch": kcheckLine(3, ax.length + 1),
+                "zero-decls": kcheckLine(0, ax.length),
+                "multi-line": `${kcheckLine(3, ax.length)}${kcheckLine(3, ax.length)}`,
+                malformed: `{"verdict":"accept","axioms":${String(ax.length)}}\n`,
+                empty: "",
+              }[shape];
+              const signal = Str.startsWith("SIG")(term) ? term : "";
+              const run = yield* runFake(args, {
+                KC_OUT: stdout,
+                KC_ERR: noisy ? "warning: slow path\n" : "",
+                KC_SIG: Str.slice(3)(signal),
+                KC_CODE: signal === "" ? term : "0",
+              });
+              const code =
+                run.status ??
+                128 +
+                  (signal === "SIGKILL"
+                    ? os.constants.signals.SIGKILL
+                    : os.constants.signals.SIGTERM);
+              assert.strictEqual(run.signal ?? "", signal);
+              const p = IK.parseOut({
+                kind: "proofseam-kcheck",
+                code,
+                raw: run.stdout,
+                stderr: run.stderr,
+                dig: art.expectedDigest,
+                axioms: ax,
+              });
+              const accepts =
+                code === 0 && !noisy && forbidden === "" && shape === "valid";
+              let expected: C.QuorumCheckerVerdict = "error";
+              if (accepts) expected = "accept";
+              else if (code === 1) expected = "reject";
+              assert.strictEqual(p.verdict, expected);
+              assert.strictEqual(p.digest, art.expectedDigest);
+              assert.deepStrictEqual(p.axioms, ax);
+              assert.strictEqual(
+                p.detail === "unexpected-axiom",
+                code === 3 || (code === 0 && !noisy && forbidden !== "")
+              );
+              const peer = {
+                kernelId: "nanoda-1",
+                verdict: "accept" as const,
+                digest: art.expectedDigest,
+                axioms: ax,
+              };
+              const outcome = Q.evaluateKernelQuorum({
+                artifact: art,
+                required: [
+                  REQUIRED[0],
+                  {
+                    kernelId: "kcheck-1",
+                    kernelFamily: "proofseam-kcheck",
+                    toolchain: "lean",
+                  },
+                ],
+                reports: [
+                  peer,
+                  {
+                    kernelId: "kcheck-1",
+                    verdict: p.verdict,
+                    digest: p.digest,
+                    axioms: [...p.axioms],
+                  },
+                ],
+              });
+              if (forbidden !== "") assert.strictEqual(outcome, "Rejected");
+              else if (accepts) assert.strictEqual(outcome, "Proven");
+              else if (code === 1) assert.strictEqual(outcome, "Disagreement");
+              else assert.strictEqual(outcome, "Inconclusive");
+              completed += 1;
+            }),
+          { concurrency: 8, discard: true }
+        );
+        fs.rmSync(dir, { recursive: true, force: true });
+        assert.strictEqual(completed, 120);
+      })
+  );
+
   it.effect(
     "enforces vacuity gate precedence, non-negation requirement, and tamper-evident digests",
     () =>
@@ -805,6 +592,218 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
         assert.strictEqual(verdict._tag, "Passed");
         assert.strictEqual(completed, 120);
         assert.strictEqual(pending.size, 0);
+      })
+  );
+  it.effect(
+    "requires one unanimous vote per independent kernel including proofseam-kcheck",
+    () =>
+      Effect.gen(function* () {
+        const required = [
+          ...REQUIRED,
+          {
+            kernelId: "kcheck-1",
+            kernelFamily: "proofseam-kcheck",
+            toolchain: "lean",
+          },
+        ];
+        const fault = A.schema(S.Literals(["reject", "timeout", "error"]));
+        let completed = 0;
+        const verdict = yield* checkTape({
+          seed: 0x61_05,
+          runs: 60,
+          gen: (t) => ({ seed: t.next(), index: t.int(0, 2) }),
+          prop: ({ seed, index }) =>
+            Effect.gen(function* () {
+              const [failure] = yield* A.sampleEffect(fault, {
+                seed,
+                count: 1,
+              });
+              assert.isDefined(failure);
+              const artifact = validExport(`thm_${String(seed)}`);
+              const reports = Arr.map(required, ({ kernelId }) => ({
+                kernelId,
+                verdict: "accept" as const,
+                digest: artifact.expectedDigest,
+                axioms: [],
+              }));
+              const evaluate = (
+                votes: ReadonlyArray<typeof Q.NanodaReport.Type>,
+                specs: ReadonlyArray<C.QuorumKernelSpec> = required
+              ) =>
+                Q.evaluateKernelQuorum({
+                  artifact,
+                  required: specs,
+                  reports: votes,
+                });
+              const duplicate = reports[index];
+              assert.isDefined(duplicate);
+              assert.strictEqual(evaluate(Arr.reverse(reports)), "Proven");
+              assert.strictEqual(
+                evaluate(
+                  Arr.map(reports, (r, i) =>
+                    i === index ? { ...r, verdict: failure } : r
+                  )
+                ),
+                failure === "reject" ? "Disagreement" : "Inconclusive"
+              );
+              assert.strictEqual(
+                evaluate([...reports, duplicate]),
+                "Inconclusive"
+              );
+              assert.strictEqual(
+                evaluate(
+                  Arr.map(reports, (r, i) =>
+                    i === (index + 1) % 3 ? duplicate : r
+                  )
+                ),
+                "Inconclusive"
+              );
+              assert.strictEqual(
+                evaluate(reports.slice(0, 1), required.slice(0, 1)),
+                "Inconclusive"
+              );
+              assert.strictEqual(
+                evaluate(
+                  reports,
+                  Arr.map(required, (r, i) =>
+                    i === 0 ? { ...r, kernelFamily: "proofseam-kcheck" } : r
+                  )
+                ),
+                "Inconclusive"
+              );
+              assert.strictEqual(
+                evaluate(
+                  reports,
+                  Arr.map(required, (r, i) =>
+                    i === 0 ? { ...r, kernelId: "kcheck-1" } : r
+                  )
+                ),
+                "Inconclusive"
+              );
+              completed += 1;
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(completed, 60);
+      })
+  );
+
+  it.effect(
+    "rejects forged exports, prohibited axioms, wildcard approvals, and quorum dissent",
+    () =>
+      Effect.gen(function* () {
+        let completed = 0;
+        const verdict = yield* checkTape({
+          seed: 0x01ea_2410,
+          runs: 120,
+          gen: (t) => {
+            const name = `thm_${String(t.int(1, 999))}`;
+            const badAxiom = t.pick(FORBIDDEN_AXIOMS) ?? "Lean.ofReduceBool";
+            const corruption = t.int(0, 6);
+            const verdictB =
+              t.pick(["reject", "timeout", "error"] as const) ?? "reject";
+            return { name, badAxiom, corruption, verdictB };
+          },
+          prop: ({ name, badAxiom, corruption, verdictB }) =>
+            Effect.sync(() => {
+              const art = validExport(name);
+              assert.isTrue(Q.validateLeanExportArtifact(art));
+              const okA = {
+                kernelId: "nanoda-1",
+                verdict: "accept" as const,
+                digest: art.expectedDigest,
+                axioms: ["propext"],
+              };
+              const okB = { ...okA, kernelId: "con-leche-1" };
+              assert.strictEqual(
+                Q.evaluateNanodaQuorum({
+                  artifact: art,
+                  required: REQUIRED,
+                  reports: [okA, okB],
+                }),
+                "Proven"
+              );
+              assert.strictEqual(
+                Q.evaluateNanodaQuorum({
+                  artifact: art,
+                  required: Arr.map(REQUIRED, (k) => ({
+                    ...k,
+                    kernelFamily: "same",
+                  })),
+                  reports: [okA, okB],
+                }),
+                "Inconclusive"
+              );
+              assert.strictEqual(
+                Q.evaluateNanodaQuorum({
+                  artifact: art,
+                  required: REQUIRED,
+                  reports: [okA, { ...okB, axioms: [badAxiom] }],
+                }),
+                "Rejected"
+              );
+              assert.strictEqual(
+                Q.evaluateNanodaQuorum({
+                  artifact: art,
+                  required: REQUIRED,
+                  reports: [okA, { ...okB, digest: h("forged-digest") }],
+                }),
+                "Rejected"
+              );
+              assert.strictEqual(
+                Q.evaluateNanodaQuorum({
+                  artifact: art,
+                  required: REQUIRED,
+                  reports: [okA, { ...okB, verdict: verdictB }],
+                }),
+                verdictB === "reject" ? "Disagreement" : "Inconclusive"
+              );
+              const forgedPayloads: ReadonlyArray<string> = [
+                Str.replace('"3.1.0"', '"9.9.9"')(art.payload),
+                Str.replace('"sort":0', '"sort":0,"extra":1')(art.payload),
+                `${art.payload}{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0}}\n`,
+                `${HDR}{"in":1,"str":{"pre":0,"str":"${badAxiom}"}}\n{"ie":0,"sort":0}\n{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0}}\n`,
+                Str.slice(0, -10)(art.payload),
+                Str.replace('"value":0', '"value":99')(art.payload),
+                `${HDR}{"in":1,"str":{"pre":0,"str":"propext"}}\n{"ie":0,"sort":0}\n{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0}}\n`,
+              ];
+              const forged = bind(forgedPayloads[corruption] ?? "bad");
+              assert.isFalse(Q.validateLeanExportArtifact(forged));
+              assert.strictEqual(
+                Q.evaluateNanodaQuorum({
+                  artifact: forged,
+                  required: REQUIRED,
+                  reports: [
+                    { ...okA, digest: forged.expectedDigest },
+                    { ...okB, digest: forged.expectedDigest },
+                  ],
+                }),
+                "Rejected"
+              );
+              assert.isFalse(
+                S.is(VA.VerdictAxiomApproval)({
+                  target: name,
+                  kind: "axiom",
+                  name: "sorryAx",
+                  approvedBy: "reviewer",
+                  reason: "bypass",
+                })
+              );
+              assert.isFalse(
+                S.is(VA.VerdictAxiomApproval)({
+                  target: `${name}*`,
+                  kind: "extern",
+                  name: "ext",
+                  approvedBy: "reviewer",
+                  reason: "wildcard",
+                })
+              );
+              assert.isTrue(VA.isForbiddenKernelAxiom(`${name}._native.run`));
+              completed += 1;
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(completed, 120);
       })
   );
 });

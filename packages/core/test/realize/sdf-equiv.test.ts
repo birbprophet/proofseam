@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -219,6 +220,36 @@ const ensureSdfBin = (): string => {
   return cachedSdfBin;
 };
 
+const ensureSdfOleanDir = (env: NodeJS.ProcessEnv): string => {
+  const sdfLeanPath = join(LEAN_DIR, "proofseam", "sdf.lean");
+  const toolchain = env["ELAN_TOOLCHAIN"] ?? "";
+  const key = createHash("sha256")
+    .update(toolchain)
+    .update("\0")
+    .update(fs.readFileSync(sdfLeanPath))
+    .digest("hex");
+  const dir = join(tmpdir(), `proofseam-sdf-olean-${key}`);
+  const oleanFile = join(dir, "proofseam", "sdf.olean");
+  if (fs.existsSync(oleanFile)) return dir;
+  const stage = `${dir}.${String(process.pid)}.${String(Date.now())}`;
+  const stageOlean = join(stage, "proofseam", "sdf.olean");
+  fs.mkdirSync(join(stage, "proofseam"), { recursive: true });
+  try {
+    runCmd("lean", ["-o", stageOlean, sdfLeanPath], { cwd: LEAN_DIR, env });
+    try {
+      fs.renameSync(stage, dir);
+    } catch {
+      if (!fs.existsSync(oleanFile))
+        throw new Error("failed to publish sdf.olean");
+      fs.rmSync(stage, { recursive: true, force: true });
+    }
+  } catch (err) {
+    fs.rmSync(stage, { recursive: true, force: true });
+    throw err;
+  }
+  return dir;
+};
+
 describe("SDF Rust-Lean mechanical differential MBT", () => {
   beforeAll(() => {
     cachedSdfBin = undefined;
@@ -237,25 +268,26 @@ describe("SDF Rust-Lean mechanical differential MBT", () => {
       )
     );
     const env = leanEnv();
-    const oleanPath = join(
-      LEAN_DIR,
-      ".lake",
-      "build",
-      "lib",
-      "lean",
-      "proofseam",
-      "sdf.olean"
-    );
-    if (
-      process.env["PROOFSEAM_LEAN_PREBUILT"] !== "1" ||
-      !fs.existsSync(oleanPath)
-    )
-      runCmd("lake", ["build", "proofseam.sdf"], { cwd: LEAN_DIR, env });
+    const prebuiltDir = join(LEAN_DIR, ".lake", "build", "lib", "lean");
+    const prebuiltOlean = join(prebuiltDir, "proofseam", "sdf.olean");
+    const leanPathDir =
+      process.env["PROOFSEAM_LEAN_PREBUILT"] === "1" &&
+      fs.existsSync(prebuiltOlean)
+        ? prebuiltDir
+        : ensureSdfOleanDir(env);
+    const existingLeanPath = env["LEAN_PATH"];
+    const leanRunEnv: NodeJS.ProcessEnv = {
+      ...env,
+      LEAN_PATH:
+        existingLeanPath !== undefined && existingLeanPath !== ""
+          ? `${leanPathDir}${delimiter}${existingLeanPath}`
+          : leanPathDir,
+    };
     const leanOut = Str.split("\n")(
       Str.trim(
-        runCmd("lake", ["env", "lean", "--stdin"], {
+        runCmd("lean", ["--stdin"], {
           cwd: LEAN_DIR,
-          env,
+          env: leanRunEnv,
           input: leanEval(vectors),
         })
       )

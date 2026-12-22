@@ -138,7 +138,7 @@ const runCall = Effect.fnUntraced(function* (
     ).pipe(
       Effect.repeat({
         until: (started) => started,
-        schedule: Schedule.spaced(5),
+        schedule: Schedule.spaced(1),
       })
     );
     yield* Fiber.interrupt(fiber);
