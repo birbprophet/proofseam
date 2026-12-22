@@ -46,6 +46,7 @@ fn rank(hint: ReducibilityHint) -> u64 {
 impl Core {
     pub(super) fn begin(&mut self) {
         self.steps = 0;
+        self.ceiling = self.limits.max_steps;
         self.depth = 0;
         self.fresh_level = 0;
         self.levels.refuel(self.limits.max_steps);

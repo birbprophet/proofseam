@@ -101,6 +101,7 @@ reasons! {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Fail {
     Steps,
+    Budget,
     Depth,
     Nodes,
     NatSize,
@@ -389,6 +390,7 @@ pub struct Core {
     limits: Limits,
     v320: bool,
     steps: u64,
+    ceiling: u64,
     depth: u32,
     placeholder: TermId,
     fresh_level: u32,
@@ -425,6 +427,7 @@ impl Core {
             limits,
             v320: false,
             steps: 0,
+            ceiling: limits.max_steps,
             depth: 0,
             placeholder,
             fresh_level: 0,
@@ -509,19 +512,35 @@ impl Core {
 
     #[inline]
     const fn tick(&mut self) -> Res<()> {
-        self.steps = self.steps.wrapping_add(1);
-        if self.steps > self.limits.max_steps {
-            return Err(Fail::Steps);
-        }
-        Ok(())
+        self.spend(1)
     }
 
+    #[inline]
     const fn spend(&mut self, cost: u64) -> Res<()> {
         self.steps = self.steps.saturating_add(cost);
-        if self.steps > self.limits.max_steps {
-            return Err(Fail::Steps);
+        if self.steps <= self.ceiling {
+            return Ok(());
         }
-        Ok(())
+        Err(if self.steps > self.limits.max_steps {
+            Fail::Steps
+        } else {
+            Fail::Budget
+        })
+    }
+
+    fn attempt<T>(&mut self, budget: u64, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<Option<T>> {
+        let (outer, depth, len) = (self.ceiling, self.depth, self.stack.len());
+        self.ceiling = outer.min(self.steps.saturating_add(budget));
+        let result = f(self);
+        self.ceiling = outer;
+        match result {
+            Err(Fail::Budget) if self.steps <= outer => {
+                self.depth = depth;
+                self.stack.truncate(len);
+                Ok(None)
+            }
+            other => other.map(Some),
+        }
     }
 
     #[inline]

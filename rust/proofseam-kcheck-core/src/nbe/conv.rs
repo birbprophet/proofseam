@@ -17,6 +17,8 @@ struct Look {
     proof: Proof,
 }
 
+const ALIGN_BUDGET: u64 = 4096;
+
 const NAMELESS: NameId = NameId(u32::MAX);
 
 enum Step {
@@ -279,10 +281,27 @@ impl Core {
             && matches!(self.node(at.term), Node::Const { name, .. } if self.is(name, word))
     }
 
+    fn aligned(&mut self, a: Clos, b: Clos) -> Res<bool> {
+        let (left, right) = (self.look(a)?, self.look(b)?);
+        if left.name == NAMELESS || left.name != right.name || a == left.head || b == right.head {
+            return Ok(false);
+        }
+        let first = self.list_at(left.levels, left.head.env)?;
+        let second = self.list_at(right.levels, right.head.env)?;
+        if !self.lists_equal(first, second)? {
+            return Ok(false);
+        }
+        let result = self.attempt(ALIGN_BUDGET, |core| core.spines(a, b, left.name))?;
+        Ok(result.unwrap_or(false))
+    }
+
     fn compare(&mut self, a: Clos, b: Clos) -> Res<bool> {
         self.tick()?;
         if let Some(result) = self.decide(a, b)? {
             return Ok(result);
+        }
+        if self.aligned(a, b)? {
+            return Ok(true);
         }
         for (value, goal) in [(a, b), (b, a)] {
             if self.is_word(goal, Word::True) && self.ground(value)? {

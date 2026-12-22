@@ -21,7 +21,7 @@ pub struct Checker {
 fn describe(names: &NameTable, fail: Fail) -> KernelError {
     let text = |name| String::from(names.get(name).unwrap_or_default());
     match fail {
-        Fail::Steps => KernelError::StepLimitExceeded,
+        Fail::Steps | Fail::Budget => KernelError::StepLimitExceeded,
         Fail::Depth => KernelError::DepthLimitExceeded,
         Fail::Nodes => KernelError::ArenaExhausted,
         Fail::NatSize => KernelError::NatLimitExceeded,
