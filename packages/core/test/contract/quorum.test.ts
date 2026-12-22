@@ -163,29 +163,43 @@ describe("KernelQuorum MBT oracle", () => {
       })
   );
 
-  it("settles every possible election between two kernels", () => {
-    for (const [a, b] of Arr.cartesian(ballots, ballots)) {
-      const votes = [
-        ...Arr.map(a, (verdict) => ({ kernelId: "a", verdict })),
-        ...Arr.map(b, (verdict) => ({ kernelId: "b", verdict })),
-      ];
-      for (const [required, seen] of [
-        [[], []],
-        [["a"], [a]],
-        [
-          ["a", "b"],
-          [a, b],
-        ],
-      ] as const) {
-        const cast = new Set(Arr.flatten<ReadonlyArray<typeof a>>(seen));
-        const unanimous =
-          seen.length > 0 &&
-          Arr.every(seen, (s) => Arr.join(s, ",") === "accept");
-        let want = unanimous ? "proven" : "inconclusive";
-        if (cast.has("reject"))
-          want = cast.has("accept") ? "disagreement" : "rejected";
-        assert.strictEqual(C.evalQuorum(required, votes), want);
-      }
-    }
-  });
+  it.effect("settles every possible election between two kernels", () =>
+    Effect.gen(function* () {
+      const pending = new Set(
+        Arr.flatMap(ballots, (a) =>
+          Arr.flatMap(ballots, (b) => [
+            { a, b, required: [] },
+            { a, b, required: ["a"] },
+            { a, b, required: ["a", "b"] },
+          ])
+        )
+      );
+      const verdict = yield* checkTape({
+        seed: 0x9001_e1ec,
+        runs: pending.size,
+        gen: (t) => t.pick([...pending]),
+        prop: (election) =>
+          Effect.sync(() => {
+            assert.isDefined(election);
+            const { a, b, required } = election;
+            const votes = [
+              ...Arr.map(a, (verdict) => ({ kernelId: "a", verdict })),
+              ...Arr.map(b, (verdict) => ({ kernelId: "b", verdict })),
+            ];
+            const seen = Arr.take([a, b], required.length);
+            const cast = new Set(Arr.flatten(seen));
+            const unanimous =
+              seen.length > 0 &&
+              Arr.every(seen, (s) => Arr.join(s, ",") === "accept");
+            let want = unanimous ? "proven" : "inconclusive";
+            if (cast.has("reject"))
+              want = cast.has("accept") ? "disagreement" : "rejected";
+            assert.strictEqual(C.evalQuorum(required, votes), want);
+            pending.delete(election);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(pending.size, 0);
+    })
+  );
 });
