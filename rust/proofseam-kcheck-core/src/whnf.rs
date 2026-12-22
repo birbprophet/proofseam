@@ -5,7 +5,7 @@ use crate::env::{Declaration, InductiveFlags, QuotKind, RecursorRule};
 use crate::expr::{ConstArgsId, Expr, ExprId, LitId, Literal};
 use crate::level::NameId;
 use crate::limits::MAX_NAT_BITS;
-use crate::nat::{Nat, NatOp, product_cost};
+use crate::nat::{Nat, NatOp};
 use crate::subst::{LocalDecl, instantiate_rev};
 
 impl TypeChecker<'_> {
@@ -616,7 +616,7 @@ impl TypeChecker<'_> {
         let Some(b) = self.eval_nat(*rhs)? else {
             return Ok(None);
         };
-        self.spend_limbs(op.cost(&a, &b))?;
+        self.spend_op(op, &a, &b)?;
         match op {
             NatOp::Add => self.mk_nat_lit(a.add(&b)),
             NatOp::Sub => self.mk_nat_lit(a.sub(&b)),
@@ -661,14 +661,22 @@ impl TypeChecker<'_> {
         }
         let mut value = Nat::ONE;
         for bit in (0..usize::BITS.saturating_sub(count.leading_zeros())).rev() {
-            self.spend_limbs(product_cost(&value, &value))?;
+            self.spend_op(NatOp::Mul, &value, &value)?;
             value = value.mul(&value);
             if count.wrapping_shr(bit) & 1 == 1 {
-                self.spend_limbs(product_cost(&value, a))?;
+                self.spend_op(NatOp::Mul, &value, a)?;
                 value = value.mul(a);
             }
         }
         Ok(Some(value))
+    }
+
+    fn spend_op(&mut self, op: NatOp, lhs: &Nat, rhs: &Nat) -> Result<(), KernelError> {
+        let limbs = |nat: &Nat| u64::try_from(nat.as_limbs().len()).ok();
+        let cost = limbs(lhs)
+            .zip(limbs(rhs))
+            .and_then(|(lhs, rhs)| op.cost(lhs, rhs));
+        self.spend(cost.ok_or(KernelError::StepLimitExceeded)?)
     }
 
     fn spend_limbs(&mut self, limbs: usize) -> Result<(), KernelError> {
