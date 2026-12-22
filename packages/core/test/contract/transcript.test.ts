@@ -51,22 +51,26 @@ describe("WitnessTranscript MBT oracle", () => {
               mk("human-acknowledged", "unverified"),
               mk("untrusted-ai", "proven"),
             ];
-            const drawn = Arr.makeBy(t.int(1, 4), () =>
-              mk(
-                t.pick(C.TranscriptEventSource.literals) ?? "untrusted-ai",
-                t.pick(C.TranscriptClaimStatus.literals) ?? "proven",
-                t.pick([claim, claim, "foreign"])
-              )
-            );
-            const singles = Arr.flatMap(
-              C.TranscriptEventSource.literals,
-              (source) =>
-                Arr.flatMap(C.TranscriptClaimStatus.literals, (status) => [
-                  [mk(source, status)],
-                  [mk(source, status, "foreign")],
-                ])
-            );
-            const samples = [[], ...singles, events, [...events, ...drawn]];
+            const samples = (): ReadonlyArray<
+              ReadonlyArray<C.TranscriptEvent>
+            > => {
+              const drawn = Arr.makeBy(t.int(1, 4), () =>
+                mk(
+                  t.pick(C.TranscriptEventSource.literals) ?? "untrusted-ai",
+                  t.pick(C.TranscriptClaimStatus.literals) ?? "proven",
+                  t.pick([claim, claim, "foreign"])
+                )
+              );
+              const singles = Arr.flatMap(
+                C.TranscriptEventSource.literals,
+                (source) =>
+                  Arr.flatMap(C.TranscriptClaimStatus.literals, (status) => [
+                    [mk(source, status)],
+                    [mk(source, status, "foreign")],
+                  ])
+              );
+              return [[], ...singles, events, [...events, ...drawn]];
+            };
             return { claim, events, mk, samples };
           },
           prop: ({ claim, events, mk, samples }) =>
@@ -151,7 +155,7 @@ describe("WitnessTranscript MBT oracle", () => {
               const seal = (es: ReadonlyArray<C.TranscriptEvent>) =>
                 C.sealWitnessTranscript({ claimHash: claim, events: es });
               const noise = mk("untrusted-ai", "proven");
-              for (const sample of samples) {
+              for (const sample of samples()) {
                 const v = C.verifyWitnessTranscript(seal(sample));
                 const of = (source: C.TranscriptEventSource) =>
                   Arr.filter(sample, (e) => e.source === source);
