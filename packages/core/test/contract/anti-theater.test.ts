@@ -6,6 +6,11 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
+const refused = (receipt: C.AntiTheaterReceipt, check: string) => {
+  const v = C.acceptAntiTheaterReceipt(receipt);
+  assert.isTrue(!v.accepted && Arr.some(v.refusals, (r) => r.check === check));
+};
+
 type R = C.AntiTheaterReceipt;
 type Check = C.AntiTheaterVerdict["refusals"][number]["check"];
 const all = (p: Partial<R>) => (r: R) => ({ ...r, ...p });
@@ -48,14 +53,19 @@ describe("AntiTheaterReceipt MBT oracle", () => {
     "enforces every anti-theater refusal gate under fault injection",
     () =>
       Effect.gen(function* () {
+        let completed = 0;
         const verdict = yield* checkTape({
           seed: 0x51a7_c0de,
-          runs: 60,
+          runs: 120,
           gen: (t) => {
             const id = t.int(1, 50);
             const total = t.int(10, 200);
             const minPct = t.int(50, 95);
             const killed = Math.ceil((total * minPct) / 100);
+            const badKilled = Math.max(
+              0,
+              Math.floor((total * minPct) / 100) - 1
+            );
             const hash = `h-${String(t.int(1, 999))}`;
             const surface = {
               productionEntries: [0],
@@ -76,11 +86,10 @@ describe("AntiTheaterReceipt MBT oracle", () => {
               ledger: {
                 entries: [
                   { id, active: true },
-                  { id: id + 1, active: true },
-                  { id: id + 2, active: false },
+                  { id: id + 1, active: false },
                 ],
                 differentialWitnesses: [id],
-                humanSignOffs: [id + 1],
+                humanSignOffs: [],
               },
               source: "kernel",
               replayDigest: `replay-${String(id)}`,
@@ -88,21 +97,41 @@ describe("AntiTheaterReceipt MBT oracle", () => {
               headHash: hash,
             };
             const faults = Arr.filter(FAULTS, () => t.int(0, 5) === 0);
-            return { base, faults };
+            return {
+              base,
+              surface,
+              badKilled,
+              missingWitness: id + 99,
+              faults,
+            };
           },
-          prop: ({ base, faults }) =>
+          prop: ({ base, surface, badKilled, missingWitness, faults }) =>
             Effect.sync(() => {
-              const cases = [[], ...Arr.map(FAULTS, (f) => [f]), faults];
-              for (const chosen of cases) {
-                const v = C.acceptAntiTheaterReceipt(
-                  Arr.reduce(chosen, base, (r, [, fault]) => fault(r))
-                );
-                assert.deepStrictEqual(
-                  Arr.map(v.refusals, (r) => r.check),
-                  Arr.dedupe(Arr.map(chosen, ([check]) => check))
-                );
-                assert.strictEqual(v.accepted, chosen.length === 0);
-              }
+              const clean = C.acceptAntiTheaterReceipt(base);
+              assert.isTrue(clean.accepted && clean.refusals.length === 0);
+              refused({ ...base, witness: null }, "non-vacuity");
+              refused({ ...base, witness: missingWitness }, "non-vacuity");
+              refused({ ...base, kind: "groundRfl" }, "universal-statement");
+              refused(
+                { ...base, surface: { ...surface, flows: [], liveSinks: [4] } },
+                "callgraph-binding"
+              );
+              refused(
+                { ...base, ratio: { ...base.ratio, mutantsKilled: badKilled } },
+                "mutant-floor"
+              );
+              refused(
+                {
+                  ...base,
+                  ledger: { ...base.ledger, differentialWitnesses: [] },
+                },
+                "assumptions-closed"
+              );
+              refused({ ...base, source: "static" }, "kernel-replay");
+              refused(
+                { ...base, headHash: `${base.baseHash}-drift` },
+                "digest-integrity"
+              );
               assert.isTrue(
                 S.is(C.AntiTheaterReceipt)(base) &&
                   Result.isFailure(
@@ -117,9 +146,55 @@ describe("AntiTheaterReceipt MBT oracle", () => {
                     refusals: [{ check: "kernel-replay", reason: "no" }],
                   })
               );
+              const [id, next] = base.premise;
+              assert.isDefined(id);
+              assert.isDefined(next);
+              const active = Arr.map([id, next], (n) => ({
+                id: n,
+                active: true,
+              }));
+              const ledgers = [
+                {
+                  entries: active,
+                  differentialWitnesses: [id],
+                  humanSignOffs: [next],
+                },
+                {
+                  entries: active,
+                  differentialWitnesses: [],
+                  humanSignOffs: [id, next],
+                },
+                {
+                  entries: active,
+                  differentialWitnesses: [id, next],
+                  humanSignOffs: [],
+                },
+                { entries: [], differentialWitnesses: [], humanSignOffs: [] },
+              ];
+              for (const ledger of ledgers)
+                assert.isTrue(
+                  C.acceptAntiTheaterReceipt({ ...base, ledger }).accepted
+                );
+              const linked = part("ledger", ledgers[0] ?? {})(base);
+              for (const chosen of [
+                [],
+                ...Arr.map(FAULTS, (x) => [x]),
+                faults,
+              ]) {
+                const v = C.acceptAntiTheaterReceipt(
+                  Arr.reduce(chosen, linked, (r, [, fault]) => fault(r))
+                );
+                assert.deepStrictEqual(
+                  Arr.map(v.refusals, (r) => r.check),
+                  Arr.dedupe(Arr.map(chosen, ([check]) => check))
+                );
+                assert.strictEqual(v.accepted, chosen.length === 0);
+              }
+              completed += 1;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(completed, 120);
       })
   );
 });

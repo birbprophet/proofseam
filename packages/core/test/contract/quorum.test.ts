@@ -7,6 +7,11 @@ import * as S from "effect/Schema";
 
 const h = C.sha256Digest;
 
+const refused = (q: C.KernelQuorumInput, check: string) => {
+  const v = C.evaluateKernelQuorum(q);
+  assert.isTrue(!v.accepted && Arr.some(v.refusals, (r) => r.check === check));
+};
+
 type Q = C.KernelQuorumInput;
 const layer =
   (p: Partial<Q["layers"]>) =>
@@ -59,25 +64,23 @@ const FAULTS: ReadonlyArray<readonly [string, (q: Q) => Q]> = [
   ["toolchain-pin", vote({ toolchain: "other" })],
 ];
 
-const ballots = Arr.reduce(
-  C.QuorumCheckerVerdict.literals,
-  [[]] as ReadonlyArray<ReadonlyArray<C.QuorumCheckerVerdict>>,
-  (sets, v) => Arr.flatMap(sets, (s) => [s, [...s, v]])
-);
-
 describe("KernelQuorum MBT oracle", () => {
   it.effect(
     "enforces independent-family quorum, dissent, timeout, and pin invariants",
     () =>
       Effect.gen(function* () {
+        let completed = 0;
         const verdict = yield* checkTape({
           seed: 0x9001_beef,
-          runs: 60,
+          runs: 120,
           gen: (t) => {
             const tag = String(t.int(1, 500));
             const floor = t.int(50, 95);
+            const goodScore = t.int(floor, 100);
+            const badScore = t.int(0, floor - 1);
             const tc = `tc-${tag}`;
             const specHash = h(`spec-${tag}`);
+            const otherHash = h(`other-${tag}`);
             const kA = `kA-${tag}`;
             const kB = `kB-${tag}`;
             const fA = `fA-${tag}`;
@@ -85,7 +88,7 @@ describe("KernelQuorum MBT oracle", () => {
             const layers = {
               primary: "passed" as const,
               vacuity: "passed" as const,
-              mutantScore: floor,
+              mutantScore: goodScore,
               mutantFloor: floor,
             };
             const policy = {
@@ -114,29 +117,101 @@ describe("KernelQuorum MBT oracle", () => {
                 layers,
                 attestations: [attA, attB],
               } satisfies C.KernelQuorumInput,
+              kA,
+              kB,
+              fA,
+              tc,
+              badScore,
+              otherHash,
+              attA,
+              attB,
               faults: Arr.filter(FAULTS, () => t.int(0, 5) === 0),
               above: t.int(floor + 1, 100),
             };
           },
-          prop: ({ base, faults, above }) =>
+          prop: ({
+            base,
+            kA,
+            kB,
+            fA,
+            tc,
+            badScore,
+            otherHash,
+            attA,
+            attB,
+            faults,
+            above,
+          }) =>
             Effect.sync(() => {
-              const higher = layer({ mutantScore: above })(base);
-              for (const start of [base, higher])
-                for (const chosen of [
-                  [],
-                  ...Arr.map(FAULTS, (f) => [f]),
-                  faults,
-                ]) {
-                  const v = C.evaluateKernelQuorum(
-                    Arr.reduce(chosen, start, (q, [, f]) => f(q))
-                  );
-                  assert.sameMembers(
-                    Arr.map(v.refusals, (r) => r.check),
-                    Arr.dedupe(Arr.map(chosen, ([check]) => check))
-                  );
-                  assert.strictEqual(v.accepted, chosen.length === 0);
-                  assert.strictEqual(v.verdict === "proven", v.accepted);
-                }
+              const clean = C.evaluateKernelQuorum(base);
+              assert.isTrue(clean.accepted && clean.verdict === "proven");
+              refused(
+                { ...base, layers: { ...base.layers, mutantScore: badScore } },
+                "mutant-floor"
+              );
+              refused(
+                {
+                  ...base,
+                  policy: {
+                    allowedKernels: [
+                      { kernelId: kA, kernelFamily: fA, toolchain: tc },
+                      { kernelId: kB, kernelFamily: fA, toolchain: tc },
+                    ],
+                    minDistinctKernels: 2,
+                  },
+                },
+                "independent-kernels"
+              );
+              refused(
+                {
+                  ...base,
+                  attestations: [{ ...attA, specHash: otherHash }, attB],
+                },
+                "spec-binding"
+              );
+              refused(
+                {
+                  ...base,
+                  attestations: [{ ...attA, toolchain: `${tc}-alt` }, attB],
+                },
+                "toolchain-pin"
+              );
+              assert.strictEqual(
+                C.evalQuorum(
+                  [kA, kB],
+                  [
+                    { kernelId: kA, verdict: "reject" },
+                    { kernelId: kB, verdict: "accept" },
+                  ]
+                ),
+                "disagreement"
+              );
+              assert.strictEqual(
+                C.evalQuorum([kA, kB], [{ kernelId: kA, verdict: "reject" }]),
+                "rejected"
+              );
+              assert.strictEqual(
+                C.evalQuorum(
+                  [kA, kB],
+                  [
+                    { kernelId: kA, verdict: "accept" },
+                    { kernelId: kA, verdict: "timeout" },
+                    { kernelId: kB, verdict: "accept" },
+                  ]
+                ),
+                "inconclusive"
+              );
+              assert.strictEqual(
+                C.evalQuorum(
+                  [kA, kB],
+                  [
+                    { kernelId: kA, verdict: "accept" },
+                    { kernelId: kB, verdict: "accept" },
+                  ]
+                ),
+                "proven"
+              );
+              assert.notStrictEqual(C.evalQuorum([], []), "proven");
               assert.isTrue(
                 C.decodeKernelQuorumInput(base)._tag === "Success" &&
                   C.decodeKernelQuorumInput({ ...base, extra: 1 })._tag ===
@@ -157,48 +232,100 @@ describe("KernelQuorum MBT oracle", () => {
                     refusals: [{ check: "primary-layer", reason: "no" }],
                   })
               );
+              const { mutantFloor } = base.layers;
+              const starts = [
+                base,
+                layer({ mutantScore: mutantFloor })(base),
+                layer({ mutantScore: above })(base),
+              ];
+              for (const start of starts)
+                for (const chosen of [
+                  [],
+                  ...Arr.map(FAULTS, (x) => [x]),
+                  faults,
+                ]) {
+                  const v = C.evaluateKernelQuorum(
+                    Arr.reduce(chosen, start, (q, [, fault]) => fault(q))
+                  );
+                  assert.sameMembers(
+                    Arr.map(v.refusals, (r) => r.check),
+                    Arr.dedupe(Arr.map(chosen, ([check]) => check))
+                  );
+                  assert.strictEqual(v.accepted, chosen.length === 0);
+                  assert.strictEqual(v.verdict === "proven", v.accepted);
+                }
+              completed += 1;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(completed, 120);
       })
   );
 
-  it.effect("settles every possible election between two kernels", () =>
+  it.effect("settles every short election between two kernels", () =>
     Effect.gen(function* () {
+      const votes = Arr.flatMap(["a", "b"], (kernelId) =>
+        Arr.map(C.QuorumCheckerVerdict.literals, (verdict) => ({
+          kernelId,
+          verdict,
+        }))
+      );
+      type Votes = ReadonlyArray<(typeof votes)[number]>;
+      const extend = (all: ReadonlyArray<Votes>) =>
+        Arr.flatMap(all, (cast) => Arr.map(votes, (v) => [...cast, v]));
+      const none: ReadonlyArray<Votes> = [[]];
+      const [one, two] = [extend(none), extend(extend(none))];
       const pending = new Set(
-        Arr.flatMap(ballots, (a) =>
-          Arr.flatMap(ballots, (b) => [
-            { a, b, required: [] },
-            { a, b, required: ["a"] },
-            { a, b, required: ["a", "b"] },
-          ])
+        Arr.flatMap([...none, ...one, ...two, ...extend(two)], (cast) =>
+          Arr.map([[], ["a"], ["b"], ["a", "b"], ["b", "a"]], (required) => ({
+            cast,
+            required,
+          }))
         )
       );
+      let completed = 0;
       const verdict = yield* checkTape({
         seed: 0x9001_e1ec,
         runs: pending.size,
-        gen: (t) => t.pick([...pending]),
-        prop: (election) =>
+        gen: (t) => {
+          const election = t.pick([...pending]);
+          const longer = Arr.makeBy(t.int(4, 9), () => t.pick(votes));
+          return {
+            election,
+            longer: Arr.filter(longer, (v) => v !== undefined),
+          };
+        },
+        prop: ({ election, longer }) =>
           Effect.sync(() => {
             assert.isDefined(election);
-            const { a, b, required } = election;
-            const votes = [
-              ...Arr.map(a, (verdict) => ({ kernelId: "a", verdict })),
-              ...Arr.map(b, (verdict) => ({ kernelId: "b", verdict })),
-            ];
-            const seen = Arr.take([a, b], required.length);
-            const cast = new Set(Arr.flatten(seen));
-            const unanimous =
-              seen.length > 0 &&
-              Arr.every(seen, (s) => Arr.join(s, ",") === "accept");
-            let want = unanimous ? "proven" : "inconclusive";
-            if (cast.has("reject"))
-              want = cast.has("accept") ? "disagreement" : "rejected";
-            assert.strictEqual(C.evalQuorum(required, votes), want);
+            const { cast, required } = election;
+            for (const all of [cast, longer]) {
+              const seen = Arr.map(
+                required,
+                (k) =>
+                  new Set(
+                    Arr.map(
+                      Arr.filter(all, (v) => v.kernelId === k),
+                      (v) => v.verdict
+                    )
+                  )
+              );
+              const has = (v: C.QuorumCheckerVerdict) =>
+                Arr.some(seen, (s) => s.has(v));
+              const unanimous =
+                seen.length > 0 &&
+                Arr.every(seen, (s) => s.size === 1 && s.has("accept"));
+              let want = unanimous ? "proven" : "inconclusive";
+              if (has("reject"))
+                want = has("accept") ? "disagreement" : "rejected";
+              assert.strictEqual(C.evalQuorum(required, all), want);
+            }
             pending.delete(election);
+            completed += 1;
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(completed, 2925);
       assert.strictEqual(pending.size, 0);
     })
   );
