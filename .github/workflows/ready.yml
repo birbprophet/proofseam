@@ -93,7 +93,6 @@ jobs:
                 if (e.breaks !== undefined) { if (!Array.isArray(e.breaks)) throw 0; for (const b of e.breaks) { if (!obj(b)) throw 0; keys(b, ["file", "find", "replace"]); put(b.file, t); } }
               } } return t; };
           const under = (f, p) => f === p || f.startsWith(`${p}/`), below = (f, p) => f.startsWith(`${p}/`);
-          const kcheckTrigger = (f) => under(f, "lean") || f.startsWith("rust/proofseam-kcheck");
           const select = (files, tr) => { if (files.length === 0) return ALL; const s = new Set(), add = (...x) => x.forEach((i) => s.add(i));
             for (const f of files) { if (unsafe(f) || FAIL.has(f) || /^tsconfig[^/]*\.json$/u.test(f) || under(f, ".semguard") || under(f, "packages/core/src/contract")) return ALL;
               const l = f.toLowerCase(); if (tr.has(f) || l.endsWith(".spock") || l.endsWith(".spec.json")) add("formal"); if (STATIC.has(f)) continue;
@@ -104,16 +103,17 @@ jobs:
               else if (below(f, "packages/core/src/verifier")) add("core-mbt", "packages"); else if (below(f, "packages/core/test/verifier")) add("core-mbt"); else if (under(f, "formal") || f === "specs.json") add("formal"); else if (under(f, "lean")) add("lean", "packages", "core-mbt");
               else if (under(f, "rust") || f === "rust-toolchain.toml" || f === "deny.toml") {
                 add("rust"); if (under(f, "rust/proofseam-kcheck") || under(f, "rust/proofseam-kcheck-core") || under(f, "rust/proofseam-core/src")) add("core-mbt");
+                if (f.startsWith("rust/proofseam-kcheck")) add("lean");
                 if (under(f, "rust/proofseam-core") || f === "rust/Cargo.toml" || f === "rust/Cargo.lock" || f === "rust-toolchain.toml") add("packages", "lean");
               } else return ALL; } return ALL.filter((id) => s.has(id));
           };
           const event = process.env.EVENT_NAME ?? "", base = process.env.BASE ?? "", target = process.env.TARGET_SHARD ?? ""; if (!ALL.includes(target)) throw 0; const canDiff = (event === "pull_request" || event === "push") && /^[0-9a-f]{40,64}$/iu.test(base) && !/^0+$/u.test(base);
           const git = (args, trim = true) => { const out = execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); return trim ? out.trim() : out; };
-          let ids = ALL, kcheck = true; if (canDiff) try {
+          let ids = ALL; if (canDiff) try {
             const mb = git(["merge-base", base, "HEAD"]); const sidecars = git(["ls-tree", "-r", "-z", "--name-only", "HEAD"], false).split("\0").some((f) => f.toLowerCase().endsWith(".spec.json"));
-            if (mb.length > 0 && (event !== "push" || mb.toLowerCase() === base.toLowerCase()) && !sidecars) { const files = git(["diff", "--name-only", "--no-renames", "-z", mb, "HEAD"], false).split("\0").filter((f) => f.length > 0); ids = select(files, triggers()); kcheck = files.length === 0 || ids.length === ALL.length || files.some(kcheckTrigger); }
-          } catch { ids = ALL; kcheck = true; }
-          const selected = ids.includes(target), payload = `selected=${selected ? "true" : "false"}\nkcheck=${selected && kcheck ? "true" : "false"}\n`, out = process.env.GITHUB_OUTPUT;
+            if (mb.length > 0 && (event !== "push" || mb.toLowerCase() === base.toLowerCase()) && !sidecars) ids = select(git(["diff", "--name-only", "--no-renames", "-z", mb, "HEAD"], false).split("\0").filter((f) => f.length > 0), triggers());
+          } catch { ids = ALL; }
+          const payload = `selected=${ids.includes(target) ? "true" : "false"}\n`, out = process.env.GITHUB_OUTPUT;
           if (out) appendFileSync(out, payload, "utf8"); else process.stdout.write(payload);
           EOF
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
@@ -158,24 +158,8 @@ jobs:
           restore-keys: |
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
-      - name: Restore Cargo cache for kcheck self-check
-        if: steps.select.outputs.selected == 'true' && steps.select.outputs.kcheck == 'true' && matrix.shard.id == 'lean'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.cache/proofseam/mold
-            ~/.cargo/bin/cargo-deny
-            ~/.cargo/bin/cargo-machete
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            rust/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}
-          restore-keys: |
-            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}-
-            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Install pinned Lean and minimal Rust toolchains
-        if: steps.select.outputs.selected == 'true' && (matrix.shard.lean == true || matrix.shard.id == 'formal' || matrix.shard.id == 'core-mbt' || (matrix.shard.id == 'rust' && steps.select.outputs.kcheck == 'true'))
+        if: steps.select.outputs.selected == 'true' && (matrix.shard.lean == true || matrix.shard.id == 'formal' || matrix.shard.id == 'core-mbt')
         env:
           NEEDS_RUST: ${{ matrix.shard.id == 'lean' || matrix.shard.id == 'formal' }}
         run: |
@@ -307,15 +291,17 @@ jobs:
           set -euo pipefail
           vp run lean:check
           vp test run --project integration-sdf --reporter=default --reporter=github-actions
+      - name: Self-check Lean library with proofseam-kcheck
+        if: steps.select.outputs.selected == 'true' && matrix.shard.id == 'lean'
+        env:
+          PROOFSEAM_LEAN_PREBUILT: "1"
+        run: bun run packages/core/scripts/kcheck-self-check.ts
       - name: Check Rust
         if: steps.select.outputs.selected == 'true' && matrix.shard.id == 'rust'
         run: |
           set -euo pipefail
           vp run rust:check
           vp run rust:test
-      - name: Self-check proofseam-kcheck
-        if: steps.select.outputs.selected == 'true' && steps.select.outputs.kcheck == 'true' && (matrix.shard.id == 'lean' || matrix.shard.id == 'rust')
-        run: bun run packages/core/scripts/kcheck-self-check.ts
       - name: Self-check ledger
         if: steps.select.outputs.selected == 'true' && matrix.shard.id == 'core-mbt'
         run: vp run dogfood & pid=$!; status=0; VITEST_FS_MODULE_CACHE_PATH="${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-core-mbt" vp test run --project integration-witness --project integration-verifier --maxWorkers=2 --reporter=default --reporter=github-actions || status=$?; wait "$pid" || status=$?; exit "$status"
