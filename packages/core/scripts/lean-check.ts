@@ -40,7 +40,7 @@ const readEnv = (key: string): string | undefined =>
 const env = {
   ...process.env,
   ELAN_TOOLCHAIN: leanToolchain,
-  LEAN_NUM_THREADS: "4",
+  LEAN_NUM_THREADS: "1",
   PATH: `${join(readEnv("ELAN_HOME") ?? join(homedir(), ".elan"), "bin")}${delimiter}${readEnv("PATH") ?? ""}`,
 };
 
@@ -403,13 +403,12 @@ const orphanModules = (
 const capture = (
   cmd: string,
   args: ReadonlyArray<string>,
-  input?: string,
-  envOverrides?: Readonly<Record<string, string>>
+  input?: string
 ): Promise<string> =>
   new Promise((resolve, reject) => {
     const child = spawn(cmd, [...args], {
       cwd: leanDir,
-      env: envOverrides === undefined ? env : { ...env, ...envOverrides },
+      env,
       stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";
@@ -647,19 +646,16 @@ const checkRustEmission = async (): Promise<void> => {
 };
 
 const runCheckers = async (): Promise<void> => {
-  const expectedModules = Arr.map(modules, ({ moduleName }) => moduleName);
-  const workerCount = 4;
-  const workers = Arr.map(Arr.range(0, workerCount - 1), (worker) =>
-    Arr.filter(modules, (_, index) => index % workerCount === worker)
-  );
+  const expected = Arr.map(modules, ({ moduleName }) => moduleName);
   const outputs = await Promise.all(
-    Arr.map(workers, (worker) => {
+    Arr.map(Arr.range(0, 3), (worker) => {
+      const group = Arr.filter(modules, (_, index) => index % 4 === worker);
       const script = Arr.join(
         [
           "import LeanChecker",
           "open Lean",
           "unsafe def run : IO Unit := do",
-          ...Arr.flatMap(worker, ({ moduleName }) => [
+          ...Arr.flatMap(group, ({ moduleName }) => [
             `  replayFromImports \`${moduleName}`,
             `  IO.println "replayed ${moduleName}"`,
           ]),
@@ -667,30 +663,23 @@ const runCheckers = async (): Promise<void> => {
         ],
         "\n"
       );
-      return capture("lake", ["env", "lean", "--stdin"], script, {
-        LEAN_NUM_THREADS: "1",
-      });
+      return capture("lake", ["env", "lean", "--stdin"], script);
     })
   );
   const replayed = new Set(
     Arr.flatMap(outputs, (output) =>
       Arr.map(
-        Arr.filter(Str.split("\n")(output), (line) =>
-          Str.startsWith("replayed ")(line)
-        ),
-        (line) => line.slice("replayed ".length)
+        Arr.fromIterable(Str.matchAll(output, /^replayed (\S+)$/gmu)),
+        (match) => match[1] ?? ""
       )
     )
   );
-  const missing = Arr.filter(
-    expectedModules,
-    (moduleName) => !replayed.has(moduleName)
-  );
-  if (missing.length > 0)
-    fail(`lean:check: replay skipped ${Arr.join(missing, ", ")}`);
-  if (replayed.size !== expectedModules.length)
+  if (
+    replayed.size !== expected.length ||
+    Arr.some(expected, (moduleName) => !replayed.has(moduleName))
+  )
     fail(
-      `lean:check: replayed ${String(replayed.size)} of ${String(expectedModules.length)} modules`
+      `lean:check: replayed ${String(replayed.size)} of ${String(expected.length)} modules`
     );
 };
 
