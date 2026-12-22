@@ -360,6 +360,26 @@ fn replay_spec_isolation(payload: &str, expected: bool) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum EvictPolicy {
+    All,
+    WhnfOnly,
+    TypeOnly,
+    SpecOnly,
+    KeepEveryOther,
+}
+
+fn parse_evict_policy(tag: &str) -> Result<EvictPolicy> {
+    match tag {
+        "evict_all" => Ok(EvictPolicy::All),
+        "evict_whnf" => Ok(EvictPolicy::WhnfOnly),
+        "evict_type" => Ok(EvictPolicy::TypeOnly),
+        "evict_spec" => Ok(EvictPolicy::SpecOnly),
+        "evict_half" => Ok(EvictPolicy::KeepEveryOther),
+        other => Err(format!("unknown evict policy: {other}").into()),
+    }
+}
+
 #[derive(Clone, Debug)]
 enum DeclRecipe {
     ValidSortDef {
@@ -405,6 +425,11 @@ enum DeclRecipe {
         name: String,
         height: u32,
     },
+    WrapIgnoreDef {
+        name: String,
+        ignore_fn: String,
+        height: u32,
+    },
     SpecDefEqProof {
         name: String,
         ignore_fn: String,
@@ -413,6 +438,12 @@ enum DeclRecipe {
         name: String,
         depth: u32,
     },
+}
+
+#[derive(Clone, Debug)]
+enum StreamEvent {
+    CheckDecl(DeclRecipe),
+    Evict(EvictPolicy),
 }
 
 fn build_poly_decl(
@@ -462,6 +493,61 @@ fn build_spec_decl(st: &mut State, name: &str, ignore_fn: &str) -> Result<Declar
     })
 }
 
+fn build_prop_theorem(st: &mut State, name: &str, prop: ExprId) -> Result<Declaration> {
+    let b0 = st.bvar(0)?;
+    let b1 = st.bvar(1)?;
+    let inner_ty = st.pi(b0, b1)?;
+    let ty = st.pi(prop, inner_ty)?;
+    let inner_val = st.lam(b0, b0)?;
+    let value = st.lam(prop, inner_val)?;
+    Ok(Declaration::Theorem {
+        header: mk_header(name, &[], ty),
+        value,
+        all: vec![String::from(name)],
+    })
+}
+
+fn build_wrap_ignore_decl(
+    st: &mut State,
+    name: &str,
+    ignore_fn: &str,
+    type0: ExprId,
+    height: u32,
+) -> Result<Declaration> {
+    let ignore_c = st.constant(ignore_fn, &[])?;
+    let b0 = st.bvar(0)?;
+    let body = st.app(ignore_c, b0)?;
+    Ok(Declaration::Definition {
+        header: mk_header(name, &[], st.pi(type0, type0)?),
+        value: st.lam(type0, body)?,
+        hints: ReducibilityHint::Regular(height),
+        safety: Safety::Safe,
+        all: vec![String::from(name)],
+    })
+}
+
+fn build_deep_nested_lam(
+    st: &mut State,
+    name: &str,
+    prop: ExprId,
+    type0: ExprId,
+    depth: u32,
+) -> Result<Declaration> {
+    let b0 = st.bvar(0)?;
+    let id_type0 = st.lam(type0, b0)?;
+    let mut value = prop;
+    for _ in 0..depth {
+        value = st.app(id_type0, value)?;
+    }
+    Ok(Declaration::Definition {
+        header: mk_header(name, &[], type0),
+        value,
+        hints: ReducibilityHint::Regular(1),
+        safety: Safety::Safe,
+        all: vec![String::from(name)],
+    })
+}
+
 fn build_decl(st: &mut State, recipe: &DeclRecipe) -> Result<Declaration> {
     let zero = st.levels.zero();
     let one = st.level_nat(1)?;
@@ -499,19 +585,7 @@ fn build_decl(st: &mut State, recipe: &DeclRecipe) -> Result<Declaration> {
             value: prop,
             all: vec![name.clone()],
         }),
-        DeclRecipe::ValidPropTheorem { name } => {
-            let b0 = st.bvar(0)?;
-            let b1 = st.bvar(1)?;
-            let inner_ty = st.pi(b0, b1)?;
-            let ty = st.pi(prop, inner_ty)?;
-            let inner_val = st.lam(b0, b0)?;
-            let value = st.lam(prop, inner_val)?;
-            Ok(Declaration::Theorem {
-                header: mk_header(name, &[], ty),
-                value,
-                all: vec![name.clone()],
-            })
-        }
+        DeclRecipe::ValidPropTheorem { name } => build_prop_theorem(st, name, prop),
         DeclRecipe::ErasedIllTypedDef { name } => {
             let bad = st.app(prop, prop)?;
             let fun = st.lam(prop, prop)?;
@@ -542,102 +616,531 @@ fn build_decl(st: &mut State, recipe: &DeclRecipe) -> Result<Declaration> {
             safety: Safety::Safe,
             all: vec![name.clone()],
         }),
+        DeclRecipe::WrapIgnoreDef {
+            name,
+            ignore_fn,
+            height,
+        } => build_wrap_ignore_decl(st, name, ignore_fn, type0, *height),
         DeclRecipe::SpecDefEqProof { name, ignore_fn } => build_spec_decl(st, name, ignore_fn),
         DeclRecipe::DeepNestedLam { name, depth } => {
-            let b0 = st.bvar(0)?;
-            let id_type0 = st.lam(type0, b0)?;
-            let mut value = prop;
-            for _ in 0..*depth {
-                value = st.app(id_type0, value)?;
-            }
-            Ok(Declaration::Definition {
-                header: mk_header(name, &[], type0),
-                value,
-                hints: ReducibilityHint::Regular(1),
-                safety: Safety::Safe,
-                all: vec![name.clone()],
-            })
+            build_deep_nested_lam(st, name, prop, type0, *depth)
         }
     }
 }
 
-fn run_stream_differential(recipes: &[DeclRecipe], limits: Limits) -> Result<Vec<bool>> {
-    let mut persistent = State::with_limits(limits);
-    let mut persistent_verdicts = Vec::with_capacity(recipes.len());
-    let mut accepted_recipes: Vec<&DeclRecipe> = Vec::new();
+#[derive(Clone, Copy)]
+struct SpecPair {
+    wrap_a: ExprId,
+    wrap_b: ExprId,
+    ign_a: ExprId,
+    ign_b: ExprId,
+}
 
-    for (idx, recipe) in recipes.iter().enumerate() {
-        let level_before = persistent.levels.len();
-        let expr_before = persistent.exprs.len();
-        let env_len_before = persistent.env.len();
+struct ProbeKit {
+    prop: ExprId,
+    type0: ExprId,
+    type1: ExprId,
+    fvar0: ExprId,
+    fvar1: ExprId,
+    erased_bad: ExprId,
+    spec_pair: Option<(String, String, SpecPair)>,
+}
 
-        let decl = build_decl(&mut persistent, recipe)?;
-        let decl_name = String::from(decl.name());
-        let persist_res = persistent.check_insert(decl);
-        let persist_ok = persist_res.is_ok();
+impl ProbeKit {
+    fn build(st: &mut State, events: &[StreamEvent]) -> Result<Self> {
+        let zero = st.levels.zero();
+        let one = st.level_nat(1)?;
+        let two = st.level_nat(2)?;
+        let prop = st.sort(zero)?;
+        let type0 = st.sort(one)?;
+        let type1 = st.sort(two)?;
+        let fvar0 = st
+            .exprs
+            .fvar(FVarId(0))
+            .ok_or(KernelError::ArenaExhausted)?;
+        let fvar1 = st
+            .exprs
+            .fvar(FVarId(1))
+            .ok_or(KernelError::ArenaExhausted)?;
+        let bad_arg = st.app(prop, prop)?;
+        let erased_fun = st.lam(prop, prop)?;
+        let erased_bad = st.app(erased_fun, bad_arg)?;
 
-        if !persist_ok {
-            assert_eq!(
-                persistent.env.len(),
-                env_len_before,
-                "rejected decl {decl_name} leaked into environment"
-            );
-            assert!(
-                persistent.levels.len() >= level_before && persistent.exprs.len() >= expr_before
-            );
+        let mut spec_pair = None;
+        for ev in events {
+            if let StreamEvent::CheckDecl(DeclRecipe::WrapIgnoreDef {
+                name, ignore_fn, ..
+            }) = ev
+            {
+                let prop_arrow_prop = st.pi(prop, prop)?;
+                let wrap_c = st.constant(name, &[])?;
+                let ign_c = st.constant(ignore_fn, &[])?;
+                let wrap_a = st.app(wrap_c, prop)?;
+                let wrap_b = st.app(wrap_c, prop_arrow_prop)?;
+                let ign_a = st.app(ign_c, prop)?;
+                let ign_b = st.app(ign_c, prop_arrow_prop)?;
+                spec_pair = Some((
+                    name.clone(),
+                    ignore_fn.clone(),
+                    SpecPair {
+                        wrap_a,
+                        wrap_b,
+                        ign_a,
+                        ign_b,
+                    },
+                ));
+                break;
+            }
         }
 
-        let mut fresh = State::with_limits(limits);
-        for prev in &accepted_recipes {
-            let prev_decl = build_decl(&mut fresh, prev)?;
-            fresh.check_insert(prev_decl)?;
+        Ok(Self {
+            prop,
+            type0,
+            type1,
+            fvar0,
+            fvar1,
+            erased_bad,
+            spec_pair,
+        })
+    }
+
+    fn active_spec(&self, env: &Environment) -> Option<SpecPair> {
+        let (wrap_name, ign_name, pair) = self.spec_pair.as_ref()?;
+        if env.contains(wrap_name) && env.contains(ign_name) {
+            Some(*pair)
+        } else {
+            None
         }
-        let fresh_decl = build_decl(&mut fresh, recipe)?;
-        let fresh_res = fresh.check_insert(fresh_decl);
-        let fresh_ok = fresh_res.is_ok();
+    }
+}
 
-        assert_eq!(
-            persist_ok, fresh_ok,
-            "step {idx} ({decl_name}): persistent={persist_res:?}, fresh={fresh_res:?}"
-        );
-        assert_eq!(
-            persistent.decl_names(),
-            fresh.decl_names(),
-            "step {idx}: environment names diverged"
-        );
-        assert_eq!(
-            persistent.env.counts(),
-            fresh.env.counts(),
-            "step {idx}: environment counts diverged"
-        );
+#[derive(Default)]
+struct SessionCaches {
+    whnf: Vec<(ExprId, ExprId)>,
+    types: Vec<(ExprId, ExprId)>,
+    spec_eq: Vec<(ExprId, ExprId)>,
+}
 
-        if persist_ok {
-            accepted_recipes.push(recipe);
+fn keep_every_other<T>(entries: &mut Vec<T>) {
+    let mut idx = 0_usize;
+    entries.retain(|_| {
+        let keep = idx & 1 == 0;
+        idx = idx.saturating_add(1);
+        keep
+    });
+}
+
+impl SessionCaches {
+    fn evict(&mut self, policy: EvictPolicy) {
+        match policy {
+            EvictPolicy::All => {
+                self.whnf.clear();
+                self.types.clear();
+                self.spec_eq.clear();
+            }
+            EvictPolicy::WhnfOnly => self.whnf.clear(),
+            EvictPolicy::TypeOnly => self.types.clear(),
+            EvictPolicy::SpecOnly => self.spec_eq.clear(),
+            EvictPolicy::KeepEveryOther => {
+                keep_every_other(&mut self.whnf);
+                keep_every_other(&mut self.types);
+                keep_every_other(&mut self.spec_eq);
+            }
         }
-        persistent_verdicts.push(persist_ok);
+    }
 
+    fn push_whnf(&mut self, expr: ExprId, reduced: ExprId) {
+        if !self.whnf.contains(&(expr, reduced)) {
+            self.whnf.push((expr, reduced));
+        }
+    }
+
+    fn push_type(&mut self, expr: ExprId, ty: ExprId) {
+        if !self.types.contains(&(expr, ty)) {
+            self.types.push((expr, ty));
+        }
+    }
+
+    fn push_spec(&mut self, lhs: ExprId, rhs: ExprId) {
+        if !self.spec_eq.contains(&(lhs, rhs)) {
+            self.spec_eq.push((lhs, rhs));
+        }
+    }
+}
+
+fn build_fresh_state(accepted: &[&DeclRecipe], limits: Limits) -> Result<State> {
+    let mut fresh = State::with_limits(limits);
+    for prev in accepted {
+        let prev_decl = build_decl(&mut fresh, prev)?;
+        fresh.check_insert(prev_decl)?;
+    }
+    Ok(fresh)
+}
+
+fn probe_persistent_caches(
+    tc: &mut TypeChecker<'_>,
+    env_ref: &Environment,
+    probes: &ProbeKit,
+    caches: &mut SessionCaches,
+) -> Result<()> {
+    assert_eq!(tc.whnf(probes.erased_bad)?, probes.prop);
+    assert!(tc.infer_type(probes.erased_bad).is_err());
+    assert_eq!(tc.whnf(probes.prop)?, probes.prop);
+    assert_eq!(tc.infer_type(probes.prop)?, probes.type0);
+    assert_eq!(tc.infer_type(probes.type0)?, probes.type1);
+    caches.push_whnf(probes.erased_bad, probes.prop);
+    caches.push_whnf(probes.prop, probes.prop);
+    caches.push_type(probes.prop, probes.type0);
+    caches.push_type(probes.type0, probes.type1);
+
+    if let Some(sp) = probes.active_spec(env_ref) {
+        assert!(tc.is_def_eq(sp.wrap_a, sp.wrap_b)?);
+        assert!(tc.is_def_eq(sp.ign_a, sp.ign_b)?);
+        assert!(tc.is_def_eq(sp.ign_b, sp.ign_a)?);
+        caches.push_spec(sp.wrap_a, sp.wrap_b);
+        caches.push_spec(sp.ign_a, sp.ign_b);
+    }
+    Ok(())
+}
+
+fn probe_lctx_cache_invalidation(tc: &mut TypeChecker<'_>, probes: &ProbeKit) -> Result<()> {
+    *tc.lctx_mut() = LocalContext::new();
+    let fv0 = tc
+        .lctx_mut()
+        .push_ldecl(NameId(0), probes.type0, probes.prop, false)
+        .ok_or(KernelError::ArenaExhausted)?;
+    let fv1 = tc
+        .lctx_mut()
+        .push_cdecl(NameId(0), probes.prop, BinderInfo::Default)
+        .ok_or(KernelError::ArenaExhausted)?;
+    assert_eq!(fv0, FVarId(0));
+    assert_eq!(fv1, FVarId(1));
+
+    assert_eq!(tc.whnf(probes.fvar0)?, probes.prop);
+    assert_eq!(tc.whnf_core(probes.fvar0, true)?, probes.prop);
+    assert_eq!(tc.whnf_core(probes.fvar0, false)?, probes.prop);
+    assert_eq!(tc.infer_type(probes.fvar0)?, probes.type0);
+    assert!(tc.is_prop(probes.fvar1)?);
+    assert!(tc.is_def_eq(probes.fvar0, probes.prop)?);
+    assert!(!tc.is_def_eq(probes.fvar0, probes.type0)?);
+
+    *tc.lctx_mut() = LocalContext::new();
+    let fv0_new = tc
+        .lctx_mut()
+        .push_ldecl(NameId(0), probes.type1, probes.type0, false)
+        .ok_or(KernelError::ArenaExhausted)?;
+    let fv1_new = tc
+        .lctx_mut()
+        .push_cdecl(NameId(0), probes.type0, BinderInfo::Default)
+        .ok_or(KernelError::ArenaExhausted)?;
+    assert_eq!(fv0_new, FVarId(0));
+    assert_eq!(fv1_new, FVarId(1));
+
+    assert_eq!(tc.whnf(probes.fvar0)?, probes.type0);
+    assert_eq!(tc.whnf_core(probes.fvar0, true)?, probes.type0);
+    assert_eq!(tc.whnf_core(probes.fvar0, false)?, probes.type0);
+    assert_eq!(tc.infer_type(probes.fvar0)?, probes.type1);
+    assert!(!tc.is_prop(probes.fvar1)?);
+    assert!(!tc.is_def_eq(probes.fvar0, probes.prop)?);
+    assert!(tc.is_def_eq(probes.fvar0, probes.type0)?);
+
+    tc.lctx_mut().truncate(0);
+    assert_eq!(
+        tc.infer_type(probes.fvar0),
+        Err(KernelError::UnknownFVar { fvar: FVarId(0) })
+    );
+    Ok(())
+}
+
+fn verify_retained_caches_against_fresh(
+    tc: &mut TypeChecker<'_>,
+    env_ref: &Environment,
+    probes: &ProbeKit,
+    caches: &SessionCaches,
+    accepted: &[&DeclRecipe],
+    limits: Limits,
+    events: &[StreamEvent],
+) -> Result<()> {
+    for &(expr, expected_red) in &caches.whnf {
+        assert_eq!(tc.whnf(expr)?, expected_red);
+    }
+    for &(expr, expected_ty) in &caches.types {
+        assert_eq!(tc.infer_type(expr)?, expected_ty);
+    }
+    for &(lhs, rhs) in &caches.spec_eq {
+        assert!(tc.is_def_eq(lhs, rhs)?);
+    }
+
+    let mut fresh = build_fresh_state(accepted, limits)?;
+    let fresh_probes = ProbeKit::build(&mut fresh, events)?;
+    assert_eq!(
+        env_ref.counts(),
+        fresh.env.counts(),
+        "post-eviction environment counts diverged from fresh"
+    );
+    let mut fresh_tc = TypeChecker::new(
+        &fresh.env,
+        &mut fresh.names,
+        &mut fresh.levels,
+        &mut fresh.exprs,
+    );
+    assert_eq!(tc.whnf(probes.erased_bad)?, probes.prop);
+    assert_eq!(fresh_tc.whnf(fresh_probes.erased_bad)?, fresh_probes.prop);
+    assert_eq!(
+        tc.infer_type(probes.erased_bad).is_ok(),
+        fresh_tc.infer_type(fresh_probes.erased_bad).is_ok()
+    );
+    assert_eq!(tc.infer_type(probes.prop)?, probes.type0);
+    assert_eq!(fresh_tc.infer_type(fresh_probes.prop)?, fresh_probes.type0);
+    if let (Some(sp), Some(fsp)) = (
+        probes.active_spec(env_ref),
+        fresh_probes.active_spec(&fresh.env),
+    ) {
+        assert_eq!(
+            tc.is_def_eq(sp.wrap_a, sp.wrap_b)?,
+            fresh_tc.is_def_eq(fsp.wrap_a, fsp.wrap_b)?
+        );
+        assert_eq!(
+            tc.is_def_eq(sp.ign_a, sp.ign_b)?,
+            fresh_tc.is_def_eq(fsp.ign_a, fsp.ign_b)?
+        );
+    }
+    Ok(())
+}
+
+struct StreamOutcome {
+    verdicts: Vec<bool>,
+    evictions_applied: Vec<EvictPolicy>,
+}
+
+fn assert_env_parity(persistent: &State, fresh: &State, label: &str) {
+    assert_eq!(
+        persistent.decl_names(),
+        fresh.decl_names(),
+        "{label}: environment names diverged"
+    );
+    assert_eq!(
+        persistent.env.counts(),
+        fresh.env.counts(),
+        "{label}: environment counts diverged"
+    );
+}
+
+fn commit_pending_insert<'a>(
+    persistent: &mut State,
+    step_idx: usize,
+    recipe: &'a DeclRecipe,
+    decl: Declaration,
+    accepted_recipes: &mut Vec<&'a DeclRecipe>,
+    limits: Limits,
+) -> Result<bool> {
+    let decl_name = String::from(decl.name());
+    let persist_ok = !persistent.levels.exhausted() && persistent.env.insert(decl).is_ok();
+    let mut fresh = build_fresh_state(accepted_recipes, limits)?;
+    let fresh_decl = build_decl(&mut fresh, recipe)?;
+    let fresh_res = fresh.check_insert(fresh_decl);
+    let fresh_ok = fresh_res.is_ok();
+    assert_eq!(
+        persist_ok, fresh_ok,
+        "step {step_idx} ({decl_name}): persistent={persist_ok}, fresh={fresh_res:?}"
+    );
+    assert_env_parity(persistent, &fresh, &format!("step {step_idx}"));
+    if persist_ok {
+        accepted_recipes.push(recipe);
+    }
+    Ok(persist_ok)
+}
+
+fn prebuild_decls(st: &mut State, events: &[StreamEvent]) -> Result<Vec<Option<Declaration>>> {
+    let mut built = Vec::with_capacity(events.len());
+    for ev in events {
+        match ev {
+            StreamEvent::CheckDecl(recipe) => built.push(Some(build_decl(st, recipe)?)),
+            StreamEvent::Evict(_) => built.push(None),
+        }
+    }
+    Ok(built)
+}
+
+fn assert_rejected_against_fresh(
+    env_ref: &Environment,
+    accepted_recipes: &[&DeclRecipe],
+    recipe: &DeclRecipe,
+    limits: Limits,
+    cursor: usize,
+    decl_name: &str,
+    persist_err: &KernelError,
+) -> Result<()> {
+    let mut fresh = build_fresh_state(accepted_recipes, limits)?;
+    let fresh_decl = build_decl(&mut fresh, recipe)?;
+    let fresh_res = fresh.check_insert(fresh_decl);
+    assert!(
+        fresh_res.is_err(),
+        "step {cursor} ({decl_name}): persistent={persist_err:?}, fresh={fresh_res:?}"
+    );
+    assert_eq!(env_ref.counts(), fresh.env.counts());
+    Ok(())
+}
+
+enum EpochStop<'a> {
+    Done,
+    Insert(usize, &'a DeclRecipe, Declaration),
+    FullEvict(usize),
+    ResetBudget,
+}
+
+struct SessionRun<'a> {
+    events: &'a [StreamEvent],
+    limits: Limits,
+    probes: ProbeKit,
+    built_decls: Vec<Option<Declaration>>,
+    verdicts: Vec<bool>,
+    evictions_applied: Vec<EvictPolicy>,
+    accepted_recipes: Vec<&'a DeclRecipe>,
+    caches: SessionCaches,
+    cursor: usize,
+}
+
+impl<'a> SessionRun<'a> {
+    fn run_epoch(&mut self, persistent: &mut State) -> Result<EpochStop<'a>> {
+        let env_ref = &persistent.env;
         let mut tc = TypeChecker::new(
-            &persistent.env,
+            env_ref,
             &mut persistent.names,
             &mut persistent.levels,
             &mut persistent.exprs,
         );
-        let prop_id = tc.lctx().len();
-        assert_eq!(prop_id, 0);
-        tc.lctx_mut().truncate(0);
+        while let Some(ev) = self.events.get(self.cursor) {
+            match ev {
+                StreamEvent::CheckDecl(recipe) => {
+                    let decl = self
+                        .built_decls
+                        .get_mut(self.cursor)
+                        .and_then(Option::take)
+                        .ok_or("missing prebuilt declaration")?;
+                    let decl_name = String::from(decl.name());
+                    match tc.check_decl(&decl) {
+                        Ok(()) => {
+                            if self.limits == Limits::DEFAULT {
+                                probe_persistent_caches(
+                                    &mut tc,
+                                    env_ref,
+                                    &self.probes,
+                                    &mut self.caches,
+                                )?;
+                                probe_lctx_cache_invalidation(&mut tc, &self.probes)?;
+                            }
+                            let step_idx = self.cursor;
+                            self.cursor = self.cursor.saturating_add(1);
+                            return Ok(EpochStop::Insert(step_idx, recipe, decl));
+                        }
+                        Err(err) => {
+                            assert_rejected_against_fresh(
+                                env_ref,
+                                &self.accepted_recipes,
+                                recipe,
+                                self.limits,
+                                self.cursor,
+                                &decl_name,
+                                &err,
+                            )?;
+                            let step_exhausted = matches!(err, KernelError::StepLimitExceeded);
+                            if self.limits == Limits::DEFAULT && !step_exhausted {
+                                probe_persistent_caches(
+                                    &mut tc,
+                                    env_ref,
+                                    &self.probes,
+                                    &mut self.caches,
+                                )?;
+                            }
+                            self.verdicts.push(false);
+                            self.cursor = self.cursor.saturating_add(1);
+                            if step_exhausted {
+                                return Ok(EpochStop::ResetBudget);
+                            }
+                        }
+                    }
+                }
+                StreamEvent::Evict(policy) => {
+                    self.evictions_applied.push(*policy);
+                    self.caches.evict(*policy);
+                    let evict_idx = self.cursor;
+                    self.cursor = self.cursor.saturating_add(1);
+                    if *policy == EvictPolicy::All {
+                        return Ok(EpochStop::FullEvict(evict_idx));
+                    }
+                    if self.limits == Limits::DEFAULT {
+                        probe_lctx_cache_invalidation(&mut tc, &self.probes)?;
+                        verify_retained_caches_against_fresh(
+                            &mut tc,
+                            env_ref,
+                            &self.probes,
+                            &self.caches,
+                            &self.accepted_recipes,
+                            self.limits,
+                            self.events,
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(EpochStop::Done)
     }
-
-    Ok(persistent_verdicts)
 }
 
-fn replay_rollback_stream(payload: &str, expected_equiv: bool) -> Result<()> {
+fn run_stream_differential(events: &[StreamEvent], limits: Limits) -> Result<StreamOutcome> {
+    let mut persistent = State::with_limits(limits);
+    let probes = ProbeKit::build(&mut persistent, events)?;
+    let built_decls = prebuild_decls(&mut persistent, events)?;
+    let mut run = SessionRun {
+        events,
+        limits,
+        probes,
+        built_decls,
+        verdicts: Vec::new(),
+        evictions_applied: Vec::new(),
+        accepted_recipes: Vec::new(),
+        caches: SessionCaches::default(),
+        cursor: 0,
+    };
+
+    loop {
+        match run.run_epoch(&mut persistent)? {
+            EpochStop::Done => break,
+            EpochStop::ResetBudget => {}
+            EpochStop::Insert(step_idx, recipe, decl) => {
+                let ok = commit_pending_insert(
+                    &mut persistent,
+                    step_idx,
+                    recipe,
+                    decl,
+                    &mut run.accepted_recipes,
+                    limits,
+                )?;
+                run.verdicts.push(ok);
+            }
+            EpochStop::FullEvict(evict_idx) => {
+                let fresh = build_fresh_state(&run.accepted_recipes, limits)?;
+                assert_env_parity(&persistent, &fresh, &format!("evict step {evict_idx}"));
+            }
+        }
+    }
+
+    Ok(StreamOutcome {
+        verdicts: run.verdicts,
+        evictions_applied: run.evictions_applied,
+    })
+}
+
+fn replay_rollback_stream(payload: &str, expected_equiv: bool) -> Result<Vec<EvictPolicy>> {
     assert!(expected_equiv, "Lean oracle reported non-equivalence");
     let mut parts = payload.split_ascii_whitespace();
     let idx: u32 = parts.next().ok_or("missing idx")?.parse()?;
     let u: u32 = parts.next().ok_or("missing u")?.parse()?;
     let v: u32 = parts.next().ok_or("missing v")?.parse()?;
-    let _evict_tag = parts.next().ok_or("missing evict_tag")?;
+    let evict_tag = parts.next().ok_or("missing evict_tag")?;
     let expected_bits = parts.next().ok_or("missing expected_bits")?;
+    let evict_policy = parse_evict_policy(evict_tag)?;
 
     let u_name = format!("u{u}");
     let v_name = format!("u{v}");
@@ -649,49 +1152,57 @@ fn replay_rollback_stream(payload: &str, expected_equiv: bool) -> Result<()> {
     let d5 = format!("S{idx}_5");
     let missing = format!("Missing_{idx}");
 
-    let recipes = vec![
-        DeclRecipe::ValidSortDef {
+    let events = vec![
+        StreamEvent::CheckDecl(DeclRecipe::ValidSortDef {
             name: d0.clone(),
             param: u_name.clone(),
             height: 1,
-        },
-        DeclRecipe::BadSortSelfType {
+        }),
+        StreamEvent::CheckDecl(DeclRecipe::BadSortSelfType {
             name: d1.clone(),
             param: u_name.clone(),
-        },
-        DeclRecipe::UnknownConstRef { name: d2, missing },
-        DeclRecipe::UnivParamMismatch {
+        }),
+        StreamEvent::CheckDecl(DeclRecipe::UnknownConstRef { name: d2, missing }),
+        StreamEvent::Evict(evict_policy),
+        StreamEvent::CheckDecl(DeclRecipe::UnivParamMismatch {
             name: d3,
             declared: v_name,
             used: u_name.clone(),
-        },
-        DeclRecipe::ValidConstRef {
+        }),
+        StreamEvent::CheckDecl(DeclRecipe::ValidConstRef {
             name: d1.clone(),
             param: u_name.clone(),
             target: d0.clone(),
             height: 2,
-        },
-        DeclRecipe::ValidSortDef {
+        }),
+        StreamEvent::CheckDecl(DeclRecipe::ValidSortDef {
             name: d0,
             param: u_name.clone(),
             height: 1,
-        },
-        DeclRecipe::BadNonPropTheorem { name: d4 },
-        DeclRecipe::ValidConstRef {
+        }),
+        StreamEvent::Evict(EvictPolicy::All),
+        StreamEvent::CheckDecl(DeclRecipe::BadNonPropTheorem { name: d4 }),
+        StreamEvent::CheckDecl(DeclRecipe::ValidConstRef {
             name: d5,
             param: u_name,
             target: d1,
             height: 3,
-        },
+        }),
     ];
 
-    let verdicts = run_stream_differential(&recipes, Limits::DEFAULT)?;
-    let actual_bits: String = verdicts
+    let outcome = run_stream_differential(&events, Limits::DEFAULT)?;
+    assert_eq!(
+        outcome.evictions_applied,
+        vec![evict_policy, EvictPolicy::All],
+        "rollback_stream {payload}: eviction events did not execute"
+    );
+    let actual_bits: String = outcome
+        .verdicts
         .iter()
         .map(|&ok| if ok { '1' } else { '0' })
         .collect();
     assert_eq!(actual_bits, expected_bits, "rollback_stream {payload}");
-    Ok(())
+    Ok(outcome.evictions_applied)
 }
 
 #[test]
@@ -704,6 +1215,8 @@ fn lean_session_oracle_conformance() -> Result<()> {
     }
 
     let mut counts = (0_usize, 0_usize, 0_usize, 0_usize);
+    let mut seen_policies = BTreeSet::new();
+    let mut total_evictions = 0_usize;
     for line in GOLDEN_VECTORS.lines() {
         if line.is_empty() {
             continue;
@@ -723,13 +1236,19 @@ fn lean_session_oracle_conformance() -> Result<()> {
                 counts.2 = counts.2.saturating_add(1);
             }
             "rollback_stream" => {
-                replay_rollback_stream(row.payload, row.verdict)?;
+                let applied = replay_rollback_stream(row.payload, row.verdict)?;
+                total_evictions = total_evictions.saturating_add(applied.len());
+                for policy in applied {
+                    seen_policies.insert(policy);
+                }
                 counts.3 = counts.3.saturating_add(1);
             }
             other => return Err(format!("unexpected domain: {other}").into()),
         }
     }
     assert_eq!(counts, (24, 32, 24, 8));
+    assert_eq!(total_evictions, 16);
+    assert_eq!(seen_policies.len(), 5);
     Ok(())
 }
 
@@ -828,7 +1347,15 @@ fn next_recipe(
     }
 }
 
-fn generate_seed_stream(seed: u32) -> Vec<DeclRecipe> {
+const ALL_POLICIES: [EvictPolicy; 5] = [
+    EvictPolicy::All,
+    EvictPolicy::WhnfOnly,
+    EvictPolicy::TypeOnly,
+    EvictPolicy::SpecOnly,
+    EvictPolicy::KeepEveryOther,
+];
+
+fn generate_seed_stream(seed: u32) -> Vec<StreamEvent> {
     let mut rng = Rng(u64::from(seed)
         .wrapping_mul(0x9e37_79b9_7f4a_7c15)
         .wrapping_add(175));
@@ -837,29 +1364,36 @@ fn generate_seed_stream(seed: u32) -> Vec<DeclRecipe> {
     let u = format!("u{u_idx}");
     let v = format!("u{v_idx}");
     let ignore_name = format!("Ign_{seed}");
+    let wrap_name = format!("WrapIgn_{seed}");
     let base_name = format!("Base_{seed}");
     let reuse_name = format!("Reuse_{seed}");
+    let ign_height = (rng.next_u32() & 3).saturating_add(1);
 
-    let mut recipes = vec![
-        DeclRecipe::ValidSortDef {
+    let mut events = vec![
+        StreamEvent::CheckDecl(DeclRecipe::ValidSortDef {
             name: base_name.clone(),
             param: u.clone(),
             height: 1,
-        },
-        DeclRecipe::IgnoreConstDef {
+        }),
+        StreamEvent::CheckDecl(DeclRecipe::IgnoreConstDef {
             name: ignore_name.clone(),
-            height: (rng.next_u32() & 3).saturating_add(1),
-        },
-        DeclRecipe::BadSortSelfType {
+            height: ign_height,
+        }),
+        StreamEvent::CheckDecl(DeclRecipe::WrapIgnoreDef {
+            name: wrap_name,
+            ignore_fn: ignore_name.clone(),
+            height: ign_height.saturating_add(1),
+        }),
+        StreamEvent::CheckDecl(DeclRecipe::BadSortSelfType {
             name: reuse_name.clone(),
             param: u.clone(),
-        },
-        DeclRecipe::ValidConstRef {
+        }),
+        StreamEvent::CheckDecl(DeclRecipe::ValidConstRef {
             name: reuse_name.clone(),
             param: u.clone(),
             target: base_name.clone(),
             height: 2,
-        },
+        }),
     ];
 
     let mut accepted_targets = vec![base_name, reuse_name];
@@ -873,9 +1407,18 @@ fn generate_seed_stream(seed: u32) -> Vec<DeclRecipe> {
             &ignore_name,
             &mut accepted_targets,
         );
-        recipes.push(recipe);
+        events.push(StreamEvent::CheckDecl(recipe));
+        if step & 3 == 3 {
+            let pol_idx = usize::try_from(seed.saturating_add(step))
+                .unwrap_or(0)
+                .checked_rem(ALL_POLICIES.len())
+                .unwrap_or(0);
+            if let Some(&policy) = ALL_POLICIES.get(pol_idx) {
+                events.push(StreamEvent::Evict(policy));
+            }
+        }
     }
-    recipes
+    events
 }
 
 fn expected_recipe_accept(recipe: &DeclRecipe, accepted: &BTreeSet<String>) -> bool {
@@ -887,7 +1430,10 @@ fn expected_recipe_accept(recipe: &DeclRecipe, accepted: &BTreeSet<String>) -> b
         DeclRecipe::ValidConstRef { name, target, .. } => {
             !accepted.contains(name) && accepted.contains(target)
         }
-        DeclRecipe::SpecDefEqProof { name, ignore_fn } => {
+        DeclRecipe::WrapIgnoreDef {
+            name, ignore_fn, ..
+        }
+        | DeclRecipe::SpecDefEqProof { name, ignore_fn } => {
             !accepted.contains(name) && accepted.contains(ignore_fn)
         }
         DeclRecipe::BadSortSelfType { .. }
@@ -913,6 +1459,7 @@ fn recipe_name(recipe: &DeclRecipe) -> &str {
         | DeclRecipe::UnsafeDef { name }
         | DeclRecipe::DisallowedAxiom { name }
         | DeclRecipe::IgnoreConstDef { name, .. }
+        | DeclRecipe::WrapIgnoreDef { name, .. }
         | DeclRecipe::SpecDefEqProof { name, .. }
         | DeclRecipe::DeepNestedLam { name, .. } => name,
     }
@@ -922,26 +1469,39 @@ fn recipe_name(recipe: &DeclRecipe) -> &str {
 fn multi_seed_declaration_stream_differential() -> Result<()> {
     let mut total_accepted = 0_usize;
     let mut total_rejected = 0_usize;
+    let mut seen_policies = BTreeSet::new();
     for seed in 0..MULTI_SEED_COUNT {
-        let recipes = generate_seed_stream(seed);
-        let verdicts = run_stream_differential(&recipes, Limits::DEFAULT)?;
-        assert_eq!(verdicts.len(), recipes.len());
+        let events = generate_seed_stream(seed);
+        let outcome = run_stream_differential(&events, Limits::DEFAULT)?;
+        let decl_recipes: Vec<&DeclRecipe> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                StreamEvent::CheckDecl(r) => Some(r),
+                StreamEvent::Evict(_) => None,
+            })
+            .collect();
+        assert_eq!(outcome.verdicts.len(), decl_recipes.len());
+        assert_eq!(outcome.evictions_applied.len(), 4);
+        for policy in outcome.evictions_applied {
+            seen_policies.insert(policy);
+        }
         let mut accepted_names = BTreeSet::new();
-        for (recipe, &actual) in recipes.iter().zip(&verdicts) {
+        for (&recipe, &actual) in decl_recipes.iter().zip(&outcome.verdicts) {
             let expected = expected_recipe_accept(recipe, &accepted_names);
             assert_eq!(actual, expected, "seed {seed} recipe {recipe:?}");
             if actual {
                 accepted_names.insert(String::from(recipe_name(recipe)));
             }
         }
-        let accepted = verdicts.iter().filter(|&&ok| ok).count();
-        let rejected = verdicts.len().saturating_sub(accepted);
-        assert!(accepted >= 3, "seed {seed} accepted too few: {accepted}");
+        let accepted = outcome.verdicts.iter().filter(|&&ok| ok).count();
+        let rejected = outcome.verdicts.len().saturating_sub(accepted);
+        assert!(accepted >= 4, "seed {seed} accepted too few: {accepted}");
         assert!(rejected >= 1, "seed {seed} rejected none");
         total_accepted = total_accepted.saturating_add(accepted);
         total_rejected = total_rejected.saturating_add(rejected);
     }
-    assert!(total_accepted >= 300 && total_rejected >= 300);
+    assert_eq!(seen_policies.len(), 5);
+    assert!(total_accepted >= 350 && total_rejected >= 300);
     Ok(())
 }
 
@@ -953,54 +1513,54 @@ fn multi_seed_step_and_depth_exhaustion_rollback() -> Result<()> {
             max_steps: 200,
             ..Limits::DEFAULT
         };
-        let depth_recipes = vec![
-            DeclRecipe::ValidSortDef {
+        let depth_events = vec![
+            StreamEvent::CheckDecl(DeclRecipe::ValidSortDef {
                 name: format!("OkA_{seed}"),
                 param: String::from("u"),
                 height: 1,
-            },
-            DeclRecipe::DeepNestedLam {
+            }),
+            StreamEvent::CheckDecl(DeclRecipe::DeepNestedLam {
                 name: format!("TooDeep_{seed}"),
                 depth: 12,
-            },
-            DeclRecipe::ValidSortDef {
+            }),
+            StreamEvent::CheckDecl(DeclRecipe::ValidSortDef {
                 name: format!("TooDeep_{seed}"),
                 param: String::from("u"),
                 height: 1,
-            },
-            DeclRecipe::ValidConstRef {
+            }),
+            StreamEvent::CheckDecl(DeclRecipe::ValidConstRef {
                 name: format!("OkB_{seed}"),
                 param: String::from("u"),
                 target: format!("TooDeep_{seed}"),
                 height: 2,
-            },
+            }),
         ];
-        let verdicts = run_stream_differential(&depth_recipes, tight_depth)?;
-        assert_eq!(verdicts, vec![true, false, true, true]);
+        let depth_outcome = run_stream_differential(&depth_events, tight_depth)?;
+        assert_eq!(depth_outcome.verdicts, vec![true, false, true, true]);
 
         let tight_steps = Limits {
             max_depth: 64,
             max_steps: 10,
             ..Limits::DEFAULT
         };
-        let step_recipes = vec![
-            DeclRecipe::ValidSortDef {
+        let step_events = vec![
+            StreamEvent::CheckDecl(DeclRecipe::ValidSortDef {
                 name: format!("StepOk_{seed}"),
                 param: String::from("u"),
                 height: 1,
-            },
-            DeclRecipe::DeepNestedLam {
+            }),
+            StreamEvent::CheckDecl(DeclRecipe::DeepNestedLam {
                 name: format!("TooManySteps_{seed}"),
                 depth: 20,
-            },
-            DeclRecipe::ValidSortDef {
+            }),
+            StreamEvent::CheckDecl(DeclRecipe::ValidSortDef {
                 name: format!("TooManySteps_{seed}"),
                 param: String::from("u"),
                 height: 1,
-            },
+            }),
         ];
-        let step_verdicts = run_stream_differential(&step_recipes, tight_steps)?;
-        assert_eq!(step_verdicts, vec![true, false, true]);
+        let step_outcome = run_stream_differential(&step_events, tight_steps)?;
+        assert_eq!(step_outcome.verdicts, vec![true, false, true]);
 
         let mut probe = State::with_limits(tight_depth);
         let deep_decl = build_decl(
