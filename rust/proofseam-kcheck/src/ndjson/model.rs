@@ -6,9 +6,9 @@ use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use super::tests::META;
-use super::{StreamState, read_stream};
+use super::{StreamState, handle_bytes, read_stream};
 use crate::json::model::{Generator, model};
-use crate::json::{JsonObject, JsonValue};
+use crate::json::{JsonBuffers, JsonObject, JsonValue};
 
 type Checked<T> = Result<T, String>;
 
@@ -18,10 +18,13 @@ const REQUIRED: &str = "meta line must contain only|expected expr id|expr id out
     |missing 'body' field|invalid binderInfo: inst\n|integer overflow for 'bvar'\
     |unexpected field in 'app'|unexpected field in 'lam'|expected string for 'binderInfo'\
     |expected non-negative integer for 'fn'|invalid expr record fields|unknown expr record variant";
+const SHAPES: &str = r#"{"app":{"arg":0,"fn":0},"ie":ID}
+{"ie":ID,"lam":{"binderInfo":"default","body":0,"name":0,"type":0}}
+{"forallE":{"binderInfo":"default","body":0,"name":0,"type":0},"ie":ID}"#;
+const BVARS: &str = "{\"bvar\":0,\"ie\":0}\n{\"bvar\":0,\"ie\":1}\n";
 const PARTIAL: &str = r#"1|{"app":{"arg":0|{"app":{"arg":0,"fn":0"#;
 const INFO: &str = "default|default|default|default|default|default|default|default|default|default|implicit|strictImplicit|instImplicit|inst|";
 
-#[derive(Default)]
 struct Records {
     open: bool,
     names: usize,
@@ -147,7 +150,7 @@ impl Records {
     }
 }
 
-fn record(generator: &mut Generator, next: usize) -> String {
+fn record(generator: &mut Generator, next: usize, open: bool) -> String {
     let mut near = |spread: usize| match generator.below(120) {
         0 => next.saturating_add(generator.below(3)),
         1 => usize::MAX,
@@ -158,7 +161,7 @@ fn record(generator: &mut Generator, next: usize) -> String {
     let info = generator.pick(INFO);
     let binder = format!(r#"{{"binderInfo":"{info}","body":{a},"name":{name},"type":{b}}}"#);
     let line = match generator.below(9) {
-        _ if next == 0 => format!(r#"{{"bvar":0,"ie":{id}}}"#),
+        _ if open && next == 0 => format!(r#"{{"bvar":0,"ie":{id}}}"#),
         0 => format!(r#"{{"bvar":{a},"ie":{id}}}"#),
         1 | 2 => format!(r#"{{"ie":{id},"lam":{binder}}}"#),
         3 | 4 => format!(r#"{{"forallE":{binder},"ie":{id}}}"#),
@@ -177,13 +180,90 @@ fn record(generator: &mut Generator, next: usize) -> String {
     }
 }
 
+fn direct_reads(mut state: StreamState, stream: &[u8]) -> usize {
+    let contents = |state: &StreamState| (state.exprs.len(), state.expr_ids.len(), state.free_ids);
+    let (mut rest, mut reads) = (stream, 0_usize);
+    while !rest.is_empty() {
+        let before = contents(&state);
+        if let Some(next) = state.read_record(rest) {
+            rest = next;
+            reads = reads.saturating_add(1);
+            continue;
+        }
+        assert_eq!(contents(&state), before, "stepping aside left a change");
+        let mut lines = rest.splitn(2, |&b| b == b'\n');
+        let line = lines.next().unwrap_or_default();
+        rest = lines.next().unwrap_or_default();
+        if handle_bytes(&mut state, 0, line, &mut JsonBuffers::default()).is_err() {
+            break;
+        }
+    }
+    reads
+}
+
+fn compare(stream: &[u8], open: bool, [names, limit, spare, size]: [usize; 4]) -> (String, usize) {
+    let mut records = Records {
+        open,
+        names,
+        limit,
+        spare,
+        ids: Vec::new(),
+        nodes: Vec::new(),
+    };
+    let lines = (1..).zip(stream.split(|&b| b == b'\n')).skip(2);
+    let checked = lines.map(|(at, line)| records.line(line).map_err(|message| (at, message)));
+    let expected: Result<(), (usize, String)> = checked.collect();
+    let max_nodes = u32::try_from(records.limit).unwrap_or(0);
+    let start = || {
+        let mut limits = Limits::DEFAULT;
+        limits.max_nodes = max_nodes;
+        let mut state = StreamState::new(AxiomPolicy::strict(), limits, false);
+        state.free_ids = u32::try_from(records.spare).unwrap_or(0);
+        state
+    };
+    let mut state = start();
+    let actual = read_stream(&mut BufReader::with_capacity(size, stream), &mut state);
+    let actual = actual.map_err(|error| (error.line, error.message));
+    let text = String::from_utf8_lossy(stream);
+    let nodes: Vec<_> = (0..).map_while(|id| state.exprs.get(ExprId(id))).collect();
+    assert_eq!(actual, expected, "{text}");
+    let arena = (state.expr_ids, nodes);
+    assert_eq!(arena, (records.ids, records.nodes), "{text}");
+    let message = expected.err().unwrap_or_default().1;
+    (message, direct_reads(start(), stream))
+}
+
+#[test]
+fn direct_records_need_metadata_and_a_free_id() {
+    let cases = [
+        (true, 3, "", 1),
+        (true, 2, "external id limit exceeded", 0),
+        (false, 3, "meta line must contain only 'meta'", 0),
+    ];
+    for version in ["3.1.0", "3.2.0"] {
+        for ((open, spare, refusal, reads), shape) in cases
+            .into_iter()
+            .flat_map(|case| SHAPES.lines().map(move |shape| (case, shape)))
+        {
+            let (header, id) = if open { (META, "2") } else { ("", "0") };
+            let bvars = if open { BVARS } else { "" };
+            let shape = shape.replace("ID", id);
+            let stream = format!("{header}\n\n{bvars}{shape}\n{:9}\n", "");
+            let stream = stream.replace("3.1.0", version);
+            let outcome = compare(stream.as_bytes(), open, [1, spare, spare, 4096]);
+            assert_eq!(outcome, (refusal.into(), reads), "{stream}");
+        }
+    }
+}
+
 #[test]
 fn stream_agrees_with_the_reference_records() {
     let mut generator = Generator(67);
     let (mut refused, mut accepted) = (String::new(), 0_usize);
     for round in 0..60_000_u32 {
         let open = generator.below(30) != 0;
-        let meta = if open { META } else { "" };
+        let version = generator.pick("3.1.0|3.2.0");
+        let meta = META.repeat(usize::from(open)).replace("3.1.0", version);
         let names = if open { generator.below(2) } else { 0 }.saturating_add(1);
         let limit = if generator.below(2) == 0 { 12 } else { 1000 };
         let spare = if generator.below(2) == 0 { 12 } else { 1000 };
@@ -191,7 +271,7 @@ fn stream_agrees_with_the_reference_records() {
         let mut stream = format!("{meta}\n{name}\n").into_bytes();
         let header = stream.len();
         for next in 0..generator.below(40) {
-            let line = record(&mut generator, next);
+            let line = record(&mut generator, next, open);
             if !line.contains("\"in\"") {
                 stream.extend([line.as_bytes(), b"\n"].concat());
             }
@@ -202,36 +282,11 @@ fn stream_agrees_with_the_reference_records() {
         } else if generator.below(4) == 0 {
             stream.pop();
         }
-        let mut records = Records {
-            open,
-            names,
-            limit,
-            spare,
-            ..Records::default()
-        };
-        let lines = (1..).zip(stream.split(|&b| b == b'\n')).skip(2);
-        let checked = lines.map(|(at, line)| records.line(line).map_err(|message| (at, message)));
-        let expected: Result<(), (usize, String)> = checked.collect();
-        let mut limits = Limits::DEFAULT;
-        limits.max_nodes = u32::try_from(limit).unwrap_or(0);
-        let mut state = StreamState::new(AxiomPolicy::strict(), limits, false);
-        state.free_ids = u32::try_from(spare).unwrap_or(0);
         let size = 1_usize.wrapping_shl(round % 14);
         let size = generator.below(size).saturating_add(1);
-        let mut reader = BufReader::with_capacity(size, stream.as_slice());
-        let actual = read_stream(&mut reader, &mut state);
-        let actual = actual.map_err(|error| (error.line, error.message));
-        let text = String::from_utf8_lossy(&stream);
-        assert_eq!(actual, expected, "{text}");
-        assert_eq!(state.expr_ids, records.ids, "{text}");
-        assert_eq!(state.exprs.len(), records.nodes.len(), "{text}");
-        for (id, node) in (0..).zip(&records.nodes) {
-            assert_eq!(state.exprs.get(ExprId(id)).as_ref(), Some(node), "{text}");
-        }
-        match expected {
-            Ok(()) => accepted = accepted.saturating_add(1),
-            Err((_, message)) => refused.extend([&message, "\n"]),
-        }
+        let message = compare(&stream, open, [names, limit, spare, size]).0;
+        accepted = accepted.saturating_add(usize::from(message.is_empty()));
+        refused.extend([&message, "\n"]);
     }
     for required in REQUIRED.split('|') {
         assert!(refused.contains(required), "never refused: {required}");

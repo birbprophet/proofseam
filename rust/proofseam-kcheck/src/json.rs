@@ -157,34 +157,6 @@ const fn eight_digits(ones: u64) -> u64 {
     quads.wrapping_mul(10_000).wrapping_add(quads >> 32) & 0xffff_ffff
 }
 
-fn word_at(bytes: &[u8], pos: usize) -> Option<u64> {
-    let rest = bytes.get(pos..)?;
-    if let Some(word) = rest.first_chunk() {
-        return Some(u64::from_le_bytes(*word));
-    }
-    let missing = 8_usize.wrapping_sub(rest.len()).wrapping_shl(3);
-    u64::from_le_bytes(*bytes.last_chunk()?).checked_shr(u32::try_from(missing).ok()?)
-}
-
-fn short_uint(bytes: &[u8], pos: usize) -> Option<(u64, usize)> {
-    let digits = word_at(bytes, pos)? ^ (ONES * 0x30);
-    let marks = (digits.wrapping_add(ONES * 0x76) | digits) & HIGH_BITS;
-    let count = leading_bytes(marks);
-    if count == 0 || digits.trailing_zeros() >= 8 && count != 1 {
-        return None;
-    }
-    let mut end = pos.wrapping_add(count);
-    let unused = (marks.trailing_zeros() & !7).wrapping_neg();
-    let mut value = eight_digits(digits.wrapping_shl(unused));
-    if marks == 0 {
-        while let Some(b @ b'0'..=b'9') = bytes.get(end) {
-            value = value.checked_mul(10)?.checked_add(u64::from(b & 0xf))?;
-            end = end.wrapping_add(1);
-        }
-    }
-    Some((value, end))
-}
-
 pub struct Cursor<'a>(pub &'a [u8]);
 
 impl Cursor<'_> {
@@ -195,7 +167,7 @@ impl Cursor<'_> {
 
     pub fn index_after<const N: usize>(&mut self, prefix: &[u8; N]) -> Option<usize> {
         self.skip(prefix)?;
-        let (value, end) = short_uint(self.0, 0)?;
+        let (value, end) = Parser::short_uint(self.0, 0)?;
         self.0 = self.0.get(end..)?;
         usize::try_from(value).ok()
     }
@@ -229,8 +201,17 @@ impl<'a> Parser<'a, '_> {
         self.next_byte()
     }
 
+    fn word_at(bytes: &[u8], pos: usize) -> Option<u64> {
+        let rest = bytes.get(pos..)?;
+        if let Some(word) = rest.first_chunk() {
+            return Some(u64::from_le_bytes(*word));
+        }
+        let missing = 8_usize.wrapping_sub(rest.len()).wrapping_shl(3);
+        u64::from_le_bytes(*bytes.last_chunk()?).checked_shr(u32::try_from(missing).ok()?)
+    }
+
     fn skip_plain(&mut self) {
-        while let Some(word) = word_at(self.input.as_bytes(), self.pos) {
+        while let Some(word) = Self::word_at(self.input.as_bytes(), self.pos) {
             let plain = plain_bytes(word);
             self.pos = self.pos.wrapping_add(plain);
             if plain < 8 {
@@ -266,10 +247,28 @@ impl<'a> Parser<'a, '_> {
         Ok(key)
     }
 
+    fn short_uint(bytes: &[u8], pos: usize) -> Option<(u64, usize)> {
+        let digits = Self::word_at(bytes, pos)? ^ (ONES * 0x30);
+        let marks = (digits.wrapping_add(ONES * 0x76) | digits) & HIGH_BITS;
+        let count = leading_bytes(marks);
+        if count == 0 || digits.trailing_zeros() >= 8 && count != 1 {
+            return None;
+        }
+        let mut end = pos.wrapping_add(count);
+        let unused = (marks.trailing_zeros() & !7).wrapping_neg();
+        let mut value = eight_digits(digits.wrapping_shl(unused));
+        if marks == 0 {
+            while let Some(b @ b'0'..=b'9') = bytes.get(end) {
+                value = value.checked_mul(10)?.checked_add(u64::from(b & 0xf))?;
+                end = end.wrapping_add(1);
+            }
+        }
+        Some((value, end))
+    }
+
     fn parse_short_uint(&mut self) -> Option<u64> {
-        let bytes = self.input.as_bytes();
-        let (value, end) = short_uint(bytes, self.pos)?;
-        if !matches!(bytes.get(end), Some(b',' | b'}' | b']')) {
+        let (value, end) = Self::short_uint(self.input.as_bytes(), self.pos)?;
+        if !matches!(self.input.as_bytes().get(end), Some(b',' | b'}' | b']')) {
             return None;
         }
         self.pos = end;

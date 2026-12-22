@@ -382,12 +382,13 @@ impl StreamState {
     }
 
     fn read_record<'a>(&mut self, bytes: &'a [u8]) -> Option<&'a [u8]> {
+        let free_ids = self.free_ids.checked_sub(1)?;
         let mut at = Cursor(bytes);
         let created = self.read_app(&mut at).or_else(|| {
             at = Cursor(bytes);
             self.read_binder(&mut at)
         })?;
-        self.free_ids = self.free_ids.checked_sub(1)?;
+        self.free_ids = free_ids;
         self.expr_ids.push(created);
         Some(at.0)
     }
