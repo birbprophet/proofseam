@@ -43,6 +43,9 @@ const encodePretty = Schema.encodeSync(
   Schema.fromJsonString(Schema.Unknown, { space: 2 })
 );
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const cliVersion = Schema.decodeSync(
+  Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
+)(readFileSync("../../packages/cli/package.json", "utf8")).version;
 const jsonLd = encodeJson({
   "@context": "https://schema.org",
   "@graph": [
@@ -64,7 +67,7 @@ const jsonLd = encodeJson({
       operatingSystem: "Linux, macOS, Windows",
       url: `${SITE_URL}/`,
       downloadUrl: "https://www.npmjs.com/package/@proofseam/cli",
-      softwareVersion: "1.0.0",
+      softwareVersion: cliVersion,
       license: "https://www.apache.org/licenses/LICENSE-2.0",
       description,
       offers: {
@@ -185,7 +188,7 @@ await writeOut(
       {
         registryType: "npm",
         identifier: "@proofseam/cli",
-        version: apiVersion,
+        version: cliVersion,
         runtimeHint: "npx",
         transport: {
           type: "stdio",

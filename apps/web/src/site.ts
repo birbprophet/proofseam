@@ -320,7 +320,7 @@ const Site = Html.component({
                 ),
               h.p
                 .class(`${copyText} text-label`)
-                .children("Recorded with Lean 4.36.0 and Proofseam CLI 1.0.0.")
+                .children("Recorded with Lean 4.36.0 and Proofseam CLI 1.0.4.")
             )
           ),
           h.details
@@ -332,7 +332,7 @@ const Site = Html.component({
               h.p
                 .class(`${copyText} text-label`)
                 .children(
-                  "Proofseam CLI 1.0.0. The recording includes both Lean files, the exit code and the original JSON."
+                  "Proofseam CLI 1.0.4. The recording includes both Lean files, the exit code and the original JSON."
                 ),
               h.pre
                 .class(`${terminal} text-note max-h-65 p-3.75 my-3.5`)
@@ -390,7 +390,7 @@ const Site = Html.component({
           h.p
             .class(`${copyText} mt-14 max-w-measure text-label max-phone:mt-10`)
             .children(
-              "Recorded with Proofseam CLI 1.0.3. Both checks are static: they read source and prove nothing about runtime behavior."
+              "Recorded with Proofseam CLI 1.0.4. Both checks are static: they read source and prove nothing about runtime behavior."
             )
         ),
       h.section
