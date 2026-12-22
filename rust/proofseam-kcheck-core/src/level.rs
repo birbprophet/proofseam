@@ -702,6 +702,14 @@ mod tests {
             }
         }
 
+        fn settled(&self) -> bool {
+            match self {
+                Self::Zero | Self::Param(_) => true,
+                Self::Succ(x) => x.settled(),
+                Self::Max(..) | Self::IMax(..) => false,
+            }
+        }
+
         fn values(&self) -> Vec<u32> {
             let side = 0..7_u32;
             let pairs = side.clone().flat_map(|u| side.clone().map(move |v| (u, v)));
@@ -806,6 +814,8 @@ mod tests {
             let id = x.build(&mut arena).ok_or("build")?;
             let values = x.values();
             let normal = arena.normalize(id).ok_or("normalize")?;
+            assert_eq!(arena.normalize(normal), Some(normal), "{x:?}");
+            assert!(normal == id || !x.settled(), "{x:?}");
             let zero = arena.zero();
             assert_eq!(arena.is_nonzero(id), !values.contains(&0), "{x:?}");
             assert_eq!(arena.is_always_zero(id), values.iter().all(|&n| n == 0));
@@ -822,10 +832,15 @@ mod tests {
             for y in &terms {
                 let other = y.build(&mut arena).ok_or("build")?;
                 assert_eq!(id == other, x == y, "{x:?} {y:?}");
+                assert_eq!(arena.struct_eq(id, other), x == y, "{x:?} {y:?}");
                 let others = y.values();
                 let below = values.iter().zip(&others).all(|(a, b)| a <= b);
                 assert_eq!(arena.leq(id, other), below, "{x:?} <= {y:?}");
                 assert_eq!(arena.is_equiv(id, other), values == others);
+                let raw = arena.max(id, other).ok_or("raw max")?;
+                assert_eq!(arena.normalize(raw), arena.mk_max(id, other));
+                let raw = arena.imax(id, other).ok_or("raw imax")?;
+                assert_eq!(arena.normalize(raw), arena.mk_imax(id, other));
                 let above = arena.succ(other).ok_or("succ")?;
                 for (lhs, rhs) in [
                     (arena.mk_max(id, other), arena.mk_max(other, id)),
@@ -835,6 +850,7 @@ mod tests {
                     assert!(arena.is_equiv(lhs, rhs), "{x:?} {y:?}");
                     if matches!((x, y), (Param(_), Param(_))) {
                         assert_eq!(lhs, rhs, "{x:?} {y:?}");
+                        assert!(arena.struct_eq(lhs, rhs), "{x:?} {y:?}");
                     }
                 }
                 pairs = pairs.saturating_add(1);
@@ -876,6 +892,9 @@ mod tests {
                     let id = built.ok_or("room")?;
                     let normal = arena.normalize(id).ok_or("normalize")?;
                     assert!(arena.is_equiv(id, normal), "{term:?}");
+                    if round == 0 {
+                        assert_eq!(normal, u);
+                    }
                 }
                 if let Some(id) = early {
                     let normal = arena.normalize(id).ok_or("early")?;
