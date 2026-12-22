@@ -175,7 +175,7 @@ fn place(slots: &mut [(u64, u64)], key: u64, value: u64) -> bool {
 
 #[derive(Clone, Debug)]
 pub(super) struct PairMemo {
-    slots: Vec<(u64, u64, bool)>,
+    slots: Vec<(u64, u64, u32)>,
     len: usize,
     limit: usize,
     enabled: bool,
@@ -192,7 +192,7 @@ impl PairMemo {
     }
 
     #[inline]
-    pub(super) fn get(&self, first: u64, second: u64) -> Option<bool> {
+    pub(super) fn get(&self, first: u64, second: u64) -> Option<u32> {
         let mask = self.slots.len().wrapping_sub(1);
         let mut at = index(hash2(first, second)) & mask;
         loop {
@@ -207,7 +207,7 @@ impl PairMemo {
         }
     }
 
-    pub(super) fn set(&mut self, first: u64, second: u64, value: bool) {
+    pub(super) fn set(&mut self, first: u64, second: u64, value: u32) {
         if !self.enabled || first == EMPTY {
             return;
         }
@@ -216,7 +216,7 @@ impl PairMemo {
                 self.clear();
             }
             let size = self.slots.len().wrapping_mul(2).max(START);
-            let old = core::mem::replace(&mut self.slots, vec![(EMPTY, 0, false); size]);
+            let old = core::mem::replace(&mut self.slots, vec![(EMPTY, 0, 0); size]);
             for entry in old {
                 if entry.0 != EMPTY {
                     self.place(entry);
@@ -228,7 +228,7 @@ impl PairMemo {
         }
     }
 
-    fn place(&mut self, entry: (u64, u64, bool)) -> bool {
+    fn place(&mut self, entry: (u64, u64, u32)) -> bool {
         let mask = self.slots.len().wrapping_sub(1);
         let mut at = index(hash2(entry.0, entry.1)) & mask;
         while let Some(slot) = self.slots.get_mut(at) {

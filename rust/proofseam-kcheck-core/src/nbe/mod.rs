@@ -174,7 +174,7 @@ struct Caches {
     levels: Memo,
     unit: Memo,
     ground: Memo,
-    quote: Memo,
+    quote: PairMemo,
 }
 
 impl Caches {
@@ -190,7 +190,7 @@ impl Caches {
             levels: Memo::new(MEMO_LIMIT, on.has(5)),
             unit: Memo::new(MEMO_LIMIT, on.has(6)),
             ground: Memo::new(MEMO_LIMIT, on.has(6)),
-            quote: Memo::new(MEMO_LIMIT, on.has(7)),
+            quote: PairMemo::new(MEMO_LIMIT, on.has(7)),
         }
     }
 
@@ -205,11 +205,11 @@ impl Caches {
             &mut self.levels,
             &mut self.unit,
             &mut self.ground,
-            &mut self.quote,
         ] {
             memo.clear();
         }
         self.conv.clear();
+        self.quote.clear();
     }
 }
 

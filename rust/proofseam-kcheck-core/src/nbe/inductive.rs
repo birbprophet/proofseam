@@ -387,7 +387,7 @@ impl Core {
                 Node::Let(a, b, c) => todo.extend([a, b, c]),
                 Node::Proj { value, .. } => todo.push(value),
                 Node::TypeOf(_) => return Err(Fail::Invalid),
-                Node::BVar(_) | Node::FVar(_) | Node::Sort(_) | Node::Nat(_) | Node::Str(_) => {}
+                Node::BVar(_) | Node::FVar { .. } | Node::Sort(_) | Node::Nat(_) | Node::Str(_) => {}
             }
         }
         Ok(false)

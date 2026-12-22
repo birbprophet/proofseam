@@ -36,10 +36,10 @@ impl Core {
             (b.key(), a.key())
         };
         if let Some(known) = self.caches.conv.get(first, second) {
-            return Ok(known);
+            return Ok(known != 0);
         }
         let equal = self.nested(|core, _| core.compare(a, b))?;
-        self.caches.conv.set(first, second, equal);
+        self.caches.conv.set(first, second, u32::from(equal));
         Ok(equal)
     }
 
@@ -386,12 +386,12 @@ impl Core {
         } else {
             (b.key(), a.key())
         };
-        if self.caches.conv.get(low, high) == Some(false) {
+        if self.caches.conv.get(low, high) == Some(0) {
             return Ok(false);
         }
         let equal = self.nested(|core, _| core.spines(a, b, left.name))?;
         if !equal {
-            self.caches.conv.set(low, high, false);
+            self.caches.conv.set(low, high, 0);
         }
         Ok(equal)
     }

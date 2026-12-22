@@ -145,39 +145,9 @@ impl Heap {
                 .local(id)
                 .map_or(u32::MAX, |l| l.level.saturating_add(1));
         }
-        let level = self.env(at.env).map_or(u32::MAX, |e| e.level);
-        if self.terms.get(at.term).has_local() {
-            return level.max(self.term_level(at.term));
-        }
-        level
-    }
-
-    fn term_level(&self, term: TermId) -> u32 {
-        let mut todo = Vec::from([term]);
-        let mut seen = Interner::new();
-        let mut level = 0;
-        while let Some(at) = todo.pop() {
-            if !self.terms.get(at).has_local() {
-                continue;
-            }
-            let hash = hash2(0, u64::from(at.0));
-            if seen.find(hash, |id| id == at.0).is_some() {
-                continue;
-            }
-            seen.add(hash, at.0, |id| hash2(0, u64::from(id)));
-            match self.terms.node(at) {
-                Node::FVar(id) => level = level.max(self.level(Clos::local(id))),
-                Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => todo.extend([a, b]),
-                Node::Let(a, b, c) => todo.extend([a, b, c]),
-                Node::Proj { value, .. } | Node::TypeOf(value) => todo.push(value),
-                Node::BVar(_)
-                | Node::Sort(_)
-                | Node::Const { .. }
-                | Node::Nat(_)
-                | Node::Str(_) => {}
-            }
-        }
-        level
+        self.env(at.env)
+            .map_or(u32::MAX, |e| e.level)
+            .max(self.terms.get(at.term).level())
     }
 
     pub(super) fn local(&self, id: u32) -> Option<Local> {
@@ -189,7 +159,7 @@ impl Heap {
         let info = self.terms.get(term);
         match info.node {
             Node::BVar(idx) => self.lookup(env, idx),
-            Node::FVar(id) => Ok(Clos::local(id)),
+            Node::FVar { id, .. } => Ok(Clos::local(id)),
             _ if !info.closed() => Ok(Clos { term, env }),
             _ if info.params == 0 || env == 0 => Ok(Clos::closed(term)),
             _ => Ok(Clos {

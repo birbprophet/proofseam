@@ -56,7 +56,7 @@ impl Core {
                     continue;
                 }
                 Node::Lam(..) => !applied,
-                Node::Sort(_) | Node::Pi(..) | Node::Nat(_) | Node::Str(_) | Node::FVar(_) => true,
+                Node::Sort(_) | Node::Pi(..) | Node::Nat(_) | Node::Str(_) | Node::FVar { .. } => true,
                 Node::BVar(idx) => self.heap.lookup(at.env, idx)?.as_local().is_some(),
                 Node::Const { name, .. } => match self.constant(name).map(|c| c.kind) {
                     Some(Kind::Definition { .. } | Kind::Theorem { .. }) => mode != Mode::Full,
@@ -109,7 +109,7 @@ impl Core {
                         }
                     }
                 }
-                Node::FVar(id) => head = Clos::local(id),
+                Node::FVar { id, .. } => head = Clos::local(id),
                 Node::Lam(_, body) => {
                     if self.stack.len() <= base {
                         break;
@@ -208,17 +208,37 @@ impl Core {
         }
     }
 
+    fn flat(at: Clos) -> bool {
+        at.env == 0 || at.as_local().is_some()
+    }
+
+    fn flat_term(&mut self, at: Clos) -> Res<TermId> {
+        match at.as_local() {
+            Some(id) => self.local_term(id),
+            None => Ok(at.term),
+        }
+    }
+
     pub(super) fn wrap(&mut self, head: Clos, base: usize, end: usize) -> Res<Clos> {
         let count = end.saturating_sub(base);
         if count == 0 {
             return Ok(head);
         }
+        let args = self.stack.get(base..end).ok_or(Fail::Invalid)?;
+        if Self::flat(head) && args.iter().all(|&arg| Self::flat(arg)) {
+            let mut term = self.flat_term(head)?;
+            for at in 0..count {
+                let arg = self.arg(base, end, at).ok_or(Fail::Invalid)?;
+                let arg = self.flat_term(arg)?;
+                term = self.make(Node::App(term, arg))?;
+            }
+            return Ok(Clos::closed(term));
+        }
         let mut env = self.heap.push(0, head)?;
         let count = u32::try_from(count).map_err(|_| Fail::Nodes)?;
         let mut term = self.make(Node::BVar(count))?;
         for at in 0..count {
-            let slot = end.saturating_sub(index(at)).saturating_sub(1);
-            let arg = *self.stack.get(slot).ok_or(Fail::Invalid)?;
+            let arg = self.arg(base, end, index(at)).ok_or(Fail::Invalid)?;
             env = self.heap.push(env, arg)?;
             let idx = count.saturating_sub(at).saturating_sub(1);
             let var = self.make(Node::BVar(idx))?;
@@ -247,7 +267,7 @@ impl Core {
                     at = self.heap.close(f, at.env)?;
                 }
                 Node::BVar(idx) => at = self.heap.lookup(at.env, idx)?,
-                Node::FVar(id) => at = Clos::local(id),
+                Node::FVar { id, .. } => at = Clos::local(id),
                 _ => return Ok(at),
             }
         }
@@ -261,7 +281,7 @@ impl Core {
             match self.node(at.term) {
                 Node::App(f, _) => at = self.heap.close(f, at.env)?,
                 Node::BVar(idx) => at = self.heap.lookup(at.env, idx)?,
-                Node::FVar(id) => at = Clos::local(id),
+                Node::FVar { id, .. } => at = Clos::local(id),
                 _ => return Ok(at),
             }
         }
@@ -438,6 +458,14 @@ impl Core {
     }
 
     pub(super) fn projection(&mut self, induct: NameId, idx: u32, subject: Clos) -> Res<Clos> {
+        if Self::flat(subject) {
+            let value = self.flat_term(subject)?;
+            return Ok(Clos::closed(self.make(Node::Proj {
+                name: induct,
+                idx,
+                value,
+            })?));
+        }
         let var = self.make(Node::BVar(0))?;
         let term = self.make(Node::Proj {
             name: induct,

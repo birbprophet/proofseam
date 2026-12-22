@@ -9,7 +9,7 @@ use crate::nat::Nat;
 
 const SCRATCH: u32 = 1 << 31;
 const FAR: u32 = 1 << 31;
-const LOCAL: u32 = 1 << 31;
+const DELAYED: u32 = 1 << 31;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct TermId(pub(super) u32);
@@ -23,7 +23,7 @@ impl TermId {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Node {
     BVar(u32),
-    FVar(u32),
+    FVar { id: u32, level: u32 },
     Sort(LevelId),
     Const {
         name: NameId,
@@ -51,22 +51,32 @@ pub(super) struct Term {
     pub(super) mask: u32,
     range: u32,
     pub(super) params: u32,
+    depth: u32,
 }
 
 const INVALID: Term = Term {
     node: Node::BVar(u32::MAX),
     mask: FAR,
-    range: !LOCAL,
+    range: u32::MAX,
     params: 0,
+    depth: 0,
 };
 
 impl Term {
     pub(super) const fn closed(&self) -> bool {
-        self.range & !LOCAL == 0
+        self.range == 0
     }
 
     pub(super) const fn has_local(&self) -> bool {
-        self.range & LOCAL != 0
+        self.level() != 0
+    }
+
+    pub(super) const fn level(&self) -> u32 {
+        self.depth & !DELAYED
+    }
+
+    pub(super) const fn delayed(&self) -> bool {
+        self.depth & DELAYED != 0
     }
 
     pub(super) const fn uses_far(&self) -> bool {
@@ -75,14 +85,14 @@ impl Term {
 
     pub(super) const fn uses(&self, idx: u32) -> bool {
         if idx >= 31 {
-            self.range & !LOCAL > idx
+            self.range > idx
         } else {
             self.mask.wrapping_shr(idx) & 1 != 0
         }
     }
 
     pub(super) const fn reaches(&self, idx: u32) -> bool {
-        self.range & !LOCAL > idx
+        self.range > idx
     }
 }
 
@@ -110,7 +120,7 @@ pub struct Terms {
 const fn hash_node(node: Node) -> u32 {
     let (tag, a, b, c) = match node {
         Node::BVar(i) => (0, i, 0, 0),
-        Node::FVar(i) => (1, i, 0, 0),
+        Node::FVar { id, .. } => (1, id, 0, 0),
         Node::Sort(l) => (2, l.0, 0, 0),
         Node::Const { name, levels } => (3, name.0, levels, 0),
         Node::App(f, x) => (4, f.0, x.0, 0),
@@ -302,21 +312,17 @@ impl Terms {
             mask: 0,
             range: 0,
             params,
+            depth: 0,
         };
         Ok(match node {
             Node::BVar(idx) => Term {
                 node,
                 mask: 1_u32.wrapping_shl(idx.min(31)),
-                range: idx
-                    .checked_add(1)
-                    .filter(|r| *r < LOCAL)
-                    .ok_or(Fail::Nodes)?,
+                range: idx.checked_add(1).ok_or(Fail::Nodes)?,
                 params: 0,
+                depth: 0,
             },
-            Node::FVar(_) => Term {
-                range: LOCAL,
-                ..leaf(0)
-            },
+            Node::FVar { level, .. } => Term { depth: level, ..leaf(0) },
             Node::Sort(level) => leaf(self.level_params(arena, level)?),
             Node::Const { levels, .. } => {
                 let mut params = 0;
@@ -335,15 +341,24 @@ impl Terms {
                 Term {
                     node,
                     mask: first.mask | second.mask,
-                    range: merge(first.range, second.range),
+                    range: first.range.max(second.range),
                     params: self.union(first.params, second.params)?,
+                    depth: deeper(first.depth, second.depth),
                 }
             }
             Node::Nat(_) | Node::Str(_) => leaf(0),
-            Node::Proj { value, .. } | Node::TypeOf(value) => Term {
+            Node::Proj { value, .. } => Term {
                 node,
                 ..*self.get(value)
             },
+            Node::TypeOf(value) => {
+                let info = *self.get(value);
+                Term {
+                    node,
+                    depth: info.depth | DELAYED,
+                    ..info
+                }
+            }
         })
     }
 
@@ -353,22 +368,23 @@ impl Terms {
         let (mask, range) = if binds {
             (
                 second.mask.wrapping_shr(1) | (second.mask & FAR),
-                (second.range & !LOCAL).saturating_sub(1) | (second.range & LOCAL),
+                second.range.saturating_sub(1),
             )
         } else {
             (second.mask, second.range)
         };
-        let range = merge(first.range, range);
+        let range = first.range.max(range);
         let mask = first.mask | mask;
         Ok(Term {
             node,
-            mask: if range & !LOCAL <= 31 {
+            mask: if range <= 31 {
                 mask & !FAR
             } else {
                 mask
             },
             range,
             params: self.union(first.params, second.params)?,
+            depth: deeper(first.depth, second.depth),
         })
     }
 
@@ -438,13 +454,10 @@ impl Terms {
     }
 }
 
-const fn merge(a: u32, b: u32) -> u32 {
-    let range = if a & !LOCAL > b & !LOCAL {
-        a & !LOCAL
-    } else {
-        b & !LOCAL
-    };
-    range | ((a | b) & LOCAL)
+const fn deeper(a: u32, b: u32) -> u32 {
+    let (left, right) = (a & !DELAYED, b & !DELAYED);
+    let level = if left > right { left } else { right };
+    level | ((a | b) & DELAYED)
 }
 
 #[inline]

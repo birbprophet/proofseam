@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use super::heap::Clos;
 use super::table::index;
 use super::term::{Node, TermId};
@@ -16,7 +18,7 @@ impl Core {
                 let entry = self.heap.lookup(at.env, idx)?;
                 return self.infer(entry, false);
             }
-            Node::FVar(id) => return self.infer(Clos::local(id), false),
+            Node::FVar { id, .. } => return self.infer(Clos::local(id), false),
             Node::Sort(level) => {
                 let level = self.level_at(level, at.env)?;
                 let next = self.levels.succ(level).ok_or(Fail::Nodes)?;
@@ -64,37 +66,15 @@ impl Core {
         match self.node(at.term) {
             Node::App(..) => self.infer_app(at, check, base),
             Node::Lam(ty, body) => {
-                let domain = self.heap.close(ty, env)?;
                 if check {
-                    self.sort_of(domain, true)?;
-                    let inner = self.open(env, body, domain, 0)?;
-                    let inner = self.heap.close(body, inner)?;
-                    self.infer(inner, true)?;
+                    self.check_lambda(at)?;
                 }
                 let codomain = self.make(Node::TypeOf(body))?;
                 let term = self.make(Node::Pi(ty, codomain))?;
                 self.heap.close(term, env)
             }
-            Node::Pi(ty, body) => {
-                let domain = self.heap.close(ty, env)?;
-                let first = self.sort_of(domain, check)?;
-                let inner = self.open(env, body, domain, 0)?;
-                let inner = self.heap.close(body, inner)?;
-                let second = self.sort_of(inner, check)?;
-                let level = self.levels.mk_imax(first, second).ok_or(Fail::Nodes)?;
-                self.sort(level)
-            }
-            Node::Let(ty, value, body) => {
-                let value = self.heap.close(value, env)?;
-                if check {
-                    let expected = self.heap.close(ty, env)?;
-                    self.sort_of(expected, true)?;
-                    self.check(value, expected)?;
-                }
-                let inner = self.bind(env, body, value)?;
-                let inner = self.heap.close(body, inner)?;
-                self.infer(inner, check)
-            }
+            Node::Pi(..) => self.infer_pi(at, check),
+            Node::Let(..) => self.infer_let(at, check),
             Node::Proj { name, idx, value } => {
                 let subject = self.heap.close(value, env)?;
                 self.infer_proj(name, idx, subject, check)
@@ -179,28 +159,74 @@ impl Core {
         Ok(ty)
     }
 
+    fn check_lambda(&mut self, at: Clos) -> Res<()> {
+        let mut at = at;
+        while at.as_local().is_none()
+            && let Node::Lam(ty, body) = self.node(at.term)
+        {
+            let domain = self.heap.close(ty, at.env)?;
+            let domain = self.solid(domain)?;
+            self.sort_of(domain, true)?;
+            let env = self.open(at.env, body, domain, 0)?;
+            at = self.heap.close(body, env)?;
+        }
+        let body = self.solid(at)?;
+        self.infer(body, true)?;
+        Ok(())
+    }
+
+    fn infer_pi(&mut self, at: Clos, check: bool) -> Res<Clos> {
+        let mut at = at;
+        let mut domains = Vec::new();
+        while at.as_local().is_none()
+            && let Node::Pi(ty, body) = self.node(at.term)
+        {
+            let mut domain = self.heap.close(ty, at.env)?;
+            if check {
+                domain = self.solid(domain)?;
+            }
+            domains.push(self.sort_of(domain, check)?);
+            let env = self.open(at.env, body, domain, 0)?;
+            at = self.heap.close(body, env)?;
+        }
+        if check {
+            at = self.solid(at)?;
+        }
+        let mut level = self.sort_of(at, check)?;
+        for &domain in domains.iter().rev() {
+            level = self.levels.mk_imax(domain, level).ok_or(Fail::Nodes)?;
+        }
+        self.sort(level)
+    }
+
+    fn infer_let(&mut self, at: Clos, check: bool) -> Res<Clos> {
+        let mut at = at;
+        while at.as_local().is_none()
+            && let Node::Let(ty, value, body) = self.node(at.term)
+        {
+            let mut value = self.heap.close(value, at.env)?;
+            if check {
+                value = self.solid(value)?;
+                let expected = self.heap.close(ty, at.env)?;
+                let expected = self.solid(expected)?;
+                self.sort_of(expected, true)?;
+                self.check(value, expected)?;
+            }
+            let env = self.bind(at.env, body, value)?;
+            at = self.heap.close(body, env)?;
+        }
+        if check {
+            at = self.solid(at)?;
+        }
+        self.infer(at, check)
+    }
+
     pub(super) fn check(&mut self, at: Clos, expected: Clos) -> Res<()> {
         if at.as_local().is_none()
-            && let Node::Lam(ty, body) = self.node(at.term)
+            && matches!(self.node(at.term), Node::Lam(..))
             && !self.is_checked(at)
-            && let Some((domain, codomain, env)) = self.pi(expected)?
         {
-            self.nested(|core, _| {
-                core.tick()?;
-                let own = core.heap.close(ty, at.env)?;
-                core.sort_of(own, true)?;
-                if !core.conv(own, domain)? {
-                    return Err(Fail::Mismatch(at.term));
-                }
-                let level = core.heap.level(at).max(core.heap.level(expected));
-                let level = level.max(core.heap.level(own));
-                let local = Clos::local(core.heap.new_local(level, own)?);
-                let inner = core.bind(at.env, body, local)?;
-                let inner = core.heap.close(body, inner)?;
-                let outer = core.bind(env, codomain, local)?;
-                let outer = core.heap.close(codomain, outer)?;
-                core.check(inner, outer)
-            })?;
+            self.nested(|core, _| core.check_against(at, expected))?;
             let ty = self.infer(at, false)?;
             self.remember(at, ty, true);
             return Ok(());
@@ -210,6 +236,33 @@ impl Core {
             return Ok(());
         }
         Err(Fail::Mismatch(at.term))
+    }
+
+    fn check_against(&mut self, at: Clos, expected: Clos) -> Res<()> {
+        let (mut at, mut expected) = (at, expected);
+        while at.as_local().is_none()
+            && let Node::Lam(ty, body) = self.node(at.term)
+        {
+            self.tick()?;
+            let Some((domain, codomain, env)) = self.pi(expected)? else {
+                return Err(Fail::Mismatch(at.term));
+            };
+            let own = self.heap.close(ty, at.env)?;
+            let own = self.solid(own)?;
+            self.sort_of(own, true)?;
+            if !self.conv(own, domain)? {
+                return Err(Fail::Mismatch(at.term));
+            }
+            let level = self.heap.level(at).max(self.heap.level(expected));
+            let level = level.max(self.heap.level(own));
+            let local = Clos::local(self.heap.new_local(level, own)?);
+            let inner = self.bind(at.env, body, local)?;
+            at = self.heap.close(body, inner)?;
+            let outer = self.bind(env, codomain, local)?;
+            expected = self.heap.close(codomain, outer)?;
+        }
+        let at = self.solid(at)?;
+        self.check(at, expected)
     }
 
     pub(super) fn sort_of(&mut self, at: Clos, check: bool) -> Res<LevelId> {

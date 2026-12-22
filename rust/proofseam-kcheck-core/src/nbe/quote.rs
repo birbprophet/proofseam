@@ -9,59 +9,71 @@ use crate::level::{LevelId, NameId};
 type Map = BTreeMap<(TermId, u32), TermId>;
 
 impl Core {
-    pub(super) fn quote(&mut self, at: Clos) -> Res<TermId> {
-        if let Some(id) = at.as_local() {
-            return self.make(Node::FVar(id));
-        }
-        if let Some(known) = self.caches.quote.get(at.key()) {
-            return Ok(Clos::from_key(known).term);
-        }
-        let term = self.nested(|core, _| core.quote_at(at.term, at.env, 0, &mut Map::new()))?;
-        self.caches.quote.set(at.key(), Clos::closed(term).key());
-        Ok(term)
+    pub(super) fn local_term(&mut self, id: u32) -> Res<TermId> {
+        let level = self.heap.level(Clos::local(id));
+        self.make(Node::FVar { id, level })
     }
 
-    fn quote_at(&mut self, term: TermId, env: u32, depth: u32, memo: &mut Map) -> Res<TermId> {
-        let info = *self.heap.terms.get(term);
-        let fixed = info.params == 0 || self.heap.root_of(env) == 0;
-        if fixed && !info.reaches(depth) && term.is_base() {
+    pub(super) fn quote(&mut self, at: Clos) -> Res<TermId> {
+        if let Some(id) = at.as_local() {
+            return self.local_term(id);
+        }
+        self.quote_at(at.term, at.env, 0)
+    }
+
+    pub(super) fn solid(&mut self, at: Clos) -> Res<Clos> {
+        if at.env == 0 || at.as_local().is_some() {
+            return Ok(at);
+        }
+        let term = self.quote(at)?;
+        self.heap.close(term, 0)
+    }
+
+    fn quote_at(&mut self, term: TermId, env: u32, depth: u32) -> Res<TermId> {
+        let info = self.heap.terms.get(term);
+        if !info.reaches(depth) && term.is_base() && (info.params == 0 || self.heap.root_of(env) == 0)
+        {
             return Ok(term);
         }
-        if let Some(&known) = memo.get(&(term, depth)) {
-            return Ok(known);
+        if let Node::BVar(idx) = info.node {
+            let Some(outer) = idx.checked_sub(depth) else {
+                return Ok(term);
+            };
+            let entry = self.heap.lookup(env, outer)?;
+            if entry.env == 0 && entry.term.is_base() {
+                return Ok(entry.term);
+            }
+            return self.quote(entry);
+        }
+        let key = Clos { term, env }.key();
+        if let Some(known) = self.caches.quote.get(key, u64::from(depth)) {
+            return Ok(TermId(known));
         }
         self.tick()?;
         self.enter()?;
-        let result = self.quote_node(term, env, depth, memo);
+        let result = self.quote_node(term, env, depth);
         self.leave();
         let result = result?;
-        memo.insert((term, depth), result);
+        self.caches.quote.set(key, u64::from(depth), result.0);
         Ok(result)
     }
 
-    fn quote_node(&mut self, term: TermId, env: u32, depth: u32, memo: &mut Map) -> Res<TermId> {
+    fn quote_node(&mut self, term: TermId, env: u32, depth: u32) -> Res<TermId> {
         let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
         let node = match self.node(term) {
-            Node::BVar(idx) => {
-                let Some(outer) = idx.checked_sub(depth) else {
-                    return Ok(term);
-                };
-                let entry = self.heap.lookup(env, outer)?;
-                return self.quote(entry);
-            }
             Node::Sort(level) => Node::Sort(self.level_at(level, env)?),
             Node::Const { name, levels } => Node::Const {
                 name,
                 levels: self.list_at(levels, env)?,
             },
             Node::App(f, x) => Node::App(
-                self.quote_at(f, env, depth, memo)?,
-                self.quote_at(x, env, depth, memo)?,
+                self.quote_at(f, env, depth)?,
+                self.quote_at(x, env, depth)?,
             ),
             Node::Proj { name, idx, value } => Node::Proj {
                 name,
                 idx,
-                value: self.quote_at(value, env, depth, memo)?,
+                value: self.quote_at(value, env, depth)?,
             },
             Node::TypeOf(inner) => {
                 if depth != 0 {
@@ -71,7 +83,7 @@ impl Core {
                 let ty = self.infer(subject, false)?;
                 return self.quote(ty);
             }
-            Node::Lam(ty, body) | Node::Pi(ty, body) if depth == 0 && !term.is_base() => {
+            Node::Lam(ty, body) | Node::Pi(ty, body) if depth == 0 && self.heap.terms.get(term).delayed() => {
                 let domain = self.heap.close(ty, env)?;
                 let level = self
                     .heap
@@ -90,19 +102,19 @@ impl Core {
                 }
             }
             Node::Lam(ty, body) => Node::Lam(
-                self.quote_at(ty, env, depth, memo)?,
-                self.quote_at(body, env, next, memo)?,
+                self.quote_at(ty, env, depth)?,
+                self.quote_at(body, env, next)?,
             ),
             Node::Pi(ty, body) => Node::Pi(
-                self.quote_at(ty, env, depth, memo)?,
-                self.quote_at(body, env, next, memo)?,
+                self.quote_at(ty, env, depth)?,
+                self.quote_at(body, env, next)?,
             ),
             Node::Let(ty, value, body) => Node::Let(
-                self.quote_at(ty, env, depth, memo)?,
-                self.quote_at(value, env, depth, memo)?,
-                self.quote_at(body, env, next, memo)?,
+                self.quote_at(ty, env, depth)?,
+                self.quote_at(value, env, depth)?,
+                self.quote_at(body, env, next)?,
             ),
-            Node::FVar(_) | Node::Nat(_) | Node::Str(_) => return Ok(term),
+            Node::BVar(_) | Node::FVar { .. } | Node::Nat(_) | Node::Str(_) => return Ok(term),
         };
         self.make(node)
     }
@@ -128,12 +140,12 @@ impl Core {
         self.enter()?;
         let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
         let node = match self.node(term) {
-            Node::FVar(id) => match locals.iter().rev().position(|&l| l == id) {
+            Node::FVar { id, .. } => match locals.iter().rev().position(|&l| l == id) {
                 Some(at) => {
                     let at = u32::try_from(at).map_err(|_| Fail::Nodes)?;
                     Node::BVar(depth.checked_add(at).ok_or(Fail::Nodes)?)
                 }
-                None => Node::FVar(id),
+                None => self.node(term),
             },
             Node::App(f, x) => Node::App(
                 self.abstract_at(f, locals, depth, memo)?,
@@ -205,11 +217,11 @@ impl Core {
         let level = self.heap.level(ty).max(self.fresh_level);
         let id = self.heap.new_local(level, ty)?;
         self.fresh_level = level.checked_add(1).ok_or(Fail::Nodes)?;
-        self.make(Node::FVar(id))
+        self.local_term(id)
     }
 
     pub(super) fn var_type(&mut self, var: TermId) -> Res<TermId> {
-        let Node::FVar(id) = self.node(var) else {
+        let Node::FVar { id, .. } = self.node(var) else {
             return Err(Fail::Invalid);
         };
         let ty = self.heap.local(id).ok_or(Fail::Invalid)?.ty;
@@ -219,7 +231,7 @@ impl Core {
     pub(super) fn bound(&mut self, vars: &[TermId], body: TermId, lambda: bool) -> Res<TermId> {
         let mut ids = Vec::with_capacity(vars.len());
         for &var in vars {
-            let Node::FVar(id) = self.node(var) else {
+            let Node::FVar { id, .. } = self.node(var) else {
                 return Err(Fail::Invalid);
             };
             ids.push(id);
