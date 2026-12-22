@@ -1142,6 +1142,19 @@ impl<'a> TypeChecker<'a> {
             .ok_or(KernelError::ArenaExhausted)
     }
 
+    pub(crate) fn mk_declared_const(
+        &mut self,
+        name: &str,
+        lvls: &[LevelId],
+    ) -> Result<ExprId, KernelError> {
+        if !self.env.contains(name) {
+            return Err(KernelError::UnknownConst {
+                name: String::from(name),
+            });
+        }
+        self.mk_const_expr(name, lvls)
+    }
+
     fn check_standard_axiom(
         &mut self,
         header: &crate::env::DeclarationHeader,

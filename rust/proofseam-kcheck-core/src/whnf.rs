@@ -1,4 +1,3 @@
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::check::{KernelError, TypeChecker};
@@ -795,38 +794,11 @@ impl TypeChecker<'_> {
             .map(u32::from)
             .collect();
         let zero = self.levels.zero();
-        let char_name = self
-            .names
-            .intern("Char")
-            .ok_or(KernelError::ArenaExhausted)?;
-        let char_ty = self
-            .exprs
-            .const_expr(char_name, &[])
-            .ok_or(KernelError::ArenaExhausted)?;
-        let char_of_nat_name = self
-            .names
-            .intern("Char.ofNat")
-            .ok_or(KernelError::ArenaExhausted)?;
-        let char_of_nat = self
-            .exprs
-            .const_expr(char_of_nat_name, &[])
-            .ok_or(KernelError::ArenaExhausted)?;
-        let nil_name = self
-            .names
-            .intern("List.nil")
-            .ok_or(KernelError::ArenaExhausted)?;
-        let nil_const = self
-            .exprs
-            .const_expr(nil_name, &[zero])
-            .ok_or(KernelError::ArenaExhausted)?;
-        let cons_name = self
-            .names
-            .intern("List.cons")
-            .ok_or(KernelError::ArenaExhausted)?;
-        let cons_const = self
-            .exprs
-            .const_expr(cons_name, &[zero])
-            .ok_or(KernelError::ArenaExhausted)?;
+        let string = self.mk_declared_const("String.ofList", &[])?;
+        let char_ty = self.mk_declared_const("Char", &[])?;
+        let char_of_nat = self.mk_declared_const("Char.ofNat", &[])?;
+        let nil_const = self.mk_declared_const("List.nil", &[zero])?;
+        let cons_const = self.mk_declared_const("List.cons", &[zero])?;
         let cons_char = self
             .exprs
             .app(cons_const, char_ty)
@@ -854,21 +826,8 @@ impl TypeChecker<'_> {
                 .app(cons_head, list)
                 .ok_or(KernelError::ArenaExhausted)?;
         }
-        if !self.env.contains("String.ofList") {
-            return Err(KernelError::UnknownConst {
-                name: String::from("String.ofList"),
-            });
-        }
-        let str_ctor_name = self
-            .names
-            .intern("String.ofList")
-            .ok_or(KernelError::ArenaExhausted)?;
-        let str_ctor = self
-            .exprs
-            .const_expr(str_ctor_name, &[])
-            .ok_or(KernelError::ArenaExhausted)?;
         self.exprs
-            .app(str_ctor, list)
+            .app(string, list)
             .ok_or(KernelError::ArenaExhausted)
     }
 }
