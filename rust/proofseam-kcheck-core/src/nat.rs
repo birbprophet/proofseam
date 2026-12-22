@@ -27,10 +27,13 @@ impl fmt::Display for NatError {
 impl core::error::Error for NatError {}
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub enum Nat {
+enum Repr {
     Small(u64),
     Big(Vec<u64>),
 }
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct Nat(Repr);
 
 impl Default for Nat {
     fn default() -> Self {
@@ -40,47 +43,47 @@ impl Default for Nat {
 
 impl From<u64> for Nat {
     fn from(value: u64) -> Self {
-        Self::Small(value)
+        Self(Repr::Small(value))
     }
 }
 
 impl Nat {
-    pub const ZERO: Self = Self::Small(0);
-    pub const ONE: Self = Self::Small(1);
+    pub const ZERO: Self = Self(Repr::Small(0));
+    pub const ONE: Self = Self(Repr::Small(1));
 
     #[must_use]
     pub const fn from_u64(value: u64) -> Self {
-        Self::Small(value)
+        Self(Repr::Small(value))
     }
 
     #[must_use]
     pub fn from_limbs(mut limbs: Vec<u64>) -> Self {
         trim_leading_zeros(&mut limbs);
         match limbs.as_slice() {
-            [] => Self::Small(0),
-            [single] => Self::Small(*single),
-            _ => Self::Big(limbs),
+            [] => Self(Repr::Small(0)),
+            [single] => Self(Repr::Small(*single)),
+            _ => Self(Repr::Big(limbs)),
         }
     }
 
     #[must_use]
     pub const fn is_zero(&self) -> bool {
-        matches!(self, Self::Small(0))
+        matches!(self.0, Repr::Small(0))
     }
 
     #[must_use]
     pub const fn to_u64(&self) -> Option<u64> {
-        match self {
-            Self::Small(v) => Some(*v),
-            Self::Big(_) => None,
+        match &self.0 {
+            Repr::Small(v) => Some(*v),
+            Repr::Big(_) => None,
         }
     }
 
     #[must_use]
     pub const fn as_limbs(&self) -> &[u64] {
-        match self {
-            Self::Small(v) => core::slice::from_ref(v),
-            Self::Big(limbs) => limbs.as_slice(),
+        match &self.0 {
+            Repr::Small(v) => core::slice::from_ref(v),
+            Repr::Big(limbs) => limbs.as_slice(),
         }
     }
 
@@ -100,8 +103,8 @@ impl Nat {
 
     #[must_use]
     pub fn sub(&self, other: &Self) -> Self {
-        if let (Self::Small(a), Self::Small(b)) = (self, other) {
-            return Self::Small(a.saturating_sub(*b));
+        if let (Repr::Small(a), Repr::Small(b)) = (&self.0, &other.0) {
+            return Self(Repr::Small(a.saturating_sub(*b)));
         }
         if self <= other {
             return Self::ZERO;
@@ -125,33 +128,36 @@ impl Nat {
         if divisor.is_zero() {
             return (Self::ZERO, self.clone());
         }
-        if let (Self::Small(a), Self::Small(b)) = (self, divisor) {
+        if let (Repr::Small(a), Repr::Small(b)) = (&self.0, &divisor.0) {
             let q = a.checked_div(*b).unwrap_or(0);
             let r = a.checked_rem(*b).unwrap_or(0);
-            return (Self::Small(q), Self::Small(r));
+            return (Self(Repr::Small(q)), Self(Repr::Small(r)));
         }
         if self < divisor {
             return (Self::ZERO, self.clone());
         }
-        if let Self::Small(d) = divisor {
+        if let Repr::Small(d) = &divisor.0 {
             let (q, r) = self.div_rem_u64(*d);
-            return (q, Self::Small(r));
+            return (q, Self(Repr::Small(r)));
         }
-        let bits = self.bit_len();
-        let mut quot = Self::ZERO;
-        let mut rem = Self::ZERO;
-        let mut bit_idx = bits;
-        while bit_idx > 0 {
-            bit_idx = bit_idx.saturating_sub(1);
-            rem = rem.shl1_with_bit(self.get_bit(bit_idx));
-            if rem >= *divisor {
-                rem = rem.sub(divisor);
-                quot = quot.shl1_with_bit(true);
-            } else {
-                quot = quot.shl1_with_bit(false);
+        let limbs = self.as_limbs();
+        let low = quotient_limbs(limbs.len(), divisor.as_limbs().len());
+        let mut rem = Self::from_limbs(limbs.iter().skip(low).copied().collect());
+        let mut quot = Vec::with_capacity(low);
+        for &limb in limbs.iter().take(low).rev() {
+            let mut digit = 0_u64;
+            for bit in (0..64_u32).rev() {
+                rem = rem.shl1_with_bit(limb.wrapping_shr(bit) & 1 == 1);
+                let fits = rem >= *divisor;
+                if fits {
+                    rem = rem.sub(divisor);
+                }
+                digit = digit.wrapping_shl(1) | u64::from(fits);
             }
+            quot.push(digit);
         }
-        (quot, rem)
+        quot.reverse();
+        (Self::from_limbs(quot), rem)
     }
 
     #[must_use]
@@ -168,19 +174,12 @@ impl Nat {
         full_limbs.saturating_mul(64).saturating_add(top_bits)
     }
 
-    fn get_bit(&self, bit_idx: usize) -> bool {
-        let limb_idx = bit_idx.checked_div(64).unwrap_or(0);
-        let offset = u32::try_from(bit_idx.checked_rem(64).unwrap_or(0)).unwrap_or(0);
-        let limb = self.as_limbs().get(limb_idx).copied().unwrap_or(0);
-        ((limb.wrapping_shr(offset)) & 1) != 0
-    }
-
     fn shl1_with_bit(&self, low_bit: bool) -> Self {
         let low = u64::from(low_bit);
-        if let Self::Small(v) = self
+        if let Repr::Small(v) = &self.0
             && (v & 1_u64.wrapping_shl(63)) == 0
         {
-            return Self::Small(v.wrapping_shl(1) | low);
+            return Self(Repr::Small(v.wrapping_shl(1) | low));
         }
         let limbs = self.as_limbs();
         let mut out = Vec::with_capacity(limbs.len().saturating_add(1));
@@ -198,10 +197,10 @@ impl Nat {
 
     #[must_use]
     pub fn add(&self, other: &Self) -> Self {
-        if let (Self::Small(a), Self::Small(b)) = (self, other)
+        if let (Repr::Small(a), Repr::Small(b)) = (&self.0, &other.0)
             && let Some(sum) = a.checked_add(*b)
         {
-            return Self::Small(sum);
+            return Self(Repr::Small(sum));
         }
         let lhs = self.as_limbs();
         let rhs = other.as_limbs();
@@ -226,10 +225,10 @@ impl Nat {
         if self.is_zero() || other.is_zero() {
             return Self::ZERO;
         }
-        if let (Self::Small(a), Self::Small(b)) = (self, other)
+        if let (Repr::Small(a), Repr::Small(b)) = (&self.0, &other.0)
             && let Some(prod) = a.checked_mul(*b)
         {
-            return Self::Small(prod);
+            return Self(Repr::Small(prod));
         }
         let lhs = self.as_limbs();
         let rhs = other.as_limbs();
@@ -299,10 +298,10 @@ impl Nat {
         if divisor == 0 {
             return (Self::ZERO, 0);
         }
-        if let Self::Small(v) = self {
+        if let Repr::Small(v) = &self.0 {
             let q = v.checked_div(divisor).unwrap_or(0);
             let r = v.checked_rem(divisor).unwrap_or(0);
-            return (Self::Small(q), r);
+            return (Self(Repr::Small(q)), r);
         }
         let d = u128::from(divisor);
         let limbs = self.as_limbs();
@@ -354,6 +353,68 @@ impl Nat {
     }
 }
 
+const fn quotient_limbs(dividend: usize, divisor: usize) -> usize {
+    dividend.saturating_sub(divisor).saturating_add(1)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NatOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Beq,
+    Ble,
+    ShiftLeft,
+    ShiftRight,
+    Pow,
+}
+
+impl NatOp {
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "Nat.add" => Self::Add,
+            "Nat.sub" => Self::Sub,
+            "Nat.mul" => Self::Mul,
+            "Nat.div" => Self::Div,
+            "Nat.mod" => Self::Mod,
+            "Nat.beq" => Self::Beq,
+            "Nat.ble" => Self::Ble,
+            "Nat.shiftLeft" => Self::ShiftLeft,
+            "Nat.shiftRight" => Self::ShiftRight,
+            "Nat.pow" => Self::Pow,
+            _ => return None,
+        })
+    }
+
+    #[must_use]
+    pub const fn cost(self, lhs: u64, rhs: u64) -> Option<u64> {
+        match self {
+            Self::Mul => lhs.checked_mul(rhs),
+            Self::Div | Self::Mod => division_cost(lhs, rhs),
+            _ => lhs.checked_add(rhs),
+        }
+    }
+}
+
+const fn division_cost(dividend: u64, divisor: u64) -> Option<u64> {
+    if dividend < divisor {
+        return Some(dividend);
+    }
+    if divisor <= 1 {
+        return dividend.checked_mul(8);
+    }
+    let Some(quotient) = dividend.saturating_sub(divisor).checked_add(1) else {
+        return None;
+    };
+    let (Some(bits), Some(width)) = (quotient.checked_mul(64), divisor.checked_add(8)) else {
+        return None;
+    };
+    bits.checked_mul(width)
+}
+
 #[must_use]
 pub fn decimal_parse_cost(digits: usize) -> u64 {
     let chunks = u64::try_from(digits.div_ceil(DECIMAL_CHUNK_DIGITS)).unwrap_or(u64::MAX);
@@ -376,7 +437,9 @@ fn parse_validated_digits(bytes: &[u8]) -> Nat {
                 chunk_val = chunk_val.saturating_mul(10).saturating_add(digit);
             }
         }
-        acc = acc.mul(&Nat::Small(factor)).add(&Nat::Small(chunk_val));
+        acc = acc
+            .mul(&Nat(Repr::Small(factor)))
+            .add(&Nat(Repr::Small(chunk_val)));
         idx = end;
     }
     acc
@@ -384,7 +447,7 @@ fn parse_validated_digits(bytes: &[u8]) -> Nat {
 
 impl Ord for Nat {
     fn cmp(&self, other: &Self) -> Ordering {
-        if let (Self::Small(a), Self::Small(b)) = (self, other) {
+        if let (Repr::Small(a), Repr::Small(b)) = (&self.0, &other.0) {
             return a.cmp(b);
         }
         let lhs = self.as_limbs();
@@ -415,9 +478,9 @@ impl PartialOrd for Nat {
 
 impl fmt::Display for Nat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Small(v) => write!(f, "{v}"),
-            Self::Big(_) => {
+        match &self.0 {
+            Repr::Small(v) => write!(f, "{v}"),
+            Repr::Big(_) => {
                 let mut cur = self.clone();
                 let mut chunks: Vec<u64> = Vec::new();
                 while !cur.is_zero() {
@@ -483,13 +546,13 @@ mod tests {
         let max = Nat::from_u64(u64::MAX);
         let one = Nat::ONE;
         let two_pow_64 = max.add(&one);
-        assert_eq!(two_pow_64, Nat::Big(vec![0, 1]));
+        assert_eq!(two_pow_64, Nat::from_limbs(vec![0, 1]));
         assert_eq!(two_pow_64.to_string(), "18446744073709551616");
         assert_eq!(zero.add(&max), max);
         assert_eq!(zero.mul(&two_pow_64), zero);
         assert_eq!(one.mul(&two_pow_64), two_pow_64);
         let squared = two_pow_64.mul(&two_pow_64);
-        assert_eq!(squared, Nat::Big(vec![0, 0, 1]));
+        assert_eq!(squared, Nat::from_limbs(vec![0, 0, 1]));
         assert_eq!(
             squared.to_string(),
             "340282366920938463463374607431768211456"
@@ -527,7 +590,7 @@ mod tests {
         assert_eq!(bigger.cmp(&bigger), Ordering::Equal);
         assert_eq!(big.div_rem_u64(0), (Nat::ZERO, 0));
         assert_eq!(Nat::from_u64(42).div_rem_u64(0), (Nat::ZERO, 0));
-        assert_eq!(Nat::from_limbs(vec![7, 0, 0]), Nat::Small(7));
+        assert_eq!(Nat::from_limbs(vec![7, 0, 0]), Nat::from_u64(7));
         assert_eq!(Nat::from_limbs(vec![]), Nat::ZERO);
     }
 

@@ -384,12 +384,9 @@ impl TypeChecker<'_> {
 
     fn nat_predecessor(&mut self, expr: ExprId) -> Result<Option<ExprId>, KernelError> {
         if let Some(Expr::Lit(Literal::Nat(lit))) = self.exprs.get(expr) {
-            let pred = self
-                .exprs
-                .get_nat_lit(lit)
-                .ok_or(KernelError::InvalidExpr)?
-                .pred();
-            return pred
+            return self
+                .literal(lit)?
+                .pred()
                 .map(|pred| self.exprs.nat_lit(pred).ok_or(KernelError::ArenaExhausted))
                 .transpose();
         }
