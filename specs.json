@@ -22,8 +22,8 @@
       "breaks": [
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/arena.ts",
-          "find": "r.status === 1 && REJECTION.test(r.stderr)",
-          "replace": "r.status === 1"
+          "find": "REJECTION.test(r.stderr)",
+          "replace": "true"
         }
       ]
     },

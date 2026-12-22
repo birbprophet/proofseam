@@ -1,3 +1,4 @@
+import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync,
@@ -7,14 +8,14 @@ import {
   realpathSync,
 } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import * as Arr from "effect/Array";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
 
-const SIDES = { soundness: "reject", completeness: "accept" } as const;
+export const SIDES = { soundness: "reject", completeness: "accept" } as const;
 type Side = keyof typeof SIDES;
 const GroupCounts = Schema.Record(Schema.String, Schema.Finite);
 export const ArenaPin = Schema.Struct({
@@ -43,44 +44,40 @@ export interface ArenaCase {
   readonly side: Side;
   readonly sha256: string;
 }
-export interface Run {
-  readonly status: number | null;
-  readonly signal: string | null;
-  readonly error?: Error | undefined;
-  readonly stdout: string;
-  readonly stderr: string;
-}
+export type Run = Pick<
+  SpawnSyncReturns<string>,
+  "status" | "signal" | "stdout" | "stderr" | "error"
+>;
 
 const REJECTION =
-  /^error: line \d+: (?:type mismatch: |loose bound variable #|unknown (?:constant: |free variable #)|expected (?:Sort|function type) for expression #|universe level (?:argument|parameter) count mismatch|undeclared universe parameter |duplicate (?:declaration: |universe parameter |key in JSON object)|open expression with loose |expression '\w+' contains loose |theorem .* must have type in Prop|(?:unsafe or )?non-safe (?:declaration|definition) rejected|unsafe \w+ rejected|invalid (?:projection |inductive block: |quotient declaration: )|standard axiom does not have |(?:missing|invalid|unpaired) low surrogate |(?:name|name prefix|level|expr) id out of bounds)/u;
+  /^error: line \d+: (?:type mismatch: expected expr #\d+, got expr #\d+|loose bound variable #\d+|unknown constant: .+|expected (?:Sort|function type) for expression #\d+|universe level argument count mismatch for .+: expected \d+, got \d+|universe level parameter count mismatch|undeclared universe parameter in declaration .+|duplicate declaration: .+|duplicate universe parameter .+ in declaration .+|duplicate key in JSON object|open expression with loose bound variables in .+|expression '\w+' contains loose bound variables|theorem .+ must have type in Prop \(Sort 0\)|unsafe or non-safe declaration rejected: .+|non-safe definition rejected|unsafe (?:axiom|opaque|inductive|constructor|recursor) rejected|invalid projection .+\.\d+|invalid quotient declaration: .+|standard axiom does not have its canonical type: .+|(?:missing|invalid|unpaired) low surrogate in JSON string|(?:name|name prefix|level|expr) id out of bounds|expected lowercase hex bytes for 'byteArrayVal'|invalid inductive block: (?:constructor metadata mismatch|constructor missing parameter|constructor parameter type mismatch|duplicate declaration|empty family|expected inductive application|extra constructor|field universe exceeds inductive universe|forbidden large elimination or wrong elimination level|inconsistent mutual family|inconsistent result universes|incorrect K-like flag|incorrect eta flag|incorrect impredicativity flag|incorrect large-elimination flag|incorrect nested K-like flag|incorrect nested projections flag|incorrect projections flag|incorrect recursion flags|incorrect recursive flag|incorrect recursor name|invalid index telescope|invalid primitive constructors|invalid primitive family|missing constructor|missing or extra recursor|missing parameters|missing recursors|nested family count mismatch|nested family parameter mismatch|nested member missing|nested member not inductive|nested parameter captures a local field|nested universe mismatch|non-positive occurrence in domain or index|non-positive occurrence under unknown type former|nonuniform recursive application|recursive index count mismatch|recursor metadata mismatch|recursor rule mismatch|recursor signature mismatch|rule constructor or arity mismatch|truncated telescope|unexpected nested inductive|universe may specialize to Prop|unsafe or unrelated declaration|wrong constructor result or nonuniform parameters))\n$/u;
+const PINNED = fileURLToPath(new URL("manifest.json", import.meta.url));
 
 export const classify = (r: Run) => {
   if (r.error !== undefined || r.signal !== null) return "decline";
   if (r.status === 0) return "accept";
-  return r.status === 1 && REJECTION.test(r.stderr) ? "reject" : "decline";
+  return r.status === 1 && r.stdout === "" && REJECTION.test(r.stderr)
+    ? "reject"
+    : "decline";
 };
 
 const groupOf = ({ name }: { readonly name: string }) =>
   name.includes("/") ? name.slice(0, name.indexOf("/")) : "top";
 const pathOf = (c: ArenaCase) => join(c.side, `${c.name}.ndjson`);
 
-export const corpusDigest = (cases: ReadonlyArray<ArenaCase>) =>
-  createHash("sha256")
-    .update(
-      Arr.sort(
-        cases.map((c) => `${SIDES[c.side]} ${c.sha256} ${c.name}\n`),
-        Str.Order
-      ).join("")
-    )
-    .digest("hex");
+export const corpusDigest = (cases: ReadonlyArray<ArenaCase>) => {
+  const lines = cases.map((c) => `${SIDES[c.side]} ${c.sha256} ${c.name}\n`);
+  return createHash("sha256").update(lines.sort().join("")).digest("hex");
+};
 
-export const loadIndex = ({
-  index,
-  pin,
-}: {
+export const loadIndex = (input: {
   readonly index: string;
+  readonly manifest: string;
   readonly pin: ArenaPin;
 }): Result.Result<ReadonlyArray<ArenaCase>, string> => {
+  const { index, manifest, pin } = input;
+  if (realpathSync(manifest) !== realpathSync(PINNED))
+    return Result.fail(`arena scoring refuses manifest ${manifest}`);
   const decoded = decodeIndex(index);
   if (Result.isFailure(decoded)) return Result.fail(String(decoded.failure));
   const { meta, tests } = decoded.success;
@@ -101,12 +98,7 @@ export const loadIndex = ({
       if (got[g] !== want[g])
         return Result.fail(`arena group count mismatch: ${side}/${g}`);
   }
-  const stray = Object.values(pin.axiomExceptions)
-    .flat()
-    .find((n) => !cases.some((c) => c.side === "completeness" && c.name === n));
-  return stray === undefined
-    ? Result.succeed(cases)
-    : Result.fail(`axiom exception is not a must-accept case: ${stray}`);
+  return Result.succeed(cases);
 };
 
 const hashFile = (path: string) => {
@@ -126,9 +118,8 @@ const unusable = (dir: string, c: ArenaCase): string | undefined => {
     if (stat === undefined) return "missing";
     if (realpathSync(path) !== join(realpathSync(dir), pathOf(c)))
       return "symlink";
-    if (!stat.isFile()) return "not a regular file";
     if (stat.size === 0) return "empty";
-    return hashFile(path) === c.sha256 ? undefined : "sha256 mismatch";
+    return hashFile(path) === c.sha256 ? undefined : "altered";
   });
   return Result.isSuccess(probed) ? probed.success : "unreadable";
 };
@@ -176,7 +167,7 @@ export const scoreArena = (input: {
   const failed = results.filter((r) => !r.pass);
   return {
     revision: pin.revision,
-    ok: failed.length === 0,
+    ok: results.length > 0 && failed.length === 0,
     soundness: tally("soundness"),
     completeness: tally("completeness"),
     notRun: failed.filter((r) => r.verdict === "notRun"),

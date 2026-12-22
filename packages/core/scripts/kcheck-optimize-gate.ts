@@ -451,12 +451,14 @@ const runOffline = (bin: string, m: Manifest) =>
     };
   }).pipe(Effect.scoped);
 
-const runArena = (bin: string, m: Manifest, dir: string) => {
+const runArena = (m: Manifest, dir: string) => {
+  const { bin, manifestPath: manifest } = opts;
   const index = readFileSync(join(dir, "results.json"), "utf8");
+  const pin = m.arena;
   return Arena.scoreArena({
     dir,
-    pin: m.arena,
-    cases: orFail("arena index", Arena.loadIndex({ index, pin: m.arena })),
+    pin,
+    cases: orFail("arena index", Arena.loadIndex({ index, manifest, pin })),
     run: (path, axioms) => {
       const allow = axioms.flatMap((a) => ["--allow-axiom", a]);
       return exec(bin, [...allow, ...kcArgs(m, "strict", path)], m.timeoutMs);
@@ -776,9 +778,7 @@ if (!antiGaming.ok) {
     runOffline(opts.bin, manifest).pipe(Effect.provide(NodeServices.layer))
   );
   const arena =
-    opts.arenaDir === undefined
-      ? null
-      : runArena(opts.bin, manifest, opts.arenaDir);
+    opts.arenaDir === undefined ? null : runArena(manifest, opts.arenaDir);
   const bench =
     opts.mode === "bench"
       ? runBench(
