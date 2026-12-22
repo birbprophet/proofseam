@@ -13,6 +13,7 @@ use proofseam_kcheck_core::inductive::check_and_insert_inductive;
 use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
 use proofseam_kcheck_core::nat::{Nat, decimal_parse_cost};
+use proofseam_kcheck_core::nbe::{Checker, Switches};
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use crate::json::{JsonBuffers, JsonObject, JsonValue, parse_json};
@@ -105,7 +106,15 @@ pub struct StreamSummary {
     pub counts: EnvCounts,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Engine {
+    Current,
+    Nbe(Switches),
+}
+
 struct StreamState {
+    engine: Engine,
+    checker: Option<Checker>,
     name_ids: Vec<NameId>,
     names: NameTable,
     level_ids: Vec<LevelId>,
@@ -124,10 +133,12 @@ struct StreamState {
 }
 
 impl StreamState {
-    fn new(policy: AxiomPolicy, limits: Limits, parse_only: bool) -> Self {
+    fn new(policy: AxiomPolicy, limits: Limits, parse_only: bool, engine: Engine) -> Self {
         let levels = LevelArena::with_limits(limits);
         let zero = levels.zero();
         Self {
+            engine,
+            checker: None,
             name_ids: vec![NameId(0)],
             names: NameTable::with_max_bytes(payload_limit(limits.max_nodes)),
             level_ids: vec![zero],
@@ -210,6 +221,17 @@ impl StreamState {
         let lean_version = req_str(lean, "version", line_no)?;
         let _ = req_str(lean, "githash", line_no)?;
         self.env.set_v320(format_version == "3.2.0");
+        if let Engine::Nbe(switches) = self.engine {
+            let checker = Checker::new(
+                &mut self.names,
+                self.env.policy().clone(),
+                self.env.limits(),
+                switches,
+                format_version == "3.2.0",
+            )
+            .map_err(|err| map_kernel_err(line_no, err))?;
+            self.checker = Some(checker);
+        }
         self.format_version = Some(format_version);
         self.lean_version = Some(lean_version.to_string());
         Ok(())
@@ -627,6 +649,9 @@ impl StreamState {
         for entry in recs {
             block.push(self.parse_recursor(entry, line_no)?);
         }
+        if let Some(result) = self.admit_nbe(line_no, &block) {
+            return result;
+        }
         if !self.parse_only {
             return check_and_insert_inductive(
                 &mut self.env,
@@ -682,7 +707,24 @@ impl StreamState {
         })
     }
 
+    fn admit_nbe(
+        &mut self,
+        line_no: usize,
+        declarations: &[Declaration],
+    ) -> Option<Result<(), CheckError>> {
+        let checker = self.checker.as_mut().filter(|_| !self.parse_only)?;
+        Some(
+            checker
+                .import(&self.levels, &self.exprs)
+                .and_then(|()| checker.admit(&mut self.names, declarations))
+                .map_err(|err| map_kernel_err(line_no, err)),
+        )
+    }
+
     fn insert_decl(&mut self, line_no: usize, decl: Declaration) -> Result<(), CheckError> {
+        if let Some(result) = self.admit_nbe(line_no, core::slice::from_ref(&decl)) {
+            return result;
+        }
         if self.parse_only {
             return self
                 .env
@@ -878,8 +920,14 @@ impl StreamState {
             names_count: self.name_ids.len().saturating_sub(1),
             levels_count: self.level_ids.len().saturating_sub(1),
             exprs_count: self.expr_ids.len(),
-            total_decls: self.env.len(),
-            counts: self.env.counts(),
+            total_decls: self
+                .checker
+                .as_ref()
+                .map_or_else(|| self.env.len(), Checker::len),
+            counts: self
+                .checker
+                .as_ref()
+                .map_or_else(|| self.env.counts(), Checker::counts),
         })
     }
 }
@@ -911,8 +959,9 @@ pub fn check_ndjson_stream<R: BufRead>(
     policy: AxiomPolicy,
     limits: Limits,
     parse_only: bool,
+    engine: Engine,
 ) -> Result<StreamSummary, CheckError> {
-    let mut state = StreamState::new(policy, limits, parse_only);
+    let mut state = StreamState::new(policy, limits, parse_only, engine);
     let mut spill = Vec::with_capacity(256);
     let mut line_no = 1_usize;
     loop {
@@ -1142,7 +1191,7 @@ fn req_usize(obj: &JsonObject<'_>, key: &str, line_no: usize) -> Result<usize, C
 mod tests {
     use std::io::BufReader;
 
-    use super::{AxiomPolicy, CheckError, CheckErrorKind, Limits, check_ndjson_stream};
+    use super::{AxiomPolicy, CheckError, CheckErrorKind, Engine, Limits, check_ndjson_stream};
 
     const META: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"version":"4","githash":"0"}}}"#;
 
@@ -1159,8 +1208,13 @@ mod tests {
         .join("\r\n");
         for size in 1..=records.len() {
             let reader = BufReader::with_capacity(size, records.as_bytes());
-            let summary =
-                check_ndjson_stream(reader, AxiomPolicy::strict(), Limits::DEFAULT, false)?;
+            let summary = check_ndjson_stream(
+                reader,
+                AxiomPolicy::strict(),
+                Limits::DEFAULT,
+                false,
+                Engine::Current,
+            )?;
             assert_eq!(summary.names_count, 1);
             assert_eq!(summary.exprs_count, 3);
         }
@@ -1181,6 +1235,7 @@ mod tests {
                 AxiomPolicy::strict(),
                 Limits::DEFAULT,
                 false,
+                Engine::Current,
             );
             assert!(
                 matches!(result, Err(CheckError { kind: CheckErrorKind::Parse, line: 3, ref message }) if message.contains("duplicate key") || message.contains("surrogate"))
@@ -1192,6 +1247,7 @@ mod tests {
             AxiomPolicy::strict(),
             Limits::DEFAULT,
             false,
+            Engine::Current,
         );
         assert!(matches!(
             result,

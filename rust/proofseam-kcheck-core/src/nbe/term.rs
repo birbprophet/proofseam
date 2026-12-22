@@ -1,0 +1,466 @@
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::Fail;
+use super::table::{Interner, Memo, hash1, hash2, index, pair, split};
+use crate::level::{Level, LevelArena, LevelId, NameId};
+use crate::nat::Nat;
+
+const SCRATCH: u32 = 1 << 31;
+const FAR: u32 = 1 << 31;
+const LOCAL: u32 = 1 << 31;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct TermId(pub(super) u32);
+
+impl TermId {
+    pub(super) const fn is_base(self) -> bool {
+        self.0 & SCRATCH == 0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Node {
+    BVar(u32),
+    FVar(u32),
+    Sort(LevelId),
+    Const {
+        name: NameId,
+        levels: u32,
+    },
+    App(TermId, TermId),
+    Lam(TermId, TermId),
+    Pi(TermId, TermId),
+    Let(TermId, TermId, TermId),
+    Nat(u32),
+    Str(u32),
+    Proj {
+        name: NameId,
+        idx: u32,
+        value: TermId,
+    },
+    TypeOf(TermId),
+}
+
+const _: () = assert!(core::mem::size_of::<Node>() <= 16);
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Term {
+    pub(super) node: Node,
+    pub(super) mask: u32,
+    range: u32,
+    pub(super) params: u32,
+}
+
+const INVALID: Term = Term {
+    node: Node::BVar(u32::MAX),
+    mask: FAR,
+    range: !LOCAL,
+    params: 0,
+};
+
+impl Term {
+    pub(super) const fn closed(&self) -> bool {
+        self.range & !LOCAL == 0
+    }
+
+    pub(super) const fn has_local(&self) -> bool {
+        self.range & LOCAL != 0
+    }
+
+    pub(super) const fn uses_far(&self) -> bool {
+        self.mask & FAR != 0
+    }
+
+    pub(super) const fn uses(&self, idx: u32) -> bool {
+        if idx >= 31 {
+            self.range & !LOCAL > idx
+        } else {
+            self.mask.wrapping_shr(idx) & 1 != 0
+        }
+    }
+
+    pub(super) const fn reaches(&self, idx: u32) -> bool {
+        self.range & !LOCAL > idx
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct Arena {
+    terms: Vec<Term>,
+    known: Interner,
+}
+
+#[derive(Clone, Debug)]
+pub struct Terms {
+    base: Arena,
+    scratch: Arena,
+    lists: Vec<Vec<LevelId>>,
+    known_lists: Interner,
+    sets: Vec<Vec<NameId>>,
+    unions: Memo,
+    nats: Vec<Nat>,
+    known_nats: Interner,
+    strings: Vec<String>,
+    known_strings: Interner,
+    max_nodes: usize,
+}
+
+const fn hash_node(node: Node) -> u32 {
+    let (tag, a, b, c) = match node {
+        Node::BVar(i) => (0, i, 0, 0),
+        Node::FVar(i) => (1, i, 0, 0),
+        Node::Sort(l) => (2, l.0, 0, 0),
+        Node::Const { name, levels } => (3, name.0, levels, 0),
+        Node::App(f, x) => (4, f.0, x.0, 0),
+        Node::Lam(t, b) => (5, t.0, b.0, 0),
+        Node::Pi(t, b) => (6, t.0, b.0, 0),
+        Node::Let(t, v, b) => (7, t.0, v.0, b.0),
+        Node::Nat(i) => (8, i, 0, 0),
+        Node::Str(i) => (9, i, 0, 0),
+        Node::Proj { name, idx, value } => (10, name.0, value.0, idx),
+        Node::TypeOf(t) => (11, t.0, 0, 0),
+    };
+    hash2(pair(a, b), pair(c, tag))
+}
+
+fn hash_slice(items: &[u32]) -> u32 {
+    let mut state = 0;
+    for &item in items {
+        state = hash1(pair(state, item));
+    }
+    state
+}
+
+fn hash_levels(levels: &[LevelId]) -> u32 {
+    let mut state = 0;
+    for &level in levels {
+        state = hash1(pair(state, level.0));
+    }
+    state
+}
+
+fn hash_nat(value: &Nat) -> u32 {
+    let mut state = 0;
+    for &limb in value.as_limbs() {
+        state = hash2(pair(0, state), limb);
+    }
+    state
+}
+
+fn hash_text(value: &str) -> u32 {
+    let mut state = 0;
+    for byte in value.bytes() {
+        state = hash1(pair(state, u32::from(byte)));
+    }
+    state
+}
+
+impl Terms {
+    pub(super) fn new(max_nodes: u32, caches: bool) -> Self {
+        let mut known_lists = Interner::new();
+        known_lists.add(hash_slice(&[]), 0, |_| 0);
+        Self {
+            base: Arena::default(),
+            scratch: Arena::default(),
+            lists: vec![Vec::new()],
+            known_lists,
+            sets: vec![Vec::new()],
+            unions: Memo::new(1 << 16, caches),
+            nats: Vec::new(),
+            known_nats: Interner::new(),
+            strings: Vec::new(),
+            known_strings: Interner::new(),
+            max_nodes: index(max_nodes),
+        }
+    }
+
+    pub(super) const fn scratch_len(&self) -> usize {
+        self.scratch.terms.len()
+    }
+
+    pub(super) fn clear_scratch(&mut self) {
+        self.scratch.terms.clear();
+        self.scratch.known.clear();
+    }
+
+    #[inline]
+    pub(super) fn get(&self, id: TermId) -> &Term {
+        let found = if id.0 & SCRATCH == 0 {
+            self.base.terms.get(index(id.0))
+        } else {
+            self.scratch.terms.get(index(id.0 ^ SCRATCH))
+        };
+        found.unwrap_or(&INVALID)
+    }
+
+    #[inline]
+    pub(super) fn node(&self, id: TermId) -> Node {
+        self.get(id).node
+    }
+
+    pub(super) fn levels(&self, id: u32) -> &[LevelId] {
+        self.lists.get(index(id)).map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn nat_value(&self, id: u32) -> Option<&Nat> {
+        self.nats.get(index(id))
+    }
+
+    pub(super) fn text(&self, id: u32) -> Option<&str> {
+        self.strings.get(index(id)).map(String::as_str)
+    }
+
+    pub(super) fn params_declared(&self, id: TermId, declared: &[NameId]) -> bool {
+        self.sets
+            .get(index(self.get(id).params))
+            .is_some_and(|set| set.iter().all(|name| declared.contains(name)))
+    }
+
+    pub(super) fn level_list(&mut self, levels: &[LevelId]) -> Result<u32, Fail> {
+        let hash = hash_levels(levels);
+        let lists = &self.lists;
+        if let Some(id) = self
+            .known_lists
+            .find(hash, |id| lists.get(index(id)).is_some_and(|l| l == levels))
+        {
+            return Ok(id);
+        }
+        let id = self.admit(self.lists.len())?;
+        self.lists.push(levels.to_vec());
+        let lists = &self.lists;
+        self.known_lists.add(hash, id, |id| {
+            lists.get(index(id)).map_or(0, |l| hash_levels(l))
+        });
+        Ok(id)
+    }
+
+    fn admit(&self, len: usize) -> Result<u32, Fail> {
+        if len >= self.max_nodes {
+            return Err(Fail::Nodes);
+        }
+        u32::try_from(len).map_err(|_| Fail::Nodes)
+    }
+
+    fn param_set(&mut self, set: Vec<NameId>) -> Result<u32, Fail> {
+        if let Some(at) = self.sets.iter().position(|known| *known == set) {
+            return u32::try_from(at).map_err(|_| Fail::Nodes);
+        }
+        let id = self.admit(self.sets.len())?;
+        self.sets.push(set);
+        Ok(id)
+    }
+
+    fn union(&mut self, a: u32, b: u32) -> Result<u32, Fail> {
+        if a == b || b == 0 {
+            return Ok(a);
+        }
+        if a == 0 {
+            return Ok(b);
+        }
+        let key = pair(a, b);
+        if let Some(known) = self.unions.get(key) {
+            return Ok(split(known).1);
+        }
+        let mut set = self.sets.get(index(a)).ok_or(Fail::Invalid)?.clone();
+        set.extend(self.sets.get(index(b)).ok_or(Fail::Invalid)?);
+        set.sort_unstable();
+        set.dedup();
+        let id = self.param_set(set)?;
+        self.unions.set(key, pair(0, id));
+        Ok(id)
+    }
+
+    fn level_params(&mut self, arena: &LevelArena, level: LevelId) -> Result<u32, Fail> {
+        if !arena.has_param(level) {
+            return Ok(0);
+        }
+        let mut todo = vec![level];
+        let mut seen = Vec::new();
+        let mut set = Vec::new();
+        while let Some(at) = todo.pop() {
+            if !arena.has_param(at) || seen.contains(&at) {
+                continue;
+            }
+            seen.push(at);
+            match arena.get(at).ok_or(Fail::Invalid)? {
+                Level::Zero => {}
+                Level::Succ(inner) => todo.push(inner),
+                Level::Max(a, b) | Level::IMax(a, b) => todo.extend([a, b]),
+                Level::Param(name) => set.push(name),
+            }
+        }
+        set.sort_unstable();
+        set.dedup();
+        self.param_set(set)
+    }
+
+    fn describe(&mut self, arena: &LevelArena, node: Node) -> Result<Term, Fail> {
+        let leaf = |params| Term {
+            node,
+            mask: 0,
+            range: 0,
+            params,
+        };
+        Ok(match node {
+            Node::BVar(idx) => Term {
+                node,
+                mask: 1_u32.wrapping_shl(idx.min(31)),
+                range: idx
+                    .checked_add(1)
+                    .filter(|r| *r < LOCAL)
+                    .ok_or(Fail::Nodes)?,
+                params: 0,
+            },
+            Node::FVar(_) => Term {
+                range: LOCAL,
+                ..leaf(0)
+            },
+            Node::Sort(level) => leaf(self.level_params(arena, level)?),
+            Node::Const { levels, .. } => {
+                let mut params = 0;
+                for at in 0..self.levels(levels).len() {
+                    let level = *self.levels(levels).get(at).ok_or(Fail::Invalid)?;
+                    let next = self.level_params(arena, level)?;
+                    params = self.union(params, next)?;
+                }
+                leaf(params)
+            }
+            Node::App(f, x) => self.join(node, f, x, false)?,
+            Node::Lam(ty, body) | Node::Pi(ty, body) => self.join(node, ty, body, true)?,
+            Node::Let(ty, value, body) => {
+                let first = self.join(node, ty, value, false)?;
+                let second = self.join(node, ty, body, true)?;
+                Term {
+                    node,
+                    mask: first.mask | second.mask,
+                    range: merge(first.range, second.range),
+                    params: self.union(first.params, second.params)?,
+                }
+            }
+            Node::Nat(_) | Node::Str(_) => leaf(0),
+            Node::Proj { value, .. } | Node::TypeOf(value) => Term {
+                node,
+                ..*self.get(value)
+            },
+        })
+    }
+
+    fn join(&mut self, node: Node, a: TermId, b: TermId, binds: bool) -> Result<Term, Fail> {
+        let first = *self.get(a);
+        let second = *self.get(b);
+        let (mask, range) = if binds {
+            (
+                second.mask.wrapping_shr(1) | (second.mask & FAR),
+                (second.range & !LOCAL).saturating_sub(1) | (second.range & LOCAL),
+            )
+        } else {
+            (second.mask, second.range)
+        };
+        let range = merge(first.range, range);
+        let mask = first.mask | mask;
+        Ok(Term {
+            node,
+            mask: if range & !LOCAL <= 31 {
+                mask & !FAR
+            } else {
+                mask
+            },
+            range,
+            params: self.union(first.params, second.params)?,
+        })
+    }
+
+    pub(super) fn base(&mut self, arena: &LevelArena, node: Node) -> Result<TermId, Fail> {
+        let hash = hash_node(node);
+        if let Some(id) = find(&self.base, hash, node) {
+            return Ok(TermId(id));
+        }
+        let term = self.describe(arena, node)?;
+        let id = self.admit(self.base.terms.len())?;
+        if id & SCRATCH != 0 {
+            return Err(Fail::Nodes);
+        }
+        add(&mut self.base, hash, id, term);
+        Ok(TermId(id))
+    }
+
+    pub(super) fn make(&mut self, arena: &LevelArena, node: Node) -> Result<TermId, Fail> {
+        let hash = hash_node(node);
+        if let Some(id) = find(&self.base, hash, node) {
+            return Ok(TermId(id));
+        }
+        if let Some(id) = find(&self.scratch, hash, node) {
+            return Ok(TermId(id | SCRATCH));
+        }
+        let term = self.describe(arena, node)?;
+        let id = self.admit(self.scratch.terms.len())?;
+        if id & SCRATCH != 0 {
+            return Err(Fail::Nodes);
+        }
+        add(&mut self.scratch, hash, id, term);
+        Ok(TermId(id | SCRATCH))
+    }
+
+    pub(super) fn nat(&mut self, value: Nat) -> Result<u32, Fail> {
+        let hash = hash_nat(&value);
+        let nats = &self.nats;
+        if let Some(id) = self
+            .known_nats
+            .find(hash, |id| nats.get(index(id)) == Some(&value))
+        {
+            return Ok(id);
+        }
+        let id = self.admit(self.nats.len())?;
+        self.nats.push(value);
+        let nats = &self.nats;
+        self.known_nats
+            .add(hash, id, |id| nats.get(index(id)).map_or(0, hash_nat));
+        Ok(id)
+    }
+
+    pub(super) fn string(&mut self, value: &str) -> Result<u32, Fail> {
+        let hash = hash_text(value);
+        let strings = &self.strings;
+        if let Some(id) = self.known_strings.find(hash, |id| {
+            strings.get(index(id)).is_some_and(|s| s == value)
+        }) {
+            return Ok(id);
+        }
+        let id = self.admit(self.strings.len())?;
+        self.strings.push(String::from(value));
+        let strings = &self.strings;
+        self.known_strings.add(hash, id, |id| {
+            strings.get(index(id)).map_or(0, |s| hash_text(s))
+        });
+        Ok(id)
+    }
+}
+
+const fn merge(a: u32, b: u32) -> u32 {
+    let range = if a & !LOCAL > b & !LOCAL {
+        a & !LOCAL
+    } else {
+        b & !LOCAL
+    };
+    range | ((a | b) & LOCAL)
+}
+
+#[inline]
+fn find(arena: &Arena, hash: u32, node: Node) -> Option<u32> {
+    arena.known.find(hash, |id| {
+        arena
+            .terms
+            .get(index(id))
+            .is_some_and(|term| term.node == node)
+    })
+}
+
+fn add(arena: &mut Arena, hash: u32, id: u32, term: Term) {
+    arena.terms.push(term);
+    let terms = &arena.terms;
+    arena.known.add(hash, id, |id| {
+        terms.get(index(id)).map_or(0, |term| hash_node(term.node))
+    });
+}

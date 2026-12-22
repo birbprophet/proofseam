@@ -11,6 +11,7 @@ pub mod inductive;
 pub mod level;
 pub mod limits;
 pub mod nat;
+pub mod nbe;
 pub mod policy;
 pub mod subst;
 pub mod whnf;

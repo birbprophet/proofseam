@@ -11,7 +11,9 @@ use std::str::FromStr;
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::policy::{AxiomPolicy, STANDARD_AXIOMS};
 
-use crate::ndjson::{CheckError, CheckErrorKind, StreamSummary, check_ndjson_stream};
+use proofseam_kcheck_core::nbe::Switches;
+
+use crate::ndjson::{CheckError, CheckErrorKind, Engine, StreamSummary, check_ndjson_stream};
 
 struct CliArgs {
     input: String,
@@ -19,6 +21,7 @@ struct CliArgs {
     strict_axioms: bool,
     allowed_axioms: Vec<String>,
     limits: Limits,
+    engine: Engine,
     show_help: bool,
 }
 
@@ -54,6 +57,7 @@ where
     let mut strict_axioms = false;
     let mut allowed_axioms = Vec::new();
     let mut limits = LIMITS;
+    let mut engine = Engine::Current;
     let mut show_help = false;
     let mut iter = args.into_iter();
     let _ = iter.next();
@@ -61,6 +65,13 @@ where
         match arg.as_str() {
             "-h" | "--help" => {
                 show_help = true;
+            }
+            "--nbe" => engine = Engine::Nbe(Switches::ALL),
+            _ if let Some(mask) = arg.strip_prefix("--nbe-caches=") => {
+                let mask = mask
+                    .parse()
+                    .map_err(|_| String::from("--nbe-caches requires a bit mask"))?;
+                engine = Engine::Nbe(Switches(mask));
             }
             "--parse-only" => {
                 parse_only = true;
@@ -121,6 +132,7 @@ where
             strict_axioms,
             allowed_axioms,
             limits,
+            engine,
             show_help: true,
         });
     }
@@ -133,6 +145,7 @@ where
         strict_axioms,
         allowed_axioms,
         limits,
+        engine,
         show_help: false,
     })
 }
@@ -210,7 +223,13 @@ fn main() -> ExitCode {
 fn check_input(args: &CliArgs) -> Result<StreamSummary, CheckError> {
     let policy = build_policy(args.strict_axioms, &args.allowed_axioms);
     if args.input == "-" {
-        return check_ndjson_stream(io::stdin().lock(), policy, args.limits, args.parse_only);
+        return check_ndjson_stream(
+            io::stdin().lock(),
+            policy,
+            args.limits,
+            args.parse_only,
+            args.engine,
+        );
     }
     let file = File::open(&args.input).map_err(|err| CheckError {
         kind: CheckErrorKind::Io,
@@ -218,7 +237,7 @@ fn check_input(args: &CliArgs) -> Result<StreamSummary, CheckError> {
         message: format!("failed to open {}: {err}", args.input),
     })?;
     let reader = BufReader::with_capacity(1 << 18, file);
-    check_ndjson_stream(reader, policy, args.limits, args.parse_only)
+    check_ndjson_stream(reader, policy, args.limits, args.parse_only, args.engine)
 }
 
 fn report(result: Result<StreamSummary, CheckError>) -> ExitCode {
