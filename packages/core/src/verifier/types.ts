@@ -354,17 +354,6 @@ export const isExec = (p: string) => {
   if (s === undefined || !s.isFile()) return false;
   return Result.isSuccess(Result.try(() => accessSync(p, constants.X_OK)));
 };
-export const inPath = ({
-  n,
-  ep,
-}: {
-  readonly n: string;
-  readonly ep: string | undefined;
-}) => {
-  for (const d of Str.split(P.delimiter)(ep ?? ""))
-    if (d !== "" && isExec(P.join(d, n))) return P.join(d, n);
-  return undefined;
-};
 export const safe = ({
   v,
   req = false,

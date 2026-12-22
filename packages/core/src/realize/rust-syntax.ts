@@ -222,6 +222,89 @@ export const stripRustCfgTestAst = (src: string): string | undefined =>
 const lexErr = (n: Node): boolean =>
   n.isError || (LEX.has(n.type) && n.hasError) || A.some(n.children, lexErr);
 
+export interface RustCrateRootAttrs {
+  readonly parseOk: boolean;
+  readonly hasNoStd: boolean;
+  readonly hasForbidUnsafeCode: boolean;
+  readonly headerAttributes: ReadonlyArray<string>;
+}
+
+const EMPTY_CRATE_ROOT_ATTRS: RustCrateRootAttrs = Object.freeze({
+  parseOk: false,
+  hasNoStd: false,
+  hasForbidUnsafeCode: false,
+  headerAttributes: Object.freeze([]),
+});
+
+const attrPathNode = (attr: Node): Node | undefined => {
+  const ks = kids(attr);
+  return ks[0]?.type === "identifier" ? ks[0] : undefined;
+};
+
+const isNoStdAttr = (attr: Node): boolean => {
+  const nm = attrPathNode(attr);
+  return (
+    nm?.text === "no_std" &&
+    kids(attr).length === 1 &&
+    attr.childForFieldName("arguments") === null &&
+    attr.childForFieldName("value") === null
+  );
+};
+
+const isForbidUnsafeCodeAttr = (attr: Node): boolean => {
+  const nm = attrPathNode(attr);
+  const args = attr.childForFieldName("arguments");
+  if (
+    nm?.text !== "forbid" ||
+    !args ||
+    attr.childForFieldName("value") !== null ||
+    kids(attr).length !== 2
+  )
+    return false;
+  const nonTrivia = A.filter(args.children, (c) => !isTriv(c));
+  return (
+    nonTrivia.length === 3 &&
+    nonTrivia[0]?.text === "(" &&
+    nonTrivia[1]?.type === "identifier" &&
+    nonTrivia[1].text === "unsafe_code" &&
+    nonTrivia[2]?.text === ")"
+  );
+};
+
+export const inspectCrateRootAttrsAst = (src: string): RustCrateRootAttrs =>
+  withRustTree({
+    src,
+    fn: (t) => {
+      const root = t.rootNode;
+      if (root.type !== "source_file" || root.hasError)
+        return EMPTY_CRATE_ROOT_ATTRS;
+      const headerAttributes: Array<string> = [];
+      let hasNoStd = false;
+      let hasForbidUnsafeCode = false;
+      let sawItem = false;
+      for (const node of kids(root)) {
+        if (node.type === "inner_attribute_item") {
+          if (sawItem) return EMPTY_CRATE_ROOT_ATTRS;
+          const attr = O.getOrUndefined(
+            A.findFirst(kids(node), (c) => c.type === "attribute")
+          );
+          if (!attr) return EMPTY_CRATE_ROOT_ATTRS;
+          headerAttributes.push(attr.text);
+          if (isNoStdAttr(attr)) hasNoStd = true;
+          else if (isForbidUnsafeCodeAttr(attr)) hasForbidUnsafeCode = true;
+        } else {
+          sawItem = true;
+        }
+      }
+      return Object.freeze({
+        parseOk: true,
+        hasNoStd,
+        hasForbidUnsafeCode,
+        headerAttributes: Object.freeze(headerAttributes),
+      });
+    },
+  });
+
 export const analyzeRustAst = (i: {
   readonly src: string;
   readonly excludeCfgTest: boolean;

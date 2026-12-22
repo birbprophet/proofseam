@@ -31,7 +31,9 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           filter: blob:none
-          sparse-checkout: specs.json
+          sparse-checkout: |
+            specs.json
+            .github/scripts/select-shards.ts
           sparse-checkout-cone-mode: false
           fetch-tags: false
           persist-credentials: false
@@ -41,93 +43,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          node --input-type=module <<'EOF'
-          import { execFileSync } from "node:child_process";
-          import { appendFileSync, readFileSync } from "node:fs";
-          const ALL = ["formal", "lean", "rust", "packages", "core-mbt"];
-          const FAIL = new Set(["bun.lock", "toolchain.manifest.json", ".node-version", ".github/workflows/ready.yml", "specs.json", "lean/lakefile.toml", "lean/lake-manifest.json", "lean/lean-toolchain", "rust/Cargo.lock", "rust-toolchain.toml", "packages/core/src/index.ts", "packages/core/src/mem.ts"]);
-          const FAIL_BASENAME = /(^|\/)(package\.json|tsconfig[^/]*\.json|vite\.config\.ts|Cargo\.toml)$/u;
-          const STATIC = new Set([".github/workflows/stitch-guard.yml", ".github/workflows/release.yml"]);
-          const obj = (v) => v !== null && typeof v === "object" && !Array.isArray(v), BAD = /[*?[\]{}!#]/u;
-          const unsafe = (f) => typeof f !== "string" || !f || f.startsWith("/") || f.startsWith("./") || f.includes("\\") || /[\r\n]/u.test(f) || f.split("/").includes("..");
-          const keys = (o, ks) => { for (const k of Object.keys(o)) if (!ks.includes(k)) throw 0; };
-          const put = (p, t) => { if (unsafe(p) || BAD.test(p)) throw 0; t.add(p); };
-          const puts = (a, t) => { if (!Array.isArray(a)) throw 0; for (const p of a) put(p, t); };
-          const triggers = () => {
-            const raw = JSON.parse(readFileSync("specs.json", "utf8")), t = new Set();
-            if (!obj(raw)) throw 0;
-            keys(raw, ["critical", "specs", "mbt"]);
-            if (raw.critical !== undefined) puts(raw.critical, t);
-            for (const [g, ek] of [["specs", ["covers", "mode", "minStates", "minStatesReason", "designOnly", "twinTestRef", "synced"]], ["mbt", ["covers", "breaks"]]]) if (raw[g] !== undefined) {
-              if (!obj(raw[g])) throw 0;
-              for (const [p, e] of Object.entries(raw[g])) {
-                put(p, t);
-                if (!obj(e)) throw 0;
-                keys(e, ek);
-                if (e.covers !== undefined) puts(e.covers, t);
-                if (e.twinTestRef !== undefined) { if (!obj(e.twinTestRef)) throw 0; keys(e.twinTestRef, ["path", "test"]); put(e.twinTestRef.path, t); }
-                if (e.synced !== undefined) { if (!obj(e.synced)) throw 0; Object.keys(e.synced).forEach((s) => put(s, t)); }
-                if (e.breaks !== undefined) { if (!Array.isArray(e.breaks)) throw 0; for (const b of e.breaks) { if (!obj(b)) throw 0; keys(b, ["file", "find", "replace"]); put(b.file, t); } }
-              }
-            }
-            return t;
-          };
-          const under = (f, p) => f === p || f.startsWith(`${p}/`), below = (f, p) => f.startsWith(`${p}/`);
-          const select = (files, tr) => {
-            if (files.length === 0) return ALL;
-            const s = new Set(), add = (...x) => x.forEach((i) => s.add(i));
-            for (const f of files) {
-              if (unsafe(f) || FAIL.has(f) || FAIL_BASENAME.test(f) || under(f, ".semguard") || under(f, "packages/core/src/contract")) return ALL;
-              const l = f.toLowerCase();
-              if (tr.has(f) || l.endsWith(".spock") || l.endsWith(".spec.json")) add("formal");
-              if (STATIC.has(f)) continue;
-              if (f === "packages/core/scripts/lean-check.ts" || f === "packages/core/test/realize/sdf-equiv.test.ts") { add("lean"); continue; }
-              if (f === "packages/cli/test/package-smoke.test.ts") { add("packages"); continue; }
-              if (under(f, "examples/quickstart")) { add("core-mbt"); continue; }
-              if (under(f, "docs") || under(f, "apps/web") || under(f, "examples") || (!f.includes("/") && f.endsWith(".md"))) continue;
-              if (under(f, "packages/cli")) add("packages", "core-mbt");
-              else if (below(f, "packages/core/src/realize") || below(f, "packages/core/test/realize")) add("packages");
-              else if (below(f, "packages/core/src/witness")) add("core-mbt", "packages");
-              else if (below(f, "packages/core/test/witness")) add("core-mbt");
-              else if (below(f, "packages/core/src/verifier")) add("core-mbt", "packages");
-              else if (below(f, "packages/core/test/verifier")) add("core-mbt");
-              else if (under(f, "formal")) add("formal");
-              else if (under(f, "lean")) add("lean", "packages", "core-mbt");
-              else if (under(f, "rust") || f === "deny.toml") {
-                add("rust");
-                if (under(f, "rust/proofseam-kcheck/tests")) {
-                  if (f === "rust/proofseam-kcheck/tests/conformance.jsonl") add("lean");
-                } else {
-                  if (under(f, "rust/proofseam-kcheck") || under(f, "rust/proofseam-kcheck-core")) add("core-mbt", "lean");
-                  else if (under(f, "rust/proofseam-core/src")) add("core-mbt");
-                }
-                if (under(f, "rust/proofseam-core")) add("packages", "lean");
-              } else return ALL;
-            }
-            return ALL.filter((id) => s.has(id));
-          };
-          const event = process.env.EVENT_NAME ?? "", base = process.env.BASE ?? "";
-          const canDiff = (event === "pull_request" || event === "push") && /^[0-9a-f]{40,64}$/iu.test(base) && !/^0+$/u.test(base);
-          const git = (args, trim = true) => { const out = execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); return trim ? out.trim() : out; };
-          let ids = ALL;
-          if (canDiff) try {
-            const mb = git(["merge-base", base, "HEAD"]);
-            const sidecars = git(["ls-tree", "-r", "-z", "--name-only", "HEAD"], false).split("\0").some((f) => f.toLowerCase().endsWith(".spec.json"));
-            if (mb.length > 0 && (event !== "push" || mb.toLowerCase() === base.toLowerCase()) && !sidecars) {
-              ids = select(git(["diff", "--name-only", "--no-renames", "-z", mb, "HEAD"], false).split("\0").filter((f) => f.length > 0), triggers());
-            }
-          } catch { ids = ALL; }
-          const selected = new Set(ids);
-          const matrix = [];
-          if (selected.has("formal")) matrix.push({ id: "formal", formal: true, lean: false, core_mbt: false });
-          if (selected.has("lean") || selected.has("core-mbt")) {
-            matrix.push({ id: "core", formal: false, lean: selected.has("lean"), core_mbt: selected.has("core-mbt") });
-          }
-          const payload = `matrix=${JSON.stringify(matrix)}\nhas_shards=${matrix.length > 0 ? "true" : "false"}\npackages=${selected.has("packages") ? "true" : "false"}\nrust=${selected.has("rust") ? "true" : "false"}\n`;
-          const out = process.env.GITHUB_OUTPUT;
-          if (out) appendFileSync(out, payload, "utf8");
-          else process.stdout.write(payload);
-          EOF
+          node .github/scripts/select-shards.ts
   static:
     name: static
     needs: [select]

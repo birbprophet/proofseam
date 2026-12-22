@@ -103,8 +103,11 @@ export {
   auditRustFunctionCoverage,
   extractQualifiedRustFunctionNames,
   extractRustFunctionNames,
+  inspectRustCrateScope,
+  type RustCrateScopeReport,
   type RustFunctionCoverage,
   sanitizedEnv,
+  validateRustCrateScope,
   validateRustSource,
 } from "./rust-guard.ts";
 export {

@@ -868,6 +868,134 @@
           "replace": "            cache.set(key, pair);\n            unkeptDrv = \"\";"
         }
       ]
+    },
+    "packages/core/test/realize/select-shards-mbt.test.ts": {
+      "covers": [".github/scripts/select-shards.ts"],
+      "breaks": [
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (!Array.isArray(files) || files.length === 0) return [...ALL_SHARDS];",
+          "replace": "if (!Array.isArray(files)) return [...ALL_SHARDS];"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "FAIL_BASENAME.test(f) ||",
+          "replace": "false ||"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "else if (under(f, \"lean\")) add(\"lean\", \"packages\", \"core-mbt\");",
+          "replace": "else if (under(f, \"lean\")) add(\"lean\");"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "under(f, \"docs\") ||",
+          "replace": "false ||"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (f === \"rust/proofseam-kcheck/tests/conformance.jsonl\") add(\"lean\");",
+          "replace": "if (false) add(\"lean\");"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "else if (under(f, \"rust/proofseam-core/src\")) add(\"core-mbt\");",
+          "replace": "else if (false) add(\"core-mbt\");"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (under(f, \"rust/proofseam-core\")) add(\"packages\", \"lean\");",
+          "replace": "if (false) add(\"packages\", \"lean\");"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (typeof p !== \"string\" || isUnsafePath(p) || BAD_GLOB.test(p))",
+          "replace": "if (typeof p !== \"string\" || BAD_GLOB.test(p))"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "const has_shards = matrix.length > 0;",
+          "replace": "const has_shards = matrix.length >= 0;"
+        }
+      ]
+    },
+    "packages/core/test/realize/rust-guard-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-syntax.ts",
+        "packages/core/src/realize/rust-guard.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "if (root.type !== \"source_file\" || root.hasError)",
+          "replace": "if (root.type !== \"source_file\")"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "if (sawItem) return EMPTY_CRATE_ROOT_ATTRS;",
+          "replace": "if (false) return EMPTY_CRATE_ROOT_ATTRS;"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "nonTrivia[1].text === \"unsafe_code\" &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "nm?.text === \"no_std\" &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "if (node.type === \"inner_attribute_item\") {",
+          "replace": "if (node.type === \"inner_attribute_item\" || node.type === \"attribute_item\") {"
+        },
+        {
+          "file": "packages/core/src/realize/rust-guard.ts",
+          "find": "export const inspectRustCrateScope = (code: string): RustCrateScopeReport =>\n  NON_ASCII.test(code)",
+          "replace": "export const inspectRustCrateScope = (code: string): RustCrateScopeReport =>\n  false"
+        },
+        {
+          "file": "packages/core/src/realize/rust-guard.ts",
+          "find": "if ((i.requireNoStd ?? true) && !scope.hasNoStd)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-guard.ts",
+          "find": "if ((i.requireForbidUnsafeCode ?? true) && !scope.hasForbidUnsafeCode)",
+          "replace": "if (false)"
+        }
+      ]
+    },
+    "packages/core/test/verifier/executable-identity-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/sandbox.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "return Object.freeze({ path: real, sha256: hashRegularExecFd(fd) });",
+          "replace": "return Object.freeze({ path: candidate, sha256: hashRegularExecFd(fd) });"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "return `sha256:${hash.digest(\"hex\")}`;",
+          "replace": "return `sha256:${\"0\".repeat(64)}`;"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "if (P.isAbsolute(raw)) return verifyExecCandidate(raw);",
+          "replace": "if (false) return verifyExecCandidate(raw);"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "if (Result.isFailure(hit)) fail({ msg: `Missing executable ${b}` });",
+          "replace": "if (Result.isFailure(hit)) return b;"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "if (Result.isSuccess(hit)) return hit;",
+          "replace": "if (Result.isFailure(hit)) return hit;"
+        }
+      ]
     }
   }
 }
