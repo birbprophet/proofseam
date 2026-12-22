@@ -5,6 +5,7 @@ import * as Arr from "effect/Array";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FS from "effect/FileSystem";
+import { dual } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -43,7 +44,7 @@ interface CheckerMeta {
   readonly kernelId: string;
   readonly kernelFamily: string;
   readonly toolchain?: string | undefined;
-  readonly tcbLoc: number;
+  readonly nominalLoc?: number | undefined;
 }
 export interface IndependentKernelBinaryChecker extends CheckerMeta {
   readonly kind: IndependentKernelBinaryKind;
@@ -87,7 +88,6 @@ export interface IndependentKernelOptions<Req, Err> {
   readonly compareArtifact?: Q.LeanExportArtifact | undefined;
   readonly compareExportPath?: string | undefined;
   readonly deBruijnBudgetLoc?: number | undefined;
-  readonly meanBeanTcbLoc?: number | undefined;
   readonly checkerTimeoutMs?: number | undefined;
   readonly requireCompare?: boolean | undefined;
 }
@@ -196,22 +196,31 @@ const badCfg = (msg: string, code: QuorumErrorCode = "invalid-input") => ({
   code,
   msg,
 });
+export const measuredTcbFits: {
+  (tcbLoc: number): (budget: number) => boolean;
+  (tcbLoc: number, budget: number): boolean;
+} = dual(
+  2,
+  (tcbLoc: number, budget: number) =>
+    isNN(tcbLoc) &&
+    isPos(budget) &&
+    budget <= C.DEFAULT_DE_BRUIJN_BUDGET_LOC &&
+    tcbLoc <= budget
+);
 export const checkCfg = <Req, Err>(
   c: BaseCfg & IndependentKernelOptions<Req, Err>
 ) => {
-  const [budget, mb, ms] = [
+  const [budget, ms] = [
     c.deBruijnBudgetLoc ?? C.DEFAULT_DE_BRUIJN_BUDGET_LOC,
-    c.meanBeanTcbLoc ?? 0,
     c.checkerTimeoutMs ?? c.timeoutMs ?? 60_000,
   ];
   if (
     !isPos(budget) ||
     budget > C.DEFAULT_DE_BRUIJN_BUDGET_LOC ||
-    !isNN(mb) ||
     !Number.isFinite(ms) ||
     ms <= 0
   )
-    return badCfg("Invalid budget, meanBeanTcbLoc, or checkerTimeoutMs");
+    return badCfg("Invalid budget or checkerTimeoutMs");
   if (Arr.some(c.expectedAxioms ?? [], (a) => !STD_AX.has(a)))
     return badCfg("Forbidden expected axiom", "unexpected-axiom");
   if (c.checkers.length < 2) return badCfg("At least two checkers required");
@@ -249,7 +258,6 @@ export const checkCfg = <Req, Err>(
     return badCfg("compare requires a con-leche or con-ron checker");
   const ids = new Set<string>();
   const kinds = new Set<IndependentKernelBinaryKind>();
-  let locMax = mb;
   for (const ch of c.checkers) {
     if (!isWF(ch.kernelId) || !isWF(ch.kernelFamily))
       return badCfg("Invalid checker id or family");
@@ -257,9 +265,8 @@ export const checkCfg = <Req, Err>(
       return badCfg("slean-kcheck may only run as a non-TCB preFilter");
     if (ids.has(ch.kernelId)) return badCfg(`Duplicate ID: ${ch.kernelId}`);
     ids.add(ch.kernelId);
-    if (!isPos(ch.tcbLoc))
-      return badCfg(`Positive integer tcbLoc required for ${ch.kernelId}`);
-    if (ch.tcbLoc > locMax) locMax = ch.tcbLoc;
+    if (ch.nominalLoc !== undefined && !isPos(ch.nominalLoc))
+      return badCfg(`Positive integer nominalLoc required for ${ch.kernelId}`);
     if (ch.kind !== "runner" && ch.kind !== "wasm") {
       if (kinds.has(ch.kind)) return badCfg(`Duplicate backend: ${ch.kind}`);
       kinds.add(ch.kind);
@@ -277,12 +284,7 @@ export const checkCfg = <Req, Err>(
         return badCfg(`Checker ${ch.kernelId} requires compare artifact`);
     }
   }
-  return locMax > budget
-    ? badCfg(
-        `Checker TCB LOC ${String(locMax)} exceeds ${String(budget)}`,
-        "budget-exceeded"
-      )
-    : { ok: true as const, budget, checkerTcbLoc: locMax, ms };
+  return { ok: true as const, budget, ms };
 };
 interface ExecOut {
   readonly report: Report;
@@ -437,12 +439,11 @@ export const createIndependentKernelVerifierLayer =
               ): Effect.Effect<Rep, Err> =>
                 Effect.scoped(
                   Effect.gen(function* () {
-                    const totalLoc =
-                      stage.report.receipt.tcbLoc + vc.checkerTcbLoc;
-                    if (totalLoc > vc.budget)
+                    const measuredLoc = stage.report.receipt.tcbLoc;
+                    if (!measuredTcbFits(measuredLoc, vc.budget))
                       return yield* fail(
                         "budget-exceeded",
-                        `Total TCB LOC ${String(totalLoc)} exceeds ${String(vc.budget)}`
+                        `Measured TCB LOC ${String(measuredLoc)} exceeds ${String(vc.budget)}`
                       );
                     const qRaw = yield* fs.makeTempDirectoryScoped({
                       prefix: "ps-quorum-",
@@ -736,14 +737,22 @@ export const createIndependentKernelVerifierLayer =
                       comparedIds.length > 0
                         ? `matched(${Arr.join(comparedIds, ",")})`
                         : "none";
+                    const checkerLocTag = Arr.join(
+                      Arr.map(
+                        cfg.checkers,
+                        (k) =>
+                          `${k.kernelId}:${k.nominalLoc === undefined ? "unmeasured" : String(k.nominalLoc)}`
+                      ),
+                      ","
+                    );
                     const suffix = `; quorum=proven(${Arr.join(
                       Arr.map(reqSpecs, (k) => k.kernelId),
                       ","
-                    )}); families=${Arr.join(Arr.dedupe(Arr.map(reqSpecs, (k) => k.kernelFamily)), ",")}; export=${art.expectedDigest}; compare=${cmpTag}; checkerTcbLoc=${String(vc.checkerTcbLoc)}/${String(vc.budget)}${pfTag}`;
+                    )}); families=${Arr.join(Arr.dedupe(Arr.map(reqSpecs, (k) => k.kernelFamily)), ",")}; export=${art.expectedDigest}; compare=${cmpTag}; tcbLoc=${String(measuredLoc)}/${String(vc.budget)}; checkerNominalLoc=${checkerLocTag}${pfTag}`;
                     return host.withReceipt(stage.report, {
                       ...stage.report.receipt,
                       backend: BACKEND,
-                      tcbLoc: totalLoc,
+                      tcbLoc: measuredLoc,
                       deBruijnBudgetLoc: vc.budget,
                       claims: Arr.map(stage.report.receipt.claims, (c) => ({
                         ...c,
