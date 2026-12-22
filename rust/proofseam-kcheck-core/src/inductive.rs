@@ -837,6 +837,74 @@ impl Family {
         }
     }
 
+    fn discover_nested(
+        &mut self,
+        tc: &mut TypeChecker<'_>,
+        block: &Block<'_>,
+        root: ExprId,
+    ) -> Result<()> {
+        let mut todo = vec![root];
+        let mut seen = BTreeSet::new();
+        while let Some(id) = todo.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            tc.tick()?;
+            let node = tc.exprs.get(id).ok_or(InvalidExpr)?;
+            match node {
+                Expr::App { fn_expr, arg_expr } => {
+                    let (head, args) = tc.unwind_app(id)?;
+                    let nested_params = if let Some(Expr::Const { name, .. }) = tc.exprs.get(head) {
+                        let key = String::from(tc.names.get(name).ok_or(InvalidExpr)?);
+                        match tc.env.get(&key) {
+                            Some(Declaration::Inductive { num_params, .. }) => Some(*num_params),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(num_params) = nested_params {
+                        let n = usize::try_from(num_params).map_err(|_| InvalidExpr)?;
+                        if let Some(params) = args.get(..n) {
+                            let mut mentions = false;
+                            for &param in params {
+                                if tc.mentions_family(param)? {
+                                    mentions = true;
+                                    break;
+                                }
+                            }
+                            if mentions {
+                                let base = tc.rebuild_app(head, params)?;
+                                self.nested_member(tc, block, base)?;
+                                continue;
+                            }
+                        }
+                    }
+                    todo.push(arg_expr);
+                    todo.push(fn_expr);
+                }
+                Expr::Forall { ty, body, .. } | Expr::Lam { ty, body, .. } => {
+                    todo.push(body);
+                    todo.push(ty);
+                }
+                Expr::Let { ty, val, body, .. } => {
+                    todo.push(body);
+                    todo.push(val);
+                    todo.push(ty);
+                }
+                Expr::Proj { struct_expr, .. } | Expr::MData { expr: struct_expr } => {
+                    todo.push(struct_expr);
+                }
+                Expr::Lit(_)
+                | Expr::BVar(_)
+                | Expr::FVar(_)
+                | Expr::Sort(_)
+                | Expr::Const { .. } => {}
+            }
+        }
+        Ok(())
+    }
+
     fn check_case(
         &mut self,
         tc: &mut TypeChecker<'_>,
@@ -888,6 +956,7 @@ impl Family {
         let mut singleton = true;
         for &field in &fields {
             let domain = tc.infer_type(field)?;
+            self.discover_nested(tc, block, domain)?;
             let u = tc.ensure_sort_of(domain)?;
             let proof = tc.levels.is_zero_equiv(u);
             require(

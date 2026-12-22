@@ -380,7 +380,8 @@ fn reads_from_file_path() -> Result<(), String> {
 const FAMILIES: &str = include_str!("families.ndjson");
 const FLAGS_320: &str = include_str!("flags320.ndjson");
 const NESTED_320: &str = include_str!("nested320.ndjson");
-const FORGED_NESTED_320: &str = include_str!("forged_nested320.ndjson");
+const FORGED_NESTED_320: &str = include_str!("forged-nested320.ndjson");
+const FORGED_ERASED_NESTED_320: &str = include_str!("forged-erased-nested320.ndjson");
 const ANNOTATIONS: &str = include_str!("annotations.ndjson");
 const FORGED: &str = include_str!("forged.ndjson");
 const STANDARD_AXIOMS: [&str; 7] = [
@@ -1574,7 +1575,8 @@ fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity() -> Re
             r#""hasEta":false,"hasLargeElim":false,"hasProjections":false,"isImpredicative":false,"isK":false,"isRec":true"#,
         ),
         "incorrect impredicativity flag",
-    )
+    )?;
+    reject(FORGED_ERASED_NESTED_320, "unexpected nested inductive")
 }
 
 fn nested_applications(count: u32) -> String {
