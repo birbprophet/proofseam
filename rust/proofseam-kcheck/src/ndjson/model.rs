@@ -184,8 +184,9 @@ fn direct_reads(mut state: StreamState, stream: &[u8]) -> usize {
     let contents = |state: &StreamState| (state.exprs.len(), state.expr_ids.len(), state.free_ids);
     let (mut rest, mut reads) = (stream, 0_usize);
     while !rest.is_empty() {
-        let before = contents(&state);
+        let (before, full) = (contents(&state), state.exprs.is_full());
         if let Some(next) = state.read_record(rest) {
+            assert!(!full, "read a record into a full arena");
             rest = next;
             reads = reads.saturating_add(1);
             continue;
