@@ -45,7 +45,7 @@
     "web:build": "cd apps/web && node generate.ts && vp build",
     "web:test": "node apps/web/verify.ts",
     "web:check": "tsc -p tsconfig.website.json && tsc -p apps/web",
-    "kcheck:optimize-gate": "bun run scripts/kcheck-optimize-gate.ts"
+    "kcheck:optimize-gate": "bun run packages/core/scripts/kcheck-optimize-gate.ts"
   },
   "devDependencies": {
     "@alchemy.run/cloudflare": "catalog:",
