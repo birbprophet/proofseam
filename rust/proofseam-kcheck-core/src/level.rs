@@ -918,7 +918,11 @@ mod tests {
                     let (roomy, tallest) = tallest_while_normalizing(&term).ok_or("roomy")?;
                     let normal = arena.normalize(id);
                     assert_eq!(normal.is_some(), tallest <= max_depth, "{term:?}");
+                    if round == 0 {
+                        assert_eq!(normal, Some(u));
+                    }
                     if let Some(normal) = normal {
+                        assert!(arena.is_equiv(id, normal), "{term:?}");
                         let normal = read(&arena, normal).ok_or("normal")?;
                         assert_eq!(normal.values(), term.values(), "{term:?}");
                         assert_eq!(normal.height(), roomy.height(), "{term:?}");
