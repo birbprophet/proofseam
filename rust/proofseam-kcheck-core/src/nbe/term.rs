@@ -11,6 +11,7 @@ const SCRATCH: u32 = 1 << 31;
 const FAR: u32 = 1 << 31;
 const DELAYED: u32 = 1 << 31;
 const BINDER: u32 = 1 << 30;
+const APP: u64 = 4;
 const SIZE_BITS: u32 = 8;
 const SIZE_MAX: u32 = (1 << SIZE_BITS) - 1;
 const FLAGS: u32 = DELAYED | BINDER;
@@ -95,6 +96,10 @@ impl Term {
         self.depth & BINDER != 0
     }
 
+    pub(super) const fn solid(&self) -> bool {
+        self.range == 0 && !self.delayed()
+    }
+
     pub(super) const fn delayed(&self) -> bool {
         self.depth & DELAYED != 0
     }
@@ -120,7 +125,8 @@ impl Term {
 pub struct Terms {
     base: Vec<Term>,
     scratch: Vec<Term>,
-    known: Interner,
+    known_base: Interner,
+    known_scratch: Interner,
     lists: Vec<Vec<LevelId>>,
     known_lists: Interner,
     sets: Vec<Vec<NameId>>,
@@ -138,7 +144,7 @@ fn hash_node(node: Node) -> u32 {
         Node::FVar { id, .. } => (1, id, 0, 0),
         Node::Sort(l) => (2, l.0, 0, 0),
         Node::Const { name, levels } => (3, name.0, levels, 0),
-        Node::App(f, x) => (4, f.0, x.0, 0),
+        Node::App(f, x) => return hash2(pair(f.0, x.0), APP),
         Node::Lam(t, b) => (5, t.0, b.0, 0),
         Node::Pi(t, b) => (6, t.0, b.0, 0),
         Node::Let(t, v, b) => (7, t.0, v.0, b.0),
@@ -190,7 +196,8 @@ impl Terms {
         Self {
             base: Vec::new(),
             scratch: Vec::new(),
-            known: Interner::new(),
+            known_base: Interner::new(),
+            known_scratch: Interner::new(),
             lists: vec![Vec::new()],
             known_lists,
             sets: vec![Vec::new()],
@@ -209,7 +216,7 @@ impl Terms {
 
     pub(super) fn clear_scratch(&mut self) {
         self.scratch.clear();
-        self.known.retain(|id| id & SCRATCH == 0);
+        self.known_scratch.clear();
     }
 
     #[inline]
@@ -420,29 +427,74 @@ impl Terms {
 
     pub(super) fn base(&mut self, arena: &LevelArena, node: Node) -> Result<TermId, Fail> {
         let hash = hash_node(node);
-        let found = self.known.find(hash, |id| {
-            id & SCRATCH == 0 && self.node(TermId(id)) == node
-        });
-        if let Some(id) = found {
+        if let Some(id) = self
+            .known_base
+            .find(hash, |id| self.node(TermId(id)) == node)
+        {
             return Ok(TermId(id));
         }
         let term = self.describe(arena, node)?;
         let id = self.admit(self.base.len())?;
         self.base.push(term);
-        self.known.add(hash, id);
+        self.known_base.add(hash, id);
         Ok(TermId(id))
+    }
+
+    #[inline]
+    pub(super) fn app(&mut self, f: TermId, x: TermId) -> Result<TermId, Fail> {
+        let hash = hash2(pair(f.0, x.0), APP);
+        let found = if (f.0 | x.0) & SCRATCH == 0 {
+            self.known_base
+                .find(hash, |id| self.is_app(TermId(id), f, x))
+        } else {
+            None
+        };
+        let found = found.or_else(|| {
+            self.known_scratch
+                .find(hash, |id| self.is_app(TermId(id | SCRATCH), f, x))
+                .map(|id| id | SCRATCH)
+        });
+        match found {
+            Some(id) => Ok(TermId(id)),
+            None => self.new_app(hash, f, x),
+        }
+    }
+
+    #[inline]
+    fn is_app(&self, id: TermId, f: TermId, x: TermId) -> bool {
+        matches!(self.get(id).node, Node::App(g, y) if g == f && y == x)
+    }
+
+    #[inline(never)]
+    fn new_app(&mut self, hash: u32, f: TermId, x: TermId) -> Result<TermId, Fail> {
+        let term = self.join(Node::App(f, x), f, x, false)?;
+        self.insert(hash, term)
+    }
+
+    fn insert(&mut self, hash: u32, term: Term) -> Result<TermId, Fail> {
+        let id = self.admit(self.scratch.len())?;
+        self.scratch.push(term);
+        self.known_scratch.add(hash, id);
+        Ok(TermId(id | SCRATCH))
     }
 
     pub(super) fn make(&mut self, arena: &LevelArena, node: Node) -> Result<TermId, Fail> {
         let hash = hash_node(node);
-        if let Some(id) = self.known.find(hash, |id| self.node(TermId(id)) == node) {
+        if !needs_scratch(node)
+            && let Some(id) = self
+                .known_base
+                .find(hash, |id| self.node(TermId(id)) == node)
+        {
             return Ok(TermId(id));
         }
+        if let Some(id) = self
+            .known_scratch
+            .find(hash, |id| self.node(TermId(id | SCRATCH)) == node)
+        {
+            return Ok(TermId(id | SCRATCH));
+        }
         let term = self.describe(arena, node)?;
-        let id = self.admit(self.scratch.len())? | SCRATCH;
-        self.scratch.push(term);
-        self.known.add(hash, id);
-        Ok(TermId(id))
+        self.insert(hash, term)
     }
 
     pub(super) fn nat(&mut self, value: Nat) -> Result<u32, Fail> {
@@ -472,6 +524,21 @@ impl Terms {
         self.strings.push(String::from(value));
         self.known_strings.add(hash, id);
         Ok(id)
+    }
+}
+
+const fn needs_scratch(node: Node) -> bool {
+    match node {
+        Node::FVar { .. } | Node::TypeOf(_) => true,
+        Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => (a.0 | b.0) & SCRATCH != 0,
+        Node::Let(a, b, c) => (a.0 | b.0 | c.0) & SCRATCH != 0,
+        Node::Proj { value, .. } => !value.is_base(),
+        Node::BVar(_)
+        | Node::Sort(_)
+        | Node::Const { .. }
+        | Node::Nat(_)
+        | Node::Str(_)
+        | Node::Bytes(_) => false,
     }
 }
 

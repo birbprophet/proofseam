@@ -649,7 +649,7 @@ impl Core {
             }
             Some(Kind::Recursor(at)) => {
                 let rec = self.recursors.get(index(at)).ok_or(Fail::Invalid)?;
-                if !(rec.eta || rec.k) {
+                if !(rec.eta || rec.k) || rec.rules.is_empty() {
                     return Ok(false);
                 }
                 rec.major.saturating_add(1)

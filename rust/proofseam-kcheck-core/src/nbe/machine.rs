@@ -292,7 +292,7 @@ impl Core {
             for at in 0..count {
                 let arg = self.arg(base, end, at).ok_or(Fail::Invalid)?;
                 let arg = self.flat_term(arg)?;
-                term = self.make(Node::App(term, arg))?;
+                term = self.heap.terms.app(term, arg)?;
             }
             return Ok(Clos::closed(term));
         }
@@ -306,7 +306,7 @@ impl Core {
         for at in 0..count {
             let idx = count.saturating_sub(at).saturating_sub(1);
             let var = self.make(Node::BVar(idx))?;
-            term = self.make(Node::App(term, var))?;
+            term = self.heap.terms.app(term, var)?;
         }
         Ok(Clos { term, env })
     }

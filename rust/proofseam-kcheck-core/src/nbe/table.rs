@@ -68,21 +68,17 @@ impl Interner {
 
     pub(super) fn add(&mut self, hash: u32, id: u32) {
         if self.len.wrapping_mul(2) >= self.slots.len() {
-            self.rebuild(self.slots.len().wrapping_mul(2).max(START), |_| true);
+            self.rebuild(self.slots.len().wrapping_mul(2).max(START));
         }
         self.place(pair(hash, id.wrapping_add(1)));
         self.len = self.len.wrapping_add(1);
     }
 
-    pub(super) fn retain(&mut self, keep: impl Fn(u32) -> bool) {
-        self.rebuild(self.slots.len(), keep);
-    }
-
-    fn rebuild(&mut self, size: usize, keep: impl Fn(u32) -> bool) {
+    fn rebuild(&mut self, size: usize) {
         let old = core::mem::replace(&mut self.slots, vec![EMPTY; size]);
         self.len = 0;
         for slot in old {
-            if slot != EMPTY && keep(split(slot).1.wrapping_sub(1)) {
+            if slot != EMPTY {
                 self.place(slot);
                 self.len = self.len.wrapping_add(1);
             }

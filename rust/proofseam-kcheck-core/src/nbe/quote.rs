@@ -42,12 +42,10 @@ impl Core {
         self.solid(at)
     }
 
+    #[inline]
     fn quote_at(&mut self, term: TermId, env: u32, depth: u32) -> Res<TermId> {
         let info = self.heap.terms.get(term);
-        if !info.reaches(depth)
-            && term.is_base()
-            && (info.params() == 0 || self.heap.root_of(env) == 0)
-        {
+        if !info.reaches(depth) && !info.delayed() && (env == 0 || info.params() == 0) {
             return Ok(term);
         }
         if let Node::BVar(idx) = info.node {
@@ -55,13 +53,22 @@ impl Core {
                 return Ok(term);
             };
             let entry = self.heap.lookup(env, outer)?;
-            if entry.env == 0 && entry.term.is_base() {
-                return Ok(entry.term);
-            }
             if let Some(id) = entry.as_local() {
                 return self.local_term(id);
             }
+            if entry.env == 0 && self.heap.terms.get(entry.term).solid() {
+                return Ok(entry.term);
+            }
             return Ok(self.solid(entry)?.term);
+        }
+        self.quote_open(term, env, depth)
+    }
+
+    #[inline(never)]
+    fn quote_open(&mut self, term: TermId, env: u32, depth: u32) -> Res<TermId> {
+        let info = *self.heap.terms.get(term);
+        if !info.reaches(depth) && !info.delayed() && self.heap.root_of(env) == 0 {
+            return Ok(term);
         }
         if info.size() <= SMALL {
             self.tick()?;
@@ -89,7 +96,9 @@ impl Core {
                 levels: self.list_at(levels, env)?,
             },
             Node::App(f, x) => {
-                Node::App(self.quote_at(f, env, depth)?, self.quote_at(x, env, depth)?)
+                let f = self.quote_at(f, env, depth)?;
+                let x = self.quote_at(x, env, depth)?;
+                return self.heap.terms.app(f, x);
             }
             Node::Proj { name, idx, value } => Node::Proj {
                 name,
@@ -276,7 +285,7 @@ impl Core {
     }
 
     pub(super) fn app(&mut self, f: TermId, x: TermId) -> Res<TermId> {
-        self.make(Node::App(f, x))
+        self.heap.terms.app(f, x)
     }
 
     pub(super) fn apps(&mut self, mut head: TermId, args: &[TermId]) -> Res<TermId> {
