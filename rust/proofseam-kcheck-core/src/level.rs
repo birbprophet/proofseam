@@ -641,7 +641,7 @@ mod tests {
     use alloc::boxed::Box;
     use alloc::vec::Vec;
 
-    use super::{LevelArena, LevelId, NameId};
+    use super::{Level, LevelArena, LevelId, NameId};
     use crate::limits::Limits;
 
     #[derive(Clone, Debug, Eq, PartialEq)]
@@ -726,6 +726,27 @@ mod tests {
                 Self::Max(x, y) | Self::IMax(x, y) => x.height().max(y.height()).saturating_add(1),
             }
         }
+    }
+
+    fn read(arena: &LevelArena, id: LevelId) -> Option<Term> {
+        let node = |id| read(arena, id);
+        Some(match arena.get(id)? {
+            Level::Zero => Zero,
+            Level::Param(p) => Param(p.0),
+            Level::Succ(x) => succ(&node(x)?),
+            Level::Max(x, y) => max(&node(x)?, &node(y)?),
+            Level::IMax(x, y) => imax(&node(x)?, &node(y)?),
+        })
+    }
+
+    fn tallest_while_normalizing(term: &Term) -> Option<(Term, u32)> {
+        let mut arena = LevelArena::new();
+        let id = term.build(&mut arena)?;
+        let normal = arena.normalize(id)?;
+        let nodes = (0..u32::try_from(arena.len()).ok()?).map(|n| read(&arena, LevelId(n)));
+        let heights = nodes.map(|term| term.map(|term| term.height()));
+        let tallest = heights.collect::<Option<Vec<_>>>()?.into_iter().max()?;
+        Some((read(&arena, normal)?, tallest))
     }
 
     struct Draw(u32);
@@ -863,13 +884,19 @@ mod tests {
     #[test]
     fn limits_and_rollback_fail_closed() -> Result<(), &'static str> {
         let mut draw = Draw(0x6c69_6d74);
-        let mut refused = 0_u32;
+        let (mut unbuilt, mut refused, mut kept) = (0_u32, 0_u32, 0_u32);
+        let lifted = imax(&succ(&Param(0)), &max(&Param(1), &Param(2)));
+        let lifted = succ(&succ(&succ(&lifted)));
         for round in 0..256 {
-            let max_depth = if round == 0 { 8 } else { draw.below(9) };
+            let (max_depth, max_nodes) = match round {
+                0 => (8, 64),
+                1 => (5, 64),
+                _ => (draw.below(9), 1024),
+            };
             let mut arena = LevelArena::with_limits(Limits {
                 max_steps: if round == 0 { 64 } else { 1 << 20 },
                 max_depth,
-                max_nodes: 64,
+                max_nodes,
             });
             let u = Param(1).build(&mut arena).ok_or("u")?;
             let early = imax(&Param(1), &succ(&Param(2))).build(&mut arena);
@@ -882,19 +909,27 @@ mod tests {
                 assert_eq!(arena.imax(top, u), None);
                 let term = match round {
                     0 => imax(&Param(1), &Param(1)),
+                    1 => lifted.clone(),
                     _ => draw.term(5),
                 };
                 let built = term.build(&mut arena);
-                if term.height() > max_depth {
-                    assert_eq!(built, None, "{term:?}");
-                    refused = refused.saturating_add(1);
-                } else {
-                    let id = built.ok_or("room")?;
-                    let normal = arena.normalize(id).ok_or("normalize")?;
-                    assert!(arena.is_equiv(id, normal), "{term:?}");
-                    if round == 0 {
-                        assert_eq!(normal, u);
+                assert_eq!(built.is_some(), term.height() <= max_depth, "{term:?}");
+                if let Some(id) = built {
+                    let (roomy, tallest) = tallest_while_normalizing(&term).ok_or("roomy")?;
+                    let normal = arena.normalize(id);
+                    assert_eq!(normal.is_some(), tallest <= max_depth, "{term:?}");
+                    if let Some(normal) = normal {
+                        let normal = read(&arena, normal).ok_or("normal")?;
+                        assert_eq!(normal.values(), term.values(), "{term:?}");
+                        assert_eq!(normal.height(), roomy.height(), "{term:?}");
+                        assert!(round != 0 || normal == Param(1), "{normal:?}");
+                        kept = kept.saturating_add(1);
+                    } else {
+                        refused = refused.saturating_add(1);
                     }
+                    assert!(round != 1 || normal.is_none());
+                } else {
+                    unbuilt = unbuilt.saturating_add(1);
                 }
                 if let Some(id) = early {
                     let normal = arena.normalize(id).ok_or("early")?;
@@ -919,14 +954,15 @@ mod tests {
             let other = other.build(&mut arena).ok_or("other")?;
             assert!(!arena.is_equiv(other, u));
             assert!(arena.exhausted());
-            while arena.len() < 64 {
+            let full = usize::try_from(max_nodes).map_err(|_| "nodes")?;
+            while arena.len() < full {
                 let id = u32::try_from(arena.len()).map_err(|_| "id")?;
                 arena.param(NameId(id.saturating_add(9))).ok_or("room")?;
             }
             assert_eq!(arena.param(NameId(0)), None);
             assert_eq!(arena.param(NameId(1)), Some(u));
         }
-        assert!(refused > 0);
+        assert!(unbuilt > 0 && refused > 0 && kept > 0);
         Ok(())
     }
 
