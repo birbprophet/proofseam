@@ -10,6 +10,7 @@ use proofseam_kcheck_core::env::{Declaration, DeclarationHeader, Environment, Re
 use proofseam_kcheck_core::expr::{BinderInfo, ExprArena, ExprId, FVarId};
 use proofseam_kcheck_core::inductive::check_and_insert_inductive;
 use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
+use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::nat::Nat;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 use proofseam_kcheck_core::subst::{abstract1, instantiate};
@@ -720,6 +721,23 @@ impl Generator {
         Ok(())
     }
 
+    fn wide(&mut self, limbs: u32) -> Nat {
+        let count = self.next().checked_rem(limbs).unwrap_or(0);
+        let limbs = (0..count).map(|_| match self.next() & 3 {
+            0 => 0,
+            1 => u64::MAX,
+            _ => u64::from(self.next()) << 32 | u64::from(self.next()),
+        });
+        Nat::from_limbs(limbs.collect())
+    }
+
+    fn division(&mut self) {
+        let (a, b) = (self.wide(9), self.wide(6));
+        let (quotient, remainder) = a.div_rem(&b);
+        assert_eq!(quotient.mul(&b).add(&remainder), a);
+        assert!(b.is_zero() || remainder < b);
+    }
+
     fn monotonicity(&mut self) {
         let base = match self.next() & 3 {
             0 => AxiomPolicy::strict(),
@@ -746,9 +764,88 @@ fn seeded_invariants() -> Result<()> {
     k.add_nat()?;
     for _ in 0..1024 {
         generator.scaling(&mut k)?;
+        generator.division();
         generator.equivalence()?;
         generator.round_trip()?;
         generator.monotonicity();
+    }
+    Ok(())
+}
+
+#[test]
+fn big_number_steps_follow_the_work_done() -> Result<()> {
+    let mut generator = Generator(0x6e61_7473);
+    let mut size = || usize::try_from(256 + (generator.next() & 127));
+    for _ in 0..8 {
+        let (extra, limbs) = (size()?, size()?);
+        let (big, small) = (
+            Nat::from_limbs(vec![5; extra + limbs]),
+            Nat::from_limbs(vec![3; limbs]),
+        );
+        let within = |limbs: usize| limbs - 1..2 * limbs;
+        let linear = within(extra + 2 * limbs);
+        let product = (extra + limbs) * limbs;
+        let (quotient, remainder) = big.div_rem(&small);
+        let long = 64 * (extra + 1) * limbs..128 * (extra + 1) * (limbs + 8);
+        for (name, lhs, rhs, expected, budget) in [
+            (
+                "Nat.add",
+                &big,
+                &small,
+                Some(big.add(&small)),
+                linear.clone(),
+            ),
+            (
+                "Nat.sub",
+                &big,
+                &small,
+                Some(big.sub(&small)),
+                linear.clone(),
+            ),
+            ("Nat.beq", &big, &big, None, within(2 * (extra + limbs))),
+            ("Nat.ble", &small, &big, None, linear),
+            ("Nat.div", &small, &big, Some(Nat::ZERO), within(limbs)),
+            ("Nat.mod", &small, &big, Some(small.clone()), within(limbs)),
+            (
+                "Nat.mul",
+                &big,
+                &small,
+                Some(big.mul(&small)),
+                product..2 * product,
+            ),
+            ("Nat.div", &big, &small, Some(quotient), long.clone()),
+            ("Nat.mod", &big, &small, Some(remainder), long),
+        ] {
+            let evaluate = |max_steps| -> Result<_> {
+                let limits = Limits {
+                    max_steps: u64::try_from(max_steps)?,
+                    ..Limits::DEFAULT
+                };
+                let mut k = Kernel {
+                    env: Environment::with_limits(AxiomPolicy::strict(), limits),
+                    ..Kernel::default()
+                };
+                k.add_nat()?;
+                let bools = ["Bool.false", "Bool.true"].map(|c| (c.into(), vec![]));
+                let block = k.block("Bool", false, bools.into())?;
+                k.check(block)?;
+                let head = k.constant(name, &[])?;
+                let mut literal =
+                    |value: &Nat| k.exprs.nat_lit(value.clone()).ok_or(ArenaExhausted);
+                let args = [literal(lhs)?, literal(rhs)?];
+                let value = expected.as_ref().map(literal).transpose()?;
+                let value = value.map_or_else(|| k.constant("Bool.true", &[]), Ok)?;
+                let call = k.apps(head, args)?;
+                let mut tc = TypeChecker::new(&k.env, &mut k.names, &mut k.levels, &mut k.exprs);
+                Ok(tc.is_def_eq(call, value))
+            };
+            assert_eq!(evaluate(budget.end)?, Ok(true), "{name} {extra} {limbs}");
+            assert_eq!(
+                evaluate(budget.start)?,
+                Err(KernelError::StepLimitExceeded),
+                "{name} {extra} {limbs}"
+            );
+        }
     }
     Ok(())
 }

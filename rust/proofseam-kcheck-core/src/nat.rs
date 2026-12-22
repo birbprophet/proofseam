@@ -137,21 +137,24 @@ impl Nat {
             let (q, r) = self.div_rem_u64(*d);
             return (q, Self::Small(r));
         }
-        let bits = self.bit_len();
-        let mut quot = Self::ZERO;
-        let mut rem = Self::ZERO;
-        let mut bit_idx = bits;
-        while bit_idx > 0 {
-            bit_idx = bit_idx.saturating_sub(1);
-            rem = rem.shl1_with_bit(self.get_bit(bit_idx));
-            if rem >= *divisor {
-                rem = rem.sub(divisor);
-                quot = quot.shl1_with_bit(true);
-            } else {
-                quot = quot.shl1_with_bit(false);
+        let limbs = self.as_limbs();
+        let low = quotient_limbs(limbs.len(), divisor.as_limbs().len());
+        let mut rem = Self::from_limbs(limbs.iter().skip(low).copied().collect());
+        let mut quot = Vec::with_capacity(low);
+        for &limb in limbs.iter().take(low).rev() {
+            let mut digit = 0_u64;
+            for bit in (0..64_u32).rev() {
+                rem = rem.shl1_with_bit(limb.wrapping_shr(bit) & 1 == 1);
+                let fits = rem >= *divisor;
+                if fits {
+                    rem = rem.sub(divisor);
+                }
+                digit = digit.wrapping_shl(1) | u64::from(fits);
             }
+            quot.push(digit);
         }
-        (quot, rem)
+        quot.reverse();
+        (Self::from_limbs(quot), rem)
     }
 
     #[must_use]
@@ -166,13 +169,6 @@ impl Nat {
         let full_limbs = limbs.len().saturating_sub(1);
         let top_bits = usize::try_from(64_u32.saturating_sub(top.leading_zeros())).unwrap_or(0);
         full_limbs.saturating_mul(64).saturating_add(top_bits)
-    }
-
-    fn get_bit(&self, bit_idx: usize) -> bool {
-        let limb_idx = bit_idx.checked_div(64).unwrap_or(0);
-        let offset = u32::try_from(bit_idx.checked_rem(64).unwrap_or(0)).unwrap_or(0);
-        let limb = self.as_limbs().get(limb_idx).copied().unwrap_or(0);
-        ((limb.wrapping_shr(offset)) & 1) != 0
     }
 
     fn shl1_with_bit(&self, low_bit: bool) -> Self {
@@ -351,6 +347,70 @@ impl Nat {
             }
         }
         Ok(parse_validated_digits(bytes))
+    }
+}
+
+const fn quotient_limbs(dividend: usize, divisor: usize) -> usize {
+    dividend.saturating_sub(divisor).saturating_add(1)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NatOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Beq,
+    Ble,
+    ShiftLeft,
+    ShiftRight,
+    Pow,
+}
+
+impl NatOp {
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "Nat.add" => Self::Add,
+            "Nat.sub" => Self::Sub,
+            "Nat.mul" => Self::Mul,
+            "Nat.div" => Self::Div,
+            "Nat.mod" => Self::Mod,
+            "Nat.beq" => Self::Beq,
+            "Nat.ble" => Self::Ble,
+            "Nat.shiftLeft" => Self::ShiftLeft,
+            "Nat.shiftRight" => Self::ShiftRight,
+            "Nat.pow" => Self::Pow,
+            _ => return None,
+        })
+    }
+
+    #[must_use]
+    pub const fn cost(self, lhs: &Nat, rhs: &Nat) -> usize {
+        match self {
+            Self::Mul => product_cost(lhs, rhs),
+            Self::Div | Self::Mod => division_cost(lhs, rhs),
+            _ => lhs.as_limbs().len().saturating_add(rhs.as_limbs().len()),
+        }
+    }
+}
+
+#[must_use]
+pub const fn product_cost(lhs: &Nat, rhs: &Nat) -> usize {
+    lhs.as_limbs().len().saturating_mul(rhs.as_limbs().len())
+}
+
+const fn division_cost(dividend: &Nat, divisor: &Nat) -> usize {
+    let (lhs, rhs) = (dividend.as_limbs().len(), divisor.as_limbs().len());
+    if lhs < rhs {
+        lhs
+    } else if rhs == 1 {
+        lhs.saturating_mul(8)
+    } else {
+        quotient_limbs(lhs, rhs)
+            .saturating_mul(64)
+            .saturating_mul(rhs.saturating_add(8))
     }
 }
 

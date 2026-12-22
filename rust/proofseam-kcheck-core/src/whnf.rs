@@ -2,24 +2,11 @@ use alloc::vec::Vec;
 
 use crate::check::{KernelError, TypeChecker};
 use crate::env::{Declaration, InductiveFlags, QuotKind, RecursorRule};
-use crate::expr::{ConstArgsId, Expr, ExprId, Literal};
+use crate::expr::{ConstArgsId, Expr, ExprId, LitId, Literal};
 use crate::level::NameId;
 use crate::limits::MAX_NAT_BITS;
-use crate::nat::Nat;
+use crate::nat::{Nat, NatOp, product_cost};
 use crate::subst::{LocalDecl, instantiate_rev};
-
-enum NatOp {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Mod,
-    Beq,
-    Ble,
-    ShiftLeft,
-    ShiftRight,
-    Pow,
-}
 
 impl TypeChecker<'_> {
     pub fn whnf(&mut self, expr: ExprId) -> Result<ExprId, KernelError> {
@@ -616,18 +603,9 @@ impl TypeChecker<'_> {
         let [lhs, rhs] = args else {
             return Ok(None);
         };
-        let op = match self.names.get(name).ok_or(KernelError::InvalidExpr)? {
-            "Nat.add" => NatOp::Add,
-            "Nat.sub" => NatOp::Sub,
-            "Nat.mul" => NatOp::Mul,
-            "Nat.div" => NatOp::Div,
-            "Nat.mod" => NatOp::Mod,
-            "Nat.beq" => NatOp::Beq,
-            "Nat.ble" => NatOp::Ble,
-            "Nat.shiftLeft" => NatOp::ShiftLeft,
-            "Nat.shiftRight" => NatOp::ShiftRight,
-            "Nat.pow" => NatOp::Pow,
-            _ => return Ok(None),
+        let key = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
+        let Some(op) = NatOp::named(key) else {
+            return Ok(None);
         };
         if matches!(op, NatOp::Beq | NatOp::Ble) && !self.env.primitives.contains("Bool") {
             return Ok(None);
@@ -638,8 +616,7 @@ impl TypeChecker<'_> {
         let Some(b) = self.eval_nat(*rhs)? else {
             return Ok(None);
         };
-        let quadratic = matches!(op, NatOp::Div | NatOp::Mod);
-        self.spend_nat(&a, &b, if quadratic { 8 } else { 1 })?;
+        self.spend_limbs(op.cost(&a, &b))?;
         match op {
             NatOp::Add => self.mk_nat_lit(a.add(&b)),
             NatOp::Sub => self.mk_nat_lit(a.sub(&b)),
@@ -654,7 +631,7 @@ impl TypeChecker<'_> {
             NatOp::Beq => self.mk_bool_const(a == b),
             NatOp::Ble => self.mk_bool_const(a <= b),
             NatOp::ShiftLeft | NatOp::ShiftRight | NatOp::Pow => {
-                let Some(value) = self.scale_nat(&op, &a, &b)? else {
+                let Some(value) = self.scale_nat(op, &a, &b)? else {
                     return Ok(None);
                 };
                 self.mk_nat_lit(value)
@@ -663,7 +640,7 @@ impl TypeChecker<'_> {
         .map(Some)
     }
 
-    fn scale_nat(&mut self, op: &NatOp, a: &Nat, b: &Nat) -> Result<Option<Nat>, KernelError> {
+    fn scale_nat(&mut self, op: NatOp, a: &Nat, b: &Nat) -> Result<Option<Nat>, KernelError> {
         let count = b.to_u64().and_then(|count| usize::try_from(count).ok());
         let growth = match op {
             NatOp::ShiftRight => {
@@ -679,28 +656,32 @@ impl TypeChecker<'_> {
             return Ok(None);
         };
         if !matches!(op, NatOp::Pow) {
-            self.spend(u64::try_from(count.wrapping_shr(6)).unwrap_or(u64::MAX))?;
+            self.spend_limbs(count.wrapping_shr(6))?;
             return Ok(Some(a.shl(count)));
         }
         let mut value = Nat::ONE;
         for bit in (0..usize::BITS.saturating_sub(count.leading_zeros())).rev() {
-            self.spend_nat(&value, &value, 1)?;
+            self.spend_limbs(product_cost(&value, &value))?;
             value = value.mul(&value);
             if count.wrapping_shr(bit) & 1 == 1 {
-                self.spend_nat(&value, a, 1)?;
+                self.spend_limbs(product_cost(&value, a))?;
                 value = value.mul(a);
             }
         }
         Ok(Some(value))
     }
 
-    fn spend_nat(&mut self, a: &Nat, b: &Nat, scale: usize) -> Result<(), KernelError> {
-        let cost = a
-            .as_limbs()
-            .len()
-            .saturating_mul(b.as_limbs().len())
-            .saturating_mul(scale);
-        self.spend(u64::try_from(cost).unwrap_or(u64::MAX))
+    fn spend_limbs(&mut self, limbs: usize) -> Result<(), KernelError> {
+        self.spend(u64::try_from(limbs).unwrap_or(u64::MAX))
+    }
+
+    pub(crate) fn literal(&mut self, lit: LitId) -> Result<Nat, KernelError> {
+        let limbs = self.exprs.get_nat_lit(lit).map(|nat| nat.as_limbs().len());
+        self.spend_limbs(limbs.ok_or(KernelError::InvalidExpr)?.wrapping_shr(3))?;
+        self.exprs
+            .get_nat_lit(lit)
+            .cloned()
+            .ok_or(KernelError::InvalidExpr)
     }
 
     fn mk_nat_lit(&mut self, value: Nat) -> Result<ExprId, KernelError> {
@@ -722,11 +703,12 @@ impl TypeChecker<'_> {
                     continue;
                 }
                 Expr::Lit(Literal::Nat(lit)) => {
-                    let base = self
-                        .exprs
-                        .get_nat_lit(lit)
-                        .ok_or(KernelError::InvalidExpr)?;
-                    return Ok(Some(base.add(&Nat::from_u64(extra))));
+                    let base = self.literal(lit)?;
+                    return Ok(Some(if extra == 0 {
+                        base
+                    } else {
+                        base.add(&Nat::from_u64(extra))
+                    }));
                 }
                 Expr::Const { name, .. } if self.is_name(name, "Nat.zero") => {
                     return Ok(Some(Nat::from_u64(extra)));
@@ -769,11 +751,7 @@ impl TypeChecker<'_> {
         if !self.env.primitives.contains("Nat") {
             return Ok(None);
         }
-        let nat = self
-            .exprs
-            .get_nat_lit(lit_id)
-            .ok_or(KernelError::InvalidExpr)?;
-        if let Some(pred) = nat.pred() {
+        if let Some(pred) = self.literal(lit_id)?.pred() {
             let succ_name = self
                 .names
                 .intern("Nat.succ")
