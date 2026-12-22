@@ -165,8 +165,8 @@ async function build() {
   spark = [];
   const narrow = hero.clientWidth < 660;
   P = max(narrow ? 1.8 : 1.38, hero.clientWidth / 875);
-  W = cv.width = Math.round(hero.clientWidth / P);
-  H = cv.height = Math.round(hero.clientHeight / P);
+  W = Math.round(hero.clientWidth / P);
+  H = Math.round(hero.clientHeight / P);
   shore = floor(H * 0.692);
   moonX = floor(W * 0.5);
   moonY = shore - floor(H * 0.145);
@@ -319,6 +319,8 @@ async function build() {
   ridges = nextRidges;
   front = nextFront;
   warm = nextWarm;
+  cv.width = W;
+  cv.height = H;
   deep();
   draw();
 }
@@ -426,8 +428,10 @@ function tower(a: Plane, x: number, y: number, h: number) {
   block(1, 52, 1, 9);
   block(2, 52, 5, 2, 8);
 }
+const settled = () => cv.width === W && cv.height === H;
 function draw() {
   if (
+    !settled() ||
     sky === undefined ||
     ridges.length < 4 ||
     front === undefined ||
@@ -547,7 +551,16 @@ const animate = (el: Element, y = 4, duration = 220, fromOpacity = 0.55) =>
 function print(s: string, cls = "") {
   let d = document.createElement("div");
   d.className = cls;
-  d.textContent = s;
+  if (cls === transcript.command)
+    d.append(
+      ...Arr.flatMap(Str.split(s, " "), (word) => {
+        const part = document.createElement("span");
+        part.textContent = word;
+        if (word.length < 24) part.className = "whitespace-nowrap";
+        return [part, " "];
+      })
+    );
+  else d.textContent = s;
   log.append(d);
   if (booted) animate(d, 4, 180, 0);
   while (log.children.length > 100) log.firstChild?.remove();
@@ -656,7 +669,7 @@ function refresh() {
     ? "var(--color-original)"
     : "var(--color-revised)";
   $("#lean p").textContent = [
-    "The table lets P and Q vary independently. Here, both a b computes a && b, so the two sides always agree. Lean accepts either implication.",
+    "In this file, both a b computes a && b, so the two sides always agree. Lean accepts either implication.",
     "The slider tests possible outputs. The actual function never returns 8, so Lean accepts all three bounds.",
     "The implementation adds one. Each statement holds for this function, but only equality specifies the exact step.",
   ][chapter];
@@ -676,7 +689,7 @@ function refresh() {
   diff.append(Str.trimEnd(Arr.join(Arr.drop(parts, 4), "\n")));
   let decision = "The statements match.";
   if (key === "step2") decision = "The stronger rule passes.";
-  if (key === "limit2") decision = "Different notation, same bound.";
+  if (key === "limit2") decision = "Same bound, new notation.";
   $("#decision").textContent = v.blocking
     ? "The gate blocks this change."
     : decision;
@@ -687,11 +700,10 @@ function refresh() {
     onlyif: "The revision drops Q → P.",
     if: "The revision drops P → Q.",
     limit1: "The revised bound allows 8. The original excludes it.",
-    limit2:
-      "For natural numbers, y < 8 and y ≤ 7 describe exactly the same set.",
+    limit2: "On Nat, y < 8 and y ≤ 7 describe exactly the same set.",
     step1: "The new rule lets the function return its input.",
     step2:
-      "Adding exactly one guarantees progress. Progress alone allows larger jumps.",
+      "Adding exactly one is progress. Progress alone allows larger jumps.",
   }[key];
   $("#status").textContent = names[chapter] + " · replay";
   $("#raw").textContent = pretty(r.stdout);
@@ -804,12 +816,15 @@ $("#download").onclick = () => {
     )
   );
 };
-bindCopy({
-  button: $("#copy"),
-  status: $("#copy-status"),
-  text: () => promptText,
-  dialog: $<HTMLDialogElement>("dialog"),
-});
+const copyFallback = $<HTMLDialogElement>("#copy-dialog");
+for (const id of ["copy-first", "copy"]) {
+  bindCopy({
+    button: $(`#${id}`),
+    status: $(`#${id}-status`),
+    text: () => promptText,
+    dialog: copyFallback,
+  });
+}
 const river = $<HTMLCanvasElement>("#river"),
   rg = required(river.getContext("2d")),
   lake = $<HTMLCanvasElement>("#echo"),
@@ -825,6 +840,7 @@ function deep() {
 }
 function echo() {
   if (
+    !settled() ||
     cv.width === 0 ||
     cv.height === 0 ||
     lake.width === 0 ||
@@ -862,7 +878,9 @@ function waves() {
   }
 }
 let last = 0,
-  resizeFrame = 0;
+  resizeFrame = 0,
+  heroSize = "";
+const measureHero = () => `${hero.clientWidth} ${hero.clientHeight}`;
 function motion() {
   $("#pause").textContent = paused ? "▷" : "Ⅱ";
   $("#pause").setAttribute(
@@ -911,10 +929,14 @@ function frame(now: number) {
 window.addEventListener("resize", () => {
   cancelAnimationFrame(resizeFrame);
   resizeFrame = requestAnimationFrame(() => {
+    const size = measureHero();
+    if (size === heroSize) return;
+    heroSize = size;
     void build();
     deep();
   });
 });
+heroSize = measureHero();
 refresh();
 position(55);
 motion();
