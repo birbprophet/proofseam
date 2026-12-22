@@ -379,6 +379,8 @@ fn reads_from_file_path() -> Result<(), String> {
 
 const FAMILIES: &str = include_str!("families.ndjson");
 const FLAGS_320: &str = include_str!("flags320.ndjson");
+const NESTED_320: &str = include_str!("nested320.ndjson");
+const FORGED_NESTED_320: &str = include_str!("forged_nested320.ndjson");
 const ANNOTATIONS: &str = include_str!("annotations.ndjson");
 const FORGED: &str = include_str!("forged.ndjson");
 const STANDARD_AXIOMS: [&str; 7] = [
@@ -1552,6 +1554,26 @@ fn accepts_real_320_fixture_and_rejects_forged_inductive_flags() -> Result<(), S
             r#""isRec":true,"isReflexive":true"#,
         ),
         "incorrect recursion flags",
+    )
+}
+
+#[test]
+fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity() -> Result<(), String> {
+    accept(NESTED_320)?;
+    reject(FORGED_NESTED_320, "incorrect impredicativity flag")?;
+    reject(
+        &FORGED_NESTED_320.replace(
+            r#""hasEta":false,"hasLargeElim":false,"hasProjections":true,"isImpredicative":false,"isK":false,"isRec":true"#,
+            r#""hasEta":false,"hasLargeElim":false,"hasProjections":false,"isImpredicative":true,"isK":false,"isRec":true"#,
+        ),
+        "incorrect nested projections flag",
+    )?;
+    reject(
+        &NESTED_320.replace(
+            r#""hasEta":false,"hasLargeElim":false,"hasProjections":false,"isImpredicative":true,"isK":false,"isRec":true"#,
+            r#""hasEta":false,"hasLargeElim":false,"hasProjections":false,"isImpredicative":false,"isK":false,"isRec":true"#,
+        ),
+        "incorrect impredicativity flag",
     )
 }
 
