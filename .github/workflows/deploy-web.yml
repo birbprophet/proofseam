@@ -1,7 +1,14 @@
 name: deploy-web
-run-name: "deploy-web at ${{ github.sha }}"
+run-name: "deploy-web ${{ inputs.mode }} at ${{ github.sha }}"
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: preflight only reads live state; deploy updates the live site when preflight passes
+        type: choice
+        options: [preflight, deploy]
+        default: preflight
+        required: true
 permissions:
   contents: read
 concurrency:
@@ -16,6 +23,8 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 15
+    env:
+      ALCHEMY_STAGE: prod
     defaults:
       run:
         shell: bash
@@ -41,10 +50,17 @@ jobs:
         run: |
           set -euo pipefail
           vp run web:test
+      - name: Preflight live site
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          vp env exec --node "$(cat .node-version)" node apps/web/scripts/deploy-preflight.ts
       - name: Deploy apps/web
+        if: inputs.mode == 'deploy'
         env:
           CI: "true"
-          ALCHEMY_STAGE: production
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           ALCHEMY_STATE_PASSPHRASE: ${{ secrets.ALCHEMY_STATE_PASSPHRASE }}
@@ -56,8 +72,9 @@ jobs:
               exit 1
             fi
           done
-          vp exec alchemy deploy --stage production --yes --no-input
+          vp exec alchemy deploy --stage "$ALCHEMY_STAGE" --yes --no-input
       - name: Verify deployed site
+        if: inputs.mode == 'deploy'
         run: |
           set -euo pipefail
           verify_url() {

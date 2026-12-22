@@ -30,7 +30,12 @@
       ]
     },
     "apps/web": {
-      "entry": ["src/client.ts!", "src/site.css!", "worker/index.ts!"],
+      "entry": [
+        "src/client.ts!",
+        "src/site.css!",
+        "worker/index.ts!",
+        "scripts/deploy-preflight.ts"
+      ],
       "project": [
         "src/**/*.{ts,css}",
         "scripts/**/*.ts",

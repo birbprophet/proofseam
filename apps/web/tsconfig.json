@@ -13,7 +13,19 @@
       {
         "name": "@effect/language-service",
         "allowedExperimentalApis": ["effect/ui"],
-        "allowedUnstableApis": ["@effect/platform-node/NodeServices#layer"]
+        "allowedUnstableApis": [
+          "@effect/platform-node/NodeRuntime#runMain",
+          "@effect/platform-node/NodeServices#layer",
+          "@effect/vitest#it",
+          "effect/http/FetchHttpClient#layer",
+          "effect/http/HttpClient#HttpClient",
+          "effect/http/HttpClient#make",
+          "effect/http/HttpClient#transform",
+          "effect/http/HttpClientError#HttpClientError",
+          "effect/http/HttpClientError#TransportError",
+          "effect/http/HttpClientRequest#HttpClientRequest",
+          "effect/http/HttpClientResponse#fromWeb"
+        ]
       }
     ]
   },

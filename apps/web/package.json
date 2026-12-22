@@ -6,10 +6,15 @@
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@distilled.cloud/cloudflare": "catalog:",
     "@effect/language-service": "catalog:",
     "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@milkenjoyer/formal": "catalog:",
     "@milkenjoyer/lint": "catalog:",
     "@tailwindcss/vite": "catalog:",
+    "alchemy": "catalog:",
     "tailwindcss": "catalog:",
     "vite-plus": "catalog:"
   }

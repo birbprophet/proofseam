@@ -4,17 +4,17 @@ import { localState } from "alchemy/State/LocalState";
 import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
 import { Config, Effect, Layer, Option } from "effect";
 
+import { site as declared } from "./apps/web/deploy/site.ts";
+
 const state = Layer.unwrap(
   Effect.gen(function* () {
     const isCI = yield* Config.Boolean("CI").pipe(Config.withDefault(false));
-    const stage = yield* Config.String("ALCHEMY_STAGE").pipe(
-      Config.withDefault("")
-    );
+    const stage = yield* Alchemy.Stage;
     const accountId = yield* Config.String("CLOUDFLARE_ACCOUNT_ID").pipe(
       Config.option,
       Effect.map(Option.getOrUndefined)
     );
-    const useRemoteState = isCI || stage === "production";
+    const useRemoteState = isCI || stage === "prod";
     return (
       useRemoteState
         ? Cloudflare.state(
@@ -26,15 +26,15 @@ const state = Layer.unwrap(
 );
 
 export default Alchemy.Stack(
-  "proofseam-site",
+  declared.stack,
   {
     providers: Cloudflare.providers(),
     state,
   },
   Effect.gen(function* () {
-    const site = yield* Cloudflare.Website.StaticSite("Website", {
-      name: "proofseam-site",
-      domain: { name: "www.proofseam.com", redirects: ["proofseam.com"] },
+    const site = yield* Cloudflare.Website.StaticSite(declared.id, {
+      name: declared.workerName,
+      domain: declared.domain,
       workersDev: false,
       command: "vp run web:build",
       outdir: "apps/web/dist",
