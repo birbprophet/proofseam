@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
+import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import * as Arr from "effect/Array";
@@ -252,4 +255,29 @@ export const summarizeDifferential = (input: {
     cases: input.cases,
     ...(input.error === undefined ? {} : { error: input.error }),
   };
+};
+
+export interface ResolvedBinary {
+  readonly path: string;
+  readonly exists: boolean;
+  readonly sha256: string | null;
+}
+
+export const resolveBinary = (input: {
+  readonly rawPath: string;
+  readonly cwd?: string | undefined;
+}): ResolvedBinary => {
+  const absPath =
+    input.cwd === undefined
+      ? resolve(input.rawPath)
+      : resolve(input.cwd, input.rawPath);
+  if (
+    input.rawPath.length === 0 ||
+    statSync(absPath, { throwIfNoEntry: false })?.isFile() !== true
+  )
+    return { path: absPath, exists: false, sha256: null };
+  const digest = createHash("sha256")
+    .update(readFileSync(absPath))
+    .digest("hex");
+  return { path: absPath, exists: true, sha256: digest };
 };

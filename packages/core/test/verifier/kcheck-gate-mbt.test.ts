@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -680,18 +680,85 @@ it.effect("enforces fail-closed dual-checker differential parity", () =>
   })
 );
 
+it.effect("resolves binary paths once without PATH shadowing", () =>
+  Effect.gen(function* () {
+    let completed = 0;
+    const verdict = yield* checkTape({
+      seed: 0x6a_7e08,
+      runs: 20,
+      gen: (t) => ({
+        bareName: t.pick(["true", "false", "echo"] as const) ?? "true",
+        marker: `local-bin-${String(t.int(1, 999_999))}`,
+      }),
+      prop: ({ bareName, marker }) =>
+        Effect.sync(() => {
+          const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kcheck-bin-"));
+          const emptyDir = path.join(dir, "empty");
+          fs.mkdirSync(emptyDir);
+          try {
+            const localPath = path.join(dir, bareName);
+            const body = `#!/bin/sh\nprintf '%s\\n' "${marker}"\n`;
+            fs.writeFileSync(localPath, body, { mode: 0o755 });
+            const expectedSha = createHash("sha256").update(body).digest("hex");
+            const resolved = D.resolveBinary({
+              rawPath: bareName,
+              cwd: dir,
+            });
+            assert.isTrue(resolved.exists);
+            assert.isTrue(path.isAbsolute(resolved.path));
+            assert.strictEqual(resolved.path, localPath);
+            assert.strictEqual(resolved.sha256, expectedSha);
+            const out = spawnSync(resolved.path, [], { encoding: "utf8" });
+            assert.isUndefined(out.error);
+            assert.strictEqual(out.status, 0);
+            assert.strictEqual(out.stdout, `${marker}\n`);
+            const missing = D.resolveBinary({
+              rawPath: bareName,
+              cwd: emptyDir,
+            });
+            assert.isFalse(missing.exists);
+            assert.isTrue(path.isAbsolute(missing.path));
+            assert.strictEqual(missing.path, path.join(emptyDir, bareName));
+            assert.isNull(missing.sha256);
+            const emptyRaw = D.resolveBinary({ rawPath: "", cwd: dir });
+            assert.isFalse(emptyRaw.exists);
+            assert.isNull(emptyRaw.sha256);
+          } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+          }
+          completed += 1;
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    assert.strictEqual(completed, 20);
+  })
+);
+
 it.effect(
   "enforces fail-closed boundary receipts, coverage, scope, and realize guards",
   () =>
     Effect.gen(function* () {
-      const allModules = [...B.KCHECK_KERNEL_CLEAN, ...B.KCHECK_KERNEL_GAPS];
+      const baseClean = [
+        "proofseam.kcheck.defeq",
+        "proofseam.kcheck.inductive",
+        "proofseam.kcheck.level",
+        "proofseam.kcheck.subst",
+        "proofseam.kcheck.whnf",
+      ] as const;
+      const allModules = [...baseClean, ...B.KCHECK_GAPS];
       let completed = 0;
       const verdict = yield* checkTape({
         seed: 0x6a_7e07,
         runs: 80,
         gen: (t) => ({
-          dropMod: t.pick(allModules) ?? "proofseam.kcheck.level",
-          extraMod: `proofseam.kcheck.extra_${String(t.int(1, 999))}`,
+          dropGap: t.pick(B.KCHECK_GAPS) ?? "proofseam.kcheck.policy",
+          newMod:
+            t.pick([
+              "proofseam.kcheck.whnfconformance",
+              "proofseam.kcheck.session",
+              "proofseam.kcheck.arena",
+              `proofseam.kcheck.extra_${String(t.int(1, 999))}`,
+            ] as const) ?? "proofseam.kcheck.whnfconformance",
           openStatus:
             t.pick(["assumed", "unverified", "inconclusive"] as const) ??
             "assumed",
@@ -704,16 +771,39 @@ it.effect(
               "#[allow(unsafe_code)]",
               "#[warn(unsafe_code)]",
             ] as const) ?? "unsafe fn f() {}",
+          leadingAttr:
+            t.pick([
+              "",
+              '//! crate doc\n#![cfg_attr(feature = "x", allow(dead_code))]\n',
+              '/* hdr */ #![doc = "contains ] bracket"]\n',
+            ] as const) ?? "",
+          sneakyLib:
+            t.pick([
+              "macro_rules! fake { () => { #![no_std] #![forbid(unsafe_code)] }; }\n",
+              "#![no_std]\nmacro_rules! fake { () => { #![forbid(unsafe_code)] }; }\n",
+              "#![forbid(unsafe_code)]\nmacro_rules! fake { () => { #![no_std] }; }\n",
+              "pub mod inner { #![no_std] #![forbid(unsafe_code)] }\n",
+              "extern crate alloc;\n#![no_std]\n#![forbid(unsafe_code)]\n",
+              "#[cfg(false)]\n#![no_std]\n#![forbid(unsafe_code)]\n",
+              "{ #![no_std] #![forbid(unsafe_code)] }\n",
+              "(#![no_std] #![forbid(unsafe_code)])\n",
+              "[#![no_std] #![forbid(unsafe_code)]]\n",
+              "#![cfg_attr(false, no_std)]\n#![cfg_attr(false, forbid(unsafe_code))]\n",
+              "#![custom(#![no_std], #![forbid(unsafe_code)])]\n",
+            ] as const) ??
+            "macro_rules! fake { () => { #![no_std] #![forbid(unsafe_code)] }; }\n",
           hasCharon: t.int(0, 1) === 1,
           hasAeneas: t.int(0, 1) === 1,
           hasLeanPath: t.int(0, 1) === 1,
         }),
         prop: ({
-          dropMod,
-          extraMod,
+          dropGap,
+          newMod,
           openStatus,
           badAxiom,
           unsafeToken,
+          leadingAttr,
+          sneakyLib,
           hasCharon,
           hasAeneas,
           hasLeanPath,
@@ -728,24 +818,26 @@ it.effect(
             assert.deepStrictEqual(B.axiomsOfEvidence("kernel only"), []);
             const covOk = B.checkKcheckModuleCoverage({ found: allModules });
             assert.isTrue(covOk.ok);
-            assert.deepStrictEqual(covOk.missing, []);
-            assert.deepStrictEqual(covOk.unclassified, []);
-            const covMissing = B.checkKcheckModuleCoverage({
-              found: Arr.filter(allModules, (m) => m !== dropMod),
+            assert.deepStrictEqual(covOk.clean, [...baseClean]);
+            assert.deepStrictEqual(covOk.missingGaps, []);
+            const covMissingGap = B.checkKcheckModuleCoverage({
+              found: Arr.filter(allModules, (m) => m !== dropGap),
             });
-            assert.isFalse(covMissing.ok);
-            assert.deepStrictEqual(covMissing.missing, [dropMod]);
-            const covExtra = B.checkKcheckModuleCoverage({
-              found: [...allModules, extraMod],
+            assert.isFalse(covMissingGap.ok);
+            assert.deepStrictEqual(covMissingGap.missingGaps, [dropGap]);
+            const covExpanded = B.checkKcheckModuleCoverage({
+              found: [...allModules, newMod],
             });
-            assert.isFalse(covExtra.ok);
-            assert.deepStrictEqual(covExtra.unclassified, [extraMod]);
-            const covEmptyClean = B.checkKcheckModuleCoverage({
-              found: B.KCHECK_KERNEL_GAPS,
-              clean: [],
-              gaps: B.KCHECK_KERNEL_GAPS,
+            assert.isTrue(covExpanded.ok);
+            assert.isTrue(Arr.contains(covExpanded.clean, newMod));
+            assert.deepStrictEqual(covExpanded.missingGaps, []);
+            const covOnlyGaps = B.checkKcheckModuleCoverage({
+              found: B.KCHECK_GAPS,
             });
-            assert.isFalse(covEmptyClean.ok);
+            assert.isFalse(covOnlyGaps.ok);
+            assert.deepStrictEqual(covOnlyGaps.clean, []);
+            const covEmpty = B.checkKcheckModuleCoverage({ found: [] });
+            assert.isFalse(covEmpty.ok);
             const modName = "proofseam.kcheck.level";
             const goodRec = receiptOf();
             const okRes = B.validateReceiptJson({
@@ -838,8 +930,7 @@ it.effect(
             });
             assert.isFalse(overBudget.ok);
             assert.strictEqual(overBudget.reason, "incomplete-receipt");
-            const cleanLib =
-              "#![no_std]\n#![forbid(unsafe_code)]\npub mod a;\n";
+            const cleanLib = `${leadingAttr}#![no_std]\n#![forbid(unsafe_code)]\npub mod a;\n`;
             const cleanScope = B.checkRustScope({
               coreLibPath: "rust/proofseam-kcheck-core/src/lib.rs",
               coreLibSource: cleanLib,
@@ -855,6 +946,23 @@ it.effect(
               ],
             });
             assert.isTrue(cleanScope.ok);
+            const macroHidden =
+              "macro_rules! unused { () => { #![no_std] #![forbid(unsafe_code)] }; }\n";
+            assert.isFalse(
+              B.checkRustScope({
+                coreLibPath: "lib.rs",
+                coreLibSource: macroHidden,
+                files: [{ path: "lib.rs", source: macroHidden }],
+              }).ok
+            );
+            assert.isFalse(
+              B.checkRustScope({
+                coreLibPath: "lib.rs",
+                coreLibSource: sneakyLib,
+                files: [{ path: "lib.rs", source: sneakyLib }],
+              }).ok,
+              sneakyLib
+            );
             const noStdMissing = B.checkRustScope({
               coreLibPath: "lib.rs",
               coreLibSource: "#![forbid(unsafe_code)]\n",
@@ -888,24 +996,56 @@ it.effect(
                 ? "unverified"
                 : "unavailable"
             );
+            const expandedResults = Arr.map(covExpanded.clean, (m) =>
+              B.validateReceiptJson({
+                moduleName: m,
+                rawJson: JSON.stringify([receiptOf({ moduleName: m })]),
+              })
+            );
             assert.isFalse(
               B.summarizeBoundaries({
-                coverage: covOk,
+                coverage: covExpanded,
+                modules: [],
+                rustScope: cleanScope,
+              }).ok
+            );
+            assert.isFalse(
+              B.summarizeBoundaries({
+                coverage: {
+                  ok: true,
+                  clean: [],
+                  gaps: B.KCHECK_GAPS,
+                  missingGaps: [],
+                },
                 modules: [],
                 rustScope: cleanScope,
               }).ok
             );
             assert.isTrue(
               B.summarizeBoundaries({
-                coverage: covOk,
-                modules: [okRes],
+                coverage: covExpanded,
+                modules: expandedResults,
                 rustScope: cleanScope,
               }).ok
             );
             assert.isFalse(
               B.summarizeBoundaries({
-                coverage: covOk,
-                modules: [okRes, openRes],
+                coverage: covExpanded,
+                modules: Arr.filter(
+                  expandedResults,
+                  (r) => r.moduleName !== newMod
+                ),
+                rustScope: cleanScope,
+              }).ok
+            );
+            assert.isFalse(
+              B.summarizeBoundaries({
+                coverage: covExpanded,
+                modules: Arr.map(expandedResults, (r) =>
+                  r.moduleName === newMod
+                    ? { ...openRes, moduleName: newMod }
+                    : r
+                ),
                 rustScope: cleanScope,
               }).ok
             );

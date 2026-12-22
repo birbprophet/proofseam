@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
@@ -248,11 +248,13 @@ const kcArgs = (m: Manifest, policy: Policy, file: string): Array<string> => [
   file,
 ];
 
-const runAntiGaming = (m: Manifest, bin: string) => {
-  const core = Boundaries.stripRust(
+const runAntiGaming = (m: Manifest, bin: Diff.ResolvedBinary) => {
+  const coreAttrs = Boundaries.parseCrateInnerAttributes(
     readFileSync(m.oracleFiles.coreLib, "utf8")
   );
-  const cli = Boundaries.stripRust(readFileSync(m.oracleFiles.cliMain, "utf8"));
+  const cliAttrs = Boundaries.parseCrateInnerAttributes(
+    readFileSync(m.oracleFiles.cliMain, "utf8")
+  );
   const bad = m.oracleFiles.scanDirs.flatMap((dir) =>
     Boundaries.listFiles({ dir, keep: (n) => n.endsWith(".rs") }).filter((f) =>
       /\bunsafe\b|\b(?:allow|warn)\s*\(\s*unsafe_code\s*\)/u.test(
@@ -263,17 +265,17 @@ const runAntiGaming = (m: Manifest, bin: string) => {
   const checks = [
     {
       name: "core-no-std",
-      ok: /#!\[no_std\]/u.test(core),
+      ok: coreAttrs.some((a) => Boundaries.NO_STD_ATTR_RE.test(a)),
       detail: m.oracleFiles.coreLib,
     },
     {
       name: "core-forbid-unsafe-code",
-      ok: /#!\[forbid\(unsafe_code\)\]/u.test(core),
+      ok: coreAttrs.some((a) => Boundaries.FORBID_UNSAFE_ATTR_RE.test(a)),
       detail: m.oracleFiles.coreLib,
     },
     {
       name: "cli-forbid-unsafe-code",
-      ok: /#!\[forbid\(unsafe_code\)\]/u.test(cli),
+      ok: cliAttrs.some((a) => Boundaries.FORBID_UNSAFE_ATTR_RE.test(a)),
       detail: m.oracleFiles.cliMain,
     },
     {
@@ -283,8 +285,8 @@ const runAntiGaming = (m: Manifest, bin: string) => {
     },
     {
       name: "binary-present",
-      ok: statSync(bin, { throwIfNoEntry: false })?.isFile() === true,
-      detail: bin,
+      ok: bin.exists,
+      detail: bin.path,
     },
   ];
   return { ok: checks.every((c) => c.ok), checks };
@@ -445,8 +447,13 @@ const runOffline = (bin: string, m: Manifest, referenceBin?: string) =>
     };
   }).pipe(Effect.scoped);
 
-const runArena = (m: Manifest, dir: string, referenceBin?: string) => {
-  const { bin, manifestPath: manifest } = opts;
+const runArena = (
+  bin: string,
+  m: Manifest,
+  dir: string,
+  referenceBin?: string
+) => {
+  const { manifestPath: manifest } = opts;
   const index = readFileSync(join(dir, "results.json"), "utf8");
   const pin = m.arena;
   const cases = orFail(
@@ -501,10 +508,7 @@ const counterFault = () => {
 };
 
 const measureOne = (bin: string, m: Manifest, fx: PosFx) => {
-  const r = execCounter(
-    [resolve(bin), ...kcArgs(m, fx.policy, fx.path)],
-    m.timeoutMs
-  );
+  const r = execCounter([bin, ...kcArgs(m, fx.policy, fx.path)], m.timeoutMs);
   if (r.error !== undefined || r.status !== 0)
     fail(`bench failed: ${r.error?.message ?? r.stderr.trim()}`);
   const d = orFail("counter output", decodeWait4(r.stdout));
@@ -677,7 +681,12 @@ const runBench = (
 
 const opts = parseArgs(process.argv.slice(2));
 const { manifest, sha256: manifestSha256 } = loadManifest(opts.manifestPath);
-const antiGaming = runAntiGaming(manifest, opts.bin);
+const candidateBin = Diff.resolveBinary({ rawPath: opts.bin });
+const referenceBin =
+  opts.referenceBin === undefined
+    ? undefined
+    : Diff.resolveBinary({ rawPath: opts.referenceBin });
+const antiGaming = runAntiGaming(manifest, candidateBin);
 const emit = async (report: Record<string, unknown>, ok: boolean) => {
   if (!ok) process.exitCode = 1;
   const text = canonJson(report);
@@ -703,11 +712,11 @@ if (!antiGaming.ok) {
   await emit(
     {
       ...head,
-      binary: { path: opts.bin, sha256: null },
+      binary: { path: candidateBin.path, sha256: null },
       offline: null,
       arena: null,
       bench: null,
-      ...(opts.referenceBin === undefined ? {} : { differential: null }),
+      ...(referenceBin === undefined ? {} : { differential: null }),
       ...(opts.verifyBoundaries ? { boundaries: null } : {}),
       ...(opts.realize ? { realize: null } : {}),
       verdict: "fail",
@@ -715,34 +724,31 @@ if (!antiGaming.ok) {
     false
   );
 } else {
-  const binarySha256 = sha256(readFileSync(resolve(opts.bin)));
-  const refPresent =
-    opts.referenceBin !== undefined &&
-    statSync(opts.referenceBin, { throwIfNoEntry: false })?.isFile() === true;
-  const activeRefBin = refPresent ? opts.referenceBin : undefined;
+  const activeRefBin =
+    referenceBin?.exists === true ? referenceBin.path : undefined;
   const offlineResult = await Effect.runPromise(
-    runOffline(opts.bin, manifest, activeRefBin).pipe(
+    runOffline(candidateBin.path, manifest, activeRefBin).pipe(
       Effect.provide(NodeServices.layer)
     )
   );
   const arenaResult =
     opts.arenaDir === undefined
       ? null
-      : runArena(manifest, opts.arenaDir, activeRefBin);
+      : runArena(candidateBin.path, manifest, opts.arenaDir, activeRefBin);
   const rootDir = resolve(import.meta.dirname, "../../..");
   let differential: ReturnType<typeof Diff.summarizeDifferential> | undefined;
-  if (opts.referenceBin !== undefined) {
-    differential = refPresent
+  if (referenceBin !== undefined) {
+    differential = referenceBin.exists
       ? Diff.summarizeDifferential({
-          referenceBin: opts.referenceBin,
-          referenceSha256: sha256(readFileSync(resolve(opts.referenceBin))),
+          referenceBin: referenceBin.path,
+          referenceSha256: referenceBin.sha256,
           cases: [
             ...offlineResult.diffCases,
             ...(arenaResult?.diffCases ?? []),
           ],
         })
       : Diff.summarizeDifferential({
-          referenceBin: opts.referenceBin,
+          referenceBin: referenceBin.path,
           referenceSha256: null,
           cases: [],
           error: "reference binary missing",
@@ -761,7 +767,7 @@ if (!antiGaming.ok) {
   const bench =
     opts.mode === "bench"
       ? runBench(
-          opts.bin,
+          candidateBin.path,
           manifest,
           manifestSha256,
           opts.runs,
@@ -780,7 +786,7 @@ if (!antiGaming.ok) {
   await emit(
     {
       ...head,
-      binary: { path: opts.bin, sha256: binarySha256 },
+      binary: { path: candidateBin.path, sha256: candidateBin.sha256 },
       offline,
       arena,
       bench,

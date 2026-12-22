@@ -70,9 +70,19 @@
           "replace": "if (false)"
         },
         {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "return { path: absPath, exists: true, sha256: digest };",
+          "replace": "return { path: input.rawPath, exists: true, sha256: digest };"
+        },
+        {
           "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
-          "find": "missing.length === 0 && unclassified.length === 0",
-          "replace": "missing.length === 0"
+          "find": "ok: clean.length > 0 && missingGaps.length === 0,",
+          "replace": "ok: clean.length > 0,"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "clean.length > 0 && missingGaps.length === 0",
+          "replace": "missingGaps.length === 0"
         },
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
@@ -96,12 +106,17 @@
         },
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
-          "find": "ok: NO_STD_RE.test(strippedCore),",
+          "find": "if (stripped[i] !== \"#\") break;",
+          "replace": "if (stripped[i] !== \"#\") { i += 1; continue; }"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "ok: Arr.some(crateAttrs, (a) => NO_STD_ATTR_RE.test(a)),",
           "replace": "ok: true,"
         },
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
-          "find": "ok: FORBID_UNSAFE_RE.test(strippedCore),",
+          "find": "ok: Arr.some(crateAttrs, (a) => FORBID_UNSAFE_ATTR_RE.test(a)),",
           "replace": "ok: true,"
         },
         {
@@ -117,6 +132,11 @@
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
           "find": "input.modules.length > 0 &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "allCleanVerified &&",
           "replace": "true &&"
         }
       ]

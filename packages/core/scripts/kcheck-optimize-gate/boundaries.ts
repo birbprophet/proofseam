@@ -16,15 +16,7 @@ import * as C from "../../src/contract/index.ts";
 import { findAeneasTools } from "../../src/realize/rust-toolchain.ts";
 import * as V from "../../src/verifier/index.ts";
 
-export const KCHECK_KERNEL_CLEAN = [
-  "proofseam.kcheck.defeq",
-  "proofseam.kcheck.inductive",
-  "proofseam.kcheck.level",
-  "proofseam.kcheck.subst",
-  "proofseam.kcheck.whnf",
-] as const;
-
-export const KCHECK_KERNEL_GAPS = [
+export const KCHECK_GAPS = [
   "proofseam.kcheck.conformance",
   "proofseam.kcheck.policy",
 ] as const;
@@ -35,8 +27,8 @@ export const ALLOWED_KERNEL_AXIOMS: ReadonlySet<string> = new Set(
 
 const CHAR_RE = /^'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.)|[^'\\])'/u;
 const UNSAFE_RE = /\bunsafe\b|\b(?:allow|warn)\s*\(\s*unsafe_code\s*\)/u;
-const NO_STD_RE = /#!\[no_std\]/u;
-const FORBID_UNSAFE_RE = /#!\[forbid\(unsafe_code\)\]/u;
+export const NO_STD_ATTR_RE = /^\s*no_std\s*$/u;
+export const FORBID_UNSAFE_ATTR_RE = /^\s*forbid\s*\(\s*unsafe_code\s*\)\s*$/u;
 const decodeReceipts = Schema.decodeUnknownResult(
   Schema.fromJsonString(Schema.Array(C.VerificationReceipt))
 );
@@ -103,6 +95,48 @@ export const stripRust = (src: string): string => {
   return out;
 };
 
+const skipWs = (src: string, index: number): number => {
+  let i = index;
+  while (i < src.length && /\s/u.test(src[i] ?? "")) i += 1;
+  return i;
+};
+
+export const parseCrateInnerAttributes = (
+  source: string
+): ReadonlyArray<string> => {
+  const stripped = stripRust(source);
+  const attrs: Array<string> = [];
+  let i = skipWs(stripped, 0);
+  while (i < stripped.length) {
+    if (stripped[i] !== "#") break;
+    const bang = skipWs(stripped, i + 1);
+    if (stripped[bang] !== "!") break;
+    const open = skipWs(stripped, bang + 1);
+    if (stripped[open] !== "[") break;
+    const stack: Array<string> = ["]"];
+    let cur = open + 1;
+    let balanced = true;
+    while (cur < stripped.length && stack.length > 0) {
+      const ch = stripped[cur];
+      if (ch === "[") stack.push("]");
+      else if (ch === "(") stack.push(")");
+      else if (ch === "{") stack.push("}");
+      else if (ch === "]" || ch === ")" || ch === "}") {
+        if (stack.at(-1) !== ch) {
+          balanced = false;
+          break;
+        }
+        stack.pop();
+      }
+      cur += 1;
+    }
+    if (!balanced || stack.length !== 0) break;
+    attrs.push(Str.trim(stripped.slice(open + 1, cur - 1)));
+    i = skipWs(stripped, cur);
+  }
+  return attrs;
+};
+
 export const listFiles = (input: {
   readonly dir: string;
   readonly keep: (n: string) => boolean;
@@ -130,32 +164,22 @@ export interface ModuleCoverageResult {
   readonly ok: boolean;
   readonly clean: ReadonlyArray<string>;
   readonly gaps: ReadonlyArray<string>;
-  readonly missing: ReadonlyArray<string>;
-  readonly unclassified: ReadonlyArray<string>;
+  readonly missingGaps: ReadonlyArray<string>;
 }
 
 export const checkKcheckModuleCoverage = (input: {
   readonly found: ReadonlyArray<string>;
-  readonly clean?: ReadonlyArray<string> | undefined;
   readonly gaps?: ReadonlyArray<string> | undefined;
 }): ModuleCoverageResult => {
-  const clean = input.clean ?? KCHECK_KERNEL_CLEAN;
-  const gaps = input.gaps ?? KCHECK_KERNEL_GAPS;
-  const classified = [...clean, ...gaps];
-  const missing = Arr.sort(
-    Arr.filter(classified, (m) => !Arr.contains(input.found, m)),
-    Order.String
-  );
-  const unclassified = Arr.sort(
-    Arr.filter(input.found, (m) => !Arr.contains(classified, m)),
-    Order.String
-  );
+  const found = Arr.sort(Arr.dedupe(input.found), Order.String);
+  const gaps = Arr.sort(Arr.dedupe(input.gaps ?? KCHECK_GAPS), Order.String);
+  const missingGaps = Arr.filter(gaps, (m) => !Arr.contains(found, m));
+  const clean = Arr.filter(found, (m) => !Arr.contains(gaps, m));
   return {
-    ok: clean.length > 0 && missing.length === 0 && unclassified.length === 0,
+    ok: clean.length > 0 && missingGaps.length === 0,
     clean,
     gaps,
-    missing,
-    unclassified,
+    missingGaps,
   };
 };
 
@@ -291,7 +315,7 @@ export const checkRustScope = (input: {
     readonly source: string;
   }>;
 }): RustScopeResult => {
-  const strippedCore = stripRust(input.coreLibSource);
+  const crateAttrs = parseCrateInnerAttributes(input.coreLibSource);
   const bad = Arr.sort(
     Arr.map(
       Arr.filter(input.files, (f) => UNSAFE_RE.test(stripRust(f.source))),
@@ -302,12 +326,12 @@ export const checkRustScope = (input: {
   const checks: ReadonlyArray<ScopeCheckItem> = [
     {
       name: "core-no-std",
-      ok: NO_STD_RE.test(strippedCore),
+      ok: Arr.some(crateAttrs, (a) => NO_STD_ATTR_RE.test(a)),
       detail: input.coreLibPath,
     },
     {
       name: "core-forbid-unsafe-code",
-      ok: FORBID_UNSAFE_RE.test(strippedCore),
+      ok: Arr.some(crateAttrs, (a) => FORBID_UNSAFE_ATTR_RE.test(a)),
       detail: input.coreLibPath,
     },
     {
@@ -381,16 +405,27 @@ export const summarizeBoundaries = (input: {
   readonly coverage: ModuleCoverageResult;
   readonly modules: ReadonlyArray<ModuleBoundaryResult>;
   readonly rustScope: RustScopeResult;
-}): BoundarySummary => ({
-  ok:
-    input.coverage.ok &&
-    input.rustScope.ok &&
-    input.modules.length > 0 &&
-    Arr.every(input.modules, (m) => m.ok),
-  coverage: input.coverage,
-  modules: input.modules,
-  rustScope: input.rustScope,
-});
+}): BoundarySummary => {
+  const verified = Arr.sort(
+    Arr.map(input.modules, (m) => m.moduleName),
+    Order.String
+  );
+  const expected = Arr.sort(Arr.dedupe(input.coverage.clean), Order.String);
+  const allCleanVerified =
+    verified.length === expected.length &&
+    Arr.every(expected, (name, idx) => verified[idx] === name);
+  return {
+    ok:
+      input.coverage.ok &&
+      input.rustScope.ok &&
+      input.modules.length > 0 &&
+      allCleanVerified &&
+      Arr.every(input.modules, (m) => m.ok),
+    coverage: input.coverage,
+    modules: input.modules,
+    rustScope: input.rustScope,
+  };
+};
 
 const listKcheckLeanModules = (rootDir: string): Array<string> => {
   const leanRoot = join(rootDir, "lean");
@@ -463,7 +498,7 @@ export const runVerifyBoundaries = async (input: {
     Effect.gen(function* () {
       const backend = yield* V.VerifierBackend;
       return yield* Effect.forEach(
-        KCHECK_KERNEL_CLEAN,
+        coverage.clean,
         (moduleName) =>
           Effect.gen(function* () {
             const sourcePath = join(
