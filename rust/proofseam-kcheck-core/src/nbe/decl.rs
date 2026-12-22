@@ -49,7 +49,7 @@ impl Core {
         self.depth = 0;
         self.fresh_level = 0;
         self.levels.refuel(self.limits.max_steps);
-        if self.heap.size() > super::EPOCH {
+        if !self.persist || self.heap.size() > super::EPOCH {
             self.reset();
         }
     }

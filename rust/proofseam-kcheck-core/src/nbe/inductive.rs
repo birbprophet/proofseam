@@ -291,6 +291,9 @@ impl Core {
             }
         }
         let start = self.calls.len();
+        if !calls.iter().all(|&call| self.heap.terms.owns(call)) {
+            return Err(Fail::Invalid);
+        }
         self.calls.extend(calls);
         Ok(Rule {
             ctor: rule.ctor,

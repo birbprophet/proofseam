@@ -9,6 +9,7 @@ mod machine;
 mod natural;
 mod primitive;
 mod quote;
+mod source;
 mod table;
 mod term;
 
@@ -25,6 +26,7 @@ use table::{Memo, PairMemo, index, pair, split};
 use term::{Node, TermId};
 
 pub use import::Checker;
+pub use term::Terms;
 
 const EPOCH: usize = 1 << 23;
 const MEMO_LIMIT: usize = 1 << 22;
@@ -404,6 +406,7 @@ pub struct Core {
     placeholder: TermId,
     fresh_level: u32,
     declared: usize,
+    persist: bool,
 }
 
 impl Core {
@@ -439,6 +442,7 @@ impl Core {
             placeholder,
             fresh_level: 0,
             declared: usize::MAX,
+            persist: on.has(9),
         })
     }
 
@@ -499,6 +503,13 @@ impl Core {
     }
 
     fn declare(&mut self, name: NameId, constant: Constant) -> Res<()> {
+        let value = match constant.kind {
+            Kind::Definition { value, .. } | Kind::Theorem { value } => value,
+            _ => constant.ty,
+        };
+        if !self.heap.terms.owns(constant.ty) || !self.heap.terms.owns(value) {
+            return Err(Fail::Invalid);
+        }
         let at = index(name.0);
         if self.by_name.len() <= at {
             self.by_name.resize(at.saturating_add(1), 0);

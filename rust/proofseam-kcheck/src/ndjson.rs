@@ -8,7 +8,7 @@ use proofseam_kcheck_core::env::{
     Declaration, DeclarationHeader, EnvCounts, EnvError, Environment, InductiveFlags, QuotKind,
     RecursorRule, ReducibilityHint, Safety,
 };
-use proofseam_kcheck_core::expr::{BinderInfo, ExprArena, ExprId, is_byte_hex};
+use proofseam_kcheck_core::expr::{ExprId, is_byte_hex};
 use proofseam_kcheck_core::inductive::check_and_insert_inductive;
 use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
@@ -112,6 +112,10 @@ pub enum Engine {
     Nbe(Switches),
 }
 
+mod store;
+
+use store::Store;
+
 struct StreamState {
     engine: Engine,
     checker: Option<Checker>,
@@ -123,7 +127,7 @@ struct StreamState {
     free_ids: u32,
     literal_steps: u64,
     levels: LevelArena,
-    exprs: ExprArena,
+    exprs: Store,
     env: Environment,
     parse_only: bool,
     payload: Cell<usize>,
@@ -146,8 +150,8 @@ impl StreamState {
             expr_ids: Vec::new(),
             free_ids: limits.max_nodes,
             literal_steps: limits.max_steps,
+            exprs: Store::new(engine, limits, &levels),
             levels,
-            exprs: ExprArena::with_max_nodes(limits.max_nodes),
             env: Environment::with_limits(policy, limits),
             parse_only,
             payload: Cell::new(0),
@@ -419,11 +423,10 @@ impl StreamState {
     }
 
     fn binder(&mut self, is_forall: bool, ty: ExprId, body: ExprId) -> Option<ExprId> {
-        let info = BinderInfo::Default;
         if is_forall {
-            self.exprs.forall(ANONYMOUS, ty, body, info)
+            self.exprs.forall(ty, body)
         } else {
-            self.exprs.lam(ANONYMOUS, ty, body, info)
+            self.exprs.lam(ty, body)
         }
     }
 
@@ -443,7 +446,7 @@ impl StreamState {
             let lvl = self.resolve_level_val(v, line_no)?;
             return self
                 .exprs
-                .sort(lvl)
+                .sort(&self.levels, lvl)
                 .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
         }
         if let Some(v) = obj.get("const") {
@@ -456,7 +459,7 @@ impl StreamState {
             }
             return self
                 .exprs
-                .const_expr(name_id, &self.level_args)
+                .const_expr(&self.levels, name_id, &self.level_args)
                 .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
         }
         if let Some(v) = obj.get("app") {
@@ -483,7 +486,7 @@ impl StreamState {
             let _ = req_bool(l_obj, "nondep", line_no)?;
             return self
                 .exprs
-                .let_expr(ANONYMOUS, ty_id, val_id, body_id, false)
+                .let_expr(ty_id, val_id, body_id)
                 .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
         }
         if let Some(v) = obj.get("proj") {
@@ -520,7 +523,7 @@ impl StreamState {
                 .ok_or_else(|| CheckError::parse(line_no, "expected string for 'strVal'"))?;
             return self
                 .exprs
-                .intern_str(Cow::Borrowed(raw))
+                .str_lit(raw)
                 .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
         }
         if let (true, Some(v)) = (self.env.is_v320(), obj.get("byteArrayVal")) {
@@ -539,7 +542,7 @@ impl StreamState {
             CheckError::parse(line_no, "expected lowercase hex bytes for 'byteArrayVal'")
         })?;
         self.exprs
-            .bytes_lit(Cow::Borrowed(raw))
+            .bytes_lit(raw)
             .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT))
     }
 
@@ -719,15 +722,22 @@ impl StreamState {
         for entry in recs {
             block.push(self.parse_recursor(entry, line_no)?);
         }
+        self.insert_family(line_no, block)
+    }
+
+    fn insert_family(&mut self, line_no: usize, block: Vec<Declaration>) -> Result<(), CheckError> {
         if let Some(result) = self.admit_nbe(line_no, &block) {
             return result;
         }
         if !self.parse_only {
+            let Store::Tree(exprs) = &mut self.exprs else {
+                return Err(missing_store(line_no));
+            };
             return check_and_insert_inductive(
                 &mut self.env,
                 &mut self.names,
                 &mut self.levels,
-                &mut self.exprs,
+                exprs,
                 block,
             )
             .map_err(|err| map_kernel_err(line_no, err));
@@ -783,10 +793,12 @@ impl StreamState {
         declarations: &[Declaration],
     ) -> Option<Result<(), CheckError>> {
         let checker = self.checker.as_mut().filter(|_| !self.parse_only)?;
+        let Store::Shared(terms) = &mut self.exprs else {
+            return Some(Err(missing_store(line_no)));
+        };
         Some(
             checker
-                .import(&self.levels, &self.exprs)
-                .and_then(|()| checker.admit(&mut self.names, declarations))
+                .admit(&mut self.names, &mut self.levels, terms, declarations)
                 .map_err(|err| map_kernel_err(line_no, err)),
         )
     }
@@ -801,11 +813,14 @@ impl StreamState {
                 .insert(decl)
                 .map_err(|err| map_env_err(line_no, err));
         }
+        let Store::Tree(exprs) = &mut self.exprs else {
+            return Err(missing_store(line_no));
+        };
         check_and_insert_decl(
             &mut self.env,
             &mut self.names,
             &mut self.levels,
-            &mut self.exprs,
+            exprs,
             decl,
         )
         .map_err(|err| map_kernel_err(line_no, err))
@@ -1000,6 +1015,10 @@ impl StreamState {
                 .map_or_else(|| self.env.counts(), Checker::counts),
         })
     }
+}
+
+fn missing_store(line_no: usize) -> CheckError {
+    CheckError::type_check(line_no, "declaration store does not match the engine")
 }
 
 fn map_kernel_err(line_no: usize, err: KernelError) -> CheckError {

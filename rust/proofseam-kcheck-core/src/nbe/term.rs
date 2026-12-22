@@ -5,13 +5,14 @@ use alloc::vec::Vec;
 use super::Fail;
 use super::table::{Interner, Memo, hash1, hash2, index, pair, split};
 use crate::level::{Level, LevelArena, LevelId, NameId};
+use crate::limits::payload_limit;
 use crate::nat::Nat;
 
 const SCRATCH: u32 = 1 << 31;
 const FAR: u32 = 1 << 31;
 const DELAYED: u32 = 1 << 31;
 const BINDER: u32 = 1 << 30;
-const APP: u64 = 4;
+pub(super) const APP: u64 = 4;
 const SIZE_BITS: u32 = 8;
 const SIZE_MAX: u32 = (1 << SIZE_BITS) - 1;
 const FLAGS: u32 = DELAYED | BINDER;
@@ -133,6 +134,11 @@ pub struct Terms {
     unions: Memo,
     nats: Vec<Nat>,
     known_nats: Interner,
+    fresh_nats: Vec<Nat>,
+    known_fresh_nats: Interner,
+    payload: usize,
+    fresh_payload: usize,
+    max_payload: usize,
     strings: Vec<String>,
     known_strings: Interner,
     max_nodes: usize,
@@ -204,6 +210,11 @@ impl Terms {
             unions: Memo::new(1 << 16, caches),
             nats: Vec::new(),
             known_nats: Interner::new(),
+            fresh_nats: Vec::new(),
+            known_fresh_nats: Interner::new(),
+            payload: 0,
+            fresh_payload: 0,
+            max_payload: payload_limit(max_nodes),
             strings: Vec::new(),
             known_strings: Interner::new(),
             max_nodes: index(max_nodes.min(SCRATCH - 1)),
@@ -211,12 +222,34 @@ impl Terms {
     }
 
     pub(super) const fn scratch_len(&self) -> usize {
-        self.scratch.len()
+        self.scratch
+            .len()
+            .saturating_add(self.fresh_payload.wrapping_shr(4))
+    }
+
+    pub(super) const fn base_len(&self) -> usize {
+        self.base.len()
+    }
+
+    pub(super) const fn capacity(&self) -> usize {
+        self.max_nodes
+    }
+
+    fn charge(&mut self, bytes: usize) -> Result<(), Fail> {
+        let payload = self.payload.checked_add(bytes).ok_or(Fail::Nodes)?;
+        if payload > self.max_payload {
+            return Err(Fail::Nodes);
+        }
+        self.payload = payload;
+        Ok(())
     }
 
     pub(super) fn clear_scratch(&mut self) {
         self.scratch.clear();
         self.known_scratch.clear();
+        self.fresh_nats.clear();
+        self.known_fresh_nats.clear();
+        self.fresh_payload = 0;
     }
 
     #[inline]
@@ -239,7 +272,11 @@ impl Terms {
     }
 
     pub(super) fn nat_value(&self, id: u32) -> Option<&Nat> {
-        self.nats.get(index(id))
+        if id & SCRATCH == 0 {
+            self.nats.get(index(id))
+        } else {
+            self.fresh_nats.get(index(id ^ SCRATCH))
+        }
     }
 
     pub(super) fn text(&self, id: u32) -> Option<&str> {
@@ -261,6 +298,7 @@ impl Terms {
         {
             return Ok(id);
         }
+        self.charge(levels.len().saturating_mul(4).saturating_add(24))?;
         let id = self.admit(self.lists.len())?;
         self.lists.push(levels.to_vec());
         self.known_lists.add(hash, id);
@@ -331,6 +369,29 @@ impl Terms {
     }
 
     fn describe(&mut self, arena: &LevelArena, node: Node) -> Result<Term, Fail> {
+        let params = match node {
+            Node::Sort(level) => self.level_params(arena, level)?,
+            Node::Const { levels, .. } => {
+                let mut params = 0;
+                for at in 0..self.levels(levels).len() {
+                    let level = *self.levels(levels).get(at).ok_or(Fail::Invalid)?;
+                    let next = self.level_params(arena, level)?;
+                    params = self.union(params, next)?;
+                }
+                params
+            }
+            _ => return self.shape(node),
+        };
+        Ok(Term {
+            node,
+            mask: 0,
+            range: 0,
+            shape: params.wrapping_shl(SIZE_BITS) | 1,
+            depth: 0,
+        })
+    }
+
+    pub(super) fn shape(&mut self, node: Node) -> Result<Term, Fail> {
         let leaf = |params: u32| Term {
             node,
             mask: 0,
@@ -354,16 +415,7 @@ impl Terms {
                 },
                 ..leaf(0)
             },
-            Node::Sort(level) => leaf(self.level_params(arena, level)?),
-            Node::Const { levels, .. } => {
-                let mut params = 0;
-                for at in 0..self.levels(levels).len() {
-                    let level = *self.levels(levels).get(at).ok_or(Fail::Invalid)?;
-                    let next = self.level_params(arena, level)?;
-                    params = self.union(params, next)?;
-                }
-                leaf(params)
-            }
+            Node::Sort(_) | Node::Const { .. } => return Err(Fail::Invalid),
             Node::App(f, x) => self.join(node, f, x, false)?,
             Node::Lam(ty, body) | Node::Pi(ty, body) => self.join(node, ty, body, true)?,
             Node::Let(ty, value, body) => {
@@ -426,6 +478,14 @@ impl Terms {
     }
 
     pub(super) fn base(&mut self, arena: &LevelArena, node: Node) -> Result<TermId, Fail> {
+        self.base_with(node, |terms| terms.describe(arena, node))
+    }
+
+    pub(super) fn base_with(
+        &mut self,
+        node: Node,
+        describe: impl FnOnce(&mut Self) -> Result<Term, Fail>,
+    ) -> Result<TermId, Fail> {
         let hash = hash_node(node);
         if let Some(id) = self
             .known_base
@@ -433,7 +493,7 @@ impl Terms {
         {
             return Ok(TermId(id));
         }
-        let term = self.describe(arena, node)?;
+        let term = describe(self)?;
         let id = self.admit(self.base.len())?;
         self.base.push(term);
         self.known_base.add(hash, id);
@@ -441,11 +501,16 @@ impl Terms {
     }
 
     #[inline]
+    pub(super) fn find_base_app(&self, hash: u32, f: TermId, x: TermId) -> Option<u32> {
+        self.known_base
+            .find(hash, |id| self.is_app(TermId(id), f, x))
+    }
+
+    #[inline]
     pub(super) fn app(&mut self, f: TermId, x: TermId) -> Result<TermId, Fail> {
         let hash = hash2(pair(f.0, x.0), APP);
         let found = if (f.0 | x.0) & SCRATCH == 0 {
-            self.known_base
-                .find(hash, |id| self.is_app(TermId(id), f, x))
+            self.find_base_app(hash, f, x)
         } else {
             None
         };
@@ -494,19 +559,43 @@ impl Terms {
         self.insert(hash, term)
     }
 
-    pub(super) fn nat(&mut self, value: Nat) -> Result<u32, Fail> {
+    fn find_base_nat(&self, hash: u32, value: &Nat) -> Option<u32> {
+        self.known_nats
+            .find(hash, |id| self.nats.get(index(id)) == Some(value))
+    }
+
+    pub(super) fn base_nat(&mut self, value: Nat) -> Result<u32, Fail> {
         let hash = hash_nat(&value);
-        let nats = &self.nats;
-        if let Some(id) = self
-            .known_nats
-            .find(hash, |id| nats.get(index(id)) == Some(&value))
-        {
+        if let Some(id) = self.find_base_nat(hash, &value) {
             return Ok(id);
         }
+        self.charge(value.as_limbs().len().saturating_mul(8))?;
         let id = self.admit(self.nats.len())?;
         self.nats.push(value);
         self.known_nats.add(hash, id);
         Ok(id)
+    }
+
+    pub(super) fn nat(&mut self, value: Nat) -> Result<u32, Fail> {
+        let hash = hash_nat(&value);
+        if let Some(id) = self.find_base_nat(hash, &value) {
+            return Ok(id);
+        }
+        if let Some(id) = self
+            .known_fresh_nats
+            .find(hash, |id| self.fresh_nats.get(index(id)) == Some(&value))
+        {
+            return Ok(id | SCRATCH);
+        }
+        let bytes = value.as_limbs().len().saturating_mul(8);
+        self.fresh_payload = self.fresh_payload.saturating_add(bytes);
+        if self.fresh_payload > self.max_payload {
+            return Err(Fail::Nodes);
+        }
+        let id = self.admit(self.fresh_nats.len())?;
+        self.fresh_nats.push(value);
+        self.known_fresh_nats.add(hash, id);
+        Ok(id | SCRATCH)
     }
 
     pub(super) fn string(&mut self, value: &str) -> Result<u32, Fail> {
@@ -517,6 +606,7 @@ impl Terms {
         }) {
             return Ok(id);
         }
+        self.charge(value.len())?;
         let id = self.admit(self.strings.len())?;
         self.strings.push(String::from(value));
         self.known_strings.add(hash, id);
@@ -530,12 +620,8 @@ const fn needs_scratch(node: Node) -> bool {
         Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => (a.0 | b.0) & SCRATCH != 0,
         Node::Let(a, b, c) => (a.0 | b.0 | c.0) & SCRATCH != 0,
         Node::Proj { value, .. } => !value.is_base(),
-        Node::BVar(_)
-        | Node::Sort(_)
-        | Node::Const { .. }
-        | Node::Nat(_)
-        | Node::Str(_)
-        | Node::Bytes(_) => false,
+        Node::Nat(id) => id & SCRATCH != 0,
+        Node::BVar(_) | Node::Sort(_) | Node::Const { .. } | Node::Str(_) | Node::Bytes(_) => false,
     }
 }
 

@@ -3,20 +3,17 @@ use alloc::vec::Vec;
 
 use super::decl::{Body, Header};
 use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl};
-use super::table::index;
-use super::term::{Node, TermId};
+use super::term::{TermId, Terms};
 use super::{Core, Fail, Res, Switches};
 use crate::check::KernelError;
 use crate::env::{Declaration, DeclarationHeader, EnvCounts, EnvError, Safety};
-use crate::expr::{Expr, ExprArena, ExprId, Literal};
-use crate::level::{Level, LevelArena, LevelId, NameId, NameTable};
+use crate::expr::ExprId;
+use crate::level::{LevelArena, NameId, NameTable};
 use crate::limits::Limits;
 use crate::policy::AxiomPolicy;
 
 pub struct Checker {
     core: Core,
-    levels: Vec<LevelId>,
-    terms: Vec<TermId>,
     counts: EnvCounts,
     failed: bool,
 }
@@ -76,8 +73,6 @@ impl Checker {
         core.v320 = v320;
         Ok(Self {
             core,
-            levels: Vec::new(),
-            terms: Vec::new(),
             counts: EnvCounts::default(),
             failed: false,
         })
@@ -98,97 +93,21 @@ impl Checker {
         self.core.constants.is_empty()
     }
 
-    pub fn import(&mut self, levels: &LevelArena, exprs: &ExprArena) -> Result<(), KernelError> {
-        self.import_all(levels, exprs).map_err(|fail| {
-            self.failed = true;
-            match fail {
-                Fail::Nodes => KernelError::ArenaExhausted,
-                _ => KernelError::InvalidExpr,
-            }
-        })
-    }
-
-    fn import_all(&mut self, levels: &LevelArena, exprs: &ExprArena) -> Res<()> {
-        while self.levels.len() < levels.len() {
-            let id = u32::try_from(self.levels.len()).map_err(|_| Fail::Nodes)?;
-            let node = levels.get(LevelId(id)).ok_or(Fail::Invalid)?;
-            let own = &mut self.core.levels;
-            let map = |l: LevelId| self.levels.get(index(l.0)).copied().ok_or(Fail::Invalid);
-            let made = match node {
-                Level::Zero => Some(own.zero()),
-                Level::Succ(inner) => own.succ(map(inner)?),
-                Level::Max(a, b) => own.max(map(a)?, map(b)?),
-                Level::IMax(a, b) => own.imax(map(a)?, map(b)?),
-                Level::Param(name) => own.param(name),
-            };
-            self.levels.push(made.ok_or(Fail::Nodes)?);
-        }
-        self.terms
-            .reserve(exprs.len().saturating_sub(self.terms.len()));
-        while self.terms.len() < exprs.len() {
-            let id = u32::try_from(self.terms.len()).map_err(|_| Fail::Nodes)?;
-            let expr = exprs.get(ExprId(id)).ok_or(Fail::Invalid)?;
-            let term = self.import_expr(exprs, expr)?;
-            self.terms.push(term);
-        }
-        Ok(())
-    }
-
-    fn import_expr(&mut self, exprs: &ExprArena, expr: Expr) -> Res<TermId> {
-        let map = |e: ExprId| self.terms.get(index(e.0)).copied().ok_or(Fail::Invalid);
-        let node = match expr {
-            Expr::BVar(idx) => Node::BVar(idx),
-            Expr::FVar(_) => return Err(Fail::Invalid),
-            Expr::Sort(level) => Node::Sort(*self.levels.get(index(level.0)).ok_or(Fail::Invalid)?),
-            Expr::Const { name, levels } => {
-                let mut list = Vec::new();
-                for level in exprs.get_levels(levels).ok_or(Fail::Invalid)? {
-                    list.push(*self.levels.get(index(level.0)).ok_or(Fail::Invalid)?);
-                }
-                Node::Const {
-                    name,
-                    levels: self.core.heap.terms.level_list(&list)?,
-                }
-            }
-            Expr::App { fn_expr, arg_expr } => Node::App(map(fn_expr)?, map(arg_expr)?),
-            Expr::Lam { ty, body, .. } => Node::Lam(map(ty)?, map(body)?),
-            Expr::Forall { ty, body, .. } => Node::Pi(map(ty)?, map(body)?),
-            Expr::Let { ty, val, body, .. } => Node::Let(map(ty)?, map(val)?, map(body)?),
-            Expr::Lit(Literal::Nat(id)) => {
-                let value = exprs.get_nat_lit(id).ok_or(Fail::Invalid)?.clone();
-                Node::Nat(self.core.heap.terms.nat(value)?)
-            }
-            Expr::Lit(Literal::Str(id)) => {
-                let text = exprs.get_str_lit(id).ok_or(Fail::Invalid)?;
-                Node::Str(self.core.heap.terms.string(text)?)
-            }
-            Expr::Lit(Literal::Bytes(id)) => {
-                let text = exprs.get_str_lit(id).ok_or(Fail::Invalid)?;
-                Node::Bytes(self.core.heap.terms.string(text)?)
-            }
-            Expr::Proj {
-                type_name,
-                idx,
-                struct_expr,
-            } => Node::Proj {
-                name: type_name,
-                idx,
-                value: map(struct_expr)?,
-            },
-            Expr::MData { expr } => return map(expr),
-        };
-        self.core.heap.terms.base(&self.core.levels, node)
-    }
-
     pub fn admit(
         &mut self,
         names: &mut NameTable,
+        levels: &mut LevelArena,
+        terms: &mut Terms,
         declarations: &[Declaration],
     ) -> Result<(), KernelError> {
         if self.failed {
             return Err(KernelError::InvalidExpr);
         }
+        core::mem::swap(levels, &mut self.core.levels);
+        core::mem::swap(terms, &mut self.core.heap.terms);
         let result = self.admit_all(names, declarations);
+        core::mem::swap(levels, &mut self.core.levels);
+        core::mem::swap(terms, &mut self.core.heap.terms);
         self.failed = result.is_err();
         result
     }
@@ -237,7 +156,12 @@ impl Checker {
     }
 
     fn term(&self, id: ExprId) -> Res<TermId> {
-        self.terms.get(index(id.0)).copied().ok_or(Fail::Invalid)
+        let term = TermId(id.0);
+        if self.core.heap.terms.owns(term) {
+            Ok(term)
+        } else {
+            Err(Fail::Invalid)
+        }
     }
 
     fn header(&self, names: &mut NameTable, header: &DeclarationHeader) -> Res<Header> {

@@ -20,8 +20,9 @@ const FIXTURES: [&str; 12] = [
 ];
 const META: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"version":"4","githash":"0"}}}"#;
 const ALL: u32 = u32::MAX;
-const SWITCHES: u32 = 9;
+const SWITCHES: u32 = 10;
 const SHARED_LOCALS: u32 = 1 << 8;
+const KEPT_ARENAS: u32 = 1 << 9;
 const WORKERS: u64 = 4;
 const STRICTER: [&str; 2] = [
     "nested large-elimination flag",
@@ -511,7 +512,7 @@ fn sweep(cases: u64, case: impl Fn(u64) -> Result<Option<bool>> + Sync) -> Resul
 
 #[test]
 fn scoped_declarations_agree_across_cores_and_sharing_modes() -> Result<()> {
-    let masks = [0, ALL & !SHARED_LOCALS];
+    let masks = [0, ALL & !SHARED_LOCALS, ALL & !KEPT_ARENAS];
     let (accepted, _) = sweep(400, |seed| {
         let verdict = compare(&format!("honest {seed}"), &generated(seed, 0), &masks)?;
         if verdict == Some(false) {
@@ -549,7 +550,7 @@ fn mutated_fixtures_agree_across_cores_and_sharing_modes() -> Result<()> {
         let mut random = Random(seed.wrapping_mul(0xd6e8_feb8_6659_fd93) | 1);
         let fixture = random.pick(&FIXTURES).ok_or("no fixtures")?;
         let stream = mutated(fixture, &mut random);
-        compare(&format!("mutant {seed}"), &stream, &[0])
+        compare(&format!("mutant {seed}"), &stream, &[0, ALL & !KEPT_ARENAS])
     })?;
     assert!(accepted > 5 && rejected > 300, "{accepted} {rejected}");
     Ok(())
