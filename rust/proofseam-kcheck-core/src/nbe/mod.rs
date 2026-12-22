@@ -175,18 +175,33 @@ pub(super) struct Ctor {
     fields: usize,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct Traits(u8);
+
+impl Traits {
+    const ETA: Self = Self(1);
+    const K: Self = Self(2);
+    const LARGE: Self = Self(4);
+    const IMPREDICATIVE: Self = Self(8);
+    const PROJECTIONS: Self = Self(16);
+    const GUARDED: Self = Self(32);
+
+    const fn has(self, one: Self) -> bool {
+        self.0 & one.0 != 0
+    }
+
+    const fn with(self, one: Self, on: bool) -> Self {
+        if on { Self(self.0 | one.0) } else { self }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Inductive {
     params: usize,
     indices: usize,
     ctors: Vec<NameId>,
     all: Vec<NameId>,
-    projections: bool,
-    guarded: bool,
-    eta: bool,
-    impredicative: bool,
-    k: bool,
-    large: bool,
+    traits: Traits,
     proof: Proof,
 }
 
@@ -438,11 +453,11 @@ impl Core {
         self.word(word) == name
     }
 
-    fn certified(&self, word: Word) -> bool {
+    const fn certified(&self, word: Word) -> bool {
         self.certified.wrapping_shr(word.at()) & 1 != 0
     }
 
-    fn certify(&mut self, word: Word) {
+    const fn certify(&mut self, word: Word) {
         self.certified |= 1_u64.wrapping_shl(word.at());
     }
 

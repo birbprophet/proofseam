@@ -88,10 +88,10 @@ impl Core {
             return Ok(None);
         };
         if matches!(native, Native::Pow | Native::ShiftLeft | Native::ShiftRight) {
-            return match self.scale_nat(native, &a, &b)? {
-                Some(value) => self.nat_clos(value).map(Some),
-                None => Ok(None),
-            };
+            return self
+                .scale_nat(native, &a, &b)?
+                .map(|value| self.nat_clos(value))
+                .transpose();
         }
         match native {
             Native::Gcd => {

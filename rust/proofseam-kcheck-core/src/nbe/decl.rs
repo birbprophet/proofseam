@@ -228,9 +228,9 @@ impl Core {
         let sort = self.make(Node::Sort(u))?;
         let prop = self.make(Node::Sort(self.levels.zero()))?;
         let alpha = self.var(sort)?;
-        let a = self.var(alpha)?;
-        let b = self.var(alpha)?;
-        let relation = self.bound(&[a, b], prop, false)?;
+        let first = self.var(alpha)?;
+        let second = self.var(alpha)?;
+        let relation = self.bound(&[first, second], prop, false)?;
         let rel = self.var(relation)?;
         if kind == QuotKind::Type {
             let mut results = Vec::from([u]);
@@ -252,31 +252,31 @@ impl Core {
         let mk = self.apps(mk, &[alpha, rel])?;
         let expected = match kind {
             QuotKind::Type => return invalid,
-            QuotKind::Ctor => self.bound(&[alpha, rel, a], quot, false)?,
+            QuotKind::Ctor => self.bound(&[alpha, rel, first], quot, false)?,
             QuotKind::Lift => {
                 let v = self.param(header, 1)?;
                 let target = self.make(Node::Sort(v))?;
                 let beta = self.var(target)?;
-                let function = self.bound(&[a], beta, false)?;
-                let f = self.var(function)?;
-                let related = self.apps(rel, &[a, b])?;
-                let h = self.var(related)?;
-                let left = self.app(f, a)?;
-                let right = self.app(f, b)?;
+                let function = self.bound(&[first], beta, false)?;
+                let apply = self.var(function)?;
+                let related = self.apps(rel, &[first, second])?;
+                let related = self.var(related)?;
+                let left = self.app(apply, first)?;
+                let right = self.app(apply, second)?;
                 let eq = self.con(self.word(Word::Eq), &[v])?;
                 let eq = self.apps(eq, &[beta, left, right])?;
-                let respects = self.bound(&[a, b, h], eq, false)?;
+                let respects = self.bound(&[first, second, related], eq, false)?;
                 let respects = self.var(respects)?;
                 let q = self.var(quot)?;
-                self.bound(&[alpha, rel, beta, f, respects, q], beta, false)?
+                self.bound(&[alpha, rel, beta, apply, respects, q], beta, false)?
             }
             QuotKind::Ind => {
                 let q = self.var(quot)?;
                 let motive = self.bound(&[q], prop, false)?;
                 let beta = self.var(motive)?;
-                let made = self.app(mk, a)?;
+                let made = self.app(mk, first)?;
                 let step = self.app(beta, made)?;
-                let step = self.bound(&[a], step, false)?;
+                let step = self.bound(&[first], step, false)?;
                 let step = self.var(step)?;
                 let goal = self.app(beta, q)?;
                 self.bound(&[alpha, rel, beta, step, q], goal, false)?

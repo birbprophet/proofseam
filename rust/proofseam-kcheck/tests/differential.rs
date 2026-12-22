@@ -300,8 +300,8 @@ impl Generator {
                 self.stream.call("P", &[base])
             }
             1 => {
-                let (base, fiber) = self.pair();
-                self.stream.call("R", &[base, fiber])
+                let pair = self.pair();
+                self.stream.call("R", &<[usize; 2]>::from(pair))
             }
             2..=4 => {
                 let domain = self.stream.call("A", &[]);

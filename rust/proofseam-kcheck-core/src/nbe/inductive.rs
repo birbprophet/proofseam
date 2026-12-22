@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use super::decl::{Header, check_params};
 use super::table::index;
 use super::term::{Node, TermId};
-use super::{Core, Ctor, Fail, Inductive, Kind, Proof, Reason, Recursor, Res, Rule, Word};
+use super::{Core, Ctor, Fail, Inductive, Kind, Proof, Reason, Recursor, Res, Rule, Traits, Word};
 use crate::env::InductiveFlags;
 use crate::level::{LevelId, NameId, NameTable};
 
@@ -93,10 +93,35 @@ struct Family<'a> {
 #[derive(Clone, Copy)]
 struct Shape {
     v320: bool,
-    large: bool,
-    k: bool,
-    eta: bool,
-    impredicative: bool,
+    traits: Traits,
+}
+
+impl Shape {
+    const fn large(self) -> bool {
+        self.traits.has(Traits::LARGE)
+    }
+
+    const fn ruled(self) -> bool {
+        !self.v320 || self.large()
+    }
+}
+
+const fn declared(flags: InductiveFlags) -> Traits {
+    match flags {
+        InductiveFlags::V310 => Traits(0),
+        InductiveFlags::V320 {
+            is_impredicative,
+            is_k,
+            has_projections,
+            has_eta,
+            has_large_elim,
+        } => Traits(0)
+            .with(Traits::IMPREDICATIVE, is_impredicative)
+            .with(Traits::K, is_k)
+            .with(Traits::PROJECTIONS, has_projections)
+            .with(Traits::ETA, has_eta)
+            .with(Traits::LARGE, has_large_elim),
+    }
 }
 
 const fn require(valid: bool, reason: Reason) -> Res<()> {
@@ -176,33 +201,15 @@ impl Core {
 
     fn install(&mut self, block: &Block, shape: Shape) -> Res<()> {
         for (at, decl) in block.types.iter().enumerate() {
-            let mut info = Inductive {
-                params: index(decl.params),
-                indices: index(decl.indices),
-                ctors: decl.ctors.clone(),
-                all: decl.all.clone(),
-                projections: decl.ctors.len() == 1 && decl.indices == 0,
-                guarded: false,
-                eta: shape.eta && at == 0,
-                impredicative: shape.impredicative,
-                k: shape.k,
-                large: shape.large,
-                proof: Proof::Maybe,
+            let traits = match decl.flags {
+                InductiveFlags::V320 { .. } => declared(decl.flags),
+                InductiveFlags::V310 => Traits((shape.traits.0 | Traits::ETA.0) ^ Traits::ETA.0)
+                    .with(Traits::ETA, shape.traits.has(Traits::ETA) && at == 0)
+                    .with(
+                        Traits::PROJECTIONS,
+                        decl.ctors.len() == 1 && decl.indices == 0,
+                    ),
             };
-            if let InductiveFlags::V320 {
-                is_impredicative,
-                is_k,
-                has_projections,
-                has_eta,
-                has_large_elim,
-            } = decl.flags
-            {
-                info.impredicative = is_impredicative;
-                info.k = is_k;
-                info.projections = has_projections;
-                info.eta = has_eta;
-                info.large = has_large_elim;
-            }
             let mut result = decl.header.ty;
             while let Node::Pi(_, body) = self.node(result) {
                 result = body;
@@ -211,14 +218,19 @@ impl Core {
                 Node::Sort(level) => Some(level),
                 _ => None,
             };
-            if let Some(level) = sort {
-                if self.levels.is_always_zero(level) {
-                    info.proof = Proof::Always;
-                } else if self.levels.is_nonzero(level) {
-                    info.proof = Proof::Never;
-                }
-            }
-            info.guarded = !shape.v320 && info.proof != Proof::Never;
+            let proof = match sort {
+                Some(level) if self.levels.is_always_zero(level) => Proof::Always,
+                Some(level) if self.levels.is_nonzero(level) => Proof::Never,
+                _ => Proof::Maybe,
+            };
+            let info = Inductive {
+                params: index(decl.params),
+                indices: index(decl.indices),
+                ctors: decl.ctors.clone(),
+                all: decl.all.clone(),
+                traits: traits.with(Traits::GUARDED, !shape.v320 && proof != Proof::Never),
+                proof,
+            };
             let id = count(self.inductives.len())?;
             self.inductives.push(info);
             let slot = *self
@@ -235,9 +247,9 @@ impl Core {
                 .saturating_add(index(decl.motives))
                 .saturating_add(index(decl.minors));
             let induct = self.major_name(decl)?;
-            let (eta, proof) = self
-                .inductive(induct)
-                .map_or((false, Proof::Maybe), |i| (i.eta, i.proof));
+            let (eta, proof) = self.inductive(induct).map_or((false, Proof::Maybe), |i| {
+                (i.traits.has(Traits::ETA), i.proof)
+            });
             let id = count(self.recursors.len())?;
             let mut rules = Vec::with_capacity(decl.rules.len());
             for rule in &decl.rules {
@@ -449,10 +461,14 @@ impl Core {
             }
             self.tick()?;
             match (self.node(a), self.node(b)) {
-                (Node::Lam(t, u), Node::Lam(v, w))
-                | (Node::Pi(t, u), Node::Pi(v, w))
-                | (Node::App(t, u), Node::App(v, w)) => todo.extend([(t, v), (u, w)]),
-                (Node::Let(t, u, v), Node::Let(x, y, z)) => todo.extend([(t, x), (u, y), (v, z)]),
+                (Node::Lam(first, second), Node::Lam(third, last))
+                | (Node::Pi(first, second), Node::Pi(third, last))
+                | (Node::App(first, second), Node::App(third, last)) => {
+                    todo.extend([(first, third), (second, last)]);
+                }
+                (Node::Let(ty, value, body), Node::Let(other, bound, inner)) => {
+                    todo.extend([(ty, other), (value, bound), (body, inner)]);
+                }
                 (Node::Sort(u), Node::Sort(v)) => require(self.levels_equal(u, v)?, reason)?,
                 (
                     Node::Const { name, levels },
@@ -741,7 +757,7 @@ impl Family<'_> {
         Ok(at)
     }
 
-    fn singleton(&self) -> bool {
+    const fn singleton(&self) -> bool {
         match self.members.as_slice() {
             [member] => match member.cases.as_slice() {
                 [] => true,
@@ -789,17 +805,21 @@ impl Family<'_> {
             )?;
             return Ok(Shape {
                 v320: false,
-                large: nonzero || self.singleton(),
-                k: single && zero && empty,
-                eta: self.block.types.len() == 1
-                    && member.cases.len() == 1
-                    && member.indices.is_empty()
-                    && !recursive
-                    && predicative,
-                impredicative: !predicative,
+                traits: Traits(0)
+                    .with(Traits::LARGE, nonzero || self.singleton())
+                    .with(Traits::K, single && zero && empty)
+                    .with(
+                        Traits::ETA,
+                        self.block.types.len() == 1
+                            && member.cases.len() == 1
+                            && member.indices.is_empty()
+                            && !recursive
+                            && predicative,
+                    )
+                    .with(Traits::IMPREDICATIVE, !predicative),
             });
         }
-        let mut shape = None;
+        let mut shared = None;
         for (at, decl) in self.block.types.iter().enumerate() {
             let InductiveFlags::V320 {
                 is_impredicative: impredicative,
@@ -832,37 +852,33 @@ impl Family<'_> {
                     || (single && !impredicative && (own.cases.is_empty() || eta || k)),
                 Reason::IncorrectLargeEliminationFlag,
             )?;
-            let found = Shape {
-                v320: true,
-                large,
-                k,
-                eta,
-                impredicative,
-            };
-            let known = *shape.get_or_insert(found);
+            let traits = declared(decl.flags);
+            let known = *shared.get_or_insert(traits);
             require(
-                known.large == large && known.impredicative == impredicative && known.k == k,
+                [Traits::LARGE, Traits::IMPREDICATIVE, Traits::K]
+                    .into_iter()
+                    .all(|one| known.has(one) == traits.has(one)),
                 Reason::InconsistentMutualFlags,
             )?;
         }
-        let shape = shape.ok_or(Fail::Invalid)?;
+        let traits = shared.ok_or(Fail::Invalid)?;
         for member in self.members.iter().skip(self.block.types.len()) {
-            let info = core.inductive(member.name).ok_or(Fail::Invalid)?;
-            require(!info.k, Reason::IncorrectNestedKLikeFlag)?;
+            let own = core.inductive(member.name).ok_or(Fail::Invalid)?.traits;
+            require(!own.has(Traits::K), Reason::IncorrectNestedKLikeFlag)?;
             require(
-                info.large || !shape.large,
+                own.has(Traits::LARGE) || !traits.has(Traits::LARGE),
                 Reason::LargeEliminationOverASmallEliminatingContainer,
             )?;
             require(
-                !(shape.impredicative && info.projections),
+                !(traits.has(Traits::IMPREDICATIVE) && own.has(Traits::PROJECTIONS)),
                 Reason::IncorrectNestedProjectionsFlag,
             )?;
             require(
-                !info.impredicative || shape.impredicative,
+                !own.has(Traits::IMPREDICATIVE) || traits.has(Traits::IMPREDICATIVE),
                 Reason::IncorrectNestedImpredicativityFlag,
             )?;
         }
-        Ok(shape)
+        Ok(Shape { v320: true, traits })
     }
 
     fn primitive(&self, core: &mut Core) -> Res<Option<Word>> {
@@ -962,7 +978,6 @@ impl Family<'_> {
     }
 
     fn major_type(
-        &self,
         core: &mut Core,
         member: &Member,
         motive: Option<TermId>,
@@ -988,14 +1003,14 @@ impl Family<'_> {
             .header
             .params;
         require(
-            universes.get(usize::from(shape.large)..) == Some(first.header.params.as_slice()),
+            universes.get(usize::from(shape.large())..) == Some(first.header.params.as_slice()),
             Reason::ForbiddenLargeEliminationOrWrongEliminationLevel,
         )?;
         let mut levels = Vec::new();
         for &name in universes {
             levels.push(core.levels.param(name).ok_or(Fail::Nodes)?);
         }
-        let elim = if shape.large {
+        let elim = if shape.large() {
             *levels.first().ok_or(Fail::Invalid)?
         } else {
             core.levels.zero()
@@ -1003,7 +1018,7 @@ impl Family<'_> {
         let sort = core.make(Node::Sort(elim))?;
         let mut motives = Vec::new();
         for member in &self.members {
-            let ty = self.major_type(core, member, None, sort)?;
+            let ty = Self::major_type(core, member, None, sort)?;
             motives.push(core.var(ty)?);
         }
         let mut minors = Vec::new();
@@ -1033,7 +1048,7 @@ impl Family<'_> {
             block.recs.len() == self.members.len(),
             Reason::MissingOrExtraRecursor,
         )?;
-        let mut next = 0;
+        let mut rest = minors.as_slice();
         for ((member, &motive), name) in self.members.iter().zip(&motives).zip(rec_names) {
             let decl = block
                 .recs
@@ -1048,40 +1063,23 @@ impl Family<'_> {
                     && index(decl.indices) == member.indices.len()
                     && index(decl.motives) == motives.len()
                     && index(decl.minors) == minors.len()
-                    && decl.k == shape.k,
+                    && decl.k == shape.traits.has(Traits::K),
                 Reason::RecursorMetadataMismatch,
             )?;
             check_params(&decl.header)?;
             core.check_scope(&decl.header, decl.header.ty)?;
-            let tail = self.major_type(core, member, Some(motive), sort)?;
+            let tail = Self::major_type(core, member, Some(motive), sort)?;
             let ty = core.bound(&prefix, tail, false)?;
             core.exact(decl.header.ty, ty, Reason::RecursorSignatureMismatch)?;
-            let ruled = !shape.v320 || shape.large;
-            require(
-                decl.rules.len() == if ruled { member.cases.len() } else { 0 },
-                Reason::RecursorRuleCountMismatch,
-            )?;
-            for (at, case) in member.cases.iter().enumerate() {
-                let minor = *minors.get(next).ok_or(Fail::Invalid)?;
-                next = next.saturating_add(1);
-                if !ruled {
-                    continue;
-                }
-                let rule = decl.rules.get(at).ok_or(Fail::Invalid)?;
-                require(
-                    rule.ctor == case.name && index(rule.fields) == case.fields.len(),
-                    Reason::RuleConstructorOrArityMismatch,
-                )?;
+            let (own, others) = rest
+                .split_at_checked(member.cases.len())
+                .ok_or(Fail::Invalid)?;
+            rest = others;
+            let ruled = if shape.ruled() { member.cases.len() } else { 0 };
+            require(decl.rules.len() == ruled, Reason::RecursorRuleCountMismatch)?;
+            for ((rule, case), &minor) in decl.rules.iter().zip(&member.cases).zip(own) {
                 core.check_scope(&decl.header, rule.rhs)?;
-                let mut body = core.apps(minor, &case.fields)?;
-                for call in &case.calls {
-                    let arg = call.apply(core, &functions, true)?;
-                    body = core.app(body, arg)?;
-                }
-                let mut vars = prefix.clone();
-                vars.extend(&case.fields);
-                let rhs = core.bound(&vars, body, true)?;
-                core.exact(rule.rhs, rhs, Reason::RecursorRuleMismatch)?;
+                case.check_rule(core, rule, minor, &prefix, &functions)?;
             }
         }
         Ok(())
@@ -1101,6 +1099,30 @@ impl Family<'_> {
             found.push(names.intern(&text).ok_or(Fail::Nodes)?);
         }
         Ok(found)
+    }
+}
+
+impl Case {
+    fn check_rule(
+        &self,
+        core: &mut Core,
+        rule: &RuleDecl,
+        minor: TermId,
+        prefix: &[TermId],
+        functions: &[TermId],
+    ) -> Res<()> {
+        require(
+            rule.ctor == self.name && index(rule.fields) == self.fields.len(),
+            Reason::RuleConstructorOrArityMismatch,
+        )?;
+        let mut body = core.apps(minor, &self.fields)?;
+        for call in &self.calls {
+            let arg = call.apply(core, functions, true)?;
+            body = core.app(body, arg)?;
+        }
+        let vars = [prefix, &self.fields].concat();
+        let rhs = core.bound(&vars, body, true)?;
+        core.exact(rule.rhs, rhs, Reason::RecursorRuleMismatch)
     }
 }
 

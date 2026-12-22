@@ -210,38 +210,38 @@ impl Core {
         }
         self.tick()?;
         self.enter()?;
-        let mut replaced = None;
-        if self.heap.terms.get(term).closed() {
-            replaced = test(self, term)?;
-        }
-        let result = match replaced {
-            Some(result) => result,
-            None => {
-                let node = match self.node(term) {
-                    Node::App(a, b) => {
-                        Node::App(self.replace(a, memo, test)?, self.replace(b, memo, test)?)
-                    }
-                    Node::Lam(a, b) => {
-                        Node::Lam(self.replace(a, memo, test)?, self.replace(b, memo, test)?)
-                    }
-                    Node::Pi(a, b) => {
-                        Node::Pi(self.replace(a, memo, test)?, self.replace(b, memo, test)?)
-                    }
-                    Node::Let(a, b, c) => Node::Let(
-                        self.replace(a, memo, test)?,
-                        self.replace(b, memo, test)?,
-                        self.replace(c, memo, test)?,
-                    ),
-                    Node::Proj { name, idx, value } => Node::Proj {
-                        name,
-                        idx,
-                        value: self.replace(value, memo, test)?,
-                    },
-                    Node::TypeOf(_) => return Err(Fail::Invalid),
-                    node => node,
-                };
-                self.make(node)?
-            }
+        let replaced = if self.heap.terms.get(term).closed() {
+            test(self, term)?
+        } else {
+            None
+        };
+        let result = if let Some(result) = replaced {
+            result
+        } else {
+            let node = match self.node(term) {
+                Node::App(a, b) => {
+                    Node::App(self.replace(a, memo, test)?, self.replace(b, memo, test)?)
+                }
+                Node::Lam(a, b) => {
+                    Node::Lam(self.replace(a, memo, test)?, self.replace(b, memo, test)?)
+                }
+                Node::Pi(a, b) => {
+                    Node::Pi(self.replace(a, memo, test)?, self.replace(b, memo, test)?)
+                }
+                Node::Let(a, b, c) => Node::Let(
+                    self.replace(a, memo, test)?,
+                    self.replace(b, memo, test)?,
+                    self.replace(c, memo, test)?,
+                ),
+                Node::Proj { name, idx, value } => Node::Proj {
+                    name,
+                    idx,
+                    value: self.replace(value, memo, test)?,
+                },
+                Node::TypeOf(_) => return Err(Fail::Invalid),
+                node => node,
+            };
+            self.make(node)?
         };
         self.leave();
         memo.insert(term, result);

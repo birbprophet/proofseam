@@ -1,9 +1,10 @@
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 
 use super::heap::Clos;
 use super::table::index;
 use super::term::{Node, TermId};
-use super::{Core, Fail, Kind, Mode, Proof, Res, Word};
+use super::{Core, Fail, Kind, Mode, Proof, Res, Traits, Word};
 use crate::level::NameId;
 use crate::nat::Nat;
 
@@ -70,14 +71,14 @@ impl Core {
                     let subject = self.heap.close(term, b.env)?;
                     b = self.infer(subject, false)?;
                 }
-                (Node::App(f, x), Node::App(g, y)) => {
-                    let left = self.heap.close(f, a.env)?;
-                    let right = self.heap.close(g, b.env)?;
+                (Node::App(head, last), Node::App(other, end)) => {
+                    let left = self.heap.close(head, a.env)?;
+                    let right = self.heap.close(other, b.env)?;
                     if !self.same(left, right, fuel)? {
                         return Ok(false);
                     }
-                    let left = self.heap.close(x, a.env)?;
-                    let right = self.heap.close(y, b.env)?;
+                    let left = self.heap.close(last, a.env)?;
+                    let right = self.heap.close(end, b.env)?;
                     a = left;
                     b = right;
                 }
@@ -300,7 +301,7 @@ impl Core {
             || self.unit_eta(left, right)?)
     }
 
-    fn rank(&self, look: &Look) -> Option<u64> {
+    const fn rank(&self, look: &Look) -> Option<u64> {
         match look.kind {
             Kind::Definition { rank, .. } => Some(rank),
             Kind::Theorem { .. } if !self.v320 => Some(0),
@@ -309,9 +310,8 @@ impl Core {
     }
 
     fn unfold(&mut self, at: Clos, look: &Look) -> Res<(Clos, Look)> {
-        let value = match look.kind {
-            Kind::Definition { value, .. } | Kind::Theorem { value } => value,
-            _ => return Err(Fail::Invalid),
+        let (Kind::Definition { value, .. } | Kind::Theorem { value }) = look.kind else {
+            return Err(Fail::Invalid);
         };
         let result = if let Some(known) = self.caches.unfold.get(at.key()) {
             Clos::from_key(known)
@@ -320,13 +320,14 @@ impl Core {
             let value = self.heap.close(value, env)?;
             let result = self.nested(|core, base| {
                 core.spine(at)?;
-                let mut start = value;
-                if let Kind::Definition { value, method, .. } = look.kind
+                let start = if let Kind::Definition { value, method, .. } = look.kind
                     && method != 0
                     && core.stack.len().saturating_sub(base) >= method
                 {
-                    start = core.method(look.head, look.name, look.levels, value, method)?;
-                }
+                    core.method(look.head, look.name, look.levels, value, method)?
+                } else {
+                    value
+                };
                 core.run(start, base, Mode::Cheap)
             })?;
             self.caches.unfold.set(at.key(), result.key());
@@ -335,7 +336,7 @@ impl Core {
         Ok((result, self.look(result)?))
     }
 
-    const fn compares_first(&self, look: &Look) -> bool {
+    const fn compares_first(look: &Look) -> bool {
         matches!(look.kind, Kind::Definition { method, .. } if method != 0)
     }
 
@@ -401,14 +402,12 @@ impl Core {
                         (b, right) = self.unfold_all(b, &right, &left)?;
                     }
                 }
-                (Some(first), Some(second)) => {
-                    if first > second {
-                        (a, left) = self.unfold(a, &left)?;
-                    } else if first < second {
-                        (b, right) = self.unfold(b, &right)?;
-                    } else {
+                (Some(first), Some(second)) => match first.cmp(&second) {
+                    Ordering::Greater => (a, left) = self.unfold(a, &left)?,
+                    Ordering::Less => (b, right) = self.unfold(b, &right)?,
+                    Ordering::Equal => {
                         if left.name == right.name
-                            && (first != u64::MAX || self.compares_first(&left))
+                            && (first != u64::MAX || Self::compares_first(&left))
                             && self.same_head(a, b, &left, &right)?
                         {
                             return Ok(Step::Decided(true));
@@ -416,7 +415,7 @@ impl Core {
                         (a, left) = self.unfold(a, &left)?;
                         (b, right) = self.unfold(b, &right)?;
                     }
-                }
+                },
             }
             if let Some(result) = self.decide(a, b)? {
                 return Ok(Step::Decided(result));
@@ -519,10 +518,7 @@ impl Core {
 
     fn predecessor(&mut self, at: Clos, look: &Look) -> Res<Option<Clos>> {
         if let Some(value) = self.nat_literal(at) {
-            return match value.pred() {
-                Some(pred) => self.nat_clos(pred).map(Some),
-                None => Ok(None),
-            };
+            return value.pred().map(|pred| self.nat_clos(pred)).transpose();
         }
         if self.is(look.name, Word::Succ) {
             return self.succ_arg(at);
@@ -616,7 +612,10 @@ impl Core {
         let Some(ctor) = self.as_ctor(head) else {
             return Ok(false);
         };
-        if !self.inductive(ctor.induct).is_some_and(|i| i.eta) {
+        if !self
+            .inductive(ctor.induct)
+            .is_some_and(|i| i.traits.has(Traits::ETA))
+        {
             return Ok(false);
         }
         let base = self.stack.len();
@@ -644,7 +643,11 @@ impl Core {
             return Ok(false);
         };
         let wanted = match self.constant(name).map(|c| c.kind) {
-            Some(Kind::Constructor(ctor)) if self.inductive(ctor.induct).is_some_and(|i| i.eta) => {
+            Some(Kind::Constructor(ctor))
+                if self
+                    .inductive(ctor.induct)
+                    .is_some_and(|i| i.traits.has(Traits::ETA)) =>
+            {
                 ctor.params.saturating_add(ctor.fields)
             }
             Some(Kind::Recursor(at)) => {
@@ -717,7 +720,7 @@ impl Core {
         let &[ctor] = info.ctors.as_slice() else {
             return Ok(false);
         };
-        if !info.eta {
+        if !info.traits.has(Traits::ETA) {
             return Ok(false);
         }
         let list = self.list_at(levels, head.env)?;

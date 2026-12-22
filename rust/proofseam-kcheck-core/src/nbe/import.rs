@@ -221,7 +221,7 @@ impl Checker {
         Ok(())
     }
 
-    fn count(&mut self, decl: &Declaration) {
+    const fn count(&mut self, decl: &Declaration) {
         let counts = &mut self.counts;
         let slot = match decl {
             Declaration::Axiom { .. } => &mut counts.axioms,

@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use super::heap::Clos;
 use super::table::index;
 use super::term::{Node, TermId};
-use super::{Constant, Core, Fail, Kind, Mode, Res, Word};
+use super::{Constant, Core, Fail, Kind, Mode, Res, Traits, Word};
 use crate::level::{LevelId, NameId};
 
 const CHECKED: u32 = 1 << 31;
@@ -235,8 +235,9 @@ impl Core {
                 }
                 let lambda =
                     arg.as_local().is_none() && matches!(self.node(arg.term), Node::Lam(..));
-                let mut fits = false;
-                if !lambda {
+                let fits = if lambda {
+                    false
+                } else {
                     let actual = self.infer(arg, true)?;
                     let mut fuel = FIT_FUEL;
                     let frame = Frame {
@@ -244,8 +245,8 @@ impl Core {
                         count,
                         env: ty.env,
                     };
-                    fits = self.fits(domain, frame, actual, &mut fuel)?;
-                }
+                    self.fits(domain, frame, actual, &mut fuel)?
+                };
                 if !fits && !self.heap.terms.get(domain).closed() {
                     while linked < count {
                         let entry = self.arg(base, top, linked).ok_or(Fail::Invalid)?;
@@ -421,8 +422,10 @@ impl Core {
             return Err(fail);
         };
         let info = self.inductive(found).ok_or(fail)?;
-        let (params, guarded) = (info.params, info.guarded);
-        let valid = found == name && info.projections && end.saturating_sub(base) == params;
+        let (params, guarded) = (info.params, info.traits.has(Traits::GUARDED));
+        let valid = found == name
+            && info.traits.has(Traits::PROJECTIONS)
+            && end.saturating_sub(base) == params;
         let &[ctor] = info.ctors.as_slice() else {
             return Err(fail);
         };

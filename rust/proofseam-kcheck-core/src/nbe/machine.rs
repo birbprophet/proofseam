@@ -242,15 +242,12 @@ impl Core {
         }
     }
 
-    fn flat(at: Clos) -> bool {
+    const fn flat(at: Clos) -> bool {
         at.env == 0 || at.as_local().is_some()
     }
 
-    fn flat_term(&mut self, at: Clos) -> Res<TermId> {
-        match at.as_local() {
-            Some(id) => self.local_term(id),
-            None => Ok(at.term),
-        }
+    fn flat_term(&self, at: Clos) -> Res<TermId> {
+        at.as_local().map_or(Ok(at.term), |id| self.local_term(id))
     }
 
     pub(super) fn method(
@@ -375,14 +372,15 @@ impl Core {
         let base = self.stack.len();
         let head = self.spine(subject)?;
         let end = self.stack.len();
-        let mut result = None;
-        if let Some(ctor) = self.as_ctor(head)
+        let result = if let Some(ctor) = self.as_ctor(head)
             && ctor.induct == name
             && end.saturating_sub(base) == ctor.params.saturating_add(ctor.fields)
             && index(idx) < ctor.fields
         {
-            result = self.arg(base, end, ctor.params.saturating_add(index(idx)));
-        }
+            self.arg(base, end, ctor.params.saturating_add(index(idx)))
+        } else {
+            None
+        };
         self.stack.truncate(base);
         Ok(result)
     }
@@ -451,11 +449,12 @@ impl Core {
             first
         } else {
             let proven = eta && self.is_proof(major, proof)?;
-            let mut found = None;
-            if !(proven && self.v320) {
+            let found = if proven && self.v320 {
+                None
+            } else {
                 let value = self.whnf(major, Mode::Full)?;
-                found = self.major_fields(value, at)?;
-            }
+                self.major_fields(value, at)?
+            };
             match found {
                 Some(rule) => rule,
                 None if eta && (self.v320 || !proven) => {
@@ -574,35 +573,19 @@ impl Core {
     fn k_applies(&mut self, major: Clos, induct: NameId, ctor: NameId, params: usize) -> Res<bool> {
         let ty = self.infer(major, false)?;
         let ty = self.whnf(ty, Mode::Full)?;
-        let base = self.stack.len();
-        let head = self.spine(ty)?;
-        let end = self.stack.len();
-        let result = self.k_type(ty, head, induct, ctor, params, base, end);
-        self.stack.truncate(base);
-        result
-    }
-
-    fn k_type(
-        &mut self,
-        ty: Clos,
-        head: Clos,
-        induct: NameId,
-        ctor: NameId,
-        params: usize,
-        base: usize,
-        end: usize,
-    ) -> Res<bool> {
-        if head.as_local().is_some() {
-            return Ok(false);
-        }
-        let Node::Const { name, levels } = self.node(head.term) else {
+        let Some((name, levels, head)) = self.head_const(ty)? else {
             return Ok(false);
         };
-        if name != induct || end.saturating_sub(base) < params {
+        if name != induct {
             return Ok(false);
         }
-        if end.saturating_sub(base) == params {
-            return Ok(true);
+        let base = self.stack.len();
+        self.spine(ty)?;
+        let end = self.stack.len();
+        let count = end.saturating_sub(base);
+        if count <= params {
+            self.stack.truncate(base);
+            return Ok(count == params);
         }
         let list = self.list_at(levels, head.env)?;
         let term = self.make(Node::Const {
@@ -614,6 +597,7 @@ impl Core {
             let arg = self.arg(base, end, idx).ok_or(Fail::Invalid)?;
             at = self.instantiate(at, arg)?;
         }
+        self.stack.truncate(base);
         self.conv(ty, at)
     }
 }

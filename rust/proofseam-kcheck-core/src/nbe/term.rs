@@ -454,10 +454,7 @@ impl Terms {
                 .find(hash, |id| self.is_app(TermId(id | SCRATCH), f, x))
                 .map(|id| id | SCRATCH)
         });
-        match found {
-            Some(id) => Ok(TermId(id)),
-            None => self.new_app(hash, f, x),
-        }
+        found.map_or_else(|| self.new_app(hash, f, x), |id| Ok(TermId(id)))
     }
 
     #[inline]
