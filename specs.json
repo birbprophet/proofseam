@@ -9,7 +9,7 @@
       "designOnly": "bounded design model of the CEGIS narrowing and receipt sealing lifecycle enforced by trajectory/1",
       "twinTestRef": {
         "path": "packages/core/test/contract/contract.test.ts",
-        "test": "accepts exactly the legal seam-run traces as trajectory/1"
+        "test": "enforces SeamIrModule, decimals, --compare, CEGIS, and trajectory/1"
       },
       "synced": {
         "packages/core/src/contract/trajectory.ts": "3d9f9883b49453141cba52f45076dde49d613c6e8272ed794909c507cfe14d86"

@@ -18,7 +18,11 @@ const FAULTS: ReadonlyArray<readonly [Check, (r: R) => R]> = [
   ["non-vacuity", all({ witness: 99 })],
   ["universal-statement", all({ kind: "groundRfl" })],
   ["callgraph-binding", part("surface", { calls: [[7, 1]] })],
+  ["callgraph-binding", part("surface", { productionEntries: [] })],
+  ["callgraph-binding", part("surface", { calls: [] })],
   ["callgraph-binding", part("surface", { flows: [[2, 4]] })],
+  ["callgraph-binding", part("surface", { flows: [] })],
+  ["callgraph-binding", part("surface", { liveSinks: [] })],
   [
     "mutant-floor",
     (r) => part("ratio", { mutantsKilled: r.ratio.mutantsKilled - 1 })(r),
@@ -46,7 +50,7 @@ describe("AntiTheaterReceipt MBT oracle", () => {
       Effect.gen(function* () {
         const verdict = yield* checkTape({
           seed: 0x51a7_c0de,
-          runs: 120,
+          runs: 60,
           gen: (t) => {
             const id = t.int(1, 50);
             const total = t.int(10, 200);
@@ -88,14 +92,17 @@ describe("AntiTheaterReceipt MBT oracle", () => {
           },
           prop: ({ base, faults }) =>
             Effect.sync(() => {
-              const v = C.acceptAntiTheaterReceipt(
-                Arr.reduce(faults, base, (r, [, fault]) => fault(r))
-              );
-              assert.deepStrictEqual(
-                Arr.map(v.refusals, (r) => r.check),
-                Arr.dedupe(Arr.map(faults, ([check]) => check))
-              );
-              assert.strictEqual(v.accepted, faults.length === 0);
+              const cases = [[], ...Arr.map(FAULTS, (f) => [f]), faults];
+              for (const chosen of cases) {
+                const v = C.acceptAntiTheaterReceipt(
+                  Arr.reduce(chosen, base, (r, [, fault]) => fault(r))
+                );
+                assert.deepStrictEqual(
+                  Arr.map(v.refusals, (r) => r.check),
+                  Arr.dedupe(Arr.map(chosen, ([check]) => check))
+                );
+                assert.strictEqual(v.accepted, chosen.length === 0);
+              }
               assert.isTrue(
                 S.is(C.AntiTheaterReceipt)(base) &&
                   Result.isFailure(

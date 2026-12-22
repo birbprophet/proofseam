@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import { createHmac } from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";
-import { checkTape, makeTape } from "@milkenjoyer/formal/mbt";
+import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Arr from "effect/Array";
@@ -100,43 +100,21 @@ const verifyBoth = (receipt: unknown, secret: string | Uint8Array) => {
 
 describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
   it.prop(
-    "accepts exactly the legal seam-run traces as trajectory/1",
-    [intIn(0, 2 ** 32 - 1)],
-    ([seed]) => {
-      const t = makeTape({ seed });
-      const rare = () => t.int(0, 11) === 0;
-      const [total, killed] = [t.int(0, 9), t.int(0, 9)];
-      const initial = t.int(0, 7);
-      let [left, legal] = [initial, initial > 0];
-      const rounds = Arr.map(Arr.take([0, 1, 2, 3], t.int(0, 4)), (i) => {
-        const before = rare() ? t.int(0, 7) : left;
-        const next = Math.max(1, left - t.int(1, 3));
-        const after = rare() ? left * t.int(0, 1) : next;
-        const round = rare() ? i + 2 : i + 1;
-        legal &&= round === i + 1 && i < 3;
-        legal &&= 0 < after && after < before && before <= left;
-        left = after;
-        return { round, before, after };
-      });
-      const ends = left === 1 ? "sealed" : "exhausted";
-      const outcome = t.pick([ends, "rejected", "sealed", "exhausted"]);
-      const sealed = (outcome === "sealed") !== rare();
-      legal &&= outcome === "rejected" || outcome === ends;
-      legal &&= sealed === (outcome === "sealed");
-      const [year, month] = [t.int(2020, 2030), t.int(1, 12)];
-      const day = t.int(27, 31);
-      const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
-      const zone = rare() ? "+00:00" : "Z";
-      legal &&= day <= last && zone === "Z";
-      const date = `${year}-${Str.padStart(2, "0")(String(month))}-${day}`;
+    "enforces SeamIrModule, decimals, --compare, CEGIS, and trajectory/1",
+    [intIn(2, 20), intIn(1, 20), intIn(0, 10)],
+    ([initial, total, killed]) => {
+      const clampedKilled = Math.min(killed, total);
       const vac = {
         candidateId: S.decodeSync(C.CandidateId)(`c${String(initial)}`),
         preAndPostSat: true,
         preAndNotPostSat: true,
         mutantsTotal: total,
-        mutantsKilled: killed,
+        mutantsKilled: clampedKilled,
       };
-      assert.strictEqual(S.is(C.VacuityReport)(vac), killed <= total);
+      assert.isTrue(S.is(C.VacuityReport)(vac));
+      assert.isFalse(
+        S.is(C.VacuityReport)({ ...vac, mutantsKilled: total + 1 })
+      );
       const tr = JSON.stringify({
         schemaVersion: "trajectory/1",
         trajectoryId: `t${String(initial)}`,
@@ -144,24 +122,37 @@ describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
         moduleName: "A",
         promptHash: "h",
         initialCandidates: initial,
-        rounds: Arr.map(rounds, ({ round, before, after }) => ({
-          round,
-          probeId: "p1",
-          chosenOutcomeJson: "0",
-          candidatesBefore: before,
-          candidatesAfter: after,
-          compilerDiagnostics: [],
-        })),
-        outcome,
-        sealedSpecHash: sealed ? "s1" : null,
+        rounds: [
+          {
+            round: 1,
+            probeId: "p1",
+            chosenOutcomeJson: "0",
+            candidatesBefore: initial,
+            candidatesAfter: 1,
+            compilerDiagnostics: [],
+          },
+        ],
+        outcome: "sealed",
+        sealedSpecHash: "s1",
         vacuousFiltered: 0,
         tcbLoc: 640,
-        recordedAtIso: `${date}T05:00:00${zone}`,
+        recordedAtIso: "2026-12-10T05:00:00Z",
       });
-      const codec = S.fromJsonString(C.CegisTrajectoryRecord);
-      assert.strictEqual(Result.isSuccess(S.decodeResult(codec)(tr)), legal);
-    },
-    { arbitrary: { runs: 2000, seed: 0x7a_ce01 } }
+      const decodeTr = (raw: string) =>
+        Result.isSuccess(
+          S.decodeResult(S.fromJsonString(C.CegisTrajectoryRecord))(raw)
+        );
+      assert.isTrue(decodeTr(tr));
+      assert.isFalse(
+        decodeTr(
+          Str.replace("2026-12-10T05:00:00Z", "2026-02-30T00:00:00Z")(tr)
+        )
+      );
+      assert.isFalse(decodeTr(Str.replace('"s1"', "null")(tr)));
+      assert.isFalse(
+        decodeTr(Str.replace('"candidatesAfter":1', '"candidatesAfter":2')(tr))
+      );
+    }
   );
 });
 

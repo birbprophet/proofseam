@@ -38,13 +38,18 @@ const FAULTS: ReadonlyArray<readonly [string, (q: Q) => Q]> = [
   ["primary-layer", layer({ primary: "failed" })],
   ["vacuity-layer", layer({ vacuity: "missing" })],
   ["mutant-floor", layer({ mutantScore: null })],
-  ["mutant-floor", layer({ mutantFloor: 101 })],
+  ["mutant-floor", layer({ mutantScore: 0 })],
+  ["mutant-floor", (q) => layer({ mutantScore: q.layers.mutantFloor - 1 })(q)],
   [
     "independent-kernels",
-    (q) => ({ ...q, policy: { ...q.policy, minDistinctKernels: 9 } }),
+    (q) => ({ ...q, policy: { ...q.policy, minDistinctKernels: 3 } }),
   ],
   ["independent-kernels", kernels({}, 1)],
   ["independent-kernels", kernels({ kernelFamily: "f" })],
+  [
+    "unanimous-accept",
+    (q) => ({ ...q, attestations: Arr.drop(q.attestations, 1) }),
+  ],
   ["unanimous-accept", vote({ verdict: "timeout" })],
   ["unanimous-accept", vote({ verdict: "error" })],
   ["unanimous-accept", vote({ verdict: "reject" })],
@@ -54,8 +59,11 @@ const FAULTS: ReadonlyArray<readonly [string, (q: Q) => Q]> = [
   ["toolchain-pin", vote({ toolchain: "other" })],
 ];
 
-const { literals } = C.QuorumCheckerVerdict;
-const VOTES = Arr.flatMap(literals, (v) => [v, "accept" as const]);
+const ballots = Arr.reduce(
+  C.QuorumCheckerVerdict.literals,
+  [[]] as ReadonlyArray<ReadonlyArray<C.QuorumCheckerVerdict>>,
+  (sets, v) => Arr.flatMap(sets, (s) => [s, [...s, v]])
+);
 
 describe("KernelQuorum MBT oracle", () => {
   it.effect(
@@ -64,11 +72,10 @@ describe("KernelQuorum MBT oracle", () => {
       Effect.gen(function* () {
         const verdict = yield* checkTape({
           seed: 0x9001_beef,
-          runs: 120,
+          runs: 60,
           gen: (t) => {
             const tag = String(t.int(1, 500));
             const floor = t.int(50, 95);
-            const goodScore = t.int(floor, 100);
             const tc = `tc-${tag}`;
             const specHash = h(`spec-${tag}`);
             const kA = `kA-${tag}`;
@@ -78,7 +85,7 @@ describe("KernelQuorum MBT oracle", () => {
             const layers = {
               primary: "passed" as const,
               vacuity: "passed" as const,
-              mutantScore: goodScore,
+              mutantScore: floor,
               mutantFloor: floor,
             };
             const policy = {
@@ -108,37 +115,28 @@ describe("KernelQuorum MBT oracle", () => {
                 attestations: [attA, attB],
               } satisfies C.KernelQuorumInput,
               faults: Arr.filter(FAULTS, () => t.int(0, 5) === 0),
-              results: Arr.makeBy(t.int(1, 6), () => ({
-                kernelId: t.pick([kA, kB]) ?? kA,
-                verdict: t.pick(VOTES) ?? "accept",
-              })),
-              required: t.pick([[kA, kB], [kA], []]) ?? [],
+              above: t.int(floor + 1, 100),
             };
           },
-          prop: ({ base, faults, results, required }) =>
+          prop: ({ base, faults, above }) =>
             Effect.sync(() => {
-              const input = Arr.reduce(faults, base as Q, (q, [, f]) => f(q));
-              const v = C.evaluateKernelQuorum(input);
-              assert.sameMembers(
-                Arr.map(v.refusals, (r) => r.check),
-                Arr.dedupe(Arr.map(faults, ([check]) => check))
-              );
-              assert.strictEqual(v.accepted, faults.length === 0);
-              assert.strictEqual(v.verdict === "proven", faults.length === 0);
-              const ballots = Arr.map(required, (k) =>
-                Arr.filter(results, (r) => r.kernelId === k)
-              );
-              const cast = Arr.map(Arr.flatten(ballots), (r) => r.verdict);
-              const complete = !Arr.some(
-                [required, ...ballots],
-                (b) => b.length === 0
-              );
-              let want = "inconclusive";
-              if (cast.includes("reject"))
-                want = cast.includes("accept") ? "disagreement" : "rejected";
-              else if (complete && Arr.every(cast, (c) => c === "accept"))
-                want = "proven";
-              assert.strictEqual(C.evalQuorum(required, results), want);
+              const higher = layer({ mutantScore: above })(base);
+              for (const start of [base, higher])
+                for (const chosen of [
+                  [],
+                  ...Arr.map(FAULTS, (f) => [f]),
+                  faults,
+                ]) {
+                  const v = C.evaluateKernelQuorum(
+                    Arr.reduce(chosen, start, (q, [, f]) => f(q))
+                  );
+                  assert.sameMembers(
+                    Arr.map(v.refusals, (r) => r.check),
+                    Arr.dedupe(Arr.map(chosen, ([check]) => check))
+                  );
+                  assert.strictEqual(v.accepted, chosen.length === 0);
+                  assert.strictEqual(v.verdict === "proven", v.accepted);
+                }
               assert.isTrue(
                 C.decodeKernelQuorumInput(base)._tag === "Success" &&
                   C.decodeKernelQuorumInput({ ...base, extra: 1 })._tag ===
@@ -149,9 +147,14 @@ describe("KernelQuorum MBT oracle", () => {
                     refusals: [],
                   }) &&
                   !S.is(C.QuorumVerdict)({
-                    ...v,
+                    verdict: "rejected",
                     accepted: true,
-                    verdict: v.accepted ? "rejected" : "proven",
+                    refusals: [],
+                  }) &&
+                  !S.is(C.QuorumVerdict)({
+                    verdict: "proven",
+                    accepted: true,
+                    refusals: [{ check: "primary-layer", reason: "no" }],
                   })
               );
             }),
@@ -159,4 +162,30 @@ describe("KernelQuorum MBT oracle", () => {
         assert.strictEqual(verdict._tag, "Passed");
       })
   );
+
+  it("settles every possible election between two kernels", () => {
+    for (const [a, b] of Arr.cartesian(ballots, ballots)) {
+      const votes = [
+        ...Arr.map(a, (verdict) => ({ kernelId: "a", verdict })),
+        ...Arr.map(b, (verdict) => ({ kernelId: "b", verdict })),
+      ];
+      for (const [required, seen] of [
+        [[], []],
+        [["a"], [a]],
+        [
+          ["a", "b"],
+          [a, b],
+        ],
+      ] as const) {
+        const cast = new Set(Arr.flatten<ReadonlyArray<typeof a>>(seen));
+        const unanimous =
+          seen.length > 0 &&
+          Arr.every(seen, (s) => Arr.join(s, ",") === "accept");
+        let want = unanimous ? "proven" : "inconclusive";
+        if (cast.has("reject"))
+          want = cast.has("accept") ? "disagreement" : "rejected";
+        assert.strictEqual(C.evalQuorum(required, votes), want);
+      }
+    }
+  });
 });
