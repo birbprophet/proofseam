@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::env::{Declaration, EnvError, Environment, QuotKind, Safety};
-use crate::expr::{BinderInfo, ConstArgsId, Expr, ExprArena, ExprId, FVarId, LitId, Literal};
+use crate::expr::{BinderInfo, ConstArgsId, Expr, ExprArena, ExprId, FVarId, Literal};
 use crate::level::{LevelArena, LevelId, NameId, NameTable};
 use crate::policy::PolicyError;
 use crate::subst::{
@@ -386,7 +386,12 @@ impl<'a> TypeChecker<'a> {
                 }
                 self.mk_const_expr("Nat", &[])
             }
-            Expr::Lit(Literal::Str(id)) => self.infer_str(id, mode),
+            Expr::Lit(Literal::Str(id)) => {
+                self.infer_expanded("String", mode, |tc| tc.expand_str_lit(id))
+            }
+            Expr::Lit(Literal::Bytes(id)) => {
+                self.infer_expanded("ByteArray", mode, |tc| tc.expand_bytes_lit(id))
+            }
             Expr::Proj {
                 type_name,
                 idx,
@@ -396,15 +401,20 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
-    fn infer_str(&mut self, id: LitId, mode: Mode) -> Result<ExprId, KernelError> {
-        if !matches!(self.env.get("String"), Some(Declaration::Inductive { .. })) {
+    fn infer_expanded(
+        &mut self,
+        name: &str,
+        mode: Mode,
+        expand: impl FnOnce(&mut Self) -> Result<ExprId, KernelError>,
+    ) -> Result<ExprId, KernelError> {
+        if !matches!(self.env.get(name), Some(Declaration::Inductive { .. })) {
             return Err(KernelError::UnknownConst {
-                name: String::from("String"),
+                name: String::from(name),
             });
         }
-        let expected = self.mk_const_expr("String", &[])?;
+        let expected = self.mk_const_expr(name, &[])?;
         if mode == Mode::Check {
-            let expanded = self.expand_str_lit(id)?;
+            let expanded = expand(self)?;
             let actual = self.infer_type(expanded)?;
             if !self.is_def_eq(expected, actual)? {
                 return Err(KernelError::TypeMismatch { expected, actual });
@@ -646,14 +656,7 @@ impl<'a> TypeChecker<'a> {
         let Some(Declaration::Inductive { header, .. }) = self.decl(type_name) else {
             return Ok(());
         };
-        let mut sort = header.ty;
-        while let Some(Expr::Forall { body: next, .. } | Expr::MData { expr: next }) =
-            self.exprs.get(sort)
-        {
-            sort = next;
-        }
-        if matches!(self.exprs.get(sort), Some(Expr::Sort(level)) if self.levels.is_nonzero(level))
-        {
+        if self.result_is_nonzero(header.ty) {
             return Ok(());
         }
         let struct_ty = self.infer_only(struct_expr)?;
@@ -662,6 +665,15 @@ impl<'a> TypeChecker<'a> {
             self.projection_type(type_name, idx, struct_expr, struct_ty, true)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn result_is_nonzero(&self, mut sort: ExprId) -> bool {
+        while let Some(Expr::Forall { body: next, .. } | Expr::MData { expr: next }) =
+            self.exprs.get(sort)
+        {
+            sort = next;
+        }
+        matches!(self.exprs.get(sort), Some(Expr::Sort(level)) if self.levels.is_nonzero(level))
     }
 
     fn projection_type(
@@ -1140,6 +1152,19 @@ impl<'a> TypeChecker<'a> {
         self.exprs
             .const_expr(id, lvls)
             .ok_or(KernelError::ArenaExhausted)
+    }
+
+    pub(crate) fn mk_declared_const(
+        &mut self,
+        name: &str,
+        lvls: &[LevelId],
+    ) -> Result<ExprId, KernelError> {
+        if !self.env.contains(name) {
+            return Err(KernelError::UnknownConst {
+                name: String::from(name),
+            });
+        }
+        self.mk_const_expr(name, lvls)
     }
 
     fn check_standard_axiom(

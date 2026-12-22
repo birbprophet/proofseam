@@ -4,7 +4,7 @@
     "title": "Proofseam Public API",
     "version": "1.0.0",
     "summary": "Read-only recordings, search, and MCP discovery for Proofseam.",
-    "description": "Public read-only API serving recorded Lean 4 specification-drift examples produced by Proofseam CLI 1.0.0 and Lean 4.36.0, along with documentation search and status metadata. No authentication is required.",
+    "description": "Public read-only API serving recorded Lean 4 specification-drift examples produced by Proofseam CLI 1.0.4 and Lean 4.36.0, along with documentation search and status metadata. No authentication is required.",
     "license": {
       "name": "Apache-2.0",
       "url": "https://github.com/birbprophet/proofseam/blob/main/LICENSE"

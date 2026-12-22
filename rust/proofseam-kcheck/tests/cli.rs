@@ -377,9 +377,16 @@ fn reads_from_file_path() -> Result<(), String> {
     Ok(())
 }
 
+const SCALING: &str = include_str!("scaling.ndjson");
+const SHIFT_RIGHT: &str = include_str!("shift-right.ndjson");
 const FAMILIES: &str = include_str!("families.ndjson");
 const FLAGS_320: &str = include_str!("flags320.ndjson");
 const NESTED_320: &str = include_str!("nested320.ndjson");
+const IMPREDICATIVE_320: &str = include_str!("impredicative320.ndjson");
+const FORGED_IMPREDICATIVE_320: &str = include_str!("forged-impredicative320.ndjson");
+const CHOICES_320: &str = include_str!("choices320.ndjson");
+const FORGED_CHOICES_320: &str = include_str!("forged-choices320.ndjson");
+const PROP_ETA_320: &str = include_str!("prop-eta320.ndjson");
 const FORGED_NESTED_320: &str = include_str!("forged-nested320.ndjson");
 const FORGED_ERASED_NESTED_320: &str = include_str!("forged-erased-nested320.ndjson");
 const ANNOTATIONS: &str = include_str!("annotations.ndjson");
@@ -392,6 +399,10 @@ const FORGED_LEVELS: &str = include_str!("forged-levels.ndjson");
 const FORGED_LEVEL_NAMES: &str = include_str!("forged-level-names.ndjson");
 const FORGED_LEVEL_TYPES: &str = include_str!("forged-level-types.ndjson");
 const FORGED_LEVEL_PROJECTIONS: &str = include_str!("forged-level-projections.ndjson");
+const BYTES_320: &str = include_str!("bytes320.ndjson");
+const FORGED_BYTES_EXTRA_FIELD_320: &str = include_str!("forged-bytes-extra-field320.ndjson");
+const FORGED_BYTES_LATE_320: &str = include_str!("forged-bytes-late320.ndjson");
+const FORGED_BYTES_COLLAPSED_320: &str = include_str!("forged-bytes-collapsed320.ndjson");
 const STANDARD_AXIOMS: [&str; 7] = [
     "--strict-axioms",
     "--allow-axiom",
@@ -462,6 +473,26 @@ fn instantiates_shared_terms_by_their_own_universe_parameters() -> Result<(), St
     reject(FORGED_LEVEL_NAMES, "line 45: type mismatch")?;
     reject(FORGED_LEVEL_TYPES, "line 29: type mismatch")?;
     reject(FORGED_LEVEL_PROJECTIONS, "line 79: type mismatch")
+}
+
+#[test]
+fn byte_array_literals_equal_their_typed_constructor_form() -> Result<(), String> {
+    accept(BYTES_320)?;
+    let literal = r#""byteArrayVal":"01ff""#;
+    assert_eq!(BYTES_320.matches(literal).count(), 1);
+    reject(
+        &BYTES_320.replace(literal, r#""byteArrayVal":"01fe""#),
+        "type mismatch",
+    )?;
+    for malformed in [r#""01FF""#, r#""01f""#, r#""0x01""#, r#""01fg""#, "[1,255]"] {
+        reject(
+            &BYTES_320.replace(literal, &format!(r#""byteArrayVal":{malformed}"#)),
+            "expected lowercase hex bytes",
+        )?;
+    }
+    reject(FORGED_BYTES_EXTRA_FIELD_320, "type mismatch")?;
+    reject(FORGED_BYTES_LATE_320, "unknown constant: UInt8.ofNat")?;
+    reject(FORGED_BYTES_COLLAPSED_320, "type mismatch")
 }
 
 #[test]
@@ -1132,6 +1163,9 @@ fn noncanonical_operations_follow_their_declared_bodies() -> Result<(), String> 
         ("mul", "2", "3", "6"),
         ("div", "9", "3", "3"),
         ("mod", "5", "3", "2"),
+        ("shiftLeft", "3", "2", "12"),
+        ("shiftRight", "12", "2", "3"),
+        ("pow", "2", "3", "8"),
         ("beq", "0", "0", "true"),
         ("ble", "0", "1", "true"),
     ] {
@@ -1166,6 +1200,44 @@ fn noncanonical_operations_follow_their_declared_bodies() -> Result<(), String> 
         let incorrect = b.app3(eq, result, call, wrong);
         b.theorem("invalid", incorrect, proof);
         reject(&b.finish(), "type mismatch")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn certified_shift_and_power_evaluate_large_literals() -> Result<(), String> {
+    accept(SCALING)?;
+    for (value, wrong) in [
+        ("3541774862152233910272", "3541774862152233910273"),
+        ("717897987691852588770249", "717897987691852588770248"),
+    ] {
+        let from = format!(r#""natVal":"{value}""#);
+        assert_eq!(SCALING.matches(&from).count(), 1);
+        reject(
+            &SCALING.replace(&from, &format!(r#""natVal":"{wrong}""#)),
+            "type mismatch",
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn right_shift_by_a_huge_count_requires_certified_division() -> Result<(), String> {
+    accept(SHIFT_RIGHT)?;
+    for (from, to, reason) in [
+        (
+            r#""natVal":"0""#,
+            r#""natVal":"1""#,
+            "line 301: type mismatch",
+        ),
+        (
+            "div_rec_fuel_lemma",
+            "renamed_fuel_lemma",
+            "line 301: kernel recursion depth limit exceeded",
+        ),
+    ] {
+        assert_eq!(SHIFT_RIGHT.matches(from).count(), 1);
+        reject(&SHIFT_RIGHT.replace(from, to), reason)?;
     }
     Ok(())
 }
@@ -1533,15 +1605,24 @@ fn accepts_real_320_fixture_and_rejects_forged_inductive_flags() -> Result<(), S
     for (from, to) in [
         (r#""isRec":true"#, r#""isRec":false"#),
         (r#""isImpredicative":false"#, r#""isImpredicative":true"#),
-        (r#""isImpredicative":true"#, r#""isImpredicative":false"#),
         (r#""hasProjections":true"#, r#""hasProjections":false"#),
-        (r#""hasEta":true"#, r#""hasEta":false"#),
-        (r#""hasLargeElim":true"#, r#""hasLargeElim":false"#),
-        (r#""isK":true"#, r#""isK":false"#),
         (r#""isK":false,"isRec":true"#, r#""isK":true,"isRec":true"#),
     ] {
         reject(&FLAGS_320.replacen(from, to, 1), "incorrect")?;
     }
+    reject(
+        &FLAGS_320.replacen(r#""isImpredicative":true"#, r#""isImpredicative":false"#, 1),
+        "field universe exceeds inductive universe",
+    )?;
+    accept(&FLAGS_320.replacen(r#""hasEta":true"#, r#""hasEta":false"#, 1))?;
+    reject(
+        &FLAGS_320.replacen(r#""hasLargeElim":true"#, r#""hasLargeElim":false"#, 1),
+        "forbidden large elimination",
+    )?;
+    reject(
+        &FLAGS_320.replacen(r#""isK":true"#, r#""isK":false"#, 1),
+        "recursor metadata mismatch",
+    )?;
     reject(
         &FLAGS_320.replace(r#""k":true"#, r#""k":false"#),
         "recursor metadata",
@@ -1581,7 +1662,10 @@ fn accepts_real_320_fixture_and_rejects_forged_inductive_flags() -> Result<(), S
 #[test]
 fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity() -> Result<(), String> {
     accept(NESTED_320)?;
-    reject(FORGED_NESTED_320, "incorrect impredicativity flag")?;
+    reject(
+        FORGED_NESTED_320,
+        "field universe exceeds inductive universe",
+    )?;
     reject(
         &FORGED_NESTED_320.replace(
             r#""hasEta":false,"hasLargeElim":false,"hasProjections":true,"isImpredicative":false,"isK":false,"isRec":true"#,
@@ -1594,9 +1678,96 @@ fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity() -> Re
             r#""hasEta":false,"hasLargeElim":false,"hasProjections":false,"isImpredicative":true,"isK":false,"isRec":true"#,
             r#""hasEta":false,"hasLargeElim":false,"hasProjections":false,"isImpredicative":false,"isK":false,"isRec":true"#,
         ),
-        "incorrect impredicativity flag",
+        "field universe exceeds inductive universe",
     )?;
     reject(FORGED_ERASED_NESTED_320, "unexpected nested inductive")
+}
+
+#[test]
+fn accepts_declared_impredicativity_within_its_universe_bounds() -> Result<(), String> {
+    accept(IMPREDICATIVE_320)?;
+    reject(
+        FORGED_IMPREDICATIVE_320,
+        "field universe exceeds inductive universe",
+    )?;
+    reject(
+        &FLAGS_320.replace(
+            r#""hasEta":false,"hasLargeElim":true,"hasProjections":false,"isImpredicative":false"#,
+            r#""hasEta":false,"hasLargeElim":true,"hasProjections":false,"isImpredicative":true"#,
+        ),
+        "incorrect impredicativity flag",
+    )
+}
+
+#[test]
+fn expands_proofs_of_structures_with_eta_before_reducing_them() -> Result<(), String> {
+    let limited =
+        |stream: &str| run_cli(&["--strict-axioms", "--max-steps", "100000", "-"], stream);
+    let forged = PROP_ETA_320.rfind(r#"{"thm":"#).ok_or("missing theorem")?;
+    let output = limited(PROP_ETA_320.get(..forged).ok_or("bad offset")?)?;
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{message}");
+    reject(PROP_ETA_320, "line 414: type mismatch")?;
+    for (flag, reason) in [
+        ("hasEta", "incorrect eta flag"),
+        ("hasProjections", "incorrect projections flag"),
+        ("hasLargeElim", "incorrect large-elimination flag"),
+    ] {
+        let (denied, granted) = (format!(r#""{flag}":false"#), format!(r#""{flag}":true"#));
+        assert!(IMPREDICATIVE_320.contains(&denied));
+        reject(&IMPREDICATIVE_320.replacen(&denied, &granted, 1), reason)?;
+    }
+    let old = [
+        r#""hasEta":true,"hasLargeElim":true,"hasProjections":true,"isImpredicative":false,"isK":false,"#,
+        r#""hasEta":false,"hasLargeElim":true,"hasProjections":false,"isImpredicative":false,"isK":true,"#,
+    ]
+    .iter()
+    .fold(
+        PROP_ETA_320.replace(r#""version":"3.2.0""#, r#""version":"3.1.0""#),
+        |stream, flags| stream.replace(flags, r#""isReflexive":false,"#),
+    );
+    reject(&old, "line 162: type mismatch")
+}
+
+#[test]
+fn accepts_declared_flag_choices_and_honors_them() -> Result<(), String> {
+    accept(CHOICES_320)?;
+    reject(FORGED_CHOICES_320, "type mismatch")?;
+    for (from, to, reason) in [
+        (
+            r#""isK":false,"hasProjections":true,"hasEta":true,"hasLargeElim":true"#,
+            r#""isK":false,"hasProjections":true,"hasEta":false,"hasLargeElim":true"#,
+            "incorrect large-elimination flag",
+        ),
+        (
+            r#""isK":false,"hasProjections":false,"hasEta":false,"hasLargeElim":true"#,
+            r#""isK":false,"hasProjections":false,"hasEta":true,"hasLargeElim":true"#,
+            "incorrect eta flag",
+        ),
+        (
+            r#""isK":false,"hasProjections":false,"hasEta":false,"hasLargeElim":false"#,
+            r#""isK":false,"hasProjections":true,"hasEta":false,"hasLargeElim":false"#,
+            "incorrect projections flag",
+        ),
+    ] {
+        assert!(CHOICES_320.contains(from));
+        reject(&CHOICES_320.replacen(from, to, 1), reason)?;
+    }
+    let mut forged_k = String::from(CHOICES_320);
+    for (from, to) in [
+        (
+            r#""isK":false,"hasProjections":false,"hasEta":false,"hasLargeElim":false"#,
+            r#""isK":true,"hasProjections":false,"hasEta":false,"hasLargeElim":false"#,
+        ),
+        (
+            r#""numMinors":2,"k":false,"rules":[]"#,
+            r#""numMinors":2,"k":true,"rules":[]"#,
+        ),
+    ] {
+        assert_eq!(forged_k.matches(from).count(), 1);
+        forged_k = forged_k.replace(from, to);
+    }
+    reject(&forged_k, "incorrect K-like flag")
 }
 
 fn nested_applications(count: u32) -> String {

@@ -23,6 +23,13 @@ export const REPO_URL = "https://github.com/birbprophet/proofseam";
 export const MARK_PATH =
   "M0 13h5V8h5V3h5v5h-3v5H7v5H0zm32 0h-5V8h-5V3h-5v5h3v5h5v5h7zM6 22h9v4H6zm11 0h9v4h-9z";
 
+export const SHARE_IMAGE = {
+  width: 1200,
+  height: 630,
+  headline: ["It still compiles.", "It proves less."],
+  line: ["Catch silent spec drift", "in Lean 4, Rust and TypeScript."],
+} as const;
+
 export type SiteLink = readonly [href: string, label: string];
 
 const PRIMARY_LINKS: readonly SiteLink[] = [
@@ -298,13 +305,28 @@ const renderLinks = (links: readonly SiteLink[]): string =>
     ""
   );
 
+export const renderShareTags = (input: {
+  readonly title: string;
+  readonly description: string;
+  readonly url: string;
+  readonly imageVersion: string;
+}): string => {
+  const title = escapeHtml(input.title);
+  const description = escapeHtml(input.description);
+  const image = `${SITE_URL}/og.png?v=${input.imageVersion}`;
+  const { width, height, headline, line } = SHARE_IMAGE;
+  const alt = escapeHtml(Arr.join(["Proofseam.", ...headline, ...line], " "));
+  return `<meta property="og:type" content="website"><meta property="og:site_name" content="Proofseam"><meta property="og:title" content="${title}"><meta property="og:description" content="${description}"><meta property="og:url" content="${input.url}"><meta property="og:image" content="${image}"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="${width}"><meta property="og:image:height" content="${height}"><meta property="og:image:alt" content="${alt}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${title}"><meta name="twitter:description" content="${description}"><meta name="twitter:image" content="${image}"><meta name="twitter:image:alt" content="${alt}">`;
+};
+
 export const renderSubpageHtml = (input: {
   readonly page: SubpageDef;
   readonly buildSha: string;
   readonly style: string;
   readonly themeColor: string;
+  readonly imageVersion: string;
 }): string => {
-  const { page, buildSha, style, themeColor } = input;
+  const { page, buildSha, style, themeColor, imageVersion } = input;
   const canonical = `${SITE_URL}${page.path}`;
   const sectionHtml = Arr.join(
     Arr.map(page.sections, (section) => {
@@ -335,7 +357,7 @@ export const renderSubpageHtml = (input: {
     url: canonical,
     isPartOf: { "@type": "WebSite", name: "Proofseam", url: SITE_URL },
   });
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="x-build" content="${escapeHtml(buildSha)}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(page.title)}</title><meta name="description" content="${escapeHtml(page.description)}"><meta name="robots" content="index, follow"><meta name="theme-color" content="${themeColor}"><link rel="canonical" href="${canonical}"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="alternate" type="text/markdown" href="${canonical}" title="Markdown"><link rel="preload" href="/face2.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/face0.woff2" as="font" type="font/woff2" crossorigin><meta property="og:type" content="website"><meta property="og:site_name" content="Proofseam"><meta property="og:title" content="${escapeHtml(page.title)}"><meta property="og:description" content="${escapeHtml(page.description)}"><meta property="og:url" content="${canonical}"><meta property="og:image" content="${SITE_URL}/og.png"><meta property="og:image:alt" content="Proofseam: Compare Lean specifications"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${escapeHtml(page.title)}"><meta name="twitter:description" content="${escapeHtml(page.description)}"><meta name="twitter:image" content="${SITE_URL}/og.png"><script type="application/ld+json">${jsonLd}</script><style>${style}</style></head><body><div class="wrap"><header><nav class="top" aria-label="Primary"><a class="brand" href="/"><svg viewBox="0 0 32 30" fill="currentColor" aria-hidden="true"><path d="${MARK_PATH}"/></svg>Proofseam</a><div class="links">${renderLinks(PRIMARY_LINKS)}</div></nav></header><main><h1>${escapeHtml(page.heading)}</h1><p class="lead">${escapeHtml(page.lead)}</p>${sectionHtml}</main><footer><a href="/">← Interactive demo</a><nav aria-label="Footer" class="links">${renderLinks(FOOTER_LINKS)}</nav></footer></div></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="x-build" content="${escapeHtml(buildSha)}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(page.title)}</title><meta name="description" content="${escapeHtml(page.description)}"><meta name="robots" content="index, follow"><meta name="theme-color" content="${themeColor}"><link rel="canonical" href="${canonical}"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="alternate" type="text/markdown" href="${canonical}" title="Markdown"><link rel="preload" href="/face2.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/face0.woff2" as="font" type="font/woff2" crossorigin>${renderShareTags({ title: page.title, description: page.description, url: canonical, imageVersion })}<script type="application/ld+json">${jsonLd}</script><style>${style}</style></head><body><div class="wrap"><header><nav class="top" aria-label="Primary"><a class="brand" href="/"><svg viewBox="0 0 32 30" fill="currentColor" aria-hidden="true"><path d="${MARK_PATH}"/></svg>Proofseam</a><div class="links">${renderLinks(PRIMARY_LINKS)}</div></nav></header><main><h1>${escapeHtml(page.heading)}</h1><p class="lead">${escapeHtml(page.lead)}</p>${sectionHtml}</main><footer><a href="/">← Interactive demo</a><nav aria-label="Footer" class="links">${renderLinks(FOOTER_LINKS)}</nav></footer></div></body></html>`;
 };
 
 export const renderLlmsTxt = (): string =>

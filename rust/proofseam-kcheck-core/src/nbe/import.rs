@@ -162,6 +162,10 @@ impl Checker {
                 let text = exprs.get_str_lit(id).ok_or(Fail::Invalid)?;
                 Node::Str(self.core.heap.terms.string(text)?)
             }
+            Expr::Lit(Literal::Bytes(id)) => {
+                let text = exprs.get_str_lit(id).ok_or(Fail::Invalid)?;
+                Node::Bytes(self.core.heap.terms.string(text)?)
+            }
             Expr::Proj {
                 type_name,
                 idx,

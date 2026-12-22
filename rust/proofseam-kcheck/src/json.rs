@@ -2,6 +2,8 @@ use std::borrow::Cow;
 use std::fmt;
 
 const MAX_JSON_DEPTH: usize = 64;
+const ONES: u64 = 0x0101_0101_0101_0101;
+const HIGH_BITS: u64 = ONES << 7;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct JsonObject<'a>(Vec<(Cow<'a, str>, JsonValue<'a>)>);
@@ -43,7 +45,7 @@ pub struct JsonBuffers<'a> {
 impl<'a> JsonBuffers<'a> {
     pub fn recycle(&mut self, value: JsonValue<'a>) {
         if let JsonValue::Object(mut obj) = value {
-            for (_, field) in obj.0.drain(..) {
+            while let Some((_, field)) = obj.0.pop() {
                 if let JsonValue::Object(mut child) = field {
                     child.0.clear();
                     self.inner = child;
@@ -104,20 +106,18 @@ impl<'a> JsonValue<'a> {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct JsonError {
-    pub message: String,
+    pub message: &'static str,
 }
 
 impl JsonError {
-    fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-        }
+    const fn new(message: &'static str) -> Self {
+        Self { message }
     }
 }
 
 impl fmt::Display for JsonError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
+        f.write_str(self.message)
     }
 }
 
@@ -130,13 +130,35 @@ pub fn parse_json<'a>(
         pos: 0,
         buffers,
     };
-    parser.skip_ws();
+    if let Some(value) = parser.parse_app() {
+        return Ok(value);
+    }
+    parser.pos = 0;
     let value = parser.parse_value(0)?;
     parser.skip_ws();
     if parser.pos != parser.input.len() {
         return Err(JsonError::new("trailing characters after JSON value"));
     }
     Ok(value)
+}
+
+fn leading_bytes(marks: u64) -> usize {
+    usize::try_from(marks.trailing_zeros().wrapping_shr(3)).unwrap_or(0)
+}
+
+fn plain_bytes(word: u64) -> usize {
+    let quote = word ^ (ONES * 0x22);
+    let escape = word ^ (ONES * 0x5c);
+    let marks = (quote.wrapping_sub(ONES) & !quote)
+        | (escape.wrapping_sub(ONES) & !escape)
+        | (word.wrapping_sub(ONES * 0x20) & !word);
+    leading_bytes(marks & HIGH_BITS)
+}
+
+const fn eight_digits(ones: u64) -> u64 {
+    let pairs = ones.wrapping_mul(10).wrapping_add(ones >> 8) & 0x00ff_00ff_00ff_00ff;
+    let quads = pairs.wrapping_mul(100).wrapping_add(pairs >> 16) & 0x0000_ffff_0000_ffff;
+    quads.wrapping_mul(10_000).wrapping_add(quads >> 32) & 0xffff_ffff
 }
 
 struct Parser<'a, 'b> {
@@ -157,13 +179,109 @@ impl<'a> Parser<'a, '_> {
     }
 
     fn skip_ws(&mut self) {
-        while let Some(b) = self.peek() {
-            if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
-                self.pos = self.pos.saturating_add(1);
-            } else {
-                break;
+        while let Some(b' ' | b'\t' | b'\r' | b'\n') = self.peek() {
+            self.pos = self.pos.saturating_add(1);
+        }
+    }
+
+    fn next_token(&mut self) -> Option<u8> {
+        self.skip_ws();
+        self.next_byte()
+    }
+
+    fn word_at(&self, pos: usize) -> Option<u64> {
+        let bytes = self.input.as_bytes();
+        let rest = bytes.get(pos..)?;
+        if let Some(word) = rest.first_chunk() {
+            return Some(u64::from_le_bytes(*word));
+        }
+        let missing = 8_usize.wrapping_sub(rest.len()).wrapping_shl(3);
+        u64::from_le_bytes(*bytes.last_chunk()?).checked_shr(u32::try_from(missing).ok()?)
+    }
+
+    fn skip_plain(&mut self) {
+        while let Some(word) = self.word_at(self.pos) {
+            let plain = plain_bytes(word);
+            self.pos = self.pos.wrapping_add(plain);
+            if plain < 8 {
+                return;
             }
         }
+    }
+
+    fn parse_plain_key(&mut self) -> Option<&'a str> {
+        let quote = self.pos;
+        let start = quote.wrapping_add(1);
+        self.pos = start;
+        self.skip_plain();
+        let end = self.pos;
+        let bytes = self.input.as_bytes();
+        if bytes.get(quote) != Some(&b'"') || bytes.get(end..)?.first_chunk() != Some(b"\":") {
+            self.pos = quote;
+            return None;
+        }
+        self.pos = end.wrapping_add(2);
+        self.input.get(start..end)
+    }
+
+    fn parse_key(&mut self) -> Result<Cow<'a, str>, JsonError> {
+        self.skip_ws();
+        if self.peek() != Some(b'"') {
+            return Err(JsonError::new("expected string key in JSON object"));
+        }
+        let key = self.parse_string()?;
+        if self.next_token() != Some(b':') {
+            return Err(JsonError::new("expected ':' in JSON object"));
+        }
+        Ok(key)
+    }
+
+    fn parse_short_uint(&mut self) -> Option<u64> {
+        let digits = self.word_at(self.pos)? ^ (ONES * 0x30);
+        let marks = (digits.wrapping_add(ONES * 0x76) | digits) & HIGH_BITS;
+        let count = leading_bytes(marks);
+        if count == 0 || digits.trailing_zeros() >= 8 && count != 1 {
+            return None;
+        }
+        let mut end = self.pos.wrapping_add(count);
+        let unused = (marks.trailing_zeros() & !7).wrapping_neg();
+        let mut value = eight_digits(digits.wrapping_shl(unused));
+        if marks == 0 {
+            while let Some(b @ b'0'..=b'9') = self.input.as_bytes().get(end) {
+                value = value.checked_mul(10)?.checked_add(u64::from(b & 0xf))?;
+                end = end.wrapping_add(1);
+            }
+        }
+        if !matches!(self.input.as_bytes().get(end), Some(b',' | b'}' | b']')) {
+            return None;
+        }
+        self.pos = end;
+        Some(value)
+    }
+
+    fn parse_uint_after<const N: usize>(&mut self, prefix: &[u8; N]) -> Option<u64> {
+        let rest = self.input.as_bytes().get(self.pos..)?;
+        if rest.first_chunk() != Some(prefix) {
+            return None;
+        }
+        self.pos = self.pos.wrapping_add(N);
+        self.parse_short_uint()
+    }
+
+    fn parse_app(&mut self) -> Option<JsonValue<'a>> {
+        let arg = self.parse_uint_after(b"{\"app\":{\"arg\":")?;
+        let function = self.parse_uint_after(b",\"fn\":")?;
+        let id = self.parse_uint_after(b"},\"ie\":")?;
+        if self.input.as_bytes().get(self.pos..)? != b"}" {
+            return None;
+        }
+        let mut app = std::mem::take(&mut self.buffers.inner);
+        app.0.push((Cow::Borrowed("arg"), JsonValue::UInt(arg)));
+        app.0.push((Cow::Borrowed("fn"), JsonValue::UInt(function)));
+        let mut line = std::mem::take(&mut self.buffers.outer);
+        line.0.push((Cow::Borrowed("app"), JsonValue::Object(app)));
+        line.0.push((Cow::Borrowed("ie"), JsonValue::UInt(id)));
+        Some(JsonValue::Object(line))
     }
 
     fn expect_bytes(&mut self, expected: &[u8]) -> Result<(), JsonError> {
@@ -215,22 +333,24 @@ impl<'a> Parser<'a, '_> {
             return Ok(JsonValue::Object(map));
         }
         loop {
-            self.skip_ws();
-            if self.peek() != Some(b'"') {
-                return Err(JsonError::new("expected string key in JSON object"));
+            let key = match self.parse_plain_key() {
+                Some(key) => Cow::Borrowed(key),
+                None => self.parse_key()?,
+            };
+            let duplicate = map.len() < 8 && map.contains_key(&key);
+            let short = (depth <= MAX_JSON_DEPTH)
+                .then(|| self.parse_short_uint())
+                .flatten();
+            if let Some(n) = short {
+                map.0.push((key, JsonValue::UInt(n)));
+            } else {
+                let val = self.parse_value(depth)?;
+                map.0.push((key, val));
             }
-            let key = self.parse_string()?;
-            self.skip_ws();
-            if self.next_byte() != Some(b':') {
-                return Err(JsonError::new("expected ':' in JSON object"));
-            }
-            let val = self.parse_value(depth)?;
-            if map.len() < 8 && map.contains_key(&key) {
+            if duplicate {
                 return Err(JsonError::new("duplicate key in JSON object"));
             }
-            map.0.push((key, val));
-            self.skip_ws();
-            match self.next_byte() {
+            match self.next_token() {
                 Some(b',') => {}
                 Some(b'}') => return map.finish(),
                 _ => return Err(JsonError::new("expected ',' or '}' in JSON object")),
@@ -248,8 +368,7 @@ impl<'a> Parser<'a, '_> {
         }
         loop {
             items.push(self.parse_value(depth)?);
-            self.skip_ws();
-            match self.next_byte() {
+            match self.next_token() {
                 Some(b',') => {}
                 Some(b']') => return Ok(JsonValue::Array(items)),
                 _ => return Err(JsonError::new("expected ',' or ']' in JSON array")),
@@ -263,7 +382,11 @@ impl<'a> Parser<'a, '_> {
         }
         let mut start = self.pos;
         let mut out = String::new();
-        while let Some(b) = self.next_byte() {
+        loop {
+            self.skip_plain();
+            let Some(b) = self.next_byte() else {
+                return Err(JsonError::new("unterminated JSON string"));
+            };
             match b {
                 b'"' | b'\\' => {
                     let chunk = self
@@ -284,7 +407,6 @@ impl<'a> Parser<'a, '_> {
                 _ => {}
             }
         }
-        Err(JsonError::new("unterminated JSON string"))
     }
 
     fn parse_escape(&mut self, out: &mut String) -> Result<(), JsonError> {
@@ -403,3 +525,6 @@ impl<'a> Parser<'a, '_> {
             .map_or(Ok(JsonValue::OtherNumber), |n| Ok(JsonValue::UInt(n)))
     }
 }
+
+#[cfg(test)]
+mod model;

@@ -42,6 +42,7 @@ pub(super) enum Node {
     Let(TermId, TermId, TermId),
     Nat(u32),
     Str(u32),
+    Bytes(u32),
     Proj {
         name: NameId,
         idx: u32,
@@ -148,6 +149,7 @@ fn hash_node(node: Node) -> u32 {
         Node::Let(t, v, b) => (7, t.0, v.0, b.0),
         Node::Nat(i) => (8, i, 0, 0),
         Node::Str(i) => (9, i, 0, 0),
+        Node::Bytes(i) => (12, i, 0, 0),
         Node::Proj { name, idx, value } => (10, name.0, value.0, idx),
         Node::TypeOf(t) => (11, t.0, 0, 0),
     };
@@ -375,7 +377,7 @@ impl Terms {
                     depth: deeper(first.depth, second.depth),
                 }
             }
-            Node::Nat(_) | Node::Str(_) => leaf(0),
+            Node::Nat(_) | Node::Str(_) | Node::Bytes(_) => leaf(0),
             Node::Proj { value, .. } => Term {
                 node,
                 ..*self.get(value)
@@ -497,7 +499,12 @@ const fn needs_scratch(node: Node) -> bool {
         Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => (a.0 | b.0) & SCRATCH != 0,
         Node::Let(a, b, c) => (a.0 | b.0 | c.0) & SCRATCH != 0,
         Node::Proj { value, .. } => !value.is_base(),
-        Node::BVar(_) | Node::Sort(_) | Node::Const { .. } | Node::Nat(_) | Node::Str(_) => false,
+        Node::BVar(_)
+        | Node::Sort(_)
+        | Node::Const { .. }
+        | Node::Nat(_)
+        | Node::Str(_)
+        | Node::Bytes(_) => false,
     }
 }
 

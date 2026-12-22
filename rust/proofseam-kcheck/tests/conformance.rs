@@ -686,6 +686,40 @@ impl Generator {
         Ok(())
     }
 
+    fn scaling(&mut self, k: &mut Kernel) -> Result<()> {
+        let limbs = (0..self.next() & 3)
+            .map(|_| u64::from(self.next()) << 32 | u64::from(self.next()))
+            .collect();
+        let a = Nat::from_limbs(limbs);
+        let count = u64::from(self.next() & 255);
+        let mut power = Nat::ONE;
+        for _ in 0..count {
+            power = power.add(&power);
+        }
+        let exponent = count & 7;
+        let mut raised = Nat::ONE;
+        for _ in 0..exponent {
+            raised = raised.mul(&a);
+        }
+        for (name, right, expected) in [
+            ("Nat.shiftLeft", count, a.mul(&power)),
+            ("Nat.shiftRight", count, a.div_rem(&power).0),
+            ("Nat.pow", exponent, raised),
+        ] {
+            let head = k.constant(name, &[])?;
+            let mut literal = |n| k.exprs.nat_lit(n).ok_or(ArenaExhausted);
+            let wrong = literal(expected.succ())?;
+            let expected = literal(expected)?;
+            let args = [literal(a.clone())?, literal(Nat::from_u64(right))?];
+            let call = k.apps(head, args)?;
+            for (value, verdict) in [(expected, true), (wrong, false)] {
+                let mut tc = TypeChecker::new(&k.env, &mut k.names, &mut k.levels, &mut k.exprs);
+                assert_eq!(tc.is_def_eq(call, value)?, verdict, "{name} {a:?} {right}");
+            }
+        }
+        Ok(())
+    }
+
     fn monotonicity(&mut self) {
         let base = match self.next() & 3 {
             0 => AxiomPolicy::strict(),
@@ -708,7 +742,10 @@ impl Generator {
 #[test]
 fn seeded_invariants() -> Result<()> {
     let mut generator = Generator(0x614b_4348);
+    let mut k = Kernel::default();
+    k.add_nat()?;
     for _ in 0..1024 {
+        generator.scaling(&mut k)?;
         generator.equivalence()?;
         generator.round_trip()?;
         generator.monotonicity();

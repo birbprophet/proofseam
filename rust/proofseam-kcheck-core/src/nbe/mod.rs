@@ -288,6 +288,11 @@ known! {
     Land = 46 "Nat.land",
     Lor = 47 "Nat.lor",
     Xor = 48 "Nat.xor",
+    Bytes = 49 "ByteArray",
+    BytesMk = 50 "ByteArray.mk",
+    ArrayMk = 51 "Array.mk",
+    Byte = 52 "UInt8",
+    ByteOf = 53 "UInt8.ofNat",
 }
 
 pub struct Core {

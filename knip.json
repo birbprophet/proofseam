@@ -10,7 +10,6 @@
       "project": ["src/**/*.ts!", "test/**/*.ts"]
     },
     "packages/core": {
-      "ignoreBinaries": ["perf"],
       "entry": [
         "scripts/smoke-kernel-quorum.ts",
         "src/verifier/zygote-pool.ts"
@@ -30,7 +29,13 @@
       ]
     },
     "apps/web": {
-      "entry": ["src/client.ts!", "src/site.css!", "worker/index.ts!"],
+      "ignoreBinaries": ["convert", "google-chrome"],
+      "entry": [
+        "src/client.ts!",
+        "src/site.css!",
+        "worker/index.ts!",
+        "scripts/deploy-preflight.ts"
+      ],
       "project": [
         "src/**/*.{ts,css}",
         "scripts/**/*.ts",

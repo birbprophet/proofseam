@@ -56,9 +56,12 @@ impl Core {
                     continue;
                 }
                 Node::Lam(..) => !applied,
-                Node::Sort(_) | Node::Pi(..) | Node::Nat(_) | Node::Str(_) | Node::FVar { .. } => {
-                    true
-                }
+                Node::Sort(_)
+                | Node::Pi(..)
+                | Node::Nat(_)
+                | Node::Str(_)
+                | Node::Bytes(_)
+                | Node::FVar { .. } => true,
                 Node::BVar(idx) => self.heap.lookup(at.env, idx)?.as_local().is_some(),
                 Node::Const { name, .. } => match self.constant(name).map(|c| c.kind) {
                     Some(Kind::Definition { .. } | Kind::Theorem { .. }) => mode != Mode::Full,
@@ -151,7 +154,9 @@ impl Core {
                     head = next;
                     origin = None;
                 }
-                Node::Sort(_) | Node::Pi(..) | Node::Nat(_) | Node::Str(_) => break,
+                Node::Sort(_) | Node::Pi(..) | Node::Nat(_) | Node::Str(_) | Node::Bytes(_) => {
+                    break;
+                }
             }
         }
         match origin {
@@ -365,7 +370,7 @@ impl Core {
     }
 
     pub(super) fn field(&mut self, name: NameId, subject: Clos, idx: u32) -> Res<Option<Clos>> {
-        let subject = self.expose_text(subject)?;
+        let subject = self.expose_literal(subject)?;
         let base = self.stack.len();
         let head = self.spine(subject)?;
         let end = self.stack.len();
@@ -501,7 +506,7 @@ impl Core {
     }
 
     fn major_fields(&mut self, value: Clos, at: u32) -> Res<Option<super::Rule>> {
-        let value = self.expose_text(value)?;
+        let value = self.expose_literal(value)?;
         let start = self.stack.len();
         if value.as_local().is_none()
             && let Node::Nat(id) = self.node(value.term)

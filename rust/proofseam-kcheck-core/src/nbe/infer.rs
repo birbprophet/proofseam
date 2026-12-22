@@ -103,7 +103,8 @@ impl Core {
                 let ty = self.infer(subject, false)?;
                 self.infer(ty, false)
             }
-            Node::Str(_) => self.infer_text(at, check),
+            Node::Str(_) => self.infer_literal(at, Word::Str, check),
+            Node::Bytes(_) => self.infer_literal(at, Word::Bytes, check),
             _ => Err(Fail::Invalid),
         }
     }

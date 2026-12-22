@@ -127,7 +127,9 @@ impl Core {
                     a = left;
                     b = right;
                 }
-                (Node::Nat(left), Node::Nat(right)) | (Node::Str(left), Node::Str(right)) => {
+                (Node::Nat(left), Node::Nat(right))
+                | (Node::Str(left), Node::Str(right))
+                | (Node::Bytes(left), Node::Bytes(right)) => {
                     return Ok(left == right);
                 }
                 _ => return Ok(false),
@@ -175,9 +177,9 @@ impl Core {
                 let right = self.level_at(right, b.env)?;
                 self.levels_equal(left, right).map(Some)
             }
-            (Node::Nat(left), Node::Nat(right)) | (Node::Str(left), Node::Str(right)) => {
-                Ok(Some(left == right))
-            }
+            (Node::Nat(left), Node::Nat(right))
+            | (Node::Str(left), Node::Str(right))
+            | (Node::Bytes(left), Node::Bytes(right)) => Ok(Some(left == right)),
             (Node::Sort(_), Node::Pi(..)) | (Node::Pi(..), Node::Sort(_)) => Ok(Some(false)),
             (Node::Pi(..), Node::Pi(..)) | (Node::Lam(..), Node::Lam(..)) => {
                 self.binders(a, b).map(Some)
@@ -230,7 +232,7 @@ impl Core {
                 look.kind = constant.kind;
                 look.proof = constant.proof;
             }
-            Node::Sort(_) | Node::Pi(..) | Node::Nat(_) | Node::Str(_) => {
+            Node::Sort(_) | Node::Pi(..) | Node::Nat(_) | Node::Str(_) | Node::Bytes(_) => {
                 look.proof = Proof::Never;
             }
             _ => {}
@@ -572,10 +574,11 @@ impl Core {
         if literal.as_local().is_some() || !self.is(look.name, Word::OfList) {
             return Ok(false);
         }
-        let Node::Str(id) = self.node(literal.term) else {
+        let node = self.node(literal.term);
+        if !matches!(node, Node::Str(_)) {
             return Ok(false);
-        };
-        let text = self.text_clos(id)?;
+        }
+        let text = self.literal_form(node)?;
         self.spines(text, other, look.name)
     }
 

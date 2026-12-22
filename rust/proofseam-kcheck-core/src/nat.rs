@@ -280,6 +280,7 @@ impl Nat {
         out.push(carry);
         Self::from_limbs(out)
     }
+
     #[must_use]
     pub fn bitwise(&self, other: &Self, op: impl Fn(u64, u64) -> u64) -> Self {
         let (a, b) = (self.as_limbs(), other.as_limbs());

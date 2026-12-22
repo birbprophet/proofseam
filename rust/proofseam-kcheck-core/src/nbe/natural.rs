@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 
 use super::heap::Clos;
-use super::term::Node;
+use super::term::{Node, TermId};
 use super::{Core, Fail, Kind, Mode, Native, Res, Word};
 use crate::limits::MAX_NAT_BITS;
 use crate::nat::Nat;
@@ -98,22 +98,18 @@ impl Core {
                 let value = self.gcd(a, b)?;
                 return self.nat_clos(value).map(Some);
             }
-            Native::Land => return self.nat_clos(a.bitwise(&b, |x, y| x & y)).map(Some),
-            Native::Lor => return self.nat_clos(a.bitwise(&b, |x, y| x | y)).map(Some),
-            Native::Xor => return self.nat_clos(a.bitwise(&b, |x, y| x ^ y)).map(Some),
+            Native::Land | Native::Lor | Native::Xor => {
+                self.spend_native(native, &a, &b)?;
+                let op = match native {
+                    Native::Land => |x, y| x & y,
+                    Native::Lor => |x, y| x | y,
+                    _ => |x: u64, y: u64| x ^ y,
+                };
+                return self.nat_clos(a.bitwise(&b, op)).map(Some);
+            }
             _ => {}
         }
-        let scale = if matches!(native, Native::Div | Native::Mod) {
-            8
-        } else {
-            1
-        };
-        let cost = a
-            .as_limbs()
-            .len()
-            .saturating_mul(b.as_limbs().len())
-            .saturating_mul(scale);
-        self.spend(u64::try_from(cost).unwrap_or(u64::MAX))?;
+        self.spend_native(native, &a, &b)?;
         let value = match native {
             Native::Add => a.add(&b),
             Native::Sub => a.sub(&b),
@@ -175,6 +171,16 @@ impl Core {
         Ok(Some(value))
     }
 
+    fn spend_native(&mut self, native: Native, a: &Nat, b: &Nat) -> Res<()> {
+        let (left, right) = (a.as_limbs().len(), b.as_limbs().len());
+        let cost = match native {
+            Native::Mul => left.saturating_mul(right),
+            Native::Div | Native::Mod => left.saturating_mul(right).saturating_mul(8),
+            _ => left.saturating_add(right),
+        };
+        self.spend(u64::try_from(cost).unwrap_or(u64::MAX))
+    }
+
     fn spend_nat(&mut self, a: &Nat, b: &Nat) -> Res<()> {
         let cost = a.as_limbs().len().saturating_mul(b.as_limbs().len());
         self.spend(u64::try_from(cost).unwrap_or(u64::MAX))
@@ -232,67 +238,92 @@ impl Core {
         })
     }
 
-    pub(super) fn text_clos(&mut self, id: u32) -> Res<Clos> {
-        let codes: Vec<u32> = self
-            .heap
-            .terms
-            .text(id)
-            .ok_or(Fail::Invalid)?
-            .chars()
-            .map(u32::from)
-            .collect();
-        for word in [Word::Char, Word::OfNat, Word::Nil, Word::Cons, Word::OfList] {
-            self.require_declared(word)?;
-        }
+    pub(super) fn literal_form(&mut self, node: Node) -> Res<Clos> {
+        let (codes, element, wrap) = match node {
+            Node::Str(id) => {
+                let text = self.heap.terms.text(id).ok_or(Fail::Invalid)?;
+                (
+                    text.chars().map(u32::from).collect(),
+                    Word::Char,
+                    Word::OfNat,
+                )
+            }
+            Node::Bytes(id) => {
+                let text = self.heap.terms.text(id).ok_or(Fail::Invalid)?;
+                (
+                    decode_bytes(text).ok_or(Fail::Invalid)?,
+                    Word::Byte,
+                    Word::ByteOf,
+                )
+            }
+            _ => return Err(Fail::Invalid),
+        };
+        self.spend(u64::try_from(codes.len()).unwrap_or(u64::MAX))?;
         let zero = self.heap.terms.level_list(&[self.levels.zero()])?;
-        let char_ty = self.named(Word::Char)?.term;
-        let of_nat = self.named(Word::OfNat)?.term;
-        let nil = self.make(Node::Const {
-            name: self.word(Word::Nil),
-            levels: zero,
-        })?;
-        let cons = self.make(Node::Const {
-            name: self.word(Word::Cons),
-            levels: zero,
-        })?;
-        let cons = self.make(Node::App(cons, char_ty))?;
-        let mut list = self.make(Node::App(nil, char_ty))?;
+        let element = self.declared_const(element, 0)?;
+        let wrap = self.declared_const(wrap, 0)?;
+        let nil = self.declared_const(Word::Nil, zero)?;
+        let cons = self.declared_const(Word::Cons, zero)?;
+        let cons = self.make(Node::App(cons, element))?;
+        let mut list = self.make(Node::App(nil, element))?;
         for code in codes.into_iter().rev() {
             let code = self.nat_clos(Nat::from_u64(u64::from(code)))?.term;
-            let char = self.make(Node::App(of_nat, code))?;
-            let head = self.make(Node::App(cons, char))?;
+            let item = self.make(Node::App(wrap, code))?;
+            let head = self.make(Node::App(cons, item))?;
             list = self.make(Node::App(head, list))?;
         }
-        let of_list = self.named(Word::OfList)?.term;
-        Ok(Clos::closed(self.make(Node::App(of_list, list))?))
+        let outer = if matches!(node, Node::Str(_)) {
+            self.declared_const(Word::OfList, 0)?
+        } else {
+            let array = self.declared_const(Word::ArrayMk, zero)?;
+            let array = self.make(Node::App(array, element))?;
+            list = self.make(Node::App(array, list))?;
+            self.declared_const(Word::BytesMk, 0)?
+        };
+        Ok(Clos::closed(self.make(Node::App(outer, list))?))
     }
 
-    pub(super) fn expose_text(&mut self, at: Clos) -> Res<Clos> {
-        if at.as_local().is_none()
-            && let Node::Str(id) = self.node(at.term)
-        {
-            let text = self.text_clos(id)?;
-            return self.whnf(text, Mode::Full);
+    fn declared_const(&mut self, word: Word, levels: u32) -> Res<TermId> {
+        let name = self.require_declared(word)?;
+        self.make(Node::Const { name, levels })
+    }
+
+    pub(super) fn expose_literal(&mut self, at: Clos) -> Res<Clos> {
+        if at.as_local().is_none() {
+            let node = self.node(at.term);
+            if matches!(node, Node::Str(_) | Node::Bytes(_)) {
+                let form = self.literal_form(node)?;
+                return self.whnf(form, Mode::Full);
+            }
         }
         Ok(at)
     }
 
-    pub(super) fn infer_text(&mut self, at: Clos, check: bool) -> Res<Clos> {
-        let expected = self.named(Word::Str)?;
+    pub(super) fn infer_literal(&mut self, at: Clos, word: Word, check: bool) -> Res<Clos> {
+        let expected = Clos::closed(self.declared_const(word, 0)?);
         if check {
-            let Node::Str(id) = self.node(at.term) else {
-                return Err(Fail::Invalid);
-            };
-            let name = self.require_declared(Word::Str)?;
+            let name = self.word(word);
             if self.inductive(name).is_none() {
                 return Err(Fail::Unknown(name));
             }
-            let text = self.text_clos(id)?;
-            let actual = self.infer(text, true)?;
+            let form = self.literal_form(self.node(at.term))?;
+            let actual = self.infer(form, true)?;
             if !self.conv(actual, expected)? {
                 return Err(Fail::Mismatch(at.term));
             }
         }
         Ok(expected)
     }
+}
+
+fn decode_bytes(text: &str) -> Option<Vec<u32>> {
+    text.as_bytes()
+        .chunks(2)
+        .map(|pair| {
+            pair.iter().try_fold(0_u32, |value, &digit| {
+                let digit = char::from(digit).to_digit(16)?;
+                value.checked_mul(16)?.checked_add(digit)
+            })
+        })
+        .collect()
 }

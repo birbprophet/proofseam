@@ -137,7 +137,9 @@ impl Core {
                 self.quote_at(value, env, depth)?,
                 self.quote_at(body, env, next)?,
             ),
-            Node::BVar(_) | Node::FVar { .. } | Node::Nat(_) | Node::Str(_) => return Ok(term),
+            Node::BVar(_) | Node::FVar { .. } | Node::Nat(_) | Node::Str(_) | Node::Bytes(_) => {
+                return Ok(term);
+            }
         };
         self.make(node)
     }
