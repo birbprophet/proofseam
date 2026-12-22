@@ -5,6 +5,7 @@ import * as Str from "effect/String";
 import { HtmlHydrate } from "effect/ui/html";
 
 import promptText from "./agent.txt?raw";
+import { bindArrowKeys, bindCopy } from "./controls.ts";
 import { LabView, groups, labels } from "./lab.ts";
 import { bindDisclosureMotion, bindRowFeedback, nudge } from "./motion.ts";
 import records from "./records.json" with { type: "json" };
@@ -802,37 +803,12 @@ $("#download").onclick = () => {
     )
   );
 };
-let copyVersion = 0;
-$("#copy").onclick = () => {
-  Effect.runFork(
-    Effect.tryPromise(() => navigator.clipboard.writeText(promptText)).pipe(
-      Effect.match({
-        onSuccess: () => {
-          const copyBtn = $("#copy");
-          copyBtn.classList.add("copied");
-          $("#copy span").textContent = "Prompt copied";
-          const version = ++copyVersion;
-          Effect.runFork(
-            Effect.delay(
-              Effect.sync(() => {
-                if (version === copyVersion) {
-                  copyBtn.classList.remove("copied");
-                  $("#copy span").textContent = "Copy agent prompt";
-                }
-              }),
-              1900
-            )
-          );
-        },
-        onFailure: () => {
-          $<HTMLTextAreaElement>("textarea").value = promptText;
-          $<HTMLDialogElement>("dialog").showModal();
-          $<HTMLTextAreaElement>("textarea").select();
-        },
-      })
-    )
-  );
-};
+bindCopy({
+  button: $("#copy"),
+  status: $("#copy-status"),
+  text: promptText,
+  dialog: $<HTMLDialogElement>("dialog"),
+});
 const river = $<HTMLCanvasElement>("#river"),
   rg = required(river.getContext("2d")),
   lake = $<HTMLCanvasElement>("#echo"),
@@ -984,14 +960,7 @@ Effect.runFork(
         attributes: true,
         attributeFilter: ["data-key"],
       });
-      $("#chapters").onkeydown = (e) => {
-        if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
-          e.preventDefault();
-          let i = (chapter + (e.key === "ArrowRight" ? 1 : 2)) % 3;
-          all("#chapters button")[i].click();
-          all("#chapters button")[i].focus();
-        }
-      };
+      bindArrowKeys($("#chapters"));
       return yield* Effect.never;
     })
   )

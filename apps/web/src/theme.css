@@ -1,4 +1,9 @@
 @custom-variant hover (&:hover);
+@custom-variant touch {
+  @media (pointer: coarse), (max-width: 600px) {
+    @slot;
+  }
+}
 
 @font-face {
   font-family: Space;
@@ -80,6 +85,8 @@
   --spacing-term: 15.4em;
   --spacing-term-sm: 18.5em;
   --spacing-nest: 8px;
+  --spacing-hit: 44px;
+  --spacing-target: max(100%, var(--spacing-hit));
   --spacing-seam: calc(var(--text-display) * 0.3);
 
   --container-rail: 70rem;
