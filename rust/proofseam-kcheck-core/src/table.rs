@@ -2,7 +2,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::borrow::Borrow;
 
-const EMPTY_SLOT: u32 = u32::MAX;
+const EMPTY_SLOT: u64 = u64::MAX;
+const MAX_ID: u32 = u32::MAX - 1;
 const INITIAL_CAPACITY: usize = 16;
 
 #[derive(Clone, Debug)]
@@ -49,12 +50,30 @@ impl HashMixer {
 
 #[derive(Clone, Debug, Default)]
 pub struct InternTable {
-    slots: Vec<u32>,
+    slots: Vec<u64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Slot {
+    at: usize,
+    tag: u64,
 }
 
 pub enum Entry {
     Occupied(u32),
-    Vacant(usize),
+    Vacant(Slot),
+}
+
+const fn tag_of(hash: u64) -> u64 {
+    hash.wrapping_shr(32).wrapping_shl(32)
+}
+
+fn id_of(slot: u64) -> u32 {
+    u32::try_from(slot & u64::from(u32::MAX)).unwrap_or(u32::MAX)
+}
+
+fn home(tag: u64, mask: usize) -> usize {
+    hash_to_slot(tag.wrapping_shr(32), mask)
 }
 
 impl InternTable {
@@ -80,9 +99,10 @@ impl InternTable {
         while items.len() > len {
             let item = items.pop()?;
             let id = u32::try_from(items.len()).ok()?;
+            let tag = tag_of(hash_of(item.borrow()));
             let mask = self.slots.len().checked_sub(1)?;
-            let mut idx = hash_to_slot(hash_of(item.borrow()), mask);
-            while *self.slots.get(idx)? != id {
+            let mut idx = home(tag, mask);
+            while *self.slots.get(idx)? != tag | u64::from(id) {
                 if *self.slots.get(idx)? == EMPTY_SLOT {
                     return None;
                 }
@@ -93,38 +113,40 @@ impl InternTable {
         Some(())
     }
 
-    fn probe(slots: &[u32], hash: u64, matches: impl Fn(u32) -> bool) -> Option<Entry> {
+    #[inline]
+    fn probe(slots: &[u64], tag: u64, matches: impl Fn(u32) -> bool) -> Option<Entry> {
         let mask = slots.len().checked_sub(1)?;
-        let mut idx = hash_to_slot(hash, mask);
+        let mut at = home(tag, mask);
         for _ in 0..slots.len() {
-            let &id = slots.get(idx)?;
-            if id == EMPTY_SLOT {
-                return Some(Entry::Vacant(idx));
+            let &slot = slots.get(at)?;
+            if slot == EMPTY_SLOT {
+                return Some(Entry::Vacant(Slot { at, tag }));
             }
-            if matches(id) {
-                return Some(Entry::Occupied(id));
+            if tag_of(slot) == tag && matches(id_of(slot)) {
+                return Some(Entry::Occupied(id_of(slot)));
             }
-            idx = idx.wrapping_add(1) & mask;
+            at = at.wrapping_add(1) & mask;
         }
         None
     }
 
     pub(crate) fn find(&self, hash: u64, matches: impl Fn(u32) -> bool) -> Option<u32> {
-        match Self::probe(&self.slots, hash, matches)? {
+        match Self::probe(&self.slots, tag_of(hash), matches)? {
             Entry::Occupied(id) => Some(id),
             Entry::Vacant(_) => None,
         }
     }
 
+    #[inline]
     pub(crate) fn entry<T: Borrow<Q>, Q: Eq + ?Sized>(
         &mut self,
         items: &[T],
         key: &Q,
         hash_of: impl Fn(&Q) -> u64,
     ) -> Option<Entry> {
-        let hash = hash_of(key);
+        let tag = tag_of(hash_of(key));
         if !self.slots.is_empty() {
-            let entry = Self::probe(&self.slots, hash, |id| {
+            let entry = Self::probe(&self.slots, tag, |id| {
                 usize::try_from(id)
                     .ok()
                     .and_then(|i| items.get(i))
@@ -135,32 +157,43 @@ impl InternTable {
                 return Some(entry);
             }
         }
-        let size = self.slots.len().checked_mul(2)?.max(INITIAL_CAPACITY);
-        self.slots.clear();
-        self.slots.resize(size, EMPTY_SLOT);
-        for (i, item) in items.iter().enumerate() {
-            let Entry::Vacant(slot) = Self::probe(&self.slots, hash_of(item.borrow()), |_| false)?
-            else {
-                return None;
-            };
-            *self.slots.get_mut(slot)? = u32::try_from(i).ok()?;
-        }
-        Self::probe(&self.slots, hash, |_| false)
+        self.grow()?;
+        Self::probe(&self.slots, tag, |_| false)
     }
 
-    pub(crate) fn insert<T>(&mut self, slot: usize, items: &mut Vec<T>, value: T) -> Option<u32> {
+    fn grow(&mut self) -> Option<()> {
+        let size = self.slots.len().checked_mul(2)?.max(INITIAL_CAPACITY);
+        let old = core::mem::replace(&mut self.slots, vec![EMPTY_SLOT; size]);
+        let mut ordered = vec![EMPTY_SLOT; old.len().wrapping_shr(1)];
+        for slot in old {
+            if slot != EMPTY_SLOT {
+                *ordered.get_mut(usize::try_from(id_of(slot)).ok()?)? = slot;
+            }
+        }
+        for slot in ordered {
+            if slot != EMPTY_SLOT {
+                let Entry::Vacant(free) = Self::probe(&self.slots, tag_of(slot), |_| false)? else {
+                    return None;
+                };
+                *self.slots.get_mut(free.at)? = slot;
+            }
+        }
+        Some(())
+    }
+
+    pub(crate) fn insert<T>(&mut self, slot: Slot, items: &mut Vec<T>, value: T) -> Option<u32> {
         let id = u32::try_from(items.len()).ok()?;
         self.occupy(slot, id)?;
         items.push(value);
         Some(id)
     }
 
-    pub(crate) fn occupy(&mut self, slot: usize, id: u32) -> Option<()> {
-        let dest = self.slots.get_mut(slot)?;
-        if id == EMPTY_SLOT || *dest != EMPTY_SLOT {
+    pub(crate) fn occupy(&mut self, slot: Slot, id: u32) -> Option<()> {
+        let dest = self.slots.get_mut(slot.at)?;
+        if id > MAX_ID || *dest != EMPTY_SLOT {
             return None;
         }
-        *dest = id;
+        *dest = slot.tag | u64::from(id);
         Some(())
     }
 }
@@ -262,7 +295,7 @@ mod tests {
     use alloc::collections::BTreeMap;
     use alloc::vec::Vec;
 
-    use super::{Cache, Entry, InternTable};
+    use super::{Cache, Entry, HashMixer, InternTable};
 
     #[test]
     fn colliding_ids_survive_wraparound_growth_and_reset() -> Result<(), &'static str> {
@@ -289,8 +322,19 @@ mod tests {
     }
     #[test]
     fn rollback_restores_the_sequential_table_across_growth() -> Result<(), &'static str> {
-        for hash in [|_: &u32| 7_u64, |key: &u32| u64::from(*key)] {
-            for keep in [0_usize, 5, 40] {
+        let spread = |key: &u32| {
+            let mut mixer = HashMixer::new(0);
+            mixer.mix_u32(*key);
+            mixer.finish()
+        };
+        let wrapping = |key: &u32| u64::MAX.wrapping_sub(u64::from(key % 3).wrapping_shl(32));
+        for hash in [
+            |_: &u32| 7_u64,
+            |key: &u32| u64::from(*key),
+            spread,
+            wrapping,
+        ] {
+            for keep in [0_usize, 5, 40, 129, 190] {
                 let mut items = Vec::new();
                 let mut table = InternTable::new();
                 for key in 0..200_u32 {
