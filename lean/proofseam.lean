@@ -11,6 +11,7 @@ import proofseam.kcheck.level
 import proofseam.kcheck.policy
 import proofseam.kcheck.subst
 import proofseam.kcheck.whnf
+import proofseam.kcheck.whnfconformance
 import proofseam.merkle
 import proofseam.quorum
 import proofseam.quorumkcheck
