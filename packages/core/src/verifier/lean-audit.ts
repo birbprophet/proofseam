@@ -673,6 +673,7 @@ export const inspectStatements = ({
         [
           compileCachedLeanBin({
             cache: sharedDrv,
+            sandboxBin: sb[1],
             s: spawner,
             fs,
             lean,
@@ -684,6 +685,7 @@ export const inspectStatements = ({
           }),
           compileCachedLeanBin({
             cache: sharedDrv,
+            sandboxBin: sb[1],
             s: spawner,
             fs,
             lean,
@@ -846,6 +848,7 @@ export const auditOlean = ({
     });
     const [oDir, oBin] = yield* compileCachedLeanBin({
       cache: getProcessBinCache(),
+      sandboxBin: sb[1],
       s,
       fs,
       lean: command,

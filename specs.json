@@ -729,6 +729,26 @@
           "replace": "base.checked_add(blend)"
         }
       ]
+    },
+    "packages/core/test/verifier/driver-cache-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/sandbox.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "shared !== undefined && sandboxed",
+          "replace": "shared !== undefined"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "      unkept = d;\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "const key = `${sandboxBin}|${k}|${sr}",
+          "replace": "const key = `${k}|${sr}"
+        }
+      ]
     }
   }
 }

@@ -129,7 +129,9 @@ jobs:
             echo "RUSTUP_TOOLCHAIN=$rust_tc" >> "$GITHUB_ENV"
           fi
           echo "${ELAN_HOME:-$HOME/.elan}/bin" >> "$GITHUB_PATH"
-          cat > "$RUNNER_TEMP/toolchains.sh" <<'EOF'
+          dir="$(mktemp -d "$RUNNER_TEMP/toolchains.XXXXXX")"
+          echo "TOOLCHAINS_DIR=$dir" >> "$GITHUB_ENV"
+          cat > "$dir/install.sh" <<'EOF'
           set -euo pipefail
           rust_pid=""
           if [ -n "$1" ]; then
@@ -163,10 +165,10 @@ jobs:
           if [ -n "$rust_pid" ]; then
             wait "$rust_pid"
           fi
-          touch "$RUNNER_TEMP/toolchains.ok"
+          touch "$2/ok"
           EOF
-          bash "$RUNNER_TEMP/toolchains.sh" "$rust_tc" > "$RUNNER_TEMP/toolchains.log" 2>&1 < /dev/null &
-          echo "$!" > "$RUNNER_TEMP/toolchains.pid"
+          bash "$dir/install.sh" "$rust_tc" "$dir" > "$dir/log" 2>&1 < /dev/null &
+          echo "$!" > "$dir/pid"
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
         if: steps.select.outputs.selected == 'true'
         with:
@@ -213,9 +215,9 @@ jobs:
         if: steps.select.outputs.selected == 'true' && (matrix.shard.lean == true || matrix.shard.id == 'formal' || matrix.shard.id == 'core-mbt')
         run: |
           set -euo pipefail
-          tail --pid="$(cat "$RUNNER_TEMP/toolchains.pid")" -f /dev/null
-          cat "$RUNNER_TEMP/toolchains.log"
-          test -f "$RUNNER_TEMP/toolchains.ok"
+          tail --pid="$(cat "$TOOLCHAINS_DIR/pid")" -f /dev/null
+          cat "$TOOLCHAINS_DIR/log"
+          test -f "$TOOLCHAINS_DIR/ok"
       - name: Install pinned Rust toolchain and tools
         if: steps.select.outputs.selected == 'true' && matrix.shard.rust == true
         run: |
