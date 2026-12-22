@@ -276,6 +276,14 @@ jobs:
               ) {
                 selected.add("rust");
                 if (
+                  file === "rust/proofseam-kcheck" ||
+                  file.startsWith("rust/proofseam-kcheck/") ||
+                  file === "rust/proofseam-kcheck-core" ||
+                  file.startsWith("rust/proofseam-kcheck-core/")
+                ) {
+                  selected.add("core-mbt");
+                }
+                if (
                   file === "rust/proofseam-core" ||
                   file.startsWith("rust/proofseam-core/") ||
                   file === "rust/Cargo.toml" ||
