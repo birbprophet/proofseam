@@ -1,5 +1,7 @@
 export const focusRing =
   "focus-visible:z-1 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus focus-visible:ring-4 focus-visible:ring-surface";
+export const insetRing =
+  "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus";
 export const focusProxy =
   "has-focus-visible:outline-2 has-focus-visible:outline-offset-4 has-focus-visible:outline-focus has-focus-visible:ring-4 has-focus-visible:ring-surface";
 const hit =
@@ -13,10 +15,15 @@ export const button = `${press} hover:text-original`;
 export const primary = `${press} inline-flex items-center justify-center rounded-control bg-surface-inverse font-semibold text-ink-inverse`;
 export const secondary = `${press} inline-flex items-center justify-center rounded-control border border-line-control hover:bg-surface-raised`;
 export const tab = `${press} group flex items-center gap-2.5 text-body min-h-15.5 text-ink-muted aria-pressed:text-ink before:absolute before:inset-x-0 before:-bottom-px before:h-0.5 before:bg-revised before:opacity-0 before:scale-x-35 before:origin-center before:transition-compositor before:duration-state aria-pressed:before:opacity-100 aria-pressed:before:scale-x-100 max-phone:flex-col max-phone:gap-1.5 max-phone:py-2.5 max-phone:px-1.25 max-phone:text-label`;
+export const fileTab = `${press} text-ink-muted hover:text-ink aria-pressed:text-ink before:absolute before:inset-x-0 before:-bottom-1 before:h-0.5 before:origin-center before:scale-x-35 before:opacity-0 before:transition-compositor before:duration-state aria-pressed:before:scale-x-100 aria-pressed:before:opacity-100`;
+export const transcript = {
+  command: "text-ink mt-3.5 first:mt-0",
+  blocked: "text-revised",
+  allowed: "text-pass",
+  note: "text-ink-muted",
+} as const;
 export const choice = `${press} min-h-11.5 border border-line-control rounded-control font-plex leading-[normal] text-ui hover:text-original hover:bg-surface-raised aria-pressed:border-revised aria-pressed:bg-revised-wash aria-pressed:text-revised max-phone:text-note max-mini:px-0.5`;
 export const navLink = `${link} inline-flex min-h-6 items-center`;
-export const linkRow =
-  "flex flex-wrap items-center gap-x-4.5 gap-y-2.5 touch:gap-y-5.5";
 export const entry = `${focusRing} min-h-hit min-w-0 text-body caret-pass placeholder:text-ink-muted`;
 export const swap = "grid justify-items-start *:col-start-1 *:row-start-1";
 export const copyIdle =

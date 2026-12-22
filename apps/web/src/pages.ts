@@ -20,6 +20,30 @@ export interface SubpageDef {
 export const SITE_URL = "https://www.proofseam.com";
 export const REPO_URL = "https://github.com/birbprophet/proofseam";
 
+export const MARK_PATH =
+  "M0 13h5V8h5V3h5v5h-3v5H7v5H0zm32 0h-5V8h-5V3h-5v5h3v5h5v5h7zM6 22h9v4H6zm11 0h9v4h-9z";
+
+export type SiteLink = readonly [href: string, label: string];
+
+const PRIMARY_LINKS: readonly SiteLink[] = [
+  ["/docs", "Docs"],
+  ["/about", "About"],
+  ["/pricing", "Pricing"],
+  ["/contact", "Contact"],
+];
+
+export const FOOTER_LINKS: readonly SiteLink[] = [
+  ["/docs", "Docs"],
+  ["/brand", "Brand"],
+  ["/about", "About"],
+  ["/pricing", "Pricing"],
+  ["/privacy", "Privacy"],
+  ["/contact", "Contact"],
+  ["/llms.txt", "llms.txt"],
+  ["/openapi.json", "OpenAPI"],
+  [REPO_URL, "GitHub ↗"],
+];
+
 export const SUBPAGES: readonly SubpageDef[] = [
   {
     slug: "docs",
@@ -262,7 +286,17 @@ export const renderSubpageMarkdown = (page: SubpageDef): string => {
 };
 
 export const SUBPAGE_CSS =
-  '@font-face{font-family:Space;font-weight:400;font-display:swap;src:url(/face0.woff2)}@font-face{font-family:Plex;font-weight:400;font-display:swap;src:url(/face1.woff2)}@font-face{font-family:Space;font-weight:600;font-display:swap;src:url(/face2.woff2)}*{box-sizing:border-box}html{overflow-x:clip}body{overflow-x:clip;margin:0;background:var(--color-surface);color:var(--color-ink);font:var(--text-body)/1.6 Space,sans-serif;letter-spacing:var(--tracking-body);color-scheme:dark}a{color:var(--color-original);text-decoration:none}.wrap a{position:relative;display:inline-flex;align-items:center;min-height:24px}.wrap a::after{content:"";position:absolute;top:50%;left:50%;width:var(--spacing-target);height:var(--spacing-target);translate:-50% -50%}a:focus-visible{outline:2px solid var(--color-focus);outline-offset:4px;box-shadow:0 0 0 4px var(--color-surface)}a:hover{text-decoration:underline;text-underline-offset:4px}.wrap{width:100%;max-width:var(--container-rail);margin:auto;padding:28px var(--spacing-gutter) 64px}nav.top{display:flex;justify-content:space-between;align-items:center;gap:16px;padding-bottom:28px;border-bottom:1px solid var(--color-line);flex-wrap:wrap}.brand{display:inline-flex;align-items:center;gap:9px;color:var(--color-ink);font-size:var(--text-subhead);font-weight:600;letter-spacing:var(--tracking-brand)}.brand svg{width:28px}.links{display:flex;gap:18px;flex-wrap:wrap;font-size:var(--text-ui)}main{padding:36px 0 12px}h1{font-size:var(--text-title);line-height:1.06;letter-spacing:var(--tracking-heading);margin:0 0 16px}.lead{font-size:var(--text-lead);color:var(--color-ink-muted);max-width:48ch;margin:0 0 36px}section{padding:24px 0;border-top:1px solid var(--color-line)}h2{font-size:var(--text-subhead);letter-spacing:var(--tracking-label);margin:0 0 12px}p,li{color:var(--color-ink-muted);max-width:var(--container-measure)}ul{padding-left:20px;margin:10px 0}li{margin:6px 0}pre{background:var(--color-surface-sunken);border:1px solid var(--color-line);border-radius:var(--radius-panel);padding:16px;overflow:auto;font:var(--text-label)/1.6 Plex,monospace;color:var(--color-ink);max-width:100%}footer{margin-top:36px;padding-top:24px;border-top:1px solid var(--color-line);display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px 20px;font-size:var(--text-label);color:var(--color-ink-muted)}@media (pointer:coarse),(max-width:600px){nav.top,.links,footer{row-gap:22px}}';
+  '@font-face{font-family:Space;font-weight:400;font-display:swap;src:url(/face0.woff2)}@font-face{font-family:Plex;font-weight:400;font-display:swap;src:url(/face1.woff2)}@font-face{font-family:Space;font-weight:600;font-display:swap;src:url(/face2.woff2)}*{box-sizing:border-box}html{overflow-x:clip}body{overflow-x:clip;margin:0;background:var(--color-surface);color:var(--color-ink);font:var(--text-body)/1.6 Space,sans-serif;letter-spacing:var(--tracking-body);color-scheme:dark}a{color:var(--color-original);text-decoration:none}.wrap a{position:relative;display:inline-flex;align-items:center;min-height:24px}.wrap a::after{content:"";position:absolute;top:50%;left:50%;width:var(--spacing-target);height:var(--spacing-target);translate:-50% -50%}a:focus-visible{outline:2px solid var(--color-focus);outline-offset:4px;box-shadow:0 0 0 4px var(--color-surface)}a:hover{text-decoration:underline;text-underline-offset:4px}.wrap{width:100%;max-width:var(--container-rail);margin:auto;padding:28px var(--spacing-gutter) 64px}nav.top{display:flex;justify-content:space-between;align-items:center;gap:22px 16px;padding-bottom:28px;border-bottom:1px solid var(--color-line);flex-wrap:wrap}.brand{display:inline-flex;align-items:center;gap:9px;color:var(--color-ink);font-size:var(--text-subhead);font-weight:600;letter-spacing:var(--tracking-brand)}.brand svg{width:28px}.links{display:flex;gap:22px 18px;flex-wrap:wrap;font-size:var(--text-ui)}main{padding:36px 0 12px}h1{font-size:var(--text-title);line-height:1.06;letter-spacing:var(--tracking-heading);margin:0 0 16px}.lead{font-size:var(--text-lead);color:var(--color-ink-muted);max-width:48ch;margin:0 0 36px}section{padding:24px 0;border-top:1px solid var(--color-line)}h2{font-size:var(--text-subhead);letter-spacing:var(--tracking-label);margin:0 0 12px}p,li{color:var(--color-ink-muted);max-width:var(--container-measure)}ul{padding-left:20px;margin:10px 0}li{margin:6px 0}pre{background:var(--color-surface-sunken);border:1px solid var(--color-line);border-radius:var(--radius-panel);padding:16px;overflow:auto;font:var(--text-label)/1.6 Plex,monospace;color:var(--color-ink);max-width:100%}footer{margin-top:36px;padding-top:24px;border-top:1px solid var(--color-line);display:flex;justify-content:space-between;flex-wrap:wrap;gap:22px 20px;font-size:var(--text-label);color:var(--color-ink-muted)}';
+
+const renderLinks = (links: readonly SiteLink[]): string =>
+  Arr.join(
+    Arr.map(
+      links,
+      ([href, label]) =>
+        `<a href="${href}"${Str.startsWith("https:")(href) ? ' target="_blank" rel="noopener"' : ""}>${label}</a>`
+    ),
+    ""
+  );
 
 export const renderSubpageHtml = (input: {
   readonly page: SubpageDef;
@@ -301,7 +335,7 @@ export const renderSubpageHtml = (input: {
     url: canonical,
     isPartOf: { "@type": "WebSite", name: "Proofseam", url: SITE_URL },
   });
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="x-build" content="${escapeHtml(buildSha)}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(page.title)}</title><meta name="description" content="${escapeHtml(page.description)}"><meta name="robots" content="index, follow"><meta name="theme-color" content="${themeColor}"><link rel="canonical" href="${canonical}"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="alternate" type="text/markdown" href="${canonical}" title="Markdown"><link rel="preload" href="/face2.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/face0.woff2" as="font" type="font/woff2" crossorigin><meta property="og:type" content="website"><meta property="og:site_name" content="Proofseam"><meta property="og:title" content="${escapeHtml(page.title)}"><meta property="og:description" content="${escapeHtml(page.description)}"><meta property="og:url" content="${canonical}"><meta property="og:image" content="${SITE_URL}/og.png"><meta property="og:image:alt" content="Proofseam: Compare Lean specifications"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${escapeHtml(page.title)}"><meta name="twitter:description" content="${escapeHtml(page.description)}"><meta name="twitter:image" content="${SITE_URL}/og.png"><script type="application/ld+json">${jsonLd}</script><style>${style}</style></head><body><div class="wrap"><header><nav class="top" aria-label="Primary"><a class="brand" href="/"><svg viewBox="0 0 32 30" fill="currentColor" aria-hidden="true"><path d="M0 13h5V8h5V3h5v5h-3v5H7v5H0zm32 0h-5V8h-5V3h-5v5h3v5h5v5h7zM6 22h9v4H6zm11 0h9v4h-9z"/></svg>Proofseam</a><div class="links"><a href="/docs">Docs</a><a href="/about">About</a><a href="/pricing">Pricing</a><a href="/contact">Contact</a></div></nav></header><main><h1>${escapeHtml(page.heading)}</h1><p class="lead">${escapeHtml(page.lead)}</p>${sectionHtml}</main><footer><a href="/">← Interactive demo</a><nav aria-label="Footer" class="links"><a href="/docs">Docs</a><a href="/brand">Brand</a><a href="/about">About</a><a href="/pricing">Pricing</a><a href="/privacy">Privacy</a><a href="/contact">Contact</a><a href="/llms.txt">llms.txt</a><a href="/openapi.json">OpenAPI</a><a href="${REPO_URL}" target="_blank" rel="noopener">GitHub ↗</a></nav></footer></div></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="x-build" content="${escapeHtml(buildSha)}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(page.title)}</title><meta name="description" content="${escapeHtml(page.description)}"><meta name="robots" content="index, follow"><meta name="theme-color" content="${themeColor}"><link rel="canonical" href="${canonical}"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="alternate" type="text/markdown" href="${canonical}" title="Markdown"><link rel="preload" href="/face2.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/face0.woff2" as="font" type="font/woff2" crossorigin><meta property="og:type" content="website"><meta property="og:site_name" content="Proofseam"><meta property="og:title" content="${escapeHtml(page.title)}"><meta property="og:description" content="${escapeHtml(page.description)}"><meta property="og:url" content="${canonical}"><meta property="og:image" content="${SITE_URL}/og.png"><meta property="og:image:alt" content="Proofseam: Compare Lean specifications"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${escapeHtml(page.title)}"><meta name="twitter:description" content="${escapeHtml(page.description)}"><meta name="twitter:image" content="${SITE_URL}/og.png"><script type="application/ld+json">${jsonLd}</script><style>${style}</style></head><body><div class="wrap"><header><nav class="top" aria-label="Primary"><a class="brand" href="/"><svg viewBox="0 0 32 30" fill="currentColor" aria-hidden="true"><path d="${MARK_PATH}"/></svg>Proofseam</a><div class="links">${renderLinks(PRIMARY_LINKS)}</div></nav></header><main><h1>${escapeHtml(page.heading)}</h1><p class="lead">${escapeHtml(page.lead)}</p>${sectionHtml}</main><footer><a href="/">← Interactive demo</a><nav aria-label="Footer" class="links">${renderLinks(FOOTER_LINKS)}</nav></footer></div></body></html>`;
 };
 
 export const renderLlmsTxt = (): string =>

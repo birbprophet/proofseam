@@ -2,31 +2,24 @@ import { Schema } from "effect";
 import * as Arr from "effect/Array";
 import { Html } from "effect/ui/html";
 
+import { copyButton, copyDialog, siteFooter, siteHeader } from "./chrome.ts";
+import { terminalFrame } from "./frames.ts";
 import {
   button,
   centerX,
-  copyDone,
-  copyIdle,
   copyText,
-  dialog,
-  dialogBar,
-  dialogText,
   disclosure,
   entry,
   focusRing,
+  insetRing,
   heading,
-  link,
-  linkRow,
   mono,
-  navLink,
   overlay,
   placedLink,
   primary,
   rail,
   summary,
-  swap,
   terminal,
-  toolbar,
 } from "./ui.ts";
 
 const Site = Html.component({
@@ -45,45 +38,16 @@ const Site = Html.component({
         )
         .children(
           h.canvas.class(`${overlay} -z-2`).attr("aria-hidden", "true"),
-          h.nav
-            .class(
-              `${rail} flex items-center justify-between py-6 px-gutter text-ui max-phone:py-3.5`
-            )
-            .children(
-              h.a
-                .class(
-                  `${link} min-h-6 flex items-center gap-2.25 text-subhead tracking-brand font-semibold max-phone:gap-1.5`
-                )
-                .attr("href", "#top")
-                .children(
-                  h.svg
-                    .class("w-8 max-phone:w-6.5")
-                    .attr("viewBox", "0 0 32 30")
-                    .attr("fill", "currentColor")
-                    .attr("aria-hidden", "true")
-                    .children(
-                      h.path.attr(
-                        "d",
-                        "M0 13h5V8h5V3h5v5h-3v5H7v5H0zm32 0h-5V8h-5V3h-5v5h3v5h5v5h7zM6 22h9v4H6zm11 0h9v4h-9z"
-                      )
-                    ),
-                  "Proofseam"
-                ),
-              h.div
-                .class(
-                  "flex items-center gap-6.75 max-phone:gap-3 max-phone:text-label max-tiny:gap-1.5 max-tiny:text-note"
-                )
-                .children(
-                  h.a
-                    .class(navLink)
-                    .attr("href", "#agent")
-                    .children("Agent prompt"),
-                  h.button
-                    .class(`${button} h-9 w-8 grid place-items-center`)
-                    .attr("id", "pause")
-                    .attr("aria-label", "Pause motion")
-                )
-            ),
+          siteHeader({
+            h,
+            label: "Primary",
+            home: "#top",
+            links: [["#agent", "Agent prompt"]],
+            action: h.button
+              .class(`${button} h-9 w-8 grid place-items-center`)
+              .attr("id", "pause")
+              .attr("aria-label", "Pause motion"),
+          }),
           h.div
             .class(
               "absolute top-[16%] left-0 w-full px-gutter pointer-events-none max-phone:top-[14%]"
@@ -241,40 +205,18 @@ const Site = Html.component({
             )
             .attr("id", "reason")
             .children("The revision drops Q → P."),
-          h.div
-            .class(
-              "mt-6.5 bg-surface-sunken border border-line shadow-raised overflow-hidden rounded-panel font-plex text-label leading-[1.65] max-phone:text-note"
-            )
-            .children(
-              h.div
-                .class(`${toolbar} text-note`)
-                .children(
-                  h.div
-                    .class("flex items-center gap-2.5")
-                    .children(
-                      h.svg
-                        .attr("width", "18")
-                        .attr("height", "16")
-                        .attr("viewBox", "0 0 18 16")
-                        .attr("fill", "none")
-                        .attr("stroke", "currentColor")
-                        .children(
-                          h.rect
-                            .attr("x", "1")
-                            .attr("y", "1")
-                            .attr("rx", "2")
-                            .attr("width", "16")
-                            .attr("height", "14"),
-                          h.path.attr("d", "m4 5 3 3-3 3m5 0h4")
-                        ),
-                      "~/proofseam"
-                    ),
-                  h.button.class(button).attr("id", "clear").children("clear")
-                ),
-              h.div
+          h.div.class("mt-6.5").children(
+            terminalFrame({
+              h,
+
+              action: h.button
+                .class(button)
+                .attr("id", "clear")
+                .children("clear"),
+              body: h.div
                 .attr("id", "screen")
                 .class(
-                  `${focusRing} h-term overflow-auto [scrollbar-color:var(--color-line-control)_transparent] [scrollbar-width:thin] overscroll-contain py-4.5 px-5.5 wrap-anywhere max-phone:p-3 max-phone:h-term-sm`
+                  `${insetRing} h-term overflow-auto [scrollbar-color:var(--color-line-control)_transparent] [scrollbar-width:thin] overscroll-contain py-4.5 px-5.5 wrap-anywhere max-phone:p-3 max-phone:h-term-sm`
                 )
                 .attr("role", "region")
                 .attr("aria-label", "Replay terminal")
@@ -308,15 +250,12 @@ const Site = Html.component({
                         .children("↵")
                     )
                 ),
-              h.div
-                .class(`${toolbar} text-note`)
-                .children(
-                  h.span.attr("id", "status").children("Implication · replay"),
-                  h.span
-                    .class("max-phone:hidden")
-                    .children("↑ history   Tab complete")
-                )
-            ),
+              status: h.span
+                .attr("id", "status")
+                .children("Implication · replay"),
+              hint: "↑ history   Tab complete",
+            })
+          ),
           h.div
             .attr("id", "suggest")
             .class(
@@ -386,97 +325,35 @@ const Site = Html.component({
             .children(
               "Ask your agent to run Proofseam and report what changed. Setup requires your approval."
             ),
-          h.button
-            .attr("id", "copy")
-            .class(
-              `${primary} group min-w-52.5 h-12.5 gap-3 hover:-translate-y-px active:translate-y-0 data-copied:bg-pass`
-            )
-            .children(
-              h.svg
-                .class(
-                  "transition-transform duration-state group-data-copied:scale-108"
-                )
-                .attr("width", "18")
-                .attr("height", "18")
-                .attr("fill", "none")
-                .attr("stroke", "currentColor")
-                .attr("stroke-width", "1.5")
-                .attr("aria-hidden", "true")
-                .children(
-                  h.rect
-                    .attr("x", "6")
-                    .attr("y", "6")
-                    .attr("width", "10")
-                    .attr("height", "10")
-                    .attr("rx", "1.5"),
-                  h.path.attr("d", "M12 4V2H2v10h2")
-                ),
-              h.span
-                .class(swap)
-                .children(
-                  h.span.class(copyIdle).children("Copy agent prompt"),
-                  h.span
-                    .class(copyDone)
-                    .attr("aria-hidden", "true")
-                    .children("Prompt copied")
-                )
-            ),
-          h.p.attr("id", "copy-status").class("sr-only").attr("role", "status")
-        ),
-      h.footer
-        .class(
-          `${rail} flex items-center justify-between flex-wrap gap-x-5.5 gap-y-3 touch:gap-y-5.5 py-6 px-gutter text-label text-ink-muted max-phone:text-note`
-        )
-        .children(
-          h.a
-            .class(navLink)
-            .attr("href", "#top")
-            .children("Back to the lake ↑"),
-          h.nav
-            .class(`${linkRow} justify-between`)
-            .attr("aria-label", "Site")
-            .children(
-              ...Arr.map(
-                [
-                  ["/docs", "Docs"],
-                  ["/brand", "Brand"],
-                  ["/about", "About"],
-                  ["/pricing", "Pricing"],
-                  ["/privacy", "Privacy"],
-                  ["/contact", "Contact"],
-                  ["/llms.txt", "llms.txt"],
-                  ["/openapi.json", "OpenAPI"],
-                ] as const,
-                ([href, label]) =>
-                  h.a.class(navLink).attr("href", href).children(label)
+          ...copyButton({
+            h,
+            id: "copy",
+            idle: "Copy agent prompt",
+            done: "Prompt copied",
+            className: `${primary} min-w-52.5 h-12.5 gap-3 hover:-translate-y-px active:translate-y-0 data-copied:bg-pass`,
+            icon: h.svg
+              .class(
+                "transition-transform duration-state group-data-copied:scale-108"
+              )
+              .attr("width", "18")
+              .attr("height", "18")
+              .attr("fill", "none")
+              .attr("stroke", "currentColor")
+              .attr("stroke-width", "1.5")
+              .attr("aria-hidden", "true")
+              .children(
+                h.rect
+                  .attr("x", "6")
+                  .attr("y", "6")
+                  .attr("width", "10")
+                  .attr("height", "10")
+                  .attr("rx", "1.5"),
+                h.path.attr("d", "M12 4V2H2v10h2")
               ),
-              h.a
-                .class(navLink)
-                .attr("href", "https://github.com/birbprophet/proofseam")
-                .attr("target", "_blank")
-                .attr("rel", "noopener")
-                .children("GitHub ↗")
-            )
+          })
         ),
-      h.dialog
-        .class(dialog)
-        .attr("aria-labelledby", "dialog-title")
-        .attr("closedby", "any")
-        .children(
-          h.form
-            .attr("method", "dialog")
-            .class(dialogBar)
-            .children(
-              h.h2
-                .attr("id", "dialog-title")
-                .children("Select and copy the prompt"),
-              h.button.class(button).children("Close")
-            ),
-          h.textarea
-            .class(dialogText)
-            .attr("aria-labelledby", "dialog-title")
-            .attr("readonly", "")
-        )
+      siteFooter({ h, label: "Site", back: ["#top", "Back to the lake ↑"] }),
+      copyDialog({ h, title: "Select and copy the prompt", text: "" })
     ),
 });
 

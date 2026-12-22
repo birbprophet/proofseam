@@ -4,6 +4,15 @@ import * as Str from "effect/String";
 import { Html } from "effect/ui/html";
 import type * as View from "effect/ui/View";
 
+import { copyButton, copyDialog, siteFooter, siteHeader } from "./chrome.ts";
+import {
+  codeFrame,
+  proofLedger,
+  terminalFrame,
+  terminalTranscript,
+  verdictBadge,
+  type Comparison,
+} from "./frames.ts";
 import { groups, labels } from "./lab.ts";
 import records from "./records.json" with { type: "json" };
 import {
@@ -16,22 +25,14 @@ import {
   token,
 } from "./theme.ts";
 import {
-  badge,
   button,
   choice,
-  copyDone,
-  copyIdle,
   copyText,
-  dialog,
-  dialogBar,
-  dialogText,
   disclosure,
   entry,
   focusProxy,
   heading,
-  linkRow,
   mono,
-  navLink,
   primary,
   rail,
   secondary,
@@ -41,8 +42,30 @@ import {
 } from "./ui.ts";
 
 const decodeVerdict = Schema.decodeSync(
-  Schema.fromJsonString(Schema.Struct({ verdict: Schema.String }))
+  Schema.fromJsonString(
+    Schema.Struct({
+      verdict: Schema.String,
+      blocking: Schema.Boolean,
+      findings: Schema.Array(Schema.Struct({ detail: Schema.String })),
+    })
+  )
 );
+const comparison = (key: keyof typeof records): Comparison => {
+  const { base, head, stdout, code } = records[key];
+  const { verdict, blocking, findings } = decodeVerdict(stdout);
+  const group = Arr.filter(groups, (keys) => Arr.contains<string>(key)(keys));
+  return {
+    id: key,
+    original: labels[group[0][0]],
+    revised: labels[key],
+    base,
+    head,
+    verdict,
+    exit: code,
+    blocking,
+    detail: findings.length === 0 ? "No findings." : findings[0].detail,
+  };
+};
 const lowest = (min: number) =>
   Arr.reduce(
     Arr.filter(contrast, (pair) => pair.min === min),
@@ -222,18 +245,15 @@ const Brand = Html.component({
               "absolute top-0 bottom-[12%] left-1/2 w-px bg-beam max-wide:top-[37%]"
             )
             .attr("aria-hidden", "true"),
-          h.nav
-            .class(
-              `${rail} flex items-center justify-between px-gutter py-6 text-ui max-phone:py-3.5`
-            )
-            .attr("aria-label", "Site")
-            .children(
-              h.a
-                .class(navLink)
-                .attr("href", "/")
-                .children("← Interactive demo"),
-              h.a.class(navLink).attr("href", "/docs").children("Docs")
-            ),
+          siteHeader({
+            h,
+            label: "Primary",
+            home: "/",
+            links: [
+              ["/docs", "Docs"],
+              ["/about", "About"],
+            ],
+          }),
           h.div
             .class(
               `${spread} absolute top-[13%] left-0 w-full max-wide:px-gutter`
@@ -785,28 +805,16 @@ const Brand = Html.component({
               control(
                 "Copy",
                 "The longest label sets the width",
-                h.button
-                  .attr("id", "copy")
-                  .attr("type", "button")
-                  .class(`${primary} group h-12 px-6 data-copied:bg-pass`)
-                  .children(
-                    h.span
-                      .class(swap)
-                      .children(
-                        h.span.class(copyIdle).children("Copy command"),
-                        h.span
-                          .class(copyDone)
-                          .attr("aria-hidden", "true")
-                          .children("Copied")
-                      )
-                  ),
+                ...copyButton({
+                  h,
+                  id: "copy",
+                  idle: "Copy command",
+                  done: "Copied",
+                  className: `${primary} h-12 px-6 data-copied:bg-pass`,
+                }),
                 h.code
                   .class(`${mono} min-w-0 text-label wrap-anywhere`)
-                  .children(COMMAND),
-                h.p
-                  .attr("id", "copy-status")
-                  .class("sr-only")
-                  .attr("role", "status")
+                  .children(COMMAND)
               ),
               control(
                 "Tab",
@@ -885,12 +893,8 @@ const Brand = Html.component({
               control(
                 "Badge",
                 "Verdicts as the CLI prints them",
-                h.span
-                  .class(`${badge} text-revised`)
-                  .children("SILENT_WEAKENING · exit 2"),
-                h.span
-                  .class(`${badge} text-pass`)
-                  .children("REFACTOR_ONLY · exit 0")
+                verdictBadge({ h, item: comparison("onlyif") }),
+                verdictBadge({ h, item: comparison("base") })
               ),
               control(
                 "Disclosure",
@@ -917,50 +921,78 @@ const Brand = Html.component({
                   .attr("aria-haspopup", "dialog")
                   .children("Copy by hand")
               )
-            )
-        ),
-      h.dialog
-        .attr("id", "copy-dialog")
-        .class(dialog)
-        .attr("aria-labelledby", "dialog-title")
-        .attr("closedby", "any")
-        .children(
-          h.form
-            .attr("method", "dialog")
-            .class(dialogBar)
-            .children(
-              h.h2
-                .attr("id", "dialog-title")
-                .children("Select and copy the command"),
-              h.button.class(button).children("Close")
             ),
-          h.textarea
-            .class(dialogText)
-            .attr("aria-labelledby", "dialog-title")
-            .attr("readonly", "")
-            .value(COMMAND)
-        ),
-      h.footer
-        .class(
-          `${rail} flex flex-wrap items-center justify-between gap-x-5.5 gap-y-3 touch:gap-y-5.5 px-gutter py-6 text-label text-ink-muted`
-        )
-        .children(
-          h.a.class(navLink).attr("href", "/").children("← Interactive demo"),
-          h.nav
-            .class(linkRow)
-            .attr("aria-label", "Footer")
+          h.section
+            .attr("id", "components")
+            .class(section)
             .children(
-              ...Arr.map(
-                [
-                  ["/docs", "Docs"],
-                  ["/about", "About"],
-                  ["/contact", "Contact"],
-                ] as const,
-                ([href, label]) =>
-                  h.a.class(navLink).attr("href", href).children(label)
+              opening(
+                "Components keep the verdict beside the evidence.",
+                "Each one is built from the controls above and shows a recorded Lean 4.36.0 comparison. Switching a file or a statement changes the content, never the height."
+              ),
+              control(
+                "Proof ledger",
+                "The arrow asks whether head still implies base",
+                proofLedger({
+                  h,
+                  id: "ledger",
+                  label: "Head statement",
+                  items: Arr.map(groups[2], comparison),
+                  selected: 1,
+                })
+              ),
+              control(
+                "Code frame",
+                "Compare the marked line; copy takes the open file",
+                ...Arr.map(["onlyif", "limit2"] as const, (key) =>
+                  codeFrame({
+                    h,
+                    item: comparison(key),
+                    language: "Lean 4",
+                  })
+                )
+              ),
+              control(
+                "Terminal",
+                "A command, its verdict and the reason",
+                ...Arr.map(["limit1", "step2"] as const, (key) => {
+                  const item = comparison(key);
+                  return terminalFrame({
+                    h,
+                    body: terminalTranscript({ h, command: COMMAND, item }),
+                    status: item.blocking
+                      ? "Gate blocks the change"
+                      : "Gate allows the change",
+                  });
+                })
+              ),
+              control(
+                "Site header",
+                "The mark leads home, links stay on one line",
+                h.div.class("w-full rounded-panel border border-line").children(
+                  siteHeader({
+                    h,
+                    label: "Header specimen",
+                    home: "/",
+                    links: [["/#agent", "Agent prompt"]],
+                  })
+                )
+              ),
+              control(
+                "Site footer",
+                "One list of links for every page",
+                h.div.class("w-full rounded-panel border border-line").children(
+                  siteFooter({
+                    h,
+                    label: "Footer specimen",
+                    back: ["/", "← Interactive demo"],
+                  })
+                )
               )
             )
-        )
+        ),
+      copyDialog({ h, title: "Select and copy the text", text: COMMAND }),
+      siteFooter({ h, label: "Footer", back: ["/", "← Interactive demo"] })
     );
   },
 });
