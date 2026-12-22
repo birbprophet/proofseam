@@ -30,6 +30,7 @@
       ]
     },
     "apps/web": {
+      "ignoreBinaries": ["convert", "google-chrome"],
       "entry": [
         "src/client.ts!",
         "src/site.css!",

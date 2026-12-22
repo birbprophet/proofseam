@@ -44,6 +44,7 @@
     "dogfood": "bun run packages/cli/scripts/dogfood-self.ts",
     "semguard:check": "semguard check --no-server",
     "web:build": "cd apps/web && node generate.ts && vp build",
+    "web:share-image": "node apps/web/scripts/share-image.ts",
     "web:test": "node apps/web/verify.ts",
     "web:check": "tsc -p tsconfig.website.json && tsc -p apps/web",
     "kcheck:optimize-gate": "bun run packages/core/scripts/kcheck-optimize-gate.ts"
