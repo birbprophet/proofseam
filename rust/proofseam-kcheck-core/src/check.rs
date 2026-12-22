@@ -715,8 +715,10 @@ impl<'a> TypeChecker<'a> {
                 num_params,
                 num_indices: 0,
                 ctors,
+                flags,
                 ..
             }) = self.decl(name)
+            && flags.allows_projections()
             && let [ctor] = ctors.as_slice()
             && usize::try_from(*num_params).is_ok_and(|n| n == args.len())
             && let Some(Declaration::Constructor {
@@ -911,7 +913,23 @@ impl<'a> TypeChecker<'a> {
                     .levels
                     .param(u_param)
                     .ok_or(KernelError::ArenaExhausted)?;
-                self.mk_quot_type_sig(u)?
+                let base = self.mk_quot_type_sig(u, u)?;
+                if self.is_def_eq(ty, base)? {
+                    return Ok(());
+                }
+                if !self.env.is_v320() {
+                    return Err(invalid());
+                }
+                let one = self
+                    .levels
+                    .succ(self.levels.zero())
+                    .ok_or(KernelError::ArenaExhausted)?;
+                let raised = self.levels.max(one, u).ok_or(KernelError::ArenaExhausted)?;
+                let expected = self.mk_quot_type_sig(u, raised)?;
+                if self.is_def_eq(ty, expected)? {
+                    return Ok(());
+                }
+                return Err(invalid());
             }
             QuotKind::Ctor => {
                 if name != "Quot.mk"
@@ -970,9 +988,10 @@ impl<'a> TypeChecker<'a> {
         Ok(())
     }
 
-    fn mk_quot_type_sig(&mut self, u: LevelId) -> Result<ExprId, KernelError> {
+    fn mk_quot_type_sig(&mut self, u: LevelId, result: LevelId) -> Result<ExprId, KernelError> {
         let anon = NameId(0);
         let sort_u = self.exprs.sort(u).ok_or(KernelError::ArenaExhausted)?;
+        let sort_result = self.exprs.sort(result).ok_or(KernelError::ArenaExhausted)?;
         let prop = self
             .exprs
             .sort(self.levels.zero())
@@ -989,7 +1008,7 @@ impl<'a> TypeChecker<'a> {
             .ok_or(KernelError::ArenaExhausted)?;
         let body = self
             .exprs
-            .forall(anon, rel_ty, sort_u, BinderInfo::Default)
+            .forall(anon, rel_ty, sort_result, BinderInfo::Default)
             .ok_or(KernelError::ArenaExhausted)?;
         self.exprs
             .forall(anon, sort_u, body, BinderInfo::Implicit)
@@ -1120,10 +1139,26 @@ impl<'a> TypeChecker<'a> {
         &mut self,
         header: &crate::env::DeclarationHeader,
     ) -> Result<(), KernelError> {
+        if header.name == "Quot.sound" {
+            let raised_variants: &[bool] = if self.env.is_v320() {
+                &[false, true]
+            } else {
+                &[false]
+            };
+            for &raised in raised_variants {
+                if let Some(expected) = self.quot_sound_type(header, raised)?
+                    && self.is_def_eq(header.ty, expected)?
+                {
+                    return Ok(());
+                }
+            }
+            return Err(KernelError::InvalidStandardAxiom {
+                decl: header.name.clone(),
+            });
+        }
         let expected = match header.name.as_str() {
             "propext" => self.propext_type(header)?,
             "Classical.choice" => self.choice_type(header)?,
-            "Quot.sound" => self.quot_sound_type(header)?,
             _ => return Ok(()),
         };
         if let Some(expected) = expected
@@ -1197,6 +1232,7 @@ impl<'a> TypeChecker<'a> {
     fn quot_sound_type(
         &mut self,
         header: &crate::env::DeclarationHeader,
+        raised: bool,
     ) -> Result<Option<ExprId>, KernelError> {
         let Some(u) = self.axiom_level(header)? else {
             return Ok(None);
@@ -1225,7 +1261,16 @@ impl<'a> TypeChecker<'a> {
         let mk = self.mk_app2(mk, alpha, rel)?;
         let left = self.exprs.app(mk, a).ok_or(KernelError::ArenaExhausted)?;
         let right = self.exprs.app(mk, b).ok_or(KernelError::ArenaExhausted)?;
-        let eq = self.mk_const_expr("Eq", &[u])?;
+        let eq_level = if raised {
+            let one = self
+                .levels
+                .succ(self.levels.zero())
+                .ok_or(KernelError::ArenaExhausted)?;
+            self.levels.max(one, u).ok_or(KernelError::ArenaExhausted)?
+        } else {
+            u
+        };
+        let eq = self.mk_const_expr("Eq", &[eq_level])?;
         let goal = self.rebuild_app(eq, &[quot, left, right])?;
         self.bind(&[alpha, rel, a, b, hypothesis], goal, false)
             .map(Some)
@@ -1460,6 +1505,7 @@ mod tests {
                     ctors: vec![String::from("Nat.zero"), String::from("Nat.succ")],
                     is_rec: true,
                     is_reflexive: false,
+                    flags: crate::env::InductiveFlags::V310,
                 },
                 Declaration::Constructor {
                     header: mk_header("Nat.zero", &[], nat_ty),
@@ -1511,6 +1557,7 @@ mod tests {
                     ctors: vec![String::from("Bool.false"), String::from("Bool.true")],
                     is_rec: false,
                     is_reflexive: false,
+                    flags: crate::env::InductiveFlags::V310,
                 },
                 Declaration::Constructor {
                     header: mk_header("Bool.false", &[], bool_ty),
@@ -2042,6 +2089,7 @@ mod tests {
                     ctors: vec![String::from("Pair.mk")],
                     is_rec: false,
                     is_reflexive: false,
+                    flags: crate::env::InductiveFlags::V310,
                 },
                 Declaration::Constructor {
                     header: mk_header("Pair.mk", &[], pair_mk_ty),
@@ -2124,6 +2172,7 @@ mod tests {
                     ctors: vec![String::from("Squash.mk")],
                     is_rec: false,
                     is_reflexive: false,
+                    flags: crate::env::InductiveFlags::V310,
                 },
                 Declaration::Constructor {
                     header: mk_header("Squash.mk", &[], squash_mk_ty),

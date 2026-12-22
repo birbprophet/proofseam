@@ -42,6 +42,30 @@ pub struct DeclarationHeader {
     pub ty: ExprId,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InductiveFlags {
+    V310,
+    V320 {
+        is_impredicative: bool,
+        is_k: bool,
+        has_projections: bool,
+        has_eta: bool,
+        has_large_elim: bool,
+    },
+}
+
+impl InductiveFlags {
+    #[must_use]
+    pub const fn allows_projections(self) -> bool {
+        match self {
+            Self::V320 {
+                has_projections, ..
+            } => has_projections,
+            Self::V310 => true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Declaration {
     Axiom {
@@ -80,6 +104,7 @@ pub enum Declaration {
         ctors: alloc::vec::Vec<String>,
         is_rec: bool,
         is_reflexive: bool,
+        flags: InductiveFlags,
     },
     Constructor {
         header: DeclarationHeader,
@@ -180,6 +205,7 @@ pub struct Environment {
     axioms: BTreeSet<String>,
     counts: EnvCounts,
     limits: Limits,
+    v320: bool,
     pub(crate) primitives: BTreeSet<&'static str>,
 }
 
@@ -202,6 +228,7 @@ impl Environment {
             limits,
             declarations: BTreeMap::new(),
             axioms: BTreeSet::new(),
+            v320: false,
             primitives: BTreeSet::new(),
             counts: EnvCounts {
                 axioms: 0,
@@ -224,6 +251,15 @@ impl Environment {
     #[must_use]
     pub const fn limits(&self) -> Limits {
         self.limits
+    }
+
+    pub const fn set_v320(&mut self, v320: bool) {
+        self.v320 = v320;
+    }
+
+    #[must_use]
+    pub const fn is_v320(&self) -> bool {
+        self.v320
     }
 
     #[must_use]

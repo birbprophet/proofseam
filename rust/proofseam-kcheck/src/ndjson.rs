@@ -5,8 +5,8 @@ use std::io::BufRead;
 
 use proofseam_kcheck_core::check::{KernelError, check_and_insert_decl};
 use proofseam_kcheck_core::env::{
-    Declaration, DeclarationHeader, EnvCounts, EnvError, Environment, QuotKind, RecursorRule,
-    ReducibilityHint, Safety,
+    Declaration, DeclarationHeader, EnvCounts, EnvError, Environment, InductiveFlags, QuotKind,
+    RecursorRule, ReducibilityHint, Safety,
 };
 use proofseam_kcheck_core::expr::{BinderInfo, ExprArena, ExprId};
 use proofseam_kcheck_core::inductive::check_and_insert_inductive;
@@ -119,7 +119,7 @@ struct StreamState {
     parse_only: bool,
     payload: Cell<usize>,
     max_payload: usize,
-    format_version: Option<String>,
+    format_version: Option<&'static str>,
     lean_version: Option<String>,
 }
 
@@ -195,23 +195,22 @@ impl StreamState {
         let format = req_obj(meta, "format", line_no)?;
         let format_version = req_str(format, "version", line_no)?;
         expect_fields(format, 1, "format", line_no)?;
-        if format_version == "3.2.0" {
-            return Err(CheckError::parse(
-                line_no,
-                "unsupported format version: 3.2.0 (its inductive flags cannot be validated)",
-            ));
-        }
-        if format_version != "3.1.0" {
-            return Err(CheckError::parse(
-                line_no,
-                format!("unsupported format version: {format_version}"),
-            ));
-        }
+        let format_version = match format_version {
+            "3.1.0" => "3.1.0",
+            "3.2.0" => "3.2.0",
+            _ => {
+                return Err(CheckError::parse(
+                    line_no,
+                    format!("unsupported format version: {format_version}"),
+                ));
+            }
+        };
         let lean = req_obj(meta, "lean", line_no)?;
         expect_fields(lean, 2, "lean", line_no)?;
         let lean_version = req_str(lean, "version", line_no)?;
         let _ = req_str(lean, "githash", line_no)?;
-        self.format_version = Some(format_version.to_string());
+        self.env.set_v320(format_version == "3.2.0");
+        self.format_version = Some(format_version);
         self.lean_version = Some(lean_version.to_string());
         Ok(())
     }
@@ -557,9 +556,14 @@ impl StreamState {
         }
         let ctors = req_arr(ind, "ctors", line_no)?;
         let recs = req_arr(ind, "recs", line_no)?;
+        let format = self
+            .format_version
+            .ok_or_else(|| CheckError::parse(line_no, "missing meta header"))?;
+        let v320 = format == "3.2.0";
         let mut block = Vec::new();
         for entry in types {
-            let obj = record(entry, 11, "inductive.type", line_no)?;
+            let fields = if v320 { 15 } else { 11 };
+            let obj = record(entry, fields, "inductive.type", line_no)?;
             let header = self.parse_header(obj, line_no)?;
             let is_unsafe = req_bool(obj, "isUnsafe", line_no)?;
             if is_unsafe {
@@ -571,7 +575,22 @@ impl StreamState {
             let all = self.parse_name_list(obj, "all", line_no)?;
             let ctor_names = self.parse_name_list(obj, "ctors", line_no)?;
             let is_rec = req_bool(obj, "isRec", line_no)?;
-            let is_reflexive = req_bool(obj, "isReflexive", line_no)?;
+            let is_reflexive = if v320 {
+                false
+            } else {
+                req_bool(obj, "isReflexive", line_no)?
+            };
+            let flags = if v320 {
+                InductiveFlags::V320 {
+                    is_impredicative: req_bool(obj, "isImpredicative", line_no)?,
+                    is_k: req_bool(obj, "isK", line_no)?,
+                    has_projections: req_bool(obj, "hasProjections", line_no)?,
+                    has_eta: req_bool(obj, "hasEta", line_no)?,
+                    has_large_elim: req_bool(obj, "hasLargeElim", line_no)?,
+                }
+            } else {
+                InductiveFlags::V310
+            };
             block.push(Declaration::Inductive {
                 header,
                 is_unsafe,
@@ -582,6 +601,7 @@ impl StreamState {
                 ctors: ctor_names,
                 is_rec,
                 is_reflexive,
+                flags,
             });
         }
         for entry in ctors {
@@ -853,7 +873,7 @@ impl StreamState {
             .lean_version
             .ok_or_else(|| CheckError::parse(0, "empty NDJSON stream: missing lean version"))?;
         Ok(StreamSummary {
-            format_version,
+            format_version: format_version.to_string(),
             lean_version,
             names_count: self.name_ids.len().saturating_sub(1),
             levels_count: self.level_ids.len().saturating_sub(1),

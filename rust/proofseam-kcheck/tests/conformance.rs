@@ -365,6 +365,7 @@ impl Kernel {
                 fs.iter()
                     .any(|f| f.recursive.as_ref().is_some_and(|d| !d.is_empty()))
             }),
+            flags: proofseam_kcheck_core::env::InductiveFlags::V310,
         }];
         for (ctor, fields) in ctors {
             let (case, ctor_ty) = self.case(ctor, &fields, family, motive)?;
