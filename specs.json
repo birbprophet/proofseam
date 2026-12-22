@@ -17,6 +17,156 @@
     }
   },
   "mbt": {
+    "apps/web/test/deploy-preflight-mbt.test.ts": {
+      "covers": ["apps/web/deploy/preflight.ts"],
+      "breaks": [
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "Arr.contains(tags, `${prefix}${value}`)",
+          "replace": "Arr.contains(tags, tags[0])"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "tag !== `${prefix}${value}`",
+          "replace": "false"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "request.method === \"GET\"",
+          "replace": "request.method !== \"GET\""
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "info.count !== seen",
+          "replace": "false"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "info.totalCount !== seen",
+          "replace": "false"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "info.totalPages > 1",
+          "replace": "info.totalPages > 9"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "info.page > 1",
+          "replace": "info.page > 9"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "Predicate.isTruthy(info.cursor)",
+          "replace": "false"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "Predicate.isTruthy(info.nextPageToken)",
+          "replace": "false"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "Predicate.isTruthy(info.cursors?.after)",
+          "replace": "false"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "versions[0].percentage === 100",
+          "replace": "versions[0].percentage > 0"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "versions.length === 1 &&",
+          "replace": "versions.length > 0 &&"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "if (length === 1) return [];",
+          "replace": "if (length > 0) return [];"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "[\"domain-undeclared\", !Arr.contains(wanted, hostname)]",
+          "replace": "[\"domain-undeclared\", false]"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "[\"domain-foreign\", service !== workerName]",
+          "replace": "[\"domain-foreign\", false]"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "(previewsEnabled === true) !== (declared.previews === true)",
+          "replace": "false"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "shouldRecreateWorkerDomainAttachment(zoneId, pinned)",
+          "replace": "false"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "owned.length > hosts.length",
+          "replace": "owned.length > 9"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "if (rule === undefined) return [refusal(\"redirect-rule-missing\", hostname)];",
+          "replace": "if (rule === undefined) return [];"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "rule.action === \"redirect\" &&",
+          "replace": ""
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "rule.expression === `http.host eq \"${hostname}\"` &&",
+          "replace": ""
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "value?.statusCode === 301 &&",
+          "replace": "value !== undefined &&"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "value.preserveQueryString === true &&",
+          "replace": ""
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "value.targetUrl.expression ===\n",
+          "replace": "value.targetUrl.expression !==\n"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "rule.enabled === true",
+          "replace": "rule.enabled !== undefined"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "return { refusals: [settings.failure], record: [] };",
+          "replace": "return { refusals: [], record: [] };"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "return { refusals: [history.failure], record: [] };",
+          "replace": "return { refusals: [], record: [] };"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "return { refusals: [listed.failure], record: [] };",
+          "replace": "return { refusals: [], record: [] };"
+        },
+        {
+          "file": "apps/web/deploy/preflight.ts",
+          "find": "return { refusals: [entrypoint.failure], record: [] };",
+          "replace": "return { refusals: [], record: [] };"
+        }
+      ]
+    },
     "packages/core/test/verifier/lean-ts-conformance.test.ts": {
       "covers": [
         "packages/core/src/verifier/nanoda-quorum.ts",

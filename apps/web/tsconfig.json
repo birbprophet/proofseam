@@ -13,7 +13,11 @@
       {
         "name": "@effect/language-service",
         "allowedExperimentalApis": ["effect/ui"],
-        "allowedUnstableApis": ["@effect/platform-node/NodeServices#layer"]
+        "allowedUnstableApis": [
+          "@effect/platform-node",
+          "@effect/vitest",
+          "effect/http"
+        ]
       }
     ]
   },

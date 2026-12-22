@@ -102,6 +102,14 @@ export default defineConfig({
       {
         extends: true,
         test: {
+          name: "web",
+          include: ["apps/web/test/**/*.test.ts"],
+          testTimeout: 60_000,
+        },
+      },
+      {
+        extends: true,
+        test: {
           name: "integration-sdf",
           include: ["packages/core/test/realize/sdf-equiv.test.ts"],
           fileParallelism: false,
