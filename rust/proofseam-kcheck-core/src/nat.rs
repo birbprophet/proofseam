@@ -281,6 +281,17 @@ impl Nat {
         Self::from_limbs(out)
     }
     #[must_use]
+    pub fn bitwise(&self, other: &Self, op: impl Fn(u64, u64) -> u64) -> Self {
+        let (a, b) = (self.as_limbs(), other.as_limbs());
+        let limb = |limbs: &[u64], at| limbs.get(at).copied().unwrap_or(0);
+        Self::from_limbs(
+            (0..a.len().max(b.len()))
+                .map(|at| op(limb(a, at), limb(b, at)))
+                .collect(),
+        )
+    }
+
+    #[must_use]
     pub fn shr(&self, bits: usize) -> Self {
         let shift = u32::try_from(bits & 63).unwrap_or(0);
         let kept = self.as_limbs().get(bits.wrapping_shr(6)..).unwrap_or(&[]);

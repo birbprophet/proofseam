@@ -18,6 +18,10 @@ impl Core {
             (Word::ModCore, None),
             (Word::Mod, Some(Native::Mod)),
             (Word::Pow, Some(Native::Pow)),
+            (Word::Gcd, Some(Native::Gcd)),
+            (Word::Land, Some(Native::Land)),
+            (Word::Lor, Some(Native::Lor)),
+            (Word::Xor, Some(Native::Xor)),
             (Word::ShiftLeft, Some(Native::ShiftLeft)),
             (Word::ShiftRight, Some(Native::ShiftRight)),
         ]
@@ -102,6 +106,13 @@ impl Core {
                 let (_, yes) = self.branches(body, y, sx, sx)?;
                 Ok(self.equation(value, zero, y, zero)? && self.nat_equal(yes, core)?)
             }
+            Word::Gcd | Word::Land | Word::Lor | Word::Xor
+                if [Word::Add, Word::Beq, Word::Div, Word::Mod]
+                    .into_iter()
+                    .all(|word| self.certified(word)) =>
+            {
+                self.fuel_equations(word, value)
+            }
             Word::Pow | Word::ShiftLeft | Word::ShiftRight => {
                 let operation = if word == Word::ShiftRight {
                     Word::Div
@@ -132,14 +143,14 @@ impl Core {
         self.equal(actual, expected)
     }
 
-    fn nat_equal(&mut self, a: TermId, b: TermId) -> Res<bool> {
+    pub(super) fn nat_equal(&mut self, a: TermId, b: TermId) -> Res<bool> {
         let nat = self.word_app(Word::Nat, &[])?;
         let left = self.type_of(a, true)?;
         let right = self.type_of(b, true)?;
         Ok(self.equal(left, nat)? && self.equal(right, nat)? && self.equal(a, b)?)
     }
 
-    fn proof_argument(&mut self, function: TermId) -> Res<TermId> {
+    pub(super) fn proof_argument(&mut self, function: TermId) -> Res<TermId> {
         let ty = self.type_of(function, true)?;
         let ty = self.reduce(ty)?;
         let Node::Pi(domain, _) = self.node(ty) else {

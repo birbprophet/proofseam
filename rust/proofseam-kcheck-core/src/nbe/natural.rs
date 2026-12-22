@@ -93,6 +93,16 @@ impl Core {
                 None => Ok(None),
             };
         }
+        match native {
+            Native::Gcd => {
+                let value = self.gcd(a, b)?;
+                return self.nat_clos(value).map(Some);
+            }
+            Native::Land => return self.nat_clos(a.bitwise(&b, |x, y| x & y)).map(Some),
+            Native::Lor => return self.nat_clos(a.bitwise(&b, |x, y| x | y)).map(Some),
+            Native::Xor => return self.nat_clos(a.bitwise(&b, |x, y| x ^ y)).map(Some),
+            _ => {}
+        }
         let scale = if matches!(native, Native::Div | Native::Mod) {
             8
         } else {
@@ -117,9 +127,21 @@ impl Core {
             Native::Mod => a.div_rem(&b).1,
             Native::Beq => return self.truth(a == b).map(Some),
             Native::Ble => return self.truth(a <= b).map(Some),
-            Native::Pow | Native::ShiftLeft | Native::ShiftRight => return Err(Fail::Invalid),
+            _ => return Err(Fail::Invalid),
         };
         self.nat_clos(value).map(Some)
+    }
+
+    fn gcd(&mut self, a: Nat, b: Nat) -> Res<Nat> {
+        let (mut a, mut b) = (a, b);
+        while !a.is_zero() {
+            self.spend_nat(&a, &b)?;
+            let rest = b.div_rem(&a).1;
+            b = a;
+            a = rest;
+            self.tick()?;
+        }
+        Ok(b)
     }
 
     fn scale_nat(&mut self, native: Native, a: &Nat, b: &Nat) -> Res<Option<Nat>> {

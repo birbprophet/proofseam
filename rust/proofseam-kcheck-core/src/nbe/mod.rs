@@ -1,5 +1,6 @@
 mod conv;
 mod decl;
+mod fuel;
 mod heap;
 mod import;
 mod inductive;
@@ -91,6 +92,10 @@ pub(super) enum Native {
     Pow,
     ShiftLeft,
     ShiftRight,
+    Gcd,
+    Land,
+    Lor,
+    Xor,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -278,6 +283,11 @@ known! {
     SemiOutParam = 41 "semiOutParam",
     OptParam = 42 "optParam",
     AutoParam = 43 "autoParam",
+    NatRec = 44 "Nat.rec",
+    Gcd = 45 "Nat.gcd",
+    Land = 46 "Nat.land",
+    Lor = 47 "Nat.lor",
+    Xor = 48 "Nat.xor",
 }
 
 pub struct Core {

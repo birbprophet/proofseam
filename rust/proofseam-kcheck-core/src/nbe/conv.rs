@@ -388,7 +388,10 @@ impl Core {
                     } else if first < second {
                         (b, right) = self.unfold(b, &right)?;
                     } else {
-                        if left.name == right.name && self.same_head(a, b, &left, &right)? {
+                        if left.name == right.name
+                            && (first != u64::MAX || left.head == a)
+                            && self.same_head(a, b, &left, &right)?
+                        {
                             return Ok(Step::Decided(true));
                         }
                         (a, left) = self.unfold(a, &left)?;
