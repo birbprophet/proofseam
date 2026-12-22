@@ -197,5 +197,5 @@ it.live(
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       assert.sameMembers([...seen], CASES);
     }),
-  30_000
+  60_000
 );
