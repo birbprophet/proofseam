@@ -56,15 +56,18 @@ const MODE_KEYS = [
   "off",
 ] as const;
 const LONG_MODES = ["strictA", "auto", "degraded", "off"] as const;
-const LONG_CONFIGS = Arr.flatMap(LONG_MODES, (mode) =>
-  Arr.map([false, true] as const, (withCache) => ({ mode, withCache }))
-);
+const LONG_COMPILES = ["ok", "fail", "hang"] as const;
 const COMPILES = ["ok", "ok", "fail", "hang"] as const;
 interface Step {
   readonly mode: (typeof MODE_KEYS)[number];
   readonly compile: (typeof COMPILES)[number];
 }
 type CompileMode = (typeof COMPILES)[number];
+interface LongRun {
+  readonly mode: (typeof LONG_MODES)[number];
+  readonly withCache: boolean;
+  readonly steps: ReadonlyArray<CompileMode>;
+}
 
 const write = (file: string, text: string) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -91,10 +94,12 @@ const CASES = Arr.flatMap(Rec.toEntries(MODES), ([mode, { shared }]) => [
   ...(shared ? [`${mode} reused`] : []),
 ]);
 
-const LONG_CASES = Arr.flatMap(LONG_CONFIGS, ({ mode, withCache }) =>
-  Arr.map(
-    ["ok", "fail", "hang", "reused"],
-    (outcome) => `${mode} ${withCache ? "cached" : "uncached"} ${outcome}`
+const LONG_CASES = Arr.flatMap(LONG_MODES, (mode) =>
+  Arr.flatMap([false, true] as const, (withCache) =>
+    Arr.map(
+      ["ok", "fail", "hang", "reused"],
+      (outcome) => `${mode} ${withCache ? "cached" : "uncached"} ${outcome}`
+    )
   )
 );
 
@@ -356,32 +361,20 @@ it.live(
   () =>
     Effect.gen(function* () {
       const seen = new Set<string>();
-      yield* Effect.forEach(
-        LONG_CONFIGS,
-        ({ mode, withCache }, idx) =>
-          Effect.gen(function* () {
-            const verdict = yield* checkTape({
-              seed: 0x51a_7c1 + idx,
-              runs: 1,
-              gen: (t): ReadonlyArray<CompileMode> => {
-                const first = t.pick(["fail", "hang"] as const) ?? "fail";
-                const second = first === "fail" ? "hang" : "fail";
-                const tail = t.pick(["ok", "fail", "hang"] as const) ?? "ok";
-                return [first, second, "ok", tail];
-              },
-              prop: (steps) =>
-                withRoot((root) =>
-                  replayLongLived(root, mode, withCache, steps, seen)
-                ),
-            });
-            assert.strictEqual(
-              verdict._tag,
-              "Passed",
-              `${mode} ${String(withCache)}: ${JSON.stringify(verdict)}`
-            );
-          }),
-        { concurrency: 1 }
-      );
+      const verdict = yield* checkTape({
+        seed: 0x51c_3a2,
+        runs: 16,
+        gen: (t): LongRun => ({
+          mode: t.pick(LONG_MODES) ?? "strictA",
+          withCache: t.int(0, 1) === 1,
+          steps: Arr.makeBy(4, () => t.pick(LONG_COMPILES) ?? "ok"),
+        }),
+        prop: ({ mode, withCache, steps }) =>
+          withRoot((root) =>
+            replayLongLived(root, mode, withCache, steps, seen)
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       assert.sameMembers([...seen], LONG_CASES);
     }),
   60_000
