@@ -345,6 +345,36 @@
         },
         {
           "file": "packages/core/src/contract/receipt.ts",
+          "find": "...(r.rung === undefined ? [] : [[\"rung\", r.rung]]),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "...(r.mode === undefined ? [] : [[\"mode\", r.mode]]),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "...(r.vacuity === undefined",
+          "replace": "...(r.vacuity !== null"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "return digest === undefined ? [] : [[name, digest]];",
+          "replace": "return digest === undefined || name !== \"lean\" ? [] : [[name, digest]];"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "c.evidence] as const),\n      claimOrder",
+          "replace": "c.evidence] as const),\n      () => 0"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "vacuityOrder\n            )",
+          "replace": "() => 0\n            )"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
           "find": ".update(receiptDigest(r))",
           "replace": ".update(r.moduleName)"
         },
