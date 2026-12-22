@@ -35,7 +35,8 @@ const RUNS = [
     (text) => ({ run: run(1, text), want: "decline" })
   ),
 ];
-const MANIFEST = "packages/core/scripts/kcheck-optimize-gate/manifest.json";
+const GATE = "../../scripts/kcheck-optimize-gate";
+const MANIFEST = path.join(import.meta.dirname, GATE, "manifest.json");
 const FAULTS = ["none", "missing", "symlink", "empty", "altered"] as const;
 
 it.effect("scores only judged content from the pinned corpus", () =>
@@ -81,7 +82,7 @@ it.effect("scores only judged content from the pinned corpus", () =>
             );
           };
           assert.isTrue(loads({}));
-          assert.isFalse(loads({}, "specs.json"));
+          assert.isFalse(loads({}, import.meta.filename));
           assert.isFalse(loads({ revision: "s" }));
           assert.isFalse(loads({ groups: { ...pin.groups, soundness: {} } }));
           assert.isFalse(loads({ corpusSha256: "0" }));
