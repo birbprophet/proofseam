@@ -288,7 +288,10 @@
       ]
     },
     "packages/core/test/contract/contract.test.ts": {
-      "covers": ["packages/core/src/contract/trajectory.ts"],
+      "covers": [
+        "packages/core/src/contract/trajectory.ts",
+        "packages/core/src/contract/receipt.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/contract/trajectory.ts",
@@ -299,6 +302,36 @@
           "file": "packages/core/src/contract/trajectory.ts",
           "find": "isIsoUtc(s)",
           "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "...(p.vcSetDigest === undefined ? [] : [[\"vcSetDigest\", p.vcSetDigest]]),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "[\"solverVersion\", p.solverVersion]",
+          "replace": "[\"vcSetDigest\", p.solverVersion]"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "p.solverVersion === undefined",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "if (r.hmacSha256 === undefined) return Result.fail(\"missing-hmac\");",
+          "replace": "if (r.hmacSha256 === undefined) return Result.succeed(r);"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "!timingSafeEqual(actual, expected)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "return secret.byteLength > 0 ? secret : undefined;",
+          "replace": "return secret;"
         }
       ]
     },
