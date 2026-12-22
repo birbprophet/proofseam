@@ -852,8 +852,26 @@ impl Family {
             tc.tick()?;
             let node = tc.exprs.get(id).ok_or(InvalidExpr)?;
             match node {
-                Expr::App { fn_expr, arg_expr } => {
-                    let (head, args) = tc.unwind_app(id)?;
+                Expr::App { .. } => {
+                    let mut head = id;
+                    let mut args = Vec::new();
+                    let mut first = true;
+                    loop {
+                        if first {
+                            first = false;
+                        } else {
+                            tc.tick()?;
+                        }
+                        match tc.exprs.get(head).ok_or(InvalidExpr)? {
+                            Expr::App { fn_expr, arg_expr } => {
+                                args.push(arg_expr);
+                                head = fn_expr;
+                            }
+                            Expr::MData { expr: inner } => head = inner,
+                            _ => break,
+                        }
+                    }
+                    args.reverse();
                     let nested_params = if let Some(Expr::Const { name, .. }) = tc.exprs.get(head) {
                         let key = String::from(tc.names.get(name).ok_or(InvalidExpr)?);
                         match tc.env.get(&key) {
@@ -880,8 +898,10 @@ impl Family {
                             }
                         }
                     }
-                    todo.push(arg_expr);
-                    todo.push(fn_expr);
+                    for &arg in args.iter().rev() {
+                        todo.push(arg);
+                    }
+                    todo.push(head);
                 }
                 Expr::Forall { ty, body, .. } | Expr::Lam { ty, body, .. } => {
                     todo.push(body);
