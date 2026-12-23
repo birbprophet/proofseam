@@ -3,10 +3,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { loadSpecsManifest, selectFormalTargets } from "@milkenjoyer/formal";
 import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as R from "effect/Record";
+import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import {
@@ -25,6 +29,20 @@ const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..");
 const EMPTY_TRIGGERS = new Set<string>();
 const EXPECTED_FORMAL_SHARDS = ["1/5", "2/5", "3/5", "4/5", "5/5"] as const;
 const TEST_TIMEOUT_MS = 60_000;
+const SPLIT_SUITES = {
+  "packages/core/test/verifier/kcheck-rules-mutants.test.ts": {
+    suites: 3,
+    breaks: 17,
+  },
+  "packages/core/test/verifier/olean-extension-mbt.test.ts": {
+    suites: 3,
+    breaks: 22,
+  },
+  "packages/core/test/verifier/vacuity-premise-mbt.test.ts": {
+    suites: 2,
+    breaks: 11,
+  },
+};
 const UNROUTED_PATHS: ReadonlyArray<string> = [
   "packages/core/src/bun-runtime.ts",
   "scripts/unknown.ts",
@@ -822,5 +840,137 @@ it.effect(
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
+  TEST_TIMEOUT_MS
+);
+
+it.effect(
+  "selects every break of a split suite when its original test file changes",
+  () =>
+    Effect.gen(function* () {
+      const manifest = yield* loadSpecsManifest(
+        path.join(REPO_ROOT, "specs.json")
+      );
+      assert.deepStrictEqual([...manifest.problems], []);
+      const mbt = manifest.file.mbt ?? {};
+      const suites = R.keys(mbt);
+      const wrappers = Arr.flatMap(suites, (wrapper) =>
+        Arr.filterMap(
+          Arr.fromIterable(
+            Str.matchAll(
+              fs.readFileSync(path.join(REPO_ROOT, wrapper), "utf8"),
+              /["'](\.{1,2}\/[^"'\n]+\.test\.ts)["']/gu
+            )
+          ),
+          ([, specifier]) => {
+            const original = path.posix.join(
+              path.posix.dirname(wrapper),
+              specifier ?? ""
+            );
+            return Arr.contains(suites, original)
+              ? Result.succeed({ original, wrapper })
+              : Result.failVoid;
+          }
+        )
+      );
+      const groupOf = (original: string): ReadonlyArray<string> => [
+        original,
+        ...Arr.map(
+          Arr.filter(wrappers, (edge) => edge.original === original),
+          (edge) => edge.wrapper
+        ),
+      ];
+      const breaksOf = (keys: ReadonlyArray<string>): number =>
+        Arr.reduce(
+          keys,
+          0,
+          (total, key) => total + (mbt[key]?.breaks.length ?? 0)
+        );
+      const originals = Arr.dedupe(Arr.map(wrappers, (edge) => edge.original));
+      assert.deepStrictEqual(
+        R.fromEntries(
+          Arr.map(originals, (original) => {
+            const group = groupOf(original);
+            return [
+              original,
+              { suites: group.length, breaks: breaksOf(group) },
+            ];
+          })
+        ),
+        SPLIT_SUITES
+      );
+      const repo = {
+        root: REPO_ROOT,
+        tracked: [],
+        file: manifest.file,
+        manifestFiles: manifest.files,
+        spockSpecs: [],
+        decodeErrors: [],
+      };
+
+      const coverageVerdict = yield* exhaustive({
+        axes: {
+          split: R.toEntries(SPLIT_SUITES),
+          extra: [undefined, ...SAFE_EXTRA_FILES, ...originals],
+        },
+        prop: ({ split: [original, expected], extra }) =>
+          Effect.sync(() => {
+            const selection = selectFormalTargets(repo, {
+              changed: extra === undefined ? [original] : [extra, original],
+            });
+            assert.isFalse(selection.all, original);
+            assert.isFalse(selection.fallbackToAll, original);
+            const group = groupOf(original);
+            const selected = Arr.filter(group, (suite) =>
+              Arr.contains(selection.mbt, suite)
+            );
+            assert.deepStrictEqual(selected, [...group], original);
+            assert.strictEqual(breaksOf(selected), expected.breaks, original);
+          }),
+      });
+      assert.strictEqual(
+        coverageVerdict._tag,
+        "Passed",
+        JSON.stringify(coverageVerdict)
+      );
+
+      const omissionVerdict = yield* exhaustive({
+        axes: { edge: wrappers },
+        prop: ({ edge: { original, wrapper } }) =>
+          Effect.sync(() => {
+            const entry = mbt[wrapper];
+            assert.isDefined(entry);
+            const [head, ...tail] = Arr.filter(
+              entry.covers,
+              (file) => file !== original
+            );
+            assert.isDefined(head);
+            const selection = selectFormalTargets(
+              {
+                ...repo,
+                file: {
+                  ...manifest.file,
+                  mbt: {
+                    ...mbt,
+                    [wrapper]: { ...entry, covers: [head, ...tail] },
+                  },
+                },
+              },
+              { changed: [original] }
+            );
+            assert.deepStrictEqual(
+              Arr.filter(groupOf(original), (suite) =>
+                Arr.contains(selection.mbt, suite)
+              ),
+              Arr.filter(groupOf(original), (suite) => suite !== wrapper),
+              wrapper
+            );
+          }),
+      });
+      assert.strictEqual(
+        omissionVerdict._tag,
+        "Passed",
+        JSON.stringify(omissionVerdict)
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
   TEST_TIMEOUT_MS
 );
