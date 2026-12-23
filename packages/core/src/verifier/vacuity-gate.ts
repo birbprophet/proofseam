@@ -1,6 +1,5 @@
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
@@ -18,12 +17,33 @@ import * as Str from "effect/String";
 import * as C from "../contract/index.ts";
 import { nodeProbeHost, probeMemGuard, spawnOk } from "../mem.ts";
 import {
+  assayGatePassed,
+  assayOpt,
+  AssayReport,
+  COMPILE_ELAB_FLAGS,
+  compileDiagnosticText,
+  DEFAULT_LEAN_DIR,
+  finalizeProbeReport,
+  isValidAssayOpt,
+  type ModuleAssayReport,
+  parseAssayOutput,
+  resolveAssayLibDirs,
+  resolveAssayTargets,
+  runModuleDefinitionHoleGate,
+  selectModuleEmitterTargets,
+  VacuityVerdict,
+} from "./assay-gate.ts";
+import {
+  type Lean4VerifierConfig,
+  type LeanAuditReport,
   type LeanDriverCache,
   makeLean4VerifierLayer,
-  scanStatementSource,
+  runStrictLeanAudit,
   type SandboxMode,
+  scanStatementSource,
   VerifierBackend,
   VerifierError,
+  type VerifyRequest,
 } from "./index.ts";
 import { prepareLeanEnv } from "./lean-audit.ts";
 import {
@@ -35,6 +55,17 @@ import {
   wrapErr,
 } from "./sandbox.ts";
 import { canon, CONST_RE, DEFAULT_MEMORY_MAX_MIB, leanJ } from "./types.ts";
+
+export {
+  assayGatePassed,
+  AssayReport,
+  parseAssayOutput,
+  resolveAssayTargets,
+  runModuleDefinitionHoleGate,
+  selectModuleEmitterTargets,
+  VacuityVerdict,
+};
+export type { ModuleAssayReport };
 
 export const MutationOutcome = S.Literals([
   "killed",
@@ -62,8 +93,6 @@ export const MutationResult = S.Struct({
   outcome: MutationOutcome,
 });
 export type MutationResult = typeof MutationResult.Type;
-export const VacuityVerdict = S.Literals(["sound", "vacuous", "inconclusive"]);
-export type VacuityVerdict = typeof VacuityVerdict.Type;
 export const MutationLedger = S.Struct({
   required: S.Array(MutationSpec),
   results: S.Array(MutationResult),
@@ -599,133 +628,6 @@ export const runVacuityGate = Effect.fn("runVacuityGate")(function* ({
   );
 });
 
-export const AssayReport = S.Struct({
-  target: C.WellFormedString,
-  verdict: VacuityVerdict,
-  total: S.Int,
-  killed: S.Int,
-  holes: S.Int,
-  untested: S.Int,
-  equivalent: S.Int,
-  timedOut: S.Int,
-  stillborn: S.Int,
-  holeMessages: S.Array(S.String),
-  warnings: S.Array(S.String),
-});
-export type AssayReport = typeof AssayReport.Type;
-
-const ASSAY_SUMMARY_RE =
-  /^(\d+)\s+mutants?:\s+(\d+)\s+killed,\s+(\d+)\s+holes?,\s+(\d+)\s+untested,\s+(\d+)\s+equivalent,\s+(\d+)\s+timed\s+out,\s+(\d+)\s+stillborn$/u;
-const ASSAY_HOLE_RE = /error:\s+hole:\s+(.+)$/u;
-const ASSAY_WARN_RE = /warning:\s+(.+)$/u;
-const ASSAY_INCONCLUSIVE_WARN_RE =
-  /no input satisfies|killed no broken version|not shown to constrain/iu;
-const DEFAULT_LEAN_DIR = fileURLToPath(
-  new URL("../../../../lean", import.meta.url)
-);
-const ASSAY_LIB_REL = join(
-  ".lake",
-  "packages",
-  "assay",
-  ".lake",
-  "build",
-  "lib",
-  "lean"
-);
-const PLAUSIBLE_LIB_REL = join(
-  ".lake",
-  "packages",
-  "plausible",
-  ".lake",
-  "build",
-  "lib",
-  "lean"
-);
-
-const inconclusiveAssay = (
-  target: string,
-  holeMessages: ReadonlyArray<string> = [],
-  warnings: ReadonlyArray<string> = []
-): AssayReport => ({
-  target,
-  verdict: holeMessages.length > 0 ? "vacuous" : "inconclusive",
-  total: 0,
-  killed: 0,
-  holes: holeMessages.length,
-  untested: 0,
-  equivalent: 0,
-  timedOut: 0,
-  stillborn: 0,
-  holeMessages,
-  warnings,
-});
-
-const collectMatches = (
-  lines: ReadonlyArray<string>,
-  re: RegExp
-): ReadonlyArray<string> =>
-  Arr.flatMap(lines, (line) => {
-    const match = re.exec(line)?.[1];
-    return match === undefined ? [] : [match];
-  });
-
-export const parseAssayOutput = ({
-  target,
-  output,
-}: {
-  readonly target: string;
-  readonly output: string;
-}): AssayReport => {
-  const lines = Arr.map(Str.split(output, "\n"), (line) => Str.trim(line));
-  const holeMessages = collectMatches(lines, ASSAY_HOLE_RE);
-  const warnings = collectMatches(lines, ASSAY_WARN_RE);
-  const summaries = Arr.flatMap(lines, (line) => {
-    const match = ASSAY_SUMMARY_RE.exec(line);
-    return match === null ? [] : [match];
-  });
-  const [summary] = summaries;
-  if (summary === undefined || summaries.length !== 1)
-    return inconclusiveAssay(target, holeMessages, warnings);
-  const total = Number(summary[1]);
-  const killed = Number(summary[2]);
-  const holes = Number(summary[3]);
-  const untested = Number(summary[4]);
-  const equivalent = Number(summary[5]);
-  const timedOut = Number(summary[6]);
-  const stillborn = Number(summary[7]);
-  const sum = killed + holes + untested + equivalent + timedOut + stillborn;
-  if (!Number.isSafeInteger(total) || total <= 0 || sum !== total)
-    return inconclusiveAssay(target, holeMessages, warnings);
-  let verdict: VacuityVerdict = "sound";
-  if (holes > 0 || holeMessages.length > 0) verdict = "vacuous";
-  else if (
-    untested > 0 ||
-    timedOut > 0 ||
-    killed === 0 ||
-    Arr.some(warnings, (w) => ASSAY_INCONCLUSIVE_WARN_RE.test(w))
-  )
-    verdict = "inconclusive";
-  return {
-    target,
-    verdict,
-    total,
-    killed,
-    holes,
-    untested,
-    equivalent,
-    timedOut,
-    stillborn,
-    holeMessages,
-    warnings,
-  };
-};
-
-const assayOpt = (name: string, value: number | undefined) =>
-  value === undefined ? [] : [`set_option ${name} ${String(value)} in`];
-
-const isValidOpt = (value: number | undefined, min: number) =>
-  value === undefined || (Number.isSafeInteger(value) && value >= min);
-
 export const runDefinitionHoleGate = Effect.fn("runDefinitionHoleGate")(
   function* ({
     source,
@@ -749,30 +651,27 @@ export const runDefinitionHoleGate = Effect.fn("runDefinitionHoleGate")(
     if (sandboxMode !== "strict" && sandboxMode !== "auto")
       return yield* failure("sandbox-unavailable", "OS sandbox required");
     if (!CONST_RE.test(target))
-      return yield* failure("invalid-input", `Invalid def target: ${target}`);
+      return yield* failure("invalid-input", `Invalid Assay target: ${target}`);
     if (
       !Number.isFinite(timeoutMs) ||
       timeoutMs <= 0 ||
       !Number.isSafeInteger(memoryMaxMiB) ||
       memoryMaxMiB < 64 ||
-      !isValidOpt(samples, 1) ||
-      !isValidOpt(maxSize, 0) ||
-      !isValidOpt(seed, 0)
+      !isValidAssayOpt({ value: samples, min: 1 }) ||
+      !isValidAssayOpt({ value: maxSize, min: 0 }) ||
+      !isValidAssayOpt({ value: seed, min: 0 })
     )
-      return yield* failure("invalid-input", "Invalid assay gate options");
+      return yield* failure("invalid-input", "Invalid Assay gate options");
     const scan = scanStatementSource({ raw: source, path: "Target.lean" });
     if (Result.isFailure(scan))
       return yield* failure(scan.failure.code, scan.failure.message);
-    const assayLib = join(leanDir, ASSAY_LIB_REL);
-    const plausibleLib = join(leanDir, PLAUSIBLE_LIB_REL);
-    if (
-      !existsSync(join(assayLib, "Assay.olean")) ||
-      !existsSync(join(plausibleLib, "Plausible.olean"))
-    )
+    const libs = resolveAssayLibDirs({ leanDir, projectDir: leanDir });
+    if (libs === undefined)
       return yield* failure(
         "process-failed",
-        "lean-leanassay not built; run lake build Assay --wfail in lean/"
+        "Assay not built; run lake build --wfail Assay in lean/"
       );
+    const [assayLib, plausibleLib] = libs;
     const fs = yield* FS.FileSystem;
     const spawner = yield* CPS.ChildProcessSpawner;
     const [env, eh] = pickEnv(process.env);
@@ -812,9 +711,9 @@ export const runDefinitionHoleGate = Effect.fn("runDefinitionHoleGate")(
             "import Target",
             "",
             "set_option assay.failOnHole true in",
-            ...assayOpt("assay.samples", samples),
-            ...assayOpt("assay.maxSize", maxSize),
-            ...assayOpt("assay.seed", seed),
+            ...assayOpt({ name: "assay.samples", value: samples }),
+            ...assayOpt({ name: "assay.maxSize", value: maxSize }),
+            ...assayOpt({ name: "assay.seed", value: seed }),
             `#assay ${target}`,
             "",
           ],
@@ -858,24 +757,33 @@ export const runDefinitionHoleGate = Effect.fn("runDefinitionHoleGate")(
             Effect.timeout(Duration.millis(timeoutMs)),
             Effect.mapError(wrapErr({ mod: "AssayProbe", lbl, ms: timeoutMs }))
           );
-        const compiled = yield* runLean("assay compile", [
+        const compiled = yield* runLean("Assay compile", [
           ...leanJ,
+          ...COMPILE_ELAB_FLAGS,
           "-o",
           join(rS, "Target.olean"),
           join(rS, "Target.lean"),
         ]);
-        if (compiled.code !== 0)
+        const compileDiagnostics = compileDiagnosticText({
+          out: compiled.out,
+          err: compiled.err,
+        });
+        if (compiled.code !== 0 || compileDiagnostics !== "")
           return yield* failure(
             "process-failed",
-            Str.trim(`${compiled.out}\n${compiled.err}`) ||
+            compileDiagnostics ||
               `Target compile exited ${String(compiled.code)}`
           );
-        const probed = yield* runLean("assay probe", [
+        const probed = yield* runLean("Assay probe", [
           ...leanJ,
           join(rS, "AssayProbe.lean"),
         ]);
-        const combined = `${probed.out}\n${probed.err}`;
-        const report = parseAssayOutput({ target, output: combined });
+        const report = finalizeProbeReport({
+          target,
+          out: probed.out,
+          err: probed.err,
+          code: probed.code,
+        });
         if (
           probed.code !== 0 &&
           report.total === 0 &&
@@ -883,12 +791,79 @@ export const runDefinitionHoleGate = Effect.fn("runDefinitionHoleGate")(
         )
           return yield* failure(
             "process-failed",
-            Str.trim(combined) || `Assay probe exited ${String(probed.code)}`
+            compileDiagnosticText({ out: probed.out, err: probed.err }) ||
+              `Assay probe exited ${String(probed.code)}`
           );
-        if (probed.code !== 0 && report.verdict === "sound")
-          return { ...report, verdict: "inconclusive" as const };
         return report;
       })
     );
+  }
+);
+
+export interface VerifyModuleWithAssayGateInput {
+  readonly config: Lean4VerifierConfig;
+  readonly request: VerifyRequest;
+  readonly assayTargets?: ReadonlyArray<string> | undefined;
+  readonly checkEmitters?: boolean | undefined;
+  readonly samples?: number | undefined;
+  readonly maxSize?: number | undefined;
+  readonly seed?: number | undefined;
+  readonly leanDir?: string | undefined;
+}
+
+export interface VerifyModuleWithAssayGateResult {
+  readonly ok: boolean;
+  readonly audit: LeanAuditReport;
+  readonly targets: ReadonlyArray<string>;
+  readonly assay: ModuleAssayReport | undefined;
+}
+
+export const verifyModuleWithAssayGate = Effect.fn("verifyModuleWithAssayGate")(
+  function* (
+    input: VerifyModuleWithAssayGateInput
+  ): Effect.fn.Return<
+    VerifyModuleWithAssayGateResult,
+    VerifierError,
+    CPS.ChildProcessSpawner | FS.FileSystem
+  > {
+    const mod = input.request.moduleName;
+    const sandboxMode = input.config.sandboxMode ?? "strict";
+    if (sandboxMode !== "strict" && sandboxMode !== "auto")
+      return yield* VerifierError.make({
+        backend: "lean4",
+        moduleName: mod,
+        code: "sandbox-unavailable",
+        message: "OS sandbox required",
+      });
+    const audit = yield* runStrictLeanAudit({
+      config: input.config,
+      request: input.request,
+    });
+    const targets = resolveAssayTargets({
+      audit,
+      moduleName: mod,
+      assayTargets: input.assayTargets,
+      checkEmitters: input.checkEmitters,
+    });
+    if (targets.length === 0)
+      return { ok: false, audit, targets, assay: undefined };
+    const pinnedSpecHash: VerifyRequest["specHash"] = S.is(C.Sha256Digest)(
+      audit.receipt.specHash
+    )
+      ? audit.receipt.specHash
+      : input.request.specHash;
+    const assay = yield* runModuleDefinitionHoleGate({
+      config: input.config,
+      request: { ...input.request, specHash: pinnedSpecHash },
+      targets,
+      samples: input.samples,
+      maxSize: input.maxSize,
+      seed: input.seed,
+      leanDir: input.leanDir,
+    });
+    const ok =
+      assay.specHash === audit.receipt.specHash &&
+      assayGatePassed(assay.reports);
+    return { ok, audit, targets, assay };
   }
 );

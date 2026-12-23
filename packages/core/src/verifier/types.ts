@@ -83,6 +83,27 @@ export interface OleanArtifact {
   readonly sha256: C.Sha256Digest;
 }
 
+export interface ElaboratedDefInfo {
+  readonly name: string;
+  readonly moduleName: string;
+  readonly kind: "def" | "abbrev" | "instance";
+  readonly isPublic: boolean;
+  readonly isAuxiliary: boolean;
+  readonly isProp: boolean;
+  readonly isType: boolean;
+  readonly isDerived: boolean;
+  readonly calls: ReadonlyArray<string>;
+}
+
+export interface ElaboratedTheoremInfo {
+  readonly name: string;
+  readonly moduleName: string;
+  readonly universality: "universal" | "groundRfl";
+  readonly isAuxiliary?: boolean | undefined;
+  readonly typeRefs: ReadonlyArray<string>;
+  readonly valueRefs: ReadonlyArray<string>;
+}
+
 export interface LeanAuditReport {
   readonly receipt: C.VerificationReceipt;
   readonly metrics: C.AuditSurfaceMetrics;
@@ -91,6 +112,11 @@ export interface LeanAuditReport {
   readonly vacuity: ReadonlyArray<C.TheoremVacuityOutcome>;
   readonly vacuousTheorems: ReadonlyArray<string>;
   readonly reusedOleans?: ReadonlyArray<OleanArtifact> | undefined;
+  readonly moduleSourceHash?: C.Sha256Digest | undefined;
+  readonly elaboratedDefs?: ReadonlyArray<ElaboratedDefInfo> | undefined;
+  readonly elaboratedTheorems?:
+    | ReadonlyArray<ElaboratedTheoremInfo>
+    | undefined;
 }
 
 export class VerifierError extends Schema.TaggedError<
@@ -219,7 +245,7 @@ export type ProcO = { cwd?: string; env: EnvMap };
 export type StepO = { rw?: boolean; drv?: string };
 export interface RawDef {
   readonly moduleName: string;
-  readonly kind: "def" | "abbrev";
+  readonly kind: "def" | "abbrev" | "instance";
   readonly name: string;
   readonly calls: Args;
   readonly bodyDigest: C.Sha256Digest;

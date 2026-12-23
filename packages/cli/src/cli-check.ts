@@ -3,6 +3,7 @@ import * as path from "node:path";
 
 import { formal } from "@milkenjoyer/formal/cli";
 import * as C from "@proofseam/core/contract";
+import * as V from "@proofseam/core/verifier";
 import * as W from "@proofseam/core/witness";
 import * as A from "effect/Array";
 import * as Con from "effect/Console";
@@ -150,7 +151,15 @@ const runRealize = (cwd: string, file: string) =>
       );
     }
   );
-const runVerifier = (cwd: string) => {
+const runVerifier = (
+  cwd: string,
+  cfg: C.ProofseamConfig | undefined,
+  opts: {
+    readonly checkEmitters?: boolean | undefined;
+    readonly assayTargets?: ReadonlyArray<string> | undefined;
+    readonly samples?: number | undefined;
+  }
+) => {
   const projectDir = path.join(cwd, "lean");
   const roots = leanLibRoots(
     fs.readFileSync(path.join(projectDir, "lakefile.toml"), "utf8")
@@ -164,11 +173,141 @@ const runVerifier = (cwd: string) => {
         "lean/lakefile.toml declares no [[lean_lib]] name"
       )
     );
-  const requests = A.map(roots, (m) => ({
+  const requestFor = (m: string) => ({
     moduleName: m,
     specHash: Sh.UNPINNED,
     sourcePath: path.join("lean", `${T.replaceAll(".", "/")(m)}.lean`),
-  }));
+  });
+  const requests = A.map(roots, requestFor);
+  const assayTargets = A.dedupe([
+    ...(cfg?.verifier?.assayTargets ?? []),
+    ...(opts.assayTargets ?? []),
+  ]);
+  const checkEmitters =
+    opts.checkEmitters === true || cfg?.verifier?.checkEmitters === true;
+  const assayActive = checkEmitters || assayTargets.length > 0;
+  const samples = opts.samples ?? cfg?.verifier?.assaySamples;
+  if (assayActive) {
+    const config = { projectDir, workspaceDir: cwd };
+    return runTier(
+      "verifier",
+      2,
+      E.gen(function* () {
+        const rootResults = yield* E.forEach(
+          roots,
+          (moduleName) =>
+            E.gen(function* () {
+              const req = requestFor(moduleName);
+              const audit = yield* Sh.auditModuleStrict({
+                config,
+                request: req,
+              });
+              const targets = V.resolveAssayTargets({
+                audit,
+                moduleName,
+                assayTargets,
+                checkEmitters,
+              });
+              if (targets.length === 0) {
+                return {
+                  moduleName,
+                  ok: true,
+                  audit,
+                  targets,
+                  assayReports: [] as ReadonlyArray<V.AssayReport>,
+                };
+              }
+              const pinnedSpecHash: V.VerifyRequest["specHash"] = S.is(
+                C.Sha256Digest
+              )(audit.receipt.specHash)
+                ? audit.receipt.specHash
+                : Sh.UNPINNED;
+              const assay = yield* V.runModuleDefinitionHoleGate({
+                config,
+                request: { ...req, specHash: pinnedSpecHash },
+                targets,
+                samples,
+              });
+              const ok =
+                assay.specHash === audit.receipt.specHash &&
+                V.assayGatePassed(assay.reports);
+              return {
+                moduleName,
+                ok,
+                audit,
+                targets,
+                assayReports: assay.reports,
+              };
+            }),
+          { concurrency: 1 }
+        );
+        if (!checkEmitters) return rootResults;
+        const imported = A.filter(
+          A.dedupe(
+            A.flatMap(rootResults, ({ audit }) =>
+              A.map(audit.elaboratedDefs ?? [], (d) => d.moduleName)
+            )
+          ),
+          (m) =>
+            !A.contains(roots, m) &&
+            A.some(
+              rootResults,
+              ({ audit }) =>
+                V.selectModuleEmitterTargets({ audit, moduleName: m }).length >
+                0
+            )
+        );
+        const importedResults = yield* E.forEach(
+          imported,
+          (moduleName) =>
+            E.map(
+              Sh.verifyModuleWithAssay({
+                config,
+                request: requestFor(moduleName),
+                checkEmitters: true,
+                samples,
+              }),
+              ({ ok, audit, targets, assay }) => ({
+                moduleName,
+                ok,
+                audit,
+                targets,
+                assayReports: assay?.reports ?? [],
+              })
+            ),
+          { concurrency: 1 }
+        );
+        return [...rootResults, ...importedResults];
+      }),
+      (results) => {
+        const allAssayReports = A.flatMap(results, (r) => r.assayReports);
+        const ok =
+          A.every(results, (r) => r.ok) && V.assayGatePassed(allAssayReports);
+        const summary = A.join(
+          A.map(results, (r) => {
+            const status = r.ok ? "PASS" : "FAIL";
+            return `${r.moduleName}: ${status} | ${String(r.audit.receipt.theoremCount)} theorems | Assay ${Sh.formatAssaySummary(r.assayReports)}`;
+          }),
+          "\n"
+        );
+        return out(
+          "verifier",
+          ok,
+          ok ? 0 : 2,
+          allAssayReports.length === 0
+            ? `${summary}\nAssay: no eligible emitters discovered`
+            : summary,
+          A.map(results, (r) => ({
+            moduleName: r.moduleName,
+            ok: r.ok,
+            receipt: r.audit.receipt,
+            targets: r.targets,
+            assay: r.assayReports,
+          }))
+        );
+      }
+    );
+  }
   return runTier(
     "verifier",
     2,
@@ -213,6 +352,9 @@ export interface RunCheckInput {
   readonly strict?: boolean;
   readonly cwd: string;
   readonly config?: string | undefined;
+  readonly checkEmitters?: boolean | undefined;
+  readonly assayTargets?: ReadonlyArray<string> | undefined;
+  readonly samples?: number | undefined;
   readonly onTier?: ((event: TierProgressEvent) => void) | undefined;
 }
 export const runCheck = E.fn("Proofseam.runCheck")(function* (
@@ -238,6 +380,19 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
     realize: (cfg?.realize?.crates.length ?? 0) > 0,
     verifier: lakefile,
   };
+  const assayRequested =
+    input.checkEmitters === true ||
+    (input.assayTargets?.length ?? 0) > 0 ||
+    cfg?.verifier?.checkEmitters === true ||
+    (cfg?.verifier?.assayTargets?.length ?? 0) > 0;
+  const effectiveSamples = input.samples ?? cfg?.verifier?.assaySamples;
+  if (effectiveSamples !== undefined && !assayRequested)
+    return yield* cf(
+      "usage",
+      "--assay-samples requires --assay or --check-emitters"
+    );
+  if (assayRequested && !plan.verifier)
+    return yield* cf("config", "Assay gates require lean/lakefile.toml");
   const tiers: Array<Sh.TierOutcome> = [];
   const verdicts: Array<C.ObligationVerdict> = [];
   const execTier = (
@@ -266,7 +421,15 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
     yield* execTier("witness", runWitness(cwd, cfg));
   if (plan.realize && loaded !== undefined)
     yield* execTier("realize", runRealize(cwd, loaded.file));
-  if (plan.verifier) yield* execTier("verifier", runVerifier(cwd));
+  if (plan.verifier)
+    yield* execTier(
+      "verifier",
+      runVerifier(cwd, cfg, {
+        checkEmitters: input.checkEmitters,
+        assayTargets: input.assayTargets,
+        samples: input.samples,
+      })
+    );
   if (input.strict) {
     for (const d of yield* scanProfile(cwd)) verdicts.push(outsideVerdict(d));
     if (tiers.length === 0 && verdicts.length === 0)

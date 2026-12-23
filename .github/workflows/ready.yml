@@ -316,6 +316,15 @@ jobs:
       - name: Dogfood
         if: matrix.shard.dogfood == true
         run: vp run dogfood
+      - name: Prebuild Assay when the Lean cache misses
+        if: matrix.shard.core_mbt == true || matrix.shard.formal == true
+        working-directory: lean
+        env:
+          LEAN_NUM_THREADS: "4"
+        run: |
+          if [ ! -f .lake/packages/assay/.lake/build/lib/lean/Assay.olean ] || [ ! -f .lake/packages/plausible/.lake/build/lib/lean/Plausible.olean ]; then
+            lake build --wfail Assay
+          fi
       - name: Prebuild Lean workspace
         if: matrix.shard.lean == true
         working-directory: lean

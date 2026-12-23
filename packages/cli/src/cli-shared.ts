@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { NodeTerminal } from "@effect/platform-node";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
+import * as VG from "@proofseam/core/verifier/vacuity-gate";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
 import type { CliError } from "effect/cli";
@@ -37,20 +38,28 @@ export const MCP_USAGE = `proofseam mcp
 Run the Proofseam MCP JSON-RPC 2.0 diagnostics server over stdio.
 Exposes tools: proofseam_explain, proofseam_analyze, proofseam_gate_boundary.
 Exit 0 on clean EOF, 1 on usage or transport error.`;
-export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--json] [--tui]
+export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--check-emitters] [--assay DEF]...
+  [--assay-samples N] [--json] [--tui]
 Runs formal, witness, realize, and verifier tiers that are enabled for DIR.
+--check-emitters and --assay DEF enforce sandboxed Assay definition-hole gates on the verifier tier.
+--check-emitters covers every library root and each local module it imports.
+Assay flags fail closed when DIR has no lean/lakefile.toml or when --assay-samples has no active Assay flag.
 --tui opens the interactive terminal UI only when stdout is a TTY and --json is absent.
 Exit 0 when every enabled tier passes, 1 on usage or config error, 2 on a failed tier.`;
 export const WATCH_USAGE = `proofseam watch [--cwd DIR] [--config PATH] [--cache-dir DIR] [--json]
 Watches DIR and opens the interactive terminal UI when stdout is a TTY and --json is absent.
 In non-TTY or --json mode, runs a single check snapshot and exits fail-closed (0 pass, 1 error, 2 fail).`;
 export const VERIFY_USAGE = `proofseam verify MODULE [--project DIR] [--source PATH] [--cwd DIR]
-  [--sandbox strict|auto|off] [--spec-hash HASH] [--show] [--theorem NAME]... [--json]
+  [--sandbox strict|auto|off] [--spec-hash HASH] [--show] [--theorem NAME]...
+  [--assay DEF]... [--check-emitters] [--assay-samples N] [--json]
 MODULE is a dotted Lean module name inside --project (default lean).
 --source defaults to PROJECT/MODULE.lean; --spec-hash pins the closure hash.
 --show bypasses all caches (cacheBypassed: true, cacheHits: 0) and prints the
 zero-cache kernel-elaborated transitive closure for every public theorem (or --theorem NAME).
-Exit 0 on a kernel-checked receipt, 1 on usage error, 2 on rejection.`;
+--assay DEF and --check-emitters run sandboxed Assay definition-hole checks on executable Lean defs.
+--check-emitters discovers emitters in MODULE via Lean metadata; use proofseam check to cover imported modules.
+--assay-samples N requires --assay or --check-emitters.
+Exit 0 on a kernel-checked accepted result, 1 on usage error, 2 on rejection or Assay refusal.`;
 export const GATE_USAGE = `proofseam gate anti-theater|transcript|quorum|boundary [INPUT] [--input PATH] [--json]
 proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
 Stateful drift exits 0 sealed, 2 violation or VACUOUS_CHECK, 3 boundary change, 1 infrastructure error.
@@ -242,13 +251,54 @@ export const verifyModules = (i: {
     });
   }).pipe(E.scoped);
 
+export const VerifyAssayReport = S.Struct({
+  tool: S.Literal("proofseam"),
+  command: S.Literal("verify"),
+  ok: S.Boolean,
+  moduleName: C.WellFormedString,
+  specHash: C.Sha256Digest,
+  receipt: C.VerificationReceipt,
+  targets: S.Array(C.WellFormedString),
+  assay: S.Array(V.AssayReport),
+});
+export type VerifyAssayReport = typeof VerifyAssayReport.Type;
+
+export const auditModuleStrict = (i: {
+  readonly config: V.Lean4VerifierConfig;
+  readonly request: V.VerifyRequest;
+}) =>
+  V.runStrictLeanAudit({
+    config: { driverCache: DRIVER_CACHE, ...i.config },
+    request: i.request,
+  });
+
+export const verifyModuleWithAssay = (i: VG.VerifyModuleWithAssayGateInput) =>
+  VG.verifyModuleWithAssayGate({
+    ...i,
+    config: { driverCache: DRIVER_CACHE, ...i.config },
+  });
+
+export const formatAssaySummary = (
+  reports: ReadonlyArray<V.AssayReport>
+): string => {
+  if (reports.length === 0) return "none";
+  return A.join(
+    A.map(
+      reports,
+      (r) =>
+        `${r.target}=${r.verdict}(killed=${String(r.killed)}/${String(r.total)},holes=${String(r.holes)})`
+    ),
+    ", "
+  );
+};
+
 const VAL_FLAGS = ws(
-  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem"
+  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples"
 );
 const VERIFY_VAL_FLAGS = ws("--lean-path --lean-dep --olean-dir --max-tcb-loc");
 for (const flag of VERIFY_VAL_FLAGS) VAL_FLAGS.add(flag);
 const BOOL_FLAGS = ws(
-  "--json --preview --fix --dry-run --show --tui --reuse-oleans"
+  "--json --preview --fix --dry-run --show --tui --reuse-oleans --check-emitters"
 );
 export const validateCliTokens = (av: ReadonlyArray<string>) => {
   const out: Array<string> = [];

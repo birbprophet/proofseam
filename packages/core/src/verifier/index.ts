@@ -196,8 +196,21 @@ export {
   VerifierError,
   VerifyRequest,
 } from "./types.ts";
+export {
+  AssayReport,
+  assayGatePassed,
+  ModuleAssayReport,
+  parseAssayOutput,
+  resolveAssayTargets,
+  runModuleDefinitionHoleGate,
+  selectModuleEmitterTargets,
+  VacuityVerdict,
+} from "./assay-gate.ts";
+export type { ModuleDefinitionHoleGateInput } from "./assay-gate.ts";
 export type {
   ActiveSandbox,
+  ElaboratedDefInfo,
+  ElaboratedTheoremInfo,
   KernelPin,
   Lean4VerifierConfig,
   LeanAuditReport,
@@ -512,6 +525,25 @@ const makeLeanAuditRunner = (
     stage: LeanAuditStage
   ) => Effect.Effect<LeanAuditReport, VerifierError>
 ) => makeLeanAudit(c, ctx, strictInternal, onStage);
+
+export const runStrictLeanAudit = Effect.fn("runStrictLeanAudit")(function* ({
+  config,
+  request,
+}: {
+  readonly config: Lean4VerifierConfig;
+  readonly request: VerifyRequest;
+}): Effect.fn.Return<
+  LeanAuditReport,
+  VerifierError,
+  CPS.ChildProcessSpawner | Fs
+> {
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const ctx = yield* makeLeanAuditContext(config);
+      return yield* makeLeanAudit(config, ctx, true)(request);
+    })
+  );
+});
 
 export const makeLean4VerifierLayer = (
   c: Lean4VerifierConfig
