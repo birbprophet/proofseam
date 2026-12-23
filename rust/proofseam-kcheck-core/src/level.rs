@@ -5,7 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::limits::{DEFAULT_MAX_NODES, Limits, MAX_LEVEL_HEIGHT, payload_limit};
-use crate::table::{Entry, HashMixer, InternTable};
+use crate::table::{Entry, HashMixer, InternTable, hash_words, pair_key};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct NameId(pub u32);
@@ -611,29 +611,14 @@ impl LevelArena {
 }
 
 fn hash_level(node: Level) -> u64 {
-    let mut mixer = HashMixer::new(0x004c_4556_454c_u64);
-    match node {
-        Level::Zero => mixer.mix_u8(0),
-        Level::Succ(inner) => {
-            mixer.mix_u8(1);
-            mixer.mix_u32(inner.0);
-        }
-        Level::Max(lhs, rhs) => {
-            mixer.mix_u8(2);
-            mixer.mix_u32(lhs.0);
-            mixer.mix_u32(rhs.0);
-        }
-        Level::IMax(lhs, rhs) => {
-            mixer.mix_u8(3);
-            mixer.mix_u32(lhs.0);
-            mixer.mix_u32(rhs.0);
-        }
-        Level::Param(name) => {
-            mixer.mix_u8(4);
-            mixer.mix_u32(name.0);
-        }
-    }
-    mixer.finish()
+    let (tag, a, b) = match node {
+        Level::Zero => (0, 0, 0),
+        Level::Succ(inner) => (1, inner.0, 0),
+        Level::Max(lhs, rhs) => (2, lhs.0, rhs.0),
+        Level::IMax(lhs, rhs) => (3, lhs.0, rhs.0),
+        Level::Param(name) => (4, name.0, 0),
+    };
+    hash_words(pair_key(a, b), tag)
 }
 
 #[cfg(test)]

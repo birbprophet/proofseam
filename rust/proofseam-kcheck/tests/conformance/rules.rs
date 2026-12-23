@@ -8,7 +8,7 @@ use proofseam_kcheck_core::env::{
     Declaration, DeclarationHeader, Environment, InductiveFlags, QuotKind, RecursorRule,
     ReducibilityHint, Safety,
 };
-use proofseam_kcheck_core::expr::{BinderInfo, Expr, ExprId, FVarId};
+use proofseam_kcheck_core::expr::{BinderInfo, Expr, ExprId, FVarId, Proof};
 use proofseam_kcheck_core::level::{LevelId, NameId};
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::nat::Nat;
@@ -460,7 +460,7 @@ fn values_have_their_stated_types() -> Result<()> {
         let theorem = |header: DeclarationHeader, value| Declaration::Theorem {
             all: vec![header.name.clone()],
             header,
-            value,
+            value: Proof::Term(value),
         };
         k.insert(value_decl(polymorphic("id"), id_value, ABBREV))?;
         let prop_id = k.pi(prop, arrow)?;

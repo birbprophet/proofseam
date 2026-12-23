@@ -6,7 +6,7 @@ use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use super::tests::META;
-use super::{StreamState, handle_bytes, read_stream};
+use super::{CheckError, MAX_LINE_BYTES, StreamState, handle_bytes, read_stream};
 use crate::json::model::{Generator, model};
 use crate::json::{JsonBuffers, JsonObject, JsonValue};
 
@@ -135,14 +135,14 @@ impl Records {
         };
         let count = self.nodes.len();
         let known = self.nodes.iter().position(|known| *known == node);
-        if known.is_none() {
-            if count >= self.limit {
-                return Err("expression limit exceeded".into());
-            }
-            self.nodes.push(node);
-        }
         if self.ids.len().saturating_add(self.names) > self.spare {
             return Err("external id limit exceeded".into());
+        }
+        if self.ids.len() >= self.limit {
+            return Err("expression limit exceeded".into());
+        }
+        if known.is_none() {
+            self.nodes.push(node);
         }
         let id = u32::try_from(known.unwrap_or(count)).map_err(|_| "model id")?;
         self.ids.push(ExprId(id));
@@ -181,10 +181,12 @@ fn record(generator: &mut Generator, next: usize, open: bool) -> String {
 }
 
 fn direct_reads(mut state: StreamState, stream: &[u8]) -> usize {
-    let contents = |state: &StreamState| (state.exprs.len(), state.expr_ids.len(), state.free_ids);
+    let contents =
+        |state: &StreamState| (state.exprs.len(), state.exprs.export_len(), state.free_ids);
     let (mut rest, mut reads) = (stream, 0_usize);
+    let limit = usize::try_from(state.env.limits().max_nodes).unwrap_or(0);
     while !rest.is_empty() {
-        let (before, full) = (contents(&state), state.exprs.is_full());
+        let (before, full) = (contents(&state), state.exprs.export_len() >= limit);
         if let Some(next) = state.read_record(rest) {
             assert!(!full, "read a record into a full arena");
             rest = next;
@@ -200,6 +202,20 @@ fn direct_reads(mut state: StreamState, stream: &[u8]) -> usize {
         }
     }
     reads
+}
+
+fn decoded(state: &mut StreamState) -> (Vec<ExprId>, Vec<Expr>) {
+    let exports = 0..state.exprs.export_len();
+    let ids = exports.map_while(|index| {
+        let id = state.exprs.export_id(index)?;
+        let closed = state.exprs.export_is_closed(id);
+        let term = state.exprs.resolve_export(id)?;
+        assert_eq!(closed, state.exprs.is_closed(term), "export {index}");
+        Some(term)
+    });
+    let ids = ids.collect();
+    let nodes = (0..).map_while(|id| state.exprs.get(ExprId(id))).collect();
+    (ids, nodes)
 }
 
 fn compare(stream: &[u8], open: bool, [names, limit, spare, size]: [usize; 4]) -> (String, usize) {
@@ -226,9 +242,9 @@ fn compare(stream: &[u8], open: bool, [names, limit, spare, size]: [usize; 4]) -
     let actual = read_stream(&mut BufReader::with_capacity(size, stream), &mut state);
     let actual = actual.map_err(|error| (error.line, error.message));
     let text = String::from_utf8_lossy(stream);
-    let nodes: Vec<_> = (0..).map_while(|id| state.exprs.get(ExprId(id))).collect();
     assert_eq!(actual, expected, "{text}");
-    let arena = (state.expr_ids, nodes);
+    assert!(state.exprs.is_empty(), "decoded before any use: {text}");
+    let arena = decoded(&mut state);
     assert_eq!(arena, (records.ids, records.nodes), "{text}");
     let message = expected.err().unwrap_or_default().1;
     (message, direct_reads(start(), stream))
@@ -293,4 +309,177 @@ fn stream_agrees_with_the_reference_records() {
         assert!(refused.contains(required), "never refused: {required}");
     }
     assert!(accepted > 5_000, "only {accepted} accepted streams");
+}
+
+const LANES: &str = "app|binder|const|forallE|letE|name|proj";
+
+fn mixed_line(generator: &mut Generator, [names, levels, exprs]: [usize; 3]) -> (usize, String) {
+    let mut near = |count: usize| {
+        let stray = usize::from(generator.below(150) == 0);
+        generator
+            .below(count.max(1))
+            .saturating_add(stray.saturating_mul(count))
+    };
+    let [a, b, c] = [near(exprs), near(exprs), near(exprs)];
+    let [name, universe, second] = [near(names), near(levels), near(levels)];
+    let id = near(1).saturating_add(exprs);
+    let label = if near(60) == 0 { name } else { names };
+    let info = generator.pick("default|implicit|strictImplicit|instImplicit");
+    let part = generator.pick("a|0|17|x.y|αβ|a b|long component text|n\\u0061|");
+    let flag = generator.pick("true|false");
+    let universes = generator
+        .pick("|U|U,V|U,V,U")
+        .replace('U', &universe.to_string());
+    let universes = universes.replace('V', &second.to_string());
+    let binder = format!(r#"{{"binderInfo":"{info}","body":{a},"name":{name},"type":{b}}}"#);
+    match generator.below(9) {
+        0 => (0, format!(r#"{{"app":{{"arg":{a},"fn":{b}}},"ie":{id}}}"#)),
+        1 => (1, format!(r#"{{"ie":{id},"lam":{binder}}}"#)),
+        2 => (
+            2,
+            format!(r#"{{"const":{{"name":{name},"us":[{universes}]}},"ie":{id}}}"#),
+        ),
+        3 => (3, format!(r#"{{"forallE":{binder},"ie":{id}}}"#)),
+        4 => {
+            let head = format!(r#"{{"ie":{id},"letE":{{"body":{a},"name":{name},"nondep":{flag}"#);
+            (4, format!(r#"{head},"type":{b},"value":{c}}}}}"#))
+        }
+        5 => (
+            5,
+            format!(r#"{{"in":{label},"str":{{"pre":{name},"str":"{part}"}}}}"#),
+        ),
+        6 => (
+            5,
+            format!(r#"{{"in":{label},"num":{{"i":{a},"pre":{name}}}}}"#),
+        ),
+        7 => (
+            6,
+            format!(r#"{{"ie":{id},"proj":{{"idx":{c},"struct":{a},"typeName":{name}}}}}"#),
+        ),
+        _ => (7, format!(r#"{{"il":{levels},"succ":{universe}}}"#)),
+    }
+}
+
+type Reading = (
+    Result<(), CheckError>,
+    [usize; 3],
+    u32,
+    Vec<String>,
+    Vec<Expr>,
+);
+
+fn reading(stream: &str, limits: Limits) -> Reading {
+    let mut state = StreamState::new(AxiomPolicy::strict(), limits, false);
+    let outcome = read_stream(&mut stream.as_bytes(), &mut state);
+    let counts = [
+        state.name_ids.len(),
+        state.level_ids.len(),
+        state.exprs.export_len(),
+    ];
+    let texts = (0..counts[0]).map(|index| state.name_text(index).unwrap_or_default().into());
+    let texts = texts.collect();
+    let free_ids = state.free_ids;
+    let (_, nodes) = decoded(&mut state);
+    (outcome, counts, free_ids, texts, nodes)
+}
+
+#[test]
+fn direct_lanes_agree_with_the_json_reader() {
+    let mut generator = Generator(71);
+    let lanes = LANES.split('|').count();
+    let mut direct = vec![0_usize; lanes];
+    let (mut accepted, mut refused) = (0_usize, 0_usize);
+    for _ in 0..20_000_u32 {
+        let version = generator.pick("3.1.0|3.2.0");
+        let start = r#"{"ie":0,"sort":0}"#;
+        let meta = META.replace("3.1.0", version);
+        let mut stream = format!("{meta}\n{start}\n");
+        let mut probe = StreamState::new(AxiomPolicy::strict(), Limits::DEFAULT, false);
+        for line in [&meta, start] {
+            let opened = handle_bytes(&mut probe, 0, line.as_bytes(), &mut JsonBuffers::default());
+            assert_eq!(opened, Ok(()));
+        }
+        for at in 3..generator.below(30).saturating_add(3) {
+            let next = [
+                probe.name_ids.len(),
+                probe.level_ids.len(),
+                probe.exprs.export_len(),
+            ];
+            let (kind, line) = mixed_line(&mut generator, next);
+            let line = if generator.below(60) == 0 {
+                generator.mutate(line)
+            } else {
+                line
+            };
+            stream.extend([&line, "\n"]);
+            let framed = format!("{line}\n        ");
+            if probe.read_record(framed.as_bytes()).is_some() {
+                if let Some(count) = direct.get_mut(kind) {
+                    *count = count.saturating_add(1);
+                }
+            } else if handle_bytes(&mut probe, at, line.as_bytes(), &mut JsonBuffers::default())
+                .is_err()
+            {
+                break;
+            }
+        }
+        let mut limits = Limits::DEFAULT;
+        if generator.below(4) == 0 {
+            limits.max_nodes = u32::try_from(generator.below(40)).unwrap_or(0).max(1);
+        }
+        let spaced = stream.replace('\n', "\n ");
+        let (fast, slow) = (reading(&stream, limits), reading(&spaced, limits));
+        assert_eq!(fast, slow, "{stream}");
+        let count = if fast.0.is_ok() {
+            &mut accepted
+        } else {
+            &mut refused
+        };
+        *count = count.saturating_add(1);
+    }
+    assert!(
+        direct.iter().all(|&count| count > 1_000),
+        "{LANES}: {direct:?}"
+    );
+    assert!(accepted > 1_000 && refused > 1_000, "{accepted} {refused}");
+}
+
+#[test]
+fn line_limit_is_the_same_for_every_buffer_shape() {
+    let mut head = format!("{META}\n{NAME}\n");
+    for id in 1..=10 {
+        head.extend([format!(r#"{{"il":{id},"succ":0}}"#), "\n".into()]);
+    }
+    let open = r#"{"const":{"name":1,"us":["#;
+    let close = r#"]},"ie":0}"#;
+    let fixed = open.len().saturating_add(close.len());
+    let near = MAX_LINE_BYTES.saturating_sub(16);
+    for length in [near, MAX_LINE_BYTES]
+        .into_iter()
+        .chain((1..=2).map(|over| MAX_LINE_BYTES.saturating_add(over)))
+    {
+        let room = length.saturating_sub(fixed);
+        let first = if room.is_multiple_of(2) { "10" } else { "0" };
+        let rest = room.saturating_sub(first.len()).wrapping_shr(1);
+        let line = format!("{open}{first}{}{close}", ",0".repeat(rest));
+        assert_eq!(line.len(), length);
+        let stream = format!("{head}{line}\n");
+        let fresh = || StreamState::new(AxiomPolicy::strict(), Limits::DEFAULT, false);
+        let (mut whole, mut chunked, mut direct) = (fresh(), fresh(), fresh());
+        let contiguous = read_stream(&mut stream.as_bytes(), &mut whole);
+        let mut buffered = BufReader::with_capacity(1 << 16, stream.as_bytes());
+        assert_eq!(contiguous, read_stream(&mut buffered, &mut chunked));
+        assert_eq!(whole.exprs.export_len(), chunked.exprs.export_len());
+        assert_eq!(read_stream(&mut head.as_bytes(), &mut direct), Ok(()));
+        let framed = format!("{line}\n{:9}", "");
+        let read = direct.read_record(framed.as_bytes()).map(<[u8]>::len);
+        assert_eq!(read, (length == near).then_some(9), "{length}");
+        let refusal = CheckError::parse(13, "line length limit exceeded");
+        let expected = if length <= MAX_LINE_BYTES {
+            Ok(())
+        } else {
+            Err(refusal)
+        };
+        assert_eq!(contiguous, expected, "{length}");
+    }
 }
