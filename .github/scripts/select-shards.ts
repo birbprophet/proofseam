@@ -403,11 +403,12 @@ export const selectPlan = (input: {
 };
 
 export interface SelectMatrixEntry {
-  readonly id: "formal" | `formal-${number}` | "core";
+  readonly id: "formal" | `formal-${number}` | "core" | "dogfood";
   readonly formal: boolean;
   readonly formal_shard?: string;
   readonly lean: boolean;
   readonly core_mbt: boolean;
+  readonly dogfood: boolean;
 }
 
 export interface SelectOutput {
@@ -427,37 +428,21 @@ export const buildSelectOutput = (
   if (fullFormal && !selected.has("formal"))
     throw new Error("full formal run must include formal shard");
   const matrix: Array<SelectMatrixEntry> = [];
-  if (selected.has("formal")) {
-    if (fullFormal) {
-      for (let index = 0; index < FORMAL_SHARD_SPECS.length; index += 1) {
-        const formalShard = FORMAL_SHARD_SPECS[index];
-        if (formalShard === undefined)
-          throw new Error("missing formal shard specification");
-        matrix.push({
-          id: `formal-${index + 1}`,
-          formal: true,
-          formal_shard: formalShard,
-          lean: false,
-          core_mbt: false,
-        });
-      }
-    } else {
+  const lean = selected.has("lean");
+  const core_mbt = selected.has("core-mbt");
+  const idle = { formal: false, lean: false, core_mbt: false, dogfood: false };
+  if (fullFormal) {
+    for (const [position, formal_shard] of FORMAL_SHARD_SPECS.entries())
       matrix.push({
-        id: "formal",
+        ...idle,
+        id: `formal-${position + 1}`,
         formal: true,
-        lean: false,
-        core_mbt: false,
+        formal_shard,
       });
-    }
-  }
-  if (selected.has("lean") || selected.has("core-mbt")) {
-    matrix.push({
-      id: "core",
-      formal: false,
-      lean: selected.has("lean"),
-      core_mbt: selected.has("core-mbt"),
-    });
-  }
+  } else if (selected.has("formal"))
+    matrix.push({ ...idle, id: "formal", formal: true });
+  if (lean || core_mbt) matrix.push({ ...idle, id: "core", lean, core_mbt });
+  if (core_mbt) matrix.push({ ...idle, id: "dogfood", dogfood: true });
   const has_shards = matrix.length > 0;
   const packages = selected.has("packages");
   const rust = selected.has("rust");
