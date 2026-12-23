@@ -271,6 +271,9 @@ const isPublicExpectedAxiomClaim = (claim: C.SurfaceClaim): boolean => {
   return !isForbiddenKernelAxiom(claim.name);
 };
 
+const textStatementSignature = (text: string): string =>
+  `text:${C.sha256Digest(Str.trim(text))}`;
+
 const parseClaimEvidence = (
   claim: C.SurfaceClaim
 ): Result.Result<ParsedClaimEvidence, string> => {
@@ -386,10 +389,10 @@ const parseClaimEvidence = (
       continue;
     }
     if (Str.startsWith("statement=")(seg)) {
-      const val = Str.slice("statement=".length)(seg);
+      const val = Str.trim(Str.slice("statement=".length)(seg));
       if (val === "")
         return Result.fail(`Claim ${claim.name} has empty statement signature`);
-      const sig = `text:${C.sha256Digest(val)}`;
+      const sig = textStatementSignature(val);
       if (statementSignature !== undefined && statementSignature !== sig)
         return Result.fail(
           `Claim ${claim.name} has conflicting statement signatures`
@@ -716,17 +719,27 @@ const reconcileClaimWithReport = (input: {
       message: `${input.side} receipt axioms for ${input.claim.name} do not match statement report`,
     });
   }
-  if (
-    ev.statementSignature !== undefined &&
-    Str.startsWith("hash:")(ev.statementSignature) &&
-    ev.statementSignature !== `hash:${input.thm.statementHash}`
-  ) {
-    input.violations.push({
-      code: "unmatched-receipt",
-      moduleName: input.moduleName,
-      theoremName: input.claim.name,
-      message: `${input.side} receipt statement hash for ${input.claim.name} does not match statement report`,
-    });
+  if (ev.statementSignature !== undefined) {
+    if (Str.startsWith("hash:")(ev.statementSignature)) {
+      if (ev.statementSignature !== `hash:${input.thm.statementHash}`) {
+        input.violations.push({
+          code: "unmatched-receipt",
+          moduleName: input.moduleName,
+          theoremName: input.claim.name,
+          message: `${input.side} receipt statement hash for ${input.claim.name} does not match statement report`,
+        });
+      }
+    } else if (
+      !Str.startsWith("text:")(ev.statementSignature) ||
+      ev.statementSignature !== textStatementSignature(input.thm.elaboratedType)
+    ) {
+      input.violations.push({
+        code: "unmatched-receipt",
+        moduleName: input.moduleName,
+        theoremName: input.claim.name,
+        message: `${input.side} receipt statement text for ${input.claim.name} does not match statement report`,
+      });
+    }
   }
   if (
     ev.closureDigest !== undefined &&
@@ -772,29 +785,27 @@ const reconcileClaimWithSignature = (input: {
       });
     }
   }
-  if (
-    ev.statementSignature !== undefined &&
-    Str.startsWith("hash:")(ev.statementSignature) &&
-    ev.statementSignature !== `hash:${input.sig.statementHash}`
-  ) {
-    input.violations.push({
-      code: "unmatched-receipt",
-      moduleName: input.moduleName,
-      theoremName: input.claim.name,
-      message: `${input.side} receipt statement hash for ${input.claim.name} does not match theorem signature`,
-    });
-  }
-  if (
-    ev.statementSignature !== undefined &&
-    Str.startsWith("text:")(ev.statementSignature) &&
-    ev.statementSignature !== `text:${C.sha256Digest(input.sig.statement)}`
-  ) {
-    input.violations.push({
-      code: "unmatched-receipt",
-      moduleName: input.moduleName,
-      theoremName: input.claim.name,
-      message: `${input.side} receipt statement text for ${input.claim.name} does not match theorem signature`,
-    });
+  if (ev.statementSignature !== undefined) {
+    if (Str.startsWith("hash:")(ev.statementSignature)) {
+      if (ev.statementSignature !== `hash:${input.sig.statementHash}`) {
+        input.violations.push({
+          code: "unmatched-receipt",
+          moduleName: input.moduleName,
+          theoremName: input.claim.name,
+          message: `${input.side} receipt statement hash for ${input.claim.name} does not match theorem signature`,
+        });
+      }
+    } else if (
+      !Str.startsWith("text:")(ev.statementSignature) ||
+      ev.statementSignature !== textStatementSignature(input.sig.statement)
+    ) {
+      input.violations.push({
+        code: "unmatched-receipt",
+        moduleName: input.moduleName,
+        theoremName: input.claim.name,
+        message: `${input.side} receipt statement text for ${input.claim.name} does not match theorem signature`,
+      });
+    }
   }
 };
 

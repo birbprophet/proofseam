@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 const makeEvidence = (input: {
   readonly axioms?: ReadonlyArray<string>;
   readonly stmtHash?: C.Sha256Digest;
+  readonly statementText?: string;
   readonly closureHash?: C.Sha256Digest;
   readonly nonVacuity?: C.VacuityStatus;
 }) => {
@@ -18,11 +19,15 @@ const makeEvidence = (input: {
       : `lean4 kernel proof; axioms: ${Arr.join(axs, ",")}`;
   const stmtPart =
     input.stmtHash === undefined ? "" : `; stmt=${input.stmtHash}`;
+  const textPart =
+    input.statementText === undefined
+      ? ""
+      : `; statement=${input.statementText}`;
   const closurePart =
     input.closureHash === undefined ? "" : `; closure=${input.closureHash}`;
   const vacPart =
     input.nonVacuity === undefined ? "" : `; non-vacuity=${input.nonVacuity}`;
-  return `${head}${stmtPart}${closurePart}${vacPart}; mem=systemd; sandbox=bwrap`;
+  return `${head}${stmtPart}${textPart}${closurePart}${vacPart}; mem=systemd; sandbox=bwrap`;
 };
 
 const makeStatementReport = (input: {
@@ -116,6 +121,7 @@ const SCENARIOS = [
   "proofRefactorWithSignatures",
   "additiveVerifiedTheorem",
   "additiveVerifiedTheoremWithStatements",
+  "additiveVerifiedTheoremWithStatementText",
   "additiveVerifiedModule",
   "fewerNonStandardAxioms",
   "backendUpgrade",
@@ -168,10 +174,12 @@ const SCENARIOS = [
   "addedClaimMissingFromReport",
   "addedClaimAxiomMismatchReport",
   "addedClaimStmtHashMismatchReport",
+  "addedClaimStmtTextMismatchReport",
   "addedClaimNonStandardAxiomInReport",
   "addedClaimMissingFromSignatures",
   "addedClaimInconsistentSignature",
   "preservedClaimAxiomMismatchReport",
+  "preservedClaimStmtTextMismatchReport",
   "preservedClaimAxiomMismatchSignature",
   "additiveModuleMissingReport",
 ] as const;
@@ -227,10 +235,12 @@ const EXPECTED_FAILURE_CODE: Readonly<
   addedClaimMissingFromReport: "unmatched-receipt",
   addedClaimAxiomMismatchReport: "unmatched-receipt",
   addedClaimStmtHashMismatchReport: "unmatched-receipt",
+  addedClaimStmtTextMismatchReport: "unmatched-receipt",
   addedClaimNonStandardAxiomInReport: "axiom-added",
   addedClaimMissingFromSignatures: "unmatched-receipt",
   addedClaimInconsistentSignature: "unmatched-receipt",
   preservedClaimAxiomMismatchReport: "unmatched-receipt",
+  preservedClaimStmtTextMismatchReport: "unmatched-receipt",
   preservedClaimAxiomMismatchSignature: "unmatched-receipt",
   additiveModuleMissingReport: "unmatched-receipt",
 };
@@ -1753,6 +1763,203 @@ const runScenario = (
         headStatements: [baseRep],
       });
     }
+    case "additiveVerifiedTheoremWithStatementText": {
+      const baseThms = [
+        {
+          name: "thm_a",
+          rawType: "F(C(Nat,[]),C(Eq,[]))",
+          elaboratedType: "forall n : Nat, n = n",
+          axioms: ["propext"],
+        },
+        {
+          name: "thm_b",
+          rawType: "C(True,[])",
+          elaboratedType: "True",
+          axioms: [],
+        },
+      ];
+      const addedThm = {
+        name: "thm_c",
+        rawType: "C(True,[])",
+        elaboratedType: "True",
+        axioms: ["propext"],
+      };
+      const baseTextReceipt: C.VerificationReceipt = {
+        ...baseReceipt,
+        claims: [
+          {
+            name: "thm_a",
+            status: "proven",
+            evidence: makeEvidence({
+              axioms: ["propext"],
+              statementText: "forall n : Nat, n = n",
+            }),
+          },
+          {
+            name: "thm_b",
+            status: "proven",
+            evidence: makeEvidence({
+              axioms: [],
+              statementText: "True",
+            }),
+          },
+        ],
+      };
+      return V.compareStatementImmutability({
+        baseReceipt: baseTextReceipt,
+        headReceipt: {
+          ...baseTextReceipt,
+          specHash: headSpec,
+          theoremCount: 3,
+          claims: [
+            ...baseTextReceipt.claims,
+            {
+              name: "thm_c",
+              status: "proven",
+              evidence: makeEvidence({
+                axioms: ["propext"],
+                statementText: "True",
+              }),
+            },
+          ],
+        },
+        baseStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: baseSpec,
+          toolchain,
+          theorems: baseThms,
+        }),
+        headStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: headSpec,
+          toolchain,
+          theorems: [...baseThms, addedThm],
+        }),
+      });
+    }
+    case "addedClaimStmtTextMismatchReport": {
+      const baseThms = [
+        {
+          name: "thm_a",
+          rawType: "F(C(Nat,[]),C(Eq,[]))",
+          elaboratedType: "forall n : Nat, n = n",
+          axioms: ["propext"],
+        },
+        {
+          name: "thm_b",
+          rawType: "C(True,[])",
+          elaboratedType: "True",
+          axioms: [],
+        },
+      ];
+      const baseNoStmt: C.VerificationReceipt = {
+        ...baseReceipt,
+        claims: [
+          {
+            name: "thm_a",
+            status: "proven",
+            evidence: makeEvidence({ axioms: ["propext"] }),
+          },
+          {
+            name: "thm_b",
+            status: "proven",
+            evidence: makeEvidence({ axioms: [] }),
+          },
+        ],
+      };
+      return V.compareStatementImmutability({
+        baseReceipt: baseNoStmt,
+        headReceipt: {
+          ...baseNoStmt,
+          specHash: headSpec,
+          theoremCount: 3,
+          claims: [
+            ...baseNoStmt.claims,
+            {
+              name: "thm_c",
+              status: "proven",
+              evidence: makeEvidence({
+                axioms: [],
+                statementText: "False",
+              }),
+            },
+          ],
+        },
+        baseStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: baseSpec,
+          toolchain,
+          theorems: baseThms,
+        }),
+        headStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: headSpec,
+          toolchain,
+          theorems: [
+            ...baseThms,
+            {
+              name: "thm_c",
+              rawType: "C(True,[])",
+              elaboratedType: "True",
+              axioms: [],
+            },
+          ],
+        }),
+      });
+    }
+    case "preservedClaimStmtTextMismatchReport": {
+      const thms = [
+        {
+          name: "thm_a",
+          rawType: "F(C(Nat,[]),C(Eq,[]))",
+          elaboratedType: "forall n : Nat, n = n",
+          axioms: ["propext"],
+        },
+        {
+          name: "thm_b",
+          rawType: "C(True,[])",
+          elaboratedType: "True",
+          axioms: [],
+        },
+      ];
+      const badTextReceipt: C.VerificationReceipt = {
+        ...baseReceipt,
+        claims: [
+          {
+            name: "thm_a",
+            status: "proven",
+            evidence: makeEvidence({
+              axioms: ["propext"],
+              statementText: "True",
+            }),
+          },
+          {
+            name: "thm_b",
+            status: "proven",
+            evidence: makeEvidence({
+              axioms: [],
+              statementText: "True",
+            }),
+          },
+        ],
+      };
+      return V.compareStatementImmutability({
+        baseReceipt: badTextReceipt,
+        headReceipt: { ...badTextReceipt, specHash: headSpec },
+        baseStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: baseSpec,
+          toolchain,
+          theorems: thms,
+        }),
+        headStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: headSpec,
+          toolchain,
+          theorems: thms,
+        }),
+      });
+    }
   }
 };
 
@@ -1763,7 +1970,7 @@ it.effect(
       const seen = new Set<Scenario>();
       const verdict = yield* checkTape({
         seed: 0x1337_5747,
-        runs: 950,
+        runs: 1000,
         gen: (t) => ({
           scenario: t.pick(SCENARIOS) ?? "identical",
           id: t.int(1, 50),
@@ -1785,6 +1992,7 @@ it.effect(
               if (
                 scenario === "additiveVerifiedTheorem" ||
                 scenario === "additiveVerifiedTheoremWithStatements" ||
+                scenario === "additiveVerifiedTheoremWithStatementText" ||
                 scenario === "additiveVerifiedModule"
               ) {
                 assert.isAtLeast(res.addedTheorems.length, 1);

@@ -2685,6 +2685,11 @@
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (headReport === undefined) {\n          violations.push({\n            code: \"unmatched-receipt\",\n            moduleName: head.moduleName,\n            message: `Missing StatementInspectReport for additive module ${head.moduleName}`,",
           "replace": "if (false) {\n          violations.push({\n            code: \"unmatched-receipt\",\n            moduleName: head.moduleName,\n            message: `Missing StatementInspectReport for additive module ${head.moduleName}`,"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "ev.statementSignature !== textStatementSignature(input.thm.elaboratedType)",
+          "replace": "false"
         }
       ]
     },
