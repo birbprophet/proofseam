@@ -88,11 +88,16 @@ const failures: Record<CheckId, (r: AntiTheaterReceipt) => string | undefined> =
       r.kind === "universal" ? undefined : "ground rfl theorem",
     "callgraph-binding": ({ surface: s }) => {
       const l = {
-        entry: Arr.some(s.productionEntries, (x) =>
-          reaches(s.calls, x, s.verifiedFunction)
+        entry: Arr.some(
+          s.productionEntries,
+          (x) =>
+            x !== s.verifiedFunction && reaches(s.calls, x, s.verifiedFunction)
         ),
-        sink: Arr.some(s.liveSinks, (y) =>
-          reaches(s.flows, s.verifiedOutputField, y)
+        sink: Arr.some(
+          s.liveSinks,
+          (y) =>
+            y !== s.verifiedOutputField &&
+            reaches(s.flows, s.verifiedOutputField, y)
         ),
       };
       return firstFailure([

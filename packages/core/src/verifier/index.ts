@@ -560,6 +560,92 @@ export const runStrictLeanAudit = Effect.fn("runStrictLeanAudit")(function* ({
   );
 });
 
+const hashStagedOleans = (stage: LeanAuditStage) =>
+  Effect.gen(function* () {
+    const fs = yield* FS.FileSystem;
+    return yield* Effect.forEach(
+      stage.closure,
+      (moduleName) =>
+        Effect.map(
+          fs.readFile(
+            P.join(
+              stage.stageDir,
+              `${Str.replaceAll(".", P.sep)(moduleName)}.olean`
+            )
+          ),
+          (bytes) => ({ moduleName, sha256: C.sha256Digest(bytes) })
+        ),
+      { concurrency: 4 }
+    );
+  });
+
+export interface KernelReplayRecord {
+  readonly checkerDigest: C.Sha256Digest;
+  readonly modules: ReadonlyArray<OleanArtifact>;
+  readonly rehashed: ReadonlyArray<OleanArtifact>;
+}
+
+export const runReplayedLeanAudit = Effect.fn("runReplayedLeanAudit")(
+  function* ({
+    config,
+    request,
+  }: {
+    readonly config: Lean4VerifierConfig;
+    readonly request: VerifyRequest;
+  }): Effect.fn.Return<
+    {
+      readonly audit: LeanAuditReport;
+      readonly replay: KernelReplayRecord;
+    },
+    VerifierError,
+    CPS.ChildProcessSpawner | Fs
+  > {
+    const mod = request.moduleName;
+    const refuse = (msg: string) =>
+      mkErr({ m: mod, msg, code: "process-failed" });
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const ctx = yield* makeLeanAuditContext(config);
+        const [, fs, , env, eh] = ctx;
+        const recorded = yield* Ref.make<KernelReplayRecord | undefined>(
+          undefined
+        );
+        const audit = yield* makeLeanAudit(config, ctx, true, (stage) =>
+          Effect.gen(function* () {
+            const [, checker] = yield* Effect.try({
+              try: () => resolveBins({ c: config, eh, ep: env.PATH }),
+              catch: toErr(mod),
+            });
+            const identity = yield* Effect.fromResult(
+              resolveExecutableIdentity({ command: checker })
+            );
+            const before = yield* hashStagedOleans(stage);
+            yield* Effect.forEach(
+              stage.closure,
+              (m) => stage.run("kernel replay", checker, [m]),
+              { concurrency: 2 }
+            );
+            const after = yield* hashStagedOleans(stage);
+            yield* Ref.set(recorded, {
+              checkerDigest: identity.sha256,
+              modules: before,
+              rehashed: after,
+            });
+            return stage.report;
+          }).pipe(
+            Effect.provideService(FS.FileSystem, fs),
+            Effect.mapError(toErr(mod))
+          )
+        )(request);
+        const replay = yield* Ref.get(recorded);
+        if (replay === undefined)
+          return yield* refuse("Kernel replay did not run");
+        return { audit, replay };
+      })
+    );
+  }
+);
+
 export const makeLean4VerifierLayer = (
   c: Lean4VerifierConfig
 ): Layer.Layer<VerifierBackend, never, CPS.ChildProcessSpawner | Fs> =>

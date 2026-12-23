@@ -31,6 +31,7 @@ import {
   DEFAULT_MEMORY_MAX_MIB,
   type Lean4VerifierConfig,
   type LeanAuditReport,
+  type LeanDependencyConfig,
   leanJ,
   MOD_RE,
   toErr,
@@ -56,10 +57,19 @@ export const AssayReport = S.Struct({
 });
 export type AssayReport = typeof AssayReport.Type;
 
+const EmissionReport = S.Struct({
+  entry: C.WellFormedString,
+  seed: S.Int,
+  artifactDigest: C.Sha256Digest,
+  outputDigest: C.Sha256Digest,
+});
+type EmissionReport = typeof EmissionReport.Type;
+
 export const ModuleAssayReport = S.Struct({
   moduleName: C.WellFormedString,
   specHash: C.Sha256Digest,
   reports: S.Array(AssayReport),
+  emission: S.optionalKey(EmissionReport),
 });
 export type ModuleAssayReport = typeof ModuleAssayReport.Type;
 
@@ -354,10 +364,22 @@ export const finalizeProbeReport = ({
   return withStderr;
 };
 
+const suppliesExternalConfig = (config: LeanDependencyConfig): boolean =>
+  (config.leanDeps ?? []).length > 0 ||
+  (config.leanPaths ?? []).length > 0 ||
+  config.oleanDir !== undefined ||
+  config.reuseOleans === true;
+
 const isContainedInside = (root: string, target: string): boolean => {
   const rel = relative(root, target);
   return rel !== "" && !isAbsolute(rel) && !Str.startsWith("..")(rel);
 };
+
+export interface EmissionRequest {
+  readonly entry: string;
+  readonly seed: number;
+  readonly artifactDigest: C.Sha256Digest;
+}
 
 export interface ModuleDefinitionHoleGateInput {
   readonly config: Lean4VerifierConfig;
@@ -367,6 +389,7 @@ export interface ModuleDefinitionHoleGateInput {
   readonly maxSize?: number | undefined;
   readonly seed?: number | undefined;
   readonly leanDir?: string | undefined;
+  readonly emission?: EmissionRequest | undefined;
 }
 
 export const runModuleDefinitionHoleGate = Effect.fn(
@@ -379,6 +402,7 @@ export const runModuleDefinitionHoleGate = Effect.fn(
   maxSize,
   seed,
   leanDir,
+  emission,
 }: ModuleDefinitionHoleGateInput): Effect.fn.Return<
   ModuleAssayReport,
   VerifierError,
@@ -402,6 +426,13 @@ export const runModuleDefinitionHoleGate = Effect.fn(
     !isValidAssayOpt({ value: seed, min: 0 })
   )
     return yield* assayErr(mod, "invalid-input", "Invalid Assay gate options");
+  if (
+    emission !== undefined &&
+    (!CONST_RE.test(emission.entry) ||
+      !Number.isSafeInteger(emission.seed) ||
+      emission.seed < 0)
+  )
+    return yield* assayErr(mod, "invalid-input", "Invalid emission request");
   const uniqueTargets = Arr.dedupe(targets);
   if (uniqueTargets.length === 0)
     return yield* assayErr(
@@ -432,6 +463,12 @@ export const runModuleDefinitionHoleGate = Effect.fn(
       mod,
       "unaudited-import",
       `Assay gate does not support external .olean dependencies: ${Arr.join(sc.externals, ", ")}`
+    );
+  if (suppliesExternalConfig(config))
+    return yield* assayErr(
+      mod,
+      "invalid-input",
+      "Assay gate refuses supplied external dependency options even when no module imports them"
     );
   if (request.specHash !== "unpinned" && request.specHash !== sc.specHash)
     return yield* assayErr(
@@ -591,6 +628,30 @@ export const runModuleDefinitionHoleGate = Effect.fn(
           }),
         { concurrency: 1 }
       );
+      const emit = Effect.fnUntraced(function* (wanted: EmissionRequest) {
+        const probe = "EmissionProbe.lean";
+        yield* fs.writeFileString(
+          join(dir, probe),
+          `import ${mod}\n#eval (_root_.${wanted.entry} ${String(wanted.seed)}).forM IO.println\n`
+        );
+        const ran = yield* runLean(`emission ${wanted.entry}`, [
+          ...leanJ,
+          resolve(rS, probe),
+        ]);
+        if (ran.code !== 0 || Str.trim(ran.err) !== "")
+          return yield* assayErr(
+            mod,
+            "process-failed",
+            compileDiagnosticText({ out: ran.out, err: ran.err }) ||
+              `Emission ${wanted.entry} exited ${String(ran.code)}`
+          );
+        return {
+          ...wanted,
+          outputDigest: C.sha256Digest(ran.out),
+        } satisfies EmissionReport;
+      });
+      const emitted =
+        emission === undefined ? undefined : yield* emit(emission);
       const reports = yield* Effect.forEach(
         uniqueTargets,
         (target, idx) =>
@@ -640,6 +701,7 @@ export const runModuleDefinitionHoleGate = Effect.fn(
         moduleName: mod,
         specHash: sc.specHash,
         reports,
+        ...(emitted === undefined ? {} : { emission: emitted }),
       } satisfies ModuleAssayReport;
     })
   ).pipe(Effect.mapError(toErr(mod)));

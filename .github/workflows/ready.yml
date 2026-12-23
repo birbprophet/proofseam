@@ -272,7 +272,7 @@ jobs:
           restore-keys: |
             lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
       - name: Restore Lean build cache
-        if: matrix.shard.lean != true && matrix.shard.core_mbt == true
+        if: matrix.shard.lean != true && (matrix.shard.core_mbt == true || matrix.shard.dogfood == true)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -313,11 +313,8 @@ jobs:
           tail --pid="$(cat "$TOOLCHAINS_DIR/pid")" -f /dev/null
           cat "$TOOLCHAINS_DIR/log"
           test -f "$TOOLCHAINS_DIR/ok"
-      - name: Dogfood
-        if: matrix.shard.dogfood == true
-        run: vp run dogfood
       - name: Prebuild Assay when the Lean cache misses
-        if: matrix.shard.core_mbt == true || matrix.shard.formal == true
+        if: matrix.shard.core_mbt == true || matrix.shard.formal == true || matrix.shard.dogfood == true
         working-directory: lean
         env:
           LEAN_NUM_THREADS: "4"
@@ -325,6 +322,9 @@ jobs:
           if [ ! -f .lake/packages/assay/.lake/build/lib/lean/Assay.olean ] || [ ! -f .lake/packages/plausible/.lake/build/lib/lean/Plausible.olean ]; then
             lake build --wfail Assay
           fi
+      - name: Dogfood
+        if: matrix.shard.dogfood == true
+        run: vp run dogfood
       - name: Prebuild Lean workspace
         if: matrix.shard.lean == true
         working-directory: lean

@@ -25,6 +25,11 @@ const FAULTS: ReadonlyArray<readonly [Check, (r: R) => R]> = [
   ["callgraph-binding", part("surface", { calls: [[7, 1]] })],
   ["callgraph-binding", part("surface", { productionEntries: [] })],
   ["callgraph-binding", part("surface", { calls: [] })],
+  [
+    "callgraph-binding",
+    part("surface", { productionEntries: [1], calls: [[1, 1]] }),
+  ],
+  ["callgraph-binding", part("surface", { liveSinks: [2], flows: [[2, 2]] })],
   ["callgraph-binding", part("surface", { flows: [[2, 4]] })],
   ["callgraph-binding", part("surface", { flows: [] })],
   ["callgraph-binding", part("surface", { liveSinks: [] })],
