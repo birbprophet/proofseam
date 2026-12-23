@@ -1,11 +1,12 @@
 use alloc::vec::Vec;
 
 use super::fail::{Fail, Res};
+use super::recall::Key;
 use super::state::{Core, Side, Word};
-use super::table::{pair, split};
+use super::table::pair;
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
-use super::value::{Cell, Scope, Shape, UNKNOWN, Val};
+use super::value::{Cell, Scope, Shape, Val};
 use crate::level::LevelId;
 
 const FIT_FUEL: u32 = 64;
@@ -34,51 +35,24 @@ impl Core {
             }
             _ => {}
         }
-        let context = self.heap.context_of(info, scope);
-        let shared = info.shared() && context != UNKNOWN;
-        let own = pair(term.0, context);
-        if shared && let Some(known) = self.caches.checked.get(own) {
-            let (ty, value) = split(known);
-            if ty != 0 {
+        let shared = info.shared();
+        let mut key = Key::EMPTY;
+        if shared {
+            self.heap.key(term, scope, &mut key)?;
+            let known = self.caches.recalled(&key);
+            if known.ty != Val::NONE {
                 hit(Event::CheckKnown);
-                let (ty, mut value) = (Val(ty), Val(value));
+                let (ty, mut value) = (known.ty, known.value);
                 if want && value == Val::NONE {
                     value = self.eval(term, scope)?;
-                    self.caches.set_checked(own, ty, value);
+                    self.caches.recall(&key, value, Val::NONE);
                 }
                 return Ok(Typed { ty, value });
             }
         }
-        let copy = if self.heap.terms.get(term).shared() && self.caches.enabled(0) {
-            let at = self.heap.close(Shape::Thunk, term, scope)?;
-            let key = pair(at.0, UNKNOWN);
-            if let Some(known) = self.caches.checked.get(key) {
-                let (ty, value) = split(known);
-                if ty != 0 {
-                    let mut found = Typed {
-                        ty: Val(ty),
-                        value: Val(value),
-                    };
-                    if want && found.value == Val::NONE {
-                        found.value = self.eval(term, scope)?;
-                        self.caches.set_checked(key, found.ty, found.value);
-                    }
-                    if shared {
-                        self.caches.set_checked(own, found.ty, found.value);
-                    }
-                    return Ok(found);
-                }
-            }
-            Some(key)
-        } else {
-            None
-        };
         let found = self.nested(|core, _| core.check_step(term, scope, want))?;
         if shared {
-            self.caches.set_checked(own, found.ty, found.value);
-        }
-        if let Some(key) = copy {
-            self.caches.set_checked(key, found.ty, found.value);
+            self.caches.recall(&key, found.value, found.ty);
         }
         if found.value != Val::NONE {
             self.caches.set(Side::Type, found.value, found.ty);
@@ -309,7 +283,7 @@ impl Core {
             return Ok(found.value);
         }
         let memo = if info.shared() {
-            let at = self.heap.close(Shape::Thunk, term, scope)?;
+            let at = self.heap.close(Shape::Lam, term, scope)?;
             Some(pair(at.0, expected.0))
         } else {
             None

@@ -8,7 +8,8 @@ use crate::nat::Nat;
 use crate::policy::AxiomPolicy;
 
 use super::fail::{Code, Fail, Res};
-use super::table::{Memo, index, pair};
+use super::recall::{Found, Key, Recall};
+use super::table::{Memo, index};
 use super::term::{Node, TermId};
 use super::value::{Cell, Heap, Val};
 
@@ -151,7 +152,6 @@ impl Switches {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Side {
     Type,
-    Value,
     Cheap,
     Core,
     Full,
@@ -162,9 +162,8 @@ pub(super) enum Side {
 }
 
 impl Side {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 8] = [
         Self::Type,
-        Self::Value,
         Self::Cheap,
         Self::Core,
         Self::Full,
@@ -178,13 +177,12 @@ impl Side {
         match self {
             Self::Type => 0,
             Self::Quote => 1,
-            Self::Value => 2,
             Self::Cheap => 3,
             Self::Core => 4,
             Self::Full => 5,
             Self::Unfold => 6,
             Self::Method => 7,
-            Self::Unit => 8,
+            Self::Unit => 2,
         }
     }
 
@@ -195,7 +193,7 @@ impl Side {
             Self::Full => 2,
             Self::Unfold | Self::Method => 3,
             Self::Unit => 6,
-            Self::Value | Self::Quote => 7,
+            Self::Quote => 7,
         }
     }
 }
@@ -246,31 +244,30 @@ impl Fixed {
 #[derive(Clone, Debug)]
 pub(super) struct Caches {
     switches: Switches,
-    sides: [Vec<u32>; 9],
+    sides: [Vec<u32>; 8],
     pub(super) conv: Memo,
     pub(super) fits: Memo,
     pub(super) levels: Memo,
     pub(super) lists: Memo,
     pub(super) rooted: Memo,
-    pub(super) checked: Memo,
+    recall: Recall,
     spare: (Memo, Memo),
     pub(super) stuck: Memo,
     recent: Vec<(Val, Nat)>,
     pending: Option<Vec<(Side, Val)>>,
-    noted: Vec<u64>,
 }
 
 impl Caches {
     const fn new(on: Switches) -> Self {
         Self {
             switches: on,
-            sides: [const { Vec::new() }; 9],
+            sides: [const { Vec::new() }; 8],
             conv: Memo::new(MEMO_LIMIT, on.has(4)),
             fits: Memo::new(MEMO_LIMIT, on.has(0)),
             levels: Memo::new(MEMO_LIMIT, on.has(5)),
             lists: Memo::new(MEMO_LIMIT, on.has(5)),
             rooted: Memo::new(MEMO_LIMIT, on.has(7)),
-            checked: Memo::new(MEMO_LIMIT, on.has(0)),
+            recall: Recall::new(),
             spare: (
                 Memo::new(MEMO_LIMIT, on.has(4)),
                 Memo::new(MEMO_LIMIT, on.has(0)),
@@ -278,7 +275,6 @@ impl Caches {
             stuck: Memo::new(MEMO_LIMIT, on.has(2)),
             recent: Vec::new(),
             pending: None,
-            noted: Vec::new(),
         }
     }
 
@@ -331,14 +327,23 @@ impl Caches {
         self.levels.clear();
         self.lists.clear();
         self.rooted.clear();
-        self.checked.clear();
+        self.recall.clear();
     }
 
-    pub(super) fn set_checked(&mut self, key: u64, ty: Val, value: Val) {
-        if self.pending.is_some() {
-            self.noted.push(key);
+    #[inline]
+    pub(super) fn recalled(&self, key: &Key) -> Found {
+        self.recall.find(key)
+    }
+
+    #[inline]
+    pub(super) fn recall(&mut self, key: &Key, value: Val, ty: Val) {
+        let found = Found {
+            value: if self.enabled(7) { value } else { Val::NONE },
+            ty: if self.enabled(0) { ty } else { Val::NONE },
+        };
+        if (found.value, found.ty) != (Val::NONE, Val::NONE) {
+            self.recall.store(key, found, self.pending.is_some());
         }
-        self.checked.set(key, pair(ty.0, value.0));
     }
 
     fn forget_numbers(&mut self) {
@@ -376,9 +381,7 @@ impl Caches {
         for (side, at) in self.pending.take().unwrap_or_default() {
             self.write(side, at, Val::NONE);
         }
-        for key in core::mem::take(&mut self.noted) {
-            self.checked.set(key, 0);
-        }
+        self.recall.forget_noted();
         self.conv.empty();
         self.fits.empty();
         self.swap_spare();

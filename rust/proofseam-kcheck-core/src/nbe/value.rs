@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 
 use super::fail::{Code, Fail};
+use super::recall::Key;
 use super::table::{Interner, hash1, hash2, index, pair};
 use super::tally::{Event, hit};
 use super::term::{Term, TermId, Terms};
@@ -8,7 +9,7 @@ use crate::level::{LevelId, NameId};
 
 const ID_LIMIT: u32 = (1 << 31) - 1;
 const NEAR: u32 = 31;
-pub(super) const UNKNOWN: u32 = u32::MAX;
+const UNKNOWN: u32 = u32::MAX;
 const FAR: u32 = 1 << NEAR;
 const DEEP: u32 = 128;
 
@@ -402,21 +403,6 @@ impl Heap {
             .map_or(u32::MAX, |context| context.level)
     }
 
-    #[inline]
-    pub(super) fn context_of(&self, info: &Term, scope: &Scope) -> u32 {
-        if info.closed() {
-            return 0;
-        }
-        let mut at = scope.context;
-        for _ in 0..info.mask.trailing_zeros() {
-            at = self
-                .contexts
-                .get(index(at))
-                .map_or(UNKNOWN, |context| context.parent);
-        }
-        at
-    }
-
     pub(super) fn opened(&self, term: TermId, env: u32) -> Scope {
         let info = self.terms.get(term);
         let deep = is_deep(info);
@@ -599,6 +585,93 @@ impl Heap {
             }
         }
         self.insert(at, hash, shape.cell(term, env), level, Val::NONE)
+    }
+
+    #[inline]
+    pub(super) fn key(&mut self, term: TermId, scope: &Scope, key: &mut Key) -> Result<(), Code> {
+        if !self.fill(term, scope, key) {
+            key.used = 0;
+            key.cell = self.close(Shape::Thunk, term, scope)?;
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn fill(&self, term: TermId, scope: &Scope, key: &mut Key) -> bool {
+        let info = self.terms.get(term);
+        if info.mask & FAR != 0 {
+            return false;
+        }
+        let first = self.terms.first_copy(term);
+        let root = if info.params() == 0 { 0 } else { scope.root };
+        key.words[0] = first.0.wrapping_add(1);
+        key.words[1] = root;
+        let mut state = pair(first.0, root);
+        let mut used = 2_usize;
+        let bound = if scope.count >= NEAR {
+            u32::MAX
+        } else {
+            1_u32.wrapping_shl(scope.count).wrapping_sub(1)
+        };
+        let mut mask = info.mask & bound;
+        let top = scope.top.wrapping_sub(1);
+        while mask != 0 {
+            let at = top.wrapping_sub(index(mask.trailing_zeros()));
+            let (Some(&Val(value)), Some(word)) = (self.vars.get(at), key.words.get_mut(used))
+            else {
+                return false;
+            };
+            *word = value;
+            state = step(state, value);
+            used = used.wrapping_add(1);
+            mask &= mask.wrapping_sub(1);
+        }
+        let outer = info.mask & !bound;
+        if outer != 0 {
+            let Some(end) = self.fill_outer(outer.wrapping_shr(scope.count), scope, key, used)
+            else {
+                return false;
+            };
+            for &value in key.words.get(used..end).unwrap_or_default() {
+                state = step(state, value);
+            }
+            used = end;
+        }
+        key.used = used;
+        key.hash = hash1(state);
+        true
+    }
+
+    #[inline]
+    fn fill_outer(&self, wanted: u32, scope: &Scope, key: &mut Key, used: usize) -> Option<usize> {
+        let (mut wanted, mut used) = (wanted, used);
+        if scope.chain != 0 {
+            while wanted != 0 {
+                let value = self.peek_chain(scope.chain, wanted.trailing_zeros());
+                *key.words.get_mut(used)? = value.0;
+                used = used.wrapping_add(1);
+                wanted &= wanted.wrapping_sub(1);
+            }
+            return Some(used);
+        }
+        let mut at = index(scope.env).wrapping_add(1);
+        let mut near = scope.mask & !FAR;
+        while wanted != 0 {
+            let bit = wanted.isolate_lowest_one();
+            while near & bit.wrapping_sub(1) != 0 {
+                near &= near.wrapping_sub(1);
+                at = at.wrapping_add(1);
+            }
+            let value = if near & bit == 0 {
+                0
+            } else {
+                *self.pool.get(at)?
+            };
+            *key.words.get_mut(used)? = value;
+            used = used.wrapping_add(1);
+            wanted ^= bit;
+        }
+        Some(used)
     }
 
     pub(super) fn reach(&self, term: TermId, scope: &Scope) -> u32 {

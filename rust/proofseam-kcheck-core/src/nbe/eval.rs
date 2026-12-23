@@ -1,5 +1,6 @@
 use super::fail::{Fail, Res};
-use super::state::{Core, Side};
+use super::recall::Key;
+use super::state::Core;
 use super::table::{index, pair, split};
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
@@ -108,15 +109,16 @@ impl Core {
     }
 
     fn eval_shared(&mut self, term: TermId, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
-        let at = self.heap.close(Shape::Thunk, term, scope)?;
-        let known = self.caches.get(Side::Value, at);
         hit(Event::EvalShared);
+        let mut key = Key::EMPTY;
+        self.heap.key(term, scope, &mut key)?;
+        let known = self.caches.recalled(&key).value;
         if known != Val::NONE {
             hit(Event::EvalSharedHit);
             return Ok(known);
         }
         let value = self.eval_app(f, x, scope)?;
-        self.caches.set(Side::Value, at, value);
+        self.caches.recall(&key, value, Val::NONE);
         Ok(value)
     }
 
