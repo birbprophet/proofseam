@@ -159,17 +159,56 @@ const fn eight_digits(ones: u64) -> u64 {
 
 pub struct Cursor<'a>(pub &'a [u8]);
 
-impl Cursor<'_> {
+impl<'a> Cursor<'a> {
+    #[inline]
     pub fn skip<const N: usize>(&mut self, expected: &[u8; N]) -> Option<()> {
         let (found, rest) = self.0.split_first_chunk()?;
         (found == expected).then(|| self.0 = rest)
     }
 
-    pub fn index_after<const N: usize>(&mut self, prefix: &[u8; N]) -> Option<usize> {
-        self.skip(prefix)?;
+    #[inline]
+    pub fn number(&mut self) -> Option<usize> {
+        let word = u64::from_le_bytes(*self.0.first_chunk()?);
+        let digits = word ^ (ONES * 0x30);
+        let marks = (digits.wrapping_add(ONES * 0x76) | digits) & HIGH_BITS;
+        if marks == 0 {
+            return self.long_number();
+        }
+        let bits = marks.trailing_zeros() & !7;
+        if bits == 0 || digits.trailing_zeros() >= 8 && bits != 8 {
+            return None;
+        }
+        let value = eight_digits(digits.wrapping_shl(bits.wrapping_neg()));
+        self.0 = self.0.get(leading_bytes(marks)..)?;
+        usize::try_from(value).ok()
+    }
+
+    fn long_number(&mut self) -> Option<usize> {
         let (value, end) = Parser::short_uint(self.0, 0)?;
         self.0 = self.0.get(end..)?;
         usize::try_from(value).ok()
+    }
+
+    #[inline]
+    pub fn index_after<const N: usize>(&mut self, prefix: &[u8; N]) -> Option<usize> {
+        self.skip(prefix)?;
+        self.number()
+    }
+
+    pub fn plain_text(&mut self) -> Option<&'a str> {
+        let bytes = self.0;
+        let mut end = 0_usize;
+        loop {
+            let word = u64::from_le_bytes(*bytes.get(end..)?.first_chunk()?);
+            let plain = plain_bytes(word);
+            end = end.wrapping_add(plain);
+            if plain < 8 {
+                break;
+            }
+        }
+        let (text, rest) = bytes.split_at_checked(end)?;
+        self.0 = rest;
+        std::str::from_utf8(text).ok()
     }
 }
 

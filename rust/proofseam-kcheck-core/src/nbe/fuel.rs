@@ -2,7 +2,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use super::term::{Node, TermId};
-use super::{Core, Fail, Res, Word};
+use super::{Core, Res, Word};
 
 struct Loop {
     head: TermId,
@@ -185,8 +185,8 @@ impl Core {
             }
         }
         let expected = self.apps(found.pair, &[a, b])?;
-        let ty = self.type_of(*pair, true)?;
-        let other = self.type_of(expected, true)?;
+        let ty = self.type_of(*pair)?;
+        let other = self.type_of(expected)?;
         Ok(self.equal(ty, other)? && self.equal(*pair, expected)?)
     }
 
@@ -238,7 +238,6 @@ impl Core {
                     idx,
                     value: self.replace(value, memo, test)?,
                 },
-                Node::TypeOf(_) => return Err(Fail::Invalid),
                 node => node,
             };
             self.make(node)?

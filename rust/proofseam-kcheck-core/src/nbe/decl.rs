@@ -1,6 +1,8 @@
 use alloc::vec::Vec;
 
+use super::table::index;
 use super::term::{Node, TermId};
+use super::value::{Cell, Scope};
 use super::{Constant, Core, Fail, Kind, Native, Proof, Res, Word};
 use crate::env::{QuotKind, ReducibilityHint};
 use crate::level::{LevelId, NameId};
@@ -29,7 +31,7 @@ pub(super) fn check_params(header: &Header) -> Res<()> {
             .skip(at.saturating_add(1))
             .any(|p| p == param)
         {
-            return Err(Fail::Duplicate(*param));
+            return Err(Fail::Duplicate(*param).into());
         }
     }
     Ok(())
@@ -57,21 +59,20 @@ impl Core {
 
     pub(super) fn check_header(&mut self, header: &Header) -> Res<LevelId> {
         if self.constant(header.name).is_some() {
-            return Err(Fail::Duplicate(header.name));
+            return Err(Fail::Duplicate(header.name).into());
         }
         check_params(header)?;
         self.check_scope(header, header.ty)?;
-        let at = self.open_term(header.ty)?;
-        self.sort_of(at, true)
+        self.sort_term(header.ty)
     }
 
     pub(super) fn check_scope(&self, header: &Header, term: TermId) -> Res<()> {
         let info = self.heap.terms.get(term);
         if !info.closed() || info.has_local() {
-            return Err(Fail::Loose);
+            return Err(Fail::Loose.into());
         }
         if !self.heap.terms.params_declared(term, &header.params) {
-            return Err(Fail::Undeclared(header.name));
+            return Err(Fail::Undeclared(header.name).into());
         }
         Ok(())
     }
@@ -96,18 +97,16 @@ impl Core {
         let mut at = self.open_term(ty)?;
         let mut skip = 0_u64;
         let mut bit = 1_u64;
-        while at.as_local().is_none()
-            && let Node::Pi(domain, body) = self.node(at.term)
-        {
-            let domain = self.heap.close(domain, at.env)?;
+        while matches!(self.heap.cell(at), Cell::Pi { .. }) {
+            let domain = self.domain(at)?;
             if bit != 0 && self.is_prop(domain)? {
                 skip |= bit;
             }
             bit = bit.wrapping_shl(1);
-            let env = self.open(at.env, body, domain)?;
-            at = self.heap.close(body, env)?;
+            let local = self.open_with(&[at], domain)?;
+            at = self.codomain(at, local)?;
         }
-        let sort = self.sort_of(at, false)?;
+        let sort = self.sort_of(at)?;
         let proof = if self.level_zero(sort)? {
             Proof::Always
         } else if self.levels.is_nonzero(sort) {
@@ -141,7 +140,7 @@ impl Core {
             }
             Body::Theorem(value) => {
                 if !self.level_zero(sort)? {
-                    return Err(Fail::NotProp(header.name));
+                    return Err(Fail::NotProp(header.name).into());
                 }
                 self.check_value(header, value)?;
                 Kind::Theorem { value }
@@ -178,11 +177,8 @@ impl Core {
     }
 
     fn set_native(&mut self, name: NameId, found: Native) -> Res<()> {
-        let &at = self
-            .by_name
-            .get(super::index(name.0))
-            .ok_or(Fail::Invalid)?;
-        let at = super::index(at.checked_sub(1).ok_or(Fail::Invalid)?);
+        let &at = self.by_name.get(index(name.0)).ok_or(Fail::Invalid)?;
+        let at = index(at.checked_sub(1).ok_or(Fail::Invalid)?);
         let constant = self.constants.get_mut(at).ok_or(Fail::Invalid)?;
         if let Kind::Definition { native, .. } = &mut constant.kind {
             *native = Some(found);
@@ -192,9 +188,9 @@ impl Core {
 
     fn check_value(&mut self, header: &Header, value: TermId) -> Res<()> {
         self.check_scope(header, value)?;
-        let at = self.open_term(value)?;
         let expected = self.open_term(header.ty)?;
-        self.check(at, expected)
+        self.check_goal(value, &Scope::rooted(0), expected, false)?;
+        Ok(())
     }
 
     fn has_quot(&self, word: Word, kind: QuotKind) -> bool {
@@ -202,7 +198,7 @@ impl Core {
     }
 
     fn check_quot(&mut self, header: &Header, kind: QuotKind) -> Res<()> {
-        let invalid = Err(Fail::Quot(header.name));
+        let invalid = Err(Fail::Quot(header.name).into());
         let (word, count) = match kind {
             QuotKind::Type => (Word::Quot, 1),
             QuotKind::Ctor => (Word::QuotMk, 1),
@@ -291,16 +287,16 @@ impl Core {
 
     fn raised(&mut self, u: LevelId) -> Res<LevelId> {
         let one = self.levels.succ(self.levels.zero()).ok_or(Fail::Nodes)?;
-        self.levels.max(one, u).ok_or(Fail::Nodes)
+        self.levels.max(one, u).ok_or_else(|| Fail::Nodes.into())
     }
 
     fn param(&mut self, header: &Header, at: usize) -> Res<LevelId> {
         let name = *header.params.get(at).ok_or(Fail::Invalid)?;
-        self.levels.param(name).ok_or(Fail::Nodes)
+        self.levels.param(name).ok_or_else(|| Fail::Nodes.into())
     }
 
     fn check_axiom(&mut self, header: &Header) -> Res<()> {
-        let invalid = Err(Fail::Standard(header.name));
+        let invalid = Err(Fail::Standard(header.name).into());
         let count = header.params.len();
         let expected = if self.is(header.name, Word::Propext) {
             if count != 0 || !self.certified(Word::Iff) || !self.certified(Word::Eq) {

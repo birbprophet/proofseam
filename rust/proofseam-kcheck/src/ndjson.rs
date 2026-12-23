@@ -264,30 +264,8 @@ impl StreamState {
             let pre_idx = req_usize(s_obj, "pre", line_no)?;
             let part = req_str(s_obj, "str", line_no)?;
             let pre = self.resolve_name_str_by_idx(pre_idx, line_no)?;
-            if part.is_empty() {
-                return Err(CheckError::parse(line_no, "empty name component"));
-            }
-            let numeric = part.bytes().all(|b| b.is_ascii_digit());
-            if pre.is_empty() && !numeric && !part.contains(['.', '\\']) {
-                Cow::Borrowed(part)
-            } else {
-                let mut full =
-                    String::with_capacity(pre.len().saturating_add(part.len()).saturating_add(2));
-                if !pre.is_empty() {
-                    full.push_str(pre);
-                    full.push('.');
-                }
-                if numeric {
-                    full.push('\\');
-                }
-                for c in part.chars() {
-                    if matches!(c, '.' | '\\') {
-                        full.push('\\');
-                    }
-                    full.push(c);
-                }
-                Cow::Owned(full)
-            }
+            join_name(pre, part)
+                .ok_or_else(|| CheckError::parse(line_no, "empty name component"))?
         } else if let Some(num_val) = obj.get("num") {
             let n_obj = num_val
                 .as_object()
@@ -411,16 +389,64 @@ impl StreamState {
         self.binder(is_forall, ty, body)
     }
 
+    fn read_const(&mut self, at: &mut Cursor<'_>) -> Option<ExprId> {
+        let name = at.index_after(b"{\"const\":{\"name\":")?;
+        let name = self.name_ids.get(name).copied().filter(|_| name != 0)?;
+        at.skip(b",\"us\":[")?;
+        self.level_args.clear();
+        if at.skip(b"]").is_none() {
+            loop {
+                let level = at.number()?;
+                self.level_args.push(*self.level_ids.get(level)?);
+                if at.skip(b",").is_none() {
+                    break;
+                }
+            }
+            at.skip(b"]")?;
+        }
+        self.next_id_after(at, b"},\"ie\":")?;
+        at.skip(b"}\n")?;
+        self.exprs.const_expr(&self.levels, name, &self.level_args)
+    }
+
+    fn read_name<'a>(&mut self, bytes: &'a [u8]) -> Option<&'a [u8]> {
+        let free_ids = self.free_ids.checked_sub(1)?;
+        self.format_version?;
+        let mut at = Cursor(bytes);
+        if at.index_after(b"{\"in\":")? != self.name_ids.len() {
+            return None;
+        }
+        let prefix = at.index_after(b",\"str\":{\"pre\":")?;
+        at.skip(b",\"str\":\"")?;
+        let part = at.plain_text()?;
+        at.skip(b"\"}}\n")?;
+        let known = self.names.get(*self.name_ids.get(prefix)?)?;
+        let full = join_name(known, part)?;
+        let name = self.names.intern_name(full)?;
+        self.free_ids = free_ids;
+        self.name_ids.push(name);
+        Some(at.0)
+    }
+
+    #[inline]
     fn read_record<'a>(&mut self, bytes: &'a [u8]) -> Option<&'a [u8]> {
         let free_ids = self.free_ids.checked_sub(1)?;
         if self.exprs.is_full() {
             return None;
         }
         let mut at = Cursor(bytes);
-        let created = self.read_app(&mut at).or_else(|| {
-            at = Cursor(bytes);
-            self.read_binder(&mut at)
-        })?;
+        let created = match bytes.get(2)? {
+            b'a' => self.read_app(&mut at)?,
+            b'c' => self.read_const(&mut at)?,
+            b'f' => self.read_binder(&mut at)?,
+            b'i' => {
+                if bytes.get(3) == Some(&b'n') {
+                    return self.read_name(bytes);
+                }
+                self.read_binder(&mut at)?
+            }
+            _ => return None,
+        };
         self.free_ids = free_ids;
         self.expr_ids.push(created);
         Some(at.0)
@@ -1019,6 +1045,34 @@ impl StreamState {
                 .map_or_else(|| self.env.counts(), Checker::counts),
         })
     }
+}
+
+fn join_name<'a>(pre: &str, part: &'a str) -> Option<Cow<'a, str>> {
+    let first = part.as_bytes().first()?;
+    let numeric = first.is_ascii_digit() && part.bytes().all(|b| b.is_ascii_digit());
+    let special = part.bytes().any(|b| matches!(b, b'.' | b'\\'));
+    if pre.is_empty() && !numeric && !special {
+        return Some(Cow::Borrowed(part));
+    }
+    let mut full = String::with_capacity(pre.len().saturating_add(part.len()).saturating_add(2));
+    if !pre.is_empty() {
+        full.push_str(pre);
+        full.push('.');
+    }
+    if numeric {
+        full.push('\\');
+    }
+    if special {
+        for c in part.chars() {
+            if matches!(c, '.' | '\\') {
+                full.push('\\');
+            }
+            full.push(c);
+        }
+    } else {
+        full.push_str(part);
+    }
+    Some(Cow::Owned(full))
 }
 
 fn missing_store(line_no: usize) -> CheckError {

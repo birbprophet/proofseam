@@ -1,46 +1,43 @@
 use alloc::vec::Vec;
 
-use super::heap::Clos;
 use super::term::{Node, TermId};
+use super::value::{Cell, Val};
 use super::{Core, Fail, Kind, Mode, Native, Res, Word};
 use crate::limbs::product_cost;
 use crate::limits::MAX_NAT_BITS;
 use crate::nat::{Nat, NatOp};
 
 impl Core {
-    pub(super) fn nat_clos(&mut self, value: Nat) -> Res<Clos> {
+    pub(super) fn nat_value(&mut self, value: Nat) -> Res<Val> {
         if value.bit_len() > MAX_NAT_BITS {
-            return Err(Fail::NatSize);
+            return Err(Fail::NatSize.into());
         }
         let id = self.heap.terms.nat(value)?;
-        Ok(Clos::closed(self.make(Node::Nat(id))?))
+        self.heap.make(Cell::Nat(id))
     }
 
-    pub(super) fn nat_literal(&self, at: Clos) -> Option<&Nat> {
-        if at.as_local().is_some() {
-            return None;
-        }
-        match self.node(at.term) {
-            Node::Nat(id) => self.heap.terms.nat_value(id),
+    pub(super) fn nat_literal(&self, at: Val) -> Option<&Nat> {
+        match self.heap.cell(at) {
+            Cell::Nat(id) => self.heap.terms.nat_value(id),
             _ => None,
         }
     }
 
-    pub(super) fn succ_step(&mut self, base: usize) -> Res<Option<Clos>> {
+    pub(super) fn succ_step(&mut self, base: usize) -> Res<Option<Val>> {
         if !self.certified(Word::Nat) {
             return Ok(None);
         }
-        let end = self.stack.len();
+        let end = self.args.len();
         let arg = self.arg(base, end, 0).ok_or(Fail::Invalid)?;
         let arg = self.whnf(arg, Mode::Core)?;
         let Some(next) = self.nat_literal(arg).map(Nat::succ) else {
             return Ok(None);
         };
-        self.stack.truncate(base);
-        self.nat_clos(next).map(Some)
+        self.args.truncate(base);
+        self.nat_value(next).map(Some)
     }
 
-    fn eval_nat(&mut self, at: Clos) -> Res<Option<Nat>> {
+    fn eval_nat(&mut self, at: Val) -> Res<Option<Nat>> {
         let mut at = at;
         let mut extra = 0_u64;
         loop {
@@ -51,13 +48,13 @@ impl Core {
                 let value = self.nat_literal(at).ok_or(Fail::Invalid)?;
                 return Ok(Some(value.add(&Nat::from_u64(extra))));
             }
-            let Some((name, _, _)) = self.head_const(at)? else {
+            let Some((name, _)) = self.head_const(at) else {
                 return Ok(None);
             };
             if self.is(name, Word::Zero) {
                 return Ok(Some(Nat::from_u64(extra)));
             }
-            let Some(pred) = self.succ_arg(at)? else {
+            let Some(pred) = self.succ_arg(at) else {
                 return Ok(None);
             };
             extra = extra.checked_add(1).ok_or(Fail::NatSize)?;
@@ -65,23 +62,18 @@ impl Core {
         }
     }
 
-    pub(super) fn succ_arg(&mut self, at: Clos) -> Res<Option<Clos>> {
-        let Some((name, _, _)) = self.head_const(at)? else {
-            return Ok(None);
+    pub(super) fn succ_arg(&self, at: Val) -> Option<Val> {
+        let Cell::App(f, arg) = self.heap.cell(at) else {
+            return None;
         };
-        if !self.is(name, Word::Succ) {
-            return Ok(None);
+        match self.heap.cell(f) {
+            Cell::Const { name, .. } if self.is(name, Word::Succ) => Some(arg),
+            _ => None,
         }
-        let base = self.stack.len();
-        self.spine(at)?;
-        let count = self.stack.len().saturating_sub(base);
-        let arg = self.stack.pop();
-        self.stack.truncate(base);
-        Ok(arg.filter(|_| count == 1))
     }
 
-    pub(super) fn native_step(&mut self, native: Native, base: usize) -> Res<Option<Clos>> {
-        let end = self.stack.len();
+    pub(super) fn native_step(&mut self, native: Native, base: usize) -> Res<Option<Val>> {
+        let end = self.args.len();
         let left = self.arg(base, end, 0).ok_or(Fail::Invalid)?;
         let right = self.arg(base, end, 1).ok_or(Fail::Invalid)?;
         let Some(a) = self.eval_nat(left)? else {
@@ -93,13 +85,13 @@ impl Core {
         if matches!(native, Native::Pow | Native::ShiftLeft | Native::ShiftRight) {
             return self
                 .scale_nat(native, &a, &b)?
-                .map(|value| self.nat_clos(value))
+                .map(|value| self.nat_value(value))
                 .transpose();
         }
         match native {
             Native::Gcd => {
                 let value = self.gcd(a, b)?;
-                return self.nat_clos(value).map(Some);
+                return self.nat_value(value).map(Some);
             }
             Native::Land | Native::Lor | Native::Xor => {
                 self.spend_op(NatOp::Add, &a, &b)?;
@@ -108,7 +100,7 @@ impl Core {
                     Native::Lor => |x, y| x | y,
                     _ => |x: u64, y: u64| x ^ y,
                 };
-                return self.nat_clos(a.bitwise(&b, op)).map(Some);
+                return self.nat_value(a.bitwise(&b, op)).map(Some);
             }
             _ => {}
         }
@@ -123,7 +115,7 @@ impl Core {
             Native::Sub => a.sub(&b),
             Native::Mul => {
                 if a.bit_len().saturating_add(b.bit_len()) > MAX_NAT_BITS {
-                    return Err(Fail::NatSize);
+                    return Err(Fail::NatSize.into());
                 }
                 a.mul(&b)
             }
@@ -131,9 +123,9 @@ impl Core {
             Native::Mod => a.div_rem(&b).1,
             Native::Beq => return self.truth(a == b).map(Some),
             Native::Ble => return self.truth(a <= b).map(Some),
-            _ => return Err(Fail::Invalid),
+            _ => return Err(Fail::Invalid.into()),
         };
-        self.nat_clos(value).map(Some)
+        self.nat_value(value).map(Some)
     }
 
     fn gcd(&mut self, a: Nat, b: Nat) -> Res<Nat> {
@@ -189,39 +181,11 @@ impl Core {
         self.spend(cost.ok_or(Fail::Steps)?)
     }
 
-    fn truth(&mut self, value: bool) -> Res<Clos> {
+    fn truth(&mut self, value: bool) -> Res<Val> {
         self.named(if value { Word::True } else { Word::False })
     }
 
-    pub(super) fn ground(&mut self, at: Clos) -> Res<bool> {
-        if self.heap.level(at) == 0 {
-            return Ok(true);
-        }
-        let info = *self.heap.terms.get(at.term);
-        if at.as_local().is_some() || info.has_local() {
-            return Ok(false);
-        }
-        if let Some(known) = self.caches.ground.get(at.key()) {
-            return Ok(known != 0);
-        }
-        let value = self.nested(|core, _| {
-            let mut idx = 0;
-            while info.reaches(idx) {
-                if info.uses(idx) {
-                    let entry = core.heap.lookup(at.env, idx)?;
-                    if !core.ground(entry)? {
-                        return Ok(false);
-                    }
-                }
-                idx = idx.checked_add(1).ok_or(Fail::Nodes)?;
-            }
-            Ok(true)
-        })?;
-        self.caches.ground.set(at.key(), u64::from(value));
-        Ok(value)
-    }
-
-    pub(super) fn native_try(&mut self, at: Clos, kind: Kind) -> Res<Option<Clos>> {
+    pub(super) fn native_try(&mut self, at: Val, kind: Kind) -> Res<Option<Val>> {
         let Kind::Definition {
             native: Some(native),
             ..
@@ -229,21 +193,18 @@ impl Core {
         else {
             return Ok(None);
         };
-        if !self.ground(at)? {
+        if self.heap.level(at) != 0 || self.arity(at) != 2 {
             return Ok(None);
         }
         self.nested(|core, base| {
-            core.spine(at)?;
-            if core.stack.len() != base.saturating_add(2) {
-                return Ok(None);
-            }
+            core.spread(at);
             core.native_step(native, base)
         })
     }
 
-    pub(super) fn literal_form(&mut self, node: Node) -> Res<Clos> {
-        let (codes, element, wrap) = match node {
-            Node::Str(id) => {
+    pub(super) fn literal_form(&mut self, cell: Cell) -> Res<Val> {
+        let (codes, element, wrap) = match cell {
+            Cell::Str(id) => {
                 let text = self.heap.terms.text(id).ok_or(Fail::Invalid)?;
                 (
                     text.chars().map(u32::from).collect(),
@@ -251,7 +212,7 @@ impl Core {
                     Word::OfNat,
                 )
             }
-            Node::Bytes(id) => {
+            Cell::Bytes(id) => {
                 let text = self.heap.terms.text(id).ok_or(Fail::Invalid)?;
                 (
                     decode_bytes(text).ok_or(Fail::Invalid)?,
@@ -259,34 +220,43 @@ impl Core {
                     Word::ByteOf,
                 )
             }
-            _ => return Err(Fail::Invalid),
+            _ => return Err(Fail::Invalid.into()),
         };
         self.spend(u64::try_from(codes.len()).unwrap_or(u64::MAX))?;
         let zero = self.heap.terms.level_list(&[self.levels.zero()])?;
-        let element = self.declared_const(element, 0)?;
-        let wrap = self.declared_const(wrap, 0)?;
-        let nil = self.declared_const(Word::Nil, zero)?;
-        let cons = self.declared_const(Word::Cons, zero)?;
-        let cons = self.make(Node::App(cons, element))?;
-        let mut list = self.make(Node::App(nil, element))?;
+        let element = self.declared_at(element, 0)?;
+        let wrap = self.declared_at(wrap, 0)?;
+        let nil = self.declared_at(Word::Nil, zero)?;
+        let cons = self.declared_at(Word::Cons, zero)?;
+        let cons = self.heap.app(cons, element)?;
+        let mut list = self.heap.app(nil, element)?;
         for code in codes.into_iter().rev() {
-            let code = self.nat_clos(Nat::from_u64(u64::from(code)))?.term;
-            let item = self.make(Node::App(wrap, code))?;
-            let head = self.make(Node::App(cons, item))?;
-            list = self.make(Node::App(head, list))?;
+            let code = self.nat_value(Nat::from_u64(u64::from(code)))?;
+            let item = self.heap.app(wrap, code)?;
+            let head = self.heap.app(cons, item)?;
+            list = self.heap.app(head, list)?;
         }
-        let outer = if matches!(node, Node::Str(_)) {
-            self.declared_const(Word::OfList, 0)?
+        let outer = if matches!(cell, Cell::Str(_)) {
+            self.declared_at(Word::OfList, 0)?
         } else {
-            let array = self.declared_const(Word::ArrayMk, zero)?;
-            let array = self.make(Node::App(array, element))?;
-            list = self.make(Node::App(array, list))?;
-            self.declared_const(Word::BytesMk, 0)?
+            let array = self.declared_at(Word::ArrayMk, zero)?;
+            let array = self.heap.app(array, element)?;
+            list = self.heap.app(array, list)?;
+            self.declared_at(Word::BytesMk, 0)?
         };
-        Ok(Clos::closed(self.make(Node::App(outer, list))?))
+        self.heap.app(outer, list)
     }
 
-    fn literal_typed(&mut self, word: Word, expected: Clos) -> Res<bool> {
+    fn declared_at(&mut self, word: Word, levels: u32) -> Res<Val> {
+        let name = self.require_declared(word)?;
+        self.heap.make(Cell::Const { name, levels })
+    }
+
+    pub(super) fn declared_value(&mut self, word: Word) -> Res<Val> {
+        self.declared_at(word, 0)
+    }
+
+    pub(super) fn literal_typed(&mut self, word: Word, expected: Val) -> Res<bool> {
         let (element, wrap) = if word == Word::Str {
             (Word::Char, Word::OfNat)
         } else {
@@ -296,14 +266,14 @@ impl Core {
         let element = self.declared_const(element, 0)?;
         let nil = self.declared_const(Word::Nil, zero)?;
         let nil = self.app(nil, element)?;
-        let list = self.type_of(nil, true)?;
+        let list = self.type_of(nil)?;
         let nat = self.declared_const(Word::Nat, 0)?;
         let (code, tail) = (self.var(nat)?, self.var(list)?);
         let wrap = self.declared_const(wrap, 0)?;
         let item = self.app(wrap, code)?;
         let cons = self.declared_const(Word::Cons, zero)?;
         let longer = self.apps(cons, &[element, item, tail])?;
-        let ty = self.type_of(longer, true)?;
+        let ty = self.type_of(longer)?;
         if !self.equal(ty, list)? {
             return Ok(false);
         }
@@ -316,7 +286,7 @@ impl Core {
             let outer = self.declared_const(Word::BytesMk, 0)?;
             self.app(outer, array)?
         };
-        let ty = self.type_of(whole, true)?;
+        let ty = self.type_of(whole)?;
         let ty = self.open_term(ty)?;
         self.conv(ty, expected)
     }
@@ -326,29 +296,13 @@ impl Core {
         self.make(Node::Const { name, levels })
     }
 
-    pub(super) fn expose_literal(&mut self, at: Clos) -> Res<Clos> {
-        if at.as_local().is_none() {
-            let node = self.node(at.term);
-            if matches!(node, Node::Str(_) | Node::Bytes(_)) {
-                let form = self.literal_form(node)?;
-                return self.whnf(form, Mode::Full);
-            }
+    pub(super) fn expose_literal(&mut self, at: Val) -> Res<Val> {
+        let cell = self.heap.cell(at);
+        if matches!(cell, Cell::Str(_) | Cell::Bytes(_)) {
+            let form = self.literal_form(cell)?;
+            return self.whnf(form, Mode::Full);
         }
         Ok(at)
-    }
-
-    pub(super) fn infer_literal(&mut self, at: Clos, word: Word, check: bool) -> Res<Clos> {
-        let expected = Clos::closed(self.declared_const(word, 0)?);
-        if check {
-            let name = self.word(word);
-            if self.inductive(name).is_none() {
-                return Err(Fail::Unknown(name));
-            }
-            if !self.literal_typed(word, expected)? {
-                return Err(Fail::Mismatch(at.term));
-            }
-        }
-        Ok(expected)
     }
 }
 

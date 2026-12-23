@@ -1,6 +1,5 @@
-use super::Fail;
-use super::table::{hash2, index, pair};
-use super::term::{APP, Node, TermId, Terms};
+use super::table::index;
+use super::term::{Node, TermId, Terms};
 use crate::expr::ExprId;
 use crate::level::{LevelArena, LevelId, NameId};
 use crate::nat::Nat;
@@ -47,23 +46,16 @@ impl Terms {
 
     fn keep(&mut self, node: Node) -> Option<ExprId> {
         let known = match node {
-            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => self.owns(a) && self.owns(b),
-            Node::Let(a, b, c) => self.owns(a) && self.owns(b) && self.owns(c),
-            Node::Proj { value, .. } => self.owns(value),
+            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => self.refer(a) && self.refer(b),
+            Node::Let(a, b, c) => self.refer(a) && self.refer(b) && self.refer(c),
+            Node::Proj { value, .. } => self.refer(value),
             _ => true,
         };
         if !known {
             return None;
         }
-        self.keep_with(node, |terms| terms.shape(node))
-    }
-
-    fn keep_with(
-        &mut self,
-        node: Node,
-        describe: impl FnOnce(&mut Self) -> Result<super::term::Term, Fail>,
-    ) -> Option<ExprId> {
-        self.base_with(node, describe).ok().map(id)
+        let term = self.shape(node).ok()?;
+        self.append(term).ok().map(id)
     }
 
     pub fn bvar(&mut self, idx: u32) -> Option<ExprId> {
@@ -88,12 +80,7 @@ impl Terms {
 
     #[inline]
     pub fn application(&mut self, function: ExprId, arg: ExprId) -> Option<ExprId> {
-        let (f, x) = (term(function), term(arg));
-        let hash = hash2(pair(f.0, x.0), APP);
-        if let Some(known) = self.find_base_app(hash, f, x) {
-            return Some(ExprId(known));
-        }
-        self.keep(Node::App(f, x))
+        self.append_app(term(function), term(arg)).map(id)
     }
 
     pub fn lam(&mut self, ty: ExprId, body: ExprId) -> Option<ExprId> {

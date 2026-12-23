@@ -1,205 +1,75 @@
 use alloc::vec::Vec;
-use core::cmp::Ordering;
 
-use super::heap::Clos;
-use super::table::index;
-use super::term::{Node, TermId};
-use super::{Core, Fail, Kind, Mode, Proof, Res, Traits, Word};
+use super::table::{index, pair};
+use super::term::Node;
+use super::value::{Cell, Scope, Val};
+use super::{Core, Fail, Kind, Mode, Proof, Res, Side, Traits, Word};
 use crate::level::NameId;
 use crate::nat::Nat;
 
 #[derive(Clone, Copy)]
 struct Look {
-    head: Clos,
     name: NameId,
     levels: u32,
     kind: Kind,
     proof: Proof,
 }
 
-const ALIGN_BUDGET: u64 = 4096;
+const ALIGN_BUDGET: u64 = 1 << 12;
+const SAME_BUDGET: u64 = 1 << 20;
+const NATIVE_BUDGET: u64 = 1 << 16;
 
 const NAMELESS: NameId = NameId(u32::MAX);
 
 enum Step {
     Decided(bool),
-    Stuck(Clos, Clos),
+    Stuck(Val, Val),
 }
 
-fn ordered(a: Clos, b: Clos) -> (u64, u64) {
-    let (first, second) = (a.key(), b.key());
-    if first <= second {
-        (first, second)
+fn key(a: Val, b: Val) -> u64 {
+    if a <= b {
+        pair(a.0, b.0)
     } else {
-        (second, first)
+        pair(b.0, a.0)
+    }
+}
+
+fn failed_key(a: Val, b: Val) -> u64 {
+    if a <= b {
+        pair(b.0, a.0)
+    } else {
+        pair(a.0, b.0)
     }
 }
 
 impl Core {
-    pub(super) fn conv(&mut self, a: Clos, b: Clos) -> Res<bool> {
+    pub(super) fn conv(&mut self, a: Val, b: Val) -> Res<bool> {
         if a == b {
             return Ok(true);
         }
-        let (a, b) = (self.solid(a)?, self.solid(b)?);
-        if a == b {
-            return Ok(true);
-        }
-        let (first, second) = ordered(a, b);
-        if let Some(known) = self.caches.conv.get(first, second) {
+        let key = key(a, b);
+        if let Some(known) = self.caches.conv.get(key) {
             return Ok(known != 0);
         }
         let equal = self.nested(|core, _| core.compare(a, b))?;
-        self.caches.conv.set(first, second, u32::from(equal));
+        self.caches.conv.set(key, u64::from(equal));
         Ok(equal)
     }
 
-    fn known_equal(&self, a: Clos, b: Clos) -> bool {
-        let (first, second) = ordered(a, b);
-        self.caches.conv.get(first, second) == Some(1)
-    }
-
-    pub(super) fn same(&mut self, a: Clos, b: Clos, fuel: &mut u32) -> Res<bool> {
-        let (mut a, mut b) = (a, b);
-        loop {
-            if a == b {
-                return Ok(true);
-            }
-            let Some(left) = fuel.checked_sub(1) else {
-                return Ok(false);
-            };
-            *fuel = left;
-            if a.as_local().is_some() || b.as_local().is_some() {
-                return Ok(false);
-            }
-            if a.term == b.term && self.heap.same_env(a.term, a.env, b.env) {
-                return Ok(true);
-            }
-            if a.env == 0 && b.env == 0 && self.known_equal(a, b) {
-                return Ok(true);
-            }
-            match (self.node(a.term), self.node(b.term)) {
-                (Node::TypeOf(term), _) => {
-                    let subject = self.heap.close(term, a.env)?;
-                    a = self.infer(subject, false)?;
-                }
-                (_, Node::TypeOf(term)) => {
-                    let subject = self.heap.close(term, b.env)?;
-                    b = self.infer(subject, false)?;
-                }
-                (Node::App(head, last), Node::App(other, end)) => {
-                    let left = self.heap.close(head, a.env)?;
-                    let right = self.heap.close(other, b.env)?;
-                    if !self.same(left, right, fuel)? {
-                        return Ok(false);
-                    }
-                    let left = self.heap.close(last, a.env)?;
-                    let right = self.heap.close(end, b.env)?;
-                    a = left;
-                    b = right;
-                }
-                (
-                    Node::Const { name, levels },
-                    Node::Const {
-                        name: other,
-                        levels: others,
-                    },
-                ) => {
-                    if name != other {
-                        return Ok(false);
-                    }
-                    let left = self.list_at(levels, a.env)?;
-                    let right = self.list_at(others, b.env)?;
-                    return self.lists_equal(left, right);
-                }
-                (Node::Sort(left), Node::Sort(right)) => {
-                    let left = self.level_at(left, a.env)?;
-                    let right = self.level_at(right, b.env)?;
-                    return self.levels_equal(left, right);
-                }
-                (Node::Pi(ty, body), Node::Pi(other, inner))
-                | (Node::Lam(ty, body), Node::Lam(other, inner)) => {
-                    let domain = self.heap.close(ty, a.env)?;
-                    let right = self.heap.close(other, b.env)?;
-                    if !self.same(domain, right, fuel)? {
-                        return Ok(false);
-                    }
-                    (a, b) = self.under(a, body, b, inner, domain)?;
-                }
-                (
-                    Node::Proj { name, idx, value },
-                    Node::Proj {
-                        name: other,
-                        idx: at,
-                        value: inner,
-                    },
-                ) => {
-                    if name != other || idx != at {
-                        return Ok(false);
-                    }
-                    let left = self.heap.close(value, a.env)?;
-                    let right = self.heap.close(inner, b.env)?;
-                    a = left;
-                    b = right;
-                }
-                (Node::Nat(left), Node::Nat(right)) => {
-                    return self.nats_equal(left, right);
-                }
-                (Node::Str(left), Node::Str(right)) | (Node::Bytes(left), Node::Bytes(right)) => {
-                    return Ok(left == right);
-                }
-                _ => return Ok(false),
-            }
-        }
-    }
-
-    fn under(
-        &mut self,
-        a: Clos,
-        left: TermId,
-        b: Clos,
-        right: TermId,
-        domain: Clos,
-    ) -> Res<(Clos, Clos)> {
-        let used = self.heap.terms.get(left).uses(0) || self.heap.terms.get(right).uses(0);
-        let local = if used {
-            let level = self
-                .heap
-                .level(a)
-                .max(self.heap.level(b))
-                .max(self.heap.level(domain));
-            Clos::local(self.new_local(level, domain)?)
-        } else {
-            Clos::closed(self.placeholder)
-        };
-        let first = self.bind(a.env, left, local)?;
-        let second = self.bind(b.env, right, local)?;
-        Ok((
-            self.heap.close(left, first)?,
-            self.heap.close(right, second)?,
-        ))
-    }
-
-    fn decide(&mut self, a: Clos, b: Clos) -> Res<Option<bool>> {
+    fn decide(&mut self, a: Val, b: Val) -> Res<Option<bool>> {
         if a == b {
             return Ok(Some(true));
         }
-        if a.as_local().is_some() || b.as_local().is_some() {
-            return Ok(None);
-        }
-        match (self.node(a.term), self.node(b.term)) {
-            (Node::Sort(left), Node::Sort(right)) => {
-                let left = self.level_at(left, a.env)?;
-                let right = self.level_at(right, b.env)?;
-                self.levels_equal(left, right).map(Some)
-            }
-            (Node::Nat(left), Node::Nat(right)) => self.nats_equal(left, right).map(Some),
-            (Node::Str(left), Node::Str(right)) | (Node::Bytes(left), Node::Bytes(right)) => {
+        match (self.heap.cell(a), self.heap.cell(b)) {
+            (Cell::Sort(left), Cell::Sort(right)) => self.levels_equal(left, right).map(Some),
+            (Cell::Nat(left), Cell::Nat(right)) => self.nats_equal(left, right).map(Some),
+            (Cell::Str(left), Cell::Str(right)) | (Cell::Bytes(left), Cell::Bytes(right)) => {
                 Ok(Some(left == right))
             }
-            (Node::Sort(_), Node::Pi(..)) | (Node::Pi(..), Node::Sort(_)) => Ok(Some(false)),
-            (Node::Pi(..), Node::Pi(..)) | (Node::Lam(..), Node::Lam(..)) => {
-                self.binders(a, b).map(Some)
-            }
+            (Cell::Sort(_), Cell::Pi { .. } | Cell::PiOf(_))
+            | (Cell::Pi { .. } | Cell::PiOf(_), Cell::Sort(_)) => Ok(Some(false)),
+            (Cell::Pi { .. } | Cell::PiOf(_), Cell::Pi { .. } | Cell::PiOf(_))
+            | (Cell::Lam { .. }, Cell::Lam { .. }) => self.binders(a, b).map(Some),
             _ => Ok(None),
         }
     }
@@ -211,91 +81,142 @@ impl Core {
         Ok(left == right || first == second)
     }
 
-    fn binders(&mut self, a: Clos, b: Clos) -> Res<bool> {
-        let (mut a, mut b) = (a, b);
-        loop {
-            self.tick()?;
-            if a == b {
-                return Ok(true);
+    fn binders(&mut self, a: Val, b: Val) -> Res<bool> {
+        self.tick()?;
+        let (
+            Cell::Lam { term: left, env } | Cell::Pi { term: left, env },
+            Cell::Lam {
+                term: right,
+                env: other,
             }
-            if a.as_local().is_some() || b.as_local().is_some() {
-                return self.conv(a, b);
-            }
-            let ((ty, body), (other, inner)) = match (self.node(a.term), self.node(b.term)) {
-                (Node::Pi(ty, body), Node::Pi(other, inner))
-                | (Node::Lam(ty, body), Node::Lam(other, inner)) => ((ty, body), (other, inner)),
-                _ => return self.conv(a, b),
-            };
-            let domain = self.heap.close(ty, a.env)?;
-            let right = self.heap.close(other, b.env)?;
-            if !self.conv(domain, right)? {
+            | Cell::Pi {
+                term: right,
+                env: other,
+            },
+        ) = (self.heap.cell(a), self.heap.cell(b))
+        else {
+            let domain = self.domain(a)?;
+            let expected = self.domain(b)?;
+            if !self.conv(domain, expected)? {
                 return Ok(false);
             }
-            (a, b) = self.under(a, body, b, inner, domain)?;
+            let local = self.open_with(&[a, b], domain)?;
+            let first = self.codomain(a, local)?;
+            let second = self.codomain(b, local)?;
+            return self.conv(first, second);
+        };
+        let start = self.heap.vars_len();
+        let (mut left, mut right) = (left, right);
+        let mut scope = self.heap.opened(left, env);
+        let mut frame = self.heap.opened(right, other);
+        let mut level = self.heap.level(a).max(self.heap.level(b));
+        while let (Node::Pi(ty, body), Node::Pi(own, inner))
+        | (Node::Lam(ty, body), Node::Lam(own, inner)) = (self.node(left), self.node(right))
+        {
+            self.tick()?;
+            let domain = self.eval(ty, &scope)?;
+            let expected = self.eval(own, &frame)?;
+            if !self.conv(domain, expected)? {
+                return Ok(false);
+            }
+            let used = self.heap.terms.get(body).uses(0) || self.heap.terms.get(inner).uses(0);
+            let local = if used {
+                level = level.max(self.heap.level(domain));
+                let local = self.heap.local(level, domain)?;
+                level = level.checked_add(1).ok_or(Fail::Nodes)?;
+                local
+            } else {
+                Val::NONE
+            };
+            scope = self.heap.bind(&scope, local)?;
+            frame = Scope {
+                top: scope.top,
+                count: scope.count,
+                ..frame
+            };
+            left = body;
+            right = inner;
         }
+        let first = self.eval(left, &scope)?;
+        let second = self.eval(right, &frame)?;
+        self.heap.vars.truncate(start);
+        self.conv(first, second)
     }
 
-    fn look(&self, at: Clos) -> Res<Look> {
-        let head = self.head(at)?;
+    fn look(&self, at: Val) -> Res<Look> {
         let mut look = Look {
-            head,
             name: NAMELESS,
             levels: 0,
             kind: Kind::Opaque,
             proof: Proof::Maybe,
         };
-        if head.as_local().is_some() {
-            return Ok(look);
-        }
-        match self.node(head.term) {
-            Node::Const { name, levels } => {
+        match self.heap.cell(self.heap.head(at)) {
+            Cell::Const { name, levels } => {
                 let constant = self.constant(name).ok_or(Fail::Unknown(name))?;
                 look.name = name;
                 look.levels = levels;
                 look.kind = constant.kind;
                 look.proof = constant.proof;
             }
-            Node::Sort(_) | Node::Pi(..) | Node::Nat(_) | Node::Str(_) | Node::Bytes(_) => {
-                look.proof = Proof::Never;
-            }
+            Cell::Sort(_)
+            | Cell::Pi { .. }
+            | Cell::PiOf(_)
+            | Cell::Nat(_)
+            | Cell::Str(_)
+            | Cell::Bytes(_) => look.proof = Proof::Never,
             _ => {}
         }
         Ok(look)
     }
 
-    fn irrelevant(&mut self, a: Clos, b: Clos) -> Res<Option<bool>> {
+    fn irrelevant(&mut self, a: Val, b: Val) -> Res<Option<bool>> {
         let left = self.look(a)?.proof;
         if left == Proof::Never || self.look(b)?.proof == Proof::Never {
             return Ok(None);
         }
-        let ty = self.infer(a, false)?;
+        let ty = self.infer(a)?;
         if left == Proof::Maybe && !self.is_prop(ty)? {
             return Ok(None);
         }
-        let other = self.infer(b, false)?;
+        let other = self.infer(b)?;
         self.conv(ty, other).map(Some)
     }
 
-    fn is_word(&self, at: Clos, word: Word) -> bool {
-        at.as_local().is_none()
-            && matches!(self.node(at.term), Node::Const { name, .. } if self.is(name, word))
+    fn is_word(&self, at: Val, word: Word) -> bool {
+        matches!(self.heap.cell(at), Cell::Const { name, .. } if self.is(name, word))
     }
 
-    fn aligned(&mut self, a: Clos, b: Clos) -> Res<bool> {
-        let (left, right) = (self.look(a)?, self.look(b)?);
-        if left.name == NAMELESS || left.name != right.name || a == left.head || b == right.head {
-            return Ok(false);
-        }
-        let first = self.list_at(left.levels, left.head.env)?;
-        let second = self.list_at(right.levels, right.head.env)?;
-        if !self.lists_equal(first, second)? {
-            return Ok(false);
-        }
-        let result = self.attempt(ALIGN_BUDGET, |core| core.spines(a, b, left.name))?;
+    fn aligned(&mut self, a: Val, b: Val) -> Res<bool> {
+        let (first, second) = (self.heap.head(a), self.heap.head(b));
+        let result = match (self.heap.cell(first), self.heap.cell(second)) {
+            (
+                Cell::Const { name, levels },
+                Cell::Const {
+                    name: other,
+                    levels: others,
+                },
+            ) if name == other && a != first && b != second => {
+                if !self.lists_equal(levels, others)? {
+                    return Ok(false);
+                }
+                self.attempt(ALIGN_BUDGET, |core| core.spines(a, b, name))?
+            }
+            (
+                Cell::Proj { name, idx, value },
+                Cell::Proj {
+                    name: other,
+                    idx: at,
+                    value: inner,
+                },
+            ) if name == other && idx == at => self.attempt(ALIGN_BUDGET, |core| {
+                Ok(core.conv(value, inner)? && core.spines(a, b, NAMELESS)?)
+            })?,
+            _ => None,
+        };
         Ok(result.unwrap_or(false))
     }
 
-    fn compare(&mut self, a: Clos, b: Clos) -> Res<bool> {
+    fn compare(&mut self, a: Val, b: Val) -> Res<bool> {
         self.tick()?;
         if let Some(result) = self.decide(a, b)? {
             return Ok(result);
@@ -304,7 +225,7 @@ impl Core {
             return Ok(true);
         }
         for (value, goal) in [(a, b), (b, a)] {
-            if self.is_word(goal, Word::True) && self.ground(value)? {
+            if self.is_word(goal, Word::True) && self.heap.level(value) == 0 {
                 let value = self.whnf(value, Mode::Full)?;
                 if self.is_word(value, Word::True) {
                     return Ok(true);
@@ -350,29 +271,40 @@ impl Core {
         }
     }
 
-    fn unfold(&mut self, at: Clos, look: &Look) -> Res<(Clos, Look)> {
+    fn unfold(&mut self, at: Val, look: &Look) -> Res<(Val, Look)> {
         let (Kind::Definition { value, .. } | Kind::Theorem { value }) = look.kind else {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         };
-        let result = if let Some(known) = self.caches.unfold.get(at.key()) {
-            Clos::from_key(known)
-        } else {
-            let env = self.const_root(look.head, look.name, look.levels)?;
-            let value = self.heap.close(value, env)?;
-            let result = self.nested(|core, base| {
-                core.spine(at)?;
-                let start = if let Kind::Definition { value, method, .. } = look.kind
-                    && method != 0
-                    && core.stack.len().saturating_sub(base) >= method
-                {
-                    core.method(look.head, look.name, look.levels, value, method)?
-                } else {
-                    value
-                };
-                core.run(start, base, Mode::Cheap)
-            })?;
-            self.caches.unfold.set(at.key(), result.key());
+        let known = self.caches.get(Side::Unfold, at);
+        let result = if known == Val::NONE {
+            let arity = self.arity(at);
+            let result = self
+                .nested(|core, base| {
+                    let start = if let Kind::Definition { method, .. } = look.kind
+                        && method != 0
+                        && arity >= method
+                    {
+                        let mut prefix = at;
+                        for _ in method..arity {
+                            let Cell::App(f, a) = core.heap.cell(prefix) else {
+                                return Err(Fail::Invalid.into());
+                            };
+                            core.args.push(a);
+                            prefix = f;
+                        }
+                        core.method(prefix, look.name, look.levels, value)?
+                    } else {
+                        core.spread(at);
+                        core.expand(look.name, look.levels, value, base, None)?
+                            .value()
+                    };
+                    core.run(start, base, Mode::Cheap, None)
+                })?
+                .value();
+            self.caches.set(Side::Unfold, at, result);
             result
+        } else {
+            known
         };
         Ok((result, self.look(result)?))
     }
@@ -381,13 +313,12 @@ impl Core {
         matches!(look.kind, Kind::Definition { method, .. } if method != 0)
     }
 
-    fn unfold_all(&mut self, at: Clos, look: &Look, other: &Look) -> Res<(Clos, Look)> {
+    fn unfold_all(&mut self, at: Val, look: &Look, target: Val, other: &Look) -> Res<(Val, Look)> {
         let fixed = matches!(other.kind, Kind::Constructor(_) | Kind::Inductive(_))
-            || (other.head.as_local().is_none()
-                && matches!(
-                    self.node(other.head.term),
-                    Node::Nat(_) | Node::Sort(_) | Node::Pi(..)
-                ));
+            || matches!(
+                self.heap.cell(target),
+                Cell::Nat(_) | Cell::Sort(_) | Cell::Pi { .. } | Cell::PiOf(_)
+            );
         if fixed {
             let next = self.whnf(at, Mode::Full)?;
             if next != at {
@@ -397,9 +328,8 @@ impl Core {
         self.unfold(at, look)
     }
 
-    fn projected(&mut self, at: Clos, look: &Look) -> Res<Option<(Clos, Look)>> {
-        if look.head.as_local().is_some() || !matches!(self.node(look.head.term), Node::Proj { .. })
-        {
+    fn projected(&mut self, at: Val) -> Res<Option<(Val, Look)>> {
+        if !matches!(self.heap.cell(self.heap.head(at)), Cell::Proj { .. }) {
             return Ok(None);
         }
         let next = self.whnf(at, Mode::Core)?;
@@ -409,54 +339,79 @@ impl Core {
         Ok(Some((next, self.look(next)?)))
     }
 
-    fn lazy_delta(&mut self, a: Clos, b: Clos) -> Res<Step> {
+    fn lazy_delta(&mut self, a: Val, b: Val) -> Res<Step> {
         let (mut a, mut b) = (a, b);
         let mut left = self.look(a)?;
         let mut right = self.look(b)?;
+        let mut heavy = (false, false);
         loop {
             self.tick()?;
             if let Some(result) = self.offset(a, &left, b, &right)? {
                 return Ok(Step::Decided(result));
             }
-            if let Some(value) = self.native_try(a, left.kind)? {
-                return self.conv(value, b).map(Step::Decided);
-            }
-            if let Some(value) = self.native_try(b, right.kind)? {
-                return self.conv(a, value).map(Step::Decided);
+            for (at, look, other, heavy) in
+                [(a, &left, b, &mut heavy.0), (b, &right, a, &mut heavy.1)]
+            {
+                if *heavy {
+                    continue;
+                }
+                match self.attempt(NATIVE_BUDGET, |core| core.native_try(at, look.kind))? {
+                    Some(Some(value)) => return self.conv(value, other).map(Step::Decided),
+                    Some(None) => {}
+                    None => *heavy = true,
+                }
             }
             if self.text_equal(a, b, &right)? || self.text_equal(b, a, &left)? {
                 return Ok(Step::Decided(true));
             }
-            match (self.rank(&left), self.rank(&right)) {
-                (None, None) => return Ok(Step::Stuck(a, b)),
-                (Some(_), None) => {
-                    if let Some(next) = self.projected(b, &right)? {
-                        (b, right) = next;
-                    } else {
-                        (a, left) = self.unfold_all(a, &left, &right)?;
-                    }
+            let (first, second) = (self.rank(&left), self.rank(&right));
+            if first.is_none() && second.is_none() {
+                return Ok(Step::Stuck(a, b));
+            }
+            if first.is_none()
+                && let Some(next) = self.projected(a)?
+            {
+                (a, left) = next;
+            } else if second.is_none()
+                && let Some(next) = self.projected(b)?
+            {
+                (b, right) = next;
+            } else {
+                if first == second
+                    && left.name == right.name
+                    && (first != Some(u64::MAX) || Self::compares_first(&left))
+                    && self.same_head(a, b, &left, &right)?
+                {
+                    return Ok(Step::Decided(true));
                 }
-                (None, Some(_)) => {
-                    if let Some(next) = self.projected(a, &left)? {
-                        (a, left) = next;
+                let (old, other) = (a, b);
+                let lone = first.is_none() || second.is_none();
+                if first >= second {
+                    if heavy.0
+                        && let Some(value) = self.native_try(a, left.kind)?
+                    {
+                        return self.conv(value, b).map(Step::Decided);
+                    }
+                    (a, left) = if lone {
+                        self.unfold_all(a, &left, b, &right)?
                     } else {
-                        (b, right) = self.unfold_all(b, &right, &left)?;
-                    }
+                        self.unfold(a, &left)?
+                    };
+                    heavy.0 = false;
                 }
-                (Some(first), Some(second)) => match first.cmp(&second) {
-                    Ordering::Greater => (a, left) = self.unfold(a, &left)?,
-                    Ordering::Less => (b, right) = self.unfold(b, &right)?,
-                    Ordering::Equal => {
-                        if left.name == right.name
-                            && (first != u64::MAX || Self::compares_first(&left))
-                            && self.same_head(a, b, &left, &right)?
-                        {
-                            return Ok(Step::Decided(true));
-                        }
-                        (a, left) = self.unfold(a, &left)?;
-                        (b, right) = self.unfold(b, &right)?;
+                if second >= first {
+                    if heavy.1
+                        && let Some(value) = self.native_try(other, right.kind)?
+                    {
+                        return self.conv(a, value).map(Step::Decided);
                     }
-                },
+                    (b, right) = if lone {
+                        self.unfold_all(other, &right, old, &left)?
+                    } else {
+                        self.unfold(other, &right)?
+                    };
+                    heavy.1 = false;
+                }
             }
             if let Some(result) = self.decide(a, b)? {
                 return Ok(Step::Decided(result));
@@ -464,36 +419,32 @@ impl Core {
         }
     }
 
-    fn same_head(&mut self, a: Clos, b: Clos, left: &Look, right: &Look) -> Res<bool> {
-        let first = self.list_at(left.levels, left.head.env)?;
-        let second = self.list_at(right.levels, right.head.env)?;
-        if !self.lists_equal(first, second)? {
+    fn same_head(&mut self, a: Val, b: Val, left: &Look, right: &Look) -> Res<bool> {
+        if !self.lists_equal(left.levels, right.levels)? {
             return Ok(false);
         }
-        let (low, high) = if a.key() >= b.key() {
-            (a.key(), b.key())
-        } else {
-            (b.key(), a.key())
-        };
-        if self.caches.conv.get(low, high) == Some(0) {
+        let failed = failed_key(a, b);
+        if self.caches.conv.get(failed) == Some(0) {
             return Ok(false);
         }
-        let equal = self.nested(|core, _| core.spines(a, b, left.name))?;
-        if !equal {
-            self.caches.conv.set(low, high, 0);
+        let equal = self.attempt(SAME_BUDGET, |core| {
+            core.nested(|core, _| core.spines(a, b, left.name))
+        })?;
+        if equal == Some(false) {
+            self.caches.conv.set(failed, 0);
         }
-        Ok(equal)
+        Ok(equal == Some(true))
     }
 
-    fn spines(&mut self, a: Clos, b: Clos, name: NameId) -> Res<bool> {
-        let base = self.stack.len();
-        self.spine(a)?;
-        let middle = self.stack.len();
-        self.spine(b)?;
-        let end = self.stack.len();
+    fn spines(&mut self, a: Val, b: Val, name: NameId) -> Res<bool> {
+        let base = self.args.len();
+        self.spread(a);
+        let middle = self.args.len();
+        self.spread(b);
+        let end = self.args.len();
         let skip = self.constant(name).map_or(0, |c| c.skip);
         let result = self.arguments(base, middle, end, skip)?;
-        self.stack.truncate(base);
+        self.args.truncate(base);
         Ok(result)
     }
 
@@ -518,56 +469,49 @@ impl Core {
         Ok(true)
     }
 
-    fn congruent(&mut self, a: Clos, b: Clos) -> Res<bool> {
-        let left = self.head(a)?;
-        let right = self.head(b)?;
-        if left.as_local().is_some() || right.as_local().is_some() {
-            return Ok(left == right && self.spines(a, b, NAMELESS)?);
-        }
-        match (self.node(left.term), self.node(right.term)) {
+    fn congruent(&mut self, a: Val, b: Val) -> Res<bool> {
+        let (left, right) = (self.heap.head(a), self.heap.head(b));
+        match (self.heap.cell(left), self.heap.cell(right)) {
             (
-                Node::Const { name, levels },
-                Node::Const {
+                Cell::Const { name, levels },
+                Cell::Const {
                     name: other,
                     levels: others,
                 },
-            ) if name == other => {
-                let first = self.list_at(levels, left.env)?;
-                let second = self.list_at(others, right.env)?;
-                Ok(self.lists_equal(first, second)? && self.spines(a, b, name)?)
-            }
+            ) if name == other => Ok(self.lists_equal(levels, others)? && self.spines(a, b, name)?),
             (
-                Node::Proj { name, idx, value },
-                Node::Proj {
+                Cell::Proj { name, idx, value },
+                Cell::Proj {
                     name: other,
                     idx: at,
                     value: inner,
                 },
             ) if name == other && idx == at => {
-                let first = self.heap.close(value, left.env)?;
-                let second = self.heap.close(inner, right.env)?;
-                Ok(self.conv(first, second)? && self.spines(a, b, NAMELESS)?)
+                Ok(self.conv(value, inner)? && self.spines(a, b, NAMELESS)?)
+            }
+            (Cell::Local { .. }, Cell::Local { .. }) => {
+                Ok(left == right && self.spines(a, b, NAMELESS)?)
             }
             _ => Ok(false),
         }
     }
 
-    fn zero(&self, at: Clos) -> bool {
+    fn zero(&self, at: Val) -> bool {
         self.nat_literal(at)
             .map_or_else(|| self.is_word(at, Word::Zero), Nat::is_zero)
     }
 
-    fn predecessor(&mut self, at: Clos, look: &Look) -> Res<Option<Clos>> {
+    fn predecessor(&mut self, at: Val, look: &Look) -> Res<Option<Val>> {
         if let Some(value) = self.nat_literal(at) {
-            return value.pred().map(|pred| self.nat_clos(pred)).transpose();
+            return value.pred().map(|pred| self.nat_value(pred)).transpose();
         }
         if self.is(look.name, Word::Succ) {
-            return self.succ_arg(at);
+            return Ok(self.succ_arg(at));
         }
         Ok(None)
     }
 
-    fn offset(&mut self, a: Clos, left: &Look, b: Clos, right: &Look) -> Res<Option<bool>> {
+    fn offset(&mut self, a: Val, left: &Look, b: Val, right: &Look) -> Res<Option<bool>> {
         let counts = |look: &Look| {
             look.name == NAMELESS
                 || self.is(look.name, Word::Succ)
@@ -605,52 +549,38 @@ impl Core {
         Ok(None)
     }
 
-    fn text_equal(&mut self, literal: Clos, other: Clos, look: &Look) -> Res<bool> {
-        if literal.as_local().is_some() || !self.is(look.name, Word::OfList) {
+    fn text_equal(&mut self, literal: Val, other: Val, look: &Look) -> Res<bool> {
+        let cell = self.heap.cell(literal);
+        if !self.is(look.name, Word::OfList) || !matches!(cell, Cell::Str(_)) {
             return Ok(false);
         }
-        let node = self.node(literal.term);
-        if !matches!(node, Node::Str(_)) {
-            return Ok(false);
-        }
-        let text = self.literal_form(node)?;
+        let text = self.literal_form(cell)?;
         self.spines(text, other, look.name)
     }
 
-    fn eta(&mut self, a: Clos, b: Clos) -> Res<bool> {
-        if a.as_local().is_some() {
+    fn eta(&mut self, a: Val, b: Val) -> Res<bool> {
+        if !matches!(self.heap.cell(a), Cell::Lam { .. })
+            || matches!(self.heap.cell(b), Cell::Lam { .. })
+        {
             return Ok(false);
         }
-        let Node::Lam(ty, body) = self.node(a.term) else {
+        let domain = self.domain(a)?;
+        let other = self.infer(b)?;
+        let Some(other) = self.as_pi(other)? else {
             return Ok(false);
         };
-        if b.as_local().is_none() && matches!(self.node(b.term), Node::Lam(..)) {
-            return Ok(false);
-        }
-        let domain = self.heap.close(ty, a.env)?;
-        let other = self.infer(b, false)?;
-        let Some((expected, _, _)) = self.pi(other)? else {
-            return Ok(false);
-        };
+        let expected = self.domain(other)?;
         if !self.conv(domain, expected)? {
             return Ok(false);
         }
-        let local = self.fresh(&[a, b, domain], domain)?;
-        let env = self.bind(a.env, body, local)?;
-        let left = self.heap.close(body, env)?;
-        let right = self.apply(b, local)?;
+        let local = self.open_with(&[a, b], domain)?;
+        let left = self.codomain(a, local)?;
+        let right = self.heap.app(b, local)?;
         self.conv(left, right)
     }
 
-    fn fresh(&mut self, near: &[Clos], ty: Clos) -> Res<Clos> {
-        let level = near.iter().map(|&at| self.heap.level(at)).max();
-        let id = self.new_local(level.unwrap_or(0), ty)?;
-        Ok(Clos::local(id))
-    }
-
-    fn struct_eta(&mut self, a: Clos, b: Clos) -> Res<bool> {
-        let head = self.head(a)?;
-        let Some(ctor) = self.as_ctor(head) else {
+    fn struct_eta(&mut self, a: Val, b: Val) -> Res<bool> {
+        let Some(ctor) = self.as_ctor(a) else {
             return Ok(false);
         };
         if !self
@@ -659,14 +589,14 @@ impl Core {
         {
             return Ok(false);
         }
-        let base = self.stack.len();
-        self.spine(a)?;
-        let args: Vec<Clos> = self.stack.drain(base..).collect();
+        let base = self.args.len();
+        self.spread(a);
+        let args: Vec<Val> = self.args.drain(base..).collect();
         if args.len() != ctor.params.saturating_add(ctor.fields) {
             return Ok(false);
         }
-        let ty = self.infer(a, false)?;
-        let other = self.infer(b, false)?;
+        let ty = self.infer(a)?;
+        let other = self.infer(b)?;
         if !self.conv(ty, other)? {
             return Ok(false);
         }
@@ -679,8 +609,8 @@ impl Core {
         Ok(true)
     }
 
-    fn partial_eta(&mut self, a: Clos, b: Clos) -> Res<bool> {
-        let Some((name, _, _)) = self.head_const(a)? else {
+    fn partial_eta(&mut self, a: Val, b: Val) -> Res<bool> {
+        let Some((name, _)) = self.head_const(a) else {
             return Ok(false);
         };
         let wanted = match self.constant(name).map(|c| c.kind) {
@@ -700,58 +630,54 @@ impl Core {
             }
             _ => return Ok(false),
         };
-        let base = self.stack.len();
-        self.spine(a)?;
-        let count = self.stack.len().saturating_sub(base);
-        self.stack.truncate(base);
-        if count >= wanted {
+        if self.arity(a) >= wanted {
             return Ok(false);
         }
-        let ty = self.infer(a, false)?;
-        let other = self.infer(b, false)?;
+        let ty = self.infer(a)?;
+        let other = self.infer(b)?;
         if !self.conv(ty, other)? {
             return Ok(false);
         }
-        let Some((domain, _, _)) = self.pi(ty)? else {
+        let Some(ty) = self.as_pi(ty)? else {
             return Ok(false);
         };
-        let local = self.fresh(&[a, b, domain], domain)?;
-        let left = self.apply(a, local)?;
-        let right = self.apply(b, local)?;
+        let domain = self.domain(ty)?;
+        let local = self.open_with(&[a, b], domain)?;
+        let left = self.heap.app(a, local)?;
+        let right = self.heap.app(b, local)?;
         self.conv(left, right)
     }
 
-    fn unit_eta(&mut self, a: Clos, b: Clos) -> Res<bool> {
-        let ty = self.infer(a, false)?;
+    fn unit_eta(&mut self, a: Val, b: Val) -> Res<bool> {
+        let ty = self.infer(a)?;
         if !self.unit_like(ty)? {
             return Ok(false);
         }
-        let other = self.infer(b, false)?;
+        let other = self.infer(b)?;
         self.conv(ty, other)
     }
 
-    fn unit_like(&mut self, ty: Clos) -> Res<bool> {
-        if let Some(known) = self.caches.unit.get(ty.key()) {
-            return Ok(known != 0);
+    fn unit_like(&mut self, ty: Val) -> Res<bool> {
+        let known = self.caches.get(Side::Unit, ty);
+        if known != Val::NONE {
+            return Ok(known == Val(2));
         }
         let value = self.nested(|core, _| core.unit_step(ty))?;
-        self.caches.unit.set(ty.key(), u64::from(value));
+        self.caches
+            .set(Side::Unit, ty, Val(if value { 2 } else { 1 }));
         Ok(value)
     }
 
-    fn unit_step(&mut self, ty: Clos) -> Res<bool> {
+    fn unit_step(&mut self, ty: Val) -> Res<bool> {
         self.tick()?;
         let at = self.whnf(ty, Mode::Full)?;
-        if at.as_local().is_some() {
-            return Ok(false);
-        }
-        if let Node::Pi(domain, body) = self.node(at.term) {
-            let domain = self.heap.close(domain, at.env)?;
-            let env = self.open(at.env, body, domain)?;
-            let inner = self.heap.close(body, env)?;
+        if matches!(self.heap.cell(at), Cell::Pi { .. } | Cell::PiOf(_)) {
+            let domain = self.domain(at)?;
+            let local = self.open_with(&[at], domain)?;
+            let inner = self.codomain(at, local)?;
             return self.unit_like(inner);
         }
-        let Some((name, levels, head)) = self.head_const(at)? else {
+        let Some((name, levels)) = self.head_const(at) else {
             return Ok(false);
         };
         let Some(info) = self.inductive(name) else {
@@ -761,34 +687,21 @@ impl Core {
         let &[ctor] = info.ctors.as_slice() else {
             return Ok(false);
         };
-        if !info.traits.has(Traits::ETA) {
+        if !info.traits.has(Traits::ETA) || self.arity(at) != params {
             return Ok(false);
         }
-        let list = self.list_at(levels, head.env)?;
-        let term = self.make(Node::Const {
-            name: ctor,
-            levels: list,
-        })?;
-        let mut tail = self.infer(Clos::closed(term), false)?;
         let Some(Kind::Constructor(shape)) = self.constant(ctor).map(|c| c.kind) else {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         };
-        let base = self.stack.len();
-        self.spine(at)?;
-        let end = self.stack.len();
-        for slot in 0..params {
-            let arg = self.arg(base, end, slot).ok_or(Fail::Invalid)?;
-            tail = self.instantiate(tail, arg)?;
-        }
-        self.stack.truncate(base);
+        let mut tail = self.ctor_type(ctor, levels, at)?;
         for _ in 0..shape.fields {
-            let (domain, body, env) = self.pi(tail)?.ok_or(Fail::Invalid)?;
+            tail = self.as_pi(tail)?.ok_or(Fail::Invalid)?;
+            let domain = self.domain(tail)?;
             if !self.is_prop(domain)? && !self.unit_like(domain)? {
                 return Ok(false);
             }
-            let local = self.fresh(&[tail, domain], domain)?;
-            let env = self.bind(env, body, local)?;
-            tail = self.heap.close(body, env)?;
+            let local = self.open_with(&[tail], domain)?;
+            tail = self.codomain(tail, local)?;
         }
         Ok(true)
     }

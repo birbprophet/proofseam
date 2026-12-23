@@ -68,7 +68,7 @@ impl Checker {
     ) -> Result<Self, KernelError> {
         let mut core = match Core::new(names, policy, limits, switches) {
             Ok(core) => core,
-            Err(fail) => return Err(describe(names, fail)),
+            Err(code) => return Err(describe(names, code.fail(0))),
         };
         core.v320 = v320;
         Ok(Self {
@@ -122,20 +122,20 @@ impl Checker {
             if let Some(body) = self.simple(names, decl)? {
                 let header = self
                     .header(names, decl.header())
-                    .map_err(|fail| describe(names, fail))?;
+                    .map_err(|code| describe(names, code.fail(self.core.fault)))?;
                 self.core
                     .admit(&header, body)
-                    .map_err(|fail| describe(names, fail))?;
+                    .map_err(|code| describe(names, code.fail(self.core.fault)))?;
             } else {
                 self.family(names, decl, &mut block)
-                    .map_err(|fail| describe(names, fail))?;
+                    .map_err(|code| describe(names, code.fail(self.core.fault)))?;
             }
             self.count(decl);
         }
         if !block.types.is_empty() || !block.ctors.is_empty() || !block.recs.is_empty() {
             self.core
                 .admit_family(names, &block)
-                .map_err(|fail| describe(names, fail))?;
+                .map_err(|code| describe(names, code.fail(self.core.fault)))?;
         }
         Ok(())
     }
@@ -160,13 +160,13 @@ impl Checker {
         if self.core.heap.terms.owns(term) {
             Ok(term)
         } else {
-            Err(Fail::Invalid)
+            Err(Fail::Invalid.into())
         }
     }
 
     fn header(&self, names: &mut NameTable, header: &DeclarationHeader) -> Res<Header> {
         if header.name.is_empty() || header.level_params.iter().any(String::is_empty) {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         }
         Ok(Header {
             name: names.intern(&header.name).ok_or(Fail::Nodes)?,
@@ -179,7 +179,10 @@ impl Checker {
         let refuse = || KernelError::UnsafeDeclaration {
             decl: String::from(decl.name()),
         };
-        let term = |id| self.term(id).map_err(|fail| describe(names, fail));
+        let term = |id| {
+            self.term(id)
+                .map_err(|code| describe(names, code.fail(self.core.fault)))
+        };
         Ok(Some(match decl {
             Declaration::Axiom { is_unsafe, .. } => {
                 if *is_unsafe {
@@ -286,7 +289,7 @@ impl Checker {
                     k: *k,
                 });
             }
-            _ => return Err(Fail::Invalid),
+            _ => return Err(Fail::Invalid.into()),
         }
         Ok(())
     }
@@ -294,6 +297,6 @@ impl Checker {
 
 fn intern_all(names: &mut NameTable, list: &[String]) -> Res<Vec<NameId>> {
     list.iter()
-        .map(|name| names.intern(name).ok_or(Fail::Nodes))
+        .map(|name| names.intern(name).ok_or_else(|| Fail::Nodes.into()))
         .collect()
 }

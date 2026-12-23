@@ -1,154 +1,68 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use super::heap::Clos;
 use super::term::{Node, TermId};
-use super::{Core, Fail, Mode, Res, Word};
+use super::value::{Cell, Scope, Val};
+use super::{Core, Fail, Mode, Res, Side, Word};
 use crate::level::{LevelId, NameId};
-
-const SMALL: u32 = 12;
 
 type Map = BTreeMap<(TermId, u32), TermId>;
 
+const TOP: Scope = Scope::rooted(0);
+
 impl Core {
-    pub(super) fn local_term(&self, id: u32) -> Res<TermId> {
-        Ok(self.heap.local(id).ok_or(Fail::Invalid)?.term)
+    pub(super) fn local_term(&mut self, at: Val) -> Res<TermId> {
+        let level = self.heap.level(at);
+        self.make(Node::FVar { id: at.0, level })
     }
 
-    pub(super) fn quote(&mut self, at: Clos) -> Res<TermId> {
-        if let Some(id) = at.as_local() {
-            return self.local_term(id);
-        }
-        self.quote_at(at.term, at.env, 0)
-    }
-
-    pub(super) fn solid(&mut self, at: Clos) -> Res<Clos> {
-        if at.env == 0 || at.as_local().is_some() {
-            return Ok(at);
-        }
-        let key = at.key();
-        if let Some(known) = self.caches.quote.get(key, 0) {
-            return self.heap.close(TermId(known), 0);
-        }
-        let term = self.quote(at)?;
-        self.caches.quote.set(key, 0, term.0);
-        self.heap.close(term, 0)
-    }
-
-    pub(super) fn settle(&mut self, at: Clos) -> Res<Clos> {
-        if at.as_local().is_none() && self.heap.terms.get(at.term).has_binder() {
-            return Ok(at);
-        }
-        self.solid(at)
-    }
-
-    #[inline]
-    fn quote_at(&mut self, term: TermId, env: u32, depth: u32) -> Res<TermId> {
-        let info = self.heap.terms.get(term);
-        if !info.reaches(depth) && !info.delayed() && (env == 0 || info.params() == 0) {
-            return Ok(term);
-        }
-        if let Node::BVar(idx) = info.node {
-            let Some(outer) = idx.checked_sub(depth) else {
-                return Ok(term);
-            };
-            let entry = self.heap.lookup(env, outer)?;
-            if let Some(id) = entry.as_local() {
-                return self.local_term(id);
-            }
-            if entry.env == 0 && self.heap.terms.get(entry.term).solid() {
-                return Ok(entry.term);
-            }
-            return Ok(self.solid(entry)?.term);
-        }
-        self.quote_open(term, env, depth)
-    }
-
-    #[inline(never)]
-    fn quote_open(&mut self, term: TermId, env: u32, depth: u32) -> Res<TermId> {
-        let info = *self.heap.terms.get(term);
-        if !info.reaches(depth) && !info.delayed() && self.heap.root_of(env) == 0 {
-            return Ok(term);
-        }
-        if info.size() <= SMALL {
-            self.tick()?;
-            return self.quote_node(term, env, depth);
-        }
-        let key = Clos { term, env }.key();
-        if let Some(known) = self.caches.quote.get(key, u64::from(depth)) {
-            return Ok(TermId(known));
+    pub(super) fn quote(&mut self, at: Val) -> Res<TermId> {
+        let known = self.caches.get(Side::Quote, at);
+        if known != Val::NONE {
+            return Ok(TermId(known.0));
         }
         self.tick()?;
         self.enter()?;
-        let result = self.quote_node(term, env, depth);
+        let vars = self.heap.vars_len();
+        let result = self.quote_cell(at)?;
+        self.heap.vars.truncate(vars);
         self.leave();
-        let result = result?;
-        self.caches.quote.set(key, u64::from(depth), result.0);
+        self.caches.set(Side::Quote, at, Val(result.0));
         Ok(result)
     }
 
-    fn quote_node(&mut self, term: TermId, env: u32, depth: u32) -> Res<TermId> {
-        let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
-        let node = match self.node(term) {
-            Node::Sort(level) => Node::Sort(self.level_at(level, env)?),
-            Node::Const { name, levels } => Node::Const {
-                name,
-                levels: self.list_at(levels, env)?,
-            },
-            Node::App(f, x) => {
-                let f = self.quote_at(f, env, depth)?;
-                let x = self.quote_at(x, env, depth)?;
-                return self.heap.terms.app(f, x);
+    fn quote_cell(&mut self, at: Val) -> Res<TermId> {
+        let node = match self.heap.cell(at) {
+            Cell::App(f, a) => {
+                let f = self.quote(f)?;
+                let a = self.quote(a)?;
+                return self.heap.terms.app(f, a);
             }
-            Node::Proj { name, idx, value } => Node::Proj {
+            Cell::Const { name, levels } => Node::Const { name, levels },
+            Cell::Sort(level) => Node::Sort(level),
+            Cell::Local { .. } => return self.local_term(at),
+            Cell::Nat(id) => Node::Nat(id),
+            Cell::Str(id) => Node::Str(id),
+            Cell::Bytes(id) => Node::Bytes(id),
+            Cell::Proj { name, idx, value } => Node::Proj {
                 name,
                 idx,
-                value: self.quote_at(value, env, depth)?,
+                value: self.quote(value)?,
             },
-            Node::TypeOf(inner) => {
-                if depth != 0 {
-                    return Err(Fail::Invalid);
-                }
-                let subject = self.heap.close(inner, env)?;
-                let ty = self.infer(subject, false)?;
-                return self.quote(ty);
-            }
-            Node::Lam(ty, body) | Node::Pi(ty, body)
-                if depth == 0 && self.heap.terms.get(term).delayed() =>
-            {
-                let domain = self.heap.close(ty, env)?;
-                let level = self
-                    .heap
-                    .level(Clos { term, env })
-                    .max(self.heap.level(domain));
-                let id = self.new_local(level, domain)?;
-                let inner = self.bind(env, body, Clos::local(id))?;
-                let inner = self.heap.close(body, inner)?;
-                let inner = self.quote(inner)?;
-                let body = self.abstracted(inner, &[id])?;
+            cell @ (Cell::Lam { .. } | Cell::Pi { .. } | Cell::PiOf(_)) => {
+                let domain = self.domain(at)?;
+                let local = self.open_with(&[at], domain)?;
+                let body = self.codomain(at, local)?;
+                let body = self.quote(body)?;
+                let body = self.abstracted(body, &[local.0])?;
                 let ty = self.quote(domain)?;
-                if matches!(self.node(term), Node::Lam(..)) {
+                if matches!(cell, Cell::Lam { .. }) {
                     Node::Lam(ty, body)
                 } else {
                     Node::Pi(ty, body)
                 }
             }
-            Node::Lam(ty, body) => Node::Lam(
-                self.quote_at(ty, env, depth)?,
-                self.quote_at(body, env, next)?,
-            ),
-            Node::Pi(ty, body) => Node::Pi(
-                self.quote_at(ty, env, depth)?,
-                self.quote_at(body, env, next)?,
-            ),
-            Node::Let(ty, value, body) => Node::Let(
-                self.quote_at(ty, env, depth)?,
-                self.quote_at(value, env, depth)?,
-                self.quote_at(body, env, next)?,
-            ),
-            Node::BVar(_) | Node::FVar { .. } | Node::Nat(_) | Node::Str(_) | Node::Bytes(_) => {
-                return Ok(term);
-            }
+            Cell::Thunk { .. } | Cell::Void => return Err(Fail::Invalid.into()),
         };
         self.make(node)
     }
@@ -203,7 +117,6 @@ impl Core {
                 self.abstract_at(value, locals, depth, memo)?,
                 self.abstract_at(body, locals, next, memo)?,
             ),
-            Node::TypeOf(_) => return Err(Fail::Invalid),
             node => node,
         };
         self.leave();
@@ -212,25 +125,83 @@ impl Core {
         Ok(result)
     }
 
-    pub(super) fn open_term(&self, term: TermId) -> Res<Clos> {
-        self.heap.close(term, 0)
+    pub(super) fn open_term(&mut self, term: TermId) -> Res<Val> {
+        self.eval(term, &TOP)
     }
 
     pub(super) fn reduce(&mut self, term: TermId) -> Res<TermId> {
+        if matches!(
+            self.node(term),
+            Node::Pi(..) | Node::Lam(..) | Node::Sort(_)
+        ) {
+            return Ok(term);
+        }
         let at = self.open_term(term)?;
         let value = self.whnf(at, Mode::Full)?;
         self.quote(value)
     }
 
-    pub(super) fn type_of(&mut self, term: TermId, check: bool) -> Res<TermId> {
-        let at = self.open_term(term)?;
-        let ty = self.infer(at, check)?;
+    pub(super) fn type_of(&mut self, term: TermId) -> Res<TermId> {
+        let ty = self.check(term, &TOP, false)?.ty;
         self.quote(ty)
     }
 
+    pub(super) fn imported(&mut self, term: TermId) -> Res<TermId> {
+        self.import_at(term, &mut Map::new())
+    }
+
+    fn import_at(&mut self, term: TermId, memo: &mut Map) -> Res<TermId> {
+        if !term.is_base() {
+            return Ok(term);
+        }
+        if let Some(&known) = memo.get(&(term, 0)) {
+            return Ok(known);
+        }
+        self.tick()?;
+        self.enter()?;
+        let node = match self.node(term) {
+            Node::App(a, b) => Node::App(self.import_at(a, memo)?, self.import_at(b, memo)?),
+            Node::Lam(a, b) => Node::Lam(self.import_at(a, memo)?, self.import_at(b, memo)?),
+            Node::Pi(a, b) => Node::Pi(self.import_at(a, memo)?, self.import_at(b, memo)?),
+            Node::Let(a, b, c) => Node::Let(
+                self.import_at(a, memo)?,
+                self.import_at(b, memo)?,
+                self.import_at(c, memo)?,
+            ),
+            Node::Proj { name, idx, value } => Node::Proj {
+                name,
+                idx,
+                value: self.import_at(value, memo)?,
+            },
+            node => node,
+        };
+        self.leave();
+        let result = self.make(node)?;
+        memo.insert((term, 0), result);
+        Ok(result)
+    }
+
+    pub(super) fn declared_type(&mut self, term: TermId) -> Res<TermId> {
+        let (head, args) = self.unwind(term);
+        let Node::Const { name, levels } = self.node(head) else {
+            return Err(Fail::Invalid.into());
+        };
+        let root = self.const_root(name, levels)?;
+        let ty = self.constant(name).ok_or(Fail::Unknown(name))?.ty;
+        let ty = self.imported(ty)?;
+        let mut ty = self.instantiate_at(ty, None, root, 0, &mut Map::new())?;
+        for arg in args {
+            ty = self.reduce(ty)?;
+            let Node::Pi(_, body) = self.node(ty) else {
+                return Err(Fail::Invalid.into());
+            };
+            ty = self.instantiated(body, arg)?;
+        }
+        Ok(ty)
+    }
+
     pub(super) fn sort_term(&mut self, term: TermId) -> Res<LevelId> {
-        let at = self.open_term(term)?;
-        self.sort_of(at, true)
+        Ok(self.check_sort(term, &TOP, false)?.0)
     }
 
     pub(super) fn equal(&mut self, a: TermId, b: TermId) -> Res<bool> {
@@ -240,33 +211,90 @@ impl Core {
     }
 
     pub(super) fn instantiated(&mut self, body: TermId, value: TermId) -> Res<TermId> {
-        let entry = self.open_term(value)?;
-        let env = self.bind(0, body, entry)?;
-        let at = self.heap.close(body, env)?;
-        self.quote(at)
+        if !self.heap.terms.get(value).closed() {
+            return Err(Fail::Loose.into());
+        }
+        self.instantiate_at(body, Some(value), 0, 0, &mut Map::new())
+    }
+
+    fn instantiate_at(
+        &mut self,
+        term: TermId,
+        value: Option<TermId>,
+        root: u32,
+        depth: u32,
+        memo: &mut Map,
+    ) -> Res<TermId> {
+        let info = *self.heap.terms.get(term);
+        if (value.is_none() || info.range() <= depth) && (root == 0 || info.params() == 0) {
+            return Ok(term);
+        }
+        if let Some(&known) = memo.get(&(term, depth)) {
+            return Ok(known);
+        }
+        self.tick()?;
+        self.enter()?;
+        let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
+        let mut at =
+            |core: &mut Self, term, depth| core.instantiate_at(term, value, root, depth, memo);
+        let node = match info.node {
+            Node::BVar(idx) if idx < depth => info.node,
+            Node::BVar(idx) if idx == depth => {
+                self.leave();
+                return value.ok_or_else(|| Fail::Invalid.into());
+            }
+            Node::BVar(idx) => Node::BVar(idx.checked_sub(1).ok_or(Fail::Invalid)?),
+            Node::App(f, x) => Node::App(at(self, f, depth)?, at(self, x, depth)?),
+            Node::Proj { name, idx, value } => Node::Proj {
+                name,
+                idx,
+                value: at(self, value, depth)?,
+            },
+            Node::Lam(ty, body) => Node::Lam(at(self, ty, depth)?, at(self, body, next)?),
+            Node::Pi(ty, body) => Node::Pi(at(self, ty, depth)?, at(self, body, next)?),
+            Node::Let(ty, bound, body) => Node::Let(
+                at(self, ty, depth)?,
+                at(self, bound, depth)?,
+                at(self, body, next)?,
+            ),
+            Node::Sort(level) => Node::Sort(self.level_at(level, root)?),
+            Node::Const { name, levels } => Node::Const {
+                name,
+                levels: self.list_at(levels, root)?,
+            },
+            node => node,
+        };
+        self.leave();
+        let result = self.make(node)?;
+        memo.insert((term, depth), result);
+        Ok(result)
     }
 
     pub(super) fn var(&mut self, ty: TermId) -> Res<TermId> {
+        let written = ty;
         let ty = self.open_term(ty)?;
         let level = self.heap.level(ty).max(self.fresh_level);
-        let id = self.new_local(level, ty)?;
+        let local = self.heap.local(level, ty)?;
+        self.var_types.insert(local.0, written);
         self.fresh_level = level.checked_add(1).ok_or(Fail::Nodes)?;
-        self.local_term(id)
+        self.local_term(local)
     }
 
-    pub(super) fn var_type(&mut self, var: TermId) -> Res<TermId> {
+    pub(super) fn var_type(&self, var: TermId) -> Res<TermId> {
         let Node::FVar { id, .. } = self.node(var) else {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         };
-        let ty = self.heap.local(id).ok_or(Fail::Invalid)?.ty;
-        self.quote(ty)
+        self.var_types
+            .get(&id)
+            .copied()
+            .ok_or_else(|| Fail::Invalid.into())
     }
 
     pub(super) fn bound(&mut self, vars: &[TermId], body: TermId, lambda: bool) -> Res<TermId> {
         let mut ids = Vec::with_capacity(vars.len());
         for &var in vars {
             let Node::FVar { id, .. } = self.node(var) else {
-                return Err(Fail::Invalid);
+                return Err(Fail::Invalid.into());
             };
             ids.push(id);
         }

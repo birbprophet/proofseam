@@ -124,28 +124,26 @@ const fn declared(flags: InductiveFlags) -> Traits {
     }
 }
 
-const fn require(valid: bool, reason: Reason) -> Res<()> {
+fn require(valid: bool, reason: Reason) -> Res<()> {
     if valid {
         Ok(())
     } else {
-        Err(Fail::Inductive(reason))
+        Err(Fail::Inductive(reason).into())
     }
 }
 
 fn count(n: usize) -> Res<u32> {
-    u32::try_from(n).map_err(|_| Fail::Nodes)
+    u32::try_from(n).map_err(|_| Fail::Nodes.into())
 }
 
 impl Core {
     pub(super) fn admit_family(&mut self, names: &mut NameTable, block: &Block) -> Res<()> {
         self.begin();
-        core::mem::swap(&mut self.caches, &mut self.spare);
-        self.caches.clear();
+        self.caches.begin_pending();
         self.declared = self.constants.len();
         let certified = self.check_family(names, block);
         self.declared = usize::MAX;
-        self.caches.clear();
-        core::mem::swap(&mut self.caches, &mut self.spare);
+        self.caches.end_pending();
         if let Some(word) = certified? {
             self.certify(word);
             self.reset();
@@ -276,23 +274,23 @@ impl Core {
         let mut body = rule.rhs;
         for _ in 0..total {
             let Node::Lam(_, inner) = self.node(body) else {
-                return Err(Fail::Invalid);
+                return Err(Fail::Invalid.into());
             };
             body = inner;
         }
         let (head, args) = self.unwind(body);
         let Node::BVar(minor) = self.node(head) else {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         };
         let (plain, calls) = args.split_at_checked(fields).ok_or(Fail::Invalid)?;
         for (var, idx) in plain.iter().rev().zip(0..) {
             if self.node(*var) != Node::BVar(idx) {
-                return Err(Fail::Invalid);
+                return Err(Fail::Invalid.into());
             }
         }
         let start = self.calls.len();
         if !calls.iter().all(|&call| self.heap.terms.owns(call)) {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         }
         self.calls.extend(calls);
         Ok(Rule {
@@ -316,21 +314,24 @@ impl Core {
         let mut ty = decl.header.ty;
         for _ in 0..skip {
             let Node::Pi(_, body) = self.node(ty) else {
-                return Err(Fail::Invalid);
+                return Err(Fail::Invalid.into());
             };
             ty = body;
         }
         let Node::Pi(domain, _) = self.node(ty) else {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         };
         match self.node(self.unwind(domain).0) {
             Node::Const { name, .. } => Ok(name),
-            _ => Err(Fail::Invalid),
+            _ => Err(Fail::Invalid.into()),
         }
     }
 
     fn open_family<'a>(&mut self, block: &'a Block, first: &TypeDecl) -> Res<Family<'a>> {
-        let (params, _) = self.telescope(first.header.ty, first.params)?;
+        let (params, _) = {
+            let ty = self.imported(first.header.ty)?;
+            self.telescope(ty, first.params)?
+        };
         let mut levels = Vec::new();
         for &name in &first.header.params {
             levels.push(self.levels.param(name).ok_or(Fail::Nodes)?);
@@ -349,10 +350,11 @@ impl Core {
             )?;
             let head = self.con(decl.header.name, &levels)?;
             let base = self.apps(head, &params)?;
-            let tail = self.type_of(base, true)?;
+            self.type_of(base)?;
+            let tail = self.declared_type(base)?;
             let (indices, sort) = self.telescope(tail, decl.indices)?;
             let Node::Sort(level) = self.node(sort) else {
-                return Err(Fail::Inductive(Reason::InvalidIndexTelescope));
+                return Err(Fail::Inductive(Reason::InvalidIndexTelescope).into());
             };
             require(
                 self.levels_equal(*result.get_or_insert(level), level)?,
@@ -394,7 +396,7 @@ impl Core {
             self.tick()?;
             ty = self.reduce(ty)?;
             let Node::Pi(domain, body) = self.node(ty) else {
-                return Err(Fail::Inductive(Reason::TruncatedTelescope));
+                return Err(Fail::Inductive(Reason::TruncatedTelescope).into());
             };
             let var = self.binder(domain)?;
             vars.push(var);
@@ -443,7 +445,6 @@ impl Core {
                 Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => todo.extend([a, b]),
                 Node::Let(a, b, c) => todo.extend([a, b, c]),
                 Node::Proj { value, .. } => todo.push(value),
-                Node::TypeOf(_) => return Err(Fail::Invalid),
                 Node::BVar(_)
                 | Node::FVar { .. }
                 | Node::Sort(_)
@@ -488,7 +489,7 @@ impl Core {
                         value: inner,
                     },
                 ) if name == other && idx == at => todo.push((value, inner)),
-                _ => return Err(Fail::Inductive(reason)),
+                _ => return Err(Fail::Inductive(reason).into()),
             }
         }
         Ok(())
@@ -506,16 +507,16 @@ impl Family<'_> {
     fn split(&self, core: &mut Core, term: TermId) -> Res<(TermId, Vec<TermId>)> {
         let (head, args) = core.unwind(term);
         let Node::Const { name, .. } = core.node(head) else {
-            return Err(Fail::Inductive(Reason::ExpectedInductiveApplication));
+            return Err(Fail::Inductive(Reason::ExpectedInductiveApplication).into());
         };
         let params = if self.pending.contains(&name) {
             self.params.len()
         } else if let Some(info) = core.inductive(name) {
             info.params
         } else {
-            return Err(Fail::Inductive(
-                Reason::NonPositiveOccurrenceUnderUnknownTypeFormer,
-            ));
+            return Err(
+                Fail::Inductive(Reason::NonPositiveOccurrenceUnderUnknownTypeFormer).into(),
+            );
         };
         let (params, indices) = args
             .split_at_checked(params)
@@ -566,21 +567,21 @@ impl Family<'_> {
     fn case(&mut self, core: &mut Core, base: TermId, ctor: NameId) -> Res<Case> {
         let (head, params) = core.unwind(base);
         let Node::Const { levels, .. } = core.node(head) else {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         };
         let levels = core.heap.terms.levels(levels).to_vec();
         let Some(Kind::Constructor(shape)) = core.constant(ctor).map(|c| c.kind) else {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         };
         let head = core.con(ctor, &levels)?;
         let applied = core.apps(head, &params)?;
-        let mut ty = core.type_of(head, false)?;
+        let mut ty = core.declared_type(head)?;
         for &param in &params {
             let pi = core.reduce(ty)?;
             let Node::Pi(domain, body) = core.node(pi) else {
-                return Err(Fail::Inductive(Reason::ConstructorMissingParameter));
+                return Err(Fail::Inductive(Reason::ConstructorMissingParameter).into());
             };
-            let expected = core.type_of(param, true)?;
+            let expected = core.type_of(param)?;
             require(
                 core.equal(domain, expected)?,
                 Reason::ConstructorParameterTypeMismatch,
@@ -686,7 +687,7 @@ impl Family<'_> {
     fn nested(&mut self, core: &mut Core, base: TermId) -> Res<usize> {
         let (head, params) = core.unwind(base);
         let Node::Const { name, levels } = core.node(head) else {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         };
         let levels = core.heap.terms.levels(levels).to_vec();
         let info = core
@@ -716,7 +717,7 @@ impl Family<'_> {
                 target = Some(at);
             }
         }
-        target.ok_or(Fail::Inductive(Reason::NestedMemberMissing))
+        target.ok_or_else(|| Fail::Inductive(Reason::NestedMemberMissing).into())
     }
 
     fn add_nested(
@@ -738,14 +739,15 @@ impl Family<'_> {
             !core.heap.terms.get(closed).has_local(),
             Reason::NestedParameterCapturesALocalField,
         )?;
-        let tail = core.type_of(base, true)?;
+        core.type_of(base)?;
+        let tail = core.declared_type(base)?;
         let (indices, sort) = core.telescope(tail, indices)?;
         for &var in &indices {
             let domain = core.var_type(var)?;
             self.free(core, domain)?;
         }
         let Node::Sort(level) = core.node(sort) else {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         };
         require(
             core.levels_equal(level, self.level)?,
@@ -832,7 +834,7 @@ impl Family<'_> {
                 has_large_elim: large,
             } = decl.flags
             else {
-                return Err(Fail::Inductive(Reason::MixedInductiveFlagFormats));
+                return Err(Fail::Inductive(Reason::MixedInductiveFlagFormats).into());
             };
             let own = self.members.get(at).ok_or(Fail::Invalid)?;
             require(!impredicative || zero, Reason::IncorrectImpredicativityFlag)?;
@@ -892,7 +894,7 @@ impl Family<'_> {
                 continue;
             }
             let [first, second] = member.cases.as_slice() else {
-                return Err(Fail::Inductive(Reason::InvalidPrimitiveConstructors));
+                return Err(Fail::Inductive(Reason::InvalidPrimitiveConstructors).into());
             };
             let plain = self.members.len() == 1
                 && self.params.is_empty()
@@ -1073,7 +1075,8 @@ impl Family<'_> {
             core.check_scope(&decl.header, decl.header.ty)?;
             let tail = Self::major_type(core, member, Some(motive), sort)?;
             let ty = core.bound(&prefix, tail, false)?;
-            core.exact(decl.header.ty, ty, Reason::RecursorSignatureMismatch)?;
+            let own = core.imported(decl.header.ty)?;
+            core.exact(own, ty, Reason::RecursorSignatureMismatch)?;
             let (own, others) = rest
                 .split_at_checked(member.cases.len())
                 .ok_or(Fail::Invalid)?;
@@ -1125,7 +1128,8 @@ impl Case {
         }
         let vars = [prefix, &self.fields].concat();
         let rhs = core.bound(&vars, body, true)?;
-        core.exact(rule.rhs, rhs, Reason::RecursorRuleMismatch)
+        let own = core.imported(rule.rhs)?;
+        core.exact(own, rhs, Reason::RecursorRuleMismatch)
     }
 }
 

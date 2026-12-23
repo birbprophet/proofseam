@@ -51,7 +51,8 @@ impl Core {
         } else {
             nat
         };
-        let mut ty = header.ty;
+        let value = self.imported(value)?;
+        let mut ty = self.imported(header.ty)?;
         for _ in 0..2 {
             let Node::Pi(domain, body) = self.node(ty) else {
                 return Ok(false);
@@ -145,20 +146,20 @@ impl Core {
 
     pub(super) fn nat_equal(&mut self, a: TermId, b: TermId) -> Res<bool> {
         let nat = self.word_app(Word::Nat, &[])?;
-        let left = self.type_of(a, true)?;
-        let right = self.type_of(b, true)?;
+        let left = self.type_of(a)?;
+        let right = self.type_of(b)?;
         Ok(self.equal(left, nat)? && self.equal(right, nat)? && self.equal(a, b)?)
     }
 
     pub(super) fn proof_argument(&mut self, function: TermId) -> Res<TermId> {
-        let ty = self.type_of(function, true)?;
+        let ty = self.type_of(function)?;
         let ty = self.reduce(ty)?;
         let Node::Pi(domain, _) = self.node(ty) else {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         };
         let at = self.open_term(domain)?;
         if !self.is_prop(at)? {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         }
         self.var(domain)
     }
@@ -170,26 +171,26 @@ impl Core {
         y: TermId,
         otherwise: TermId,
     ) -> Res<(TermId, TermId)> {
-        let ty = self.type_of(body, true)?;
+        let ty = self.type_of(body)?;
         let nat = self.word_app(Word::Nat, &[])?;
         if !self.equal(ty, nat)? {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         }
         let reduced = self.reduce(body)?;
         let (head, args) = self.unwind(reduced);
         let [_, no, yes, test, _] = args.as_slice() else {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         };
         let expected = self.word_app(Word::Ble, &[x, y])?;
         let one = self.levels.succ(self.levels.zero()).ok_or(Fail::Nodes)?;
         let rec = self.con(self.word(Word::BoolRec), &[one])?;
         if head != rec || !self.equal(*test, expected)? {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         }
         let refuted = self.proof_argument(*no)?;
         let fallback = self.app(*no, refuted)?;
         if !self.nat_equal(fallback, otherwise)? {
-            return Err(Fail::Invalid);
+            return Err(Fail::Invalid.into());
         }
         let shown = self.proof_argument(*yes)?;
         Ok((shown, self.app(*yes, shown)?))
