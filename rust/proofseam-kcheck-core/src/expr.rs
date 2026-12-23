@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use crate::level::{LevelId, NameId};
 use crate::nat::Nat;
-use crate::table::{Entry, HashMixer, InternTable};
+use crate::table::{Entry, HashMixer, InternTable, hash_words, pair_key};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct ExprId(pub u32);
@@ -503,8 +503,9 @@ impl ExprArena {
 
     fn intern_expr(&mut self, node: Expr) -> Option<ExprId> {
         let base = self.scope.unwrap_or_default();
+        let hash = hash_expr(node);
         if self.scope.is_some() && !is_scoped(node, base) {
-            let known = self.intern.find(hash_expr(node), |id| {
+            let known = self.intern.find(hash, |id| {
                 self.get(ExprId(id)).is_some_and(|known| known == node)
             });
             if let Some(id) = known {
@@ -516,7 +517,7 @@ impl ExprArena {
         } else {
             &mut self.intern
         };
-        let entry = table.entry(self.nodes.get(base..)?, &node, |&v| hash_expr(v))?;
+        let entry = table.entry_hashed(self.nodes.get(base..)?, &node, hash)?;
         let slot = match entry {
             Entry::Occupied(id) => {
                 return id.checked_add(u32::try_from(base).ok()?).map(ExprId);
@@ -533,7 +534,7 @@ impl ExprArena {
         } else {
             &mut self.intern
         };
-        table.occupy(slot, id.checked_sub(u32::try_from(base).ok()?)?)?;
+        table.occupy(&slot, id.checked_sub(u32::try_from(base).ok()?)?)?;
         self.nodes.push(node);
         self.meta.push(meta);
         Some(ExprId(id))
@@ -577,10 +578,7 @@ fn hash_expr(node: Expr) -> u64 {
         Expr::MData { expr } => (10, expr.0, 0, 0),
         Expr::FVar(id) => (11, id.0, 0, 0),
     };
-    let mut mixer = HashMixer::new(tag);
-    mixer.mix_u64(u64::from(a).wrapping_shl(32) | u64::from(b));
-    mixer.mix_u64(u64::from(c));
-    mixer.finish()
+    hash_words(pair_key(a, b), pair_key(tag, c))
 }
 
 fn hash_level_list(levels: &[LevelId]) -> u64 {
