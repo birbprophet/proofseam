@@ -6,11 +6,14 @@ import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
+import { parseViteTasks } from "./vite-tasks.ts";
+
 export const LOCK_PATH = ".github/contract-lock.json";
 export const LOCK_SOURCES = {
   workflow: ".github/workflows/ready.yml",
   checks: "toolchain.manifest.json",
   scripts: "package.json",
+  tasks: "vite.config.ts",
 } as const;
 const AGGREGATE_JOB = "ready";
 const HEAD_REF = "${{ github.event.pull_request.head.sha || github.sha }}";
@@ -43,11 +46,24 @@ interface Sources {
   readonly workflow: JsonRecord;
   readonly checks: JsonRecord;
   readonly scripts: JsonRecord;
+  readonly tasks: JsonRecord;
 }
 
 const jobsOf = ({ workflow }: Sources) => recordAt(workflow, "jobs");
 const ignoresFailure = (node: JsonRecord): boolean =>
   Rec.has(node, "continue-on-error");
+
+const readsResult = (aggregate: JsonRecord, id: string): boolean =>
+  Arr.some(recordsAt(aggregate, "steps"), (step) => {
+    const { run } = step;
+    return Arr.some(
+      Rec.toEntries(recordAt(step, "env")),
+      ([name, value]) =>
+        value === `\${{ needs.${id}.result }}` &&
+        typeof run === "string" &&
+        Str.includes(`"$${name}"`)(run)
+    );
+  });
 
 const propagates = (sources: Sources): boolean => {
   const jobs = jobsOf(sources);
@@ -59,6 +75,7 @@ const propagates = (sources: Sources): boolean => {
     aggregate["if"] === "always()" &&
     Arr.isArray(needs) &&
     Arr.every(required, (id) => Arr.contains(needs, id)) &&
+    Arr.every(required, (id) => readsResult(aggregate, id)) &&
     Arr.every(Rec.keys(jobs), (id) => {
       const job = recordAt(jobs, id);
       return (
@@ -117,7 +134,7 @@ const RULES = new Map<string, Rule>([
     "ready-failure-propagation",
     {
       description:
-        "The ready job always runs and needs every other job, and no job or step ignores a failure.",
+        "The ready job always runs, needs every other job, and reads its result, and no job or step ignores a failure.",
       holds: propagates,
     },
   ],
@@ -174,13 +191,20 @@ const lockedScript = (name: string): Locked => ({
   },
 });
 
+const lockedTask = (name: string): Locked => ({
+  source: "tasks",
+  description: `Task ${name} keeps its exact definition.`,
+  find: ({ tasks }) => (Rec.has(tasks, name) ? tasks[name] : undefined),
+});
+
 const lockedBy = (id: string): Locked | undefined => {
   const [, kind, scope = "", name = ""] =
-    /^(job|step|check|script):([^/]+)(?:\/(.+))?$/u.exec(id) ?? [];
+    /^(job|step|check|script|task):([^/]+)(?:\/(.+))?$/u.exec(id) ?? [];
   if (kind === "step") return lockedStep(scope, name);
   if (kind === "check") return lockedCheck(scope, name);
   if (name !== "") return undefined;
   if (kind === "job") return lockedJob(scope);
+  if (kind === "task") return lockedTask(scope);
   return kind === "script" ? lockedScript(scope) : undefined;
 };
 
@@ -190,6 +214,8 @@ const parseSources = (
   const workflow = C.parseWorkflowYaml(raw.workflow);
   const checks = C.parseStrictJson(raw.checks);
   const scripts = C.parseStrictJson(raw.scripts);
+  const tasks = parseViteTasks(raw.tasks);
+  if (Result.isFailure(tasks)) return Result.fail(tasks.failure);
   if (Result.isFailure(workflow)) return Result.fail(workflow.failure.message);
   if (Result.isFailure(checks)) return Result.fail(checks.failure.message);
   if (Result.isFailure(scripts)) return Result.fail(scripts.failure.message);
@@ -200,6 +226,7 @@ const parseSources = (
         workflow: workflow.success,
         checks: checks.success,
         scripts: scripts.success,
+        tasks: tasks.success,
       })
     : Result.fail("a locked file is not a mapping");
 };

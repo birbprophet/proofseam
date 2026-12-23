@@ -40,11 +40,11 @@ const SUITE_START_SECONDS = 1;
 const DEFAULT_RUN_SECONDS = 0.7;
 const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["apps/web/test/deploy-preflight-mbt.test.ts", 1.2],
-  ["packages/cli/test/contract-lock-self-mbt.test.ts", 2.4],
-  ["packages/cli/test/dogfood-lake-mbt.test.ts", 0.6],
-  ["packages/cli/test/dogfood-seal-mbt.test.ts", 1.4],
-  ["packages/cli/test/dogfood-statements-mbt.test.ts", 1.6],
-  ["packages/cli/test/merge-base-mbt.test.ts", 2.8],
+  ["packages/cli/test/contract-lock-self-mbt.test.ts", 1.9],
+  ["packages/cli/test/dogfood-lake-mbt.test.ts", 0.4],
+  ["packages/cli/test/dogfood-seal-mbt.test.ts", 1.2],
+  ["packages/cli/test/dogfood-statements-mbt.test.ts", 1.1],
+  ["packages/cli/test/merge-base-mbt.test.ts", 2.2],
   ["packages/cli/test/verify-assay-check-integration-mbt.test.ts", 25],
   ["packages/cli/test/verify-assay-integration-mbt.test.ts", 28],
   ["packages/core/test/realize/sdf-equiv.test.ts", 1.3],

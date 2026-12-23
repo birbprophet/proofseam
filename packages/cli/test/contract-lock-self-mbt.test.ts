@@ -32,6 +32,7 @@ const REAL: Raw = {
   workflow: read(LOCK_SOURCES.workflow),
   checks: read(LOCK_SOURCES.checks),
   scripts: read(LOCK_SOURCES.scripts),
+  tasks: read(LOCK_SOURCES.tasks),
 };
 const MANIFEST = settled(C.decodeContractLockManifestJson(read(LOCK_PATH)));
 const INVARIANTS = [
@@ -65,6 +66,9 @@ const INVARIANTS = [
   "step:static/Check Rust",
   "step:static/Finish lint, guard, and packages checks",
   "step:static/Start lint, guard, and packages checks",
+  "task:lean:check",
+  "task:rust:check",
+  "task:rust:test",
 ];
 
 interface Mutation {
@@ -106,6 +110,30 @@ const EDITS = {
     replace:
       '      { "name": "extra", "cmd": "vp", "args": ["run", "extra"] },\n      { "name": "semguard"',
     breaks: [],
+  },
+  addedTask: {
+    file: "tasks",
+    find: '      "rust:test": {',
+    replace: '      extra: { command: "vp run extra" },\n      "rust:test": {',
+    breaks: [],
+  },
+  weakTask: {
+    file: "tasks",
+    find: 'command: "cargo test --manifest-path rust/Cargo.toml"',
+    replace: 'command: "true"',
+    breaks: ["task:rust:test"],
+  },
+  cachedTask: {
+    file: "tasks",
+    find: 'lean-check.ts",\n        cache: false',
+    replace: 'lean-check.ts",\n        cache: true',
+    breaks: ["task:lean:check"],
+  },
+  droppedTask: {
+    file: "tasks",
+    find: '"rust:check":',
+    replace: '"rust:nothing":',
+    breaks: ["task:rust:check"],
   },
   addedScript: {
     file: "scripts",
@@ -303,7 +331,10 @@ const EDITS = {
   resultSource: {
     find: "STATIC_RESULT: ${{ needs.static.result }}",
     replace: "STATIC_RESULT: success",
-    breaks: ["step:ready/Confirm all required checks passed"],
+    breaks: [
+      "ready-failure-propagation",
+      "step:ready/Confirm all required checks passed",
+    ],
   },
   repeatedStep: {
     find: "      - name: Check Rust\n",
@@ -341,6 +372,7 @@ const NAMES = Rec.keys(EDITS);
 const SHAPES = new Set([
   "droppedCheck",
   "droppedScript",
+  "droppedTask",
   "renamedJob",
   "repeatedStep",
 ]);
@@ -452,6 +484,7 @@ const ADDITIONS = {
   "step:static/Extra": "addedStep",
   "check:guard/extra": "addedCheck",
   "script:extra": "addedScript",
+  "task:extra": "addedTask",
 } as const satisfies Record<string, Name>;
 it.effect(
   "locks new steps, checks, and scripts, and refuses ids it cannot find",
@@ -485,6 +518,7 @@ it.effect(
         "step:static",
         "check:absent/check",
         "script:toString",
+        "task:toString",
       ])
         assert.isTrue(
           Result.isFailure(
@@ -499,10 +533,93 @@ it.effect(
         { ...REAL, checks: "[]" },
         { ...REAL, scripts: '{"scripts":{},"scripts":{}}' },
         { ...REAL, scripts: "1" },
+        ...Arr.map(
+          [
+            "const = 1;",
+            "",
+            "export default {};",
+            "export default wrap({ run: { tasks: {} } });",
+            "export default defineConfig({});",
+            "export default defineConfig({ run: {} });",
+            "export default defineConfig({ run: { tasks: load() } });",
+            "export default defineConfig({ run: { tasks: { a: load() } } });",
+            "export default defineConfig({ run: { tasks: { a: { command: b } } } });",
+            "export default defineConfig({ run: { tasks: { ...all } } });",
+            "export default defineConfig({ run: { tasks: { [a]: {} } } });",
+            "export default defineConfig({ run: { tasks: { a() {} } } });",
+            "export default defineConfig({ run: { tasks: { a: {}, a: {} } } });",
+            "export default defineConfig({ run: { tasks: {} }, run: {} });",
+            "export default defineConfig({ run: { tasks: {} }, ...rest });",
+          ],
+          (tasks) => ({ ...REAL, tasks })
+        ),
       ])
         assert.isTrue(
           Result.isFailure(observeLock({ raw, manifest: MANIFEST }))
         );
+    }),
+  TIMEOUT
+);
+
+const JOB = `  extra:
+    name: extra
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@${Str.repeat(40)("a")}
+        with:
+          ref: \${{ github.event.pull_request.head.sha || github.sha }}
+      - run: vp run extra
+`;
+const READS = {
+  none: "",
+  unused:
+    "          EXTRA_RESULT: ${{ needs.extra.result }}\n        run: echo done\n",
+  other:
+    '          EXTRA_RESULT: ${{ needs.static.result }}\n        run: test "$EXTRA_RESULT" = success\n',
+  full: '          EXTRA_RESULT: ${{ needs.extra.result }}\n        run: test "$EXTRA_RESULT" = success\n',
+} as const;
+it.effect(
+  "admits a new job only when the ready job needs it and reads its result",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          needed: [true, false],
+          reads: ["none", "unused", "other", "full"] as const,
+        },
+        prop: ({ needed, reads }) =>
+          Effect.sync(() => {
+            const edit = (find: string, replace: string) => (yaml: string) => {
+              const parts = Str.split(find)(yaml);
+              assert.strictEqual(parts.length, 2, find);
+              return Arr.join(parts, replace);
+            };
+            const step =
+              reads === "none"
+                ? ""
+                : `      - name: Confirm extra\n        env:\n${READS[reads]}`;
+            const confirm =
+              "      - name: Confirm all required checks passed\n";
+            const needs = "needs: [select, static, shards]";
+            const workflow = edit(
+              confirm,
+              `${step}${confirm}`
+            )(
+              edit(
+                needs,
+                needed ? "needs: [select, static, shards, extra]" : needs
+              )(edit("  ready:\n", `${JOB}  ready:\n`)(REAL.workflow))
+            );
+            assert.strictEqual(
+              lock({ ...REAL, workflow }, MANIFEST, MANIFEST).accepted,
+              needed && reads === "full",
+              JSON.stringify({ needed, reads })
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
   TIMEOUT
 );
@@ -564,7 +681,12 @@ it.effect(
                   LOCK_PATH,
                   JSON.stringify(chosen ?? { ...MANIFEST, invariants: [] })
                 );
-                for (const kind of ["workflow", "checks", "scripts"] as const)
+                for (const kind of [
+                  "workflow",
+                  "checks",
+                  "scripts",
+                  "tasks",
+                ] as const)
                   put(LOCK_SOURCES[kind], raw[kind]);
                 if (rewrite) yield* Effect.result(writeLock({ root, add: [] }));
                 const result = yield* Effect.result(

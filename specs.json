@@ -147,7 +147,11 @@
       ]
     },
     "apps/web/test/deploy-preflight-mbt.test.ts": {
-      "covers": ["apps/web/deploy/preflight.ts", "apps/web/deploy/site.ts"],
+      "covers": [
+        "apps/web/deploy/preflight.ts",
+        "apps/web/deploy/site.ts",
+        "apps/web/test/cloudflare-api.ts"
+      ],
       "breaks": [
         {
           "file": "apps/web/deploy/site.ts",
@@ -383,7 +387,8 @@
       "covers": [
         "packages/core/src/realize/counterexample-replay.ts",
         "packages/core/src/contract/receipt.ts",
-        "packages/core/src/witness/repro.ts"
+        "packages/core/src/witness/repro.ts",
+        "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
         {
@@ -594,7 +599,8 @@
     "packages/core/test/contract/contract.test.ts": {
       "covers": [
         "packages/core/src/contract/trajectory.ts",
-        "packages/core/src/contract/receipt.ts"
+        "packages/core/src/contract/receipt.ts",
+        "packages/core/test/contract/receipt-reference.ts"
       ],
       "breaks": [
         {
@@ -692,7 +698,8 @@
     "packages/core/test/contract/receipt-hmac.mbt.test.ts": {
       "covers": [
         "packages/core/src/contract/receipt.ts",
-        "packages/core/src/contract/text.ts"
+        "packages/core/src/contract/text.ts",
+        "packages/core/test/contract/receipt-reference.ts"
       ],
       "breaks": [
         {
@@ -812,7 +819,8 @@
         "packages/core/src/verifier/independent-kernel.ts",
         "packages/core/src/verifier/nanoda-quorum.ts",
         "packages/core/src/verifier/verdict-axioms.ts",
-        "packages/core/src/verifier/vacuity-gate.ts"
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
         {
@@ -973,7 +981,10 @@
       ]
     },
     "packages/core/test/verifier/driver-cache-mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/sandbox.ts"],
+      "covers": [
+        "packages/core/src/verifier/sandbox.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/sandbox.ts",
@@ -1840,7 +1851,8 @@
       "covers": [
         "rust/proofseam-kcheck-core/src/expr.rs",
         "rust/proofseam-kcheck-core/src/level.rs",
-        "rust/proofseam-kcheck-core/src/nat.rs"
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "packages/core/test/verifier/kcheck-mutant-harness.ts"
       ],
       "breaks": [
         {
@@ -1901,7 +1913,8 @@
         "rust/proofseam-kcheck-core/src/subst.rs",
         "rust/proofseam-kcheck-core/src/nat.rs",
         "rust/proofseam-kcheck-core/src/policy.rs",
-        "rust/proofseam-kcheck-core/src/inductive.rs"
+        "rust/proofseam-kcheck-core/src/inductive.rs",
+        "packages/core/test/verifier/kcheck-mutant-harness.ts"
       ],
       "breaks": [
         {
@@ -1966,7 +1979,8 @@
         "rust/proofseam-kcheck-core/src/state.rs",
         "rust/proofseam-kcheck-core/src/signature.rs",
         "packages/core/test/verifier/kcheck-rules-2-mutants.test.ts",
-        "packages/core/test/verifier/kcheck-rules-3-mutants.test.ts"
+        "packages/core/test/verifier/kcheck-rules-3-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-mutant-harness.ts"
       ],
       "breaks": [
         {
@@ -2006,7 +2020,8 @@
         "rust/proofseam-kcheck-core/src/state.rs",
         "rust/proofseam-kcheck-core/src/signature.rs",
         "packages/core/test/verifier/kcheck-rules-mutants.test.ts",
-        "packages/core/test/verifier/kcheck-rules-3-mutants.test.ts"
+        "packages/core/test/verifier/kcheck-rules-3-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-mutant-harness.ts"
       ],
       "breaks": [
         {
@@ -2046,7 +2061,8 @@
         "rust/proofseam-kcheck-core/src/state.rs",
         "rust/proofseam-kcheck-core/src/signature.rs",
         "packages/core/test/verifier/kcheck-rules-mutants.test.ts",
-        "packages/core/test/verifier/kcheck-rules-2-mutants.test.ts"
+        "packages/core/test/verifier/kcheck-rules-2-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-mutant-harness.ts"
       ],
       "breaks": [
         {
@@ -2091,7 +2107,8 @@
         "rust/proofseam-kcheck-core/src/check.rs",
         "rust/proofseam-kcheck-core/src/state.rs",
         "rust/proofseam-kcheck-core/src/table.rs",
-        "rust/proofseam-kcheck-core/src/defeq.rs"
+        "rust/proofseam-kcheck-core/src/defeq.rs",
+        "packages/core/test/verifier/kcheck-mutant-harness.ts"
       ],
       "breaks": [
         {
@@ -2179,7 +2196,8 @@
     "packages/core/test/verifier/vacuity-premise-mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
-        "packages/core/test/verifier/vacuity-premise-2-mbt.test.ts"
+        "packages/core/test/verifier/vacuity-premise-2-mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
         {
@@ -2202,7 +2220,8 @@
     "packages/core/test/verifier/vacuity-premise-2-mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
-        "packages/core/test/verifier/vacuity-premise-mbt.test.ts"
+        "packages/core/test/verifier/vacuity-premise-mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
         {
@@ -2251,7 +2270,8 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/test/verifier/olean-extension-2-mbt.test.ts",
-        "packages/core/test/verifier/olean-extension-3-mbt.test.ts"
+        "packages/core/test/verifier/olean-extension-3-mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
         {
@@ -2300,7 +2320,8 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/test/verifier/olean-extension-mbt.test.ts",
-        "packages/core/test/verifier/olean-extension-3-mbt.test.ts"
+        "packages/core/test/verifier/olean-extension-3-mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
         {
@@ -2344,7 +2365,8 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/test/verifier/olean-extension-mbt.test.ts",
-        "packages/core/test/verifier/olean-extension-2-mbt.test.ts"
+        "packages/core/test/verifier/olean-extension-2-mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
         {
@@ -2385,7 +2407,10 @@
       ]
     },
     "packages/core/test/verifier/axiom-closure-mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -2702,7 +2727,8 @@
       "covers": [
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-audit.ts",
-        "packages/core/test/verifier/olean-reuse-2.mbt.test.ts"
+        "packages/core/test/verifier/olean-reuse-2.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "breaks": [
         {
@@ -2726,7 +2752,8 @@
       "covers": [
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-audit.ts",
-        "packages/core/test/verifier/olean-reuse.mbt.test.ts"
+        "packages/core/test/verifier/olean-reuse.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "breaks": [
         {
@@ -2774,7 +2801,8 @@
     "packages/core/test/verifier/olean-hostile.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
-        "packages/core/src/verifier/olean-deps.ts"
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "breaks": [
         {
@@ -2795,7 +2823,10 @@
       ]
     },
     "packages/core/test/verifier/closure-budget.mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/index.ts"],
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/index.ts",
@@ -2807,7 +2838,8 @@
     "packages/core/test/verifier/closure-budget-show.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
-        "packages/core/test/verifier/closure-budget-show-2.mbt.test.ts"
+        "packages/core/test/verifier/closure-budget-show-2.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -2821,7 +2853,8 @@
     "packages/core/test/verifier/closure-budget-show-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
-        "packages/core/test/verifier/closure-budget-show.mbt.test.ts"
+        "packages/core/test/verifier/closure-budget-show.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -4239,7 +4272,9 @@
         ".github/contract-lock.json",
         ".github/workflows/ready.yml",
         "toolchain.manifest.json",
-        "package.json"
+        "package.json",
+        "packages/cli/scripts/vite-tasks.ts",
+        "vite.config.ts"
       ],
       "breaks": [
         {
@@ -4366,6 +4401,51 @@
           "file": "packages/cli/scripts/workflow-lock.ts",
           "find": "if (gate.exitCode !== 0 || !verdict.accepted)",
           "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "Arr.every(required, (id) => readsResult(aggregate, id)) &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "Str.includes(`\"$${name}\"`)(run)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "value === `\\${{ needs.${id}.result }}` &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "(Rec.has(tasks, name) ? tasks[name] : undefined)",
+          "replace": "tasks[name]"
+        },
+        {
+          "file": "packages/cli/scripts/vite-tasks.ts",
+          "find": "|| members.has(name))",
+          "replace": ")"
+        },
+        {
+          "file": "packages/cli/scripts/vite-tasks.ts",
+          "find": "member[\"computed\"] === true",
+          "replace": "false"
+        },
+        {
+          "file": "packages/cli/scripts/vite-tasks.ts",
+          "find": "=== \"defineConfig\"",
+          "replace": "!== \"\""
+        },
+        {
+          "file": "packages/cli/scripts/vite-tasks.ts",
+          "find": "if (task === undefined) return refused;",
+          "replace": "if (task === undefined) continue;"
+        },
+        {
+          "file": "packages/cli/scripts/vite-tasks.ts",
+          "find": "if (nodes === undefined) return refused;",
+          "replace": "if (nodes === undefined) return Result.succeed({});"
         }
       ]
     },

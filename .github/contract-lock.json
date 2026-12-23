@@ -192,10 +192,10 @@
     {
       "id": "ready-failure-propagation",
       "category": "workflow",
-      "oracleDigest": "sha256:6214d6fa7ce5932a9ade9cb67badaf66061f165232001bbe3214b82824f8ffd1",
+      "oracleDigest": "sha256:92fb830d464c8945d4dd463524e899cd6d8507d984bc3407133379740af3de92",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
-      "description": "The ready job always runs and needs every other job, and no job or step ignores a failure."
+      "description": "The ready job always runs, needs every other job, and reads its result, and no job or step ignores a failure."
     },
     {
       "id": "ready-tests-head",
@@ -324,7 +324,31 @@
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Start lint, guard, and packages checks\" of job static keeps its exact command, condition, and environment."
+    },
+    {
+      "id": "task:lean:check",
+      "category": "workflow",
+      "oracleDigest": "sha256:f3a2a0a6b4939141dbad05ac66c1090bdc5420dea8d676d1b3c4bc96d39ceeb6",
+      "sourcePath": "vite.config.ts",
+      "minAssertions": 1,
+      "description": "Task lean:check keeps its exact definition."
+    },
+    {
+      "id": "task:rust:check",
+      "category": "workflow",
+      "oracleDigest": "sha256:38c7f71f99542b556108e150726d9c0e7a3f0196d544a848a4b3495def65024b",
+      "sourcePath": "vite.config.ts",
+      "minAssertions": 1,
+      "description": "Task rust:check keeps its exact definition."
+    },
+    {
+      "id": "task:rust:test",
+      "category": "workflow",
+      "oracleDigest": "sha256:1dc6a934cda47e75130ae10a1ab50f7f26b68aa420486336ebdc79236bac4d8b",
+      "sourcePath": "vite.config.ts",
+      "minAssertions": 1,
+      "description": "Task rust:test keeps its exact definition."
     }
   ],
-  "manifestDigest": "sha256:3bfa06d31026c377386ff7357ecd38535f6cdccfb05b14e237ecbf60efec9f13"
+  "manifestDigest": "sha256:7cadfcd217e9792c522fb9fa9609691aa690937441160dde228a65989bcf4edc"
 }
