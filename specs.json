@@ -4053,23 +4053,23 @@
       "breaks": [
         {
           "file": "packages/core/src/realize/rust-toolchain.ts",
-          "find": "return isFullSha(want) && Str.toLowerCase(observed) === want;",
-          "replace": "return Str.startsWith(want)(observed) || Str.startsWith(observed)(want);"
+          "find": "isFullSha(expected) && observed === expected",
+          "replace": "Str.startsWith(expected)(observed) || Str.startsWith(observed)(expected)"
         },
         {
           "file": "packages/core/src/realize/rust-toolchain.ts",
-          "find": "return isFullSha(want) && Str.toLowerCase(observed) === want;",
-          "replace": "return Str.toLowerCase(observed) === want;"
+          "find": "isFullSha(expected) && observed === expected",
+          "replace": "observed === expected"
         },
         {
           "file": "packages/core/src/realize/rust-toolchain.ts",
-          "find": "return isFullSha(want) && Str.toLowerCase(observed) === want;",
-          "replace": "return isFullSha(want) && Str.slice(0, 12)(observed) === Str.slice(0, 12)(want);"
+          "find": "isFullSha(expected) && observed === expected",
+          "replace": "isFullSha(expected) && Str.slice(0, 12)(observed) === Str.slice(0, 12)(expected)"
         },
         {
           "file": "packages/core/src/realize/rust-toolchain.ts",
-          "find": "const want = Str.toLowerCase(expected);",
-          "replace": "const want = expected;"
+          "find": "isFullSha(expected) && observed === expected",
+          "replace": "isFullSha(Str.toLowerCase(expected)) && observed === Str.toLowerCase(expected)"
         },
         {
           "file": "packages/core/src/realize/rust-toolchain.ts",
@@ -4078,7 +4078,7 @@
         },
         {
           "file": "packages/core/src/realize/rust-toolchain.ts",
-          "find": "!isFullSha(Str.toLowerCase(pins.charonCommit))",
+          "find": "!isFullSha(pins.charonCommit)",
           "replace": "false"
         },
         {
@@ -4118,8 +4118,28 @@
         },
         {
           "file": "packages/core/src/realize/rust-toolchain.ts",
-          "find": "return isFullSha(want) && Str.toLowerCase(observed) === want;",
-          "replace": "return isFullSha(want) && Str.startsWith(Str.toLowerCase(observed))(want);"
+          "find": "isFullSha(expected) && observed === expected",
+          "replace": "isFullSha(expected) && Str.startsWith(observed)(expected)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "!isFullSha(pins.charonCommit)",
+          "replace": "!isFullSha(Str.toLowerCase(pins.charonCommit))"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "if (!isFullSha(i.charonCommit))",
+          "replace": "if (!isPin(i.charonCommit))"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "\\(([0-9a-f]{40})\\)/mu.exec(Str.trim(stdout))",
+          "replace": "\\(([0-9a-f]{7,40})\\)/mu.exec(Str.trim(stdout))"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "clash(config?.charonCommit, flags.charonCommit)",
+          "replace": "clash(config?.charonCommit?.toLowerCase(), flags.charonCommit?.toLowerCase())"
         }
       ]
     },
@@ -4171,6 +4191,46 @@
           "file": "packages/core/src/realize/rust-ir.ts",
           "find": "return `(${ty}.ofNat (nat_lit ${String(n)}))`;",
           "replace": "return `(${ty}.ofNat ${String(n)})`;"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "markers.length === wanted.length &&\n    A.every(wanted, (line, k) => line === markers[k])",
+          "replace": "(markers.length === 0 ||\n      (markers.length === wanted.length &&\n        A.every(wanted, (line, k) => line === markers[k])))"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "A.every(wanted, (line, k) => line === markers[k])",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "markers.length === wanted.length &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "return count > 0 &&",
+          "replace": "return true &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (!i.replayed.report.passed)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (i.audited.code !== 0 || i.audited.timedOut === true)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": ".const want []⟩, ti.value",
+          "replace": "ti.type⟩, ti.value"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (modData.constNames.filter isThm).size != ${count} then",
+          "replace": "if false then"
         }
       ]
     },

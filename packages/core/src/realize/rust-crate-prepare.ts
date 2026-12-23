@@ -16,7 +16,7 @@ import {
 import {
   DEFAULT_MAX_REPLAY_MS,
   encJ,
-  type kernelVectorModule,
+  type KernelVector,
   leadingLeanImports,
   type LeancheckerReplayReport,
   sha,
@@ -243,7 +243,7 @@ type ValVec = {
   readonly input: TypedConformanceVectorInput;
   readonly renderedArgs: ReadonlyArray<string>;
   readonly renderedExpected: string;
-  readonly kernel: Parameters<typeof kernelVectorModule>[0]["vectors"][number];
+  readonly kernel: KernelVector;
   readonly returnType: string;
   readonly fnName: string;
 };

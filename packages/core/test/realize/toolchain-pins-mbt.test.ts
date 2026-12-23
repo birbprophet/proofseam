@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { assert, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import {
+  matchesFullCommitPin,
   parseCharonVersion,
   runCrateRustRealization,
   verifyToolchainProvenance,
@@ -21,10 +22,10 @@ const HEX = Arr.fromIterable("0123456789abcdef");
 const AENEAS = "nightly-2026.11.26-69280e0";
 
 const drawSha = (t: Tape) =>
-  Arr.join(
-    Arr.makeBy(40, () => HEX[t.int(0, 15)] ?? "0"),
+  `a${Arr.join(
+    Arr.makeBy(39, () => HEX[t.int(0, 15)] ?? "0"),
     ""
-  );
+  )}`;
 
 const flipAt = (sha: string, at: number) => {
   const digit = HEX.indexOf(sha[at] ?? "0");
@@ -43,32 +44,38 @@ const PIN_KINDS = [
   "empty",
   "observedShort",
   "fullPinShortObserved",
+  "absentShortObserved",
+  "absentUpperObserved",
+  "upperPinUpperObserved",
   "aeneasExact",
   "aeneasPrefix",
   "aeneasBlank",
 ] as const;
 type PinKind = (typeof PIN_KINDS)[number];
 
-const ACCEPTED: ReadonlyArray<PinKind> = [
-  "absent",
-  "exact",
-  "upperCase",
-  "aeneasExact",
-];
+const ACCEPTED: ReadonlyArray<PinKind> = ["absent", "exact", "aeneasExact"];
 
 const SHORT_OBSERVED: ReadonlyArray<PinKind> = [
   "observedShort",
   "fullPinShortObserved",
+  "absentShortObserved",
+];
+const UPPER_OBSERVED: ReadonlyArray<PinKind> = [
+  "absentUpperObserved",
+  "upperPinUpperObserved",
 ];
 
 const pinsOf = (kind: PinKind, sha: string, at: number) => {
   switch (kind) {
     case "absent":
+    case "absentShortObserved":
+    case "absentUpperObserved":
       return {};
     case "exact":
     case "fullPinShortObserved":
       return { charonCommit: sha };
     case "upperCase":
+    case "upperPinUpperObserved":
       return { charonCommit: Str.toUpperCase(sha) };
     case "observedPrefix12":
     case "observedShort":
@@ -108,40 +115,56 @@ it.effect(
         prop: ({ kind, sha, at }) =>
           Effect.sync(() => {
             seen.add(kind);
-            const reported = Arr.contains(SHORT_OBSERVED, kind)
-              ? Str.slice(0, 12)(sha)
+            const lower = Arr.contains(SHORT_OBSERVED, kind)
+              ? Str.slice(0, 7 + (at % 33))(sha)
               : sha;
-            const parsed = parseCharonVersion(`0.1.328 (${reported})\n`);
-            assert.deepStrictEqual(parsed, {
-              version: "0.1.328",
-              commit: reported,
-            });
+            const reported = Arr.contains(UPPER_OBSERVED, kind)
+              ? Str.toUpperCase(lower)
+              : lower;
+            const expected = pinsOf(kind, sha, at);
+            const canonical = reported === sha;
+            assert.deepStrictEqual(
+              parseCharonVersion(`0.1.328 (${reported})\n`),
+              canonical ? { version: "0.1.328", commit: sha } : undefined
+            );
             const provenance = verifyToolchainProvenance({
               leanCommit: "611c117bfaf7",
               kernelVersion: "leanchecker:test",
               cargoVersion: "1.98.0",
-              charonVersion: parsed?.version ?? "",
-              charonCommit: parsed?.commit ?? "",
+              charonVersion: "0.1.328",
+              charonCommit: reported,
               aeneasVersion: AENEAS,
-              expected: pinsOf(kind, sha, at),
+              expected,
             });
             const label = JSON.stringify({ kind, sha, at, provenance });
-            assert.strictEqual(provenance.charonCommit, reported, label);
+            const reports = (prefix: string) =>
+              Arr.some(provenance.issues, Str.startsWith(prefix));
             assert.strictEqual(
               provenance.coherent,
               Arr.contains(ACCEPTED, kind),
               label
             );
             assert.strictEqual(
-              Arr.some(
-                provenance.issues,
-                Str.startsWith(
-                  Str.startsWith("aeneas")(kind)
-                    ? "Aeneas version drift"
-                    : "Charon commit drift"
-                )
-              ),
-              !provenance.coherent,
+              reports("Invalid Charon commit pin"),
+              !canonical,
+              label
+            );
+            const pin =
+              "charonCommit" in expected ? expected.charonCommit : undefined;
+            if (pin !== undefined)
+              assert.strictEqual(
+                matchesFullCommitPin(reported, pin),
+                kind === "exact",
+                label
+              );
+            assert.strictEqual(
+              reports("Charon commit drift"),
+              pin !== undefined && kind !== "exact",
+              label
+            );
+            assert.strictEqual(
+              reports("Aeneas version drift"),
+              kind === "aeneasPrefix" || kind === "aeneasBlank",
               label
             );
           }),
@@ -153,7 +176,7 @@ it.effect(
 );
 
 const SOURCES = ["none", "flag", "config", "both"] as const;
-const SHAPES = ["full", "short", "blankAeneas"] as const;
+const SHAPES = ["full", "short", "upper", "blankAeneas"] as const;
 
 it.effect(
   "realize verify enforces flag and config pins and refuses disagreement",
@@ -178,23 +201,15 @@ it.effect(
               const pins = {
                 full: { charonCommit: sha },
                 short: { charonCommit: Str.slice(0, 7 + (at % 33))(sha) },
+                upper: { charonCommit: Str.toUpperCase(sha) },
                 blankAeneas: { aeneasVersion: "a b" },
               }[shape];
-              const other = clash
-                ? {
-                    charonCommit: flipAt(sha, at),
-                    aeneasVersion: Str.toUpperCase("a b"),
-                  }
-                : {
-                    charonCommit: Str.toUpperCase(
-                      "charonCommit" in pins ? pins.charonCommit : sha
-                    ),
-                    aeneasVersion: "a b",
-                  };
-              const agreeing =
+              const recased = shape === "upper" ? sha : Str.toUpperCase(sha);
+              const clashing =
                 "charonCommit" in pins
-                  ? { charonCommit: other.charonCommit }
-                  : { aeneasVersion: other.aeneasVersion };
+                  ? { charonCommit: at % 2 === 0 ? recased : flipAt(sha, at) }
+                  : { aeneasVersion: "A B" };
+              const agreeing = clash ? clashing : pins;
               const flags = source === "both" ? agreeing : pins;
               const useConfig = source === "config" || source === "both";
               const useFlags = source === "flag" || source === "both";

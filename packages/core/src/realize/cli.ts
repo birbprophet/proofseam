@@ -63,7 +63,7 @@ CRATE_DIR must stay inside --cwd with no symlinked path components unless --allo
 verify needs at least one conformance vector unless the request sets "vectorPolicy": "none".
 "vectorPolicy": "kernel" also has the Lean kernel check each expected value against the spec.
 Expected pins also come from realize.toolchainPins in proofseam.json; a flag must agree with the config.
-The Charon pin must be the full 40-character commit; both pins must match exactly.
+The Charon pin must be the full 40-character lowercase commit; both pins must match exactly.
 proofseam-realize trace-diff (--ref-trace PATH | --ref-cmd CMD) (--port-trace PATH | --port-cmd CMD) ...
 proofseam-realize trace-audit --manifest PATH [RECEIPT...] [--cwd DIR] [--json | --markdown]
 Exit 0 on success, 1 on usage, IO, or config error, 2 on a blocked gate.
@@ -423,9 +423,7 @@ export const resolveExpectedPins = (i: {
   const { config, flags } = i;
   const clash = (a: string | undefined, b: string | undefined) =>
     a !== undefined && b !== undefined && a !== b;
-  const lower = (x: string | undefined) =>
-    x === undefined ? undefined : Str.toLowerCase(x);
-  if (clash(lower(config?.charonCommit), lower(flags.charonCommit)))
+  if (clash(config?.charonCommit, flags.charonCommit))
     return Res.fail(
       "--expected-charon-commit disagrees with realize.toolchainPins.charonCommit"
     );

@@ -76,18 +76,18 @@ const pinOk = (got: string, exp: string) =>
 export const matchesFullCommitPin: {
   (expected: string): (observed: string) => boolean;
   (observed: string, expected: string): boolean;
-} = dual(2, (observed: string, expected: string): boolean => {
-  const want = Str.toLowerCase(expected);
-  return isFullSha(want) && Str.toLowerCase(observed) === want;
-});
+} = dual(
+  2,
+  (observed: string, expected: string): boolean =>
+    isFullSha(expected) && observed === expected
+);
 
 export const toolchainPinIssues = (
   pins: ExpectedToolchainPins | undefined
 ): ReadonlyArray<string> => [
-  ...(pins?.charonCommit !== undefined &&
-  !isFullSha(Str.toLowerCase(pins.charonCommit))
+  ...(pins?.charonCommit !== undefined && !isFullSha(pins.charonCommit)
     ? [
-        `Expected Charon commit must be a full 40-character hex SHA: ${pins.charonCommit}`,
+        `Expected Charon commit must be a full 40-character lowercase hex SHA: ${pins.charonCommit}`,
       ]
     : []),
   ...(pins?.aeneasVersion !== undefined && !/^\S+$/u.test(pins.aeneasVersion)
@@ -100,7 +100,7 @@ export const toolchainPinIssues = (
 export const parseCharonVersion = (
   stdout: string
 ): { readonly version: string; readonly commit: string } | undefined => {
-  const m = /^(\S+)\s+\(([0-9a-f]{7,40})\)/mu.exec(Str.trim(stdout));
+  const m = /^(\S+)\s+\(([0-9a-f]{40})\)/mu.exec(Str.trim(stdout));
   const [version, commit] = [m?.[1], m?.[2]];
   return version && commit && semVer(version) ? { version, commit } : undefined;
 };
@@ -135,7 +135,7 @@ export const verifyToolchainProvenance = (i: {
   const iss: Array<string> = [...(i.stampErrors ?? [])];
   if (!isPin(i.leanCommit))
     iss.push(`Invalid Lean commit pin: ${i.leanCommit}`);
-  if (!isPin(i.charonCommit))
+  if (!isFullSha(i.charonCommit))
     iss.push(`Invalid Charon commit pin: ${i.charonCommit}`);
   if (Str.trim(i.aeneasVersion) === "")
     iss.push("Missing Aeneas version/revision pin");

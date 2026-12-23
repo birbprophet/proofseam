@@ -120,11 +120,11 @@ A `contract-lock` workflow rule may list `requiredStepOrder` entries. Each names
 
 **Checked, failing closed:**
 
-- A supplied Charon pin must be a full 40-character hex commit and equal the full commit that `charon version` reports, ignoring letter case. A shortened pin, or a Charon build that reports a shortened commit, is refused. A supplied Aeneas version must match exactly. Malformed pins are refused before any tool runs.
+- `charon version` must report a full 40-character lowercase hex commit, with or without a supplied pin; a build that reports a shortened commit is refused. A supplied Charon pin must have the same form and equal that commit exactly. Uppercase and shortened pins are refused. A supplied Aeneas version must match exactly. Malformed pins are refused before any tool runs.
 - `realize verify` reads pins from `--expected-charon-commit`, `--expected-aeneas-version`, and `realize.toolchainPins` in `proofseam.json`. A flag that disagrees with the config is a usage error.
 - An empty vector list is refused unless the request sets `vectorPolicy: "none"`, which in turn refuses any vector. Duplicate `caseId` values are refused.
 - The outcome reports `vectorPolicy` and a `vectorsDigest` over each vector's case, function, arguments, and expected value. The crate spec hash covers the vectors, and also the policy when it is `none` or `kernel`.
-- Under `vectorPolicy: "kernel"`, each expected value is also stated as a Lean theorem that the spec function returns it, proved by `rfl`, and replayed with `leanchecker`. A value the kernel cannot confirm by computation is refused.
+- Under `vectorPolicy: "kernel"`, each expected value is also stated as a Lean theorem that the spec function returns it, proved by `rfl`, and replayed with `leanchecker`. A separate audit restates each vector, checks that the compiled module holds exactly one theorem per vector and only allowed axioms, has the kernel check each stored proof against the restated vector, and prints a marker carrying a per-run nonce after each check. A clean exit without the complete marker list is refused, as is a value the kernel cannot confirm by computation.
 
 **Not established:**
 

@@ -32,6 +32,9 @@ import {
   expectedScript,
   expectedStatement,
   fileToMod,
+  KERNEL_VECTOR_MODULE,
+  kernelVectorAuditScript,
+  kernelVectorFailure,
   kernelVectorModule,
   leadingLeanImports,
   type LeancheckerReplayModuleReport,
@@ -69,7 +72,6 @@ import {
   toolchainPinIssues,
 } from "./rust-toolchain.ts";
 
-const KERNEL_VECTOR_MODULE = "KernelVectorRun";
 type Extra = Parameters<typeof rejected>[0]["extra"];
 type OptFiber = Fiber.Fiber<ProcResult> | "failed" | undefined;
 const rej = (s: CrateRealizationStage, reason: string, extra?: Extra) =>
@@ -367,16 +369,30 @@ const checkKernelVectors = (
   replay: E.Effect<ReplayRunResult>
 ): E.Effect<string | undefined> =>
   E.gen(function* () {
+    const nonce = randomBytes(8).toString("hex");
     const src = join(leanOut, modToFile(KERNEL_VECTOR_MODULE));
-    const data = kernelVectorModule({
-      imports: A.filter(
-        A.map(p.validated.leanFiles, (lf) => lf.moduleName),
-        (m) => m !== p.req.crateManifest.leanBundle.proofModuleName
-      ),
-      vectors: A.map(p.validatedVectors, (v) => v.kernel),
+    const audit = join(leanOut, "KernelVectorAudit.lean");
+    const imports = A.filter(
+      A.map(p.validated.leanFiles, (lf) => lf.moduleName),
+      (m) => m !== p.req.crateManifest.leanBundle.proofModuleName
+    );
+    const vectors = A.map(p.validatedVectors, (v) => v.kernel);
+    const staged = yield* stageEphemeralFiles({
+      files: [
+        { path: src, data: kernelVectorModule({ imports, vectors }) },
+        {
+          path: audit,
+          data: kernelVectorAuditScript({
+            nonce,
+            imports,
+            vectors,
+            allowedAxioms: p.allowedAxioms,
+          }),
+        },
+      ],
+      concurrency: 2,
     });
-    if (!(yield* writeStagedFile({ path: src, data })))
-      return "Failed to write kernel vector module";
+    if (!staged) return "Failed to write kernel vector modules";
     const compiled = yield* compileLeanAsync({
       lean: t.lean,
       src,
@@ -386,10 +402,19 @@ const checkKernelVectors = (
     });
     if (compiled.code !== 0)
       return `Kernel vector check failed: ${trimOut(compiled)}`;
-    const replayed = yield* replay;
-    return replayed.report.passed
-      ? undefined
-      : `Kernel vector replay failed: ${trimOut(replayed.chk)}`;
+    const [replayed, audited] = yield* E.all(
+      [
+        replay,
+        runLeanAsync({ lean: t.lean, args: [audit], cwd: leanOut, leanPath }),
+      ],
+      { concurrency: 2 }
+    );
+    return kernelVectorFailure({
+      nonce,
+      vectors,
+      audited,
+      replayed,
+    });
   });
 
 const checkVecResult = (

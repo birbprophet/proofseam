@@ -3,6 +3,8 @@ import { checkTape } from "@milkenjoyer/formal/mbt";
 import { CaseId } from "@proofseam/core/contract";
 import {
   computeCrateSpecHash,
+  kernelVectorAuditScript,
+  kernelVectorFailure,
   kernelVectorModule,
   prepareCrateRealization,
   renderAeneasLeanLiteral,
@@ -364,6 +366,192 @@ it.effect(
               }),
               `import Spec\nimport Helper\ntheorem psVec0 : (_root_.Spec.f ${a ?? ""} : T) = (${e ?? ""} : T) := _root_.rfl\ntheorem psVec1 : (_root_.Spec.f ${a ?? ""} : T) = (${e ?? ""} : T) := _root_.rfl\n`
             );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);
+
+const AUDIT_KINDS = [
+  "complete",
+  "surroundingNoise",
+  "emptyOutput",
+  "missingTheorem",
+  "missingDone",
+  "onlyDone",
+  "repeatedTheorem",
+  "reordered",
+  "renamedTheorem",
+  "extraTheorem",
+  "trailingTheorem",
+  "foreignNonce",
+  "wrongTotal",
+  "zeroVectors",
+  "auditExit",
+  "auditTimeout",
+  "replayRefused",
+] as const;
+type AuditKind = (typeof AUDIT_KINDS)[number];
+
+const auditLines = (
+  kind: AuditKind,
+  nonce: string,
+  count: number,
+  at: number
+): ReadonlyArray<string> => {
+  const rows = Arr.map(indices(count), (k) => `VEC:${nonce}:psVec${String(k)}`);
+  const done = `VEC_DONE:${nonce}:${String(count)}`;
+  const full = [...rows, done];
+  switch (kind) {
+    case "surroundingNoise":
+      return ["note", ...full, ""];
+    case "emptyOutput":
+      return [];
+    case "missingTheorem":
+      return Arr.filter(full, (_, k) => k !== at);
+    case "missingDone":
+      return rows;
+    case "onlyDone":
+      return [done];
+    case "repeatedTheorem":
+      return [...Arr.map(rows, () => rows[at] ?? ""), done];
+    case "reordered":
+      return [...Arr.reverse(rows), done];
+    case "renamedTheorem":
+      return Arr.map(full, (row, k) => (k === at ? `${row}x` : row));
+    case "extraTheorem":
+      return [...rows, `VEC:${nonce}:psVec${String(count)}`, done];
+    case "trailingTheorem":
+      return [...full, `VEC:${nonce}:psVec${String(count)}`];
+    case "foreignNonce":
+      return auditLines("complete", `${nonce}0`, count, at);
+    case "wrongTotal":
+      return [...rows, `VEC_DONE:${nonce}:${String(count + 1)}`];
+    case "complete":
+    case "zeroVectors":
+    case "auditExit":
+    case "auditTimeout":
+    case "replayRefused":
+      return full;
+  }
+};
+
+it.effect(
+  "kernel vector replay needs a marker for every checked theorem, not only a clean exit",
+  () =>
+    Effect.gen(function* () {
+      const seen = new Set<AuditKind>();
+      const verdict = yield* checkTape({
+        seed: 0xec70_a0d1,
+        runs: 500,
+        gen: (t) => {
+          const kind = t.pick(AUDIT_KINDS) ?? "complete";
+          const count = kind === "zeroVectors" ? 0 : t.int(2, 6);
+          return {
+            kind,
+            count,
+            at: t.int(0, Math.max(0, count - 1)),
+            nonce: `n${String(t.int(0, 1_000_000))}`,
+          };
+        },
+        prop: ({ kind, count, at, nonce }) =>
+          Effect.sync(() => {
+            seen.add(kind);
+            const clean = { code: 0, stdout: "", stderr: "" };
+            const got = kernelVectorFailure({
+              nonce,
+              vectors: Arr.map(indices(count), () => ({
+                leanName: "Spec.f",
+                renderedArgs: [],
+                renderedExpected: "0",
+                returnType: "T",
+              })),
+              audited: {
+                ...clean,
+                code: kind === "auditExit" ? 1 : 0,
+                stdout: Arr.join(auditLines(kind, nonce, count, at), "\n"),
+                ...(kind === "auditTimeout" ? { timedOut: true } : {}),
+              },
+              replayed: {
+                chk: clean,
+                report: {
+                  moduleName: "KernelVectorRun",
+                  fresh: false,
+                  passed: kind !== "replayRefused",
+                  durationMs: 1,
+                  timedOut: false,
+                },
+              },
+            });
+            assert.strictEqual(
+              got === undefined,
+              kind === "complete" || kind === "surroundingNoise",
+              JSON.stringify({ kind, count, at, got })
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers([...seen], [...AUDIT_KINDS]);
+    }),
+  30_000
+);
+
+it.effect(
+  "kernel vector audits restate every vector and pin the exact theorem count and axioms",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0xec70_5c21,
+        runs: 200,
+        gen: (t) => ({
+          nonce: `n${String(t.int(0, 1_000_000))}`,
+          values: Arr.makeBy(t.int(1, 5), () => String(t.int(0, 1_000_000))),
+        }),
+        prop: ({ nonce, values }) =>
+          Effect.sync(() => {
+            const vectors = Arr.map(values, (value) => ({
+              leanName: "Spec.f",
+              renderedArgs: [`(arg ${value})`],
+              renderedExpected: `(want ${value})`,
+              returnType: "T",
+            }));
+            const lines = Str.split("\n")(
+              kernelVectorAuditScript({
+                nonce,
+                imports: ["Spec"],
+                vectors,
+                allowedAxioms: ["propext", "Quot.sound"],
+              })
+            );
+            const has = (part: string) =>
+              assert.strictEqual(
+                Arr.filter(lines, Str.includes(part)).length,
+                1,
+                part
+              );
+            const source = Str.split("\n")(
+              kernelVectorModule({ imports: ["Spec"], vectors })
+            );
+            for (const [k, value] of values.entries()) {
+              const statement = `(_root_.Spec.f (arg ${value}) : T) = ((want ${value}) : T)`;
+              assert.strictEqual(
+                source[k + 1],
+                `theorem psVec${String(k)} : ${statement} := _root_.rfl`
+              );
+              has(`def psWant${nonce}x${String(k)} : Prop := ${statement}`);
+              has(
+                `(\`psVec${String(k)}, \`psWant${nonce}x${String(k)}, \`psCheck${nonce}x${String(k)})`
+              );
+            }
+            has("import KernelVectorRun");
+            has(
+              `.size != ${String(values.length)} then _root_.Lean.throwError`
+            );
+            has("[`propext, `Quot.sound]");
+            has("thmDecl ⟨⟨chk, [], .const want []⟩, ti.value, [chk]⟩");
+            has(`| .ok _ => _root_.IO.println s!"VEC:${nonce}:{nm}"`);
+            has("| .error _ => _root_.Lean.throwError");
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
