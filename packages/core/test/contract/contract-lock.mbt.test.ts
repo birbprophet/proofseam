@@ -6,6 +6,7 @@ import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
@@ -125,6 +126,150 @@ const EXPECTED_EVAL_CODE: Readonly<
   tamperedManifestDigest: "invalid-manifest",
   duplicateJsonKeyEnvelope: "invalid-manifest",
 };
+
+const PERMISSION_DECLARATIONS = [
+  "omitted",
+  "null",
+  "empty",
+  "contentsRead",
+  "contentsWrite",
+  "readAll",
+  "writeAll",
+] as const;
+
+type PermissionDeclaration = (typeof PERMISSION_DECLARATIONS)[number];
+
+const DECLARATION_YAML: Readonly<Record<PermissionDeclaration, string>> = {
+  omitted: "",
+  null: "permissions:\n",
+  empty: "permissions: {}\n",
+  contentsRead: "permissions: { contents: read }\n",
+  contentsWrite: "permissions: { contents: write }\n",
+  readAll: "permissions: read-all\n",
+  writeAll: "permissions: write-all\n",
+};
+
+const JOB_CAPS = ["none", "contentsRead", "allWrite", "uncapped"] as const;
+
+type JobCap = (typeof JOB_CAPS)[number];
+
+const ALL_WRITE: C.PermissionMap = Rec.fromEntries(
+  Arr.map(
+    C.GITHUB_PERMISSION_SCOPES,
+    (scope) => [scope, "write" as const] as const
+  )
+);
+
+const JOB_CAP_MAPS: Readonly<
+  Record<Exclude<JobCap, "uncapped">, C.PermissionMap>
+> = {
+  none: {},
+  contentsRead: { contents: "read" },
+  allWrite: ALL_WRITE,
+};
+
+const WITHIN_CAP: Readonly<
+  Record<JobCap, ReadonlyArray<PermissionDeclaration>>
+> = {
+  none: ["empty"],
+  contentsRead: ["empty", "contentsRead"],
+  allWrite: ["empty", "contentsRead", "contentsWrite", "readAll", "writeAll"],
+  uncapped: ["empty", "contentsRead", "contentsWrite", "readAll", "writeAll"],
+};
+
+const isUndeclared = (declaration: PermissionDeclaration): boolean =>
+  declaration === "omitted" || declaration === "null";
+
+it.effect(
+  "contract-lock bounds effective inherited workflow permissions by the job cap and rejects indeterminate grants",
+  () =>
+    Effect.gen(function* () {
+      const seen = new Set<string>();
+      const verdict = yield* checkTape({
+        seed: 0xc0a7_14e7,
+        runs: 1200,
+        gen: (t) => ({
+          workflow: t.pick(PERMISSION_DECLARATIONS) ?? "omitted",
+          job: t.pick(PERMISSION_DECLARATIONS) ?? "omitted",
+          cap: t.pick(JOB_CAPS) ?? "contentsRead",
+        }),
+        prop: ({ workflow, job, cap }) =>
+          Effect.gen(function* () {
+            const manifest = yield* Effect.fromResult(
+              C.makeContractLockManifest({
+                workflows: [
+                  {
+                    id: "inherited",
+                    path: ".github/workflows/inherited.yml",
+                    maxPermissions: ALL_WRITE,
+                    ...(cap === "uncapped"
+                      ? {}
+                      : { jobMaxPermissions: { build: JOB_CAP_MAPS[cap] } }),
+                    requireExplicitWorkflowPermissions: false,
+                    requireExplicitJobPermissions: false,
+                    requirePinnedActionShas: true,
+                  },
+                ],
+              })
+            );
+            const jobPermissions =
+              job === "omitted" ? "" : `    ${DECLARATION_YAML[job]}`;
+            const res = C.evaluateContractLock({
+              manifest,
+              workflows: {
+                ".github/workflows/inherited.yml": `name: ci
+${DECLARATION_YAML[workflow]}jobs:
+  build:
+    runs-on: ubuntu-latest
+${jobPermissions}    steps:
+      - run: echo ok
+`,
+              },
+            });
+            const inherited = isUndeclared(job);
+            const effective = inherited ? workflow : job;
+            const source = inherited ? "inherited" : "explicit";
+            if (isUndeclared(effective)) {
+              seen.add("indeterminate");
+              assert.deepStrictEqual(
+                Arr.map(res.violations, (v) => [v.code, v.detail]),
+                [["missing-job-permissions", "job.build"]]
+              );
+              assert.isFalse(res.accepted);
+              return;
+            }
+            if (Arr.contains(WITHIN_CAP[cap], effective)) {
+              seen.add(`${source}:bounded`);
+              assert.isTrue(res.accepted, JSON.stringify(res.violations));
+              return;
+            }
+            seen.add(`${source}:exceeds`);
+            assert.isFalse(res.accepted);
+            assert.isTrue(
+              Arr.every(
+                res.violations,
+                (v) =>
+                  v.code === "permission-escalation" &&
+                  Str.startsWith("job.build:")(v.detail ?? "")
+              ),
+              JSON.stringify(res.violations)
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers(
+        [...seen],
+        [
+          "indeterminate",
+          "inherited:bounded",
+          "inherited:exceeds",
+          "explicit:bounded",
+          "explicit:exceeds",
+        ]
+      );
+    }),
+  30_000
+);
 
 const DIFF_FAULTS = [
   "identical",

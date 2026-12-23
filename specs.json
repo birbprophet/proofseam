@@ -2800,6 +2800,16 @@
           "file": "packages/core/src/contract/contract-lock.ts",
           "find": "if (hi.minAssertions < bi.minAssertions)",
           "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "(jobVal[\"permissions\"] ?? doc[\"permissions\"])",
+          "replace": "(jobVal[\"permissions\"] ?? {})"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "requireExplicit: true,",
+          "replace": "requireExplicit: rule.requireExplicitJobPermissions,"
         }
       ]
     },

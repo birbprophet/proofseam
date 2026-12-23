@@ -659,10 +659,13 @@ const evaluateWorkflowRule = (input: {
       continue;
     }
     const jobBound = rule.jobMaxPermissions?.[jobId] ?? rule.maxPermissions;
+    const effectivePermissions = rule.requireExplicitJobPermissions
+      ? jobVal["permissions"]
+      : (jobVal["permissions"] ?? doc["permissions"]);
     checkPermissionsObject({
-      raw: jobVal["permissions"],
-      hasKey: hasOwn(jobVal, "permissions"),
-      requireExplicit: rule.requireExplicitJobPermissions,
+      raw: effectivePermissions,
+      hasKey: effectivePermissions !== undefined,
+      requireExplicit: true,
       upperBound: jobBound,
       target,
       scopeLabel: `job.${jobId}`,
