@@ -18,6 +18,8 @@ const ignores = [
 
 const proofseamLint: OxlintConfig = lint({ ignores });
 
+const splitSuites = "packages/*/test/**/*-[0-9]{-mbt,.mbt}.test.ts";
+
 const fsModuleCachePath = process.env.VITEST_FS_MODULE_CACHE_PATH;
 
 export default defineConfig({
@@ -89,7 +91,10 @@ export default defineConfig({
             "packages/core/test/verifier/**/*.test.ts",
             "packages/cli/test/verify-assay-integration-mbt.test.ts",
           ],
-          exclude: ["packages/core/test/verifier/kcheck-*-mutants.test.ts"],
+          exclude: [
+            "packages/core/test/verifier/kcheck-*-mutants.test.ts",
+            splitSuites,
+          ],
           hookTimeout: 30_000,
           maxConcurrency: 3,
           testTimeout: 30_000,
@@ -100,7 +105,20 @@ export default defineConfig({
         test: {
           name: "integration-cli",
           include: ["packages/cli/test/**/*.test.ts"],
-          exclude: ["packages/cli/test/verify-assay-integration-mbt.test.ts"],
+          exclude: [
+            "packages/cli/test/verify-assay-integration-mbt.test.ts",
+            splitSuites,
+          ],
+          testTimeout: 30_000,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "integration-split-suites",
+          include: [splitSuites],
+          hookTimeout: 30_000,
+          maxConcurrency: 3,
           testTimeout: 30_000,
         },
       },

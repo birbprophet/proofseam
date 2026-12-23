@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
-import { attributeReceipt } from "../scripts/dogfood-receipt.ts";
+import { attributeReceipt, selectModules } from "../scripts/dogfood-receipt.ts";
 
 const receiptOf = (
   moduleName: string,
@@ -134,5 +134,48 @@ it.effect("attributes one fully discharged receipt to its own module", () =>
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     assert.sameMembers([...seen], [...KEYS]);
+  })
+);
+
+it.effect("runs every dogfood module in exactly one shard", () =>
+  Effect.gen(function* () {
+    const verdict = yield* checkTape({
+      seed: 0xd09_5a4d,
+      runs: 200,
+      gen: (t) => {
+        const size = t.int(1, 60);
+        return { size, total: t.int(1, size) };
+      },
+      prop: ({ size, total }) =>
+        Effect.sync(() => {
+          const modules = Arr.makeBy(size, (i) => `proofseam.m${String(i)}`);
+          const select = (args: ReadonlyArray<string>) =>
+            selectModules({ args, modules });
+          const shard = (index: number, count: number) =>
+            select(["--shard", `${String(index)}/${String(count)}`]);
+          assert.deepStrictEqual(select([]), Result.succeed(modules));
+          const shards = Arr.makeBy(total, (i) =>
+            Result.getOrElse(shard(i + 1, total), () => [])
+          );
+          assert.sameMembers(shards.flat(), modules);
+          assert.strictEqual(shards.flat().length, size);
+          for (const part of shards)
+            assert.include(
+              [Math.floor(size / total), Math.ceil(size / total)],
+              part.length
+            );
+          for (const refused of [
+            shard(0, total),
+            shard(total + 1, total),
+            shard(1, size + 1),
+            select(["--shard"]),
+            select(["--shard", ""]),
+            select(["--shard", "1/1", "extra"]),
+            select(["--other", "1/1"]),
+          ])
+            assert.isTrue(Result.isFailure(refused));
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
   })
 );

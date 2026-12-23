@@ -32,14 +32,34 @@ const FAIL_BASENAME =
 
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
-export const FORMAL_SHARD_COUNT = 5;
+export const FORMAL_SHARD_TARGET_SECONDS = 200;
+export const CORE_SHARD_COUNT = 2;
+export const DOGFOOD_SHARD_COUNT = 2;
 
-export const FORMAL_SHARD_SPECS: ReadonlyArray<string> = Object.freeze(
-  Array.from(
-    { length: FORMAL_SHARD_COUNT },
-    (_, index) => `${index + 1}/${FORMAL_SHARD_COUNT}`
-  )
-);
+const SPLIT_SUFFIX = /-\d+(?=(?:-mbt|\.mbt|-mutants)\.test\.ts$)/u;
+const SUITE_START_SECONDS = 3;
+const DEFAULT_RUN_SECONDS = 1;
+const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
+  ["packages/cli/test/verify-assay-integration-mbt.test.ts", 20],
+  ["packages/core/test/realize/sdf-equiv.test.ts", 2],
+  ["packages/core/test/verifier/assay-emitter-integration-mbt.test.ts", 13],
+  ["packages/core/test/verifier/axiom-closure-mbt.test.ts", 7],
+  ["packages/core/test/verifier/closure-budget-show.mbt.test.ts", 20],
+  ["packages/core/test/verifier/closure-budget.mbt.test.ts", 19],
+  ["packages/core/test/verifier/driver-cache-mbt.test.ts", 3],
+  ["packages/core/test/verifier/kcheck-arena-mutants.test.ts", 2],
+  ["packages/core/test/verifier/kcheck-conformance-mutants.test.ts", 4],
+  ["packages/core/test/verifier/kcheck-realize-mbt.test.ts", 3.5],
+  ["packages/core/test/verifier/kcheck-rules-mutants.test.ts", 6],
+  ["packages/core/test/verifier/kcheck-session-mutants.test.ts", 2],
+  ["packages/core/test/verifier/kcheck-whnf-mutants.test.ts", 2],
+  ["packages/core/test/verifier/olean-extension-mbt.test.ts", 4],
+  ["packages/core/test/verifier/olean-hostile.mbt.test.ts", 13],
+  ["packages/core/test/verifier/olean-reuse.mbt.test.ts", 13],
+  ["packages/core/test/verifier/olean-roots.mbt.test.ts", 20],
+  ["packages/core/test/verifier/type-def-budget-mbt.test.ts", 9],
+  ["packages/core/test/verifier/vacuity-premise-mbt.test.ts", 6],
+]);
 
 type JsonValue =
   | null
@@ -281,8 +301,78 @@ export const parseSpecsTriggers = (raw: unknown): Set<string> => {
   return triggers;
 };
 
+const readSpecs = (filePath: string): unknown =>
+  parseStrictJson(readFileSync(filePath, "utf8"));
+
 export const loadSpecsTriggers = (filePath = "specs.json"): Set<string> =>
-  parseSpecsTriggers(parseStrictJson(readFileSync(filePath, "utf8")));
+  parseSpecsTriggers(readSpecs(filePath));
+
+export interface FormalSuite {
+  readonly path: string;
+  readonly breaks: number;
+  readonly inputs: ReadonlySet<string>;
+}
+
+export const parseFormalSuites = (raw: unknown): ReadonlyArray<FormalSuite> => {
+  parseSpecsTriggers(raw);
+  const mbt = isRecord(raw) ? raw["mbt"] : undefined;
+  if (!isRecord(mbt)) return [];
+  return Object.entries(mbt).map(([path, entry]) => {
+    const inputs = parseSpecsTriggers({ mbt: { [path]: entry } });
+    const breaks = isRecord(entry) ? entry["breaks"] : undefined;
+    return { path, breaks: Array.isArray(breaks) ? breaks.length : 0, inputs };
+  });
+};
+
+export const loadFormalSuites = (
+  filePath = "specs.json"
+): ReadonlyArray<FormalSuite> => parseFormalSuites(readSpecs(filePath));
+
+export const formalSuiteSeconds = ({
+  path,
+  breaks,
+}: Pick<FormalSuite, "path" | "breaks">): number =>
+  SUITE_START_SECONDS +
+  (breaks + 1) *
+    (RUN_SECONDS.get(path.replace(SPLIT_SUFFIX, "")) ?? DEFAULT_RUN_SECONDS);
+
+export interface FormalShard {
+  readonly slots: ReadonlyArray<number>;
+  readonly total: number;
+  readonly seconds: number;
+}
+
+export const packFormalShards = (
+  suites: ReadonlyArray<FormalSuite>
+): ReadonlyArray<FormalShard> => {
+  const bySlot = (a: FormalSuite, b: FormalSuite): number => {
+    if (a.breaks !== b.breaks) return b.breaks - a.breaks;
+    return a.path < b.path ? -1 : 1;
+  };
+  const costs = [...suites].sort(bySlot).map((suite, index) => ({
+    slot: index + 1,
+    seconds: formalSuiteSeconds(suite),
+  }));
+  if (costs.length === 0) return [{ slots: [1], total: 1, seconds: 0 }];
+  const work = costs.reduce((sum, { seconds }) => sum + seconds, 0);
+  const bins = Array.from(
+    {
+      length: Math.min(
+        costs.length,
+        Math.ceil(work / FORMAL_SHARD_TARGET_SECONDS)
+      ),
+    },
+    () => ({ slots: new Array<number>(), seconds: 0 })
+  );
+  for (const { slot, seconds } of costs.sort((a, b) => b.seconds - a.seconds)) {
+    const lightest = bins.reduce((best, bin) =>
+      bin.seconds < best.seconds ? bin : best
+    );
+    lightest.slots.push(slot);
+    lightest.seconds += seconds;
+  }
+  return bins.map((bin) => ({ ...bin, total: costs.length }));
+};
 
 const under = (f: string, prefix: string): boolean =>
   f === prefix || f.startsWith(`${prefix}/`);
@@ -403,12 +493,20 @@ export const selectPlan = (input: {
 };
 
 export interface SelectMatrixEntry {
-  readonly id: "formal" | `formal-${number}` | "core" | "dogfood";
+  readonly id:
+    | `formal-${number}`
+    | "lean"
+    | `core-${number}`
+    | `dogfood-${number}`;
   readonly formal: boolean;
-  readonly formal_shard?: string;
+  readonly formal_scoped?: boolean;
+  readonly formal_slots?: string;
+  readonly formal_total?: number;
   readonly lean: boolean;
   readonly core_mbt: boolean;
+  readonly core_shard?: string;
   readonly dogfood: boolean;
+  readonly dogfood_shard?: string;
 }
 
 export interface SelectOutput {
@@ -419,11 +517,23 @@ export interface SelectOutput {
   readonly payload: string;
 }
 
-export const buildSelectOutput = (
-  input: ReadonlyArray<string> | SelectPlan
-): SelectOutput => {
-  const ids = "ids" in input ? input.ids : input;
-  const fullFormal = "ids" in input ? input.fullFormal : false;
+const shardSpecs = (
+  count: number
+): ReadonlyArray<{ readonly index: number; readonly spec: string }> =>
+  Array.from({ length: count }, (_, position) => ({
+    index: position + 1,
+    spec: `${position + 1}/${count}`,
+  }));
+
+export const buildSelectOutput = ({
+  ids,
+  fullFormal,
+  suites,
+  changed,
+}: SelectPlan & {
+  readonly suites: ReadonlyArray<FormalSuite>;
+  readonly changed: ReadonlyArray<string>;
+}): SelectOutput => {
   const selected = new Set(ids);
   if (fullFormal && !selected.has("formal"))
     throw new Error("full formal run must include formal shard");
@@ -431,18 +541,37 @@ export const buildSelectOutput = (
   const lean = selected.has("lean");
   const core_mbt = selected.has("core-mbt");
   const idle = { formal: false, lean: false, core_mbt: false, dogfood: false };
-  if (fullFormal) {
-    for (const [position, formal_shard] of FORMAL_SHARD_SPECS.entries())
+  if (selected.has("formal")) {
+    const affected = fullFormal
+      ? suites
+      : suites.filter(({ inputs }) => changed.some((file) => inputs.has(file)));
+    for (const [position, shard] of packFormalShards(affected).entries())
       matrix.push({
         ...idle,
         id: `formal-${position + 1}`,
         formal: true,
-        formal_shard,
+        formal_scoped: !fullFormal,
+        formal_slots: shard.slots.join(" "),
+        formal_total: shard.total,
       });
-  } else if (selected.has("formal"))
-    matrix.push({ ...idle, id: "formal", formal: true });
-  if (lean || core_mbt) matrix.push({ ...idle, id: "core", lean, core_mbt });
-  if (core_mbt) matrix.push({ ...idle, id: "dogfood", dogfood: true });
+  }
+  if (lean) matrix.push({ ...idle, id: "lean", lean });
+  if (core_mbt) {
+    for (const { index, spec } of shardSpecs(CORE_SHARD_COUNT))
+      matrix.push({
+        ...idle,
+        id: `core-${index}`,
+        core_mbt,
+        core_shard: spec,
+      });
+    for (const { index, spec } of shardSpecs(DOGFOOD_SHARD_COUNT))
+      matrix.push({
+        ...idle,
+        id: `dogfood-${index}`,
+        dogfood: true,
+        dogfood_shard: spec,
+      });
+  }
   const has_shards = matrix.length > 0;
   const packages = selected.has("packages");
   const rust = selected.has("rust");
@@ -466,6 +595,8 @@ export const runCli = (
     });
     return trim ? out.trim() : out;
   };
+  const suites = loadFormalSuites();
+  let changed: ReadonlyArray<string> = [];
   let plan: SelectPlan = { ids: [...ALL_SHARDS], fullFormal: true };
   if (canDiff) {
     try {
@@ -481,7 +612,7 @@ export const runCli = (
         (event !== "push" || mb.toLowerCase() === base.toLowerCase()) &&
         !sidecars
       ) {
-        const changed = git(
+        changed = git(
           ["diff", "--name-only", "--no-renames", "-z", mb, "HEAD"],
           false
         )
@@ -496,7 +627,7 @@ export const runCli = (
       plan = { ids: [...ALL_SHARDS], fullFormal: true };
     }
   }
-  const { payload } = buildSelectOutput(plan);
+  const { payload } = buildSelectOutput({ ...plan, suites, changed });
   const out = env["GITHUB_OUTPUT"];
   if (out !== undefined && out !== "") appendFileSync(out, payload, "utf8");
   else process.stdout.write(payload);
