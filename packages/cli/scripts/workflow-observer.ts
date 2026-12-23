@@ -3,47 +3,54 @@ import * as Arr from "effect/Array";
 import * as Predicate from "effect/Predicate";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
+import type * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
-export const WORKFLOW_PATH = ".github/workflows/ready.yml";
 export const LOCK_PATH = ".github/contract-lock.json";
-export const PROPAGATION_ID = "ready-failure-propagation";
+export const LOCK_SOURCES = {
+  workflow: ".github/workflows/ready.yml",
+  checks: "toolchain.manifest.json",
+  scripts: "package.json",
+} as const;
 const AGGREGATE_JOB = "ready";
+const HEAD_REF = "${{ github.event.pull_request.head.sha || github.sha }}";
 
 type JsonRecord = Readonly<Record<string, Schema.Json>>;
 const isRecord = (v: unknown): v is JsonRecord =>
   Predicate.isObject(v) && !Arr.isArray(v);
 const recordAt = (from: JsonRecord, key: string): JsonRecord => {
-  const value = from[key];
+  const value = Rec.has(from, key) ? from[key] : undefined;
   return isRecord(value) ? value : {};
 };
 const recordsAt = (
   from: JsonRecord,
   key: string
 ): ReadonlyArray<JsonRecord> => {
-  const value = from[key];
+  const value = Rec.has(from, key) ? from[key] : undefined;
   return Arr.isArray(value) ? Arr.filter(value, isRecord) : [];
 };
-
 const without = (from: JsonRecord, keys: ReadonlyArray<string>): JsonRecord =>
   Rec.filter(from, (_, key) => !Arr.contains(keys, key));
+const named = (
+  items: ReadonlyArray<JsonRecord>,
+  name: string
+): JsonRecord | undefined => {
+  const found = Arr.filter(items, (item) => item["name"] === name);
+  return found.length === 1 ? found[0] : undefined;
+};
 
-const projectStep = (step: JsonRecord): Schema.Json => ({
-  ...step,
-  uses:
-    typeof step["uses"] === "string" ? Str.split("@")(step["uses"])[0] : null,
-});
+interface Sources {
+  readonly workflow: JsonRecord;
+  readonly checks: JsonRecord;
+  readonly scripts: JsonRecord;
+}
 
-const projectJob = (job: JsonRecord): Schema.Json => ({
-  ...without(job, ["timeout-minutes"]),
-  steps: Arr.map(recordsAt(job, "steps"), projectStep),
-});
-
-const suppressesFailure = (node: JsonRecord): boolean =>
+const jobsOf = ({ workflow }: Sources) => recordAt(workflow, "jobs");
+const ignoresFailure = (node: JsonRecord): boolean =>
   Rec.has(node, "continue-on-error");
 
-const propagates = (jobs: JsonRecord): boolean => {
+const propagates = (sources: Sources): boolean => {
+  const jobs = jobsOf(sources);
   const aggregate = recordAt(jobs, AGGREGATE_JOB);
   const needs = aggregate["needs"];
   const required = Arr.filter(Rec.keys(jobs), (id) => id !== AGGREGATE_JOB);
@@ -55,67 +62,238 @@ const propagates = (jobs: JsonRecord): boolean => {
     Arr.every(Rec.keys(jobs), (id) => {
       const job = recordAt(jobs, id);
       return (
-        !suppressesFailure(job) &&
-        !Arr.some(recordsAt(job, "steps"), suppressesFailure)
+        !ignoresFailure(job) &&
+        !Arr.some(recordsAt(job, "steps"), ignoresFailure)
       );
     })
   );
 };
 
-export const observeWorkflow = (
-  yaml: string
-): Result.Result<C.ObservedInvariant, string> => {
-  const parsed = C.parseWorkflowYaml(yaml);
-  if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);
-  const doc = parsed.success;
-  if (!isRecord(doc)) return Result.fail("workflow root is not a mapping");
-  const jobs = recordAt(doc, "jobs");
-  const projection: Schema.Json = {
-    ...without(doc, ["env"]),
-    env: Rec.keys(recordAt(doc, "env")),
-    jobs: Rec.map(jobs, (_, id) => projectJob(recordAt(jobs, id))),
-  };
-  const steps = Arr.flatMap(Rec.keys(jobs), (id) =>
-    recordsAt(recordAt(jobs, id), "steps")
+const isCheckout = (step: JsonRecord): boolean =>
+  typeof step["uses"] === "string" &&
+  Str.startsWith("actions/checkout@")(step["uses"]);
+const checksOutHead = (step: JsonRecord): boolean => {
+  const options = recordAt(step, "with");
+  return (
+    options["ref"] === HEAD_REF &&
+    !Rec.has(options, "repository") &&
+    !Rec.has(options, "path") &&
+    !Rec.has(step, "if")
   );
-  return Result.succeed({
-    id: PROPAGATION_ID,
-    category: "workflow",
-    oracleDigest: C.computeInvariantOracleDigest({
-      id: PROPAGATION_ID,
-      category: "workflow",
-      oracleText: C.canonicalJson(projection),
-    }),
-    sourcePath: WORKFLOW_PATH,
-    assertions: Rec.keys(jobs).length + steps.length,
-    passed: propagates(jobs),
-  });
 };
 
-export const relock = ({
-  manifest,
-  observed,
-}: {
-  readonly manifest: C.ContractLockManifest;
-  readonly observed: C.ObservedInvariant;
-}): Result.Result<C.ContractLockManifest, string> => {
-  if (!observed.passed)
-    return Result.fail(`${observed.id} does not hold, so it cannot be locked`);
-  const locked = Arr.some(manifest.invariants, (i) => i.id === observed.id);
-  if (!locked) return Result.fail(`${observed.id} is not a locked invariant`);
-  return Result.mapError(
-    C.makeContractLockManifest({
-      workflows: manifest.workflows,
-      invariants: Arr.map(manifest.invariants, (i) =>
-        i.id === observed.id
-          ? {
-              ...i,
-              oracleDigest: observed.oracleDigest,
-              minAssertions: observed.assertions ?? i.minAssertions,
-            }
-          : i
-      ),
-    }),
-    (e) => e.message
+const testsHead = (sources: Sources): boolean => {
+  const { workflow } = sources;
+  const triggers = recordAt(workflow, "on");
+  const branches = recordAt(triggers, "push")["branches"];
+  const jobs = jobsOf(sources);
+  return (
+    Rec.has(triggers, "pull_request") &&
+    Rec.size(recordAt(triggers, "pull_request")) === 0 &&
+    Rec.size(recordAt(triggers, "push")) === 1 &&
+    Arr.isArray(branches) &&
+    Arr.contains(branches, "main") &&
+    !Rec.has(workflow, "defaults") &&
+    Arr.every(Rec.keys(recordAt(workflow, "env")), (key) =>
+      /^[A-Z]+(?:_[A-Z]+)*_VERSION$/u.test(key)
+    ) &&
+    Arr.every(Rec.keys(jobs), (id) => {
+      const steps = recordsAt(recordAt(jobs, id), "steps");
+      const [first] = steps;
+      return (
+        Arr.every(Arr.filter(steps, isCheckout), checksOutHead) &&
+        (id === AGGREGATE_JOB || (first !== undefined && isCheckout(first)))
+      );
+    })
   );
 };
+
+interface Rule {
+  readonly description: string;
+  readonly holds: (sources: Sources) => boolean;
+}
+const RULES = new Map<string, Rule>([
+  [
+    "ready-failure-propagation",
+    {
+      description:
+        "The ready job always runs and needs every other job, and no job or step ignores a failure.",
+      holds: propagates,
+    },
+  ],
+  [
+    "ready-tests-head",
+    {
+      description:
+        "Every pull request and push to main runs the workflow on its own head commit, without a default shell or extra workflow variables.",
+      holds: testsHead,
+    },
+  ],
+]);
+
+type SourceKind = keyof typeof LOCK_SOURCES;
+interface Locked {
+  readonly source: SourceKind;
+  readonly description: string;
+  readonly find: (sources: Sources) => Schema.Json | undefined;
+}
+const lockedJob = (id: string): Locked => ({
+  source: "workflow",
+  description: `Job ${id} keeps its conditions, matrix, outputs, runner, and environment.`,
+  find: (sources) => {
+    const jobs = jobsOf(sources);
+    return Rec.has(jobs, id)
+      ? without(recordAt(jobs, id), [
+          "name",
+          "permissions",
+          "steps",
+          "timeout-minutes",
+          ...(id === AGGREGATE_JOB ? ["needs"] : []),
+        ])
+      : undefined;
+  },
+});
+const lockedStep = (job: string, name: string): Locked => ({
+  source: "workflow",
+  description: `Step "${name}" of job ${job} keeps its exact command, condition, and environment.`,
+  find: (sources) =>
+    named(recordsAt(recordAt(jobsOf(sources), job), "steps"), name),
+});
+const lockedCheck = (group: string, name: string): Locked => ({
+  source: "checks",
+  description: `\`toolchain ${group}\` runs its ${name} check with the exact command.`,
+  find: ({ checks }) =>
+    named(recordsAt(recordAt(checks, group), "steps"), name),
+});
+const lockedScript = (name: string): Locked => ({
+  source: "scripts",
+  description: `Package script ${name} keeps its exact command.`,
+  find: ({ scripts }) => {
+    const all = recordAt(scripts, "scripts");
+    return Rec.has(all, name) ? all[name] : undefined;
+  },
+});
+
+const lockedBy = (id: string): Locked | undefined => {
+  const [, kind, scope = "", name = ""] =
+    /^(job|step|check|script):([^/]+)(?:\/(.+))?$/u.exec(id) ?? [];
+  if (kind === "step") return lockedStep(scope, name);
+  if (kind === "check") return lockedCheck(scope, name);
+  if (name !== "") return undefined;
+  if (kind === "job") return lockedJob(scope);
+  return kind === "script" ? lockedScript(scope) : undefined;
+};
+
+const parseSources = (
+  raw: Readonly<Record<SourceKind, string>>
+): Result.Result<Sources, string> => {
+  const workflow = C.parseWorkflowYaml(raw.workflow);
+  const checks = C.parseStrictJson(raw.checks);
+  const scripts = C.parseStrictJson(raw.scripts);
+  if (Result.isFailure(workflow)) return Result.fail(workflow.failure.message);
+  if (Result.isFailure(checks)) return Result.fail(checks.failure.message);
+  if (Result.isFailure(scripts)) return Result.fail(scripts.failure.message);
+  return isRecord(workflow.success) &&
+    isRecord(checks.success) &&
+    isRecord(scripts.success)
+    ? Result.succeed({
+        workflow: workflow.success,
+        checks: checks.success,
+        scripts: scripts.success,
+      })
+    : Result.fail("a locked file is not a mapping");
+};
+
+interface Observation {
+  readonly entry: C.LockedInvariantEntry;
+  readonly passed: boolean;
+}
+const observe = (sources: Sources, id: string): Observation => {
+  const entry = (
+    source: SourceKind,
+    description: string,
+    oracle: Schema.Json,
+    passed: boolean
+  ): Observation => ({
+    entry: {
+      id,
+      category: "workflow",
+      oracleDigest: C.computeInvariantOracleDigest({
+        id,
+        category: "workflow",
+        oracleText: C.canonicalJson(oracle),
+      }),
+      sourcePath: LOCK_SOURCES[source],
+      minAssertions: 1,
+      description,
+    },
+    passed,
+  });
+  const rule = RULES.get(id);
+  if (rule !== undefined)
+    return entry(
+      "workflow",
+      rule.description,
+      rule.description,
+      rule.holds(sources)
+    );
+  const locked = lockedBy(id);
+  if (locked === undefined)
+    return entry("workflow", `Unknown lock ${id}.`, null, false);
+  const found = locked.find(sources);
+  return entry(
+    locked.source,
+    locked.description,
+    found ?? null,
+    found !== undefined
+  );
+};
+
+type RawSources = Readonly<Record<SourceKind, string>>;
+
+export const observeLock = (input: {
+  readonly raw: RawSources;
+  readonly manifest: C.ContractLockManifest;
+}): Result.Result<ReadonlyArray<C.ObservedInvariant>, string> =>
+  Result.map(parseSources(input.raw), (sources) =>
+    Arr.map(input.manifest.invariants, ({ id }) => {
+      const { entry, passed } = observe(sources, id);
+      const { category, oracleDigest, sourcePath, minAssertions } = entry;
+      return {
+        id,
+        category,
+        oracleDigest,
+        sourcePath,
+        assertions: minAssertions,
+        passed,
+      };
+    })
+  );
+
+export const relock = (input: {
+  readonly raw: RawSources;
+  readonly manifest: C.ContractLockManifest;
+  readonly add: ReadonlyArray<string>;
+}): Result.Result<C.ContractLockManifest, string> =>
+  Result.flatMap(parseSources(input.raw), (sources) => {
+    const ids = Arr.dedupe([
+      ...Arr.map(input.manifest.invariants, (i) => i.id),
+      ...input.add,
+    ]);
+    const seen = Arr.map(ids, (id) => observe(sources, id));
+    const broken = Arr.filter(seen, (s) => !s.passed);
+    if (broken.length > 0)
+      return Result.fail(
+        `cannot lock ${Arr.join(
+          Arr.map(broken, (s) => s.entry.id),
+          ", "
+        )}`
+      );
+    return Result.mapError(
+      C.makeContractLockManifest({
+        workflows: input.manifest.workflows,
+        invariants: Arr.map(seen, (s) => s.entry),
+      }),
+      (e) => e.message
+    );
+  });

@@ -1,5 +1,5 @@
 import * as C from "@proofseam/core/contract";
-import type * as V from "@proofseam/core/verifier";
+import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
@@ -52,34 +52,78 @@ const lookup = <A>(
   key: string
 ): A | undefined => (Rec.has(record, key) ? record[key] : undefined);
 
+const listed = (xs: ReadonlyArray<string>) =>
+  xs.length > 20
+    ? `${Arr.join(Arr.take(xs, 20), "; ")}; and ${String(xs.length - 20)} more`
+    : Arr.join(xs, "; ");
+
+const statementDigests = (
+  report: V.StatementInspectReport
+): Result.Result<ReadonlyMap<string, C.Sha256Digest>, string> => {
+  const known = new Map(Arr.map(report.closure, (d) => [d.name, d] as const));
+  const digests = new Map<string, C.Sha256Digest>();
+  for (const theorem of report.theorems) {
+    const { name, levelParams, rawType, axioms } = theorem;
+    const definitions = Arr.flatMap(theorem.closureNames, (n) => {
+      const definition = known.get(n);
+      return definition === undefined ? [] : [definition];
+    });
+    const reported = V.computeTransitiveClosureHash({
+      toolchain: report.toolchain,
+      name,
+      levelParams,
+      rawType,
+      axioms,
+      definitions,
+    });
+    if (reported !== theorem.transitiveClosureHash)
+      return Result.fail(
+        `${report.moduleName}: statement report contradicts itself on ${name}`
+      );
+    digests.set(
+      name,
+      V.computeTransitiveClosureHash({
+        toolchain: "any",
+        name,
+        levelParams,
+        rawType,
+        axioms: [],
+        definitions: Arr.map(definitions, (d) => ({
+          ...d,
+          module: "any",
+          axioms: [],
+        })),
+      })
+    );
+  }
+  return Result.succeed(digests);
+};
+
 export const buildStatementBaseline = (
   reports: Reports
 ): Result.Result<StatementBaseline, string> => {
+  const modules: Array<readonly [string, unknown]> = [];
+  for (const report of Arr.sortWith(
+    reports,
+    (r) => r.moduleName,
+    Order.String
+  )) {
+    const digests = statementDigests(report);
+    if (Result.isFailure(digests)) return Result.fail(digests.failure);
+    modules.push([
+      report.moduleName,
+      {
+        specHash: report.specHash,
+        theorems: Rec.fromEntries(Arr.sort(digests.success, byName)),
+      },
+    ]);
+  }
   const toolchains = Arr.dedupe(Arr.map(reports, (r) => r.toolchain));
   return Result.mapError(
     Schema.decodeUnknownResult(StatementBaseline)({
       schemaVersion: "statement-baseline/1",
       toolchain: toolchains.length === 1 ? toolchains[0] : "",
-      modules: Rec.fromEntries(
-        Arr.map(
-          Arr.sortWith(reports, (r) => r.moduleName, Order.String),
-          (r) => [
-            r.moduleName,
-            {
-              specHash: r.specHash,
-              theorems: Rec.fromEntries(
-                Arr.sort(
-                  Arr.map(
-                    r.theorems,
-                    (t) => [t.name, t.transitiveClosureHash] as const
-                  ),
-                  byName
-                )
-              ),
-            },
-          ]
-        )
-      ),
+      modules: Rec.fromEntries(modules),
     }),
     (e) => e.message
   );
@@ -89,7 +133,73 @@ export interface StatementSources {
   readonly baseline: StatementBaseline;
   readonly trusted: StatementBaseline | undefined;
   readonly head: Receipts;
+  readonly toolchain: string;
 }
+
+const statementsOf = (baseline: StatementBaseline) =>
+  new Map(
+    Arr.flatMap(Rec.toEntries(baseline.modules), ([, { theorems }]) =>
+      Rec.toEntries(theorems)
+    )
+  );
+
+export const statementRegressions = (input: {
+  readonly baseline: StatementBaseline;
+  readonly trusted: StatementBaseline;
+}): ReadonlyArray<string> => {
+  const now = statementsOf(input.baseline);
+  return Arr.flatMap([...statementsOf(input.trusted)], ([name, statement]) => {
+    const next = now.get(name);
+    if (next === statement) return [];
+    return [`${next === undefined ? "dropped" : "altered"} ${name}`];
+  });
+};
+
+const refuseRegressions = ({
+  baseline,
+  trusted,
+}: Pick<StatementSources, "baseline" | "trusted">): Result.Result<
+  void,
+  string
+> => {
+  const regressions =
+    trusted === undefined ? [] : statementRegressions({ baseline, trusted });
+  return regressions.length === 0
+    ? Result.void
+    : Result.fail(
+        `${STATEMENT_BASELINE_PATH} weakens the merge base: ${listed(regressions)}. Restore these statements.`
+      );
+};
+
+const reconcile = (input: StatementSources): Result.Result<void, string> => {
+  const { baseline, head, toolchain } = input;
+  if (baseline.toolchain !== toolchain)
+    return Result.fail(
+      `${STATEMENT_BASELINE_PATH} records toolchain ${baseline.toolchain}, not ${toolchain}. Run \`${STATEMENT_UPDATE}\`.`
+    );
+  const stale = Arr.filter(head, (r) => {
+    const entry = lookup(baseline.modules, r.moduleName);
+    return entry !== undefined && entry.specHash !== r.specHash;
+  });
+  if (stale.length > 0)
+    return Result.fail(
+      `${STATEMENT_BASELINE_PATH} records other sources for ${listed(
+        Arr.map(stale, (r) => r.moduleName)
+      )}. Run \`${STATEMENT_UPDATE}\`.`
+    );
+  return refuseRegressions(input);
+};
+
+export const nextBaseline = (input: {
+  readonly reports: Reports;
+  readonly trusted: StatementBaseline | undefined;
+}): Result.Result<StatementBaseline, string> =>
+  Result.flatMap(buildStatementBaseline(input.reports), (baseline) =>
+    Result.map(
+      refuseRegressions({ baseline, trusted: input.trusted }),
+      () => baseline
+    )
+  );
 
 export const modulesToMeasure = ({
   baseline,
@@ -103,19 +213,12 @@ export const modulesToMeasure = ({
       return !(
         entry !== undefined &&
         known !== undefined &&
-        entry.specHash === receipt.specHash &&
-        baseline.toolchain === receipt.toolchain &&
         trusted?.toolchain === baseline.toolchain &&
         C.canonicalJson(entry) === C.canonicalJson(known)
       );
     }),
     (receipt) => receipt.moduleName
   );
-
-const listed = (xs: ReadonlyArray<string>) =>
-  xs.length > 20
-    ? `${Arr.join(Arr.take(xs, 20), "; ")}; and ${String(xs.length - 20)} more`
-    : Arr.join(xs, "; ");
 
 type Statements = ReadonlyMap<string, C.Sha256Digest | undefined>;
 
@@ -139,14 +242,7 @@ const measuredStatements = (
     report.toolchain !== receipt.toolchain
   )
     return refuse("statement report measured different sources");
-  return Result.succeed(
-    new Map(
-      Arr.map(
-        report.theorems,
-        (t) => [t.name, t.transitiveClosureHash] as const
-      )
-    )
-  );
+  return statementDigests(report);
 };
 
 const ownReceipt = (input: {
@@ -180,9 +276,15 @@ export const statementPair = (
     readonly secret: string;
   }
 ): Result.Result<
-  { readonly base: Receipts; readonly head: Receipts },
+  {
+    readonly baseReceipt: Receipts;
+    readonly headReceipt: Receipts;
+    readonly pinned: V.StatementImmutabilityPin;
+  },
   string
 > => {
+  const reconciled = reconcile(input);
+  if (Result.isFailure(reconciled)) return Result.fail(reconciled.failure);
   const measured = new Set(modulesToMeasure(input));
   const head: Array<C.VerificationReceipt> = [];
   const owned = new Set<string>();
@@ -228,7 +330,7 @@ export const statementPair = (
   );
   if (unowned.length > 0)
     return Result.fail(`theorems without a statement: ${listed(unowned)}`);
-  const base = Arr.map(
+  const baseReceipt = Arr.map(
     Rec.toEntries(input.baseline.modules),
     ([moduleName, entry]): C.VerificationReceipt => {
       const claims = Arr.map(
@@ -257,7 +359,11 @@ export const statementPair = (
       };
     }
   );
-  return Result.succeed({ base, head });
+  return Result.succeed({
+    baseReceipt,
+    headReceipt: head,
+    pinned: { toolchain: input.toolchain },
+  });
 };
 
 export const judgeStatements = (input: {
@@ -269,7 +375,7 @@ export const judgeStatements = (input: {
     return Result.fail(
       `Lean statements differ from ${STATEMENT_BASELINE_PATH}: ${listed(
         Arr.map(verdict.violations, (v) => `[${v.code}] ${v.message}`)
-      )}. Restore them, or run \`${STATEMENT_UPDATE}\` to disclose the change in the diff.`
+      )}. Restore them.`
     );
   if (verdict.addedTheorems.length > 0)
     return Result.fail(
@@ -286,19 +392,3 @@ export const judgeStatements = (input: {
     ? Result.succeed(theorems)
     : Result.fail("statement verdict does not cover every Lean theorem");
 };
-
-export const disclosedChanges = (input: {
-  readonly baseline: StatementBaseline;
-  readonly trusted: StatementBaseline;
-}): ReadonlyArray<string> =>
-  Arr.flatMap(
-    Rec.toEntries(input.trusted.modules),
-    ([moduleName, { theorems }]) => {
-      const now = lookup(input.baseline.modules, moduleName)?.theorems ?? {};
-      return Arr.flatMap(Rec.toEntries(theorems), ([name, statement]) => {
-        const next = lookup(now, name);
-        if (next === statement) return [];
-        return [`${next === undefined ? "dropped" : "altered"} \`${name}\``];
-      });
-    }
-  );

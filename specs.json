@@ -1790,7 +1790,8 @@
         "rust/proofseam-kcheck-core/src/infer.rs",
         "rust/proofseam-kcheck-core/src/state.rs",
         "rust/proofseam-kcheck-core/src/spine.rs",
-        "rust/proofseam-kcheck-core/src/literal.rs"
+        "rust/proofseam-kcheck-core/src/literal.rs",
+        "packages/core/test/verifier/kcheck-mutant-harness.ts"
       ],
       "breaks": [
         {
@@ -2744,7 +2745,8 @@
       "timeoutSeconds": 120,
       "covers": [
         "packages/core/src/verifier/index.ts",
-        "packages/core/test/verifier/olean-root-pins.mbt.test.ts"
+        "packages/core/test/verifier/olean-root-pins.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "breaks": [
         {
@@ -2758,7 +2760,8 @@
       "timeoutSeconds": 120,
       "covers": [
         "packages/core/src/verifier/index.ts",
-        "packages/core/test/verifier/olean-roots.mbt.test.ts"
+        "packages/core/test/verifier/olean-roots.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "breaks": [
         {
@@ -3970,16 +3973,6 @@
       "breaks": [
         {
           "file": "packages/cli/scripts/dogfood-statements.ts",
-          "find": "entry.specHash === receipt.specHash &&",
-          "replace": "true &&"
-        },
-        {
-          "file": "packages/cli/scripts/dogfood-statements.ts",
-          "find": "baseline.toolchain === receipt.toolchain &&\n        trusted?.toolchain === baseline.toolchain &&",
-          "replace": "true &&"
-        },
-        {
-          "file": "packages/cli/scripts/dogfood-statements.ts",
           "find": "C.canonicalJson(entry) === C.canonicalJson(known)",
           "replace": "true"
         },
@@ -4045,11 +4038,6 @@
         },
         {
           "file": "packages/cli/scripts/dogfood-statements.ts",
-          "find": "if (next === statement) return [];",
-          "replace": "if (next !== undefined) return [];"
-        },
-        {
-          "file": "packages/cli/scripts/dogfood-statements.ts",
           "find": "toolchains.length === 1 ? toolchains[0] : \"\"",
           "replace": "toolchains[0]"
         },
@@ -4067,6 +4055,76 @@
           "file": "packages/cli/scripts/dogfood-statements.ts",
           "find": "onExcessProperty: \"error\"",
           "replace": "onExcessProperty: \"ignore\""
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "if (baseline.toolchain !== toolchain)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "if (stale.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "return refuseRegressions(input);",
+          "replace": "return Result.void;"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "return regressions.length === 0",
+          "replace": "return true"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "if (next === statement) return [];",
+          "replace": "if (next !== undefined) return [];"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "if (next === statement) return [];",
+          "replace": "if (next === undefined || next === statement) return [];"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "    pinned: { toolchain: input.toolchain },",
+          "replace": "    pinned: {},"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "refuseRegressions({ baseline, trusted: input.trusted })",
+          "replace": "refuseRegressions({ baseline, trusted: undefined })"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "if (Result.isFailure(reconciled)) return Result.fail(reconciled.failure);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "if (reported !== theorem.transitiveClosureHash)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "        toolchain: \"any\",",
+          "replace": "        toolchain: report.toolchain,"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "        axioms: [],\n        definitions: Arr.map",
+          "replace": "        axioms,\n        definitions: Arr.map"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "          module: \"any\",\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "        definitions: Arr.map(definitions, (d) => ({\n          ...d,\n          module: \"any\",\n          axioms: [],\n        })),",
+          "replace": "        definitions: [],"
         }
       ]
     },
@@ -4177,7 +4235,11 @@
     "packages/cli/test/contract-lock-self-mbt.test.ts": {
       "covers": [
         "packages/cli/scripts/workflow-observer.ts",
-        ".github/contract-lock.json"
+        "packages/cli/scripts/workflow-lock.ts",
+        ".github/contract-lock.json",
+        ".github/workflows/ready.yml",
+        "toolchain.manifest.json",
+        "package.json"
       ],
       "breaks": [
         {
@@ -4192,58 +4254,163 @@
         },
         {
           "file": "packages/cli/scripts/workflow-observer.ts",
-          "find": "!suppressesFailure(job) &&",
+          "find": "!ignoresFailure(job) &&",
           "replace": "true &&"
         },
         {
           "file": "packages/cli/scripts/workflow-observer.ts",
-          "find": "!Arr.some(recordsAt(job, \"steps\"), suppressesFailure)",
+          "find": "!Arr.some(recordsAt(job, \"steps\"), ignoresFailure)",
           "replace": "true"
         },
         {
           "file": "packages/cli/scripts/workflow-observer.ts",
-          "find": "passed: propagates(jobs),",
-          "replace": "passed: true,"
+          "find": "options[\"ref\"] === HEAD_REF &&",
+          "replace": "true &&"
         },
         {
           "file": "packages/cli/scripts/workflow-observer.ts",
-          "find": "oracleText: C.canonicalJson(projection),",
-          "replace": "oracleText: PROPAGATION_ID,"
+          "find": "!Rec.has(options, \"repository\") &&",
+          "replace": "true &&"
         },
         {
           "file": "packages/cli/scripts/workflow-observer.ts",
-          "find": "    env: Rec.keys(recordAt(doc, \"env\")),\n",
+          "find": "!Rec.has(options, \"path\") &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "!Rec.has(step, \"if\")",
+          "replace": "true"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "Rec.has(triggers, \"pull_request\") &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "Rec.size(recordAt(triggers, \"pull_request\")) === 0 &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "Rec.size(recordAt(triggers, \"push\")) === 1 &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "Arr.contains(branches, \"main\") &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "!Rec.has(workflow, \"defaults\") &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "/^[A-Z]+(?:_[A-Z]+)*_VERSION$/u.test(key)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "(first !== undefined && isCheckout(first))",
+          "replace": "first !== undefined"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "return found.length === 1 ? found[0] : undefined;",
+          "replace": "return found[0];"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "oracleText: C.canonicalJson(oracle),",
+          "replace": "oracleText: id,"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "rule.holds(sources)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "if (name !== \"\") return undefined;",
           "replace": ""
         },
         {
           "file": "packages/cli/scripts/workflow-observer.ts",
-          "find": "  ...step,\n  uses:",
-          "replace": "  uses:"
-        },
-        {
-          "file": "packages/cli/scripts/workflow-observer.ts",
-          "find": "typeof step[\"uses\"] === \"string\" ? Str.split(\"@\")(step[\"uses\"])[0] : null",
-          "replace": "null"
-        },
-        {
-          "file": "packages/cli/scripts/workflow-observer.ts",
-          "find": "...without(job, [\"timeout-minutes\"]),\n  steps",
-          "replace": "steps"
-        },
-        {
-          "file": "packages/cli/scripts/workflow-observer.ts",
-          "find": "if (!observed.passed)",
+          "find": "if (broken.length > 0)",
           "replace": "if (false)"
         },
         {
           "file": "packages/cli/scripts/workflow-observer.ts",
-          "find": "if (!locked) return",
-          "replace": "if (false) return"
+          "find": "          \"steps\",\n",
+          "replace": "          \"steps\",\n          \"outputs\",\n"
         },
         {
           "file": "packages/cli/scripts/workflow-observer.ts",
-          "find": "oracleDigest: observed.oracleDigest,",
+          "find": "          \"steps\",\n",
+          "replace": "          \"steps\",\n          \"strategy\",\n"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "Rec.has(all, name) ? all[name] : undefined",
+          "replace": "all[name]"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-lock.ts",
+          "find": "...(base === undefined ? [] : [\"--base-manifest\", files.base]),",
           "replace": ""
+        },
+        {
+          "file": "packages/cli/scripts/workflow-lock.ts",
+          "find": "if (gate.exitCode !== 0 || !verdict.accepted)",
+          "replace": "if (false)"
+        }
+      ]
+    },
+    "packages/cli/test/merge-base-mbt.test.ts": {
+      "covers": ["packages/cli/scripts/merge-base.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "if (merged !== head) return Result.succeed(merged);",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "return Result.fail(`cannot find the previous commit ${before ?? \"\"}`);",
+          "replace": "return Result.succeed(head);"
+        },
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "pushed === head ?",
+          "replace": "false ?"
+        },
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "\"--end-of-options\", ",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "return Result.fail(`cannot list ${file} at ${base}`);",
+          "replace": "return Result.succeed(undefined);"
+        },
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "? Result.fail(`cannot read ${file} at ${base}`)",
+          "replace": "? Result.succeed(undefined)"
+        },
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "return Result.fail(\"cannot find the merge base with origin/main\");",
+          "replace": "return Result.succeed(\"HEAD\");"
+        },
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "? Result.fail(\"cannot find the parent of HEAD\")",
+          "replace": "? Result.succeed(\"HEAD\")"
         }
       ]
     }

@@ -103,12 +103,23 @@ A time-of-check to time-of-use (TOCTOU) swap replaces an executable after it is 
 
 ## Self-Check Boundary
 
-These gates make a change to a Lean statement or to the CI workflow visible. They do not decide whether it is acceptable.
+The merge base is the newest commit shared with `origin/main`. On `main` itself it is the commit before the push. If it, or a file it lists, cannot be read, the gates fail. If it has no baseline or no lock, only the checked-in copy applies.
 
-- A pull request can run `vp run statements:update` or `vp run contract:lock --write` and commit the result. The diff then shows one changed line per altered theorem, or a new lock digest, and dogfood lists the altered and dropped theorems. A reviewer has to judge them.
-- A pull request runs its own copy of the workflow, the scripts, and the lock, so one that edits them together is caught only by review.
-- A theorem's digest includes the toolchain, its axioms, and the axioms of its definitions. A toolchain update or a proof that uses different axioms needs a new baseline.
-- If the merge base has no readable baseline, every module is elaborated again.
+**Checked against the merge base, failing closed:**
+
+- A theorem recorded there cannot be altered or dropped, even if the pull request also regenerates `lean/statement-baseline.json`. New theorems, new proofs, and moves between modules are allowed.
+- Nothing locked there can be loosened or removed, even if the pull request also regenerates `.github/contract-lock.json`. New jobs, steps, checks, and scripts are allowed.
+
+**Consequences:**
+
+- An intentional change to a recorded statement, to a definition that it uses, or to a locked command is refused as well. A repository owner has to admit it outside these gates.
+- Every change to a Lean source needs `vp run statements:update`, because the baseline must record the exact sources and toolchain. A theorem's digest leaves out the toolchain and the axioms, so a toolchain update passes if the elaborated statements and definitions stay the same. The receipts still limit the axioms.
+- Two pull requests that change related Lean modules can merge cleanly and leave a stale baseline on `main`, which then fails until it is regenerated.
+
+**Not established:**
+
+- A pull request runs its own copy of the workflow, the scripts, and the gates. One that edits the gates themselves is caught only by review.
+- The lock covers `ready.yml`, the `lint` and `guard` checks in `toolchain.manifest.json`, and the package scripts listed in the lock. It does not cover the other `ready.yml` steps, the tasks in `vite.config.ts`, or the code that a locked command runs.
 - The fixture pin records the `.olean` bytes built by the pinned toolchain on Linux x86-64. A platform or toolchain that produces different bytes is refused until the pin is updated.
 
 ## Measured TCB LOC
@@ -147,8 +158,8 @@ Total runtime-adjacent source at `cd7c445` is `26,487` lines (`25,700` non-blank
 - **Measured budget accounting (`@proofseam/core/verifier`):** independent-kernel receipts report only driver-measured `tcbLoc` against `deBruijnBudgetLoc`, and oversized measured TCB fails closed; caller-declared checker `nominalLoc` cannot relax or inflate the budget.
 - **External olean reuse (`@proofseam/core/verifier`):** prebuilt dependencies load only from declared roots, as private hashed copies that are inspected, kernel-checked, and pinned. See [External Olean Boundary](#external-olean-boundary). Checked by `olean-deps.mbt.test.ts`, `olean-reuse.mbt.test.ts`, `olean-roots.mbt.test.ts`, and `olean-hostile.mbt.test.ts`; the configurable budget is checked by `closure-budget.mbt.test.ts` and `closure-budget-show.mbt.test.ts`.
 - **Minted anti-theater receipts (`@proofseam/core/verifier/anti-theater-mint`):** an `AntiTheaterReceipt` counts as minted only when the verifier derived it from its own sandboxed strict audit, hashed `leanchecker` replay, Assay run, and emitter run. See [Anti-Theater Mint Boundary](#anti-theater-mint-boundary). Checked by `anti-theater-evidence-mbt.test.ts`, `anti-theater-mint-mbt.test.ts`, and `dogfood-mint-mbt.test.ts`.
-- **Workflow contract lock (`.github/contract-lock.json`):** `vp exec toolchain guard` runs `proofseam gate contract-lock` on `.github/workflows/ready.yml`. The lock requires pinned actions, read-only permissions on every job, the four jobs, and their gate steps. A locked invariant also covers everything else in the workflow except action SHAs, timeouts, and tool versions, and requires that every job feeds `ready` and that nothing uses `continue-on-error`. Checked by `contract-lock-self-mbt.test.ts`.
-- **Lean statement immutability (`lean/statement-baseline.json`):** the baseline records a digest of every theorem in `lean/proofseam` that covers its statement and the definitions it depends on. Dogfood compares it with the verified receipts through `proofseam gate immutability`, and fails on an altered, dropped, or unrecorded theorem. Modules whose sources or baseline entry differ from the merge base are elaborated again, so an edited entry must match what Lean reports. Checked by `dogfood-statements-mbt.test.ts`.
+- **Workflow contract lock (`.github/contract-lock.json`):** `vp exec toolchain guard` and dogfood run `proofseam gate contract-lock` on `.github/workflows/ready.yml`, with the merge-base lock as the base manifest. The lock requires pinned actions, read-only permissions on every job, and the four jobs. It fixes the exact definition of each job, gate step, `lint` and `guard` check, and gate script. It also requires that every job feeds `ready`, that nothing uses `continue-on-error`, and that every checkout uses the head commit. See [Self-Check Boundary](#self-check-boundary). Checked by `contract-lock-self-mbt.test.ts` and `merge-base-mbt.test.ts`.
+- **Lean statement immutability (`lean/statement-baseline.json`):** the baseline records a digest of every theorem in `lean/proofseam` that covers its statement and the definitions it depends on. Dogfood requires it to match the verified receipts, their sources, and the pinned toolchain through `proofseam gate immutability`, and to keep every statement recorded at the merge base. Modules whose entry differs from the merge base are elaborated again, so an edited entry must match what Lean reports. See [Self-Check Boundary](#self-check-boundary). Checked by `dogfood-statements-mbt.test.ts` and `merge-base-mbt.test.ts`.
 - **Dogfood receipt authentication:** every kernel receipt is signed with a random key made for that run, stored through `proofseam cache put`, and read back through `proofseam cache get`. Later stages use only the receipts that were read back. Each one must also be refused under a different key. Checked by `dogfood-seal-mbt.test.ts`.
 - **Lake dependency fixture (`packages/cli/fixtures/lake`):** dogfood builds two multi-module Lake packages and verifies one against the pinned `.olean` files of the other. It must refuse an unpinned root, a rebuilt dependency with different contents, and a weakened or dropped theorem. Checked by `dogfood-lake-mbt.test.ts`.
 - **Assay dependency options (`@proofseam/core/verifier`):** the Assay gate refuses external modules, and refuses supplied external dependency options even when no module imports them. Checked by `assay-external-flags-mbt.test.ts`.

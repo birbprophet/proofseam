@@ -1,20 +1,23 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { enforceLock, writeLock } from "../scripts/workflow-lock.ts";
 import {
   LOCK_PATH,
-  observeWorkflow,
-  PROPAGATION_ID,
+  LOCK_SOURCES,
+  observeLock,
   relock,
-  WORKFLOW_PATH,
 } from "../scripts/workflow-observer.ts";
 
 const TIMEOUT = 60_000;
@@ -24,247 +27,381 @@ const settled = <A, E>(result: Result.Result<A, E>): A =>
   Result.isFailure(result)
     ? assert.fail(`unexpected failure: ${JSON.stringify(result.failure)}`)
     : result.success;
-const YAML = read(WORKFLOW_PATH);
+type Raw = Readonly<Record<keyof typeof LOCK_SOURCES, string>>;
+const REAL: Raw = {
+  workflow: read(LOCK_SOURCES.workflow),
+  checks: read(LOCK_SOURCES.checks),
+  scripts: read(LOCK_SOURCES.scripts),
+};
 const MANIFEST = settled(C.decodeContractLockManifestJson(read(LOCK_PATH)));
+const INVARIANTS = [
+  "check:guard/contract-lock",
+  "check:guard/semguard",
+  "check:guard/standard",
+  "check:guard/web-build",
+  "check:guard/web-check",
+  "check:guard/web-test",
+  "check:lint/check",
+  "check:lint/knip",
+  "check:lint/no-comments",
+  "job:ready",
+  "job:select",
+  "job:shards",
+  "job:static",
+  "ready-failure-propagation",
+  "ready-tests-head",
+  "script:contract:lock",
+  "script:dogfood",
+  "script:semguard:check",
+  "script:web:build",
+  "script:web:check",
+  "script:web:test",
+  "step:ready/Confirm all required checks passed",
+  "step:select/Select affected shards",
+  "step:shards/Check Lean",
+  "step:shards/Check core MBT",
+  "step:shards/Check formal models",
+  "step:shards/Dogfood",
+  "step:static/Check Rust",
+  "step:static/Finish lint, guard, and packages checks",
+  "step:static/Start lint, guard, and packages checks",
+];
 
-const PROPAGATION = "locked-invariant-failed";
-const ORACLE = "locked-invariant-oracle-mismatch";
 interface Mutation {
+  readonly file?: keyof Raw;
   readonly find: string;
   readonly replace: string;
-  readonly codes: ReadonlyArray<C.ContractLockViolationCode>;
+  readonly breaks: ReadonlyArray<string>;
 }
-const MUTATIONS = {
-  comment: {
-    find: "name: ready\n",
-    replace: "name: ready\n\n",
-    codes: [],
-  },
+const EDITS = {
   timeout: {
     find: "    timeout-minutes: 5\n",
     replace: "    timeout-minutes: 6\n",
-    codes: [],
+    breaks: [],
   },
   toolVersion: {
     find: "CARGO_DENY_VERSION: 0.20.2",
     replace: "CARGO_DENY_VERSION: 0.20.3",
-    codes: [],
-  },
-  shellHook: {
-    find: "env:\n  CARGO_DENY_VERSION",
-    replace: "env:\n  BASH_ENV: hook.sh\n  CARGO_DENY_VERSION",
-    codes: [ORACLE],
-  },
-  otherRef: {
-    find: "ref: ${{ github.event.pull_request.head.sha || github.sha }}",
-    replace: "ref: main",
-    codes: [ORACLE],
-  },
-  skippedPackages: {
-    find: "RUN_PACKAGES: ${{ needs.select.outputs.packages == 'true' }}",
-    replace: 'RUN_PACKAGES: "false"',
-    codes: [ORACLE],
-  },
-  noShards: {
-    find: "has_shards: ${{ steps.select.outputs.has_shards }}",
-    replace: 'has_shards: "false"',
-    codes: [ORACLE],
+    breaks: [],
   },
   movedPin: {
     find: "uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
     replace: `uses: actions/checkout@${Str.repeat(40)("a")}`,
-    codes: [],
+    breaks: [],
+  },
+  cachePath: {
+    find: "            ~/.cargo/git/db\n",
+    replace: "            ~/.cargo/git/db\n            ~/.cargo/extra\n",
+    breaks: [],
+  },
+  addedStep: {
+    find: "      - name: Check Rust\n",
+    replace:
+      "      - name: Extra\n        run: vp run extra\n      - name: Check Rust\n",
+    breaks: [],
+  },
+  addedCheck: {
+    file: "checks",
+    find: '      { "name": "semguard"',
+    replace:
+      '      { "name": "extra", "cmd": "vp", "args": ["run", "extra"] },\n      { "name": "semguard"',
+    breaks: [],
+  },
+  addedScript: {
+    file: "scripts",
+    find: '    "dogfood":',
+    replace: '    "extra": "true",\n    "dogfood":',
+    breaks: [],
   },
   unpinned: {
     find: "uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76",
     replace: "uses: voidzero-dev/setup-vp@v1",
-    codes: ["unpinned-action-sha"],
+    breaks: ["unpinned-action-sha"],
   },
   localAction: {
     find: "uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
     replace: "uses: ./restore",
-    codes: ["unpinned-action-sha", ORACLE],
+    breaks: ["unpinned-action-sha"],
   },
   workflowWrite: {
     find: "permissions:\n  contents: read\n",
     replace: "permissions:\n  contents: write\n",
-    codes: ["permission-escalation", ORACLE],
+    breaks: ["permission-escalation"],
   },
   jobWrite: {
     find: "    permissions:\n      contents: read\n    timeout-minutes: 15\n",
     replace:
       "    permissions:\n      contents: read\n      id-token: write\n    timeout-minutes: 15\n",
-    codes: ["permission-escalation", ORACLE],
+    breaks: ["permission-escalation"],
   },
   jobImplicit: {
     find: "    permissions:\n      contents: read\n    timeout-minutes: 15\n",
     replace: "    timeout-minutes: 15\n",
-    codes: ["missing-job-permissions", ORACLE],
+    breaks: ["missing-job-permissions"],
   },
   cancel: {
     find: "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
     replace: "cancel-in-progress: true",
-    codes: ["cancel-in-progress-mismatch", ORACLE],
+    breaks: ["cancel-in-progress-mismatch"],
   },
   group: {
     find: "group: ${{ github.workflow }}-",
     replace: "group: shared-",
-    codes: ["concurrency-group-mismatch", ORACLE],
+    breaks: ["concurrency-group-mismatch"],
   },
   renamedJob: {
     find: "  static:\n    name: static\n",
     replace: "  statics:\n    name: static\n",
-    codes: [
-      "missing-required-job",
-      "missing-required-gate",
-      PROPAGATION,
-      ORACLE,
-    ],
+    breaks: ["missing-required-job", "job:static", "ready-failure-propagation"],
   },
   droppedNeed: {
     find: "needs: [select, static, shards]",
     replace: "needs: [select, static]",
-    codes: [PROPAGATION, ORACLE],
+    breaks: ["ready-failure-propagation"],
   },
   conditionalReady: {
     find: "    if: always()\n    runs-on",
     replace: "    if: success()\n    runs-on",
-    codes: [PROPAGATION, ORACLE],
+    breaks: ["ready-failure-propagation", "job:ready"],
   },
   ignoredStep: {
-    find: "        run: vp run dogfood\n",
-    replace: "        run: vp run dogfood\n        continue-on-error: true\n",
-    codes: [PROPAGATION, ORACLE],
+    find: "      - name: Check Rust\n",
+    replace:
+      "      - name: Extra\n        run: vp run extra\n        continue-on-error: true\n      - name: Check Rust\n",
+    breaks: ["ready-failure-propagation"],
   },
   ignoredJob: {
     find: "    name: static\n",
     replace: "    name: static\n    continue-on-error: true\n",
-    codes: [PROPAGATION, ORACLE],
-  },
-  swallowed: {
-    find: "        run: vp run dogfood\n",
-    replace: "        run: vp run dogfood || true\n",
-    codes: [ORACLE],
-  },
-  droppedDogfood: {
-    find: "        run: vp run dogfood\n",
-    replace: "        run: vp run nothing\n",
-    codes: ["missing-required-gate", ORACLE],
-  },
-  droppedGuard: {
-    find: "            vp exec toolchain guard\n",
-    replace: "",
-    codes: ["missing-required-gate", ORACLE],
-  },
-  skippedDogfood: {
-    find: "if: matrix.shard.dogfood == true\n        run",
-    replace: "if: matrix.shard.dogfood == 'never'\n        run",
-    codes: [ORACLE],
-  },
-  weakReady: {
-    find: '[ "$STATIC_RESULT" != "success" ]; then',
-    replace: '[ "$STATIC_RESULT" = "failure" ]; then',
-    codes: [ORACLE],
-  },
-  resultSource: {
-    find: "STATIC_RESULT: ${{ needs.static.result }}",
-    replace: "STATIC_RESULT: success",
-    codes: [ORACLE],
-  },
-  droppedTrigger: {
-    find: "  pull_request: {}\n",
-    replace: "",
-    codes: [ORACLE],
+    breaks: ["ready-failure-propagation", "job:static"],
   },
   lateFailure: {
     find: "fail-fast: true",
     replace: "fail-fast: false",
-    codes: [ORACLE],
+    breaks: ["job:shards"],
+  },
+  skippedJob: {
+    find: "if: needs.select.outputs.has_shards == 'true'",
+    replace: "if: needs.select.outputs.has_shards == 'never'",
+    breaks: ["job:shards"],
+  },
+  noShards: {
+    find: "has_shards: ${{ steps.select.outputs.has_shards }}",
+    replace: 'has_shards: "false"',
+    breaks: ["job:select"],
+  },
+  droppedTrigger: {
+    find: "  pull_request: {}\n",
+    replace: "",
+    breaks: ["ready-tests-head"],
+  },
+  filteredTrigger: {
+    find: "  pull_request: {}\n",
+    replace: "  pull_request:\n    paths: [docs]\n",
+    breaks: ["ready-tests-head"],
+  },
+  droppedPush: {
+    find: "    branches: [main]\n",
+    replace: "    branches: [other]\n",
+    breaks: ["ready-tests-head"],
+  },
+  filteredPush: {
+    find: "    branches: [main]\n",
+    replace: "    branches: [main]\n    paths: [docs]\n",
+    breaks: ["ready-tests-head"],
+  },
+  shellHook: {
+    find: "env:\n  CARGO_DENY_VERSION",
+    replace: "env:\n  BASH_ENV: hook.sh\n  CARGO_DENY_VERSION",
+    breaks: ["ready-tests-head"],
+  },
+  defaultShell: {
+    find: "\njobs:\n",
+    replace: "\ndefaults: { run: { shell: sh } }\njobs:\n",
+    breaks: ["ready-tests-head"],
+  },
+  otherRef: {
+    find: "ref: ${{ github.event.pull_request.head.sha || github.sha }}",
+    replace: "ref: main",
+    breaks: ["ready-tests-head"],
+  },
+  otherRepository: {
+    find: "          fetch-depth: 0\n",
+    replace: "          fetch-depth: 0\n          repository: other/copy\n",
+    breaks: ["ready-tests-head"],
+  },
+  otherPath: {
+    find: "          fetch-depth: 0\n",
+    replace: "          fetch-depth: 0\n          path: other\n",
+    breaks: ["ready-tests-head"],
+  },
+  skippedCheckout: {
+    find: "        with:\n          ref: ${{",
+    replace: "        if: false\n        with:\n          ref: ${{",
+    breaks: ["ready-tests-head"],
+  },
+  lateCheckout: {
+    find: "    steps:\n      - uses: actions/checkout",
+    replace:
+      "    steps:\n      - name: Early\n        run: true\n      - uses: actions/checkout",
+    breaks: ["ready-tests-head"],
+  },
+  swallowed: {
+    find: "        run: vp run dogfood\n",
+    replace: "        run: vp run dogfood || true\n",
+    breaks: ["step:shards/Dogfood"],
+  },
+  ignoredDogfood: {
+    find: "        run: vp run dogfood\n",
+    replace: "        run: vp run dogfood\n        shell: bash {0} || true\n",
+    breaks: ["step:shards/Dogfood"],
+  },
+  droppedDogfood: {
+    find: "        run: vp run dogfood\n",
+    replace: "        run: vp run nothing\n",
+    breaks: ["missing-required-gate", "step:shards/Dogfood"],
+  },
+  skippedDogfood: {
+    find: "if: matrix.shard.dogfood == true\n        run",
+    replace: "if: matrix.shard.dogfood == 'never'\n        run",
+    breaks: ["step:shards/Dogfood"],
+  },
+  droppedGuard: {
+    find: "            vp exec toolchain guard\n",
+    replace: "",
+    breaks: [
+      "missing-required-gate",
+      "step:static/Start lint, guard, and packages checks",
+    ],
+  },
+  earlyExit: {
+    find: "            vp exec toolchain lint\n",
+    replace:
+      '            touch "$dir/ok"\n            exit 0\n            vp exec toolchain lint\n',
+    breaks: ["step:static/Start lint, guard, and packages checks"],
+  },
+  skippedPackages: {
+    find: "RUN_PACKAGES: ${{ needs.select.outputs.packages == 'true' }}",
+    replace: 'RUN_PACKAGES: "false"',
+    breaks: ["step:static/Start lint, guard, and packages checks"],
+  },
+  weakRust: {
+    find: "          vp run rust:test\n",
+    replace: "          vp run rust:test || true\n",
+    breaks: ["step:static/Check Rust"],
+  },
+  weakFormal: {
+    find: '              exit "$status"\n',
+    replace: "              exit 0\n",
+    breaks: ["step:shards/Check formal models"],
+  },
+  weakReady: {
+    find: '[ "$STATIC_RESULT" != "success" ]; then',
+    replace: '[ "$STATIC_RESULT" = "failure" ]; then',
+    breaks: ["step:ready/Confirm all required checks passed"],
+  },
+  resultSource: {
+    find: "STATIC_RESULT: ${{ needs.static.result }}",
+    replace: "STATIC_RESULT: success",
+    breaks: ["step:ready/Confirm all required checks passed"],
+  },
+  repeatedStep: {
+    find: "      - name: Check Rust\n",
+    replace:
+      "      - name: Check Rust\n        run: true\n      - name: Check Rust\n",
+    breaks: ["step:static/Check Rust"],
+  },
+  droppedCheck: {
+    file: "checks",
+    find: '"name": "contract-lock"',
+    replace: '"name": "nothing"',
+    breaks: ["check:guard/contract-lock"],
+  },
+  weakCheck: {
+    file: "checks",
+    find: '"args": ["run", "semguard:check"]',
+    replace: '"args": ["--version"]',
+    breaks: ["check:guard/semguard"],
+  },
+  weakScript: {
+    file: "scripts",
+    find: 'bun run packages/cli/scripts/dogfood-self.ts"',
+    replace: 'true"',
+    breaks: ["script:dogfood"],
+  },
+  droppedScript: {
+    file: "scripts",
+    find: '"contract:lock":',
+    replace: '"contract:unlock":',
+    breaks: ["script:contract:lock"],
   },
 } as const satisfies Record<string, Mutation>;
-type MutationName = keyof typeof MUTATIONS;
-const NAMES = [
-  "comment",
-  "timeout",
-  "toolVersion",
-  "shellHook",
-  "otherRef",
-  "skippedPackages",
-  "noShards",
-  "movedPin",
-  "unpinned",
-  "localAction",
-  "workflowWrite",
-  "jobWrite",
-  "jobImplicit",
-  "cancel",
-  "group",
+type Name = keyof typeof EDITS;
+const NAMES = Rec.keys(EDITS);
+const SHAPES = new Set([
+  "droppedCheck",
+  "droppedScript",
   "renamedJob",
-  "droppedNeed",
-  "conditionalReady",
-  "ignoredStep",
-  "ignoredJob",
-  "swallowed",
-  "droppedDogfood",
-  "droppedGuard",
-  "skippedDogfood",
-  "weakReady",
-  "resultSource",
-  "droppedTrigger",
-  "lateFailure",
-] as const satisfies ReadonlyArray<MutationName>;
+  "repeatedStep",
+]);
+const mutationOf = (name: Name): Mutation => EDITS[name];
 
-const mutate = (yaml: string, name: MutationName) => {
-  const { find, replace } = MUTATIONS[name];
-  const [before, ...after] = Str.split(find)(yaml);
+const mutate = (raw: Raw, name: Name): Raw | undefined => {
+  const { file = "workflow", find, replace } = mutationOf(name);
+  const [before, ...after] = Str.split(find)(raw[file]);
   return after.length > 0
-    ? Arr.join([before, Arr.join(after, find)], replace)
+    ? { ...raw, [file]: `${before}${replace}${Arr.join(after, find)}` }
     : undefined;
 };
-const lock = (yaml: string, manifest = MANIFEST) =>
+const lock = (
+  raw: Raw,
+  manifest = MANIFEST,
+  baseManifest?: C.ContractLockManifest
+) =>
   C.evaluateContractLock({
     manifest,
-    workflows: { [WORKFLOW_PATH]: yaml },
-    observedInvariants: [settled(observeWorkflow(yaml))],
+    ...(baseManifest === undefined ? {} : { baseManifest }),
+    workflows: { [LOCK_SOURCES.workflow]: raw.workflow },
+    observedInvariants: settled(observeLock({ raw, manifest })),
   });
-const codesOf = (verdict: C.ContractLockVerdict) =>
-  Arr.dedupe(Arr.map(verdict.violations, (v) => v.code));
+const brokenBy = (verdict: C.ContractLockVerdict) =>
+  Arr.dedupe(
+    Arr.map(verdict.violations, (v) =>
+      Str.startsWith("locked-invariant-")(v.code) ? v.target : v.code
+    )
+  );
+const isRule = (id: string) => Str.startsWith("ready-")(id);
 
 it.effect(
-  "locks the checked-in workflow and names every way of weakening it",
+  "locks the checked-in CI contract and names every way of weakening it",
   () =>
     Effect.gen(function* () {
-      const real = lock(YAML);
+      const real = lock(REAL);
       assert.deepStrictEqual([...real.violations], []);
-      assert.deepStrictEqual([...real.checkedInvariants], [PROPAGATION_ID]);
-      assert.deepStrictEqual([...real.checkedWorkflows], ["ready"]);
+      assert.deepStrictEqual([...real.checkedInvariants], INVARIANTS);
+      assert.isTrue(lock(REAL, MANIFEST, MANIFEST).accepted);
       const verdict = yield* exhaustive({
         axes: { name: NAMES },
         prop: ({ name }) =>
           Effect.sync(() => {
-            const yaml = mutate(YAML, name);
-            assert.isDefined(yaml, name);
-            const codes: ReadonlyArray<string> = MUTATIONS[name].codes;
-            const locked = lock(yaml);
-            assert.sameMembers([...codesOf(locked)], [...codes], name);
-            const observed = settled(observeWorkflow(yaml));
-            assert.strictEqual(
-              observed.passed,
-              !Arr.contains(codes, PROPAGATION),
-              name
-            );
-            const relocked = relock({ manifest: MANIFEST, observed });
+            const raw = mutate(REAL, name);
+            assert.isDefined(raw, name);
+            const { breaks } = mutationOf(name);
+            const got = brokenBy(lock(raw));
+            for (const id of breaks) assert.include(got, id, name);
+            const harmless = breaks.length === 0;
+            assert.strictEqual(lock(raw).accepted, harmless, name);
+            if (name !== "renamedJob")
+              assert.sameMembers([...got], [...breaks], name);
+            const relocked = relock({ raw, manifest: MANIFEST, add: [] });
             assert.strictEqual(
               Result.isSuccess(relocked),
-              observed.passed,
+              !SHAPES.has(name) && !Arr.some(breaks, isRule),
               name
             );
             if (Result.isFailure(relocked)) return;
-            assert.sameMembers(
-              [...codesOf(lock(yaml, relocked.success))],
-              Arr.filter([...codes], (code) => code !== ORACLE),
-              name
-            );
+            const replaced = lock(raw, relocked.success, MANIFEST);
+            assert.strictEqual(replaced.accepted, harmless, name);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -273,28 +410,37 @@ it.effect(
 );
 
 it.effect(
-  "refuses every combination that contains a weakening",
+  "refuses every combination that contains a weakening, even when it is locked again",
   () =>
     Effect.gen(function* () {
       const verdict = yield* checkTape({
         seed: 0x232_0006,
-        runs: 120,
-        gen: (t) => Arr.makeBy(t.int(0, 4), () => t.pick(NAMES) ?? "comment"),
+        runs: 150,
+        gen: (t) => Arr.makeBy(t.int(0, 4), () => t.pick(NAMES) ?? "timeout"),
         prop: (picked) =>
           Effect.sync(() => {
-            let yaml = YAML;
-            const applied: Array<MutationName> = [];
+            let raw = REAL;
+            const applied: Array<Name> = [];
             for (const name of Arr.dedupe(picked)) {
-              const next = mutate(yaml, name);
+              const next = mutate(raw, name);
               if (next === undefined) continue;
-              yaml = next;
+              raw = next;
               applied.push(name);
             }
-            assert.strictEqual(
-              lock(yaml).accepted,
-              Arr.every(applied, (name) => MUTATIONS[name].codes.length === 0),
-              Arr.join(applied, ", ")
+            const harmless = Arr.every(
+              applied,
+              (name) => mutationOf(name).breaks.length === 0
             );
+            const label = Arr.join(applied, ", ");
+            assert.strictEqual(lock(raw).accepted, harmless, label);
+            const relocked = relock({ raw, manifest: MANIFEST, add: [] });
+            if (Result.isSuccess(relocked))
+              assert.strictEqual(
+                lock(raw, relocked.success, MANIFEST).accepted,
+                harmless,
+                label
+              );
+            else assert.isFalse(harmless, label);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -302,36 +448,157 @@ it.effect(
   TIMEOUT
 );
 
+const ADDITIONS = {
+  "step:static/Extra": "addedStep",
+  "check:guard/extra": "addedCheck",
+  "script:extra": "addedScript",
+} as const satisfies Record<string, Name>;
 it.effect(
-  "refuses unreadable workflows and manifests that do not lock propagation",
+  "locks new steps, checks, and scripts, and refuses ids it cannot find",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
         axes: {
-          yaml: ["", "[]", "jobs: {}", "jobs:\n  ready:\n    if: always()\n"],
+          id: Rec.keys(ADDITIONS),
+          present: [true, false],
         },
-        prop: ({ yaml }) =>
+        prop: ({ id, present }) =>
           Effect.sync(() => {
-            const observed = observeWorkflow(yaml);
-            assert.isFalse(
-              Result.isSuccess(observed) && observed.success.passed,
-              yaml
-            );
+            const raw = present ? mutate(REAL, ADDITIONS[id]) : REAL;
+            assert.isDefined(raw);
+            const next = relock({ raw, manifest: MANIFEST, add: [id] });
+            assert.strictEqual(Result.isSuccess(next), present, id);
+            if (Result.isFailure(next)) return;
+            assert.isTrue(lock(raw, next.success, MANIFEST).accepted, id);
+            assert.isFalse(lock(REAL, next.success).accepted, id);
+            const dropped = lock(raw, MANIFEST, next.success);
+            assert.include(brokenBy(dropped), "invariant-lock-deleted", id);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      const observed = settled(observeWorkflow(YAML));
-      const unlocked = settled(
-        C.makeContractLockManifest({ workflows: MANIFEST.workflows })
-      );
-      assert.isTrue(Result.isFailure(relock({ manifest: unlocked, observed })));
-      assert.deepStrictEqual(
-        settled(relock({ manifest: MANIFEST, observed })),
-        MANIFEST
-      );
-      const steps = read("toolchain.manifest.json");
-      assert.include(steps, '"args": ["run", "contract:lock"]');
-      assert.include(steps, '"args": ["run", "dogfood"]');
+      for (const id of [
+        "unknown",
+        "job:",
+        "job:absent",
+        "job:static/extra",
+        "script:dogfood/extra",
+        "step:static",
+        "check:absent/check",
+        "script:toString",
+      ])
+        assert.isTrue(
+          Result.isFailure(
+            relock({ raw: REAL, manifest: MANIFEST, add: [id] })
+          ),
+          id
+        );
+      for (const raw of [
+        { ...REAL, workflow: "" },
+        { ...REAL, workflow: "[]" },
+        { ...REAL, checks: "{" },
+        { ...REAL, checks: "[]" },
+        { ...REAL, scripts: '{"scripts":{},"scripts":{}}' },
+        { ...REAL, scripts: "1" },
+      ])
+        assert.isTrue(
+          Result.isFailure(observeLock({ raw, manifest: MANIFEST }))
+        );
     }),
+  TIMEOUT
+);
+
+const remake = (
+  edit: Partial<Parameters<typeof C.makeContractLockManifest>[0]>
+) =>
+  settled(
+    C.makeContractLockManifest({
+      workflows: MANIFEST.workflows,
+      invariants: MANIFEST.invariants,
+      ...edit,
+    })
+  );
+const eachWorkflow = (edit: Partial<C.WorkflowContractRule>) =>
+  remake({
+    workflows: Arr.map(MANIFEST.workflows, (w) => ({ ...w, ...edit })),
+  });
+const LOOSER = {
+  none: MANIFEST,
+  invariant: remake({ invariants: Arr.drop(MANIFEST.invariants, 1) }),
+  invariants: remake({ invariants: [] }),
+  permission: eachWorkflow({ maxPermissions: { contents: "write" } }),
+  job: eachWorkflow({ requiredJobs: ["ready"] }),
+  gates: eachWorkflow({ requiredGateSteps: [] }),
+  pins: eachWorkflow({ requirePinnedActionShas: false }),
+  tag: undefined,
+} as const;
+
+it.effect(
+  "enforces the files on disk against their own lock and the merge-base lock",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          manifest: Rec.keys(LOOSER),
+          base: ["absent", "same", "corrupt"] as const,
+          edit: ["timeout", "swallowed", "weakScript"] as const,
+          rewrite: [false, true],
+        },
+        prop: ({ manifest, base, edit, rewrite }) =>
+          Effect.acquireUseRelease(
+            Effect.sync(() =>
+              fs.realpathSync(
+                fs.mkdtempSync(path.join(os.tmpdir(), "proofseam-lock-"))
+              )
+            ),
+            (root) =>
+              Effect.gen(function* () {
+                const raw = mutate(REAL, edit);
+                assert.isDefined(raw);
+                const put = (file: string, text: string) => {
+                  const target = path.join(root, file);
+                  fs.mkdirSync(path.dirname(target), { recursive: true });
+                  fs.writeFileSync(target, text);
+                };
+                const chosen = LOOSER[manifest];
+                put(
+                  LOCK_PATH,
+                  JSON.stringify(chosen ?? { ...MANIFEST, invariants: [] })
+                );
+                for (const kind of ["workflow", "checks", "scripts"] as const)
+                  put(LOCK_SOURCES[kind], raw[kind]);
+                if (rewrite) yield* Effect.result(writeLock({ root, add: [] }));
+                const result = yield* Effect.result(
+                  enforceLock({
+                    root,
+                    base: {
+                      absent: undefined,
+                      same: JSON.stringify(MANIFEST),
+                      corrupt: "{}",
+                    }[base],
+                  })
+                );
+                const matches =
+                  edit === "timeout" ||
+                  rewrite ||
+                  (chosen !== undefined && chosen.invariants.length === 0);
+                const kept = manifest === "none" && edit === "timeout";
+                const accepted =
+                  chosen !== undefined &&
+                  matches &&
+                  { absent: true, same: kept, corrupt: false }[base];
+                assert.strictEqual(
+                  Result.isSuccess(result),
+                  accepted,
+                  JSON.stringify({ manifest, base, edit, rewrite })
+                );
+              }),
+            (root) =>
+              Effect.sync(() =>
+                fs.rmSync(root, { recursive: true, force: true })
+              )
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }).pipe(Effect.provide(NodeServices.layer)),
   TIMEOUT
 );

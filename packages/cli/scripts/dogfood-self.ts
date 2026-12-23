@@ -33,6 +33,9 @@ import { attributeMint, MINT_BINDINGS } from "./dogfood-mint.ts";
 import { attributeReceipt, axiomsOf } from "./dogfood-receipt.ts";
 import * as Seal from "./dogfood-seal.ts";
 import * as Statements from "./dogfood-statements.ts";
+import { baseFile, git } from "./merge-base.ts";
+import { enforceLock } from "./workflow-lock.ts";
+import { LOCK_PATH } from "./workflow-observer.ts";
 
 const ROOT = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
 const PROFILE_ROOTS = [
@@ -95,15 +98,6 @@ class DogfoodError extends Schema.TaggedError<
 const fail = (message: string) => Effect.fail(DogfoodError.make({ message }));
 const ensure = (ok: boolean, message: string) =>
   ok ? Effect.void : fail(message);
-
-const git = (args: ReadonlyArray<string>) => {
-  const r = spawnSync("git", args, {
-    cwd: ROOT,
-    encoding: "utf8",
-    maxBuffer: 67_108_864,
-  });
-  return r.status === 0 ? Str.trim(r.stdout) : undefined;
-};
 
 const tempDir = Effect.flatMap(FileSystem.FileSystem, (fs) =>
   Effect.map(
@@ -299,19 +293,12 @@ const measureStatements = (modules: ReadonlyArray<string>) =>
   );
 
 const trustedBaseline = Effect.gen(function* () {
-  const configured = yield* Config.option(Config.String("BASE"));
-  const against = Option.getOrElse(
-    Option.filter(configured, Str.isNonEmpty),
-    () => "origin/main"
+  const raw = yield* orFail(
+    yield* baseFile({ root: ROOT, file: Statements.STATEMENT_BASELINE_PATH })
   );
-  const head = git(["rev-parse", "HEAD"]);
-  const merged = git(["merge-base", against, "HEAD"]);
-  const base = merged === head ? git(["rev-parse", "HEAD^"]) : merged;
-  if (base === undefined) return undefined;
-  const raw = git(["show", `${base}:${Statements.STATEMENT_BASELINE_PATH}`]);
-  if (raw === undefined) return undefined;
-  const decoded = Statements.decodeStatementBaseline(raw);
-  return Result.isSuccess(decoded) ? decoded.success : undefined;
+  return raw === undefined
+    ? undefined
+    : yield* orFail(Statements.decodeStatementBaseline(raw));
 });
 
 const statementStage = (
@@ -325,48 +312,38 @@ const statementStage = (
       )
     );
     const trusted = yield* trustedBaseline;
-    const sources = { baseline, trusted, head };
+    const toolchain = Str.trim(
+      readFileSync(join(ROOT, "lean/lean-toolchain"), "utf8")
+    );
+    const sources = { baseline, trusted, head, toolchain };
     const measured = Statements.modulesToMeasure(sources);
     const reports = yield* measureStatements(measured);
     const pair = yield* orFail(
       Statements.statementPair({ ...sources, reports, secret })
     );
     const dir = yield* tempDir;
-    const files = {
-      base: join(dir, "base.json"),
-      head: join(dir, "head.json"),
-    };
-    yield* writeFileAtomic(files.base, JSON.stringify(pair.base));
-    yield* writeFileAtomic(files.head, JSON.stringify(pair.head));
-    const gate = yield* cli([
-      "gate",
-      "immutability",
-      "--base-receipt",
-      files.base,
-      "--head-receipt",
-      files.head,
-      "--json",
-    ]);
+    const file = join(dir, "statements.json");
+    yield* writeFileAtomic(file, JSON.stringify(pair));
+    const gate = yield* cli(["gate", "immutability", file, "--json"]);
     const verdict = yield* Schema.decodeUnknownEffect(
       V.StatementImmutabilityVerdict
     )(gate.gate?.verdict);
     const theorems = yield* orFail(
-      Statements.judgeStatements({ verdict, head: pair.head })
+      Statements.judgeStatements({ verdict, head: pair.headReceipt })
     );
     yield* ensure(gate.exitCode === 0, "statement gate refused the Lean tree");
     return {
       theorems,
       measured: measured.length,
-      disclosed:
-        trusted === undefined
-          ? undefined
-          : Statements.disclosedChanges({ baseline, trusted }),
+      based: trusted !== undefined,
     };
   }).pipe(Effect.scoped);
 
 const updateStatements = Effect.gen(function* () {
   const reports = yield* measureStatements(KERNEL_CLEAN);
-  const baseline = yield* orFail(Statements.buildStatementBaseline(reports));
+  const baseline = yield* orFail(
+    Statements.nextBaseline({ reports, trusted: yield* trustedBaseline })
+  );
   yield* writeFileAtomic(
     join(ROOT, Statements.STATEMENT_BASELINE_PATH),
     `${JSON.stringify(baseline, null, 2)}\n`
@@ -531,17 +508,17 @@ const mintStage = (kernel: ReadonlyArray<C.VerificationReceipt>) =>
     { concurrency: 2 }
   );
 
-const disclosure = (changes: ReadonlyArray<string> | undefined) => {
-  if (changes === undefined) return "no baseline at the merge base";
-  return changes.length === 0 ? "none" : Arr.join(changes, ", ");
-};
-
 const program = Effect.gen(function* () {
   const gitSha = Schema.decodeUnknownOption(C.GitSha)(
-    git(["rev-parse", "HEAD"])
+    git({ root: ROOT, args: ["rev-parse", "HEAD"] })
   );
   if (Option.isNone(gitSha)) return yield* fail("git HEAD unavailable");
-  const gitDirty = (git(["status", "--porcelain"]) ?? "") !== "";
+  const gitDirty =
+    (git({ root: ROOT, args: ["status", "--porcelain"] }) ?? "") !== "";
+  const lock = yield* enforceLock({
+    root: ROOT,
+    base: yield* orFail(yield* baseFile({ root: ROOT, file: LOCK_PATH })),
+  });
   const outside = yield* profileStage;
   const seam = yield* seamStage;
   const lean = leanBinaryDigest();
@@ -592,7 +569,7 @@ const program = Effect.gen(function* () {
         ),
         "; "
       )}. The remaining ${String(receipts.length - mints.length)} modules have kernel receipts only.`,
-      `Statement immutability: ${String(statements.theorems)} theorems match \`${Statements.STATEMENT_BASELINE_PATH}\` (${String(statements.measured)} modules re-elaborated, the rest unchanged since the merge base). Changes disclosed against the merge base: ${disclosure(statements.disclosed)}`,
+      `Statement immutability: ${String(statements.theorems)} theorems match \`${Statements.STATEMENT_BASELINE_PATH}\` (${String(statements.measured)} modules re-elaborated). ${statements.based ? "No statement at the merge base is altered or dropped" : "The merge base has no baseline"}. Workflow lock: ${String(lock.checkedInvariants.length)} invariants hold.`,
       `Receipts: ${String(receipts.length)} signed with a per-run HMAC key, stored, and read back through \`proofseam cache\`; a foreign key was refused for each. Lake fixture: ${Arr.join(Lake.LAKE_CASES, ", ")} cases behaved as required.`,
       `Kernel gaps (unverified): ${
         KERNEL_GAPS.size === 0
