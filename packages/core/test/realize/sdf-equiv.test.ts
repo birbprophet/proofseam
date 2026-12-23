@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "@effect/vitest";
+import { beforeAll, describe, expect, it } from "@effect/vitest";
 import { checkTape, makeTape } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -192,32 +193,101 @@ const TRAILING = [
   ),
 ];
 
+const resolveSdfBin = (): string => {
+  const targetDir =
+    process.env["CARGO_TARGET_DIR"] ?? join(ROOT, "rust", "target");
+  const ext = process.platform === "win32" ? ".exe" : "";
+  return join(targetDir, "debug", "examples", `sdf_eval${ext}`);
+};
+
+let cachedSdfBin: string | undefined;
+const ensureSdfBin = (): string => {
+  if (cachedSdfBin !== undefined && fs.existsSync(cachedSdfBin))
+    return cachedSdfBin;
+  runCmd(
+    "cargo",
+    [
+      "build",
+      "--quiet",
+      "--manifest-path",
+      join(ROOT, "rust", "Cargo.toml"),
+      "--example",
+      "sdf_eval",
+    ],
+    { cwd: ROOT }
+  );
+  cachedSdfBin = resolveSdfBin();
+  return cachedSdfBin;
+};
+
+const ensureSdfOleanDir = (env: NodeJS.ProcessEnv): string => {
+  const sdfLeanPath = join(LEAN_DIR, "proofseam", "sdf.lean");
+  const toolchain = env["ELAN_TOOLCHAIN"] ?? "";
+  const key = createHash("sha256")
+    .update(toolchain)
+    .update("\0")
+    .update(fs.readFileSync(sdfLeanPath))
+    .digest("hex");
+  const dir = join(tmpdir(), `proofseam-sdf-olean-${key}`);
+  const oleanFile = join(dir, "proofseam", "sdf.olean");
+  if (fs.existsSync(oleanFile)) return dir;
+  const stage = fs.mkdtempSync(join(tmpdir(), "proofseam-sdf-stage-"));
+  const stageOlean = join(stage, "proofseam", "sdf.olean");
+  fs.mkdirSync(join(stage, "proofseam"), { recursive: true });
+  try {
+    runCmd("lean", ["-o", stageOlean, sdfLeanPath], { cwd: LEAN_DIR, env });
+    try {
+      fs.renameSync(stage, dir);
+    } catch {
+      if (!fs.existsSync(oleanFile))
+        throw new Error("failed to publish sdf.olean");
+      fs.rmSync(stage, { recursive: true, force: true });
+    }
+  } catch (err) {
+    fs.rmSync(stage, { recursive: true, force: true });
+    throw err;
+  }
+  return dir;
+};
+
 describe("SDF Rust-Lean mechanical differential MBT", () => {
+  beforeAll(() => {
+    cachedSdfBin = undefined;
+    ensureSdfBin();
+  });
+
   it("matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors", () => {
     const vectors = buildSdfVectors();
+    const sdfBin = ensureSdfBin();
     const rustOut = Str.split("\n")(
       Str.trim(
-        runCmd(
-          "cargo",
-          [
-            "run",
-            "--quiet",
-            "--manifest-path",
-            join(ROOT, "rust", "Cargo.toml"),
-            "--example",
-            "sdf_eval",
-          ],
-          { cwd: ROOT, input: `${Arr.join(vectors, "\n")}\n` }
-        )
+        runCmd(sdfBin, [], {
+          cwd: ROOT,
+          input: `${Arr.join(vectors, "\n")}\n`,
+        })
       )
     );
     const env = leanEnv();
-    runCmd("lake", ["build", "proofseam.sdf"], { cwd: LEAN_DIR, env });
+    const prebuiltDir = join(LEAN_DIR, ".lake", "build", "lib", "lean");
+    const prebuiltOlean = join(prebuiltDir, "proofseam", "sdf.olean");
+    const leanPathDir =
+      process.env["PROOFSEAM_LEAN_PREBUILT"] === "1" &&
+      fs.existsSync(prebuiltOlean)
+        ? prebuiltDir
+        : ensureSdfOleanDir(env);
+    const existingLeanPath = env["LEAN_PATH"];
+    const leanRunEnv: NodeJS.ProcessEnv = {
+      ...env,
+      LEAN_PATH:
+        existingLeanPath !== undefined && existingLeanPath !== ""
+          ? `${leanPathDir}${delimiter}${existingLeanPath}`
+          : leanPathDir,
+    };
     const leanOut = Str.split("\n")(
       Str.trim(
-        runCmd("lake", ["env", "lean", "--stdin"], {
+        runCmd("lean", ["--stdin"], {
           cwd: LEAN_DIR,
-          env,
+          env: leanRunEnv,
           input: leanEval(vectors),
         })
       )
@@ -235,6 +305,7 @@ describe("SDF Rust-Lean mechanical differential MBT", () => {
 
   it.live("refuses a trailing token after every sdf_eval operation", () =>
     Effect.gen(function* () {
+      const sdfBin = ensureSdfBin();
       const pending = new Set(TRAILING);
       let completed = 0;
       expect(SHAPES.size).toBe(OPS.length);
@@ -245,18 +316,11 @@ describe("SDF Rust-Lean mechanical differential MBT", () => {
         gen: (t) => t.pick([...pending]) ?? "",
         prop: (line) =>
           Effect.sync(() => {
-            const res = spawnSync(
-              "cargo",
-              [
-                "run",
-                "--quiet",
-                "--manifest-path",
-                join(ROOT, "rust", "Cargo.toml"),
-                "--example",
-                "sdf_eval",
-              ],
-              { cwd: ROOT, encoding: "utf8", input: `${line}\n` }
-            );
+            const res = spawnSync(sdfBin, [], {
+              cwd: ROOT,
+              encoding: "utf8",
+              input: `${line}\n`,
+            });
             expect([line, res.status, res.signal, res.stdout]).toStrictEqual([
               line,
               1,

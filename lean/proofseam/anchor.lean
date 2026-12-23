@@ -33,7 +33,7 @@ theorem anchor_preserves_guarantee {pinned candidate : Prop}
   anchor.toGuarantee.evidence
 
 theorem anchor_impossible_on_drift {pinned candidate : Prop}
-    (drift : candidate ≠ pinned) : ContractAnchor pinned candidate → False :=
+    (drift : candidate ≠ pinned) : ¬ ContractAnchor pinned candidate :=
   fun anchor => drift anchor.statementEq
 
 theorem anchor_equiv_impossible_on_witness {α : Sort u} {β : α → Sort v}

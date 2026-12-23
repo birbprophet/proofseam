@@ -105,6 +105,10 @@ describe("@proofseam/core/realize counterexample-replay MBT oracle", () => {
           Effect.gen(function* () {
             let index = 0;
             let completed = 0;
+            const drawn: Array<{
+              readonly seed: number;
+              readonly mode: (typeof MODES)[number];
+            }> = [];
             const verdict = yield* checkTape({
               seed: 0x51a7_94c2,
               runs: MODES.length * 2,
@@ -112,7 +116,15 @@ describe("@proofseam/core/realize counterexample-replay MBT oracle", () => {
                 seed: t.next(),
                 mode: MODES[index++ % MODES.length] ?? "match",
               }),
-              prop: ({ seed, mode }) =>
+              prop: (entry) =>
+                Effect.sync(() => {
+                  drawn.push(entry);
+                }),
+            });
+            assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+            yield* Effect.forEach(
+              drawn,
+              ({ seed, mode }) =>
                 Effect.gen(function* () {
                   const samples = yield* A.sampleEffect(payload, {
                     seed,
@@ -283,8 +295,8 @@ describe("@proofseam/core/realize counterexample-replay MBT oracle", () => {
                   }
                   completed += 1;
                 }),
-            });
-            assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+              { concurrency: 7, discard: true }
+            );
             assert.strictEqual(completed, 14);
           }),
         ({ dir }) =>

@@ -30,6 +30,7 @@ import {
   mkSbEnv,
   pickEnv,
   resolveBins,
+  resolveExecutableIdentity,
   resolveSb,
   wrapErr,
 } from "./sandbox.ts";
@@ -832,10 +833,18 @@ export const auditOlean = ({
         code: "sandbox-unavailable",
       });
     const bin = P.join(eh, KERNEL_PIN.elanBinDir);
-    const command = P.join(
+    const rawCommand = P.join(
       bin,
       process.platform === "win32" ? "lean.exe" : "lean"
     );
+    const cmdIdent = resolveExecutableIdentity({ command: rawCommand });
+    if (Result.isFailure(cmdIdent))
+      return yield* mkErr({
+        m: path,
+        msg: `Missing lean executable: ${rawCommand}`,
+        code: "process-failed",
+      });
+    const command = cmdIdent.success.path;
     const env = mkSbEnv({
       e: { ...base, LEAN_SYSROOT: P.dirname(bin), PATH: bin },
       s: stageDir,

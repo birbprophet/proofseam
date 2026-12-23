@@ -283,6 +283,20 @@ impl Cache {
         self.slots.fill((EMPTY_KEY, 0));
         self.len = 0;
     }
+
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(u64) -> bool) {
+        if self.len == 0 {
+            return;
+        }
+        let size = self.slots.len();
+        let old = core::mem::replace(&mut self.slots, vec![(EMPTY_KEY, 0); size]);
+        self.len = 0;
+        for entry in old {
+            if entry.0 != EMPTY_KEY && keep(entry.0) && self.store(entry) {
+                self.len = self.len.saturating_add(1);
+            }
+        }
+    }
 }
 
 fn hash_to_slot(hash: u64, mask: usize) -> usize {
@@ -371,6 +385,14 @@ mod tests {
             assert_eq!(cache.get(key), model.get(&key).copied());
             cache.insert(key, step);
             model.insert(key, step);
+            if step == 1_500 || step == 3_000 {
+                let keep_even = step == 1_500;
+                cache.retain(|k| (k & 1 == 0) == keep_even);
+                model.retain(|&k, _| (k & 1 == 0) == keep_even);
+                for probe in 0..4_096_u64 {
+                    assert_eq!(cache.get(probe), model.get(&probe).copied());
+                }
+            }
         }
         for (&key, &value) in &model {
             assert_eq!(cache.get(key), Some(value));

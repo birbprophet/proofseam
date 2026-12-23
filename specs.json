@@ -18,7 +18,11 @@
   },
   "mbt": {
     "packages/core/test/verifier/kcheck-gate-mbt.test.ts": {
-      "covers": ["packages/core/scripts/kcheck-optimize-gate/arena.ts"],
+      "covers": [
+        "packages/core/scripts/kcheck-optimize-gate/arena.ts",
+        "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/arena.ts",
@@ -29,6 +33,111 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/arena.ts",
           "find": "return loadIndex(input);",
           "replace": "return Result.succeed([]);"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "if (reference.error !== undefined || reference.signal !== null)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "if (candidateVerdict !== referenceVerdict)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "if (candidateSummary.axioms !== referenceSummary.axioms)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "if (!isDeepStrictEqual(candidateSummary, referenceSummary))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "if (candPolicy === undefined || candPolicy !== refPolicy)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "input.cases.length > 0 &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "if (referenceExit !== 0 && referenceExit !== 1 && referenceExit !== 3)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/differential.ts",
+          "find": "return { path: absPath, exists: true, sha256: digest };",
+          "replace": "return { path: input.rawPath, exists: true, sha256: digest };"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "ok: clean.length > 0 && missingGaps.length === 0,",
+          "replace": "ok: clean.length > 0,"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "clean.length > 0 && missingGaps.length === 0",
+          "replace": "missingGaps.length === 0"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (decoded.success.length !== 1 || decoded.success[0] === undefined)",
+          "replace": "if (decoded.success[0] === undefined)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (openClaims.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (prohibitedAxioms.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (!C.receiptDischargesAll(receipt))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (stripped[i] !== \"#\") break;",
+          "replace": "if (stripped[i] !== \"#\") { i += 1; continue; }"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "ok: Arr.some(crateAttrs, (a) => NO_STD_ATTR_RE.test(a)),",
+          "replace": "ok: true,"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "ok: Arr.some(crateAttrs, (a) => FORBID_UNSAFE_ATTR_RE.test(a)),",
+          "replace": "ok: true,"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "ok: bad.length === 0,",
+          "replace": "ok: true,"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (charonPath === null || aeneasPath === null || leanCount === 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "input.modules.length > 0 &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "allCleanVerified &&",
+          "replace": "true &&"
         }
       ]
     },
@@ -757,6 +866,598 @@
           "file": "packages/core/src/verifier/sandbox.ts",
           "find": "            if (bin !== \"\") {\n              cache.set(key, pair);\n              unkeptDrv = \"\";\n            }",
           "replace": "            cache.set(key, pair);\n            unkeptDrv = \"\";"
+        }
+      ]
+    },
+    "packages/core/test/realize/select-shards-mbt.test.ts": {
+      "covers": [".github/scripts/select-shards.ts"],
+      "breaks": [
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (!Array.isArray(files) || files.length === 0) return [...ALL_SHARDS];",
+          "replace": "if (!Array.isArray(files)) return [...ALL_SHARDS];"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "FAIL_BASENAME.test(f) ||",
+          "replace": "false ||"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "else if (under(f, \"lean\")) add(\"lean\", \"packages\", \"core-mbt\");",
+          "replace": "else if (under(f, \"lean\")) add(\"lean\");"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "under(f, \"docs\") ||",
+          "replace": "false ||"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (f === \"rust/proofseam-kcheck/tests/conformance.jsonl\") add(\"lean\");",
+          "replace": "if (false) add(\"lean\");"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "else if (under(f, \"rust/proofseam-core/src\")) add(\"core-mbt\");",
+          "replace": "else if (false) add(\"core-mbt\");"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (under(f, \"rust/proofseam-core\")) add(\"packages\", \"lean\");",
+          "replace": "if (false) add(\"packages\", \"lean\");"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (typeof p !== \"string\" || isUnsafePath(p) || BAD_GLOB.test(p))",
+          "replace": "if (typeof p !== \"string\" || BAD_GLOB.test(p))"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "const has_shards = matrix.length > 0;",
+          "replace": "const has_shards = matrix.length >= 0;"
+        }
+      ]
+    },
+    "packages/core/test/realize/rust-guard-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-syntax.ts",
+        "packages/core/src/realize/rust-guard.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "if (root.type !== \"source_file\" || root.hasError)",
+          "replace": "if (root.type !== \"source_file\")"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "if (sawItem) return EMPTY_CRATE_ROOT_ATTRS;",
+          "replace": "if (false) return EMPTY_CRATE_ROOT_ATTRS;"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "nonTrivia[1].text === \"unsafe_code\" &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "nm?.text === \"no_std\" &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "if (node.type === \"inner_attribute_item\") {",
+          "replace": "if (node.type === \"inner_attribute_item\" || node.type === \"attribute_item\") {"
+        },
+        {
+          "file": "packages/core/src/realize/rust-guard.ts",
+          "find": "export const inspectRustCrateScope = (code: string): RustCrateScopeReport =>\n  NON_ASCII.test(code)",
+          "replace": "export const inspectRustCrateScope = (code: string): RustCrateScopeReport =>\n  false"
+        },
+        {
+          "file": "packages/core/src/realize/rust-guard.ts",
+          "find": "if ((i.requireNoStd ?? true) && !scope.hasNoStd)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-guard.ts",
+          "find": "if ((i.requireForbidUnsafeCode ?? true) && !scope.hasForbidUnsafeCode)",
+          "replace": "if (false)"
+        }
+      ]
+    },
+    "packages/core/test/verifier/executable-identity-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/sandbox.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "return Object.freeze({ path: real, sha256: hashRegularExecFd(fd) });",
+          "replace": "return Object.freeze({ path: candidate, sha256: hashRegularExecFd(fd) });"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "return `sha256:${hash.digest(\"hex\")}`;",
+          "replace": "return `sha256:${\"0\".repeat(64)}`;"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "if (P.isAbsolute(raw)) return verifyExecCandidate(raw);",
+          "replace": "if (false) return verifyExecCandidate(raw);"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "if (Result.isFailure(hit)) fail({ msg: `Missing executable ${b}` });",
+          "replace": "if (Result.isFailure(hit)) return b;"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "if (Result.isSuccess(hit)) return hit;",
+          "replace": "if (Result.isFailure(hit)) return hit;"
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-whnf-mutants.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/whnf.rs",
+        "rust/proofseam-kcheck-core/src/defeq.rs",
+        "rust/proofseam-kcheck-core/src/check.rs"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "Expr::MData { expr: inner } => Some(inner),",
+          "replace": "Expr::MData { expr: _ } => None,"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "Expr::FVar(fvar) => self.lctx.get(fvar).and_then(LocalDecl::value),",
+          "replace": "Expr::FVar(_) => None,"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "let (applied, rest) = args\n                    .split_at_checked(consumed)\n                    .ok_or(KernelError::InvalidExpr)?;\n                let value = instantiate_rev(self.exprs, body, applied)?;",
+          "replace": "let (_, rest) = args\n                    .split_at_checked(consumed)\n                    .ok_or(KernelError::InvalidExpr)?;\n                let value = body;"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "Expr::Let { .. } => Some(self.reduce_let(cur)?),",
+          "replace": "Expr::Let { .. } if false => Some(self.reduce_let(cur)?),"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "} else if let Some(unfolded) = self.unfold_definition(cur)? {",
+          "replace": "} else if let Some(unfolded) = Option::<ExprId>::None {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "hint_rank(lhs).cmp(&hint_rank(rhs))",
+          "replace": "hint_rank(rhs).cmp(&hint_rank(lhs))"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "&& tc.is_def_eq_args(lhs, rhs)?)",
+          "replace": "&& true)"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "find": "if self.steps > self.max_steps || self.levels.exhausted() {",
+          "replace": "if (false && self.steps > self.max_steps) || self.levels.exhausted() {"
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-arena-mutants.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/expr.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/expr.rs",
+          "find": "if id >= self.max_nodes {",
+          "replace": "if false && id >= self.max_nodes {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/expr.rs",
+          "find": "if payload > crate::limits::payload_limit(self.max_nodes) {",
+          "replace": "if false && payload > crate::limits::payload_limit(self.max_nodes) {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/expr.rs",
+          "find": "if self.scope.take() != Some(mark.nodes) {",
+          "replace": "if false && self.scope.take() != Some(mark.nodes) {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/level.rs",
+          "find": "if bytes > self.max_bytes {",
+          "replace": "if false && bytes > self.max_bytes {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/level.rs",
+          "find": "if meta.height > self.max_height",
+          "replace": "if false && meta.height > self.max_height"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/level.rs",
+          "find": "|| self.nodes.len() >= usize::try_from(self.max_nodes).ok()?",
+          "replace": "|| (false && self.nodes.len() >= usize::try_from(self.max_nodes).ok()?)"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "[single] => Self(Repr::Small(*single)),",
+          "replace": "[_] => Self(Repr::Big(limbs)),"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "while idx < max_len || carry != 0 {",
+          "replace": "while idx < max_len {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "if len_ord != Ordering::Equal {\n            return len_ord;",
+          "replace": "if false && len_ord != Ordering::Equal {\n            return len_ord;"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "if bytes.len() > 1 && bytes.first() == Some(&b'0') {",
+          "replace": "if false && bytes.len() > 1 && bytes.first() == Some(&b'0') {"
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-conformance-mutants.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/subst.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/inductive.rs"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/policy.rs",
+          "find": "Self::Strict => false,",
+          "replace": "Self::Strict => true,"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/policy.rs",
+          "find": "Self::Standard => STANDARD_AXIOMS.iter().all(|name| broader.is_allowed(name)),",
+          "replace": "Self::Standard => true,"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/level.rs",
+          "find": "if self.is_always_zero(rhs) {\n            return Some(self.zero());",
+          "replace": "if false && self.is_always_zero(rhs) {\n            return Some(self.zero());"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/level.rs",
+          "find": "self.leq_normalized(b, a) && self.leq_normalized(a, b)",
+          "replace": "self.leq_normalized(b, a) || self.leq_normalized(a, b)"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/subst.rs",
+          "find": "if offset > 0 && !exprs.is_closed(val) {",
+          "replace": "if false && offset > 0 && !exprs.is_closed(val) {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/subst.rs",
+          "find": "Expr::FVar(fv) => replace_fvar(exprs, cur, fv, offset, fvars),\n            Expr::BVar(idx) if idx >= offset => {",
+          "replace": "Expr::FVar(fv) => replace_fvar(exprs, cur, fv, offset, fvars),\n            Expr::BVar(idx) if false && idx >= offset => {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "let (Some(bits), Some(width)) = (quotient.checked_mul(64), divisor.checked_add(8)) else {\n        return None;\n    };\n    bits.checked_mul(width)",
+          "replace": "let (Some(_), Some(_)) = (quotient.checked_mul(64), divisor.checked_add(8)) else {\n        return None;\n    };\n    Some(dividend)"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/inductive.rs",
+          "find": "!self.mentions_family(term)?,",
+          "replace": "true || !self.mentions_family(term)?,"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/inductive.rs",
+          "find": "universes.get(usize::from(large)..) == Some(params.as_slice()),",
+          "replace": "true || universes.get(usize::from(large)..) == Some(params.as_slice()),"
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-rules-mutants.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/env.rs",
+        "rust/proofseam-kcheck-core/src/check.rs",
+        "rust/proofseam-kcheck-core/src/defeq.rs",
+        "rust/proofseam-kcheck-core/src/whnf.rs"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/env.rs",
+          "find": "pub const fn is_v320(&self) -> bool {\n        self.v320\n    }",
+          "replace": "pub const fn is_v320(&self) -> bool {\n        false\n    }"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "find": "if !self.levels.is_zero_equiv(ty_level) {",
+          "replace": "if false && !self.levels.is_zero_equiv(ty_level) {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "find": "if !self.is_def_eq(actual_ty, expected_ty)? {",
+          "replace": "if false && !self.is_def_eq(actual_ty, expected_ty)? {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "find": "if !check_expr_level_params(self.levels, self.exprs, value, declared_params)? {",
+          "replace": "if false && !check_expr_level_params(self.levels, self.exprs, value, declared_params)? {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "find": "if guarded && !self.is_prop(dom)? {",
+          "replace": "if false && guarded && !self.is_prop(dom)? {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "find": "cache.clear();",
+          "replace": "let _ = cache;"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "self.is_def_eq(ty, other).map(Some)",
+          "replace": "Ok(Some(true || self.is_def_eq(ty, other)?))"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "if !self.is_def_eq(domain, expected)? {",
+          "replace": "if false && !self.is_def_eq(domain, expected)? {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "NatOp::Div => self.mk_nat_lit(a.div_rem(&b).0),",
+          "replace": "NatOp::Div => self.mk_nat_lit(a.div_rem(&b).1),"
+        }
+      ]
+    },
+    "packages/core/test/verifier/vacuity-premise-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "return !(e.isAppOfArity \\`Not 1 || e.isAppOfArity \\`Ne 3)",
+          "replace": "return true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "then refutedPremises [t.getArg! 0] xs #[] k else",
+          "replace": "then k xs #[] else"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let isFalse ← literalFalse q",
+          "replace": "let isFalse := false"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "while let some next ← Meta.delta? cur do",
+          "replace": "while let some next := (none : Option Expr) do"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "refutedPremises (w.getArg! 0 :: w.getArg! 1 :: rest)",
+          "replace": "refutedPremises (w.getArg! 1 :: rest)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "premiseTelescope (b.instantiate1 x) k (xs.push x)",
+          "replace": "premiseTelescope (b.instantiate1 x) k xs"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let vac ← goals.anyM (isVacuous env cSet)",
+          "replace": "let vac := false"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "else claims.toList.mapM (withoutClaim xs)",
+          "replace": "else (claims.toList.drop (claims.size - 1)).mapM (withoutClaim xs)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "else claims.toList.mapM (withoutClaim xs)",
+          "replace": "else (claims.toList.take 1).mapM (withoutClaim xs)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "    if x.fvarId! == claim then continue\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let wt ← more.foldlM (fun acc w => Meta.mkAppM \\`And #[acc, w]) wt",
+          "replace": "let wt := wt; let _ := more"
+        }
+      ]
+    },
+    "packages/core/test/verifier/olean-extension-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "matchesWfEqn locals key info",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "info.declName == key && info.declNames.contains key",
+          "replace": "info.declNames.contains key"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "info.declNames.all isLocalDef",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "info.levelParams == d.levelParams && info.type == d.type",
+          "replace": "info.levelParams == d.levelParams"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "info.levelParams == d.levelParams && info.type",
+          "replace": "info.type"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "matchesCongrKinds locals key kinds",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "matchesCongrShape parent kinds.toList th.type false",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "s == s!\"{Meta.hcongrThmSuffixBasePrefix}{kinds.size}\" && ",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "matchesExtEntry locals indNames e",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "e.priority == 1000 && t.isAppOfArity",
+          "replace": "t.isAppOfArity"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "indNames.contains indName && isKeyConst e.keys[0]? indName",
+          "replace": "isKeyConst e.keys[0]? indName"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "indNames.contains indName && isKeyConst e.keys[0]? indName",
+          "replace": "indNames.contains indName"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "indNames.contains indName && impl == decl.str \"_impl\"",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "    | _ =>\n      denied := ext.toString :: denied\n",
+          "replace": "    | _ => continue\n"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "info.declNames.contains key && info",
+          "replace": "info"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "      isLocalDef info.declNameNonRec && info",
+          "replace": "      info"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "l.getAppFn.constName? == some parent && l.getAppFn",
+          "replace": "l.getAppFn"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "linked && matchesCongrShape",
+          "replace": "matchesCongrShape"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .cast target ts => matchesCastRhs ts 0 target got",
+          "replace": "| .cast _ _ => true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if e == target then",
+          "replace": "if e.isFVar then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .eq x y eq => lhs == x && rhs == y && major == eq",
+          "replace": "| .eq _ _ _ => true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .cast target ts => matchesCastRhs ts 0 target got",
+          "replace": "| .cast target ts => matchesCastInner ts 0 target got"
+        }
+      ]
+    },
+    "packages/core/test/verifier/axiom-closure-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "      if members.contains dep then continue\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .thmInfo v => return (c, [], [v.type, v.value])",
+          "replace": "| .thmInfo v => return (c, [], [v.type])"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .defnInfo v => return (c, [], [v.type, v.value])",
+          "replace": "| .defnInfo v => return (c, [], [v.type])"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "    | some (.axiomInfo _) => NameSet.empty.insert c\n",
+          "replace": "    | some (.axiomInfo _) => {}\n"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "for ctor in v.ctors do types := (← find ctor).type :: types",
+          "replace": "for ctor in v.ctors do discard <| find ctor"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(root :: members).foldl (fun d n => d.insert n axs) m.done",
+          "replace": "(root :: members).foldl (fun d n => d.insert n #[]) m.done"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .opaqueInfo v => return (c, [], [v.type, v.value])",
+          "replace": "| .opaqueInfo v => return (c, [], [v.type])"
+        }
+      ]
+    },
+    "packages/cli/test/dogfood-receipt-mbt.test.ts": {
+      "covers": ["packages/cli/scripts/dogfood-receipt.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "receipt === undefined || receipts.length !== 1",
+          "replace": "receipt === undefined"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "receipt.moduleName !== moduleName",
+          "replace": "false"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "open.length > 0",
+          "replace": "false"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "bad.length > 0",
+          "replace": "false"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "!C.receiptDischargesAll(receipt)",
+          "replace": "false"
         }
       ]
     }

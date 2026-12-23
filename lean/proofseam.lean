@@ -4,13 +4,16 @@ import proofseam.cligate
 import proofseam.compare
 import proofseam.controlmatrix
 import proofseam.ir
+import proofseam.kcheck.arena
 import proofseam.kcheck.conformance
 import proofseam.kcheck.defeq
 import proofseam.kcheck.inductive
 import proofseam.kcheck.level
 import proofseam.kcheck.policy
+import proofseam.kcheck.session
 import proofseam.kcheck.subst
 import proofseam.kcheck.whnf
+import proofseam.kcheck.whnfconformance
 import proofseam.merkle
 import proofseam.quorum
 import proofseam.quorumkcheck

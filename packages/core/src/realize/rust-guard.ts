@@ -25,7 +25,12 @@ import * as R from "effect/Result";
 import * as S from "effect/String";
 
 import { lst, sanitizedEnv, sortedUnique } from "./proc.ts";
-import { extractFunctionNamesAst, maskRustSource } from "./rust-syntax.ts";
+import {
+  extractFunctionNamesAst,
+  inspectCrateRootAttrsAst,
+  maskRustSource,
+  type RustCrateRootAttrs,
+} from "./rust-syntax.ts";
 
 export { sanitizedEnv };
 export const RUST_LEAN_TOOLCHAIN = "leanprover/lean4:v4.36.0";
@@ -136,22 +141,44 @@ const BAD_BODY =
   /(?:^|[^\w])(?:unsafe|mod|extern|macro_rules|use)\b|(?:r#|(?<![\w#])(?!(?:if|while|match|return|break|yield|in|for|loop)\b))[A-Za-z_][A-Za-z0-9_]*\s*!\s*[[({]/u;
 const NON_ASCII = /[^\t\n\r\x20-\x7E]/u;
 
+export type RustCrateScopeReport = RustCrateRootAttrs;
+
+export const inspectRustCrateScope = (code: string): RustCrateScopeReport =>
+  NON_ASCII.test(code)
+    ? Object.freeze({
+        parseOk: false,
+        hasNoStd: false,
+        hasForbidUnsafeCode: false,
+        headerAttributes: Object.freeze([]),
+      })
+    : inspectCrateRootAttrsAst(code);
+
+export const validateRustCrateScope = (i: {
+  readonly code: string;
+  readonly requireNoStd?: boolean | undefined;
+  readonly requireForbidUnsafeCode?: boolean | undefined;
+}): string | undefined => {
+  const scope = inspectRustCrateScope(i.code);
+  if (!scope.parseOk) return "Malformed Rust crate root";
+  if ((i.requireNoStd ?? true) && !scope.hasNoStd)
+    return "Rust source must declare #![no_std]";
+  if ((i.requireForbidUnsafeCode ?? true) && !scope.hasForbidUnsafeCode)
+    return "Rust source must declare #![forbid(unsafe_code)]";
+  return undefined;
+};
+
 export const validateRustSource = (code: string): string | undefined => {
   if (NON_ASCII.test(code))
     return "Forbidden non-ASCII or control character in Rust source";
   if (/\/\/|\/\*/u.test(code)) return "Forbidden Rust comment";
+  const scopeErr = validateRustCrateScope({ code });
+  if (scopeErr !== undefined) return scopeErr;
   const st =
     maskRustSource({ src: code, allowErrors: true, keepQuotes: true }) ?? code;
-  const lead = S.replace(/^(?:[ \t]*\r?\n)*/u, "")(st);
-  if (!/^#!\[no_std\][ \t]*(?:\r?\n|$)/u.test(lead))
-    return "Rust source must declare #![no_std]";
-  const a1 = S.replace(/^#!\[no_std\][ \t]*\r?\n(?:[ \t]*\r?\n)*/u, "")(lead);
-  if (!/^#!\[forbid\(unsafe_code\)\][ \t]*(?:\r?\n|$)/u.test(a1))
-    return "Rust source must declare #![forbid(unsafe_code)]";
   const body = S.replace(
-    /^#!\[forbid\(unsafe_code\)\][ \t]*(?:\r?\n|$)/u,
+    /^(?:\s*#!\[(?:no_std|forbid\(unsafe_code\))\][ \t]*(?:\r?\n|$))+/u,
     ""
-  )(a1);
+  )(st);
   const attr = firstBadRustAttr(st, (a) => BAD_ATTR.test(a));
   if (attr === "") return "Malformed Rust attribute";
   if (attr !== undefined)

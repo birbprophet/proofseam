@@ -519,7 +519,4 @@ def vectors (seed : Nat) : List String :=
       [policyRow p [name, "Quot.sound"], policyRow p [name, name ++ "x"],
        policyRow .standard ["propext", name], policyRow (.custom [name, name]) [name]]
 
-def emit (seed : Nat) : IO Unit :=
-  (vectors seed).forM IO.println
-
 end Proofseam.KCheck.Conformance

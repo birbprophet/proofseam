@@ -23,6 +23,42 @@ mod rules;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const GOLDEN_VECTORS: &str = include_str!("conformance.jsonl");
+const DEFAULT_SEEDS: u32 = 8;
+const MAX_SEED_COUNT: u32 = 1024;
+
+fn seed_count(default: u32) -> Result<u32> {
+    assert!(default > 0 && default <= MAX_SEED_COUNT);
+    match std::env::var("PROOFSEAM_KCHECK_SEEDS") {
+        Ok(raw) => {
+            let parsed = raw
+                .trim()
+                .parse::<u32>()
+                .map_err(|err| format!("invalid PROOFSEAM_KCHECK_SEEDS={raw:?}: {err}"))?;
+            if parsed == 0 || parsed > MAX_SEED_COUNT {
+                return Err(format!(
+                    "PROOFSEAM_KCHECK_SEEDS must be in 1..={MAX_SEED_COUNT}, got {parsed}"
+                )
+                .into());
+            }
+            Ok(parsed)
+        }
+        Err(std::env::VarError::NotPresent) => Ok(default),
+        Err(err) => Err(format!("unreadable PROOFSEAM_KCHECK_SEEDS: {err}").into()),
+    }
+}
+
+const fn derive_seed(base: u32, idx: u32) -> u32 {
+    if idx == 0 {
+        return base;
+    }
+    let mut mixed = base.wrapping_add(idx.wrapping_mul(0x9e37_79b9));
+    mixed ^= mixed >> 16;
+    mixed = mixed.wrapping_mul(0x85eb_ca6b);
+    mixed ^= mixed >> 13;
+    mixed = mixed.wrapping_mul(0xc2b2_ae35);
+    mixed ^= mixed >> 16;
+    if mixed == 0 { base | 1 } else { mixed }
+}
 
 fn live_oracle() -> Result<Option<String>> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
@@ -43,7 +79,7 @@ fn live_oracle() -> Result<Option<String>> {
         .stdout(Stdio::piped())
         .spawn()?;
     child.stdin.take().ok_or("missing Lean stdin")?.write_all(
-        b"import proofseam.kcheck.conformance\n#eval Proofseam.KCheck.Conformance.emit 61\n",
+        b"import proofseam.kcheck.conformance\n#eval (Proofseam.KCheck.Conformance.vectors 61).forM IO.println\n",
     )?;
     let output = child.wait_with_output()?;
     let rows = String::from_utf8(output.stdout)?;
@@ -542,18 +578,33 @@ impl Tokens<'_> {
     }
 }
 
+fn parse_row(row: &str) -> Result<(&str, bool, &str)> {
+    let fields = row
+        .strip_prefix("[\"")
+        .and_then(|s| s.strip_suffix("\"]"))
+        .ok_or(row)?;
+    let (domain, rest) = fields.split_once("\",").ok_or(row)?;
+    let (verdict, input) = rest.split_once(",\"").ok_or(row)?;
+    for (label, field) in [("domain", domain), ("verdict", verdict), ("input", input)] {
+        if field.is_empty() || field.contains('"') || field.contains('\\') {
+            return Err(format!("invalid {label} field in row: {row}").into());
+        }
+    }
+    let expected = match verdict {
+        "true" => true,
+        "false" => false,
+        other => return Err(format!("invalid verdict {other:?} in row: {row}").into()),
+    };
+    Ok((domain, expected, input))
+}
+
 fn check_vectors(rows: &str, k: &mut Kernel) -> Result<()> {
+    assert!(!rows.is_empty(), "empty conformance fixture");
     let mut counts = BTreeMap::<&str, (usize, usize)>::new();
     let mut seen = BTreeSet::new();
     for row in rows.lines() {
-        let fields = row
-            .strip_prefix("[\"")
-            .and_then(|s| s.strip_suffix("\"]"))
-            .ok_or(row)?;
-        let (domain, rest) = fields.split_once("\",").ok_or(row)?;
-        let (verdict, input) = rest.split_once(",\"").ok_or(row)?;
+        let (domain, expected, input) = parse_row(row)?;
         assert!(seen.insert((domain, input)), "duplicate input: {row}");
-        let expected = verdict.parse::<bool>()?;
         let mut tokens = Tokens(input.split_ascii_whitespace());
         let actual = tokens
             .verdict(domain, k)
@@ -579,10 +630,14 @@ fn check_vectors(rows: &str, k: &mut Kernel) -> Result<()> {
 }
 
 #[test]
-fn lean_conformance() -> Result<()> {
+fn lean_conformance_vectors() -> Result<()> {
     let mut k = Kernel::default();
     k.add_nat()?;
-    check_vectors(GOLDEN_VECTORS, &mut k)?;
+    check_vectors(GOLDEN_VECTORS, &mut k)
+}
+
+#[test]
+fn lean_conformance_oracle_sync() -> Result<()> {
     if let Some(live) = live_oracle()? {
         assert_eq!(
             live, GOLDEN_VECTORS,
@@ -779,6 +834,9 @@ impl Generator {
         let broad = middle.with_allowed(&y);
         assert!(base.allows_subset_of(&middle) && middle.allows_subset_of(&broad));
         assert!(base.allows_subset_of(&broad) && !broad.allows_subset_of(&middle));
+        assert!(!middle.allows_subset_of(&base));
+        assert!(!AxiomPolicy::standard().allows_subset_of(&AxiomPolicy::strict()));
+        assert!(!AxiomPolicy::standard().allows_subset_of(&AxiomPolicy::custom(["propext"])));
         assert!(broad.is_allowed(&x) && broad.is_allowed(&y));
         for name in ["propext", "Quot.sound", "Classical.choice", "Local"] {
             assert_eq!(base.is_allowed(name), broad.is_allowed(name));
@@ -788,73 +846,100 @@ impl Generator {
 
 #[test]
 fn seeded_invariants() -> Result<()> {
-    let mut generator = Generator(0x614b_4348);
+    let seeds = seed_count(DEFAULT_SEEDS)?;
+    let mut executed_seeds = 0_u32;
     let mut k = Kernel::default();
     k.add_nat()?;
-    for _ in 0..1024 {
-        generator.scaling(&mut k)?;
-        generator.division();
-        generator.equivalence()?;
-        generator.round_trip()?;
-        generator.monotonicity();
+    for seed_idx in 0..seeds {
+        let mut generator = Generator(derive_seed(0x614b_4348, seed_idx));
+        for _ in 0..160 {
+            generator.scaling(&mut k)?;
+            generator.division();
+            generator.equivalence()?;
+            generator.round_trip()?;
+            generator.monotonicity();
+        }
+        executed_seeds = executed_seeds.saturating_add(1);
     }
+    assert!(executed_seeds > 0 && executed_seeds == seeds);
     Ok(())
 }
 
 #[test]
-fn big_number_costs_are_exact_or_out_of_steps() {
-    let mut generator = Generator(0x636f_7374);
-    let mut size = || {
-        let wide = u64::from(generator.next()) << 32 | u64::from(generator.next());
-        wide >> (generator.next() & 63)
-    };
-    let mut refused = 0;
-    for round in 0..4096 {
-        let (dividend, divisor) = match round {
-            0 => (20_000, 10_000),
-            _ => (size(), size()),
+fn big_number_costs_are_exact_or_out_of_steps() -> Result<()> {
+    let seeds = seed_count(DEFAULT_SEEDS)?;
+    let mut executed_seeds = 0_u32;
+    let mut refused = 0_usize;
+    for seed_idx in 0..seeds {
+        let mut generator = Generator(derive_seed(0x636f_7374, seed_idx));
+        let mut size = || {
+            let wide = u64::from(generator.next()) << 32 | u64::from(generator.next());
+            wide >> (generator.next() & 63)
         };
-        let (lhs, rhs) = (u128::from(dividend), u128::from(divisor));
-        let long = match rhs {
-            _ if lhs < rhs => lhs,
-            0 | 1 => 8 * lhs,
-            _ => (64 * (lhs - rhs + 1)).saturating_mul(rhs + 8),
-        };
-        for (op, exact) in [
-            (NatOp::Add, lhs + rhs),
-            (NatOp::Sub, lhs + rhs),
-            (NatOp::Beq, lhs + rhs),
-            (NatOp::Ble, lhs + rhs),
-            (NatOp::Mul, lhs * rhs),
-            (NatOp::Div, long),
-            (NatOp::Mod, long),
-        ] {
-            let cost = op.cost(dividend, divisor);
-            assert_eq!(cost, u64::try_from(exact).ok(), "{op:?} {lhs} {rhs}");
-            refused += usize::from(cost.is_none());
+        for round in 0..512 {
+            let (dividend, divisor) = match (seed_idx, round) {
+                (0, 0) => (20_000, 10_000),
+                _ => (size(), size()),
+            };
+            let (lhs, rhs) = (u128::from(dividend), u128::from(divisor));
+            let long = match rhs {
+                _ if lhs < rhs => lhs,
+                0 | 1 => lhs.saturating_mul(8),
+                _ => lhs
+                    .saturating_sub(rhs)
+                    .saturating_add(1)
+                    .saturating_mul(64)
+                    .saturating_mul(rhs.saturating_add(8)),
+            };
+            for (op, exact) in [
+                (NatOp::Add, lhs.saturating_add(rhs)),
+                (NatOp::Sub, lhs.saturating_add(rhs)),
+                (NatOp::Beq, lhs.saturating_add(rhs)),
+                (NatOp::Ble, lhs.saturating_add(rhs)),
+                (NatOp::Mul, lhs.saturating_mul(rhs)),
+                (NatOp::Div, long),
+                (NatOp::Mod, long),
+            ] {
+                let cost = op.cost(dividend, divisor);
+                assert_eq!(cost, u64::try_from(exact).ok(), "{op:?} {lhs} {rhs}");
+                refused = refused.saturating_add(usize::from(cost.is_none()));
+            }
+            if seed_idx == 0 && round == 0 {
+                assert_eq!(NatOp::Div.cost(dividend, divisor), Some(6_405_760_512));
+            }
         }
-        if round == 0 {
-            assert_eq!(NatOp::Div.cost(dividend, divisor), Some(6_405_760_512));
-        }
+        executed_seeds = executed_seeds.saturating_add(1);
     }
+    assert!(executed_seeds > 0 && executed_seeds == seeds);
     assert!(refused > 0);
+    Ok(())
 }
 
 #[test]
 fn big_number_steps_follow_the_work_done() -> Result<()> {
-    let mut generator = Generator(0x6e61_7473);
-    let mut size = || usize::try_from(256 + (generator.next() & 127));
-    for _ in 0..8 {
+    let seeds = seed_count(DEFAULT_SEEDS)?;
+    let mut executed_seeds = 0_u32;
+    for seed_idx in 0..seeds {
+        let mut generator = Generator(derive_seed(0x6e61_7473, seed_idx));
+        let mut size = || usize::try_from(256_u32.saturating_add(generator.next() & 127));
         let (extra, limbs) = (size()?, size()?);
+        let total_limbs = extra.saturating_add(limbs);
         let (big, small) = (
-            Nat::from_limbs(vec![5; extra + limbs]),
+            Nat::from_limbs(vec![5; total_limbs]),
             Nat::from_limbs(vec![3; limbs]),
         );
-        let within = |limbs: usize| limbs - 1..2 * limbs;
-        let linear = within(extra + 2 * limbs);
-        let product = (extra + limbs) * limbs;
+        let within = |limbs: usize| limbs.saturating_sub(1)..limbs.saturating_mul(2);
+        let linear = within(extra.saturating_add(limbs.saturating_mul(2)));
+        let product = total_limbs.saturating_mul(limbs);
         let (quotient, remainder) = big.div_rem(&small);
-        let long = 64 * (extra + 1) * limbs..128 * (extra + 1) * (limbs + 8);
+        let long = extra
+            .saturating_add(1)
+            .saturating_mul(64)
+            .saturating_mul(limbs)
+            ..extra
+                .saturating_add(1)
+                .saturating_mul(128)
+                .saturating_mul(limbs.saturating_add(8));
         for (name, lhs, rhs, expected, budget) in [
             (
                 "Nat.add",
@@ -870,7 +955,13 @@ fn big_number_steps_follow_the_work_done() -> Result<()> {
                 Some(big.sub(&small)),
                 linear.clone(),
             ),
-            ("Nat.beq", &big, &big, None, within(2 * (extra + limbs))),
+            (
+                "Nat.beq",
+                &big,
+                &big,
+                None,
+                within(total_limbs.saturating_mul(2)),
+            ),
             ("Nat.ble", &small, &big, None, linear),
             ("Nat.div", &small, &big, Some(Nat::ZERO), within(limbs)),
             ("Nat.mod", &small, &big, Some(small.clone()), within(limbs)),
@@ -879,7 +970,7 @@ fn big_number_steps_follow_the_work_done() -> Result<()> {
                 &big,
                 &small,
                 Some(big.mul(&small)),
-                product..2 * product,
+                product..product.saturating_mul(2),
             ),
             ("Nat.div", &big, &small, Some(quotient), long.clone()),
             ("Nat.mod", &big, &small, Some(remainder), long),
@@ -914,6 +1005,8 @@ fn big_number_steps_follow_the_work_done() -> Result<()> {
                 "{name} {extra} {limbs}"
             );
         }
+        executed_seeds = executed_seeds.saturating_add(1);
     }
+    assert!(executed_seeds > 0 && executed_seeds == seeds);
     Ok(())
 }

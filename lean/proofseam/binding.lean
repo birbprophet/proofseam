@@ -33,7 +33,6 @@ inductive RustTy where
   | tuple (elems : List RustTy)
   | option (inner : RustTy)
   | result (ok err : RustTy)
-deriving Repr
 
 inductive PreOp where
   | lt | le | gt | ge | eq | ne
@@ -57,7 +56,6 @@ structure FnSig where
   returnType : RustTy
   preconditions : List Precondition := []
   pointerWidth : PtrWidth := .w32
-deriving Repr
 
 def frame (s rest : String) : String :=
   String.ofList (s.length.repr.toList ++ '_' :: (s.toList ++ rest.toList))
@@ -114,8 +112,10 @@ def encodeScalar : RustScalar → String
   | .i128 => "i128" | .isize => "isize" | .bool => "bool"
 
 theorem encodeScalar_injective : Function.Injective encodeScalar := by
-  intro a b
-  cases a <;> cases b <;> decide
+  intro a b h
+  let decode (t : String) := ([.u8, .u16, .u32, .u64, .u128, .usize, .i8, .i16, .i32, .i64, .i128, .isize, .bool] : List RustScalar).find? fun x => decide (encodeScalar x = t)
+  have inv : ∀ s, decode (encodeScalar s) = some s := by intro s; cases s <;> rfl
+  exact Option.some.inj ((inv a).symm.trans ((congrArg decode h).trans (inv b)))
 
 def encodeTy : RustTy → String
   | .scalar s => frame "s" (encodeScalar s)
@@ -154,14 +154,15 @@ def aeneasScalar : RustScalar → String
   | .i128 => "I128" | .isize => "Isize" | .bool => "Bool"
 
 theorem aeneasScalar_injective : Function.Injective aeneasScalar := by
-  intro a b
-  cases a <;> cases b <;> decide
+  intro a b h
+  let decode (t : String) := ([.u8, .u16, .u32, .u64, .u128, .usize, .i8, .i16, .i32, .i64, .i128, .isize, .bool] : List RustScalar).find? fun x => decide (aeneasScalar x = t)
+  have inv : ∀ s, decode (aeneasScalar s) = some s := by intro s; cases s <;> rfl
+  exact Option.some.inj ((inv a).symm.trans ((congrArg decode h).trans (inv b)))
 
 inductive LeanTy where
   | const (name : String)
   | product (factors : List LeanTy)
   | app (fn arg : LeanTy)
-deriving Repr
 
 def aeneasTy : RustTy → LeanTy
   | .scalar s => .const (aeneasScalar s)
@@ -197,8 +198,10 @@ def encodePreOp : PreOp → String
   | .lt => "<" | .le => "≤" | .gt => ">" | .ge => "≥" | .eq => "=" | .ne => "≠"
 
 theorem encodePreOp_injective : Function.Injective encodePreOp := by
-  intro a b
-  cases a <;> cases b <;> decide
+  intro a b h
+  let decode (t : String) := ([.lt, .le, .gt, .ge, .eq, .ne] : List PreOp).find? fun x => decide (encodePreOp x = t)
+  have inv : ∀ s, decode (encodePreOp s) = some s := by intro s; cases s <;> rfl
+  exact Option.some.inj ((inv a).symm.trans ((congrArg decode h).trans (inv b)))
 
 def encodePreRhs : PreRhs → String
   | .param name => frame "var" name

@@ -87,96 +87,85 @@ def stripMData : Expr → Expr
 theorem liftLooseBVars_zero (e : Expr) (c : Nat) :
     liftLooseBVars c 0 e = e := by
   induction e generalizing c with
-  | bvar idx =>
-    simp only [liftLooseBVars, Nat.add_zero, ite_self]
+  | bvar idx => exact ite_self _
   | fvar _ => rfl
   | sort _ => rfl
-  | app fn arg ihf iha => simp only [liftLooseBVars, ihf, iha]
-  | lam ty body iht ihb => simp only [liftLooseBVars, iht, ihb]
-  | forallE ty body iht ihb => simp only [liftLooseBVars, iht, ihb]
-  | letE ty val body iht ihv ihb => simp only [liftLooseBVars, iht, ihv, ihb]
-  | mdata inner ih => simp only [liftLooseBVars, ih]
+  | app fn arg ihf iha => show app _ _ = _; rw [ihf c, iha c]
+  | lam ty body iht ihb => show lam _ _ = _; rw [iht c, ihb (c + 1)]
+  | forallE ty body iht ihb => show forallE _ _ = _; rw [iht c, ihb (c + 1)]
+  | letE ty val body iht ihv ihb => show letE _ _ _ = _; rw [iht c, ihv c, ihb (c + 1)]
+  | mdata inner ih => exact congrArg mdata (ih c)
 
 theorem liftLooseBVars_closed (e : Expr) (c a : Nat) (h : hasLooseBVarGe c e = false) :
     liftLooseBVars c a e = e := by
   induction e generalizing c with
-  | bvar idx =>
-    simp only [hasLooseBVarGe, decide_eq_false_iff_not] at h
-    simp only [liftLooseBVars, h, ↓reduceIte]
+  | bvar idx => exact ite_eq_right (of_decide_eq_false h)
   | fvar _ => rfl
   | sort _ => rfl
   | app fn arg ihf iha =>
-    simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at h
-    simp only [liftLooseBVars, ihf c h.1, iha c h.2]
+    have h := Bool.or_eq_false_iff.mp h
+    show app _ _ = _; rw [ihf c h.1, iha c h.2]
   | lam ty body iht ihb =>
-    simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at h
-    simp only [liftLooseBVars, iht c h.1, ihb (c + 1) h.2]
+    have h := Bool.or_eq_false_iff.mp h
+    show lam _ _ = _; rw [iht c h.1, ihb (c + 1) h.2]
   | forallE ty body iht ihb =>
-    simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at h
-    simp only [liftLooseBVars, iht c h.1, ihb (c + 1) h.2]
+    have h := Bool.or_eq_false_iff.mp h
+    show forallE _ _ = _; rw [iht c h.1, ihb (c + 1) h.2]
   | letE ty val body iht ihv ihb =>
-    simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at h
-    simp only [liftLooseBVars, iht c h.1.1, ihv c h.1.2, ihb (c + 1) h.2]
-  | mdata inner ih =>
-    simp only [hasLooseBVarGe] at h
-    simp only [liftLooseBVars, ih c h]
+    have h := Bool.or_eq_false_iff.mp h
+    have h' := Bool.or_eq_false_iff.mp h.1
+    show letE _ _ _ = _; rw [iht c h'.1, ihv c h'.2, ihb (c + 1) h.2]
+  | mdata inner ih => exact congrArg mdata (ih c h)
 
 theorem instantiateAt_closed (e val : Expr) (offset : Nat)
     (h : hasLooseBVarGe offset e = false) :
     instantiateAt offset val e = e := by
   induction e generalizing offset with
-  | bvar idx =>
-    simp only [hasLooseBVarGe, decide_eq_false_iff_not] at h
-    have hlt : idx < offset := Nat.lt_of_not_le h
-    simp only [instantiateAt, hlt, ↓reduceIte]
+  | bvar idx => exact ite_eq_left (Nat.lt_of_not_le (of_decide_eq_false h))
   | fvar _ => rfl
   | sort _ => rfl
   | app fn arg ihf iha =>
-    simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at h
-    simp only [instantiateAt, ihf offset h.1, iha offset h.2]
+    have h := Bool.or_eq_false_iff.mp h
+    show app _ _ = _; rw [ihf offset h.1, iha offset h.2]
   | lam ty body iht ihb =>
-    simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at h
-    simp only [instantiateAt, iht offset h.1, ihb (offset + 1) h.2]
+    have h := Bool.or_eq_false_iff.mp h
+    show lam _ _ = _; rw [iht offset h.1, ihb (offset + 1) h.2]
   | forallE ty body iht ihb =>
-    simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at h
-    simp only [instantiateAt, iht offset h.1, ihb (offset + 1) h.2]
+    have h := Bool.or_eq_false_iff.mp h
+    show forallE _ _ = _; rw [iht offset h.1, ihb (offset + 1) h.2]
   | letE ty valE body iht ihv ihb =>
-    simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at h
-    simp only [instantiateAt, iht offset h.1.1, ihv offset h.1.2, ihb (offset + 1) h.2]
-  | mdata inner ih =>
-    simp only [hasLooseBVarGe] at h
-    simp only [instantiateAt, ih offset h]
+    have h := Bool.or_eq_false_iff.mp h
+    have h' := Bool.or_eq_false_iff.mp h.1
+    show letE _ _ _ = _; rw [iht offset h'.1, ihv offset h'.2, ihb (offset + 1) h.2]
+  | mdata inner ih => exact congrArg mdata (ih offset h)
 
 theorem abstractAt_no_fvar_closed (e : Expr) (offset fv : Nat)
     (hf : hasFVar e = false) (hb : hasLooseBVarGe offset e = false) :
     abstractAt offset fv e = e := by
   induction e generalizing offset with
-  | bvar idx =>
-    simp only [hasLooseBVarGe, decide_eq_false_iff_not] at hb
-    simp only [abstractAt, hb, ↓reduceIte]
+  | bvar idx => exact ite_eq_right (of_decide_eq_false hb)
   | fvar _ =>
     exact Bool.noConfusion hf
   | sort _ => rfl
   | app fn arg ihf iha =>
-    simp only [hasFVar, Bool.or_eq_false_iff] at hf
-    simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at hb
-    simp only [abstractAt, ihf offset hf.1 hb.1, iha offset hf.2 hb.2]
+    have hf := Bool.or_eq_false_iff.mp hf
+    have hb := Bool.or_eq_false_iff.mp hb
+    show app _ _ = _; rw [ihf offset hf.1 hb.1, iha offset hf.2 hb.2]
   | lam ty body iht ihb =>
-    simp only [hasFVar, Bool.or_eq_false_iff] at hf
-    simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at hb
-    simp only [abstractAt, iht offset hf.1 hb.1, ihb (offset + 1) hf.2 hb.2]
+    have hf := Bool.or_eq_false_iff.mp hf
+    have hb := Bool.or_eq_false_iff.mp hb
+    show lam _ _ = _; rw [iht offset hf.1 hb.1, ihb (offset + 1) hf.2 hb.2]
   | forallE ty body iht ihb =>
-    simp only [hasFVar, Bool.or_eq_false_iff] at hf
-    simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at hb
-    simp only [abstractAt, iht offset hf.1 hb.1, ihb (offset + 1) hf.2 hb.2]
+    have hf := Bool.or_eq_false_iff.mp hf
+    have hb := Bool.or_eq_false_iff.mp hb
+    show forallE _ _ = _; rw [iht offset hf.1 hb.1, ihb (offset + 1) hf.2 hb.2]
   | letE ty val body iht ihv ihb =>
-    simp only [hasFVar, Bool.or_eq_false_iff] at hf
-    simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at hb
-    simp only [abstractAt, iht offset hf.1.1 hb.1.1, ihv offset hf.1.2 hb.1.2, ihb (offset + 1) hf.2 hb.2]
-  | mdata inner ih =>
-    simp only [hasFVar] at hf
-    simp only [hasLooseBVarGe] at hb
-    simp only [abstractAt, ih offset hf hb]
+    have hf := Bool.or_eq_false_iff.mp hf
+    have hb := Bool.or_eq_false_iff.mp hb
+    have hf' := Bool.or_eq_false_iff.mp hf.1
+    have hb' := Bool.or_eq_false_iff.mp hb.1
+    show letE _ _ _ = _; rw [iht offset hf'.1 hb'.1, ihv offset hf'.2 hb'.2, ihb (offset + 1) hf.2 hb.2]
+  | mdata inner ih => exact congrArg mdata (ih offset hf hb)
 
 theorem instantiateAt_abstractAt (e : Expr) (offset fv : Nat) :
     instantiateAt offset (.fvar fv) (abstractAt offset fv e) = e := by
@@ -195,21 +184,16 @@ theorem instantiateAt_abstractAt (e : Expr) (offset fv : Nat) :
       simp only [abstractAt, ↓reduceIte, instantiateAt, Nat.lt_irrefl, liftLooseBVars]
     · simp only [abstractAt, heq, ↓reduceIte, instantiateAt]
   | sort _ => rfl
-  | app fn arg ihf iha =>
-    simp only [abstractAt, instantiateAt, ihf offset, iha offset]
-  | lam ty body iht ihb =>
-    simp only [abstractAt, instantiateAt, iht offset, ihb (offset + 1)]
-  | forallE ty body iht ihb =>
-    simp only [abstractAt, instantiateAt, iht offset, ihb (offset + 1)]
+  | app fn arg ihf iha => show app _ _ = _; rw [ihf offset, iha offset]
+  | lam ty body iht ihb => show lam _ _ = _; rw [iht offset, ihb (offset + 1)]
+  | forallE ty body iht ihb => show forallE _ _ = _; rw [iht offset, ihb (offset + 1)]
   | letE ty val body iht ihv ihb =>
-    simp only [abstractAt, instantiateAt, iht offset, ihv offset, ihb (offset + 1)]
-  | mdata inner ih =>
-    simp only [abstractAt, instantiateAt, ih offset]
+    show letE _ _ _ = _; rw [iht offset, ihv offset, ihb (offset + 1)]
+  | mdata inner ih => exact congrArg mdata (ih offset)
 
 theorem stripMData_idempotent (e : Expr) : stripMData (stripMData e) = stripMData e := by
   induction e with
   | mdata inner ih =>
-    simp only [stripMData]
     exact ih
   | _ => rfl
 

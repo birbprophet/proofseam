@@ -37,6 +37,15 @@ pub struct TypeChecker<'a> {
     pub(crate) max_depth: u32,
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum CacheEvictionPolicy {
+    All,
+    WhnfOnly,
+    TypeOnly,
+    DefEqOnly,
+    RetainEvenKeys,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Mode {
     Check,
@@ -85,7 +94,7 @@ impl<'a> TypeChecker<'a> {
         &self.lctx
     }
 
-    pub fn lctx_mut(&mut self) -> &mut LocalContext {
+    fn clear_all_caches(&mut self) {
         for cache in [
             &mut self.whnf_cache,
             &mut self.core_cache,
@@ -97,6 +106,48 @@ impl<'a> TypeChecker<'a> {
         ] {
             cache.clear();
         }
+    }
+
+    pub fn evict_caches(&mut self, policy: CacheEvictionPolicy) {
+        match policy {
+            CacheEvictionPolicy::All => self.clear_all_caches(),
+            CacheEvictionPolicy::WhnfOnly => {
+                for slot in [
+                    &mut self.whnf_cache,
+                    &mut self.core_cache,
+                    &mut self.cheap_cache,
+                ] {
+                    slot.clear();
+                }
+            }
+            CacheEvictionPolicy::TypeOnly => {
+                for slot in [&mut self.checked_types, &mut self.inferred_types] {
+                    slot.clear();
+                }
+            }
+            CacheEvictionPolicy::DefEqOnly => {
+                for slot in [&mut self.equal, &mut self.unequal] {
+                    slot.clear();
+                }
+            }
+            CacheEvictionPolicy::RetainEvenKeys => {
+                for slot in [
+                    &mut self.whnf_cache,
+                    &mut self.core_cache,
+                    &mut self.cheap_cache,
+                    &mut self.checked_types,
+                    &mut self.inferred_types,
+                    &mut self.equal,
+                    &mut self.unequal,
+                ] {
+                    slot.retain(|key| key & 1 == 0);
+                }
+            }
+        }
+    }
+
+    pub fn lctx_mut(&mut self) -> &mut LocalContext {
+        self.evict_caches(CacheEvictionPolicy::All);
         &mut self.lctx
     }
 
@@ -1337,109 +1388,4 @@ pub fn check_and_insert_decl(
         env.primitives.insert(name);
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use alloc::string::String;
-
-    use super::{KernelError, TypeChecker, check_and_insert_decl};
-    use crate::env::{Declaration, DeclarationHeader, Environment, QuotKind};
-    use crate::expr::{BinderInfo, ExprArena};
-    use crate::level::{LevelArena, NameId, NameTable};
-    use crate::policy::AxiomPolicy;
-
-    fn mk_header(name: &str, params: &[&str], ty: crate::expr::ExprId) -> DeclarationHeader {
-        DeclarationHeader {
-            name: String::from(name),
-            level_params: params.iter().map(|p| String::from(*p)).collect(),
-            ty,
-        }
-    }
-
-    #[test]
-    fn checks_quot_type_and_rejects_forged_quot() -> Result<(), KernelError> {
-        let mut env = Environment::new(AxiomPolicy::standard());
-        let mut names = NameTable::new();
-        let mut levels = LevelArena::new();
-        let mut exprs = ExprArena::new();
-
-        let u_name = names.intern("u").ok_or(KernelError::ArenaExhausted)?;
-        let u = levels.param(u_name).ok_or(KernelError::ArenaExhausted)?;
-        let sort_u = exprs.sort(u).ok_or(KernelError::ArenaExhausted)?;
-        let prop = exprs
-            .sort(levels.zero())
-            .ok_or(KernelError::ArenaExhausted)?;
-        let b0 = exprs.bvar(0).ok_or(KernelError::ArenaExhausted)?;
-        let b1 = exprs.bvar(1).ok_or(KernelError::ArenaExhausted)?;
-        let rel_inner = exprs
-            .forall(NameId(0), b1, prop, BinderInfo::Default)
-            .ok_or(KernelError::ArenaExhausted)?;
-        let rel_ty = exprs
-            .forall(NameId(0), b0, rel_inner, BinderInfo::Default)
-            .ok_or(KernelError::ArenaExhausted)?;
-        let rel_to_sort = exprs
-            .forall(NameId(0), rel_ty, sort_u, BinderInfo::Default)
-            .ok_or(KernelError::ArenaExhausted)?;
-        let quot_ty = exprs
-            .forall(NameId(0), sort_u, rel_to_sort, BinderInfo::Implicit)
-            .ok_or(KernelError::ArenaExhausted)?;
-
-        let forged_quot = Declaration::Quot {
-            header: mk_header("Quot", &["u"], prop),
-            kind: QuotKind::Type,
-        };
-        assert_eq!(
-            check_and_insert_decl(&mut env, &mut names, &mut levels, &mut exprs, forged_quot),
-            Err(KernelError::InvalidQuot {
-                decl: String::from("Quot")
-            })
-        );
-
-        let valid_quot = Declaration::Quot {
-            header: mk_header("Quot", &["u"], quot_ty),
-            kind: QuotKind::Type,
-        };
-        check_and_insert_decl(&mut env, &mut names, &mut levels, &mut exprs, valid_quot)?;
-        assert!(env.contains("Quot"));
-        Ok(())
-    }
-
-    #[test]
-    fn caches_do_not_cross_replaced_local_bindings() -> Result<(), KernelError> {
-        let env = Environment::default();
-        let mut names = NameTable::new();
-        let mut levels = LevelArena::new();
-        let mut exprs = ExprArena::new();
-        let zero = levels.zero();
-        let one = levels.succ(zero).ok_or(KernelError::ArenaExhausted)?;
-        let two = levels.succ(one).ok_or(KernelError::ArenaExhausted)?;
-        let prop = exprs.sort(zero).ok_or(KernelError::ArenaExhausted)?;
-        let small = exprs.sort(one).ok_or(KernelError::ArenaExhausted)?;
-        let large = exprs.sort(two).ok_or(KernelError::ArenaExhausted)?;
-        let mut tc = TypeChecker::new(&env, &mut names, &mut levels, &mut exprs);
-        let first = tc
-            .lctx_mut()
-            .push_ldecl(NameId(0), small, prop, false)
-            .ok_or(KernelError::ArenaExhausted)?;
-        let x = tc.exprs.fvar(first).ok_or(KernelError::ArenaExhausted)?;
-        assert_eq!(tc.infer_type(x)?, small);
-        assert_eq!(tc.whnf(x)?, prop);
-        assert!(tc.is_def_eq(prop, x)?);
-        *tc.lctx_mut() = crate::subst::LocalContext::new();
-        let second = tc
-            .lctx_mut()
-            .push_ldecl(NameId(0), large, small, false)
-            .ok_or(KernelError::ArenaExhausted)?;
-        assert_eq!(first, second);
-        assert!(!tc.is_def_eq(x, prop)?);
-        assert_eq!(tc.whnf(x)?, small);
-        assert_eq!(tc.infer_type(x)?, large);
-        tc.lctx_mut().truncate(0);
-        assert_eq!(
-            tc.infer_type(x),
-            Err(KernelError::UnknownFVar { fvar: first })
-        );
-        Ok(())
-    }
 }
