@@ -502,10 +502,12 @@ theorem finalUnequalKey_symm (a b : Nat) : finalUnequalKey a b = finalUnequalKey
 theorem specUnequalKey_symm (a b : Nat) : specUnequalKey a b = specUnequalKey b a := by unfold specUnequalKey; rw [Nat.min_comm, Nat.max_comm]
 theorem finalUnequalKey_eq_iff (a b c d : Nat) (ha : a < idBound) (hb : b < idBound) (hc : c < idBound) (hd : d < idBound) :
     finalUnequalKey a b = finalUnequalKey c d ↔ (a = c ∧ b = d) ∨ (a = d ∧ b = c) := by
-  simp only [finalUnequalKey, pairKey, idBound] at ha hb hc hd ⊢; constructor <;> intro h <;> omega
+  refine ⟨fun h => ?_, fun h => h.elim (fun h => h.1 ▸ h.2 ▸ rfl) (fun h => h.1 ▸ h.2 ▸ finalUnequalKey_symm a b)⟩
+  have hk := pairKey_injective _ _ _ _ (Nat.max_lt.mpr ⟨ha, hb⟩) (Nat.max_lt.mpr ⟨hc, hd⟩) h; omega
 theorem specUnequalKey_eq_iff (a b c d : Nat) (ha : a < idBound) (hb : b < idBound) (hc : c < idBound) (hd : d < idBound) :
     specUnequalKey a b = specUnequalKey c d ↔ (a = c ∧ b = d) ∨ (a = d ∧ b = c) := by
-  simp only [specUnequalKey, pairKey, idBound] at ha hb hc hd ⊢; constructor <;> intro h <;> omega
+  refine ⟨fun h => ?_, fun h => h.elim (fun h => h.1 ▸ h.2 ▸ rfl) (fun h => h.1 ▸ h.2 ▸ specUnequalKey_symm a b)⟩
+  have hk := pairKey_injective _ _ _ _ (Nat.lt_of_le_of_lt (Nat.le_trans (Nat.min_le_left a b) (Nat.le_max_left a b)) (Nat.max_lt.mpr ⟨ha, hb⟩)) (Nat.lt_of_le_of_lt (Nat.le_trans (Nat.min_le_left c d) (Nat.le_max_left c d)) (Nat.max_lt.mpr ⟨hc, hd⟩)) h; omega
 theorem final_spec_key_disjoint (a b c d : Nat) (ha : a < idBound) (hb : b < idBound) (hc : c < idBound) (hd : d < idBound) (hne : a ≠ b) :
     (finalUnequalKey a b == specUnequalKey c d) = false := by
   rw [beq_eq_false_iff_ne]; simp only [finalUnequalKey, specUnequalKey, pairKey, idBound] at ha hb hc hd ⊢; omega

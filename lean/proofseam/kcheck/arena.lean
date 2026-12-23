@@ -1644,7 +1644,7 @@ theorem decodeRow_encodeCase_natDec (digits : List Nat) :
   unfold encodeCase decodeRow decodeRowChars
   rw [JsonCodec.decodeBoolRowChars_jsonBoolRow "nat_dec" _ _ (JsonCodec.isCleanToken_natList digits)]
   have hd := JsonCodec.parseNatList_append digits []; rw [List.append_nil] at hd
-  show (match JsonCodec.parseNatList ((natListTokens digits).map String.toList) with | some (ds, []) => some (DecodedRow.natDec _ ds) | _ => none) = _; rw [hd]
+  rw [show ("nat_dec").toList = ['n', 'a', 't', '_', 'd', 'e', 'c'] from rfl, JsonCodec.some_bind]; dsimp only; rw [hd]; rfl
 
 theorem decodeRow_encodeCase_arena (ec sc : Nat) (ops : List ArenaOp) :
     decodeRow (encodeCase (.arena ec sc ops)) =
