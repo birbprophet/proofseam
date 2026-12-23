@@ -76,7 +76,7 @@ impl Core {
             {
                 hit(Event::TelescopeBinder);
                 let arg = self.args.pop().ok_or(Fail::Invalid)?;
-                scope = self.heap.bind(&scope, arg)?;
+                self.heap.extend(&mut scope, arg)?;
                 body = inner;
             }
             ty = self.eval(body, &scope)?;

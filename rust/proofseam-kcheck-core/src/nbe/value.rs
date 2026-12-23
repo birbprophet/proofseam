@@ -348,6 +348,22 @@ impl Heap {
         })
     }
 
+    #[inline]
+    pub(super) fn extend(&mut self, scope: &mut Scope, value: Val) -> Result<(), Code> {
+        if scope.top != self.vars.len() && scope.count != 0 {
+            *scope = self.bind(scope, value)?;
+            return Ok(());
+        }
+        self.vars.push(value);
+        scope.top = self.vars.len();
+        scope.count = scope.count.wrapping_add(1);
+        scope.context = UNKNOWN;
+        if scope.count == u32::MAX {
+            return Err(Fail::Nodes.into());
+        }
+        Ok(())
+    }
+
     pub(super) fn deepen(&mut self, scope: &Scope, value: Val) -> Result<Scope, Code> {
         let inner = self.bind(scope, value)?;
         let context = self.link(scope.context, value)?;

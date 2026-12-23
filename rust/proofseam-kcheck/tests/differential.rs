@@ -830,3 +830,74 @@ fn sums_with_equal_constant_parts_agree() -> Result<()> {
     })?;
     Ok(())
 }
+
+fn nested(shape: usize, depth: usize) -> String {
+    let mut lines = Lines {
+        text: format!("{META}\n{{\"il\":1,\"succ\":0}}\n"),
+        next: 0,
+    };
+    let mut names = 0_usize;
+    let mut axiom = |lines: &mut Lines, name: &str, ty: usize| {
+        names = names.saturating_add(1);
+        let _ = writeln!(
+            lines.text,
+            "{{\"in\":{names},\"str\":{{\"pre\":0,\"str\":\"{name}\"}}}}\n{{\"axiom\":{{\"isUnsafe\":false,\"levelParams\":[],\"name\":{names},\"type\":{ty}}}}}"
+        );
+        lines.constant(names, "")
+    };
+    let sort = lines.push("\"sort\":1");
+    let a = axiom(&mut lines, "A", sort);
+    let point = axiom(&mut lines, "l", a);
+    let map = lines.bind("forallE", a, a);
+    let f = axiom(&mut lines, "R", map);
+    let higher = lines.bind("forallE", map, a);
+    let g = axiom(&mut lines, "T", higher);
+    let var = lines.push("\"bvar\":0");
+    let identity = lines.bind("lam", a, var);
+    let mut term = match shape {
+        0 => a,
+        1 => var,
+        _ => point,
+    };
+    for _ in 0..depth {
+        term = match shape {
+            0 => lines.bind("forallE", term, a),
+            1 | 2 => lines.apply(f, &[term]),
+            3 => {
+                let inner = lines.bind("lam", a, term);
+                lines.apply(g, &[inner])
+            }
+            4 => lines.apply(identity, &[term]),
+            _ => {
+                let bound = lines.push(&format!(
+                    "\"letE\":{{\"body\":{var},\"name\":0,\"nondep\":false,\"type\":{a},\"value\":{term}}}"
+                ));
+                lines.apply(f, &[bound])
+            }
+        };
+    }
+    let (ty, value) = match shape {
+        0 => (sort, term),
+        1 => (map, lines.bind("lam", a, term)),
+        _ => (a, term),
+    };
+    let _ = writeln!(
+        lines.text,
+        "{{\"in\":5,\"str\":{{\"pre\":0,\"str\":\"deep\"}}}}\n{{\"def\":{{\"all\":[5],\"hints\":\"abbrev\",\"levelParams\":[],\"name\":5,\"safety\":\"safe\",\"type\":{ty},\"value\":{value}}}}}"
+    );
+    lines.text
+}
+
+#[test]
+fn deep_nesting_ends_in_a_limit_and_never_in_a_crash() -> Result<()> {
+    for shape in 0..6 {
+        let (shallow, deep) = (nested(shape, 20), nested(shape, 30_000));
+        for mask in [ALL, 0] {
+            let found = (masked(&shallow, mask)?, masked(&deep, mask)?);
+            if found != (Verdict::Accept, Verdict::Limit) {
+                return Err(format!("shape {shape}, caches {mask:#x}: {found:?}"));
+            }
+        }
+    }
+    Ok(())
+}

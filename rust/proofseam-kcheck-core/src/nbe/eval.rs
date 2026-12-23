@@ -3,7 +3,7 @@ use super::recall::Key;
 use super::state::Core;
 use super::table::{index, pair, split};
 use super::tally::{Event, hit};
-use super::term::{Node, TermId};
+use super::term::{Node, Term, TermId};
 use super::value::{Cell, Scope, Shape, Val};
 use crate::level::{LevelId, NameId};
 
@@ -124,7 +124,11 @@ impl Core {
 
     #[inline]
     pub(super) fn leaf(&self, term: TermId, scope: &Scope) -> Val {
-        let info = self.heap.terms.get(term);
+        self.leaf_of(self.heap.terms.get(term), term, scope)
+    }
+
+    #[inline]
+    pub(super) fn leaf_of(&self, info: &Term, term: TermId, scope: &Scope) -> Val {
         if let Node::BVar(idx) = info.node {
             return self.heap.peek(scope, idx);
         }
@@ -138,18 +142,20 @@ impl Core {
         self.enter()?;
         let base = self.spine.len();
         let (mut head, mut last) = (f, x);
-        while let Node::App(f, x) = self.node(head)
-            && !self.heap.terms.get(head).closed()
+        let mut info = self.heap.terms.get(head);
+        while let Node::App(f, x) = info.node
+            && !info.closed()
         {
             self.spine.push(last);
             last = x;
             head = f;
+            info = self.heap.terms.get(head);
         }
-        let mut value = self.leaf(head, scope);
+        let mut redex = matches!(info.node, Node::BVar(_));
+        let mut value = self.leaf_of(info, head, scope);
         if value == Val::NONE {
             value = self.eval_branch(head, scope)?;
         }
-        let mut redex = matches!(self.node(head), Node::BVar(_));
         loop {
             let mut arg = self.leaf(last, scope);
             if arg == Val::NONE {
@@ -195,7 +201,7 @@ impl Core {
                 && let Node::Lam(_, inner) = self.node(body)
             {
                 let arg = self.args.pop().ok_or(Fail::Invalid)?;
-                scope = self.heap.bind(&scope, arg)?;
+                self.heap.extend(&mut scope, arg)?;
                 body = inner;
             }
             head = self.eval(body, &scope)?;

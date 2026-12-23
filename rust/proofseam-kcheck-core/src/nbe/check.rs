@@ -202,10 +202,11 @@ impl Core {
                 hit(Event::TelescopeBinder);
                 let arg = self.spine.pop().ok_or(Fail::Invalid)?;
                 let used = want || self.heap.terms.get(inner).uses(0);
-                let found = if matches!(self.node(arg), Node::Lam(..)) {
+                let node = self.node(arg);
+                let found = if matches!(node, Node::Lam(..)) {
                     let expected = self.eval(domain, &frame)?;
                     self.check_goal(arg, scope, expected, used)?
-                } else if let Some((value, ty)) = self.variable(arg, scope) {
+                } else if let Some((value, ty)) = self.variable(node, scope) {
                     self.expect(ty, domain, &frame)?;
                     value
                 } else {
@@ -216,7 +217,7 @@ impl Core {
                 if want {
                     value = self.heap.app(value, found)?;
                 }
-                frame = self.heap.bind(&frame, found)?;
+                self.heap.extend(&mut frame, found)?;
                 body = inner;
             }
             let known = if want && self.spine.len() == base {
@@ -237,8 +238,8 @@ impl Core {
     }
 
     #[inline]
-    fn variable(&self, term: TermId, scope: &Scope) -> Option<(Val, Val)> {
-        let Node::BVar(idx) = self.node(term) else {
+    fn variable(&self, node: Node, scope: &Scope) -> Option<(Val, Val)> {
+        let Node::BVar(idx) = node else {
             return None;
         };
         let value = self.heap.peek(scope, idx);
@@ -364,11 +365,12 @@ impl Core {
     fn fits(&mut self, term: TermId, scope: &Scope, actual: Val, fuel: &mut u32) -> Res<bool> {
         let (mut term, mut actual) = (term, actual);
         loop {
-            let known = self.leaf(term, scope);
+            let info = self.heap.terms.get(term);
+            let known = self.leaf_of(info, term, scope);
             if known != Val::NONE {
                 return Ok(known == actual);
             }
-            let node = self.node(term);
+            let node = info.node;
             let Some(left) = fuel.checked_sub(1) else {
                 return Ok(false);
             };

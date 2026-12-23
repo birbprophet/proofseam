@@ -224,12 +224,12 @@ impl Core {
                 }
                 Node::Lam(_, body) if self.args.len() > base => {
                     let arg = self.args.pop().ok_or(Fail::Invalid)?;
-                    scope = self.heap.bind(&scope, arg)?;
+                    self.heap.extend(&mut scope, arg)?;
                     term = body;
                 }
                 Node::Let(_, value, body) => {
                     let value = self.eval(value, &scope)?;
-                    scope = self.heap.bind(&scope, value)?;
+                    self.heap.extend(&mut scope, value)?;
                     term = body;
                 }
                 _ => return self.eval(term, &scope).map(Next::Head),
@@ -454,13 +454,13 @@ impl Core {
             let mut scope = Scope::rooted(root);
             for at in 0..prefix {
                 let value = self.arg(base, end, at).ok_or(Fail::Invalid)?;
-                scope = self.heap.bind(&scope, value)?;
+                self.heap.extend(&mut scope, value)?;
             }
             for at in 0..fields {
                 let value = self
                     .arg(end, end.saturating_add(fields), at)
                     .ok_or(Fail::Invalid)?;
-                scope = self.heap.bind(&scope, value)?;
+                self.heap.extend(&mut scope, value)?;
             }
             let from = self.args.len();
             for at in (start..start.saturating_add(calls)).rev() {
