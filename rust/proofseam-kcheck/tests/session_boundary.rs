@@ -1,4 +1,6 @@
-use std::collections::BTreeSet;
+mod mirror;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::io::{ErrorKind, Write};
 use std::path::Path;
@@ -114,15 +116,26 @@ fn parse_row(line: &str) -> Result<SessionRow<'_>> {
 
 #[derive(Default)]
 struct State {
+    accepted: Vec<Declaration>,
     names: NameTable,
     levels: LevelArena,
     exprs: ExprArena,
     env: Environment,
 }
 
+const fn is_limit(verdict: &mirror::Verdict) -> bool {
+    matches!(
+        verdict,
+        Err(KernelError::StepLimitExceeded
+            | KernelError::DepthLimitExceeded
+            | KernelError::ArenaExhausted)
+    )
+}
+
 impl State {
     fn with_limits(limits: Limits) -> Self {
         Self {
+            accepted: Vec::new(),
             names: NameTable::new(),
             levels: LevelArena::new(),
             exprs: ExprArena::new(),
@@ -178,13 +191,38 @@ impl State {
     }
 
     fn check_insert(&mut self, decl: Declaration) -> std::result::Result<(), KernelError> {
-        check_and_insert_decl(
+        let source = mirror::Source {
+            names: &self.names,
+            levels: &self.levels,
+            exprs: &self.exprs,
+            locals: &BTreeMap::new(),
+        };
+        let mirrored = mirror::admit(
+            &source,
+            &self.accepted,
+            &decl,
+            &AxiomPolicy::standard(),
+            Limits::DEFAULT,
+        )?;
+        let result = check_and_insert_decl(
             &mut self.env,
             &mut self.names,
             &mut self.levels,
             &mut self.exprs,
-            decl,
-        )
+            decl.clone(),
+        );
+        if !is_limit(&result) {
+            assert_eq!(
+                result.is_ok(),
+                mirrored.is_ok(),
+                "{}: {result:?} against {mirrored:?}",
+                decl.name()
+            );
+        }
+        if result.is_ok() {
+            self.accepted.push(decl);
+        }
+        result
     }
 
     fn decl_names(&self) -> BTreeSet<String> {
