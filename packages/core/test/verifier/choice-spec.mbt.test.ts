@@ -1,12 +1,16 @@
+import * as path from "node:path";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
+import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as VG from "@proofseam/core/verifier/vacuity-gate";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
+import { mintAntiTheaterReceipt } from "../../src/verifier/anti-theater-mint.ts";
 import {
   accepted,
   audit,
@@ -124,6 +128,21 @@ it.live(
             assert.strictEqual(gated.failure.code, "definition-choice");
             assert.include(gated.failure.message, "emitter target");
           }
+          const minted = yield* Effect.result(
+            mintAntiTheaterReceipt({
+              projectDir: dir,
+              moduleName: "Main",
+              specHash: C.Sha256Digest.make(report.receipt.specHash),
+              target: "pick",
+              theorem: "bump_eq",
+              entry: "bump",
+              seed: 1,
+              artifactPath: path.join(dir, "Main.lean"),
+            })
+          );
+          assert.isTrue(Result.isFailure(minted));
+          if (Result.isFailure(minted))
+            assert.include(minted.failure.message, "emitter target");
         }).pipe(Effect.provide(NodeServices.layer)),
     }),
   TIMEOUT

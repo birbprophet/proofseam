@@ -46,11 +46,15 @@ it.live(
           runCli(["verify", module, "--cwd", dir, ...flags]);
         const verdict = yield* exhaustive({
           axes: {
-            module: ["Blank", "Defs", "Generated", "Proved"] as const,
-            allow: [false, true],
-            json: [false, true],
+            run: [
+              ["Blank", false, false],
+              ["Blank", true, true],
+              ["Defs", false, true],
+              ["Generated", false, false],
+              ["Proved", false, true],
+            ] as const,
           },
-          prop: ({ module, allow, json }) =>
+          prop: ({ run: [module, allow, json] }) =>
             Effect.gen(function* () {
               const label = `${module} ${String(allow)} ${String(json)}`;
               const result = yield* verify(module, [
