@@ -5,151 +5,51 @@ namespace Proofseam.KCheck.Session
 
 open Proofseam.KCheck
 
-def levelParams : Level → List Nat
-  | .zero => []
-  | .param id => [id]
-  | .succ inner => levelParams inner
-  | .max lhs rhs => levelParams lhs ++ levelParams rhs
-  | .imax lhs rhs => levelParams lhs ++ levelParams rhs
+def levelParams : Level → List Nat | .zero => [] | .param id => [id] | .succ inner => levelParams inner | .max l r => levelParams l ++ levelParams r | .imax l r => levelParams l ++ levelParams r
+def lookupLevel (pairs : List (Nat × Level)) (id : Nat) : Level := match pairs with | [] => .param id | (k, v) :: rest => if k == id then v else lookupLevel rest id
+def levelSubst (pairs : List (Nat × Level)) : Level → Level | .zero => .zero | .param id => lookupLevel pairs id | .succ inner => .succ (levelSubst pairs inner) | .max l r => .max (levelSubst pairs l) (levelSubst pairs r) | .imax l r => .imax (levelSubst pairs l) (levelSubst pairs r)
 
-def lookupLevel (pairs : List (Nat × Level)) (id : Nat) : Level :=
-  match pairs with
-  | [] => .param id
-  | (k, v) :: rest => if k == id then v else lookupLevel rest id
-
-def levelSubst (pairs : List (Nat × Level)) : Level → Level
-  | .zero => .zero
-  | .param id => lookupLevel pairs id
-  | .succ inner => .succ (levelSubst pairs inner)
-  | .max lhs rhs => .max (levelSubst pairs lhs) (levelSubst pairs rhs)
-  | .imax lhs rhs => .imax (levelSubst pairs lhs) (levelSubst pairs rhs)
-
-inductive SExpr where
-  | bvar (idx : Nat)
-  | sort (lvl : Level)
-  | const (name : Nat) (levels : List Level)
-  | app (fn arg : SExpr)
-  | lam (dom body : SExpr)
-  | forallE (dom body : SExpr)
-deriving DecidableEq, Repr
+inductive SExpr where | bvar (idx : Nat) | sort (lvl : Level) | const (name : Nat) (levels : List Level) | app (fn arg : SExpr) | lam (dom body : SExpr) | forallE (dom body : SExpr) deriving DecidableEq, Repr
 
 namespace SExpr
+def usedLevels : SExpr → List Nat | .bvar _ => [] | .sort lvl => levelParams lvl | .const _ lvls => lvls.flatMap levelParams | .app f a => usedLevels f ++ usedLevels a | .lam d b => usedLevels d ++ usedLevels b | .forallE d b => usedLevels d ++ usedLevels b
+def usedConsts : SExpr → List Nat | .bvar _ => [] | .sort _ => [] | .const name _ => [name] | .app f a => usedConsts f ++ usedConsts a | .lam d b => usedConsts d ++ usedConsts b | .forallE d b => usedConsts d ++ usedConsts b
+def hasLooseBVarGe (cutoff : Nat) : SExpr → Bool | .bvar idx => decide (cutoff ≤ idx) | .sort _ => false | .const _ _ => false | .app f a => hasLooseBVarGe cutoff f || hasLooseBVarGe cutoff a | .lam d b => hasLooseBVarGe cutoff d || hasLooseBVarGe (cutoff + 1) b | .forallE d b => hasLooseBVarGe cutoff d || hasLooseBVarGe (cutoff + 1) b
+def isClosed (e : SExpr) : Bool := !e.hasLooseBVarGe 0
+def liftBVars (cutoff amount : Nat) : SExpr → SExpr | .bvar idx => if cutoff ≤ idx then .bvar (idx + amount) else .bvar idx | .sort lvl => .sort lvl | .const name lvls => .const name lvls | .app f a => .app (liftBVars cutoff amount f) (liftBVars cutoff amount a) | .lam d b => .lam (liftBVars cutoff amount d) (liftBVars (cutoff + 1) amount b) | .forallE d b => .forallE (liftBVars cutoff amount d) (liftBVars (cutoff + 1) amount b)
+def instAt (offset : Nat) (val : SExpr) : SExpr → SExpr | .bvar idx => if idx < offset then .bvar idx else if idx = offset then liftBVars 0 offset val else .bvar (idx - 1) | .sort lvl => .sort lvl | .const name lvls => .const name lvls | .app f a => .app (instAt offset val f) (instAt offset val a) | .lam d b => .lam (instAt offset val d) (instAt (offset + 1) val b) | .forallE d b => .forallE (instAt offset val d) (instAt (offset + 1) val b)
+def substLevels (pairs : List (Nat × Level)) : SExpr → SExpr | .bvar idx => .bvar idx | .sort lvl => .sort (levelSubst pairs lvl) | .const name lvls => .const name (lvls.map (levelSubst pairs)) | .app f a => .app (substLevels pairs f) (substLevels pairs a) | .lam d b => .lam (substLevels pairs d) (substLevels pairs b) | .forallE d b => .forallE (substLevels pairs d) (substLevels pairs b)
 
-def usedLevels : SExpr → List Nat
-  | .bvar _ => []
-  | .sort lvl => levelParams lvl
-  | .const _ lvls => lvls.flatMap levelParams
-  | .app fn arg => usedLevels fn ++ usedLevels arg
-  | .lam dom body => usedLevels dom ++ usedLevels body
-  | .forallE dom body => usedLevels dom ++ usedLevels body
-
-def usedConsts : SExpr → List Nat
-  | .bvar _ => []
-  | .sort _ => []
-  | .const name _ => [name]
-  | .app fn arg => usedConsts fn ++ usedConsts arg
-  | .lam dom body => usedConsts dom ++ usedConsts body
-  | .forallE dom body => usedConsts dom ++ usedConsts body
-
-def hasLooseBVarGe (cutoff : Nat) : SExpr → Bool
-  | .bvar idx => decide (cutoff ≤ idx)
-  | .sort _ => false
-  | .const _ _ => false
-  | .app fn arg => hasLooseBVarGe cutoff fn || hasLooseBVarGe cutoff arg
-  | .lam dom body => hasLooseBVarGe cutoff dom || hasLooseBVarGe (cutoff + 1) body
-  | .forallE dom body => hasLooseBVarGe cutoff dom || hasLooseBVarGe (cutoff + 1) body
-
-def isClosed (e : SExpr) : Bool :=
-  !e.hasLooseBVarGe 0
-
-def liftBVars (cutoff amount : Nat) : SExpr → SExpr
-  | .bvar idx => if cutoff ≤ idx then .bvar (idx + amount) else .bvar idx
-  | .sort lvl => .sort lvl
-  | .const name lvls => .const name lvls
-  | .app fn arg => .app (liftBVars cutoff amount fn) (liftBVars cutoff amount arg)
-  | .lam dom body => .lam (liftBVars cutoff amount dom) (liftBVars (cutoff + 1) amount body)
-  | .forallE dom body =>
-    .forallE (liftBVars cutoff amount dom) (liftBVars (cutoff + 1) amount body)
-
-def instAt (offset : Nat) (val : SExpr) : SExpr → SExpr
-  | .bvar idx =>
-    if idx < offset then .bvar idx
-    else if idx = offset then liftBVars 0 offset val
-    else .bvar (idx - 1)
-  | .sort lvl => .sort lvl
-  | .const name lvls => .const name lvls
-  | .app fn arg => .app (instAt offset val fn) (instAt offset val arg)
-  | .lam dom body => .lam (instAt offset val dom) (instAt (offset + 1) val body)
-  | .forallE dom body => .forallE (instAt offset val dom) (instAt (offset + 1) val body)
-
-def substLevels (pairs : List (Nat × Level)) : SExpr → SExpr
-  | .bvar idx => .bvar idx
-  | .sort lvl => .sort (levelSubst pairs lvl)
-  | .const name lvls => .const name (lvls.map (levelSubst pairs))
-  | .app fn arg => .app (substLevels pairs fn) (substLevels pairs arg)
-  | .lam dom body => .lam (substLevels pairs dom) (substLevels pairs body)
-  | .forallE dom body => .forallE (substLevels pairs dom) (substLevels pairs body)
-
-theorem instAt_closed (e val : SExpr) (offset : Nat) (h : hasLooseBVarGe offset e = false) :
-    instAt offset val e = e := by
+theorem instAt_closed (e val : SExpr) (offset : Nat) (h : hasLooseBVarGe offset e = false) : instAt offset val e = e := by
   induction e generalizing offset with
-  | bvar idx =>
-    simp only [hasLooseBVarGe, decide_eq_false_iff_not] at h
-    simp only [instAt, Nat.lt_of_not_le h, ↓reduceIte]
-  | sort _ => rfl
-  | const _ _ => rfl
-  | app fn arg ihf iha =>
-    simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at h; simp only [instAt, ihf offset h.1, iha offset h.2]
-  | lam dom body ihd ihb =>
-    simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at h; simp only [instAt, ihd offset h.1, ihb (offset + 1) h.2]
-  | forallE dom body ihd ihb =>
-    simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at h; simp only [instAt, ihd offset h.1, ihb (offset + 1) h.2]
+  | bvar idx => simp only [hasLooseBVarGe, decide_eq_false_iff_not] at h; simp only [instAt, Nat.lt_of_not_le h, ↓reduceIte]
+  | sort _ => rfl | const _ _ => rfl
+  | app fn arg ihf iha => simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at h; simp only [instAt, ihf offset h.1, iha offset h.2]
+  | lam dom body ihd ihb => simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at h; simp only [instAt, ihd offset h.1, ihb (offset + 1) h.2]
+  | forallE dom body ihd ihb => simp only [hasLooseBVarGe, Bool.or_eq_false_iff] at h; simp only [instAt, ihd offset h.1, ihb (offset + 1) h.2]
 
-theorem mem_usedConsts_liftBVars (e : SExpr) (cutoff amount c : Nat)
-    (h : c ∈ (liftBVars cutoff amount e).usedConsts) : c ∈ e.usedConsts := by
+theorem mem_usedConsts_liftBVars (e : SExpr) (cutoff amount c : Nat) (h : c ∈ (liftBVars cutoff amount e).usedConsts) : c ∈ e.usedConsts := by
   induction e generalizing cutoff with
   | bvar idx => simp only [liftBVars] at h; split at h <;> simp [usedConsts] at h
-  | sort _ => simp [liftBVars, usedConsts] at h
-  | const _ _ => exact h
-  | app fn arg ihf iha =>
-    simp only [liftBVars, usedConsts, List.mem_append] at h ⊢
-    exact h.elim (fun hl => Or.inl (ihf cutoff hl)) (fun hr => Or.inr (iha cutoff hr))
-  | lam dom body ihd ihb =>
-    simp only [liftBVars, usedConsts, List.mem_append] at h ⊢
-    exact h.elim (fun hl => Or.inl (ihd cutoff hl)) (fun hr => Or.inr (ihb (cutoff + 1) hr))
-  | forallE dom body ihd ihb =>
-    simp only [liftBVars, usedConsts, List.mem_append] at h ⊢
-    exact h.elim (fun hl => Or.inl (ihd cutoff hl)) (fun hr => Or.inr (ihb (cutoff + 1) hr))
+  | sort _ => simp [liftBVars, usedConsts] at h | const _ _ => exact h
+  | app fn arg ihf iha => simp only [liftBVars, usedConsts, List.mem_append] at h ⊢; exact h.elim (fun hl => Or.inl (ihf cutoff hl)) (fun hr => Or.inr (iha cutoff hr))
+  | lam dom body ihd ihb => simp only [liftBVars, usedConsts, List.mem_append] at h ⊢; exact h.elim (fun hl => Or.inl (ihd cutoff hl)) (fun hr => Or.inr (ihb (cutoff + 1) hr))
+  | forallE dom body ihd ihb => simp only [liftBVars, usedConsts, List.mem_append] at h ⊢; exact h.elim (fun hl => Or.inl (ihd cutoff hl)) (fun hr => Or.inr (ihb (cutoff + 1) hr))
 
-theorem mem_usedConsts_instAt (e val : SExpr) (offset c : Nat)
-    (h : c ∈ (instAt offset val e).usedConsts) : c ∈ e.usedConsts ∨ c ∈ val.usedConsts := by
+theorem mem_usedConsts_instAt (e val : SExpr) (offset c : Nat) (h : c ∈ (instAt offset val e).usedConsts) : c ∈ e.usedConsts ∨ c ∈ val.usedConsts := by
   induction e generalizing offset with
-  | bvar idx =>
-    simp only [instAt] at h; split at h
-    · simp [usedConsts] at h
-    · split at h
-      · exact Or.inr (mem_usedConsts_liftBVars val 0 offset c h)
-      · simp [usedConsts] at h
-  | sort _ => simp [instAt, usedConsts] at h
-  | const _ _ => exact Or.inl h
-  | app fn arg ihf iha =>
-    simp only [instAt, usedConsts, List.mem_append] at h ⊢
-    exact h.elim (fun hl => (ihf offset hl).elim (Or.inl ∘ Or.inl) Or.inr) (fun hr => (iha offset hr).elim (Or.inl ∘ Or.inr) Or.inr)
-  | lam dom body ihd ihb =>
-    simp only [instAt, usedConsts, List.mem_append] at h ⊢
-    exact h.elim (fun hl => (ihd offset hl).elim (Or.inl ∘ Or.inl) Or.inr) (fun hr => (ihb (offset + 1) hr).elim (Or.inl ∘ Or.inr) Or.inr)
-  | forallE dom body ihd ihb =>
-    simp only [instAt, usedConsts, List.mem_append] at h ⊢
-    exact h.elim (fun hl => (ihd offset hl).elim (Or.inl ∘ Or.inl) Or.inr) (fun hr => (ihb (offset + 1) hr).elim (Or.inl ∘ Or.inr) Or.inr)
+  | bvar idx => simp only [instAt] at h; split at h; simp [usedConsts] at h; split at h; exact Or.inr (mem_usedConsts_liftBVars val 0 offset c h); simp [usedConsts] at h
+  | sort _ => simp [instAt, usedConsts] at h | const _ _ => exact Or.inl h
+  | app fn arg ihf iha => simp only [instAt, usedConsts, List.mem_append] at h ⊢; exact h.elim (fun hl => (ihf offset hl).elim (Or.inl ∘ Or.inl) Or.inr) (fun hr => (iha offset hr).elim (Or.inl ∘ Or.inr) Or.inr)
+  | lam dom body ihd ihb => simp only [instAt, usedConsts, List.mem_append] at h ⊢; exact h.elim (fun hl => (ihd offset hl).elim (Or.inl ∘ Or.inl) Or.inr) (fun hr => (ihb (offset + 1) hr).elim (Or.inl ∘ Or.inr) Or.inr)
+  | forallE dom body ihd ihb => simp only [instAt, usedConsts, List.mem_append] at h ⊢; exact h.elim (fun hl => (ihd offset hl).elim (Or.inl ∘ Or.inl) Or.inr) (fun hr => (ihb (offset + 1) hr).elim (Or.inl ∘ Or.inr) Or.inr)
 
-theorem usedConsts_substLevels (e : SExpr) (pairs : List (Nat × Level)) :
-    (substLevels pairs e).usedConsts = e.usedConsts := by
+theorem usedConsts_substLevels (e : SExpr) (pairs : List (Nat × Level)) : (substLevels pairs e).usedConsts = e.usedConsts := by
   induction e with
   | bvar _ => rfl | sort _ => rfl | const _ _ => rfl
   | app _ _ ihf iha => simp only [substLevels, usedConsts, ihf, iha]
   | lam _ _ ihd ihb => simp only [substLevels, usedConsts, ihd, ihb]
   | forallE _ _ ihd ihb => simp only [substLevels, usedConsts, ihd, ihb]
-
 end SExpr
 
 structure Decl where
@@ -1202,19 +1102,14 @@ structure CacheInfo where
   usedConsts : List Nat
 deriving DecidableEq, Repr
 
-def exprInfo (e : SExpr) : CacheInfo :=
-  { usedLevels := e.usedLevels, usedConsts := e.usedConsts }
+def exprInfo (e : SExpr) : CacheInfo := { usedLevels := e.usedLevels, usedConsts := e.usedConsts }
 
 def scopeVisibleGuard (scope : DeclScope) (info : CacheInfo) : Bool :=
-  info.usedLevels.all (fun u => scope.levelParams.contains u) &&
-  info.usedConsts.all (fun c => containsConst scope.env c)
+  info.usedLevels.all (fun u => scope.levelParams.contains u) && info.usedConsts.all (fun c => containsConst scope.env c)
 
 theorem scope_visibility_guard_iff (scope : DeclScope) (info : CacheInfo) :
-    scopeVisibleGuard scope info = true ↔
-      (∀ u ∈ info.usedLevels, u ∈ scope.levelParams) ∧
-      (∀ c ∈ info.usedConsts, containsConst scope.env c = true) := by
-  simp only [scopeVisibleGuard, Bool.and_eq_true, List.all_eq_true, List.contains_eq_mem,
-    decide_eq_true_eq]
+    scopeVisibleGuard scope info = true ↔ (∀ u ∈ info.usedLevels, u ∈ scope.levelParams) ∧ (∀ c ∈ info.usedConsts, containsConst scope.env c = true) := by
+  simp only [scopeVisibleGuard, Bool.and_eq_true, List.all_eq_true, List.contains_eq_mem, decide_eq_true_eq]
 
 structure TypedCacheEntry where
   expr : SExpr
@@ -1223,67 +1118,40 @@ structure TypedCacheEntry where
 deriving DecidableEq, Repr
 
 def ExprInScope (scope : DeclScope) (e : SExpr) : Prop :=
-  (∀ u ∈ e.usedLevels, u ∈ scope.levelParams) ∧
-  (∀ c ∈ e.usedConsts, containsConst scope.env c = true)
-
+  (∀ u ∈ e.usedLevels, u ∈ scope.levelParams) ∧ (∀ c ∈ e.usedConsts, containsConst scope.env c = true)
 def EntryDerivedIn (originEnv : Env) (F D : Nat) (entry : TypedCacheEntry) : Prop :=
-  entry.info = exprInfo entry.expr ∧
-  (∀ c ∈ entry.expr.usedConsts, containsConst originEnv c = true) ∧
-  inferTypeFuel originEnv F [] D entry.expr = some entry.ty
-
+  entry.info = exprInfo entry.expr ∧ (∀ c ∈ entry.expr.usedConsts, containsConst originEnv c = true) ∧ inferTypeFuel originEnv F [] D entry.expr = some entry.ty
 def ReusableSoundly (scope : DeclScope) (F D : Nat) (entry : TypedCacheEntry) : Prop :=
-  ExprInScope scope entry.expr ∧
-  inferTypeFuel scope.env F [] D entry.expr = some entry.ty
+  ExprInScope scope entry.expr ∧ inferTypeFuel scope.env F [] D entry.expr = some entry.ty
 
-theorem reuse_sound_iff_guarded (originEnv : Env) (scope : DeclScope) (F D : Nat)
-    (entry : TypedCacheEntry)
-    (hcOrig : EnvClosed originEnv)
-    (hcScope : EnvClosed scope.env)
-    (hcon : ConsistentEnvs originEnv scope.env)
+theorem reuse_sound_iff_guarded (originEnv : Env) (scope : DeclScope) (F D : Nat) (entry : TypedCacheEntry)
+    (hcOrig : EnvClosed originEnv) (hcScope : EnvClosed scope.env) (hcon : ConsistentEnvs originEnv scope.env)
     (hderived : EntryDerivedIn originEnv F D entry) :
     ReusableSoundly scope F D entry ↔ scopeVisibleGuard scope entry.info = true := by
-  rcases hderived with ⟨hinfo, horigConsts, hinferOrig⟩
-  rw [hinfo, scope_visibility_guard_iff]
+  rcases hderived with ⟨hinfo, horigConsts, hinferOrig⟩; rw [hinfo, scope_visibility_guard_iff]
   constructor
-  · rintro ⟨⟨hlevels, hconsts⟩, _⟩
-    exact ⟨hlevels, hconsts⟩
-  · rintro ⟨hlevels, hconsts⟩
-    refine ⟨⟨hlevels, hconsts⟩, ?_⟩
-    have heq := inferTypeFuel_congr_envs originEnv scope.env hcOrig hcScope hcon F D [] entry.expr
-      (fun _ h => nomatch h) (fun _ h => nomatch h) horigConsts hconsts
-    rw [← heq]
+  · rintro ⟨⟨hlevels, hconsts⟩, _⟩; exact ⟨hlevels, hconsts⟩
+  · rintro ⟨hlevels, hconsts⟩; refine ⟨⟨hlevels, hconsts⟩, ?_⟩
+    rw [← inferTypeFuel_congr_envs originEnv scope.env hcOrig hcScope hcon F D [] entry.expr (fun _ h => nomatch h) (fun _ h => nomatch h) horigConsts hconsts]
     exact hinferOrig
 
-def noDup : List Nat → Bool
-  | [] => true
-  | x :: xs => !xs.contains x && noDup xs
+def noDup : List Nat → Bool | [] => true | x :: xs => !xs.contains x && noDup xs
 
 def checkDeclFresh (env : Env) (F D S : Nat) (decl : Decl) : Bool × Env :=
-  if containsConst env decl.name || !noDup decl.levelParams then
-    (false, env)
+  if containsConst env decl.name || !noDup decl.levelParams then (false, env)
   else
     let scope : DeclScope := { env := env, levelParams := decl.levelParams }
-    if !decl.ty.isClosed || !scopeVisibleGuard scope (exprInfo decl.ty) then
-      (false, env)
-    else
-      match inferTypeFuel env F [] D decl.ty with
-      | some tyOfTy =>
-        match whnfFuel env F tyOfTy with
+    if !decl.ty.isClosed || !scopeVisibleGuard scope (exprInfo decl.ty) then (false, env)
+    else match inferTypeFuel env F [] D decl.ty with
+      | some tyOfTy => match whnfFuel env F tyOfTy with
         | some (.sort u) =>
-          if decl.isTheorem && !u.isAlwaysZero then
-            (false, env)
-          else
-            match decl.val with
+          if decl.isTheorem && !u.isAlwaysZero then (false, env)
+          else match decl.val with
             | none => (true, decl :: env)
             | some v =>
-              if !v.isClosed || !scopeVisibleGuard scope (exprInfo v) then
-                (false, env)
-              else
-                match inferTypeFuel env F [] D v with
-                | some vTy =>
-                  if isDefEqNoCache env F S vTy decl.ty then
-                    (true, decl :: env)
-                  else (false, env)
+              if !v.isClosed || !scopeVisibleGuard scope (exprInfo v) then (false, env)
+              else match inferTypeFuel env F [] D v with
+                | some vTy => if isDefEqNoCache env F S vTy decl.ty then (true, decl :: env) else (false, env)
                 | none => (false, env)
         | _ => (false, env)
       | none => (false, env)
@@ -1300,33 +1168,14 @@ structure SessionState where
   typeCache : List TypedCacheEntry
   specFailCache : List (SExpr × SExpr)
 deriving DecidableEq, Repr
+def SessionState.empty : SessionState := { env := [], whnfCache := [], typeCache := [], specFailCache := [] }
+inductive EvictPolicy where | all | whnfOnly | typeOnly | specOnly | keepEveryOther deriving DecidableEq, Repr
+def dropEveryOther {α : Type} : List α → List α | [] => [] | [x] => [x] | x :: _ :: rest => x :: dropEveryOther rest
 
-def SessionState.empty : SessionState :=
-  { env := [], whnfCache := [], typeCache := [], specFailCache := [] }
-
-inductive EvictPolicy where
-  | all
-  | whnfOnly
-  | typeOnly
-  | specOnly
-  | keepEveryOther
-deriving DecidableEq, Repr
-
-def dropEveryOther {α : Type} : List α → List α
-  | [] => []
-  | [x] => [x]
-  | x :: _ :: rest => x :: dropEveryOther rest
-
-theorem dropEveryOther_sub {α : Type} (xs : List α) (x : α)
-    (h : x ∈ dropEveryOther xs) : x ∈ xs :=
+theorem dropEveryOther_sub {α : Type} (xs : List α) (x : α) (h : x ∈ dropEveryOther xs) : x ∈ xs :=
   match xs, h with
-  | [], h => nomatch h
-  | [_], h => h
-  | _ :: _ :: rest, h => by
-    simp only [dropEveryOther, List.mem_cons] at h ⊢
-    rcases h with rfl | hr
-    · exact Or.inl rfl
-    · exact Or.inr (Or.inr (dropEveryOther_sub rest x hr))
+  | [], h => nomatch h | [_], h => h
+  | _ :: _ :: rest, h => by simp only [dropEveryOther, List.mem_cons] at h ⊢; rcases h with rfl | hr; exact Or.inl rfl; exact Or.inr (Or.inr (dropEveryOther_sub rest x hr))
 
 def evictSession (s : SessionState) (policy : EvictPolicy) : SessionState :=
   match policy with
@@ -1334,157 +1183,81 @@ def evictSession (s : SessionState) (policy : EvictPolicy) : SessionState :=
   | .whnfOnly => { s with whnfCache := [] }
   | .typeOnly => { s with typeCache := [] }
   | .specOnly => { s with specFailCache := [] }
-  | .keepEveryOther =>
-    { s with
-      whnfCache := dropEveryOther s.whnfCache
-      typeCache := dropEveryOther s.typeCache
-      specFailCache := dropEveryOther s.specFailCache }
+  | .keepEveryOther => { s with whnfCache := dropEveryOther s.whnfCache, typeCache := dropEveryOther s.typeCache, specFailCache := dropEveryOther s.specFailCache }
 
-def lookupTypeGuarded (scope : DeclScope) (tcache : List TypedCacheEntry) (e : SExpr) :
-    Option SExpr :=
-  match tcache with
-  | [] => none
-  | entry :: rest =>
-    if entry.expr == e && scopeVisibleGuard scope entry.info then
-      some entry.ty
-    else
-      lookupTypeGuarded scope rest e
+def lookupTypeGuarded (scope : DeclScope) (tcache : List TypedCacheEntry) (e : SExpr) : Option SExpr :=
+  match tcache with | [] => none | entry :: rest => if entry.expr == e && scopeVisibleGuard scope entry.info then some entry.ty else lookupTypeGuarded scope rest e
 
 def activeWhnfPairs (scope : DeclScope) (wcache : List WhnfCacheEntry) : List (SExpr × SExpr) :=
-  (wcache.filter fun entry => scopeVisibleGuard scope entry.info).map fun entry =>
-    (entry.expr, entry.reduced)
+  (wcache.filter fun entry => scopeVisibleGuard scope entry.info).map fun entry => (entry.expr, entry.reduced)
 
 def checkDeclSession (s : SessionState) (F D S : Nat) (decl : Decl) : Bool × SessionState :=
-  if containsConst s.env decl.name || !noDup decl.levelParams then
-    (false, s)
+  if containsConst s.env decl.name || !noDup decl.levelParams then (false, s)
   else
     let scope : DeclScope := { env := s.env, levelParams := decl.levelParams }
-    if !decl.ty.isClosed || !scopeVisibleGuard scope (exprInfo decl.ty) then
-      (false, s)
+    if !decl.ty.isClosed || !scopeVisibleGuard scope (exprInfo decl.ty) then (false, s)
     else
       let wActive := activeWhnfPairs scope s.whnfCache
-      let tyOfTyOpt :=
-        match lookupTypeGuarded scope s.typeCache decl.ty with
-        | some t => some t
-        | none => inferTypeWithWhnfCache s.env F wActive [] D decl.ty
+      let tyOfTyOpt := match lookupTypeGuarded scope s.typeCache decl.ty with | some t => some t | none => inferTypeWithWhnfCache s.env F wActive [] D decl.ty
       match tyOfTyOpt with
-      | some tyOfTy =>
-        match whnfWithCache s.env F wActive tyOfTy with
+      | some tyOfTy => match whnfWithCache s.env F wActive tyOfTy with
         | some (.sort u) =>
-          if decl.isTheorem && !u.isAlwaysZero then
-            (false, s)
+          if decl.isTheorem && !u.isAlwaysZero then (false, s)
           else
-            let tyEntry : TypedCacheEntry :=
-              { expr := decl.ty, ty := tyOfTy, info := exprInfo decl.ty }
-            let whnfEntry : WhnfCacheEntry :=
-              { expr := tyOfTy, reduced := .sort u, info := exprInfo tyOfTy }
+            let tyEntry : TypedCacheEntry := { expr := decl.ty, ty := tyOfTy, info := exprInfo decl.ty }
+            let whnfEntry : WhnfCacheEntry := { expr := tyOfTy, reduced := .sort u, info := exprInfo tyOfTy }
             match decl.val with
-            | none =>
-              (true,
-                { env := decl :: s.env
-                  whnfCache := whnfEntry :: s.whnfCache
-                  typeCache := tyEntry :: s.typeCache
-                  specFailCache := s.specFailCache })
+            | none => (true, { env := decl :: s.env, whnfCache := whnfEntry :: s.whnfCache, typeCache := tyEntry :: s.typeCache, specFailCache := s.specFailCache })
             | some v =>
-              if !v.isClosed || !scopeVisibleGuard scope (exprInfo v) then
-                (false, s)
+              if !v.isClosed || !scopeVisibleGuard scope (exprInfo v) then (false, s)
               else
-                let vTyOpt :=
-                  match lookupTypeGuarded scope s.typeCache v with
-                  | some t => some t
-                  | none => inferTypeWithWhnfCache s.env F wActive [] D v
+                let vTyOpt := match lookupTypeGuarded scope s.typeCache v with | some t => some t | none => inferTypeWithWhnfCache s.env F wActive [] D v
                 match vTyOpt with
                 | some vTy =>
                   let (eqOk, spec') := isDefEqWithSpecCache s.env F S s.specFailCache vTy decl.ty
                   if eqOk then
-                    let valEntry : TypedCacheEntry :=
-                      { expr := v, ty := vTy, info := exprInfo v }
-                    (true,
-                      { env := decl :: s.env
-                        whnfCache := whnfEntry :: s.whnfCache
-                        typeCache := valEntry :: tyEntry :: s.typeCache
-                        specFailCache := spec' })
-                  else
-                    (false, s)
+                    let valEntry : TypedCacheEntry := { expr := v, ty := vTy, info := exprInfo v }
+                    (true, { env := decl :: s.env, whnfCache := whnfEntry :: s.whnfCache, typeCache := valEntry :: tyEntry :: s.typeCache, specFailCache := spec' })
+                  else (false, s)
                 | none => (false, s)
         | _ => (false, s)
       | none => (false, s)
 
 def SessionInvariant (F D S : Nat) (s : SessionState) : Prop :=
   EnvClosed s.env ∧
-  (∀ entry ∈ s.whnfCache,
-    entry.info = exprInfo entry.expr ∧
-    (∀ k ∈ entry.expr.usedConsts, containsConst s.env k = true) ∧
-    whnfFuel s.env F entry.expr = some entry.reduced) ∧
-  (∀ entry ∈ s.typeCache,
-    EntryDerivedIn s.env F D entry) ∧
-  SpecCacheValid s.env S s.specFailCache ∧
-  SpecCacheClosed s.env s.specFailCache
+  (∀ entry ∈ s.whnfCache, entry.info = exprInfo entry.expr ∧ (∀ k ∈ entry.expr.usedConsts, containsConst s.env k = true) ∧ whnfFuel s.env F entry.expr = some entry.reduced) ∧
+  (∀ entry ∈ s.typeCache, EntryDerivedIn s.env F D entry) ∧ SpecCacheValid s.env S s.specFailCache ∧ SpecCacheClosed s.env s.specFailCache
 
-theorem sessionInvariant_empty (F D S : Nat) : SessionInvariant F D S SessionState.empty := by
-  refine ⟨envClosed_empty, ?_, ?_, ?_, ?_⟩
-  · intro _ h; exact nomatch h
-  · intro _ h; exact nomatch h
-  · intro _ _ h; exact nomatch h
-  · intro _ _ h; exact nomatch h
+theorem sessionInvariant_empty (F D S : Nat) : SessionInvariant F D S SessionState.empty :=
+  ⟨envClosed_empty, (fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ _ h => nomatch h), (fun _ _ h => nomatch h)⟩
 
-theorem evict_preserves_invariant (F D S : Nat) (s : SessionState) (policy : EvictPolicy)
-    (hs : SessionInvariant F D S s) :
+theorem evict_preserves_invariant (F D S : Nat) (s : SessionState) (policy : EvictPolicy) (hs : SessionInvariant F D S s) :
     SessionInvariant F D S (evictSession s policy) := by
   rcases hs with ⟨hclosed, hwhnf, htype, hspecV, hspecC⟩
   cases policy with
-  | all =>
-    refine ⟨hclosed, ?_, ?_, ?_, ?_⟩
-    · intro _ h; exact nomatch h
-    · intro _ h; exact nomatch h
-    · intro _ _ h; exact nomatch h
-    · intro _ _ h; exact nomatch h
-  | whnfOnly =>
-    refine ⟨hclosed, ?_, htype, hspecV, hspecC⟩
-    intro _ h; exact nomatch h
-  | typeOnly =>
-    refine ⟨hclosed, hwhnf, ?_, hspecV, hspecC⟩
-    intro _ h; exact nomatch h
-  | specOnly =>
-    refine ⟨hclosed, hwhnf, htype, ?_, ?_⟩
-    · intro _ _ h; exact nomatch h
-    · intro _ _ h; exact nomatch h
-  | keepEveryOther =>
-    refine ⟨hclosed, ?_, ?_, ?_, ?_⟩
-    · intro entry h; exact hwhnf entry (dropEveryOther_sub s.whnfCache entry h)
-    · intro entry h; exact htype entry (dropEveryOther_sub s.typeCache entry h)
-    · intro p q h; exact hspecV p q (dropEveryOther_sub s.specFailCache (p, q) h)
-    · intro p q h; exact hspecC p q (dropEveryOther_sub s.specFailCache (p, q) h)
+  | all => exact ⟨hclosed, (fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ _ h => nomatch h), (fun _ _ h => nomatch h)⟩
+  | whnfOnly => exact ⟨hclosed, (fun _ h => nomatch h), htype, hspecV, hspecC⟩
+  | typeOnly => exact ⟨hclosed, hwhnf, (fun _ h => nomatch h), hspecV, hspecC⟩
+  | specOnly => exact ⟨hclosed, hwhnf, htype, (fun _ _ h => nomatch h), (fun _ _ h => nomatch h)⟩
+  | keepEveryOther => exact ⟨hclosed, (fun e h => hwhnf e (dropEveryOther_sub _ e h)), (fun e h => htype e (dropEveryOther_sub _ e h)),
+      (fun p q h => hspecV p q (dropEveryOther_sub _ (p, q) h)), (fun p q h => hspecC p q (dropEveryOther_sub _ (p, q) h))⟩
 
-private theorem activeWhnfPairs_sound (env : Env) (F : Nat) (scope : DeclScope)
-    (wcache : List WhnfCacheEntry)
-    (hw : ∀ entry ∈ wcache, whnfFuel env F entry.expr = some entry.reduced) :
-    WhnfCacheSound env F (activeWhnfPairs scope wcache) := by
-  intro e r hmem
-  simp only [activeWhnfPairs, List.mem_map, List.mem_filter] at hmem
-  rcases hmem with ⟨entry, ⟨hent, _⟩, heq⟩
-  cases heq
-  exact hw entry hent
+private theorem activeWhnfPairs_sound (env : Env) (F : Nat) (scope : DeclScope) (wcache : List WhnfCacheEntry)
+    (hw : ∀ entry ∈ wcache, whnfFuel env F entry.expr = some entry.reduced) : WhnfCacheSound env F (activeWhnfPairs scope wcache) := by
+  intro e r hmem; simp only [activeWhnfPairs, List.mem_map, List.mem_filter] at hmem
+  rcases hmem with ⟨entry, ⟨hent, _⟩, heq⟩; cases heq; exact hw entry hent
 
-private theorem lookupTypeGuarded_sound (env : Env) (F D : Nat) (scope : DeclScope)
-    (tcache : List TypedCacheEntry) (e ty : SExpr)
-    (ht : ∀ entry ∈ tcache, EntryDerivedIn env F D entry)
-    (hlu : lookupTypeGuarded scope tcache e = some ty) :
+private theorem lookupTypeGuarded_sound (env : Env) (F D : Nat) (scope : DeclScope) (tcache : List TypedCacheEntry) (e ty : SExpr)
+    (ht : ∀ entry ∈ tcache, EntryDerivedIn env F D entry) (hlu : lookupTypeGuarded scope tcache e = some ty) :
     inferTypeFuel env F [] D e = some ty := by
   induction tcache with
   | nil => cases hlu
   | cons entry rest ih =>
     simp only [lookupTypeGuarded] at hlu
     by_cases hcond : (entry.expr == e && scopeVisibleGuard scope entry.info) = true
-    · simp only [hcond, ↓reduceIte] at hlu
-      cases hlu
-      simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-      have hder := ht entry List.mem_cons_self
-      rw [← hcond.1]
-      exact hder.2.2
-    · have hcondf : (entry.expr == e && scopeVisibleGuard scope entry.info) = false :=
-        Bool.eq_false_iff.mpr hcond
-      simp only [hcondf, Bool.false_eq_true, ↓reduceIte] at hlu
+    · simp only [hcond, ↓reduceIte] at hlu; cases hlu; simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+      rw [← hcond.1]; exact (ht entry List.mem_cons_self).2.2
+    · simp only [Bool.eq_false_iff.mpr hcond, Bool.false_eq_true, ↓reduceIte] at hlu
       exact ih (fun x hx => ht x (List.mem_cons_of_mem entry hx)) hlu
 
 theorem rejected_decl_rollback (s : SessionState) (F D S : Nat) (decl : Decl)
@@ -1738,7 +1511,7 @@ theorem shared_unequal_witness :
   decide
 
 def row (domain : String) (verdict : Bool) (tokens : List String) : String :=
-  "[" ++ domain.quote ++ "," ++ toString verdict ++ "," ++ (String.intercalate " " tokens).quote ++ "]"
+  "[\"" ++ domain ++ "\"," ++ toString verdict ++ ",\"" ++ String.intercalate " " tokens ++ "\"]"
 
 def lcg (s : Nat) : Nat := (1664525 * s + 1013904223) % 4294967296
 
@@ -2019,18 +1792,305 @@ theorem structuredVectors_sound (seed : Nat) :
   · exact specIsolationVectors_sound (lcg (seed + n * 31)) v hv
   · exact rollbackStreamVector_sound seed n
 
+private def takeUntilChar (sep : Char) : List Char → Option (List Char × List Char)
+  | [] => none | c :: cs => if c = sep then some ([], cs) else (takeUntilChar sep cs).map fun (p, r) => (c :: p, r)
+private def splitSpaceNonEmpty : List Char → List (List Char)
+  | [] => [[]] | c :: cs => if c = ' ' then [] :: splitSpaceNonEmpty cs else match splitSpaceNonEmpty cs with | [] => [[c]] | w :: ws => (c :: w) :: ws
+private def splitSpaceChars : List Char → List (List Char) | [] => [] | c :: cs => splitSpaceNonEmpty (c :: cs)
+private def parseBoolChars : List Char → Option Bool | ['t', 'r', 'u', 'e'] => some true | ['f', 'a', 'l', 's', 'e'] => some false | _ => none
+
+private def decodeRawRowChars (cs : List Char) : Option (List Char × Bool × List (List Char)) :=
+  match cs with
+  | '[' :: '"' :: r0 => takeUntilChar '"' r0 >>= fun (domChars, r1) => match r1 with
+    | ',' :: r2 => takeUntilChar ',' r2 >>= fun (verChars, r3) => parseBoolChars verChars >>= fun verdict => match r3 with
+      | '"' :: r4 => takeUntilChar '"' r4 >>= fun (payChars, r5) => if r5 = [']'] then some (domChars, verdict, splitSpaceChars payChars) else none
+      | _ => none
+    | _ => none
+  | _ => none
+
+private def evalDecimalAux (acc : Nat) : List Nat → Nat | [] => acc | d :: ds => evalDecimalAux (acc * 10 + d) ds
+private def evalDecimal (ds : List Nat) : Nat := evalDecimalAux 0 ds
+private def isCanonicalDecimal : List Nat → Bool | [] => false | [d] => decide (d < 10) | d :: ds => decide (0 < d ∧ d < 10) && ds.all (fun x => decide (x < 10))
+private def parseDigitChar : Char → Option Nat | '0' => some 0 | '1' => some 1 | '2' => some 2 | '3' => some 3 | '4' => some 4 | '5' => some 5 | '6' => some 6 | '7' => some 7 | '8' => some 8 | '9' => some 9 | _ => none
+private def parseDigitChars : List Char → Option (List Nat) | [] => some [] | c :: cs => parseDigitChar c >>= fun d => parseDigitChars cs >>= fun ds => some (d :: ds)
+private def parseNatChars (cs : List Char) : Option Nat := parseDigitChars cs >>= fun ds => if isCanonicalDecimal ds then some (evalDecimal ds) else none
+private def parseBitChar : Char → Option Bool | '0' => some false | '1' => some true | _ => none
+private def parseBitsChars : List Char → Option (List Bool) | [] => some [] | c :: cs => parseBitChar c >>= fun b => parseBitsChars cs >>= fun bs => some (b :: bs)
+private def parseTypingKindChars (cs : List Char) : Option TypingCaseKind :=
+  if cs == "erased_ill_typed".toList then some .erasedIllTyped else if cs == "erased_type_mismatch".toList then some .erasedTypeMismatch else if cs == "well_typed_erased".toList then some .wellTypedErased else none
+private def parseScopeKindChars (cs : List Char) : Option ScopeCaseKind :=
+  if cs == "valid".toList then some .valid else if cs == "univ_mismatch".toList then some .univMismatch else if cs == "const_missing".toList then some .constMissing else if cs == "env_rolled_back".toList then some .envRolledBack else none
+private def parseSpecKindChars (cs : List Char) : Option SpecCaseKind :=
+  if cs == "ignore_arg_diff".toList then some .ignoreArgDiff else if cs == "id_arg_diff".toList then some .idArgDiff else if cs == "id_arg_same".toList then some .idArgSame else none
+private def parseEvictTagChars (cs : List Char) : Option EvictPolicy :=
+  if cs == "evict_all".toList then some .all else if cs == "evict_whnf".toList then some .whnfOnly else if cs == "evict_type".toList then some .typeOnly else if cs == "evict_spec".toList then some .specOnly else if cs == "evict_half".toList then some .keepEveryOther else none
+
+inductive DecodedRow where
+  | typingIsolation (verdict : Bool) (kind : TypingCaseKind) (u v : Nat)
+  | scopeGuard (verdict : Bool) (kind : ScopeCaseKind) (declU usedU envConst usedConst : Nat)
+  | specIsolation (verdict : Bool) (kind : SpecCaseKind) (height : Nat)
+  | rollbackStream (equiv : Bool) (idx u v : Nat) (policy : EvictPolicy) (verdicts : List Bool)
+deriving DecidableEq, Repr
+
+def DecodedRow.verdict : DecodedRow → Bool | .typingIsolation v _ _ _ | .scopeGuard v _ _ _ _ _ | .specIsolation v _ _ | .rollbackStream v _ _ _ _ _ => v
+def SessionVector.verdict : SessionVector → Bool | .typingIsolation _ _ _ v | .scopeGuard _ _ _ _ _ v | .specIsolation _ _ v | .rollbackStream _ _ _ _ _ _ v => v
+def DecodedRow.MatchesVector : DecodedRow → SessionVector → Prop
+  | .typingIsolation v k u w, .typingIsolation k' u' w' v' => v = v' ∧ k = k' ∧ u = u' ∧ w = w'
+  | .scopeGuard v k du uu ec uc, .scopeGuard k' du' uu' ec' uc' v' => v = v' ∧ k = k' ∧ du = du' ∧ uu = uu' ∧ ec = ec' ∧ uc = uc'
+  | .specIsolation v k h, .specIsolation k' h' v' => v = v' ∧ k = k' ∧ h = h'
+  | .rollbackStream eqv i u w pol bs, .rollbackStream _ i' u' w' pol' bs' eqv' => eqv = eqv' ∧ i = i' ∧ u = u' ∧ w = w' ∧ pol = pol' ∧ bs = bs'
+  | _, _ => False
+def DecodedRow.Sound (seed : Nat) : DecodedRow → Prop
+  | .typingIsolation v k u w => SessionVectorSound (.typingIsolation k u w v)
+  | .scopeGuard v k du uu ec uc => SessionVectorSound (.scopeGuard k du uu ec uc v)
+  | .specIsolation v k h => SessionVectorSound (.specIsolation k h v)
+  | .rollbackStream eqv i u w pol bs => SessionVectorSound (.rollbackStream seed i u w pol bs eqv)
+
+private def decodeRowChars (cs : List Char) : Option DecodedRow :=
+  decodeRawRowChars cs >>= fun (domain, verdict, tokens) =>
+    if domain == "typing_isolation".toList then match tokens with
+      | [tK, tU, tV] => parseTypingKindChars tK >>= fun k => parseNatChars tU >>= fun u => parseNatChars tV >>= fun v => some (.typingIsolation verdict k u v) | _ => none
+    else if domain == "scope_guard".toList then match tokens with
+      | [tK, tDU, tUU, tEC, tUC] => parseScopeKindChars tK >>= fun k => parseNatChars tDU >>= fun du => parseNatChars tUU >>= fun uu => parseNatChars tEC >>= fun ec => parseNatChars tUC >>= fun uc => some (.scopeGuard verdict k du uu ec uc) | _ => none
+    else if domain == "spec_isolation".toList then match tokens with
+      | [tK, tH] => parseSpecKindChars tK >>= fun k => parseNatChars tH >>= fun h => some (.specIsolation verdict k h) | _ => none
+    else if domain == "rollback_stream".toList then match tokens with
+      | [tI, tU, tV, tP, tB] => parseNatChars tI >>= fun i => parseNatChars tU >>= fun u => parseNatChars tV >>= fun v => parseEvictTagChars tP >>= fun p => parseBitsChars tB >>= fun bs => some (.rollbackStream verdict i u v p bs) | _ => none
+    else none
+
+def decodeRow (line : String) : Option DecodedRow := decodeRowChars line.toList
+private def isCleanToken (s : String) : Bool := !s.toList.isEmpty && s.toList.all (fun c => c != ' ' && c != '"')
+private theorem some_bind {α β : Type} (x : α) (f : α → Option β) : (some x >>= f) = f x := rfl
+private theorem hbind {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
+
+private theorem takeUntilChar_append (sep : Char) (pfx rest : List Char) (h : sep ∉ pfx) : takeUntilChar sep (pfx ++ sep :: rest) = some (pfx, rest) := by
+  induction pfx with | nil => simp [takeUntilChar] | cons c cs ih =>
+    have hne : c ≠ sep := fun heq => h (heq ▸ List.mem_cons_self); simp [takeUntilChar, hne, ih (fun hm => h (List.mem_cons_of_mem c hm))]
+
+private theorem splitSpaceNonEmpty_clean (w : List Char) (h : ' ' ∉ w) : splitSpaceNonEmpty w = [w] := by
+  induction w with | nil => rfl | cons c cs ih =>
+    have hne : c ≠ ' ' := fun heq => h (heq ▸ List.mem_cons_self); simp [splitSpaceNonEmpty, hne, ih (fun hm => h (List.mem_cons_of_mem c hm))]
+
+private theorem splitSpaceNonEmpty_append_space (w rest : List Char) (h : ' ' ∉ w) : splitSpaceNonEmpty (w ++ ' ' :: rest) = w :: splitSpaceNonEmpty rest := by
+  induction w with | nil => simp [splitSpaceNonEmpty] | cons c cs ih =>
+    have hne : c ≠ ' ' := fun heq => h (heq ▸ List.mem_cons_self); simp [splitSpaceNonEmpty, hne, ih (fun hm => h (List.mem_cons_of_mem c hm))]
+
+private theorem splitSpaceNonEmpty_intercalate_cons (w : List Char) (ws : List (List Char)) (hclean : ∀ u ∈ w :: ws, ' ' ∉ u) : splitSpaceNonEmpty ([' '].intercalate (w :: ws)) = w :: ws := by
+  induction ws generalizing w with
+  | nil => simpa [List.intercalate] using splitSpaceNonEmpty_clean w (hclean w List.mem_cons_self)
+  | cons w2 ws ih =>
+    have hinter : [' '].intercalate (w :: w2 :: ws) = w ++ ' ' :: [' '].intercalate (w2 :: ws) := by simp [List.intercalate, List.intersperse]
+    rw [hinter, splitSpaceNonEmpty_append_space w _ (hclean w List.mem_cons_self), ih w2 (fun u hu => hclean u (List.mem_cons_of_mem w hu))]
+
+private theorem splitSpaceChars_intercalate (ws : List (List Char)) (hne : ∀ w ∈ ws, w ≠ []) (hcl : ∀ w ∈ ws, ' ' ∉ w) : splitSpaceChars ([' '].intercalate ws) = ws := by
+  cases ws with
+  | nil => rfl
+  | cons w ws => cases hw : w with
+    | nil => exact absurd hw (hne w List.mem_cons_self)
+    | cons c cs =>
+      have hhead : ∃ c' cs', [' '].intercalate ((c :: cs) :: ws) = c' :: cs' := by cases ws with
+        | nil => exact ⟨c, cs, by simp [List.intercalate]⟩ | cons w2 ws2 => exact ⟨c, cs ++ ' ' :: [' '].intercalate (w2 :: ws2), by simp [List.intercalate, List.intersperse]⟩
+      obtain ⟨c', cs', hcons⟩ := hhead; rw [hcons]; dsimp [splitSpaceChars]; rw [← hcons]
+      exact splitSpaceNonEmpty_intercalate_cons (c :: cs) ws (by simpa [hw] using hcl)
+
+private theorem intercalate_space_no_quote (ws : List (List Char)) (hq : ∀ w ∈ ws, '"' ∉ w) : '"' ∉ [' '].intercalate ws := by
+  induction ws with
+  | nil => simp [List.intercalate]
+  | cons w ws ih => cases ws with
+    | nil => simpa [List.intercalate] using hq w List.mem_cons_self
+    | cons w2 ws2 =>
+      have hinter : [' '].intercalate (w :: w2 :: ws2) = w ++ ' ' :: [' '].intercalate (w2 :: ws2) := by simp [List.intercalate, List.intersperse]
+      rw [hinter]; intro hm; rcases List.mem_append.mp hm with h1 | h2
+      · exact hq w List.mem_cons_self h1
+      · rcases List.mem_cons.mp h2 with heq | h3; exact absurd heq (by decide); exact ih (fun u hu => hq u (List.mem_cons_of_mem w hu)) h3
+
+private theorem isCleanToken_spec (t : String) (h : isCleanToken t = true) : t.toList ≠ [] ∧ ∀ c ∈ t.toList, c ≠ ' ' ∧ c ≠ '"' := by
+  simp only [isCleanToken, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true, bne_iff_ne] at h; exact h
+
+private theorem decodeRawRowChars_row (domain : String) (verdict : Bool) (tokens : List String)
+    (hdom : '"' ∉ domain.toList) (htoks : tokens.all isCleanToken = true) :
+    decodeRawRowChars (row domain verdict tokens).toList = some (domain.toList, verdict, tokens.map String.toList) := by
+  have ht : ∀ t ∈ tokens, t.toList ≠ [] ∧ ∀ c ∈ t.toList, c ≠ ' ' ∧ c ≠ '"' := fun t hm => isCleanToken_spec t (List.all_eq_true.mp htoks t hm)
+  unfold decodeRawRowChars row
+  have hlist : ("[\"" ++ domain ++ "\"," ++ toString verdict ++ ",\"" ++ String.intercalate " " tokens ++ "\"]").toList =
+      '[' :: '"' :: (domain.toList ++ '"' :: ',' :: ((toString verdict).toList ++ ',' :: '"' :: ([' '].intercalate (tokens.map String.toList) ++ ['"', ']']))) := by
+    simp only [String.toList_append, String.toList_intercalate, List.append_assoc]; rfl
+  have hvc : ',' ∉ (toString verdict).toList := by cases verdict <;> decide
+  have hvp : parseBoolChars (toString verdict).toList = some verdict := by cases verdict <;> rfl
+  have hpq : '"' ∉ [' '].intercalate (tokens.map String.toList) := by
+    apply intercalate_space_no_quote; intro w hw; obtain ⟨t, hm, rfl⟩ := List.mem_map.mp hw; exact fun hq => (ht t hm).2 '"' hq |>.2 rfl
+  have hsp : splitSpaceChars ([' '].intercalate (tokens.map String.toList)) = tokens.map String.toList := by
+    apply splitSpaceChars_intercalate
+    · intro w hw; obtain ⟨t, hm, rfl⟩ := List.mem_map.mp hw; exact (ht t hm).1
+    · intro w hw; obtain ⟨t, hm, rfl⟩ := List.mem_map.mp hw; exact fun hs => (ht t hm).2 ' ' hs |>.1 rfl
+  rw [hlist]; dsimp only
+  simp only [takeUntilChar_append '"' domain.toList _ hdom, takeUntilChar_append ',' (toString verdict).toList _ hvc, hvp, takeUntilChar_append '"' _ _ hpq, hsp, some_bind, ↓reduceIte]
+
+private theorem evalDecimalAux_shift (a b : Nat) (ds : List Nat) : evalDecimalAux (a + b) ds = a * 10 ^ ds.length + evalDecimalAux b ds := by
+  induction ds generalizing a b with
+  | nil => simp only [evalDecimalAux, List.length_nil, Nat.pow_zero, Nat.mul_one]
+  | cons d ds ih => simp only [evalDecimalAux, List.length_cons, Nat.pow_succ]; rw [Nat.add_mul, Nat.add_assoc, ih (a * 10) (b * 10 + d), Nat.mul_assoc, Nat.mul_comm 10 (10 ^ ds.length), ← Nat.mul_assoc]
+
+private theorem evalDecimal_cons (d : Nat) (ds : List Nat) : evalDecimal (d :: ds) = d * 10 ^ ds.length + evalDecimal ds := by
+  simpa [evalDecimal, evalDecimalAux] using evalDecimalAux_shift d 0 ds
+
+private theorem parseDigitChar_digitChar (d : Nat) (h : d < 10) : parseDigitChar (Nat.digitChar d) = some d := by
+  have : d = 0 ∨ d = 1 ∨ d = 2 ∨ d = 3 ∨ d = 4 ∨ d = 5 ∨ d = 6 ∨ d = 7 ∨ d = 8 ∨ d = 9 := by omega
+  rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+
+private theorem parseDigitChar_clean (c : Char) (d : Nat) (h : parseDigitChar c = some d) : c ≠ ' ' ∧ c ≠ '"' := by
+  unfold parseDigitChar at h; split at h <;> (try cases h) <;> decide
+
+private theorem parseDigitChars_clean (cs : List Char) (ds : List Nat) (h : parseDigitChars cs = some ds) : (ds ≠ [] → cs ≠ []) ∧ ∀ c ∈ cs, c ≠ ' ' ∧ c ≠ '"' := by
+  induction cs generalizing ds with
+  | nil => cases h; exact ⟨fun hne => absurd rfl hne, by simp⟩
+  | cons c cs ih =>
+    unfold parseDigitChars at h; cases hc : parseDigitChar c with | none => simp [hc] at h | some d =>
+      cases hcs : parseDigitChars cs with | none => simp [hc, hcs] at h | some rest =>
+        simp only [hc, hcs, some_bind, Option.some.injEq] at h; subst h; have ih' := ih rest hcs
+        refine ⟨fun _ => List.cons_ne_nil _ _, fun x hx => ?_⟩
+        cases List.mem_cons.mp hx with | inl he => subst he; exact parseDigitChar_clean x d hc | inr ht => exact ih'.2 x ht
+
+private theorem toDigitsCore_spec (fuel n : Nat) (ds : List Char) (accDs : List Nat)
+    (hlt : n < fuel) (hacc : parseDigitChars ds = some accDs) (hbd : ∀ d ∈ accDs, d < 10) :
+    ∃ res : List Nat, parseDigitChars (Nat.toDigitsCore 10 fuel n ds) = some res ∧ res ≠ [] ∧ (∀ d ∈ res, d < 10) ∧
+      (res.head? = some 0 → n = 0 ∧ res = 0 :: accDs) ∧ evalDecimal res = n * 10 ^ accDs.length + evalDecimal accDs := by
+  induction fuel generalizing n ds accDs with
+  | zero => omega
+  | succ fuel ih =>
+    have hunfold : Nat.toDigitsCore 10 (fuel + 1) n ds = if n / 10 = 0 then Nat.digitChar (n % 10) :: ds else Nat.toDigitsCore 10 fuel (n / 10) (Nat.digitChar (n % 10) :: ds) := rfl
+    rw [hunfold]; have hmod : n % 10 < 10 := Nat.mod_lt n (by omega)
+    have hpn : parseDigitChars (Nat.digitChar (n % 10) :: ds) = some ((n % 10) :: accDs) := by simp [parseDigitChars, parseDigitChar_digitChar (n % 10) hmod, hacc]
+    have hbn : ∀ d ∈ (n % 10) :: accDs, d < 10 := fun d hd => by cases List.mem_cons.mp hd with | inl he => subst he; exact hmod | inr ht => exact hbd d ht
+    by_cases hq : n / 10 = 0
+    · simp only [hq, ↓reduceIte]
+      have hn : n = n % 10 := by have hdm := Nat.div_add_mod n 10; rw [hq, Nat.mul_zero, Nat.zero_add] at hdm; exact hdm.symm
+      refine ⟨(n % 10) :: accDs, hpn, List.cons_ne_nil _ _, hbn, ?_, by rw [evalDecimal_cons, ← hn]⟩
+      intro hh; simp only [List.head?_cons, Option.some.injEq] at hh; exact ⟨by omega, by rw [hh]⟩
+    · simp only [hq, ↓reduceIte]
+      obtain ⟨res, hp, hne, hrb, hh, hev⟩ := ih (n / 10) _ _ (by omega) hpn hbn
+      refine ⟨res, hp, hne, hrb, fun h0 => absurd (hh h0).1 hq, ?_⟩
+      rw [hev, List.length_cons, evalDecimal_cons, Nat.pow_succ]; have hdm := Nat.div_add_mod n 10
+      have hmul : (n / 10) * (10 ^ accDs.length * 10) + (n % 10) * 10 ^ accDs.length = (10 * (n / 10) + n % 10) * 10 ^ accDs.length := by
+        rw [Nat.add_mul, Nat.mul_comm 10 (n / 10), Nat.mul_assoc, Nat.mul_comm 10 (10 ^ accDs.length)]
+      rw [← Nat.add_assoc, hmul, hdm]
+
+private theorem parseNatChars_toString (n : Nat) : parseNatChars (toString n).toList = some n := by
+  obtain ⟨res, hparse, hne, hbd, hhead, hev⟩ := toDigitsCore_spec (n + 1) n [] [] (Nat.lt_succ_self n) rfl (by simp)
+  have hcan : isCanonicalDecimal res = true := by cases res with
+    | nil => exact absurd rfl hne
+    | cons d ds => cases ds with
+      | nil => simp [isCanonicalDecimal, hbd d List.mem_cons_self]
+      | cons y ys =>
+        have hd_lt := hbd d List.mem_cons_self; have hd_ne0 : d ≠ 0 := fun h0 => by subst h0; cases (hhead rfl).2
+        simp only [isCanonicalDecimal, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]; exact ⟨⟨by omega, hd_lt⟩, fun x hx => hbd x (List.mem_cons_of_mem d hx)⟩
+  have hev_n : evalDecimal res = n := by simpa [evalDecimal, evalDecimalAux] using hev
+  rw [show (toString n).toList = Nat.toDigits 10 n by simp [toString, Nat.repr]]; unfold parseNatChars Nat.toDigits; rw [hparse, some_bind, hcan]; simp only [↓reduceIte, hev_n]
+
+private theorem isCleanToken_toString (n : Nat) : isCleanToken (toString n) = true := by
+  obtain ⟨res, hparse, hne, _, _, _⟩ := toDigitsCore_spec (n + 1) n [] [] (Nat.lt_succ_self n) rfl (by simp)
+  have hcl := parseDigitChars_clean (Nat.toDigits 10 n) res hparse
+  simp only [isCleanToken, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true, bne_iff_ne, show (toString n).toList = Nat.toDigits 10 n by simp [toString, Nat.repr]]
+  exact ⟨hcl.1 hne, hcl.2⟩
+
+private theorem bits_toList (bs : List Bool) : (String.intercalate "" (bs.map boolDigit)).toList = bs.map fun b => if b then '1' else '0' := by
+  induction bs with | nil => rfl | cons b bs ih => cases bs with
+    | nil => cases b <;> rfl
+    | cons b2 bs2 =>
+      have hstep : (String.intercalate "" ((b :: b2 :: bs2).map boolDigit)).toList = (boolDigit b).toList ++ (String.intercalate "" ((b2 :: bs2).map boolDigit)).toList := by
+        simp only [List.map_cons, String.toList_intercalate, List.intercalate, List.intersperse, List.flatten_cons]; rfl
+      rw [hstep, ih]; cases b <;> rfl
+
+private theorem parseBitsChars_bits (bs : List Bool) : parseBitsChars (String.intercalate "" (bs.map boolDigit)).toList = some bs := by
+  rw [bits_toList]; induction bs with | nil => rfl | cons b bs ih => cases b <;> simp only [List.map_cons, Bool.false_eq_true, ↓reduceIte, parseBitsChars, parseBitChar, some_bind, ih]
+
+private theorem bits_all_clean (bs : List Bool) : (bs.map fun x => if x then '1' else '0').all (fun c => c != ' ' && c != '"') = true := by
+  induction bs with | nil => rfl | cons x _ ih => cases x <;> exact ih
+
+private theorem isCleanToken_bits (bs : List Bool) (hne : bs ≠ []) : isCleanToken (String.intercalate "" (bs.map boolDigit)) = true := by
+  rw [isCleanToken, bits_toList]; cases bs with
+  | nil => exact absurd rfl hne
+  | cons b bs =>
+    have h1 : ((if b then '1' else '0') != ' ' && (if b then '1' else '0') != '"') = true := by cases b <;> decide
+    simp only [List.map_cons, List.isEmpty_cons, Bool.not_false, List.all_cons, h1, bits_all_clean bs, Bool.and_self]
+
+private theorem parseTypingKind_roundtrip (k : TypingCaseKind) : parseTypingKindChars (typingCaseTag k).toList = some k := by cases k <;> decide
+private theorem parseScopeKind_roundtrip (k : ScopeCaseKind) : parseScopeKindChars (scopeCaseTag k).toList = some k := by cases k <;> decide
+private theorem parseSpecKind_roundtrip (k : SpecCaseKind) : parseSpecKindChars (specCaseTag k).toList = some k := by cases k <;> decide
+private theorem parseEvictTag_roundtrip (p : EvictPolicy) : parseEvictTagChars (evictTag p).toList = some p := by cases p <;> decide
+
+theorem decodeRow_renderVector_typingIsolation (k : TypingCaseKind) (u v : Nat) (verdict : Bool) :
+    decodeRow (renderVector (.typingIsolation k u v verdict)) = some (.typingIsolation verdict k u v) := by
+  have hk : isCleanToken (typingCaseTag k) = true := by cases k <;> decide
+  unfold renderVector decodeRow decodeRowChars
+  rw [decodeRawRowChars_row "typing_isolation" verdict _ (by decide) (by simp only [List.all_cons, List.all_nil, Bool.and_true, hk, isCleanToken_toString])]
+  refine hbind rfl ?_; simp only [beq_self_eq_true, ↓reduceIte, List.map_cons, List.map_nil]
+  exact hbind (parseTypingKind_roundtrip k) (hbind (parseNatChars_toString u) (hbind (parseNatChars_toString v) rfl))
+
+theorem decodeRow_renderVector_scopeGuard (k : ScopeCaseKind) (du uu ec uc : Nat) (verdict : Bool) :
+    decodeRow (renderVector (.scopeGuard k du uu ec uc verdict)) = some (.scopeGuard verdict k du uu ec uc) := by
+  have hk : isCleanToken (scopeCaseTag k) = true := by cases k <;> decide
+  unfold renderVector decodeRow decodeRowChars
+  rw [decodeRawRowChars_row "scope_guard" verdict _ (by decide) (by simp only [List.all_cons, List.all_nil, Bool.and_true, hk, isCleanToken_toString])]
+  refine hbind rfl ?_; simp only [show ("scope_guard".toList == "typing_isolation".toList) = false by decide, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, List.map_cons, List.map_nil]
+  exact hbind (parseScopeKind_roundtrip k) (hbind (parseNatChars_toString du) (hbind (parseNatChars_toString uu) (hbind (parseNatChars_toString ec) (hbind (parseNatChars_toString uc) rfl))))
+
+theorem decodeRow_renderVector_specIsolation (k : SpecCaseKind) (h : Nat) (verdict : Bool) :
+    decodeRow (renderVector (.specIsolation k h verdict)) = some (.specIsolation verdict k h) := by
+  have hk : isCleanToken (specCaseTag k) = true := by cases k <;> decide
+  unfold renderVector decodeRow decodeRowChars
+  rw [decodeRawRowChars_row "spec_isolation" verdict _ (by decide) (by simp only [List.all_cons, List.all_nil, Bool.and_true, hk, isCleanToken_toString])]
+  refine hbind rfl ?_; simp only [show ("spec_isolation".toList == "typing_isolation".toList) = false by decide, show ("spec_isolation".toList == "scope_guard".toList) = false by decide, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, List.map_cons, List.map_nil]
+  exact hbind (parseSpecKind_roundtrip k) (hbind (parseNatChars_toString h) rfl)
+
+theorem decodeRow_renderVector_rollbackStream (seed idx u v : Nat) (pol : EvictPolicy) (bs : List Bool) (eqv : Bool) (hne : bs ≠ []) :
+    decodeRow (renderVector (.rollbackStream seed idx u v pol bs eqv)) = some (.rollbackStream eqv idx u v pol bs) := by
+  have hp : isCleanToken (evictTag pol) = true := by cases pol <;> decide
+  have hb : isCleanToken (String.intercalate "" (bs.map boolDigit)) = true := isCleanToken_bits bs hne
+  unfold renderVector decodeRow decodeRowChars
+  rw [decodeRawRowChars_row "rollback_stream" eqv _ (by decide) (by simp only [List.all_cons, List.all_nil, Bool.and_true, isCleanToken_toString, hp, hb])]
+  refine hbind rfl ?_; simp only [show ("rollback_stream".toList == "typing_isolation".toList) = false by decide, show ("rollback_stream".toList == "scope_guard".toList) = false by decide, show ("rollback_stream".toList == "spec_isolation".toList) = false by decide, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, List.map_cons, List.map_nil]
+  exact hbind (parseNatChars_toString idx) (hbind (parseNatChars_toString u) (hbind (parseNatChars_toString v) (hbind (parseEvictTag_roundtrip pol) (hbind (parseBitsChars_bits bs) rfl))))
+
+private theorem runSession_checkDecl_ne_nil (s : SessionState) (F D S : Nat) (d : Decl) (rest : List SessionEvent) : (runSession s F D S (.checkDecl d :: rest)).1 ≠ [] := by unfold runSession; exact List.cons_ne_nil _ _
+private theorem rollbackStream_verdicts_ne_nil (seed idx : Nat) : (runSession SessionState.empty 10 8 4 (rollbackStreamEvents seed idx)).1 ≠ [] := by unfold rollbackStreamEvents; exact runSession_checkDecl_ne_nil _ _ _ _ _ _
+
+private theorem structuredVectors_rollback_wf (seed : Nat) (v : SessionVector) (hv : v ∈ structuredVectors seed) :
+    ∀ s i u w pol bs eqv, v = .rollbackStream s i u w pol bs eqv → s = seed ∧ bs ≠ [] := by
+  intro s i u w pol bs eqv heq; subst heq; simp only [structuredVectors, List.mem_flatMap, List.mem_append, List.mem_singleton] at hv
+  rcases hv with ⟨n, _, ((h1 | h2) | h3) | h4⟩
+  · simp only [typingIsolationVectors, List.mem_cons, List.not_mem_nil, or_false] at h1; rcases h1 with h | h | h <;> cases h
+  · simp only [scopeGuardVectors, List.mem_cons, List.not_mem_nil, or_false] at h2; rcases h2 with h | h | h | h <;> cases h
+  · simp only [specIsolationVectors, List.mem_cons, List.not_mem_nil, or_false] at h3; rcases h3 with h | h | h <;> cases h
+  · simp only [rollbackStreamVector, SessionVector.rollbackStream.injEq] at h4; exact ⟨h4.1, h4.2.2.2.2.2.1 ▸ rollbackStream_verdicts_ne_nil seed n⟩
+
+theorem encodeCase_sound (seed : Nat) (v : SessionVector) (hv : v ∈ structuredVectors seed) :
+    ∃ d : DecodedRow, decodeRow (renderVector v) = some d ∧ d.verdict = v.verdict ∧ d.MatchesVector v ∧ d.Sound seed := by
+  have hs := structuredVectors_sound seed v hv
+  cases v with
+  | typingIsolation k u w verd => exact ⟨.typingIsolation verd k u w, decodeRow_renderVector_typingIsolation k u w verd, rfl, ⟨rfl, rfl, rfl, rfl⟩, hs⟩
+  | scopeGuard k du uu ec uc verd => exact ⟨.scopeGuard verd k du uu ec uc, decodeRow_renderVector_scopeGuard k du uu ec uc verd, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, hs⟩
+  | specIsolation k h verd => exact ⟨.specIsolation verd k h, decodeRow_renderVector_specIsolation k h verd, rfl, ⟨rfl, rfl, rfl⟩, hs⟩
+  | rollbackStream s i u w pol bs eqv =>
+    obtain ⟨hsEq, hne⟩ := structuredVectors_rollback_wf seed _ hv s i u w pol bs eqv rfl; subst hsEq
+    exact ⟨.rollbackStream eqv i u w pol bs, decodeRow_renderVector_rollbackStream s i u w pol bs eqv hne, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, hs⟩
+
+theorem emitVectors_sound (seed : Nat) (line : String) (hline : line ∈ vectors seed) :
+    ∃ v ∈ structuredVectors seed, ∃ d : DecodedRow, renderVector v = line ∧ decodeRow line = some d ∧ d.verdict = v.verdict ∧ d.MatchesVector v ∧ d.Sound seed := by
+  simp only [vectors, List.mem_map] at hline; rcases hline with ⟨v, hv, rfl⟩
+  obtain ⟨d, hdec, hver, hm, hs⟩ := encodeCase_sound seed v hv; exact ⟨v, hv, d, rfl, hdec, hver, hm, hs⟩
+
+theorem emitVectors_sound_iff (seed : Nat) (line : String) :
+    line ∈ vectors seed ↔ ∃ v ∈ structuredVectors seed, ∃ d : DecodedRow, renderVector v = line ∧ decodeRow line = some d ∧ d.verdict = v.verdict ∧ d.MatchesVector v ∧ d.Sound seed :=
+  ⟨emitVectors_sound seed line, fun ⟨v, hv, _, hrend, _⟩ => List.mem_map.mpr ⟨v, hv, hrend⟩⟩
+
 theorem vectors_sound (seed : Nat) :
-    ∀ line ∈ vectors seed,
-      ∃ v ∈ structuredVectors seed, renderVector v = line ∧ SessionVectorSound v := by
-  intro line hline; simp only [vectors, List.mem_map] at hline
-  rcases hline with ⟨v, hv, rfl⟩; exact ⟨v, hv, rfl, structuredVectors_sound seed v hv⟩
+    ∀ line ∈ vectors seed, ∃ v ∈ structuredVectors seed, ∃ d : DecodedRow, renderVector v = line ∧ decodeRow line = some d ∧ d.verdict = v.verdict ∧ d.MatchesVector v ∧ d.Sound seed :=
+  fun line hline => emitVectors_sound seed line hline
 
 theorem structuredVectors_length (seed : Nat) : (structuredVectors seed).length = 88 := by
-  simp only [structuredVectors, List.length_flatMap, List.length_append,
-    typingIsolationVectors, scopeGuardVectors, specIsolationVectors, List.length_cons, List.length_nil]
-  decide
+  simp only [structuredVectors, List.length_flatMap, List.length_append, typingIsolationVectors, scopeGuardVectors, specIsolationVectors, List.length_cons, List.length_nil]; decide
 
-theorem vectors_length (seed : Nat) : (vectors seed).length = 88 := by
-  simp only [vectors, List.length_map, structuredVectors_length]
+theorem vectors_length (seed : Nat) : (vectors seed).length = 88 := by simp only [vectors, List.length_map, structuredVectors_length]
 
 end Proofseam.KCheck.Session

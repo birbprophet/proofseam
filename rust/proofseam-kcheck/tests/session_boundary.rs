@@ -18,7 +18,29 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const GOLDEN_VECTORS: &str = include_str!("session-boundary.jsonl");
 const ORACLE_SEED: u32 = 175;
-const MULTI_SEED_COUNT: u32 = 64;
+const SEED_COUNT: u32 = 64;
+const MAX_SEED_COUNT: u32 = 1024;
+
+fn seed_count(default: u32) -> Result<u32> {
+    assert!(default > 0 && default <= MAX_SEED_COUNT);
+    match std::env::var("PROOFSEAM_KCHECK_SEEDS") {
+        Ok(raw) => {
+            let parsed = raw
+                .trim()
+                .parse::<u32>()
+                .map_err(|err| format!("invalid PROOFSEAM_KCHECK_SEEDS={raw:?}: {err}"))?;
+            if parsed == 0 || parsed > MAX_SEED_COUNT {
+                return Err(format!(
+                    "PROOFSEAM_KCHECK_SEEDS must be in 1..={MAX_SEED_COUNT}, got {parsed}"
+                )
+                .into());
+            }
+            Ok(parsed)
+        }
+        Err(std::env::VarError::NotPresent) => Ok(default),
+        Err(err) => Err(format!("unreadable PROOFSEAM_KCHECK_SEEDS: {err}").into()),
+    }
+}
 
 fn live_oracle(seed: u32) -> Result<Option<String>> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
@@ -643,6 +665,7 @@ struct ProbeKit {
     fvar0: ExprId,
     fvar1: ExprId,
     erased_bad: ExprId,
+    erased_alt: ExprId,
     spec_pair: Option<(String, String, SpecPair)>,
 }
 
@@ -665,6 +688,9 @@ impl ProbeKit {
         let bad_arg = st.app(prop, prop)?;
         let erased_fun = st.lam(prop, prop)?;
         let erased_bad = st.app(erased_fun, bad_arg)?;
+        let alt_bad_arg = st.app(type0, type0)?;
+        let alt_fun = st.lam(type0, type0)?;
+        let erased_alt = st.app(alt_fun, alt_bad_arg)?;
 
         let mut spec_pair = None;
         for ev in events {
@@ -700,6 +726,7 @@ impl ProbeKit {
             fvar0,
             fvar1,
             erased_bad,
+            erased_alt,
             spec_pair,
         })
     }
@@ -712,39 +739,103 @@ impl ProbeKit {
             None
         }
     }
+
+    fn full_caches(&self, env: &Environment) -> SessionCaches {
+        let mut caches = SessionCaches::default();
+        caches.push_whnf(self.erased_bad, self.prop);
+        caches.push_whnf(self.erased_alt, self.type0);
+        caches.push_type(self.prop, self.type0);
+        caches.push_type(self.type0, self.type1);
+        caches.push_def_eq(self.prop, self.type0, false);
+        caches.push_def_eq(self.type0, self.type1, false);
+        if let Some(sp) = self.active_spec(env) {
+            caches.push_def_eq(sp.wrap_a, sp.wrap_b, true);
+            caches.push_def_eq(sp.ign_a, sp.ign_b, true);
+        }
+        caches
+    }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct SessionCaches {
     whnf: Vec<(ExprId, ExprId)>,
     types: Vec<(ExprId, ExprId)>,
-    spec_eq: Vec<(ExprId, ExprId)>,
+    def_eq: Vec<(ExprId, ExprId, bool)>,
 }
 
-fn keep_every_other<T>(entries: &mut Vec<T>) {
-    let mut idx = 0_usize;
-    entries.retain(|_| {
-        let keep = idx & 1 == 0;
-        idx = idx.saturating_add(1);
-        keep
-    });
+fn split_every_other<T: Copy>(entries: &[T]) -> (Vec<T>, Vec<T>) {
+    let mut kept = Vec::new();
+    let mut dropped = Vec::new();
+    for (idx, &item) in entries.iter().enumerate() {
+        if idx & 1 == 0 {
+            kept.push(item);
+        } else {
+            dropped.push(item);
+        }
+    }
+    (kept, dropped)
 }
 
 impl SessionCaches {
-    fn evict(&mut self, policy: EvictPolicy) {
+    const fn is_empty(&self) -> bool {
+        self.whnf.is_empty() && self.types.is_empty() && self.def_eq.is_empty()
+    }
+
+    fn split_eviction(&self, policy: EvictPolicy) -> (Self, Self) {
         match policy {
-            EvictPolicy::All => {
-                self.whnf.clear();
-                self.types.clear();
-                self.spec_eq.clear();
-            }
-            EvictPolicy::WhnfOnly => self.whnf.clear(),
-            EvictPolicy::TypeOnly => self.types.clear(),
-            EvictPolicy::SpecOnly => self.spec_eq.clear(),
+            EvictPolicy::All => (Self::default(), self.clone()),
+            EvictPolicy::WhnfOnly => (
+                Self {
+                    whnf: Vec::new(),
+                    types: self.types.clone(),
+                    def_eq: self.def_eq.clone(),
+                },
+                Self {
+                    whnf: self.whnf.clone(),
+                    types: Vec::new(),
+                    def_eq: Vec::new(),
+                },
+            ),
+            EvictPolicy::TypeOnly => (
+                Self {
+                    whnf: self.whnf.clone(),
+                    types: Vec::new(),
+                    def_eq: self.def_eq.clone(),
+                },
+                Self {
+                    whnf: Vec::new(),
+                    types: self.types.clone(),
+                    def_eq: Vec::new(),
+                },
+            ),
+            EvictPolicy::SpecOnly => (
+                Self {
+                    whnf: self.whnf.clone(),
+                    types: self.types.clone(),
+                    def_eq: Vec::new(),
+                },
+                Self {
+                    whnf: Vec::new(),
+                    types: Vec::new(),
+                    def_eq: self.def_eq.clone(),
+                },
+            ),
             EvictPolicy::KeepEveryOther => {
-                keep_every_other(&mut self.whnf);
-                keep_every_other(&mut self.types);
-                keep_every_other(&mut self.spec_eq);
+                let (w_keep, w_drop) = split_every_other(&self.whnf);
+                let (t_keep, t_drop) = split_every_other(&self.types);
+                let (d_keep, d_drop) = split_every_other(&self.def_eq);
+                (
+                    Self {
+                        whnf: w_keep,
+                        types: t_keep,
+                        def_eq: d_keep,
+                    },
+                    Self {
+                        whnf: w_drop,
+                        types: t_drop,
+                        def_eq: d_drop,
+                    },
+                )
             }
         }
     }
@@ -761,11 +852,249 @@ impl SessionCaches {
         }
     }
 
-    fn push_spec(&mut self, lhs: ExprId, rhs: ExprId) {
-        if !self.spec_eq.contains(&(lhs, rhs)) {
-            self.spec_eq.push((lhs, rhs));
+    fn push_def_eq(&mut self, lhs: ExprId, rhs: ExprId, expected: bool) {
+        if !self.def_eq.contains(&(lhs, rhs, expected)) {
+            self.def_eq.push((lhs, rhs, expected));
         }
     }
+}
+
+fn env_with_budget(source: &Environment, max_steps: u64) -> Result<Environment> {
+    let mut env = Environment::with_limits(
+        AxiomPolicy::standard(),
+        Limits {
+            max_steps,
+            ..Limits::DEFAULT
+        },
+    );
+    for (_, decl) in source.iter() {
+        env.insert(decl.clone())?;
+    }
+    Ok(env)
+}
+
+fn populate_cache_entries(
+    tc: &mut TypeChecker<'_>,
+    entries: &SessionCaches,
+) -> std::result::Result<(), KernelError> {
+    for &(expr, expected) in &entries.whnf {
+        assert_eq!(tc.whnf(expr)?, expected);
+    }
+    for &(expr, expected) in &entries.types {
+        assert_eq!(tc.infer_type(expr)?, expected);
+    }
+    for &(lhs, rhs, expected) in &entries.def_eq {
+        assert_eq!(tc.is_def_eq(lhs, rhs)?, expected);
+    }
+    Ok(())
+}
+
+fn assert_all_cached_zero_step(tc: &mut TypeChecker<'_>, entries: &SessionCaches) -> Result<()> {
+    for &(expr, expected) in &entries.whnf {
+        assert_eq!(tc.whnf(expr)?, expected);
+    }
+    for &(expr, expected) in &entries.types {
+        assert_eq!(tc.infer_type(expr)?, expected);
+    }
+    for &(lhs, rhs, expected) in &entries.def_eq {
+        assert_eq!(tc.is_def_eq(lhs, rhs)?, expected);
+        assert_eq!(tc.is_def_eq(rhs, lhs)?, expected);
+    }
+    Ok(())
+}
+
+fn assert_all_evicted_miss(tc: &mut TypeChecker<'_>, evicted: &SessionCaches) {
+    for &(expr, _) in &evicted.whnf {
+        assert_eq!(tc.whnf(expr), Err(KernelError::StepLimitExceeded));
+    }
+    for &(expr, _) in &evicted.types {
+        assert_eq!(tc.infer_type(expr), Err(KernelError::StepLimitExceeded));
+    }
+    for &(lhs, rhs, _) in &evicted.def_eq {
+        assert_eq!(tc.is_def_eq(lhs, rhs), Err(KernelError::StepLimitExceeded));
+    }
+}
+
+fn exact_steps_for_checker<F>(st: &mut State, cap: u64, mut run: F) -> Result<u64>
+where
+    F: FnMut(&mut TypeChecker<'_>) -> std::result::Result<(), KernelError>,
+{
+    let mut lo = 1_u64;
+    let mut hi = cap;
+    let mut found = None;
+    while lo <= hi {
+        let mid = lo.saturating_add(hi.saturating_sub(lo).wrapping_shr(1));
+        let tight_env = env_with_budget(&st.env, mid)?;
+        let mut tc = TypeChecker::new(&tight_env, &mut st.names, &mut st.levels, &mut st.exprs);
+        match run(&mut tc) {
+            Ok(()) => {
+                found = Some(mid);
+                hi = mid.saturating_sub(1);
+            }
+            Err(KernelError::StepLimitExceeded) => {
+                lo = mid.saturating_add(1);
+            }
+            Err(other) => return Err(other.into()),
+        }
+    }
+    let exact = found.ok_or("failed to find exact step boundary")?;
+    let below_env = env_with_budget(&st.env, exact.saturating_sub(1))?;
+    let mut below_tc = TypeChecker::new(&below_env, &mut st.names, &mut st.levels, &mut st.exprs);
+    assert_eq!(run(&mut below_tc), Err(KernelError::StepLimitExceeded));
+    Ok(exact)
+}
+
+fn verify_selective_eviction_live(
+    fresh: &mut State,
+    fresh_probes: &ProbeKit,
+    policy: EvictPolicy,
+) -> Result<()> {
+    let before = fresh_probes.full_caches(&fresh.env);
+    let (retained, evicted) = before.split_eviction(policy);
+    if retained.is_empty() {
+        let zero_env = env_with_budget(&fresh.env, 0)?;
+        let mut tc = TypeChecker::new(
+            &zero_env,
+            &mut fresh.names,
+            &mut fresh.levels,
+            &mut fresh.exprs,
+        );
+        assert_all_evicted_miss(&mut tc, &evicted);
+        return Ok(());
+    }
+    let exact_k = exact_steps_for_checker(fresh, 512, |tc| populate_cache_entries(tc, &retained))?;
+    let tight_env = env_with_budget(&fresh.env, exact_k)?;
+    let mut tc = TypeChecker::new(
+        &tight_env,
+        &mut fresh.names,
+        &mut fresh.levels,
+        &mut fresh.exprs,
+    );
+    populate_cache_entries(&mut tc, &retained)?;
+    assert_all_cached_zero_step(&mut tc, &retained)?;
+    assert_all_evicted_miss(&mut tc, &evicted);
+    let _ = tc.lctx_mut();
+    assert_all_evicted_miss(&mut tc, &retained);
+    Ok(())
+}
+
+fn verify_single_cache_retention_and_clear<F, G>(
+    st: &mut State,
+    mut warm: F,
+    mut verify_extra: G,
+) -> Result<()>
+where
+    F: FnMut(&mut TypeChecker<'_>) -> std::result::Result<(), KernelError>,
+    G: FnMut(&mut TypeChecker<'_>) -> Result<()>,
+{
+    let exact_k = exact_steps_for_checker(st, 256, &mut warm)?;
+    let tight_env = env_with_budget(&st.env, exact_k)?;
+    let mut tc = TypeChecker::new(&tight_env, &mut st.names, &mut st.levels, &mut st.exprs);
+    warm(&mut tc)?;
+    warm(&mut tc)?;
+    verify_extra(&mut tc)?;
+    let _ = tc.lctx_mut();
+    assert_eq!(warm(&mut tc), Err(KernelError::StepLimitExceeded));
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct SevenCacheProbes {
+    erased_bad: ExprId,
+    erased_alt: ExprId,
+    prop: ExprId,
+    type0: ExprId,
+    eq_pair: (ExprId, ExprId),
+    spec_pair: (ExprId, ExprId),
+    neq_pair: (ExprId, ExprId),
+}
+
+fn verify_all_seven_caches_live(st: &mut State, p: SevenCacheProbes) -> Result<()> {
+    verify_single_cache_retention_and_clear(
+        st,
+        |tc| {
+            assert_eq!(tc.whnf(p.erased_bad)?, p.prop);
+            Ok(())
+        },
+        |tc| {
+            assert_eq!(tc.whnf(p.erased_alt), Err(KernelError::StepLimitExceeded));
+            Ok(())
+        },
+    )?;
+    verify_single_cache_retention_and_clear(
+        st,
+        |tc| {
+            assert_eq!(tc.whnf_core(p.erased_bad, true)?, p.prop);
+            Ok(())
+        },
+        |tc| {
+            assert_eq!(
+                tc.whnf_core(p.erased_bad, false),
+                Err(KernelError::StepLimitExceeded)
+            );
+            Ok(())
+        },
+    )?;
+    verify_single_cache_retention_and_clear(
+        st,
+        |tc| {
+            assert_eq!(tc.whnf_core(p.erased_bad, false)?, p.prop);
+            Ok(())
+        },
+        |tc| {
+            assert_eq!(tc.whnf_core(p.erased_bad, true)?, p.prop);
+            Ok(())
+        },
+    )?;
+    verify_single_cache_retention_and_clear(
+        st,
+        |tc| {
+            assert!(!tc.is_prop(p.prop)?);
+            Ok(())
+        },
+        |tc| {
+            assert_eq!(tc.infer_type(p.prop), Err(KernelError::StepLimitExceeded));
+            Ok(())
+        },
+    )?;
+    verify_single_cache_retention_and_clear(
+        st,
+        |tc| {
+            assert_eq!(tc.infer_type(p.prop)?, p.type0);
+            Ok(())
+        },
+        |tc| {
+            assert!(!tc.is_prop(p.prop)?);
+            Ok(())
+        },
+    )?;
+    verify_single_cache_retention_and_clear(
+        st,
+        |tc| {
+            assert!(tc.is_def_eq(p.eq_pair.0, p.eq_pair.1)?);
+            Ok(())
+        },
+        |tc| {
+            assert!(tc.is_def_eq(p.eq_pair.1, p.eq_pair.0)?);
+            assert_eq!(
+                tc.is_def_eq(p.spec_pair.0, p.spec_pair.1),
+                Err(KernelError::StepLimitExceeded)
+            );
+            Ok(())
+        },
+    )?;
+    verify_single_cache_retention_and_clear(
+        st,
+        |tc| {
+            assert!(!tc.is_def_eq(p.neq_pair.0, p.neq_pair.1)?);
+            Ok(())
+        },
+        |tc| {
+            assert!(!tc.is_def_eq(p.neq_pair.1, p.neq_pair.0)?);
+            Ok(())
+        },
+    )?;
+    Ok(())
 }
 
 fn build_fresh_state(accepted: &[&DeclRecipe], limits: Limits) -> Result<State> {
@@ -783,22 +1112,19 @@ fn probe_persistent_caches(
     probes: &ProbeKit,
     caches: &mut SessionCaches,
 ) -> Result<()> {
-    assert_eq!(tc.whnf(probes.erased_bad)?, probes.prop);
+    let full = probes.full_caches(env_ref);
+    populate_cache_entries(tc, &full)?;
     assert!(tc.infer_type(probes.erased_bad).is_err());
-    assert_eq!(tc.whnf(probes.prop)?, probes.prop);
-    assert_eq!(tc.infer_type(probes.prop)?, probes.type0);
-    assert_eq!(tc.infer_type(probes.type0)?, probes.type1);
-    caches.push_whnf(probes.erased_bad, probes.prop);
-    caches.push_whnf(probes.prop, probes.prop);
-    caches.push_type(probes.prop, probes.type0);
-    caches.push_type(probes.type0, probes.type1);
-
-    if let Some(sp) = probes.active_spec(env_ref) {
-        assert!(tc.is_def_eq(sp.wrap_a, sp.wrap_b)?);
-        assert!(tc.is_def_eq(sp.ign_a, sp.ign_b)?);
-        assert!(tc.is_def_eq(sp.ign_b, sp.ign_a)?);
-        caches.push_spec(sp.wrap_a, sp.wrap_b);
-        caches.push_spec(sp.ign_a, sp.ign_b);
+    assert!(tc.infer_type(probes.erased_alt).is_err());
+    for &(expr, reduced) in &full.whnf {
+        caches.push_whnf(expr, reduced);
+    }
+    for &(expr, ty) in &full.types {
+        caches.push_type(expr, ty);
+    }
+    for &(lhs, rhs, expected) in &full.def_eq {
+        assert_eq!(tc.is_def_eq(rhs, lhs)?, expected);
+        caches.push_def_eq(lhs, rhs, expected);
     }
     Ok(())
 }
@@ -857,22 +1183,10 @@ fn verify_retained_caches_against_fresh(
     env_ref: &Environment,
     probes: &ProbeKit,
     caches: &SessionCaches,
-    accepted: &[&DeclRecipe],
-    limits: Limits,
-    events: &[StreamEvent],
+    fresh: &mut State,
+    fresh_probes: &ProbeKit,
 ) -> Result<()> {
-    for &(expr, expected_red) in &caches.whnf {
-        assert_eq!(tc.whnf(expr)?, expected_red);
-    }
-    for &(expr, expected_ty) in &caches.types {
-        assert_eq!(tc.infer_type(expr)?, expected_ty);
-    }
-    for &(lhs, rhs) in &caches.spec_eq {
-        assert!(tc.is_def_eq(lhs, rhs)?);
-    }
-
-    let mut fresh = build_fresh_state(accepted, limits)?;
-    let fresh_probes = ProbeKit::build(&mut fresh, events)?;
+    assert_all_cached_zero_step(tc, caches)?;
     assert_eq!(
         env_ref.counts(),
         fresh.env.counts(),
@@ -886,6 +1200,8 @@ fn verify_retained_caches_against_fresh(
     );
     assert_eq!(tc.whnf(probes.erased_bad)?, probes.prop);
     assert_eq!(fresh_tc.whnf(fresh_probes.erased_bad)?, fresh_probes.prop);
+    assert_eq!(tc.whnf(probes.erased_alt)?, probes.type0);
+    assert_eq!(fresh_tc.whnf(fresh_probes.erased_alt)?, fresh_probes.type0);
     assert_eq!(
         tc.infer_type(probes.erased_bad).is_ok(),
         fresh_tc.infer_type(fresh_probes.erased_bad).is_ok()
@@ -1002,6 +1318,46 @@ struct SessionRun<'a> {
 }
 
 impl<'a> SessionRun<'a> {
+    fn handle_evict(
+        &mut self,
+        tc: &mut TypeChecker<'_>,
+        env_ref: &Environment,
+        policy: EvictPolicy,
+        epoch_warmed: &mut bool,
+    ) -> Result<Option<EpochStop<'a>>> {
+        if self.limits == Limits::DEFAULT && !*epoch_warmed {
+            probe_persistent_caches(tc, env_ref, &self.probes, &mut self.caches)?;
+            *epoch_warmed = true;
+        }
+        self.evictions_applied.push(policy);
+        let evict_idx = self.cursor;
+        self.cursor = self.cursor.saturating_add(1);
+        if self.limits == Limits::DEFAULT {
+            let mut fresh = build_fresh_state(&self.accepted_recipes, self.limits)?;
+            let fresh_probes = ProbeKit::build(&mut fresh, self.events)?;
+            verify_retained_caches_against_fresh(
+                tc,
+                env_ref,
+                &self.probes,
+                &self.caches,
+                &mut fresh,
+                &fresh_probes,
+            )?;
+            verify_selective_eviction_live(&mut fresh, &fresh_probes, policy)?;
+        }
+        let (retained, _) = self.caches.split_eviction(policy);
+        self.caches = retained;
+        if policy == EvictPolicy::All {
+            return Ok(Some(EpochStop::FullEvict(evict_idx)));
+        }
+        if self.limits == Limits::DEFAULT {
+            let _ = tc.lctx_mut();
+            populate_cache_entries(tc, &self.caches)?;
+            *epoch_warmed = true;
+        }
+        Ok(None)
+    }
+
     fn run_epoch(&mut self, persistent: &mut State) -> Result<EpochStop<'a>> {
         let env_ref = &persistent.env;
         let mut tc = TypeChecker::new(
@@ -1010,6 +1366,7 @@ impl<'a> SessionRun<'a> {
             &mut persistent.levels,
             &mut persistent.exprs,
         );
+        let mut epoch_warmed = false;
         while let Some(ev) = self.events.get(self.cursor) {
             match ev {
                 StreamEvent::CheckDecl(recipe) => {
@@ -1028,6 +1385,7 @@ impl<'a> SessionRun<'a> {
                                     &self.probes,
                                     &mut self.caches,
                                 )?;
+                                assert_all_cached_zero_step(&mut tc, &self.caches)?;
                                 probe_lctx_cache_invalidation(&mut tc, &self.probes)?;
                             }
                             let step_idx = self.cursor;
@@ -1052,6 +1410,7 @@ impl<'a> SessionRun<'a> {
                                     &self.probes,
                                     &mut self.caches,
                                 )?;
+                                epoch_warmed = true;
                             }
                             self.verdicts.push(false);
                             self.cursor = self.cursor.saturating_add(1);
@@ -1062,24 +1421,10 @@ impl<'a> SessionRun<'a> {
                     }
                 }
                 StreamEvent::Evict(policy) => {
-                    self.evictions_applied.push(*policy);
-                    self.caches.evict(*policy);
-                    let evict_idx = self.cursor;
-                    self.cursor = self.cursor.saturating_add(1);
-                    if *policy == EvictPolicy::All {
-                        return Ok(EpochStop::FullEvict(evict_idx));
-                    }
-                    if self.limits == Limits::DEFAULT {
-                        probe_lctx_cache_invalidation(&mut tc, &self.probes)?;
-                        verify_retained_caches_against_fresh(
-                            &mut tc,
-                            env_ref,
-                            &self.probes,
-                            &self.caches,
-                            &self.accepted_recipes,
-                            self.limits,
-                            self.events,
-                        )?;
+                    if let Some(stop) =
+                        self.handle_evict(&mut tc, env_ref, *policy, &mut epoch_warmed)?
+                    {
+                        return Ok(stop);
                     }
                 }
             }
@@ -1467,10 +1812,12 @@ fn recipe_name(recipe: &DeclRecipe) -> &str {
 
 #[test]
 fn multi_seed_declaration_stream_differential() -> Result<()> {
+    let seeds = seed_count(SEED_COUNT)?;
+    let seeds_usize = usize::try_from(seeds)?;
     let mut total_accepted = 0_usize;
     let mut total_rejected = 0_usize;
     let mut seen_policies = BTreeSet::new();
-    for seed in 0..MULTI_SEED_COUNT {
+    for seed in 0..seeds {
         let events = generate_seed_stream(seed);
         let outcome = run_stream_differential(&events, Limits::DEFAULT)?;
         let decl_recipes: Vec<&DeclRecipe> = events
@@ -1500,14 +1847,23 @@ fn multi_seed_declaration_stream_differential() -> Result<()> {
         total_accepted = total_accepted.saturating_add(accepted);
         total_rejected = total_rejected.saturating_add(rejected);
     }
-    assert_eq!(seen_policies.len(), 5);
-    assert!(total_accepted >= 350 && total_rejected >= 300);
+    if seeds >= 2 {
+        assert_eq!(seen_policies.len(), 5);
+    } else {
+        assert_eq!(seen_policies.len(), 4);
+    }
+    assert!(total_accepted >= seeds_usize.saturating_mul(4));
+    assert!(total_rejected >= seeds_usize);
+    if seeds >= SEED_COUNT {
+        assert!(total_accepted >= 350 && total_rejected >= 300);
+    }
     Ok(())
 }
 
 #[test]
 fn multi_seed_step_and_depth_exhaustion_rollback() -> Result<()> {
-    for seed in 0..MULTI_SEED_COUNT {
+    let seeds = seed_count(SEED_COUNT)?;
+    for seed in 0..seeds {
         let tight_depth = Limits {
             max_depth: 5,
             max_steps: 200,
@@ -1593,114 +1949,145 @@ fn multi_seed_step_and_depth_exhaustion_rollback() -> Result<()> {
     Ok(())
 }
 
+fn check_persistent_fvar_invalidation(
+    st: &mut State,
+    prop: ExprId,
+    type0: ExprId,
+    type1: ExprId,
+) -> Result<()> {
+    let fv_expr = st
+        .exprs
+        .fvar(FVarId(0))
+        .ok_or(KernelError::ArenaExhausted)?;
+    let mut tc2 = TypeChecker::new(&st.env, &mut st.names, &mut st.levels, &mut st.exprs);
+    let fv1 = tc2
+        .lctx_mut()
+        .push_ldecl(NameId(0), type0, prop, false)
+        .ok_or(KernelError::ArenaExhausted)?;
+    assert_eq!(fv1, FVarId(0));
+    assert_eq!(tc2.whnf(fv_expr)?, prop);
+    assert_eq!(tc2.infer_type(fv_expr)?, type0);
+    *tc2.lctx_mut() = LocalContext::new();
+    let fv2 = tc2
+        .lctx_mut()
+        .push_ldecl(NameId(0), type1, type0, false)
+        .ok_or(KernelError::ArenaExhausted)?;
+    assert_eq!(fv2, FVarId(0));
+    assert_eq!(tc2.whnf(fv_expr)?, type0);
+    assert_eq!(tc2.infer_type(fv_expr)?, type1);
+    assert!(!tc2.is_def_eq(fv_expr, prop)?);
+    tc2.lctx_mut().truncate(0);
+    assert_eq!(
+        tc2.infer_type(fv_expr),
+        Err(KernelError::UnknownFVar { fvar: FVarId(0) })
+    );
+    Ok(())
+}
+
+fn check_persistent_seed_caches(seed: u32) -> Result<()> {
+    let mut rng = Rng(u64::from(seed)
+        .wrapping_mul(0x517c_c1b7_2722_0a95)
+        .wrapping_add(7));
+    let height = (rng.next_u32() & 7).saturating_add(1);
+    let u_lvl = (rng.next_u32() & 3).saturating_add(1);
+
+    let mut st = State::default();
+    let zero = st.levels.zero();
+    let one = st.level_nat(1)?;
+    let two = st.level_nat(2)?;
+    let high = st.level_nat(u_lvl.saturating_add(1))?;
+    let high_succ = st.levels.succ(high).ok_or(KernelError::ArenaExhausted)?;
+
+    let prop = st.sort(zero)?;
+    let type0 = st.sort(one)?;
+    let type1 = st.sort(two)?;
+    let sort_high = st.sort(high)?;
+    let sort_high_succ = st.sort(high_succ)?;
+    let b0 = st.bvar(0)?;
+
+    let ignore_ty = st.pi(sort_high_succ, type0)?;
+    let ignore_val = st.lam(sort_high_succ, prop)?;
+    st.check_insert(Declaration::Definition {
+        header: mk_header("Ignore", &[], ignore_ty),
+        value: ignore_val,
+        hints: ReducibilityHint::Regular(height),
+        safety: Safety::Safe,
+        all: vec![String::from("Ignore")],
+    })?;
+
+    let keep_ty = st.pi(sort_high_succ, sort_high_succ)?;
+    let keep_val = st.lam(sort_high_succ, b0)?;
+    st.check_insert(Declaration::Definition {
+        header: mk_header("Keep", &[], keep_ty),
+        value: keep_val,
+        hints: ReducibilityHint::Regular(height),
+        safety: Safety::Safe,
+        all: vec![String::from("Keep")],
+    })?;
+
+    let ignore_c = st.constant("Ignore", &[])?;
+    let wrap_body = st.app(ignore_c, b0)?;
+    let wrap_ty = st.pi(sort_high_succ, type0)?;
+    let wrap_val = st.lam(sort_high_succ, wrap_body)?;
+    st.check_insert(Declaration::Definition {
+        header: mk_header("WrapIgnore", &[], wrap_ty),
+        value: wrap_val,
+        hints: ReducibilityHint::Regular(height.saturating_add(1)),
+        safety: Safety::Safe,
+        all: vec![String::from("WrapIgnore")],
+    })?;
+
+    let wrap_c = st.constant("WrapIgnore", &[])?;
+    let keep_c = st.constant("Keep", &[])?;
+    let wrap_a = st.app(wrap_c, prop)?;
+    let wrap_b = st.app(wrap_c, sort_high)?;
+    let ign_a = st.app(ignore_c, prop)?;
+    let ign_b = st.app(ignore_c, sort_high)?;
+    let keep_a = st.app(keep_c, prop)?;
+    let keep_b = st.app(keep_c, sort_high)?;
+
+    let bad_arg = st.app(prop, prop)?;
+    let erased_fun = st.lam(prop, prop)?;
+    let erased_bad = st.app(erased_fun, bad_arg)?;
+    let alt_arg = st.app(type0, type0)?;
+    let alt_fun = st.lam(type0, type0)?;
+    let erased_alt = st.app(alt_fun, alt_arg)?;
+
+    verify_all_seven_caches_live(
+        &mut st,
+        SevenCacheProbes {
+            erased_bad,
+            erased_alt,
+            prop,
+            type0,
+            eq_pair: (wrap_a, wrap_b),
+            spec_pair: (ign_a, ign_b),
+            neq_pair: (keep_a, keep_b),
+        },
+    )?;
+
+    let mut tc = TypeChecker::new(&st.env, &mut st.names, &mut st.levels, &mut st.exprs);
+    assert_eq!(tc.whnf(erased_bad)?, prop);
+    assert!(tc.infer_type(prop).is_ok());
+    assert!(tc.infer_type(erased_bad).is_err());
+
+    assert!(tc.is_def_eq(wrap_a, wrap_b)?);
+    assert!(tc.is_def_eq(ign_a, ign_b)?);
+    assert!(tc.is_def_eq(ign_a, ign_b)?);
+    assert!(tc.is_def_eq(ign_b, ign_a)?);
+    assert!(!tc.is_def_eq(keep_a, keep_b)?);
+    assert!(!tc.is_def_eq(keep_a, keep_b)?);
+    assert!(tc.is_def_eq(keep_a, keep_a)?);
+    drop(tc);
+
+    check_persistent_fvar_invalidation(&mut st, prop, type0, type1)
+}
+
 #[test]
 fn multi_seed_persistent_checker_cache_and_spec_isolation() -> Result<()> {
-    for seed in 0..MULTI_SEED_COUNT {
-        let mut rng = Rng(u64::from(seed)
-            .wrapping_mul(0x517c_c1b7_2722_0a95)
-            .wrapping_add(7));
-        let height = (rng.next_u32() & 7).saturating_add(1);
-        let u_lvl = (rng.next_u32() & 3).saturating_add(1);
-
-        let mut st = State::default();
-        let zero = st.levels.zero();
-        let one = st.level_nat(1)?;
-        let two = st.level_nat(2)?;
-        let high = st.level_nat(u_lvl.saturating_add(1))?;
-        let high_succ = st.levels.succ(high).ok_or(KernelError::ArenaExhausted)?;
-
-        let prop = st.sort(zero)?;
-        let type0 = st.sort(one)?;
-        let type1 = st.sort(two)?;
-        let sort_high = st.sort(high)?;
-        let sort_high_succ = st.sort(high_succ)?;
-        let b0 = st.bvar(0)?;
-
-        let ignore_ty = st.pi(sort_high_succ, type0)?;
-        let ignore_val = st.lam(sort_high_succ, prop)?;
-        st.check_insert(Declaration::Definition {
-            header: mk_header("Ignore", &[], ignore_ty),
-            value: ignore_val,
-            hints: ReducibilityHint::Regular(height),
-            safety: Safety::Safe,
-            all: vec![String::from("Ignore")],
-        })?;
-
-        let keep_ty = st.pi(sort_high_succ, sort_high_succ)?;
-        let keep_val = st.lam(sort_high_succ, b0)?;
-        st.check_insert(Declaration::Definition {
-            header: mk_header("Keep", &[], keep_ty),
-            value: keep_val,
-            hints: ReducibilityHint::Regular(height),
-            safety: Safety::Safe,
-            all: vec![String::from("Keep")],
-        })?;
-
-        let ignore_c = st.constant("Ignore", &[])?;
-        let wrap_body = st.app(ignore_c, b0)?;
-        let wrap_ty = st.pi(sort_high_succ, type0)?;
-        let wrap_val = st.lam(sort_high_succ, wrap_body)?;
-        st.check_insert(Declaration::Definition {
-            header: mk_header("WrapIgnore", &[], wrap_ty),
-            value: wrap_val,
-            hints: ReducibilityHint::Regular(height.saturating_add(1)),
-            safety: Safety::Safe,
-            all: vec![String::from("WrapIgnore")],
-        })?;
-
-        let wrap_c = st.constant("WrapIgnore", &[])?;
-        let keep_c = st.constant("Keep", &[])?;
-        let wrap_a = st.app(wrap_c, prop)?;
-        let wrap_b = st.app(wrap_c, sort_high)?;
-        let ign_a = st.app(ignore_c, prop)?;
-        let ign_b = st.app(ignore_c, sort_high)?;
-        let keep_a = st.app(keep_c, prop)?;
-        let keep_b = st.app(keep_c, sort_high)?;
-
-        let bad_arg = st.app(prop, prop)?;
-        let erased_fun = st.lam(prop, prop)?;
-        let erased_bad = st.app(erased_fun, bad_arg)?;
-
-        let mut tc = TypeChecker::new(&st.env, &mut st.names, &mut st.levels, &mut st.exprs);
-        assert_eq!(tc.whnf(erased_bad)?, prop);
-        assert!(tc.infer_type(prop).is_ok());
-        assert!(tc.infer_type(erased_bad).is_err());
-
-        assert!(tc.is_def_eq(wrap_a, wrap_b)?);
-        assert!(tc.is_def_eq(ign_a, ign_b)?);
-        assert!(tc.is_def_eq(ign_a, ign_b)?);
-        assert!(tc.is_def_eq(ign_b, ign_a)?);
-        assert!(!tc.is_def_eq(keep_a, keep_b)?);
-        assert!(!tc.is_def_eq(keep_a, keep_b)?);
-        assert!(tc.is_def_eq(keep_a, keep_a)?);
-
-        drop(tc);
-        let fv_expr = st
-            .exprs
-            .fvar(FVarId(0))
-            .ok_or(KernelError::ArenaExhausted)?;
-        let mut tc2 = TypeChecker::new(&st.env, &mut st.names, &mut st.levels, &mut st.exprs);
-        let fv1 = tc2
-            .lctx_mut()
-            .push_ldecl(NameId(0), type0, prop, false)
-            .ok_or(KernelError::ArenaExhausted)?;
-        assert_eq!(fv1, FVarId(0));
-        assert_eq!(tc2.whnf(fv_expr)?, prop);
-        assert_eq!(tc2.infer_type(fv_expr)?, type0);
-        *tc2.lctx_mut() = LocalContext::new();
-        let fv2 = tc2
-            .lctx_mut()
-            .push_ldecl(NameId(0), type1, type0, false)
-            .ok_or(KernelError::ArenaExhausted)?;
-        assert_eq!(fv2, FVarId(0));
-        assert_eq!(tc2.whnf(fv_expr)?, type0);
-        assert_eq!(tc2.infer_type(fv_expr)?, type1);
-        assert!(!tc2.is_def_eq(fv_expr, prop)?);
-        tc2.lctx_mut().truncate(0);
-        assert_eq!(
-            tc2.infer_type(fv_expr),
-            Err(KernelError::UnknownFVar { fvar: FVarId(0) })
-        );
+    let seeds = seed_count(SEED_COUNT)?;
+    for seed in 0..seeds {
+        check_persistent_seed_caches(seed)?;
     }
     Ok(())
 }
