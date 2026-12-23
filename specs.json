@@ -1016,13 +1016,13 @@
         },
         {
           "file": "rust/proofseam-kcheck-core/src/whnf.rs",
-          "find": "let value = instantiate_rev(self.exprs, body, applied)?;",
-          "replace": "let value = body;"
+          "find": "let (applied, rest) = args\n                    .split_at_checked(consumed)\n                    .ok_or(KernelError::InvalidExpr)?;\n                let value = instantiate_rev(self.exprs, body, applied)?;",
+          "replace": "let (_, rest) = args\n                    .split_at_checked(consumed)\n                    .ok_or(KernelError::InvalidExpr)?;\n                let value = body;"
         },
         {
           "file": "rust/proofseam-kcheck-core/src/whnf.rs",
           "find": "Expr::Let { .. } => Some(self.reduce_let(cur)?),",
-          "replace": "Expr::Let { .. } => None,"
+          "replace": "Expr::Let { .. } if false => Some(self.reduce_let(cur)?),"
         },
         {
           "file": "rust/proofseam-kcheck-core/src/whnf.rs",
@@ -1042,7 +1042,7 @@
         {
           "file": "rust/proofseam-kcheck-core/src/check.rs",
           "find": "if self.steps > self.max_steps || self.levels.exhausted() {",
-          "replace": "if self.levels.exhausted() {"
+          "replace": "if (false && self.steps > self.max_steps) || self.levels.exhausted() {"
         }
       ]
     },
@@ -1081,12 +1081,12 @@
         {
           "file": "rust/proofseam-kcheck-core/src/level.rs",
           "find": "|| self.nodes.len() >= usize::try_from(self.max_nodes).ok()?",
-          "replace": "|| false"
+          "replace": "|| (false && self.nodes.len() >= usize::try_from(self.max_nodes).ok()?)"
         },
         {
           "file": "rust/proofseam-kcheck-core/src/nat.rs",
           "find": "[single] => Self(Repr::Small(*single)),",
-          "replace": "[single] => Self(Repr::Big(limbs)),"
+          "replace": "[_] => Self(Repr::Big(limbs)),"
         },
         {
           "file": "rust/proofseam-kcheck-core/src/nat.rs",
@@ -1146,18 +1146,18 @@
         },
         {
           "file": "rust/proofseam-kcheck-core/src/nat.rs",
-          "find": "bits.checked_mul(width)",
-          "replace": "Some(dividend)"
+          "find": "let (Some(bits), Some(width)) = (quotient.checked_mul(64), divisor.checked_add(8)) else {\n        return None;\n    };\n    bits.checked_mul(width)",
+          "replace": "let (Some(_), Some(_)) = (quotient.checked_mul(64), divisor.checked_add(8)) else {\n        return None;\n    };\n    Some(dividend)"
         },
         {
           "file": "rust/proofseam-kcheck-core/src/inductive.rs",
           "find": "!self.mentions_family(term)?,",
-          "replace": "true,"
+          "replace": "true || !self.mentions_family(term)?,"
         },
         {
           "file": "rust/proofseam-kcheck-core/src/inductive.rs",
           "find": "universes.get(usize::from(large)..) == Some(params.as_slice()),",
-          "replace": "true,"
+          "replace": "true || universes.get(usize::from(large)..) == Some(params.as_slice()),"
         }
       ]
     },
@@ -1202,7 +1202,7 @@
         {
           "file": "rust/proofseam-kcheck-core/src/defeq.rs",
           "find": "self.is_def_eq(ty, other).map(Some)",
-          "replace": "Ok(Some(true))"
+          "replace": "Ok(Some(true || self.is_def_eq(ty, other)?))"
         },
         {
           "file": "rust/proofseam-kcheck-core/src/defeq.rs",

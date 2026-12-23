@@ -356,7 +356,7 @@ fn count(reached: &mut [u32], at: usize) {
 }
 
 fn assert_reached(reached: &[u32], total: u32, seeds: u32) {
-    let floor = seeds.saturating_mul(2).max(1);
+    let floor = seeds.saturating_mul(20).div_ceil(DEFAULT_SEEDS);
     assert!(
         reached.iter().all(|&n| n >= floor),
         "rarely reached (floor={floor}): {reached:?}"
