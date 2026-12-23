@@ -996,6 +996,225 @@
           "replace": "if (Result.isFailure(hit)) return hit;"
         }
       ]
+    },
+    "packages/core/test/verifier/kcheck-whnf-mutants.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/whnf.rs",
+        "rust/proofseam-kcheck-core/src/defeq.rs",
+        "rust/proofseam-kcheck-core/src/check.rs"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "Expr::MData { expr: inner } => Some(inner),",
+          "replace": "Expr::MData { expr: _ } => None,"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "Expr::FVar(fvar) => self.lctx.get(fvar).and_then(LocalDecl::value),",
+          "replace": "Expr::FVar(_) => None,"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "let (applied, rest) = args\n                    .split_at_checked(consumed)\n                    .ok_or(KernelError::InvalidExpr)?;\n                let value = instantiate_rev(self.exprs, body, applied)?;",
+          "replace": "let (_, rest) = args\n                    .split_at_checked(consumed)\n                    .ok_or(KernelError::InvalidExpr)?;\n                let value = body;"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "Expr::Let { .. } => Some(self.reduce_let(cur)?),",
+          "replace": "Expr::Let { .. } if false => Some(self.reduce_let(cur)?),"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "} else if let Some(unfolded) = self.unfold_definition(cur)? {",
+          "replace": "} else if let Some(unfolded) = Option::<ExprId>::None {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "hint_rank(lhs).cmp(&hint_rank(rhs))",
+          "replace": "hint_rank(rhs).cmp(&hint_rank(lhs))"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "&& tc.is_def_eq_args(lhs, rhs)?)",
+          "replace": "&& true)"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "find": "if self.steps > self.max_steps || self.levels.exhausted() {",
+          "replace": "if (false && self.steps > self.max_steps) || self.levels.exhausted() {"
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-arena-mutants.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/expr.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/expr.rs",
+          "find": "if id >= self.max_nodes {",
+          "replace": "if false && id >= self.max_nodes {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/expr.rs",
+          "find": "if payload > crate::limits::payload_limit(self.max_nodes) {",
+          "replace": "if false && payload > crate::limits::payload_limit(self.max_nodes) {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/expr.rs",
+          "find": "if self.scope.take() != Some(mark.nodes) {",
+          "replace": "if false && self.scope.take() != Some(mark.nodes) {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/level.rs",
+          "find": "if bytes > self.max_bytes {",
+          "replace": "if false && bytes > self.max_bytes {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/level.rs",
+          "find": "if meta.height > self.max_height",
+          "replace": "if false && meta.height > self.max_height"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/level.rs",
+          "find": "|| self.nodes.len() >= usize::try_from(self.max_nodes).ok()?",
+          "replace": "|| (false && self.nodes.len() >= usize::try_from(self.max_nodes).ok()?)"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "[single] => Self(Repr::Small(*single)),",
+          "replace": "[_] => Self(Repr::Big(limbs)),"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "while idx < max_len || carry != 0 {",
+          "replace": "while idx < max_len {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "if len_ord != Ordering::Equal {\n            return len_ord;",
+          "replace": "if false && len_ord != Ordering::Equal {\n            return len_ord;"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "if bytes.len() > 1 && bytes.first() == Some(&b'0') {",
+          "replace": "if false && bytes.len() > 1 && bytes.first() == Some(&b'0') {"
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-conformance-mutants.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/subst.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/inductive.rs"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/policy.rs",
+          "find": "Self::Strict => false,",
+          "replace": "Self::Strict => true,"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/policy.rs",
+          "find": "Self::Standard => STANDARD_AXIOMS.iter().all(|name| broader.is_allowed(name)),",
+          "replace": "Self::Standard => true,"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/level.rs",
+          "find": "if self.is_always_zero(rhs) {\n            return Some(self.zero());",
+          "replace": "if false && self.is_always_zero(rhs) {\n            return Some(self.zero());"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/level.rs",
+          "find": "self.leq_normalized(b, a) && self.leq_normalized(a, b)",
+          "replace": "self.leq_normalized(b, a) || self.leq_normalized(a, b)"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/subst.rs",
+          "find": "if offset > 0 && !exprs.is_closed(val) {",
+          "replace": "if false && offset > 0 && !exprs.is_closed(val) {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/subst.rs",
+          "find": "Expr::FVar(fv) => replace_fvar(exprs, cur, fv, offset, fvars),\n            Expr::BVar(idx) if idx >= offset => {",
+          "replace": "Expr::FVar(fv) => replace_fvar(exprs, cur, fv, offset, fvars),\n            Expr::BVar(idx) if false && idx >= offset => {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "let (Some(bits), Some(width)) = (quotient.checked_mul(64), divisor.checked_add(8)) else {\n        return None;\n    };\n    bits.checked_mul(width)",
+          "replace": "let (Some(_), Some(_)) = (quotient.checked_mul(64), divisor.checked_add(8)) else {\n        return None;\n    };\n    Some(dividend)"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/inductive.rs",
+          "find": "!self.mentions_family(term)?,",
+          "replace": "true || !self.mentions_family(term)?,"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/inductive.rs",
+          "find": "universes.get(usize::from(large)..) == Some(params.as_slice()),",
+          "replace": "true || universes.get(usize::from(large)..) == Some(params.as_slice()),"
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-rules-mutants.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/env.rs",
+        "rust/proofseam-kcheck-core/src/check.rs",
+        "rust/proofseam-kcheck-core/src/defeq.rs",
+        "rust/proofseam-kcheck-core/src/whnf.rs"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/env.rs",
+          "find": "pub const fn is_v320(&self) -> bool {\n        self.v320\n    }",
+          "replace": "pub const fn is_v320(&self) -> bool {\n        false\n    }"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "find": "if !self.levels.is_zero_equiv(ty_level) {",
+          "replace": "if false && !self.levels.is_zero_equiv(ty_level) {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "find": "if !self.is_def_eq(actual_ty, expected_ty)? {",
+          "replace": "if false && !self.is_def_eq(actual_ty, expected_ty)? {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "find": "if !check_expr_level_params(self.levels, self.exprs, value, declared_params)? {",
+          "replace": "if false && !check_expr_level_params(self.levels, self.exprs, value, declared_params)? {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "find": "if guarded && !self.is_prop(dom)? {",
+          "replace": "if false && guarded && !self.is_prop(dom)? {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "find": "cache.clear();",
+          "replace": "let _ = cache;"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "self.is_def_eq(ty, other).map(Some)",
+          "replace": "Ok(Some(true || self.is_def_eq(ty, other)?))"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "if !self.is_def_eq(domain, expected)? {",
+          "replace": "if false && !self.is_def_eq(domain, expected)? {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "NatOp::Div => self.mk_nat_lit(a.div_rem(&b).0),",
+          "replace": "NatOp::Div => self.mk_nat_lit(a.div_rem(&b).1),"
+        }
+      ]
     }
   }
 }

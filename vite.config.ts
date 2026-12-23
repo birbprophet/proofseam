@@ -86,6 +86,7 @@ export default defineConfig({
         test: {
           name: "integration-verifier",
           include: ["packages/core/test/verifier/**/*.test.ts"],
+          exclude: ["packages/core/test/verifier/kcheck-*-mutants.test.ts"],
           hookTimeout: 30_000,
           maxConcurrency: 3,
           testTimeout: 30_000,
@@ -114,6 +115,15 @@ export default defineConfig({
           include: ["packages/core/test/realize/sdf-equiv.test.ts"],
           fileParallelism: false,
           testTimeout: 30_000,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "integration-kcheck-mutants",
+          include: ["packages/core/test/verifier/kcheck-*-mutants.test.ts"],
+          fileParallelism: false,
+          testTimeout: 60_000,
         },
       },
     ],

@@ -18,6 +18,28 @@ const BOUNDARY_VECTORS: &str = include_str!("arena-boundary.jsonl");
 const META_310: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"version":"4.36.0","githash":"0000000000000000000000000000000000000000"}}}"#;
 const META_320: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.2.0"},"format":{"version":"3.2.0"},"lean":{"version":"4.36.0","githash":"0000000000000000000000000000000000000000"}}}"#;
 const SEED_COUNT: u32 = 64;
+const MAX_SEED_COUNT: u32 = 1024;
+
+fn seed_count(default: u32) -> Result<u32> {
+    assert!(default > 0 && default <= MAX_SEED_COUNT);
+    match std::env::var("PROOFSEAM_KCHECK_SEEDS") {
+        Ok(raw) => {
+            let parsed = raw
+                .trim()
+                .parse::<u32>()
+                .map_err(|err| format!("invalid PROOFSEAM_KCHECK_SEEDS={raw:?}: {err}"))?;
+            if parsed == 0 || parsed > MAX_SEED_COUNT {
+                return Err(format!(
+                    "PROOFSEAM_KCHECK_SEEDS must be in 1..={MAX_SEED_COUNT}, got {parsed}"
+                )
+                .into());
+            }
+            Ok(parsed)
+        }
+        Err(std::env::VarError::NotPresent) => Ok(default),
+        Err(err) => Err(format!("unreadable PROOFSEAM_KCHECK_SEEDS: {err}").into()),
+    }
+}
 
 fn run_kcheck(args: &[&str], stdin_data: &str) -> Result<Output> {
     let bin = env!("CARGO_BIN_EXE_proofseam-kcheck");
@@ -535,6 +557,9 @@ fn replay_nat_dec_vector(tokens: &mut Tokens<'_>, expected_verdict: bool) -> Res
     let digits = tokens.u64_list()?;
     let mut text = String::with_capacity(digits.len());
     for d in &digits {
+        if *d > 9 {
+            return Err(format!("decimal digit out of range: {d}").into());
+        }
         let ch = char::from(u8::try_from(*d)?.saturating_add(b'0'));
         text.push(ch);
     }
@@ -552,6 +577,10 @@ fn replay_nat_dec_vector(tokens: &mut Tokens<'_>, expected_verdict: bool) -> Res
                 assert_eq!(err, NatError::EmptyInput);
             } else if digits.len() > 1 && digits.first() == Some(&0) {
                 assert_eq!(err, NatError::LeadingZero);
+            } else {
+                return Err(
+                    format!("unexpected nat decimal error {err:?} for digits {digits:?}").into(),
+                );
             }
         }
     }
@@ -810,19 +839,34 @@ fn replay_arena_vector(tokens: &mut Tokens<'_>, expected_verdict: bool) -> Resul
     Ok(())
 }
 
+fn parse_row(row: &str) -> Result<(&str, bool, &str)> {
+    let fields = row
+        .strip_prefix("[\"")
+        .and_then(|s| s.strip_suffix("\"]"))
+        .ok_or(row)?;
+    let (domain, rest) = fields.split_once("\",").ok_or(row)?;
+    let (verdict, input) = rest.split_once(",\"").ok_or(row)?;
+    for (label, field) in [("domain", domain), ("verdict", verdict), ("input", input)] {
+        if field.is_empty() || field.contains('"') || field.contains('\\') {
+            return Err(format!("invalid {label} field in row: {row}").into());
+        }
+    }
+    let expected = match verdict {
+        "true" => true,
+        "false" => false,
+        other => return Err(format!("invalid verdict {other:?} in row: {row}").into()),
+    };
+    Ok((domain, expected, input))
+}
+
 #[test]
-fn lean_arena_boundary_vectors_replay_and_match_oracle() -> Result<()> {
+fn lean_arena_boundary_vectors() -> Result<()> {
+    assert!(!BOUNDARY_VECTORS.is_empty(), "empty boundary fixture");
     let mut counts = BTreeMap::<&str, (usize, usize)>::new();
     let mut seen = BTreeSet::new();
     for row in BOUNDARY_VECTORS.lines() {
-        let fields = row
-            .strip_prefix("[\"")
-            .and_then(|s| s.strip_suffix("\"]"))
-            .ok_or(row)?;
-        let (domain, rest) = fields.split_once("\",").ok_or(row)?;
-        let (verdict, input) = rest.split_once(",\"").ok_or(row)?;
+        let (domain, expected, input) = parse_row(row)?;
         assert!(seen.insert((domain, input)), "duplicate vector row: {row}");
-        let expected = verdict.parse::<bool>()?;
         let mut tokens = Tokens(input.split_ascii_whitespace());
         match domain {
             "dag" => replay_dag_vector(&mut tokens, expected)?,
@@ -849,6 +893,11 @@ fn lean_arena_boundary_vectors_replay_and_match_oracle() -> Result<()> {
             ("nat_limb", (5, 14)),
         ])
     );
+    Ok(())
+}
+
+#[test]
+fn lean_arena_boundary_oracle_sync() -> Result<()> {
     if let Some(live) = live_arena_oracle()? {
         assert_eq!(
             live, BOUNDARY_VECTORS,
@@ -1079,8 +1128,11 @@ fn mutated_dag_line(
 
 #[test]
 fn multi_seed_differential_dag_and_ndjson_reader() -> Result<()> {
+    let seeds = seed_count(SEED_COUNT)?;
+    let seeds_usize = usize::try_from(seeds)?;
+    let mut executed_seeds = 0_u32;
     let mut cov = DagCoverage::default();
-    for seed in 1..=SEED_COUNT {
+    for seed in 1..=seeds {
         let mut rng = Rng::from_seed(seed);
         let fast_path = seed.is_multiple_of(2);
         let (stream, names, levels, exprs) = build_valid_dag_stream(&mut rng, fast_path);
@@ -1125,27 +1177,32 @@ fn multi_seed_differential_dag_and_ndjson_reader() -> Result<()> {
         if let Some(slot) = cov.by_kind.get_mut(kind) {
             *slot = slot.saturating_add(1);
         }
+        executed_seeds = executed_seeds.saturating_add(1);
     }
 
-    assert!(cov.valid_dags >= 64);
-    assert!(cov.fast_path_streams >= 32);
-    assert!(cov.id_limit_rejections >= 64);
-    assert!(cov.anon_name_rejections >= 4);
+    assert!(executed_seeds > 0 && executed_seeds == seeds);
+    assert!(cov.valid_dags >= seeds_usize);
+    assert!(cov.fast_path_streams >= seeds_usize.wrapping_shr(1));
+    assert!(cov.id_limit_rejections >= seeds_usize);
+    assert!(cov.anon_name_rejections >= seeds_usize.wrapping_shr(4));
     for count in cov.by_kind {
-        assert!(count >= 8);
+        assert!(count >= seeds_usize.wrapping_shr(3));
     }
     Ok(())
 }
 
 #[test]
-fn multi_seed_differential_canonical_nat_limbs() {
+fn multi_seed_differential_canonical_nat_limbs() -> Result<()> {
+    let seeds = seed_count(SEED_COUNT)?;
+    let seeds_usize = usize::try_from(seeds)?;
+    let mut executed_seeds = 0_u32;
     let mut zero_cases = 0_usize;
     let mut multi_limb_cases = 0_usize;
     let mut padded_cases = 0_usize;
     let mut carry_u64_max_cases = 0_usize;
     let mut leading_zero_rejections = 0_usize;
 
-    for seed in 1..=SEED_COUNT {
+    for seed in 1..=seeds {
         let mut rng = Rng::from_seed(seed.wrapping_add(10_000));
         for _ in 0..16 {
             let raw_lhs = rng.limbs(5);
@@ -1230,13 +1287,16 @@ fn multi_seed_differential_canonical_nat_limbs() {
             Nat::parse_decimal_canonical("12x"),
             Err(NatError::InvalidDigit { byte: b'x' })
         );
+        executed_seeds = executed_seeds.saturating_add(1);
     }
 
-    assert!(zero_cases >= 64);
-    assert!(multi_limb_cases >= 512);
-    assert!(padded_cases >= 1024);
-    assert!(carry_u64_max_cases >= 32);
-    assert!(leading_zero_rejections >= 1024);
+    assert!(executed_seeds > 0 && executed_seeds == seeds);
+    assert!(zero_cases >= seeds_usize);
+    assert!(multi_limb_cases >= seeds_usize.saturating_mul(8));
+    assert!(padded_cases >= seeds_usize.saturating_mul(16));
+    assert!(carry_u64_max_cases >= seeds_usize.wrapping_shr(1));
+    assert!(leading_zero_rejections >= seeds_usize.saturating_mul(16));
+    Ok(())
 }
 
 #[derive(Default)]
@@ -1431,11 +1491,12 @@ fn check_level_limits_and_rollback(
         ..Limits::DEFAULT
     });
     let cp0 = capped_lvls.param(NameId(1)).ok_or("cp0")?;
-    let _cp1 = capped_lvls.param(NameId(2)).ok_or("cp1")?;
+    let cp1 = capped_lvls.param(NameId(2)).ok_or("cp1")?;
     let before_lvl_cap = snapshot_level_arena(&capped_lvls);
     assert_eq!(capped_lvls.param(NameId(3)), None);
     assert_eq!(snapshot_level_arena(&capped_lvls), before_lvl_cap);
     assert_eq!(capped_lvls.param(NameId(1)), Some(cp0));
+    assert_eq!(capped_lvls.param(NameId(2)), Some(cp1));
 
     let oob_lvl = LevelId(u32::try_from(levels.len().saturating_add(7))?);
     assert_eq!(levels.succ(oob_lvl), None);
@@ -1455,8 +1516,11 @@ fn check_level_limits_and_rollback(
 
 #[test]
 fn multi_seed_differential_arena_limits_and_rollback() -> Result<()> {
+    let seeds = seed_count(SEED_COUNT)?;
+    let seeds_usize = usize::try_from(seeds)?;
+    let mut executed_seeds = 0_u32;
     let mut cov = ArenaCoverage::default();
-    for seed in 1..=SEED_COUNT {
+    for seed in 1..=seeds {
         let mut rng = Rng::from_seed(seed.wrapping_add(20_000));
         check_name_table_limits(seed, &mut rng, &mut cov)?;
 
@@ -1501,16 +1565,18 @@ fn multi_seed_differential_arena_limits_and_rollback() -> Result<()> {
             check_expr_session_round(round, &mut rng, &mut dual, &fixture, &mut cov)?;
         }
         check_level_limits_and_rollback(&mut rng, total_cap, &mut cov)?;
+        executed_seeds = executed_seeds.saturating_add(1);
     }
 
-    assert!(cov.export_cap_rejections >= 64);
-    assert!(cov.session_cap_rejections >= 192);
-    assert!(cov.invalid_child_rejections >= 192);
-    assert!(cov.payload_cap_rejections >= 192);
-    assert!(cov.height_cap_rejections >= 64);
-    assert!(cov.name_cap_rejections >= 64);
-    assert!(cov.dedup_hits_at_cap >= 192);
-    assert!(cov.rollback_cycles >= 192);
-    assert!(cov.evicted_ids_verified_none >= 384);
+    assert!(executed_seeds > 0 && executed_seeds == seeds);
+    assert!(cov.export_cap_rejections >= seeds_usize);
+    assert!(cov.session_cap_rejections >= seeds_usize.saturating_mul(3));
+    assert!(cov.invalid_child_rejections >= seeds_usize.saturating_mul(3));
+    assert!(cov.payload_cap_rejections >= seeds_usize.saturating_mul(3));
+    assert!(cov.height_cap_rejections >= seeds_usize);
+    assert!(cov.name_cap_rejections >= seeds_usize);
+    assert!(cov.dedup_hits_at_cap >= seeds_usize.saturating_mul(3));
+    assert!(cov.rollback_cycles >= seeds_usize.saturating_mul(3));
+    assert!(cov.evicted_ids_verified_none >= seeds_usize.saturating_mul(6));
     Ok(())
 }
