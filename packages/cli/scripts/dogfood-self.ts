@@ -49,6 +49,7 @@ const KERNEL_CLEAN = [
   "proofseam.kcheck.inductive",
   "proofseam.kcheck.level",
   "proofseam.kcheck.policy",
+  "proofseam.kcheck.session",
   "proofseam.kcheck.subst",
   "proofseam.kcheck.whnf",
   "proofseam.kcheck.whnfconformance",
