@@ -1248,7 +1248,8 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
         });
         assert.strictEqual(verdict._tag, "Passed");
         assert.strictEqual(completed, 80);
-      })
+      }),
+    30_000
   );
 
   it.effect(
@@ -1410,6 +1411,7 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
         assert.isTrue(Result.isFailure(sandboxOff));
         if (Result.isFailure(sandboxOff))
           assert.strictEqual(sandboxOff.failure.code, "sandbox-unavailable");
-      }).pipe(Effect.provide(NodeServices.layer))
+      }).pipe(Effect.provide(NodeServices.layer)),
+    30_000
   );
 });

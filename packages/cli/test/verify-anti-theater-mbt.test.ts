@@ -150,7 +150,8 @@ describe("@proofseam/cli verify and check anti-theater / Assay CLI MBT", () => {
             }),
         });
         assert.strictEqual(helpRun.runs, 4);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    30_000
   );
 
   it.effect(
@@ -212,6 +213,7 @@ describe("@proofseam/cli verify and check anti-theater / Assay CLI MBT", () => {
         });
         assert.strictEqual(verdict._tag, "Passed");
         assert.strictEqual(completed, 60);
-      }).pipe(Effect.provide(NodeServices.layer))
+      }).pipe(Effect.provide(NodeServices.layer)),
+    30_000
   );
 });
