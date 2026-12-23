@@ -11,7 +11,7 @@ export { TaggedValue, ToolchainPin, VerifierBackendKind } from "./text.ts";
 export { WellFormedString, WellFormedText, WorkerReply } from "./text.ts";
 export { WorkerRequest, computeMerkleCacheKey } from "./text.ts";
 export { decodeProofseamConfig, explainDiagnostic } from "./text.ts";
-export { formatExplain, isSettledTrustStatus } from "./text.ts";
+export { digestOf, formatExplain, isSettledTrustStatus } from "./text.ts";
 export { makeBaselineManifest, ratchetBaseline, rungRank } from "./text.ts";
 export { satisfiesRung, sha256Digest } from "./text.ts";
 export { AssumptionEntry, AssumptionKind } from "./receipt.ts";
@@ -95,3 +95,42 @@ export {
   obligationBucket,
   renderVerdict,
 } from "./verdict-lattice.ts";
+export {
+  DEFAULT_STRICT_JSON_MAX_DEPTH,
+  parseStrictJson,
+  parseStrictJsonWithLimit,
+  StrictJsonError,
+  StrictJsonErrorCode,
+} from "./strict-json.ts";
+export {
+  MAX_WORKFLOW_YAML_BYTES,
+  MAX_WORKFLOW_YAML_DEPTH,
+  parseWorkflowYaml,
+  WorkflowYamlError,
+  WorkflowYamlErrorCode,
+} from "./workflow-yaml.ts";
+export {
+  computeContractLockDigest,
+  computeInvariantOracleDigest,
+  CONTRACT_LOCK_SCHEMA_VERSION,
+  ContractLockFinding,
+  ContractLockGateInput,
+  ContractLockManifest,
+  ContractLockVerdict,
+  ContractLockViolationCode,
+  decodeContractLockManifest,
+  decodeContractLockManifestJson,
+  diffContractLockManifests,
+  evaluateContractLock,
+  evaluateContractLockJson,
+  GITHUB_PERMISSION_LEVELS,
+  GITHUB_PERMISSION_SCOPES,
+  InvariantCategory,
+  LockedInvariantEntry,
+  makeContractLockManifest,
+  ObservedInvariant,
+  PermissionLevel,
+  PermissionMap,
+  WorkflowContractRule,
+  WorkflowGateStepRule,
+} from "./contract-lock.ts";

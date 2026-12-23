@@ -117,6 +117,21 @@ export {
 } from "./statement-inspect.ts";
 export type { ParseStatementInspectorInput } from "./statement-inspect.ts";
 export {
+  compareReceiptJsonPair,
+  compareStatementImmutability,
+  computeReceiptSetDigest,
+  computeStatementsClosureDigest,
+  evaluateStatementImmutabilityJson,
+  ImmutabilityStatementsInput,
+  STATEMENT_IMMUTABILITY_SCHEMA_VERSION,
+  StatementImmutabilityActualDigests,
+  StatementImmutabilityFinding,
+  StatementImmutabilityInput,
+  StatementImmutabilityPin,
+  StatementImmutabilityVerdict,
+  StatementImmutabilityViolationCode,
+} from "./statement-immutability.ts";
+export {
   buildVerdictAxiomsFromAuditReports,
   buildVerdictAxiomsLedger,
   computeVerdictAxiomsDigest,

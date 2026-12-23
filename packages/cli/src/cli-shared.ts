@@ -50,10 +50,13 @@ export const WATCH_USAGE = `proofseam watch [--cwd DIR] [--config PATH] [--cache
 Watches DIR and opens the interactive terminal UI when stdout is a TTY and --json is absent.
 In non-TTY or --json mode, runs a single check snapshot and exits fail-closed (0 pass, 1 error, 2 fail).`;
 export const VERIFY_USAGE = `proofseam verify MODULE [--project DIR] [--source PATH] [--cwd DIR]
-  [--sandbox strict|auto|off] [--spec-hash HASH] [--show] [--theorem NAME]...
+  [--sandbox strict|auto|off] [--spec-hash HASH] [--base-receipt PATH]
+  [--base-statements PATH] [--closure-digest HASH] [--patch-digest HASH]
+  [--show] [--theorem NAME]...
   [--assay DEF]... [--check-emitters] [--assay-samples N] [--json]
 MODULE is a dotted Lean module name inside --project (default lean).
 --source defaults to PROJECT/MODULE.lean; --spec-hash pins the closure hash.
+--base-receipt diffs the verified head receipt against a base VerificationReceipt fail-closed.
 --show bypasses all caches (cacheBypassed: true, cacheHits: 0) and prints the
 zero-cache kernel-elaborated transitive closure for every public theorem (or --theorem NAME).
 --assay DEF and --check-emitters run sandboxed Assay definition-hole checks on executable Lean defs.
@@ -61,6 +64,8 @@ zero-cache kernel-elaborated transitive closure for every public theorem (or --t
 --assay-samples N requires --assay or --check-emitters.
 Exit 0 on a kernel-checked accepted result, 1 on usage error, 2 on rejection or Assay refusal.`;
 export const GATE_USAGE = `proofseam gate anti-theater|transcript|quorum|boundary [INPUT] [--input PATH] [--json]
+proofseam gate immutability [INPUT] [--base-receipt PATH --head-receipt PATH] [--base-statements PATH] [--head-statements PATH] [--closure-digest HASH] [--patch-digest HASH] [--json]
+proofseam gate contract-lock [INPUT] [--manifest PATH] [--base-manifest PATH] [--observed PATH] [--cwd DIR] [--json]
 proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
 Stateful drift exits 0 sealed, 2 violation or VACUOUS_CHECK, 3 boundary change, 1 infrastructure error.
 --known-violations pins reproducing violations and fails stale entries with STALE_KNOWN_VIOLATION.
@@ -121,6 +126,8 @@ export const GateName = S.Literals([
   "quorum",
   "boundary",
   "stateful-drift",
+  "immutability",
+  "contract-lock",
 ]);
 export type GateName = typeof GateName.Type;
 export const GateError = S.Struct({
@@ -293,7 +300,7 @@ export const formatAssaySummary = (
 };
 
 const VAL_FLAGS = ws(
-  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples"
+  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --manifest --base-manifest --observed"
 );
 const VERIFY_VAL_FLAGS = ws("--lean-path --lean-dep --olean-dir --max-tcb-loc");
 for (const flag of VERIFY_VAL_FLAGS) VAL_FLAGS.add(flag);

@@ -15,6 +15,11 @@ import * as B from "./boundary-gate.ts";
 import type { CacheReport } from "./cache.ts";
 import * as Sh from "./cli-shared.ts";
 import {
+  executeContractLockGate,
+  executeImmutabilityGate,
+  verifyAgainstBaseReceipt,
+} from "./contract-gates.ts";
+import {
   applyStatefulDriftKnownViolations,
   loadKnownViolations,
 } from "./known-violations.ts";
@@ -152,6 +157,10 @@ export const executeVerify = (cfg: {
   readonly cwd: O.Option<string>;
   readonly sandbox: O.Option<string>;
   readonly specHash: O.Option<string>;
+  readonly baseReceipt: O.Option<string>;
+  readonly baseStatements: O.Option<string>;
+  readonly closureDigest: O.Option<string>;
+  readonly patchDigest: O.Option<string>;
   readonly show: boolean;
   readonly theorem: ReadonlyArray<string>;
   readonly deps: VerifyDepInput;
@@ -189,6 +198,20 @@ export const executeVerify = (cfg: {
       return yield* cf(
         "usage",
         "--assay-samples requires --assay or --check-emitters"
+      );
+    const baseReceiptPath = g(cfg.baseReceipt);
+    const baseStatementsPath = g(cfg.baseStatements);
+    const closureDigest = g(cfg.closureDigest);
+    const patchDigest = g(cfg.patchDigest);
+    if (
+      baseReceiptPath === undefined &&
+      (baseStatementsPath !== undefined ||
+        closureDigest !== undefined ||
+        patchDigest !== undefined)
+    )
+      return yield* cf(
+        "usage",
+        "--base-statements, --closure-digest, and --patch-digest require --base-receipt"
       );
     const cwd = path.resolve(g(cfg.cwd) ?? ".");
     const deps = parseVerifyDeps({ input: cfg.deps, cwd, show: cfg.show });
@@ -290,6 +313,28 @@ export const executeVerify = (cfg: {
       return yield* cf("encode", "verifier returned no receipt");
     if (pin !== undefined && pin !== rec.specHash)
       return vf(`${mod} spec hash ${rec.specHash} != pinned ${pin}`);
+    if (baseReceiptPath !== undefined) {
+      let headStatements: V.StatementInspectReport | undefined;
+      if (baseStatementsPath !== undefined) {
+        const stmtEx = yield* E.exit(
+          V.inspectStatements({
+            config: { ...config, zeroCache: true },
+            request: { moduleName: mod, sourcePath, specHash: rec.specHash },
+          })
+        );
+        if (Exit.isFailure(stmtEx)) return vf(Sh.errorMessage(stmtEx.cause));
+        headStatements = stmtEx.value;
+      }
+      return yield* verifyAgainstBaseReceipt({
+        baseReceiptPath,
+        baseStatementsPath,
+        headReceipt: rec,
+        headStatements,
+        closureDigest,
+        patchDigest,
+        json: cfg.json,
+      });
+    }
     const loc =
       deps.success.maxTcbLoc === undefined
         ? ""
@@ -307,6 +352,16 @@ export const executeGate = (cfg: {
   readonly inputArg: O.Option<string>;
   readonly inputFlag: O.Option<string>;
   readonly knownViolations: O.Option<string>;
+  readonly baseReceipt: O.Option<string>;
+  readonly headReceipt: O.Option<string>;
+  readonly baseStatements: O.Option<string>;
+  readonly headStatements: O.Option<string>;
+  readonly closureDigest: O.Option<string>;
+  readonly patchDigest: O.Option<string>;
+  readonly manifest: O.Option<string>;
+  readonly baseManifest: O.Option<string>;
+  readonly observed: O.Option<string>;
+  readonly cwd: O.Option<string>;
   readonly json: boolean;
 }) =>
   E.gen(function* () {
@@ -318,6 +373,28 @@ export const executeGate = (cfg: {
         `gate needs a gate name and input\n${Sh.GATE_USAGE}`
       );
     const name = dName.success;
+    if (name === "immutability") {
+      return yield* executeImmutabilityGate({
+        inputArg: cfg.inputArg,
+        inputFlag: cfg.inputFlag,
+        baseReceipt: cfg.baseReceipt,
+        headReceipt: cfg.headReceipt,
+        baseStatements: cfg.baseStatements,
+        headStatements: cfg.headStatements,
+        closureDigest: cfg.closureDigest,
+        patchDigest: cfg.patchDigest,
+      });
+    }
+    if (name === "contract-lock") {
+      return yield* executeContractLockGate({
+        inputArg: cfg.inputArg,
+        inputFlag: cfg.inputFlag,
+        manifest: cfg.manifest,
+        baseManifest: cfg.baseManifest,
+        observed: cfg.observed,
+        cwd: cfg.cwd,
+      });
+    }
     const [inFlag, inPos] = [g(cfg.inputFlag), g(cfg.inputArg)];
     if (inFlag !== undefined && inPos !== undefined)
       return yield* cf("usage", "Use either INPUT or --input, not both");

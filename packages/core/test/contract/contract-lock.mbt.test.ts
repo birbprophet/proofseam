@@ -1,0 +1,980 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+import { assert, it } from "@effect/vitest";
+import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as C from "@proofseam/core/contract";
+import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import * as Str from "effect/String";
+
+const SHA_CHECKOUT = "11d5960a326750d5838078e36cf38b85af677262";
+const SHA_SETUP = "cab1ab9eaff52d4857875f4f2c016e36af8f2c76";
+
+const makeValidWorkflowYaml = (jobName: string) => `name: ci
+on:
+  pull_request: {}
+permissions:
+  contents: read
+concurrency:
+  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  ${jobName}:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@${SHA_CHECKOUT}
+      - uses: voidzero-dev/setup-vp@${SHA_SETUP}
+      - name: Security Gate
+        run: |
+          set -euo pipefail
+          vp exec toolchain ready
+`;
+
+const makeManifest = (input: {
+  readonly workflowRule: Parameters<
+    typeof C.makeContractLockManifest
+  >[0]["workflows"] extends ReadonlyArray<infer W> | undefined
+    ? W
+    : never;
+  readonly invariants: ReadonlyArray<C.LockedInvariantEntry>;
+}): C.ContractLockManifest => {
+  const res = C.makeContractLockManifest({
+    workflows: [input.workflowRule],
+    invariants: input.invariants,
+  });
+  if (Result.isFailure(res)) throw new Error(res.failure.message);
+  return res.success;
+};
+
+const EVAL_FAULTS = [
+  "compliant",
+  "nonLockedTestsRemovedOrAdded",
+  "stricterJobPermissions",
+  "moreAssertionsThanMin",
+  "missingWorkflowFile",
+  "workflowDuplicateKey",
+  "workflowTabIndent",
+  "workflowAnchor",
+  "missingWorkflowPermissions",
+  "missingJobPermissions",
+  "escalatedContentsWrite",
+  "escalatedStatusesWrite",
+  "escalatedWriteAll",
+  "escalatedReadAll",
+  "invalidPermissionLevel",
+  "missingConcurrency",
+  "concurrencyGroupMismatch",
+  "cancelInProgressMismatch",
+  "unpinnedActionTag",
+  "unpinnedActionShortSha",
+  "unpinnedReusableJob",
+  "unpinnedDockerAction",
+  "disallowedLocalAction",
+  "missingRequiredJob",
+  "missingRequiredGateStep",
+  "lockedInvariantDeleted",
+  "lockedInvariantRenamed",
+  "lockedInvariantFailed",
+  "lockedInvariantOracleMismatch",
+  "lockedInvariantCategoryChanged",
+  "lockedInvariantSourceChanged",
+  "lockedInvariantAssertionsBelowMin",
+  "duplicateObservedInvariant",
+  "tamperedManifestDigest",
+  "duplicateJsonKeyEnvelope",
+] as const;
+
+type EvalFault = (typeof EVAL_FAULTS)[number];
+
+const EXPECTED_EVAL_CODE: Readonly<
+  Partial<Record<EvalFault, C.ContractLockViolationCode>>
+> = {
+  missingWorkflowFile: "workflow-missing",
+  workflowDuplicateKey: "workflow-parse-error",
+  workflowTabIndent: "workflow-parse-error",
+  workflowAnchor: "workflow-parse-error",
+  missingWorkflowPermissions: "missing-workflow-permissions",
+  missingJobPermissions: "missing-job-permissions",
+  escalatedContentsWrite: "permission-escalation",
+  escalatedStatusesWrite: "permission-escalation",
+  escalatedWriteAll: "permission-escalation",
+  escalatedReadAll: "permission-escalation",
+  invalidPermissionLevel: "invalid-permissions",
+  missingConcurrency: "missing-concurrency",
+  concurrencyGroupMismatch: "concurrency-group-mismatch",
+  cancelInProgressMismatch: "cancel-in-progress-mismatch",
+  unpinnedActionTag: "unpinned-action-sha",
+  unpinnedActionShortSha: "unpinned-action-sha",
+  unpinnedReusableJob: "unpinned-action-sha",
+  unpinnedDockerAction: "unpinned-action-sha",
+  disallowedLocalAction: "unpinned-action-sha",
+  missingRequiredJob: "missing-required-job",
+  missingRequiredGateStep: "missing-required-gate",
+  lockedInvariantDeleted: "locked-invariant-missing",
+  lockedInvariantRenamed: "locked-invariant-missing",
+  lockedInvariantFailed: "locked-invariant-failed",
+  lockedInvariantOracleMismatch: "locked-invariant-oracle-mismatch",
+  lockedInvariantCategoryChanged: "locked-invariant-weakened",
+  lockedInvariantSourceChanged: "locked-invariant-weakened",
+  lockedInvariantAssertionsBelowMin: "locked-invariant-weakened",
+  duplicateObservedInvariant: "duplicate-observed-invariant",
+  tamperedManifestDigest: "invalid-manifest",
+  duplicateJsonKeyEnvelope: "invalid-manifest",
+};
+
+const DIFF_FAULTS = [
+  "identical",
+  "additiveWorkflowAndInvariant",
+  "tightenedPermissions",
+  "raisedMinAssertions",
+  "addedRequiredJobAndPattern",
+  "workflowLockDeleted",
+  "workflowPathChanged",
+  "explicitWorkflowPermsWeakened",
+  "explicitJobPermsWeakened",
+  "pinnedShasWeakened",
+  "localActionsWeakened",
+  "maxPermissionsRaised",
+  "jobMaxPermissionsRaised",
+  "concurrencyPatternDropped",
+  "cancelInProgressChanged",
+  "requiredJobDropped",
+  "requiredGateStepDropped",
+  "invariantLockDeleted",
+  "invariantCategoryChanged",
+  "invariantOracleChanged",
+  "invariantSourcePathChanged",
+  "invariantMinAssertionsLowered",
+] as const;
+
+type DiffFault = (typeof DIFF_FAULTS)[number];
+
+const EXPECTED_DIFF_CODE: Readonly<
+  Partial<Record<DiffFault, C.ContractLockViolationCode>>
+> = {
+  workflowLockDeleted: "workflow-lock-deleted",
+  workflowPathChanged: "workflow-lock-weakened",
+  explicitWorkflowPermsWeakened: "workflow-lock-weakened",
+  explicitJobPermsWeakened: "workflow-lock-weakened",
+  pinnedShasWeakened: "workflow-lock-weakened",
+  localActionsWeakened: "workflow-lock-weakened",
+  maxPermissionsRaised: "workflow-lock-weakened",
+  jobMaxPermissionsRaised: "workflow-lock-weakened",
+  concurrencyPatternDropped: "workflow-lock-weakened",
+  cancelInProgressChanged: "workflow-lock-weakened",
+  requiredJobDropped: "workflow-lock-weakened",
+  requiredGateStepDropped: "workflow-lock-weakened",
+  invariantLockDeleted: "invariant-lock-deleted",
+  invariantCategoryChanged: "invariant-lock-weakened",
+  invariantOracleChanged: "invariant-lock-weakened",
+  invariantSourcePathChanged: "invariant-lock-weakened",
+  invariantMinAssertionsLowered: "invariant-lock-weakened",
+};
+
+it.effect(
+  "contract-lock evaluates GitHub Actions workflow invariants and locked oracle entries fail-closed",
+  () =>
+    Effect.gen(function* () {
+      const seen = new Set<EvalFault>();
+      const verdict = yield* checkTape({
+        seed: 0xc0a7_10c1,
+        runs: 500,
+        gen: (t) => ({
+          fault: t.pick(EVAL_FAULTS) ?? "compliant",
+          id: t.int(1, 40),
+        }),
+        prop: ({ fault, id }) =>
+          Effect.sync(() => {
+            seen.add(fault);
+            const wfPath = `.github/workflows/ci-${String(id)}.yml`;
+            const jobName = `gate_${String(id)}`;
+            const oracle = C.computeInvariantOracleDigest({
+              id: `inv.conservation.${String(id)}`,
+              category: "conservation",
+              oracleText: "sum(in) == sum(out) && no_negative_balances",
+            });
+            const lockedInv: C.LockedInvariantEntry = {
+              id: `inv.conservation.${String(id)}`,
+              category: "conservation",
+              oracleDigest: oracle,
+              sourcePath: "packages/core/src/contract/contract-lock.ts",
+              minAssertions: 50,
+              description: "Conservation oracle",
+            };
+            const baseRule = {
+              id: `wf-${String(id)}`,
+              path: wfPath,
+              maxPermissions: { contents: "read" as const },
+              requireExplicitWorkflowPermissions: true,
+              requireExplicitJobPermissions: true,
+              requiredConcurrencyGroupPatterns: [
+                "github.workflow",
+                "${{ github.workflow }}-*",
+              ],
+              requireCancelInProgress: true,
+              requirePinnedActionShas: true,
+              allowedLocalActions:
+                fault === "disallowedLocalAction" ? false : true,
+              requiredJobs: [jobName],
+              requiredGateSteps: [
+                {
+                  job: jobName,
+                  stepName: "Security Gate",
+                  runIncludes: "vp exec toolchain ready",
+                },
+              ],
+            };
+            const manifest = makeManifest({
+              workflowRule: baseRule,
+              invariants: [lockedInv],
+            });
+            const yaml = makeValidWorkflowYaml(jobName);
+            const obs: C.ObservedInvariant = {
+              id: lockedInv.id,
+              category: "conservation",
+              oracleDigest: oracle,
+              sourcePath: lockedInv.sourcePath,
+              assertions: 60,
+              passed: true,
+            };
+
+            let res: C.ContractLockVerdict;
+            switch (fault) {
+              case "compliant":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: { [wfPath]: yaml },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "nonLockedTestsRemovedOrAdded":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: { [wfPath]: yaml },
+                  observedInvariants: [
+                    obs,
+                    {
+                      id: "untracked.scratch.test",
+                      oracleDigest: C.sha256Digest("any-oracle"),
+                      passed: false,
+                    },
+                  ],
+                });
+                break;
+              case "stricterJobPermissions":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      "    permissions:\n      contents: read",
+                      "    permissions: {}"
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "moreAssertionsThanMin":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: { [wfPath]: yaml },
+                  observedInvariants: [{ ...obs, assertions: 500 }],
+                });
+                break;
+              case "missingWorkflowFile":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {},
+                  observedInvariants: [obs],
+                });
+                break;
+              case "workflowDuplicateKey":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: `${yaml}\npermissions:\n  contents: write\n`,
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "workflowTabIndent":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      "  contents: read",
+                      "\tcontents: read"
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "workflowAnchor":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      "  contents: read",
+                      "  contents: &a read"
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "missingWorkflowPermissions":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      "permissions:\n  contents: read\n",
+                      ""
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "missingJobPermissions":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      "    permissions:\n      contents: read\n",
+                      ""
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "escalatedContentsWrite":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      "      contents: read",
+                      "      contents: write"
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "escalatedStatusesWrite":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      "      contents: read",
+                      "      contents: read\n      statuses: write"
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "escalatedWriteAll":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      "    permissions:\n      contents: read",
+                      "    permissions: write-all"
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "escalatedReadAll":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      "    permissions:\n      contents: read",
+                      "    permissions: read-all"
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "invalidPermissionLevel":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      "      contents: read",
+                      "      contents: admin"
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "missingConcurrency":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      "concurrency:\n  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}\n  cancel-in-progress: true\n",
+                      ""
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "concurrencyGroupMismatch":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      "group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}",
+                      "group: static-lock"
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "cancelInProgressMismatch":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      "cancel-in-progress: true",
+                      "cancel-in-progress: false"
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "unpinnedActionTag":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      `actions/checkout@${SHA_CHECKOUT}`,
+                      "actions/checkout@v4"
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "unpinnedActionShortSha":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      `actions/checkout@${SHA_CHECKOUT}`,
+                      "actions/checkout@11d5960"
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "unpinnedReusableJob":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: `${yaml}  reused:\n    permissions:\n      contents: read\n    uses: org/repo/.github/workflows/sub.yml@main\n`,
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "unpinnedDockerAction":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      `voidzero-dev/setup-vp@${SHA_SETUP}`,
+                      "docker://alpine:latest"
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "disallowedLocalAction":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      `voidzero-dev/setup-vp@${SHA_SETUP}`,
+                      "./.github/actions/local"
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "missingRequiredJob":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(`${jobName}:`, "other_job:")(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "missingRequiredGateStep":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: {
+                    [wfPath]: Str.replace(
+                      "vp exec toolchain ready",
+                      "echo skipped"
+                    )(yaml),
+                  },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "lockedInvariantDeleted":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: { [wfPath]: yaml },
+                  observedInvariants: [],
+                });
+                break;
+              case "lockedInvariantRenamed":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: { [wfPath]: yaml },
+                  observedInvariants: [{ ...obs, id: `${obs.id}.renamed` }],
+                });
+                break;
+              case "lockedInvariantFailed":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: { [wfPath]: yaml },
+                  observedInvariants: [{ ...obs, passed: false }],
+                });
+                break;
+              case "lockedInvariantOracleMismatch":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: { [wfPath]: yaml },
+                  observedInvariants: [
+                    { ...obs, oracleDigest: C.sha256Digest("weakened-oracle") },
+                  ],
+                });
+                break;
+              case "lockedInvariantCategoryChanged":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: { [wfPath]: yaml },
+                  observedInvariants: [{ ...obs, category: "boundary" }],
+                });
+                break;
+              case "lockedInvariantSourceChanged":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: { [wfPath]: yaml },
+                  observedInvariants: [
+                    {
+                      ...obs,
+                      sourcePath: "packages/core/src/contract/text.ts",
+                    },
+                  ],
+                });
+                break;
+              case "lockedInvariantAssertionsBelowMin":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: { [wfPath]: yaml },
+                  observedInvariants: [{ ...obs, assertions: 10 }],
+                });
+                break;
+              case "duplicateObservedInvariant":
+                res = C.evaluateContractLock({
+                  manifest,
+                  workflows: { [wfPath]: yaml },
+                  observedInvariants: [obs, obs],
+                });
+                break;
+              case "tamperedManifestDigest":
+                res = C.evaluateContractLock({
+                  manifest: {
+                    ...manifest,
+                    manifestDigest: C.sha256Digest("tampered"),
+                  },
+                  workflows: { [wfPath]: yaml },
+                  observedInvariants: [obs],
+                });
+                break;
+              case "duplicateJsonKeyEnvelope":
+                res = C.evaluateContractLockJson(
+                  `{"manifest":${C.canonicalJson(manifest)},"manifest":${C.canonicalJson(manifest)}}`
+                );
+                break;
+            }
+
+            const expectedCode = EXPECTED_EVAL_CODE[fault];
+            if (expectedCode === undefined) {
+              assert.isTrue(
+                res.accepted,
+                `Expected ${fault} to pass, got ${JSON.stringify(res.violations)}`
+              );
+              assert.strictEqual(res.violations.length, 0);
+              return;
+            }
+            assert.isFalse(res.accepted, `Expected ${fault} to fail`);
+            assert.isTrue(
+              Arr.some(res.violations, (v) => v.code === expectedCode),
+              `Expected ${expectedCode} for ${fault}, got ${JSON.stringify(res.violations)}`
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers([...seen], [...EVAL_FAULTS]);
+    }),
+  30_000
+);
+
+it.effect(
+  "diffContractLockManifests enforces monotonic base-vs-head contract lock evolution",
+  () =>
+    Effect.gen(function* () {
+      const seen = new Set<DiffFault>();
+      const verdict = yield* checkTape({
+        seed: 0xc0a7_d1ff,
+        runs: 400,
+        gen: (t) => ({
+          fault: t.pick(DIFF_FAULTS) ?? "identical",
+          id: t.int(1, 30),
+        }),
+        prop: ({ fault, id }) =>
+          Effect.sync(() => {
+            seen.add(fault);
+            const wfRule: C.WorkflowContractRule = {
+              id: `wf-${String(id)}`,
+              path: `.github/workflows/ci-${String(id)}.yml`,
+              maxPermissions: {
+                contents: "read",
+                checks: "read",
+              },
+              jobMaxPermissions: {
+                build: { contents: "read" },
+              },
+              requireExplicitWorkflowPermissions: true,
+              requireExplicitJobPermissions: true,
+              requiredConcurrencyGroupPatterns: ["github.workflow"],
+              requireCancelInProgress: true,
+              requirePinnedActionShas: true,
+              allowedLocalActions: false,
+              requiredJobs: ["build"],
+              requiredGateSteps: [
+                { job: "build", stepName: "Gate", runIncludes: "ready" },
+              ],
+            };
+            const inv: C.LockedInvariantEntry = {
+              id: `inv.sec.${String(id)}`,
+              category: "security",
+              oracleDigest: C.computeInvariantOracleDigest({
+                id: `inv.sec.${String(id)}`,
+                category: "security",
+                oracleText: "grant_exhaustive",
+              }),
+              sourcePath: "packages/core/src/contract/contract-lock.ts",
+              minAssertions: 25,
+              description: "Security lock",
+            };
+            const base = makeManifest({
+              workflowRule: wfRule,
+              invariants: [inv],
+            });
+
+            const makeHead = (
+              wfs: ReadonlyArray<C.WorkflowContractRule>,
+              invs: ReadonlyArray<C.LockedInvariantEntry>
+            ) => {
+              const r = C.makeContractLockManifest({
+                workflows: wfs,
+                invariants: invs,
+              });
+              if (Result.isFailure(r)) throw new Error(r.failure.message);
+              return r.success;
+            };
+
+            let head: C.ContractLockManifest;
+            switch (fault) {
+              case "identical":
+                head = base;
+                break;
+              case "additiveWorkflowAndInvariant":
+                head = makeHead(
+                  [
+                    wfRule,
+                    {
+                      ...wfRule,
+                      id: `wf-extra-${String(id)}`,
+                      path: `.github/workflows/extra-${String(id)}.yml`,
+                    },
+                  ],
+                  [
+                    inv,
+                    {
+                      ...inv,
+                      id: `inv.extra.${String(id)}`,
+                    },
+                  ]
+                );
+                break;
+              case "tightenedPermissions":
+                head = makeHead(
+                  [
+                    {
+                      ...wfRule,
+                      maxPermissions: { contents: "read" },
+                      jobMaxPermissions: { build: {} },
+                    },
+                  ],
+                  [inv]
+                );
+                break;
+              case "raisedMinAssertions":
+                head = makeHead([wfRule], [{ ...inv, minAssertions: 100 }]);
+                break;
+              case "addedRequiredJobAndPattern":
+                head = makeHead(
+                  [
+                    {
+                      ...wfRule,
+                      requiredJobs: ["build", "audit"],
+                      requiredConcurrencyGroupPatterns: [
+                        "github.workflow",
+                        "github.ref",
+                      ],
+                    },
+                  ],
+                  [inv]
+                );
+                break;
+              case "workflowLockDeleted":
+                head = makeHead([], [inv]);
+                break;
+              case "workflowPathChanged":
+                head = makeHead(
+                  [{ ...wfRule, path: ".github/workflows/decoy.yml" }],
+                  [inv]
+                );
+                break;
+              case "explicitWorkflowPermsWeakened":
+                head = makeHead(
+                  [{ ...wfRule, requireExplicitWorkflowPermissions: false }],
+                  [inv]
+                );
+                break;
+              case "explicitJobPermsWeakened":
+                head = makeHead(
+                  [{ ...wfRule, requireExplicitJobPermissions: false }],
+                  [inv]
+                );
+                break;
+              case "pinnedShasWeakened":
+                head = makeHead(
+                  [{ ...wfRule, requirePinnedActionShas: false }],
+                  [inv]
+                );
+                break;
+              case "localActionsWeakened":
+                head = makeHead(
+                  [{ ...wfRule, allowedLocalActions: true }],
+                  [inv]
+                );
+                break;
+              case "maxPermissionsRaised":
+                head = makeHead(
+                  [
+                    {
+                      ...wfRule,
+                      maxPermissions: {
+                        contents: "write",
+                        checks: "read",
+                      },
+                    },
+                  ],
+                  [inv]
+                );
+                break;
+              case "jobMaxPermissionsRaised":
+                head = makeHead(
+                  [
+                    {
+                      ...wfRule,
+                      jobMaxPermissions: {
+                        build: {
+                          contents: "read",
+                          statuses: "write",
+                        },
+                      },
+                    },
+                  ],
+                  [inv]
+                );
+                break;
+              case "concurrencyPatternDropped":
+                head = makeHead(
+                  [{ ...wfRule, requiredConcurrencyGroupPatterns: [] }],
+                  [inv]
+                );
+                break;
+              case "cancelInProgressChanged":
+                head = makeHead(
+                  [{ ...wfRule, requireCancelInProgress: false }],
+                  [inv]
+                );
+                break;
+              case "requiredJobDropped":
+                head = makeHead([{ ...wfRule, requiredJobs: [] }], [inv]);
+                break;
+              case "requiredGateStepDropped":
+                head = makeHead([{ ...wfRule, requiredGateSteps: [] }], [inv]);
+                break;
+              case "invariantLockDeleted":
+                head = makeHead([wfRule], []);
+                break;
+              case "invariantCategoryChanged":
+                head = makeHead([wfRule], [{ ...inv, category: "boundary" }]);
+                break;
+              case "invariantOracleChanged":
+                head = makeHead(
+                  [wfRule],
+                  [{ ...inv, oracleDigest: C.sha256Digest("mutated-oracle") }]
+                );
+                break;
+              case "invariantSourcePathChanged":
+                head = makeHead(
+                  [wfRule],
+                  [
+                    {
+                      ...inv,
+                      sourcePath: "packages/core/src/contract/text.ts",
+                    },
+                  ]
+                );
+                break;
+              case "invariantMinAssertionsLowered":
+                head = makeHead([wfRule], [{ ...inv, minAssertions: 5 }]);
+                break;
+            }
+
+            const diff = C.diffContractLockManifests({ base, head });
+            const expectedCode = EXPECTED_DIFF_CODE[fault];
+            if (expectedCode === undefined) {
+              assert.isTrue(
+                diff.accepted,
+                `Expected diff ${fault} to pass, got ${JSON.stringify(diff.violations)}`
+              );
+              return;
+            }
+            assert.isFalse(diff.accepted, `Expected diff ${fault} to fail`);
+            assert.isTrue(
+              Arr.some(diff.violations, (v) => v.code === expectedCode),
+              `Expected ${expectedCode} for diff ${fault}, got ${JSON.stringify(diff.violations)}`
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers([...seen], [...DIFF_FAULTS]);
+    }),
+  30_000
+);
+
+const DOGFOOD_MUTATIONS = [
+  "none",
+  "escalateContentsWrite",
+  "escalateStatusesWrite",
+  "unpinCheckoutAction",
+  "dropConcurrency",
+] as const;
+
+it.effect(
+  "contract-lock dogfoods checked-in workflows and rejects security regressions under perturbation",
+  () =>
+    Effect.gen(function* () {
+      const repoRoot = path.resolve(import.meta.dirname, "../../../..");
+      const readyPath = ".github/workflows/ready.yml";
+      const stitchPath = ".github/workflows/stitch-guard.yml";
+      const readyYaml = fs.readFileSync(path.join(repoRoot, readyPath), "utf8");
+      const stitchYaml = fs.readFileSync(
+        path.join(repoRoot, stitchPath),
+        "utf8"
+      );
+      const manifestRes = C.makeContractLockManifest({
+        workflows: [
+          {
+            id: "repo-ready",
+            path: readyPath,
+            maxPermissions: { contents: "read" },
+            requireExplicitWorkflowPermissions: true,
+            requireExplicitJobPermissions: true,
+            requiredConcurrencyGroupPatterns: [
+              "github.workflow",
+              "github.event.pull_request.number || github.ref",
+            ],
+            requirePinnedActionShas: true,
+            requiredJobs: ["select", "static", "shards", "ready"],
+          },
+          {
+            id: "repo-stitch-guard",
+            path: stitchPath,
+            maxPermissions: { contents: "read" },
+            requireExplicitWorkflowPermissions: true,
+            requireExplicitJobPermissions: true,
+            requiredConcurrencyGroupPatterns: ["github.workflow"],
+            requireCancelInProgress: true,
+            requirePinnedActionShas: true,
+            requiredJobs: ["stitch-guard"],
+          },
+        ],
+        invariants: [],
+      });
+      const manifest = yield* Effect.fromResult(manifestRes);
+      const seen = new Set<string>();
+      const verdict = yield* checkTape({
+        seed: 0xc0a7_d09f,
+        runs: 60,
+        gen: (t) => ({
+          target: t.pick(["ready", "stitch"] as const) ?? "ready",
+          mutation: t.pick(DOGFOOD_MUTATIONS) ?? "none",
+        }),
+        prop: ({ target, mutation }) =>
+          Effect.sync(() => {
+            seen.add(mutation);
+            const mutate = (src: string) => {
+              if (mutation === "escalateContentsWrite")
+                return Str.replace("contents: read", "contents: write")(src);
+              if (mutation === "escalateStatusesWrite")
+                return Str.replace(
+                  "contents: read",
+                  "contents: read\n  statuses: write"
+                )(src);
+              if (mutation === "unpinCheckoutAction")
+                return Str.replace(
+                  `actions/checkout@${SHA_CHECKOUT}`,
+                  "actions/checkout@v4"
+                )(src);
+              if (mutation === "dropConcurrency")
+                return Str.replace("concurrency:", "x_concurrency:")(src);
+              return src;
+            };
+            const res = C.evaluateContractLock({
+              manifest,
+              workflows: {
+                [readyPath]: target === "ready" ? mutate(readyYaml) : readyYaml,
+                [stitchPath]:
+                  target === "stitch" ? mutate(stitchYaml) : stitchYaml,
+              },
+            });
+            if (mutation === "none") {
+              assert.isTrue(
+                res.accepted,
+                `Dogfood workflow check failed: ${JSON.stringify(res.violations)}`
+              );
+              return;
+            }
+            assert.isFalse(
+              res.accepted,
+              `Expected dogfood mutation ${mutation} on ${target} to fail`
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers([...seen], [...DOGFOOD_MUTATIONS]);
+    }),
+  30_000
+);
