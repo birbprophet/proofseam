@@ -31,7 +31,7 @@ A time-of-check to time-of-use (TOCTOU) swap replaces an executable after it is 
 
 - Immediately before spawning, the verifier reopens the executable with `O_NOFOLLOW`, reads it once into memory, and compares the digest of that buffer to the pin.
 - `bwrap` receives that same buffer through an inherited descriptor (`--ro-bind-data`) and mounts it read-only at the original path. The host file is not read again.
-- Directories between a bound root and the executable are rebuilt inside the sandbox's private root, which is then remounted read-only. Replacing the host file or a parent directory after sandbox entry therefore cannot detach the staged copy.
+- Directories between a bound root and the executable are rebuilt on the sandbox's private root, which is then remounted read-only, or on its private `/tmp`. Neither is reachable through host paths. Replacing the host file or a parent directory after sandbox entry therefore cannot detach the staged copy.
 - An executable that is missing, unreadable, symlinked, not a regular file, not executable, changed, never resolved, or located in the shared stage directory is refused before anything is spawned. An invocation started without its descriptor fails, and a `bwrap` that cannot stage executables fails the `strict` preflight.
 - Compiled Lean drivers are pinned when they are built, so a cached driver that is swapped later is refused.
 
@@ -47,6 +47,7 @@ A time-of-check to time-of-use (TOCTOU) swap replaces an executable after it is 
 - macOS: `sandbox-exec` runs the canonical path after the same fail-closed realpath and hash checks, but the bytes can change before `exec`.
 - Unsandboxed runs: `sandboxMode: "off"`, `auto` after it degrades, and platforms without a supported sandbox.
 - Compilation of Lean drivers, which runs `lean` and `leanc` outside the sandbox on every platform.
+- The zygote pool (`packages/core/src/verifier/zygote-pool.ts`), which starts `lean` inside `bwrap` directly from its host path.
 - The separate `@proofseam/core/witness` and `@proofseam/core/realize` process runners, which do not use this staging path.
 
 ## Measured TCB LOC

@@ -372,6 +372,12 @@ it.live(
               );
               assert.deepStrictEqual(covering, [], tool);
               assert.include(inv.args, link);
+              const separator = inv.args.indexOf("--");
+              assert.deepStrictEqual(
+                inv.args.slice(separator - 5, separator),
+                ["--ro-bind-data", "3", tool, "--remount-ro", "/"],
+                tool
+              );
               if (!usable) return;
               yield* Effect.forkScoped(
                 Effect.gen(function* () {

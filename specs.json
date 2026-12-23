@@ -1059,6 +1059,11 @@
           "file": "packages/core/src/verifier/sandbox.ts",
           "find": "\n              if (r._tag === \"Success\" && pinExec(out)) bin = out;",
           "replace": "\n              if (r._tag === \"Success\" && isExec(out)) bin = out;"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "    \"--remount-ro\",\n    \"/\",\n",
+          "replace": ""
         }
       ]
     },
