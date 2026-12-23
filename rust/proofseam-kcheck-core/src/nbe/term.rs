@@ -110,7 +110,7 @@ impl Term {
     }
 
     const fn refer(&mut self) {
-        self.depth |= if self.depth & SEEN == 0 { SEEN } else { SHARED };
+        self.depth |= SEEN | (self.depth & SEEN).wrapping_shl(1);
     }
 
     pub(super) const fn uses_far(&self) -> bool {
@@ -128,7 +128,7 @@ impl Term {
 
 #[derive(Clone, Debug)]
 pub struct Terms {
-    pub(super) exports: Vec<TermId>,
+    exports: Option<Vec<TermId>>,
     base: Vec<Term>,
     scratch: Vec<Term>,
     known_scratch: Interner,
@@ -195,7 +195,7 @@ impl Terms {
         let mut known_sets = Interner::new();
         known_sets.add(hash_ids([]), 0);
         Self {
-            exports: Vec::new(),
+            exports: None,
             base: Vec::new(),
             scratch: Vec::new(),
             known_scratch: Interner::new(),
@@ -222,6 +222,31 @@ impl Terms {
         self.scratch
             .len()
             .saturating_add(self.fresh_payload.wrapping_shr(4))
+    }
+
+    pub(super) const fn exported_len(&self) -> usize {
+        match &self.exports {
+            None => self.base.len(),
+            Some(exports) => exports.len(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn exported(&self, id: u32) -> Option<TermId> {
+        self.exports.as_ref().map_or_else(
+            || (index(id) < self.base.len()).then_some(TermId(id)),
+            |exports| exports.get(index(id)).copied(),
+        )
+    }
+
+    pub(super) fn alias(&mut self, id: u32) -> Option<()> {
+        let at = self.exported(id)?;
+        if self.exports.is_none() {
+            let len = u32::try_from(self.base.len()).ok()?;
+            self.exports = Some((0..len).map(TermId).collect());
+        }
+        self.exports.as_mut()?.push(at);
+        Some(())
     }
 
     pub(super) const fn base_len(&self) -> usize {
@@ -372,7 +397,7 @@ impl Terms {
         self.param_set(set)
     }
 
-    fn describe(&mut self, arena: &LevelArena, node: Node) -> Result<Term, Code> {
+    pub(super) fn describe(&mut self, arena: &LevelArena, node: Node) -> Result<Term, Code> {
         let params = match node {
             Node::Sort(level) => self.level_params(arena, level)?,
             Node::Const { levels, .. } => {
@@ -485,20 +510,18 @@ impl Terms {
         })
     }
 
-    pub(super) fn base(&mut self, arena: &LevelArena, node: Node) -> Result<TermId, Code> {
-        let term = self.describe(arena, node)?;
-        self.append(term)
-    }
-
     #[inline]
     pub(super) fn append(&mut self, term: Term) -> Result<TermId, Code> {
         let id = self.admit(self.base.len())?;
         self.base.push(term);
+        if let Some(exports) = &mut self.exports {
+            exports.push(TermId(id));
+        }
         Ok(TermId(id))
     }
 
     #[inline]
-    pub(super) fn append_app(&mut self, f: TermId, x: TermId) -> Option<TermId> {
+    pub(super) fn app_term(&mut self, f: TermId, x: TermId) -> Option<Term> {
         let function = self.base.get_mut(index(f.0))?;
         function.refer();
         let (mask, range, shape) = (function.mask, function.range, function.shape);
@@ -515,14 +538,13 @@ impl Terms {
         } else {
             self.union(own, other).ok()?
         };
-        self.append(Term {
+        Some(Term {
             node: Node::App(f, x),
             mask,
             range,
             shape: params.wrapping_shl(SIZE_BITS) | size,
             depth: 0,
         })
-        .ok()
     }
 
     #[inline]

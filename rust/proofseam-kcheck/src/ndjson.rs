@@ -13,11 +13,11 @@ use proofseam_kcheck_core::inductive::check_and_insert_inductive;
 use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
 use proofseam_kcheck_core::nat::{Nat, decimal_parse_cost};
-use proofseam_kcheck_core::nbe::tally::{Event, hit};
+use proofseam_kcheck_core::nbe::tally::{Event, hit, hit_many};
 use proofseam_kcheck_core::nbe::{Checker, Switches};
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
-use crate::json::{Cursor, Decimal, JsonBuffers, JsonObject, JsonValue, parse_json};
+use crate::json::{Cursor, Decimal, JsonBuffers, JsonObject, JsonValue, application, parse_json};
 
 const MAX_LINE_BYTES: usize = 32 << 20;
 const MAX_PLAIN_NAME: usize = 1 << 16;
@@ -368,8 +368,8 @@ impl StreamState {
 
     #[inline]
     fn end_after<const N: usize>(&self, at: &mut Cursor<'_>, prefix: &[u8; N]) -> Option<()> {
-        self.next_id_after(at, prefix)?;
-        at.skip(b"}\n")
+        at.skip(prefix)?;
+        self.next_expr.finish(at, self.exprs.export_len())
     }
 
     #[inline]
@@ -474,6 +474,30 @@ impl StreamState {
         let interned = self.names.intern_name(full)?;
         self.name_ids.push(interned);
         Some(())
+    }
+
+    fn read_applications<'a>(&mut self, bytes: &'a [u8]) -> (&'a [u8], usize) {
+        let Store::Shared(terms) = &mut self.exprs else {
+            return (bytes, 0);
+        };
+        if self.format_version.is_none() {
+            return (bytes, 0);
+        }
+        let free = usize::try_from(self.free_ids).unwrap_or(0);
+        let (mut rest, mut count) = (bytes, 0_usize);
+        while count < free
+            && let Some(found) = application(rest, &self.next_expr)
+            && let Some(next) = rest.get(found.len..)
+            && terms.push_application(found.function, found.arg).is_some()
+        {
+            rest = next;
+            count = count.wrapping_add(1);
+            self.next_expr.advance(terms.export_len());
+        }
+        self.free_ids = self
+            .free_ids
+            .saturating_sub(u32::try_from(count).unwrap_or(u32::MAX));
+        (rest, count)
     }
 
     #[inline]
@@ -1207,6 +1231,12 @@ fn read_stream<R: BufRead>(reader: &mut R, state: &mut StreamState) -> Result<()
         let mut buffers = JsonBuffers::default();
         let mut rest = buf;
         loop {
+            if spill.is_empty() {
+                let count;
+                (rest, count) = state.read_applications(rest);
+                line_no = line_no.saturating_add(count);
+                hit_many(Event::ReadRun, count);
+            }
             if spill.is_empty()
                 && let Some(next) = state.read_record(rest)
             {

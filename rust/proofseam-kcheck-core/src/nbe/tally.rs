@@ -57,12 +57,22 @@ events! {
     WhnfMiss = "whnf miss",
     ReadDirect = "read direct",
     ReadGeneric = "read generic",
+    ReadRun = "read in a run",
 }
 
 #[cfg(feature = "attribution")]
 pub fn hit(event: Event) {
     count(event).fetch_add(1, Relaxed);
 }
+
+#[cfg(feature = "attribution")]
+pub fn hit_many(event: Event, times: usize) {
+    count(event).fetch_add(u64::try_from(times).unwrap_or(0), Relaxed);
+}
+
+#[cfg(not(feature = "attribution"))]
+#[inline]
+pub const fn hit_many(_: Event, _: usize) {}
 
 #[cfg(feature = "attribution")]
 pub fn totals() -> impl Iterator<Item = (&'static str, u64)> {
