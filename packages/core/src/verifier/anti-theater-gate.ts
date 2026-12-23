@@ -6,7 +6,6 @@ import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FS from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as CPS from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
@@ -15,6 +14,10 @@ import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
 import { nodeProbeHost, probeMemGuard, spawnOk } from "../mem.ts";
+import {
+  isSealedKernelReplay,
+  verifyKernelReplayProvenance,
+} from "./kernel-replay.ts";
 import { prepareLeanEnv, scanClosure } from "./lean-audit.ts";
 import {
   buildSandboxInvocation,
@@ -29,6 +32,7 @@ import {
   canon,
   CONST_RE,
   DEFAULT_MEMORY_MAX_MIB,
+  KernelReplayProvenance,
   leanJ,
   type Lean4VerifierConfig,
   type LeanAuditReport,
@@ -39,7 +43,9 @@ import {
 } from "./types.ts";
 import {
   isForbiddenKernelAxiom,
+  VerdictAssumptionKind,
   VerdictAxiomApproval,
+  VerdictToken,
 } from "./verdict-axioms.ts";
 
 const MutationOutcome = S.Literals(["killed", "survived", "timeout", "error"]);
@@ -68,6 +74,23 @@ const MutationLedger = S.Struct({
   results: S.Array(MutationResult),
 });
 type MutationLedger = typeof MutationLedger.Type;
+
+export const DifferentialAssumptionWitness = S.Struct({
+  target: VerdictToken,
+  kind: VerdictAssumptionKind,
+  name: VerdictToken,
+  witnessDigest: C.Sha256Digest,
+}).check(
+  S.makeFilter((w) => {
+    if (Str.includes("*")(w.target) || Str.includes("*")(w.name))
+      return "wildcard differential witness is forbidden";
+    if (w.kind === "axiom" && isForbiddenKernelAxiom(w.name))
+      return "forbidden kernel axiom cannot have differential witness";
+    return undefined;
+  })
+);
+export type DifferentialAssumptionWitness =
+  typeof DifferentialAssumptionWitness.Type;
 
 export const AssayReport = S.Struct({
   target: C.WellFormedString,
@@ -113,7 +136,9 @@ export type AntiTheaterGateReport = typeof AntiTheaterGateReport.Type;
 export const DEFAULT_MIN_MUTANT_KILL_PCT = 100;
 
 export interface VacuityGateOutcome {
+  readonly moduleName: string;
   readonly target: string;
+  readonly sourceHash: C.Sha256Digest;
   readonly required: ReadonlyArray<MutationSpec>;
   readonly results: ReadonlyArray<MutationResult>;
   readonly verdict: VacuityVerdict;
@@ -122,11 +147,13 @@ export interface VacuityGateOutcome {
 
 export interface SynthesizeAntiTheaterInput {
   readonly audit: LeanAuditReport;
-  readonly theoremKinds: ReadonlyArray<
-    readonly [string, "universal" | "groundRfl"]
-  >;
-  readonly expectedSpecHash?: C.Sha256Digest | undefined;
+  readonly baseSpecHash: C.Sha256Digest;
+  readonly headSpecHash: C.Sha256Digest;
   readonly assaySpecHash?: C.Sha256Digest | undefined;
+  readonly kernelReplay?: KernelReplayProvenance | undefined;
+  readonly replayAuthKey?: string | Uint8Array | undefined;
+  readonly productionEntryDefs?: ReadonlyArray<string> | undefined;
+  readonly liveSinkDefs?: ReadonlyArray<string> | undefined;
   readonly vacuityGates?: ReadonlyArray<VacuityGateOutcome> | undefined;
   readonly assayReports?: ReadonlyArray<AssayReport> | undefined;
   readonly assayTargets?: ReadonlyArray<string> | undefined;
@@ -135,16 +162,48 @@ export interface SynthesizeAntiTheaterInput {
   readonly approvedAssumptions?:
     | ReadonlyArray<VerdictAxiomApproval>
     | undefined;
-  readonly differentialWitnessAssumptions?: ReadonlyArray<string> | undefined;
+  readonly differentialWitnessAssumptions?:
+    | ReadonlyArray<DifferentialAssumptionWitness>
+    | undefined;
 }
+
+const STRICT_OPTS = { onExcessProperty: "error" } as const;
+const decodeApproval = S.decodeUnknownResult(VerdictAxiomApproval, STRICT_OPTS);
+const decodeDiffWitness = S.decodeUnknownResult(
+  DifferentialAssumptionWitness,
+  STRICT_OPTS
+);
+const decodeKernelReplay = S.decodeUnknownResult(
+  KernelReplayProvenance,
+  STRICT_OPTS
+);
+const decodeVerificationReceipt = S.decodeUnknownResult(
+  C.VerificationReceipt,
+  STRICT_OPTS
+);
 
 const mutationKey = S.encodeSync(S.fromJsonString(MutationSpec));
 const ASSAY_SUMMARY_RE =
   /^(\d+)\s+mutants?:\s+(\d+)\s+killed,\s+(\d+)\s+holes?,\s+(\d+)\s+untested,\s+(\d+)\s+equivalent,\s+(\d+)\s+timed\s+out,\s+(\d+)\s+stillborn$/u;
 const ASSAY_HOLE_RE = /error:\s+hole:\s+(.+)$/u;
-const ASSAY_WARN_RE = /warning:\s+(.+)$/u;
-const ASSAY_INCONCLUSIVE_WARN_RE =
-  /no input satisfies|killed no broken version|not shown to constrain/iu;
+const ASSAY_WARN_RE = /\bwarning:\s*(.*)$/iu;
+const ASSAY_OTHER_ERR_RE = /\berror:\s+(?!hole:)(.+)$/iu;
+const COMPILE_ELAB_FLAGS = [
+  "-DautoImplicit=false",
+  "-DwarningAsError=true",
+] as const;
+
+const STRICT_QUORUM_SUFFIX =
+  "(?:; quorum=proven\\([^)]+\\); families=[^;]+; export=sha256:[0-9a-f]{64}; compare=(?:none|matched\\([^)]+\\)); tcbLoc=\\d+/\\d+; checkerNominalLoc=[^;]+(?:; preFilter=[^;]+)?)?";
+const STRICT_KERNEL_FREE_RE = new RegExp(
+  `^lean4 kernel: axiom-free proof(?:; non-vacuity=(?:unconditioned|witnessed|unwitnessed|vacuous))?; mem=(?:systemd|watchdog); sandbox=(?:bwrap|sandbox-exec)${STRICT_QUORUM_SUFFIX}$`,
+  "u"
+);
+const STRICT_KERNEL_AXIOM_RE = new RegExp(
+  `^lean4 kernel proof; axioms: ([^;]+)(?:; non-vacuity=(?:unconditioned|witnessed|unwitnessed|vacuous))?; mem=(?:systemd|watchdog); sandbox=(?:bwrap|sandbox-exec)${STRICT_QUORUM_SUFFIX}$`,
+  "u"
+);
+
 const DEFAULT_LEAN_DIR = fileURLToPath(
   new URL("../../../../lean", import.meta.url)
 );
@@ -167,6 +226,9 @@ const PLAUSIBLE_LIB_REL = join(
   "lean"
 );
 
+const digestToNat = (digest: C.Sha256Digest): number =>
+  Number.parseInt(Str.slice(7, 15)(digest), 16);
+
 const computeLedgerDigest = ({ required, results }: MutationLedger) =>
   C.sha256Digest(
     C.canonicalJson([
@@ -182,35 +244,56 @@ const computeLedgerDigest = ({ required, results }: MutationLedger) =>
     ])
   );
 
+interface VacuityBindContext {
+  readonly moduleName: string;
+  readonly expectedSourceHash: C.Sha256Digest | undefined;
+  readonly auditedTheorems: ReadonlySet<string>;
+}
+
 const verifyVacuityLedger = (
-  gate: VacuityGateOutcome
+  gate: VacuityGateOutcome,
+  ctx: VacuityBindContext
 ): {
   readonly verdict: VacuityVerdict;
   readonly total: number;
   readonly killed: number;
 } => {
+  const failTotal = Math.max(gate.required.length, 1);
   const ledger: MutationLedger = {
     required: gate.required,
     results: gate.results,
   };
   if (!S.is(MutationLedger)(ledger))
-    return {
-      verdict: "inconclusive",
-      total: Math.max(gate.required.length, 1),
-      killed: 0,
-    };
+    return { verdict: "inconclusive", total: failTotal, killed: 0 };
+  if (
+    ctx.expectedSourceHash === undefined ||
+    !S.is(C.Sha256Digest)(ctx.expectedSourceHash) ||
+    gate.moduleName !== ctx.moduleName ||
+    !ctx.auditedTheorems.has(gate.target) ||
+    gate.sourceHash !== ctx.expectedSourceHash ||
+    gate.required.length === 0
+  )
+    return { verdict: "inconclusive", total: failTotal, killed: 0 };
   const expectedDigest = computeLedgerDigest(ledger);
   if (gate.digest !== expectedDigest)
-    return {
-      verdict: "inconclusive",
-      total: Math.max(gate.required.length, 1),
-      killed: 0,
-    };
-  const requiredKeys = new Set(Arr.map(gate.required, (m) => mutationKey(m)));
+    return { verdict: "inconclusive", total: failTotal, killed: 0 };
+  const requiredKeys = new Set<string>();
+  for (const m of gate.required) {
+    if (m.target !== gate.target || m.sourceHash !== ctx.expectedSourceHash)
+      return { verdict: "inconclusive", total: failTotal, killed: 0 };
+    const k = mutationKey(m);
+    if (requiredKeys.has(k))
+      return { verdict: "inconclusive", total: failTotal, killed: 0 };
+    requiredKeys.add(k);
+  }
+  const seenResultKeys = new Set<string>();
   const killedKeys = new Set<string>();
   for (const r of gate.results) {
     const k = mutationKey(r.spec);
-    if (r.outcome === "killed" && requiredKeys.has(k)) killedKeys.add(k);
+    if (!requiredKeys.has(k) || seenResultKeys.has(k))
+      return { verdict: "inconclusive", total: failTotal, killed: 0 };
+    seenResultKeys.add(k);
+    if (r.outcome === "killed") killedKeys.add(k);
   }
   const hasSurvived = Arr.some(gate.results, (r) => r.outcome === "survived");
   const hasNonNeg = Arr.some(
@@ -227,8 +310,10 @@ const verifyVacuityLedger = (
   let computed: VacuityVerdict = "inconclusive";
   if (hasSurvived) computed = "vacuous";
   else if (hasNonNeg && allKilledOutcome && allReqKilled) computed = "sound";
-  const effective: VacuityVerdict =
-    computed !== "sound" ? computed : gate.verdict;
+  let effective: VacuityVerdict = "inconclusive";
+  if (computed === "vacuous") effective = "vacuous";
+  else if (computed === "sound" && gate.verdict === "sound")
+    effective = "sound";
   return {
     verdict: effective,
     total: gate.required.length,
@@ -259,8 +344,10 @@ const collectMatches = (
   re: RegExp
 ): ReadonlyArray<string> =>
   Arr.flatMap(lines, (line) => {
-    const match = re.exec(line)?.[1];
-    return match === undefined ? [] : [match];
+    const match = re.exec(line);
+    if (match === null) return [];
+    const captured = Str.trim(match[1] ?? "");
+    return [captured === "" ? line : captured];
   });
 
 export const parseAssayOutput = ({
@@ -272,7 +359,10 @@ export const parseAssayOutput = ({
 }): AssayReport => {
   const lines = Arr.map(Str.split(output, "\n"), (line) => Str.trim(line));
   const holeMessages = collectMatches(lines, ASSAY_HOLE_RE);
-  const warnings = collectMatches(lines, ASSAY_WARN_RE);
+  const warnings = [
+    ...collectMatches(lines, ASSAY_WARN_RE),
+    ...collectMatches(lines, ASSAY_OTHER_ERR_RE),
+  ];
   const summaries = Arr.flatMap(lines, (line) => {
     const match = ASSAY_SUMMARY_RE.exec(line);
     return match === null ? [] : [match];
@@ -292,12 +382,7 @@ export const parseAssayOutput = ({
     return inconclusiveAssay(target, holeMessages, warnings);
   let verdict: VacuityVerdict = "sound";
   if (holes > 0 || holeMessages.length > 0) verdict = "vacuous";
-  else if (
-    untested > 0 ||
-    timedOut > 0 ||
-    killed === 0 ||
-    Arr.some(warnings, (w) => ASSAY_INCONCLUSIVE_WARN_RE.test(w))
-  )
+  else if (untested > 0 || timedOut > 0 || killed === 0 || warnings.length > 0)
     verdict = "inconclusive";
   return {
     target,
@@ -333,9 +418,7 @@ const evaluateAssayReport = (r: AssayReport) => {
   const sum =
     r.killed + r.holes + r.untested + r.equivalent + r.timedOut + r.stillborn;
   const validCounts = nonNeg && sum === r.total;
-  const hasWarn = Arr.some(r.warnings, (w) =>
-    ASSAY_INCONCLUSIVE_WARN_RE.test(w)
-  );
+  const hasWarn = r.warnings.length > 0;
   const sound =
     validCounts &&
     r.verdict === "sound" &&
@@ -361,181 +444,49 @@ const evaluateAssayReport = (r: AssayReport) => {
 export const assayGatePassed = (reports: ReadonlyArray<AssayReport>): boolean =>
   reports.length > 0 && Arr.every(reports, (r) => evaluateAssayReport(r).sound);
 
-interface LeanToken {
-  readonly text: string;
-  readonly start: number;
-  readonly end: number;
-  readonly depth: number;
-}
-
-const tokenizeLean = (source: string): Array<LeanToken> => {
-  const tokens: Array<LeanToken> = [];
-  const lex =
-    /\s+|--[^\n]*|\/-|r(#*)"|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\])'|[\p{L}_][\p{L}\p{N}_'!?.]*|[0-9][\w.]*|:=|->|=>|<=|>=|!=|==|↔|./gu;
-  let depth = 0;
-  for (let m = lex.exec(source); m; m = lex.exec(source)) {
-    let text = m[0];
-    if (/^(?:\s|--)/u.test(text)) continue;
-    if (text === "/-") {
-      const comment = /\/-|-\//g;
-      comment.lastIndex = lex.lastIndex;
-      let level = 1;
-      while (level > 0) {
-        const marker = comment.exec(source);
-        if (!marker) return [];
-        level += marker[0] === "/-" ? 1 : -1;
-      }
-      lex.lastIndex = comment.lastIndex;
-      continue;
-    }
-    if (m[1] !== undefined) {
-      const closer = '"' + m[1];
-      const stop = Option.getOrElse(
-        Str.indexOf(closer)(Str.slice(lex.lastIndex)(source)),
-        () => -1
-      );
-      if (stop < 0) return [];
-      lex.lastIndex += stop + closer.length;
-      text = '""';
-    }
-    if (/^[)\]}]$/.test(text)) depth -= 1;
-    tokens.push({ text, start: m.index, end: lex.lastIndex, depth });
-    if (/^[([{]$/.test(text)) depth += 1;
-  }
-  return tokens;
-};
-
-const tokenIndex = (
-  tokens: ReadonlyArray<LeanToken>,
-  predicate: (t: LeanToken, i: number) => boolean
-) => Option.getOrElse(Arr.findFirstIndex(tokens, predicate), () => -1);
-
-const locateTheoremHeader = (
-  source: string,
-  target: string
-): ReadonlyArray<LeanToken> | undefined => {
-  const tokens = tokenizeLean(source);
-  const scopes: Array<string> = [];
-  const hits: Array<number> = [];
-  for (const [i, t] of tokens.entries()) {
-    if (t.depth !== 0) continue;
-    const name = tokens[i + 1]?.text ?? "";
-    if (t.text === "namespace") scopes.push(name);
-    if (t.text === "section") scopes.push("");
-    if (t.text === "end") scopes.pop();
-    if (
-      (t.text === "theorem" || t.text === "lemma") &&
-      Arr.join(Arr.filter([...scopes, name], Boolean), ".") === target
-    )
-      hits.push(i + 2);
-  }
-  const [start] = hits;
-  if (start === undefined || hits.length !== 1) return undefined;
-  const header: Array<LeanToken> = [];
-  for (const token of tokens.slice(start)) {
-    if (token.depth === 0 && token.text === ":=") return header;
-    if (
-      token.depth === 0 &&
-      /^(let|where|theorem|lemma|def|example|end|match|by)$/.test(token.text)
-    )
-      return undefined;
-    header.push(token);
-  }
-  return undefined;
-};
-
-export const classifyTheoremUniversality = ({
-  source,
-  target,
-}: {
-  readonly source: string;
-  readonly target: string;
-}): "universal" | "groundRfl" => {
-  if (!S.is(C.WellFormedString)(source) || source.length > 1_048_576)
-    return "groundRfl";
-  const header = locateTheoremHeader(source, target);
-  if (header === undefined) return "groundRfl";
-  const colon = tokenIndex(header, (t) => t.depth === 0 && t.text === ":");
-  if (colon < 0) return "groundRfl";
-  const before = header.slice(0, colon);
-  let goal = header.slice(colon + 1);
-  if (goal.length === 0) return "groundRfl";
-  let hasQuantifier = before.length > 0;
-  while (goal.length > 0) {
-    const first = goal[0];
-    const last = goal.at(-1);
-    if (first === undefined || last === undefined) return "groundRfl";
-    if (
-      first.text === "(" &&
-      last.text === ")" &&
-      Arr.every(goal.slice(1, -1), (t) => t.depth > first.depth)
-    ) {
-      goal = goal.slice(1, -1);
-      continue;
-    }
-    const universal = first.text === "∀" || first.text === "forall";
-    const split = tokenIndex(
-      goal,
-      (t) =>
-        t.depth === first.depth &&
-        (universal ? t.text === "," : /^(?:→|->)$/.test(t.text))
-    );
-    if (split < 0) break;
-    hasQuantifier = true;
-    goal = goal.slice(split + 1);
-  }
-  const first = goal[0];
-  const last = goal.at(-1);
-  if (first === undefined || last === undefined) return "groundRfl";
-  const conclusion = Str.trim(Str.slice(first.start, last.end)(source));
-  const trivial =
-    conclusion === "True" ||
-    (goal.length === 3 && goal[1]?.text === "=" && first.text === last.text);
-  return hasQuantifier && !trivial ? "universal" : "groundRfl";
-};
-
-export const classifyTheoremKindsFromSources = ({
-  files,
-  theoremNames,
-}: {
-  readonly files: ReadonlyArray<readonly [string, string]>;
-  readonly theoremNames: ReadonlyArray<string>;
-}): ReadonlyArray<readonly [string, "universal" | "groundRfl"]> =>
-  Arr.map(theoremNames, (target) => {
-    const hits = Arr.filter(
-      files,
-      ([, source]) => locateTheoremHeader(source, target) !== undefined
-    );
-    if (hits.length !== 1) return [target, "groundRfl"] as const;
-    const [, source] = hits[0] ?? ["", ""];
-    return [target, classifyTheoremUniversality({ source, target })] as const;
-  });
-
-const DERIVED_INST_RE =
-  /(?:^|\.)(?:inst(?:DecidableEq|Repr|BEq|Inhabited|Hashable|Ord|Nonempty|LawfulBEq|ReflBEq|ToString)|_private\b|_)/u;
-
 export const selectModuleEmitterTargets = ({
   audit,
   moduleName,
 }: {
   readonly audit: LeanAuditReport;
   readonly moduleName: string;
-}): ReadonlyArray<string> =>
-  Arr.sort(
+}): ReadonlyArray<string> => {
+  const defs = audit.elaboratedDefs;
+  if (defs === undefined) return [];
+  return Arr.sort(
     Arr.map(
       Arr.filter(
-        Arr.filter(
-          audit.compiledDefs,
-          (d) => d.moduleName === moduleName && d.kind === "def"
-        ),
-        (d) => !DERIVED_INST_RE.test(d.name)
+        defs,
+        (d) =>
+          d.moduleName === moduleName &&
+          d.kind === "def" &&
+          d.isPublic &&
+          !d.isAuxiliary &&
+          !d.isProp
       ),
       (d) => d.name
     ),
     Order.String
   );
+};
+
+const parseStrictKernelEvidence = (
+  evidence: string
+):
+  | { readonly ok: true; readonly axioms: ReadonlyArray<string> }
+  | { readonly ok: false } => {
+  if (STRICT_KERNEL_FREE_RE.test(evidence)) return { ok: true, axioms: [] };
+  const axMatch = STRICT_KERNEL_AXIOM_RE.exec(evidence);
+  if (axMatch?.[1] === undefined) return { ok: false };
+  const axioms = Arr.map(Str.split(",")(axMatch[1]), (s) => Str.trim(s));
+  if (axioms.length === 0 || Arr.some(axioms, (a) => a === ""))
+    return { ok: false };
+  return { ok: true, axioms };
+};
 
 const parseEvidenceAxioms = (evidence: string): ReadonlyArray<string> => {
+  const strict = parseStrictKernelEvidence(evidence);
+  if (strict.ok) return strict.axioms;
   const m = /axioms:\s*([^;]+)/u.exec(evidence);
   if (m?.[1] === undefined) return [];
   return Arr.filter(
@@ -543,10 +494,6 @@ const parseEvidenceAxioms = (evidence: string): ReadonlyArray<string> => {
     (s) => s !== ""
   );
 };
-
-const isKernelEvidence = (evidence: string): boolean =>
-  Str.includes("lean4 kernel")(evidence) ||
-  Str.includes("independent-kernel")(evidence);
 
 const deriveClaimedStatus = (
   receipt: C.VerificationReceipt
@@ -570,6 +517,80 @@ const normalizeMinPct = (value: number | undefined): number =>
     ? value
     : DEFAULT_MIN_MUTANT_KILL_PCT;
 
+const reachesAny = (
+  edges: ReadonlyArray<readonly [number, number]>,
+  from: number,
+  targets: ReadonlySet<number>
+): boolean => {
+  if (targets.has(from)) return true;
+  const seen = new Set<number>([from]);
+  const queue: Array<number> = [from];
+  for (let i = 0; i < queue.length; i += 1) {
+    const cur = queue[i];
+    if (cur === undefined) continue;
+    for (const [a, b] of edges) {
+      if (a === cur && !seen.has(b)) {
+        if (targets.has(b)) return true;
+        seen.add(b);
+        queue.push(b);
+      }
+    }
+  }
+  return false;
+};
+
+const reachesFromAny = (
+  edges: ReadonlyArray<readonly [number, number]>,
+  entries: ReadonlyArray<number>,
+  target: number
+): boolean => {
+  const goal = new Set<number>([target]);
+  return Arr.some(entries, (entry) => reachesAny(edges, entry, goal));
+};
+
+const authenticateKernelReplay = ({
+  receipt,
+  provenance,
+  replayAuthKey,
+}: {
+  readonly receipt: C.VerificationReceipt;
+  readonly provenance: KernelReplayProvenance | undefined;
+  readonly replayAuthKey: string | Uint8Array | undefined;
+}): C.Sha256Digest | null => {
+  if (provenance === undefined) return null;
+  const decodedReceipt = decodeVerificationReceipt(receipt);
+  if (Result.isFailure(decodedReceipt)) return null;
+  if (
+    receipt.mode !== "strict" ||
+    receipt.theoremCount < 1 ||
+    receipt.claims.length === 0 ||
+    !C.withinAuditBudget(receipt) ||
+    !Arr.every(receipt.claims, (c) => parseStrictKernelEvidence(c.evidence).ok)
+  )
+    return null;
+  const decodedProv = decodeKernelReplay(provenance);
+  if (Result.isFailure(decodedProv)) return null;
+  const p = decodedProv.success;
+  const actualReceiptDigest = C.receiptDigest(receipt);
+  if (
+    p.backend !== receipt.backend ||
+    p.moduleName !== receipt.moduleName ||
+    p.specHash !== receipt.specHash ||
+    p.toolchain !== receipt.toolchain ||
+    p.receiptDigest !== actualReceiptDigest ||
+    p.replayDigest === actualReceiptDigest
+  )
+    return null;
+  const sealedOk = isSealedKernelReplay(provenance);
+  const hmacOk =
+    replayAuthKey !== undefined &&
+    Result.isSuccess(
+      verifyKernelReplayProvenance({ provenance, secret: replayAuthKey })
+    );
+  if (!sealedOk && !hmacOk) return null;
+  return p.replayDigest;
+};
+
 export const synthesizeAntiTheaterReceipt = (
   input: SynthesizeAntiTheaterInput
 ): C.AntiTheaterReceipt => {
@@ -578,9 +599,16 @@ export const synthesizeAntiTheaterReceipt = (
   const vacMode: C.NonVacuityMode = input.nonVacuityMode ?? "refute-vacuous";
   const minPct = normalizeMinPct(input.minMutantKillPct);
 
+  const auditedTheorems = new Set(Arr.map(audit.vacuity, (v) => v.name));
+  const vacBindCtx: VacuityBindContext = {
+    moduleName: receipt.moduleName,
+    expectedSourceHash: audit.moduleSourceHash,
+    auditedTheorems,
+  };
   const checkedVac = Arr.map(input.vacuityGates ?? [], (g) => ({
     target: g.target,
-    ...verifyVacuityLedger(g),
+    digest: g.digest,
+    ...verifyVacuityLedger(g, vacBindCtx),
   }));
   const checkedAssay = Arr.map(input.assayReports ?? [], evaluateAssayReport);
   const assayByTarget = new Map(
@@ -589,121 +617,272 @@ export const synthesizeAntiTheaterReceipt = (
   const defByName = new Map(
     Arr.map(audit.compiledDefs, (d) => [d.name, d] as const)
   );
+  const elabDefs = audit.elaboratedDefs ?? [];
+  const elabTheorems = audit.elaboratedTheorems ?? [];
+  const elabDefByName = new Map(Arr.map(elabDefs, (d) => [d.name, d] as const));
+  const elabThmByName = new Map(
+    Arr.map(elabTheorems, (t) => [t.name, t] as const)
+  );
+
   const provenClaims = Arr.filter(receipt.claims, (c) => c.status === "proven");
   const provenSet = new Set(Arr.map(provenClaims, (c) => c.name));
   const vacByName = new Map(
     Arr.map(audit.vacuity, (v) => [v.name, v] as const)
   );
-  const theoremKinds = new Map(input.theoremKinds);
 
   const explicitAssayTargets =
     input.assayTargets !== undefined && input.assayTargets.length > 0
-      ? input.assayTargets
+      ? Arr.dedupe(input.assayTargets)
       : Arr.map(checkedAssay, (r) => r.target);
   const missingAssayTarget = Arr.some(
     explicitAssayTargets,
     (t) => !assayByTarget.has(t)
   );
 
+  const userElabTheorems = Arr.filter(
+    elabTheorems,
+    (thm) => thm.isAuxiliary !== true
+  );
+  const userElabThmSet = new Set(Arr.map(userElabTheorems, (t) => t.name));
+
   const scopedTheorems: ReadonlyArray<string> =
     explicitAssayTargets.length > 0
       ? Arr.dedupe(
           Arr.sort(
-            Arr.flatMap(
-              explicitAssayTargets,
-              (t) => defByName.get(t)?.referencedByTheorems ?? []
+            Arr.filter(
+              Arr.flatMap(explicitAssayTargets, (t) => [
+                ...(defByName.get(t)?.referencedByTheorems ?? []),
+                ...Arr.map(
+                  Arr.filter(
+                    userElabTheorems,
+                    (thm) =>
+                      Arr.contains(thm.typeRefs, t) ||
+                      Arr.contains(thm.valueRefs, t)
+                  ),
+                  (thm) => thm.name
+                ),
+              ]),
+              (name) => userElabThmSet.has(name)
             ),
             Order.String
           )
         )
-      : Arr.map(audit.vacuity, (v) => v.name);
+      : Arr.sort(
+          Arr.filter(
+            Arr.map(audit.vacuity, (v) => v.name),
+            (name) => userElabThmSet.has(name)
+          ),
+          Order.String
+        );
 
   const kind: "universal" | "groundRfl" =
     scopedTheorems.length > 0 &&
-    Arr.every(scopedTheorems, (name) => theoremKinds.get(name) === "universal")
+    Arr.every(
+      scopedTheorems,
+      (name) => elabThmByName.get(name)?.universality === "universal"
+    )
       ? "universal"
       : "groundRfl";
 
-  const soundVacSet = new Set(
-    Arr.map(
-      Arr.filter(checkedVac, (g) => g.verdict === "sound"),
-      (g) => g.target
-    )
-  );
-  const soundAssayDefSet = new Set(
-    Arr.map(
-      Arr.filter(checkedAssay, (r) => r.sound),
-      (r) => r.target
-    )
-  );
-  const isTheoremNonVacuous = (name: string): boolean => {
-    if (Arr.contains(audit.vacuousTheorems, name)) return false;
+  const soundVacByTarget = new Map<string, C.Sha256Digest>();
+  for (const g of checkedVac) {
+    if (g.verdict === "sound") soundVacByTarget.set(g.target, g.digest);
+  }
+  const theoremWitnessBinding = (name: string): string | undefined => {
+    if (Arr.contains(audit.vacuousTheorems, name)) return undefined;
     const outcome = vacByName.get(name);
-    if (outcome === undefined) return false;
-    if (C.nonVacuityFailure(outcome, vacMode) !== undefined) return false;
-    if (outcome.status === "unconditioned") return true;
+    if (outcome === undefined) return undefined;
+    if (C.nonVacuityFailure(outcome, vacMode) !== undefined) return undefined;
+    if (outcome.status === "unconditioned")
+      return outcome.hypothesisCount === 0
+        ? `unconditioned:${name}`
+        : undefined;
     if (outcome.status === "witnessed")
-      return outcome.witnessTheorem !== undefined;
+      return outcome.witnessTheorem !== undefined &&
+        provenSet.has(outcome.witnessTheorem)
+        ? `witnessed:${name}:${outcome.witnessTheorem}`
+        : undefined;
     if (outcome.status === "unwitnessed") {
-      if (soundVacSet.has(name)) return true;
-      return Arr.some(
-        audit.compiledDefs,
-        (d) =>
-          soundAssayDefSet.has(d.name) &&
-          Arr.contains(d.referencedByTheorems, name)
-      );
+      const vacDigest = soundVacByTarget.get(name);
+      return vacDigest === undefined
+        ? undefined
+        : `vacuity-gate:${name}:${vacDigest}`;
     }
-    return false;
+    return undefined;
   };
-  const premiseIds = Arr.flatMap(scopedTheorems, (name, idx) =>
-    isTheoremNonVacuous(name) ? [idx + 1] : []
-  );
   const allGatesSound =
     audit.vacuousTheorems.length === 0 &&
     !missingAssayTarget &&
     Arr.every(checkedVac, (g) => g.verdict === "sound") &&
     Arr.every(checkedAssay, (r) => r.sound);
-  const witness =
+  const theoremBindings = Arr.map(
+    scopedTheorems,
+    (name) => [name, theoremWitnessBinding(name)] as const
+  );
+  const allWitnessed =
     scopedTheorems.length > 0 &&
-    premiseIds.length === scopedTheorems.length &&
-    allGatesSound
-      ? (premiseIds[0] ?? null)
-      : null;
+    Arr.every(theoremBindings, ([, binding]) => binding !== undefined);
+  const premiseIds: ReadonlyArray<number> =
+    scopedTheorems.length === 0
+      ? []
+      : [
+          digestToNat(
+            C.sha256Digest(
+              C.canonicalJson([
+                "proofseam:anti-theater-nonvacuity/1",
+                receipt.moduleName,
+                receipt.specHash,
+                ...Arr.map(theoremBindings, ([name, binding]) => [
+                  name,
+                  binding ?? `missing:${name}`,
+                ]),
+              ])
+            )
+          ),
+        ];
+  const witness: number | null =
+    allWitnessed && allGatesSound ? (premiseIds[0] ?? null) : null;
 
-  const targetDefs =
+  const targetDefs: ReadonlyArray<string> =
     explicitAssayTargets.length > 0
       ? explicitAssayTargets
       : selectModuleEmitterTargets({ audit, moduleName: receipt.moduleName });
-  let entryReachable = false;
-  let sinkReachable = false;
-  if (targetDefs.length > 0) {
-    const resolved = Arr.map(targetDefs, (name) => defByName.get(name));
-    entryReachable = Arr.every(
-      resolved,
-      (d) => d !== undefined && d.copyStatus.status !== "left-out"
+
+  const allNodeNames = Arr.dedupe(
+    Arr.sort(
+      [
+        ...Arr.map(elabDefs, (d) => d.name),
+        ...Arr.map(elabTheorems, (t) => t.name),
+      ],
+      Order.String
+    )
+  );
+  const nodeId = new Map(
+    Arr.map(allNodeNames, (name, idx) => [name, idx] as const)
+  );
+  const calls: Array<readonly [number, number]> = [];
+  for (const d of elabDefs) {
+    const from = nodeId.get(d.name);
+    if (from === undefined) continue;
+    for (const callee of d.calls) {
+      const to = nodeId.get(callee);
+      if (to !== undefined && to !== from) calls.push([from, to]);
+    }
+  }
+  const flows: Array<readonly [number, number]> = Arr.map(
+    calls,
+    ([caller, callee]) => [callee, caller] as const
+  );
+
+  const comparedDefNames = new Set<string>();
+  for (const thm of userElabTheorems) {
+    if (!provenSet.has(thm.name)) continue;
+    for (const ref of thm.typeRefs) comparedDefNames.add(ref);
+  }
+  const hasUnsoundAssay =
+    missingAssayTarget || Arr.some(checkedAssay, (r) => !r.sound);
+  const isVerifiedPublicRootDef = (name: string): boolean => {
+    const elab = elabDefByName.get(name);
+    if (
+      elab === undefined ||
+      elab.moduleName !== receipt.moduleName ||
+      !elab.isPublic ||
+      elab.isAuxiliary ||
+      elab.isProp
+    )
+      return false;
+    const compiled = defByName.get(name);
+    if (compiled === undefined || compiled.copyStatus.status === "left-out")
+      return false;
+    return Arr.every(
+      compiled.duplicateCopies,
+      (dup) => defByName.get(dup)?.copyStatus.status !== "left-out"
     );
-    sinkReachable =
-      entryReachable &&
-      !missingAssayTarget &&
-      Arr.every(resolved, (d) => {
-        if (d === undefined) return false;
-        const assayRes = assayByTarget.get(d.name);
-        if (assayRes !== undefined && !assayRes.sound) return false;
-        const dupsOk = Arr.every(
-          d.duplicateCopies,
-          (dup) => defByName.get(dup)?.copyStatus.status !== "left-out"
+  };
+
+  const entryDefNames: ReadonlyArray<string> =
+    input.productionEntryDefs !== undefined
+      ? Arr.filter(Arr.dedupe(input.productionEntryDefs), (name) =>
+          isVerifiedPublicRootDef(name)
+        )
+      : Arr.map(
+          Arr.filter(elabDefs, (d) => isVerifiedPublicRootDef(d.name)),
+          (d) => d.name
         );
-        return (
-          dupsOk &&
-          Arr.some(d.referencedByTheorems, (thm) => provenSet.has(thm))
+  const productionEntries: ReadonlyArray<number> =
+    targetDefs.length === 0
+      ? []
+      : Arr.flatMap(entryDefNames, (name) => {
+          const id = nodeId.get(name);
+          return id === undefined ? [] : [id];
+        });
+
+  const sinkCandidateNames: ReadonlyArray<string> =
+    input.liveSinkDefs !== undefined
+      ? Arr.filter(Arr.dedupe(input.liveSinkDefs), (name) =>
+          isVerifiedPublicRootDef(name)
+        )
+      : Arr.map(
+          Arr.filter(elabDefs, (d) => isVerifiedPublicRootDef(d.name)),
+          (d) => d.name
         );
-      });
-  } else {
-    entryReachable = receipt.theoremCount >= 1 && scopedTheorems.length >= 1;
-    sinkReachable =
-      entryReachable &&
-      allGatesSound &&
-      Arr.every(scopedTheorems, (thm) => provenSet.has(thm));
+  const liveSinks: ReadonlyArray<number> =
+    targetDefs.length === 0 || hasUnsoundAssay
+      ? []
+      : Arr.flatMap(sinkCandidateNames, (name) => {
+          const id = nodeId.get(name);
+          if (id === undefined) return [];
+          const sinkReachesCompared =
+            comparedDefNames.has(name) ||
+            Arr.some(targetDefs, (t) => {
+              const tid = nodeId.get(t);
+              return (
+                tid !== undefined &&
+                comparedDefNames.has(t) &&
+                reachesAny(flows, tid, new Set([id]))
+              );
+            });
+          return sinkReachesCompared ? [id] : [];
+        });
+  const liveSinkSet = new Set(liveSinks);
+
+  const unreachableId = allNodeNames.length;
+  let verifiedFunction = unreachableId;
+  let verifiedOutputField = unreachableId;
+  if (targetDefs.length > 0) {
+    const failedEntry = Arr.findFirst(targetDefs, (t) => {
+      const tid = nodeId.get(t);
+      const compiled = defByName.get(t);
+      return (
+        tid === undefined ||
+        compiled === undefined ||
+        compiled.copyStatus.status === "left-out" ||
+        !reachesFromAny(calls, productionEntries, tid)
+      );
+    });
+    if (failedEntry._tag === "Some") {
+      verifiedFunction = nodeId.get(failedEntry.value) ?? unreachableId;
+    } else {
+      verifiedFunction = nodeId.get(targetDefs[0] ?? "") ?? unreachableId;
+    }
+
+    const failedSink = Arr.findFirst(targetDefs, (t) => {
+      const tid = nodeId.get(t);
+      const compiled = defByName.get(t);
+      const assayRes = assayByTarget.get(t);
+      return (
+        tid === undefined ||
+        compiled === undefined ||
+        compiled.copyStatus.status === "left-out" ||
+        (assayRes !== undefined && !assayRes.sound) ||
+        !reachesAny(flows, tid, liveSinkSet)
+      );
+    });
+    if (failedSink._tag === "Some") {
+      verifiedOutputField = nodeId.get(failedSink.value) ?? unreachableId;
+    } else {
+      verifiedOutputField = nodeId.get(targetDefs[0] ?? "") ?? unreachableId;
+    }
   }
 
   let mutantsTotal = 0;
@@ -733,13 +912,21 @@ export const synthesizeAntiTheaterReceipt = (
     ? "inconclusive"
     : claimed;
 
-  const validApprovals = Arr.filter(input.approvedAssumptions ?? [], (a) =>
-    S.is(VerdictAxiomApproval)(a)
-  );
-  const diffWitnessSet = new Set(input.differentialWitnessAssumptions ?? []);
+  const validApprovals: Array<VerdictAxiomApproval> = [];
+  for (const rawApproval of input.approvedAssumptions ?? []) {
+    const decoded = decodeApproval(rawApproval);
+    if (Result.isSuccess(decoded)) validApprovals.push(decoded.success);
+  }
+  const validDiffWitnesses: Array<DifferentialAssumptionWitness> = [];
+  for (const rawWitness of input.differentialWitnessAssumptions ?? []) {
+    const decoded = decodeDiffWitness(rawWitness);
+    if (Result.isSuccess(decoded)) validDiffWitnesses.push(decoded.success);
+  }
+
   interface LedgerItem {
     readonly key: string;
     readonly target: string;
+    readonly kind: VerdictAssumptionKind;
     readonly name: string;
     readonly active: boolean;
     readonly linkable: boolean;
@@ -757,6 +944,7 @@ export const synthesizeAntiTheaterReceipt = (
       linkable: prev.linkable && item.linkable,
     });
   };
+  const declaredAtomicNames = new Set<string>();
   for (const claim of receipt.claims) {
     for (const ax of parseEvidenceAxioms(claim.evidence)) {
       const isStd = STD_AX.has(ax);
@@ -764,16 +952,19 @@ export const synthesizeAntiTheaterReceipt = (
       putItem({
         key: `axiom:${claim.name}:${ax}`,
         target: claim.name,
+        kind: "axiom",
         name: ax,
         active: !isStd,
         linkable: !isStd && !forbidden,
       });
     }
     if (claim.status === "assumed") {
+      declaredAtomicNames.add(claim.name);
       const forbidden = isForbiddenKernelAxiom(claim.name);
       putItem({
         key: `assumed:${claim.name}`,
         target: claim.name,
+        kind: "axiom",
         name: claim.name,
         active: true,
         linkable: !forbidden,
@@ -781,9 +972,11 @@ export const synthesizeAntiTheaterReceipt = (
     }
   }
   for (const viol of audit.metrics.internalAxiomViolations) {
+    declaredAtomicNames.add(viol);
     putItem({
       key: `internal:${viol}`,
       target: receipt.moduleName,
+      kind: "axiom",
       name: viol,
       active: true,
       linkable: false,
@@ -793,17 +986,24 @@ export const synthesizeAntiTheaterReceipt = (
     putItem({
       key: `laundered:${laundered}`,
       target: laundered,
+      kind: "axiom",
       name: laundered,
       active: true,
       linkable: false,
     });
   }
-  const hasActiveItem = Arr.some([...items.values()], (it) => it.active);
-  if (audit.metrics.atomicAssumptionCount > 0 && !hasActiveItem) {
+  const accountedAtomic =
+    declaredAtomicNames.size + audit.parameterLaunderingTheorems.length;
+  const unmatchedAtomic = Math.max(
+    0,
+    audit.metrics.atomicAssumptionCount - accountedAtomic
+  );
+  for (let k = 1; k <= unmatchedAtomic; k += 1) {
     putItem({
-      key: `atomic:${receipt.moduleName}`,
+      key: `atomic:${receipt.moduleName}:${String(k)}`,
       target: receipt.moduleName,
-      name: "atomic-assumption",
+      kind: "axiom",
+      name: `unmatched-atomic-assumption#${String(k)}`,
       active: true,
       linkable: false,
     });
@@ -823,11 +1023,18 @@ export const synthesizeAntiTheaterReceipt = (
     const id = idx + 1;
     ledgerEntries.push({ id, active: item.active });
     if (item.active && item.linkable) {
-      if (diffWitnessSet.has(item.name) || diffWitnessSet.has(item.key))
-        differentialWitnesses.push(id);
+      const witnessed = Arr.some(
+        validDiffWitnesses,
+        (w) =>
+          w.kind === item.kind &&
+          (w.target === item.target || w.target === receipt.moduleName) &&
+          w.name === item.name
+      );
+      if (witnessed) differentialWitnesses.push(id);
       const signed = Arr.some(
         validApprovals,
         (a) =>
+          a.kind === item.kind &&
           (a.target === item.target || a.target === receipt.moduleName) &&
           a.name === item.name
       );
@@ -835,32 +1042,43 @@ export const synthesizeAntiTheaterReceipt = (
     }
   }
 
-  const kernelOk =
-    S.is(C.VerifierBackendKind)(receipt.backend) &&
-    receipt.mode === "strict" &&
-    receipt.theoremCount >= 1 &&
-    receipt.claims.length > 0 &&
-    Arr.every(receipt.claims, (c) => isKernelEvidence(c.evidence)) &&
-    C.withinAuditBudget(receipt) &&
-    S.is(C.VerificationReceipt)(receipt);
-  const source: "kernel" | "static" = kernelOk ? "kernel" : "static";
-  const replayDigest = kernelOk ? C.receiptDigest(receipt) : null;
+  const provenance = input.kernelReplay ?? audit.kernelReplay;
+  const authenticatedReplayDigest = authenticateKernelReplay({
+    receipt,
+    provenance,
+    replayAuthKey: input.replayAuthKey,
+  });
+  const source: "kernel" | "static" =
+    authenticatedReplayDigest !== null ? "kernel" : "static";
+  const replayDigest = authenticatedReplayDigest;
 
-  const validSpecHash = S.is(C.Sha256Digest)(receipt.specHash);
-  const headHash = receipt.specHash;
-  let baseHash = headHash;
-  if (!validSpecHash) {
-    baseHash = headHash === "" ? "invalid-spec-hash" : "";
-  } else if (
-    input.expectedSpecHash !== undefined &&
-    input.expectedSpecHash !== headHash
-  ) {
-    baseHash = input.expectedSpecHash;
-  } else if (
-    input.assaySpecHash !== undefined &&
-    input.assaySpecHash !== headHash
-  ) {
-    baseHash = input.assaySpecHash;
+  const baseValid = S.is(C.Sha256Digest)(input.baseSpecHash);
+  const headValid = S.is(C.Sha256Digest)(input.headSpecHash);
+  const receiptHashValid = S.is(C.Sha256Digest)(receipt.specHash);
+  const assayHashMatches =
+    input.assaySpecHash === undefined ||
+    (S.is(C.Sha256Digest)(input.assaySpecHash) &&
+      input.assaySpecHash === input.headSpecHash);
+  const replayHashMatches =
+    provenance === undefined || provenance.specHash === input.headSpecHash;
+
+  const baseHash = baseValid ? input.baseSpecHash : "missing-base-hash";
+  let headHash = headValid ? input.headSpecHash : "missing-head-hash";
+  if (!receiptHashValid || (headValid && receipt.specHash !== headHash)) {
+    headHash =
+      receipt.specHash === baseHash
+        ? `mismatched-receipt-hash:${receipt.specHash}`
+        : receipt.specHash || "invalid-receipt-spec-hash";
+  } else if (!assayHashMatches) {
+    headHash =
+      input.assaySpecHash !== baseHash
+        ? input.assaySpecHash
+        : "mismatched-assay-spec-hash";
+  } else if (!replayHashMatches) {
+    headHash =
+      provenance.specHash !== baseHash
+        ? provenance.specHash
+        : "mismatched-replay-spec-hash";
   }
 
   return {
@@ -868,12 +1086,12 @@ export const synthesizeAntiTheaterReceipt = (
     witness,
     kind,
     surface: {
-      productionEntries: entryReachable ? [0] : [],
-      calls: entryReachable ? [[0, 1]] : [],
-      verifiedFunction: 1,
-      verifiedOutputField: 2,
-      flows: sinkReachable ? [[2, 3]] : [],
-      liveSinks: sinkReachable ? [3] : [],
+      productionEntries,
+      calls,
+      verifiedFunction,
+      verifiedOutputField,
+      flows,
+      liveSinks,
     },
     ratio: { mutantsKilled, mutantsTotal, minPct },
     observed,
@@ -906,10 +1124,16 @@ export const evaluateAntiTheaterGate = (
           },
         ],
       };
+  const auditedTheorems = new Set(Arr.map(input.audit.vacuity, (v) => v.name));
+  const vacBindCtx: VacuityBindContext = {
+    moduleName: input.audit.receipt.moduleName,
+    expectedSourceHash: input.audit.moduleSourceHash,
+    auditedTheorems,
+  };
   const vacuityGates: ReadonlyArray<VacuityGateSummary> = Arr.map(
     input.vacuityGates ?? [],
     (g) => {
-      const verified = verifyVacuityLedger(g);
+      const verified = verifyVacuityLedger(g, vacBindCtx);
       return {
         target: g.target,
         verdict: verified.verdict,
@@ -940,13 +1164,18 @@ const assayOpt = (name: string, value: number | undefined) =>
 const isValidOpt = (value: number | undefined, min: number) =>
   value === undefined || (Number.isSafeInteger(value) && value >= min);
 
+const linkedRepoLeanDir = (): string | undefined => {
+  const nm = resolve(DEFAULT_LEAN_DIR, "..", "node_modules");
+  return existsSync(nm) ? join(dirname(canon(nm)), "lean") : undefined;
+};
+
 const resolveAssayLibDirs = (
   leanDir: string | undefined,
   projectDir: string
 ): readonly [string, string] | undefined => {
   const candidates = Arr.dedupe(
     Arr.filter(
-      [leanDir, projectDir, DEFAULT_LEAN_DIR],
+      [leanDir, projectDir, DEFAULT_LEAN_DIR, linkedRepoLeanDir()],
       (d): d is string => d !== undefined && d !== ""
     )
   );
@@ -1048,7 +1277,7 @@ export const runModuleDefinitionHoleGate = Effect.fn(
     return yield* assayErr(
       mod,
       "process-failed",
-      "lean-leanassay not built; run lake build Assay --wfail in lean/"
+      "Assay not built; run lake build Assay --wfail in lean/"
     );
   const [assayLib, plausibleLib] = libs;
   const fs = yield* FS.FileSystem;
@@ -1132,15 +1361,23 @@ export const runModuleDefinitionHoleGate = Effect.fn(
             const rel = Str.replaceAll(".", sep)(m);
             const compiled = yield* runLean(`assay compile ${m}`, [
               ...leanJ,
+              ...COMPILE_ELAB_FLAGS,
               "-o",
               join(rS, `${rel}.olean`),
               join(rS, `${rel}.lean`),
             ]);
-            if (compiled.code !== 0)
+            const compileDiagnostics = Arr.join(
+              Arr.filter(
+                [Str.trim(compiled.out), Str.trim(compiled.err)],
+                (s) => s !== ""
+              ),
+              "\n"
+            );
+            if (compiled.code !== 0 || compileDiagnostics !== "")
               return yield* assayErr(
                 mod,
                 "process-failed",
-                Str.trim(`${compiled.out}\n${compiled.err}`) ||
+                compileDiagnostics ||
                   `Module ${m} compile exited ${String(compiled.code)}`
               );
           }),
@@ -1171,7 +1408,27 @@ export const runModuleDefinitionHoleGate = Effect.fn(
               join(rS, probeName),
             ]);
             const combined = `${probed.out}\n${probed.err}`;
-            const report = parseAssayOutput({ target, output: combined });
+            const baseReport = parseAssayOutput({ target, output: combined });
+            const extraStderr = Arr.filter(
+              Arr.map(Str.split(probed.err, "\n"), (l) => Str.trim(l)),
+              (l) =>
+                l !== "" &&
+                !ASSAY_HOLE_RE.test(l) &&
+                !ASSAY_WARN_RE.test(l) &&
+                !ASSAY_OTHER_ERR_RE.test(l) &&
+                !ASSAY_SUMMARY_RE.test(l)
+            );
+            const report: AssayReport =
+              extraStderr.length === 0
+                ? baseReport
+                : {
+                    ...baseReport,
+                    warnings: [...baseReport.warnings, ...extraStderr],
+                    verdict:
+                      baseReport.verdict === "vacuous"
+                        ? "vacuous"
+                        : "inconclusive",
+                  };
             if (
               probed.code !== 0 &&
               report.total === 0 &&

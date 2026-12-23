@@ -29,6 +29,7 @@ import {
   type IndependentKernelOptions,
   type QuorumProcResult,
 } from "./independent-kernel.ts";
+import { buildSealedKernelReplay } from "./kernel-replay.ts";
 import {
   auditReceipt,
   parseBuildOutput,
@@ -169,6 +170,9 @@ export {
   deriveKernelPin,
   KERNEL_PIN,
   KERNEL_VERSION,
+  KernelReplayMemGuard,
+  KernelReplayProvenance,
+  KernelReplaySandbox,
   LEAN_THREADS,
   ProofZoneDeclKind,
   SandboxMode,
@@ -177,12 +181,16 @@ export {
   VerifyRequest,
 } from "./types.ts";
 export {
+  signKernelReplayProvenance,
+  verifyKernelReplayProvenance,
+} from "./kernel-replay.ts";
+export type { KernelReplayHmacError } from "./kernel-replay.ts";
+export {
   AntiTheaterGateReport,
   AssayReport,
   assayGatePassed,
-  classifyTheoremKindsFromSources,
-  classifyTheoremUniversality,
   DEFAULT_MIN_MUTANT_KILL_PCT,
+  DifferentialAssumptionWitness,
   evaluateAntiTheaterGate,
   ModuleAssayReport,
   parseAssayOutput,
@@ -197,6 +205,8 @@ export type {
 } from "./anti-theater-gate.ts";
 export type {
   ActiveSandbox,
+  ElaboratedDefInfo,
+  ElaboratedTheoremInfo,
   KernelPin,
   Lean4VerifierConfig,
   LeanAuditReport,
@@ -475,7 +485,23 @@ export const makeIndependentKernelVerifierLayer =
             code: e.code,
             backend: "independent-kernel",
           }),
-    withReceipt: (report, receipt) => ({ ...report, receipt }),
+    withReceipt: (report, receipt) => {
+      const prev = report.kernelReplay;
+      const kernelReplay =
+        prev !== undefined && receipt.mode === "strict"
+          ? buildSealedKernelReplay({
+              receipt,
+              sandbox: prev.sandbox,
+              memGuard: prev.memGuard,
+              transcriptParts: [prev.replayDigest, C.receiptDigest(receipt)],
+            })
+          : undefined;
+      return {
+        ...report,
+        receipt,
+        ...(kernelReplay === undefined ? {} : { kernelReplay }),
+      };
+    },
     makeService: (auditModule, verifyModule) => ({
       kind: "independent-kernel",
       toolchain: TOOLCHAIN,

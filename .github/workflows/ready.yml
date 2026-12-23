@@ -326,6 +326,15 @@ jobs:
         env:
           LEAN_NUM_THREADS: "4"
         run: lake build --wfail proofseam Assay
+      - name: Prebuild Assay for formal checks
+        if: matrix.shard.lean != true && matrix.shard.formal == true
+        working-directory: lean
+        env:
+          LEAN_NUM_THREADS: "4"
+        run: |
+          if [ ! -f .lake/packages/assay/.lake/build/lib/lean/Assay.olean ] || [ ! -f .lake/packages/plausible/.lake/build/lib/lean/Plausible.olean ]; then
+            lake build --wfail Assay
+          fi
       - name: Check formal models
         if: matrix.shard.formal == true
         run: |

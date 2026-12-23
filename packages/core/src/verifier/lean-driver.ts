@@ -470,6 +470,14 @@ def isKnownInhabited (env : Environment) (cSet : Std.HashSet Name) (xt : Expr) :
             let prf ← instantiateMVars prf
             if proofUsesOnlyStd env cSet prf then return true
         catch _ => pure ()
+        if let some indName := xt.getAppFn.constName? then
+          if let some (.inductInfo ind) := env.find? indName then
+            if xt.getAppArgs.size == ind.numParams then
+              let hasNullary := ind.ctors.any fun ctor =>
+                match env.find? ctor with
+                | some (.ctorInfo ci) => ci.numFields == 0
+                | _ => false
+              if hasNullary then return true
         return false)
     (fun _ => return false)
 partial def isStructOrEmpty (env : Environment) (cSet : Std.HashSet Name) (ty : Expr) : Meta.MetaM Bool := do
@@ -684,13 +692,88 @@ partial def normExpr (self : Name) : Expr → String
   | .mdata _ e => normExpr self e
   | .proj n i e => s!"P({n},{i},{normExpr self e})"
   | _ => "?"
-def constKind : ConstantInfo → String
+def parentIsInstance (env : Environment) : Name → Bool
+  | .str p _ => Meta.isInstanceCore env p
+  | _ => false
+partial def betaReduceExpr : Expr → Expr
+  | .mdata _ e => betaReduceExpr e
+  | .app f a =>
+    let f' := betaReduceExpr f
+    let a' := betaReduceExpr a
+    match f' with
+    | .lam _ _ b _ => betaReduceExpr (b.instantiate1 a')
+    | _ => .app f' a'
+  | .lam n t b bi => .lam n (betaReduceExpr t) (betaReduceExpr b) bi
+  | .forallE n t b bi => .forallE n (betaReduceExpr t) (betaReduceExpr b) bi
+  | .letE _ _ v b _ => betaReduceExpr (b.instantiate1 (betaReduceExpr v))
+  | .proj n i e => .proj n i (betaReduceExpr e)
+  | e => e
+partial def usesAnyFVar (s : Std.HashSet FVarId) : Expr → Bool
+  | .fvar id => s.contains id
+  | .app f a => usesAnyFVar s f || usesAnyFVar s a
+  | .lam _ t b _ => usesAnyFVar s t || usesAnyFVar s b
+  | .forallE _ t b _ => usesAnyFVar s t || usesAnyFVar s b
+  | .letE _ t v b _ => usesAnyFVar s t || usesAnyFVar s v || usesAnyFVar s b
+  | .mdata _ e => usesAnyFVar s e
+  | .proj _ _ e => usesAnyFVar s e
+  | _ => false
+partial def isTrivialConclusion (e : Expr) : Meta.MetaM Bool := do
+  let e ← Meta.whnf e.consumeMData
+  if e.isConstOf \`True then return true
+  if e.isAppOfArity \`Not 1 then
+    return (← Meta.whnf (e.getArg! 0).consumeMData).isConstOf \`False
+  if e.isAppOfArity \`Eq 3 then
+    let l := betaReduceExpr (e.getArg! 1)
+    let r := betaReduceExpr (e.getArg! 2)
+    if l == r then return true
+    if r.isConstOf \`Bool.true && l.isAppOfArity \`BEq.beq 4 then
+      return betaReduceExpr (l.getArg! 2) == betaReduceExpr (l.getArg! 3)
+    return false
+  if e.isAppOfArity \`HEq 4 then
+    return betaReduceExpr (e.getArg! 1) == betaReduceExpr (e.getArg! 3)
+  if e.isAppOfArity \`Iff 2 then
+    let l := betaReduceExpr (e.getArg! 0)
+    let r := betaReduceExpr (e.getArg! 1)
+    if l == r then return true
+    return (← isTrivialConclusion l) && (← isTrivialConclusion r)
+  if e.isAppOfArity \`LE.le 4 || e.isAppOfArity \`GE.ge 4 then
+    return betaReduceExpr (e.getArg! 2) == betaReduceExpr (e.getArg! 3)
+  if e.isAppOfArity \`Nat.le 2 || e.isAppOfArity \`Int.le 2 then
+    return betaReduceExpr (e.getArg! 0) == betaReduceExpr (e.getArg! 1)
+  if e.isAppOfArity \`And 2 then
+    return (← isTrivialConclusion (e.getArg! 0)) && (← isTrivialConclusion (e.getArg! 1))
+  if e.isAppOfArity \`Or 2 then
+    return (← isTrivialConclusion (e.getArg! 0)) || (← isTrivialConclusion (e.getArg! 1))
+  return false
+partial def hasGenuineUniversal (univ : Std.HashSet FVarId) (e : Expr) : Meta.MetaM Bool := do
+  let e ← Meta.whnf e.consumeMData
+  if e.isForall then
+    Meta.forallTelescopeReducing e fun xs body => do
+      let mut u := univ
+      for x in xs do
+        let xt ← Meta.inferType x
+        if !(← Meta.isProp xt) && (← Meta.isClass? xt).isNone then
+          u := u.insert x.fvarId!
+      hasGenuineUniversal u body
+  else if e.isAppOfArity \`And 2 then
+    return (← hasGenuineUniversal univ (e.getArg! 0)) || (← hasGenuineUniversal univ (e.getArg! 1))
+  else if e.isAppOfArity \`Or 2 then
+    if (← isTrivialConclusion (e.getArg! 0)) || (← isTrivialConclusion (e.getArg! 1)) then
+      return false
+    return (← hasGenuineUniversal univ (e.getArg! 0)) || (← hasGenuineUniversal univ (e.getArg! 1))
+  else
+    if ← isTrivialConclusion e then return false
+    return usesAnyFVar univ (betaReduceExpr e)
+def isPropDef (e : Expr) : Meta.MetaM Bool :=
+  Meta.forallTelescopeReducing e fun _ b => Meta.isProp b
+def constKind (env : Environment) : ConstantInfo → String
   | .thmInfo _ => "theorem"
   | .axiomInfo _ => "axiom"
   | .opaqueInfo _ => "opaque"
   | .inductInfo _ => "inductive"
   | .defnInfo di =>
-    match di.hints with
+    if Meta.isInstanceCore env di.name then "instance"
+    else match di.hints with
     | .abbrev => "abbrev"
     | _ => "def"
   | _ => "other"
@@ -714,12 +797,17 @@ def main (args : List String) : IO Unit := do
       for c in cs do
         let some ci := env.find? c | die s!"missing {c}"
         let axs ← (Lean.collectAxioms (m := ReaderT Environment IO) c).run env
-        let k := constKind ci
-        let isPub := !c.isInternal && !isPrivateName c && !isIndAux env c
+        let k := constKind vacEnv ci
+        let isDefLike := k == "def" || k == "abbrev" || k == "instance"
+        let isAuxDef := isGenAux vacEnv c || parentIsInstance vacEnv c || (declRangeExt.find? vacEnv c).isNone
+        let isAuxThm := (declRangeExt.find? vacEnv c).isNone
+        let isPub :=
+          if isDefLike then !isPrivateName c && !isAuxDef
+          else !c.isInternal && !isPrivateName c && !isIndAux env c
         let m1 ←
           if k == "axiom" then
             runMeta env (countAndsM ci.type)
-          else if k == "theorem" && isPub then
+          else if k == "theorem" && isPub && !isAuxThm then
             runMeta env (propParams ci.type)
           else
             pure 0
@@ -736,9 +824,13 @@ def main (args : List String) : IO Unit := do
         IO.println s!"{n}:ROW:{ms}:{k}:{if isPub then 1 else 0}:{m1}:'{c}':'{privateToUserName c}':{tr}:{vr}:{String.intercalate "," (axs.map toString).toList}:{body}"
         if k == "theorem" && isPub then
           let (hCount, vStatus, wName) ← runMeta vacEnv do
-            if ← isVacuityExempt vacEnv c then pure (0, "unconditioned", "")
+            if isAuxThm || (← isVacuityExempt vacEnv c) then pure (0, "unconditioned", "")
             else checkVacuity vacEnv cSet c ci
-          IO.println s!"{n}:VAC:{c}:{hCount}:{vStatus}:{wName}"
+          let univ ← runMeta vacEnv (hasGenuineUniversal {} ci.type)
+          IO.println s!"{n}:VAC:{c}:{hCount}:{vStatus}:{wName}:{if univ then "universal" else "groundRfl"}:{if isAuxThm then 1 else 0}"
+        else if isDefLike then
+          let isPropVal ← runMeta vacEnv (isPropDef ci.type)
+          IO.println s!"{n}:DEFMETA:{c}:{if isPub then 1 else 0}:{if isAuxDef then 1 else 0}:{if isPropVal then 1 else 0}"
     IO.println s!"{n}:END"
   | "build" :: n :: mods =>
     let opts := Options.empty.setBool \`autoImplicit false |>.setBool \`relaxedAutoImplicit false |>.setBool \`warningAsError true |>.setBool \`Elab.async false

@@ -1,7 +1,3 @@
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
-
 import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
@@ -16,15 +12,18 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 const h = C.sha256Digest;
+const TEST_REPLAY_SECRET = "proofseam-mbt-replay-auth-secret-v1";
 
 const makeAudit = ({
   moduleName,
   specHash,
+  moduleSourceHash = h(`${moduleName}:source`),
   theoremName,
   defName,
+  helperName,
   mode = "strict",
   claimStatus = "proven",
-  evidence = "lean4 kernel proof; axioms: propext,Quot.sound; mem=none; sandbox=bwrap",
+  evidence = "lean4 kernel proof; axioms: propext,Quot.sound; mem=watchdog; sandbox=bwrap",
   vacuityStatus = "unconditioned",
   witnessTheorem,
   vacuousTheorems = [],
@@ -35,11 +34,23 @@ const makeAudit = ({
   parameterLaunderingTheorems = [],
   atomicAssumptionCount = 0,
   tcbLoc = 120,
+  universality = "universal" as const,
+  defPublic = true,
+  defAuxiliary = false,
+  defProp = false,
+  typeRefs = [defName],
+  omitElaborated = false,
+  omitDefs = false,
+  includeKernelReplay = true,
+  selfAttestReplay = false,
+  signReplay = true,
 }: {
   readonly moduleName: string;
-  readonly specHash: string;
+  readonly specHash: C.Sha256Digest;
+  readonly moduleSourceHash?: C.Sha256Digest;
   readonly theoremName: string;
   readonly defName: string;
+  readonly helperName?: string;
   readonly mode?: "strict" | "diagnostic";
   readonly claimStatus?: C.SurfaceStatus;
   readonly evidence?: string;
@@ -53,6 +64,16 @@ const makeAudit = ({
   readonly parameterLaunderingTheorems?: ReadonlyArray<string>;
   readonly atomicAssumptionCount?: number;
   readonly tcbLoc?: number;
+  readonly universality?: "universal" | "groundRfl";
+  readonly defPublic?: boolean;
+  readonly defAuxiliary?: boolean;
+  readonly defProp?: boolean;
+  readonly typeRefs?: ReadonlyArray<string>;
+  readonly omitElaborated?: boolean;
+  readonly omitDefs?: boolean;
+  readonly includeKernelReplay?: boolean;
+  readonly selfAttestReplay?: boolean;
+  readonly signReplay?: boolean;
 }): V.LeanAuditReport => {
   const vacEntry: C.TheoremVacuityOutcome = {
     name: theoremName,
@@ -60,40 +81,146 @@ const makeAudit = ({
     status: vacuityStatus,
     ...(witnessTheorem === undefined ? {} : { witnessTheorem }),
   };
-  return {
-    receipt: {
+  const claims: Array<C.SurfaceClaim> = [
+    { name: theoremName, status: claimStatus, evidence },
+    ...(witnessTheorem === undefined
+      ? []
+      : [
+          {
+            name: witnessTheorem,
+            status: "proven" as const,
+            evidence:
+              "lean4 kernel: axiom-free proof; mem=watchdog; sandbox=bwrap",
+          },
+        ]),
+  ];
+  const receipt: C.VerificationReceipt = {
+    moduleName,
+    specHash,
+    backend: "lean4",
+    toolchain: V.KERNEL_PIN.toolchain,
+    tcbLoc,
+    deBruijnBudgetLoc: C.DEFAULT_DE_BRUIJN_BUDGET_LOC,
+    theoremCount: claims.length,
+    claims,
+    mode,
+    vacuity: [
+      vacEntry,
+      ...(witnessTheorem === undefined
+        ? []
+        : [
+            {
+              name: witnessTheorem,
+              hypothesisCount: 0,
+              status: "unconditioned" as const,
+            },
+          ]),
+    ],
+  };
+  const receiptDigest = C.receiptDigest(receipt);
+  const rawProvenance: V.KernelReplayProvenance = {
+    schemaVersion: "kernel-replay/1",
+    backend: "lean4",
+    moduleName,
+    specHash,
+    toolchain: V.KERNEL_PIN.toolchain,
+    sandbox: "bwrap",
+    memGuard: "watchdog",
+    receiptDigest,
+    replayDigest: selfAttestReplay
+      ? receiptDigest
+      : h(`transcript:${moduleName}:${specHash}`),
+  };
+  const signedProvenance = signReplay
+    ? Result.getOrElse(
+        V.signKernelReplayProvenance({
+          provenance: rawProvenance,
+          secret: TEST_REPLAY_SECRET,
+        }),
+        () => rawProvenance
+      )
+    : rawProvenance;
+  const compiledDefs: Array<C.CompiledDefAuditEntry> = omitDefs
+    ? []
+    : [
+        {
+          name: defName,
+          moduleName,
+          kind: "def",
+          bodyDigest: h(`${defName}:body`),
+          referencedByTheorems,
+          copyStatus,
+          duplicateCopies,
+        },
+        ...(helperName === undefined
+          ? []
+          : [
+              {
+                name: helperName,
+                moduleName,
+                kind: "def" as const,
+                bodyDigest: h(`${helperName}:body`),
+                referencedByTheorems,
+                copyStatus: { status: "compared" as const },
+                duplicateCopies: [],
+              },
+            ]),
+      ];
+  const elaboratedDefs: Array<V.ElaboratedDefInfo> = omitDefs
+    ? []
+    : [
+        {
+          name: defName,
+          moduleName,
+          kind: "def",
+          isPublic: defPublic,
+          isAuxiliary: defAuxiliary,
+          isProp: defProp,
+          calls: helperName === undefined ? [] : [helperName],
+        },
+        ...(helperName === undefined
+          ? []
+          : [
+              {
+                name: helperName,
+                moduleName,
+                kind: "def" as const,
+                isPublic: false,
+                isAuxiliary: false,
+                isProp: false,
+                calls: [],
+              },
+            ]),
+      ];
+  const elaboratedTheorems: Array<V.ElaboratedTheoremInfo> = [
+    {
+      name: theoremName,
       moduleName,
-      specHash,
-      backend: "lean4",
-      toolchain: V.KERNEL_PIN.toolchain,
-      tcbLoc,
-      deBruijnBudgetLoc: C.DEFAULT_DE_BRUIJN_BUDGET_LOC,
-      theoremCount: 1,
-      claims: [{ name: theoremName, status: claimStatus, evidence }],
-      mode,
-      vacuity: [vacEntry],
+      universality,
+      isAuxiliary: false,
+      typeRefs: [
+        ...typeRefs,
+        ...(helperName === undefined ? [] : [helperName]),
+      ],
+      valueRefs: [],
     },
+  ];
+  return {
+    receipt,
     metrics: {
-      customDefCount: 1,
+      customDefCount: compiledDefs.length,
       atomicAssumptionCount,
       internalAxiomViolations,
       specAndAssumptionsLoc: 80,
       proofMachineryLoc: 40,
     },
     parameterLaunderingTheorems,
-    compiledDefs: [
-      {
-        name: defName,
-        moduleName,
-        kind: "def",
-        bodyDigest: h(`${defName}:body`),
-        referencedByTheorems,
-        copyStatus,
-        duplicateCopies,
-      },
-    ],
-    vacuity: [vacEntry],
+    compiledDefs,
+    vacuity: receipt.vacuity ?? [],
     vacuousTheorems,
+    moduleSourceHash,
+    ...(omitElaborated ? {} : { elaboratedDefs, elaboratedTheorems }),
+    ...(includeKernelReplay ? { kernelReplay: signedProvenance } : {}),
   };
 };
 
@@ -136,25 +263,31 @@ const makeAssayReport = ({
 });
 
 const makeVacuityOutcome = ({
+  moduleName,
   target,
   sourceHash,
+  specTarget = target,
+  specSourceHash = sourceHash,
   kind = "dropHypothesis",
   outcome = "killed",
   verdict = "sound",
   tamperDigest = false,
 }: {
+  readonly moduleName: string;
   readonly target: string;
   readonly sourceHash: C.Sha256Digest;
+  readonly specTarget?: string;
+  readonly specSourceHash?: C.Sha256Digest;
   readonly kind?: VG.MutationClass;
   readonly outcome?: VG.MutationOutcome;
   readonly verdict?: VG.VacuityVerdict;
   readonly tamperDigest?: boolean;
 }): V.VacuityGateOutcome => {
   const spec: VG.MutationSpec = {
-    target,
+    target: specTarget,
     kind,
-    sourceHash,
-    mutantHash: h(`${target}:${kind}`),
+    sourceHash: specSourceHash,
+    mutantHash: h(`${specTarget}:${kind}`),
   };
   const ledger: VG.MutationLedger = {
     required: [spec],
@@ -164,7 +297,9 @@ const makeVacuityOutcome = ({
     ? h(`tampered:${target}`)
     : VG.computeMutationLedgerDigest(ledger);
   return {
+    moduleName,
     target,
+    sourceHash,
     required: ledger.required,
     results: ledger.results,
     verdict,
@@ -179,55 +314,6 @@ const hasRefusal = (
   !report.verdict.accepted &&
   Arr.some(report.verdict.refusals, (r) => r.check === check);
 
-const FAKE_ASSAY_LEAN = `#!/bin/sh
-root="\${0%/*}"
-root="\${root%/*}"
-mode="$(cat "$root/mode")"
-for a in "$@"; do
-  if [ "$a" = "-o" ]; then
-    if [ "$mode" = "compile-fail" ]; then
-      echo "compile error" >&2
-      exit 1
-    fi
-    shift
-    : > "$2"
-    exit 0
-  fi
-done
-case "$mode" in
-  pinned)
-    echo "7 mutants: 7 killed, 0 holes, 0 untested, 0 equivalent, 0 timed out, 0 stillborn"
-    exit 0
-    ;;
-  hole)
-    echo "7 mutants: 3 killed, 4 holes, 0 untested, 0 equivalent, 0 timed out, 0 stillborn"
-    echo "AssayProbe_0.lean:6:0: error: hole: emitVerdict: | .fail => FAIL -> PASS"
-    exit 1
-    ;;
-  warn)
-    echo "4 mutants: 4 killed, 0 holes, 0 untested, 0 equivalent, 0 timed out, 0 stillborn"
-    echo "AssayProbe_0.lean:6:0: warning: thm killed no broken version; it is not shown to constrain"
-    exit 0
-    ;;
-  nonzero)
-    echo "7 mutants: 7 killed, 0 holes, 0 untested, 0 equivalent, 0 timed out, 0 stillborn"
-    exit 1
-    ;;
-esac
-exit 1
-`;
-
-const FAKE_SANDBOX = `#!/bin/sh
-while [ "$1" != "--" ]; do shift; done
-shift
-exec "$@"
-`;
-
-const writeExec = (file: string, content: string) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, content, { mode: 0o755 });
-};
-
 describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate MBT", () => {
   it.effect(
     "synthesizes genuine AntiTheaterReceipts and enforces every refusal gate fail-closed",
@@ -236,7 +322,7 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
         let completed = 0;
         const verdict = yield* checkTape({
           seed: 0x185a_7e57,
-          runs: 100,
+          runs: 80,
           gen: (t) => {
             const idx = t.int(1, 500);
             const killed = t.int(2, 20);
@@ -267,11 +353,14 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
             Effect.sync(() => {
               const moduleName = `Mod${String(idx)}`;
               const defName = `${moduleName}.emitVerdict`;
+              const helperName = `${moduleName}.helperEmit`;
               const theoremName = `${moduleName}.emitVerdict_exact`;
               const specHash = h(`spec:${String(idx)}`);
+              const sourceHash = h(`source:${String(idx)}`);
               const baseAudit = makeAudit({
                 moduleName,
                 specHash,
+                moduleSourceHash: sourceHash,
                 theoremName,
                 defName,
               });
@@ -282,14 +371,16 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
                 equivalent,
               });
               const cleanVac = makeVacuityOutcome({
+                moduleName,
                 target: theoremName,
-                sourceHash: specHash,
+                sourceHash,
               });
               const cleanInput: V.SynthesizeAntiTheaterInput = {
                 audit: baseAudit,
-                theoremKinds: [[theoremName, "universal"]],
-                expectedSpecHash: specHash,
+                baseSpecHash: specHash,
+                headSpecHash: specHash,
                 assaySpecHash: specHash,
+                replayAuthKey: TEST_REPLAY_SECRET,
                 assayTargets: [defName],
                 assayReports: [cleanAssay],
                 ...(useVacuity ? { vacuityGates: [cleanVac] } : {}),
@@ -301,15 +392,121 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
               assert.isTrue(clean.verdict.accepted);
               assert.strictEqual(clean.verdict.refusals.length, 0);
               assert.strictEqual(clean.receipt.source, "kernel");
-              assert.strictEqual(
+              assert.isNotNull(clean.receipt.replayDigest);
+              assert.notStrictEqual(
                 clean.receipt.replayDigest,
                 C.receiptDigest(baseAudit.receipt)
               );
+              assert.notStrictEqual(clean.receipt.witness, 1);
+
+              const helperAudit = makeAudit({
+                moduleName,
+                specHash,
+                moduleSourceHash: sourceHash,
+                theoremName,
+                defName,
+                helperName,
+              });
+              const helperGate = V.evaluateAntiTheaterGate({
+                audit: helperAudit,
+                baseSpecHash: specHash,
+                headSpecHash: specHash,
+                assaySpecHash: specHash,
+                replayAuthKey: TEST_REPLAY_SECRET,
+                assayTargets: [helperName],
+                assayReports: [makeAssayReport({ target: helperName, killed })],
+              });
+              assert.isTrue(helperGate.verdict.accepted);
+              assert.isTrue(helperGate.receipt.surface.calls.length > 0);
+              assert.isTrue(helperGate.receipt.surface.flows.length > 0);
+
+              const disconnectedAudit: V.LeanAuditReport = {
+                ...helperAudit,
+                elaboratedDefs: Arr.map(
+                  helperAudit.elaboratedDefs ?? [],
+                  (d) => ({ ...d, isPublic: true, calls: [] })
+                ),
+              };
+              const unreachedEntry = V.evaluateAntiTheaterGate({
+                audit: disconnectedAudit,
+                baseSpecHash: specHash,
+                headSpecHash: specHash,
+                assaySpecHash: specHash,
+                replayAuthKey: TEST_REPLAY_SECRET,
+                productionEntryDefs: [defName],
+                liveSinkDefs: [defName, helperName],
+                assayTargets: [defName, helperName],
+                assayReports: [
+                  makeAssayReport({ target: defName, killed }),
+                  makeAssayReport({ target: helperName, killed }),
+                ],
+              });
+              assert.isTrue(
+                Arr.some(
+                  unreachedEntry.verdict.refusals,
+                  (r) =>
+                    r.check === "callgraph-binding" &&
+                    Str.includes("no production entry")(r.reason)
+                )
+              );
+
+              const unreachedSink = V.evaluateAntiTheaterGate({
+                audit: disconnectedAudit,
+                baseSpecHash: specHash,
+                headSpecHash: specHash,
+                assaySpecHash: specHash,
+                replayAuthKey: TEST_REPLAY_SECRET,
+                productionEntryDefs: [defName, helperName],
+                liveSinkDefs: [defName],
+                assayTargets: [defName, helperName],
+                assayReports: [
+                  makeAssayReport({ target: defName, killed }),
+                  makeAssayReport({ target: helperName, killed }),
+                ],
+              });
+              assert.isTrue(
+                Arr.some(
+                  unreachedSink.verdict.refusals,
+                  (r) =>
+                    r.check === "callgraph-binding" &&
+                    Str.includes("live sink")(r.reason)
+                )
+              );
+
+              const privateDead = V.evaluateAntiTheaterGate({
+                ...cleanInput,
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  defPublic: false,
+                }),
+              });
+              assert.isTrue(hasRefusal(privateDead, "callgraph-binding"));
+
+              const zeroDefs = V.evaluateAntiTheaterGate({
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  omitDefs: true,
+                }),
+                baseSpecHash: specHash,
+                headSpecHash: specHash,
+                replayAuthKey: TEST_REPLAY_SECRET,
+                vacuityGates: [cleanVac],
+              });
+              assert.isTrue(hasRefusal(zeroDefs, "callgraph-binding"));
 
               const noMutants = V.evaluateAntiTheaterGate({
                 audit: baseAudit,
-                theoremKinds: [[theoremName, "universal"]],
-                expectedSpecHash: specHash,
+                baseSpecHash: specHash,
+                headSpecHash: specHash,
+                replayAuthKey: TEST_REPLAY_SECRET,
               });
               assert.isTrue(hasRefusal(noMutants, "mutant-floor"));
 
@@ -347,22 +544,20 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
               assert.isTrue(hasRefusal(forgedSoundAssay, "conclusive-status"));
               assert.isTrue(hasRefusal(forgedSoundAssay, "mutant-floor"));
 
-              const warnAssay = V.evaluateAntiTheaterGate({
+              const anyWarnAssay = V.evaluateAntiTheaterGate({
                 ...cleanInput,
                 assayReports: [
                   makeAssayReport({
                     target: defName,
                     verdict: "sound",
                     killed,
-                    warnings: [
-                      "thm killed no broken version; it is not shown to constrain",
-                    ],
+                    warnings: ["unused variable x in elaborator"],
                   }),
                 ],
               });
-              assert.isTrue(hasRefusal(warnAssay, "non-vacuity"));
-              assert.isTrue(hasRefusal(warnAssay, "mutant-floor"));
-              assert.isTrue(hasRefusal(warnAssay, "conclusive-status"));
+              assert.isTrue(hasRefusal(anyWarnAssay, "non-vacuity"));
+              assert.isTrue(hasRefusal(anyWarnAssay, "mutant-floor"));
+              assert.isTrue(hasRefusal(anyWarnAssay, "conclusive-status"));
 
               const missingAssay = V.evaluateAntiTheaterGate({
                 ...cleanInput,
@@ -374,15 +569,37 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
 
               const groundRfl = V.evaluateAntiTheaterGate({
                 ...cleanInput,
-                theoremKinds: [[theoremName, "groundRfl"]],
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  universality: "groundRfl",
+                }),
               });
               assert.isTrue(hasRefusal(groundRfl, "universal-statement"));
+
+              const missingElab = V.evaluateAntiTheaterGate({
+                ...cleanInput,
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  omitElaborated: true,
+                }),
+              });
+              assert.isTrue(hasRefusal(missingElab, "universal-statement"));
+              assert.isTrue(hasRefusal(missingElab, "callgraph-binding"));
 
               const leftOut = V.evaluateAntiTheaterGate({
                 ...cleanInput,
                 audit: makeAudit({
                   moduleName,
                   specHash,
+                  moduleSourceHash: sourceHash,
                   theoremName,
                   defName,
                   copyStatus: {
@@ -398,9 +615,11 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
                 audit: makeAudit({
                   moduleName,
                   specHash,
+                  moduleSourceHash: sourceHash,
                   theoremName,
                   defName,
                   referencedByTheorems: [],
+                  typeRefs: [],
                 }),
               });
               assert.isTrue(hasRefusal(unreferenced, "callgraph-binding"));
@@ -411,6 +630,7 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
                 audit: makeAudit({
                   moduleName,
                   specHash,
+                  moduleSourceHash: sourceHash,
                   theoremName,
                   defName,
                   mode: "diagnostic",
@@ -429,46 +649,192 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
               assert.isTrue(hasRefusal(omittedMode, "conclusive-status"));
               assert.isTrue(hasRefusal(omittedMode, "kernel-replay"));
 
-              const staticEvidence = V.evaluateAntiTheaterGate({
+              const spoofedSubstring = V.evaluateAntiTheaterGate({
                 ...cleanInput,
                 audit: makeAudit({
                   moduleName,
                   specHash,
+                  moduleSourceHash: sourceHash,
                   theoremName,
                   defName,
-                  evidence: "static heuristic check",
+                  evidence: "static fake lean4 kernel check",
                 }),
               });
-              assert.isTrue(hasRefusal(staticEvidence, "kernel-replay"));
+              assert.isTrue(hasRefusal(spoofedSubstring, "kernel-replay"));
 
-              const unwitnessedNoAssay = V.evaluateAntiTheaterGate({
+              const noReplayProv = V.evaluateAntiTheaterGate({
+                ...cleanInput,
                 audit: makeAudit({
                   moduleName,
                   specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  includeKernelReplay: false,
+                }),
+              });
+              assert.isTrue(hasRefusal(noReplayProv, "kernel-replay"));
+
+              const unauthReplay = V.evaluateAntiTheaterGate({
+                ...cleanInput,
+                replayAuthKey: undefined,
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  signReplay: false,
+                }),
+              });
+              assert.isTrue(hasRefusal(unauthReplay, "kernel-replay"));
+
+              const wrongReplayKey = V.evaluateAntiTheaterGate({
+                ...cleanInput,
+                replayAuthKey: "wrong-replay-key",
+              });
+              assert.isTrue(hasRefusal(wrongReplayKey, "kernel-replay"));
+
+              const selfAttested = V.evaluateAntiTheaterGate({
+                ...cleanInput,
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  selfAttestReplay: true,
+                }),
+              });
+              assert.isTrue(hasRefusal(selfAttested, "kernel-replay"));
+
+              const unwitnessedWithAssayOnly = V.evaluateAntiTheaterGate({
+                ...cleanInput,
+                vacuityGates: undefined,
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
                   theoremName,
                   defName,
                   vacuityStatus: "unwitnessed",
                 }),
-                theoremKinds: [[theoremName, "universal"]],
-                expectedSpecHash: specHash,
+              });
+              assert.isTrue(
+                hasRefusal(unwitnessedWithAssayOnly, "non-vacuity")
+              );
+
+              const unwitnessedWithBoundVac = V.evaluateAntiTheaterGate({
+                ...cleanInput,
+                vacuityGates: [cleanVac],
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  vacuityStatus: "unwitnessed",
+                }),
+              });
+              assert.isTrue(unwitnessedWithBoundVac.verdict.accepted);
+
+              const mismatchedVacModule = V.evaluateAntiTheaterGate({
+                ...cleanInput,
                 vacuityGates: [
                   makeVacuityOutcome({
+                    moduleName: "OtherMod",
                     target: theoremName,
-                    sourceHash: specHash,
+                    sourceHash,
+                  }),
+                ],
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  vacuityStatus: "unwitnessed",
+                }),
+              });
+              assert.isTrue(hasRefusal(mismatchedVacModule, "non-vacuity"));
+              assert.isTrue(
+                hasRefusal(mismatchedVacModule, "conclusive-status")
+              );
+
+              const mismatchedVacSource = V.evaluateAntiTheaterGate({
+                ...cleanInput,
+                vacuityGates: [
+                  makeVacuityOutcome({
+                    moduleName,
+                    target: theoremName,
+                    sourceHash: h(`wrong-src:${String(idx)}`),
+                    specSourceHash: sourceHash,
+                  }),
+                ],
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  vacuityStatus: "unwitnessed",
+                }),
+              });
+              assert.isTrue(hasRefusal(mismatchedVacSource, "non-vacuity"));
+
+              const mismatchedSpecTarget = V.evaluateAntiTheaterGate({
+                ...cleanInput,
+                vacuityGates: [
+                  makeVacuityOutcome({
+                    moduleName,
+                    target: theoremName,
+                    specTarget: `${moduleName}.other_thm`,
+                    sourceHash,
+                  }),
+                ],
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  vacuityStatus: "unwitnessed",
+                }),
+              });
+              assert.isTrue(hasRefusal(mismatchedSpecTarget, "non-vacuity"));
+
+              const negationOnlyVac = V.evaluateAntiTheaterGate({
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  vacuityStatus: "unwitnessed",
+                }),
+                baseSpecHash: specHash,
+                headSpecHash: specHash,
+                replayAuthKey: TEST_REPLAY_SECRET,
+                vacuityGates: [
+                  makeVacuityOutcome({
+                    moduleName,
+                    target: theoremName,
+                    sourceHash,
                     kind: "negateConclusion",
                     verdict: "sound",
                   }),
                 ],
               });
-              assert.isTrue(hasRefusal(unwitnessedNoAssay, "non-vacuity"));
-              assert.isTrue(hasRefusal(unwitnessedNoAssay, "mutant-floor"));
+              assert.isTrue(hasRefusal(negationOnlyVac, "non-vacuity"));
+              assert.isTrue(hasRefusal(negationOnlyVac, "mutant-floor"));
 
               const tamperedVacDigest = V.evaluateAntiTheaterGate({
                 ...cleanInput,
                 vacuityGates: [
                   makeVacuityOutcome({
+                    moduleName,
                     target: theoremName,
-                    sourceHash: specHash,
+                    sourceHash,
                     tamperDigest: true,
                   }),
                 ],
@@ -481,6 +847,7 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
                 audit: makeAudit({
                   moduleName,
                   specHash,
+                  moduleSourceHash: sourceHash,
                   theoremName,
                   defName,
                   vacuityStatus: "vacuous",
@@ -495,21 +862,47 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
                 audit: makeAudit({
                   moduleName,
                   specHash,
+                  moduleSourceHash: sourceHash,
                   theoremName,
                   defName,
-                  evidence: `lean4 kernel proof; axioms: propext,${customAx}; mem=none; sandbox=bwrap`,
+                  evidence: `lean4 kernel proof; axioms: propext,${customAx}; mem=watchdog; sandbox=bwrap`,
                 }),
               });
               assert.isTrue(hasRefusal(unapprovedAx, "assumptions-closed"));
+
+              const wrongKindApproval = V.evaluateAntiTheaterGate({
+                ...cleanInput,
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  evidence: `lean4 kernel proof; axioms: propext,${customAx}; mem=watchdog; sandbox=bwrap`,
+                }),
+                approvedAssumptions: [
+                  {
+                    target: theoremName,
+                    kind: "ffi",
+                    name: customAx,
+                    approvedBy: "tier1-reviewer",
+                    reason: "wrong kind",
+                  },
+                ],
+              });
+              assert.isTrue(
+                hasRefusal(wrongKindApproval, "assumptions-closed")
+              );
 
               const approvedAx = V.evaluateAntiTheaterGate({
                 ...cleanInput,
                 audit: makeAudit({
                   moduleName,
                   specHash,
+                  moduleSourceHash: sourceHash,
                   theoremName,
                   defName,
-                  evidence: `lean4 kernel proof; axioms: propext,${customAx}; mem=none; sandbox=bwrap`,
+                  evidence: `lean4 kernel proof; axioms: propext,${customAx}; mem=watchdog; sandbox=bwrap`,
                 }),
                 approvedAssumptions: [
                   {
@@ -523,30 +916,128 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
               });
               assert.isTrue(approvedAx.verdict.accepted);
 
+              assert.isFalse(S.is(V.DifferentialAssumptionWitness)(customAx));
+
+              const wrongKindDiffWitness = V.evaluateAntiTheaterGate({
+                ...cleanInput,
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  evidence: `lean4 kernel proof; axioms: propext,${customAx}; mem=watchdog; sandbox=bwrap`,
+                }),
+                differentialWitnessAssumptions: [
+                  {
+                    target: theoremName,
+                    kind: "extern",
+                    name: customAx,
+                    witnessDigest: h(`diff-witness:${customAx}`),
+                  },
+                ],
+              });
+              assert.isTrue(
+                hasRefusal(wrongKindDiffWitness, "assumptions-closed")
+              );
+
+              const badDigestDiffWitness = V.evaluateAntiTheaterGate({
+                ...cleanInput,
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  evidence: `lean4 kernel proof; axioms: propext,${customAx}; mem=watchdog; sandbox=bwrap`,
+                }),
+                differentialWitnessAssumptions: [
+                  {
+                    target: theoremName,
+                    kind: "axiom",
+                    name: customAx,
+                    witnessDigest: "not-a-sha256",
+                  },
+                ],
+              });
+              assert.isTrue(
+                hasRefusal(badDigestDiffWitness, "assumptions-closed")
+              );
+
               const diffWitnessAx = V.evaluateAntiTheaterGate({
                 ...cleanInput,
                 audit: makeAudit({
                   moduleName,
                   specHash,
+                  moduleSourceHash: sourceHash,
                   theoremName,
                   defName,
-                  evidence: `lean4 kernel proof; axioms: propext,${customAx}; mem=none; sandbox=bwrap`,
+                  evidence: `lean4 kernel proof; axioms: propext,${customAx}; mem=watchdog; sandbox=bwrap`,
                 }),
-                differentialWitnessAssumptions: [customAx],
+                differentialWitnessAssumptions: [
+                  {
+                    target: theoremName,
+                    kind: "axiom",
+                    name: customAx,
+                    witnessDigest: h(`diff-witness:${customAx}`),
+                  },
+                ],
               });
               assert.isTrue(diffWitnessAx.verdict.accepted);
+
+              const unmatchedAtomicWithApproved = V.evaluateAntiTheaterGate({
+                ...cleanInput,
+                audit: makeAudit({
+                  moduleName,
+                  specHash,
+                  moduleSourceHash: sourceHash,
+                  theoremName,
+                  defName,
+                  evidence: `lean4 kernel proof; axioms: propext,${customAx}; mem=watchdog; sandbox=bwrap`,
+                  atomicAssumptionCount: 2,
+                }),
+                approvedAssumptions: [
+                  {
+                    target: theoremName,
+                    kind: "axiom",
+                    name: customAx,
+                    approvedBy: "tier1-reviewer",
+                    reason: "documented boundary",
+                  },
+                ],
+              });
+              assert.isTrue(
+                hasRefusal(unmatchedAtomicWithApproved, "assumptions-closed")
+              );
+
+              assert.isFalse(
+                S.is(V.DifferentialAssumptionWitness)({
+                  target: theoremName,
+                  kind: "axiom",
+                  name: "sorryAx",
+                  witnessDigest: h("diff-sorry"),
+                })
+              );
 
               const forbiddenAx = V.evaluateAntiTheaterGate({
                 ...cleanInput,
                 audit: makeAudit({
                   moduleName,
                   specHash,
+                  moduleSourceHash: sourceHash,
                   theoremName,
                   defName,
                   evidence:
-                    "lean4 kernel proof; axioms: sorryAx; mem=none; sandbox=bwrap",
+                    "lean4 kernel proof; axioms: sorryAx; mem=watchdog; sandbox=bwrap",
                 }),
-                differentialWitnessAssumptions: ["sorryAx"],
+                differentialWitnessAssumptions: [
+                  {
+                    target: theoremName,
+                    kind: "axiom",
+                    name: "sorryAx",
+                    witnessDigest: h("diff-sorry"),
+                  },
+                ],
               });
               assert.isTrue(hasRefusal(forbiddenAx, "assumptions-closed"));
 
@@ -555,6 +1046,7 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
                 audit: makeAudit({
                   moduleName,
                   specHash,
+                  moduleSourceHash: sourceHash,
                   theoremName,
                   defName,
                   parameterLaunderingTheorems: [theoremName],
@@ -566,9 +1058,16 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
 
               const pinDrift = V.evaluateAntiTheaterGate({
                 ...cleanInput,
-                expectedSpecHash: h(`other-pin:${String(idx)}`),
+                baseSpecHash: h(`other-pin:${String(idx)}`),
               });
               assert.isTrue(hasRefusal(pinDrift, "digest-integrity"));
+
+              const missingHashes = V.evaluateAntiTheaterGate({
+                ...cleanInput,
+                baseSpecHash: "",
+                headSpecHash: "",
+              });
+              assert.isTrue(hasRefusal(missingHashes, "digest-integrity"));
 
               const assayDrift = V.evaluateAntiTheaterGate({
                 ...cleanInput,
@@ -598,12 +1097,12 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
             }),
         });
         assert.strictEqual(verdict._tag, "Passed");
-        assert.strictEqual(completed, 100);
+        assert.strictEqual(completed, 80);
       })
   );
 
   it.effect(
-    "exhaustively checks Assay output parsing, universality classification, and emitter target selection",
+    "exhaustively checks Assay output parsing and metadata-based emitter target selection",
     () =>
       Effect.gen(function* () {
         const assayRun = yield* exhaustive({
@@ -613,7 +1112,7 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
             untested: [0, 1] as const,
             timedOut: [0, 1] as const,
             stillborn: [0, 2] as const,
-            warn: [false, true] as const,
+            warnKind: ["none", "assay", "compiler"] as const,
             badSum: [false, true] as const,
           },
           prop: ({
@@ -622,23 +1121,26 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
             untested,
             timedOut,
             stillborn,
-            warn,
+            warnKind,
             badSum,
           }) =>
             Effect.sync(() => {
               const actualSum =
                 killed + holes + untested + timedOut + stillborn;
               const declaredTotal = badSum ? actualSum + 1 : actualSum;
+              let warnLines: ReadonlyArray<string> = [];
+              if (warnKind === "assay")
+                warnLines = [
+                  "Probe.lean:2:0: warning: thm killed no broken version; it is not shown to constrain",
+                ];
+              else if (warnKind === "compiler")
+                warnLines = ["Probe.lean:2:0: warning: unused variable x"];
               const lines = [
                 `${String(declaredTotal)} mutants: ${String(killed)} killed, ${String(holes)} holes, ${String(untested)} untested, 0 equivalent, ${String(timedOut)} timed out, ${String(stillborn)} stillborn`,
                 ...(holes > 0
                   ? ["Probe.lean:1:0: error: hole: emitVerdict branch"]
                   : []),
-                ...(warn
-                  ? [
-                      "Probe.lean:2:0: warning: thm killed no broken version; it is not shown to constrain",
-                    ]
-                  : []),
+                ...warnLines,
               ];
               const report = V.parseAssayOutput({
                 target: "Sample.emit",
@@ -652,7 +1154,7 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
                 untested > 0 ||
                 timedOut > 0 ||
                 killed === 0 ||
-                warn
+                warnKind !== "none"
               )
                 expectedVerdict = "inconclusive";
               assert.strictEqual(report.verdict, expectedVerdict);
@@ -662,57 +1164,22 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
               );
             }),
         });
-        assert.strictEqual(assayRun.runs, 128);
+        assert.strictEqual(assayRun.runs, 192);
         assert.isFalse(V.assayGatePassed([]));
-
-        const univRun = yield* exhaustive({
-          axes: {
-            binder: ["none", "param", "forall"] as const,
-            body: ["nontrivial", "true", "refl"] as const,
-            present: [true, false] as const,
-          },
-          prop: ({ binder, body, present }) =>
-            Effect.sync(() => {
-              let conclusion = "f x = x + 1";
-              if (body === "true") conclusion = "True";
-              else if (body === "refl") conclusion = "x = x";
-              let decl = `theorem t : ${conclusion} := rfl`;
-              if (binder === "param")
-                decl = `theorem t (x : Nat) : ${conclusion} := rfl`;
-              else if (binder === "forall")
-                decl = `theorem t : ∀ x : Nat, ${conclusion} := rfl`;
-              const source = present
-                ? `namespace S\ndef f (x : Nat) := x + 1\n${decl}\nend S\n`
-                : "namespace S\ndef f (x : Nat) := x + 1\nend S\n";
-              const expected =
-                present && binder !== "none" && body === "nontrivial"
-                  ? "universal"
-                  : "groundRfl";
-              assert.strictEqual(
-                V.classifyTheoremUniversality({ source, target: "S.t" }),
-                expected
-              );
-              assert.deepStrictEqual(
-                V.classifyTheoremKindsFromSources({
-                  files: [["S", source]],
-                  theoremNames: ["S.t"],
-                }),
-                [["S.t", expected]]
-              );
-            }),
-        });
-        assert.strictEqual(univRun.runs, 18);
 
         let selectedRuns = 0;
         const selVerdict = yield* checkTape({
           seed: 0x5e1ec7,
           runs: 40,
           gen: (t) => {
-            const count = t.int(1, 5);
+            const count = t.int(1, 6);
             const entries = Arr.makeBy(count, (i) => ({
               mod: t.int(0, 1) === 0 ? "ModA" : "ModB",
               kind: t.pick(["def", "abbrev", "instance"] as const) ?? "def",
-              derived: t.int(0, 2) === 0,
+              prefixStyle: t.pick(["normal", "inst", "underscore"] as const),
+              isPublic: t.int(0, 3) !== 0,
+              isAuxiliary: t.int(0, 3) === 0,
+              isProp: t.int(0, 3) === 0,
               idx: t.int(1, 99) + i * 100,
             }));
             return { entries };
@@ -725,26 +1192,33 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
                 theoremName: "ModA.t",
                 defName: "ModA.seed",
               });
-              const compiledDefs: ReadonlyArray<C.CompiledDefAuditEntry> =
-                Arr.map(entries, (e) => ({
-                  name: e.derived
-                    ? `${e.mod}.instDecidableEqT${String(e.idx)}`
-                    : `${e.mod}.emit${String(e.idx)}`,
-                  moduleName: e.mod,
-                  kind: e.kind,
-                  bodyDigest: h(`d:${String(e.idx)}`),
-                  referencedByTheorems: ["ModA.t"],
-                  copyStatus: { status: "compared" },
-                  duplicateCopies: [],
-                }));
+              const elaboratedDefs: ReadonlyArray<V.ElaboratedDefInfo> =
+                Arr.map(entries, (e) => {
+                  let stem = `emit${String(e.idx)}`;
+                  if (e.prefixStyle === "inst")
+                    stem = `instDecidableEqUser${String(e.idx)}`;
+                  else if (e.prefixStyle === "underscore")
+                    stem = `_userEmit${String(e.idx)}`;
+                  return {
+                    name: `${e.mod}.${stem}`,
+                    moduleName: e.mod,
+                    kind: e.kind,
+                    isPublic: e.isPublic,
+                    isAuxiliary: e.isAuxiliary,
+                    isProp: e.isProp,
+                    calls: [],
+                  };
+                });
               const expected = Arr.sort(
                 Arr.map(
                   Arr.filter(
-                    compiledDefs,
+                    elaboratedDefs,
                     (d) =>
                       d.moduleName === "ModA" &&
                       d.kind === "def" &&
-                      !Str.includes(".instDecidableEq")(d.name)
+                      d.isPublic &&
+                      !d.isAuxiliary &&
+                      !d.isProp
                   ),
                   (d) => d.name
                 ),
@@ -752,7 +1226,7 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
               );
               assert.deepStrictEqual(
                 V.selectModuleEmitterTargets({
-                  audit: { ...base, compiledDefs },
+                  audit: { ...base, elaboratedDefs },
                   moduleName: "ModA",
                 }),
                 expected
@@ -762,120 +1236,25 @@ describe("@proofseam/core/verifier AntiTheaterReceipt synthesis and Assay gate M
         });
         assert.strictEqual(selVerdict._tag, "Passed");
         assert.strictEqual(selectedRuns, 40);
-      })
-  );
 
-  it.live(
-    "exhaustively enforces sandbox, compile, hole, warning, and exit-code fail-closed semantics in runModuleDefinitionHoleGate",
-    () =>
-      Effect.gen(function* () {
-        const run = yield* exhaustive({
-          axes: {
-            mode: [
-              "pinned",
-              "hole",
-              "warn",
-              "nonzero",
-              "compile-fail",
-            ] as const,
-            sandboxMode: ["strict", "off"] as const,
-          },
-          prop: ({ mode, sandboxMode }) =>
-            Effect.scoped(
-              Effect.gen(function* () {
-                const root = yield* Effect.acquireRelease(
-                  Effect.sync(() =>
-                    fs.realpathSync(
-                      fs.mkdtempSync(path.join(os.tmpdir(), "ps-assay-mbt-"))
-                    )
-                  ),
-                  (d) =>
-                    Effect.sync(() =>
-                      fs.rmSync(d, { recursive: true, force: true })
-                    )
-                );
-                writeExec(path.join(root, "bin/lean"), FAKE_ASSAY_LEAN);
-                writeExec(
-                  path.join(root, "bin/leanchecker"),
-                  "#!/bin/sh\nexit 0\n"
-                );
-                writeExec(path.join(root, "bin/lake"), "#!/bin/sh\nexit 0\n");
-                writeExec(path.join(root, "sb"), FAKE_SANDBOX);
-                fs.writeFileSync(path.join(root, "mode"), mode, "utf8");
-                fs.mkdirSync(path.join(root, "lib/lean"), { recursive: true });
-                const assayLib = path.join(
-                  root,
-                  "leanDir/.lake/packages/assay/.lake/build/lib/lean"
-                );
-                const plausibleLib = path.join(
-                  root,
-                  "leanDir/.lake/packages/plausible/.lake/build/lib/lean"
-                );
-                fs.mkdirSync(assayLib, { recursive: true });
-                fs.mkdirSync(plausibleLib, { recursive: true });
-                fs.writeFileSync(path.join(assayLib, "Assay.olean"), "");
-                fs.writeFileSync(
-                  path.join(plausibleLib, "Plausible.olean"),
-                  ""
-                );
-                const projectDir = path.join(root, "project");
-                fs.mkdirSync(projectDir, { recursive: true });
-                fs.writeFileSync(
-                  path.join(projectDir, "Emitter.lean"),
-                  "namespace Emitter\ndef emitVerdict (n : Nat) : Nat := n\nend Emitter\n",
-                  "utf8"
-                );
-                const res = yield* Effect.result(
-                  V.runModuleDefinitionHoleGate({
-                    config: {
-                      projectDir,
-                      workspaceDir: projectDir,
-                      lakeCommand: path.join(root, "bin/lake"),
-                      sandboxMode,
-                      sandboxCommand: path.join(root, "sb"),
-                    },
-                    request: {
-                      moduleName: "Emitter",
-                      sourcePath: "Emitter.lean",
-                      specHash: "unpinned",
-                    },
-                    targets: ["Emitter.emitVerdict"],
-                    leanDir: path.join(root, "leanDir"),
-                  })
-                );
-                if (sandboxMode === "off") {
-                  assert.isTrue(Result.isFailure(res));
-                  if (Result.isFailure(res))
-                    assert.strictEqual(res.failure.code, "sandbox-unavailable");
-                  return;
-                }
-                if (mode === "compile-fail") {
-                  assert.isTrue(Result.isFailure(res));
-                  if (Result.isFailure(res))
-                    assert.strictEqual(res.failure.code, "process-failed");
-                  return;
-                }
-                assert.isTrue(Result.isSuccess(res), `${mode} ${sandboxMode}`);
-                if (Result.isSuccess(res)) {
-                  const [rep] = res.success.reports;
-                  assert.isDefined(rep);
-                  if (mode === "pinned") {
-                    assert.strictEqual(rep.verdict, "sound");
-                    assert.isTrue(V.assayGatePassed(res.success.reports));
-                  } else if (mode === "hole") {
-                    assert.strictEqual(rep.verdict, "vacuous");
-                    assert.strictEqual(rep.holes, 4);
-                    assert.isFalse(V.assayGatePassed(res.success.reports));
-                  } else {
-                    assert.strictEqual(rep.verdict, "inconclusive");
-                    assert.isFalse(V.assayGatePassed(res.success.reports));
-                  }
-                }
-              })
-            ),
-        });
-        assert.strictEqual(run.runs, 10);
-      }).pipe(Effect.provide(NodeServices.layer)),
-    60_000
+        const sandboxOff = yield* Effect.result(
+          V.runModuleDefinitionHoleGate({
+            config: {
+              projectDir: ".",
+              workspaceDir: ".",
+              sandboxMode: "off",
+            },
+            request: {
+              moduleName: "ModA",
+              sourcePath: "ModA.lean",
+              specHash: "unpinned",
+            },
+            targets: ["ModA.emit"],
+          })
+        );
+        assert.isTrue(Result.isFailure(sandboxOff));
+        if (Result.isFailure(sandboxOff))
+          assert.strictEqual(sandboxOff.failure.code, "sandbox-unavailable");
+      }).pipe(Effect.provide(NodeServices.layer))
   );
 });

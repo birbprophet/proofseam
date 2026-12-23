@@ -178,10 +178,10 @@ const runVerifier = (
     specHash: Sh.UNPINNED,
     sourcePath: path.join("lean", `${T.replaceAll(".", "/")(m)}.lean`),
   }));
-  const assayTargets =
-    opts.assayTargets !== undefined && opts.assayTargets.length > 0
-      ? opts.assayTargets
-      : (cfg?.verifier?.assayTargets ?? []);
+  const assayTargets = A.dedupe([
+    ...(cfg?.verifier?.assayTargets ?? []),
+    ...(opts.assayTargets ?? []),
+  ]);
   const checkEmitters =
     opts.checkEmitters === true || cfg?.verifier?.checkEmitters === true;
   const antiTheater =
@@ -203,7 +203,9 @@ const runVerifier = (
             request,
             assayTargets,
             checkEmitters,
-            runVacuity: assayTargets.length === 0 && !checkEmitters,
+            ...(assayTargets.length === 0 && !checkEmitters
+              ? { runVacuity: true }
+              : {}),
             minMutantKillPct,
           }),
         { concurrency: 1 }

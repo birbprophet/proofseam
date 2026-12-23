@@ -20,6 +20,7 @@ import {
   probeMemGuard,
   spawnOk,
 } from "../mem.ts";
+import { buildSealedKernelReplay } from "./kernel-replay.ts";
 import { DRV_SRC, OLEAN_INSPECTOR } from "./lean-driver.ts";
 import {
   buildSandboxInvocation,
@@ -50,12 +51,16 @@ import {
   CONST_RE,
   CONST_SRC,
   DEFAULT_MEMORY_MAX_MIB,
+  type ElaboratedDefInfo,
+  type ElaboratedTheoremInfo,
   type EnvMap,
   fail,
   hexHash,
   joinCsv,
   KERNEL_PIN,
   KERNEL_VERSION,
+  KernelReplayMemGuard,
+  KernelReplaySandbox,
   leanJ,
   type LeanAuditReport,
   LIST_SRC,
@@ -251,7 +256,7 @@ export const parseBuildOutput = ({
       msg: `TCB LOC ${String(tcbLoc)} exceeds budget`,
       code: "budget-exceeded",
     });
-  return { tcbLoc, meta, auxSet };
+  return { tcbLoc, meta, auxSet, buildDigest: C.sha256Digest(out) };
 };
 
 const buildCompiledDefs = (
@@ -304,7 +309,7 @@ const buildCompiledDefs = (
 export const auditReceipt = ({
   req,
   sc,
-  build: { tcbLoc, meta, auxSet },
+  build: { tcbLoc, meta, auxSet, buildDigest },
   cfg,
   strictInternal,
   tags: [out, n, sbTag, memTag],
@@ -324,10 +329,13 @@ export const auditReceipt = ({
     spf("Axiom spoofing or bad version");
   const modRe = re({ s: `^${n}:MOD:(${MOD_TOK})$` });
   const rowRe = re({
-    s: `^${n}:ROW:(${MOD_TOK}):(theorem|axiom|opaque|def|abbrev|inductive|other):(0|1):(\\d+):'(${CONST_SRC})':'(${CONST_SRC})':(${LIST_SRC}):(${LIST_SRC}):(${LIST_SRC}):([^\\n]*)$`,
+    s: `^${n}:ROW:(${MOD_TOK}):(theorem|axiom|opaque|def|abbrev|instance|inductive|other):(0|1):(\\d+):'(${CONST_SRC})':'(${CONST_SRC})':(${LIST_SRC}):(${LIST_SRC}):(${LIST_SRC}):([^\\n]*)$`,
   });
   const vacRe = re({
-    s: `^${n}:VAC:(${CONST_SRC}):(\\d+):(unconditioned|witnessed|unwitnessed|vacuous):(${CONST_SRC}|)$`,
+    s: `^${n}:VAC:(${CONST_SRC}):(\\d+):(unconditioned|witnessed|unwitnessed|vacuous):(${CONST_SRC}|):(universal|groundRfl):(0|1)$`,
+  });
+  const defMetaRe = re({
+    s: `^${n}:DEFMETA:(${CONST_SRC}):(0|1):(0|1):(0|1)$`,
   });
   const nonVacuityMode: C.NonVacuityMode =
     cfg.nonVacuityMode ?? "refute-vacuous";
@@ -351,6 +359,8 @@ export const auditReceipt = ({
   const claims: Array<C.SurfaceClaim> = [];
   const decls: Array<ModuleDeclaration> = [];
   const rawDefs: Array<RawDef> = [];
+  const elaboratedDefs: Array<ElaboratedDefInfo> = [];
+  const elaboratedTheorems: Array<ElaboratedTheoremInfo> = [];
   const vacuity: Array<C.TheoremVacuityOutcome> = [];
   const vacuousTheorems: Array<string> = [];
   const [comparedBy, supportBy]: [SetMap, SetMap] = [new Map(), new Map()];
@@ -389,10 +399,10 @@ export const auditReceipt = ({
         claims.push({ name, status: "assumed", evidence: "expected axiom" });
     } else if (kind === "theorem" && isPub === "1") {
       theoremCount += 1;
-      for (const ref of splitCsv(tr ?? ""))
-        addSet({ m: comparedBy, k: ref, v: name });
-      for (const ref of splitCsv(vr ?? ""))
-        addSet({ m: supportBy, k: ref, v: name });
+      const typeRefs = splitCsv(tr ?? "");
+      const valueRefs = splitCsv(vr ?? "");
+      for (const ref of typeRefs) addSet({ m: comparedBy, k: ref, v: name });
+      for (const ref of valueRefs) addSet({ m: supportBy, k: ref, v: name });
       if (metric > 0) {
         laundered.push(name);
         atomicAssumptionCount += metric;
@@ -403,6 +413,17 @@ export const auditReceipt = ({
       const vStatusRaw = vm[3] ?? "";
       if (!Schema.is(C.VacuityStatus)(vStatusRaw))
         spf("Vacuity provenance spoofing");
+      const univRaw = vm[5];
+      if (univRaw !== "universal" && univRaw !== "groundRfl")
+        spf("Universality provenance spoofing");
+      elaboratedTheorems.push({
+        name,
+        moduleName: ms,
+        universality: univRaw,
+        isAuxiliary: vm[6] === "1",
+        typeRefs: sortUnique(typeRefs),
+        valueRefs: sortUnique(valueRefs),
+      });
       const outcome: C.TheoremVacuityOutcome = {
         name,
         hypothesisCount: Number(vm[2]),
@@ -429,15 +450,37 @@ export const auditReceipt = ({
         status,
         evidence: `${base}${vacPart}; mem=${memTag}; sandbox=${sbTag}`,
       });
-    } else if ((kind === "def" || kind === "abbrev") && !auxSet.has(name)) {
-      if (!body) spf("Malformed DEF row");
-      rawDefs.push({
+    } else if (kind === "def" || kind === "abbrev" || kind === "instance") {
+      i += 1;
+      const dm = defMetaRe.exec(lines[i] ?? "");
+      if (dm === null || dm[1] !== name) spf("Def metadata spoofing");
+      const isPubMeta = dm[2] === "1";
+      const isAuxMeta = dm[3] === "1";
+      const isPropMeta = dm[4] === "1";
+      const calls = sortUnique(splitCsv(vr ?? ""));
+      elaboratedDefs.push({
+        name,
         moduleName: ms,
         kind,
-        name,
-        calls: splitCsv(vr ?? ""),
-        bodyDigest: C.sha256Digest(body),
+        isPublic: isPubMeta,
+        isAuxiliary: isAuxMeta || auxSet.has(name),
+        isProp: isPropMeta,
+        calls,
       });
+      if (
+        (kind === "def" || kind === "abbrev") &&
+        !auxSet.has(name) &&
+        !isAuxMeta
+      ) {
+        if (!body) spf("Malformed DEF row");
+        rawDefs.push({
+          moduleName: ms,
+          kind,
+          name,
+          calls,
+          bodyDigest: C.sha256Digest(body),
+        });
+      }
     }
   }
   let [customDefCount, specAndAssumptionsLoc, proofMachineryLoc] = [0, 0, 0];
@@ -477,19 +520,34 @@ export const auditReceipt = ({
       code: "vacuous-theorem",
     });
   }
+  const receipt: C.VerificationReceipt = {
+    moduleName: req.moduleName,
+    specHash: sc.specHash,
+    backend: "lean4",
+    toolchain: TOOLCHAIN,
+    tcbLoc,
+    deBruijnBudgetLoc: C.DEFAULT_DE_BRUIJN_BUDGET_LOC,
+    theoremCount,
+    claims: Arr.sortWith(claims, (c) => c.name, Order.String),
+    mode: strictInternal ? "strict" : "diagnostic",
+    vacuity: sortedVacuity,
+  };
+  const rootFile = Arr.findFirst(sc.files, ([m]) => m === req.moduleName);
+  const moduleSourceHash =
+    rootFile._tag === "Some" ? C.sha256Digest(rootFile.value[1]) : undefined;
+  const kernelReplay =
+    strictInternal &&
+    Schema.is(KernelReplaySandbox)(sbTag) &&
+    Schema.is(KernelReplayMemGuard)(memTag)
+      ? buildSealedKernelReplay({
+          receipt,
+          sandbox: sbTag,
+          memGuard: memTag,
+          transcriptParts: [buildDigest, C.sha256Digest(out)],
+        })
+      : undefined;
   return {
-    receipt: {
-      moduleName: req.moduleName,
-      specHash: sc.specHash,
-      backend: "lean4",
-      toolchain: TOOLCHAIN,
-      tcbLoc,
-      deBruijnBudgetLoc: C.DEFAULT_DE_BRUIJN_BUDGET_LOC,
-      theoremCount,
-      claims: Arr.sortWith(claims, (c) => c.name, Order.String),
-      mode: strictInternal ? "strict" : "diagnostic",
-      vacuity: sortedVacuity,
-    },
+    receipt,
     metrics: {
       customDefCount,
       atomicAssumptionCount,
@@ -501,6 +559,14 @@ export const auditReceipt = ({
     compiledDefs: buildCompiledDefs(rawDefs, comparedBy, supportBy),
     vacuity: sortedVacuity,
     vacuousTheorems: sortedVacuous,
+    ...(moduleSourceHash === undefined ? {} : { moduleSourceHash }),
+    elaboratedDefs: Arr.sortWith(elaboratedDefs, (d) => d.name, Order.String),
+    elaboratedTheorems: Arr.sortWith(
+      elaboratedTheorems,
+      (t) => t.name,
+      Order.String
+    ),
+    ...(kernelReplay === undefined ? {} : { kernelReplay }),
   };
 };
 

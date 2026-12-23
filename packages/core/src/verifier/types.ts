@@ -78,6 +78,43 @@ export type ProofZoneViolation = DeclRecord<
   Exclude<ProofZoneDeclKind, "theorem" | "lemma">
 >;
 
+export const KernelReplaySandbox = Schema.Literals(["bwrap", "sandbox-exec"]);
+export type KernelReplaySandbox = typeof KernelReplaySandbox.Type;
+export const KernelReplayMemGuard = Schema.Literals(["systemd", "watchdog"]);
+export type KernelReplayMemGuard = typeof KernelReplayMemGuard.Type;
+export const KernelReplayProvenance = Schema.Struct({
+  schemaVersion: Schema.Literal("kernel-replay/1"),
+  backend: C.VerifierBackendKind,
+  moduleName: C.WellFormedString,
+  specHash: C.Sha256Digest,
+  toolchain: C.WellFormedString,
+  sandbox: KernelReplaySandbox,
+  memGuard: KernelReplayMemGuard,
+  receiptDigest: C.Sha256Digest,
+  replayDigest: C.Sha256Digest,
+  hmacSha256: Schema.optionalKey(C.HmacSha256Tag),
+});
+export type KernelReplayProvenance = typeof KernelReplayProvenance.Type;
+
+export interface ElaboratedDefInfo {
+  readonly name: string;
+  readonly moduleName: string;
+  readonly kind: "def" | "abbrev" | "instance";
+  readonly isPublic: boolean;
+  readonly isAuxiliary: boolean;
+  readonly isProp: boolean;
+  readonly calls: ReadonlyArray<string>;
+}
+
+export interface ElaboratedTheoremInfo {
+  readonly name: string;
+  readonly moduleName: string;
+  readonly universality: "universal" | "groundRfl";
+  readonly isAuxiliary?: boolean | undefined;
+  readonly typeRefs: ReadonlyArray<string>;
+  readonly valueRefs: ReadonlyArray<string>;
+}
+
 export interface LeanAuditReport {
   readonly receipt: C.VerificationReceipt;
   readonly metrics: C.AuditSurfaceMetrics;
@@ -85,6 +122,12 @@ export interface LeanAuditReport {
   readonly compiledDefs: ReadonlyArray<C.CompiledDefAuditEntry>;
   readonly vacuity: ReadonlyArray<C.TheoremVacuityOutcome>;
   readonly vacuousTheorems: ReadonlyArray<string>;
+  readonly moduleSourceHash?: C.Sha256Digest | undefined;
+  readonly elaboratedDefs?: ReadonlyArray<ElaboratedDefInfo> | undefined;
+  readonly elaboratedTheorems?:
+    | ReadonlyArray<ElaboratedTheoremInfo>
+    | undefined;
+  readonly kernelReplay?: KernelReplayProvenance | undefined;
 }
 
 export class VerifierError extends Schema.TaggedError<

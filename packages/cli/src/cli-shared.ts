@@ -53,7 +53,7 @@ MODULE is a dotted Lean module name inside --project (default lean).
 --source defaults to PROJECT/MODULE.lean; --spec-hash pins the closure hash.
 --show bypasses all caches (cacheBypassed: true, cacheHits: 0) and prints the
 zero-cache kernel-elaborated transitive closure for every public theorem (or --theorem NAME).
---assay DEF and --check-emitters run lean-leanassay on executable Lean defs and synthesize
+--assay DEF and --check-emitters run Assay on executable Lean defs and synthesize
 a genuine AntiTheaterReceipt validated fail-closed via acceptAntiTheaterReceipt.
 --anti-theater enforces the 8-check AntiTheaterReceipt gate over real verifier and vacuity/Assay evidence.
 Exit 0 on a kernel-checked accepted receipt, 1 on usage error, 2 on rejection or refusal.`;

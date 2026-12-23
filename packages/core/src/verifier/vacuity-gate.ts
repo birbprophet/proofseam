@@ -21,7 +21,7 @@ import {
   AntiTheaterGateReport,
   AssayReport,
   assayGatePassed,
-  classifyTheoremKindsFromSources,
+  type DifferentialAssumptionWitness,
   evaluateAntiTheaterGate,
   ModuleAssayReport,
   parseAssayOutput,
@@ -721,7 +721,7 @@ export const runDefinitionHoleGate = Effect.fn("runDefinitionHoleGate")(
     )
       return yield* failure(
         "process-failed",
-        "lean-leanassay not built; run lake build Assay --wfail in lean/"
+        "Assay not built; run lake build Assay --wfail in lean/"
       );
     const fs = yield* FS.FileSystem;
     const spawner = yield* CPS.ChildProcessSpawner;
@@ -810,15 +810,23 @@ export const runDefinitionHoleGate = Effect.fn("runDefinitionHoleGate")(
           );
         const compiled = yield* runLean("assay compile", [
           ...leanJ,
+          "-DautoImplicit=false",
+          "-DwarningAsError=true",
           "-o",
           join(rS, "Target.olean"),
           join(rS, "Target.lean"),
         ]);
-        if (compiled.code !== 0)
+        const compileDiag = Arr.join(
+          Arr.filter(
+            [Str.trim(compiled.out), Str.trim(compiled.err)],
+            (s) => s !== ""
+          ),
+          "\n"
+        );
+        if (compiled.code !== 0 || compileDiag !== "")
           return yield* failure(
             "process-failed",
-            Str.trim(`${compiled.out}\n${compiled.err}`) ||
-              `Target compile exited ${String(compiled.code)}`
+            compileDiag || `Target compile exited ${String(compiled.code)}`
           );
         const probed = yield* runLean("assay probe", [
           ...leanJ,
@@ -857,7 +865,9 @@ export interface VerifyModuleWithGatesInput {
   readonly approvedAssumptions?:
     | ReadonlyArray<VerdictAxiomApproval>
     | undefined;
-  readonly differentialWitnessAssumptions?: ReadonlyArray<string> | undefined;
+  readonly differentialWitnessAssumptions?:
+    | ReadonlyArray<DifferentialAssumptionWitness>
+    | undefined;
 }
 
 export interface VerifyModuleWithGatesResult {
@@ -882,7 +892,7 @@ export const verifyModuleWithAntiTheaterGate = Effect.fn(
       scanClosure({ c: input.config, dir: projectDir, req: input.request }),
     catch: toErr(mod),
   });
-  const expectedSpecHash: C.Sha256Digest =
+  const baseSpecHash: C.Sha256Digest =
     input.request.specHash === "unpinned"
       ? sc.specHash
       : input.request.specHash;
@@ -901,20 +911,15 @@ export const verifyModuleWithAntiTheaterGate = Effect.fn(
     request: input.request,
   });
   const theoremNames = Arr.map(audit.vacuity, (v) => v.name);
-  const theoremKinds = classifyTheoremKindsFromSources({
-    files: sc.files,
-    theoremNames,
-  });
 
   const explicitTargets = Arr.dedupe(input.assayTargets ?? []);
+  const emitterTargets =
+    input.checkEmitters === true
+      ? selectModuleEmitterTargets({ audit, moduleName: mod })
+      : [];
+  const resolvedTargets = Arr.dedupe([...explicitTargets, ...emitterTargets]);
   const assayRequested =
     explicitTargets.length > 0 || input.checkEmitters === true;
-  let resolvedTargets: ReadonlyArray<string> = [];
-  if (explicitTargets.length > 0) {
-    resolvedTargets = explicitTargets;
-  } else if (input.checkEmitters === true) {
-    resolvedTargets = selectModuleEmitterTargets({ audit, moduleName: mod });
-  }
 
   let assaySpecHash: C.Sha256Digest | undefined = undefined;
   let assayReports: ReadonlyArray<AssayReport> = [];
@@ -932,18 +937,44 @@ export const verifyModuleWithAntiTheaterGate = Effect.fn(
     assayReports = assayRes.reports;
   }
 
-  const shouldRunVacuity =
+  const defByName = new Map(
+    Arr.map(audit.compiledDefs, (d) => [d.name, d] as const)
+  );
+  const unwitnessedSet = new Set(
+    Arr.map(
+      Arr.filter(audit.vacuity, (v) => v.status === "unwitnessed"),
+      (v) => v.name
+    )
+  );
+  const scopedUnwitnessed =
+    resolvedTargets.length > 0
+      ? Arr.dedupe(
+          Arr.filter(
+            Arr.flatMap(
+              resolvedTargets,
+              (t) => defByName.get(t)?.referencedByTheorems ?? []
+            ),
+            (thm) => unwitnessedSet.has(thm)
+          )
+        )
+      : [];
+  const runAllVacuity =
     input.runVacuity === true ||
     (!assayRequested && input.runVacuity !== false);
+  let vacuityTheoremTargets: ReadonlyArray<string> = [];
+  if (runAllVacuity) vacuityTheoremTargets = theoremNames;
+  else if (input.runVacuity !== false)
+    vacuityTheoremTargets = scopedUnwitnessed;
+
   let vacuityGates: ReadonlyArray<VacuityGateOutcome> = [];
-  if (shouldRunVacuity) {
+  if (vacuityTheoremTargets.length > 0) {
     const targetEntry = Arr.findFirst(sc.files, ([m]) => m === mod);
     const extraFiles = Arr.filter(sc.files, ([m]) => m !== mod);
     if (targetEntry._tag === "Some") {
       const [, modSource] = targetEntry.value;
       const sourceHash = C.sha256Digest(modSource);
       const targetsToCheck = Arr.filter(
-        theoremNames,
+        vacuityTheoremTargets,
         (thm) => locate(modSource, thm) !== undefined
       );
       vacuityGates = yield* Effect.forEach(
@@ -966,7 +997,9 @@ export const verifyModuleWithAntiTheaterGate = Effect.fn(
             );
             if (Result.isSuccess(ran)) {
               return {
+                moduleName: mod,
                 target: thm,
+                sourceHash,
                 required: ran.success.required,
                 results: ran.success.results,
                 verdict: ran.success.verdict,
@@ -989,7 +1022,9 @@ export const verifyModuleWithAntiTheaterGate = Effect.fn(
               results: [{ spec, outcome }],
             };
             return {
+              moduleName: mod,
               target: thm,
+              sourceHash,
               required: ledger.required,
               results: ledger.results,
               verdict: outcome === "survived" ? "vacuous" : "inconclusive",
@@ -1001,10 +1036,15 @@ export const verifyModuleWithAntiTheaterGate = Effect.fn(
     }
   }
 
+  const headSpecHash: C.Sha256Digest = S.is(C.Sha256Digest)(
+    audit.receipt.specHash
+  )
+    ? audit.receipt.specHash
+    : C.sha256Digest(audit.receipt.specHash);
   const gateReport = evaluateAntiTheaterGate({
     audit,
-    theoremKinds,
-    expectedSpecHash,
+    baseSpecHash,
+    headSpecHash,
     assaySpecHash,
     vacuityGates,
     assayReports,

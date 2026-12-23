@@ -229,12 +229,10 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
     readonly assay?: ReadonlyArray<string>;
   }) =>
     E.gen(function* () {
-      const assayTargets = A.flatMap(c.assay ?? [], (item) =>
-        A.filter(
-          A.map(T.split(",")(item), (p) => T.trim(p)),
-          (p) => p !== ""
-        )
-      );
+      const assayTargets = yield* Cmd.parseNameList({
+        flag: "--assay",
+        raw: c.assay ?? [],
+      });
       const check = yield* Ch.runCheck({
         strict,
         cwd: g(c.cwd) ?? ".",

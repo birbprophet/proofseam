@@ -8,9 +8,9 @@ import * as Exit from "effect/Exit";
 import * as Num from "effect/Number";
 import * as Result from "effect/Result";
 
-describe("@proofseam/cli verify and check anti-theater / Assay CLI validation", () => {
+describe("@proofseam/cli verify and check anti-theater / Assay CLI MBT", () => {
   it.effect(
-    "exhaustively rejects --show combined with Assay or anti-theater flags and documents flags in help",
+    "exhaustively rejects invalid flag combinations, empty check --assay entries, and standalone numeric gate options, and documents Assay in help",
     () =>
       Effect.gen(function* () {
         const mutualRun = yield* exhaustive({
@@ -39,6 +39,40 @@ describe("@proofseam/cli verify and check anti-theater / Assay CLI validation", 
         });
         assert.strictEqual(mutualRun.runs, 10);
 
+        const emptyCheckAssay = yield* exhaustive({
+          axes: {
+            raw: [",", " ", "Mod.emit,", ",Mod.emit"] as const,
+            json: [false, true] as const,
+          },
+          prop: ({ raw, json }) =>
+            Effect.gen(function* () {
+              const ex = yield* Effect.exit(
+                runCli(["check", "--assay", raw, ...(json ? ["--json"] : [])])
+              );
+              assert.isTrue(Exit.isFailure(ex));
+            }),
+        });
+        assert.strictEqual(emptyCheckAssay.runs, 8);
+
+        const standaloneNumeric = yield* exhaustive({
+          axes: {
+            args: [
+              ["verify", "Mod", "--assay-samples", "10"],
+              ["verify", "Mod", "--anti-theater", "--assay-samples", "10"],
+              ["verify", "Mod", "--min-mutant-pct", "90"],
+            ] as const,
+            json: [false, true] as const,
+          },
+          prop: ({ args, json }) =>
+            Effect.gen(function* () {
+              const ex = yield* Effect.exit(
+                runCli([...args, ...(json ? ["--json"] : [])])
+              );
+              assert.isTrue(Exit.isFailure(ex));
+            }),
+        });
+        assert.strictEqual(standaloneNumeric.runs, 6);
+
         const helpRun = yield* exhaustive({
           axes: {
             subcommand: ["verify", "check"] as const,
@@ -51,6 +85,8 @@ describe("@proofseam/cli verify and check anti-theater / Assay CLI validation", 
               assert.include(res.output, "--assay");
               assert.include(res.output, "--anti-theater");
               assert.include(res.output, "--check-emitters");
+              assert.notInclude(res.output, "lean-leanassay");
+              if (subcommand === "verify") assert.include(res.output, "Assay");
             }),
         });
         assert.strictEqual(helpRun.runs, 4);

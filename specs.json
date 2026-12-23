@@ -1243,7 +1243,8 @@
     },
     "packages/core/test/verifier/anti-theater-gate-mbt.test.ts": {
       "covers": [
-        "packages/core/src/verifier/anti-theater-gate.ts"
+        "packages/core/src/verifier/anti-theater-gate.ts",
+        "packages/core/src/verifier/kernel-replay.ts"
       ],
       "breaks": [
         {
@@ -1253,12 +1254,27 @@
         },
         {
           "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "gate.moduleName !== ctx.moduleName ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "gate.sourceHash !== ctx.expectedSourceHash ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "if (m.target !== gate.target || m.sourceHash !== ctx.expectedSourceHash)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
           "find": "if (holes > 0 || holeMessages.length > 0) verdict = \"vacuous\";",
           "replace": "if (false) verdict = \"vacuous\";"
         },
         {
           "file": "packages/core/src/verifier/anti-theater-gate.ts",
-          "find": "const hasWarn = Arr.some(r.warnings, (w) =>\n    ASSAY_INCONCLUSIVE_WARN_RE.test(w)\n  );",
+          "find": "const hasWarn = r.warnings.length > 0;",
           "replace": "const hasWarn = false;"
         },
         {
@@ -1268,18 +1284,13 @@
         },
         {
           "file": "packages/core/src/verifier/anti-theater-gate.ts",
-          "find": "return hasQuantifier && !trivial ? \"universal\" : \"groundRfl\";",
-          "replace": "return hasQuantifier ? \"universal\" : \"groundRfl\";"
+          "find": "d.kind === \"def\" &&",
+          "replace": "true &&"
         },
         {
           "file": "packages/core/src/verifier/anti-theater-gate.ts",
-          "find": "(d) => d.moduleName === moduleName && d.kind === \"def\"",
-          "replace": "(d) => d.moduleName === moduleName"
-        },
-        {
-          "file": "packages/core/src/verifier/anti-theater-gate.ts",
-          "find": "(d) => !DERIVED_INST_RE.test(d.name)",
-          "replace": "() => true"
+          "find": "!d.isAuxiliary &&",
+          "replace": "true &&"
         },
         {
           "file": "packages/core/src/verifier/anti-theater-gate.ts",
@@ -1293,33 +1304,73 @@
         },
         {
           "file": "packages/core/src/verifier/anti-theater-gate.ts",
-          "find": "Arr.every(scopedTheorems, (name) => theoremKinds.get(name) === \"universal\")",
-          "replace": "true"
+          "find": "(name) => elabThmByName.get(name)?.universality === \"universal\"",
+          "replace": "() => true"
         },
         {
           "file": "packages/core/src/verifier/anti-theater-gate.ts",
-          "find": "(d) => d !== undefined && d.copyStatus.status !== \"left-out\"",
-          "replace": "(d) => d !== undefined"
+          "find": "if (compiled === undefined || compiled.copyStatus.status === \"left-out\")",
+          "replace": "if (compiled === undefined)"
         },
         {
           "file": "packages/core/src/verifier/anti-theater-gate.ts",
-          "find": "if (assayRes !== undefined && !assayRes.sound) return false;",
-          "replace": "if (false) return false;"
+          "find": "!reachesFromAny(calls, productionEntries, tid)",
+          "replace": "false"
         },
         {
           "file": "packages/core/src/verifier/anti-theater-gate.ts",
-          "find": "linkable: !isStd && !forbidden,",
-          "replace": "linkable: !isStd,"
+          "find": "!reachesAny(flows, tid, liveSinkSet)",
+          "replace": "false"
         },
         {
           "file": "packages/core/src/verifier/anti-theater-gate.ts",
-          "find": "Arr.every(receipt.claims, (c) => isKernelEvidence(c.evidence)) &&",
+          "find": "targetDefs.length === 0 || hasUnsoundAssay",
+          "replace": "targetDefs.length === 0"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "if (w.kind === \"axiom\" && isForbiddenKernelAxiom(w.name))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "a.kind === item.kind &&",
           "replace": "true &&"
         },
         {
           "file": "packages/core/src/verifier/anti-theater-gate.ts",
-          "find": "input.assaySpecHash !== undefined &&\n    input.assaySpecHash !== headHash",
+          "find": "w.kind === item.kind &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "audit.metrics.atomicAssumptionCount - accountedAtomic",
+          "replace": "0"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "!Arr.every(receipt.claims, (c) => parseStrictKernelEvidence(c.evidence).ok)",
           "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "p.replayDigest === actualReceiptDigest",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "if (!sealedOk && !hmacOk) return null;",
+          "replace": "if (false) return null;"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "const baseHash = baseValid ? input.baseSpecHash : \"missing-base-hash\";",
+          "replace": "const baseHash = headValid ? input.headSpecHash : \"missing-base-hash\";"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "input.assaySpecHash === input.headSpecHash",
+          "replace": "true"
         },
         {
           "file": "packages/core/src/verifier/anti-theater-gate.ts",
@@ -1327,15 +1378,16 @@
           "replace": "if (false)"
         },
         {
-          "file": "packages/core/src/verifier/anti-theater-gate.ts",
-          "find": "return probed.code !== 0 && report.verdict === \"sound\"",
-          "replace": "return false"
+          "file": "packages/core/src/verifier/kernel-replay.ts",
+          "find": "!timingSafeEqual(actual, expected)",
+          "replace": "false"
         }
       ]
     },
     "packages/cli/test/verify-anti-theater-mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/index.ts",
         "packages/core/src/contract/text.ts"
       ],
       "breaks": [
@@ -1350,9 +1402,71 @@
           "replace": "false"
         },
         {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (samples !== undefined && !assayRequested)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (minMutantKillPct !== undefined && !gateMode)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (n === \"\") throw cf(\"usage\", `Empty name in ${flag}`);",
+          "replace": "if (n === \"\") continue;"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "const assayTargets = yield* Cmd.parseNameList({\n        flag: \"--assay\",\n        raw: c.assay ?? [],\n      });",
+          "replace": "const assayTargets: ReadonlyArray<string> = [];"
+        },
+        {
           "file": "packages/core/src/contract/text.ts",
           "find": "S.Int.check(S.isBetween({ minimum: 1, maximum: 100 }))",
           "replace": "S.Int"
+        }
+      ]
+    },
+    "packages/core/test/verifier/anti-theater-integration-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/anti-theater-gate.ts",
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/verifier/lean-driver.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/anti-theater-gate.ts",
+          "find": "if (compiled.code !== 0 || compileDiagnostics !== \"\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/vacuity-gate.ts",
+          "find": "const resolvedTargets = Arr.dedupe([...explicitTargets, ...emitterTargets]);",
+          "replace": "const resolvedTargets = explicitTargets.length > 0 ? explicitTargets : emitterTargets;"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "return usesAnyFVar univ (betaReduceExpr e)",
+          "replace": "return !univ.isEmpty"
+        }
+      ]
+    },
+    "packages/cli/test/verify-anti-theater-integration-mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/index.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "exitCode: ok ? 0 : 2,",
+          "replace": "exitCode: 0,"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "st.result = { output, exitCode: check.ok ? 0 : 2, check };",
+          "replace": "st.result = { output, exitCode: 0, check };"
         }
       ]
     }

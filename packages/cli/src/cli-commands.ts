@@ -93,7 +93,13 @@ const finishGate = (rep: Sh.GateReport) =>
       onSuccess: (output) => ({ output, exitCode: gateCode(rep), gate: rep }),
     })
   );
-const parseNameList = (flag: string, raw: ReadonlyArray<string>) =>
+export const parseNameList = ({
+  flag,
+  raw,
+}: {
+  readonly flag: string;
+  readonly raw: ReadonlyArray<string>;
+}) =>
   E.try({
     try: () => {
       const out: Array<string> = [];
@@ -170,7 +176,10 @@ export const executeVerify = (cfg: {
       return yield* cf("usage", `Invalid --sandbox: ${sbRaw ?? ""}`);
     if (!cfg.show && cfg.theorem.length > 0)
       return yield* cf("usage", "--theorem requires --show");
-    const assayTargets = yield* parseNameList("--assay", cfg.assay);
+    const assayTargets = yield* parseNameList({
+      flag: "--assay",
+      raw: cfg.assay,
+    });
     const samples = yield* parseIntRange(
       "--assay-samples",
       g(cfg.assaySamples),
@@ -183,8 +192,8 @@ export const executeVerify = (cfg: {
       1,
       100
     );
-    const gateMode =
-      assayTargets.length > 0 || cfg.checkEmitters || cfg.antiTheater;
+    const assayRequested = assayTargets.length > 0 || cfg.checkEmitters;
+    const gateMode = assayRequested || cfg.antiTheater;
     if (
       cfg.show &&
       (gateMode || samples !== undefined || minMutantKillPct !== undefined)
@@ -192,6 +201,16 @@ export const executeVerify = (cfg: {
       return yield* cf(
         "usage",
         "--show cannot be combined with --assay, --check-emitters, or --anti-theater"
+      );
+    if (samples !== undefined && !assayRequested)
+      return yield* cf(
+        "usage",
+        "--assay-samples requires --assay or --check-emitters"
+      );
+    if (minMutantKillPct !== undefined && !gateMode)
+      return yield* cf(
+        "usage",
+        "--min-mutant-pct requires --anti-theater, --assay, or --check-emitters"
       );
     const cwd = path.resolve(g(cfg.cwd) ?? ".");
     const project = g(cfg.project) ?? "lean";
@@ -213,7 +232,10 @@ export const executeVerify = (cfg: {
         ? ef.pipe(E.mapError((e) => cf("encode", String(e))))
         : E.succeed(raw());
     if (cfg.show) {
-      const theorems = yield* parseNameList("--theorem", cfg.theorem);
+      const theorems = yield* parseNameList({
+        flag: "--theorem",
+        raw: cfg.theorem,
+      });
       const ex = yield* E.exit(
         V.inspectStatements({
           config: { ...config, zeroCache: true },
@@ -246,8 +268,7 @@ export const executeVerify = (cfg: {
           request: { moduleName: mod, specHash: specPin.success, sourcePath },
           assayTargets,
           checkEmitters: cfg.checkEmitters,
-          runVacuity:
-            cfg.antiTheater && assayTargets.length === 0 && !cfg.checkEmitters,
+          ...(cfg.antiTheater && !assayRequested ? { runVacuity: true } : {}),
           samples,
           minMutantKillPct,
         })

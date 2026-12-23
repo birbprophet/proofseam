@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
 import * as C from "@proofseam/core/contract";
+import * as V from "@proofseam/core/verifier";
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
@@ -20,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import { loadConfig } from "../src/cli-check.ts";
+import { VerifyGateReport } from "../src/cli-shared.ts";
 import { runCli } from "../src/index.ts";
 
 const ROOT = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
@@ -51,6 +53,22 @@ const KERNEL_CLEAN = [
   "proofseam.vacuitygate",
   "proofseam.zygotepool",
 ] as const;
+const ANTI_THEATER_GATES: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
+  [
+    "proofseam.ir",
+    ["--check-emitters", "--anti-theater", "--assay-samples", "10"],
+  ],
+  [
+    "proofseam.arith",
+    [
+      "--assay",
+      "Proofseam.Arith.checkedSub,Proofseam.Arith.checkedMul,Proofseam.Arith.checkedDiv",
+      "--anti-theater",
+      "--assay-samples",
+      "10",
+    ],
+  ],
+]);
 const VACUITY = "impossibility theorems rejected by the vacuity gate";
 const OLEAN = "olean extension outside the driver model";
 const BUILD = "staged build fails in the verifier sandbox";
@@ -194,10 +212,49 @@ const kernelStage = (
       drift.length === 0,
       `Lean modules not matching the kernel classification: ${Arr.join(drift, ", ")}`
     );
-    const receipts = yield* Effect.forEach(
+    const unknownGated = Arr.filter(
+      [...ANTI_THEATER_GATES.keys()],
+      (m) => !Arr.contains(KERNEL_CLEAN, m)
+    );
+    yield* ensure(
+      unknownGated.length === 0 && ANTI_THEATER_GATES.size > 0,
+      `Invalid anti-theater gate targets: ${Arr.join(unknownGated, ", ")}`
+    );
+    const verified = yield* Effect.forEach(
       KERNEL_CLEAN,
       (moduleName) =>
         Effect.gen(function* () {
+          const gateFlags = ANTI_THEATER_GATES.get(moduleName);
+          if (gateFlags !== undefined) {
+            const cliFlags = ["verify", moduleName, ...gateFlags, "--json"];
+            const r = yield* cli(cliFlags);
+            yield* ensure(r.exitCode === 0, `${moduleName}: ${r.output}`);
+            const gateReport = yield* Schema.decodeEffect(
+              Schema.fromJsonString(VerifyGateReport)
+            )(r.output);
+            const rechecked = C.acceptAntiTheaterReceipt(
+              gateReport.antiTheater
+            );
+            yield* ensure(
+              gateReport.ok &&
+                gateReport.verdict.accepted &&
+                gateReport.verdict.refusals.length === 0 &&
+                rechecked.accepted &&
+                V.assayGatePassed(gateReport.assay),
+              `${moduleName}: anti-theater/Assay gate refused`
+            );
+            const receipt = yield* Schema.decodeEffect(C.VerificationReceipt)({
+              ...gateReport.receipt,
+              provenance: {
+                gitSha,
+                gitDirty,
+                cliFlags,
+                unitDigest: gateReport.receipt.specHash,
+                toolBinaryDigests: lean === undefined ? {} : { lean },
+              },
+            });
+            return { receipt, gateReport };
+          }
           const cliFlags = ["verify", moduleName, "--json"];
           const r = yield* cli(cliFlags);
           yield* ensure(r.exitCode === 0, `${moduleName}: ${r.output}`);
@@ -206,7 +263,7 @@ const kernelStage = (
           )(r.output);
           if (receipt === undefined)
             return yield* fail(`${moduleName}: no receipt`);
-          return yield* Schema.decodeEffect(C.VerificationReceipt)({
+          const stamped = yield* Schema.decodeEffect(C.VerificationReceipt)({
             ...receipt,
             provenance: {
               gitSha,
@@ -216,8 +273,18 @@ const kernelStage = (
               toolBinaryDigests: lean === undefined ? {} : { lean },
             },
           });
+          return { receipt: stamped, gateReport: undefined };
         }),
       { concurrency: 4 }
+    );
+    const receipts = Arr.map(verified, (v) => v.receipt);
+    const gatedReports = Arr.flatMap(verified, (v) =>
+      v.gateReport === undefined ? [] : [v.gateReport]
+    );
+    yield* ensure(
+      gatedReports.length === ANTI_THEATER_GATES.size &&
+        gatedReports.length > 0,
+      `Expected ${String(ANTI_THEATER_GATES.size)} anti-theater gated modules, got ${String(gatedReports.length)}`
     );
     for (const r of receipts) {
       const open = Arr.filter(r.claims, (c) => c.status !== "proven");
@@ -237,7 +304,7 @@ const kernelStage = (
         `${r.moduleName}: prohibited axioms ${Arr.join(Arr.dedupe(bad), ", ")}`
       );
     }
-    return receipts;
+    return { receipts, gatedReports };
   });
 
 const program = Effect.gen(function* () {
@@ -249,8 +316,13 @@ const program = Effect.gen(function* () {
   const outside = yield* profileStage;
   const seam = yield* seamStage;
   const lean = leanBinaryDigest();
-  const receipts = yield* kernelStage(gitSha.value, gitDirty, lean);
+  const { receipts, gatedReports } = yield* kernelStage(
+    gitSha.value,
+    gitDirty,
+    lean
+  );
   const theorems = Arr.reduce(receipts, 0, (n, r) => n + r.theoremCount);
+  const gatedDefs = Arr.reduce(gatedReports, 0, (n, g) => n + g.assay.length);
   const ledger = W.buildAssuranceLedger({
     status: "assumed",
     obligations: Arr.map(receipts, (r) => {
@@ -277,7 +349,7 @@ const program = Effect.gen(function* () {
   const markdown = Arr.join(
     [
       "### Proofseam Self-Check",
-      `Commit: \`${gitSha.value.slice(0, 12)}\`${gitDirty ? " (dirty)" : ""} | Mode: \`${seam.mode}\` | Lean: \`${lean === undefined ? "unpinned" : Str.slice(0, 19)(lean)}\` | Kernel: ${String(receipts.length)}/${String(receipts.length + KERNEL_GAPS.size)} modules, ${String(theorems)} theorems, axioms within ${Arr.join([...ALLOWED_AXIOMS], ", ")}`,
+      `Commit: \`${gitSha.value.slice(0, 12)}\`${gitDirty ? " (dirty)" : ""} | Mode: \`${seam.mode}\` | Lean: \`${lean === undefined ? "unpinned" : Str.slice(0, 19)(lean)}\` | Kernel: ${String(receipts.length)}/${String(receipts.length + KERNEL_GAPS.size)} modules, ${String(theorems)} theorems, axioms within ${Arr.join([...ALLOWED_AXIOMS], ", ")} | Anti-theater/Assay: ${String(gatedReports.length)} modules, ${String(gatedDefs)} defs accepted`,
       `Seam scan: ${seam.output} Baselined: ${baselined.length === 0 ? "none" : Arr.join(baselined, ", ")}`,
       `Kernel gaps (unverified): ${Arr.join(
         Arr.map([...KERNEL_GAPS], ([m, why]) => `\`${m}\` ${why}`),
