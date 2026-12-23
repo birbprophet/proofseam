@@ -2291,8 +2291,38 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if (← isTrivialConclusion e1) || hyps.any (fun h => hypImpliesAtom h e1) then return .trivial",
-          "replace": "if ← isTrivialConclusion e1 then return .trivial"
+          "find": "if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial",
+          "replace": "if ← isTrivialConclusion opaqueVal e1 then return .trivial"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let r := e.getArg! 2\n    if ← defEqOpaque opaqueVal l r then return true",
+          "replace": "let r := e.getArg! 2\n    if l == r then return true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial\n  let eRed ← reduceOpaque opaqueVal e1",
+          "replace": "if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial\n  let eRed := e1"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e0) then return .trivial",
+          "replace": "if false then return .trivial"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h (mkApp (mkConst \\`Not) e1)) then return .bad",
+          "replace": "if false then return .bad"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if ← defEqOpaque opaqueVal a b then return true",
+          "replace": "if a == b then return true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if !(← isPropDef di.type) then\n                  oVal := oVal.insert c\n                  setIrreducibleAttribute c",
+          "replace": "if false then\n                  oVal := oVal.insert c\n                  setIrreducibleAttribute c"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",

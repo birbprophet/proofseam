@@ -890,62 +890,123 @@ def isDerivedDecl (env : Environment) (cs : Array Name) (c : Name) : Bool :=
     | some (.inductInfo _), some q =>
       Position.lt q.range.pos r.range.pos && !Position.lt q.range.endPos r.range.endPos
     | _, _ => false
-partial def betaReduceCore : Expr → Expr
-  | .mdata _ e => betaReduceCore e
-  | .app f a =>
-    let f' := betaReduceCore f
-    let a' := betaReduceCore a
-    match f' with
-    | .lam _ _ b _ => betaReduceCore (b.instantiate1 a')
-    | _ => .app f' a'
-  | .lam n t b bi => .lam n (betaReduceCore t) (betaReduceCore b) bi
-  | .forallE n t b bi => .forallE n (betaReduceCore t) (betaReduceCore b) bi
-  | .letE _ _ v b _ => betaReduceCore (b.instantiate1 (betaReduceCore v))
-  | .proj n i e => .proj n i (betaReduceCore e)
-  | e => e
-def betaReduceExpr (e : Expr) : Expr :=
-  if (e.find? fun x => x.isMData || x.isLet || (x.isApp && x.getAppFn.consumeMData.isLambda)).isSome then betaReduceCore e else e
 def usesAnyFVar (s : Std.HashSet FVarId) (e : Expr) : Bool :=
   e.hasFVar && e.hasAnyFVar s.contains
-partial def isTrivialConclusion (e : Expr) : Meta.MetaM Bool := do
-  let e ← Meta.whnf e.consumeMData
+def withOpaqueProject (opaqueSet : Std.HashSet Name) (x : Meta.MetaM α) : Meta.MetaM α :=
+  Meta.withFreshCache <| Meta.withDefault <|
+    Meta.withCanUnfoldPred
+      (fun cfg ci => if opaqueSet.contains ci.name then pure false else Meta.canUnfoldDefault cfg ci)
+      x
+def defEqOpaque (opaqueSet : Std.HashSet Name) (a b : Expr) : Meta.MetaM Bool :=
+  withOpaqueProject opaqueSet <| Meta.withNewMCtxDepth <|
+    tryCatchRuntimeEx (withHeartbeatCap 400000 (Meta.isDefEq a b)) (fun _ => pure false)
+def whnfOpaque (opaqueSet : Std.HashSet Name) (e : Expr) : Meta.MetaM Expr :=
+  withOpaqueProject opaqueSet <| Meta.whnf e.consumeMData
+partial def reduceOpaque (opaqueSet : Std.HashSet Name) (e : Expr) : Meta.MetaM Expr :=
+  withOpaqueProject opaqueSet <|
+    let rec visit (e : Expr) : MonadCacheT Expr Expr Meta.MetaM Expr :=
+      checkCache e fun _ => Core.withIncRecDepth do
+        if ← Meta.isProof e then
+          return e
+        if (← Meta.isType e) && !e.getUsedConstants.any opaqueSet.contains then
+          return e
+        let e ← Meta.whnf e
+        match e with
+        | .app .. =>
+          let f ← visit e.getAppFn
+          let mut args := e.getAppArgs
+          let finfo ← Meta.getFunInfoNArgs f args.size
+          for i in [:args.size] do
+            let skip :=
+              if h : i < finfo.paramInfo.size then
+                !finfo.paramInfo[i].isExplicit && !args[i]!.getUsedConstants.any opaqueSet.contains
+              else
+                false
+            if !skip then
+              args ← args.modifyM i visit
+          if f.isConstOf \`Nat.succ && args.size == 1 && args[0]!.isRawNatLit then
+            return mkRawNatLit (args[0]!.rawNatLit?.get! + 1)
+          else
+            return mkAppN f args
+        | .lam .. => Meta.lambdaTelescope e fun xs b => do Meta.mkLambdaFVars xs (← visit b)
+        | .forallE .. => Meta.forallTelescope e fun xs b => do Meta.mkForallFVars xs (← visit b)
+        | .proj n i s => return mkProj n i (← visit s)
+        | _ => return e
+    (visit e).run
+def isNegatedArrow (e : Expr) : Option Expr :=
+  if e.isAppOfArity \`Not 1 then some (e.getArg! 0)
+  else if e.isForall && !e.bindingBody!.hasLooseBVars && e.bindingBody!.isConstOf \`False then some e.bindingDomain!
+  else none
+partial def isTrivialConclusion (opaqueVal : Std.HashSet Name) (e : Expr) : Meta.MetaM Bool := do
+  let e ← whnfOpaque opaqueVal e
   if e.isConstOf \`True then return true
-  if e.isAppOfArity \`Not 1 then
-    return (← Meta.whnf (e.getArg! 0).consumeMData).isConstOf \`False
+  if let some inner := isNegatedArrow e then
+    return (← whnfOpaque opaqueVal inner).isConstOf \`False
   if e.isAppOfArity \`Eq 3 then
-    let l := betaReduceExpr (e.getArg! 1)
-    let r := betaReduceExpr (e.getArg! 2)
-    if l == r then return true
-    if r.isConstOf \`Bool.true && l.isAppOfArity \`BEq.beq 4 then
-      return betaReduceExpr (l.getArg! 2) == betaReduceExpr (l.getArg! 3)
-    if l.isConstOf \`Bool.true && r.isAppOfArity \`BEq.beq 4 then
-      return betaReduceExpr (r.getArg! 2) == betaReduceExpr (r.getArg! 3)
+    let l := e.getArg! 1
+    let r := e.getArg! 2
+    if ← defEqOpaque opaqueVal l r then return true
+    let lw ← whnfOpaque opaqueVal l
+    let rw ← whnfOpaque opaqueVal r
+    if rw.isConstOf \`Bool.true then
+      if l.isAppOfArity \`BEq.beq 4 then
+        if ← defEqOpaque opaqueVal (l.getArg! 2) (l.getArg! 3) then return true
+      if lw.isAppOfArity \`BEq.beq 4 then
+        if ← defEqOpaque opaqueVal (lw.getArg! 2) (lw.getArg! 3) then return true
+      if lw.isAppOfArity \`Nat.beq 2 || lw.isAppOfArity \`Bool.beq 2 || lw.isAppOfArity \`String.beq 2 then
+        if ← defEqOpaque opaqueVal (lw.getArg! 0) (lw.getArg! 1) then return true
+    if lw.isConstOf \`Bool.true then
+      if r.isAppOfArity \`BEq.beq 4 then
+        if ← defEqOpaque opaqueVal (r.getArg! 2) (r.getArg! 3) then return true
+      if rw.isAppOfArity \`BEq.beq 4 then
+        if ← defEqOpaque opaqueVal (rw.getArg! 2) (rw.getArg! 3) then return true
+      if rw.isAppOfArity \`Nat.beq 2 || rw.isAppOfArity \`Bool.beq 2 || rw.isAppOfArity \`String.beq 2 then
+        if ← defEqOpaque opaqueVal (rw.getArg! 0) (rw.getArg! 1) then return true
     return false
   if e.isAppOfArity \`HEq 4 then
-    return betaReduceExpr (e.getArg! 1) == betaReduceExpr (e.getArg! 3)
+    return ← defEqOpaque opaqueVal (e.getArg! 1) (e.getArg! 3)
   if e.isAppOfArity \`Iff 2 then
-    let l := betaReduceExpr (e.getArg! 0)
-    let r := betaReduceExpr (e.getArg! 1)
-    if l == r then return true
-    return (← isTrivialConclusion l) && (← isTrivialConclusion r)
+    let l := e.getArg! 0
+    let r := e.getArg! 1
+    if ← defEqOpaque opaqueVal l r then return true
+    return (← isTrivialConclusion opaqueVal l) && (← isTrivialConclusion opaqueVal r)
   if e.isAppOfArity \`LE.le 4 || e.isAppOfArity \`GE.ge 4 then
-    return betaReduceExpr (e.getArg! 2) == betaReduceExpr (e.getArg! 3)
+    return ← defEqOpaque opaqueVal (e.getArg! 2) (e.getArg! 3)
   if e.isAppOfArity \`Nat.le 2 || e.isAppOfArity \`Int.le 2 then
-    return betaReduceExpr (e.getArg! 0) == betaReduceExpr (e.getArg! 1)
+    return ← defEqOpaque opaqueVal (e.getArg! 0) (e.getArg! 1)
   if e.isAppOfArity \`And 2 then
-    return (← isTrivialConclusion (e.getArg! 0)) && (← isTrivialConclusion (e.getArg! 1))
+    return (← isTrivialConclusion opaqueVal (e.getArg! 0)) && (← isTrivialConclusion opaqueVal (e.getArg! 1))
   if e.isAppOfArity \`Or 2 then
-    return (← isTrivialConclusion (e.getArg! 0)) || (← isTrivialConclusion (e.getArg! 1))
+    return (← isTrivialConclusion opaqueVal (e.getArg! 0)) || (← isTrivialConclusion opaqueVal (e.getArg! 1))
   return false
-partial def hypImpliesAtom (h target : Expr) : Bool :=
-  let h := betaReduceExpr h
-  let target := betaReduceExpr target
-  if h == target then true
-  else if h.isAppOfArity \`Eq 3 && target.isAppOfArity \`Eq 3 &&
-      h.getArg! 1 == target.getArg! 2 && h.getArg! 2 == target.getArg! 1 then true
-  else if h.isAppOfArity \`And 2 then
-    hypImpliesAtom (h.getArg! 0) target || hypImpliesAtom (h.getArg! 1) target
-  else false
+partial def atomsEquivOpaque (opaqueVal : Std.HashSet Name) (a b : Expr) : Meta.MetaM Bool := do
+  if ← defEqOpaque opaqueVal a b then return true
+  let aw ← whnfOpaque opaqueVal a
+  let bw ← whnfOpaque opaqueVal b
+  if aw.isAppOfArity \`Eq 3 && bw.isAppOfArity \`Eq 3 then
+    if (← defEqOpaque opaqueVal (aw.getArg! 1) (bw.getArg! 2)) &&
+        (← defEqOpaque opaqueVal (aw.getArg! 2) (bw.getArg! 1)) then
+      return true
+  match isNegatedArrow aw, isNegatedArrow bw with
+  | some na, some nb => atomsEquivOpaque opaqueVal na nb
+  | _, _ => return false
+partial def hypImpliesAtom (opaqueVal : Std.HashSet Name) (h target : Expr) : Meta.MetaM Bool := do
+  if ← atomsEquivOpaque opaqueVal h target then return true
+  let hw ← whnfOpaque opaqueVal h
+  if hw.isConstOf \`False then return true
+  if hw.isAppOfArity \`And 2 then
+    if ← hypImpliesAtom opaqueVal (hw.getArg! 0) target then return true
+    return ← hypImpliesAtom opaqueVal (hw.getArg! 1) target
+  return false
+def hypsContradict (opaqueVal : Std.HashSet Name) (hyps : Array Expr) : Meta.MetaM Bool := do
+  let f := mkConst \`False
+  for i in [:hyps.size] do
+    let hi := hyps[i]!
+    if ← hypImpliesAtom opaqueVal hi f then return true
+    for j in [:hyps.size] do
+      if i == j then continue
+      if ← hypImpliesAtom opaqueVal hi (mkApp (mkConst \`Not) hyps[j]!) then return true
+  return false
 inductive UStat where | bad | trivial | neutral | genuine
 deriving BEq
 def UStat.join (disj : Bool) (a b : UStat) : UStat :=
@@ -983,41 +1044,61 @@ partial def callsOnBound (env : Environment) (cSet derivedSet : Std.HashSet Name
       x.isApp && x.getAppFn.constName?.any (isProjectHead env cSet derivedSet) && x.getAppArgs.any (·.hasLooseBVars)).isSome
   | .mdata _ e => callsOnBound env cSet derivedSet e
   | _ => false
-def isProjectFn (env : Environment) (cSet derivedSet : Std.HashSet Name) (e : Expr) : Bool :=
-  callsOnBound env cSet derivedSet e || match e.getAppFn.constName? with
-    | some c =>
-      if isAuthoredInstance env cSet derivedSet c then true
-      else isProjectHead env cSet derivedSet c && match env.find? c with
-        | some ci => e.getAppNumArgs < ci.type.getForallBinderNames.length
-        | none => false
-    | none => false
+partial def isProjectFn (env : Environment) (cSet derivedSet : Std.HashSet Name) (e : Expr) : Bool :=
+  match e with
+  | .mdata _ b => isProjectFn env cSet derivedSet b
+  | .proj _ _ b => isProjectFn env cSet derivedSet b
+  | _ =>
+    callsOnBound env cSet derivedSet e || match e.getAppFn.constName? with
+      | some c =>
+        if isAuthoredInstance env cSet derivedSet c then true
+        else isProjectHead env cSet derivedSet c && match env.find? c with
+          | some ci => e.getAppNumArgs < ci.type.getForallBinderNames.length
+          | none => false
+      | none => false
 def mentionsProject (env : Environment) (cSet derivedSet : Std.HashSet Name) (e : Expr) : Bool :=
   e.getUsedConstants.any (isProjectHead env cSet derivedSet)
 partial def bindsProject (env : Environment) (cSet derivedSet : Std.HashSet Name) (univ : Std.HashSet FVarId) (e : Expr) : Meta.MetaM Bool := do
   if !usesAnyFVar univ e then return false
+  if !e.hasLooseBVars then
+    if ← Meta.isProof e then return false
   match e with
   | .mdata _ b => bindsProject env cSet derivedSet univ b
   | .proj _ _ b => bindsProject env cSet derivedSet univ b
   | .lam _ t b _ => return (← bindsProject env cSet derivedSet univ t) || (← bindsProject env cSet derivedSet univ b)
   | .forallE _ t b _ => return (← bindsProject env cSet derivedSet univ t) || (← bindsProject env cSet derivedSet univ b)
   | .app .. =>
+    let fn := e.getAppFn
     let args := e.getAppArgs
-    let applied := e.getAppFn.constName?.any (isProjectHead env cSet derivedSet) || args.any (isProjectFn env cSet derivedSet)
+    let applied :=
+      fn.constName?.any (isProjectHead env cSet derivedSet) ||
+      isProjectFn env cSet derivedSet fn ||
+      args.any (isProjectFn env cSet derivedSet)
     if applied && (← args.anyM (survives univ)) then return true
-    if ← bindsProject env cSet derivedSet univ e.getAppFn then return true
+    if ← bindsProject env cSet derivedSet univ fn then return true
     args.anyM (bindsProject env cSet derivedSet univ)
   | _ => return false
-partial def negatedStatus (env : Environment) (cSet derivedSet : Std.HashSet Name) (univ : Std.HashSet FVarId) (e : Expr) : Meta.MetaM UStat := do
-  let e ← Meta.whnfR e.consumeMData
-  if e.isAppOfArity \`And 2 || e.isAppOfArity \`Or 2 then
-    return .join true (← negatedStatus env cSet derivedSet univ (e.getArg! 0)) (← negatedStatus env cSet derivedSet univ (e.getArg! 1))
-  if ← isTrivialConclusion e then return .bad
-  let e := betaReduceExpr e
-  if ← bindsProject env cSet derivedSet univ e then return .genuine
-  return if usesAnyFVar univ e && !mentionsProject env cSet derivedSet e then .neutral else .bad
-partial def universalStatus (env : Environment) (cSet derivedSet : Std.HashSet Name) (univ : Std.HashSet FVarId) (hyps : Array Expr) (e : Expr) : Meta.MetaM UStat := do
+partial def negatedStatus (env : Environment) (cSet derivedSet opaqueVal opaqueAll : Std.HashSet Name) (univ : Std.HashSet FVarId) (hyps : Array Expr) (e : Expr) : Meta.MetaM UStat := do
+  let e0 ← whnfOpaque opaqueAll e
+  let e1 ← whnfOpaque opaqueVal e0
+  if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h (mkApp (mkConst \`Not) e1)) then return .bad
+  if e1.isAppOfArity \`And 2 || e1.isAppOfArity \`Or 2 then
+    return .join true (← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e1.getArg! 0)) (← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e1.getArg! 1))
+  if ← isTrivialConclusion opaqueVal e1 then return .bad
+  let eRed ← reduceOpaque opaqueVal e1
+  if !usesAnyFVar univ eRed then return .bad
+  let headProj ← withOpaqueProject opaqueVal do
+    if e0.getAppFn.constName?.any (isProjectHead env cSet derivedSet) then
+      e0.getAppArgs.anyM (survives univ)
+    else
+      pure false
+  if headProj || (← withOpaqueProject opaqueVal (bindsProject env cSet derivedSet univ eRed)) then return .genuine
+  return if !mentionsProject env cSet derivedSet eRed then .neutral else .bad
+partial def universalStatus (env : Environment) (cSet derivedSet opaqueVal opaqueAll : Std.HashSet Name) (univ : Std.HashSet FVarId) (hyps : Array Expr) (e : Expr) : Meta.MetaM UStat := do
   let e0 ← Meta.whnfR e.consumeMData
-  if e0.isAppOfArity \`Not 1 then return ← negatedStatus env cSet derivedSet univ (e0.getArg! 0)
+  if e0.isAppOfArity \`Not 1 then
+    if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e0) then return .trivial
+    return ← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e0.getArg! 0)
   if e0.isForall then
     return ← Meta.withReducible <| Meta.forallTelescopeReducing e0 fun xs body => do
       let mut u := univ
@@ -1026,25 +1107,36 @@ partial def universalStatus (env : Environment) (cSet derivedSet : Std.HashSet N
         let xt ← Meta.inferType x
         if ← Meta.isProp xt then hs := hs.push xt
         else if !(← Meta.whnfR xt).isSort && (← Meta.isClass? xt).isNone then u := u.insert x.fvarId!
-      Meta.withDefault <| universalStatus env cSet derivedSet u hs body
-  let e1 ← Meta.whnf e0
-  if e1.isForall then return ← universalStatus env cSet derivedSet univ hyps e1
+      Meta.withDefault <| universalStatus env cSet derivedSet opaqueVal opaqueAll u hs body
+  let e1 ← whnfOpaque opaqueVal e0
+  if e1.isForall then
+    if let some inner := isNegatedArrow e1 then
+      if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1) then return .trivial
+      return ← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps inner
+    return ← universalStatus env cSet derivedSet opaqueVal opaqueAll univ hyps e1
   if e1.isAppOfArity \`And 2 || e1.isAppOfArity \`Or 2 then
     return .join (e1.isAppOfArity \`Or 2)
-      (← universalStatus env cSet derivedSet univ hyps (e1.getArg! 0))
-      (← universalStatus env cSet derivedSet univ hyps (e1.getArg! 1))
+      (← universalStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e1.getArg! 0))
+      (← universalStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e1.getArg! 1))
   if e1.isConstOf \`False then
+    if ← hypsContradict opaqueVal hyps then return .trivial
     return ← match hyps.back? with
-      | some h => negatedStatus env cSet derivedSet univ h
+      | some h => negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps.pop h
       | none => pure .bad
-  if (← isTrivialConclusion e1) || hyps.any (fun h => hypImpliesAtom h e1) then return .trivial
-  let e1 := betaReduceExpr e1
-  if !usesAnyFVar univ e1 then return .bad
-  if (← bindsProject env cSet derivedSet univ (betaReduceExpr e0)) || (← bindsProject env cSet derivedSet univ e1) then return .genuine
-  if mentionsProject env cSet derivedSet e1 then return .bad
+  if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial
+  let eRed ← reduceOpaque opaqueVal e1
+  if !usesAnyFVar univ eRed then return .bad
+  let eHead ← whnfOpaque opaqueAll e0
+  let headProj ← withOpaqueProject opaqueVal do
+    if eHead.getAppFn.constName?.any (isProjectHead env cSet derivedSet) then
+      eHead.getAppArgs.anyM (survives univ)
+    else
+      pure false
+  if headProj || (← withOpaqueProject opaqueVal (bindsProject env cSet derivedSet univ eRed)) then return .genuine
+  if mentionsProject env cSet derivedSet eRed then return .bad
   return .neutral
-def hasGenuineUniversal (env : Environment) (cSet derivedSet : Std.HashSet Name) (e : Expr) : Meta.MetaM Bool := do
-  match ← tryCatchRuntimeEx (withHeartbeatCap 20000000 (universalStatus env cSet derivedSet {} #[] e)) (fun _ => pure .bad) with
+def hasGenuineUniversal (env : Environment) (cSet derivedSet opaqueVal opaqueAll : Std.HashSet Name) (e : Expr) : Meta.MetaM Bool := do
+  match ← tryCatchRuntimeEx (withHeartbeatCap 20000000 (universalStatus env cSet derivedSet opaqueVal opaqueAll {} #[] e)) (fun _ => pure .bad) with
   | .genuine => return true
   | .neutral => return !mentionsProject env cSet derivedSet e
   | _ => return false
@@ -1121,6 +1213,19 @@ def main (args : List String) : IO Unit := do
     let cSet : Std.HashSet Name := modConsts.foldl (fun s (_, cs) => cs.foldl (·.insert ·) s) {}
     let derivedSet : Std.HashSet Name := modConsts.foldl (init := {}) fun acc (_, cs) =>
       cs.foldl (init := acc) fun s c => if isDerivedDecl vacEnv cs c then s.insert c else s
+    let (opaqueVal, opaqueAll, univEnv) ← runMeta vacEnv do
+      let mut oVal : Std.HashSet Name := {}
+      let mut oAll : Std.HashSet Name := {}
+      for (_, cs) in modConsts do
+        for c in cs do
+          if isProjectHead vacEnv cSet derivedSet c then
+            if let some (.defnInfo di) := vacEnv.find? c then
+              if !(← isTypeDef di.type) then
+                oAll := oAll.insert c
+                if !(← isPropDef di.type) then
+                  oVal := oVal.insert c
+                  setIrreducibleAttribute c
+      return (oVal, oAll, ← getEnv)
     let refs (e : Expr) := String.intercalate "," (e.getUsedConstants.toList.filter cSet.contains |>.eraseDups |>.map toString)
     let memo ← IO.mkRef ({} : AxiomMemo)
     IO.println s!"{n}:START:{Lean.versionString}"
@@ -1158,7 +1263,7 @@ def main (args : List String) : IO Unit := do
           let (hCount, vStatus, wName) ← runMeta vacEnv do
             if isAuxThm || (← isVacuityExempt vacEnv c) then pure (0, "unconditioned", "")
             else checkVacuity vacEnv cSet c ci
-          let univ ← if isAuxThm then pure false else runMeta vacEnv (hasGenuineUniversal vacEnv cSet derivedSet ci.type)
+          let univ ← if isAuxThm then pure false else runMeta univEnv (hasGenuineUniversal univEnv cSet derivedSet opaqueVal opaqueAll ci.type)
           IO.println s!"{n}:VAC:{c}:{hCount}:{vStatus}:{wName}:{if univ then "universal" else "groundRfl"}:{if isAuxThm then 1 else 0}"
         else if isDefLike then
           let isPropVal ← runMeta vacEnv (isPropDef ci.type)

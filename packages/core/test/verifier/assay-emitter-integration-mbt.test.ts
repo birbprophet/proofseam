@@ -62,6 +62,14 @@ theorem genuine_emit_${idx} (x : Nat) : emit_${idx} x = x + ${k} := rfl
 
 theorem genuine_pure_${idx} (x : Nat) : x + ${k} ≥ ${k} := by omega
 
+theorem genuine_neg_${idx} (x : Nat) : ¬ emit_${idx} x = 0 := by
+  intro h
+  dsimp [emit_${idx}] at h
+  omega
+
+theorem genuine_neg_hyp_conj_${idx} (x : Nat) (h : ¬ emit_${idx} x = 0) :
+    ¬ emit_${idx} x = 0 ∧ emit_${idx} x = x + ${k} := ⟨h, rfl⟩
+
 theorem bad_ground_${idx} : emit_${idx} 0 = ${k} := rfl
 
 theorem bad_unused_${idx} (_ : Nat) : emit_${idx} 0 = ${k} := rfl
@@ -82,6 +90,38 @@ theorem bad_dead_beta_${idx} (x : Nat) :
 
 theorem bad_whnf_const_${idx} (x : Nat) :
     emit_${idx} (Function.const Nat 0 x) = ${k} := rfl
+
+theorem bad_discard_const_eq_${idx} (x : Nat) :
+    Function.const Nat x (emit_${idx} x) = x := rfl
+
+theorem bad_discard_const_ineq_${idx} (x : Nat) :
+    Function.const Nat (x + ${k}) (emit_${idx} x) ≥ ${k} := by
+  change x + ${k} ≥ ${k}
+  omega
+
+theorem bad_discard_prod_${idx} (x : Nat) :
+    (x, emit_${idx} x).1 = x := rfl
+
+theorem bad_id_wrap_${idx} (x : Nat) :
+    emit_${idx} x = id (emit_${idx} x) := rfl
+
+theorem bad_id_wrap_conj_${idx} (x : Nat) :
+    emit_${idx} x = id (emit_${idx} x) ∧ x + ${k} ≥ ${k} := ⟨rfl, by omega⟩
+
+theorem bad_const_wrap_conj_${idx} (x : Nat) :
+    emit_${idx} x = Function.const Nat (emit_${idx} x) x ∧ x + ${k} ≥ ${k} := ⟨rfl, by omega⟩
+
+theorem bad_neg_hyp_${idx} (x : Nat) (h : ¬ emit_${idx} x = 0) :
+    ¬ emit_${idx} x = 0 := h
+
+theorem bad_neg_hyp_ne_${idx} (x : Nat) (h : emit_${idx} x ≠ 0) :
+    ¬ id (emit_${idx} x) = 0 := h
+
+theorem bad_neg_hyp_sym_${idx} (x : Nat) (h : ¬ 0 = emit_${idx} x) :
+    ¬ emit_${idx} x = 0 := fun heq => h heq.symm
+
+theorem bad_neg_hyp_or_${idx} (x : Nat) (h : ¬ emit_${idx} x = 0) :
+    ¬ (emit_${idx} x = 0 ∨ emit_${idx} x = 0) := fun hOr => hOr.elim h h
 `
         );
         const src = `inductive Tag where
@@ -97,6 +137,11 @@ instance : ToString Tag where
 theorem genuine_inst_univ (t : Tag) :
     toString t = match t with | .ok => "ok" | .bad => "bad" := by
   cases t <;> rfl
+
+def emitProof (_ : True) : Nat := 1
+
+theorem bad_proof_const (x : Nat) :
+    emitProof (Function.const Nat trivial x) = 1 := rfl
 ${Arr.join(blocks, "\n")}`;
         writeLeanFile(dir, "UnivCheck.lean", src);
         const audit = yield* V.runStrictLeanAudit({
@@ -119,6 +164,10 @@ ${Arr.join(blocks, "\n")}`;
           byName.get("genuine_inst_univ")?.universality,
           "universal"
         );
+        assert.strictEqual(
+          byName.get("bad_proof_const")?.universality,
+          "groundRfl"
+        );
         for (let idx = 0; idx < ks.length; idx += 1) {
           assert.strictEqual(
             byName.get(`genuine_emit_${idx}`)?.universality,
@@ -126,6 +175,14 @@ ${Arr.join(blocks, "\n")}`;
           );
           assert.strictEqual(
             byName.get(`genuine_pure_${idx}`)?.universality,
+            "universal"
+          );
+          assert.strictEqual(
+            byName.get(`genuine_neg_${idx}`)?.universality,
+            "universal"
+          );
+          assert.strictEqual(
+            byName.get(`genuine_neg_hyp_conj_${idx}`)?.universality,
             "universal"
           );
           assert.strictEqual(
@@ -158,6 +215,46 @@ ${Arr.join(blocks, "\n")}`;
           );
           assert.strictEqual(
             byName.get(`bad_whnf_const_${idx}`)?.universality,
+            "groundRfl"
+          );
+          assert.strictEqual(
+            byName.get(`bad_discard_const_eq_${idx}`)?.universality,
+            "groundRfl"
+          );
+          assert.strictEqual(
+            byName.get(`bad_discard_const_ineq_${idx}`)?.universality,
+            "groundRfl"
+          );
+          assert.strictEqual(
+            byName.get(`bad_discard_prod_${idx}`)?.universality,
+            "groundRfl"
+          );
+          assert.strictEqual(
+            byName.get(`bad_id_wrap_${idx}`)?.universality,
+            "groundRfl"
+          );
+          assert.strictEqual(
+            byName.get(`bad_id_wrap_conj_${idx}`)?.universality,
+            "groundRfl"
+          );
+          assert.strictEqual(
+            byName.get(`bad_const_wrap_conj_${idx}`)?.universality,
+            "groundRfl"
+          );
+          assert.strictEqual(
+            byName.get(`bad_neg_hyp_${idx}`)?.universality,
+            "groundRfl"
+          );
+          assert.strictEqual(
+            byName.get(`bad_neg_hyp_ne_${idx}`)?.universality,
+            "groundRfl"
+          );
+          assert.strictEqual(
+            byName.get(`bad_neg_hyp_sym_${idx}`)?.universality,
+            "groundRfl"
+          );
+          assert.strictEqual(
+            byName.get(`bad_neg_hyp_or_${idx}`)?.universality,
             "groundRfl"
           );
         }
