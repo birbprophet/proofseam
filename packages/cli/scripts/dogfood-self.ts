@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
+  copyFileSync,
+  cpSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -9,12 +11,15 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
+import { writeFileAtomic } from "@milkenjoyer/lint/fs-atomic";
 import * as C from "@proofseam/core/contract";
+import * as V from "@proofseam/core/verifier";
 import { mintAntiTheaterReceipt } from "@proofseam/core/verifier/anti-theater-mint";
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
@@ -23,8 +28,11 @@ import * as Str from "effect/String";
 
 import { loadConfig } from "../src/cli-check.ts";
 import { runCli } from "../src/index.ts";
+import * as Lake from "./dogfood-lake.ts";
 import { attributeMint, MINT_BINDINGS } from "./dogfood-mint.ts";
 import { attributeReceipt, axiomsOf } from "./dogfood-receipt.ts";
+import * as Seal from "./dogfood-seal.ts";
+import * as Statements from "./dogfood-statements.ts";
 
 const ROOT = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
 const PROFILE_ROOTS = [
@@ -89,9 +97,20 @@ const ensure = (ok: boolean, message: string) =>
   ok ? Effect.void : fail(message);
 
 const git = (args: ReadonlyArray<string>) => {
-  const r = spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
+  const r = spawnSync("git", args, {
+    cwd: ROOT,
+    encoding: "utf8",
+    maxBuffer: 67_108_864,
+  });
   return r.status === 0 ? Str.trim(r.stdout) : undefined;
 };
+
+const tempDir = Effect.flatMap(FileSystem.FileSystem, (fs) =>
+  Effect.map(
+    fs.makeTempDirectoryScoped({ prefix: "proofseam-dogfood-" }),
+    (dir) => realpathSync(dir)
+  )
+);
 
 const leanModules = (dir: string): Array<string> =>
   Arr.flatMap(readdirSync(dir, { withFileTypes: true }), (entry) => {
@@ -148,6 +167,11 @@ const cli = (args: ReadonlyArray<string>) =>
     )
   );
 
+const orFail = <A>(result: Result.Result<A, string>) =>
+  Result.isFailure(result)
+    ? fail(result.failure)
+    : Effect.succeed(result.success);
+
 const profileStage = Effect.gen(function* () {
   const all: Array<C.OutsideProfileDiagnostic> = [];
   for (const target of PROFILE_ROOTS) {
@@ -192,7 +216,8 @@ const seamStage = Effect.gen(function* () {
 const kernelStage = (
   gitSha: C.GitSha,
   gitDirty: boolean,
-  lean: C.Sha256Digest | undefined
+  lean: C.Sha256Digest | undefined,
+  secret: string
 ) =>
   Effect.gen(function* () {
     const found = Arr.sort(
@@ -228,8 +253,9 @@ const kernelStage = (
           const unitDigest = yield* Schema.decodeEffect(C.Sha256Digest)(
             receipt.specHash
           );
-          const derived = C.deriveReceipt({
-            parent: receipt,
+          const derived = Seal.sealDerived({
+            receipt,
+            secret,
             patch: {
               provenance: {
                 gitSha,
@@ -246,8 +272,209 @@ const kernelStage = (
         }),
       { concurrency: 4 }
     );
-    return Arr.sortWith(verified, (r) => r.moduleName, Order.String);
+    const dir = yield* tempDir;
+    return yield* Seal.roundTripReceipts({
+      receipts: Arr.sortWith(verified, (r) => r.moduleName, Order.String),
+      secret,
+      dir,
+    }).pipe(
+      Effect.mapError((message) =>
+        DogfoodError.make({ message, cause: message })
+      )
+    );
+  }).pipe(Effect.scoped);
+
+const measureStatements = (modules: ReadonlyArray<string>) =>
+  Effect.forEach(
+    modules,
+    (moduleName) =>
+      Effect.gen(function* () {
+        const r = yield* cli(["verify", moduleName, "--show", "--json"]);
+        yield* ensure(r.exitCode === 0, `${moduleName}: ${r.output}`);
+        return yield* Schema.decodeEffect(
+          Schema.fromJsonString(V.StatementInspectReport)
+        )(r.output);
+      }),
+    { concurrency: 4 }
+  );
+
+const trustedBaseline = Effect.gen(function* () {
+  const configured = yield* Config.option(Config.String("BASE"));
+  const against = Option.getOrElse(
+    Option.filter(configured, Str.isNonEmpty),
+    () => "origin/main"
+  );
+  const head = git(["rev-parse", "HEAD"]);
+  const merged = git(["merge-base", against, "HEAD"]);
+  const base = merged === head ? git(["rev-parse", "HEAD^"]) : merged;
+  if (base === undefined) return undefined;
+  const raw = git(["show", `${base}:${Statements.STATEMENT_BASELINE_PATH}`]);
+  if (raw === undefined) return undefined;
+  const decoded = Statements.decodeStatementBaseline(raw);
+  return Result.isSuccess(decoded) ? decoded.success : undefined;
+});
+
+const statementStage = (
+  head: ReadonlyArray<C.VerificationReceipt>,
+  secret: string
+) =>
+  Effect.gen(function* () {
+    const baseline = yield* orFail(
+      Statements.decodeStatementBaseline(
+        readFileSync(join(ROOT, Statements.STATEMENT_BASELINE_PATH), "utf8")
+      )
+    );
+    const trusted = yield* trustedBaseline;
+    const sources = { baseline, trusted, head };
+    const measured = Statements.modulesToMeasure(sources);
+    const reports = yield* measureStatements(measured);
+    const pair = yield* orFail(
+      Statements.statementPair({ ...sources, reports, secret })
+    );
+    const dir = yield* tempDir;
+    const files = {
+      base: join(dir, "base.json"),
+      head: join(dir, "head.json"),
+    };
+    yield* writeFileAtomic(files.base, JSON.stringify(pair.base));
+    yield* writeFileAtomic(files.head, JSON.stringify(pair.head));
+    const gate = yield* cli([
+      "gate",
+      "immutability",
+      "--base-receipt",
+      files.base,
+      "--head-receipt",
+      files.head,
+      "--json",
+    ]);
+    const verdict = yield* Schema.decodeUnknownEffect(
+      V.StatementImmutabilityVerdict
+    )(gate.gate?.verdict);
+    const theorems = yield* orFail(
+      Statements.judgeStatements({ verdict, head: pair.head })
+    );
+    yield* ensure(gate.exitCode === 0, "statement gate refused the Lean tree");
+    return {
+      theorems,
+      measured: measured.length,
+      disclosed:
+        trusted === undefined
+          ? undefined
+          : Statements.disclosedChanges({ baseline, trusted }),
+    };
+  }).pipe(Effect.scoped);
+
+const updateStatements = Effect.gen(function* () {
+  const reports = yield* measureStatements(KERNEL_CLEAN);
+  const baseline = yield* orFail(Statements.buildStatementBaseline(reports));
+  yield* writeFileAtomic(
+    join(ROOT, Statements.STATEMENT_BASELINE_PATH),
+    `${JSON.stringify(baseline, null, 2)}\n`
+  );
+});
+
+const prepareLake = (root: string) =>
+  Effect.gen(function* () {
+    for (const variant of Lake.LAKE_VARIANT_NAMES) {
+      const dir = join(root, variant);
+      cpSync(join(ROOT, Lake.LAKE_FIXTURE), dir, { recursive: true });
+      for (const part of ["app", "upstream"])
+        copyFileSync(
+          join(ROOT, "lean/lean-toolchain"),
+          join(dir, part, "lean-toolchain")
+        );
+      const edits: ReadonlyArray<Lake.LakeEdit> = Lake.LAKE_VARIANTS[variant];
+      for (const edit of edits) {
+        const file = join(dir, edit.file);
+        yield* writeFileAtomic(
+          file,
+          yield* orFail(
+            Lake.applyLakeEdit({ ...edit, source: readFileSync(file, "utf8") })
+          )
+        );
+      }
+    }
+    for (const variant of ["exact", "swapped"]) {
+      const built = spawnSync("lake", ["build", "--wfail"], {
+        cwd: join(root, variant, "app"),
+        encoding: "utf8",
+      });
+      yield* ensure(
+        built.status === 0,
+        `Lake fixture ${variant} did not build:\n${built.stdout}${built.stderr}`
+      );
+    }
   });
+
+const lakeStage = Effect.gen(function* () {
+  const root = yield* tempDir;
+  yield* prepareLake(root);
+  const verify = (
+    variant: string,
+    moduleName: string,
+    flags: ReadonlyArray<string>
+  ) =>
+    cli([
+      "verify",
+      moduleName,
+      "--cwd",
+      join(root, variant),
+      "--project",
+      "app",
+      "--json",
+      ...flags,
+    ]);
+  const external = (variant: string, dep: string) =>
+    verify(variant, "fixture", [
+      "--lean-path",
+      Lake.UPSTREAM_LIB,
+      "--lean-dep",
+      dep,
+    ]);
+  const pin = `upstream=${Lake.UPSTREAM_PIN}`;
+  const files = {
+    receipt: join(root, "receipt.json"),
+    statements: join(root, "statements.json"),
+  };
+  const [receipt, statements] = yield* Effect.all(
+    [
+      verify("exact", "fixture.model", []),
+      verify("exact", "fixture.model", ["--show"]),
+    ],
+    { concurrency: 2 }
+  );
+  yield* ensure(
+    receipt.exitCode === 0 && statements.exitCode === 0,
+    `Lake fixture base: ${receipt.output}${statements.output}`
+  );
+  const [base] = yield* Schema.decodeEffect(Schema.fromJsonString(Receipts))(
+    receipt.output
+  );
+  yield* writeFileAtomic(files.receipt, JSON.stringify(base));
+  yield* writeFileAtomic(files.statements, statements.output);
+  const immutable = (variant: string) =>
+    verify(variant, "fixture.model", [
+      "--base-receipt",
+      files.receipt,
+      "--base-statements",
+      files.statements,
+    ]);
+  const runs = {
+    pinned: external("exact", pin),
+    unpinned: external("exact", "upstream"),
+    swapped: external("swapped", pin),
+    drifted: immutable("drifted"),
+    extended: immutable("extended"),
+  } as const satisfies Record<Lake.LakeCase, unknown>;
+  yield* Effect.forEach(
+    Lake.LAKE_CASES,
+    (name) =>
+      Effect.flatMap(runs[name], (outcome) =>
+        orFail(Lake.judgeLakeCase({ ...outcome, name }))
+      ),
+    { concurrency: 4, discard: true }
+  );
+}).pipe(Effect.scoped);
 
 const mintStage = (kernel: ReadonlyArray<C.VerificationReceipt>) =>
   Effect.forEach(
@@ -304,6 +531,11 @@ const mintStage = (kernel: ReadonlyArray<C.VerificationReceipt>) =>
     { concurrency: 2 }
   );
 
+const disclosure = (changes: ReadonlyArray<string> | undefined) => {
+  if (changes === undefined) return "no baseline at the merge base";
+  return changes.length === 0 ? "none" : Arr.join(changes, ", ");
+};
+
 const program = Effect.gen(function* () {
   const gitSha = Schema.decodeUnknownOption(C.GitSha)(
     git(["rev-parse", "HEAD"])
@@ -313,8 +545,12 @@ const program = Effect.gen(function* () {
   const outside = yield* profileStage;
   const seam = yield* seamStage;
   const lean = leanBinaryDigest();
-  const receipts = yield* kernelStage(gitSha.value, gitDirty, lean);
-  const mints = yield* mintStage(receipts);
+  const secret = Seal.newReceiptKey();
+  const receipts = yield* kernelStage(gitSha.value, gitDirty, lean, secret);
+  const statements = yield* statementStage(receipts, secret);
+  const [mints] = yield* Effect.all([mintStage(receipts), lakeStage], {
+    concurrency: 2,
+  });
   yield* ensure(
     mints.length === MINT_BINDINGS.length && mints.length > 0,
     "anti-theater mint coverage is incomplete"
@@ -356,6 +592,8 @@ const program = Effect.gen(function* () {
         ),
         "; "
       )}. The remaining ${String(receipts.length - mints.length)} modules have kernel receipts only.`,
+      `Statement immutability: ${String(statements.theorems)} theorems match \`${Statements.STATEMENT_BASELINE_PATH}\` (${String(statements.measured)} modules re-elaborated, the rest unchanged since the merge base). Changes disclosed against the merge base: ${disclosure(statements.disclosed)}`,
+      `Receipts: ${String(receipts.length)} signed with a per-run HMAC key, stored, and read back through \`proofseam cache\`; a foreign key was refused for each. Lake fixture: ${Arr.join(Lake.LAKE_CASES, ", ")} cases behaved as required.`,
       `Kernel gaps (unverified): ${
         KERNEL_GAPS.size === 0
           ? "none"
@@ -373,6 +611,11 @@ const program = Effect.gen(function* () {
   const summary = yield* Config.option(Config.String("GITHUB_STEP_SUMMARY"));
   if (Option.isSome(summary) && summary.value !== "")
     appendFileSync(summary.value, markdown, "utf8");
-}).pipe(Effect.provide(NodeServices.layer));
+});
 
-await Effect.runPromise(program);
+await Effect.runPromise(
+  (process.argv.includes("--update-statements")
+    ? updateStatements
+    : program
+  ).pipe(Effect.provide(NodeServices.layer))
+);

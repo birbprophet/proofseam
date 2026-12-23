@@ -1,0 +1,98 @@
+{
+  "schemaVersion": "contract-lock/1",
+  "workflows": [
+    {
+      "id": "ready",
+      "path": ".github/workflows/ready.yml",
+      "maxPermissions": {
+        "contents": "read"
+      },
+      "jobMaxPermissions": {
+        "ready": {
+          "contents": "read"
+        },
+        "select": {
+          "contents": "read"
+        },
+        "shards": {
+          "contents": "read"
+        },
+        "static": {
+          "contents": "read"
+        }
+      },
+      "requireExplicitWorkflowPermissions": true,
+      "requireExplicitJobPermissions": true,
+      "requiredConcurrencyGroupPatterns": [
+        "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+      ],
+      "requireCancelInProgress": "${{ github.event_name == 'pull_request' }}",
+      "requirePinnedActionShas": true,
+      "allowedLocalActions": false,
+      "requiredJobs": ["ready", "select", "shards", "static"],
+      "requiredGateSteps": [
+        {
+          "job": "ready",
+          "stepName": "Confirm all required checks passed",
+          "runIncludes": "exit 1"
+        },
+        {
+          "job": "select",
+          "stepName": "Select affected shards",
+          "runIncludes": "node .github/scripts/select-shards.ts"
+        },
+        {
+          "job": "shards",
+          "stepName": "Check Lean",
+          "runIncludes": "vp run lean:check"
+        },
+        {
+          "job": "shards",
+          "stepName": "Check core MBT",
+          "runIncludes": "--project integration-verifier"
+        },
+        {
+          "job": "shards",
+          "stepName": "Check formal models",
+          "runIncludes": "vp exec formal"
+        },
+        {
+          "job": "shards",
+          "stepName": "Dogfood",
+          "runIncludes": "vp run dogfood"
+        },
+        {
+          "job": "static",
+          "stepName": "Check Rust",
+          "runIncludes": "vp run rust:test"
+        },
+        {
+          "job": "static",
+          "stepName": "Finish lint, guard, and packages checks",
+          "runIncludes": "test -f \"$STATIC_DIR/ok\""
+        },
+        {
+          "job": "static",
+          "stepName": "Start lint, guard, and packages checks",
+          "runIncludes": "vp exec toolchain guard"
+        },
+        {
+          "job": "static",
+          "stepName": "Start lint, guard, and packages checks",
+          "runIncludes": "vp exec toolchain lint"
+        }
+      ]
+    }
+  ],
+  "invariants": [
+    {
+      "id": "ready-failure-propagation",
+      "category": "workflow",
+      "oracleDigest": "sha256:129554d299ff0a3456e931dec65f6c4d7db754287c783e59c701ac3b0553e9e2",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 29,
+      "description": "Every job feeds the ready job, no job or step ignores a failure, and everything except action SHAs, timeouts, and tool versions matches the reviewed workflow."
+    }
+  ],
+  "manifestDigest": "sha256:07b8e00ef21701992cd3a4af15fd43ca4b85a118a314f6b33f03789e8490ce0d"
+}
