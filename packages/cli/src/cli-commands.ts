@@ -2,6 +2,7 @@ import * as path from "node:path";
 
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
+import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as O from "effect/Option";
@@ -14,16 +15,23 @@ import * as B from "./boundary-gate.ts";
 import type { CacheReport } from "./cache.ts";
 import * as Sh from "./cli-shared.ts";
 import {
+  executeContractLockGate,
+  executeImmutabilityGate,
+  verifyAgainstBaseReceipt,
+} from "./contract-gates.ts";
+import {
   applyStatefulDriftKnownViolations,
   loadKnownViolations,
 } from "./known-violations.ts";
 import { statefulDrift } from "./stateful-drift.ts";
+import { parseVerifyDeps, type VerifyDepInput } from "./verify-deps.ts";
 
 const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
   Sh.fail({ code, message });
 const encReceipts = S.encodeEffect(
   S.fromJsonString(S.Array(C.VerificationReceipt))
 );
+const encVerifyAssay = S.encodeEffect(S.fromJsonString(Sh.VerifyAssayReport));
 const encInspect = S.encodeEffect(S.fromJsonString(V.StatementInspectReport));
 const encGate = S.encodeEffect(S.fromJsonString(Sh.GateReport));
 const decSandbox = S.decodeUnknownResult(V.SandboxMode);
@@ -91,21 +99,56 @@ const finishGate = (rep: Sh.GateReport) =>
       onSuccess: (output) => ({ output, exitCode: gateCode(rep), gate: rep }),
     })
   );
-const parseThms = (raw: ReadonlyArray<string>) =>
+export const parseNameList = ({
+  flag,
+  raw,
+}: {
+  readonly flag: string;
+  readonly raw: ReadonlyArray<string>;
+}) =>
   E.try({
     try: () => {
       const out: Array<string> = [];
       for (const item of raw)
         for (const p of T.split(",")(item)) {
           const n = T.trim(p);
-          if (n === "") throw cf("usage", "Empty theorem name in --theorem");
+          if (n === "") throw cf("usage", `Empty name in ${flag}`);
           out.push(n);
         }
       return out;
     },
     catch: (e) =>
-      S.is(Sh.ProofseamCliError)(e) ? e : cf("usage", "Invalid --theorem"),
+      S.is(Sh.ProofseamCliError)(e) ? e : cf("usage", `Invalid ${flag}`),
   });
+
+export const parseAssaySamples = (raw: string | undefined) =>
+  E.try({
+    try: () => {
+      if (raw === undefined) return undefined;
+      if (!/^\d+$/u.test(raw))
+        throw cf("usage", `Invalid --assay-samples: ${raw}`);
+      const n = Number(raw);
+      if (!Number.isSafeInteger(n) || n < 1 || n > 100_000)
+        throw cf("usage", `Out-of-range --assay-samples: ${raw}`);
+      return n;
+    },
+    catch: (e) =>
+      S.is(Sh.ProofseamCliError)(e)
+        ? e
+        : cf("usage", "Invalid --assay-samples"),
+  });
+
+const renderVerifyAssayText = (rep: Sh.VerifyAssayReport): string => {
+  const head = `verify: ${rep.moduleName} ${rep.ok ? "PASS" : "FAIL"} | theorems ${String(rep.receipt.theoremCount)} | spec ${rep.specHash} | Assay ${Sh.formatAssaySummary(rep.assay)}`;
+  const lines: Array<string> = [head];
+  if (rep.targets.length === 0)
+    lines.push("  refusal [Assay]: no eligible emitters discovered");
+  for (const r of rep.assay) {
+    for (const h of r.holeMessages) lines.push(`  hole [${r.target}]: ${h}`);
+    for (const w of r.warnings) lines.push(`  warning [${r.target}]: ${w}`);
+  }
+  return A.join(lines, "\n");
+};
 
 export const executeVerify = (cfg: {
   readonly moduleName: O.Option<string>;
@@ -114,8 +157,16 @@ export const executeVerify = (cfg: {
   readonly cwd: O.Option<string>;
   readonly sandbox: O.Option<string>;
   readonly specHash: O.Option<string>;
+  readonly baseReceipt: O.Option<string>;
+  readonly baseStatements: O.Option<string>;
+  readonly closureDigest: O.Option<string>;
+  readonly patchDigest: O.Option<string>;
   readonly show: boolean;
   readonly theorem: ReadonlyArray<string>;
+  readonly deps: VerifyDepInput;
+  readonly assay: ReadonlyArray<string>;
+  readonly checkEmitters: boolean;
+  readonly assaySamples: O.Option<string>;
   readonly json: boolean;
 }) =>
   E.gen(function* () {
@@ -132,7 +183,55 @@ export const executeVerify = (cfg: {
       return yield* cf("usage", `Invalid --sandbox: ${sbRaw ?? ""}`);
     if (!cfg.show && cfg.theorem.length > 0)
       return yield* cf("usage", "--theorem requires --show");
+    const assayTargets = yield* parseNameList({
+      flag: "--assay",
+      raw: cfg.assay,
+    });
+    const samples = yield* parseAssaySamples(g(cfg.assaySamples));
+    const assayRequested = assayTargets.length > 0 || cfg.checkEmitters;
+    if (cfg.show && (assayRequested || samples !== undefined))
+      return yield* cf(
+        "usage",
+        "--show cannot be combined with --assay, --check-emitters, or --assay-samples"
+      );
+    if (samples !== undefined && !assayRequested)
+      return yield* cf(
+        "usage",
+        "--assay-samples requires --assay or --check-emitters"
+      );
+    const baseReceiptPath = g(cfg.baseReceipt);
+    const baseStatementsPath = g(cfg.baseStatements);
+    const closureDigest = g(cfg.closureDigest);
+    const patchDigest = g(cfg.patchDigest);
+    if (
+      cfg.show &&
+      (baseReceiptPath !== undefined ||
+        baseStatementsPath !== undefined ||
+        closureDigest !== undefined ||
+        patchDigest !== undefined)
+    )
+      return yield* cf(
+        "usage",
+        "--show cannot be combined with --base-receipt, --base-statements, --closure-digest, or --patch-digest"
+      );
+    if (assayRequested && baseReceiptPath !== undefined)
+      return yield* cf(
+        "usage",
+        "--base-receipt cannot be combined with --assay or --check-emitters"
+      );
+    if (
+      baseReceiptPath === undefined &&
+      (baseStatementsPath !== undefined ||
+        closureDigest !== undefined ||
+        patchDigest !== undefined)
+    )
+      return yield* cf(
+        "usage",
+        "--base-statements, --closure-digest, and --patch-digest require --base-receipt"
+      );
     const cwd = path.resolve(g(cfg.cwd) ?? ".");
+    const deps = parseVerifyDeps({ input: cfg.deps, cwd, show: cfg.show });
+    if (R.isFailure(deps)) return yield* cf("usage", deps.failure);
     const project = g(cfg.project) ?? "lean";
     const sourcePath =
       g(cfg.source) ??
@@ -146,13 +245,17 @@ export const executeVerify = (cfg: {
       projectDir: path.resolve(cwd, project),
       workspaceDir: cwd,
       ...(sb === undefined ? {} : { sandboxMode: sb.success }),
+      ...deps.success,
     };
     const enc = (ef: E.Effect<string, S.SchemaError>, raw: () => string) =>
       cfg.json
         ? ef.pipe(E.mapError((e) => cf("encode", String(e))))
         : E.succeed(raw());
     if (cfg.show) {
-      const theorems = yield* parseThms(cfg.theorem);
+      const theorems = yield* parseNameList({
+        flag: "--theorem",
+        raw: cfg.theorem,
+      });
       const ex = yield* E.exit(
         V.inspectStatements({
           config: { ...config, zeroCache: true },
@@ -178,6 +281,42 @@ export const executeVerify = (cfg: {
         : S.decodeResult(C.Sha256Digest)(pin);
     if (R.isFailure(specPin))
       return vf(`${mod} invalid spec hash pin: ${pin ?? ""}`);
+    if (assayRequested) {
+      const ex = yield* E.exit(
+        Sh.verifyModuleWithAssay({
+          config,
+          request: { moduleName: mod, specHash: specPin.success, sourcePath },
+          assayTargets,
+          checkEmitters: cfg.checkEmitters,
+          samples,
+        })
+      );
+      if (Exit.isFailure(ex)) return vf(Sh.errorMessage(ex.cause));
+      const { ok, audit, targets, assay } = ex.value;
+      if (pin !== undefined && pin !== audit.receipt.specHash)
+        return vf(
+          `${mod} spec hash ${audit.receipt.specHash} != pinned ${pin}`
+        );
+      const specHash = S.is(C.Sha256Digest)(audit.receipt.specHash)
+        ? audit.receipt.specHash
+        : C.sha256Digest(audit.receipt.specHash);
+      const report: Sh.VerifyAssayReport = {
+        tool: "proofseam",
+        command: "verify",
+        ok,
+        moduleName: audit.receipt.moduleName,
+        specHash,
+        receipt: audit.receipt,
+        targets,
+        assay: assay?.reports ?? [],
+      };
+      return {
+        output: yield* enc(encVerifyAssay(report), () =>
+          renderVerifyAssayText(report)
+        ),
+        exitCode: ok ? 0 : 2,
+      } satisfies CliResult;
+    }
     const ex = yield* E.exit(
       Sh.verifyModules({
         config,
@@ -190,19 +329,113 @@ export const executeVerify = (cfg: {
       return yield* cf("encode", "verifier returned no receipt");
     if (pin !== undefined && pin !== rec.specHash)
       return vf(`${mod} spec hash ${rec.specHash} != pinned ${pin}`);
+    if (baseReceiptPath !== undefined) {
+      let headStatements: V.StatementInspectReport | undefined;
+      if (baseStatementsPath !== undefined) {
+        const stmtEx = yield* E.exit(
+          V.inspectStatements({
+            config: { ...config, zeroCache: true },
+            request: { moduleName: mod, sourcePath, specHash: rec.specHash },
+          })
+        );
+        if (Exit.isFailure(stmtEx)) return vf(Sh.errorMessage(stmtEx.cause));
+        headStatements = stmtEx.value;
+      }
+      return yield* verifyAgainstBaseReceipt({
+        baseReceiptPath,
+        baseStatementsPath,
+        headReceipt: rec,
+        headStatements,
+        closureDigest,
+        patchDigest,
+        json: cfg.json,
+      });
+    }
+    const loc =
+      deps.success.maxTcbLoc === undefined
+        ? ""
+        : ` | tcb ${rec.tcbLoc}/${rec.deBruijnBudgetLoc} loc`;
     const txt = () =>
-      `verify: ${mod} kernel-checked ${rec.theoremCount} theorems | spec ${rec.specHash} | ${rec.toolchain}`;
+      `verify: ${mod} kernel-checked ${rec.theoremCount} theorems | spec ${rec.specHash} | ${rec.toolchain}${loc}`;
     return {
       output: yield* enc(encReceipts(ex.value), txt),
       exitCode: 0,
     } satisfies CliResult;
   });
 
+type GateSpecificOption =
+  | "knownViolations"
+  | "baseReceipt"
+  | "headReceipt"
+  | "baseStatements"
+  | "headStatements"
+  | "closureDigest"
+  | "patchDigest"
+  | "manifest"
+  | "baseManifest"
+  | "observed"
+  | "cwd";
+
+const GATE_OPTION_FLAGS: ReadonlyArray<readonly [GateSpecificOption, string]> =
+  [
+    ["knownViolations", "--known-violations"],
+    ["baseReceipt", "--base-receipt"],
+    ["headReceipt", "--head-receipt"],
+    ["baseStatements", "--base-statements"],
+    ["headStatements", "--head-statements"],
+    ["closureDigest", "--closure-digest"],
+    ["patchDigest", "--patch-digest"],
+    ["manifest", "--manifest"],
+    ["baseManifest", "--base-manifest"],
+    ["observed", "--observed"],
+    ["cwd", "--cwd"],
+  ];
+
+const GATE_ALLOWED_OPTIONS: Readonly<
+  Record<Sh.GateName, ReadonlySet<GateSpecificOption>>
+> = {
+  "anti-theater": new Set(),
+  transcript: new Set(),
+  quorum: new Set(),
+  boundary: new Set(),
+  "stateful-drift": new Set(["knownViolations"]),
+  immutability: new Set([
+    "baseReceipt",
+    "headReceipt",
+    "baseStatements",
+    "headStatements",
+    "closureDigest",
+    "patchDigest",
+  ]),
+  "contract-lock": new Set(["manifest", "baseManifest", "observed", "cwd"]),
+};
+
+const findDisallowedGateOption = (
+  name: Sh.GateName,
+  cfg: Readonly<Record<GateSpecificOption, O.Option<string>>>
+): string | undefined => {
+  const allowedOptions = GATE_ALLOWED_OPTIONS[name];
+  for (const [optKey, flag] of GATE_OPTION_FLAGS) {
+    if (O.isSome(cfg[optKey]) && !allowedOptions.has(optKey)) return flag;
+  }
+  return undefined;
+};
+
 export const executeGate = (cfg: {
   readonly name: O.Option<string>;
   readonly inputArg: O.Option<string>;
   readonly inputFlag: O.Option<string>;
   readonly knownViolations: O.Option<string>;
+  readonly baseReceipt: O.Option<string>;
+  readonly headReceipt: O.Option<string>;
+  readonly baseStatements: O.Option<string>;
+  readonly headStatements: O.Option<string>;
+  readonly closureDigest: O.Option<string>;
+  readonly patchDigest: O.Option<string>;
+  readonly manifest: O.Option<string>;
+  readonly baseManifest: O.Option<string>;
+  readonly observed: O.Option<string>;
+  readonly cwd: O.Option<string>;
   readonly json: boolean;
 }) =>
   E.gen(function* () {
@@ -214,6 +447,34 @@ export const executeGate = (cfg: {
         `gate needs a gate name and input\n${Sh.GATE_USAGE}`
       );
     const name = dName.success;
+    const disallowedFlag = findDisallowedGateOption(name, cfg);
+    if (disallowedFlag !== undefined)
+      return yield* cf(
+        "usage",
+        `Option ${disallowedFlag} is not allowed for gate ${name}`
+      );
+    if (name === "immutability") {
+      return yield* executeImmutabilityGate({
+        inputArg: cfg.inputArg,
+        inputFlag: cfg.inputFlag,
+        baseReceipt: cfg.baseReceipt,
+        headReceipt: cfg.headReceipt,
+        baseStatements: cfg.baseStatements,
+        headStatements: cfg.headStatements,
+        closureDigest: cfg.closureDigest,
+        patchDigest: cfg.patchDigest,
+      });
+    }
+    if (name === "contract-lock") {
+      return yield* executeContractLockGate({
+        inputArg: cfg.inputArg,
+        inputFlag: cfg.inputFlag,
+        manifest: cfg.manifest,
+        baseManifest: cfg.baseManifest,
+        observed: cfg.observed,
+        cwd: cfg.cwd,
+      });
+    }
     const [inFlag, inPos] = [g(cfg.inputFlag), g(cfg.inputArg)];
     if (inFlag !== undefined && inPos !== undefined)
       return yield* cf("usage", "Use either INPUT or --input, not both");

@@ -5,11 +5,12 @@ import * as path from "node:path";
 import { promisify } from "node:util";
 
 import { assert, it } from "@effect/vitest";
-import { checkTape } from "@milkenjoyer/formal/mbt";
 import { KERNEL_PIN, OLEAN_INSPECTOR } from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
+
+import { drawTapeRuns, replayTapeRuns, type Tape } from "../tape-replay.ts";
 
 const exec = promisify(execFile);
 const elan = process.env.ELAN_HOME;
@@ -338,7 +339,13 @@ it.live(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const cases: Array<Case> = [
+        const gen = (t: Tape): Case => ({
+          safe: t.pick(SAFE_KEYS) ?? "plain",
+          hostile: t.pick(HOSTILE_KEYS),
+          value: t.int(1, 900),
+        });
+        const drawn = drawTapeRuns({ seed: 0x01e_a9, runs: 9, gen });
+        const fixed: ReadonlyArray<Case> = [
           ...Arr.map(SAFE_KEYS, (safe) => ({
             safe,
             hostile: undefined,
@@ -350,20 +357,7 @@ it.live(
             value: 3,
           })),
         ];
-        const verdict = yield* checkTape({
-          seed: 0x01e_a9,
-          runs: 9,
-          gen: (t): Case => ({
-            safe: t.pick(SAFE_KEYS) ?? "plain",
-            hostile: t.pick(HOSTILE_KEYS),
-            value: t.int(1, 900),
-          }),
-          prop: (c) =>
-            Effect.sync(() => {
-              cases.push(c);
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        const cases = [...fixed, ...Arr.map(drawn, ({ value }) => value)];
         const root = yield* Effect.acquireRelease(
           Effect.sync(() =>
             fs.realpathSync(
@@ -407,14 +401,20 @@ it.live(
           { concurrency: 2 }
         );
         const { stdout } = yield* lean(["--run", "Runner.lean", ...dirs]);
-        assert.deepStrictEqual(
-          Str.split("\n")(Str.trim(stdout)),
-          Arr.map(cases, ({ safe, hostile }) =>
-            hostile === undefined
-              ? `ok ${COUNTS[safe]}`
-              : `olean-extension input: ${HOSTILE[hostile].extension}`
-          )
-        );
+        const outcomes = Str.split("\n")(Str.trim(stdout));
+        const expected = ({ safe, hostile }: Case) =>
+          hostile === undefined
+            ? `ok ${COUNTS[safe]}`
+            : `olean-extension input: ${HOSTILE[hostile].extension}`;
+        yield* replayTapeRuns({
+          drawn,
+          gen,
+          prop: (c, run) =>
+            Effect.sync(() =>
+              assert.strictEqual(outcomes[fixed.length + run], expected(c))
+            ),
+        });
+        assert.deepStrictEqual(outcomes, Arr.map(cases, expected));
       })
     ),
   60_000

@@ -8,6 +8,7 @@ export default defineConfig({
       "src/index.ts",
       "src/contract/index.ts",
       "src/verifier/index.ts",
+      "src/verifier/anti-theater-mint.ts",
       "src/verifier/independent-kernel.ts",
       "src/verifier/nanoda-quorum.ts",
       "src/verifier/statement-inspect.ts",

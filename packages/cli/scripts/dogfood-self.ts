@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
 import * as C from "@proofseam/core/contract";
+import { mintAntiTheaterReceipt } from "@proofseam/core/verifier/anti-theater-mint";
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
@@ -22,6 +23,7 @@ import * as Str from "effect/String";
 
 import { loadConfig } from "../src/cli-check.ts";
 import { runCli } from "../src/index.ts";
+import { attributeMint, MINT_BINDINGS } from "./dogfood-mint.ts";
 import { attributeReceipt, axiomsOf } from "./dogfood-receipt.ts";
 
 const ROOT = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
@@ -47,6 +49,7 @@ const KERNEL_CLEAN = [
   "proofseam.kcheck.conformance",
   "proofseam.kcheck.defeq",
   "proofseam.kcheck.inductive",
+  "proofseam.kcheck.jsoncodec",
   "proofseam.kcheck.level",
   "proofseam.kcheck.policy",
   "proofseam.kcheck.session",
@@ -246,6 +249,61 @@ const kernelStage = (
     return Arr.sortWith(verified, (r) => r.moduleName, Order.String);
   });
 
+const mintStage = (kernel: ReadonlyArray<C.VerificationReceipt>) =>
+  Effect.forEach(
+    MINT_BINDINGS,
+    (binding) =>
+      Effect.gen(function* () {
+        const { moduleName } = binding;
+        const receipt = Arr.findFirst(
+          kernel,
+          (r) => r.moduleName === moduleName
+        );
+        if (Option.isNone(receipt))
+          return yield* fail(
+            `${moduleName}: no kernel receipt to mint against`
+          );
+        const specHash = yield* Schema.decodeEffect(C.Sha256Digest)(
+          receipt.value.specHash
+        );
+        const artifactPath = join(ROOT, binding.artifactPath);
+        const result = yield* mintAntiTheaterReceipt({
+          ...binding,
+          projectDir: join(ROOT, "lean"),
+          specHash,
+          artifactPath,
+          timeoutMs: 300_000,
+        }).pipe(
+          Effect.mapError((e) =>
+            DogfoodError.make({
+              message: `${moduleName}: ${e.message}`,
+              cause: e,
+            })
+          )
+        );
+        yield* ensure(
+          result.verdict.accepted,
+          `${moduleName}: anti-theater refused ${Arr.join(
+            Arr.map(result.verdict.refusals, (r) => `${r.check} (${r.reason})`),
+            ", "
+          )}`
+        );
+        const attributed = attributeMint({
+          binding,
+          artifactDigest: C.sha256Digest(readFileSync(artifactPath)),
+          kernel,
+          minted: result.minted,
+        });
+        if (Result.isFailure(attributed))
+          return yield* fail(attributed.failure);
+        return {
+          minted: attributed.success,
+          ungated: Arr.filter(result.emitters, (e) => e !== binding.target),
+        };
+      }),
+    { concurrency: 2 }
+  );
+
 const program = Effect.gen(function* () {
   const gitSha = Schema.decodeUnknownOption(C.GitSha)(
     git(["rev-parse", "HEAD"])
@@ -256,6 +314,11 @@ const program = Effect.gen(function* () {
   const seam = yield* seamStage;
   const lean = leanBinaryDigest();
   const receipts = yield* kernelStage(gitSha.value, gitDirty, lean);
+  const mints = yield* mintStage(receipts);
+  yield* ensure(
+    mints.length === MINT_BINDINGS.length && mints.length > 0,
+    "anti-theater mint coverage is incomplete"
+  );
   const theorems = Arr.reduce(receipts, 0, (n, r) => n + r.theoremCount);
   const ledger = W.buildAssuranceLedger({
     status: "assumed",
@@ -285,6 +348,14 @@ const program = Effect.gen(function* () {
       "### Proofseam Self-Check",
       `Commit: \`${gitSha.value.slice(0, 12)}\`${gitDirty ? " (dirty)" : ""} | Mode: \`${seam.mode}\` | Lean: \`${lean === undefined ? "unpinned" : Str.slice(0, 19)(lean)}\` | Kernel: ${String(receipts.length)}/${String(receipts.length + KERNEL_GAPS.size)} modules, ${String(theorems)} theorems, axioms within ${Arr.join(C.STANDARD_KERNEL_AXIOMS, ", ")}`,
       `Seam scan: ${seam.output} Baselined: ${baselined.length === 0 ? "none" : Arr.join(baselined, ", ")}`,
+      `Anti-theater receipts: ${Arr.join(
+        Arr.map(
+          mints,
+          ({ minted: m, ungated }) =>
+            `\`${m.target}\` pinned by \`${m.theorem}\` and live in \`${m.entry} ${String(m.seed)}\` (${String(m.receipt.ratio.mutantsKilled)}/${String(m.receipt.ratio.mutantsTotal)} mutants killed, ${String(ungated.length)} other emitters in the module ungated)`
+        ),
+        "; "
+      )}. The remaining ${String(receipts.length - mints.length)} modules have kernel receipts only.`,
       `Kernel gaps (unverified): ${
         KERNEL_GAPS.size === 0
           ? "none"

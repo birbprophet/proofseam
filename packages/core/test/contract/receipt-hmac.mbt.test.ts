@@ -166,7 +166,7 @@ describe("VerificationReceipt HMAC hardening MBT", () => {
               );
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.strictEqual(verdict.runs, 288);
       }),
     30_000

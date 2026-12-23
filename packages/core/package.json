@@ -32,6 +32,10 @@
       "types": "./dist/verifier/index.d.mts",
       "default": "./dist/verifier/index.mjs"
     },
+    "./verifier/anti-theater-mint": {
+      "types": "./dist/verifier/anti-theater-mint.d.mts",
+      "default": "./dist/verifier/anti-theater-mint.mjs"
+    },
     "./verifier/independent-kernel": {
       "types": "./dist/verifier/independent-kernel.d.mts",
       "default": "./dist/verifier/independent-kernel.mjs"

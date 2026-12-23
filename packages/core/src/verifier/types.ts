@@ -78,6 +78,32 @@ export type ProofZoneViolation = DeclRecord<
   Exclude<ProofZoneDeclKind, "theorem" | "lemma">
 >;
 
+export interface OleanArtifact {
+  readonly moduleName: string;
+  readonly sha256: C.Sha256Digest;
+}
+
+export interface ElaboratedDefInfo {
+  readonly name: string;
+  readonly moduleName: string;
+  readonly kind: "def" | "abbrev" | "instance";
+  readonly isPublic: boolean;
+  readonly isAuxiliary: boolean;
+  readonly isProp: boolean;
+  readonly isType: boolean;
+  readonly isDerived: boolean;
+  readonly calls: ReadonlyArray<string>;
+}
+
+export interface ElaboratedTheoremInfo {
+  readonly name: string;
+  readonly moduleName: string;
+  readonly universality: "universal" | "groundRfl";
+  readonly isAuxiliary?: boolean | undefined;
+  readonly typeRefs: ReadonlyArray<string>;
+  readonly valueRefs: ReadonlyArray<string>;
+}
+
 export interface LeanAuditReport {
   readonly receipt: C.VerificationReceipt;
   readonly metrics: C.AuditSurfaceMetrics;
@@ -85,6 +111,12 @@ export interface LeanAuditReport {
   readonly compiledDefs: ReadonlyArray<C.CompiledDefAuditEntry>;
   readonly vacuity: ReadonlyArray<C.TheoremVacuityOutcome>;
   readonly vacuousTheorems: ReadonlyArray<string>;
+  readonly reusedOleans?: ReadonlyArray<OleanArtifact> | undefined;
+  readonly moduleSourceHash?: C.Sha256Digest | undefined;
+  readonly elaboratedDefs?: ReadonlyArray<ElaboratedDefInfo> | undefined;
+  readonly elaboratedTheorems?:
+    | ReadonlyArray<ElaboratedTheoremInfo>
+    | undefined;
 }
 
 export class VerifierError extends Schema.TaggedError<
@@ -110,7 +142,20 @@ export interface LeanDriverCache {
   readonly dispose: () => void;
 }
 
-export interface Lean4VerifierConfig {
+export interface LeanDependency {
+  readonly root: string;
+  readonly sha256?: C.Sha256Digest | undefined;
+}
+
+export interface LeanDependencyConfig {
+  readonly leanPaths?: ReadonlyArray<string> | undefined;
+  readonly leanDeps?: ReadonlyArray<LeanDependency> | undefined;
+  readonly reuseOleans?: boolean | undefined;
+  readonly oleanDir?: string | undefined;
+  readonly maxTcbLoc?: number | undefined;
+}
+
+export interface Lean4VerifierConfig extends LeanDependencyConfig {
   readonly projectDir: string;
   readonly workspaceDir: string;
   readonly lakeCommand?: string | undefined;
@@ -135,6 +180,7 @@ export interface StatementInspectConfig {
   readonly timeoutMs?: number | undefined;
   readonly memoryMaxMiB?: number | undefined;
   readonly zeroCache?: boolean | undefined;
+  readonly maxTcbLoc?: number | undefined;
   readonly driverCache?: LeanDriverCache | undefined;
 }
 
@@ -199,7 +245,7 @@ export type ProcO = { cwd?: string; env: EnvMap };
 export type StepO = { rw?: boolean; drv?: string };
 export interface RawDef {
   readonly moduleName: string;
-  readonly kind: "def" | "abbrev";
+  readonly kind: "def" | "abbrev" | "instance";
   readonly name: string;
   readonly calls: Args;
   readonly bodyDigest: C.Sha256Digest;
@@ -239,7 +285,7 @@ export const addSet = ({
 export const STD_AX = new Set<string>(C.STANDARD_KERNEL_AXIOMS);
 export const RES_ROOTS = w("Init Lean Std Lake");
 const STD_OK = sp("Std.Data Std.Do Std.WP Std.Tactic.Do Std.Internal.ForIn");
-const AENEAS_ROOTS = sp("Aeneas AeneasMeta");
+export const AENEAS_ROOTS = sp("Aeneas AeneasMeta");
 const STD_BLOCKED = sp("Std.Net Std.Internal");
 export const STD_ALLOWED = [...STD_OK, "Std", ...AENEAS_ROOTS];
 export const under = ({
@@ -251,7 +297,7 @@ export const under = ({
   readonly t: string;
   readonly sep?: string;
 }) => t === r || Str.startsWith(`${r}${sep}`)(t);
-export const stdOk = (m: string) =>
+const stdOk = (m: string) =>
   m === "Std" ||
   Arr.some(STD_OK, (p) => under({ r: p, t: m, sep: "." })) ||
   Arr.some(AENEAS_ROOTS, (p) => under({ r: p, t: m, sep: "." }));
@@ -265,6 +311,10 @@ export const stdTransOk = ({
   stdOk(m) ||
   (under({ r: "Std", t: m, sep: "." }) &&
     (full || !Arr.some(STD_BLOCKED, (p) => under({ r: p, t: m, sep: "." }))));
+export const auditedToolchainImport = (m: string) => {
+  const root = Str.split(".")(m)[0];
+  return root === "Init" || (!AENEAS_ROOTS.includes(root) && stdOk(m));
+};
 export const DRV_STD = `[${Arr.join(
   Arr.map([...STD_OK, ...AENEAS_ROOTS], (p) => `\`${p}`),
   ", "

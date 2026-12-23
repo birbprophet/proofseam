@@ -23,6 +23,7 @@ import * as Kv from "./known-violations.ts";
 import * as M from "./mcp.ts";
 import { runProfile } from "./profile.ts";
 import * as Tui from "./tui.ts";
+import { VERIFY_DEPS_USAGE, verifyDepFlags } from "./verify-deps.ts";
 
 export {
   type AnalyzeBaselineSummary,
@@ -100,6 +101,7 @@ export {
   TierOutcome,
   TIERS,
   VERIFY_USAGE,
+  VerifyAssayReport,
   WATCH_USAGE,
 } from "./cli-shared.ts";
 export {
@@ -150,8 +152,8 @@ Commands:
   trace-diff --ref-* ... --port-* ...        lockstep trace diff (realize trace-diff)
   trace-audit --manifest PATH [RECEIPT...]   trace seam receipt gate
   witness ...                                delegate to proofseam-witness
-  verify MODULE [--project DIR] ...          kernel-check a Lean module
-  gate anti-theater|transcript|quorum|boundary ...  validate a contract/boundary gate
+  verify MODULE [--project DIR] [--base-receipt PATH] ...  kernel-check a Lean module
+  gate anti-theater|transcript|quorum|boundary|immutability|contract-lock ...  validate a contract/boundary gate
   gate stateful-drift [INPUT] [--known-violations FILE]  check persisted states or bounded event traces
   cache key|put|get|verify ...               Merkle content-hash receipt cache
   env [--cwd DIR] [--json]                   inspect pinned Lean/Cargo/kernel toolchain binaries
@@ -178,7 +180,7 @@ const SUB_USAGES = new Map([
   ],
   ["watch", Sh.WATCH_USAGE],
   ["analyze", Sh.ANALYZE_USAGE],
-  ["verify", Sh.VERIFY_USAGE],
+  ["verify", `${Sh.VERIFY_USAGE}\n${VERIFY_DEPS_USAGE}`],
   ["gate", Sh.GATE_USAGE],
   ["cache", CACHE_USAGE],
   ["env", Env.ENV_USAGE],
@@ -223,12 +225,25 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
     readonly cwd: O.Option<string>;
     readonly config: O.Option<string>;
     readonly json: boolean;
+    readonly checkEmitters?: boolean;
+    readonly assay?: ReadonlyArray<string>;
+    readonly assaySamples?: O.Option<string>;
   }) =>
     E.gen(function* () {
+      const assayTargets = yield* Cmd.parseNameList({
+        flag: "--assay",
+        raw: c.assay ?? [],
+      });
+      const samples = yield* Cmd.parseAssaySamples(
+        g(c.assaySamples ?? O.none())
+      );
       const check = yield* Ch.runCheck({
         strict,
+        samples,
         cwd: g(c.cwd) ?? ".",
         config: g(c.config),
+        checkEmitters: c.checkEmitters,
+        assayTargets,
       });
       const output = c.json
         ? yield* Ch.encCheck(check).pipe(
@@ -256,7 +271,17 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
         { target: optA("path"), json: boolF("json") },
         (c) => runProfile(g(c.target), c.json, strict).pipe(E.tap(tap(st)))
       ),
-      Command.make("check", { ...checkFlags, tui: boolF("tui") }, runCheckCmd),
+      Command.make(
+        "check",
+        {
+          ...checkFlags,
+          tui: boolF("tui"),
+          checkEmitters: boolF("check-emitters"),
+          assay: Flag.String("assay").pipe(Flag.atLeast(0)),
+          assaySamples: optS("assay-samples"),
+        },
+        runCheckCmd
+      ),
       Command.make(
         "watch",
         { ...checkFlags, cacheDir: optS("cache-dir") },
@@ -271,8 +296,16 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           cwd: optS("cwd"),
           sandbox: optS("sandbox"),
           specHash: optS("spec-hash"),
+          baseReceipt: optS("base-receipt"),
+          baseStatements: optS("base-statements"),
+          closureDigest: optS("closure-digest"),
+          patchDigest: optS("patch-digest"),
           show: boolF("show"),
           theorem: Flag.String("theorem").pipe(Flag.atLeast(0)),
+          deps: verifyDepFlags,
+          assay: Flag.String("assay").pipe(Flag.atLeast(0)),
+          checkEmitters: boolF("check-emitters"),
+          assaySamples: optS("assay-samples"),
           json: boolF("json"),
         },
         (c) => Cmd.executeVerify(c).pipe(E.tap(tap(st)))
@@ -284,6 +317,16 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           inputArg: optA("input"),
           inputFlag: optS("input"),
           knownViolations: optS("known-violations"),
+          baseReceipt: optS("base-receipt"),
+          headReceipt: optS("head-receipt"),
+          baseStatements: optS("base-statements"),
+          headStatements: optS("head-statements"),
+          closureDigest: optS("closure-digest"),
+          patchDigest: optS("patch-digest"),
+          manifest: optS("manifest"),
+          baseManifest: optS("base-manifest"),
+          observed: optS("observed"),
+          cwd: optS("cwd"),
           json: boolF("json"),
         },
         (c) => Cmd.executeGate(c).pipe(E.tap(tap(st)))

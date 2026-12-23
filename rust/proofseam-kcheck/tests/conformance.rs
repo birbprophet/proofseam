@@ -19,6 +19,13 @@ use proofseam_kcheck_core::subst::{abstract1, instantiate};
 
 #[path = "conformance/rules.rs"]
 mod rules;
+#[path = "support/snapshot.rs"]
+mod snapshot;
+#[path = "support/xorshift.rs"]
+mod xorshift;
+
+use snapshot::Snapshot;
+use xorshift::{Xorshift32, assert_never_stalls};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -456,14 +463,27 @@ impl Kernel {
         Ok(decls)
     }
 
+    fn snapshot(&self) -> Snapshot {
+        Snapshot::take(&self.env, &self.names, &self.levels, &self.exprs)
+    }
+
+    fn assert_unchanged(&self, before: &Snapshot, label: &str) {
+        before.assert_unchanged(&self.env, &self.names, &self.levels, &self.exprs, label);
+    }
+
     fn check(&mut self, block: Vec<Declaration>) -> std::result::Result<(), KernelError> {
-        check_and_insert_inductive(
+        let before = self.snapshot();
+        let verdict = check_and_insert_inductive(
             &mut self.env,
             &mut self.names,
             &mut self.levels,
             &mut self.exprs,
             block,
-        )
+        );
+        if verdict.is_err() {
+            self.assert_unchanged(&before, "inductive block");
+        }
+        verdict
     }
 
     fn add_nat(&mut self) -> Result<()> {
@@ -647,14 +667,15 @@ fn lean_conformance_oracle_sync() -> Result<()> {
     Ok(())
 }
 
-struct Generator(u32);
+struct Generator(Xorshift32);
 
 impl Generator {
+    const fn new(seed: u32) -> Self {
+        Self(Xorshift32::new(seed))
+    }
+
     const fn next(&mut self) -> u32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        self.0
+        self.0.next()
     }
 
     fn param_guarded_level(&mut self, l: &mut LevelArena, depth: u32) -> Result<LevelId> {
@@ -855,13 +876,26 @@ impl Generator {
 }
 
 #[test]
+fn no_seed_stalls_the_conformance_generator() {
+    for base in (0..64).chain([0x614b_4348, u32::MAX]) {
+        for idx in 0..=MAX_SEED_COUNT {
+            let seed = derive_seed(base, idx);
+            let mut generator = Generator::new(seed);
+            assert_never_stalls(&format!("base {base} index {idx}"), || {
+                u64::from(generator.next())
+            });
+        }
+    }
+}
+
+#[test]
 fn seeded_invariants() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     let mut k = Kernel::default();
     k.add_nat()?;
     for seed_idx in 0..seeds {
-        let mut generator = Generator(derive_seed(0x614b_4348, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x614b_4348, seed_idx));
         for _ in 0..160 {
             generator.scaling(&mut k)?;
             generator.division();
@@ -882,7 +916,7 @@ fn big_number_costs_are_exact_or_out_of_steps() -> Result<()> {
     let mut executed_seeds = 0_u32;
     let mut refused = 0_usize;
     for seed_idx in 0..seeds {
-        let mut generator = Generator(derive_seed(0x636f_7374, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x636f_7374, seed_idx));
         let mut size = || {
             let wide = u64::from(generator.next()) << 32 | u64::from(generator.next());
             wide >> (generator.next() & 63)
@@ -931,7 +965,7 @@ fn big_number_steps_follow_the_work_done() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     for seed_idx in 0..seeds {
-        let mut generator = Generator(derive_seed(0x6e61_7473, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x6e61_7473, seed_idx));
         let mut size = || usize::try_from(256_u32.saturating_add(generator.next() & 127));
         let (extra, limbs) = (size()?, size()?);
         let total_limbs = extra.saturating_add(limbs);

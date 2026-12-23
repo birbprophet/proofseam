@@ -1,13 +1,44 @@
-use crate::check::{KernelError, TypeChecker};
 use crate::env::Declaration;
+use crate::error::KernelError;
 use crate::expr::{Expr, ExprId};
+use crate::infer::TypeChecker;
 
 use KernelError::{ArenaExhausted, InvalidExpr};
 
 type Result<T> = core::result::Result<T, KernelError>;
 
-impl TypeChecker<'_> {
-    pub(crate) fn certify_primitive(&mut self, decl: &Declaration) -> Result<Option<&'static str>> {
+pub trait PrimitiveRules {
+    fn certify_primitive(&mut self, decl: &Declaration) -> Result<Option<&'static str>>;
+    fn named_app(&mut self, name: &str, args: &[ExprId]) -> Result<ExprId>;
+    fn equation(&mut self, body: ExprId, x: ExprId, y: ExprId, expected: ExprId) -> Result<bool>;
+    fn nat_eq(&mut self, lhs: ExprId, rhs: ExprId) -> Result<bool>;
+    fn scaling_equations(
+        &mut self,
+        name: &str,
+        value: ExprId,
+        x: ExprId,
+        y: ExprId,
+    ) -> Result<bool>;
+    fn proof_argument(&mut self, function: ExprId) -> Result<ExprId>;
+    fn ble_branches(
+        &mut self,
+        body: ExprId,
+        x: ExprId,
+        y: ExprId,
+        otherwise: ExprId,
+    ) -> Result<(ExprId, ExprId)>;
+    fn division_equations(
+        &mut self,
+        name: &str,
+        body: ExprId,
+        x: ExprId,
+        y: ExprId,
+        zero: ExprId,
+    ) -> Result<bool>;
+}
+
+impl PrimitiveRules for TypeChecker<'_> {
+    fn certify_primitive(&mut self, decl: &Declaration) -> Result<Option<&'static str>> {
         let Declaration::Definition { header, value, .. } = decl else {
             return Ok(None);
         };
@@ -187,7 +218,8 @@ impl TypeChecker<'_> {
             return Err(InvalidExpr);
         };
         let expected = self.named_app("Nat.ble", &[x, y])?;
-        let one = self.levels.succ(self.levels.zero()).ok_or(ArenaExhausted)?;
+        let zero = self.levels.zero();
+        let one = self.levels.succ(zero).ok_or(ArenaExhausted)?;
         let rec = self.mk_const_expr("Bool.rec", &[one])?;
         if head != rec || !self.is_def_eq(*test, expected)? {
             return Err(InvalidExpr);

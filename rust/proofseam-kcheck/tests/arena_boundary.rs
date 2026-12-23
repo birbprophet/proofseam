@@ -12,6 +12,11 @@ use proofseam_kcheck_core::level::{Level, LevelArena, LevelId, NameId, NameTable
 use proofseam_kcheck_core::limits::{Limits, payload_limit};
 use proofseam_kcheck_core::nat::{Nat, NatError};
 
+#[path = "support/xorshift.rs"]
+mod xorshift;
+
+use xorshift::{Xorshift64, assert_never_stalls};
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const BOUNDARY_VECTORS: &str = include_str!("arena-boundary.jsonl");
@@ -907,21 +912,17 @@ fn lean_arena_boundary_oracle_sync() -> Result<()> {
     Ok(())
 }
 
-struct Rng(u64);
+struct Rng(Xorshift64);
 
 impl Rng {
     fn from_seed(seed: u32) -> Self {
-        let s = u64::from(seed).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        Self(if s == 0 { 0xdead_beef_cafe_babe } else { s })
+        Self(Xorshift64::new(
+            u64::from(seed).wrapping_mul(0x9e37_79b9_7f4a_7c15),
+        ))
     }
 
     const fn next_u64(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x.wrapping_shl(13);
-        x ^= x.wrapping_shr(7);
-        x ^= x.wrapping_shl(17);
-        self.0 = x;
-        x
+        self.0.next()
     }
 
     fn below(&mut self, bound: usize) -> usize {
@@ -945,6 +946,14 @@ impl Rng {
             out.push(limb);
         }
         out
+    }
+}
+
+#[test]
+fn no_seed_stalls_the_arena_generator() {
+    for seed in (0..4_096).chain([u32::MAX]) {
+        let mut rng = Rng::from_seed(seed);
+        assert_never_stalls(&format!("seed {seed}"), || rng.next_u64());
     }
 }
 

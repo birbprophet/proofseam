@@ -17,6 +17,12 @@ pub mod policy;
 pub mod subst;
 pub mod whnf;
 
+mod admission;
+mod infer;
 mod limbs;
+mod literal;
 mod primitive;
+mod signature;
+mod spine;
+mod state;
 pub(crate) mod table;

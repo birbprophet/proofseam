@@ -4,11 +4,13 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::check::{KernelError, TypeChecker, isolated};
+use crate::check::{DeclarationRules, isolated};
 use crate::env::{Declaration, DeclarationHeader, Environment, InductiveFlags, RecursorRule};
-use crate::expr::{BinderInfo, Expr, ExprArena, ExprId};
-use crate::level::{LevelArena, LevelId, NameId, NameTable};
-use crate::subst::{abstract_fvars, instantiate_level_params, instantiate1};
+use crate::error::KernelError;
+use crate::expr::{Expr, ExprArena, ExprId};
+use crate::infer::TypeChecker;
+use crate::level::{LevelArena, LevelId, NameTable};
+use crate::subst::{instantiate_level_params, instantiate1};
 
 use KernelError::{ArenaExhausted, InvalidExpr, InvalidInductive};
 
@@ -264,25 +266,17 @@ impl<'a> Block<'a> {
     }
 }
 
-impl TypeChecker<'_> {
-    fn universe_params(&mut self, names: &[String]) -> Result<Vec<LevelId>> {
-        names
-            .iter()
-            .map(|s| {
-                let id = self.names.intern(s).ok_or(ArenaExhausted)?;
-                self.levels.param(id).ok_or(ArenaExhausted)
-            })
-            .collect()
-    }
+trait FamilyRules {
+    fn binder_local(&mut self, domain: ExprId) -> Result<ExprId>;
+    fn telescope(&mut self, ty: ExprId, arity: u32) -> Result<(Vec<ExprId>, ExprId)>;
+    fn mentions_family(&mut self, root: ExprId) -> Result<bool>;
+    fn check_free(&mut self, term: ExprId) -> Result<()>;
+    fn split_family_app(&mut self, term: ExprId, arity: usize) -> Result<(ExprId, Vec<ExprId>)>;
+    fn check_recursor(&mut self, actual: &Declaration, expected: Declaration) -> Result<()>;
+    fn exact(&mut self, actual: ExprId, expected: ExprId, reason: &'static str) -> Result<()>;
+}
 
-    pub(crate) fn local(&mut self, ty: ExprId) -> Result<ExprId> {
-        let id = self
-            .lctx
-            .push_cdecl(NameId(0), ty, BinderInfo::Default)
-            .ok_or(ArenaExhausted)?;
-        self.exprs.fvar(id).ok_or(ArenaExhausted)
-    }
-
+impl FamilyRules for TypeChecker<'_> {
     fn binder_local(&mut self, mut domain: ExprId) -> Result<ExprId> {
         loop {
             let (head, args) = self.unwind_app(domain)?;
@@ -315,28 +309,6 @@ impl TypeChecker<'_> {
             ty = instantiate1(self.exprs, body, var)?;
         }
         Ok((vars, self.whnf(ty)?))
-    }
-
-    pub(crate) fn bind(&mut self, vars: &[ExprId], body: ExprId, lambda: bool) -> Result<ExprId> {
-        let mut fvars = Vec::with_capacity(vars.len());
-        for &v in vars {
-            let Some(Expr::FVar(f)) = self.exprs.get(v) else {
-                return Err(InvalidExpr);
-            };
-            fvars.push(f);
-        }
-        let mut body = abstract_fvars(self.exprs, body, &fvars)?;
-        while let Some(f) = fvars.pop() {
-            let ty = self.lctx.get(f).ok_or(InvalidExpr)?.ty();
-            let ty = abstract_fvars(self.exprs, ty, &fvars)?;
-            body = if lambda {
-                self.exprs.lam(NameId(0), ty, body, BinderInfo::Default)
-            } else {
-                self.exprs.forall(NameId(0), ty, body, BinderInfo::Default)
-            }
-            .ok_or(ArenaExhausted)?;
-        }
-        Ok(body)
     }
 
     fn mentions_family(&mut self, root: ExprId) -> Result<bool> {
@@ -399,6 +371,87 @@ impl TypeChecker<'_> {
             self.check_free(idx)?;
         }
         Ok((self.rebuild_app(head, params)?, indices.to_vec()))
+    }
+
+    fn check_recursor(&mut self, actual: &Declaration, mut expected: Declaration) -> Result<()> {
+        let (
+            Declaration::Recursor { header, rules, .. },
+            Declaration::Recursor {
+                header: wanted,
+                rules: cases,
+                ..
+            },
+        ) = (actual, &mut expected)
+        else {
+            return Err(InvalidExpr);
+        };
+        self.exact(header.ty, wanted.ty, "recursor signature mismatch")?;
+        wanted.ty = header.ty;
+        for (rule, case) in rules.iter().zip(cases) {
+            require(
+                rule.ctor == case.ctor && rule.nfields == case.nfields,
+                "rule constructor or arity mismatch",
+            )?;
+            self.exact(rule.rhs, case.rhs, "recursor rule mismatch")?;
+            case.rhs = rule.rhs;
+        }
+        require(*actual == expected, "recursor metadata mismatch")
+    }
+
+    fn exact(&mut self, actual: ExprId, expected: ExprId, reason: &'static str) -> Result<()> {
+        let mut todo = vec![(actual, expected)];
+        let mut seen = BTreeSet::new();
+        while let Some((a, b)) = todo.pop() {
+            if a == b || !seen.insert((a, b)) {
+                continue;
+            }
+            self.tick()?;
+            let left = self.exprs.get(self.strip_mdata(a)?).ok_or(InvalidExpr)?;
+            let right = self.exprs.get(self.strip_mdata(b)?).ok_or(InvalidExpr)?;
+            match (left, right) {
+                (Expr::Lam { ty, body, .. }, Expr::Lam { ty: t, body: v, .. })
+                | (Expr::Forall { ty, body, .. }, Expr::Forall { ty: t, body: v, .. }) => {
+                    todo.extend([(ty, t), (body, v)]);
+                }
+                (
+                    Expr::App {
+                        fn_expr: f,
+                        arg_expr: x,
+                    },
+                    Expr::App {
+                        fn_expr: g,
+                        arg_expr: y,
+                    },
+                ) => todo.extend([(f, g), (x, y)]),
+                (Expr::Const { name: n, levels: u }, Expr::Const { name: m, levels: v }) => {
+                    require(n == m && self.is_def_eq_levels(u, v)?, reason)?;
+                }
+                (Expr::Sort(u), Expr::Sort(v)) => require(self.levels.is_equiv(u, v), reason)?,
+                (
+                    Expr::Proj {
+                        type_name: n,
+                        idx: i,
+                        struct_expr: lhs,
+                    },
+                    Expr::Proj {
+                        type_name: m,
+                        idx: j,
+                        struct_expr: rhs,
+                    },
+                ) if n == m && i == j => todo.push((lhs, rhs)),
+                (
+                    Expr::Let { ty, val, body, .. },
+                    Expr::Let {
+                        ty: t,
+                        val: w,
+                        body: v,
+                        ..
+                    },
+                ) => todo.extend([(ty, t), (val, w), (body, v)]),
+                _ => require(left == right, reason)?,
+            }
+        }
+        Ok(())
     }
 }
 
@@ -707,7 +760,8 @@ impl Family {
             if !matches!(member.name.as_str(), "Nat" | "Bool") {
                 continue;
             }
-            let one = tc.levels.succ(tc.levels.zero()).ok_or(ArenaExhausted)?;
+            let zero = tc.levels.zero();
+            let one = tc.levels.succ(zero).ok_or(ArenaExhausted)?;
             require(
                 self.members.len() == 1
                     && self.params.is_empty()
@@ -858,7 +912,8 @@ impl Family {
             .iter()
             .map(|s| tc.names.intern(s).ok_or(ArenaExhausted))
             .collect::<Result<Vec<_>>>()?;
-        let mut ty = instantiate_level_params(tc.levels, tc.exprs, header.ty, &ids, &us)?;
+        let state = &mut **tc;
+        let mut ty = instantiate_level_params(state.levels, state.exprs, header.ty, &ids, &us)?;
         for param in params {
             let pi = tc.whnf(ty)?;
             let Some(Expr::Forall { ty: dom, body, .. }) = tc.exprs.get(pi) else {
@@ -1202,88 +1257,5 @@ impl Recursors {
             nfields: count(case.fields.len())?,
             rhs,
         })
-    }
-}
-
-impl TypeChecker<'_> {
-    fn check_recursor(&mut self, actual: &Declaration, mut expected: Declaration) -> Result<()> {
-        let (
-            Declaration::Recursor { header, rules, .. },
-            Declaration::Recursor {
-                header: wanted,
-                rules: cases,
-                ..
-            },
-        ) = (actual, &mut expected)
-        else {
-            return Err(InvalidExpr);
-        };
-        self.exact(header.ty, wanted.ty, "recursor signature mismatch")?;
-        wanted.ty = header.ty;
-        for (rule, case) in rules.iter().zip(cases) {
-            require(
-                rule.ctor == case.ctor && rule.nfields == case.nfields,
-                "rule constructor or arity mismatch",
-            )?;
-            self.exact(rule.rhs, case.rhs, "recursor rule mismatch")?;
-            case.rhs = rule.rhs;
-        }
-        require(*actual == expected, "recursor metadata mismatch")
-    }
-
-    fn exact(&mut self, actual: ExprId, expected: ExprId, reason: &'static str) -> Result<()> {
-        let mut todo = vec![(actual, expected)];
-        let mut seen = BTreeSet::new();
-        while let Some((a, b)) = todo.pop() {
-            if a == b || !seen.insert((a, b)) {
-                continue;
-            }
-            self.tick()?;
-            let left = self.exprs.get(self.strip_mdata(a)?).ok_or(InvalidExpr)?;
-            let right = self.exprs.get(self.strip_mdata(b)?).ok_or(InvalidExpr)?;
-            match (left, right) {
-                (Expr::Lam { ty, body, .. }, Expr::Lam { ty: t, body: v, .. })
-                | (Expr::Forall { ty, body, .. }, Expr::Forall { ty: t, body: v, .. }) => {
-                    todo.extend([(ty, t), (body, v)]);
-                }
-                (
-                    Expr::App {
-                        fn_expr: f,
-                        arg_expr: x,
-                    },
-                    Expr::App {
-                        fn_expr: g,
-                        arg_expr: y,
-                    },
-                ) => todo.extend([(f, g), (x, y)]),
-                (Expr::Const { name: n, levels: u }, Expr::Const { name: m, levels: v }) => {
-                    require(n == m && self.is_def_eq_levels(u, v)?, reason)?;
-                }
-                (Expr::Sort(u), Expr::Sort(v)) => require(self.levels.is_equiv(u, v), reason)?,
-                (
-                    Expr::Proj {
-                        type_name: n,
-                        idx: i,
-                        struct_expr: lhs,
-                    },
-                    Expr::Proj {
-                        type_name: m,
-                        idx: j,
-                        struct_expr: rhs,
-                    },
-                ) if n == m && i == j => todo.push((lhs, rhs)),
-                (
-                    Expr::Let { ty, val, body, .. },
-                    Expr::Let {
-                        ty: t,
-                        val: w,
-                        body: v,
-                        ..
-                    },
-                ) => todo.extend([(ty, t), (val, w), (body, v)]),
-                _ => require(left == right, reason)?,
-            }
-        }
-        Ok(())
     }
 }

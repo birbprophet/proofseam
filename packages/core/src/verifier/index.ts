@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
 import * as P from "node:path";
 
+import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -35,12 +36,24 @@ import {
   prepareLeanEnv,
   scanClosure,
 } from "./lean-audit.ts";
-import { DRV_SRC } from "./lean-driver.ts";
+import {
+  bindSpecHash,
+  checkRootPins,
+  collectOleans,
+  type DepPolicy,
+  oleanImportInspector,
+  parseOleanImports,
+  recheckStagedOleans,
+  resolveDepPolicy,
+  resolveSearchDirs,
+} from "./olean-deps.ts";
 import {
   buildSandboxInvocation,
+  compileCachedLeanBin,
   DRIVER_CACHES,
   execP,
   execRaw,
+  getProcessBinCache,
   makeGetDrv,
   mkSbEnv,
   pickEnv,
@@ -56,6 +69,7 @@ import {
   DEFAULT_MEMORY_MAX_MIB,
   type EnvMap,
   errStr,
+  fail,
   type Fs,
   KERNEL_PIN,
   LEAN_THREADS,
@@ -64,6 +78,7 @@ import {
   type LeanAuditReport,
   type LeanAuditStage,
   mkErr,
+  type OleanArtifact,
   type Pair,
   SB_TAG,
   type Spawner,
@@ -101,6 +116,21 @@ export {
   StatementSandboxTag,
 } from "./statement-inspect.ts";
 export type { ParseStatementInspectorInput } from "./statement-inspect.ts";
+export {
+  compareReceiptJsonPair,
+  compareStatementImmutability,
+  computeReceiptSetDigest,
+  computeStatementsClosureDigest,
+  evaluateStatementImmutabilityJson,
+  ImmutabilityStatementsInput,
+  STATEMENT_IMMUTABILITY_SCHEMA_VERSION,
+  StatementImmutabilityActualDigests,
+  StatementImmutabilityFinding,
+  StatementImmutabilityInput,
+  StatementImmutabilityPin,
+  StatementImmutabilityVerdict,
+  StatementImmutabilityViolationCode,
+} from "./statement-immutability.ts";
 export {
   buildVerdictAxiomsFromAuditReports,
   buildVerdictAxiomsLedger,
@@ -181,14 +211,30 @@ export {
   VerifierError,
   VerifyRequest,
 } from "./types.ts";
+export {
+  AssayReport,
+  assayGatePassed,
+  ModuleAssayReport,
+  parseAssayOutput,
+  resolveAssayTargets,
+  runModuleDefinitionHoleGate,
+  selectModuleEmitterTargets,
+  VacuityVerdict,
+} from "./assay-gate.ts";
+export type { ModuleDefinitionHoleGateInput } from "./assay-gate.ts";
 export type {
   ActiveSandbox,
+  ElaboratedDefInfo,
+  ElaboratedTheoremInfo,
   KernelPin,
   Lean4VerifierConfig,
   LeanAuditReport,
   LeanAuditStage,
+  LeanDependency,
+  LeanDependencyConfig,
   LeanDriverCache,
   ModuleDeclaration,
+  OleanArtifact,
   ProofZoneViolation,
   SandboxSpec,
   StatementInspectConfig,
@@ -207,6 +253,7 @@ type RunCtx = readonly [
   SbRes,
   GetDrv,
   MemRes,
+  Result.Result<DepPolicy, VerifierError>,
 ];
 
 const makeLeanAudit = (
@@ -219,7 +266,8 @@ const makeLeanAudit = (
 ) =>
   Effect.fn("VerifierBackend.auditModule")(function* (req: VerifyRequest) {
     const mod = req.moduleName;
-    const [spawner, fs, projDir, env, eh, getSb, getDrv, getMem] = ctx;
+    const [spawner, fs, projDir, env, eh, getSb, getDrv, getMem, getPolicy] =
+      ctx;
     const sync = <A>(f: () => A) => Effect.try({ try: f, catch: toErr(mod) });
     return yield* Effect.gen(function* () {
       const ms = cfg.timeoutMs ?? 60_000;
@@ -236,7 +284,14 @@ const makeLeanAudit = (
           msg: "Invalid memoryMaxMiB",
           code: "invalid-input",
         });
-      const sc = yield* sync(() => scanClosure({ c: cfg, dir: projDir, req }));
+      const policy = yield* Effect.fromResult(getPolicy);
+      const searchDirs = yield* sync(() =>
+        resolveSearchDirs(policy.searchDirs)
+      );
+      const local = yield* sync(() =>
+        scanClosure({ c: cfg, dir: projDir, req, policy })
+      );
+      const external = local.externals.length > 0;
       const rawPin: unknown = req.specHash;
       if (rawPin !== "unpinned") {
         if (typeof rawPin !== "string" || !Schema.is(C.Sha256Digest)(rawPin))
@@ -245,14 +300,20 @@ const makeLeanAudit = (
             msg: `Invalid specHash pin: ${String(rawPin)}`,
             code: "invalid-input",
           });
-        if (rawPin !== sc.specHash)
+        if (!external && rawPin !== local.specHash)
           return yield* mkErr({
             m: mod,
-            msg: `spec hash ${sc.specHash} != pinned ${rawPin}`,
+            msg: `spec hash ${local.specHash} != pinned ${rawPin}`,
             code: "invalid-input",
           });
       }
       const s0 = yield* getSb;
+      if (external && !s0[0])
+        return yield* mkErr({
+          m: mod,
+          msg: "OS sandbox unavailable for external olean reuse",
+          code: "sandbox-unavailable",
+        });
       const g0 = yield* getMem;
       const mg: MemGuard = { ...g0, maxMiB: mm };
       const [lean, checker] = yield* sync(() =>
@@ -265,7 +326,7 @@ const makeLeanAudit = (
         const mk = fs.makeDirectory(P.dirname(d), { recursive: true });
         return Effect.andThen(mk, fs.writeFileString(d, t));
       };
-      yield* Effect.forEach(sc.files, put, { concurrency: 1 });
+      yield* Effect.forEach(local.files, put, { concurrency: 1 });
       const e1 = prepareLeanEnv({ lean, env, eh });
       const [rD, dBin] = yield* getDrv({
         s: spawner,
@@ -275,7 +336,10 @@ const makeLeanAudit = (
         sandbox: s0,
       });
       const [rS, rT] = [realpathSync(stg), realpathSync(tmpDir)];
-      const sEnv = mkSbEnv({ e: e1, s: rS, t: rT });
+      const depRaw = yield* fs.makeTempDirectoryScoped({ prefix: "ps-dep-" });
+      const depDir = realpathSync(depRaw);
+      const extraLeanPaths = external ? [depDir] : [];
+      const sEnv = mkSbEnv({ e: e1, s: rS, t: rT, extraLeanPaths });
       const run = (lbl: string, command: string, args: Args, o?: StepO) => {
         const inv = s0[0]
           ? buildSandboxInvocation({
@@ -285,6 +349,7 @@ const makeLeanAudit = (
               tmpDir: rT,
               writableStage: o?.rw,
               driverDir: o?.drv,
+              extraLeanPaths,
               elanHome: eh,
               env: sEnv,
               command,
@@ -303,9 +368,72 @@ const makeLeanAudit = (
           Effect.mapError(wrapErr({ mod, lbl, ms }))
         );
       };
-      const runD = (lbl: string, k: string, n: string, rw = false) => {
+      const rnd = () => randomBytes(8).toString("hex");
+      const collect = Effect.gen(function* () {
+        const [iDir, iBin] = yield* compileCachedLeanBin({
+          cache: getProcessBinCache(),
+          sandboxBin: s0[1] ?? "",
+          s: spawner,
+          fs,
+          lean,
+          env: e1,
+          name: "imports",
+          src: yield* sync(oleanImportInspector),
+          timeoutMs: ms,
+          opts: { guard: mg },
+        });
+        const pre = iBin
+          ? []
+          : [...leanJ, "--run", P.join(iDir, "imports.lean")];
+        return yield* collectOleans({
+          put: (rel, bytes) => {
+            const dest = P.join(depDir, rel);
+            const mk = fs.makeDirectory(P.dirname(dest), { recursive: true });
+            const opts = { flag: "wx", mode: 0o444 } as const;
+            return Effect.andThen(mk, fs.writeFile(dest, bytes, opts));
+          },
+          dirs: searchDirs,
+          projectDir: realpathSync(projDir),
+          roots: policy.roots,
+          seeds: local.externals,
+          inspect: (modules) => {
+            const nonce = rnd();
+            const args = [...pre, nonce, depDir, ...modules];
+            return Effect.flatMap(
+              run("audit", iBin || lean, args, { drv: iDir }),
+              ({ out }) =>
+                sync(() => parseOleanImports({ out, nonce, modules }))
+            );
+          },
+        });
+      });
+      const oleans: ReadonlyArray<OleanArtifact> = external
+        ? yield* collect
+        : [];
+      const sc = external
+        ? {
+            ...local,
+            closure: [
+              ...Arr.map(oleans, (o) => o.moduleName),
+              ...local.closure,
+            ],
+            specHash: bindSpecHash({ digests: local.digests, oleans }),
+          }
+        : local;
+      yield* sync(() => {
+        checkRootPins({ roots: policy.roots, oleans });
+        if (rawPin !== "unpinned" && rawPin !== sc.specHash)
+          fail({ msg: `spec hash ${sc.specHash} != pinned ${rawPin}` });
+      });
+      const runD = (
+        lbl: string,
+        k: string,
+        n: string,
+        mods: Args,
+        rw = false
+      ) => {
         const pre = dBin ? [] : [...leanJ, "--run", P.join(rD, "d.lean")];
-        const a = [...pre, k, n, ...sc.closure];
+        const a = [...pre, k, n, ...mods];
         const p = run(lbl, dBin || lean, a, { rw, drv: rD });
         return Effect.flatMap(p, ({ out, err }) =>
           Str.trim(err)
@@ -313,18 +441,26 @@ const makeLeanAudit = (
             : Effect.succeed(out)
         );
       };
-      const rnd = () => randomBytes(8).toString("hex");
       const [dn, n] = [rnd(), rnd()];
-      const dOut = yield* runD("lean build", "build", dn, true);
-      const nMods = sc.closure.length;
+      const dOut = yield* runD("lean build", "build", dn, local.closure, true);
+      const nMods = local.closure.length;
       const buildInfo = yield* sync(() =>
-        parseBuildOutput({ out: dOut, nonce: dn, expectedMods: nMods })
+        parseBuildOutput({
+          out: dOut,
+          nonce: dn,
+          expectedMods: nMods,
+          budgetLoc: policy.budgetLoc,
+        })
       );
       const lc = (m: string) => run("leanchecker", checker, [m]);
       const chk = Effect.forEach(sc.closure, lc, { concurrency: 2 });
-      const [, rOut] = yield* Effect.all([chk, runD("audit", "audit", n)], {
-        concurrency: 2,
-      });
+      const [, rOut] = yield* Effect.all(
+        [chk, runD("audit", "audit", n, sc.closure)],
+        {
+          concurrency: 2,
+        }
+      );
+      yield* sync(() => recheckStagedOleans({ stageDir: depDir, oleans }));
       const tag = s0[0] ? SB_TAG[s0[2]] : "none";
       const tags = [rOut, n, tag, mg.kind] as const;
       const report = yield* sync(() =>
@@ -335,6 +471,8 @@ const makeLeanAudit = (
           cfg,
           strictInternal,
           tags,
+          budgetLoc: policy.budgetLoc,
+          oleans,
         })
       );
       if (onStage === undefined) return report;
@@ -374,10 +512,14 @@ const makeLeanAuditContext = (c: Lean4VerifierConfig) =>
       c.driverCache !== undefined
         ? DRIVER_CACHES.get(c.driverCache)
         : undefined;
+    const policy = Result.try({
+      try: () => resolveDepPolicy(c),
+      catch: toErr(""),
+    });
     const getDrv = makeGetDrv({
       sem: drvSem,
       scope: drvScope,
-      drvSrc: DRV_SRC,
+      drvSrc: Result.isSuccess(policy) ? policy.success.drvSrc : "",
       shared: sharedDrv,
     });
     const host = nodeProbeHost(process.env);
@@ -386,7 +528,7 @@ const makeLeanAuditContext = (c: Lean4VerifierConfig) =>
       probeMemGuard({ run: spawnOk(s), host, maxMiB })
     );
     const pd = P.resolve(c.projectDir);
-    const ctx: RunCtx = [s, fs, pd, env, eh, sb, getDrv, mem];
+    const ctx: RunCtx = [s, fs, pd, env, eh, sb, getDrv, mem, policy];
     return ctx;
   });
 
@@ -398,6 +540,111 @@ const makeLeanAuditRunner = (
     stage: LeanAuditStage
   ) => Effect.Effect<LeanAuditReport, VerifierError>
 ) => makeLeanAudit(c, ctx, strictInternal, onStage);
+
+export const runStrictLeanAudit = Effect.fn("runStrictLeanAudit")(function* ({
+  config,
+  request,
+}: {
+  readonly config: Lean4VerifierConfig;
+  readonly request: VerifyRequest;
+}): Effect.fn.Return<
+  LeanAuditReport,
+  VerifierError,
+  CPS.ChildProcessSpawner | Fs
+> {
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const ctx = yield* makeLeanAuditContext(config);
+      return yield* makeLeanAudit(config, ctx, true)(request);
+    })
+  );
+});
+
+const hashStagedOleans = (stage: LeanAuditStage) =>
+  Effect.gen(function* () {
+    const fs = yield* FS.FileSystem;
+    return yield* Effect.forEach(
+      stage.closure,
+      (moduleName) =>
+        Effect.map(
+          fs.readFile(
+            P.join(
+              stage.stageDir,
+              `${Str.replaceAll(".", P.sep)(moduleName)}.olean`
+            )
+          ),
+          (bytes) => ({ moduleName, sha256: C.sha256Digest(bytes) })
+        ),
+      { concurrency: 4 }
+    );
+  });
+
+export interface KernelReplayRecord {
+  readonly checkerDigest: C.Sha256Digest;
+  readonly modules: ReadonlyArray<OleanArtifact>;
+  readonly rehashed: ReadonlyArray<OleanArtifact>;
+}
+
+export const runReplayedLeanAudit = Effect.fn("runReplayedLeanAudit")(
+  function* ({
+    config,
+    request,
+  }: {
+    readonly config: Lean4VerifierConfig;
+    readonly request: VerifyRequest;
+  }): Effect.fn.Return<
+    {
+      readonly audit: LeanAuditReport;
+      readonly replay: KernelReplayRecord;
+    },
+    VerifierError,
+    CPS.ChildProcessSpawner | Fs
+  > {
+    const mod = request.moduleName;
+    const refuse = (msg: string) =>
+      mkErr({ m: mod, msg, code: "process-failed" });
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const ctx = yield* makeLeanAuditContext(config);
+        const [, fs, , env, eh] = ctx;
+        const recorded = yield* Ref.make<KernelReplayRecord | undefined>(
+          undefined
+        );
+        const audit = yield* makeLeanAudit(config, ctx, true, (stage) =>
+          Effect.gen(function* () {
+            const [, checker] = yield* Effect.try({
+              try: () => resolveBins({ c: config, eh, ep: env.PATH }),
+              catch: toErr(mod),
+            });
+            const identity = yield* Effect.fromResult(
+              resolveExecutableIdentity({ command: checker })
+            );
+            const before = yield* hashStagedOleans(stage);
+            yield* Effect.forEach(
+              stage.closure,
+              (m) => stage.run("kernel replay", checker, [m]),
+              { concurrency: 2 }
+            );
+            const after = yield* hashStagedOleans(stage);
+            yield* Ref.set(recorded, {
+              checkerDigest: identity.sha256,
+              modules: before,
+              rehashed: after,
+            });
+            return stage.report;
+          }).pipe(
+            Effect.provideService(FS.FileSystem, fs),
+            Effect.mapError(toErr(mod))
+          )
+        )(request);
+        const replay = yield* Ref.get(recorded);
+        if (replay === undefined)
+          return yield* refuse("Kernel replay did not run");
+        return { audit, replay };
+      })
+    );
+  }
+);
 
 export const makeLean4VerifierLayer = (
   c: Lean4VerifierConfig

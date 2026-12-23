@@ -8,6 +8,7 @@ import proofseam.kcheck.arena
 import proofseam.kcheck.conformance
 import proofseam.kcheck.defeq
 import proofseam.kcheck.inductive
+import proofseam.kcheck.jsoncodec
 import proofseam.kcheck.level
 import proofseam.kcheck.policy
 import proofseam.kcheck.session

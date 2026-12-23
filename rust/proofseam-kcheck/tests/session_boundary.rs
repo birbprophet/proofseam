@@ -18,6 +18,11 @@ use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 use proofseam_kcheck_core::subst::LocalContext;
 
+#[path = "support/snapshot.rs"]
+mod snapshot;
+
+use snapshot::Snapshot;
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const GOLDEN_VECTORS: &str = include_str!("session-boundary.jsonl");
@@ -204,25 +209,36 @@ impl State {
             &AxiomPolicy::standard(),
             Limits::DEFAULT,
         )?;
-        let result = check_and_insert_decl(
+        let before = self.snapshot();
+        let label = String::from(decl.name());
+        let verdict = check_and_insert_decl(
             &mut self.env,
             &mut self.names,
             &mut self.levels,
             &mut self.exprs,
             decl.clone(),
         );
-        if !is_limit(&result) {
+        if !is_limit(&verdict) {
             assert_eq!(
-                result.is_ok(),
+                verdict.is_ok(),
                 mirrored.is_ok(),
-                "{}: {result:?} against {mirrored:?}",
-                decl.name()
+                "{label}: {verdict:?} against {mirrored:?}"
             );
         }
-        if result.is_ok() {
+        if verdict.is_ok() {
             self.accepted.push(decl);
+        } else {
+            self.assert_unchanged(&before, &label);
         }
-        result
+        verdict
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot::take(&self.env, &self.names, &self.levels, &self.exprs)
+    }
+
+    fn assert_unchanged(&self, before: &Snapshot, label: &str) {
+        before.assert_unchanged(&self.env, &self.names, &self.levels, &self.exprs, label);
     }
 
     fn decl_names(&self) -> BTreeSet<String> {
@@ -1520,7 +1536,11 @@ fn commit_pending_insert<'a>(
     limits: Limits,
 ) -> Result<bool> {
     let decl_name = String::from(decl.name());
+    let before = persistent.snapshot();
     let persist_ok = !persistent.levels.exhausted() && persistent.env.insert(decl).is_ok();
+    if !persist_ok {
+        persistent.assert_unchanged(&before, &decl_name);
+    }
     let mut fresh = build_fresh_state(accepted_recipes, limits)?;
     let fresh_decl = build_decl(&mut fresh, recipe)?;
     let fresh_res = fresh.check_insert(fresh_decl);
@@ -1641,7 +1661,10 @@ impl<'a> SessionRun<'a> {
                         .and_then(Option::take)
                         .ok_or("missing prebuilt declaration")?;
                     let decl_name = String::from(decl.name());
-                    match tc.check_decl(&decl) {
+                    let before = format!("{env_ref:?}");
+                    let verdict = tc.check_decl(&decl);
+                    assert_eq!(format!("{env_ref:?}"), before, "checking {decl_name}");
+                    match verdict {
                         Ok(()) => {
                             if self.limits == Limits::DEFAULT {
                                 probe_persistent_caches(
@@ -1711,7 +1734,10 @@ fn run_stream_differential(events: &[StreamEvent], limits: Limits) -> Result<Str
     };
 
     loop {
-        match run.run_epoch(&mut persistent)? {
+        let before = persistent.snapshot();
+        let stop = run.run_epoch(&mut persistent)?;
+        persistent.assert_unchanged(&before, &format!("epoch before step {}", run.cursor));
+        match stop {
             EpochStop::Done => break,
             EpochStop::ResetBudget => {}
             EpochStop::Insert(step_idx, recipe, decl) => {

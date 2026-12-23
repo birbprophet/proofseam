@@ -247,7 +247,11 @@ it.effect(
             }
           }),
       });
-      assert.strictEqual(placementVerdict._tag, "Passed");
+      assert.strictEqual(
+        placementVerdict._tag,
+        "Passed",
+        JSON.stringify(placementVerdict)
+      );
 
       const mutationVerdict = yield* exhaustive({
         axes: {
@@ -282,7 +286,11 @@ it.effect(
             );
           }),
       });
-      assert.strictEqual(mutationVerdict._tag, "Passed");
+      assert.strictEqual(
+        mutationVerdict._tag,
+        "Passed",
+        JSON.stringify(mutationVerdict)
+      );
     })
 );
 

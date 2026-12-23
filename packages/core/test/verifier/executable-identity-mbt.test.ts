@@ -135,7 +135,7 @@ it.effect(
             });
           }),
       });
-      assert.strictEqual(verdict._tag, "Passed");
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     })
 );
 
