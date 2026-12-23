@@ -11,6 +11,7 @@ use crate::nat::Nat;
 
 const SCRATCH: u32 = 1 << 31;
 const FAR: u32 = 1 << 31;
+const UNSET: u32 = u32::MAX;
 const APP: u64 = 4;
 const SIZE_BITS: u32 = 8;
 const SIZE_MAX: u32 = (1 << SIZE_BITS) - 1;
@@ -140,6 +141,7 @@ pub struct Terms {
     known_scratch: Interner,
     lists: Vec<Vec<LevelId>>,
     known_lists: Interner,
+    list_params: Vec<u32>,
     sets: Vec<Vec<NameId>>,
     known_sets: Interner,
     unions: Memo,
@@ -208,6 +210,7 @@ impl Terms {
             known_scratch: Interner::new(),
             lists: vec![Vec::new()],
             known_lists,
+            list_params: vec![0],
             sets: vec![Vec::new()],
             known_sets,
             unions: Memo::new(1 << 16, caches),
@@ -422,18 +425,29 @@ impl Terms {
         self.param_set(set)
     }
 
+    fn params_of(&mut self, arena: &LevelArena, list: u32) -> Result<u32, Code> {
+        if let Some(&known) = self.list_params.get(index(list))
+            && known != UNSET
+        {
+            return Ok(known);
+        }
+        let mut params = 0;
+        for at in 0..self.levels(list).len() {
+            let level = *self.levels(list).get(at).ok_or(Fail::Invalid)?;
+            let next = self.level_params(arena, level)?;
+            params = self.union(params, next)?;
+        }
+        if self.list_params.len() <= index(list) {
+            self.list_params.resize(self.lists.len(), UNSET);
+        }
+        *self.list_params.get_mut(index(list)).ok_or(Fail::Invalid)? = params;
+        Ok(params)
+    }
+
     pub(super) fn describe(&mut self, arena: &LevelArena, node: Node) -> Result<Term, Code> {
         let params = match node {
             Node::Sort(level) => self.level_params(arena, level)?,
-            Node::Const { levels, .. } => {
-                let mut params = 0;
-                for at in 0..self.levels(levels).len() {
-                    let level = *self.levels(levels).get(at).ok_or(Fail::Invalid)?;
-                    let next = self.level_params(arena, level)?;
-                    params = self.union(params, next)?;
-                }
-                params
-            }
+            Node::Const { levels, .. } => self.params_of(arena, levels)?,
             _ => return self.shape(node),
         };
         Ok(Term {

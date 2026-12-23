@@ -1183,11 +1183,27 @@ fn extend_name<'a>(prefix: &str, part: &'a str) -> Option<Cow<'a, str>> {
 }
 
 fn number_name(prefix: &str, part: u64) -> Cow<'static, str> {
-    Cow::Owned(if prefix.is_empty() {
-        part.to_string()
-    } else {
-        format!("{prefix}.{part}")
-    })
+    let mut digits = [b'0'; 20];
+    let (mut rest, mut from) = (part, digits.len());
+    for (at, digit) in digits.iter_mut().enumerate().rev() {
+        let (next, last) = (rest.div_euclid(10), rest.rem_euclid(10));
+        *digit = b'0'.wrapping_add(u8::try_from(last).unwrap_or(0));
+        (rest, from) = (next, at);
+        if rest == 0 {
+            break;
+        }
+    }
+    let text = digits
+        .get(from..)
+        .and_then(|digits| std::str::from_utf8(digits).ok())
+        .unwrap_or_default();
+    let mut full = String::with_capacity(prefix.len().saturating_add(21));
+    if !prefix.is_empty() {
+        full.push_str(prefix);
+        full.push('.');
+    }
+    full.push_str(text);
+    Cow::Owned(full)
 }
 
 fn missing_store(line_no: usize) -> CheckError {
