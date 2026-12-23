@@ -315,9 +315,7 @@ jobs:
           test -f "$TOOLCHAINS_DIR/ok"
       - name: Dogfood
         if: matrix.shard.dogfood == true
-        env:
-          DOGFOOD_SHARD: ${{ matrix.shard.dogfood_shard }}
-        run: vp run dogfood --shard "$DOGFOOD_SHARD"
+        run: vp run dogfood
       - name: Prebuild Assay when the Lean cache misses
         if: matrix.shard.core_mbt == true || matrix.shard.formal == true
         working-directory: lean

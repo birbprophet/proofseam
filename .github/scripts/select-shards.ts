@@ -32,33 +32,33 @@ const FAIL_BASENAME =
 
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
-export const FORMAL_SHARD_TARGET_SECONDS = 200;
+export const FORMAL_SHARD_TARGET_SECONDS = 360;
 export const CORE_SHARD_COUNT = 2;
-export const DOGFOOD_SHARD_COUNT = 2;
 
 const SPLIT_SUFFIX = /-\d+(?=(?:-mbt|\.mbt|-mutants)\.test\.ts$)/u;
-const SUITE_START_SECONDS = 3;
-const DEFAULT_RUN_SECONDS = 1;
+const SUITE_START_SECONDS = 1;
+const DEFAULT_RUN_SECONDS = 0.7;
 const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
-  ["packages/cli/test/verify-assay-integration-mbt.test.ts", 20],
-  ["packages/core/test/realize/sdf-equiv.test.ts", 2],
-  ["packages/core/test/verifier/assay-emitter-integration-mbt.test.ts", 13],
-  ["packages/core/test/verifier/axiom-closure-mbt.test.ts", 7],
-  ["packages/core/test/verifier/closure-budget-show.mbt.test.ts", 20],
-  ["packages/core/test/verifier/closure-budget.mbt.test.ts", 19],
-  ["packages/core/test/verifier/driver-cache-mbt.test.ts", 3],
+  ["apps/web/test/deploy-preflight-mbt.test.ts", 1.2],
+  ["packages/cli/test/verify-assay-integration-mbt.test.ts", 22],
+  ["packages/core/test/realize/sdf-equiv.test.ts", 1.3],
+  ["packages/core/test/verifier/assay-emitter-integration-mbt.test.ts", 21],
+  ["packages/core/test/verifier/axiom-closure-mbt.test.ts", 11],
+  ["packages/core/test/verifier/closure-budget-show.mbt.test.ts", 31],
+  ["packages/core/test/verifier/closure-budget.mbt.test.ts", 28],
+  ["packages/core/test/verifier/driver-cache-mbt.test.ts", 5.5],
   ["packages/core/test/verifier/kcheck-arena-mutants.test.ts", 2],
-  ["packages/core/test/verifier/kcheck-conformance-mutants.test.ts", 4],
-  ["packages/core/test/verifier/kcheck-realize-mbt.test.ts", 3.5],
-  ["packages/core/test/verifier/kcheck-rules-mutants.test.ts", 6],
+  ["packages/core/test/verifier/kcheck-conformance-mutants.test.ts", 5],
+  ["packages/core/test/verifier/kcheck-realize-mbt.test.ts", 5.5],
+  ["packages/core/test/verifier/kcheck-rules-mutants.test.ts", 6.5],
   ["packages/core/test/verifier/kcheck-session-mutants.test.ts", 2],
-  ["packages/core/test/verifier/kcheck-whnf-mutants.test.ts", 2],
-  ["packages/core/test/verifier/olean-extension-mbt.test.ts", 4],
-  ["packages/core/test/verifier/olean-hostile.mbt.test.ts", 13],
-  ["packages/core/test/verifier/olean-reuse.mbt.test.ts", 13],
-  ["packages/core/test/verifier/olean-roots.mbt.test.ts", 20],
-  ["packages/core/test/verifier/type-def-budget-mbt.test.ts", 9],
-  ["packages/core/test/verifier/vacuity-premise-mbt.test.ts", 6],
+  ["packages/core/test/verifier/kcheck-whnf-mutants.test.ts", 1.5],
+  ["packages/core/test/verifier/olean-extension-mbt.test.ts", 3.3],
+  ["packages/core/test/verifier/olean-hostile.mbt.test.ts", 22],
+  ["packages/core/test/verifier/olean-reuse.mbt.test.ts", 21],
+  ["packages/core/test/verifier/olean-roots.mbt.test.ts", 33],
+  ["packages/core/test/verifier/type-def-budget-mbt.test.ts", 13],
+  ["packages/core/test/verifier/vacuity-premise-mbt.test.ts", 7.4],
 ]);
 
 type JsonValue =
@@ -493,11 +493,7 @@ export const selectPlan = (input: {
 };
 
 export interface SelectMatrixEntry {
-  readonly id:
-    | `formal-${number}`
-    | "lean"
-    | `core-${number}`
-    | `dogfood-${number}`;
+  readonly id: `formal-${number}` | "lean" | `core-${number}` | "dogfood";
   readonly formal: boolean;
   readonly formal_scoped?: boolean;
   readonly formal_slots?: string;
@@ -506,7 +502,6 @@ export interface SelectMatrixEntry {
   readonly core_mbt: boolean;
   readonly core_shard?: string;
   readonly dogfood: boolean;
-  readonly dogfood_shard?: string;
 }
 
 export interface SelectOutput {
@@ -516,14 +511,6 @@ export interface SelectOutput {
   readonly rust: boolean;
   readonly payload: string;
 }
-
-const shardSpecs = (
-  count: number
-): ReadonlyArray<{ readonly index: number; readonly spec: string }> =>
-  Array.from({ length: count }, (_, position) => ({
-    index: position + 1,
-    spec: `${position + 1}/${count}`,
-  }));
 
 export const buildSelectOutput = ({
   ids,
@@ -557,20 +544,14 @@ export const buildSelectOutput = ({
   }
   if (lean) matrix.push({ ...idle, id: "lean", lean });
   if (core_mbt) {
-    for (const { index, spec } of shardSpecs(CORE_SHARD_COUNT))
+    for (let index = 1; index <= CORE_SHARD_COUNT; index += 1)
       matrix.push({
         ...idle,
         id: `core-${index}`,
         core_mbt,
-        core_shard: spec,
+        core_shard: `${index}/${CORE_SHARD_COUNT}`,
       });
-    for (const { index, spec } of shardSpecs(DOGFOOD_SHARD_COUNT))
-      matrix.push({
-        ...idle,
-        id: `dogfood-${index}`,
-        dogfood: true,
-        dogfood_shard: spec,
-      });
+    matrix.push({ ...idle, id: "dogfood", dogfood: true });
   }
   const has_shards = matrix.length > 0;
   const packages = selected.has("packages");

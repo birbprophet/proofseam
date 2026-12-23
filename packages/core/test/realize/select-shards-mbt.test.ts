@@ -37,7 +37,7 @@ const readPath = execFileSync("bash", ["-c", 'printf %s "$PATH"'], {
 });
 const EMPTY_TRIGGERS = new Set<string>();
 const SUITES = loadFormalSuites(path.join(REPO_ROOT, "specs.json"));
-const LONGEST_SLOT_SECONDS = 70;
+const LONGEST_SLOT_SECONDS = 105;
 const BREAKS = Arr.makeBy(40, () => ({
   file: "docs/a.md",
   find: "a",
@@ -294,12 +294,7 @@ const assertHostedChecks = (
               core_mbt: true,
               core_shard: `${index}/2`,
             })),
-            ...Arr.map([1, 2], (index) => ({
-              ...IDLE,
-              id: `dogfood-${index}` as const,
-              dogfood: true,
-              dogfood_shard: `${index}/2`,
-            })),
+            { ...IDLE, id: "dogfood" as const, dogfood: true },
           ]
         : []),
     ],
@@ -594,7 +589,7 @@ it.effect(
       };
       assert.strictEqual(
         step("Dogfood"),
-        'name: Dogfood\n        if: matrix.shard.dogfood == true\n        env:\n          DOGFOOD_SHARD: ${{ matrix.shard.dogfood_shard }}\n        run: vp run dogfood --shard "$DOGFOOD_SHARD"'
+        "name: Dogfood\n        if: matrix.shard.dogfood == true\n        run: vp run dogfood"
       );
       assert.include(step("Check Lean"), "if: matrix.shard.lean == true");
       for (const command of [
@@ -945,7 +940,7 @@ it.effect(
       assertFullFormalShards(mixedOut, "mixed");
       assert.strictEqual(
         mixedOut.matrix.length,
-        packFormalShards(SUITES).length + 4,
+        packFormalShards(SUITES).length + 3,
         "mixed"
       );
       assertHostedChecks(mixedOut, mixedPlan.ids, "mixed");

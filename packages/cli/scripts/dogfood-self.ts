@@ -22,11 +22,7 @@ import * as Str from "effect/String";
 
 import { loadConfig } from "../src/cli-check.ts";
 import { runCli } from "../src/index.ts";
-import {
-  attributeReceipt,
-  axiomsOf,
-  selectModules,
-} from "./dogfood-receipt.ts";
+import { attributeReceipt, axiomsOf } from "./dogfood-receipt.ts";
 
 const ROOT = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
 const PROFILE_ROOTS = [
@@ -210,17 +206,8 @@ const kernelStage = (
       drift.length === 0,
       `Lean modules not matching the kernel classification: ${Arr.join(drift, ", ")}`
     );
-    const selected = selectModules({
-      args: process.argv.slice(2),
-      modules: Arr.sortWith(
-        KERNEL_CLEAN,
-        closureBytes,
-        Order.flip(Order.Number)
-      ),
-    });
-    if (Result.isFailure(selected)) return yield* fail(selected.failure);
     const verified = yield* Effect.forEach(
-      selected.success,
+      Arr.sortWith(KERNEL_CLEAN, closureBytes, Order.flip(Order.Number)),
       (moduleName) =>
         Effect.gen(function* () {
           const cliFlags = ["verify", moduleName, "--json"];
