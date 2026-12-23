@@ -45,13 +45,13 @@ const BREAKS = Arr.makeBy(40, () => ({
 }));
 const TEST_TIMEOUT_MS = 60_000;
 const SPLIT_SUITES = {
-  "packages/cli/test/verify-assay-integration-mbt.test.ts": {
-    suites: 2,
-    breaks: 4,
-  },
   "packages/core/test/verifier/assay-emitter-integration-mbt.test.ts": {
-    suites: 8,
-    breaks: 24,
+    suites: 3,
+    breaks: 6,
+  },
+  "packages/core/test/verifier/assay-universality-mbt.test.ts": {
+    suites: 2,
+    breaks: 12,
   },
   "packages/core/test/verifier/closure-budget-show.mbt.test.ts": {
     suites: 2,
@@ -72,10 +72,6 @@ const SPLIT_SUITES = {
   "packages/core/test/verifier/olean-reuse.mbt.test.ts": {
     suites: 2,
     breaks: 5,
-  },
-  "packages/core/test/verifier/olean-roots.mbt.test.ts": {
-    suites: 2,
-    breaks: 2,
   },
   "packages/core/test/verifier/vacuity-premise-mbt.test.ts": {
     suites: 2,

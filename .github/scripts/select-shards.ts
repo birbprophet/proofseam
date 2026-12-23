@@ -32,7 +32,7 @@ const FAIL_BASENAME =
 
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
-export const FORMAL_SHARD_TARGET_SECONDS = 360;
+export const FORMAL_SHARD_TARGET_SECONDS = 220;
 export const CORE_SHARD_COUNT = 2;
 
 const SPLIT_SUFFIX = /-\d+(?=(?:-mbt|\.mbt|-mutants)\.test\.ts$)/u;
@@ -40,9 +40,12 @@ const SUITE_START_SECONDS = 1;
 const DEFAULT_RUN_SECONDS = 0.7;
 const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["apps/web/test/deploy-preflight-mbt.test.ts", 1.2],
-  ["packages/cli/test/verify-assay-integration-mbt.test.ts", 22],
+  ["packages/cli/test/verify-assay-check-integration-mbt.test.ts", 25],
+  ["packages/cli/test/verify-assay-integration-mbt.test.ts", 28],
   ["packages/core/test/realize/sdf-equiv.test.ts", 1.3],
-  ["packages/core/test/verifier/assay-emitter-integration-mbt.test.ts", 21],
+  ["packages/core/test/verifier/assay-discovery-mbt.test.ts", 12],
+  ["packages/core/test/verifier/assay-emitter-integration-mbt.test.ts", 32],
+  ["packages/core/test/verifier/assay-universality-mbt.test.ts", 13],
   ["packages/core/test/verifier/axiom-closure-mbt.test.ts", 11],
   ["packages/core/test/verifier/closure-budget-show.mbt.test.ts", 31],
   ["packages/core/test/verifier/closure-budget.mbt.test.ts", 28],
@@ -56,7 +59,8 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/test/verifier/olean-extension-mbt.test.ts", 3.3],
   ["packages/core/test/verifier/olean-hostile.mbt.test.ts", 22],
   ["packages/core/test/verifier/olean-reuse.mbt.test.ts", 21],
-  ["packages/core/test/verifier/olean-roots.mbt.test.ts", 33],
+  ["packages/core/test/verifier/olean-root-pins.mbt.test.ts", 20],
+  ["packages/core/test/verifier/olean-roots.mbt.test.ts", 28],
   ["packages/core/test/verifier/type-def-budget-mbt.test.ts", 13],
   ["packages/core/test/verifier/vacuity-premise-mbt.test.ts", 7.4],
 ]);
