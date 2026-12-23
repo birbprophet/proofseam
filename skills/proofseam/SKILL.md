@@ -7,7 +7,7 @@ description: Hunt implementation bugs and specification drift with the Proofseam
 
 Find where an implementation or specification no longer guarantees what it used to, and report exactly what the evidence supports.
 
-Run the CLI as `proofseam`, or `npx -y @proofseam/cli` when it is not installed. `proofseam help` and `proofseam <command> --help` are the authority for commands and flags. `proofseam mcp` serves `proofseam_explain`, `proofseam_analyze`, and `proofseam_gate_boundary` over stdio.
+Run the CLI as `proofseam`, or `npx -y @proofseam/cli` when it is not installed. `proofseam help` and `proofseam <command> --help` are the authority for commands and flags. `proofseam mcp` serves `proofseam_explain`, `proofseam_analyze`, `proofseam_gate_boundary`, `audit_assumptions`, and `spec_audit` over stdio.
 
 ## Invariants
 
@@ -28,10 +28,12 @@ Run the CLI as `proofseam`, or `npx -y @proofseam/cli` when it is not installed.
 
 ## Language coverage
 
-- **TypeScript and JavaScript:** `analyze` and `gate boundary`. Neither proves arbitrary runtime effects.
-- **Lean 4:** `analyze`, `witness`, and `verify`.
-- **Rust:** `realize audit` and `realize verify`, for `#![no_std]`, `#![forbid(unsafe_code)]` crates only. `analyze` does not scan `.rs`.
-- **Anything else:** `trace-diff` against an executable oracle. There is no source-level support.
+| Language | Commands | Limits |
+| --- | --- | --- |
+| TypeScript and JavaScript | `analyze`, `gate boundary` | Static source and import checks only; neither proves arbitrary runtime effects. |
+| Lean 4 | `analyze`, `witness`, `verify` | Covers Lean proof syntax, base-vs-head spec diffs, and kernel replay of `.olean` modules. |
+| Rust | `realize audit`, `realize verify` | `#![no_std]`, `#![forbid(unsafe_code)]` crates only. `analyze` does not scan `.rs`. |
+| Other languages | `trace-diff`, `trace-audit` | Black-box JSONL oracle comparison only; no source-level analysis. |
 
 ## Exit codes
 
@@ -45,6 +47,8 @@ Run the CLI as `proofseam`, or `npx -y @proofseam/cli` when it is not installed.
 | `cache` | Hit or valid operation | Usage, IO, schema, or DAG error | Miss or tampered entry |  |
 
 Exit `0` is not a pass for `analyze --preview`, `witness` without `--gate`, or `realize audit` and `realize verify` without `--gate` or gate configuration. These complete successfully even with findings, drift, or a failed verdict.
+
+With `--known-violations`, `gate stateful-drift` exits `0` when every violation is pinned and `2` for a new, changed, or stale entry; `trace-diff` exits `2` for an unmatched, changed, or stale entry.
 
 ## `gate boundary` input
 
