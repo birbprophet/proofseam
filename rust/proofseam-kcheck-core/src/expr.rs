@@ -7,6 +7,10 @@ use crate::level::{LevelId, NameId};
 use crate::nat::Nat;
 use crate::table::{Entry, HashMixer, InternTable, hash_words, pair_key};
 
+mod export;
+
+pub use export::{ExportId, ExportNode, Proof};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct ExprId(pub u32);
 
@@ -144,6 +148,7 @@ pub struct ExprArena {
     intern: InternTable,
     scoped: InternTable,
     scope: Option<usize>,
+    export: export::ExportStore,
     level_lists: Vec<Vec<LevelId>>,
     level_list_intern: InternTable,
     nat_lits: Vec<Nat>,
@@ -179,6 +184,7 @@ impl ExprArena {
             intern: InternTable::new(),
             scoped: InternTable::new(),
             scope: None,
+            export: export::ExportStore::default(),
             level_lists: Vec::new(),
             level_list_intern: InternTable::new(),
             nat_lits: Vec::new(),
@@ -255,7 +261,7 @@ impl ExprArena {
         self.str_lit_intern
             .rollback::<_, str>(&mut self.str_lits, mark.str_lits, hash_str)?;
         self.payload = mark.payload;
-        Some(())
+        self.export.end_session(mark.nodes)
     }
 
     pub(crate) const fn refuel(&mut self, fuel: u64) {
@@ -342,6 +348,12 @@ impl ExprArena {
     }
 
     pub fn const_expr(&mut self, name: NameId, levels: &[LevelId]) -> Option<ExprId> {
+        let levels = self.intern_levels(levels)?;
+        self.intern_expr(Expr::Const { name, levels })
+    }
+
+    #[inline]
+    pub fn intern_levels(&mut self, levels: &[LevelId]) -> Option<ConstArgsId> {
         let levels =
             match self
                 .level_list_intern
@@ -354,10 +366,7 @@ impl ExprArena {
                         .insert(slot, &mut self.level_lists, levels.to_vec())?
                 }
             };
-        self.intern_expr(Expr::Const {
-            name,
-            levels: ConstArgsId(levels),
-        })
+        Some(ConstArgsId(levels))
     }
 
     pub fn app(&mut self, fn_expr: ExprId, arg_expr: ExprId) -> Option<ExprId> {
@@ -412,6 +421,11 @@ impl ExprArena {
     }
 
     pub fn nat_lit(&mut self, value: Nat) -> Option<ExprId> {
+        let literal = self.intern_nat(value)?;
+        self.intern_expr(Expr::Lit(literal))
+    }
+
+    pub fn intern_nat(&mut self, value: Nat) -> Option<Literal> {
         let id = match self
             .nat_lit_intern
             .entry(&self.nat_lits, &value, hash_nat)?
@@ -423,7 +437,7 @@ impl ExprArena {
                     .insert(slot, &mut self.nat_lits, value)?
             }
         };
-        self.intern_expr(Expr::Lit(Literal::Nat(LitId(id))))
+        Some(Literal::Nat(LitId(id)))
     }
 
     pub fn str_lit(&mut self, value: String) -> Option<ExprId> {
@@ -443,7 +457,7 @@ impl ExprArena {
         self.intern_expr(Expr::Lit(Literal::Bytes(id)))
     }
 
-    fn intern_text(&mut self, value: alloc::borrow::Cow<'_, str>) -> Option<LitId> {
+    pub fn intern_text(&mut self, value: alloc::borrow::Cow<'_, str>) -> Option<LitId> {
         let id = match self
             .str_lit_intern
             .entry(&self.str_lits, value.as_ref(), hash_str)?
@@ -534,11 +548,15 @@ impl ExprArena {
         } else {
             &mut self.intern
         };
-        table.occupy(&slot, id.checked_sub(u32::try_from(base).ok()?)?)?;
+        table.occupy(slot, id.checked_sub(u32::try_from(base).ok()?)?)?;
         self.nodes.push(node);
         self.meta.push(meta);
         Some(ExprId(id))
     }
+}
+
+fn index_of(id: u32) -> Option<usize> {
+    usize::try_from(id).ok()
 }
 
 #[must_use]

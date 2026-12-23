@@ -62,6 +62,7 @@ pub enum Entry {
     Vacant(Slot),
 }
 
+#[derive(Clone, Copy)]
 pub struct Slot {
     index: usize,
     tag: u64,
@@ -199,12 +200,12 @@ impl InternTable {
 
     pub(crate) fn insert<T>(&mut self, slot: Slot, items: &mut Vec<T>, value: T) -> Option<u32> {
         let id = u32::try_from(items.len()).ok()?;
-        self.occupy(&slot, id)?;
+        self.occupy(slot, id)?;
         items.push(value);
         Some(id)
     }
 
-    pub(crate) fn occupy(&mut self, slot: &Slot, id: u32) -> Option<()> {
+    pub(crate) fn occupy(&mut self, slot: Slot, id: u32) -> Option<()> {
         let dest = self.slots.get_mut(slot.index)?;
         if id == u32::MAX || *dest != EMPTY_SLOT {
             return None;

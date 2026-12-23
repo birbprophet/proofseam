@@ -656,7 +656,11 @@ impl<'a> TypeChecker<'a> {
                         decl: header.name.clone(),
                     });
                 }
-                self.check_value(&header.name, *value, header.ty, &declared_param_ids)
+                let value = self
+                    .exprs
+                    .proof_term(*value)
+                    .ok_or(KernelError::ArenaExhausted)?;
+                self.check_value(&header.name, value, header.ty, &declared_param_ids)
             }
             Declaration::Opaque {
                 value, is_unsafe, ..
@@ -1316,6 +1320,7 @@ pub(crate) fn isolated<T>(
     levels
         .rollback(level_mark)
         .ok_or(KernelError::InvalidExpr)?;
+    exprs.keep_demanded().ok_or(KernelError::ArenaExhausted)?;
     result
 }
 

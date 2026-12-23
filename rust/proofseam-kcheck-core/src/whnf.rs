@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use crate::check::{KernelError, TypeChecker};
 use crate::env::{Declaration, InductiveFlags, QuotKind, RecursorRule};
-use crate::expr::{ConstArgsId, Expr, ExprId, LitId, Literal};
+use crate::expr::{ConstArgsId, Expr, ExprId, LitId, Literal, Proof};
 use crate::level::NameId;
 use crate::limits::MAX_NAT_BITS;
 use crate::nat::{Nat, NatOp};
@@ -238,12 +238,10 @@ impl TypeChecker<'_> {
         let Some(Expr::Const { name, levels }) = self.exprs.get(head) else {
             return Ok(None);
         };
-        let Some(
-            Declaration::Definition { header, value, .. }
-            | Declaration::Theorem { header, value, .. },
-        ) = self.decl(name)
-        else {
-            return Ok(None);
+        let (header, value) = match self.decl(name) {
+            Some(Declaration::Definition { header, value, .. }) => (header, Proof::Term(*value)),
+            Some(Declaration::Theorem { header, value, .. }) => (header, *value),
+            _ => return Ok(None),
         };
         let got = self
             .exprs
@@ -257,7 +255,11 @@ impl TypeChecker<'_> {
                 got,
             });
         }
-        let body = self.instantiate_params(*value, &header.level_params, head)?;
+        let value = self
+            .exprs
+            .proof_term(value)
+            .ok_or(KernelError::ArenaExhausted)?;
+        let body = self.instantiate_params(value, &header.level_params, head)?;
         self.rebuild_app(body, args).map(Some)
     }
 

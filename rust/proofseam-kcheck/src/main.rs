@@ -26,6 +26,7 @@ const LIMITS: Limits = Limits {
     max_depth: 1 << 15,
     ..Limits::DEFAULT
 };
+const READ_BUFFER: usize = 1 << 18;
 const STACK_BASE: usize = 8 << 20;
 const STACK_PER_DEPTH: usize = 8 << 10;
 
@@ -210,14 +211,15 @@ fn main() -> ExitCode {
 fn check_input(args: &CliArgs) -> Result<StreamSummary, CheckError> {
     let policy = build_policy(args.strict_axioms, &args.allowed_axioms);
     if args.input == "-" {
-        return check_ndjson_stream(io::stdin().lock(), policy, args.limits, args.parse_only);
+        let reader = BufReader::with_capacity(READ_BUFFER, io::stdin().lock());
+        return check_ndjson_stream(reader, policy, args.limits, args.parse_only);
     }
     let file = File::open(&args.input).map_err(|err| CheckError {
         kind: CheckErrorKind::Io,
         line: 0,
         message: format!("failed to open {}: {err}", args.input),
     })?;
-    let reader = BufReader::with_capacity(1 << 18, file);
+    let reader = BufReader::with_capacity(READ_BUFFER, file);
     check_ndjson_stream(reader, policy, args.limits, args.parse_only)
 }
 
