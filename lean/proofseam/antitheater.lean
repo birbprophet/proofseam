@@ -32,6 +32,12 @@ theorem search_sound (edges : Graph) (target n x : Nat)
     · exact h ▸ Reaches.here x
     · exact .step edge (ih b rest)
 
+theorem Reaches.leaves {edges : Graph} {x y : Nat} (path : Reaches edges x y) (distinct : x ≠ y) :
+    ∃ z, (x, z) ∈ edges ∧ Reaches edges z y := by
+  cases path with
+  | here => exact absurd rfl distinct
+  | step edge rest => exact ⟨_, edge, rest⟩
+
 structure SurfaceC where
   productionEntries : List Nat
   calls : Graph
@@ -42,12 +48,14 @@ structure SurfaceC where
 deriving Repr
 
 def SurfaceC.live (s : SurfaceC) : Bool :=
-  (s.productionEntries.any fun x => search s.calls s.verifiedFunction s.calls.length x) &&
-  (s.liveSinks.any fun y => search s.flows y s.flows.length s.verifiedOutputField)
+  (s.productionEntries.any fun x =>
+    x != s.verifiedFunction && search s.calls s.verifiedFunction s.calls.length x) &&
+  (s.liveSinks.any fun y =>
+    y != s.verifiedOutputField && search s.flows y s.flows.length s.verifiedOutputField)
 
 def SurfaceC.reachable (s : SurfaceC) : Prop :=
-  (∃ x ∈ s.productionEntries, Reaches s.calls x s.verifiedFunction) ∧
-  (∃ y ∈ s.liveSinks, Reaches s.flows s.verifiedOutputField y)
+  (∃ x ∈ s.productionEntries, x ≠ s.verifiedFunction ∧ Reaches s.calls x s.verifiedFunction) ∧
+  (∃ y ∈ s.liveSinks, y ≠ s.verifiedOutputField ∧ Reaches s.flows s.verifiedOutputField y)
 
 structure KillRatio where
   mutantsKilled : Nat
@@ -131,10 +139,10 @@ theorem hardenedAccept_sound (r : Receipt) (h : hardenedAccept r = true) :
     surfaceGate, SurfaceC.live, evidenceGate, replayGate, Bool.and_eq_true,
     decide_eq_true_eq, List.all_eq_true, List.any_eq_true, Option.any_eq_true,
     bne_iff_ne] at h
-  obtain ⟨⟨claim, _⟩, ⟨⟨w, kind⟩, ⟨⟨x, entry, calls⟩, y, sink, flows⟩, floor⟩,
+  obtain ⟨⟨claim, _⟩, ⟨⟨w, kind⟩, ⟨⟨x, entry, apart, calls⟩, y, sink, away, flows⟩, floor⟩,
     ⟨status, ledger⟩, ⟨source, digest⟩, hashes⟩ := h
-  exact ⟨w, kind, ⟨⟨x, entry, search_sound _ _ _ _ calls⟩,
-    ⟨y, sink, search_sound _ _ _ _ flows⟩⟩, floor, ⟨claim, status⟩,
+  exact ⟨w, kind, ⟨⟨x, entry, apart, search_sound _ _ _ _ calls⟩,
+    ⟨y, sink, away, search_sound _ _ _ _ flows⟩⟩, floor, ⟨claim, status⟩,
     ledger, ⟨source, digest⟩, hashes⟩
 
 theorem refuse_vacuous (r : Receipt)
@@ -156,8 +164,25 @@ theorem refuse_dead (r : Receipt)
     acceptReceipt r = false := by
   apply Bool.eq_false_iff.mpr
   intro ok
-  obtain ⟨_, _, ⟨⟨x, entry, calls⟩, y, sink, flows⟩, _⟩ := hardenedAccept_sound r ok
+  obtain ⟨_, _, ⟨⟨x, entry, _, calls⟩, y, sink, _, flows⟩, _⟩ := hardenedAccept_sound r ok
   exact h.elim (fun f => f x entry calls) (fun f => f y sink flows)
+
+theorem refuse_reflexive (r : Receipt)
+    (h : (∀ x ∈ r.surface.productionEntries, x = r.surface.verifiedFunction) ∨
+      (∀ y ∈ r.surface.liveSinks, y = r.surface.verifiedOutputField)) :
+    acceptReceipt r = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨_, _, ⟨⟨x, entry, apart, _⟩, y, sink, away, _⟩, _⟩ := hardenedAccept_sound r ok
+  exact h.elim (fun f => apart (f x entry)) (fun f => away (f y sink))
+
+theorem accepted_surface_has_edges (r : Receipt) (h : hardenedAccept r = true) :
+    (∃ e ∈ r.surface.calls, e.1 ∈ r.surface.productionEntries) ∧
+    (∃ e ∈ r.surface.flows, e.1 = r.surface.verifiedOutputField) := by
+  obtain ⟨_, _, ⟨⟨x, entry, apart, calls⟩, y, _, away, flows⟩, _⟩ := hardenedAccept_sound r h
+  obtain ⟨z, edge, _⟩ := calls.leaves apart
+  obtain ⟨w, flow, _⟩ := flows.leaves away.symm
+  exact ⟨⟨(x, z), edge, entry⟩, ⟨(r.surface.verifiedOutputField, w), flow, rfl⟩⟩
 
 theorem refuse_subfloor (r : Receipt)
     (h : r.ratio.mutantsKilled * 100 < r.ratio.mutantsTotal * r.ratio.minPct ∨
@@ -238,5 +263,8 @@ theorem sep_7 : ∃ r, naiveAccept r = true ∧ hardenedAccept r = false :=
 
 theorem sep_8 : ∃ r, naiveAccept r = true ∧ hardenedAccept r = false :=
   ⟨{ baseline with headHash := "456" }, rfl, rfl⟩
+
+theorem sep_9 : ∃ r, naiveAccept r = true ∧ hardenedAccept r = false :=
+  ⟨{ baseline with surface := ⟨[2], [(2, 2)], 2, 3, [(3, 3)], [3]⟩ }, rfl, rfl⟩
 
 end Proofseam.AntiTheater

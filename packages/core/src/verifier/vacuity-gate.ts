@@ -22,17 +22,16 @@ import {
   AssayReport,
   COMPILE_ELAB_FLAGS,
   compileDiagnosticText,
-  DEFAULT_LEAN_DIR,
   finalizeProbeReport,
   isValidAssayOpt,
   type ModuleAssayReport,
   parseAssayOutput,
-  resolveAssayLibDirs,
   resolveAssayTargets,
   runModuleDefinitionHoleGate,
   selectModuleEmitterTargets,
   VacuityVerdict,
 } from "./assay-gate.ts";
+import { DEFAULT_LEAN_DIR, stageAssayLibraries } from "./assay-libs.ts";
 import {
   type Lean4VerifierConfig,
   type LeanAuditReport,
@@ -54,7 +53,7 @@ import {
   resolveSb,
   wrapErr,
 } from "./sandbox.ts";
-import { canon, CONST_RE, DEFAULT_MEMORY_MAX_MIB, leanJ } from "./types.ts";
+import { CONST_RE, DEFAULT_MEMORY_MAX_MIB, leanJ } from "./types.ts";
 
 export {
   assayGatePassed,
@@ -638,7 +637,6 @@ export const runDefinitionHoleGate = Effect.fn("runDefinitionHoleGate")(
     samples,
     maxSize,
     seed,
-    leanDir = DEFAULT_LEAN_DIR,
   }: Target & {
     readonly sandboxMode?: SandboxMode;
     readonly timeoutMs?: number;
@@ -646,7 +644,6 @@ export const runDefinitionHoleGate = Effect.fn("runDefinitionHoleGate")(
     readonly samples?: number;
     readonly maxSize?: number;
     readonly seed?: number;
-    readonly leanDir?: string;
   }) {
     if (sandboxMode !== "strict" && sandboxMode !== "auto")
       return yield* failure("sandbox-unavailable", "OS sandbox required");
@@ -665,19 +662,12 @@ export const runDefinitionHoleGate = Effect.fn("runDefinitionHoleGate")(
     const scan = scanStatementSource({ raw: source, path: "Target.lean" });
     if (Result.isFailure(scan))
       return yield* failure(scan.failure.code, scan.failure.message);
-    const libs = resolveAssayLibDirs({ leanDir, projectDir: leanDir });
-    if (libs === undefined)
-      return yield* failure(
-        "process-failed",
-        "Assay not built; run lake build --wfail Assay in lean/"
-      );
-    const [assayLib, plausibleLib] = libs;
     const fs = yield* FS.FileSystem;
     const spawner = yield* CPS.ChildProcessSpawner;
     const [env, eh] = pickEnv(process.env);
     const cfg = {
-      projectDir: leanDir,
-      workspaceDir: leanDir,
+      projectDir: DEFAULT_LEAN_DIR,
+      workspaceDir: DEFAULT_LEAN_DIR,
       sandboxMode: "strict" as const,
     };
     const s0 = yield* resolveSb({ s: spawner, c: cfg, ep: env.PATH });
@@ -697,13 +687,13 @@ export const runDefinitionHoleGate = Effect.fn("runDefinitionHoleGate")(
       maxMiB: memoryMaxMiB,
     });
     const e1 = prepareLeanEnv({ lean, env, eh });
-    const extraLeanPaths = [canon(assayLib), canon(plausibleLib)];
     return yield* Effect.scoped(
       Effect.gen(function* () {
         const dir = yield* fs.makeTempDirectoryScoped({ prefix: "ps-assay-" });
         const tmpDir = yield* fs.makeTempDirectoryScoped({
           prefix: "ps-assay-tmp-",
         });
+        const extraLeanPaths = [yield* stageAssayLibraries("AssayProbe")];
         yield* fs.writeFileString(join(dir, "Target.lean"), source);
         const probeSource = Arr.join(
           [
@@ -808,7 +798,6 @@ export interface VerifyModuleWithAssayGateInput {
   readonly samples?: number | undefined;
   readonly maxSize?: number | undefined;
   readonly seed?: number | undefined;
-  readonly leanDir?: string | undefined;
 }
 
 export interface VerifyModuleWithAssayGateResult {
@@ -859,7 +848,6 @@ export const verifyModuleWithAssayGate = Effect.fn("verifyModuleWithAssayGate")(
       samples: input.samples,
       maxSize: input.maxSize,
       seed: input.seed,
-      leanDir: input.leanDir,
     });
     const ok =
       assay.specHash === audit.receipt.specHash &&

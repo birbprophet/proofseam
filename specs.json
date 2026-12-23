@@ -503,6 +503,16 @@
           "file": "packages/core/src/contract/anti-theater.ts",
           "find": "r.headHash === r.baseHash",
           "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/anti-theater.ts",
+          "find": "x !== s.verifiedFunction && reaches",
+          "replace": "reaches"
+        },
+        {
+          "file": "packages/core/src/contract/anti-theater.ts",
+          "find": "y !== s.verifiedOutputField &&",
+          "replace": "true &&"
         }
       ]
     },
@@ -3395,6 +3405,316 @@
           "file": "packages/cli/src/cli-commands.ts",
           "find": "if (assayRequested && baseReceiptPath !== undefined)",
           "replace": "if (false)"
+        }
+      ]
+    },
+    "packages/core/test/verifier/anti-theater-evidence-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/anti-theater-evidence.ts",
+        "packages/core/src/verifier/anti-theater-mint.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "!isEmitter(root) ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "root?.moduleName !== audit.receipt.moduleName ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "!isEmitter(defs.get(target))",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "(callee) => callee !== name && defs.has(callee)",
+          "replace": "(callee) => defs.has(callee)"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "emission.entry === entry &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "emission.outputDigest === emission.artifactDigest;",
+          "replace": "true;"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "t.isAuxiliary !== true &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "t.typeRefs.includes(target)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "bound && pin.value.universality === \"universal\"",
+          "replace": "bound"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "if (outcome._tag === \"None\") return undefined;",
+          "replace": "if (outcome._tag === \"None\") return \"premise:missing\";"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "status === \"witnessed\" && witnessTheorem !== undefined",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "C.receiptDischargesAll(receipt) &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "reports.length === 1 &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "assayGatePassed(reports)\n",
+          "replace": "true\n"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "report.total - report.stillborn",
+          "replace": "report.total - report.stillborn - report.equivalent"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "(r) => r.target === target",
+          "replace": "() => true"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "e.kind !== \"axiom\" || !STD_AX.has(e.name)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "if (claim.status !== \"proven\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "named.set(`internal:${name}`, true);",
+          "replace": "named.set(`internal:${name}`, false);"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "if (audit.parameterLaunderingTheorems.includes(theorem))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "return [[`unparsed:${extracted.failure.message}`, true]];",
+          "replace": "return [];"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "Arr.some(replay.modules, (m) => m.moduleName === audit.receipt.moduleName) &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "replay.rehashed.length === replay.modules.length &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "replay.rehashed[i]?.sha256 === m.sha256",
+          "replace": "i >= 0"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "assay.moduleName === receipt.moduleName",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-evidence.ts",
+          "find": "? assay.specHash",
+          "replace": "? receipt.specHash"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-mint.ts",
+          "find": "if (specHash === \"unpinned\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-mint.ts",
+          "find": "if (!CONST_RE.test(name))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-mint.ts",
+          "find": "if (!timingSafeEqual(Buffer.from(seal), Buffer.from(sealOf(body))))",
+          "replace": "if (false)"
+        }
+      ]
+    },
+    "packages/core/test/verifier/anti-theater-mint-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/anti-theater-mint.ts",
+        "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/index.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/anti-theater-mint.ts",
+          "find": "Effect.provideContext(effect, host)",
+          "replace": "effect"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-mint.ts",
+          "find": "bytes.length === 0 ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-mint.ts",
+          "find": "if (!verdict.accepted)\n        return { verdict, candidate, emitters, minted: undefined };",
+          "replace": "if (false)\n        return { verdict, candidate, emitters, minted: undefined };"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "if (ran.code !== 0 || Str.trim(ran.err) !== \"\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "outputDigest: C.sha256Digest(ran.out),",
+          "replace": "outputDigest: wanted.artifactDigest,"
+        }
+      ]
+    },
+    "packages/core/test/verifier/assay-external-flags-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/assay-gate.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "if (suppliesExternalConfig(config))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "(config.leanPaths ?? []).length > 0 ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "config.oleanDir !== undefined ||\n  config.reuseOleans === true;",
+          "replace": "false;"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "(!CONST_RE.test(emission.entry) ||",
+          "replace": "(false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "!Number.isSafeInteger(emission.seed) ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "emission.seed < 0)",
+          "replace": "false)"
+        }
+      ]
+    },
+    "packages/core/test/verifier/assay-libs-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-libs.ts",
+        "packages/core/src/verifier/assay-gate.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "if (measured !== lib.digest)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK",
+          "replace": "constants.O_RDONLY"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "[path, C.sha256Digest(bytes)]",
+          "replace": "[path, bytes.length]"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "const root = Str.toLowerCase(Str.split(\".\")(moduleName)[0]);",
+          "replace": "const root = Str.split(\".\")(moduleName)[0];"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "if (shadow._tag === \"Some\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "const extraLeanPaths = [yield* stageAssayLibraries(mod)];",
+          "replace": "const extraLeanPaths = [\"assay\", \"plausible\"].map((name) => join(projectDir, \".lake\", \"packages\", name, \".lake\", \"build\", \"lib\", \"lean\"));"
+        }
+      ]
+    },
+    "packages/cli/test/dogfood-mint-mbt.test.ts": {
+      "covers": ["packages/cli/scripts/dogfood-mint.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/scripts/dogfood-mint.ts",
+          "find": "minted.moduleName !== binding.moduleName ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-mint.ts",
+          "find": "minted.target !== binding.target ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-mint.ts",
+          "find": "minted.theorem !== binding.theorem ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-mint.ts",
+          "find": "minted.entry !== binding.entry ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-mint.ts",
+          "find": "minted.seed !== binding.seed\n",
+          "replace": "false\n"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-mint.ts",
+          "find": "if (receipts.length !== 1)",
+          "replace": "if (receipts.length === 0)"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-mint.ts",
+          "find": "if (receipts[0]?.specHash !== minted.specHash)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-mint.ts",
+          "find": "if (minted.assay.emission?.artifactDigest !== artifactDigest)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-mint.ts",
+          "find": "return Result.isFailure(verified)\n    ? Result.fail(`${input.binding.moduleName}: ${verified.failure}`)\n    : bindMint({ ...input, minted: verified.success });",
+          "replace": "return bindMint({ ...input, minted: input.minted as MintedAntiTheaterReceipt });"
         }
       ]
     }

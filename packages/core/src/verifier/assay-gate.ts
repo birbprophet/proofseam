@@ -1,6 +1,5 @@
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
@@ -14,6 +13,7 @@ import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
 import { nodeProbeHost, probeMemGuard, spawnOk } from "../mem.ts";
+import { shadowsAssayLibrary, stageAssayLibraries } from "./assay-libs.ts";
 import { prepareLeanEnv, scanClosure } from "./lean-audit.ts";
 import { resolveDepPolicy } from "./olean-deps.ts";
 import {
@@ -26,11 +26,11 @@ import {
 } from "./sandbox.ts";
 import { scanStatementSource } from "./statement-inspect.ts";
 import {
-  canon,
   CONST_RE,
   DEFAULT_MEMORY_MAX_MIB,
   type Lean4VerifierConfig,
   type LeanAuditReport,
+  type LeanDependencyConfig,
   leanJ,
   MOD_RE,
   toErr,
@@ -56,10 +56,19 @@ export const AssayReport = S.Struct({
 });
 export type AssayReport = typeof AssayReport.Type;
 
+const EmissionReport = S.Struct({
+  entry: C.WellFormedString,
+  seed: S.Int,
+  artifactDigest: C.Sha256Digest,
+  outputDigest: C.Sha256Digest,
+});
+type EmissionReport = typeof EmissionReport.Type;
+
 export const ModuleAssayReport = S.Struct({
   moduleName: C.WellFormedString,
   specHash: C.Sha256Digest,
   reports: S.Array(AssayReport),
+  emission: S.optionalKey(EmissionReport),
 });
 export type ModuleAssayReport = typeof ModuleAssayReport.Type;
 
@@ -73,28 +82,6 @@ const ASSAY_SUMMARY_RE =
 const ASSAY_HOLE_RE = /\b(?:error|warning):\s+hole:\s+(.+)$/iu;
 const ASSAY_WARN_RE = /\bwarning:\s*(?!hole:)(.*)$/iu;
 const ASSAY_OTHER_ERR_RE = /\berror:\s*(?!hole:)(.*)$/iu;
-
-export const DEFAULT_LEAN_DIR = fileURLToPath(
-  new URL("../../../../lean", import.meta.url)
-);
-const ASSAY_LIB_REL = join(
-  ".lake",
-  "packages",
-  "assay",
-  ".lake",
-  "build",
-  "lib",
-  "lean"
-);
-const PLAUSIBLE_LIB_REL = join(
-  ".lake",
-  "packages",
-  "plausible",
-  ".lake",
-  "build",
-  "lib",
-  "lean"
-);
 
 const assayErr = (
   moduleName: string,
@@ -256,40 +243,6 @@ export const resolveAssayTargets = ({
   return Arr.dedupe([...explicitTargets, ...emitterTargets]);
 };
 
-const linkedRepoLeanDir = (): string | undefined => {
-  const nm = join(dirname(DEFAULT_LEAN_DIR), "node_modules");
-  if (!existsSync(nm)) return undefined;
-  return Result.match(
-    Result.try(() => join(dirname(realpathSync(nm)), "lean")),
-    { onFailure: () => undefined, onSuccess: (d) => d }
-  );
-};
-
-export const resolveAssayLibDirs = ({
-  leanDir,
-  projectDir,
-}: {
-  readonly leanDir: string | undefined;
-  readonly projectDir: string;
-}): readonly [string, string] | undefined => {
-  const candidates = Arr.dedupe(
-    Arr.filter(
-      [leanDir, projectDir, DEFAULT_LEAN_DIR, linkedRepoLeanDir()],
-      (d): d is string => Boolean(d)
-    )
-  );
-  for (const base of candidates) {
-    const assayLib = join(base, ASSAY_LIB_REL);
-    const plausibleLib = join(base, PLAUSIBLE_LIB_REL);
-    if (
-      existsSync(join(assayLib, "Assay.olean")) &&
-      existsSync(join(plausibleLib, "Plausible.olean"))
-    )
-      return [assayLib, plausibleLib] as const;
-  }
-  return undefined;
-};
-
 export const assayOpt = ({
   name,
   value,
@@ -354,10 +307,22 @@ export const finalizeProbeReport = ({
   return withStderr;
 };
 
+const suppliesExternalConfig = (config: LeanDependencyConfig): boolean =>
+  (config.leanDeps ?? []).length > 0 ||
+  (config.leanPaths ?? []).length > 0 ||
+  config.oleanDir !== undefined ||
+  config.reuseOleans === true;
+
 const isContainedInside = (root: string, target: string): boolean => {
   const rel = relative(root, target);
   return rel !== "" && !isAbsolute(rel) && !Str.startsWith("..")(rel);
 };
+
+export interface EmissionRequest {
+  readonly entry: string;
+  readonly seed: number;
+  readonly artifactDigest: C.Sha256Digest;
+}
 
 export interface ModuleDefinitionHoleGateInput {
   readonly config: Lean4VerifierConfig;
@@ -366,7 +331,7 @@ export interface ModuleDefinitionHoleGateInput {
   readonly samples?: number | undefined;
   readonly maxSize?: number | undefined;
   readonly seed?: number | undefined;
-  readonly leanDir?: string | undefined;
+  readonly emission?: EmissionRequest | undefined;
 }
 
 export const runModuleDefinitionHoleGate = Effect.fn(
@@ -378,7 +343,7 @@ export const runModuleDefinitionHoleGate = Effect.fn(
   samples,
   maxSize,
   seed,
-  leanDir,
+  emission,
 }: ModuleDefinitionHoleGateInput): Effect.fn.Return<
   ModuleAssayReport,
   VerifierError,
@@ -402,6 +367,13 @@ export const runModuleDefinitionHoleGate = Effect.fn(
     !isValidAssayOpt({ value: seed, min: 0 })
   )
     return yield* assayErr(mod, "invalid-input", "Invalid Assay gate options");
+  if (
+    emission !== undefined &&
+    (!CONST_RE.test(emission.entry) ||
+      !Number.isSafeInteger(emission.seed) ||
+      emission.seed < 0)
+  )
+    return yield* assayErr(mod, "invalid-input", "Invalid emission request");
   const uniqueTargets = Arr.dedupe(targets);
   if (uniqueTargets.length === 0)
     return yield* assayErr(
@@ -433,6 +405,19 @@ export const runModuleDefinitionHoleGate = Effect.fn(
       "unaudited-import",
       `Assay gate does not support external .olean dependencies: ${Arr.join(sc.externals, ", ")}`
     );
+  if (suppliesExternalConfig(config))
+    return yield* assayErr(
+      mod,
+      "invalid-input",
+      "Assay gate refuses supplied external dependency options even when no module imports them"
+    );
+  const shadow = Arr.findFirst(sc.closure, shadowsAssayLibrary);
+  if (shadow._tag === "Some")
+    return yield* assayErr(
+      mod,
+      "unaudited-import",
+      `Project module shadows a verifier library: ${shadow.value}`
+    );
   if (request.specHash !== "unpinned" && request.specHash !== sc.specHash)
     return yield* assayErr(
       mod,
@@ -454,14 +439,6 @@ export const runModuleDefinitionHoleGate = Effect.fn(
       scanError.value.failure.code,
       scanError.value.failure.message
     );
-  const libs = resolveAssayLibDirs({ leanDir, projectDir });
-  if (libs === undefined)
-    return yield* assayErr(
-      mod,
-      "process-failed",
-      "Assay not built; run lake build --wfail Assay in lean/"
-    );
-  const [assayLib, plausibleLib] = libs;
   const fs = yield* FS.FileSystem;
   const spawner = yield* CPS.ChildProcessSpawner;
   const [env, eh] = pickEnv(process.env);
@@ -480,13 +457,13 @@ export const runModuleDefinitionHoleGate = Effect.fn(
     maxMiB: memoryMaxMiB,
   });
   const e1 = prepareLeanEnv({ lean, env, eh });
-  const extraLeanPaths = [canon(assayLib), canon(plausibleLib)];
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "ps-assay-" });
       const tmpDir = yield* fs.makeTempDirectoryScoped({
         prefix: "ps-assay-tmp-",
       });
+      const extraLeanPaths = [yield* stageAssayLibraries(mod)];
       const [rS, rT] = [realpathSync(dir), realpathSync(tmpDir)];
       yield* Effect.forEach(
         sc.files,
@@ -591,6 +568,30 @@ export const runModuleDefinitionHoleGate = Effect.fn(
           }),
         { concurrency: 1 }
       );
+      const emit = Effect.fnUntraced(function* (wanted: EmissionRequest) {
+        const probe = "EmissionProbe.lean";
+        yield* fs.writeFileString(
+          join(dir, probe),
+          `import ${mod}\n#eval (_root_.${wanted.entry} ${String(wanted.seed)}).forM IO.println\n`
+        );
+        const ran = yield* runLean(`emission ${wanted.entry}`, [
+          ...leanJ,
+          resolve(rS, probe),
+        ]);
+        if (ran.code !== 0 || Str.trim(ran.err) !== "")
+          return yield* assayErr(
+            mod,
+            "process-failed",
+            compileDiagnosticText({ out: ran.out, err: ran.err }) ||
+              `Emission ${wanted.entry} exited ${String(ran.code)}`
+          );
+        return {
+          ...wanted,
+          outputDigest: C.sha256Digest(ran.out),
+        } satisfies EmissionReport;
+      });
+      const emitted =
+        emission === undefined ? undefined : yield* emit(emission);
       const reports = yield* Effect.forEach(
         uniqueTargets,
         (target, idx) =>
@@ -640,6 +641,7 @@ export const runModuleDefinitionHoleGate = Effect.fn(
         moduleName: mod,
         specHash: sc.specHash,
         reports,
+        ...(emitted === undefined ? {} : { emission: emitted }),
       } satisfies ModuleAssayReport;
     })
   ).pipe(Effect.mapError(toErr(mod)));
