@@ -150,8 +150,11 @@ export const describeRustSuite = (input: {
       semantic.clear();
       refusals.clear();
       const binary = compile(suite, optLevel);
-      for (const filter of tests)
-        semantic.set(filter, execute({ binary, filter }));
+      for (const filter of tests) {
+        const run = execute({ binary, filter });
+        semantic.set(filter, run);
+        if (!run.passed) return;
+      }
       for (const seeds of INVALID_SEEDS)
         refusals.set(seeds, execute({ binary, filter: seeded, seeds }));
     }, HOOK_TIMEOUT_MS);

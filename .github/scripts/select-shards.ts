@@ -32,7 +32,7 @@ const FAIL_BASENAME =
 
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
-export const FORMAL_SHARD_COUNT = 8;
+export const FORMAL_SHARD_COUNT = 11;
 export const CORE_SHARD_COUNT = 2;
 export const DOGFOOD_SHARD_COUNT = 2;
 

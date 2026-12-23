@@ -7,6 +7,7 @@ import type * as V from "@proofseam/core/verifier";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
+import { failFast } from "../fail-fast.ts";
 import {
   audit,
   type Dep,
@@ -55,7 +56,7 @@ it.live(
                 "forged",
               ] as const,
             },
-            prop: ({ dep }) =>
+            prop: failFast(({ dep }) =>
               Effect.gen(function* () {
                 const config = {
                   leanPaths: [path.join(root, "deps", dep)],
@@ -80,7 +81,8 @@ it.live(
                         },
                       });
                 refused({ result: final, code, message, label: dep });
-              }),
+              })
+            ),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         }),

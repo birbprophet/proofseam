@@ -30,36 +30,51 @@ import {
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..");
 const EMPTY_TRIGGERS = new Set<string>();
 const EXPECTED_FORMAL_SHARDS = [
-  "1/8",
-  "2/8",
-  "3/8",
-  "4/8",
-  "5/8",
-  "6/8",
-  "7/8",
-  "8/8",
+  "1/11",
+  "2/11",
+  "3/11",
+  "4/11",
+  "5/11",
+  "6/11",
+  "7/11",
+  "8/11",
+  "9/11",
+  "10/11",
+  "11/11",
 ] as const;
 const TEST_TIMEOUT_MS = 60_000;
 const SPLIT_SUITES = {
+  "packages/core/test/verifier/kcheck-realize-mbt.test.ts": {
+    suites: 6,
+    breaks: 88,
+  },
   "packages/core/test/verifier/assay-universality-mbt.test.ts": {
     suites: 3,
     breaks: 12,
   },
-  "packages/core/test/verifier/kcheck-realize-mbt.test.ts": {
-    suites: 7,
-    breaks: 88,
+  "packages/core/test/verifier/vacuity-premise-mbt.test.ts": {
+    suites: 3,
+    breaks: 11,
+  },
+  "packages/core/test/verifier/axiom-closure-mbt.test.ts": {
+    suites: 2,
+    breaks: 7,
+  },
+  "packages/core/test/verifier/kcheck-conformance-mutants.test.ts": {
+    suites: 2,
+    breaks: 10,
+  },
+  "packages/core/test/verifier/olean-extension-mbt.test.ts": {
+    suites: 2,
+    breaks: 22,
+  },
+  "packages/cli/test/check-assay-integration-mbt.test.ts": {
+    suites: 2,
+    breaks: 3,
   },
   "packages/core/test/verifier/kcheck-rules-mutants.test.ts": {
     suites: 3,
     breaks: 17,
-  },
-  "packages/core/test/verifier/olean-extension-mbt.test.ts": {
-    suites: 3,
-    breaks: 22,
-  },
-  "packages/core/test/verifier/vacuity-premise-mbt.test.ts": {
-    suites: 2,
-    breaks: 11,
   },
 };
 const VERIFIER_TESTS = "packages/core/test/verifier";
@@ -80,6 +95,7 @@ const PARTITIONED_SUITES = [
   {
     breaks: 5,
     harness: [
+      "packages/core/test/fail-fast.ts",
       `${VERIFIER_TESTS}/olean-harness.ts`,
       `${VERIFIER_TESTS}/olean-reuse-harness.ts`,
     ],
@@ -90,7 +106,10 @@ const PARTITIONED_SUITES = [
   },
   {
     breaks: 2,
-    harness: [`${VERIFIER_TESTS}/olean-harness.ts`],
+    harness: [
+      "packages/core/test/fail-fast.ts",
+      `${VERIFIER_TESTS}/olean-harness.ts`,
+    ],
     suites: [
       `${VERIFIER_TESTS}/olean-pins.mbt.test.ts`,
       `${VERIFIER_TESTS}/olean-roots.mbt.test.ts`,
@@ -100,6 +119,7 @@ const PARTITIONED_SUITES = [
     breaks: 4,
     harness: [],
     suites: [
+      "packages/cli/test/check-assay-integration-2-mbt.test.ts",
       "packages/cli/test/check-assay-integration-mbt.test.ts",
       "packages/cli/test/verify-assay-integration-mbt.test.ts",
     ],
@@ -347,13 +367,13 @@ const assertFullFormalShards = (
   label: string
 ): void => {
   const entries = Arr.filter(out.matrix, (entry) => entry.formal);
-  assert.strictEqual(FORMAL_SHARD_COUNT, 8, label);
+  assert.strictEqual(FORMAL_SHARD_COUNT, 11, label);
   assert.deepStrictEqual(
     [...FORMAL_SHARD_SPECS],
     [...EXPECTED_FORMAL_SHARDS],
     label
   );
-  assert.strictEqual(entries.length, 8, label);
+  assert.strictEqual(entries.length, 11, label);
   assert.deepStrictEqual(
     Arr.map(entries, (entry) => entry.formal_shard),
     [...FORMAL_SHARD_SPECS],
@@ -636,25 +656,26 @@ it.effect(
         path.join(REPO_ROOT, "vite.config.ts"),
         "utf8"
       );
-      assert.strictEqual(
-        Str.split(`"${VERIFIER_TESTS}/*-[2-9]-mbt.test.ts"`)(config).length - 1,
-        2
-      );
-      const verifierTests = fs.readdirSync(
-        path.join(REPO_ROOT, VERIFIER_TESTS)
-      );
-      const repeated = Arr.filter(verifierTests, (name) =>
-        /-[2-9]-mbt\.test\.ts$/u.test(name)
-      );
-      assert.isAbove(repeated.length, 0);
-      for (const name of repeated) {
-        const original = Str.replace(/-[2-9]-mbt/u, "-mbt")(name);
-        assert.include(verifierTests, original);
+      for (const dir of [VERIFIER_TESTS, "packages/cli/test"])
         assert.strictEqual(
-          fs.readFileSync(path.join(REPO_ROOT, VERIFIER_TESTS, name), "utf8"),
-          `import "./${original}";\n`,
-          name
+          Str.split(`"${dir}/*-[2-9]-mbt.test.ts"`)(config).length - 1,
+          2
         );
+      for (const dir of [VERIFIER_TESTS, "packages/cli/test"]) {
+        const tests = fs.readdirSync(path.join(REPO_ROOT, dir));
+        const slices = Arr.filter(tests, (name) =>
+          /-[2-9]-mbt\.test\.ts$/u.test(name)
+        );
+        assert.isAbove(slices.length, 0);
+        for (const name of slices) {
+          const original = Str.replace(/-[2-9]-mbt/u, "-mbt")(name);
+          assert.include(tests, original);
+          assert.strictEqual(
+            fs.readFileSync(path.join(REPO_ROOT, dir, name), "utf8"),
+            `import "./${original}";\n`,
+            name
+          );
+        }
       }
       assert.deepStrictEqual([...CORE_SHARD_SPECS], ["1/2", "2/2"]);
       assert.deepStrictEqual([...DOGFOOD_SHARD_SPECS], ["1/2", "2/2"]);

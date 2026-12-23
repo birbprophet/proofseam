@@ -9,6 +9,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
+import { failFast } from "../fail-fast.ts";
 import {
   accepted,
   audit,
@@ -101,7 +102,7 @@ export const replayReuse = ({
     assert.isTrue(C.receiptDischargesAll(receipt));
     const verdict = yield* exhaustive({
       axes: { pinned: pins, swap: SWAPS },
-      prop: ({ pinned, swap }) =>
+      prop: failFast(({ pinned, swap }) =>
         Effect.gen(function* () {
           const label = `${pinned} ${swap}`;
           const ext = path.join(root, "deps", `${pinned}-${swap}`);
@@ -169,7 +170,8 @@ export const replayReuse = ({
               receipt,
               label
             );
-        }),
+        })
+      ),
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
 

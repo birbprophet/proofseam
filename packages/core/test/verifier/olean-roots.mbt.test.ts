@@ -6,6 +6,7 @@ import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as Effect from "effect/Effect";
 
+import { failFast } from "../fail-fast.ts";
 import {
   accepted,
   audit,
@@ -20,7 +21,7 @@ const digestIn = (message: string) =>
 
 const ROOTS = ["Dep", "Aeneas"] as const;
 const PLACES = ["one", "two", "gone"] as const;
-const SANDBOXES = ["off", "strict"] as const;
+const SANDBOXES = ["strict", "off"] as const;
 
 it.live(
   "loads an external root only when it is allowed, unambiguous, present, and sandboxed",
@@ -36,7 +37,7 @@ it.live(
               place: PLACES,
               sandbox: SANDBOXES,
             },
-            prop: ({ name, declared, place, sandbox }) =>
+            prop: failFast(({ name, declared, place, sandbox }) =>
               Effect.gen(function* () {
                 const label = `${name} ${String(declared)} ${place} ${sandbox}`;
                 const dir = project({
@@ -96,7 +97,8 @@ it.live(
                   name === "Aeneas" ? 2 : 3,
                   label
                 );
-              }),
+              })
+            ),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         }),

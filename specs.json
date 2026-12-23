@@ -1280,6 +1280,16 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
           "find": "Number.isSafeInteger(value) && Number(value) >= 0;",
           "replace": "Number.isSafeInteger(value);"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
+          "find": "block(value, { ...scope, loops: scope.loops + 1 }),",
+          "replace": "block(value, { ...scope, loops: scope.loops + 2 }),"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
+          "find": "  Assign: tuple(place, rvalue),",
+          "replace": "  Assign: tuple(place, isObject),"
         }
       ]
     },
@@ -1291,16 +1301,6 @@
         "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
       ],
       "breaks": [
-        {
-          "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
-          "find": "block(value, { ...scope, loops: scope.loops + 1 }),",
-          "replace": "block(value, { ...scope, loops: scope.loops + 2 }),"
-        },
-        {
-          "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
-          "find": "  Assign: tuple(place, rvalue),",
-          "replace": "  Assign: tuple(place, isObject),"
-        },
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "      scope.name === \"\" &&\n",
@@ -1355,17 +1355,7 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "...(documented.length === total ? [] : [\"unattributed axiom\"]),",
           "replace": ""
-        }
-      ]
-    },
-    "packages/core/test/verifier/kcheck-realize-3-mbt.test.ts": {
-      "covers": [
-        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
-        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
-        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
-        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "emptyCheck(\"colliding-functions\", repeated(inventory)),",
@@ -1385,7 +1375,17 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "...Arr.map(lean.repeatedNames, (name) => `duplicate ${name}`),",
           "replace": ""
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-realize-3-mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
+        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "Arr.every(popped, (scope, i) => scope.name === closing[i])",
@@ -1430,17 +1430,7 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
           "find": "tuple(unsignedType, digits(/^\\d+$/u))",
           "replace": "tuple(unsignedType, digits(/^-?\\d+$/u))"
-        }
-      ]
-    },
-    "packages/core/test/verifier/kcheck-realize-4-mbt.test.ts": {
-      "covers": [
-        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
-        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
-        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
-        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
           "find": "isIndex(value) && shared[category].has(value),",
@@ -1470,7 +1460,17 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "!scan.present ||",
           "replace": "false ||"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-realize-4-mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
+        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "Arr.map(scan.impure, (token) => `${module}: ${token}`)",
@@ -1505,17 +1505,7 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "without(contract.auxiliary, lean.auxiliary)",
           "replace": "without([], lean.auxiliary)"
-        }
-      ]
-    },
-    "packages/core/test/verifier/kcheck-realize-5-mbt.test.ts": {
-      "covers": [
-        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
-        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
-        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
-        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "if (kept === undefined) faults.push(Str.trim(`unmatched end ${name}`));",
@@ -1555,7 +1545,17 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "if (kept.length < opened.length) faults.push(\"closed file-level section\");",
           "replace": ""
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-realize-5-mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
+        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
           "find": "return shape !== undefined && shape(child, scope);",
@@ -1575,17 +1575,7 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "if (bodies === undefined) return undefined;",
           "replace": "if (bodies === undefined) return { extracted: [], unexpected: [] };"
-        }
-      ]
-    },
-    "packages/core/test/verifier/kcheck-realize-6-mbt.test.ts": {
-      "covers": [
-        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
-        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
-        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
-        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "child.type === \"parameter\" || child.type === \"self_parameter\"",
@@ -1635,7 +1625,17 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "emptyCheck(\"stale-axioms\", without(contract.externalAxioms, lean.axioms)),",
           "replace": "emptyCheck(\"stale-axioms\", []),"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-realize-6-mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
+        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "decl.scope === CRATE &&\n",
@@ -1645,17 +1645,7 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
           "find": "return shape !== undefined && shape(value[tag], scope);",
           "replace": "return shape !== undefined;"
-        }
-      ]
-    },
-    "packages/core/test/verifier/kcheck-realize-7-mbt.test.ts": {
-      "covers": [
-        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
-        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
-        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
-        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
           "find": "Arr.every(shapes, (shape, at) => shape(value[at], scope));",
@@ -1863,7 +1853,19 @@
           "file": "rust/proofseam-kcheck-core/src/subst.rs",
           "find": "if offset > 0 && !exprs.is_closed(val) {",
           "replace": "if false && offset > 0 && !exprs.is_closed(val) {"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-conformance-2-mutants.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/subst.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/inductive.rs",
+        "packages/core/test/verifier/kcheck-conformance-mutants.test.ts"
+      ],
+      "breaks": [
         {
           "file": "rust/proofseam-kcheck-core/src/subst.rs",
           "find": "Expr::FVar(fv) => replace_fvar(exprs, cur, fv, offset, fvars),\n            Expr::BVar(idx) if idx >= offset => {",
@@ -2124,6 +2126,11 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let isFalse ← literalFalse q",
           "replace": "let isFalse := false"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "while let some next ← Meta.delta? cur do",
+          "replace": "while let some next := (none : Option Expr) do"
         }
       ]
     },
@@ -2133,11 +2140,6 @@
         "packages/core/test/verifier/vacuity-premise-mbt.test.ts"
       ],
       "breaks": [
-        {
-          "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "while let some next ← Meta.delta? cur do",
-          "replace": "while let some next := (none : Option Expr) do"
-        },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "refutedPremises (w.getArg! 0 :: w.getArg! 1 :: rest)",
@@ -2157,7 +2159,15 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "else claims.toList.mapM (withoutClaim xs)",
           "replace": "else (claims.toList.drop (claims.size - 1)).mapM (withoutClaim xs)"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/vacuity-premise-3-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/vacuity-premise-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "else claims.toList.mapM (withoutClaim xs)",
@@ -2217,15 +2227,7 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "s == s!\"{Meta.hcongrThmSuffixBasePrefix}{kinds.size}\" && ",
           "replace": ""
-        }
-      ]
-    },
-    "packages/core/test/verifier/olean-extension-2-mbt.test.ts": {
-      "covers": [
-        "packages/core/src/verifier/lean-driver.ts",
-        "packages/core/test/verifier/olean-extension-mbt.test.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "matchesExtEntry locals indNames e",
@@ -2240,7 +2242,15 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "indNames.contains indName && isKeyConst e.keys[0]? indName",
           "replace": "isKeyConst e.keys[0]? indName"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/olean-extension-2-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/olean-extension-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "indNames.contains indName && isKeyConst e.keys[0]? indName",
@@ -2260,15 +2270,7 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "info.declNames.contains key && info",
           "replace": "info"
-        }
-      ]
-    },
-    "packages/core/test/verifier/olean-extension-3-mbt.test.ts": {
-      "covers": [
-        "packages/core/src/verifier/lean-driver.ts",
-        "packages/core/test/verifier/olean-extension-mbt.test.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "      isLocalDef info.declNameNonRec && info",
@@ -2328,7 +2330,15 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "    | some (.axiomInfo _) => NameSet.empty.insert c\n",
           "replace": "    | some (.axiomInfo _) => {}\n"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/axiom-closure-2-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/axiom-closure-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "for ctor in v.ctors do types := (← find ctor).type :: types",
@@ -2635,7 +2645,8 @@
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/test/verifier/olean-harness.ts",
-        "packages/core/test/verifier/olean-reuse-harness.ts"
+        "packages/core/test/verifier/olean-reuse-harness.ts",
+        "packages/core/test/fail-fast.ts"
       ],
       "breaks": [
         {
@@ -2660,7 +2671,8 @@
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/test/verifier/olean-harness.ts",
-        "packages/core/test/verifier/olean-reuse-harness.ts"
+        "packages/core/test/verifier/olean-reuse-harness.ts",
+        "packages/core/test/fail-fast.ts"
       ],
       "breaks": [
         {
@@ -2678,7 +2690,8 @@
     "packages/core/test/verifier/olean-roots.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
-        "packages/core/test/verifier/olean-harness.ts"
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/fail-fast.ts"
       ],
       "breaks": [
         {
@@ -2691,7 +2704,8 @@
     "packages/core/test/verifier/olean-pins.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
-        "packages/core/test/verifier/olean-harness.ts"
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/fail-fast.ts"
       ],
       "breaks": [
         {
@@ -2704,7 +2718,9 @@
     "packages/core/test/verifier/olean-hostile.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
-        "packages/core/src/verifier/olean-deps.ts"
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/test/fail-fast.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "breaks": [
         {
@@ -2725,7 +2741,12 @@
       ]
     },
     "packages/core/test/verifier/closure-budget.mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/index.ts"],
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/test/fail-fast.ts",
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/closure-budget-harness.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/index.ts",
@@ -2735,7 +2756,12 @@
       ]
     },
     "packages/core/test/verifier/closure-budget-show.mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/lean-audit.ts"],
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/test/fail-fast.ts",
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/closure-budget-show-harness.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
@@ -3096,7 +3122,17 @@
           "file": "packages/cli/src/cli-check.ts",
           "find": "A.every(results, (r) => r.ok) && V.assayGatePassed(allAssayReports);",
           "replace": "true;"
-        },
+        }
+      ]
+    },
+    "packages/cli/test/check-assay-integration-2-mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/test/check-assay-integration-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/cli/src/index.ts",
           "find": "st.result = { output, exitCode: check.ok ? 0 : 2, check };",

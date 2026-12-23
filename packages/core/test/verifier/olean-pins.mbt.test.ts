@@ -5,6 +5,7 @@ import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as Effect from "effect/Effect";
 
+import { failFast } from "../fail-fast.ts";
 import {
   accepted,
   audit,
@@ -29,7 +30,7 @@ it.live(
               pins: ["none", "first", "all"] as const,
               source: ["absent", "file", "dir"] as const,
             },
-            prop: ({ pins, source }) =>
+            prop: failFast(({ pins, source }) =>
               Effect.gen(function* () {
                 const label = `${pins} ${source}`;
                 const own = "theorem Other.fine : 1 = 1 := rfl\n";
@@ -79,7 +80,8 @@ it.live(
                   label,
                 });
                 assert.strictEqual(receipt.theoremCount, 3, label);
-              }),
+              })
+            ),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         }),
