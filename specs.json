@@ -1842,6 +1842,353 @@
           "replace": "false"
         }
       ]
+    },
+    "packages/core/test/verifier/olean-deps.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/lean-audit.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (parts.length !== 2)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "!Number.isSafeInteger(budgetLoc) ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "|| budgetLoc <= 0)",
+          "replace": "|| false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if ((c.reuseOleans === true) !== (c.oleanDir !== undefined))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (deps.length > 0 && searchDirs.length === 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "!ROOT_RE.test(root) ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "|| RES_ROOTS.has(root))",
+          "replace": "|| false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (declared.has(root))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (sha256 !== undefined && !Schema.is(C.Sha256Digest)(sha256))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (!P.isAbsolute(path))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (st === undefined)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (st.isSymbolicLink())",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (!st.isDirectory())",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (out.includes(real))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (present(P.join(real, root)) || present(P.join(real, `${root}.olean`)))",
+          "replace": "if (present(P.join(real, `${root}.olean`)))"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (present(P.join(real, root)) || present(P.join(real, `${root}.olean`)))",
+          "replace": "if (present(P.join(real, root)))"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (hits.length > 1)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "?? denyImport(`Unresolved external root: ${root}`)",
+          "replace": "?? \"\""
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "constants.O_NOFOLLOW |",
+          "replace": "0 |"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "fstatSync(fd).isFile()",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (!present(file))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (realpathSync(file) !== file)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "!==\n      sha256\n    )",
+          "replace": "===\n      \"\"\n    )"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (pin === undefined && specHash === \"unpinned\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (pin !== undefined && pin !== actual)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "sortStr([...digests, ...Arr.map(oleanLines(oleans), hexHash)])",
+          "replace": "sortStr(digests)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "lines.length !== modules.length + 2 ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "lines[modules.length] !== `${nonce}:END:${KERNEL_VERSION}` ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "lines[modules.length + 1] !== \"\"",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (!Str.startsWith(prefix)(line))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (!MOD_RE.test(imp))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (root !== \"Init\" && !stdOk(imp))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "next.push(imp);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "replace: `st.1.size > ${String(budgetLoc)} then die`",
+          "replace": "replace: `st.1.size > ${String(budgetLoc)}0 then die`"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "if (tcbLoc > budgetLoc)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "deBruijnBudgetLoc: budgetLoc,",
+          "replace": "deBruijnBudgetLoc: C.DEFAULT_DE_BRUIJN_BUDGET_LOC,"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "!closureSet.has(m) && !external &&",
+          "replace": "!closureSet.has(m) &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "existsSync(modFile({ d: realProj, m: root })) ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "existsSync(P.join(realProj, root))",
+          "replace": "false"
+        }
+      ]
+    },
+    "packages/core/test/verifier/olean-reuse.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-audit.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "if (rawPin !== \"unpinned\" && rawPin !== sc.specHash)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "checkRootPins({ roots: policy.roots, oleans, specHash: rawPin });",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "yield* sync(() => recheckStagedOleans({ stageDir: depDir, oleans }));",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "runD(\"audit\", \"audit\", n, sc.closure)",
+          "replace": "runD(\"audit\", \"audit\", n, local.closure)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "sandbox=${sbTag}${reuseTag}`,",
+          "replace": "sandbox=${sbTag}`,"
+        }
+      ]
+    },
+    "packages/core/test/verifier/olean-roots.mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/index.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "if (external && !s0[0])",
+          "replace": "if (false)"
+        }
+      ]
+    },
+    "packages/core/test/verifier/olean-hostile.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/olean-deps.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "Effect.forEach(sc.closure, lc,",
+          "replace": "Effect.forEach(local.closure, lc,"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "let data ← checkOleanFile ms file",
+          "replace": "let data := base"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if base.isModule then",
+          "replace": "if false then"
+        }
+      ]
+    },
+    "packages/core/test/verifier/closure-budget.mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/index.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "          expectedMods: nMods,\n          budgetLoc: policy.budgetLoc,",
+          "replace": "          expectedMods: nMods,"
+        }
+      ]
+    },
+    "packages/core/test/verifier/closure-budget-show.mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-audit.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "        budgetLoc: policy.budgetLoc,\n",
+          "replace": ""
+        }
+      ]
+    },
+    "packages/cli/test/verify-deps.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/verify-deps.ts",
+        "packages/cli/src/cli-commands.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "if (i.show && external)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "if (reuseOleans !== O.isSome(oleanDir))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "if (rest.length === 0)",
+          "replace": "if (rest.length === 0 || rest[0] === \"\")"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "return R.isFailure(digest)",
+          "replace": "return R.isFailure(digest) && false"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "if (R.isFailure(dep)) return",
+          "replace": "if (false) return"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "/^[1-9][0-9]*$/.test(raw) &&",
+          "replace": "value > 0 &&"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "&& Number.isSafeInteger(value)",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "if (O.isSome(budget) && R.isFailure(budget.value))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (R.isFailure(deps)) return yield* cf(\"usage\", deps.failure);",
+          "replace": "if (R.isFailure(deps)) return vf(deps.failure);"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "      ...deps.success,\n",
+          "replace": ""
+        }
+      ]
     }
   }
 }

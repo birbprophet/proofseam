@@ -245,7 +245,11 @@ export const verifyModules = (i: {
 const VAL_FLAGS = ws(
   "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem"
 );
-const BOOL_FLAGS = ws("--json --preview --fix --dry-run --show --tui");
+const VERIFY_VAL_FLAGS = ws("--lean-path --lean-dep --olean-dir --max-tcb-loc");
+for (const flag of VERIFY_VAL_FLAGS) VAL_FLAGS.add(flag);
+const BOOL_FLAGS = ws(
+  "--json --preview --fix --dry-run --show --tui --reuse-oleans"
+);
 export const validateCliTokens = (av: ReadonlyArray<string>) => {
   const out: Array<string> = [];
   const bad = (message: string) => E.fail(fail({ code: "usage", message }));

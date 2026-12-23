@@ -23,6 +23,7 @@ import * as Kv from "./known-violations.ts";
 import * as M from "./mcp.ts";
 import { runProfile } from "./profile.ts";
 import * as Tui from "./tui.ts";
+import { VERIFY_DEPS_USAGE, verifyDepFlags } from "./verify-deps.ts";
 
 export {
   type AnalyzeBaselineSummary,
@@ -178,7 +179,7 @@ const SUB_USAGES = new Map([
   ],
   ["watch", Sh.WATCH_USAGE],
   ["analyze", Sh.ANALYZE_USAGE],
-  ["verify", Sh.VERIFY_USAGE],
+  ["verify", `${Sh.VERIFY_USAGE}\n${VERIFY_DEPS_USAGE}`],
   ["gate", Sh.GATE_USAGE],
   ["cache", CACHE_USAGE],
   ["env", Env.ENV_USAGE],
@@ -273,6 +274,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           specHash: optS("spec-hash"),
           show: boolF("show"),
           theorem: Flag.String("theorem").pipe(Flag.atLeast(0)),
+          deps: verifyDepFlags,
           json: boolF("json"),
         },
         (c) => Cmd.executeVerify(c).pipe(E.tap(tap(st)))
