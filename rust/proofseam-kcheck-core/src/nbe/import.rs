@@ -114,6 +114,13 @@ impl Checker {
         names: &mut NameTable,
         declarations: &[Declaration],
     ) -> Result<(), KernelError> {
+        if self.core.caches.enabled(10) {
+            self.core
+                .heap
+                .terms
+                .note_copies()
+                .map_err(|code| describe(names, code.fail(0)))?;
+        }
         let mut block = Block::default();
         for decl in declarations {
             if let Some(body) = self.simple(names, decl)? {

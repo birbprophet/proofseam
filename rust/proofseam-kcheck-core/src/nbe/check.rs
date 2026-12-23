@@ -36,21 +36,48 @@ impl Core {
         }
         let context = self.heap.context_of(info, scope);
         let shared = info.shared() && context != UNKNOWN;
-        let key = pair(term.0, context);
-        if shared && let Some(known) = self.caches.checked.get(key) {
+        let own = pair(term.0, context);
+        if shared && let Some(known) = self.caches.checked.get(own) {
             let (ty, value) = split(known);
             if ty != 0 {
                 hit(Event::CheckKnown);
                 let (ty, mut value) = (Val(ty), Val(value));
                 if want && value == Val::NONE {
                     value = self.eval(term, scope)?;
-                    self.caches.set_checked(key, ty, value);
+                    self.caches.set_checked(own, ty, value);
                 }
                 return Ok(Typed { ty, value });
             }
         }
+        let copy = if self.heap.terms.get(term).shared() && self.caches.enabled(0) {
+            let at = self.heap.close(Shape::Thunk, term, scope)?;
+            let key = pair(at.0, UNKNOWN);
+            if let Some(known) = self.caches.checked.get(key) {
+                let (ty, value) = split(known);
+                if ty != 0 {
+                    let mut found = Typed {
+                        ty: Val(ty),
+                        value: Val(value),
+                    };
+                    if want && found.value == Val::NONE {
+                        found.value = self.eval(term, scope)?;
+                        self.caches.set_checked(key, found.ty, found.value);
+                    }
+                    if shared {
+                        self.caches.set_checked(own, found.ty, found.value);
+                    }
+                    return Ok(found);
+                }
+            }
+            Some(key)
+        } else {
+            None
+        };
         let found = self.nested(|core, _| core.check_step(term, scope, want))?;
         if shared {
+            self.caches.set_checked(own, found.ty, found.value);
+        }
+        if let Some(key) = copy {
             self.caches.set_checked(key, found.ty, found.value);
         }
         if found.value != Val::NONE {
@@ -388,7 +415,8 @@ impl Core {
                 }
                 (Node::Lam(..), Cell::Lam { term: own, env })
                 | (Node::Pi(..), Cell::Pi { term: own, env }) => {
-                    return Ok(own == term && self.heap.covers(term, scope, env));
+                    return Ok(own == self.heap.terms.first_copy(term)
+                        && self.heap.covers(term, scope, env));
                 }
                 (Node::Const { name, .. }, Cell::Const { name: other, .. }) if name != other => {
                     return Ok(false);

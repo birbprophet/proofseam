@@ -6,7 +6,7 @@ use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Shape, Val};
 use crate::level::{LevelId, NameId};
 
-const LARGE: u32 = 12;
+const LARGE: u32 = 8;
 
 impl Core {
     #[inline]

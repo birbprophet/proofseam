@@ -1,5 +1,6 @@
 mod check;
 mod conv;
+mod copies;
 mod decl;
 mod eval;
 mod fail;

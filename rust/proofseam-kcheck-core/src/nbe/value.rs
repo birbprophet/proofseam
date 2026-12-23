@@ -544,6 +544,7 @@ impl Heap {
 
     pub(super) fn close(&mut self, shape: Shape, term: TermId, scope: &Scope) -> Result<Val, Code> {
         let info = *self.terms.get(term);
+        let term = self.terms.first_copy(term);
         let (used, state) = if is_deep(&info) {
             let chain = self.chain(&info, scope)?;
             let root = if info.params() == 0 { 0 } else { scope.root };

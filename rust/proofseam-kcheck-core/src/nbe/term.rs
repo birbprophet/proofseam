@@ -2,6 +2,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::copies::Copies;
 use super::fail::{Code, Fail};
 use super::table::{Interner, Memo, hash1, hash2, index, pair, split};
 use crate::level::{Level, LevelArena, LevelId, NameId};
@@ -109,6 +110,10 @@ impl Term {
         self.depth & SHARED != 0
     }
 
+    pub(super) const fn share(&mut self) {
+        self.depth |= SHARED;
+    }
+
     const fn refer(&mut self) {
         self.depth |= SEEN | (self.depth & SEEN).wrapping_shl(1);
     }
@@ -129,6 +134,7 @@ impl Term {
 #[derive(Clone, Debug)]
 pub struct Terms {
     exports: Option<Vec<TermId>>,
+    copies: Copies,
     base: Vec<Term>,
     scratch: Vec<Term>,
     known_scratch: Interner,
@@ -196,6 +202,7 @@ impl Terms {
         known_sets.add(hash_ids([]), 0);
         Self {
             exports: None,
+            copies: Copies::default(),
             base: Vec::new(),
             scratch: Vec::new(),
             known_scratch: Interner::new(),
@@ -222,6 +229,24 @@ impl Terms {
         self.scratch
             .len()
             .saturating_add(self.fresh_payload.wrapping_shr(4))
+    }
+
+    #[inline]
+    pub(super) fn first_copy(&self, term: TermId) -> TermId {
+        if term.is_base() {
+            self.copies.first(term)
+        } else {
+            term
+        }
+    }
+
+    pub(super) fn note_copies(&mut self) -> Result<(), Code> {
+        if self.copies.len() > self.base.len() {
+            return Err(Fail::Invalid.into());
+        }
+        self.copies
+            .note(&mut self.base)
+            .ok_or_else(|| Fail::Nodes.into())
     }
 
     pub(super) const fn exported_len(&self) -> usize {
