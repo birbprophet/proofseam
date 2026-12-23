@@ -110,10 +110,10 @@
     "@effect/ui-opentui": "4.2.1",
     "@effect/vitest": "4.2.1",
     "@milkenjoyer/ci-runtime": "0.19.0",
-    "@milkenjoyer/formal": "0.15.0",
+    "@milkenjoyer/formal": "0.16.0",
     "@milkenjoyer/lint": "0.20.3",
     "@milkenjoyer/standard": "0.27.0",
-    "@milkenjoyer/toolchain": "0.79.0",
+    "@milkenjoyer/toolchain": "0.80.0",
     "@tailwindcss/vite": "4.3.5",
     "@types/bun": "1.5.0",
     "@types/node": "26.6.12",
@@ -311,13 +311,13 @@
 
     "@milkenjoyer/ci-runtime": ["@milkenjoyer/ci-runtime@0.19.0", "", { "dependencies": { "@boatdev/sdk": "1.17.0", "@effect/platform-node": "4.2.1", "@milkenjoyer/lint": "0.20.3", "@octokit/rest": "22.0.1", "effect": "4.2.1", "htmlparser2": "12.0.0", "micromark": "4.0.3", "micromark-extension-gfm": "3.0.0", "oxc-parser": "0.163.0", "picomatch": "4.0.7", "postcss": "8.5.35", "yaml": "2.9.1" }, "peerDependencies": { "vite-plus": "1.11.1" }, "bin": { "verdict": "src/verdict.ts", "ci-result": "src/ci-result.ts", "merge-gate": "src/merge-gate-cli.ts", "train-project": "src/train-project-cli.ts" } }, "sha512-gks2HUr/lWWTeLawyJ3dTj06KDCFeOmX/jqNWrzsNUAQ6yDtgarZCy75tV4B+O1P/V4gRLgsPTFEsPJEW5+Ufg=="],
 
-    "@milkenjoyer/formal": ["@milkenjoyer/formal@0.15.0", "", { "dependencies": { "@babel/parser": "8.1.9", "@effect/platform-node": "4.2.1", "effect": "4.2.1", "picomatch": "4.0.7", "spock-cli": "0.18.0", "z3-solver": "5.5.0" }, "peerDependencies": { "@effect/vitest": "4.2.1" }, "bin": { "formal": "src/formal.ts" } }, "sha512-1GhWErkG4jakRqQ+f6xKSAWh8D4C5FZcjZ6KgOb8fr9jX7zPpll6sutmL2spwrD2S6cSCGY613L5thVibGEtCg=="],
+    "@milkenjoyer/formal": ["@milkenjoyer/formal@0.16.0", "", { "dependencies": { "@babel/parser": "8.1.9", "@effect/platform-node": "4.2.1", "effect": "4.2.1", "picomatch": "4.0.7", "spock-cli": "0.18.0", "z3-solver": "5.5.0" }, "peerDependencies": { "@effect/vitest": "4.2.1" }, "bin": { "formal": "src/formal.ts" } }, "sha512-KV/KrZUmXLrdqIS/QXsib7U8IMSoF2kCfyhmcBZmGLfCWunIycrpzfA4mC4xDLjlYJoT9CfkoAudskn/VFpTlg=="],
 
     "@milkenjoyer/lint": ["@milkenjoyer/lint@0.20.3", "", { "dependencies": { "@astrojs/compiler": "4.0.0", "@effect/platform-node": "4.2.1", "@effect/tsgo": "0.79.0", "@mpsuesser/oxlint-plugin-effect": "0.6.0", "effect": "4.2.1", "effect-oxlint": "0.5.1", "jsonc-parser": "3.3.1", "oxc-parser": "0.163.0", "postcss": "8.5.35", "resolve.exports": "2.0.4", "semguard": "0.11.0", "unbash": "6.0.6" }, "peerDependencies": { "knip": "6.57.0", "vite-plus": "1.11.1" }, "bin": { "size-guard": "src/size-guard-cli.ts", "no-comments": "src/no-comments-cli.ts" } }, "sha512-5DuNJHyYUSl1XJ6IqmJ0vodzrw7AkkA72qjdecZu2pD8jEcyXSarwZ3rJ3oBkX6ua4ABBJ5SgLwBwV4y2cJkSg=="],
 
     "@milkenjoyer/standard": ["@milkenjoyer/standard@0.27.0", "", { "dependencies": { "@actions/expressions": "0.3.62", "@effect/platform-node": "4.2.1", "@lezer/python": "1.1.22", "@lezer/rust": "1.0.3", "@milkenjoyer/lint": "0.20.3", "effect": "4.2.1", "htmlparser2": "12.0.0", "oxc-parser": "0.163.0", "picomatch": "4.0.7", "semver": "7.8.6", "unbash": "6.0.6", "yaml": "2.9.1" }, "peerDependencies": { "knip": "6.57.0", "vite-plus": "1.11.1" }, "bin": { "seo-aeo": "src/seo-aeo-cli.ts", "standard": "src/standard.ts", "stitch-guard": "src/stitch-guard-cli.ts" } }, "sha512-RzNQoPv9XiD+ZdAuTpJ8xoGH9t++iVxkJ8MmRhG9oJ5hi7fbIzutSyMWjWst2czaxsXOAtDUGRYWAGBhyb2GCw=="],
 
-    "@milkenjoyer/toolchain": ["@milkenjoyer/toolchain@0.79.0", "", { "dependencies": { "@effect/platform-node": "4.2.1", "@milkenjoyer/ci-runtime": "0.19.0", "@milkenjoyer/formal": "0.15.0", "@milkenjoyer/lint": "0.20.3", "@milkenjoyer/standard": "0.27.0", "effect": "4.2.1", "oxc-parser": "0.163.0" }, "peerDependencies": { "@effect/vitest": "4.2.1", "knip": "6.57.0", "vite-plus": "1.11.1" }, "bin": { "formal": "src/formal.ts", "seo-aeo": "src/seo-aeo-cli.ts", "verdict": "src/verdict.ts", "standard": "src/standard.ts", "ci-result": "src/ci-result.ts", "toolchain": "src/toolchain-cli.ts", "size-guard": "src/size-guard-cli.ts", "no-comments": "src/no-comments-cli.ts", "stitch-guard": "src/stitch-guard-cli.ts", "train-project": "src/train-project-cli.ts" } }, "sha512-oZtPMG9NRyOFB69qjqSsVUJZY0ljdUDtZa7m8wiIMyc6NCx3M7aI3spUrWwrKJidQc9YDqY1iip2/Xq4BlPUDg=="],
+    "@milkenjoyer/toolchain": ["@milkenjoyer/toolchain@0.80.0", "", { "dependencies": { "@effect/platform-node": "4.2.1", "@milkenjoyer/ci-runtime": "0.19.0", "@milkenjoyer/formal": "0.16.0", "@milkenjoyer/lint": "0.20.3", "@milkenjoyer/standard": "0.27.0", "effect": "4.2.1", "oxc-parser": "0.163.0" }, "peerDependencies": { "@effect/vitest": "4.2.1", "knip": "6.57.0", "vite-plus": "1.11.1" }, "bin": { "formal": "src/formal.ts", "seo-aeo": "src/seo-aeo-cli.ts", "verdict": "src/verdict.ts", "standard": "src/standard.ts", "ci-result": "src/ci-result.ts", "toolchain": "src/toolchain-cli.ts", "size-guard": "src/size-guard-cli.ts", "no-comments": "src/no-comments-cli.ts", "stitch-guard": "src/stitch-guard-cli.ts", "train-project": "src/train-project-cli.ts" } }, "sha512-yGiLqIkZbscWE/95tbxY/OhguaE+tW9UpdOjvS3dRg82ZGD8wxs5+azsmIl20b1+svuqKuAdMFd2ix0qvCW04A=="],
 
     "@mpsuesser/oxlint-plugin-effect": ["@mpsuesser/oxlint-plugin-effect@0.6.0", "", { "dependencies": { "@oxlint/plugins": "^1.85.0", "effect": "4.0.0", "effect-oxlint": "^0.4.0" } }, "sha512-q0QNOQxvOU/FLBsJI5qpAmnX7g8xzhfgKDzesDliqD1YIj18DBxal2x3IZIcjMupZf5uVhv8hu9p1p4PKF1teA=="],
 
