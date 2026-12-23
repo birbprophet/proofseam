@@ -674,3 +674,152 @@ fn the_export_limit_and_the_session_limit_are_separate() -> Result<()> {
     assert_eq!(run(&["--max-nodes=5000"])?, Verdict::Accept);
     Ok(())
 }
+
+struct Lines {
+    text: String,
+    next: usize,
+}
+
+impl Lines {
+    fn push(&mut self, node: &str) -> usize {
+        let id = self.next;
+        let _ = writeln!(self.text, "{{\"ie\":{id},{node}}}");
+        self.next = id.saturating_add(1);
+        id
+    }
+
+    fn constant(&mut self, name: usize, levels: &str) -> usize {
+        self.push(&format!("\"const\":{{\"name\":{name},\"us\":[{levels}]}}"))
+    }
+
+    fn number(&mut self, value: &Nat) -> usize {
+        let digits = if value.is_zero() {
+            String::from("0")
+        } else {
+            decimal(value)
+        };
+        self.push(&format!("\"natVal\":\"{digits}\""))
+    }
+
+    fn apply(&mut self, head: usize, args: &[usize]) -> usize {
+        args.iter().fold(head, |head, arg| {
+            self.push(&format!("\"app\":{{\"fn\":{head},\"arg\":{arg}}}"))
+        })
+    }
+
+    fn bind(&mut self, kind: &str, ty: usize, body: usize) -> usize {
+        self.push(&format!(
+            "\"{kind}\":{{\"name\":0,\"type\":{ty},\"body\":{body},\"binderInfo\":\"default\"}}"
+        ))
+    }
+}
+
+const BITWISE: &str = include_str!("bitwise320.ndjson");
+const BITWISE_EXPRS: usize = 11_468;
+const BITWISE_NAMES: usize = 2208;
+
+fn equation(sides: impl FnOnce(&mut Lines) -> (usize, usize), local: bool) -> String {
+    let mut lines = Lines {
+        text: String::from(BITWISE),
+        next: BITWISE_EXPRS,
+    };
+    let nat = lines.constant(7, "");
+    let (left, right) = sides(&mut lines);
+    let eq = lines.constant(170, "4");
+    let refl = lines.constant(171, "4");
+    let mut ty = lines.apply(eq, &[nat, left, right]);
+    let mut value = lines.apply(refl, &[nat, right]);
+    if local {
+        ty = lines.bind("forallE", nat, ty);
+        value = lines.bind("lam", nat, value);
+    }
+    let name = BITWISE_NAMES;
+    let _ = writeln!(
+        lines.text,
+        "{{\"in\":{name},\"str\":{{\"pre\":0,\"str\":\"probe\"}}}}\n{{\"thm\":{{\"name\":{name},\"levelParams\":[],\"type\":{ty},\"value\":{value},\"all\":[{name}]}}}}"
+    );
+    lines.text
+}
+
+fn sides_agree(label: &str, right: &str, wrong: &str) -> Result<Option<bool>> {
+    for mask in [ALL, ALL & !KEPT_ARENAS] {
+        let found = (masked(right, mask)?, masked(wrong, mask)?);
+        if !matches!(found, (Verdict::Accept, Verdict::Reject(_))) {
+            return Err(format!("{label}: caches {mask:#x} give {found:?}"));
+        }
+    }
+    Ok(Some(true))
+}
+
+#[test]
+fn bitwise_operations_on_long_numbers_are_computed_whole() -> Result<()> {
+    sweep(24, |seed| {
+        let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut long = || {
+            let limbs = (0..random.below(40).saturating_add(20))
+                .map(|_| {
+                    let _ = random.below(2);
+                    random.0
+                })
+                .collect();
+            Nat::from_limbs(limbs)
+        };
+        let (a, b) = (long(), long());
+        let (name, value) = match seed.checked_rem(3) {
+            Some(0) => (2206, a.bitwise(&b, |x, y| x & y)),
+            Some(1) => (2190, a.bitwise(&b, |x, y| x | y)),
+            _ => (2207, a.bitwise(&b, |x, y| x ^ y)),
+        };
+        let stream = |value: &Nat| {
+            equation(
+                |lines| {
+                    let head = lines.constant(name, "");
+                    let args = [&a, &b].map(|side| lines.number(side));
+                    (lines.apply(head, &args), lines.number(value))
+                },
+                false,
+            )
+        };
+        sides_agree(
+            &format!("bitwise {seed}"),
+            &stream(&value),
+            &stream(&value.succ()),
+        )
+    })?;
+    Ok(())
+}
+
+#[test]
+fn sums_with_equal_constant_parts_agree() -> Result<()> {
+    sweep(24, |seed| {
+        let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut part = || Nat::from_u64(as_u64(random.below(5)));
+        let (a, b, c) = (part(), part(), part());
+        let (first, second) = (a.add(&b), c.add(&Nat::from_u64(3)));
+        let (total, other) = (first.add(&second), second.add(&a));
+        let stream = |rest: &Nat| {
+            equation(
+                |lines| {
+                    let add = lines.constant(128, "");
+                    let x = lines.push("\"bvar\":0");
+                    let (first, second) = (lines.number(&first), lines.number(&second));
+                    let (other, rest) = (lines.number(&other), lines.number(rest));
+                    let left = lines.apply(add, &[x, first]);
+                    let right = lines.apply(add, &[x, other]);
+                    (
+                        lines.apply(add, &[left, second]),
+                        lines.apply(add, &[right, rest]),
+                    )
+                },
+                true,
+            )
+        };
+        let rest = total.sub(&other);
+        sides_agree(
+            &format!("sum {seed}"),
+            &stream(&rest),
+            &stream(&rest.succ()),
+        )
+    })?;
+    Ok(())
+}

@@ -67,12 +67,22 @@ fn bit_step(
         })?;
     }
     let mut inner = None;
-    replace(core, open, &mut BTreeMap::new(), &mut |core, term| {
+    let enters = |core: &Core, term: TermId| {
         let (head, args) = core.unwind(term);
-        if inner.is_none() && args.len() == 2 && matches!(core.node(head), Node::Lam(..)) {
+        head == found.head && args.len() == 6 && args.get(3) == Some(&k)
+    };
+    replace(core, open, &mut BTreeMap::new(), &mut |core, term| {
+        if inner.is_some() {
+            return Ok(None);
+        }
+        if enters(core, term) {
+            inner = Some((term, term));
+            return Ok(None);
+        }
+        let (head, args) = core.unwind(term);
+        if args.len() == 2 && matches!(core.node(head), Node::Lam(..)) {
             let reduced = core.reduce(term)?;
-            let (head, args) = core.unwind(reduced);
-            if head == found.head && args.len() == 6 && args.get(3) == Some(&k) {
+            if enters(core, reduced) {
                 inner = Some((term, reduced));
             }
         }

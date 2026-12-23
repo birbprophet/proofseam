@@ -3,11 +3,15 @@ use alloc::vec::Vec;
 
 const SMALL: usize = 40;
 const SMALL_COST: u64 = 40;
+const SPARSE: usize = 160;
 
 pub fn product(a: &[u64], b: &[u64]) -> Vec<u64> {
     let (long, short) = if a.len() >= b.len() { (a, b) } else { (b, a) };
     if short.len() < SMALL {
-        return schoolbook(long, short);
+        return match rows(long, short) {
+            Some((by_long, by_short)) if by_long < by_short => schoolbook(short, long),
+            _ => schoolbook(long, short),
+        };
     }
     let half = long.len().div_ceil(2);
     if short.len() <= half {
@@ -32,7 +36,29 @@ pub fn product(a: &[u64], b: &[u64]) -> Vec<u64> {
     out
 }
 
-pub const fn product_cost(a: u64, b: u64) -> Option<u64> {
+fn rows(long: &[u64], short: &[u64]) -> Option<(usize, usize)> {
+    if long.len() < SPARSE || short.len() >= SMALL {
+        return None;
+    }
+    let used = |limbs: &[u64]| limbs.iter().filter(|&&limb| limb != 0).count();
+    Some((
+        used(long).checked_mul(short.len())?,
+        used(short).checked_mul(long.len())?,
+    ))
+}
+
+pub fn cost_of(a: &[u64], b: &[u64]) -> Option<u64> {
+    let (long, short) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    let size = |limbs: usize| u64::try_from(limbs).ok();
+    let whole = product_cost(size(long.len())?, size(short.len())?)?;
+    let Some((by_long, by_short)) = rows(long, short) else {
+        return Some(whole);
+    };
+    let used = by_long.min(by_short).checked_add(long.len())?;
+    Some(size(used)?.min(whole))
+}
+
+const fn product_cost(a: u64, b: u64) -> Option<u64> {
     let (long, short) = if a >= b { (a, b) } else { (b, a) };
     if short < SMALL_COST {
         return long.checked_mul(short);
@@ -56,6 +82,9 @@ pub const fn product_cost(a: u64, b: u64) -> Option<u64> {
 fn schoolbook(a: &[u64], b: &[u64]) -> Vec<u64> {
     let mut out = vec![0; a.len().saturating_add(b.len())];
     for (offset, &factor) in b.iter().enumerate() {
+        if factor == 0 {
+            continue;
+        }
         let mut carry = 0;
         let mut slots = out.iter_mut().skip(offset);
         for (&limb, slot) in a.iter().zip(slots.by_ref()) {
@@ -109,7 +138,7 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
 
-    use super::{product, product_cost};
+    use super::{cost_of, product, product_cost};
 
     fn remainder(limbs: &[u64], prime: u128) -> u128 {
         limbs.iter().rev().fold(0, |rest, &limb| {
@@ -160,6 +189,40 @@ mod tests {
                     check(&left, &right);
                 }
                 check(&vec![u64::MAX; a], &vec![u64::MAX; b]);
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_operands_cost_only_the_rows_they_fill() {
+        let mut state = 7_u64;
+        let mut next = |gap: u64| {
+            state = state.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);
+            if (state >> 33).is_multiple_of(gap) {
+                state
+            } else {
+                0
+            }
+        };
+        for gap in [1, 2, 12, 100] {
+            for a in [1, 39, 159, 160, 161, 400] {
+                for b in [1, 13, 39, 40, 200] {
+                    let left: Vec<u64> = (0..a).map(|_| next(gap)).collect();
+                    let right: Vec<u64> = (0..b).map(|_| next(3)).collect();
+                    check(&left, &right);
+                    check(&right, &left);
+                    let cost = cost_of(&left, &right);
+                    assert_eq!(cost, cost_of(&right, &left));
+                    let used = |limbs: &[u64]| limbs.iter().filter(|&&limb| limb != 0).count();
+                    let least = used(&left) * used(&right);
+                    let whole = product_cost(a, b);
+                    assert!(cost <= whole);
+                    if a.min(b) < 40 {
+                        assert!(cost >= u64::try_from(least).ok());
+                    } else {
+                        assert_eq!(cost, whole);
+                    }
+                }
             }
         }
     }

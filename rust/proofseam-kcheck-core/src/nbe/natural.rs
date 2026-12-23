@@ -1,12 +1,14 @@
 use alloc::vec::Vec;
 
 use super::fail::{Fail, Res};
-use super::state::{Core, Kind, Mode, Native, Word};
+use super::state::{Core, Kind, Mode, Native, Side, Word};
 use super::term::{Node, TermId};
 use super::value::{Cell, Val};
-use crate::limbs::product_cost;
+use crate::limbs::cost_of;
 use crate::limits::MAX_NAT_BITS;
 use crate::nat::{Nat, NatOp};
+
+const LARGE: usize = 64;
 
 impl Core {
     pub(super) fn nat_value(&mut self, value: Nat) -> Res<Val> {
@@ -38,11 +40,14 @@ impl Core {
         self.nat_value(next).map(Some)
     }
 
-    fn eval_nat(&mut self, at: Val) -> Res<Option<Nat>> {
+    pub(super) fn eval_nat(&mut self, at: Val) -> Res<Option<Nat>> {
         let mut at = at;
         let mut extra = 0_u64;
         loop {
             self.tick()?;
+            if let Some(value) = self.computed(at)? {
+                return Ok(Some(value.add(&Nat::from_u64(extra))));
+            }
             at = self.whnf(at, Mode::Full)?;
             if let Some(limbs) = self.nat_literal(at).map(|value| value.as_limbs().len()) {
                 self.spend(u64::try_from(limbs.wrapping_shr(3)).unwrap_or(u64::MAX))?;
@@ -83,35 +88,87 @@ impl Core {
         let Some(b) = self.eval_nat(right)? else {
             return Ok(None);
         };
-        if matches!(native, Native::Pow | Native::ShiftLeft | Native::ShiftRight) {
-            return self
-                .scale_nat(native, &a, &b)?
-                .map(|value| self.nat_value(value))
-                .transpose();
-        }
         match native {
-            Native::Gcd => {
-                let value = self.gcd(a, b)?;
-                return self.nat_value(value).map(Some);
-            }
-            Native::Land | Native::Lor | Native::Xor => {
+            Native::Beq | Native::Ble => {
                 self.spend_op(NatOp::Add, &a, &b)?;
-                let op = match native {
-                    Native::Land => |x, y| x & y,
-                    Native::Lor => |x, y| x | y,
-                    _ => |x: u64, y: u64| x ^ y,
+                let holds = if native == Native::Beq {
+                    a == b
+                } else {
+                    a <= b
                 };
-                return self.nat_value(a.bitwise(&b, op)).map(Some);
+                self.truth(holds).map(Some)
             }
-            _ => {}
+            _ => self
+                .calculate(native, a, b)?
+                .map(|value| self.nat_value(value))
+                .transpose(),
         }
+    }
+
+    fn computed(&mut self, at: Val) -> Res<Option<Nat>> {
+        let Cell::App(inner, right) = self.heap.cell(at) else {
+            return Ok(None);
+        };
+        let Cell::App(head, left) = self.heap.cell(inner) else {
+            return Ok(None);
+        };
+        let Cell::Const { name, .. } = self.heap.cell(head) else {
+            return Ok(None);
+        };
+        let Some(Kind::Definition {
+            native: Some(native),
+            ..
+        }) = self.constant(name).map(|c| c.kind)
+        else {
+            return Ok(None);
+        };
+        if matches!(native, Native::Beq | Native::Ble)
+            || self.heap.level(at) != 0
+            || self.caches.get(Side::Full, at) != Val::NONE
+            || self.caches.stuck.get(u64::from(at.0)).is_some()
+        {
+            return Ok(None);
+        }
+        if let Some(value) = self.caches.recent(at) {
+            return Ok(Some(value.clone()));
+        }
+        let value = self.nested(|core, _| {
+            let Some(a) = core.eval_nat(left)? else {
+                return Ok(None);
+            };
+            let Some(b) = core.eval_nat(right)? else {
+                return Ok(None);
+            };
+            core.calculate(native, a, b)
+        })?;
+        let Some(value) = value else {
+            self.caches.stuck.set(u64::from(at.0), 1);
+            return Ok(None);
+        };
+        if value.as_limbs().len() > LARGE {
+            if value.bit_len() > MAX_NAT_BITS {
+                return Err(Fail::NatSize.into());
+            }
+            self.caches.remember(at, &value);
+        } else {
+            let known = self.nat_value(value.clone())?;
+            self.caches.set(Side::Full, at, known);
+        }
+        Ok(Some(value))
+    }
+
+    fn calculate(&mut self, native: Native, a: Nat, b: Nat) -> Res<Option<Nat>> {
         let cost = match native {
+            Native::Pow | Native::ShiftLeft | Native::ShiftRight => {
+                return self.scale_nat(native, &a, &b);
+            }
+            Native::Gcd => return self.gcd(a, b).map(Some),
             Native::Mul => NatOp::Mul,
             Native::Div | Native::Mod => NatOp::Mod,
             _ => NatOp::Add,
         };
         self.spend_op(cost, &a, &b)?;
-        let value = match native {
+        Ok(Some(match native {
             Native::Add => a.add(&b),
             Native::Sub => a.sub(&b),
             Native::Mul => {
@@ -122,11 +179,11 @@ impl Core {
             }
             Native::Div => a.div_rem(&b).0,
             Native::Mod => a.div_rem(&b).1,
-            Native::Beq => return self.truth(a == b).map(Some),
-            Native::Ble => return self.truth(a <= b).map(Some),
+            Native::Land => a.bitwise(&b, |x, y| x & y),
+            Native::Lor => a.bitwise(&b, |x, y| x | y),
+            Native::Xor => a.bitwise(&b, |x, y| x ^ y),
             _ => return Err(Fail::Invalid.into()),
-        };
-        self.nat_value(value).map(Some)
+        }))
     }
 
     fn gcd(&mut self, a: Nat, b: Nat) -> Res<Nat> {
@@ -185,10 +242,10 @@ impl Core {
         Ok(Some(value))
     }
 
-    fn spend_op(&mut self, op: NatOp, a: &Nat, b: &Nat) -> Res<()> {
+    fn spend_op(&mut self, op: NatOp, left: &Nat, right: &Nat) -> Res<()> {
         let limbs = |nat: &Nat| u64::try_from(nat.as_limbs().len()).ok();
-        let cost = limbs(a).zip(limbs(b)).and_then(|(a, b)| match op {
-            NatOp::Mul => product_cost(a, b),
+        let cost = limbs(left).zip(limbs(right)).and_then(|(a, b)| match op {
+            NatOp::Mul => cost_of(left.as_limbs(), right.as_limbs()),
             _ => op.cost(a, b),
         });
         self.spend(cost.ok_or(Fail::Steps)?)

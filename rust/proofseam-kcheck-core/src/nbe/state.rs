@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use crate::env::QuotKind;
 use crate::level::{LevelArena, LevelId, NameId, NameTable};
 use crate::limits::Limits;
+use crate::nat::Nat;
 use crate::policy::AxiomPolicy;
 
 use super::fail::{Code, Fail, Res};
@@ -13,6 +14,7 @@ use super::value::{Cell, Heap, Val};
 
 pub(super) const EPOCH: usize = 1 << 21;
 const MEMO_LIMIT: usize = 1 << 20;
+const RECENT: usize = 16;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Proof {
@@ -252,6 +254,8 @@ pub(super) struct Caches {
     pub(super) rooted: Memo,
     pub(super) checked: Memo,
     spare: (Memo, Memo),
+    pub(super) stuck: Memo,
+    recent: Vec<(Val, Nat)>,
     pending: Option<Vec<(Side, Val)>>,
     noted: Vec<u64>,
 }
@@ -271,6 +275,8 @@ impl Caches {
                 Memo::new(MEMO_LIMIT, on.has(4)),
                 Memo::new(MEMO_LIMIT, on.has(0)),
             ),
+            stuck: Memo::new(MEMO_LIMIT, on.has(2)),
+            recent: Vec::new(),
             pending: None,
             noted: Vec::new(),
         }
@@ -319,6 +325,7 @@ impl Caches {
                 list.clear();
             }
         }
+        self.forget_numbers();
         self.conv.clear();
         self.fits.clear();
         self.levels.clear();
@@ -334,6 +341,26 @@ impl Caches {
         self.checked.set(key, pair(ty.0, value.0));
     }
 
+    fn forget_numbers(&mut self) {
+        self.stuck.empty();
+        self.recent.clear();
+    }
+
+    pub(super) fn recent(&self, at: Val) -> Option<&Nat> {
+        let mut found = self.recent.iter().rev();
+        found.find(|(own, _)| *own == at).map(|(_, value)| value)
+    }
+
+    pub(super) fn remember(&mut self, at: Val, value: &Nat) {
+        if !self.enabled(Side::Full.bit()) {
+            return;
+        }
+        if self.recent.len() >= RECENT {
+            self.recent.remove(0);
+        }
+        self.recent.push((at, value.clone()));
+    }
+
     const fn swap_spare(&mut self) {
         core::mem::swap(&mut self.conv, &mut self.spare.0);
         core::mem::swap(&mut self.fits, &mut self.spare.1);
@@ -345,6 +372,7 @@ impl Caches {
     }
 
     pub(super) fn end_pending(&mut self) {
+        self.forget_numbers();
         for (side, at) in self.pending.take().unwrap_or_default() {
             self.write(side, at, Val::NONE);
         }

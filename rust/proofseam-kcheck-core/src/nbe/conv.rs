@@ -20,6 +20,8 @@ struct Look {
 const ALIGN_BUDGET: u64 = 1 << 12;
 const SAME_BUDGET: u64 = 1 << 20;
 const NATIVE_BUDGET: u64 = 1 << 16;
+const SUM_BUDGET: u64 = 1 << 12;
+const SUM_UNFOLDS: u32 = 4;
 
 const NAMELESS: NameId = NameId(u32::MAX);
 
@@ -394,6 +396,12 @@ impl Core {
             {
                 (b, right) = next;
             } else {
+                if self.is(left.name, Word::Add)
+                    && left.name == right.name
+                    && self.same_sum(a, b)?
+                {
+                    return Ok(Step::Decided(true));
+                }
                 if first == second
                     && left.name == right.name
                     && (first != Some(u64::MAX) || Self::compares_first(&left))
@@ -439,6 +447,54 @@ impl Core {
                 return Ok(Step::Decided(result));
             }
         }
+    }
+
+    fn same_sum(&mut self, a: Val, b: Val) -> Res<bool> {
+        if !self.certified(Word::Add) {
+            return Ok(false);
+        }
+        let equal = self.attempt(SUM_BUDGET, |core| {
+            let (left, first) = core.addends(a)?;
+            let (right, second) = core.addends(b)?;
+            if first != second || first.is_zero() {
+                return Ok(false);
+            }
+            core.conv(left, right)
+        })?;
+        Ok(equal == Some(true))
+    }
+
+    fn addends(&mut self, at: Val) -> Res<(Val, Nat)> {
+        let mut total = Nat::ZERO;
+        let mut base = at;
+        let (mut next, mut opened) = (at, 0_u32);
+        while opened < SUM_UNFOLDS {
+            self.tick()?;
+            let look = self.look(next)?;
+            if self.is(look.name, Word::Add)
+                && let Cell::App(inner, right) = self.heap.cell(next)
+                && let Cell::App(head, left) = self.heap.cell(inner)
+                && head == self.heap.head(next)
+            {
+                if self.heap.level(right) != 0 {
+                    break;
+                }
+                let Some(value) = self.eval_nat(right)? else {
+                    break;
+                };
+                total = total.add(&value);
+                (base, next, opened) = (left, left, 0);
+                continue;
+            }
+            match look.kind {
+                Kind::Definition { rank, method, .. } if rank == u64::MAX || method != 0 => {
+                    (next, _) = self.unfold(next, &look)?;
+                    opened = opened.saturating_add(1);
+                }
+                _ => break,
+            }
+        }
+        Ok((base, total))
     }
 
     fn same_head(&mut self, a: Val, b: Val, left: &Look, right: &Look) -> Res<bool> {
