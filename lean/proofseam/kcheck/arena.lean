@@ -1,3 +1,5 @@
+import proofseam.kcheck.jsoncodec
+
 namespace Proofseam.KCheck.Arena
 
 structure ExportState where
@@ -387,31 +389,20 @@ def addLimbsCarry (base : Nat) : List Nat → List Nat → Nat → List Nat
 def addLimbs (base : Nat) (a b : List Nat) : List Nat :=
   trimLimbs (addLimbsCarry base a b 0)
 
-def isCanonicalDecimal (digits : List Nat) : Bool :=
-  match digits with
-  | [] => false
-  | [d] => decide (d < 10)
-  | d :: ds => decide (0 < d ∧ d < 10) && ds.all (fun x => decide (x < 10))
+abbrev isCanonicalDecimal := JsonCodec.isCanonicalDecimal
 
-def evalDecimalAux (acc : Nat) : List Nat → Nat
-  | [] => acc
-  | d :: ds => evalDecimalAux (acc * 10 + d) ds
+abbrev evalDecimalAux := JsonCodec.evalDecimalAux
 
-def evalDecimal (digits : List Nat) : Nat :=
-  evalDecimalAux 0 digits
+abbrev evalDecimal := JsonCodec.evalDecimal
 
 theorem evalLimbs_trimLimbs (base : Nat) (ls : List Nat) :
     evalLimbs base (trimLimbs ls) = evalLimbs base ls := by
   induction ls with
   | nil => rfl
   | cons x xs ih =>
-    unfold trimLimbs
-    dsimp only
-    split
-    · rename_i h
-      simp only [Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at h
-      rw [h.1] at ih
-      simp only [evalLimbs, h.2, ← ih, Nat.mul_zero, Nat.add_zero]
+    unfold trimLimbs; dsimp only; split
+    · rename_i h; simp only [Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at h
+      rw [h.1] at ih; simp only [evalLimbs, h.2, ← ih, Nat.mul_zero, Nat.add_zero]
     · simp only [evalLimbs, ih]
 
 theorem trimLimbs_no_trailing_zero (ls : List Nat) :
@@ -419,44 +410,32 @@ theorem trimLimbs_no_trailing_zero (ls : List Nat) :
   induction ls with
   | nil => simp [trimLimbs]
   | cons x xs ih =>
-    unfold trimLimbs
-    dsimp only
-    split
+    unfold trimLimbs; dsimp only; split
     · simp
     · rename_i h
       cases hrest : trimLimbs xs with
-      | nil =>
-        simp only [hrest, List.isEmpty_nil, Bool.true_and, beq_iff_eq] at h
-        simp [h]
-      | cons y ys =>
-        rw [hrest] at ih
-        simpa [List.getLast?_cons_cons] using ih
+      | nil => simp only [hrest, List.isEmpty_nil, Bool.true_and, beq_iff_eq] at h; simp [h]
+      | cons y ys => rw [hrest] at ih; simpa [List.getLast?_cons_cons] using ih
 
 theorem trimLimbs_mem_subset (ls : List Nat) :
     ∀ x ∈ trimLimbs ls, x ∈ ls := by
   induction ls with
   | nil => simp [trimLimbs]
   | cons y ys ih =>
-    unfold trimLimbs
-    dsimp only
-    split
+    unfold trimLimbs; dsimp only; split
     · simp
     · intro x hx
       cases List.mem_cons.mp hx with
-      | inl hxy =>
-        subst hxy
-        exact List.mem_cons_self
+      | inl hxy => subst hxy; exact List.mem_cons_self
       | inr hxs => exact List.mem_cons_of_mem y (ih x hxs)
 
 theorem trimLimbs_bounded (base : Nat) (ls : List Nat) (h : ∀ x ∈ ls, x < base) :
-    ∀ x ∈ trimLimbs ls, x < base := by
-  intro x hx
-  exact h x (trimLimbs_mem_subset ls x hx)
+    ∀ x ∈ trimLimbs ls, x < base :=
+  fun x hx => h x (trimLimbs_mem_subset ls x hx)
 
 theorem trimLimbs_canonical (base : Nat) (ls : List Nat) (h : ∀ x ∈ ls, x < base) :
     isCanonicalLimbs base (trimLimbs ls) = true := by
-  unfold isCanonicalLimbs
-  simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]
+  unfold isCanonicalLimbs; simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]
   exact ⟨trimLimbs_bounded base ls h, trimLimbs_no_trailing_zero ls⟩
 
 theorem trimLimbs_of_no_trailing_zero (ls : List Nat) (h : ls.getLast? ≠ some 0) :
@@ -465,16 +444,10 @@ theorem trimLimbs_of_no_trailing_zero (ls : List Nat) (h : ls.getLast? ≠ some 
   | nil => rfl
   | cons x xs ih =>
     cases xs with
-    | nil =>
-      simp only [List.getLast?_singleton, ne_eq, Option.some.injEq] at h
-      simp [trimLimbs, h]
+    | nil => simp only [List.getLast?_singleton, ne_eq, Option.some.injEq] at h; simp [trimLimbs, h]
     | cons y ys =>
-      have h' : (y :: ys).getLast? ≠ some 0 := by
-        simpa [List.getLast?_cons_cons] using h
-      have ih' := ih h'
-      unfold trimLimbs
-      rw [ih']
-      simp
+      have ih' := ih (by simpa [List.getLast?_cons_cons] using h)
+      unfold trimLimbs; rw [ih']; simp
 
 theorem trimLimbs_idempotent (ls : List Nat) :
     trimLimbs (trimLimbs ls) = trimLimbs ls :=
@@ -482,28 +455,20 @@ theorem trimLimbs_idempotent (ls : List Nat) :
 
 private theorem encodeLimbsFuel_eq_of_le (base : Nat) (hb : 2 ≤ base) :
     ∀ f1 f2 n, n ≤ f1 → n ≤ f2 → encodeLimbsFuel base f1 n = encodeLimbsFuel base f2 n := by
-  intro f1
-  induction f1 with
-  | zero =>
-    intro f2 n h1 _
-    have hn0 : n = 0 := by omega
-    subst hn0
-    cases f2 <;> simp [encodeLimbsFuel]
+  intro f1; induction f1 with
+  | zero => intro f2 n h1 _; have hn0 : n = 0 := by omega
+            subst hn0; cases f2 <;> simp [encodeLimbsFuel]
   | succ k1 ih =>
     intro f2 n h1 h2
     by_cases hn0 : n = 0
-    · subst hn0
-      cases f2 <;> simp [encodeLimbsFuel]
+    · subst hn0; cases f2 <;> simp [encodeLimbsFuel]
     · cases f2 with
       | zero => omega
       | succ k2 =>
         have hlt : n / base < n := Nat.div_lt_self (Nat.pos_of_ne_zero hn0) (by omega)
-        simp only [encodeLimbsFuel, hn0, ↓reduceIte]
-        congr 1
-        exact ih k2 (n / base) (by omega) (by omega)
+        simp only [encodeLimbsFuel, hn0, ↓reduceIte]; congr 1; exact ih k2 (n / base) (by omega) (by omega)
 
-theorem encodeLimbs_zero (base : Nat) : encodeLimbs base 0 = [] :=
-  rfl
+theorem encodeLimbs_zero (base : Nat) : encodeLimbs base 0 = [] := rfl
 
 theorem encodeLimbs_pos (base n : Nat) (hb : 2 ≤ base) (h0 : n ≠ 0) :
     encodeLimbs base n = (n % base) :: encodeLimbs base (n / base) := by
@@ -511,9 +476,7 @@ theorem encodeLimbs_pos (base n : Nat) (hb : 2 ≤ base) (h0 : n ≠ 0) :
   | zero => exact absurd rfl h0
   | succ k =>
     have hlt : (k + 1) / base < k + 1 := Nat.div_lt_self (Nat.succ_pos k) (by omega)
-    unfold encodeLimbs
-    simp only [encodeLimbsFuel, Nat.succ_ne_zero, ↓reduceIte]
-    congr 1
+    unfold encodeLimbs; simp only [encodeLimbsFuel, Nat.succ_ne_zero, ↓reduceIte]; congr 1
     exact encodeLimbsFuel_eq_of_le base hb k ((k + 1) / base) ((k + 1) / base) (by omega) (Nat.le_refl _)
 
 theorem evalLimbs_encodeLimbs (base n : Nat) (hb : 2 ≤ base) :
@@ -521,92 +484,59 @@ theorem evalLimbs_encodeLimbs (base n : Nat) (hb : 2 ≤ base) :
   induction n using Nat.strongRecOn with
   | ind n ih =>
     by_cases h0 : n = 0
-    · subst h0
-      rfl
+    · subst h0; rfl
     · have hlt : n / base < n := Nat.div_lt_self (Nat.pos_of_ne_zero h0) (by omega)
-      rw [encodeLimbs_pos base n hb h0]
-      simp only [evalLimbs, ih (n / base) hlt]
-      rw [Nat.add_comm]
-      exact Nat.div_add_mod n base
+      rw [encodeLimbs_pos base n hb h0]; simp only [evalLimbs, ih (n / base) hlt]
+      rw [Nat.add_comm]; exact Nat.div_add_mod n base
 
 theorem encodeLimbs_bounded (base n : Nat) (hb : 2 ≤ base) :
     ∀ x ∈ encodeLimbs base n, x < base := by
   induction n using Nat.strongRecOn with
   | ind n ih =>
     by_cases h0 : n = 0
-    · subst h0
-      simp [encodeLimbs_zero]
+    · subst h0; simp [encodeLimbs_zero]
     · have hlt : n / base < n := Nat.div_lt_self (Nat.pos_of_ne_zero h0) (by omega)
-      rw [encodeLimbs_pos base n hb h0]
-      intro x hx
+      rw [encodeLimbs_pos base n hb h0]; intro x hx
       cases List.mem_cons.mp hx with
-      | inl hxm =>
-        subst hxm
-        exact Nat.mod_lt n (by omega)
-      | inr hxr =>
-        exact ih (n / base) hlt x hxr
+      | inl hxm => subst hxm; exact Nat.mod_lt n (by omega)
+      | inr hxr => exact ih (n / base) hlt x hxr
 
 theorem encodeLimbs_no_trailing_zero (base n : Nat) (hb : 2 ≤ base) :
     (encodeLimbs base n).getLast? ≠ some 0 := by
   induction n using Nat.strongRecOn with
   | ind n ih =>
     by_cases h0 : n = 0
-    · subst h0
-      simp [encodeLimbs_zero]
+    · subst h0; simp [encodeLimbs_zero]
     · have hlt : n / base < n := Nat.div_lt_self (Nat.pos_of_ne_zero h0) (by omega)
       rw [encodeLimbs_pos base n hb h0]
       cases htail : encodeLimbs base (n / base) with
       | nil =>
-        have heval := evalLimbs_encodeLimbs base (n / base) hb
-        rw [htail] at heval
-        simp only [evalLimbs] at heval
-        have hq0 : n / base = 0 := heval.symm
-        have hmod : n % base ≠ 0 := by
-          have hdm := Nat.div_add_mod n base
-          rw [hq0, Nat.mul_zero, Nat.zero_add] at hdm
-          omega
+        have heval := evalLimbs_encodeLimbs base (n / base) hb; rw [htail] at heval; simp only [evalLimbs] at heval
+        have hmod : n % base ≠ 0 := by have hdm := Nat.div_add_mod n base; rw [← heval, Nat.mul_zero, Nat.zero_add] at hdm; omega
         simp [hmod]
-      | cons y ys =>
-        have ih' := ih (n / base) hlt
-        rw [htail] at ih'
-        simpa [List.getLast?_cons_cons] using ih'
+      | cons y ys => have ih' := ih (n / base) hlt; rw [htail] at ih'; simpa [List.getLast?_cons_cons] using ih'
 
 theorem encodeLimbs_canonical (base n : Nat) (hb : 2 ≤ base) :
     isCanonicalLimbs base (encodeLimbs base n) = true := by
-  unfold isCanonicalLimbs
-  simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]
+  unfold isCanonicalLimbs; simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]
   exact ⟨encodeLimbs_bounded base n hb, encodeLimbs_no_trailing_zero base n hb⟩
 
 private theorem canonical_eval_zero_iff (base : Nat) (ls : List Nat)
     (hb : 2 ≤ base) (hc : isCanonicalLimbs base ls = true) :
     evalLimbs base ls = 0 ↔ ls = [] := by
-  unfold isCanonicalLimbs at hc
-  simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hc
-  constructor
-  · intro hev
-    induction ls with
-    | nil => rfl
-    | cons x xs ih =>
-      simp only [evalLimbs] at hev
-      have hx0 : x = 0 := by omega
-      have hxs0 : evalLimbs base xs = 0 := by
-        have hmul : base * evalLimbs base xs = 0 := by omega
-        rcases Nat.mul_eq_zero.mp hmul with h1 | h2
-        · omega
-        · exact h2
-      cases xs with
-      | nil =>
-        have hne := hc.2
-        simp only [List.getLast?_singleton, ne_eq, Option.some.injEq] at hne
-        exact absurd hx0 hne
-      | cons y ys =>
-        have hxs_nil : y :: ys = [] := ih (by
-          refine ⟨fun z hz => hc.1 z (List.mem_cons_of_mem x hz), ?_⟩
-          simpa [List.getLast?_cons_cons] using hc.2) hxs0
-        contradiction
-  · intro hnil
-    subst hnil
-    rfl
+  unfold isCanonicalLimbs at hc; simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hc
+  refine ⟨fun hev => ?_, fun hnil => by subst hnil; rfl⟩
+  induction ls with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [evalLimbs] at hev; have hx0 : x = 0 := by omega
+    have hxs0 : evalLimbs base xs = 0 := by
+      rcases Nat.mul_eq_zero.mp (show base * evalLimbs base xs = 0 by omega) with _ | h2; omega; exact h2
+    cases xs with
+    | nil => have hne := hc.2; simp only [List.getLast?_singleton, ne_eq, Option.some.injEq] at hne; exact absurd hx0 hne
+    | cons y ys =>
+      have : y :: ys = [] := ih ⟨fun z hz => hc.1 z (List.mem_cons_of_mem x hz), by simpa [List.getLast?_cons_cons] using hc.2⟩ hxs0
+      contradiction
 
 theorem encodeLimbs_evalLimbs (base : Nat) (ls : List Nat)
     (hb : 2 ≤ base) (hc : isCanonicalLimbs base ls = true) :
@@ -614,53 +544,34 @@ theorem encodeLimbs_evalLimbs (base : Nat) (ls : List Nat)
   induction ls with
   | nil => rfl
   | cons x xs ih =>
-    have hne : evalLimbs base (x :: xs) ≠ 0 := by
-      intro h0
-      have hnil := (canonical_eval_zero_iff base (x :: xs) hb hc).mp h0
-      contradiction
-    unfold isCanonicalLimbs at hc
-    simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hc
+    have hne : evalLimbs base (x :: xs) ≠ 0 := fun h0 => by have := (canonical_eval_zero_iff base (x :: xs) hb hc).mp h0; contradiction
+    unfold isCanonicalLimbs at hc; simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hc
     have hxlt : x < base := hc.1 x List.mem_cons_self
     have hdiv : (x + base * evalLimbs base xs) / base = evalLimbs base xs := by
       rw [Nat.add_mul_div_left x (evalLimbs base xs) (by omega), Nat.div_eq_of_lt hxlt, Nat.zero_add]
-    have hmod : (x + base * evalLimbs base xs) % base = x := by
-      rw [Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hxlt]
-    rw [encodeLimbs_pos base (evalLimbs base (x :: xs)) hb hne]
-    simp only [evalLimbs, hmod, hdiv]
+    have hmod : (x + base * evalLimbs base xs) % base = x := by rw [Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hxlt]
+    rw [encodeLimbs_pos base (evalLimbs base (x :: xs)) hb hne]; simp only [evalLimbs, hmod, hdiv]
     cases xs with
     | nil => rfl
     | cons y ys =>
       have hc' : isCanonicalLimbs base (y :: ys) = true := by
-        unfold isCanonicalLimbs
-        simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]
-        refine ⟨fun z hz => hc.1 z (List.mem_cons_of_mem x hz), ?_⟩
-        simpa [List.getLast?_cons_cons] using hc.2
+        unfold isCanonicalLimbs; simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]
+        exact ⟨fun z hz => hc.1 z (List.mem_cons_of_mem x hz), by simpa [List.getLast?_cons_cons] using hc.2⟩
       rw [ih hc']
 
 theorem canonical_limbs_eq_iff (base : Nat) (a b : List Nat)
     (hb : 2 ≤ base) (ha : isCanonicalLimbs base a = true) (hb' : isCanonicalLimbs base b = true) :
-    a = b ↔ evalLimbs base a = evalLimbs base b := by
-  constructor
-  · intro h
-    rw [h]
-  · intro h
-    have h1 := encodeLimbs_evalLimbs base a hb ha
-    have h2 := encodeLimbs_evalLimbs base b hb hb'
-    rw [← h1, ← h2, h]
+    a = b ↔ evalLimbs base a = evalLimbs base b :=
+  ⟨fun h => h ▸ rfl, fun h => by rw [← encodeLimbs_evalLimbs base a hb ha, ← encodeLimbs_evalLimbs base b hb hb', h]⟩
 
 private theorem evalLimbs_lt_pow (base : Nat) (ls : List Nat) (h : ∀ x ∈ ls, x < base) :
     evalLimbs base ls < base ^ ls.length := by
   induction ls with
   | nil => simp [evalLimbs]
   | cons x xs ih =>
-    have hx : x < base := h x List.mem_cons_self
-    have hxs : evalLimbs base xs < base ^ xs.length :=
-      ih (fun y hy => h y (List.mem_cons_of_mem x hy))
+    have hx := h x List.mem_cons_self; have hxs := ih (fun y hy => h y (List.mem_cons_of_mem x hy))
     simp only [evalLimbs, List.length_cons, Nat.pow_succ]
-    have hmul : base * (evalLimbs base xs + 1) ≤ base * base ^ xs.length :=
-      Nat.mul_le_mul_left base hxs
-    rw [Nat.mul_add, Nat.mul_one, Nat.mul_comm base (base ^ xs.length)] at hmul
-    omega
+    have hmul := Nat.mul_le_mul_left base hxs; rw [Nat.mul_succ, Nat.mul_comm base (base ^ xs.length)] at hmul; omega
 
 private theorem canonical_eval_ge_pow (base : Nat) (ls : List Nat)
     (hc : isCanonicalLimbs base ls = true) (hne : ls ≠ []) :
@@ -668,240 +579,133 @@ private theorem canonical_eval_ge_pow (base : Nat) (ls : List Nat)
   induction ls with
   | nil => exact absurd rfl hne
   | cons x xs ih =>
-    unfold isCanonicalLimbs at hc
-    simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hc
+    unfold isCanonicalLimbs at hc; simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hc
     cases xs with
     | nil =>
       simp only [List.getLast?_singleton, ne_eq, Option.some.injEq] at hc
-      simp only [evalLimbs, List.length_singleton, Nat.sub_self, Nat.pow_zero, Nat.mul_zero, Nat.add_zero]
-      omega
+      simp only [evalLimbs, List.length_singleton, Nat.sub_self, Nat.pow_zero, Nat.mul_zero, Nat.add_zero]; omega
     | cons y ys =>
       have hc' : isCanonicalLimbs base (y :: ys) = true := by
-        unfold isCanonicalLimbs
-        simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]
-        refine ⟨fun z hz => hc.1 z (List.mem_cons_of_mem x hz), ?_⟩
-        simpa [List.getLast?_cons_cons] using hc.2
+        unfold isCanonicalLimbs; simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]
+        exact ⟨fun z hz => hc.1 z (List.mem_cons_of_mem x hz), by simpa [List.getLast?_cons_cons] using hc.2⟩
       have ih' := ih hc' (List.cons_ne_nil y ys)
-      simp only [List.length_cons, Nat.add_sub_cancel] at ih' ⊢
-      rw [evalLimbs, Nat.pow_succ]
-      have hmul : base * base ^ ys.length ≤ base * evalLimbs base (y :: ys) :=
-        Nat.mul_le_mul_left base ih'
-      rw [Nat.mul_comm base (base ^ ys.length)] at hmul
-      omega
+      simp only [List.length_cons, Nat.add_sub_cancel] at ih' ⊢; rw [evalLimbs, Nat.pow_succ]
+      have hmul := Nat.mul_le_mul_left base ih'; rw [Nat.mul_comm base (base ^ ys.length)] at hmul; omega
 
 private theorem cmpLimbsLE_eq_compare (base : Nat) (a b : List Nat)
     (hlen : a.length = b.length)
     (ha : ∀ x ∈ a, x < base) (hb : ∀ x ∈ b, x < base) :
     cmpLimbsLE a b = compare (evalLimbs base a) (evalLimbs base b) := by
   induction a generalizing b with
-  | nil =>
-    cases b with
-    | nil => rfl
-    | cons _ _ => simp at hlen
+  | nil => cases b with | nil => rfl | cons _ _ => simp at hlen
   | cons x xs ih =>
     cases b with
     | nil => simp at hlen
     | cons y ys =>
       simp only [List.length_cons, Nat.add_right_cancel_iff] at hlen
-      have hx : x < base := ha x List.mem_cons_self
-      have hy : y < base := hb y List.mem_cons_self
-      have ih' := ih ys hlen
-        (fun z hz => ha z (List.mem_cons_of_mem x hz))
-        (fun z hz => hb z (List.mem_cons_of_mem y hz))
+      have hx := ha x List.mem_cons_self; have hy := hb y List.mem_cons_self
+      have ih' := ih ys hlen (fun z hz => ha z (List.mem_cons_of_mem x hz)) (fun z hz => hb z (List.mem_cons_of_mem y hz))
       simp only [cmpLimbsLE, evalLimbs, ih']
       by_cases hlt : evalLimbs base xs < evalLimbs base ys
-      · have h1 : compare (evalLimbs base xs) (evalLimbs base ys) = .lt := by
-          simp [compare, compareOfLessAndEq, hlt]
-        have hmul : base * (evalLimbs base xs + 1) ≤ base * evalLimbs base ys :=
-          Nat.mul_le_mul_left base hlt
-        rw [Nat.mul_add, Nat.mul_one] at hmul
+      · have h1 : compare (evalLimbs base xs) (evalLimbs base ys) = .lt := by simp [compare, compareOfLessAndEq, hlt]
+        have hmul := Nat.mul_le_mul_left base hlt; rw [Nat.mul_succ] at hmul
         have hlt' : x + base * evalLimbs base xs < y + base * evalLimbs base ys := by omega
-        rw [h1]
-        simp [compare, compareOfLessAndEq, hlt']
+        rw [h1]; simp [compare, compareOfLessAndEq, hlt']
       · by_cases heq : evalLimbs base xs = evalLimbs base ys
-        · rw [heq]
-          have h1 : compare (evalLimbs base ys) (evalLimbs base ys) = .eq := by
-            simp [compare, compareOfLessAndEq]
-          rw [h1]
+        · rw [heq, show compare (evalLimbs base ys) (evalLimbs base ys) = .eq by simp [compare, compareOfLessAndEq]]
           by_cases hxy : x < y
-          · have hxy' : x + base * evalLimbs base ys < y + base * evalLimbs base ys := by omega
-            simp [compare, compareOfLessAndEq, hxy, hxy']
+          · simp [compare, compareOfLessAndEq, hxy, show x + base * evalLimbs base ys < y + base * evalLimbs base ys by omega]
           · by_cases hxe : x = y
-            · subst hxe
-              simp [compare, compareOfLessAndEq]
-            · have hnot : ¬ (x + base * evalLimbs base ys < y + base * evalLimbs base ys) := by omega
-              simp [compare, compareOfLessAndEq, hxy, hxe, hnot]
-        · have hgt : evalLimbs base ys < evalLimbs base xs := by omega
-          have h1 : compare (evalLimbs base xs) (evalLimbs base ys) = .gt := by
-            simp [compare, compareOfLessAndEq, hlt, heq]
-          have hmul : base * (evalLimbs base ys + 1) ≤ base * evalLimbs base xs :=
-            Nat.mul_le_mul_left base hgt
-          rw [Nat.mul_add, Nat.mul_one] at hmul
-          have hnot : ¬ (x + base * evalLimbs base xs < y + base * evalLimbs base ys) := by omega
-          have hne : x + base * evalLimbs base xs ≠ y + base * evalLimbs base ys := by omega
-          rw [h1]
-          simp [compare, compareOfLessAndEq, hnot, hne]
+            · subst hxe; simp [compare, compareOfLessAndEq]
+            · simp [compare, compareOfLessAndEq, hxy, hxe, show ¬ (x + base * evalLimbs base ys < y + base * evalLimbs base ys) by omega]
+        · have h1 : compare (evalLimbs base xs) (evalLimbs base ys) = .gt := by simp [compare, compareOfLessAndEq, hlt, heq]
+          have hmul := Nat.mul_le_mul_left base (show evalLimbs base ys < evalLimbs base xs by omega); rw [Nat.mul_succ] at hmul
+          rw [h1]; simp [compare, compareOfLessAndEq, show ¬ (x + base * evalLimbs base xs < y + base * evalLimbs base ys) by omega,
+            show x + base * evalLimbs base xs ≠ y + base * evalLimbs base ys by omega]
 
 theorem cmpLimbs_canonical_eq_compare (base : Nat) (a b : List Nat)
     (hb : 2 ≤ base) (ha : isCanonicalLimbs base a = true) (hb' : isCanonicalLimbs base b = true) :
     cmpLimbs a b = compare (evalLimbs base a) (evalLimbs base b) := by
-  have ha_b : ∀ x ∈ a, x < base := by
-    unfold isCanonicalLimbs at ha
-    simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at ha
-    exact ha.1
-  have hb_b : ∀ x ∈ b, x < base := by
-    unfold isCanonicalLimbs at hb'
-    simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hb'
-    exact hb'.1
+  have ha_b : ∀ x ∈ a, x < base := by unfold isCanonicalLimbs at ha; simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at ha; exact ha.1
+  have hb_b : ∀ x ∈ b, x < base := by unfold isCanonicalLimbs at hb'; simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hb'; exact hb'.1
   unfold cmpLimbs
   by_cases hlt : a.length < b.length
-  · have hcmp : compare a.length b.length = .lt := by
-      simp [compare, compareOfLessAndEq, hlt]
-    have hbne : b ≠ [] := by
-      intro h0
-      subst h0
-      simp at hlt
-    have h1 := evalLimbs_lt_pow base a ha_b
-    have h2 := canonical_eval_ge_pow base b hb' hbne
-    have hpow : base ^ a.length ≤ base ^ (b.length - 1) :=
-      Nat.pow_le_pow_right (by omega) (by omega)
-    have hev : evalLimbs base a < evalLimbs base b := Nat.lt_of_lt_of_le h1 (Nat.le_trans hpow h2)
-    rw [hcmp]
-    simp [compare, compareOfLessAndEq, hev]
+  · have hbne : b ≠ [] := fun h0 => by subst h0; simp at hlt
+    have hev : evalLimbs base a < evalLimbs base b :=
+      Nat.lt_of_lt_of_le (evalLimbs_lt_pow base a ha_b) (Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) (canonical_eval_ge_pow base b hb' hbne))
+    rw [show compare a.length b.length = .lt by simp [compare, compareOfLessAndEq, hlt]]; simp [compare, compareOfLessAndEq, hev]
   · by_cases heq : a.length = b.length
-    · have hcmp : compare a.length b.length = .eq := by
-        simp [compare, compareOfLessAndEq, heq]
-      rw [hcmp]
-      exact cmpLimbsLE_eq_compare base a b heq ha_b hb_b
-    · have hgt : b.length < a.length := by omega
-      have hcmp : compare a.length b.length = .gt := by
-        simp [compare, compareOfLessAndEq, hlt, heq]
-      have hane : a ≠ [] := by
-        intro h0
-        subst h0
-        simp at hgt
-      have h1 := evalLimbs_lt_pow base b hb_b
-      have h2 := canonical_eval_ge_pow base a ha hane
-      have hpow : base ^ b.length ≤ base ^ (a.length - 1) :=
-        Nat.pow_le_pow_right (by omega) (by omega)
-      have hev : evalLimbs base b < evalLimbs base a := Nat.lt_of_lt_of_le h1 (Nat.le_trans hpow h2)
-      have hnotlt : ¬ (evalLimbs base a < evalLimbs base b) := by omega
-      have hne : evalLimbs base a ≠ evalLimbs base b := by omega
-      rw [hcmp]
-      simp [compare, compareOfLessAndEq, hnotlt, hne]
+    · rw [show compare a.length b.length = .eq by simp [compare, compareOfLessAndEq, heq]]; exact cmpLimbsLE_eq_compare base a b heq ha_b hb_b
+    · have hane : a ≠ [] := fun h0 => by subst h0; simp only [List.length_nil] at hlt heq; omega
+      have hev : evalLimbs base b < evalLimbs base a :=
+        Nat.lt_of_lt_of_le (evalLimbs_lt_pow base b hb_b) (Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) (canonical_eval_ge_pow base a ha hane))
+      rw [show compare a.length b.length = .gt by simp [compare, compareOfLessAndEq, hlt, heq]]
+      simp [compare, compareOfLessAndEq, show ¬ (evalLimbs base a < evalLimbs base b) by omega, show evalLimbs base a ≠ evalLimbs base b by omega]
 
 private theorem evalLimbs_addCarryList (base : Nat) (xs : List Nat) (carry : Nat) (hb : 2 ≤ base) :
     evalLimbs base (addCarryList base carry xs) = evalLimbs base xs + carry := by
   induction xs generalizing carry with
-  | nil =>
-    simp only [addCarryList, evalLimbs, Nat.zero_add]
-    exact evalLimbs_encodeLimbs base carry hb
+  | nil => simp only [addCarryList, evalLimbs, Nat.zero_add]; exact evalLimbs_encodeLimbs base carry hb
   | cons x xs ih =>
-    simp only [addCarryList, evalLimbs]
-    rw [ih ((x + carry) / base)]
-    simp only [Nat.mul_add]
-    have hdm := Nat.div_add_mod (x + carry) base
-    omega
+    simp only [addCarryList, evalLimbs]; rw [ih ((x + carry) / base)]; simp only [Nat.mul_add]
+    have hdm := Nat.div_add_mod (x + carry) base; omega
 
 private theorem addCarryList_bounded (base : Nat) (xs : List Nat) (carry : Nat) (hb : 2 ≤ base) :
     ∀ z ∈ addCarryList base carry xs, z < base := by
   induction xs generalizing carry with
-  | nil =>
-    simpa only [addCarryList] using encodeLimbs_bounded base carry hb
+  | nil => simpa only [addCarryList] using encodeLimbs_bounded base carry hb
   | cons x xs ih =>
-    intro z hz
-    simp only [addCarryList, List.mem_cons] at hz
-    cases hz with
-    | inl heq =>
-      subst heq
-      exact Nat.mod_lt _ (by omega)
-    | inr htail =>
-      exact ih ((x + carry) / base) z htail
+    intro z hz; simp only [addCarryList, List.mem_cons] at hz
+    cases hz with | inl heq => subst heq; exact Nat.mod_lt _ (by omega) | inr htail => exact ih ((x + carry) / base) z htail
 
 theorem evalLimbs_addLimbsCarry (base : Nat) (a b : List Nat) (carry : Nat) (hb : 2 ≤ base) :
     evalLimbs base (addLimbsCarry base a b carry) = evalLimbs base a + evalLimbs base b + carry := by
   induction a generalizing b carry with
-  | nil =>
-    simp only [addLimbsCarry, evalLimbs, Nat.zero_add]
-    exact evalLimbs_addCarryList base b carry hb
+  | nil => simp only [addLimbsCarry, evalLimbs, Nat.zero_add]; exact evalLimbs_addCarryList base b carry hb
   | cons x xs iha =>
     cases b with
-    | nil =>
-      simp only [addLimbsCarry, evalLimbs, Nat.add_zero]
-      simpa only [evalLimbs] using evalLimbs_addCarryList base (x :: xs) carry hb
+    | nil => simp only [addLimbsCarry, evalLimbs, Nat.add_zero]; simpa only [evalLimbs] using evalLimbs_addCarryList base (x :: xs) carry hb
     | cons y ys =>
-      simp only [addLimbsCarry, evalLimbs]
-      rw [iha ys ((x + y + carry) / base)]
-      simp only [Nat.mul_add]
-      have hdm := Nat.div_add_mod (x + y + carry) base
-      omega
+      simp only [addLimbsCarry, evalLimbs]; rw [iha ys ((x + y + carry) / base)]; simp only [Nat.mul_add]
+      have hdm := Nat.div_add_mod (x + y + carry) base; omega
 
 theorem addLimbsCarry_bounded (base : Nat) (a b : List Nat) (carry : Nat) (hb : 2 ≤ base) :
     ∀ x ∈ addLimbsCarry base a b carry, x < base := by
   induction a generalizing b carry with
-  | nil =>
-    simpa only [addLimbsCarry] using addCarryList_bounded base b carry hb
+  | nil => simpa only [addLimbsCarry] using addCarryList_bounded base b carry hb
   | cons x xs iha =>
     cases b with
-    | nil =>
-      simpa only [addLimbsCarry] using addCarryList_bounded base (x :: xs) carry hb
+    | nil => simpa only [addLimbsCarry] using addCarryList_bounded base (x :: xs) carry hb
     | cons y ys =>
-      intro z hz
-      simp only [addLimbsCarry, List.mem_cons] at hz
-      cases hz with
-      | inl heq =>
-        subst heq
-        exact Nat.mod_lt _ (by omega)
-      | inr htail =>
-        exact iha ys ((x + y + carry) / base) z htail
+      intro z hz; simp only [addLimbsCarry, List.mem_cons] at hz
+      cases hz with | inl heq => subst heq; exact Nat.mod_lt _ (by omega) | inr htail => exact iha ys ((x + y + carry) / base) z htail
 
 theorem addLimbs_sound (base : Nat) (a b : List Nat) (hb : 2 ≤ base) :
     evalLimbs base (addLimbs base a b) = evalLimbs base a + evalLimbs base b ∧
-    isCanonicalLimbs base (addLimbs base a b) = true := by
-  unfold addLimbs
-  refine ⟨?_, ?_⟩
-  · rw [evalLimbs_trimLimbs, evalLimbs_addLimbsCarry base a b 0 hb, Nat.add_zero]
-  · exact trimLimbs_canonical base (addLimbsCarry base a b 0) (addLimbsCarry_bounded base a b 0 hb)
+    isCanonicalLimbs base (addLimbs base a b) = true :=
+  ⟨by unfold addLimbs; rw [evalLimbs_trimLimbs, evalLimbs_addLimbsCarry base a b 0 hb, Nat.add_zero],
+   trimLimbs_canonical base (addLimbsCarry base a b 0) (addLimbsCarry_bounded base a b 0 hb)⟩
 
 theorem isCanonicalDecimal_single (d : Nat) (h : d < 10) :
-    isCanonicalDecimal [d] = true := by
-  simp [isCanonicalDecimal, h]
+    isCanonicalDecimal [d] = true :=
+  JsonCodec.isCanonicalDecimal_single d h
 
 theorem isCanonicalDecimal_leading_zero (d : Nat) (ds : List Nat) :
-    isCanonicalDecimal (0 :: d :: ds) = false := by
-  simp [isCanonicalDecimal]
+    isCanonicalDecimal (0 :: d :: ds) = false :=
+  JsonCodec.isCanonicalDecimal_leading_zero d ds
 
 theorem isCanonicalDecimal_nonempty (digits : List Nat)
     (h : isCanonicalDecimal digits = true) :
-    digits ≠ [] ∧ ∀ d ∈ digits, d < 10 := by
-  cases digits with
-  | nil => simp [isCanonicalDecimal] at h
-  | cons x xs =>
-    cases xs with
-    | nil =>
-      simp only [isCanonicalDecimal, decide_eq_true_eq] at h
-      exact ⟨List.cons_ne_nil _ _, fun d hd => by
-        simp only [List.mem_singleton] at hd
-        omega⟩
-    | cons y ys =>
-      simp only [isCanonicalDecimal, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-      refine ⟨List.cons_ne_nil _ _, fun d hd => ?_⟩
-      cases List.mem_cons.mp hd with
-      | inl hdx => omega
-      | inr hdt => exact h.2 d hdt
+    digits ≠ [] ∧ ∀ d ∈ digits, d < 10 :=
+  JsonCodec.isCanonicalDecimal_nonempty digits h
 
 theorem evalDecimalAux_eq (acc : Nat) (ds : List Nat) :
-    evalDecimalAux acc ds = acc * 10 ^ ds.length + evalDecimal ds := by
-  induction ds generalizing acc with
-  | nil => simp [evalDecimalAux, evalDecimal]
-  | cons d ds ih =>
-    simp only [evalDecimalAux, evalDecimal, List.length_cons, Nat.zero_mul, Nat.zero_add]
-    rw [ih (acc * 10 + d), ih d, Nat.pow_succ, Nat.add_mul, Nat.mul_assoc, Nat.mul_comm 10 (10 ^ ds.length)]
-    omega
+    evalDecimalAux acc ds = acc * 10 ^ ds.length + evalDecimal ds :=
+  JsonCodec.evalDecimalAux_eq acc ds
 
 theorem evalDecimal_cons (d : Nat) (ds : List Nat) :
-    evalDecimal (d :: ds) = d * 10 ^ ds.length + evalDecimal ds := by
-  simpa [evalDecimal, evalDecimalAux] using evalDecimalAux_eq d ds
+    evalDecimal (d :: ds) = d * 10 ^ ds.length + evalDecimal ds :=
+  JsonCodec.evalDecimal_cons d ds
 
 private theorem evalLimbs_append_singleton (base : Nat) (xs : List Nat) (d : Nat) :
     evalLimbs base (xs ++ [d]) = evalLimbs base xs + base ^ xs.length * d := by
@@ -921,17 +725,8 @@ theorem evalDecimal_eq_evalLimbs_reverse (digits : List Nat) :
       List.length_reverse, Nat.mul_comm d (10 ^ ds.length), Nat.add_comm]
 
 theorem isCanonicalDecimal_zero_iff (digits : List Nat) (h : isCanonicalDecimal digits = true) :
-    evalDecimal digits = 0 ↔ digits = [0] := by
-  cases digits with
-  | nil => simp [isCanonicalDecimal] at h
-  | cons d ds =>
-    cases ds with
-    | nil => simp [evalDecimal, evalDecimalAux]
-    | cons y ys =>
-      simp only [isCanonicalDecimal, Bool.and_eq_true, decide_eq_true_eq] at h
-      have hge : 0 < d * 10 ^ (y :: ys).length := Nat.mul_pos h.1.1 (Nat.pow_pos (by omega))
-      rw [evalDecimal_cons]
-      exact ⟨fun heq => by omega, fun heq => by cases heq⟩
+    evalDecimal digits = 0 ↔ digits = [0] :=
+  JsonCodec.isCanonicalDecimal_zero_iff digits h
 
 private theorem getLast?_append_singleton {α : Type} (xs : List α) (x : α) :
     (xs ++ [x]).getLast? = some x := by
@@ -953,7 +748,7 @@ theorem isCanonicalDecimal_reverse_canonical_limbs (digits : List Nat)
     simp only [ne_eq, Option.some.injEq]
     cases ds with
     | nil => intro hd0; exact hne (by subst hd0; rfl)
-    | cons _ _ => simp only [isCanonicalDecimal, Bool.and_eq_true, decide_eq_true_eq] at h; omega
+    | cons _ _ => simp only [isCanonicalDecimal, JsonCodec.isCanonicalDecimal, Bool.and_eq_true, decide_eq_true_eq] at h; omega
 
 theorem canonical_decimal_eq_iff (a b : List Nat)
     (ha : isCanonicalDecimal a = true) (hb : isCanonicalDecimal b = true) :
@@ -1097,13 +892,11 @@ theorem DualArena.empty_wf (ec sc : Nat) : (DualArena.empty ec sc).WellFormed :=
 
 theorem insertExport_failed_unchanged (a : DualArena) (node : ArenaNode)
     (h : insertExport a node = none) :
-    tryInsertExport a node = (a, none) := by
-  simp [tryInsertExport, h]
+    tryInsertExport a node = (a, none) := by simp [tryInsertExport, h]
 
 theorem insertSession_failed_unchanged (a : DualArena) (node : ArenaNode)
     (h : insertSession a node = none) :
-    tryInsertSession a node = (a, none) := by
-  simp [tryInsertSession, h]
+    tryInsertSession a node = (a, none) := by simp [tryInsertSession, h]
 
 theorem insertExport_preserves_wf (a a' : DualArena) (node : ArenaNode) (id : Nat)
     (hwf : a.WellFormed) (h : insertExport a node = some (a', id)) :
@@ -1124,46 +917,23 @@ theorem insertExport_preserves_wf (a a' : DualArena) (node : ArenaNode) (id : Na
       simp only [hses, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hch] at h
       cases hfind : findIndex? a.exportNodes node with
       | some found =>
-        have hget : a.exportNodes[found]? = some node := findIndex?_spec a.exportNodes node found hfind
-        simp only [hfind] at h
-        cases h
-        refine ⟨hwf, ?_, hsnil, rfl, rfl, fun _ _ => rfl⟩
-        simp [DualArena.getNode, DualArena.allNodes, hsnil, hget]
+        have hget := findIndex?_spec a.exportNodes node found hfind; simp only [hfind] at h; cases h
+        exact ⟨hwf, by simp [DualArena.getNode, DualArena.allNodes, hsnil, hget], hsnil, rfl, rfl, fun _ _ => rfl⟩
       | none =>
-        simp only [hfind] at h
-        split at h
-        · rename_i hcap
-          cases h
+        simp only [hfind] at h; split at h
+        · rename_i hcap; cases h
           have hch_prop : ∀ c ∈ nodeChildren node, c < a.exportNodes.length := by
-            unfold childrenLt at hch
-            simpa only [List.all_eq_true, decide_eq_true_eq] using hch
-          refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_, hsnil, rfl, rfl, ?_⟩
-          · simp only [List.length_append, List.length_singleton]
-            omega
-          · exact hwf.2.1
-          · intro i nd hi
-            by_cases hlt : i < a.exportNodes.length
-            · rw [List.getElem?_append_left hlt] at hi
-              exact hwf.2.2.1 i nd hi
-            · have hge := Nat.le_of_not_lt hlt
-              rw [List.getElem?_append_right hge] at hi
-              have hi_eq : i = a.exportNodes.length := by
-                cases hdiff : i - a.exportNodes.length with
-                | zero => omega
-                | succ d =>
-                  rw [hdiff] at hi
-                  simp at hi
-              subst hi_eq
-              simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hi
-              subst hi
-              exact hch_prop
-          · intro j nd hj
-            rw [hsnil] at hj
-            simp at hj
-          · simp [DualArena.getNode, DualArena.allNodes, hsnil]
-          · intro k hk
-            simp only [DualArena.getNode, DualArena.allNodes, hsnil, List.append_nil]
-            exact List.getElem?_append_left hk
+            unfold childrenLt at hch; simpa only [List.all_eq_true, decide_eq_true_eq] using hch
+          refine ⟨⟨by simp only [List.length_append, List.length_singleton]; omega, hwf.2.1, ?_, fun j nd hj => by rw [hsnil] at hj; simp at hj⟩,
+            by simp [DualArena.getNode, DualArena.allNodes, hsnil], hsnil, rfl, rfl,
+            fun k hk => by simp only [DualArena.getNode, DualArena.allNodes, hsnil, List.append_nil]; exact List.getElem?_append_left hk⟩
+          intro i nd hi
+          by_cases hlt : i < a.exportNodes.length
+          · rw [List.getElem?_append_left hlt] at hi; exact hwf.2.2.1 i nd hi
+          · rw [List.getElem?_append_right (Nat.le_of_not_lt hlt)] at hi
+            have hi_eq : i = a.exportNodes.length := by
+              cases hdiff : i - a.exportNodes.length with | zero => omega | succ _ => rw [hdiff] at hi; simp at hi
+            subst hi_eq; simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hi; subst hi; exact hch_prop
         · contradiction
 
 theorem insertSession_preserves_wf (a a' : DualArena) (node : ArenaNode) (id : Nat)
@@ -1174,74 +944,44 @@ theorem insertSession_preserves_wf (a a' : DualArena) (node : ArenaNode) (id : N
     a'.exportCap = a.exportCap ∧
     a'.sessionCap = a.sessionCap ∧
     ∀ k < a.exportNodes.length + a.sessionNodes.length, a'.getNode k = a.getNode k := by
-  unfold insertSession at h
-  dsimp only at h
+  unfold insertSession at h; dsimp only at h
   cases hch : childrenLt (a.exportNodes.length + a.sessionNodes.length) node with
   | false => simp [hch] at h
   | true =>
     simp only [hch, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
     cases hf1 : findIndex? a.exportNodes node with
     | some found =>
-      have hget : a.exportNodes[found]? = some node := findIndex?_spec a.exportNodes node found hf1
+      have hget := findIndex?_spec a.exportNodes node found hf1
       have hlt : found < a.exportNodes.length := by
         cases Nat.lt_or_ge found a.exportNodes.length with
-        | inl hlt => exact hlt
-        | inr hge =>
-          rw [List.getElem?_eq_none hge] at hget
-          contradiction
-      simp only [hf1] at h
-      cases h
-      refine ⟨hwf, ?_, rfl, rfl, rfl, fun _ _ => rfl⟩
-      rw [DualArena.getNode, DualArena.allNodes, List.getElem?_append_left hlt, hget]
+        | inl hlt => exact hlt | inr hge => rw [List.getElem?_eq_none hge] at hget; contradiction
+      simp only [hf1] at h; cases h
+      exact ⟨hwf, by rw [DualArena.getNode, DualArena.allNodes, List.getElem?_append_left hlt, hget], rfl, rfl, rfl, fun _ _ => rfl⟩
     | none =>
       simp only [hf1] at h
       cases hf2 : findIndex? a.sessionNodes node with
       | some j =>
-        have hget : a.sessionNodes[j]? = some node := findIndex?_spec a.sessionNodes node j hf2
-        simp only [hf2] at h
-        cases h
-        refine ⟨hwf, ?_, rfl, rfl, rfl, fun _ _ => rfl⟩
-        rw [DualArena.getNode, DualArena.allNodes,
-          List.getElem?_append_right (Nat.le_add_right a.exportNodes.length j),
-          Nat.add_sub_cancel_left, hget]
+        have hget := findIndex?_spec a.sessionNodes node j hf2; simp only [hf2] at h; cases h
+        exact ⟨hwf, by rw [DualArena.getNode, DualArena.allNodes, List.getElem?_append_right (Nat.le_add_right a.exportNodes.length j), Nat.add_sub_cancel_left, hget], rfl, rfl, rfl, fun _ _ => rfl⟩
       | none =>
-        simp only [hf2] at h
-        split at h
-        · rename_i hcap
-          cases h
+        simp only [hf2] at h; split at h
+        · rename_i hcap; cases h
           have hch_prop : ∀ c ∈ nodeChildren node, c < a.exportNodes.length + a.sessionNodes.length := by
-            unfold childrenLt at hch
-            simpa only [List.all_eq_true, decide_eq_true_eq] using hch
-          refine ⟨⟨hwf.1, ?_, hwf.2.2.1, ?_⟩, ?_, rfl, rfl, rfl, ?_⟩
-          · simp only [List.length_append, List.length_singleton]
-            omega
+            unfold childrenLt at hch; simpa only [List.all_eq_true, decide_eq_true_eq] using hch
+          refine ⟨⟨hwf.1, by simp only [List.length_append, List.length_singleton]; omega, hwf.2.2.1, ?_⟩, ?_, rfl, rfl, rfl, ?_⟩
           · intro j nd hj
             by_cases hlt : j < a.sessionNodes.length
-            · rw [List.getElem?_append_left hlt] at hj
-              exact hwf.2.2.2 j nd hj
-            · have hge := Nat.le_of_not_lt hlt
-              rw [List.getElem?_append_right hge] at hj
+            · rw [List.getElem?_append_left hlt] at hj; exact hwf.2.2.2 j nd hj
+            · rw [List.getElem?_append_right (Nat.le_of_not_lt hlt)] at hj
               have hj_eq : j = a.sessionNodes.length := by
-                cases hdiff : j - a.sessionNodes.length with
-                | zero => omega
-                | succ d =>
-                  rw [hdiff] at hj
-                  simp at hj
-              subst hj_eq
-              simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hj
-              subst hj
-              exact hch_prop
-          · rw [DualArena.getNode, DualArena.allNodes,
-              List.getElem?_append_right (Nat.le_add_right a.exportNodes.length a.sessionNodes.length),
-              Nat.add_sub_cancel_left, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
-            rfl
-          · intro k hk
-            simp only [DualArena.getNode, DualArena.allNodes]
+                cases hdiff : j - a.sessionNodes.length with | zero => omega | succ _ => rw [hdiff] at hj; simp at hj
+              subst hj_eq; simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hj; subst hj; exact hch_prop
+          · rw [DualArena.getNode, DualArena.allNodes, List.getElem?_append_right (Nat.le_add_right a.exportNodes.length a.sessionNodes.length),
+              Nat.add_sub_cancel_left, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl
+          · intro k hk; simp only [DualArena.getNode, DualArena.allNodes]
             by_cases hke : k < a.exportNodes.length
             · rw [List.getElem?_append_left hke, List.getElem?_append_left hke]
-            · have hge := Nat.le_of_not_lt hke
-              rw [List.getElem?_append_right hge, List.getElem?_append_right hge]
-              exact List.getElem?_append_left (by omega)
+            · have hge := Nat.le_of_not_lt hke; rw [List.getElem?_append_right hge, List.getElem?_append_right hge]; exact List.getElem?_append_left (by omega)
         · contradiction
 
 theorem insertSession_export_cap_independent (a : DualArena) (node : ArenaNode)
@@ -1253,21 +993,16 @@ theorem insertSession_export_cap_independent (a : DualArena) (node : ArenaNode)
     insertSession a node =
       some ({ a with sessionNodes := a.sessionNodes ++ [node] },
             a.exportNodes.length + a.sessionNodes.length) := by
-  have _ := hexp
-  simp [insertSession, hch, hf1, hf2, hses]
+  have _ := hexp; simp [insertSession, hch, hf1, hf2, hses]
 
 theorem insertSession_cap_enforced (a : DualArena) (node : ArenaNode)
     (hcap : a.sessionCap ≤ a.sessionNodes.length)
     (hf1 : findIndex? a.exportNodes node = none)
     (hf2 : findIndex? a.sessionNodes node = none) :
     insertSession a node = none := by
-  unfold insertSession
-  dsimp only
-  cases hch : childrenLt (a.exportNodes.length + a.sessionNodes.length) node with
-  | false => simp
-  | true =>
-    have hnotlt : ¬ (a.sessionNodes.length < a.sessionCap) := Nat.not_lt_of_ge hcap
-    simp [hf1, hf2, hnotlt]
+  unfold insertSession; dsimp only
+  cases childrenLt (a.exportNodes.length + a.sessionNodes.length) node with
+  | false => simp | true => simp [hf1, hf2, Nat.not_lt_of_ge hcap]
 
 theorem rollbackSession_preserves_export_ids (a a' : DualArena) (mark : Nat)
     (h : rollbackSession a mark = some a') :
@@ -1276,57 +1011,34 @@ theorem rollbackSession_preserves_export_ids (a a' : DualArena) (mark : Nat)
     a'.sessionCap = a.sessionCap ∧
     (∀ id < a.exportNodes.length, a'.getNode id = a.getNode id) ∧
     (∀ id, mark ≤ id → a'.getNode id = none) := by
-  unfold rollbackSession at h
-  split at h
-  · rename_i hcond
-    cases h
-    simp only [decide_eq_true_eq] at hcond
-    refine ⟨rfl, rfl, rfl, ?_, ?_⟩
-    · intro id hid
-      simp only [DualArena.getNode, DualArena.allNodes, List.getElem?_append_left hid]
-    · intro id hid
-      simp only [DualArena.getNode, DualArena.allNodes]
-      apply List.getElem?_eq_none
-      simp only [List.length_append, List.length_take]
-      omega
+  unfold rollbackSession at h; split at h
+  · rename_i hcond; cases h; simp only [decide_eq_true_eq] at hcond
+    refine ⟨rfl, rfl, rfl, fun id hid => by simp only [DualArena.getNode, DualArena.allNodes, List.getElem?_append_left hid], fun id hid => ?_⟩
+    simp only [DualArena.getNode, DualArena.allNodes]; apply List.getElem?_eq_none; simp only [List.length_append, List.length_take]; omega
   · contradiction
 
 theorem rollbackSession_preserves_wf (a a' : DualArena) (mark : Nat)
     (hwf : a.WellFormed) (h : rollbackSession a mark = some a') :
     a'.WellFormed := by
-  unfold rollbackSession at h
-  split at h
-  · rename_i hcond
-    cases h
-    simp only [decide_eq_true_eq] at hcond
-    refine ⟨hwf.1, ?_, hwf.2.2.1, ?_⟩
-    · simp only [List.length_take]
-      exact Nat.le_trans (Nat.min_le_right _ _) hwf.2.1
-    · intro j node hj
-      by_cases hlt : j < mark - a.exportNodes.length
-      · rw [List.getElem?_take_of_lt hlt] at hj
-        exact hwf.2.2.2 j node hj
-      · have hnone : (a.sessionNodes.take (mark - a.exportNodes.length))[j]? = none := by
-          apply List.getElem?_eq_none
-          simp only [List.length_take]
-          omega
-        rw [hnone] at hj
-        contradiction
+  unfold rollbackSession at h; split at h
+  · rename_i hcond; cases h; simp only [decide_eq_true_eq] at hcond
+    refine ⟨hwf.1, by simp only [List.length_take]; exact Nat.le_trans (Nat.min_le_right _ _) hwf.2.1, hwf.2.2.1, fun j node hj => ?_⟩
+    by_cases hlt : j < mark - a.exportNodes.length
+    · rw [List.getElem?_take_of_lt hlt] at hj; exact hwf.2.2.2 j node hj
+    · have hnone : (a.sessionNodes.take (mark - a.exportNodes.length))[j]? = none := by
+        apply List.getElem?_eq_none; simp only [List.length_take]; omega
+      rw [hnone] at hj; contradiction
   · contradiction
 
 theorem rollbackSession_below_export_rejected (a : DualArena) (mark : Nat)
     (h : mark < a.exportNodes.length) :
     rollbackSession a mark = none := by
   unfold rollbackSession
-  have hf : decide (a.exportNodes.length ≤ mark ∧ mark ≤ a.exportNodes.length + a.sessionNodes.length) = false := by
-    apply decide_eq_false
-    omega
-  simp [hf]
+  simp [decide_eq_false (show ¬ (a.exportNodes.length ≤ mark ∧ mark ≤ a.exportNodes.length + a.sessionNodes.length) by omega)]
 
 theorem evictSession_eq_rollback (a : DualArena) :
     rollbackSession a a.exportNodes.length = some (evictSession a) := by
-  unfold rollbackSession evictSession
-  simp
+  unfold rollbackSession evictSession; simp
 
 def runSessionInserts (a : DualArena) : List ArenaNode → DualArena
   | [] => a
@@ -1341,23 +1053,14 @@ theorem runSessionInserts_preserves_export (a : DualArena) (ns : List ArenaNode)
   | cons n ns ih =>
     unfold runSessionInserts
     have hstep : (tryInsertSession a n).1.exportNodes = a.exportNodes ∧
-        (tryInsertSession a n).1.exportCap = a.exportCap ∧
-        (tryInsertSession a n).1.sessionCap = a.sessionCap := by
+        (tryInsertSession a n).1.exportCap = a.exportCap ∧ (tryInsertSession a n).1.sessionCap = a.sessionCap := by
       unfold tryInsertSession
       cases h : insertSession a n with
       | none => exact ⟨rfl, rfl, rfl⟩
       | some p =>
-        unfold insertSession at h
-        dsimp only at h
-        split at h
-        · contradiction
-        · split at h
-          · cases h; exact ⟨rfl, rfl, rfl⟩
-          · split at h
-            · cases h; exact ⟨rfl, rfl, rfl⟩
-            · split at h
-              · cases h; exact ⟨rfl, rfl, rfl⟩
-              · contradiction
+        unfold insertSession at h; dsimp only at h
+        split at h; contradiction; split at h; cases h; exact ⟨rfl, rfl, rfl⟩
+        split at h; cases h; exact ⟨rfl, rfl, rfl⟩; split at h; cases h; exact ⟨rfl, rfl, rfl⟩; contradiction
     have ih' := ih (tryInsertSession a n).1
     exact ⟨ih'.1.trans hstep.1, ih'.2.1.trans hstep.2.1, ih'.2.2.trans hstep.2.2⟩
 
@@ -1366,98 +1069,48 @@ theorem evictSession_exact_restore (a : DualArena) (ns : List ArenaNode)
     rollbackSession (runSessionInserts a ns) a.exportNodes.length = some a := by
   have hp := runSessionInserts_preserves_export a ns
   have hrb := evictSession_eq_rollback (runSessionInserts a ns)
-  rw [hp.1] at hrb
-  rw [hrb]
-  congr 1
+  rw [hp.1] at hrb; rw [hrb]; congr 1
   cases a with
   | mk en sn ec sc =>
-    simp only at hclean
-    subst hclean
-    simp only [evictSession]
-    have h1 := hp.1
-    have h2 := hp.2.1
-    have h3 := hp.2.2
-    simp only at h1 h2 h3
-    rw [h1, h2, h3]
+    simp only at hclean; subst hclean; simp only [evictSession]
+    have h1 := hp.1; have h2 := hp.2.1; have h3 := hp.2.2; simp only at h1 h2 h3; rw [h1, h2, h3]
 
 theorem evictCacheAbove_no_dangling (limit : Nat) (cache : List (Option Nat)) :
     ∀ entry ∈ evictCacheAbove limit cache, ∀ target, entry = some target → target < limit := by
-  intro entry hmem target heq
-  unfold evictCacheAbove at hmem
+  intro entry hmem target heq; unfold evictCacheAbove at hmem
   obtain ⟨orig, _, horig⟩ := List.mem_map.mp hmem
   cases orig with
-  | none =>
-    simp only at horig
-    rw [← horig] at heq
-    contradiction
+  | none => simp only at horig; rw [← horig] at heq; contradiction
   | some t =>
-    simp only at horig
-    split at horig
-    · rename_i hlt
-      rw [← horig] at heq
-      cases heq
-      exact hlt
-    · rw [← horig] at heq
-      contradiction
+    simp only at horig; split at horig
+    · rename_i hlt; rw [← horig] at heq; cases heq; exact hlt
+    · rw [← horig] at heq; contradiction
 
 inductive ArenaOp where
-  | expBVar (idx : Nat)
-  | expApp (fnIdx argIdx : Nat)
-  | expLam (tyIdx bodyIdx : Nat)
-  | expForall (tyIdx bodyIdx : Nat)
-  | sesBVar (idx : Nat)
-  | sesApp (fnIdx argIdx : Nat)
-  | sesLam (tyIdx bodyIdx : Nat)
-  | sesForall (tyIdx bodyIdx : Nat)
-  | rollback (mark : Nat)
-  | evict
+  | expBVar (idx : Nat) | expApp (fnIdx argIdx : Nat) | expLam (tyIdx bodyIdx : Nat) | expForall (tyIdx bodyIdx : Nat)
+  | sesBVar (idx : Nat) | sesApp (fnIdx argIdx : Nat) | sesLam (tyIdx bodyIdx : Nat) | sesForall (tyIdx bodyIdx : Nat)
+  | rollback (mark : Nat) | evict
   deriving Repr
 
 def stepArenaOp (a : DualArena) : ArenaOp → DualArena × Bool
-  | .expBVar idx =>
-    let (a', r) := tryInsertExport a (.bvar idx)
-    (a', r.isSome)
-  | .expApp f x =>
-    let (a', r) := tryInsertExport a (.app f x)
-    (a', r.isSome)
-  | .expLam t b =>
-    let (a', r) := tryInsertExport a (.lam t b)
-    (a', r.isSome)
-  | .expForall t b =>
-    let (a', r) := tryInsertExport a (.forallE t b)
-    (a', r.isSome)
-  | .sesBVar idx =>
-    let (a', r) := tryInsertSession a (.bvar idx)
-    (a', r.isSome)
-  | .sesApp f x =>
-    let (a', r) := tryInsertSession a (.app f x)
-    (a', r.isSome)
-  | .sesLam t b =>
-    let (a', r) := tryInsertSession a (.lam t b)
-    (a', r.isSome)
-  | .sesForall t b =>
-    let (a', r) := tryInsertSession a (.forallE t b)
-    (a', r.isSome)
-  | .rollback mark =>
-    match rollbackSession a mark with
-    | some a' => (a', true)
-    | none => (a, false)
+  | .expBVar idx => let (a', r) := tryInsertExport a (.bvar idx); (a', r.isSome)
+  | .expApp f x => let (a', r) := tryInsertExport a (.app f x); (a', r.isSome)
+  | .expLam t b => let (a', r) := tryInsertExport a (.lam t b); (a', r.isSome)
+  | .expForall t b => let (a', r) := tryInsertExport a (.forallE t b); (a', r.isSome)
+  | .sesBVar idx => let (a', r) := tryInsertSession a (.bvar idx); (a', r.isSome)
+  | .sesApp f x => let (a', r) := tryInsertSession a (.app f x); (a', r.isSome)
+  | .sesLam t b => let (a', r) := tryInsertSession a (.lam t b); (a', r.isSome)
+  | .sesForall t b => let (a', r) := tryInsertSession a (.forallE t b); (a', r.isSome)
+  | .rollback mark => match rollbackSession a mark with | some a' => (a', true) | none => (a, false)
   | .evict => (evictSession a, true)
 
 def evalArenaTrace (a : DualArena) : List ArenaOp → DualArena × List Bool
   | [] => (a, [])
-  | op :: ops =>
-    let (a1, ok) := stepArenaOp a op
-    let (a2, rest) := evalArenaTrace a1 ops
-    (a2, ok :: rest)
+  | op :: ops => let (a1, ok) := stepArenaOp a op; let (a2, rest) := evalArenaTrace a1 ops; (a2, ok :: rest)
 
 theorem evalArenaTrace_outcomes_length (a : DualArena) (ops : List ArenaOp) :
     (evalArenaTrace a ops).2.length = ops.length := by
-  induction ops generalizing a with
-  | nil => rfl
-  | cons op ops ih =>
-    unfold evalArenaTrace
-    simp only [List.length_cons, ih]
+  induction ops generalizing a with | nil => rfl | cons op ops ih => unfold evalArenaTrace; simp only [List.length_cons, ih]
 
 private theorem stepArenaOp_preserves_wf (a : DualArena) (op : ArenaOp) (hwf : a.WellFormed) :
     (stepArenaOp a op).1.WellFormed ∧
@@ -1465,34 +1118,27 @@ private theorem stepArenaOp_preserves_wf (a : DualArena) (op : ArenaOp) (hwf : a
     (stepArenaOp a op).1.sessionCap = a.sessionCap ∧
     ∀ id < a.exportNodes.length, (stepArenaOp a op).1.getNode id = a.getNode id := by
   cases op with
-  | expBVar idx | expApp _ _ | expLam _ _ | expForall _ _ =>
+  | expBVar _ | expApp _ _ | expLam _ _ | expForall _ _ =>
     simp only [stepArenaOp, tryInsertExport]
     cases h : insertExport a _ with
     | none => exact ⟨hwf, rfl, rfl, fun _ _ => rfl⟩
-    | some p =>
-      have hp := insertExport_preserves_wf a p.1 _ p.2 hwf h
-      exact ⟨hp.1, hp.2.2.2.1, hp.2.2.2.2.1, hp.2.2.2.2.2⟩
-  | sesBVar idx | sesApp _ _ | sesLam _ _ | sesForall _ _ =>
+    | some p => have hp := insertExport_preserves_wf a p.1 _ p.2 hwf h; exact ⟨hp.1, hp.2.2.2.1, hp.2.2.2.2.1, hp.2.2.2.2.2⟩
+  | sesBVar _ | sesApp _ _ | sesLam _ _ | sesForall _ _ =>
     simp only [stepArenaOp, tryInsertSession]
     cases h : insertSession a _ with
     | none => exact ⟨hwf, rfl, rfl, fun _ _ => rfl⟩
     | some p =>
       have hp := insertSession_preserves_wf a p.1 _ p.2 hwf h
-      exact ⟨hp.1, hp.2.2.2.1, hp.2.2.2.2.1,
-        fun id hid => hp.2.2.2.2.2 id (Nat.lt_of_lt_of_le hid (Nat.le_add_right _ _))⟩
+      exact ⟨hp.1, hp.2.2.2.1, hp.2.2.2.2.1, fun id hid => hp.2.2.2.2.2 id (Nat.lt_of_lt_of_le hid (Nat.le_add_right _ _))⟩
   | rollback mark =>
     simp only [stepArenaOp]
     cases h : rollbackSession a mark with
     | none => exact ⟨hwf, rfl, rfl, fun _ _ => rfl⟩
-    | some a' =>
-      have hp := rollbackSession_preserves_export_ids a a' mark h
-      exact ⟨rollbackSession_preserves_wf a a' mark hwf h, hp.2.1, hp.2.2.1, hp.2.2.2.1⟩
+    | some a' => have hp := rollbackSession_preserves_export_ids a a' mark h; exact ⟨rollbackSession_preserves_wf a a' mark hwf h, hp.2.1, hp.2.2.1, hp.2.2.2.1⟩
   | evict =>
-    simp only [stepArenaOp]
-    have h := evictSession_eq_rollback a
+    simp only [stepArenaOp]; have h := evictSession_eq_rollback a
     have hp := rollbackSession_preserves_export_ids a (evictSession a) a.exportNodes.length h
-    exact ⟨rollbackSession_preserves_wf a (evictSession a) a.exportNodes.length hwf h,
-      hp.2.1, hp.2.2.1, hp.2.2.2.1⟩
+    exact ⟨rollbackSession_preserves_wf a (evictSession a) a.exportNodes.length hwf h, hp.2.1, hp.2.2.1, hp.2.2.2.1⟩
 
 private theorem stepArenaOp_export_len_le (a : DualArena) (op : ArenaOp) :
     a.exportNodes.length ≤ (stepArenaOp a op).1.exportNodes.length := by
@@ -1502,41 +1148,21 @@ private theorem stepArenaOp_export_len_le (a : DualArena) (op : ArenaOp) :
     cases h : insertExport a _ with
     | none => exact Nat.le_refl _
     | some p =>
-      unfold insertExport at h
-      split at h
-      · contradiction
-      · split at h
-        · contradiction
-        · split at h
-          · cases h; exact Nat.le_refl _
-          · split at h
-            · cases h; simp
-            · contradiction
+      unfold insertExport at h; split at h; contradiction; split at h; contradiction
+      split at h; cases h; exact Nat.le_refl _; split at h; cases h; simp; contradiction
   | sesBVar _ | sesApp _ _ | sesLam _ _ | sesForall _ _ =>
     simp only [stepArenaOp, tryInsertSession]
     cases h : insertSession a _ with
     | none => exact Nat.le_refl _
     | some p =>
-      unfold insertSession at h
-      dsimp only at h
-      split at h
-      · contradiction
-      · split at h
-        · cases h; exact Nat.le_refl _
-        · split at h
-          · cases h; exact Nat.le_refl _
-          · split at h
-            · cases h; exact Nat.le_refl _
-            · contradiction
+      unfold insertSession at h; dsimp only at h
+      split at h; contradiction; split at h; cases h; exact Nat.le_refl _
+      split at h; cases h; exact Nat.le_refl _; split at h; cases h; exact Nat.le_refl _; contradiction
   | rollback mark =>
     simp only [stepArenaOp]
     cases h : rollbackSession a mark with
-    | none => exact Nat.le_refl _
-    | some a' =>
-      rw [(rollbackSession_preserves_export_ids a a' mark h).1]
-      exact Nat.le_refl _
-  | evict =>
-    simp [stepArenaOp, evictSession]
+    | none => exact Nat.le_refl _ | some a' => rw [(rollbackSession_preserves_export_ids a a' mark h).1]; exact Nat.le_refl _
+  | evict => simp [stepArenaOp, evictSession]
 
 theorem evalArenaTrace_sound (a : DualArena) (ops : List ArenaOp) (hwf : a.WellFormed) :
     (evalArenaTrace a ops).1.WellFormed ∧
@@ -1546,10 +1172,8 @@ theorem evalArenaTrace_sound (a : DualArena) (ops : List ArenaOp) (hwf : a.WellF
   induction ops generalizing a with
   | nil => exact ⟨hwf, rfl, rfl, fun _ _ => rfl⟩
   | cons op ops ih =>
-    unfold evalArenaTrace
-    have hstep := stepArenaOp_preserves_wf a op hwf
-    have hle := stepArenaOp_export_len_le a op
-    have ih' := ih (stepArenaOp a op).1 hstep.1
+    unfold evalArenaTrace; have hstep := stepArenaOp_preserves_wf a op hwf
+    have hle := stepArenaOp_export_len_le a op; have ih' := ih (stepArenaOp a op).1 hstep.1
     refine ⟨ih'.1, ih'.2.1.trans hstep.2.1, ih'.2.2.1.trans hstep.2.2.1, fun id hid => ?_⟩
     rw [ih'.2.2.2 id (Nat.lt_of_lt_of_le hid hle), hstep.2.2.2 id hid]
 
@@ -1623,8 +1247,7 @@ theorem arena_verdict_true (ec sc : Nat) (ops : List ArenaOp) :
   rw [h.2.2.1] at h2
   exact ⟨h1, h2⟩
 
-private def jsonRow (domain : String) (verdict : Bool) (tokens : List String) : String :=
-  "[\"" ++ domain ++ "\"," ++ toString verdict ++ ",\"" ++ String.intercalate " " tokens ++ "\"]"
+private abbrev jsonRow := JsonCodec.jsonBoolRow
 
 private def exportRecTokens : ExportRecord → List String
   | .nameStr id pre emptyPart =>
@@ -1653,8 +1276,7 @@ private def orderingToken : Ordering → String
   | .eq => "eq"
   | .gt => "gt"
 
-private def natListTokens (xs : List Nat) : List String :=
-  toString xs.length :: xs.map toString
+private abbrev natListTokens := JsonCodec.natListTokens
 
 private def arenaOpTokens : ArenaOp → List String
   | .expBVar idx => ["eb", toString idx]
@@ -1689,7 +1311,7 @@ def encodeCase (c : VectorCase) : String :=
     jsonRow "nat_dec" (caseVerdict c) (natListTokens digits)
   | .arena ec sc ops =>
     let (finalArena, outcomes) := evalArenaTrace (DualArena.empty ec sc) ops
-    let flags := outcomes.map (fun b => if b then "1" else "0")
+    let flags := outcomes.map JsonCodec.boolDigit
     jsonRow "arena" (caseVerdict c)
       ([toString ec, toString sc, toString finalArena.exportNodes.length,
         toString finalArena.sessionNodes.length, toString ops.length] ++
@@ -1787,87 +1409,27 @@ theorem emitText_deterministic (s1 s2 : Nat) (h : s1 = s2) :
     emitText s1 = emitText s2 :=
   congrArg emitText h
 
-private def takeUntilChar (sep : Char) : List Char → Option (List Char × List Char)
-  | [] => none
-  | c :: cs => if c = sep then some ([], cs) else (takeUntilChar sep cs).map fun (p, r) => (c :: p, r)
-
-private def splitSpaceNonEmpty : List Char → List (List Char)
-  | [] => [[]]
-  | c :: cs => if c = ' ' then [] :: splitSpaceNonEmpty cs
-    else match splitSpaceNonEmpty cs with | [] => [[c]] | w :: ws => (c :: w) :: ws
-
-private def splitSpaceChars : List Char → List (List Char)
-  | [] => []
-  | c :: cs => splitSpaceNonEmpty (c :: cs)
-
-private def parseBoolChars : List Char → Option Bool
-  | ['t', 'r', 'u', 'e'] => some true | ['f', 'a', 'l', 's', 'e'] => some false | _ => none
-
-private def decodeRawRowChars (cs : List Char) : Option (List Char × Bool × List (List Char)) :=
-  match cs with
-  | '[' :: '"' :: r0 =>
-    takeUntilChar '"' r0 >>= fun (domChars, r1) =>
-      match r1 with
-      | ',' :: r2 =>
-        takeUntilChar ',' r2 >>= fun (verChars, r3) =>
-          parseBoolChars verChars >>= fun verdict =>
-            match r3 with
-            | '"' :: r4 =>
-              takeUntilChar '"' r4 >>= fun (payChars, r5) =>
-                if r5 = [']'] then some (domChars, verdict, splitSpaceChars payChars) else none
-            | _ => none
-      | _ => none
-  | _ => none
-
-private def parseDigitChar : Char → Option Nat
-  | '0' => some 0 | '1' => some 1 | '2' => some 2 | '3' => some 3 | '4' => some 4
-  | '5' => some 5 | '6' => some 6 | '7' => some 7 | '8' => some 8 | '9' => some 9 | _ => none
-
-private def parseDigitChars : List Char → Option (List Nat)
-  | [] => some []
-  | c :: cs => parseDigitChar c >>= fun d => parseDigitChars cs >>= fun ds => some (d :: ds)
-
-private def parseNatChars (cs : List Char) : Option Nat :=
-  parseDigitChars cs >>= fun ds => if isCanonicalDecimal ds then some (evalDecimal ds) else none
-
-def parseNat (s : String) : Option Nat := parseNatChars s.toList
-
-private def parseFlagChars : List Char → Option Bool
-  | ['0'] => some false | ['1'] => some true | _ => none
+abbrev parseNat := JsonCodec.parseNat
 
 private def parseOrderingChars : List Char → Option Ordering
   | ['l', 't'] => some .lt | ['e', 'q'] => some .eq | ['g', 't'] => some .gt | _ => none
 
-private def parseNatListBody : Nat → List (List Char) → Option (List Nat × List (List Char))
-  | 0, ts => some ([], ts)
-  | k + 1, t :: ts => parseNatChars t >>= fun x => parseNatListBody k ts >>= fun (xs, r) => some (x :: xs, r)
-  | _ + 1, [] => none
-
-private def parseNatList : List (List Char) → Option (List Nat × List (List Char))
-  | [] => none
-  | lenTok :: ts => parseNatChars lenTok >>= fun len => parseNatListBody len ts
-
-private def parseFlags : Nat → List (List Char) → Option (List Bool × List (List Char))
-  | 0, ts => some ([], ts)
-  | k + 1, t :: ts => parseFlagChars t >>= fun b => parseFlags k ts >>= fun (bs, r) => some (b :: bs, r)
-  | _ + 1, [] => none
-
 private def parseExportRec : List (List Char) → Option (ExportRecord × List (List Char))
-  | ['n', 's'] :: a :: b :: f :: r => parseNatChars a >>= fun id => parseNatChars b >>= fun p => parseFlagChars f >>= fun e => some (.nameStr id p e, r)
-  | ['n', 'n'] :: a :: b :: r => parseNatChars a >>= fun id => parseNatChars b >>= fun p => some (.nameNum id p, r)
-  | ['l', 's'] :: a :: b :: r => parseNatChars a >>= fun id => parseNatChars b >>= fun i => some (.levelSucc id i, r)
-  | ['l', 'p'] :: a :: b :: r => parseNatChars a >>= fun id => parseNatChars b >>= fun n => some (.levelParam id n, r)
-  | ['l', 'm'] :: a :: b :: c :: r => parseNatChars a >>= fun id => parseNatChars b >>= fun l => parseNatChars c >>= fun x => some (.levelMax id l x, r)
-  | ['l', 'i'] :: a :: b :: c :: r => parseNatChars a >>= fun id => parseNatChars b >>= fun l => parseNatChars c >>= fun x => some (.levelIMax id l x, r)
-  | ['e', 'b'] :: a :: b :: r => parseNatChars a >>= fun id => parseNatChars b >>= fun i => some (.exprBVar id i, r)
-  | ['e', 's'] :: a :: b :: r => parseNatChars a >>= fun id => parseNatChars b >>= fun l => some (.exprSort id l, r)
-  | ['e', 'c'] :: a :: b :: r => parseNatChars a >>= fun id => parseNatChars b >>= fun n => parseNatList r >>= fun (us, r') => some (.exprConst id n us, r')
-  | ['e', 'a'] :: a :: b :: c :: r => parseNatChars a >>= fun id => parseNatChars b >>= fun f => parseNatChars c >>= fun x => some (.exprApp id f x, r)
-  | ['e', 'l'] :: a :: b :: c :: d :: r => parseNatChars a >>= fun id => parseNatChars b >>= fun n => parseNatChars c >>= fun t => parseNatChars d >>= fun y => some (.exprLam id n t y, r)
-  | ['e', 'f'] :: a :: b :: c :: d :: r => parseNatChars a >>= fun id => parseNatChars b >>= fun n => parseNatChars c >>= fun t => parseNatChars d >>= fun y => some (.exprForall id n t y, r)
-  | ['e', 't'] :: a :: b :: c :: d :: e :: r => parseNatChars a >>= fun id => parseNatChars b >>= fun n => parseNatChars c >>= fun t => parseNatChars d >>= fun v => parseNatChars e >>= fun y => some (.exprLet id n t v y, r)
-  | ['e', 'p'] :: a :: b :: c :: r => parseNatChars a >>= fun id => parseNatChars b >>= fun n => parseNatChars c >>= fun s => some (.exprProj id n s, r)
-  | ['e', 'm'] :: a :: b :: r => parseNatChars a >>= fun id => parseNatChars b >>= fun i => some (.exprMData id i, r)
+  | ['n', 's'] :: a :: b :: f :: r => JsonCodec.parseNatChars a >>= fun id => JsonCodec.parseNatChars b >>= fun p => JsonCodec.parseFlagChars f >>= fun e => some (.nameStr id p e, r)
+  | ['n', 'n'] :: a :: b :: r => JsonCodec.parseNatChars a >>= fun id => JsonCodec.parseNatChars b >>= fun p => some (.nameNum id p, r)
+  | ['l', 's'] :: a :: b :: r => JsonCodec.parseNatChars a >>= fun id => JsonCodec.parseNatChars b >>= fun i => some (.levelSucc id i, r)
+  | ['l', 'p'] :: a :: b :: r => JsonCodec.parseNatChars a >>= fun id => JsonCodec.parseNatChars b >>= fun n => some (.levelParam id n, r)
+  | ['l', 'm'] :: a :: b :: c :: r => JsonCodec.parseNatChars a >>= fun id => JsonCodec.parseNatChars b >>= fun l => JsonCodec.parseNatChars c >>= fun x => some (.levelMax id l x, r)
+  | ['l', 'i'] :: a :: b :: c :: r => JsonCodec.parseNatChars a >>= fun id => JsonCodec.parseNatChars b >>= fun l => JsonCodec.parseNatChars c >>= fun x => some (.levelIMax id l x, r)
+  | ['e', 'b'] :: a :: b :: r => JsonCodec.parseNatChars a >>= fun id => JsonCodec.parseNatChars b >>= fun i => some (.exprBVar id i, r)
+  | ['e', 's'] :: a :: b :: r => JsonCodec.parseNatChars a >>= fun id => JsonCodec.parseNatChars b >>= fun l => some (.exprSort id l, r)
+  | ['e', 'c'] :: a :: b :: r => JsonCodec.parseNatChars a >>= fun id => JsonCodec.parseNatChars b >>= fun n => JsonCodec.parseNatList r >>= fun (us, r') => some (.exprConst id n us, r')
+  | ['e', 'a'] :: a :: b :: c :: r => JsonCodec.parseNatChars a >>= fun id => JsonCodec.parseNatChars b >>= fun f => JsonCodec.parseNatChars c >>= fun x => some (.exprApp id f x, r)
+  | ['e', 'l'] :: a :: b :: c :: d :: r => JsonCodec.parseNatChars a >>= fun id => JsonCodec.parseNatChars b >>= fun n => JsonCodec.parseNatChars c >>= fun t => JsonCodec.parseNatChars d >>= fun y => some (.exprLam id n t y, r)
+  | ['e', 'f'] :: a :: b :: c :: d :: r => JsonCodec.parseNatChars a >>= fun id => JsonCodec.parseNatChars b >>= fun n => JsonCodec.parseNatChars c >>= fun t => JsonCodec.parseNatChars d >>= fun y => some (.exprForall id n t y, r)
+  | ['e', 't'] :: a :: b :: c :: d :: e :: r => JsonCodec.parseNatChars a >>= fun id => JsonCodec.parseNatChars b >>= fun n => JsonCodec.parseNatChars c >>= fun t => JsonCodec.parseNatChars d >>= fun v => JsonCodec.parseNatChars e >>= fun y => some (.exprLet id n t v y, r)
+  | ['e', 'p'] :: a :: b :: c :: r => JsonCodec.parseNatChars a >>= fun id => JsonCodec.parseNatChars b >>= fun n => JsonCodec.parseNatChars c >>= fun s => some (.exprProj id n s, r)
+  | ['e', 'm'] :: a :: b :: r => JsonCodec.parseNatChars a >>= fun id => JsonCodec.parseNatChars b >>= fun i => some (.exprMData id i, r)
   | _ => none
 
 private def parseExportRecs : Nat → List (List Char) → Option (List ExportRecord × List (List Char))
@@ -1875,15 +1437,15 @@ private def parseExportRecs : Nat → List (List Char) → Option (List ExportRe
   | k + 1, ts => parseExportRec ts >>= fun (r, r1) => parseExportRecs k r1 >>= fun (rs, r2) => some (r :: rs, r2)
 
 private def parseArenaOp : List (List Char) → Option (ArenaOp × List (List Char))
-  | ['e', 'b'] :: a :: r => parseNatChars a >>= fun i => some (.expBVar i, r)
-  | ['e', 'a'] :: a :: b :: r => parseNatChars a >>= fun f => parseNatChars b >>= fun x => some (.expApp f x, r)
-  | ['e', 'l'] :: a :: b :: r => parseNatChars a >>= fun t => parseNatChars b >>= fun y => some (.expLam t y, r)
-  | ['e', 'f'] :: a :: b :: r => parseNatChars a >>= fun t => parseNatChars b >>= fun y => some (.expForall t y, r)
-  | ['s', 'b'] :: a :: r => parseNatChars a >>= fun i => some (.sesBVar i, r)
-  | ['s', 'a'] :: a :: b :: r => parseNatChars a >>= fun f => parseNatChars b >>= fun x => some (.sesApp f x, r)
-  | ['s', 'l'] :: a :: b :: r => parseNatChars a >>= fun t => parseNatChars b >>= fun y => some (.sesLam t y, r)
-  | ['s', 'f'] :: a :: b :: r => parseNatChars a >>= fun t => parseNatChars b >>= fun y => some (.sesForall t y, r)
-  | ['r', 'b'] :: a :: r => parseNatChars a >>= fun m => some (.rollback m, r)
+  | ['e', 'b'] :: a :: r => JsonCodec.parseNatChars a >>= fun i => some (.expBVar i, r)
+  | ['e', 'a'] :: a :: b :: r => JsonCodec.parseNatChars a >>= fun f => JsonCodec.parseNatChars b >>= fun x => some (.expApp f x, r)
+  | ['e', 'l'] :: a :: b :: r => JsonCodec.parseNatChars a >>= fun t => JsonCodec.parseNatChars b >>= fun y => some (.expLam t y, r)
+  | ['e', 'f'] :: a :: b :: r => JsonCodec.parseNatChars a >>= fun t => JsonCodec.parseNatChars b >>= fun y => some (.expForall t y, r)
+  | ['s', 'b'] :: a :: r => JsonCodec.parseNatChars a >>= fun i => some (.sesBVar i, r)
+  | ['s', 'a'] :: a :: b :: r => JsonCodec.parseNatChars a >>= fun f => JsonCodec.parseNatChars b >>= fun x => some (.sesApp f x, r)
+  | ['s', 'l'] :: a :: b :: r => JsonCodec.parseNatChars a >>= fun t => JsonCodec.parseNatChars b >>= fun y => some (.sesLam t y, r)
+  | ['s', 'f'] :: a :: b :: r => JsonCodec.parseNatChars a >>= fun t => JsonCodec.parseNatChars b >>= fun y => some (.sesForall t y, r)
+  | ['r', 'b'] :: a :: r => JsonCodec.parseNatChars a >>= fun m => some (.rollback m, r)
   | ['e', 'v'] :: r => some (.evict, r)
   | _ => none
 
@@ -1940,263 +1502,63 @@ def DecodedRow.Sound : DecodedRow → Prop
     outcomes = to ∧ finalExp ≤ ec ∧ finalSes ≤ sc ∧ fa.WellFormed
 
 private def decodeRowChars (cs : List Char) : Option DecodedRow :=
-  decodeRawRowChars cs >>= fun (domain, verdict, tokens) =>
+  JsonCodec.decodeBoolRowChars cs >>= fun (domain, verdict, tokens) =>
     match domain with
     | ['d', 'a', 'g'] =>
       match tokens with
       | tM :: tN :: tL :: tE :: tC :: rest =>
-        parseNatChars tM >>= fun m => parseNatChars tN >>= fun n => parseNatChars tL >>= fun l =>
-          parseNatChars tE >>= fun e => parseNatChars tC >>= fun c =>
+        JsonCodec.parseNatChars tM >>= fun m => JsonCodec.parseNatChars tN >>= fun n => JsonCodec.parseNatChars tL >>= fun l =>
+          JsonCodec.parseNatChars tE >>= fun e => JsonCodec.parseNatChars tC >>= fun c =>
             match parseExportRecs c rest with
             | some (recs, []) => some (.dag verdict m n l e recs)
             | _ => none
       | _ => none
     | ['n', 'a', 't', '_', 'l', 'i', 'm', 'b'] =>
-      parseNatList tokens >>= fun (raw, r1) =>
-        match parseNatList r1 with | some (trimmed, []) => some (.natLimb verdict raw trimmed) | _ => none
+      JsonCodec.parseNatList tokens >>= fun (raw, r1) =>
+        match JsonCodec.parseNatList r1 with | some (trimmed, []) => some (.natLimb verdict raw trimmed) | _ => none
     | ['n', 'a', 't', '_', 'c', 'm', 'p'] =>
       match tokens with
       | tO :: r0 =>
-        parseOrderingChars tO >>= fun ord => parseNatList r0 >>= fun (a, r1) =>
-          match parseNatList r1 with | some (b, []) => some (.natCmp verdict ord a b) | _ => none
+        parseOrderingChars tO >>= fun ord => JsonCodec.parseNatList r0 >>= fun (a, r1) =>
+          match JsonCodec.parseNatList r1 with | some (b, []) => some (.natCmp verdict ord a b) | _ => none
       | _ => none
     | ['n', 'a', 't', '_', 'a', 'd', 'd'] =>
-      parseNatList tokens >>= fun (a, r1) => parseNatList r1 >>= fun (b, r2) =>
-        match parseNatList r2 with | some (sum, []) => some (.natAdd verdict a b sum) | _ => none
+      JsonCodec.parseNatList tokens >>= fun (a, r1) => JsonCodec.parseNatList r1 >>= fun (b, r2) =>
+        match JsonCodec.parseNatList r2 with | some (sum, []) => some (.natAdd verdict a b sum) | _ => none
     | ['n', 'a', 't', '_', 'd', 'e', 'c'] =>
-      match parseNatList tokens with | some (digits, []) => some (.natDec verdict digits) | _ => none
+      match JsonCodec.parseNatList tokens with | some (digits, []) => some (.natDec verdict digits) | _ => none
     | ['a', 'r', 'e', 'n', 'a'] =>
       match tokens with
       | tEc :: tSc :: tFe :: tFs :: tC :: r0 =>
-        parseNatChars tEc >>= fun ec => parseNatChars tSc >>= fun sc => parseNatChars tFe >>= fun fe =>
-          parseNatChars tFs >>= fun fs => parseNatChars tC >>= fun cnt =>
-            parseFlags cnt r0 >>= fun (outcomes, r1) =>
+        JsonCodec.parseNatChars tEc >>= fun ec => JsonCodec.parseNatChars tSc >>= fun sc => JsonCodec.parseNatChars tFe >>= fun fe =>
+          JsonCodec.parseNatChars tFs >>= fun fs => JsonCodec.parseNatChars tC >>= fun cnt =>
+            JsonCodec.parseFlags cnt r0 >>= fun (outcomes, r1) =>
               match parseArenaOps cnt r1 with | some (ops, []) => some (.arena verdict ec sc fe fs outcomes ops) | _ => none
       | _ => none
     | _ => none
 
 def decodeRow (row : String) : Option DecodedRow := decodeRowChars row.toList
 
-private def isCleanToken (s : String) : Bool :=
-  !s.toList.isEmpty && s.toList.all (fun c => c != ' ' && c != '"')
+theorem parseNat_repr (n : Nat) : parseNat n.repr = some n := JsonCodec.parseNat_repr n
 
-private theorem takeUntilChar_append (sep : Char) (pfx rest : List Char) (h : sep ∉ pfx) :
-    takeUntilChar sep (pfx ++ sep :: rest) = some (pfx, rest) := by
-  induction pfx with
-  | nil => simp [takeUntilChar]
-  | cons c cs ih =>
-    have hne : c ≠ sep := fun heq => h (heq ▸ List.mem_cons_self)
-    simp [takeUntilChar, hne, ih (fun hm => h (List.mem_cons_of_mem c hm))]
+theorem parseNat_toString (n : Nat) : parseNat (toString n) = some n := JsonCodec.parseNat_toString n
 
-private theorem splitSpaceNonEmpty_clean (w : List Char) (h : ' ' ∉ w) : splitSpaceNonEmpty w = [w] := by
-  induction w with
-  | nil => rfl
-  | cons c cs ih =>
-    have hne : c ≠ ' ' := fun heq => h (heq ▸ List.mem_cons_self)
-    simp [splitSpaceNonEmpty, hne, ih (fun hm => h (List.mem_cons_of_mem c hm))]
-
-private theorem splitSpaceNonEmpty_append_space (w rest : List Char) (h : ' ' ∉ w) :
-    splitSpaceNonEmpty (w ++ ' ' :: rest) = w :: splitSpaceNonEmpty rest := by
-  induction w with
-  | nil => simp [splitSpaceNonEmpty]
-  | cons c cs ih =>
-    have hne : c ≠ ' ' := fun heq => h (heq ▸ List.mem_cons_self)
-    simp [splitSpaceNonEmpty, hne, ih (fun hm => h (List.mem_cons_of_mem c hm))]
-
-private theorem splitSpaceNonEmpty_intercalate_cons (w : List Char) (ws : List (List Char))
-    (hclean : ∀ u ∈ w :: ws, ' ' ∉ u) : splitSpaceNonEmpty ([' '].intercalate (w :: ws)) = w :: ws := by
-  induction ws generalizing w with
-  | nil => simpa [List.intercalate] using splitSpaceNonEmpty_clean w (hclean w List.mem_cons_self)
-  | cons w2 ws ih =>
-    have hinter : [' '].intercalate (w :: w2 :: ws) = w ++ ' ' :: [' '].intercalate (w2 :: ws) := by
-      simp [List.intercalate, List.intersperse]
-    rw [hinter, splitSpaceNonEmpty_append_space w _ (hclean w List.mem_cons_self),
-      ih w2 (fun u hu => hclean u (List.mem_cons_of_mem w hu))]
-
-private theorem splitSpaceChars_intercalate (ws : List (List Char))
-    (hnonempty : ∀ w ∈ ws, w ≠ []) (hclean : ∀ w ∈ ws, ' ' ∉ w) :
-    splitSpaceChars ([' '].intercalate ws) = ws := by
-  cases ws with
-  | nil => rfl
-  | cons w ws =>
-    cases hw : w with
-    | nil => exact absurd hw (hnonempty w List.mem_cons_self)
-    | cons c cs =>
-      have hhead : ∃ c' cs', [' '].intercalate ((c :: cs) :: ws) = c' :: cs' := by
-        cases ws with
-        | nil => exact ⟨c, cs, by simp [List.intercalate]⟩
-        | cons w2 ws2 => exact ⟨c, cs ++ ' ' :: [' '].intercalate (w2 :: ws2), by simp [List.intercalate, List.intersperse]⟩
-      obtain ⟨c', cs', hcons⟩ := hhead
-      rw [hcons]; dsimp [splitSpaceChars]; rw [← hcons]
-      exact splitSpaceNonEmpty_intercalate_cons (c :: cs) ws (by simpa [hw] using hclean)
-
-private theorem intercalate_space_no_quote (ws : List (List Char)) (hq : ∀ w ∈ ws, '"' ∉ w) :
-    '"' ∉ [' '].intercalate ws := by
-  induction ws with
-  | nil => simp [List.intercalate]
-  | cons w ws ih =>
-    cases ws with
-    | nil => simpa [List.intercalate] using hq w List.mem_cons_self
-    | cons w2 ws2 =>
-      have hinter : [' '].intercalate (w :: w2 :: ws2) = w ++ ' ' :: [' '].intercalate (w2 :: ws2) := by
-        simp [List.intercalate, List.intersperse]
-      rw [hinter]; intro hm
-      rcases List.mem_append.mp hm with h1 | h2
-      · exact hq w List.mem_cons_self h1
-      · rcases List.mem_cons.mp h2 with heq | h3
-        · exact absurd heq (by decide)
-        · exact ih (fun u hu => hq u (List.mem_cons_of_mem w hu)) h3
-
-private theorem isCleanToken_spec (t : String) (h : isCleanToken t = true) :
-    t.toList ≠ [] ∧ ∀ c ∈ t.toList, c ≠ ' ' ∧ c ≠ '"' := by
-  simp only [isCleanToken, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff,
-    List.all_eq_true, bne_iff_ne] at h; exact h
-
-private theorem some_bind {α β : Type} (x : α) (f : α → Option β) : (some x >>= f) = f x := rfl
-
-private theorem decodeRawRowChars_jsonRow (domain : String) (verdict : Bool) (tokens : List String)
-    (hdom : '"' ∉ domain.toList) (htoks : tokens.all isCleanToken = true) :
-    decodeRawRowChars (jsonRow domain verdict tokens).toList = some (domain.toList, verdict, tokens.map String.toList) := by
-  have ht : ∀ t ∈ tokens, t.toList ≠ [] ∧ ∀ c ∈ t.toList, c ≠ ' ' ∧ c ≠ '"' :=
-    fun t hm => isCleanToken_spec t (List.all_eq_true.mp htoks t hm)
-  unfold decodeRawRowChars jsonRow
-  have hlist : ("[\"" ++ domain ++ "\"," ++ toString verdict ++ ",\"" ++
-      String.intercalate " " tokens ++ "\"]").toList =
-      '[' :: '"' :: (domain.toList ++ '"' :: ',' :: ((toString verdict).toList ++
-        ',' :: '"' :: ([' '].intercalate (tokens.map String.toList) ++ ['"', ']']))) := by
-    simp only [String.toList_append, String.toList_intercalate, List.append_assoc]; rfl
-  have hver_no_comma : ',' ∉ (toString verdict).toList := by cases verdict <;> decide
-  have hver_parse : parseBoolChars (toString verdict).toList = some verdict := by cases verdict <;> rfl
-  have hpay_no_quote : '"' ∉ [' '].intercalate (tokens.map String.toList) := by
-    apply intercalate_space_no_quote; intro w hw
-    obtain ⟨t, hm, rfl⟩ := List.mem_map.mp hw; exact fun hq => (ht t hm).2 '"' hq |>.2 rfl
-  have hsplit : splitSpaceChars ([' '].intercalate (tokens.map String.toList)) = tokens.map String.toList := by
-    apply splitSpaceChars_intercalate
-    · intro w hw; obtain ⟨t, hm, rfl⟩ := List.mem_map.mp hw; exact (ht t hm).1
-    · intro w hw; obtain ⟨t, hm, rfl⟩ := List.mem_map.mp hw; exact fun hsp => (ht t hm).2 ' ' hsp |>.1 rfl
-  rw [hlist]; dsimp only
-  simp only [takeUntilChar_append '"' domain.toList _ hdom,
-    takeUntilChar_append ',' (toString verdict).toList _ hver_no_comma,
-    hver_parse, takeUntilChar_append '"' _ _ hpay_no_quote, hsplit, some_bind, ↓reduceIte]
-
-private theorem parseDigitChar_digitChar (d : Nat) (h : d < 10) : parseDigitChar (Nat.digitChar d) = some d := by
-  have : d = 0 ∨ d = 1 ∨ d = 2 ∨ d = 3 ∨ d = 4 ∨ d = 5 ∨ d = 6 ∨ d = 7 ∨ d = 8 ∨ d = 9 := by omega
-  rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
-
-private theorem parseDigitChar_clean (c : Char) (d : Nat) (h : parseDigitChar c = some d) : c ≠ ' ' ∧ c ≠ '"' := by
-  unfold parseDigitChar at h; split at h <;> (try cases h) <;> decide
-
-private theorem parseDigitChars_clean (cs : List Char) (ds : List Nat) (h : parseDigitChars cs = some ds) :
-    (ds ≠ [] → cs ≠ []) ∧ ∀ c ∈ cs, c ≠ ' ' ∧ c ≠ '"' := by
-  induction cs generalizing ds with
-  | nil => cases h; exact ⟨fun hne => absurd rfl hne, by simp⟩
-  | cons c cs ih =>
-    unfold parseDigitChars at h
-    cases hc : parseDigitChar c with
-    | none => simp [hc] at h
-    | some d =>
-      cases hcs : parseDigitChars cs with
-      | none => simp [hc, hcs] at h
-      | some rest =>
-        simp only [hc, hcs, some_bind, Option.some.injEq] at h; subst h
-        have ih' := ih rest hcs
-        refine ⟨fun _ => List.cons_ne_nil _ _, fun x hx => ?_⟩
-        cases List.mem_cons.mp hx with | inl he => subst he; exact parseDigitChar_clean x d hc | inr ht => exact ih'.2 x ht
-
-private theorem toDigitsCore_spec (fuel n : Nat) (ds : List Char) (accDs : List Nat)
-    (hlt : n < fuel) (hacc : parseDigitChars ds = some accDs) (hbd : ∀ d ∈ accDs, d < 10) :
-    ∃ res : List Nat,
-      parseDigitChars (Nat.toDigitsCore 10 fuel n ds) = some res ∧ res ≠ [] ∧ (∀ d ∈ res, d < 10) ∧
-      (res.head? = some 0 → n = 0 ∧ res = 0 :: accDs) ∧
-      evalDecimal res = n * 10 ^ accDs.length + evalDecimal accDs := by
-  induction fuel generalizing n ds accDs with
-  | zero => omega
-  | succ fuel ih =>
-    have hunfold : Nat.toDigitsCore 10 (fuel + 1) n ds =
-        if n / 10 = 0 then Nat.digitChar (n % 10) :: ds
-        else Nat.toDigitsCore 10 fuel (n / 10) (Nat.digitChar (n % 10) :: ds) := rfl
-    rw [hunfold]
-    have hmod : n % 10 < 10 := Nat.mod_lt n (by omega)
-    have hparse_next : parseDigitChars (Nat.digitChar (n % 10) :: ds) = some ((n % 10) :: accDs) := by
-      simp [parseDigitChars, parseDigitChar_digitChar (n % 10) hmod, hacc]
-    have hbd_next : ∀ d ∈ (n % 10) :: accDs, d < 10 := fun d hd => by
-      cases List.mem_cons.mp hd with | inl he => subst he; exact hmod | inr ht => exact hbd d ht
-    by_cases hq : n / 10 = 0
-    · simp only [hq, ↓reduceIte]
-      have hn_eq : n = n % 10 := by have hdm := Nat.div_add_mod n 10; rw [hq, Nat.mul_zero, Nat.zero_add] at hdm; exact hdm.symm
-      refine ⟨(n % 10) :: accDs, hparse_next, List.cons_ne_nil _ _, hbd_next, ?_, by rw [evalDecimal_cons, ← hn_eq]⟩
-      intro hh; simp only [List.head?_cons, Option.some.injEq] at hh; exact ⟨by omega, by rw [hh]⟩
-    · simp only [hq, ↓reduceIte]
-      obtain ⟨res, hp, hne, hrb, hh, hev⟩ := ih (n / 10) _ _ (by omega) hparse_next hbd_next
-      refine ⟨res, hp, hne, hrb, fun h0 => absurd (hh h0).1 hq, ?_⟩
-      rw [hev, List.length_cons, evalDecimal_cons, Nat.pow_succ]
-      have hdm := Nat.div_add_mod n 10
-      have hmul : (n / 10) * (10 ^ accDs.length * 10) + (n % 10) * 10 ^ accDs.length =
-          (10 * (n / 10) + n % 10) * 10 ^ accDs.length := by
-        rw [Nat.add_mul, Nat.mul_comm 10 (n / 10), Nat.mul_assoc, Nat.mul_comm 10 (10 ^ accDs.length)]
-      rw [← Nat.add_assoc, hmul, hdm]
-
-private theorem parseNatChars_toDigits (n : Nat) : parseNatChars (Nat.toDigits 10 n) = some n := by
-  obtain ⟨res, hparse, hne, hbd, hhead, hev⟩ := toDigitsCore_spec (n + 1) n [] [] (Nat.lt_succ_self n) rfl (by simp)
-  have hcan : isCanonicalDecimal res = true := by
-    cases res with
-    | nil => exact absurd rfl hne
-    | cons d ds =>
-      cases ds with
-      | nil => simp [isCanonicalDecimal, hbd d List.mem_cons_self]
-      | cons y ys =>
-        have hd_lt := hbd d List.mem_cons_self
-        have hd_ne0 : d ≠ 0 := fun h0 => by subst h0; cases (hhead rfl).2
-        simp only [isCanonicalDecimal, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
-        exact ⟨⟨by omega, hd_lt⟩, fun x hx => hbd x (List.mem_cons_of_mem d hx)⟩
-  have hev_n : evalDecimal res = n := by simpa [evalDecimal, evalDecimalAux] using hev
-  unfold parseNatChars Nat.toDigits
-  rw [hparse, some_bind, hcan]; simp only [↓reduceIte, hev_n]
-
-theorem parseNat_repr (n : Nat) : parseNat n.repr = some n := by
-  unfold parseNat; rw [show n.repr.toList = Nat.toDigits 10 n by simp [Nat.repr]]; exact parseNatChars_toDigits n
-
-theorem parseNat_toString (n : Nat) : parseNat (toString n) = some n := parseNat_repr n
-
-private theorem isCleanToken_repr (n : Nat) : isCleanToken n.repr = true := by
-  obtain ⟨res, hparse, hne, _, _, _⟩ := toDigitsCore_spec (n + 1) n [] [] (Nat.lt_succ_self n) rfl (by simp)
-  have hcl := parseDigitChars_clean (Nat.toDigits 10 n) res hparse
-  simp only [isCleanToken, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff,
-    List.all_eq_true, bne_iff_ne, show n.repr.toList = Nat.toDigits 10 n by simp [Nat.repr]]
-  exact ⟨hcl.1 hne, hcl.2⟩
-
-private theorem isCleanToken_toString (n : Nat) : isCleanToken (toString n) = true := isCleanToken_repr n
-private theorem isCleanToken_natList (xs : List Nat) : (natListTokens xs).all isCleanToken = true := by
-  simp [natListTokens, isCleanToken_repr]
-
-private theorem isCleanToken_exportRec (r : ExportRecord) : (exportRecTokens r).all isCleanToken = true := by
+private theorem isCleanToken_exportRec (r : ExportRecord) : (exportRecTokens r).all JsonCodec.isCleanToken = true := by
   cases r with
-  | nameStr _ _ e => cases e <;> (simp only [exportRecTokens, List.all_cons, List.all_nil, Bool.and_true, isCleanToken_toString]; decide)
-  | exprConst _ _ _ => have hc : isCleanToken "ec" = true := (by decide); simp [exportRecTokens, hc, isCleanToken_repr]
-  | _ => simp only [exportRecTokens, List.all_cons, List.all_nil, Bool.and_true, isCleanToken_toString]; decide
+  | nameStr _ _ e => cases e <;> (simp only [exportRecTokens, List.all_cons, List.all_nil, Bool.and_true, JsonCodec.isCleanToken_toString]; decide)
+  | exprConst _ _ _ => have hc : JsonCodec.isCleanToken "ec" = true := (by decide); simp [exportRecTokens, hc, JsonCodec.isCleanToken_repr]
+  | _ => simp only [exportRecTokens, List.all_cons, List.all_nil, Bool.and_true, JsonCodec.isCleanToken_toString]; decide
 
-private theorem isCleanToken_arenaOp (op : ArenaOp) : (arenaOpTokens op).all isCleanToken = true := by
-  cases op <;> (simp only [arenaOpTokens, List.all_cons, List.all_nil, Bool.and_true, isCleanToken_toString]; decide)
-
-private theorem parseNatListBody_append (xs : List Nat) (rest : List (List Char)) :
-    parseNatListBody xs.length (xs.map (String.toList ∘ toString) ++ rest) = some (xs, rest) := by
-  induction xs with | nil => rfl | cons _ _ ih => simp [parseNatListBody, parseNatChars_toDigits, ih]
-
-private theorem parseNatList_append (xs : List Nat) (rest : List (List Char)) :
-    parseNatList ((natListTokens xs).map String.toList ++ rest) = some (xs, rest) := by
-  simp [natListTokens, parseNatList, parseNatChars_toDigits, parseNatListBody_append]
-
-private theorem parseFlags_append (bs : List Bool) (rest : List (List Char)) :
-    parseFlags bs.length (bs.map (String.toList ∘ fun b => if b then "1" else "0") ++ rest) = some (bs, rest) := by
-  induction bs with | nil => rfl | cons b _ ih => cases b <;> simp [parseFlags, parseFlagChars, ih]
+private theorem isCleanToken_arenaOp (op : ArenaOp) : (arenaOpTokens op).all JsonCodec.isCleanToken = true := by
+  cases op <;> (simp only [arenaOpTokens, List.all_cons, List.all_nil, Bool.and_true, JsonCodec.isCleanToken_toString]; decide)
 
 private theorem parseExportRec_append (r : ExportRecord) (rest : List (List Char)) :
     parseExportRec ((exportRecTokens r).map String.toList ++ rest) = some (r, rest) := by
-  have hb {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
-  have hn := parseNat_toString
+  have hb := @JsonCodec.optionBind_eq
+  have hn := JsonCodec.parseNatChars_toString
   cases r with
   | nameStr _ _ e => cases e <;> exact hb (hn _) (hb (hn _) rfl)
-  | exprConst _ _ us => exact hb (hn _) (hb (hn _) (hb (parseNatList_append us rest) rfl))
+  | exprConst _ _ us => exact hb (hn _) (hb (hn _) (hb (JsonCodec.parseNatList_append us rest) rfl))
   | levelMax | levelIMax | exprApp | exprProj => exact hb (hn _) (hb (hn _) (hb (hn _) rfl))
   | exprLam | exprForall => exact hb (hn _) (hb (hn _) (hb (hn _) (hb (hn _) rfl)))
   | exprLet => exact hb (hn _) (hb (hn _) (hb (hn _) (hb (hn _) (hb (hn _) rfl))))
@@ -2206,21 +1568,21 @@ private theorem parseExportRecs_append (rs : List ExportRecord) (rest : List (Li
     parseExportRecs rs.length ((rs.flatMap exportRecTokens).map String.toList ++ rest) = some (rs, rest) := by
   induction rs with
   | nil => rfl
-  | cons _ _ ih => simp only [List.length_cons, List.flatMap_cons, List.map_append, List.append_assoc, parseExportRecs, parseExportRec_append, some_bind, ih]
+  | cons _ _ ih => simp only [List.length_cons, List.flatMap_cons, List.map_append, List.append_assoc, parseExportRecs, parseExportRec_append, JsonCodec.some_bind, ih]
 
 private theorem parseArenaOp_append (op : ArenaOp) (rest : List (List Char)) :
     parseArenaOp ((arenaOpTokens op).map String.toList ++ rest) = some (op, rest) := by
-  have hb {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
+  have hb := @JsonCodec.optionBind_eq
   cases op with
   | evict => rfl
-  | expBVar | sesBVar | rollback => exact hb (parseNat_toString _) rfl
-  | _ => exact hb (parseNat_toString _) (hb (parseNat_toString _) rfl)
+  | expBVar | sesBVar | rollback => exact hb (JsonCodec.parseNatChars_toString _) rfl
+  | _ => exact hb (JsonCodec.parseNatChars_toString _) (hb (JsonCodec.parseNatChars_toString _) rfl)
 
 private theorem parseArenaOps_append (ops : List ArenaOp) (rest : List (List Char)) :
     parseArenaOps ops.length ((ops.flatMap arenaOpTokens).map String.toList ++ rest) = some (ops, rest) := by
   induction ops with
   | nil => rfl
-  | cons _ _ ih => simp only [List.length_cons, List.flatMap_cons, List.map_append, List.append_assoc, parseArenaOps, parseArenaOp_append, some_bind, ih]
+  | cons _ _ ih => simp only [List.length_cons, List.flatMap_cons, List.map_append, List.append_assoc, parseArenaOps, parseArenaOp_append, JsonCodec.some_bind, ih]
 
 private theorem parseOrderingChars_orderingToken (ord : Ordering) :
     parseOrderingChars (orderingToken ord).toList = some ord := by
@@ -2231,74 +1593,71 @@ theorem decodeRow_encodeCase_dag (maxIds : Nat) (recs : List ExportRecord) :
       match runExport (ExportState.init maxIds) recs with
       | some st => some (.dag true maxIds (st.namesLen - 1) (st.levelsLen - 1) st.exprsLen recs)
       | none => some (.dag false maxIds 0 0 0 recs) := by
-  have hrecs_clean : (recs.flatMap exportRecTokens).all isCleanToken = true := by simp [List.all_flatMap, isCleanToken_exportRec]
-  have hc0 : isCleanToken "0" = true := by decide
+  have hrecs_clean : (recs.flatMap exportRecTokens).all JsonCodec.isCleanToken = true := by simp [List.all_flatMap, isCleanToken_exportRec]
+  have hc0 : JsonCodec.isCleanToken "0" = true := by decide
   have hrecs := parseExportRecs_append recs []; rw [List.append_nil] at hrecs
-  have hbind {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
+  have hbind := @JsonCodec.optionBind_eq
   unfold encodeCase decodeRow decodeRowChars; dsimp only
   cases hrun : runExport (ExportState.init maxIds) recs with
   | none =>
     rw [show caseVerdict (.dag maxIds recs) = false by simp [caseVerdict, hrun]]
-    rw [decodeRawRowChars_jsonRow "dag" false _ (by decide) (by simp [isCleanToken_repr, hc0, hrecs_clean])]
-    refine hbind rfl (hbind (parseNat_toString maxIds) (hbind (parseNat_toString 0) (hbind (parseNat_toString 0) (hbind (parseNat_toString 0) (hbind (parseNat_toString recs.length) ?_))))); dsimp only; rw [hrecs]
+    rw [JsonCodec.decodeBoolRowChars_jsonBoolRow "dag" false _ (by simp [JsonCodec.isCleanToken_repr, hc0, hrecs_clean])]
+    refine hbind rfl (hbind (JsonCodec.parseNatChars_toString maxIds) (hbind (JsonCodec.parseNatChars_toString 0) (hbind (JsonCodec.parseNatChars_toString 0) (hbind (JsonCodec.parseNatChars_toString 0) (hbind (JsonCodec.parseNatChars_toString recs.length) ?_))))); dsimp only; rw [hrecs]
   | some st =>
     rw [show caseVerdict (.dag maxIds recs) = true by simp [caseVerdict, hrun]]
-    rw [decodeRawRowChars_jsonRow "dag" true _ (by decide) (by simp [isCleanToken_repr, hrecs_clean])]
-    refine hbind rfl (hbind (parseNat_toString maxIds) (hbind (parseNat_toString _) (hbind (parseNat_toString _) (hbind (parseNat_toString _) (hbind (parseNat_toString recs.length) ?_))))); dsimp only; rw [hrecs]
+    rw [JsonCodec.decodeBoolRowChars_jsonBoolRow "dag" true _ (by simp [JsonCodec.isCleanToken_repr, hrecs_clean])]
+    refine hbind rfl (hbind (JsonCodec.parseNatChars_toString maxIds) (hbind (JsonCodec.parseNatChars_toString _) (hbind (JsonCodec.parseNatChars_toString _) (hbind (JsonCodec.parseNatChars_toString _) (hbind (JsonCodec.parseNatChars_toString recs.length) ?_))))); dsimp only; rw [hrecs]
 
 theorem decodeRow_encodeCase_natLimb (raw : List Nat) :
     decodeRow (encodeCase (.natLimb raw)) = some (.natLimb (caseVerdict (.natLimb raw)) raw (trimLimbs raw)) := by
   unfold encodeCase decodeRow decodeRowChars
-  rw [decodeRawRowChars_jsonRow "nat_limb" _ _ (by decide) (by simp [isCleanToken_natList])]
-  have ht := parseNatList_append (trimLimbs raw) []; rw [List.append_nil] at ht
-  have hbind {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
-  have hr := parseNatList_append raw ((natListTokens (trimLimbs raw)).map String.toList); rw [← List.map_append] at hr
+  rw [JsonCodec.decodeBoolRowChars_jsonBoolRow "nat_limb" _ _ (by simp [JsonCodec.isCleanToken_natList])]
+  have ht := JsonCodec.parseNatList_append (trimLimbs raw) []; rw [List.append_nil] at ht
+  have hbind := @JsonCodec.optionBind_eq
+  have hr := JsonCodec.parseNatList_append raw ((natListTokens (trimLimbs raw)).map String.toList); rw [← List.map_append] at hr
   refine hbind rfl (hbind hr ?_); dsimp only; rw [ht]
 
 theorem decodeRow_encodeCase_natCmp (a b : List Nat) :
     decodeRow (encodeCase (.natCmp a b)) =
       some (.natCmp (caseVerdict (.natCmp a b)) (cmpLimbs (trimLimbs a) (trimLimbs b)) a b) := by
   unfold encodeCase decodeRow decodeRowChars
-  have ho : isCleanToken (orderingToken (cmpLimbs (trimLimbs a) (trimLimbs b))) = true := by
+  have ho : JsonCodec.isCleanToken (orderingToken (cmpLimbs (trimLimbs a) (trimLimbs b))) = true := by
     cases cmpLimbs (trimLimbs a) (trimLimbs b) <;> decide
-  rw [decodeRawRowChars_jsonRow "nat_cmp" _ _ (by decide) (by simp [ho, isCleanToken_natList])]
-  have hb := parseNatList_append b []; rw [List.append_nil] at hb
-  have hbind {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
-  have ha := parseNatList_append a ((natListTokens b).map String.toList); rw [← List.map_append] at ha
+  rw [JsonCodec.decodeBoolRowChars_jsonBoolRow "nat_cmp" _ _ (by simp [ho, JsonCodec.isCleanToken_natList])]
+  have hb := JsonCodec.parseNatList_append b []; rw [List.append_nil] at hb
+  have hbind := @JsonCodec.optionBind_eq
+  have ha := JsonCodec.parseNatList_append a ((natListTokens b).map String.toList); rw [← List.map_append] at ha
   refine hbind rfl (hbind (parseOrderingChars_orderingToken _) (hbind ha ?_)); dsimp only; rw [hb]
 
 theorem decodeRow_encodeCase_natAdd (a b : List Nat) :
     decodeRow (encodeCase (.natAdd a b)) = some (.natAdd (caseVerdict (.natAdd a b)) a b (addLimbs limbBase a b)) := by
   unfold encodeCase decodeRow decodeRowChars
-  rw [decodeRawRowChars_jsonRow "nat_add" _ _ (by decide) (by simp [isCleanToken_natList])]
-  have hs := parseNatList_append (addLimbs limbBase a b) []; rw [List.append_nil] at hs
-  have hbind {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
-  have ha := parseNatList_append a ((natListTokens b ++ natListTokens (addLimbs limbBase a b)).map String.toList); rw [← List.map_append, ← List.append_assoc] at ha
-  have hb := parseNatList_append b ((natListTokens (addLimbs limbBase a b)).map String.toList); rw [← List.map_append] at hb
+  rw [JsonCodec.decodeBoolRowChars_jsonBoolRow "nat_add" _ _ (by simp [JsonCodec.isCleanToken_natList])]
+  have hs := JsonCodec.parseNatList_append (addLimbs limbBase a b) []; rw [List.append_nil] at hs
+  have hbind := @JsonCodec.optionBind_eq
+  have ha := JsonCodec.parseNatList_append a ((natListTokens b ++ natListTokens (addLimbs limbBase a b)).map String.toList); rw [← List.map_append, ← List.append_assoc] at ha
+  have hb := JsonCodec.parseNatList_append b ((natListTokens (addLimbs limbBase a b)).map String.toList); rw [← List.map_append] at hb
   refine hbind rfl (hbind ha (hbind hb ?_)); dsimp only; rw [hs]
 
 theorem decodeRow_encodeCase_natDec (digits : List Nat) :
     decodeRow (encodeCase (.natDec digits)) = some (.natDec (caseVerdict (.natDec digits)) digits) := by
   unfold encodeCase decodeRow decodeRowChars
-  rw [decodeRawRowChars_jsonRow "nat_dec" _ _ (by decide) (isCleanToken_natList digits)]
-  have hd := parseNatList_append digits []; rw [List.append_nil] at hd
-  show (match parseNatList ((natListTokens digits).map String.toList) with | some (ds, []) => some (DecodedRow.natDec _ ds) | _ => none) = _; rw [hd]
+  rw [JsonCodec.decodeBoolRowChars_jsonBoolRow "nat_dec" _ _ (JsonCodec.isCleanToken_natList digits)]
+  have hd := JsonCodec.parseNatList_append digits []; rw [List.append_nil] at hd
+  show (match JsonCodec.parseNatList ((natListTokens digits).map String.toList) with | some (ds, []) => some (DecodedRow.natDec _ ds) | _ => none) = _; rw [hd]
 
 theorem decodeRow_encodeCase_arena (ec sc : Nat) (ops : List ArenaOp) :
     decodeRow (encodeCase (.arena ec sc ops)) =
       let (fa, outs) := evalArenaTrace (DualArena.empty ec sc) ops
       some (.arena (caseVerdict (.arena ec sc ops)) ec sc fa.exportNodes.length fa.sessionNodes.length outs ops) := by
-  have hc0 : isCleanToken "0" = true := by decide
-  have hc1 : isCleanToken "1" = true := by decide
-  have hf_clean : ∀ bs : List Bool, (bs.map (fun b => if b then "1" else "0")).all isCleanToken = true := by
-    intro bs; induction bs with | nil => rfl | cons b _ ih => cases b <;> simp [hc0, hc1, ih]
-  have hops_clean : (ops.flatMap arenaOpTokens).all isCleanToken = true := by simp [List.all_flatMap, isCleanToken_arenaOp]
+  have hfl := JsonCodec.isCleanToken_flagTokens (evalArenaTrace (DualArena.empty ec sc) ops).2
+  have hops_clean : (ops.flatMap arenaOpTokens).all JsonCodec.isCleanToken = true := by simp [List.all_flatMap, isCleanToken_arenaOp]
   unfold encodeCase decodeRow decodeRowChars; dsimp only
-  rw [decodeRawRowChars_jsonRow "arena" _ _ (by decide) (by simp [isCleanToken_repr, hf_clean, hops_clean])]
-  have hflags := parseFlags_append (evalArenaTrace (DualArena.empty ec sc) ops).2 ((ops.flatMap arenaOpTokens).map String.toList); rw [evalArenaTrace_outcomes_length, ← List.map_map, ← List.map_append] at hflags
+  rw [JsonCodec.decodeBoolRowChars_jsonBoolRow "arena" _ _ (by simp only [List.all_append, List.all_cons, List.all_nil, Bool.and_true, JsonCodec.isCleanToken_toString, hfl, hops_clean])]
+  have hflags := JsonCodec.parseFlags_append (evalArenaTrace (DualArena.empty ec sc) ops).2 ((ops.flatMap arenaOpTokens).map String.toList); rw [evalArenaTrace_outcomes_length, ← List.map_map, ← List.map_append] at hflags
   have hops := parseArenaOps_append ops []; rw [List.append_nil] at hops
-  have hbind {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
-  refine hbind rfl (hbind (parseNat_toString ec) (hbind (parseNat_toString sc) (hbind (parseNat_toString _) (hbind (parseNat_toString _) (hbind (parseNat_toString ops.length) (hbind hflags ?_)))))); dsimp only; rw [hops]
+  have hbind := @JsonCodec.optionBind_eq
+  refine hbind rfl (hbind (JsonCodec.parseNatChars_toString ec) (hbind (JsonCodec.parseNatChars_toString sc) (hbind (JsonCodec.parseNatChars_toString _) (hbind (JsonCodec.parseNatChars_toString _) (hbind (JsonCodec.parseNatChars_toString ops.length) (hbind hflags ?_)))))); dsimp only; rw [hops]
 
 theorem encodeCase_sound (c : VectorCase) :
     ∃ d : DecodedRow, decodeRow (encodeCase c) = some d ∧ d.verdict = caseVerdict c ∧ d.MatchesCase c ∧ d.Sound := by

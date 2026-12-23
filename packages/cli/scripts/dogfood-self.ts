@@ -47,6 +47,7 @@ const KERNEL_CLEAN = [
   "proofseam.kcheck.conformance",
   "proofseam.kcheck.defeq",
   "proofseam.kcheck.inductive",
+  "proofseam.kcheck.jsoncodec",
   "proofseam.kcheck.level",
   "proofseam.kcheck.policy",
   "proofseam.kcheck.session",
