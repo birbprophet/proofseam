@@ -45,6 +45,10 @@ const BREAKS = Arr.makeBy(40, () => ({
 }));
 const TEST_TIMEOUT_MS = 60_000;
 const SPLIT_SUITES = {
+  "packages/cli/test/contract-lock-self-mbt.test.ts": {
+    suites: 2,
+    breaks: 51,
+  },
   "packages/core/test/verifier/anti-theater-mint-mbt.test.ts": {
     suites: 2,
     breaks: 5,

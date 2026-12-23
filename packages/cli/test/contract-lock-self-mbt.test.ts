@@ -913,6 +913,67 @@ const remake = (
       ...edit,
     })
   );
+const METADATA = {
+  oracleDigest: C.sha256Digest("other"),
+  sourcePath: "other.yml",
+  minAssertions: 2,
+  description: "Other.",
+  category: "security",
+} as const satisfies Partial<C.LockedInvariantEntry>;
+it.effect(
+  "refuses to rewrite any field of an existing entry unless it is replaced",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          id: [
+            "check:guard/semguard",
+            "job:static",
+            "ready-step-order",
+            "script:dogfood",
+            "step:shards/Dogfood",
+            "task:rust:test",
+          ],
+          field: Rec.keys(METADATA),
+          replace: ["none", "other", "own"] as const,
+        },
+        prop: ({ id, field, replace }) =>
+          Effect.sync(() => {
+            const manifest = remake({
+              invariants: Arr.map(MANIFEST.invariants, (i) =>
+                i.id === id ? { ...i, [field]: METADATA[field] } : i
+              ),
+            });
+            const label = JSON.stringify({ id, field, replace });
+            assert.notDeepEqual(manifest, MANIFEST, label);
+            const next = relock({
+              raw: REAL,
+              manifest,
+              add: [id],
+              replace: {
+                none: [],
+                other: Arr.filter(INVARIANTS, (other) => other !== id),
+                own: [id],
+              }[replace],
+            });
+            if (replace === "own") {
+              assert.deepStrictEqual(settled(next), MANIFEST, label);
+              return;
+            }
+            assert.isTrue(Result.isFailure(next), label);
+            if (Result.isFailure(next))
+              assert.include(
+                next.failure,
+                `already locks another version of ${id}.`,
+                label
+              );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
 const eachWorkflow = (edit: Partial<C.WorkflowContractRule>) =>
   remake({
     workflows: Arr.map(MANIFEST.workflows, (w) => ({ ...w, ...edit })),

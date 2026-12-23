@@ -4274,7 +4274,8 @@
         "toolchain.manifest.json",
         "package.json",
         "packages/cli/scripts/vite-tasks.ts",
-        "vite.config.ts"
+        "vite.config.ts",
+        "packages/cli/test/contract-lock-self-2-mbt.test.ts"
       ],
       "breaks": [
         {
@@ -4401,7 +4402,67 @@
           "file": "packages/cli/scripts/workflow-lock.ts",
           "find": "if (gate.exitCode !== 0 || !verdict.accepted)",
           "replace": "if (false)"
+        }
+      ]
+    },
+    "packages/cli/test/merge-base-mbt.test.ts": {
+      "covers": ["packages/cli/scripts/merge-base.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "if (merged !== head) return Result.succeed(merged);",
+          "replace": ""
         },
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "return Result.fail(`cannot find the previous commit ${before ?? \"\"}`);",
+          "replace": "return Result.succeed(head);"
+        },
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "pushed === head ?",
+          "replace": "false ?"
+        },
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "\"--end-of-options\", ",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "return Result.fail(`cannot list ${file} at ${base}`);",
+          "replace": "return Result.succeed(undefined);"
+        },
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "? Result.fail(`cannot read ${file} at ${base}`)",
+          "replace": "? Result.succeed(undefined)"
+        },
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "return Result.fail(\"cannot find the merge base with origin/main\");",
+          "replace": "return Result.succeed(\"HEAD\");"
+        },
+        {
+          "file": "packages/cli/scripts/merge-base.ts",
+          "find": "? Result.fail(\"cannot find the parent of HEAD\")",
+          "replace": "? Result.succeed(\"HEAD\")"
+        }
+      ]
+    },
+    "packages/cli/test/contract-lock-self-2-mbt.test.ts": {
+      "covers": [
+        "packages/cli/scripts/workflow-observer.ts",
+        "packages/cli/scripts/workflow-lock.ts",
+        ".github/contract-lock.json",
+        ".github/workflows/ready.yml",
+        "toolchain.manifest.json",
+        "package.json",
+        "packages/cli/scripts/vite-tasks.ts",
+        "vite.config.ts",
+        "packages/cli/test/contract-lock-self-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/cli/scripts/workflow-observer.ts",
           "find": "Arr.every(required, (id) => readsResult(aggregate, id)) &&",
@@ -4484,12 +4545,12 @@
         },
         {
           "file": "packages/cli/scripts/workflow-observer.ts",
-          "find": "        before !== oracleDigest &&\n",
-          "replace": "        before !== oracleDigest &&\n        !Str.startsWith(\"job:\")(id) &&\n"
+          "find": "        before !== C.canonicalJson(entry) &&\n",
+          "replace": "        before !== C.canonicalJson(entry) &&\n        !Str.startsWith(\"job:\")(entry.id) &&\n"
         },
         {
           "file": "packages/cli/scripts/workflow-observer.ts",
-          "find": "!Arr.contains(input.replace, id)",
+          "find": "!Arr.contains(input.replace, entry.id)",
           "replace": "input.replace.length === 0"
         },
         {
@@ -4516,51 +4577,21 @@
           "file": "packages/cli/scripts/workflow-lock.ts",
           "find": "!Arr.some([...edit.add, ...edit.replace], Str.startsWith(\"-\")) &&",
           "replace": "true &&"
-        }
-      ]
-    },
-    "packages/cli/test/merge-base-mbt.test.ts": {
-      "covers": ["packages/cli/scripts/merge-base.ts"],
-      "breaks": [
-        {
-          "file": "packages/cli/scripts/merge-base.ts",
-          "find": "if (merged !== head) return Result.succeed(merged);",
-          "replace": ""
         },
         {
-          "file": "packages/cli/scripts/merge-base.ts",
-          "find": "return Result.fail(`cannot find the previous commit ${before ?? \"\"}`);",
-          "replace": "return Result.succeed(head);"
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "before !== C.canonicalJson(entry) &&",
+          "replace": "before !== C.canonicalJson({ ...entry, minAssertions: Arr.findFirst(input.manifest.invariants, (i) => i.id === entry.id).pipe((f) => f._tag === \"Some\" ? f.value.minAssertions : entry.minAssertions) }) &&"
         },
         {
-          "file": "packages/cli/scripts/merge-base.ts",
-          "find": "pushed === head ?",
-          "replace": "false ?"
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "before !== C.canonicalJson(entry) &&",
+          "replace": "before !== C.canonicalJson({ ...entry, sourcePath: Arr.findFirst(input.manifest.invariants, (i) => i.id === entry.id).pipe((f) => f._tag === \"Some\" ? f.value.sourcePath : entry.sourcePath) }) &&"
         },
         {
-          "file": "packages/cli/scripts/merge-base.ts",
-          "find": "\"--end-of-options\", ",
-          "replace": ""
-        },
-        {
-          "file": "packages/cli/scripts/merge-base.ts",
-          "find": "return Result.fail(`cannot list ${file} at ${base}`);",
-          "replace": "return Result.succeed(undefined);"
-        },
-        {
-          "file": "packages/cli/scripts/merge-base.ts",
-          "find": "? Result.fail(`cannot read ${file} at ${base}`)",
-          "replace": "? Result.succeed(undefined)"
-        },
-        {
-          "file": "packages/cli/scripts/merge-base.ts",
-          "find": "return Result.fail(\"cannot find the merge base with origin/main\");",
-          "replace": "return Result.succeed(\"HEAD\");"
-        },
-        {
-          "file": "packages/cli/scripts/merge-base.ts",
-          "find": "? Result.fail(\"cannot find the parent of HEAD\")",
-          "replace": "? Result.succeed(\"HEAD\")"
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "before !== C.canonicalJson(entry) &&",
+          "replace": "before !== C.canonicalJson({ ...entry, description: Arr.findFirst(input.manifest.invariants, (i) => i.id === entry.id).pipe((f) => f._tag === \"Some\" ? f.value.description : entry.description) }) &&"
         }
       ]
     }

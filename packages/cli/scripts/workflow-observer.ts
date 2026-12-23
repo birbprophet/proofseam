@@ -402,14 +402,17 @@ export const relock = (input: {
         )}`
       );
     const locked = new Map(
-      Arr.map(input.manifest.invariants, (i) => [i.id, i.oracleDigest] as const)
+      Arr.map(
+        input.manifest.invariants,
+        (i) => [i.id, C.canonicalJson(i)] as const
+      )
     );
-    const changed = Arr.filter(seen, ({ entry: { id, oracleDigest } }) => {
-      const before = locked.get(id);
+    const changed = Arr.filter(seen, ({ entry }) => {
+      const before = locked.get(entry.id);
       return (
         before !== undefined &&
-        before !== oracleDigest &&
-        !Arr.contains(input.replace, id)
+        before !== C.canonicalJson(entry) &&
+        !Arr.contains(input.replace, entry.id)
       );
     });
     if (changed.length > 0)
