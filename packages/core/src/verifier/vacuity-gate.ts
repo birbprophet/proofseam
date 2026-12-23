@@ -42,6 +42,7 @@ import {
   VerifierError,
   type VerifyRequest,
 } from "./index.ts";
+import { sealGateEvidence } from "./kernel-replay.ts";
 import { prepareLeanEnv, scanClosure } from "./lean-audit.ts";
 import {
   buildSandboxInvocation,
@@ -868,6 +869,8 @@ export interface VerifyModuleWithGatesInput {
   readonly differentialWitnessAssumptions?:
     | ReadonlyArray<DifferentialAssumptionWitness>
     | undefined;
+  readonly differentialWitnessHmac?: C.HmacSha256Tag | undefined;
+  readonly replayAuthKey?: string | Uint8Array | undefined;
 }
 
 export interface VerifyModuleWithGatesResult {
@@ -973,10 +976,23 @@ export const verifyModuleWithAntiTheaterGate = Effect.fn(
     if (targetEntry._tag === "Some") {
       const [, modSource] = targetEntry.value;
       const sourceHash = C.sha256Digest(modSource);
-      const targetsToCheck = Arr.filter(
-        vacuityTheoremTargets,
-        (thm) => locate(modSource, thm) !== undefined
+      const rootTheorems = new Set(
+        Arr.map(
+          Arr.filter(
+            audit.elaboratedTheorems ?? [],
+            (t) => t.moduleName === mod && t.isAuxiliary !== true
+          ),
+          (t) => t.name
+        )
       );
+      const targetsToCheck = Arr.filter(vacuityTheoremTargets, (thm) =>
+        rootTheorems.has(thm)
+      );
+      const seal = (outcome: VacuityGateOutcome) =>
+        sealGateEvidence({
+          scope: { moduleName: mod, specHash: sc.specHash },
+          evidence: outcome,
+        });
       vacuityGates = yield* Effect.forEach(
         targetsToCheck,
         (thm) =>
@@ -996,7 +1012,7 @@ export const verifyModuleWithAntiTheaterGate = Effect.fn(
               }).pipe(Effect.mapError(toErr(mod)))
             );
             if (Result.isSuccess(ran)) {
-              return {
+              return seal({
                 moduleName: mod,
                 target: thm,
                 sourceHash,
@@ -1004,7 +1020,7 @@ export const verifyModuleWithAntiTheaterGate = Effect.fn(
                 results: ran.success.results,
                 verdict: ran.success.verdict,
                 digest: ran.success.digest,
-              } satisfies VacuityGateOutcome;
+              });
             }
             if (ran.failure.code === "sandbox-unavailable")
               return yield* ran.failure;
@@ -1021,7 +1037,7 @@ export const verifyModuleWithAntiTheaterGate = Effect.fn(
               required: [spec],
               results: [{ spec, outcome }],
             };
-            return {
+            return seal({
               moduleName: mod,
               target: thm,
               sourceHash,
@@ -1029,7 +1045,7 @@ export const verifyModuleWithAntiTheaterGate = Effect.fn(
               results: ledger.results,
               verdict: outcome === "survived" ? "vacuous" : "inconclusive",
               digest: computeMutationLedgerDigest(ledger),
-            } satisfies VacuityGateOutcome;
+            });
           }),
         { concurrency: 1 }
       );
@@ -1053,6 +1069,8 @@ export const verifyModuleWithAntiTheaterGate = Effect.fn(
     nonVacuityMode: input.config.nonVacuityMode,
     approvedAssumptions: input.approvedAssumptions,
     differentialWitnessAssumptions: input.differentialWitnessAssumptions,
+    differentialWitnessHmac: input.differentialWitnessHmac,
+    replayAuthKey: input.replayAuthKey,
   });
 
   const ok =

@@ -87,6 +87,14 @@ def instDecidableEqCustomEmit : Flag → Bool
   | .on => true
   | .off => false
 
+def instReprFlag.authored : Flag → Bool
+  | .on => true
+  | .off => false
+
+theorem authored_exact (f : Flag) :
+    instReprFlag.authored f = match f with | .on => true | .off => false := by
+  cases f <;> rfl
+
 def _userEmit (f : Flag) : Bool := !(helperEmit f)
 
 theorem helperEmit_exact (f : Flag) :
@@ -101,6 +109,34 @@ theorem userEmit_exact (f : Flag) :
     _userEmit f = match f with | .on => false | .off => true := by
   cases f <;> rfl
 end PrefixMod
+`;
+
+const UNIVERSALITY_COUNT = 17;
+const UNIVERSALITY_LEAN = `namespace Universality
+inductive Verdict where | pass | fail
+deriving DecidableEq, Repr
+def emit : Verdict → String
+  | .pass => "PASS"
+  | .fail => "FAIL"
+def Spec (_n : Nat) : Prop := emit .pass = "PASS"
+theorem bad_unused (_n : Nat) : emit .pass = "PASS" := rfl
+theorem bad_and (n : Nat) : emit .pass = "PASS" ∧ n + 0 = n := ⟨rfl, rfl⟩
+theorem bad_and_refl (n : Nat) : n = n ∧ n + 1 = n + 1 := ⟨rfl, rfl⟩
+theorem bad_or (n : Nat) : emit .pass = "PASS" ∨ n = 3 := Or.inl rfl
+theorem bad_append (s : String) : emit .pass ++ s = "PASS" ++ s := rfl
+theorem bad_const (n : Nat) : emit (Function.const Nat Verdict.pass n) = "PASS" := rfl
+theorem bad_spec (n : Nat) : Spec n := rfl
+theorem bad_imp (n : Nat) (_h : n = 3) : emit .pass = "PASS" := rfl
+theorem bad_exists : ∃ v, emit v = "PASS" := ⟨.pass, rfl⟩
+theorem bad_mixed (v : Verdict) : emit .pass = "PASS" ∧ emit v = emit v ++ "" := ⟨rfl, by simp⟩
+theorem bad_ground_hyp (n : Nat) (_h : emit .pass = "PASS") : 0 + n = n := Nat.zero_add n
+theorem good_exact (v : Verdict) : emit v = match v with | .pass => "PASS" | .fail => "FAIL" := by cases v <;> rfl
+theorem good_ne (v : Verdict) : emit v ≠ "" := by cases v <;> decide
+theorem good_inv (v : Verdict) (h : emit v = "PASS") : v = .pass := by cases v; rfl; exact absurd h (by decide)
+theorem good_map (vs : List Verdict) : (vs.map emit).length = vs.length := by simp
+theorem good_or (v : Verdict) : emit v = "PASS" ∨ emit v = "FAIL" := by cases v; exact Or.inl rfl; exact Or.inr rfl
+theorem good_plain (n : Nat) : 0 + n = n := Nat.zero_add n
+end Universality
 `;
 
 describe("@proofseam/core/verifier real Lean, Assay, and OS sandbox integration MBT", () => {
@@ -121,6 +157,8 @@ describe("@proofseam/core/verifier real Lean, Assay, and OS sandbox integration 
               | "compile-warning"
               | "sandbox-off"
               | "prefix-and-union"
+              | "universality"
+              | "unparsed-theorem"
           ) =>
             Effect.scoped(
               Effect.gen(function* () {
@@ -189,6 +227,70 @@ describe("@proofseam/core/verifier real Lean, Assay, and OS sandbox integration 
                     assert.strictEqual(res.failure.code, "process-failed");
                     assert.isTrue(Str.includes("unused")(res.failure.message));
                   }
+                  return;
+                }
+                if (scenario === "universality") {
+                  fs.writeFileSync(
+                    path.join(dir, "Universality.lean"),
+                    UNIVERSALITY_LEAN,
+                    "utf8"
+                  );
+                  const audit = yield* V.runStrictLeanAudit({
+                    config: {
+                      projectDir: dir,
+                      workspaceDir: dir,
+                      sandboxMode: "strict",
+                      driverCache,
+                    },
+                    request: {
+                      moduleName: "Universality",
+                      sourcePath: "Universality.lean",
+                      specHash: "unpinned",
+                    },
+                  });
+                  const authored = Arr.filter(
+                    audit.elaboratedTheorems ?? [],
+                    (t) => t.isAuxiliary !== true
+                  );
+                  assert.strictEqual(authored.length, UNIVERSALITY_COUNT);
+                  for (const t of authored)
+                    assert.strictEqual(
+                      t.universality,
+                      Str.startsWith("Universality.good_")(t.name)
+                        ? "universal"
+                        : "groundRfl",
+                      t.name
+                    );
+                  return;
+                }
+                if (scenario === "unparsed-theorem") {
+                  fs.writeFileSync(
+                    path.join(dir, "Emitter.lean"),
+                    PINNED_EMITTER_LEAN,
+                    "utf8"
+                  );
+                  const res = yield* VG.verifyModuleWithAntiTheaterGate({
+                    config: {
+                      projectDir: dir,
+                      workspaceDir: dir,
+                      sandboxMode: "strict",
+                      driverCache,
+                    },
+                    request: {
+                      moduleName: "Emitter",
+                      sourcePath: "Emitter.lean",
+                      specHash: "unpinned",
+                    },
+                    runVacuity: true,
+                  });
+                  assert.isFalse(res.ok);
+                  assert.deepStrictEqual(
+                    Arr.map(res.gateReport.vacuityGates, (g) => [
+                      g.target,
+                      g.verdict,
+                    ]),
+                    [["Emitter.emitVerdict_exact", "inconclusive"]]
+                  );
                   return;
                 }
                 if (scenario === "pinned") {
@@ -330,6 +432,7 @@ describe("@proofseam/core/verifier real Lean, Assay, and OS sandbox integration 
                   "PrefixMod._userEmit",
                   "PrefixMod.helperEmit",
                   "PrefixMod.instDecidableEqCustomEmit",
+                  "PrefixMod.instReprFlag.authored",
                 ]);
               })
             );
@@ -337,7 +440,12 @@ describe("@proofseam/core/verifier real Lean, Assay, and OS sandbox integration 
             [
               exhaustive({
                 axes: {
-                  scenario: ["pinned", "hole", "sandbox-off"] as const,
+                  scenario: [
+                    "pinned",
+                    "hole",
+                    "sandbox-off",
+                    "unparsed-theorem",
+                  ] as const,
                 },
                 prop: ({ scenario }) => runScenario(scenario),
               }),
@@ -347,6 +455,7 @@ describe("@proofseam/core/verifier real Lean, Assay, and OS sandbox integration 
                     "unused-binder",
                     "compile-warning",
                     "prefix-and-union",
+                    "universality",
                   ] as const,
                 },
                 prop: ({ scenario }) => runScenario(scenario),
@@ -354,7 +463,7 @@ describe("@proofseam/core/verifier real Lean, Assay, and OS sandbox integration 
             ],
             { concurrency: 2 }
           );
-          assert.strictEqual(groupA.runs + groupB.runs, 6);
+          assert.strictEqual(groupA.runs + groupB.runs, 8);
         })
       ).pipe(Effect.provide(NodeServices.layer)),
     120_000

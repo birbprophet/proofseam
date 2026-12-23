@@ -424,7 +424,8 @@ def takeBudget (budget : IO.Ref Nat) : IO Bool := do
   budget.set (rem - 1)
   return true
 def runMeta (env : Environment) (m : Meta.MetaM α) : IO α := do
-  match ← ((m.run {} {}).run { fileName := "", fileMap := default } { env }).toIO' with
+  let initHeartbeats ← IO.getNumHeartbeats
+  match ← ((m.run {} {}).run { fileName := "", fileMap := default, initHeartbeats } { env }).toIO' with
   | .ok ((v, _), _) => pure v
   | .error e => die (← e.toMessageData.toString)
 def allowedVacuityAxioms : List Name := [\`propext, \`Classical.choice, \`Quot.sound]
@@ -695,28 +696,23 @@ partial def normExpr (self : Name) : Expr → String
 def parentIsInstance (env : Environment) : Name → Bool
   | .str p _ => Meta.isInstanceCore env p
   | _ => false
-partial def betaReduceExpr : Expr → Expr
-  | .mdata _ e => betaReduceExpr e
+partial def betaReduceCore : Expr → Expr
+  | .mdata _ e => betaReduceCore e
   | .app f a =>
-    let f' := betaReduceExpr f
-    let a' := betaReduceExpr a
+    let f' := betaReduceCore f
+    let a' := betaReduceCore a
     match f' with
-    | .lam _ _ b _ => betaReduceExpr (b.instantiate1 a')
+    | .lam _ _ b _ => betaReduceCore (b.instantiate1 a')
     | _ => .app f' a'
-  | .lam n t b bi => .lam n (betaReduceExpr t) (betaReduceExpr b) bi
-  | .forallE n t b bi => .forallE n (betaReduceExpr t) (betaReduceExpr b) bi
-  | .letE _ _ v b _ => betaReduceExpr (b.instantiate1 (betaReduceExpr v))
-  | .proj n i e => .proj n i (betaReduceExpr e)
+  | .lam n t b bi => .lam n (betaReduceCore t) (betaReduceCore b) bi
+  | .forallE n t b bi => .forallE n (betaReduceCore t) (betaReduceCore b) bi
+  | .letE _ _ v b _ => betaReduceCore (b.instantiate1 (betaReduceCore v))
+  | .proj n i e => .proj n i (betaReduceCore e)
   | e => e
-partial def usesAnyFVar (s : Std.HashSet FVarId) : Expr → Bool
-  | .fvar id => s.contains id
-  | .app f a => usesAnyFVar s f || usesAnyFVar s a
-  | .lam _ t b _ => usesAnyFVar s t || usesAnyFVar s b
-  | .forallE _ t b _ => usesAnyFVar s t || usesAnyFVar s b
-  | .letE _ t v b _ => usesAnyFVar s t || usesAnyFVar s v || usesAnyFVar s b
-  | .mdata _ e => usesAnyFVar s e
-  | .proj _ _ e => usesAnyFVar s e
-  | _ => false
+def betaReduceExpr (e : Expr) : Expr :=
+  if (e.find? fun x => x.isMData || x.isLet || (x.isApp && x.getAppFn.consumeMData.isLambda)).isSome then betaReduceCore e else e
+def usesAnyFVar (s : Std.HashSet FVarId) (e : Expr) : Bool :=
+  e.hasFVar && e.hasAnyFVar s.contains
 partial def isTrivialConclusion (e : Expr) : Meta.MetaM Bool := do
   let e ← Meta.whnf e.consumeMData
   if e.isConstOf \`True then return true
@@ -745,25 +741,114 @@ partial def isTrivialConclusion (e : Expr) : Meta.MetaM Bool := do
   if e.isAppOfArity \`Or 2 then
     return (← isTrivialConclusion (e.getArg! 0)) || (← isTrivialConclusion (e.getArg! 1))
   return false
-partial def hasGenuineUniversal (univ : Std.HashSet FVarId) (e : Expr) : Meta.MetaM Bool := do
-  let e ← Meta.whnf e.consumeMData
-  if e.isForall then
-    Meta.forallTelescopeReducing e fun xs body => do
+inductive UStat where | bad | trivial | neutral | genuine
+deriving BEq
+def UStat.rank : UStat → Nat
+  | .bad => 0 | .trivial => 1 | .neutral => 2 | .genuine => 3
+def UStat.join (disj : Bool) (a b : UStat) : UStat :=
+  if a == .bad || b == .bad then .bad
+  else if disj && (a == .trivial || b == .trivial) then .bad
+  else if a.rank < b.rank then b else a
+def isProjectHead (env : Environment) (cSet : Std.HashSet Name) (c : Name) : Bool :=
+  cSet.contains c && match env.find? c with
+    | some (.defnInfo _) =>
+      !isGenAux env c && !Meta.isInstanceCore env c && (declRangeExt.find? env c).isSome
+    | some (.inductInfo i) => i.type.getForallBody.isProp
+    | _ => false
+partial def survives (univ : Std.HashSet FVarId) (e : Expr) : Meta.MetaM Bool := do
+  if !usesAnyFVar univ e then return false
+  if e.hasLooseBVars || e.consumeMData.isFVar then return true
+  let some e ← tryCatchRuntimeEx (some <$> withHeartbeatCap 400000 (Meta.whnf e)) (fun _ => pure none)
+    | return false
+  if let some c := e.getAppFn.constName? then
+    if let some (.ctorInfo ci) := (← getEnv).find? c then
+      return ← (e.getAppArgs.extract ci.numParams e.getAppNumArgs).anyM (survives univ)
+  return usesAnyFVar univ e
+partial def callsOnBound (env : Environment) (cSet : Std.HashSet Name) : Expr → Bool
+  | .lam _ _ b _ =>
+    callsOnBound env cSet b || (b.find? fun x =>
+      x.isApp && x.getAppFn.constName?.any (isProjectHead env cSet) && x.getAppArgs.any (·.hasLooseBVars)).isSome
+  | .mdata _ e => callsOnBound env cSet e
+  | _ => false
+def isProjectFn (env : Environment) (cSet : Std.HashSet Name) (e : Expr) : Bool :=
+  callsOnBound env cSet e || match e.getAppFn.constName? with
+    | some c =>
+      if cSet.contains c && Meta.isInstanceCore env c then true
+      else isProjectHead env cSet c && match env.find? c with
+        | some ci => e.getAppNumArgs < ci.type.getForallBinderNames.length
+        | none => false
+    | none => false
+def mentionsProject (env : Environment) (cSet : Std.HashSet Name) (e : Expr) : Bool :=
+  e.getUsedConstants.any (isProjectHead env cSet)
+partial def bindsProject (env : Environment) (cSet : Std.HashSet Name) (univ : Std.HashSet FVarId) (e : Expr) : Meta.MetaM Bool := do
+  if !usesAnyFVar univ e then return false
+  match e with
+  | .mdata _ b => bindsProject env cSet univ b
+  | .proj _ _ b => bindsProject env cSet univ b
+  | .lam _ t b _ => return (← bindsProject env cSet univ t) || (← bindsProject env cSet univ b)
+  | .forallE _ t b _ => return (← bindsProject env cSet univ t) || (← bindsProject env cSet univ b)
+  | .app .. =>
+    let args := e.getAppArgs
+    let applied := e.getAppFn.constName?.any (isProjectHead env cSet) || args.any (isProjectFn env cSet)
+    if applied && (← args.anyM (survives univ)) then return true
+    if ← bindsProject env cSet univ e.getAppFn then return true
+    args.anyM (bindsProject env cSet univ)
+  | _ => return false
+partial def negatedStatus (env : Environment) (cSet : Std.HashSet Name) (univ : Std.HashSet FVarId) (e : Expr) : Meta.MetaM UStat := do
+  let e ← Meta.whnfR e.consumeMData
+  if e.isAppOfArity \`And 2 || e.isAppOfArity \`Or 2 then
+    return .join true (← negatedStatus env cSet univ (e.getArg! 0)) (← negatedStatus env cSet univ (e.getArg! 1))
+  if ← isTrivialConclusion e then return .bad
+  let e := betaReduceExpr e
+  if ← bindsProject env cSet univ e then return .genuine
+  return if usesAnyFVar univ e && !mentionsProject env cSet e then .neutral else .bad
+partial def universalStatus (env : Environment) (cSet : Std.HashSet Name) (univ : Std.HashSet FVarId) (hyps : Array Expr) (e : Expr) : Meta.MetaM UStat := do
+  let e0 ← Meta.whnfR e.consumeMData
+  if e0.isAppOfArity \`Not 1 then return ← negatedStatus env cSet univ (e0.getArg! 0)
+  if e0.isForall then
+    return ← Meta.withReducible <| Meta.forallTelescopeReducing e0 fun xs body => do
       let mut u := univ
+      let mut hs := hyps
       for x in xs do
         let xt ← Meta.inferType x
-        if !(← Meta.isProp xt) && (← Meta.isClass? xt).isNone then
-          u := u.insert x.fvarId!
-      hasGenuineUniversal u body
-  else if e.isAppOfArity \`And 2 then
-    return (← hasGenuineUniversal univ (e.getArg! 0)) || (← hasGenuineUniversal univ (e.getArg! 1))
-  else if e.isAppOfArity \`Or 2 then
-    if (← isTrivialConclusion (e.getArg! 0)) || (← isTrivialConclusion (e.getArg! 1)) then
-      return false
-    return (← hasGenuineUniversal univ (e.getArg! 0)) || (← hasGenuineUniversal univ (e.getArg! 1))
-  else
-    if ← isTrivialConclusion e then return false
-    return usesAnyFVar univ (betaReduceExpr e)
+        if ← Meta.isProp xt then hs := hs.push xt
+        else if !(← Meta.whnfR xt).isSort && (← Meta.isClass? xt).isNone then u := u.insert x.fvarId!
+      Meta.withDefault <| universalStatus env cSet u hs body
+  let e1 ← Meta.whnf e0
+  if e1.isForall then return ← universalStatus env cSet univ hyps e1
+  if e1.isAppOfArity \`And 2 || e1.isAppOfArity \`Or 2 then
+    return .join (e1.isAppOfArity \`Or 2)
+      (← universalStatus env cSet univ hyps (e1.getArg! 0))
+      (← universalStatus env cSet univ hyps (e1.getArg! 1))
+  if e1.isConstOf \`False then
+    return ← match hyps.back? with
+      | some h => negatedStatus env cSet univ h
+      | none => pure .bad
+  if ← isTrivialConclusion e1 then return .trivial
+  let e1 := betaReduceExpr e1
+  if !usesAnyFVar univ e1 then return .bad
+  if (← bindsProject env cSet univ (betaReduceExpr e0)) || (← bindsProject env cSet univ e1) then return .genuine
+  if mentionsProject env cSet e1 then return .bad
+  let shared := univ.fold (init := ({} : Std.HashSet FVarId)) fun s id => if e1.containsFVar id then s.insert id else s
+  if ← hyps.anyM (fun h => bindsProject env cSet shared (betaReduceExpr h)) then return .genuine
+  return .neutral
+def hasGenuineUniversal (env : Environment) (cSet : Std.HashSet Name) (e : Expr) : Meta.MetaM Bool := do
+  match ← tryCatchRuntimeEx (withHeartbeatCap 20000000 (universalStatus env cSet {} #[] e)) (fun _ => pure .bad) with
+  | .genuine => return true
+  | .neutral => return !mentionsProject env cSet e
+  | _ => return false
+def isTypeDef (e : Expr) : Meta.MetaM Bool :=
+  tryCatchRuntimeEx
+    (withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (← Meta.whnf b).isSort)
+    (fun _ => return false)
+def isDerivedDecl (env : Environment) (cs : Array Name) (c : Name) : Bool :=
+  match declRangeExt.find? env c with
+  | none => true
+  | some r => cs.any fun p =>
+    match env.find? p, declRangeExt.find? env p with
+    | some (.inductInfo _), some q =>
+      Position.lt q.range.pos r.range.pos && !Position.lt q.range.endPos r.range.endPos
+    | _, _ => false
 def isPropDef (e : Expr) : Meta.MetaM Bool :=
   Meta.forallTelescopeReducing e fun _ b => Meta.isProp b
 def constKind (env : Environment) : ConstantInfo → String
@@ -799,7 +884,7 @@ def main (args : List String) : IO Unit := do
         let axs ← (Lean.collectAxioms (m := ReaderT Environment IO) c).run env
         let k := constKind vacEnv ci
         let isDefLike := k == "def" || k == "abbrev" || k == "instance"
-        let isAuxDef := isGenAux vacEnv c || parentIsInstance vacEnv c || (declRangeExt.find? vacEnv c).isNone
+        let isAuxDef := isGenAux vacEnv c || (declRangeExt.find? vacEnv c).isNone || (parentIsInstance vacEnv c && isDerivedDecl vacEnv cs c)
         let isAuxThm := (declRangeExt.find? vacEnv c).isNone
         let isPub :=
           if isDefLike then !isPrivateName c && !isAuxDef
@@ -826,11 +911,13 @@ def main (args : List String) : IO Unit := do
           let (hCount, vStatus, wName) ← runMeta vacEnv do
             if isAuxThm || (← isVacuityExempt vacEnv c) then pure (0, "unconditioned", "")
             else checkVacuity vacEnv cSet c ci
-          let univ ← runMeta vacEnv (hasGenuineUniversal {} ci.type)
+          let univ ← if isAuxThm then pure false else runMeta vacEnv (hasGenuineUniversal vacEnv cSet ci.type)
           IO.println s!"{n}:VAC:{c}:{hCount}:{vStatus}:{wName}:{if univ then "universal" else "groundRfl"}:{if isAuxThm then 1 else 0}"
         else if isDefLike then
           let isPropVal ← runMeta vacEnv (isPropDef ci.type)
-          IO.println s!"{n}:DEFMETA:{c}:{if isPub then 1 else 0}:{if isAuxDef then 1 else 0}:{if isPropVal then 1 else 0}"
+          let isTypeVal ← runMeta vacEnv (isTypeDef ci.type)
+          let isDerived := k == "instance" && isDerivedDecl vacEnv cs c
+          IO.println s!"{n}:DEFMETA:{c}:{if isPub then 1 else 0}:{if isAuxDef then 1 else 0}:{if isPropVal then 1 else 0}:{if isTypeVal then 1 else 0}:{if isDerived then 1 else 0}"
     IO.println s!"{n}:END"
   | "build" :: n :: mods =>
     let opts := Options.empty.setBool \`autoImplicit false |>.setBool \`relaxedAutoImplicit false |>.setBool \`warningAsError true |>.setBool \`Elab.async false

@@ -181,10 +181,16 @@ export {
   VerifyRequest,
 } from "./types.ts";
 export {
+  auditEvidenceDigest,
+  signGateEvidence,
   signKernelReplayProvenance,
   verifyKernelReplayProvenance,
 } from "./kernel-replay.ts";
-export type { KernelReplayHmacError } from "./kernel-replay.ts";
+export type {
+  GateEvidenceScope,
+  KernelReplayHmacError,
+  LeanAuditEvidence,
+} from "./kernel-replay.ts";
 export {
   AntiTheaterGateReport,
   AssayReport,
@@ -486,19 +492,19 @@ export const makeIndependentKernelVerifierLayer =
             backend: "independent-kernel",
           }),
     withReceipt: (report, receipt) => {
-      const prev = report.kernelReplay;
+      const { kernelReplay: prev, ...audited } = report;
+      const evidence = { ...audited, receipt };
       const kernelReplay =
         prev !== undefined && receipt.mode === "strict"
           ? buildSealedKernelReplay({
-              receipt,
+              evidence,
               sandbox: prev.sandbox,
               memGuard: prev.memGuard,
               transcriptParts: [prev.replayDigest, C.receiptDigest(receipt)],
             })
           : undefined;
       return {
-        ...report,
-        receipt,
+        ...evidence,
         ...(kernelReplay === undefined ? {} : { kernelReplay }),
       };
     },

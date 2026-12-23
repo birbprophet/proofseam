@@ -17,6 +17,7 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
@@ -68,6 +69,10 @@ const ANTI_THEATER_GATES: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
       "10",
     ],
   ],
+]);
+const HEAVY_MODULES: ReadonlySet<string> = new Set([
+  "proofseam.kcheck.arena",
+  ...ANTI_THEATER_GATES.keys(),
 ]);
 const VACUITY = "impossibility theorems rejected by the vacuity gate";
 const OLEAN = "olean extension outside the driver model";
@@ -220,62 +225,77 @@ const kernelStage = (
       unknownGated.length === 0 && ANTI_THEATER_GATES.size > 0,
       `Invalid anti-theater gate targets: ${Arr.join(unknownGated, ", ")}`
     );
-    const verified = yield* Effect.forEach(
-      KERNEL_CLEAN,
-      (moduleName) =>
-        Effect.gen(function* () {
-          const gateFlags = ANTI_THEATER_GATES.get(moduleName);
-          if (gateFlags !== undefined) {
-            const cliFlags = ["verify", moduleName, ...gateFlags, "--json"];
-            const r = yield* cli(cliFlags);
-            yield* ensure(r.exitCode === 0, `${moduleName}: ${r.output}`);
-            const gateReport = yield* Schema.decodeEffect(
-              Schema.fromJsonString(VerifyGateReport)
-            )(r.output);
-            const rechecked = C.acceptAntiTheaterReceipt(
-              gateReport.antiTheater
-            );
-            yield* ensure(
-              gateReport.ok &&
-                gateReport.verdict.accepted &&
-                gateReport.verdict.refusals.length === 0 &&
-                rechecked.accepted &&
-                V.assayGatePassed(gateReport.assay),
-              `${moduleName}: anti-theater/Assay gate refused`
-            );
-            const receipt = yield* Schema.decodeEffect(C.VerificationReceipt)({
-              ...gateReport.receipt,
-              provenance: {
-                gitSha,
-                gitDirty,
-                cliFlags,
-                unitDigest: gateReport.receipt.specHash,
-                toolBinaryDigests: lean === undefined ? {} : { lean },
-              },
-            });
-            return { receipt, gateReport };
-          }
-          const cliFlags = ["verify", moduleName, "--json"];
+    const verifyOne = (moduleName: string) =>
+      Effect.gen(function* () {
+        const gateFlags = ANTI_THEATER_GATES.get(moduleName);
+        if (gateFlags !== undefined) {
+          const cliFlags = ["verify", moduleName, ...gateFlags, "--json"];
           const r = yield* cli(cliFlags);
           yield* ensure(r.exitCode === 0, `${moduleName}: ${r.output}`);
-          const [receipt] = yield* Schema.decodeEffect(
-            Schema.fromJsonString(Receipts)
+          const gateReport = yield* Schema.decodeEffect(
+            Schema.fromJsonString(VerifyGateReport)
           )(r.output);
-          if (receipt === undefined)
-            return yield* fail(`${moduleName}: no receipt`);
-          const stamped = yield* Schema.decodeEffect(C.VerificationReceipt)({
-            ...receipt,
+          const rechecked = C.acceptAntiTheaterReceipt(gateReport.antiTheater);
+          yield* ensure(
+            gateReport.ok &&
+              gateReport.verdict.accepted &&
+              gateReport.verdict.refusals.length === 0 &&
+              rechecked.accepted &&
+              V.assayGatePassed(gateReport.assay),
+            `${moduleName}: anti-theater/Assay gate refused`
+          );
+          const receipt = yield* Schema.decodeEffect(C.VerificationReceipt)({
+            ...gateReport.receipt,
             provenance: {
               gitSha,
               gitDirty,
               cliFlags,
-              unitDigest: receipt.specHash,
+              unitDigest: gateReport.receipt.specHash,
               toolBinaryDigests: lean === undefined ? {} : { lean },
             },
           });
-          return { receipt: stamped, gateReport: undefined };
-        }),
-      { concurrency: 4 }
+          return { receipt, gateReport };
+        }
+        const cliFlags = ["verify", moduleName, "--json"];
+        const r = yield* cli(cliFlags);
+        yield* ensure(r.exitCode === 0, `${moduleName}: ${r.output}`);
+        const [receipt] = yield* Schema.decodeEffect(
+          Schema.fromJsonString(Receipts)
+        )(r.output);
+        if (receipt === undefined)
+          return yield* fail(`${moduleName}: no receipt`);
+        const stamped = yield* Schema.decodeEffect(C.VerificationReceipt)({
+          ...receipt,
+          provenance: {
+            gitSha,
+            gitDirty,
+            cliFlags,
+            unitDigest: receipt.specHash,
+            toolBinaryDigests: lean === undefined ? {} : { lean },
+          },
+        });
+        return { receipt: stamped, gateReport: undefined };
+      });
+    const [light, heavy] = Arr.partition(KERNEL_CLEAN, (m) =>
+      HEAVY_MODULES.has(m) ? Result.succeed(m) : Result.fail(m)
+    );
+    const lightVerified = yield* Effect.forEach(light, verifyOne, {
+      concurrency: 2,
+    });
+    const heavyVerified = yield* Effect.forEach(heavy, verifyOne, {
+      concurrency: 1,
+    });
+    const verified = Arr.sortWith(
+      [...heavyVerified, ...lightVerified],
+      (v) => v.receipt.moduleName,
+      Order.String
+    );
+    yield* ensure(
+      Arr.join(
+        Arr.map(verified, (v) => v.receipt.moduleName),
+        ","
+      ) === Arr.join(Arr.sort(KERNEL_CLEAN, Order.String), ","),
+      "Verified modules do not match the kernel-clean set"
     );
     const receipts = Arr.map(verified, (v) => v.receipt);
     const gatedReports = Arr.flatMap(verified, (v) =>

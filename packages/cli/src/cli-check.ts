@@ -3,6 +3,7 @@ import * as path from "node:path";
 
 import { formal } from "@milkenjoyer/formal/cli";
 import * as C from "@proofseam/core/contract";
+import * as V from "@proofseam/core/verifier";
 import * as W from "@proofseam/core/witness";
 import * as A from "effect/Array";
 import * as Con from "effect/Console";
@@ -158,6 +159,7 @@ const runVerifier = (
     readonly checkEmitters?: boolean | undefined;
     readonly assayTargets?: ReadonlyArray<string> | undefined;
     readonly minMutantKillPct?: number | undefined;
+    readonly samples?: number | undefined;
   }
 ) => {
   const projectDir = path.join(cwd, "lean");
@@ -173,11 +175,12 @@ const runVerifier = (
         "lean/lakefile.toml declares no [[lean_lib]] name"
       )
     );
-  const requests = A.map(roots, (m) => ({
+  const requestFor = (m: string) => ({
     moduleName: m,
     specHash: Sh.UNPINNED,
     sourcePath: path.join("lean", `${T.replaceAll(".", "/")(m)}.lean`),
-  }));
+  });
+  const requests = A.map(roots, requestFor);
   const assayTargets = A.dedupe([
     ...(cfg?.verifier?.assayTargets ?? []),
     ...(opts.assayTargets ?? []),
@@ -195,21 +198,50 @@ const runVerifier = (
     return runTier(
       "verifier",
       2,
-      E.forEach(
-        requests,
-        (request) =>
+      E.gen(function* () {
+        const verifyGated = (
+          moduleName: string,
+          targets: ReadonlyArray<string>
+        ) =>
           Sh.verifyModuleWithGates({
             config: { projectDir, workspaceDir: cwd },
-            request,
-            assayTargets,
+            request: requestFor(moduleName),
+            assayTargets: targets,
             checkEmitters,
-            ...(assayTargets.length === 0 && !checkEmitters
+            ...(targets.length === 0 && !checkEmitters
               ? { runVacuity: true }
               : {}),
             minMutantKillPct,
-          }),
-        { concurrency: 1 }
-      ),
+            samples: opts.samples,
+          });
+        const rootResults = yield* E.forEach(
+          roots,
+          (m) => verifyGated(m, assayTargets),
+          { concurrency: 1 }
+        );
+        if (!checkEmitters) return rootResults;
+        const imported = A.filter(
+          A.dedupe(
+            A.flatMap(rootResults, ({ audit }) =>
+              A.map(audit.elaboratedDefs ?? [], (d) => d.moduleName)
+            )
+          ),
+          (m) =>
+            !A.contains(roots, m) &&
+            A.some(
+              rootResults,
+              ({ audit }) =>
+                V.selectModuleEmitterTargets({ audit, moduleName: m }).length >
+                0
+            )
+        );
+        const importedResults = yield* E.forEach(
+          imported,
+          (m) => verifyGated(m, []),
+          { concurrency: 1 }
+        );
+        return [...rootResults, ...importedResults];
+      }),
       (results) => {
         const ok = A.every(results, (r) => r.ok);
         const summary = A.join(
@@ -281,6 +313,7 @@ export interface RunCheckInput {
   readonly checkEmitters?: boolean | undefined;
   readonly assayTargets?: ReadonlyArray<string> | undefined;
   readonly minMutantKillPct?: number | undefined;
+  readonly samples?: number | undefined;
   readonly onTier?: ((event: TierProgressEvent) => void) | undefined;
 }
 export const runCheck = E.fn("Proofseam.runCheck")(function* (
@@ -306,6 +339,33 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
     realize: (cfg?.realize?.crates.length ?? 0) > 0,
     verifier: lakefile,
   };
+  const assayRequested =
+    input.checkEmitters === true ||
+    (input.assayTargets?.length ?? 0) > 0 ||
+    cfg?.verifier?.checkEmitters === true ||
+    (cfg?.verifier?.assayTargets?.length ?? 0) > 0;
+  const gateRequested =
+    assayRequested ||
+    input.antiTheater === true ||
+    cfg?.verifier?.antiTheater === true;
+  if (input.samples !== undefined && !assayRequested)
+    return yield* cf(
+      "usage",
+      "--assay-samples requires --assay or --check-emitters"
+    );
+  if (
+    (input.minMutantKillPct ?? cfg?.verifier?.minMutantKillPct) !== undefined &&
+    !gateRequested
+  )
+    return yield* cf(
+      "usage",
+      "--min-mutant-pct requires --anti-theater, --assay, or --check-emitters"
+    );
+  if (gateRequested && !plan.verifier)
+    return yield* cf(
+      "config",
+      "Anti-theater and Assay gates require lean/lakefile.toml"
+    );
   const tiers: Array<Sh.TierOutcome> = [];
   const verdicts: Array<C.ObligationVerdict> = [];
   const execTier = (
@@ -342,6 +402,7 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
         checkEmitters: input.checkEmitters,
         assayTargets: input.assayTargets,
         minMutantKillPct: input.minMutantKillPct,
+        samples: input.samples,
       })
     );
   if (input.strict) {

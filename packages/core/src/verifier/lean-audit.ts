@@ -20,7 +20,10 @@ import {
   probeMemGuard,
   spawnOk,
 } from "../mem.ts";
-import { buildSealedKernelReplay } from "./kernel-replay.ts";
+import {
+  buildSealedKernelReplay,
+  type LeanAuditEvidence,
+} from "./kernel-replay.ts";
 import { DRV_SRC, OLEAN_INSPECTOR } from "./lean-driver.ts";
 import {
   buildSandboxInvocation,
@@ -335,7 +338,7 @@ export const auditReceipt = ({
     s: `^${n}:VAC:(${CONST_SRC}):(\\d+):(unconditioned|witnessed|unwitnessed|vacuous):(${CONST_SRC}|):(universal|groundRfl):(0|1)$`,
   });
   const defMetaRe = re({
-    s: `^${n}:DEFMETA:(${CONST_SRC}):(0|1):(0|1):(0|1)$`,
+    s: `^${n}:DEFMETA:(${CONST_SRC}):(0|1):(0|1):(0|1):(0|1):(0|1)$`,
   });
   const nonVacuityMode: C.NonVacuityMode =
     cfg.nonVacuityMode ?? "refute-vacuous";
@@ -465,6 +468,8 @@ export const auditReceipt = ({
         isPublic: isPubMeta,
         isAuxiliary: isAuxMeta || auxSet.has(name),
         isProp: isPropMeta,
+        isType: dm[5] === "1",
+        isDerived: dm[6] === "1",
         calls,
       });
       if (
@@ -535,18 +540,7 @@ export const auditReceipt = ({
   const rootFile = Arr.findFirst(sc.files, ([m]) => m === req.moduleName);
   const moduleSourceHash =
     rootFile._tag === "Some" ? C.sha256Digest(rootFile.value[1]) : undefined;
-  const kernelReplay =
-    strictInternal &&
-    Schema.is(KernelReplaySandbox)(sbTag) &&
-    Schema.is(KernelReplayMemGuard)(memTag)
-      ? buildSealedKernelReplay({
-          receipt,
-          sandbox: sbTag,
-          memGuard: memTag,
-          transcriptParts: [buildDigest, C.sha256Digest(out)],
-        })
-      : undefined;
-  return {
+  const evidence: LeanAuditEvidence = {
     receipt,
     metrics: {
       customDefCount,
@@ -566,6 +560,20 @@ export const auditReceipt = ({
       (t) => t.name,
       Order.String
     ),
+  };
+  const kernelReplay =
+    strictInternal &&
+    Schema.is(KernelReplaySandbox)(sbTag) &&
+    Schema.is(KernelReplayMemGuard)(memTag)
+      ? buildSealedKernelReplay({
+          evidence,
+          sandbox: sbTag,
+          memGuard: memTag,
+          transcriptParts: [buildDigest, C.sha256Digest(out)],
+        })
+      : undefined;
+  return {
+    ...evidence,
     ...(kernelReplay === undefined ? {} : { kernelReplay }),
   };
 };

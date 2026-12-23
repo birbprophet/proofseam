@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { createHmac, timingSafeEqual } from "node:crypto";
 
+import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
@@ -10,6 +11,7 @@ import {
   KernelReplayProvenance,
   type KernelReplayMemGuard,
   type KernelReplaySandbox,
+  type LeanAuditReport,
 } from "./types.ts";
 
 const HMAC_PREFIX = "hmac-sha256:";
@@ -30,6 +32,40 @@ const kernelReplayPayloadDigest = (
       p.memGuard,
       p.receiptDigest,
       p.replayDigest,
+      p.evidenceDigest,
+    ])
+  );
+
+export type LeanAuditEvidence = Omit<LeanAuditReport, "kernelReplay">;
+
+export const auditEvidenceDigest = (a: LeanAuditEvidence): C.Sha256Digest =>
+  C.sha256Digest(
+    C.canonicalJson([
+      "proofseam:audit-evidence/1",
+      C.receiptDigest(a.receipt),
+      { ...a.metrics },
+      a.parameterLaunderingTheorems,
+      Arr.map(a.compiledDefs, (d) => ({
+        ...d,
+        copyStatus: { ...d.copyStatus },
+      })),
+      Arr.map(a.vacuity, (v) => [
+        v.name,
+        v.hypothesisCount,
+        v.status,
+        v.witnessTheorem ?? null,
+      ]),
+      a.vacuousTheorems,
+      a.moduleSourceHash ?? null,
+      a.elaboratedDefs === undefined
+        ? null
+        : Arr.map(a.elaboratedDefs, (d) => ({ ...d })),
+      a.elaboratedTheorems === undefined
+        ? null
+        : Arr.map(a.elaboratedTheorems, (t) => ({
+            ...t,
+            isAuxiliary: t.isAuxiliary === true,
+          })),
     ])
   );
 
@@ -47,16 +83,17 @@ export const isSealedKernelReplay = (p: KernelReplayProvenance): boolean => {
 };
 
 export const buildSealedKernelReplay = ({
-  receipt,
+  evidence,
   sandbox,
   memGuard,
   transcriptParts,
 }: {
-  readonly receipt: C.VerificationReceipt;
+  readonly evidence: LeanAuditEvidence;
   readonly sandbox: KernelReplaySandbox;
   readonly memGuard: KernelReplayMemGuard;
   readonly transcriptParts: ReadonlyArray<string>;
 }): KernelReplayProvenance | undefined => {
+  const { receipt } = evidence;
   if (!Schema.is(C.Sha256Digest)(receipt.specHash)) return undefined;
   const receiptDigest = C.receiptDigest(receipt);
   const replayDigest = C.sha256Digest(
@@ -81,6 +118,7 @@ export const buildSealedKernelReplay = ({
     memGuard,
     receiptDigest,
     replayDigest,
+    evidenceDigest: auditEvidenceDigest(evidence),
   });
 };
 
@@ -95,8 +133,19 @@ const normalizeKey = (secret: string | Uint8Array): Uint8Array | undefined => {
   return secret instanceof Uint8Array ? usableKey(secret) : undefined;
 };
 
+const hmacBytes = (payload: C.Sha256Digest, key: Uint8Array): Buffer =>
+  createHmac("sha256", key).update(payload).digest();
+
 const computeHmacBytes = (p: KernelReplayProvenance, key: Uint8Array): Buffer =>
-  createHmac("sha256", key).update(kernelReplayPayloadDigest(p)).digest();
+  hmacBytes(kernelReplayPayloadDigest(p), key);
+
+const matchesHmac = (actual: Buffer, tag: C.HmacSha256Tag): boolean => {
+  const expected = Buffer.from(Str.slice(HMAC_PREFIX.length)(tag), "hex");
+  return (
+    actual.byteLength === expected.byteLength &&
+    timingSafeEqual(actual, expected)
+  );
+};
 
 export type KernelReplayHmacError =
   | "invalid-provenance"
@@ -141,15 +190,93 @@ export const verifyKernelReplayProvenance = ({
   if (Result.isFailure(decoded)) return Result.fail("invalid-provenance");
   const p = decoded.success;
   if (p.hmacSha256 === undefined) return Result.fail("missing-hmac");
-  const actual = computeHmacBytes(p, key);
-  const expected = Buffer.from(
-    Str.slice(HMAC_PREFIX.length)(p.hmacSha256),
-    "hex"
-  );
-  if (
-    actual.byteLength !== expected.byteLength ||
-    !timingSafeEqual(actual, expected)
-  )
+  if (!matchesHmac(computeHmacBytes(p, key), p.hmacSha256))
     return Result.fail("hmac-mismatch");
   return Result.succeed(p);
+};
+
+export interface GateEvidenceScope {
+  readonly moduleName: string;
+  readonly specHash: C.Sha256Digest;
+}
+
+const SEALED_EVIDENCE = new WeakMap<object, C.Sha256Digest>();
+const isJson = Schema.is(Schema.Json);
+
+const gateEvidenceDigest = (
+  scope: GateEvidenceScope,
+  evidence: unknown
+): C.Sha256Digest | undefined =>
+  isJson(evidence)
+    ? C.sha256Digest(
+        C.canonicalJson([
+          "proofseam:gate-evidence/1",
+          scope.moduleName,
+          scope.specHash,
+          evidence,
+        ])
+      )
+    : undefined;
+
+export const sealGateEvidence = <A extends object>({
+  scope,
+  evidence,
+}: {
+  readonly scope: GateEvidenceScope;
+  readonly evidence: A;
+}): A => {
+  const frozen = Object.freeze({ ...evidence });
+  const digest = gateEvidenceDigest(scope, frozen);
+  if (digest !== undefined) SEALED_EVIDENCE.set(frozen, digest);
+  return frozen;
+};
+
+export const isSealedGateEvidence = ({
+  scope,
+  evidence,
+}: {
+  readonly scope: GateEvidenceScope;
+  readonly evidence: object;
+}): boolean => {
+  const sealed = SEALED_EVIDENCE.get(evidence);
+  return sealed !== undefined && sealed === gateEvidenceDigest(scope, evidence);
+};
+
+export const signGateEvidence = ({
+  scope,
+  evidence,
+  secret,
+}: {
+  readonly scope: GateEvidenceScope;
+  readonly evidence: ReadonlyArray<object>;
+  readonly secret: string | Uint8Array;
+}): Result.Result<C.HmacSha256Tag, "invalid-provenance" | "empty-hmac-key"> => {
+  const key = normalizeKey(secret);
+  if (key === undefined) return Result.fail("empty-hmac-key");
+  const digest = gateEvidenceDigest(scope, evidence);
+  return digest === undefined
+    ? Result.fail("invalid-provenance")
+    : Result.succeed(`${HMAC_PREFIX}${hmacBytes(digest, key).toString("hex")}`);
+};
+
+export const verifyGateEvidence = ({
+  scope,
+  evidence,
+  hmacSha256,
+  secret,
+}: {
+  readonly scope: GateEvidenceScope;
+  readonly evidence: ReadonlyArray<object>;
+  readonly hmacSha256: C.HmacSha256Tag | undefined;
+  readonly secret: string | Uint8Array | undefined;
+}): boolean => {
+  if (secret === undefined || !Schema.is(C.HmacSha256Tag)(hmacSha256))
+    return false;
+  const key = normalizeKey(secret);
+  const digest = gateEvidenceDigest(scope, evidence);
+  return (
+    key !== undefined &&
+    digest !== undefined &&
+    matchesHmac(hmacBytes(digest, key), hmacSha256)
+  );
 };

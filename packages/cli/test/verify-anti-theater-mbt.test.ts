@@ -1,3 +1,7 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
 import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
@@ -60,6 +64,11 @@ describe("@proofseam/cli verify and check anti-theater / Assay CLI MBT", () => {
               ["verify", "Mod", "--assay-samples", "10"],
               ["verify", "Mod", "--anti-theater", "--assay-samples", "10"],
               ["verify", "Mod", "--min-mutant-pct", "90"],
+              ["check", "--assay-samples", "10"],
+              ["check", "--anti-theater", "--assay-samples", "10"],
+              ["check", "--min-mutant-pct", "90"],
+              ["check", "--check-emitters", "--assay-samples", "0"],
+              ["check", "--check-emitters", "--min-mutant-pct", "101"],
             ] as const,
             json: [false, true] as const,
           },
@@ -71,7 +80,56 @@ describe("@proofseam/cli verify and check anti-theater / Assay CLI MBT", () => {
               assert.isTrue(Exit.isFailure(ex));
             }),
         });
-        assert.strictEqual(standaloneNumeric.runs, 6);
+        assert.strictEqual(standaloneNumeric.runs, 16);
+
+        const bare = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            fs.mkdtempSync(path.join(os.tmpdir(), "ps-cli-no-lean-"))
+          ),
+          (d) =>
+            Effect.sync(() => fs.rmSync(d, { recursive: true, force: true }))
+        );
+        const plain = yield* runCli(["check", "--cwd", bare]);
+        assert.strictEqual(plain.exitCode, 0);
+        const missingTier = yield* exhaustive({
+          axes: {
+            request: [
+              ["--anti-theater"],
+              ["--check-emitters"],
+              ["--assay", "Mod.emit"],
+              { antiTheater: true },
+              { checkEmitters: true },
+              { assayTargets: ["Mod.emit"] },
+              { minMutantKillPct: 90 },
+            ] as const,
+            json: [false, true] as const,
+          },
+          prop: ({ request, json }) =>
+            Effect.gen(function* () {
+              const flags = "length" in request ? request : [];
+              const file = path.join(bare, "proofseam.json");
+              fs.writeFileSync(
+                file,
+                JSON.stringify({
+                  version: 1,
+                  mode: "gate",
+                  ...("length" in request ? {} : { verifier: request }),
+                }),
+                "utf8"
+              );
+              const ex = yield* Effect.exit(
+                runCli([
+                  "check",
+                  "--cwd",
+                  bare,
+                  ...flags,
+                  ...(json ? ["--json"] : []),
+                ])
+              );
+              assert.isTrue(Exit.isFailure(ex));
+            }),
+        });
+        assert.strictEqual(missingTier.runs, 14);
 
         const helpRun = yield* exhaustive({
           axes: {
@@ -85,12 +143,14 @@ describe("@proofseam/cli verify and check anti-theater / Assay CLI MBT", () => {
               assert.include(res.output, "--assay");
               assert.include(res.output, "--anti-theater");
               assert.include(res.output, "--check-emitters");
+              assert.include(res.output, "--assay-samples");
+              assert.include(res.output, "--min-mutant-pct");
               assert.notInclude(res.output, "lean-leanassay");
               if (subcommand === "verify") assert.include(res.output, "Assay");
             }),
         });
         assert.strictEqual(helpRun.runs, 4);
-      }).pipe(Effect.provide(NodeServices.layer))
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   );
 
   it.effect(

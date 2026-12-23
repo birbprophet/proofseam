@@ -15,7 +15,12 @@ import * as Str from "effect/String";
 import * as C from "../contract/index.ts";
 import { nodeProbeHost, probeMemGuard, spawnOk } from "../mem.ts";
 import {
+  auditEvidenceDigest,
+  type GateEvidenceScope,
+  isSealedGateEvidence,
   isSealedKernelReplay,
+  sealGateEvidence,
+  verifyGateEvidence,
   verifyKernelReplayProvenance,
 } from "./kernel-replay.ts";
 import { prepareLeanEnv, scanClosure } from "./lean-audit.ts";
@@ -156,6 +161,8 @@ export interface SynthesizeAntiTheaterInput {
   readonly liveSinkDefs?: ReadonlyArray<string> | undefined;
   readonly vacuityGates?: ReadonlyArray<VacuityGateOutcome> | undefined;
   readonly assayReports?: ReadonlyArray<AssayReport> | undefined;
+  readonly gateEvidenceHmac?: C.HmacSha256Tag | undefined;
+  readonly differentialWitnessHmac?: C.HmacSha256Tag | undefined;
   readonly assayTargets?: ReadonlyArray<string> | undefined;
   readonly minMutantKillPct?: number | undefined;
   readonly nonVacuityMode?: C.NonVacuityMode | undefined;
@@ -252,7 +259,8 @@ interface VacuityBindContext {
 
 const verifyVacuityLedger = (
   gate: VacuityGateOutcome,
-  ctx: VacuityBindContext
+  ctx: VacuityBindContext,
+  authentic: boolean
 ): {
   readonly verdict: VacuityVerdict;
   readonly total: number;
@@ -266,6 +274,7 @@ const verifyVacuityLedger = (
   if (!S.is(MutationLedger)(ledger))
     return { verdict: "inconclusive", total: failTotal, killed: 0 };
   if (
+    !authentic ||
     ctx.expectedSourceHash === undefined ||
     !S.is(C.Sha256Digest)(ctx.expectedSourceHash) ||
     gate.moduleName !== ctx.moduleName ||
@@ -399,7 +408,7 @@ export const parseAssayOutput = ({
   };
 };
 
-const evaluateAssayReport = (r: AssayReport) => {
+const evaluateAssayReport = (r: AssayReport, authentic: boolean) => {
   const nonNeg =
     Number.isSafeInteger(r.total) &&
     Number.isSafeInteger(r.killed) &&
@@ -418,7 +427,7 @@ const evaluateAssayReport = (r: AssayReport) => {
   const sum =
     r.killed + r.holes + r.untested + r.equivalent + r.timedOut + r.stillborn;
   const validCounts = nonNeg && sum === r.total;
-  const hasWarn = r.warnings.length > 0;
+  const tainted = r.warnings.length > 0 || !authentic;
   const sound =
     validCounts &&
     r.verdict === "sound" &&
@@ -427,22 +436,21 @@ const evaluateAssayReport = (r: AssayReport) => {
     r.untested === 0 &&
     r.timedOut === 0 &&
     r.killed > 0 &&
-    !hasWarn;
+    !tainted;
   const testable = validCounts
     ? r.killed + r.holes + r.untested + r.timedOut
     : 1;
   return {
     target: r.target,
-    validCounts,
-    hasWarn,
     sound,
-    testable: hasWarn ? Math.max(testable, 1) : testable,
-    killed: validCounts && !hasWarn ? r.killed : 0,
+    testable: tainted ? Math.max(testable, 1) : testable,
+    killed: validCounts && !tainted ? r.killed : 0,
   };
 };
 
 export const assayGatePassed = (reports: ReadonlyArray<AssayReport>): boolean =>
-  reports.length > 0 && Arr.every(reports, (r) => evaluateAssayReport(r).sound);
+  reports.length > 0 &&
+  Arr.every(reports, (r) => evaluateAssayReport(r, true).sound);
 
 export const selectModuleEmitterTargets = ({
   audit,
@@ -459,9 +467,10 @@ export const selectModuleEmitterTargets = ({
         defs,
         (d) =>
           d.moduleName === moduleName &&
-          d.kind === "def" &&
+          (d.kind === "def" || !d.isType) &&
           d.isPublic &&
           !d.isAuxiliary &&
+          !d.isDerived &&
           !d.isProp
       ),
       (d) => d.name
@@ -548,15 +557,33 @@ const reachesFromAny = (
   return Arr.some(entries, (entry) => reachesAny(edges, entry, goal));
 };
 
+const gateScope = (audit: LeanAuditReport): GateEvidenceScope => ({
+  moduleName: audit.receipt.moduleName,
+  specHash: audit.receipt.specHash,
+});
+
+const gateEvidenceAuthenticator = (input: SynthesizeAntiTheaterInput) => {
+  const scope = gateScope(input.audit);
+  const signed = verifyGateEvidence({
+    scope,
+    evidence: [...(input.assayReports ?? []), ...(input.vacuityGates ?? [])],
+    hmacSha256: input.gateEvidenceHmac,
+    secret: input.replayAuthKey,
+  });
+  return (evidence: AssayReport | VacuityGateOutcome): boolean =>
+    signed || isSealedGateEvidence({ scope, evidence });
+};
+
 const authenticateKernelReplay = ({
-  receipt,
+  audit,
   provenance,
   replayAuthKey,
 }: {
-  readonly receipt: C.VerificationReceipt;
+  readonly audit: LeanAuditReport;
   readonly provenance: KernelReplayProvenance | undefined;
   readonly replayAuthKey: string | Uint8Array | undefined;
 }): C.Sha256Digest | null => {
+  const { receipt } = audit;
   if (provenance === undefined) return null;
   const decodedReceipt = decodeVerificationReceipt(receipt);
   if (Result.isFailure(decodedReceipt)) return null;
@@ -578,6 +605,7 @@ const authenticateKernelReplay = ({
     p.specHash !== receipt.specHash ||
     p.toolchain !== receipt.toolchain ||
     p.receiptDigest !== actualReceiptDigest ||
+    p.evidenceDigest !== auditEvidenceDigest(audit) ||
     p.replayDigest === actualReceiptDigest
   )
     return null;
@@ -605,12 +633,15 @@ export const synthesizeAntiTheaterReceipt = (
     expectedSourceHash: audit.moduleSourceHash,
     auditedTheorems,
   };
+  const isAuthentic = gateEvidenceAuthenticator(input);
   const checkedVac = Arr.map(input.vacuityGates ?? [], (g) => ({
     target: g.target,
     digest: g.digest,
-    ...verifyVacuityLedger(g, vacBindCtx),
+    ...verifyVacuityLedger(g, vacBindCtx, isAuthentic(g)),
   }));
-  const checkedAssay = Arr.map(input.assayReports ?? [], evaluateAssayReport);
+  const checkedAssay = Arr.map(input.assayReports ?? [], (r) =>
+    evaluateAssayReport(r, isAuthentic(r))
+  );
   const assayByTarget = new Map(
     Arr.map(checkedAssay, (r) => [r.target, r] as const)
   );
@@ -918,7 +949,15 @@ export const synthesizeAntiTheaterReceipt = (
     if (Result.isSuccess(decoded)) validApprovals.push(decoded.success);
   }
   const validDiffWitnesses: Array<DifferentialAssumptionWitness> = [];
-  for (const rawWitness of input.differentialWitnessAssumptions ?? []) {
+  const witnessesSigned = verifyGateEvidence({
+    scope: gateScope(audit),
+    evidence: input.differentialWitnessAssumptions ?? [],
+    hmacSha256: input.differentialWitnessHmac,
+    secret: input.replayAuthKey,
+  });
+  for (const rawWitness of witnessesSigned
+    ? (input.differentialWitnessAssumptions ?? [])
+    : []) {
     const decoded = decodeDiffWitness(rawWitness);
     if (Result.isSuccess(decoded)) validDiffWitnesses.push(decoded.success);
   }
@@ -1044,7 +1083,7 @@ export const synthesizeAntiTheaterReceipt = (
 
   const provenance = input.kernelReplay ?? audit.kernelReplay;
   const authenticatedReplayDigest = authenticateKernelReplay({
-    receipt,
+    audit,
     provenance,
     replayAuthKey: input.replayAuthKey,
   });
@@ -1056,7 +1095,7 @@ export const synthesizeAntiTheaterReceipt = (
   const headValid = S.is(C.Sha256Digest)(input.headSpecHash);
   const receiptHashValid = S.is(C.Sha256Digest)(receipt.specHash);
   const assayHashMatches =
-    input.assaySpecHash === undefined ||
+    (input.assaySpecHash === undefined && checkedAssay.length === 0) ||
     (S.is(C.Sha256Digest)(input.assaySpecHash) &&
       input.assaySpecHash === input.headSpecHash);
   const replayHashMatches =
@@ -1071,7 +1110,7 @@ export const synthesizeAntiTheaterReceipt = (
         : receipt.specHash || "invalid-receipt-spec-hash";
   } else if (!assayHashMatches) {
     headHash =
-      input.assaySpecHash !== baseHash
+      input.assaySpecHash !== undefined && input.assaySpecHash !== baseHash
         ? input.assaySpecHash
         : "mismatched-assay-spec-hash";
   } else if (!replayHashMatches) {
@@ -1130,10 +1169,11 @@ export const evaluateAntiTheaterGate = (
     expectedSourceHash: input.audit.moduleSourceHash,
     auditedTheorems,
   };
+  const isAuthentic = gateEvidenceAuthenticator(input);
   const vacuityGates: ReadonlyArray<VacuityGateSummary> = Arr.map(
     input.vacuityGates ?? [],
     (g) => {
-      const verified = verifyVacuityLedger(g, vacBindCtx);
+      const verified = verifyVacuityLedger(g, vacBindCtx, isAuthentic(g));
       return {
         target: g.target,
         verdict: verified.verdict,
@@ -1440,9 +1480,13 @@ export const runModuleDefinitionHoleGate = Effect.fn(
                 Str.trim(combined) ||
                   `Assay probe ${target} exited ${String(probed.code)}`
               );
-            return probed.code !== 0 && report.verdict === "sound"
-              ? { ...report, verdict: "inconclusive" as const }
-              : report;
+            return sealGateEvidence({
+              scope: { moduleName: mod, specHash: sc.specHash },
+              evidence:
+                probed.code !== 0 && report.verdict === "sound"
+                  ? { ...report, verdict: "inconclusive" as const }
+                  : report,
+            });
           }),
         { concurrency: 1 }
       );

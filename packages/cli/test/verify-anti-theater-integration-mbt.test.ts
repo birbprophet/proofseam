@@ -33,9 +33,18 @@ def emitVerdict : Verdict → String
   | .fail => "FAIL"
   | .unknown => "UNKNOWN"
 
-theorem emitVerdict_nonempty (v : Verdict) : emitVerdict v ≠ "" := by
+theorem emitVerdict_nonempty (v : Verdict) :
+    0 < (emitVerdict v).length := by
   cases v <;> decide
 end Emitter
+`;
+
+const UNPINNED_DEP_LEAN = `namespace Dep
+def hidden (b : Bool) : String := if b then "Y" else "N"
+
+theorem hidden_nonempty (b : Bool) : 0 < (hidden b).length := by
+  cases b <;> decide
+end Dep
 `;
 
 const LAKEFILE_TOML = `name = "cli_assay_probe"
@@ -56,93 +65,97 @@ describe("@proofseam/cli real Lean and Assay verify/check integration MBT", () =
         const decodeCheck = S.decodeUnknownEffect(
           S.fromJsonString(CheckReport)
         );
-        const runCase = (
-          command: "verify" | "check",
-          variant: "pinned" | "unpinned"
-        ) =>
-          Effect.scoped(
-            Effect.gen(function* () {
-              const dir = yield* Effect.acquireRelease(
-                Effect.sync(() =>
-                  fs.realpathSync(
-                    fs.mkdtempSync(path.join(os.tmpdir(), "ps-cli-assay-"))
-                  )
-                ),
-                (d) =>
+        const run = yield* exhaustive({
+          axes: { variant: ["pinned", "unpinned"] as const },
+          prop: ({ variant }) =>
+            Effect.scoped(
+              Effect.gen(function* () {
+                const pinned = variant === "pinned";
+                const dir = yield* Effect.acquireRelease(
                   Effect.sync(() =>
-                    fs.rmSync(d, { recursive: true, force: true })
-                  )
-              );
-              const leanDir = path.join(dir, "lean");
-              fs.mkdirSync(leanDir, { recursive: true });
-              fs.writeFileSync(
-                path.join(leanDir, "lakefile.toml"),
-                LAKEFILE_TOML,
-                "utf8"
-              );
-              fs.writeFileSync(
-                path.join(leanDir, "Emitter.lean"),
-                variant === "pinned"
-                  ? PINNED_EMITTER_LEAN
-                  : UNPINNED_EMITTER_LEAN,
-                "utf8"
-              );
-              const args =
-                command === "verify"
-                  ? [
-                      "verify",
-                      "Emitter",
-                      "--cwd",
-                      dir,
-                      "--assay",
-                      "Emitter.emitVerdict",
-                      "--assay-samples",
-                      "5",
-                      "--json",
-                    ]
-                  : ["check", "--cwd", dir, "--check-emitters", "--json"];
-              const res = yield* runCli(args);
-              assert.strictEqual(res.exitCode, variant === "pinned" ? 0 : 2);
-              if (command === "verify") {
-                const rep = yield* decodeVerify(res.output);
-                assert.strictEqual(rep.ok, variant === "pinned");
-                assert.strictEqual(rep.verdict.accepted, variant === "pinned");
-                if (variant === "unpinned") {
+                    fs.realpathSync(
+                      fs.mkdtempSync(path.join(os.tmpdir(), "ps-cli-assay-"))
+                    )
+                  ),
+                  (d) =>
+                    Effect.sync(() =>
+                      fs.rmSync(d, { recursive: true, force: true })
+                    )
+                );
+                const leanDir = path.join(dir, "lean");
+                fs.mkdirSync(leanDir, { recursive: true });
+                fs.writeFileSync(
+                  path.join(leanDir, "lakefile.toml"),
+                  LAKEFILE_TOML,
+                  "utf8"
+                );
+                fs.writeFileSync(
+                  path.join(leanDir, "Emitter.lean"),
+                  pinned ? PINNED_EMITTER_LEAN : UNPINNED_EMITTER_LEAN,
+                  "utf8"
+                );
+                const verified = yield* runCli([
+                  "verify",
+                  "Emitter",
+                  "--cwd",
+                  dir,
+                  "--assay",
+                  "Emitter.emitVerdict",
+                  "--assay-samples",
+                  "5",
+                  "--json",
+                ]);
+                assert.strictEqual(verified.exitCode, pinned ? 0 : 2);
+                const rep = yield* decodeVerify(verified.output);
+                assert.strictEqual(rep.ok, pinned);
+                assert.strictEqual(rep.verdict.accepted, pinned);
+                if (!pinned) {
                   assert.isTrue(rep.verdict.refusals.length > 0);
                   assert.isTrue((rep.assay[0]?.holes ?? 0) > 0);
                 }
-              } else {
-                const rep = yield* decodeCheck(res.output);
-                assert.strictEqual(rep.ok, variant === "pinned");
+                if (!pinned) {
+                  fs.writeFileSync(
+                    path.join(leanDir, "Dep.lean"),
+                    UNPINNED_DEP_LEAN,
+                    "utf8"
+                  );
+                  fs.writeFileSync(
+                    path.join(leanDir, "Emitter.lean"),
+                    `import Dep\n${PINNED_EMITTER_LEAN}`,
+                    "utf8"
+                  );
+                }
+                const checked = yield* runCli([
+                  "check",
+                  "--cwd",
+                  dir,
+                  "--check-emitters",
+                  "--assay-samples",
+                  "5",
+                  "--json",
+                ]);
+                assert.strictEqual(checked.exitCode, pinned ? 0 : 2);
+                const check = yield* decodeCheck(checked.output);
+                assert.strictEqual(check.ok, pinned);
                 const tier = Arr.findFirst(
-                  rep.tiers,
+                  check.tiers,
                   (t) => t.tier === "verifier"
                 );
                 assert.strictEqual(tier._tag, "Some");
                 if (tier._tag === "Some") {
-                  assert.strictEqual(tier.value.ok, variant === "pinned");
-                  assert.strictEqual(
-                    tier.value.exitCode,
-                    variant === "pinned" ? 0 : 2
+                  assert.strictEqual(tier.value.ok, pinned);
+                  assert.strictEqual(tier.value.exitCode, pinned ? 0 : 2);
+                  assert.include(
+                    tier.value.summary,
+                    "Emitter.emitVerdict=sound"
                   );
+                  if (!pinned)
+                    assert.include(tier.value.summary, "Dep.hidden=vacuous");
                 }
-              }
-            })
-          );
-        const [verifyRun, checkRun] = yield* Effect.all(
-          [
-            exhaustive({
-              axes: { variant: ["pinned", "unpinned"] as const },
-              prop: ({ variant }) => runCase("verify", variant),
-            }),
-            exhaustive({
-              axes: { variant: ["pinned", "unpinned"] as const },
-              prop: ({ variant }) => runCase("check", variant),
-            }),
-          ],
-          { concurrency: 2 }
-        );
-        assert.strictEqual(verifyRun.runs + checkRun.runs, 4);
+              })
+            ),
+        });
+        assert.strictEqual(run.runs, 2);
       }).pipe(Effect.provide(NodeServices.layer)),
     120_000
   );

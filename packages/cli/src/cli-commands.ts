@@ -134,6 +134,23 @@ const parseIntRange = (
       S.is(Sh.ProofseamCliError)(e) ? e : cf("usage", `Invalid ${flag}`),
   });
 
+export const parseGateNumbers = (cfg: {
+  readonly assaySamples: string | undefined;
+  readonly minMutantPct: string | undefined;
+}) =>
+  E.all(
+    {
+      samples: parseIntRange("--assay-samples", cfg.assaySamples, 1, 100_000),
+      minMutantKillPct: parseIntRange(
+        "--min-mutant-pct",
+        cfg.minMutantPct,
+        1,
+        100
+      ),
+    },
+    { concurrency: 1 }
+  );
+
 const renderVerifyGateText = (rep: Sh.VerifyGateReport): string => {
   const head = `verify: ${rep.moduleName} ${rep.ok ? "PASS" : "FAIL"} | theorems ${String(rep.receipt.theoremCount)} | spec ${rep.specHash} | assay ${Sh.formatAssaySummary(rep.assay)} | anti-theater ${rep.verdict.accepted ? "accepted" : "refused"}`;
   const lines: Array<string> = [head];
@@ -180,18 +197,10 @@ export const executeVerify = (cfg: {
       flag: "--assay",
       raw: cfg.assay,
     });
-    const samples = yield* parseIntRange(
-      "--assay-samples",
-      g(cfg.assaySamples),
-      1,
-      100_000
-    );
-    const minMutantKillPct = yield* parseIntRange(
-      "--min-mutant-pct",
-      g(cfg.minMutantPct),
-      1,
-      100
-    );
+    const { samples, minMutantKillPct } = yield* parseGateNumbers({
+      assaySamples: g(cfg.assaySamples),
+      minMutantPct: g(cfg.minMutantPct),
+    });
     const assayRequested = assayTargets.length > 0 || cfg.checkEmitters;
     const gateMode = assayRequested || cfg.antiTheater;
     if (

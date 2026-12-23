@@ -227,14 +227,22 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
     readonly antiTheater?: boolean;
     readonly checkEmitters?: boolean;
     readonly assay?: ReadonlyArray<string>;
+    readonly assaySamples?: O.Option<string>;
+    readonly minMutantPct?: O.Option<string>;
   }) =>
     E.gen(function* () {
       const assayTargets = yield* Cmd.parseNameList({
         flag: "--assay",
         raw: c.assay ?? [],
       });
+      const { samples, minMutantKillPct } = yield* Cmd.parseGateNumbers({
+        assaySamples: g(c.assaySamples ?? O.none()),
+        minMutantPct: g(c.minMutantPct ?? O.none()),
+      });
       const check = yield* Ch.runCheck({
         strict,
+        samples,
+        minMutantKillPct,
         cwd: g(c.cwd) ?? ".",
         config: g(c.config),
         antiTheater: c.antiTheater,
@@ -275,6 +283,8 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           antiTheater: boolF("anti-theater"),
           checkEmitters: boolF("check-emitters"),
           assay: Flag.String("assay").pipe(Flag.atLeast(0)),
+          assaySamples: optS("assay-samples"),
+          minMutantPct: optS("min-mutant-pct"),
         },
         runCheckCmd
       ),

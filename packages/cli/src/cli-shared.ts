@@ -38,9 +38,12 @@ export const MCP_USAGE = `proofseam mcp
 Run the Proofseam MCP JSON-RPC 2.0 diagnostics server over stdio.
 Exposes tools: proofseam_explain, proofseam_analyze, proofseam_gate_boundary.
 Exit 0 on clean EOF, 1 on usage or transport error.`;
-export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--anti-theater] [--check-emitters] [--assay DEF]... [--json] [--tui]
+export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--anti-theater] [--check-emitters] [--assay DEF]...
+  [--assay-samples N] [--min-mutant-pct N] [--json] [--tui]
 Runs formal, witness, realize, and verifier tiers that are enabled for DIR.
 --anti-theater, --check-emitters, and --assay DEF enforce AntiTheaterReceipt and Assay definition-hole gates on the verifier tier.
+--check-emitters covers every library root and each local module it imports.
+Gate flags fail closed when DIR has no lean/lakefile.toml or when a numeric option has no active gate.
 --tui opens the interactive terminal UI only when stdout is a TTY and --json is absent.
 Exit 0 when every enabled tier passes, 1 on usage or config error, 2 on a failed tier.`;
 export const WATCH_USAGE = `proofseam watch [--cwd DIR] [--config PATH] [--cache-dir DIR] [--json]
@@ -55,6 +58,7 @@ MODULE is a dotted Lean module name inside --project (default lean).
 zero-cache kernel-elaborated transitive closure for every public theorem (or --theorem NAME).
 --assay DEF and --check-emitters run Assay on executable Lean defs and synthesize
 a genuine AntiTheaterReceipt validated fail-closed via acceptAntiTheaterReceipt.
+--check-emitters covers MODULE only; use proofseam check to cover imported modules.
 --anti-theater enforces the 8-check AntiTheaterReceipt gate over real verifier and vacuity/Assay evidence.
 Exit 0 on a kernel-checked accepted receipt, 1 on usage error, 2 on rejection or refusal.`;
 export const GATE_USAGE = `proofseam gate anti-theater|transcript|quorum|boundary [INPUT] [--input PATH] [--json]

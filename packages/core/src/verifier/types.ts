@@ -92,6 +92,7 @@ export const KernelReplayProvenance = Schema.Struct({
   memGuard: KernelReplayMemGuard,
   receiptDigest: C.Sha256Digest,
   replayDigest: C.Sha256Digest,
+  evidenceDigest: C.Sha256Digest,
   hmacSha256: Schema.optionalKey(C.HmacSha256Tag),
 });
 export type KernelReplayProvenance = typeof KernelReplayProvenance.Type;
@@ -103,6 +104,8 @@ export interface ElaboratedDefInfo {
   readonly isPublic: boolean;
   readonly isAuxiliary: boolean;
   readonly isProp: boolean;
+  readonly isType: boolean;
+  readonly isDerived: boolean;
   readonly calls: ReadonlyArray<string>;
 }
 
