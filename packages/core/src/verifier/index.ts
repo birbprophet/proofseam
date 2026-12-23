@@ -10,6 +10,7 @@ import * as FS from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as CPS from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Str from "effect/String";
@@ -44,6 +45,7 @@ import {
   mkSbEnv,
   pickEnv,
   resolveBins,
+  resolveExecutableIdentity,
   resolveSb,
   wrapErr,
 } from "./sandbox.ts";
@@ -55,7 +57,6 @@ import {
   type EnvMap,
   errStr,
   type Fs,
-  isExec,
   KERNEL_PIN,
   LEAN_THREADS,
   leanJ,
@@ -157,7 +158,12 @@ export {
   inspectStatements,
 } from "./lean-audit.ts";
 export { LEAN_FORBIDDEN_WORDS, LEAN_INPUT_POLICY } from "./lean-driver.ts";
-export { buildSandboxInvocation, makeLeanDriverCache } from "./sandbox.ts";
+export {
+  buildSandboxInvocation,
+  makeLeanDriverCache,
+  resolveExecutableIdentity,
+} from "./sandbox.ts";
+export type { ExecutableIdentity } from "./sandbox.ts";
 export {
   DEFAULT_MEMORY_MAX_MIB,
   deriveKernelPin,
@@ -452,11 +458,13 @@ export const makeIndependentKernelVerifierLayer =
               leanBin: stage.leanBin,
               run: stage.run,
               runRaw: (driverDir, command, args, env, timeoutMs) => {
-                if (!isExec(command))
+                const ident = resolveExecutableIdentity({ command });
+                if (Result.isFailure(ident))
                   return Effect.succeed<QuorumProcResult>({
                     _tag: "spawn-error",
-                    detail: "missing binary",
+                    detail: ident.failure.message,
                   });
+                const resolvedCommand = ident.success.path;
                 const inv = stage.sandbox[0]
                   ? buildSandboxInvocation({
                       platform: stage.sandbox[2],
@@ -467,10 +475,10 @@ export const makeIndependentKernelVerifierLayer =
                       driverDir,
                       elanHome: stage.elanHome,
                       env,
-                      command,
+                      command: resolvedCommand,
                       args,
                     })
-                  : { command, args, env };
+                  : { command: resolvedCommand, args, env };
                 return execRaw({
                   s: spawner,
                   c0: inv.command,

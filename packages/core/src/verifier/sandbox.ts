@@ -1,6 +1,14 @@
+import { createHash } from "node:crypto";
 import {
+  accessSync,
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
+  lstatSync,
   mkdtempSync,
+  openSync,
+  readSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -15,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
 import { ChildProcess } from "effect/process";
 import * as Rec from "effect/Record";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -41,7 +50,6 @@ import {
   errStr,
   fail,
   type Fs,
-  inPath,
   isExec,
   KERNEL_PIN,
   LEAN_THREADS,
@@ -60,7 +68,9 @@ import {
   sp,
   type Spawner,
   TOOLCHAIN,
+  toErr,
   under,
+  type VerifierError,
 } from "./types.ts";
 
 export interface InternalDriverCache {
@@ -284,6 +294,108 @@ export const execP = (input: Parameters<typeof execRaw>[0]) =>
       : Effect.fail(Str.trim(`${out}\n${err}`) || status._tag)
   );
 
+export interface ExecutableIdentity {
+  readonly path: string;
+  readonly sha256: C.Sha256Digest;
+}
+
+const HASH_CHUNK_BYTES = 65_536;
+
+const hashRegularExecFd = (fd: number): C.Sha256Digest => {
+  const hash = createHash("sha256");
+  const buf = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+  let pos = 0;
+  for (;;) {
+    const n = readSync(fd, buf, 0, buf.length, pos);
+    if (n === 0) break;
+    hash.update(buf.subarray(0, n));
+    pos += n;
+  }
+  return `sha256:${hash.digest("hex")}`;
+};
+
+const verifyExecCandidate = (
+  candidate: string
+): Result.Result<ExecutableIdentity, VerifierError> => {
+  const opened = Result.try({
+    try: () => {
+      const checked = safe({ v: candidate, req: true });
+      if (!P.isAbsolute(checked))
+        fail({ msg: `Executable path must be absolute: ${checked}` });
+      const real = safe({ v: realpathSync(checked), req: true });
+      if (!P.isAbsolute(real))
+        fail({ msg: `Resolved executable path must be absolute: ${real}` });
+      const flags =
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+      return [real, openSync(real, flags)] as const;
+    },
+    catch: toErr(""),
+  });
+  if (Result.isFailure(opened)) return Result.fail(opened.failure);
+  const [real, fd] = opened.success;
+  const verified = Result.try({
+    try: () => {
+      const st = fstatSync(fd);
+      const lst = lstatSync(real);
+      if (
+        !st.isFile() ||
+        !lst.isFile() ||
+        st.dev !== lst.dev ||
+        st.ino !== lst.ino
+      )
+        fail({ msg: `Executable is not a regular file: ${real}` });
+      if (process.platform !== "win32" && (st.mode & 0o111) === 0)
+        fail({ msg: `Executable lacks execute bit: ${real}` });
+      accessSync(real, constants.X_OK);
+      return Object.freeze({ path: real, sha256: hashRegularExecFd(fd) });
+    },
+    catch: toErr(""),
+  });
+  Result.try(() => closeSync(fd));
+  return verified;
+};
+
+export const resolveExecutableIdentity = (i: {
+  readonly command: string;
+  readonly searchPath?: string | undefined;
+}): Result.Result<ExecutableIdentity, VerifierError> => {
+  const raw = i.command;
+  if (raw === "" || raw === "." || raw === ".." || /[\0\r\n]/.test(raw))
+    return Result.fail(
+      mkErr({ m: "", msg: "Invalid executable command", code: "invalid-input" })
+    );
+  if (P.isAbsolute(raw)) return verifyExecCandidate(raw);
+  if (Str.includes("/")(raw) || Str.includes("\\")(raw))
+    return Result.fail(
+      mkErr({
+        m: "",
+        msg: `Executable path must be absolute: ${raw}`,
+        code: "invalid-input",
+      })
+    );
+  const spVal = i.searchPath;
+  if (spVal === undefined || spVal === "")
+    return Result.fail(
+      mkErr({
+        m: "",
+        msg: `Missing searchPath for executable: ${raw}`,
+        code: "process-failed",
+      })
+    );
+  for (const dir of Str.split(P.delimiter)(spVal)) {
+    if (dir === "" || !P.isAbsolute(dir) || /[\0\r\n]/.test(dir)) continue;
+    const hit = verifyExecCandidate(P.join(dir, raw));
+    if (Result.isSuccess(hit)) return hit;
+  }
+  return Result.fail(
+    mkErr({
+      m: "",
+      msg: `Executable unavailable: ${raw}`,
+      code: "process-failed",
+    })
+  );
+};
+
 export const resolveSb = ({
   s,
   c,
@@ -313,14 +425,24 @@ export const resolveSb = ({
       return yield* orA(`OS sandbox unsupported on platform ${p}`);
     const nm = SB_TAG[p];
     const search = `/usr/bin${P.delimiter}/bin${ep ? `${P.delimiter}${ep}` : ""}`;
-    const raw = cmd ?? inPath({ n: nm, ep: search });
-    if (raw === undefined || !isExec(raw))
+    const ident = resolveExecutableIdentity({
+      command: cmd ?? nm,
+      ...(cmd === undefined ? { searchPath: search } : {}),
+    });
+    if (Result.isFailure(ident))
       return yield* orA(`OS sandbox binary unavailable: ${cmd ?? nm}`);
-    const ok = isExec("/usr/bin/true") ? "/usr/bin/true" : "/bin/true";
+    const raw = ident.success.path;
+    const okPrimary = resolveExecutableIdentity({ command: "/usr/bin/true" });
+    const okIdent = Result.isSuccess(okPrimary)
+      ? okPrimary
+      : resolveExecutableIdentity({ command: "/bin/true" });
+    if (Result.isFailure(okIdent))
+      return yield* orA("OS sandbox preflight binary unavailable: true");
+    const ok = okIdent.success.path;
     const pA =
       p === "linux"
         ? [...BW_HEAD, "--clearenv", "--", ok]
-        : ["-p", MAC_PRE, "--", "/usr/bin/true"];
+        : ["-p", MAC_PRE, "--", ok];
     const pr = yield* execP({ s, c0: raw, a0: pA, o: { env: MIN_ENV } }).pipe(
       Effect.timeout(Duration.seconds(5)),
       Effect.mapError(errStr),
@@ -346,10 +468,14 @@ export const resolveBins = ({
   const dirs = lc ? [P.dirname(lc)] : [tc, P.join(eh, "bin")];
   const pick = (b: string) => {
     const f = `${b}${ext}`;
-    for (const d of dirs) if (existsSync(P.join(d, f))) return P.join(d, f);
-    return lc
-      ? fail({ msg: `Missing ${b} in ${dirs[0]}` })
-      : (inPath({ n: f, ep }) ?? b);
+    for (const d of dirs) {
+      const hit = resolveExecutableIdentity({ command: P.join(d, f) });
+      if (Result.isSuccess(hit)) return hit.success.path;
+    }
+    if (lc) fail({ msg: `Missing ${b} in ${dirs[0]}` });
+    const hit = resolveExecutableIdentity({ command: f, searchPath: ep });
+    if (Result.isFailure(hit)) fail({ msg: `Missing executable ${b}` });
+    return hit.success.path;
   };
   return [pick("lean"), pick("leanchecker")];
 };

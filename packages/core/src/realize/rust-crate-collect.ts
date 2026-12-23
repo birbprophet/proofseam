@@ -36,7 +36,11 @@ import {
   type CrateDiagnosticCode as Code,
   schemaErrorDiagnostic,
 } from "./rust-diagnostics.ts";
-import { guardOps, resolveInsideWorkspace as inWs } from "./rust-guard.ts";
+import {
+  guardOps,
+  inspectRustCrateScope,
+  resolveInsideWorkspace as inWs,
+} from "./rust-guard.ts";
 import { analyzeRustAst } from "./rust-syntax.ts";
 
 const { isFailure: bad, succeed: ok } = Res;
@@ -161,13 +165,12 @@ const valSrc = (
   if (NON_ASCII.test(src) || !an) return "Bad Rust";
   const s = dev ? an.strippedMask : an.mask;
   if (s === undefined) return "cfg(test)";
-  const ld = /^\s*(?:#!\[[^\]]*\]\s*)*/u.exec(s)?.[0] ?? "";
   const sb =
     al0 && isRoot ? S.replace(/\bextern\s+crate\s+alloc\s*;/gu, " ")(s) : s;
+  const scope = isRoot ? inspectRustCrateScope(src) : undefined;
+  if (scope !== undefined && !scope.parseOk) return "Bad Rust";
   const needRoot =
-    !isRoot ||
-    (/#!\[\s*no_std\s*\]/u.test(ld) &&
-      /#!\[\s*forbid\s*\(\s*unsafe_code\s*\)\s*\]/u.test(ld));
+    scope === undefined || (scope.hasNoStd && scope.hasForbidUnsafeCode);
   if (!needRoot || BB.test(sb)) return "Forbidden Rust";
   const al = /\b(?:unsafe_code|warnings)\b|clippy\s*::\s*all\b/u;
   const attr = guardOps.firstBadRustAttr(

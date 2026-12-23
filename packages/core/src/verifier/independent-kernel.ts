@@ -1,4 +1,4 @@
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import * as P from "node:path";
 
 import * as Arr from "effect/Array";
@@ -17,6 +17,7 @@ import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
 import * as Q from "./nanoda-quorum.ts";
+import { resolveExecutableIdentity } from "./sandbox.ts";
 
 const STD_AX = new Set<string>(C.STANDARD_KERNEL_AXIOMS);
 const PERMITTED = new Set<string>(
@@ -25,14 +26,6 @@ const PERMITTED = new Set<string>(
 const isNN = (n: number) => Number.isSafeInteger(n) && n >= 0;
 const isPos = (n: number) => Number.isSafeInteger(n) && n > 0;
 const isWF = S.is(C.WellFormedString);
-const isExec = (p: string) => {
-  const st = statSync(p, { throwIfNoEntry: false });
-  return (
-    st !== undefined &&
-    st.isFile() &&
-    Result.isSuccess(Result.try(() => accessSync(p, constants.X_OK)))
-  );
-};
 type Report = typeof Q.NanodaReport.Type;
 
 export type IndependentKernelBinaryKind =
@@ -478,14 +471,18 @@ export const createIndependentKernelVerifierLayer =
                         P.join(qRaw, "compare.ndjson"),
                         cmp.payload
                       );
-                    const expBin =
+                    const rawExpBin =
                       cfg.leanExportCommand ??
                       P.join(P.dirname(stage.leanBin), "leanexport");
-                    if (!P.isAbsolute(expBin) || !isExec(expBin))
+                    const expIdent = resolveExecutableIdentity({
+                      command: rawExpBin,
+                    });
+                    if (Result.isFailure(expIdent))
                       return yield* fail(
                         "process-failed",
-                        `Missing lean4export: ${expBin}`
+                        `Missing lean4export: ${rawExpBin}`
                       );
+                    const expBin = expIdent.success.path;
                     const decls =
                       cfg.exportDeclarations ??
                       Arr.map(stage.report.receipt.claims, (c) => c.name);
