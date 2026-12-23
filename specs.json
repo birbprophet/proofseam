@@ -2250,7 +2250,8 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/test/verifier/olean-extension-2-mbt.test.ts",
-        "packages/core/test/verifier/olean-extension-3-mbt.test.ts"
+        "packages/core/test/verifier/olean-extension-3-mbt.test.ts",
+        "packages/core/test/verifier/olean-extension-4-mbt.test.ts"
       ],
       "breaks": [
         {
@@ -2299,7 +2300,8 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/test/verifier/olean-extension-mbt.test.ts",
-        "packages/core/test/verifier/olean-extension-3-mbt.test.ts"
+        "packages/core/test/verifier/olean-extension-3-mbt.test.ts",
+        "packages/core/test/verifier/olean-extension-4-mbt.test.ts"
       ],
       "breaks": [
         {
@@ -2343,7 +2345,8 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/test/verifier/olean-extension-mbt.test.ts",
-        "packages/core/test/verifier/olean-extension-2-mbt.test.ts"
+        "packages/core/test/verifier/olean-extension-2-mbt.test.ts",
+        "packages/core/test/verifier/olean-extension-4-mbt.test.ts"
       ],
       "breaks": [
         {
@@ -4039,7 +4042,8 @@
     "packages/core/test/verifier/choice-spec.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
-        "packages/core/test/verifier/driver-batch.ts"
+        "packages/core/test/verifier/driver-batch.ts",
+        "packages/core/test/verifier/choice-spec-2.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -4089,7 +4093,9 @@
     "packages/core/test/verifier/olean-extension-4-mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
-        "packages/core/test/verifier/olean-extension-mbt.test.ts"
+        "packages/core/test/verifier/olean-extension-mbt.test.ts",
+        "packages/core/test/verifier/olean-extension-2-mbt.test.ts",
+        "packages/core/test/verifier/olean-extension-3-mbt.test.ts"
       ],
       "breaks": [
         {
