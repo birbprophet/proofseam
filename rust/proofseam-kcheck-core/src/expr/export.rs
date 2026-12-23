@@ -100,6 +100,11 @@ impl ExportStore {
         stack.len() != before
     }
 
+    pub(super) fn commit_session(&mut self) {
+        self.session.clear();
+        self.demanded.clear();
+    }
+
     pub(super) fn end_session(&mut self, base: usize) -> Option<()> {
         while let Some(id) = self.session.pop() {
             if index_of(self.state(id)?)? >= base {

@@ -134,6 +134,14 @@ impl ExprMeta {
 
 static NEXT_EPOCH: AtomicU64 = AtomicU64::new(0);
 
+fn next_epoch(counter: &AtomicU64) -> Option<u64> {
+    counter
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |epoch| {
+            epoch.checked_add(1)
+        })
+        .ok()
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExprMark {
     epoch: u64,
@@ -168,13 +176,13 @@ pub struct ExprArena {
 
 impl Clone for ExprArena {
     fn clone(&self) -> Self {
-        Self {
+        let mut copy = Self {
             subst: self.subst.clone(),
             nodes: self.nodes.clone(),
             meta: self.meta.clone(),
             intern: self.intern.clone(),
-            scoped: self.scoped.clone(),
-            scope: self.scope,
+            scoped: InternTable::new(),
+            scope: None,
             opened: None,
             export: self.export.clone(),
             level_lists: self.level_lists.clone(),
@@ -186,7 +194,12 @@ impl Clone for ExprArena {
             max_nodes: self.max_nodes,
             payload: self.payload,
             fuel: self.fuel,
+        };
+        if self.scope.is_some() {
+            let _ = copy.index_nodes();
+            copy.export.commit_session();
         }
+        copy
     }
 }
 
@@ -264,9 +277,21 @@ impl ExprArena {
         self.str_lits.get(idx).map(String::as_str)
     }
 
+    fn index_nodes(&mut self) -> Option<()> {
+        for (at, &node) in self.nodes.iter().enumerate() {
+            let known = self.nodes.get(..=at)?;
+            let entry = self.intern.entry_hashed(known, &node, hash_expr(node))?;
+            if let Entry::Vacant(slot) = entry {
+                self.intern.occupy(slot, u32::try_from(at).ok()?)?;
+            }
+        }
+        Some(())
+    }
+
     pub fn open_scope(&mut self) -> ExprMark {
+        let epoch = next_epoch(&NEXT_EPOCH);
         let mark = ExprMark {
-            epoch: NEXT_EPOCH.fetch_add(1, Ordering::Relaxed),
+            epoch: epoch.unwrap_or(u64::MAX),
             nodes: self.nodes.len(),
             level_lists: self.level_lists.len(),
             nat_lits: self.nat_lits.len(),
@@ -274,8 +299,10 @@ impl ExprArena {
             payload: self.payload,
             exports: self.export_len(),
         };
-        self.scope = Some(mark.nodes);
-        self.opened = Some(mark);
+        if epoch.is_some() {
+            self.scope = Some(mark.nodes);
+            self.opened = Some(mark);
+        }
         mark
     }
 
@@ -671,7 +698,9 @@ fn hash_str(value: &str) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{BinderInfo, Expr, ExprArena, ExprId};
+    use core::sync::atomic::AtomicU64;
+
+    use super::{BinderInfo, Expr, ExprArena, ExprId, next_epoch};
     use crate::level::{LevelId, NameId};
     use crate::nat::Nat;
 
@@ -790,5 +819,19 @@ mod tests {
         }
         assert_eq!(arena.str_lit("payload".repeat(9)), None);
         Ok(())
+    }
+
+    #[test]
+    fn epochs_never_repeat_at_any_distance_from_exhaustion() {
+        for left in 0..64_u64 {
+            let start = u64::MAX.saturating_sub(left);
+            let counter = AtomicU64::new(start);
+            let issued: alloc::vec::Vec<_> = (0..left.saturating_add(8))
+                .map(|_| next_epoch(&counter))
+                .collect();
+            let expected: alloc::vec::Vec<_> =
+                (start..u64::MAX).map(Some).chain([None; 8]).collect();
+            assert_eq!(issued, expected);
+        }
     }
 }

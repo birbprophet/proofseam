@@ -561,6 +561,62 @@ fn foreign_marks_are_refused_without_touching_the_arena() -> Result<()> {
     Ok(())
 }
 
+fn assert_deduplicated(exprs: &mut ExprArena, label: &str) -> Result<()> {
+    let count = exprs.len();
+    for at in 0..count {
+        let id = ExprId(u32::try_from(at)?);
+        let again = match exprs.get(id).ok_or("node")? {
+            Expr::App { fn_expr, arg_expr } => exprs.app(fn_expr, arg_expr),
+            Expr::BVar(index) => exprs.bvar(index),
+            Expr::Lit(Literal::Nat(nat)) => {
+                let value = exprs.get_nat_lit(nat).cloned().ok_or("nat")?;
+                exprs.nat_lit(value)
+            }
+            other => return Err(format!("unexpected node {other:?}").into()),
+        };
+        assert_eq!(again, Some(id), "{label}");
+    }
+    assert_eq!(exprs.len(), count, "{label}");
+    Ok(())
+}
+
+fn allocate(exprs: &mut ExprArena, from: u64, count: u64) -> Result<()> {
+    for value in from..from.saturating_add(count) {
+        let own = exprs.nat_lit(Nat::from_u64(value)).ok_or("own literal")?;
+        exprs.app(own, own).ok_or("own node")?;
+    }
+    Ok(())
+}
+
+fn assert_usable(exprs: &mut ExprArena, exports: &[ExportId], seed: u64) -> Result<()> {
+    assert_deduplicated(exprs, "after refusal")?;
+    let fresh = exprs
+        .intern_nat(Nat::from_u64(seed.saturating_add(9_000)))
+        .ok_or("fresh literal")?;
+    let added = exprs
+        .push_export(ExportNode::Lit(fresh))
+        .ok_or("export refused after clone")?;
+    let nodes: Vec<_> = (0..).map_while(|id| exprs.get(ExprId(id))).collect();
+    let mark = exprs.open_scope();
+    allocate(exprs, seed.saturating_add(6_000), 40)?;
+    assert_eq!(exprs.push_export(ExportNode::BVar(0)), None);
+    assert_deduplicated(exprs, "own scope")?;
+    exprs.close_scope(mark).ok_or("own scope mark")?;
+    assert_eq!(exprs.close_scope(mark), None);
+    let kept: Vec<_> = (0..).map_while(|id| exprs.get(ExprId(id))).collect();
+    assert_eq!(kept, nodes);
+    assert_deduplicated(exprs, "after own scope")?;
+    allocate(exprs, seed.saturating_add(8_000), 40)?;
+    assert_deduplicated(exprs, "after growth")?;
+    for (&export, value) in exports.iter().zip([seed, seed.saturating_add(1_000)]) {
+        let expected = Payload::Nat(Nat::from_u64(value));
+        assert_eq!(decoded(exprs, export), Some(expected));
+    }
+    let expected = Payload::Nat(Nat::from_u64(seed.saturating_add(9_000)));
+    assert_eq!(decoded(exprs, added), Some(expected));
+    assert_deduplicated(exprs, "after decoding")
+}
+
 #[test]
 fn clones_never_accept_a_mark_from_their_original() -> Result<()> {
     let mut rng = Rng(101);
@@ -569,12 +625,18 @@ fn clones_never_accept_a_mark_from_their_original() -> Result<()> {
         let mut original = ExprArena::new();
         let literal = original.intern_nat(Nat::from_u64(seed)).ok_or("literal")?;
         let node = ExportNode::Lit(literal);
-        original.push_export(node).ok_or("export")?;
+        let export = original.push_export(node).ok_or("export")?;
+        let second = Nat::from_u64(seed.saturating_add(1_000));
+        let second = original.intern_nat(second).ok_or("second literal")?;
+        let second = original.push_export(ExportNode::Lit(second));
+        let exports = [export, second.ok_or("second export")?];
+        allocate(&mut original, seed.saturating_add(3_000), 3)?;
         let mut early = original.clone();
         let mark = original.open_scope();
-        for step in 0..u64::try_from(rng.below(3))? {
-            let value = seed.saturating_add(2_000).saturating_add(step);
-            original.nat_lit(Nat::from_u64(value)).ok_or("shared")?;
+        let shared = u64::try_from(rng.below(20))?;
+        allocate(&mut original, seed.saturating_add(2_000), shared)?;
+        if rng.below(2) == 0 {
+            original.resolve_export(export).ok_or("session decode")?;
         }
         let mut replaced = ExprArena::new();
         let replaced_mark = replaced.open_scope();
@@ -598,6 +660,7 @@ fn clones_never_accept_a_mark_from_their_original() -> Result<()> {
                 let value = Nat::from_u64(seed.saturating_add(4_000).saturating_add(step));
                 let own = clone.nat_lit(value).ok_or("own literal")?;
                 clone.app(own, own).ok_or("own node")?;
+                clone.app(ExprId(0), own).ok_or("shared child")?;
                 clone.intern_levels(&[LevelId(u32::try_from(step)?)]);
                 clone.intern_text(format!("own {step}").into());
             }
@@ -610,6 +673,16 @@ fn clones_never_accept_a_mark_from_their_original() -> Result<()> {
             assert_eq!(payload(clone, node), Some(expected), "round={round}");
         }
         after.close_scope(after_mark).ok_or("own mark")?;
+        for clone in [
+            &mut early,
+            &mut replaced,
+            &mut late,
+            &mut nested,
+            &mut after,
+            &mut closed,
+        ] {
+            assert_usable(clone, &exports, seed)?;
+        }
     }
     Ok(())
 }
