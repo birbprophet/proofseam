@@ -2704,7 +2704,8 @@
       "covers": [
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-audit.ts",
-        "packages/core/test/verifier/olean-reuse-2.mbt.test.ts"
+        "packages/core/test/verifier/olean-reuse-2.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "breaks": [
         {
@@ -2728,7 +2729,8 @@
       "covers": [
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-audit.ts",
-        "packages/core/test/verifier/olean-reuse.mbt.test.ts"
+        "packages/core/test/verifier/olean-reuse.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "breaks": [
         {
@@ -2746,7 +2748,8 @@
     "packages/core/test/verifier/olean-roots.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
-        "packages/core/test/verifier/olean-root-pins.mbt.test.ts"
+        "packages/core/test/verifier/olean-root-pins.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "breaks": [
         {
@@ -2759,7 +2762,8 @@
     "packages/core/test/verifier/olean-root-pins.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
-        "packages/core/test/verifier/olean-roots.mbt.test.ts"
+        "packages/core/test/verifier/olean-roots.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "breaks": [
         {
@@ -2772,7 +2776,8 @@
     "packages/core/test/verifier/olean-hostile.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
-        "packages/core/src/verifier/olean-deps.ts"
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "breaks": [
         {
@@ -2793,7 +2798,10 @@
       ]
     },
     "packages/core/test/verifier/closure-budget.mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/index.ts"],
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/index.ts",
@@ -2805,7 +2813,8 @@
     "packages/core/test/verifier/closure-budget-show.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
-        "packages/core/test/verifier/closure-budget-show-2.mbt.test.ts"
+        "packages/core/test/verifier/closure-budget-show-2.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -2819,7 +2828,8 @@
     "packages/core/test/verifier/closure-budget-show-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
-        "packages/core/test/verifier/closure-budget-show.mbt.test.ts"
+        "packages/core/test/verifier/closure-budget-show.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -4070,7 +4080,10 @@
       ]
     },
     "packages/core/test/verifier/olean-boundary.mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -4086,6 +4099,11 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "for c in cs do unless isPlainName c do die s!\"olean-extension",
           "replace": "for c in cs do unless true do die s!\"olean-extension"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "for (ms, data) in inspected do checkSimpEntries ms data vacEnv",
+          "replace": "let _ := inspected"
         }
       ],
       "timeoutSeconds": 120
@@ -4174,7 +4192,8 @@
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
-        "packages/core/src/verifier/anti-theater-mint.ts"
+        "packages/core/src/verifier/anti-theater-mint.ts",
+        "packages/core/test/verifier/olean-harness.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -4274,6 +4293,51 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if choosing.contains c then 1 else 0",
           "replace": "0"
+        }
+      ]
+    },
+    "packages/core/test/verifier/simp-entry.mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "stored.keys == built.keys &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "stored.perm == built.perm &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "stored.post == built.post &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "stored.rfl == built.rfl &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "stored.backwardRfl == built.backwardRfl &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "stored.levelParams == built.levelParams &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| some a, some b => a == b",
+          "replace": "| some _, some _ => true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "return built.any (sameSimpTheorem (← getEnv) stored)",
+          "replace": "return !built.isEmpty"
         }
       ]
     }

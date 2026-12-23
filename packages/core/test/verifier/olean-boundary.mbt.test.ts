@@ -20,6 +20,7 @@ import {
 
 const REFUSED = {
   inlined: ["definition-choice", /Dep\.run depends on Classical\.choice/],
+  misindexed: ["olean-extension", /simpExtension entry for Dep\.fact differs/],
   misnamed: ["olean-extension", /forbidden name/],
   notation: ["olean-extension", /Lean\.Parser\.parserExtension/],
   tactic: ["olean-extension", /Lean\.Elab\.macroAttribute/],
@@ -33,6 +34,7 @@ const DEPS = [
   "hygienic",
   "inlined",
   "misnamed",
+  "misindexed",
   "notation",
   "tactic",
   "metaprogram",

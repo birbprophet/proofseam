@@ -45,6 +45,12 @@ const SCOPED =
 const FORGERS = {
   hygienic: forger(`${SCOPED}, .str (${SCOPED}) "eq_1"`, "True", "True.intro"),
   forged: forger("`Dep.forged", "False", "True.intro"),
+  misindexed: Str.replace(
+    "  writeModule",
+    `  out := Meta.simpExtension.addEntry out (.thm
+    { keys := #[.const \`\`Nat 0], proof := mkConst \`Dep.fact, origin := .decl \`Dep.fact, rfl := false })
+  writeModule`
+  )(forger("`Dep.fact", "True", "True.intro")),
   misnamed: forger(
     '.num (.str (.str `Dep "a,Main.ok") "_hyg") 1',
     "True",
@@ -90,6 +96,7 @@ const DEPS = {
     Dep: "@[simp] def Dep.twice (n : Nat) : Nat := n + n\ntheorem Dep.fine : Dep.twice 1 = 2 := rfl\n",
   },
   misnamed: {},
+  misindexed: {},
   hygienic: {},
   initializer: {
     Dep: 'initialize throw (IO.userError "initializer executed")\n',
@@ -133,7 +140,12 @@ const lean = (cwd: string, args: ReadonlyArray<string>) =>
 const compile = (root: string, dep: Dep) => {
   const dir = path.join(root, "deps", dep);
   fs.mkdirSync(dir, { recursive: true });
-  if (dep === "forged" || dep === "misnamed" || dep === "hygienic") {
+  if (
+    dep === "forged" ||
+    dep === "misnamed" ||
+    dep === "misindexed" ||
+    dep === "hygienic"
+  ) {
     write(path.join(root, `${dep}.lean`), FORGERS[dep]);
     return lean(root, ["--run", `${dep}.lean`, path.join(dir, "Dep.olean")]);
   }

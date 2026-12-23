@@ -479,6 +479,40 @@ def checkOleanFile (ms : String) (file : System.FilePath) : IO ModuleData := do
     checkEntries ms base base
     return base
 
+def sameSimpTheorem (env : Environment) (stored built : Meta.SimpTheorem) : Bool :=
+  let statement (e : Environment) (p : Expr) : Option (List Name × Expr) := match p with
+    | .const n [] => (e.find? n).map fun ci => (ci.levelParams, ci.type)
+    | _ => none
+  let name := stored.proof.constName?
+  stored.keys == built.keys && stored.perm == built.perm && stored.post == built.post &&
+    stored.rfl == built.rfl && stored.backwardRfl == built.backwardRfl &&
+    stored.levelParams == built.levelParams &&
+    (name == some stored.origin.key) == (built.proof.constName? == some stored.origin.key) &&
+    match statement env stored.proof, statement env built.proof with
+    | some a, some b => a == b
+    | _, _ => false
+
+def rebuildsSimpTheorem (stored : Meta.SimpTheorem) : Meta.MetaM Bool := do
+  let .decl d post inv := stored.origin | return false
+  let built ← Meta.mkSimpTheoremFromConst d post inv stored.priority
+  return built.any (sameSimpTheorem (← getEnv) stored)
+
+unsafe def checkSimpEntriesUnsafe (ms : String) (data : ModuleData) (env : Environment) : IO Unit := do
+  for (ext, vals) in data.entries do
+    unless ext == \`Lean.Meta.simpExtension do continue
+    for v in vals do
+      let e : Meta.SimpEntry := unwrapScoped (unsafeCast v)
+      let .thm t := e | throw <| IO.userError s!"olean-extension {ms}: Lean.Meta.simpExtension"
+      let same ← (((withCurrHeartbeats (rebuildsSimpTheorem t)).run' {} {}).run'
+        { fileName := "", fileMap := default } { env }).toIO'
+      unless same matches .ok true do
+        throw <| IO.userError s!"olean-extension {ms}: Lean.Meta.simpExtension entry for {t.origin.key} differs from the entry Lean builds"
+
+def checkSimpEntries (ms : String) (_data : ModuleData) (_env : Environment) : IO Unit :=
+  throw <| IO.userError s!"olean-extension {ms}: entry inspector unavailable"
+
+attribute [implemented_by checkSimpEntriesUnsafe] checkSimpEntries
+
 def standardAxioms : List Name := [${Arr.join(
   Arr.map(C.STANDARD_KERNEL_AXIOMS, (a) => `\`${a}`),
   ", "
@@ -567,6 +601,10 @@ def main : IO Unit := do
   let env ← importModules (data.imports.map fun i => { i with importAll := true }) {} (loadExts := false)
   let locals := data.constants.foldl (init := ({} : NameMap ConstantInfo)) fun m c => m.insert c.name c
   discard <| checkDefinitions "input" data fun name => locals.find? name <|> env.find? name
+  initSearchPath (← findSysroot) ["."]
+  unsafe enableInitializersExecution
+  let full ← importModules #[{ module := \`input, importAll := true }] {} (loadExts := true)
+  checkSimpEntries "input" data (full.setExporting false)
   IO.println s!"OK:{Lean.versionString}"
 `;
 
@@ -1308,13 +1346,16 @@ def main (args : List String) : IO Unit := do
   | "audit" :: n :: mods =>
     let env := (← importModules (mods.toArray.map fun m => { module := m.toName, importAll := true }) {} (loadExts := false)).setExporting false
     let mut choosing : NameSet := {}
+    let mut inspected : List (String × ModuleData) := []
     for ms in mods do
       let file ← findOLean ms.toName
       let data ← checkOleanFile ms file
+      inspected := (ms, data) :: inspected
       for name in ← checkDefinitions ms data (fun name => env.find? name) do
         choosing := choosing.insert name
     unsafe enableInitializersExecution
     let vacEnv := (← importModules (mods.toArray.map fun m => { module := m.toName, importAll := true }) {} (loadExts := true)).setExporting false
+    for (ms, data) in inspected do checkSimpEntries ms data vacEnv
     let modConsts ← mods.mapM fun ms => match env.getModuleIdx? ms.toName with | some idx => pure (ms, env.header.moduleData[idx.toNat]!.constNames) | none => die s!"missing {ms}"
     for (ms, cs) in modConsts do
       for c in cs do unless isPlainName c do die s!"olean-extension {ms}: forbidden name {c.toString.quote}"
