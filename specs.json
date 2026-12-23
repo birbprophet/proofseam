@@ -1386,7 +1386,18 @@
           "file": "rust/proofseam-kcheck-core/src/check.rs",
           "find": "if guarded && !self.is_prop(dom)? {",
           "replace": "if false && guarded && !self.is_prop(dom)? {"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-rules-2-mutants.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/env.rs",
+        "rust/proofseam-kcheck-core/src/check.rs",
+        "rust/proofseam-kcheck-core/src/defeq.rs",
+        "rust/proofseam-kcheck-core/src/whnf.rs",
+        "packages/core/test/verifier/kcheck-rules-mutants.test.ts"
+      ],
+      "breaks": [
         {
           "file": "rust/proofseam-kcheck-core/src/check.rs",
           "find": "cache.clear();",
@@ -1411,7 +1422,18 @@
           "file": "rust/proofseam-kcheck-core/src/defeq.rs",
           "find": "if !self.is_prop(field)? && !self.is_unit_like(field)? {",
           "replace": "if false && !self.is_prop(field)? && !self.is_unit_like(field)? {"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-rules-3-mutants.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/env.rs",
+        "rust/proofseam-kcheck-core/src/check.rs",
+        "rust/proofseam-kcheck-core/src/defeq.rs",
+        "rust/proofseam-kcheck-core/src/whnf.rs",
+        "packages/core/test/verifier/kcheck-rules-mutants.test.ts"
+      ],
+      "breaks": [
         {
           "file": "rust/proofseam-kcheck-core/src/defeq.rs",
           "find": "Ok(reduced != value && tc.is_def_eq(reduced, other)?)",
@@ -1555,7 +1577,15 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let isFalse ← literalFalse q",
           "replace": "let isFalse := false"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/vacuity-premise-2-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/vacuity-premise-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "while let some next ← Meta.delta? cur do",
@@ -1640,7 +1670,15 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "s == s!\"{Meta.hcongrThmSuffixBasePrefix}{kinds.size}\" && ",
           "replace": ""
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/olean-extension-2-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/olean-extension-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "matchesExtEntry locals indNames e",
@@ -1675,7 +1713,15 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "info.declNames.contains key && info",
           "replace": "info"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/olean-extension-3-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/olean-extension-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "      isLocalDef info.declNameNonRec && info",
