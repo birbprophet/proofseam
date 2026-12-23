@@ -172,7 +172,7 @@ impl<'a> Cursor<'a> {
         let digits = word ^ (ONES * 0x30);
         let marks = (digits.wrapping_add(ONES * 0x76) | digits) & HIGH_BITS;
         if marks == 0 {
-            return self.long_number();
+            return self.long_number(digits);
         }
         let bits = marks.trailing_zeros() & !7;
         if bits == 0 || digits.trailing_zeros() >= 8 && bits != 8 {
@@ -183,9 +183,18 @@ impl<'a> Cursor<'a> {
         usize::try_from(value).ok()
     }
 
-    fn long_number(&mut self) -> Option<usize> {
-        let (value, end) = Parser::short_uint(self.0, 0)?;
-        self.0 = self.0.get(end..)?;
+    #[inline]
+    fn long_number(&mut self, digits: u64) -> Option<usize> {
+        if digits.trailing_zeros() >= 8 {
+            return None;
+        }
+        let mut value = eight_digits(digits);
+        let mut rest = self.0.get(8..)?;
+        while let [b @ b'0'..=b'9', tail @ ..] = rest {
+            value = value.checked_mul(10)?.checked_add(u64::from(b & 0xf))?;
+            rest = tail;
+        }
+        self.0 = rest;
         usize::try_from(value).ok()
     }
 

@@ -386,7 +386,12 @@ impl Core {
                 }
                 let (old, other) = (a, b);
                 let lone = first.is_none() || second.is_none();
-                if first >= second {
+                let turns = if heavy.0 != heavy.1 && !lone {
+                    (heavy.1, heavy.0)
+                } else {
+                    (first >= second, second >= first)
+                };
+                if turns.0 {
                     if heavy.0
                         && let Some(value) = self.native_try(a, left.kind)?
                     {
@@ -399,7 +404,7 @@ impl Core {
                     };
                     heavy.0 = false;
                 }
-                if second >= first {
+                if turns.1 {
                     if heavy.1
                         && let Some(value) = self.native_try(other, right.kind)?
                     {
