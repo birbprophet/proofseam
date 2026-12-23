@@ -6,13 +6,17 @@ import { assert, it } from "@effect/vitest";
 import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Str from "effect/String";
 
 import {
   ALL_SHARDS,
+  FORMAL_SHARD_COUNT,
+  FORMAL_SHARD_SPECS,
   buildSelectOutput,
   isUnsafePath,
   loadSpecsTriggers,
   parseSpecsTriggers,
+  selectPlan,
   selectShards,
 } from "../../../../.github/scripts/select-shards.ts";
 
@@ -137,12 +141,122 @@ const EXACT_ROUTES = [
   ["packages/core/test/verifier/driver-cache-mbt.test.ts", ["core-mbt"]],
 ] as const;
 
+const SCOPED_FORMAL_FILES = [
+  "apps/web/deploy/preflight.ts",
+  "packages/core/test/verifier/kcheck-gate-mbt.test.ts",
+  "packages/core/src/realize/index.ts",
+  "packages/core/src/witness/repro.ts",
+  "packages/core/test/witness/transcript-binding-mbt.test.ts",
+  "packages/core/src/verifier/sandbox.ts",
+  "rust/proofseam-kcheck-core/src/expr.rs",
+  "packages/core/test/realize/sdf-equiv.test.ts",
+  "docs/overview.md",
+] as const;
+
+const FULL_FORMAL_ONLY_FILES = [
+  "formal/seam-run.spock",
+  "formal/notes.json",
+  "docs/custom.spock",
+  "docs/custom.spec.json",
+] as const;
+
+const FULL_FORMAL_FALLBACK_FILES = [
+  "specs.json",
+  ".github/workflows/ready.yml",
+  "package.json",
+  "apps/web/package.json",
+  "apps/web/vite.config.ts",
+  "toolchain.manifest.json",
+  "bun.lock",
+  "lean/lakefile.toml",
+  "rust/Cargo.toml",
+  "tsconfig.json",
+  "docs/guide*.md",
+  "scripts/unknown.ts",
+  ".semguard/rules/layer-isolation.dl",
+  "packages/core/src/contract/trajectory.ts",
+] as const;
+
+const FULL_FORMAL_FILES = [
+  ...FULL_FORMAL_ONLY_FILES,
+  ...FULL_FORMAL_FALLBACK_FILES,
+] as const;
+
+const SAFE_EXTRA_FILES = [
+  "lean/proofseam.lean",
+  "rust/other/helper.rs",
+  "packages/cli/src/cli.ts",
+  "apps/web/src/client.ts",
+  "docs/overview.md",
+] as const;
+
+const PLAN_FAIL_PATHS: ReadonlyArray<unknown> = [
+  ...UNSAFE_PATHS,
+  ...BAD_GLOB_PATHS,
+];
+
 const unionShards = (
   a: ReadonlyArray<string>,
   b: ReadonlyArray<string>
 ): ReadonlyArray<string> => {
   const s = new Set([...a, ...b]);
   return Arr.filter(ALL_SHARDS, (id) => s.has(id));
+};
+
+const assertSingleFormalShard = (
+  out: ReturnType<typeof buildSelectOutput>,
+  label: string
+): void => {
+  const entries = Arr.filter(out.matrix, (entry) => entry.formal);
+  assert.strictEqual(entries.length, 1, label);
+  const entry = entries[0];
+  assert.isDefined(entry, label);
+  assert.strictEqual(entry.id, "formal", label);
+  assert.strictEqual(entry.formal_shard, undefined, label);
+  assert.isFalse("formal_shard" in entry, label);
+};
+
+const assertFullFormalShards = (
+  out: ReturnType<typeof buildSelectOutput>,
+  label: string
+): void => {
+  const entries = Arr.filter(out.matrix, (entry) => entry.formal);
+  assert.strictEqual(entries.length, FORMAL_SHARD_COUNT, label);
+  assert.deepStrictEqual(
+    Arr.map(entries, (entry) => entry.formal_shard),
+    [...FORMAL_SHARD_SPECS],
+    label
+  );
+  assert.deepStrictEqual(
+    Arr.map(entries, (entry) => entry.id),
+    Array.from(
+      { length: FORMAL_SHARD_COUNT },
+      (_, index) => `formal-${index + 1}`
+    ),
+    label
+  );
+  const indices: Array<number> = [];
+  for (let position = 0; position < FORMAL_SHARD_COUNT; position += 1) {
+    const entry = entries[position];
+    assert.isDefined(entry, label);
+    assert.strictEqual(entry.formal, true, label);
+    assert.strictEqual(entry.lean, false, label);
+    assert.strictEqual(entry.core_mbt, false, label);
+    const spec = entry.formal_shard ?? "";
+    const match = /^([1-9]\d*)\/([1-9]\d*)$/u.exec(spec);
+    assert.isNotNull(match, `${label}:${spec}`);
+    const shardIndex = Number(match[1]);
+    const total = Number(match[2]);
+    assert.strictEqual(total, FORMAL_SHARD_COUNT, label);
+    assert.strictEqual(shardIndex, position + 1, label);
+    indices.push(shardIndex);
+  }
+  assert.strictEqual(new Set(indices).size, FORMAL_SHARD_COUNT, label);
+  assert.deepStrictEqual(
+    indices,
+    Array.from({ length: FORMAL_SHARD_COUNT }, (_, index) => index + 1),
+    label
+  );
 };
 
 it.effect(
@@ -278,6 +392,11 @@ it.effect(
       for (const trig of triggers) {
         const res = selectShards({ files: [trig], triggers });
         assert.include(res, "formal", trig);
+        const plan = selectPlan({ files: [trig], triggers });
+        assert.deepStrictEqual([...plan.ids], res, trig);
+        const out = buildSelectOutput(plan);
+        if (plan.fullFormal) assertFullFormalShards(out, trig);
+        else assertSingleFormalShard(out, trig);
       }
 
       const rawJsonVerdict = yield* exhaustive({
@@ -330,6 +449,15 @@ it.effect(
       assert.include(wf, "node .github/scripts/select-shards.ts");
       assert.include(wf, "contents: read");
       assert.notInclude(wf, "statuses: write");
+      assert.include(wf, "matrix.shard.formal_shard");
+      assert.include(
+        wf,
+        'vp exec formal --shard "${{ matrix.shard.formal_shard }}"'
+      );
+      assert.strictEqual(
+        Str.split("mold-${{ env.MOLD_VERSION }}")(wf).length - 1,
+        6
+      );
     })
 );
 
@@ -386,6 +514,180 @@ it.effect(
             assert.include(out.payload, `has_shards=${String(out.has_shards)}`);
             assert.include(out.payload, `packages=${String(out.packages)}`);
             assert.include(out.payload, `rust=${String(out.rust)}`);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
+);
+
+it.effect(
+  "emits one scoped formal shard and complete contiguous full formal shards",
+  () =>
+    Effect.gen(function* () {
+      const scopedVerdict = yield* exhaustive({
+        axes: {
+          file: SCOPED_FORMAL_FILES,
+        },
+        prop: ({ file }) =>
+          Effect.sync(() => {
+            const triggers = new Set([file]);
+            const plan = selectPlan({ files: [file], triggers });
+            assert.include(plan.ids, "formal", file);
+            assert.isFalse(plan.fullFormal, file);
+            assert.deepStrictEqual(
+              [...plan.ids],
+              selectShards({ files: [file], triggers }),
+              file
+            );
+            assertSingleFormalShard(buildSelectOutput(plan), file);
+          }),
+      });
+      assert.strictEqual(scopedVerdict._tag, "Passed");
+
+      const unionPlan = selectPlan({
+        files: [
+          "apps/web/deploy/preflight.ts",
+          "lean/proofseam.lean",
+          "rust/other/helper.rs",
+          "packages/cli/src/cli.ts",
+        ],
+        triggers: new Set(["apps/web/deploy/preflight.ts"]),
+      });
+      assert.deepStrictEqual([...unionPlan.ids], [...ALL_SHARDS]);
+      assert.isFalse(unionPlan.fullFormal);
+      assertSingleFormalShard(buildSelectOutput(unionPlan), "union");
+
+      const fullOnlyVerdict = yield* exhaustive({
+        axes: {
+          file: FULL_FORMAL_ONLY_FILES,
+          trigger: [false, true] as const,
+        },
+        prop: ({ file, trigger }) =>
+          Effect.sync(() => {
+            const tr = trigger ? new Set([file]) : EMPTY_TRIGGERS;
+            const plan = selectPlan({ files: [file], triggers: tr });
+            assert.deepStrictEqual([...plan.ids], ["formal"], file);
+            assert.isTrue(plan.fullFormal, file);
+            assertFullFormalShards(buildSelectOutput(plan), file);
+          }),
+      });
+      assert.strictEqual(fullOnlyVerdict._tag, "Passed");
+
+      const fallbackVerdict = yield* exhaustive({
+        axes: {
+          file: FULL_FORMAL_FALLBACK_FILES,
+          trigger: [false, true] as const,
+        },
+        prop: ({ file, trigger }) =>
+          Effect.sync(() => {
+            const tr = trigger ? new Set([file]) : EMPTY_TRIGGERS;
+            const plan = selectPlan({ files: [file], triggers: tr });
+            assert.deepStrictEqual([...plan.ids], [...ALL_SHARDS], file);
+            assert.isTrue(plan.fullFormal, file);
+            assertFullFormalShards(buildSelectOutput(plan), file);
+          }),
+      });
+      assert.strictEqual(fallbackVerdict._tag, "Passed");
+
+      const failVerdict = yield* exhaustive({
+        axes: {
+          bad: PLAN_FAIL_PATHS,
+        },
+        prop: ({ bad }) =>
+          Effect.sync(() => {
+            const plan = selectPlan({
+              files: [bad],
+              triggers: EMPTY_TRIGGERS,
+            });
+            assert.deepStrictEqual([...plan.ids], [...ALL_SHARDS], String(bad));
+            assert.isTrue(plan.fullFormal, String(bad));
+            assertFullFormalShards(buildSelectOutput(plan), String(bad));
+          }),
+      });
+      assert.strictEqual(failVerdict._tag, "Passed");
+
+      const emptyPlan = selectPlan({ files: [], triggers: EMPTY_TRIGGERS });
+      assert.deepStrictEqual([...emptyPlan.ids], [...ALL_SHARDS]);
+      assert.isTrue(emptyPlan.fullFormal);
+      assertFullFormalShards(buildSelectOutput(emptyPlan), "empty");
+
+      const mixedPlan = selectPlan({
+        files: [
+          "formal/notes.json",
+          "packages/cli/src/cli.ts",
+          "docs/overview.md",
+        ],
+        triggers: EMPTY_TRIGGERS,
+      });
+      assert.deepStrictEqual(
+        [...mixedPlan.ids],
+        ["formal", "packages", "core-mbt"]
+      );
+      assert.isTrue(mixedPlan.fullFormal);
+      const mixedOut = buildSelectOutput(mixedPlan);
+      assertFullFormalShards(mixedOut, "mixed");
+      assert.strictEqual(
+        mixedOut.matrix.length,
+        FORMAL_SHARD_COUNT + 1,
+        "mixed"
+      );
+      assert.isTrue(mixedOut.packages, "mixed");
+    })
+);
+
+it.effect(
+  "partitions adaptive formal shards for every generated full and scoped trigger mix",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x198_f0a4,
+        runs: 128,
+        gen: (t) => {
+          const full = t.int(0, 1) === 1;
+          return {
+            full,
+            triggerFile: full
+              ? (t.pick(FULL_FORMAL_FILES) ?? "specs.json")
+              : (t.pick(SCOPED_FORMAL_FILES) ?? "docs/overview.md"),
+            extras: Arr.makeBy(
+              t.int(0, 3),
+              () => t.pick(SAFE_EXTRA_FILES) ?? "docs/overview.md"
+            ),
+          };
+        },
+        prop: ({ full, triggerFile, extras }) =>
+          Effect.sync(() => {
+            const files = [triggerFile, ...extras];
+            const triggers = full ? EMPTY_TRIGGERS : new Set([triggerFile]);
+            const plan = selectPlan({ files, triggers });
+            const ids = selectShards({ files, triggers });
+            assert.deepStrictEqual([...plan.ids], ids, triggerFile);
+            assert.strictEqual(plan.fullFormal, full, triggerFile);
+            const out = buildSelectOutput(plan);
+            assert.strictEqual(
+              out.has_shards,
+              out.matrix.length > 0,
+              triggerFile
+            );
+            assert.strictEqual(
+              out.packages,
+              Arr.contains(ids, "packages"),
+              triggerFile
+            );
+            assert.strictEqual(
+              out.rust,
+              Arr.contains(ids, "rust"),
+              triggerFile
+            );
+            if (full) assertFullFormalShards(out, triggerFile);
+            else assertSingleFormalShard(out, triggerFile);
+            assert.strictEqual(
+              Arr.filter(out.matrix, (entry) => entry.id === "core").length,
+              Arr.contains(ids, "lean") || Arr.contains(ids, "core-mbt")
+                ? 1
+                : 0,
+              triggerFile
+            );
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

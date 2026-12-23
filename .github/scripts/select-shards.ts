@@ -32,6 +32,15 @@ const FAIL_BASENAME =
 
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
+export const FORMAL_SHARD_COUNT = 3;
+
+export const FORMAL_SHARD_SPECS: ReadonlyArray<string> = Object.freeze(
+  Array.from(
+    { length: FORMAL_SHARD_COUNT },
+    (_, index) => `${index + 1}/${FORMAL_SHARD_COUNT}`
+  )
+);
+
 type JsonValue =
   | null
   | boolean
@@ -280,13 +289,12 @@ const under = (f: string, prefix: string): boolean =>
 const below = (f: string, prefix: string): boolean =>
   f.startsWith(`${prefix}/`);
 
-export const selectShards = (input: {
-  readonly files: ReadonlyArray<unknown>;
-  readonly triggers: ReadonlySet<string>;
-}): Array<string> => {
-  const { files, triggers } = input;
-  if (!Array.isArray(files) || files.length === 0) return [...ALL_SHARDS];
+const routeFiles = (
+  files: ReadonlyArray<unknown>,
+  triggers: ReadonlySet<string>
+): { readonly ids: ReadonlyArray<string>; readonly fullFormal: boolean } => {
   const selected = new Set<string>();
+  let fullFormal = false;
   const add = (...ids: ReadonlyArray<string>): void => {
     for (const id of ids) selected.add(id);
   };
@@ -301,14 +309,17 @@ export const selectShards = (input: {
       under(f, ".semguard") ||
       under(f, "packages/core/src/contract")
     )
-      return [...ALL_SHARDS];
+      return { ids: [...ALL_SHARDS], fullFormal: true };
     const lower = f.toLowerCase();
     if (
       triggers.has(f) ||
       lower.endsWith(".spock") ||
       lower.endsWith(".spec.json")
-    )
+    ) {
       add("formal");
+      if (lower.endsWith(".spock") || lower.endsWith(".spec.json"))
+        fullFormal = true;
+    }
     if (
       f === "packages/core/scripts/lean-check.ts" ||
       f === "packages/core/test/realize/sdf-equiv.test.ts"
@@ -342,8 +353,10 @@ export const selectShards = (input: {
     else if (below(f, "packages/core/src/verifier"))
       add("core-mbt", "packages");
     else if (below(f, "packages/core/test/verifier")) add("core-mbt");
-    else if (under(f, "formal")) add("formal");
-    else if (under(f, "lean")) add("lean", "packages", "core-mbt");
+    else if (under(f, "formal")) {
+      add("formal");
+      fullFormal = true;
+    } else if (under(f, "lean")) add("lean", "packages", "core-mbt");
     else if (under(f, "rust") || f === "deny.toml") {
       add("rust");
       if (under(f, "rust/proofseam-kcheck/tests")) {
@@ -357,14 +370,42 @@ export const selectShards = (input: {
         else if (under(f, "rust/proofseam-core/src")) add("core-mbt");
       }
       if (under(f, "rust/proofseam-core")) add("packages", "lean");
-    } else return [...ALL_SHARDS];
+    } else return { ids: [...ALL_SHARDS], fullFormal: true };
   }
-  return ALL_SHARDS.filter((id) => selected.has(id));
+  return {
+    ids: ALL_SHARDS.filter((id) => selected.has(id)),
+    fullFormal,
+  };
+};
+
+export const selectShards = (input: {
+  readonly files: ReadonlyArray<unknown>;
+  readonly triggers: ReadonlySet<string>;
+}): Array<string> => {
+  const { files, triggers } = input;
+  if (!Array.isArray(files) || files.length === 0) return [...ALL_SHARDS];
+  return [...routeFiles(files, triggers).ids];
+};
+
+export interface SelectPlan {
+  readonly ids: ReadonlyArray<string>;
+  readonly fullFormal: boolean;
+}
+
+export const selectPlan = (input: {
+  readonly files: ReadonlyArray<unknown>;
+  readonly triggers: ReadonlySet<string>;
+}): SelectPlan => {
+  const { files, triggers } = input;
+  if (!Array.isArray(files) || files.length === 0)
+    return { ids: [...ALL_SHARDS], fullFormal: true };
+  return routeFiles(files, triggers);
 };
 
 export interface SelectMatrixEntry {
-  readonly id: "formal" | "core";
+  readonly id: "formal" | `formal-${number}` | "core";
   readonly formal: boolean;
+  readonly formal_shard?: string;
   readonly lean: boolean;
   readonly core_mbt: boolean;
 }
@@ -377,11 +418,38 @@ export interface SelectOutput {
   readonly payload: string;
 }
 
-export const buildSelectOutput = (ids: ReadonlyArray<string>): SelectOutput => {
+export const buildSelectOutput = (
+  input: ReadonlyArray<string> | SelectPlan
+): SelectOutput => {
+  const ids = "ids" in input ? input.ids : input;
+  const fullFormal = "ids" in input ? input.fullFormal : false;
   const selected = new Set(ids);
+  if (fullFormal && !selected.has("formal"))
+    throw new Error("full formal run must include formal shard");
   const matrix: Array<SelectMatrixEntry> = [];
-  if (selected.has("formal"))
-    matrix.push({ id: "formal", formal: true, lean: false, core_mbt: false });
+  if (selected.has("formal")) {
+    if (fullFormal) {
+      for (let index = 0; index < FORMAL_SHARD_SPECS.length; index += 1) {
+        const formalShard = FORMAL_SHARD_SPECS[index];
+        if (formalShard === undefined)
+          throw new Error("missing formal shard specification");
+        matrix.push({
+          id: `formal-${index + 1}`,
+          formal: true,
+          formal_shard: formalShard,
+          lean: false,
+          core_mbt: false,
+        });
+      }
+    } else {
+      matrix.push({
+        id: "formal",
+        formal: true,
+        lean: false,
+        core_mbt: false,
+      });
+    }
+  }
   if (selected.has("lean") || selected.has("core-mbt")) {
     matrix.push({
       id: "core",
@@ -413,7 +481,7 @@ export const runCli = (
     });
     return trim ? out.trim() : out;
   };
-  let ids: ReadonlyArray<string> = [...ALL_SHARDS];
+  let plan: SelectPlan = { ids: [...ALL_SHARDS], fullFormal: true };
   if (canDiff) {
     try {
       const mb = git(["merge-base", base, "HEAD"]);
@@ -434,13 +502,16 @@ export const runCli = (
         )
           .split("\0")
           .filter((f) => f.length > 0);
-        ids = selectShards({ files: changed, triggers: loadSpecsTriggers() });
+        plan = selectPlan({
+          files: changed,
+          triggers: loadSpecsTriggers(),
+        });
       }
     } catch {
-      ids = [...ALL_SHARDS];
+      plan = { ids: [...ALL_SHARDS], fullFormal: true };
     }
   }
-  const { payload } = buildSelectOutput(ids);
+  const { payload } = buildSelectOutput(plan);
   const out = env["GITHUB_OUTPUT"];
   if (out !== undefined && out !== "") appendFileSync(out, payload, "utf8");
   else process.stdout.write(payload);
