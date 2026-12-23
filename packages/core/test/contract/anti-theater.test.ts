@@ -193,8 +193,9 @@ describe("AntiTheaterReceipt MBT oracle", () => {
               completed += 1;
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.strictEqual(completed, 120);
-      })
+      }),
+    30_000
   );
 });

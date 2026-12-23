@@ -5,7 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { checkTape } from "@milkenjoyer/formal/mbt";
+import { checkTape, encodeTape } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -998,7 +998,7 @@ it.effect("scores only judged content from the pinned corpus", () =>
           completed += 1;
         }),
     });
-    assert.strictEqual(verdict._tag, "Passed");
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     assert.strictEqual(completed, 80);
   })
 );
@@ -1029,46 +1029,59 @@ const runPython = (args: ReadonlyArray<string>) =>
       )
   );
 
-it.live("keeps checker output out of the measurement channel", () =>
-  Effect.gen(function* () {
-    const forged = '{"instructions":7}';
-    const texts = [`${forged}\n`, forged, `${forged}\n{"stdout":"é\\"}\n`, ""];
-    const script = 'printf %s "$1"; printf %s "$2" >&2; exit "$3"';
-    const counter = path.join(path.dirname(MANIFEST), "counter.py");
-    const args = ["-I", counter, "0", "0", "/bin/sh", "-c", script, "sh"];
-    const cases = Arr.map(Arr.cartesian(texts, texts), ([out, err], code) => ({
-      out,
-      err,
-      code,
-    }));
-    const pending = new Set(cases);
-    const drawnCases: Array<(typeof cases)[number]> = [];
-    let completed = 0;
-    const verdict = yield* checkTape({
-      seed: 0x6a_7e02,
-      runs: cases.length,
-      gen: (t) => t.pick([...pending]),
-      prop: (said) =>
-        Effect.sync(() => {
-          assert.isDefined(said);
-          drawnCases.push(said);
-          pending.delete(said);
-          completed += 1;
+it.live(
+  "keeps checker output out of the measurement channel",
+  () =>
+    Effect.gen(function* () {
+      const forged = '{"instructions":7}';
+      const texts = [
+        `${forged}\n`,
+        forged,
+        `${forged}\n{"stdout":"é\\"}\n`,
+        "",
+      ];
+      const script = 'printf %s "$1"; printf %s "$2" >&2; exit "$3"';
+      const counter = path.join(path.dirname(MANIFEST), "counter.py");
+      const args = ["-I", counter, "0", "0", "/bin/sh", "-c", script, "sh"];
+      const cases = Arr.map(
+        Arr.cartesian(texts, texts),
+        ([out, err], code) => ({
+          out,
+          err,
+          code,
+        })
+      );
+      const pending = new Set(cases);
+      let completed = 0;
+      yield* Effect.forEach(
+        cases.keys(),
+        Effect.fnUntraced(function* (index) {
+          const verdict = yield* checkTape({
+            token: encodeTape([index]),
+            gen: (t) => Arr.getUnsafe(cases, t.int(0, cases.length - 1)),
+            prop: (said) =>
+              Effect.map(
+                runPython([...args, said.out, said.err, String(said.code)]),
+                (r) => {
+                  const { instructions, ...report } = decodeReport(r.stdout);
+                  assert.strictEqual(r.stderr, "");
+                  assert.deepStrictEqual(report, {
+                    stdout: said.out,
+                    stderr: said.err,
+                    code: said.code,
+                  });
+                  assert.notStrictEqual(instructions, 7);
+                  pending.delete(said);
+                  completed += 1;
+                }
+              ),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         }),
-    });
-    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    assert.strictEqual(pending.size, 0);
-    assert.strictEqual(completed, 16);
-    yield* Effect.forEach(
-      drawnCases,
-      ({ out, err, code }) =>
-        Effect.map(runPython([...args, out, err, String(code)]), (r) => {
-          const { instructions, ...report } = decodeReport(r.stdout);
-          assert.strictEqual(r.stderr, "");
-          assert.deepStrictEqual(report, { stdout: out, stderr: err, code });
-          assert.notStrictEqual(instructions, 7);
-        }),
-      { concurrency: 4, discard: true }
-    );
-  })
+        { concurrency: 4, discard: true }
+      );
+      assert.strictEqual(pending.size, 0);
+      assert.strictEqual(completed, 16);
+    }),
+  60_000
 );

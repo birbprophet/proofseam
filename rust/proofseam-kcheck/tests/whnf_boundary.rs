@@ -14,6 +14,11 @@ use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
+#[path = "support/xorshift.rs"]
+mod xorshift;
+
+use xorshift::{Xorshift32, assert_never_stalls};
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const GOLDEN_VECTORS: &str = include_str!("whnf-boundary.jsonl");
@@ -947,7 +952,7 @@ fn lean_whnf_boundary_oracle_sync() -> Result<()> {
     Ok(())
 }
 
-struct Rng(u32);
+struct Rng(Xorshift32);
 
 impl Rng {
     const fn new(seed: u32) -> Self {
@@ -957,14 +962,11 @@ impl Rng {
         s ^= s >> 13;
         s = s.wrapping_mul(0xc2b2_ae35);
         s ^= s >> 16;
-        Self(s | 1)
+        Self(Xorshift32::new(s | 1))
     }
 
     const fn next(&mut self) -> u32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        self.0
+        self.0.next()
     }
 
     fn below(&mut self, bound: u32) -> u32 {
@@ -977,6 +979,15 @@ impl Rng {
             1 => RawHint::Abbrev,
             _ => RawHint::Regular(self.below(12)),
         }
+    }
+}
+
+#[test]
+fn no_seed_stalls_the_whnf_generator() {
+    let unmixed = 0_u32.wrapping_sub(0x9e37_79b9);
+    for seed in (0..4_096).chain([unmixed, u32::MAX]) {
+        let mut rng = Rng::new(seed);
+        assert_never_stalls(&format!("seed {seed}"), || u64::from(rng.next()));
     }
 }
 

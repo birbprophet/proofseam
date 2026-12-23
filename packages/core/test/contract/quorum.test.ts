@@ -257,76 +257,80 @@ describe("KernelQuorum MBT oracle", () => {
               completed += 1;
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.strictEqual(completed, 120);
-      })
+      }),
+    30_000
   );
 
-  it.effect("settles every short election between two kernels", () =>
-    Effect.gen(function* () {
-      const votes = Arr.flatMap(["a", "b"], (kernelId) =>
-        Arr.map(C.QuorumCheckerVerdict.literals, (verdict) => ({
-          kernelId,
-          verdict,
-        }))
-      );
-      type Votes = ReadonlyArray<(typeof votes)[number]>;
-      const extend = (all: ReadonlyArray<Votes>) =>
-        Arr.flatMap(all, (cast) => Arr.map(votes, (v) => [...cast, v]));
-      const none: ReadonlyArray<Votes> = [[]];
-      const [one, two] = [extend(none), extend(extend(none))];
-      const pending = new Set(
-        Arr.flatMap([...none, ...one, ...two, ...extend(two)], (cast) =>
-          Arr.map([[], ["a"], ["b"], ["a", "b"], ["b", "a"]], (required) => ({
-            cast,
-            required,
+  it.effect(
+    "settles every short election between two kernels",
+    () =>
+      Effect.gen(function* () {
+        const votes = Arr.flatMap(["a", "b"], (kernelId) =>
+          Arr.map(C.QuorumCheckerVerdict.literals, (verdict) => ({
+            kernelId,
+            verdict,
           }))
-        )
-      );
-      let completed = 0;
-      const verdict = yield* checkTape({
-        seed: 0x9001_e1ec,
-        runs: pending.size,
-        gen: (t) => {
-          const election = t.pick([...pending]);
-          const longer = Arr.makeBy(t.int(4, 9), () => t.pick(votes));
-          return {
-            election,
-            longer: Arr.filter(longer, (v) => v !== undefined),
-          };
-        },
-        prop: ({ election, longer }) =>
-          Effect.sync(() => {
-            assert.isDefined(election);
-            const { cast, required } = election;
-            for (const all of [cast, longer]) {
-              const seen = Arr.map(
-                required,
-                (k) =>
-                  new Set(
-                    Arr.map(
-                      Arr.filter(all, (v) => v.kernelId === k),
-                      (v) => v.verdict
+        );
+        type Votes = ReadonlyArray<(typeof votes)[number]>;
+        const extend = (all: ReadonlyArray<Votes>) =>
+          Arr.flatMap(all, (cast) => Arr.map(votes, (v) => [...cast, v]));
+        const none: ReadonlyArray<Votes> = [[]];
+        const [one, two] = [extend(none), extend(extend(none))];
+        const pending = new Set(
+          Arr.flatMap([...none, ...one, ...two, ...extend(two)], (cast) =>
+            Arr.map([[], ["a"], ["b"], ["a", "b"], ["b", "a"]], (required) => ({
+              cast,
+              required,
+            }))
+          )
+        );
+        let completed = 0;
+        const verdict = yield* checkTape({
+          seed: 0x9001_e1ec,
+          runs: pending.size,
+          gen: (t) => {
+            const election = t.pick([...pending]);
+            const longer = Arr.makeBy(t.int(4, 9), () => t.pick(votes));
+            return {
+              election,
+              longer: Arr.filter(longer, (v) => v !== undefined),
+            };
+          },
+          prop: ({ election, longer }) =>
+            Effect.sync(() => {
+              assert.isDefined(election);
+              const { cast, required } = election;
+              for (const all of [cast, longer]) {
+                const seen = Arr.map(
+                  required,
+                  (k) =>
+                    new Set(
+                      Arr.map(
+                        Arr.filter(all, (v) => v.kernelId === k),
+                        (v) => v.verdict
+                      )
                     )
-                  )
-              );
-              const has = (v: C.QuorumCheckerVerdict) =>
-                Arr.some(seen, (s) => s.has(v));
-              const unanimous =
-                seen.length > 0 &&
-                Arr.every(seen, (s) => s.size === 1 && s.has("accept"));
-              let want = unanimous ? "proven" : "inconclusive";
-              if (has("reject"))
-                want = has("accept") ? "disagreement" : "rejected";
-              assert.strictEqual(C.evalQuorum(required, all), want);
-            }
-            pending.delete(election);
-            completed += 1;
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.strictEqual(completed, 2925);
-      assert.strictEqual(pending.size, 0);
-    })
+                );
+                const has = (v: C.QuorumCheckerVerdict) =>
+                  Arr.some(seen, (s) => s.has(v));
+                const unanimous =
+                  seen.length > 0 &&
+                  Arr.every(seen, (s) => s.size === 1 && s.has("accept"));
+                let want = unanimous ? "proven" : "inconclusive";
+                if (has("reject"))
+                  want = has("accept") ? "disagreement" : "rejected";
+                assert.strictEqual(C.evalQuorum(required, all), want);
+              }
+              pending.delete(election);
+              completed += 1;
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.strictEqual(completed, 2925);
+        assert.strictEqual(pending.size, 0);
+      }),
+    30_000
   );
 });

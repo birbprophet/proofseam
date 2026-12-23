@@ -13,6 +13,11 @@ use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::nat::Nat;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
+#[path = "support/snapshot.rs"]
+mod snapshot;
+
+use snapshot::Snapshot;
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const ROUNDS: u32 = 400;
@@ -178,6 +183,7 @@ impl Side {
             value,
             all: vec![name],
         };
+        let before = Snapshot::take(&self.env, &self.names, &self.levels, &self.exprs);
         let verdict = check_and_insert_decl(
             &mut self.env,
             &mut self.names,
@@ -187,6 +193,14 @@ impl Side {
         );
         if verdict.is_ok() {
             self.theorems.push(id);
+        } else {
+            before.assert_unchanged(
+                &self.env,
+                &self.names,
+                &self.levels,
+                &self.exprs,
+                &format!("theorem {id:?}"),
+            );
         }
         Ok(verdict)
     }

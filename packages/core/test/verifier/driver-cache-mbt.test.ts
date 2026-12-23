@@ -4,7 +4,6 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
@@ -16,6 +15,8 @@ import * as Rec from "effect/Record";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
+
+import { checkTapeRuns } from "../tape-replay.ts";
 
 const LEAN = `#!/bin/sh
 root="\${0%/*}"
@@ -335,24 +336,17 @@ it.live(
   () =>
     Effect.gen(function* () {
       const seen = new Set<string>();
-      const runs: Array<ReadonlyArray<Step>> = [];
-      const verdict = yield* checkTape({
+      let completed = 0;
+      yield* checkTapeRuns({
         seed: 0xd21_7e2,
         runs: 9,
+        concurrency: 4,
         gen: (t): ReadonlyArray<Step> =>
           Arr.makeBy(5, () => ({
             mode: t.pick(MODE_KEYS) ?? "strictA",
             compile: t.pick(COMPILES) ?? "ok",
           })),
         prop: (steps) =>
-          Effect.sync(() => {
-            runs.push(steps);
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      yield* Effect.forEach(
-        runs,
-        (steps) =>
           withRoot((root) =>
             Effect.gen(function* () {
               const cache = yield* Effect.acquireRelease(
@@ -360,10 +354,11 @@ it.live(
                 (c) => Effect.sync(() => c.dispose())
               );
               yield* replay(root, cache, steps, seen);
+              completed += 1;
             })
           ),
-        { concurrency: 4, discard: true }
-      );
+      });
+      assert.strictEqual(completed, 9);
       assert.sameMembers([...seen], CASES);
     }),
   60_000
@@ -374,29 +369,27 @@ it.live(
   () =>
     Effect.gen(function* () {
       const seen = new Set<string>();
-      const runs: Array<LongRun> = [];
-      const verdict = yield* checkTape({
+      let completed = 0;
+      yield* checkTapeRuns({
         seed: 0x51c_3a2,
         runs: 16,
+        concurrency: 4,
         gen: (t): LongRun => ({
           mode: t.pick(LONG_MODES) ?? "strictA",
           withCache: t.int(0, 1) === 1,
           steps: Arr.makeBy(4, () => t.pick(LONG_COMPILES) ?? "ok"),
         }),
-        prop: (run) =>
-          Effect.sync(() => {
-            runs.push(run);
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      yield* Effect.forEach(
-        runs,
-        ({ mode, withCache, steps }) =>
-          withRoot((root) =>
-            replayLongLived(root, mode, withCache, steps, seen)
+        prop: ({ mode, withCache, steps }) =>
+          Effect.andThen(
+            withRoot((root) =>
+              replayLongLived(root, mode, withCache, steps, seen)
+            ),
+            Effect.sync(() => {
+              completed += 1;
+            })
           ),
-        { concurrency: 4, discard: true }
-      );
+      });
+      assert.strictEqual(completed, 16);
       assert.sameMembers([...seen], LONG_CASES);
     }),
   60_000
