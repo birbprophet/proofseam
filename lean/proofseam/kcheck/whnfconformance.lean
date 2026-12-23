@@ -823,7 +823,7 @@ theorem whnfRow_exhausted_iff (c : WhnfCase) :
     simp
   | some r =>
     simp only [reduceCtorEq, iff_false]
-    exact jsonRow_ne_of_verdict_prefix "whnf" "ok" "exhausted" c.tag c.tag _ _ (by decide)
+    exact jsonRow_ne_of_verdict_prefix "whnf" "ok" "exhausted" c.tag c.tag _ _ (by decide +kernel)
 
 theorem whnfRow_ok_sound (c : WhnfCase) (toks : List String)
     (h : whnfRow c = jsonRow "whnf" "ok" c.tag toks) :
@@ -838,7 +838,7 @@ theorem whnfRow_ok_sound (c : WhnfCase) (toks : List String)
   cases hr : whnfFuel c.table.toEnv c.fuel c.expr with
   | none =>
     simp only [hr] at h
-    exact absurd h (jsonRow_ne_of_verdict_prefix "whnf" "exhausted" "ok" c.tag c.tag _ _ (by decide))
+    exact absurd h (jsonRow_ne_of_verdict_prefix "whnf" "exhausted" "ok" c.tag c.tag _ _ (by decide +kernel))
   | some r =>
     simp only [hr] at h
     exact ⟨r, rfl, whnfFuel_sound _ _ _ _ hr, whnfFuel_isWhnf _ _ _ _ hr,
@@ -866,7 +866,7 @@ theorem defEqRow_true_iff (c : DefEqCase) :
     simp
   | false =>
     simp only [Bool.false_eq_true, iff_false]
-    exact jsonRow_ne_of_verdict_prefix "defeq" "false" "true" c.tag c.tag _ _ (by decide)
+    exact jsonRow_ne_of_verdict_prefix "defeq" "false" "true" c.tag c.tag _ _ (by decide +kernel)
 
 theorem defEqRow_false_iff (c : DefEqCase) :
     defEqRow c = jsonRow "defeq" "false" c.tag
@@ -878,7 +878,7 @@ theorem defEqRow_false_iff (c : DefEqCase) :
     simp
   | true =>
     simp only [Bool.true_eq_false, iff_false]
-    exact jsonRow_ne_of_verdict_prefix "defeq" "true" "false" c.tag c.tag _ _ (by decide)
+    exact jsonRow_ne_of_verdict_prefix "defeq" "true" "false" c.tag c.tag _ _ (by decide +kernel)
 
 theorem defEqRecord_true_sound (c : DefEqCase) (h : (defEqRecord c).verdict = "true") :
     isDefEqFuel c.table.toEnv c.fuel c.lhs c.rhs = true ∧
@@ -915,7 +915,7 @@ theorem hintRow_true_iff (c : HintOrderCase) :
     simp
   | false =>
     simp only [Bool.false_eq_true, iff_false]
-    exact jsonRow_ne_of_verdict_prefix "hint" "false" "true" c.tag c.tag _ _ (by decide)
+    exact jsonRow_ne_of_verdict_prefix "hint" "false" "true" c.tag c.tag _ _ (by decide +kernel)
 
 theorem hintRow_false_iff (c : HintOrderCase) :
     hintRow c = jsonRow "hint" "false" c.tag (hintTokens c.lhs ++ hintTokens c.rhs) ↔
@@ -926,7 +926,7 @@ theorem hintRow_false_iff (c : HintOrderCase) :
     simp
   | true =>
     simp only [Bool.true_eq_false, iff_false]
-    exact jsonRow_ne_of_verdict_prefix "hint" "true" "false" c.tag c.tag _ _ (by decide)
+    exact jsonRow_ne_of_verdict_prefix "hint" "true" "false" c.tag c.tag _ _ (by decide +kernel)
 
 theorem hintRow_true_asymm (c : HintOrderCase)
     (h : hintRow c = jsonRow "hint" "true" c.tag (hintTokens c.lhs ++ hintTokens c.rhs)) :
@@ -1009,7 +1009,7 @@ theorem exhaustRow_invalid_iff (c : ExhaustCase) :
       simp
     | some r =>
       simp only [reduceCtorEq, exists_false, or_self, iff_false]
-      exact jsonRow_ne_of_verdict_prefix "exhaust" "boundary" "invalid" c.tag c.tag _ _ (by decide)
+      exact jsonRow_ne_of_verdict_prefix "exhaust" "boundary" "invalid" c.tag c.tag _ _ (by decide +kernel)
 
 theorem exhaustRow_invalid_of_low_ok (c : ExhaustCase) (r : Expr)
     (hlo : whnfFuel c.table.toEnv c.lowFuel c.expr = some r) :
@@ -1032,12 +1032,12 @@ theorem exhaustRow_boundary_sound (c : ExhaustCase) (toks : List String)
   cases hlo : whnfFuel c.table.toEnv c.lowFuel c.expr with
   | some _ =>
     simp only [hlo] at h
-    exact absurd h (jsonRow_ne_of_verdict_prefix "exhaust" "invalid" "boundary" c.tag c.tag _ _ (by decide))
+    exact absurd h (jsonRow_ne_of_verdict_prefix "exhaust" "invalid" "boundary" c.tag c.tag _ _ (by decide +kernel))
   | none =>
     cases hhi : whnfFuel c.table.toEnv c.highFuel c.expr with
     | none =>
       simp only [hlo, hhi] at h
-      exact absurd h (jsonRow_ne_of_verdict_prefix "exhaust" "invalid" "boundary" c.tag c.tag _ _ (by decide))
+      exact absurd h (jsonRow_ne_of_verdict_prefix "exhaust" "invalid" "boundary" c.tag c.tag _ _ (by decide +kernel))
     | some r =>
       simp only [hlo, hhi] at h
       exact ⟨rfl, r, rfl, whnfFuel_sound _ _ _ _ hhi, whnfFuel_isWhnf _ _ _ _ hhi,

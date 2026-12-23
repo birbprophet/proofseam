@@ -351,7 +351,13 @@ jobs:
             [ -z "$file" ] && continue
             lower="$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')"
             case "$lower" in
-              formal|formal/*|specs.json|*.spock|*.spec.json)
+              formal|formal/*|specs.json|*.spock|*.spec.json|\
+              bun.lock|toolchain.manifest.json|.node-version|rust-toolchain.toml|rust/cargo.lock|\
+              .github/workflows|.github/workflows/*|.github/scripts/select-shards.ts|.semguard|.semguard/*|\
+              lean/lakefile.toml|lean/lake-manifest.json|lean/lean-toolchain|\
+              packages/core/src/index.ts|packages/core/src/mem.ts|packages/core/src/contract|packages/core/src/contract/*|\
+              package.json|*/package.json|cargo.toml|*/cargo.toml|vite.config.ts|*/vite.config.ts|\
+              tsconfig*.json|*/tsconfig*.json|*[]*?[{}!#]*)
                 use_full=1
                 ;;
             esac

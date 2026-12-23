@@ -37,17 +37,13 @@ theorem isNonZero_sound : ∀ (l : Level), l.isNonZero = true → ∀ env, 0 < l
   | .zero, h, _ => Bool.noConfusion h
   | .succ inner, _, env => Nat.succ_pos (eval env inner)
   | .max lhs rhs, h, env => by
-    simp only [isNonZero, Bool.or_eq_true] at h
-    simp only [eval]
-    cases h with
+    cases (Bool.or_eq_true (isNonZero lhs) (isNonZero rhs)).mp h with
     | inl hl => exact Nat.lt_of_lt_of_le (isNonZero_sound lhs hl env) (Nat.le_max_left _ _)
     | inr hr => exact Nat.lt_of_lt_of_le (isNonZero_sound rhs hr env) (Nat.le_max_right _ _)
   | .imax lhs rhs, h, env => by
-    simp only [isNonZero] at h
     have hr : 0 < eval env rhs := isNonZero_sound rhs h env
-    simp only [eval]
-    have hne : eval env rhs ≠ 0 := Nat.ne_of_gt hr
-    rw [ite_eq_right hne]
+    show 0 < if eval env rhs = 0 then 0 else Nat.max (eval env lhs) (eval env rhs)
+    rw [ite_eq_right (Nat.ne_of_gt hr)]
     exact Nat.lt_of_lt_of_le hr (Nat.le_max_right _ _)
   | .param _, h, _ => Bool.noConfusion h
 
@@ -55,12 +51,11 @@ theorem isAlwaysZero_sound : ∀ (l : Level), l.isAlwaysZero = true → ∀ env,
   | .zero, _, _ => rfl
   | .succ _, h, _ => Bool.noConfusion h
   | .max lhs rhs, h, env => by
-    simp only [isAlwaysZero, Bool.and_eq_true] at h
-    simp only [eval, isAlwaysZero_sound lhs h.1 env, isAlwaysZero_sound rhs h.2 env]
+    have h := Bool.and_eq_true_iff.mp h
+    show Nat.max _ _ = 0
+    rw [isAlwaysZero_sound lhs h.1 env, isAlwaysZero_sound rhs h.2 env]
     rfl
-  | .imax _ rhs, h, env => by
-    simp only [isAlwaysZero] at h
-    simp only [eval, isAlwaysZero_sound rhs h env, ↓reduceIte]
+  | .imax _ rhs, h, env => ite_eq_left (isAlwaysZero_sound rhs h env)
   | .param _, h, _ => Bool.noConfusion h
 
 def mkMax (lhs rhs : Level) : Level :=
@@ -100,48 +95,28 @@ private theorem nat_max_succ_succ (a b : Nat) : Nat.max (a + 1) (b + 1) = Nat.ma
 
 theorem mkMax_sound (lhs rhs : Level) (env : Nat → Nat) :
     (mkMax lhs rhs).eval env = Nat.max (lhs.eval env) (rhs.eval env) := by
-  induction lhs generalizing rhs with
-  | succ a iha =>
-    cases rhs with
-    | succ b =>
-      unfold mkMax
-      split
-      · rename_i heq
-        rw [heq]
-        exact (Nat.max_self _).symm
-      · split
-        · rename_i hz
-          exact Bool.noConfusion hz
-        · split
-          · rename_i hz
-            exact Bool.noConfusion hz
-          · simp only [eval, iha b, nat_max_succ_succ]
-    | _ =>
-      unfold mkMax
-      split
-      · rename_i heq
-        rw [heq]
-        exact (Nat.max_self _).symm
-      · split
-        · rename_i hz
-          exact Bool.noConfusion hz
-        · split
-          · rename_i hz
-            rw [isAlwaysZero_sound _ hz env, nat_max_zero_right]
-          · rfl
-  | _ =>
-    unfold mkMax
+  have pick (l r x : Level) (hx : x.eval env = Nat.max (l.eval env) (r.eval env)) :
+      (if l = r then l else if isAlwaysZero l then r else if isAlwaysZero r then l else x).eval env =
+        Nat.max (l.eval env) (r.eval env) := by
     split
     · rename_i heq
       rw [heq]
       exact (Nat.max_self _).symm
     · split
       · rename_i hz
-        rw [isAlwaysZero_sound _ hz env, nat_max_zero_left]
+        rw [isAlwaysZero_sound l hz env, nat_max_zero_left]
       · split
         · rename_i hz
-          rw [isAlwaysZero_sound _ hz env, nat_max_zero_right]
-        · rfl
+          rw [isAlwaysZero_sound r hz env, nat_max_zero_right]
+        · exact hx
+  induction lhs generalizing rhs with
+  | succ a iha =>
+    cases rhs with
+    | succ b =>
+      exact pick _ _ (.succ (mkMax a b))
+        ((congrArg Nat.succ (iha b)).trans (nat_max_succ_succ _ _).symm)
+    | _ => exact pick _ _ (.max _ _) rfl
+  | _ => exact pick _ _ (.max _ _) rfl
 
 theorem mkIMax_sound (lhs rhs : Level) (env : Nat → Nat) :
     (mkIMax lhs rhs).eval env = (Level.imax lhs rhs).eval env := by

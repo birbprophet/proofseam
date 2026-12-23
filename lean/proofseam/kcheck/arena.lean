@@ -174,27 +174,21 @@ def runExport (st : ExportState) : List ExportRecord → Option ExportState
 theorem stepExport_strict_dag (st st' : ExportState) (rec : ExportRecord)
     (h : stepExport st rec = some st') :
     ∀ c ∈ sameKindChildren rec, c < recordId rec := by
-  unfold stepExport at h
-  split at h
-  · rename_i hcond
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
-    have hid := hcond.2
-    cases rec <;> simp only [recordId, expectedId, sameKindChildren] at hid h ⊢
-    all_goals
-      try (
-        intro c hc
-        exact False.elim (List.not_mem_nil hc)
-      )
-      try (
-        split at h
-        · rename_i hok
-          simp only [Bool.and_eq_true, decide_eq_true_eq] at hok
-          intro c hc
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
-          omega
-        · contradiction
-      )
-  · contradiction
+  have pick {c : Bool} {x : Option ExportState} (h : (if c then x else none) = some st') :
+      c = true ∧ x = some st' := by cases c with | false => cases h | true => exact ⟨rfl, h⟩
+  have cons {a n i : Nat} {l : List Nat} (e : i = n) (ha : a < n) (hl : ∀ c ∈ l, c < i) :
+      ∀ c ∈ a :: l, c < i := List.forall_mem_cons.mpr ⟨e ▸ ha, hl⟩
+  have nil {i : Nat} : ∀ c ∈ ([] : List Nat), c < i := fun _ hc => False.elim (List.not_mem_nil hc)
+  obtain ⟨hcond, h⟩ := pick h
+  have hid := of_decide_eq_true (Bool.and_eq_true_iff.mp hcond).2
+  cases rec with
+  | nameStr => exact cons hid (of_decide_eq_true (Bool.and_eq_true_iff.mp (pick h).1).1) nil
+  | nameNum | levelSucc | exprMData => exact cons hid (of_decide_eq_true (pick h).1) nil
+  | levelMax | levelIMax | exprApp => have k := of_decide_eq_true (pick h).1; exact cons hid k.1 (cons hid k.2 nil)
+  | exprLam | exprForall => have k := of_decide_eq_true (pick h).1; exact cons hid k.2.1 (cons hid k.2.2 nil)
+  | exprLet => have k := of_decide_eq_true (pick h).1; exact cons hid k.2.1 (cons hid k.2.2.1 (cons hid k.2.2.2 nil))
+  | exprProj => exact cons hid (of_decide_eq_true (pick h).1).2.2 nil
+  | _ => exact nil
 
 theorem stepExport_forward_ref_rejected (st : ExportState) (rec : ExportRecord)
     (h : ∃ c ∈ sameKindChildren rec, recordId rec ≤ c) :
@@ -232,28 +226,30 @@ theorem stepExport_bounds_sound (st st' : ExportState) (rec : ExportRecord)
     (∀ l ∈ levelRefs rec, l < st.levelsLen) ∧
     (∀ e ∈ exprRefs rec, e < st.exprsLen) ∧
     st.usedIds < st.maxIds ∧ st'.usedIds = st.usedIds + 1 := by
-  unfold stepExport at h
-  split at h
-  · rename_i hcond
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
-    cases rec <;> dsimp only at h
-    all_goals
-      simp only [strictNameRefs, prefixNameRefs, levelRefs, exprRefs]
-      first
-      | (cases h; exact ⟨by simp, by simp, by simp, by simp, hcond.1, rfl⟩)
-      | (split at h
-         · rename_i hok
-           cases h
-           simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hok
-           refine ⟨?_, ?_, ?_, ?_, hcond.1, rfl⟩
-           all_goals
-             intro x hx
-             first
-             | exact False.elim (List.not_mem_nil hx)
-             | exact hok.2 x hx
-             | (simp only [List.mem_cons, List.not_mem_nil, or_false] at hx; omega)
-         · contradiction)
-  · contradiction
+  have pick {c : Bool} {x : Option ExportState} (h : (if c then x else none) = some st') :
+      c = true ∧ x = some st' := by cases c with | false => cases h | true => exact ⟨rfl, h⟩
+  have nil {P : Nat → Prop} : ∀ c ∈ ([] : List Nat), P c := fun _ hc => False.elim (List.not_mem_nil hc)
+  have cons {P : Nat → Prop} {a : Nat} {l : List Nat} (ha : P a) (hl : ∀ c ∈ l, P c) :
+      ∀ c ∈ a :: l, P c := List.forall_mem_cons.mpr ⟨ha, hl⟩
+  obtain ⟨hcond, h⟩ := pick h
+  have hm := of_decide_eq_true (Bool.and_eq_true_iff.mp hcond).1
+  cases rec with
+  | exprBVar => cases h; exact ⟨nil, nil, nil, nil, hm, rfl⟩
+  | nameStr =>
+    obtain ⟨k, h⟩ := pick h; cases h
+    exact ⟨nil, cons (of_decide_eq_true (Bool.and_eq_true_iff.mp k).1) nil, nil, nil, hm, rfl⟩
+  | exprConst =>
+    obtain ⟨k, h⟩ := pick h; cases h; have k := Bool.and_eq_true_iff.mp k
+    exact ⟨cons (of_decide_eq_true k.1) nil, nil, fun x hx => of_decide_eq_true (List.all_eq_true.mp k.2 x hx), nil, hm, rfl⟩
+  | _ =>
+    obtain ⟨k, h⟩ := pick h; cases h; have k := of_decide_eq_true k
+    first
+    | exact ⟨nil, cons k nil, nil, nil, hm, rfl⟩ | exact ⟨nil, nil, cons k nil, nil, hm, rfl⟩
+    | exact ⟨cons k nil, nil, nil, nil, hm, rfl⟩ | exact ⟨nil, nil, nil, cons k nil, hm, rfl⟩
+    | exact ⟨nil, nil, cons k.1 (cons k.2 nil), nil, hm, rfl⟩ | exact ⟨nil, nil, nil, cons k.1 (cons k.2 nil), hm, rfl⟩
+    | exact ⟨nil, cons k.1 nil, nil, cons k.2.1 (cons k.2.2 nil), hm, rfl⟩
+    | exact ⟨nil, cons k.1 nil, nil, cons k.2.1 (cons k.2.2.1 (cons k.2.2.2 nil)), hm, rfl⟩
+    | exact ⟨cons ⟨k.1, k.2.1⟩ nil, nil, nil, cons k.2.2 nil, hm, rfl⟩
 
 theorem stepExport_monotonic (st st' : ExportState) (rec : ExportRecord)
     (h : stepExport st rec = some st') :
@@ -262,18 +258,14 @@ theorem stepExport_monotonic (st st' : ExportState) (rec : ExportRecord)
     st.exprsLen ≤ st'.exprsLen ∧
     st'.usedIds = st.usedIds + 1 ∧
     st'.maxIds = st.maxIds := by
-  unfold stepExport at h
-  split at h
-  · cases rec <;> dsimp only at h
-    all_goals
-      first
-      | (cases h; dsimp only; exact ⟨by omega, by omega, by omega, rfl, rfl⟩)
-      | (split at h
-         · cases h
-           dsimp only
-           exact ⟨by omega, by omega, by omega, rfl, rfl⟩
-         · contradiction)
-  · contradiction
+  have pick {c : Bool} {x : Option ExportState} (h : (if c then x else none) = some st') :
+      c = true ∧ x = some st' := by cases c with | false => cases h | true => exact ⟨rfl, h⟩
+  have h := (pick h).2
+  cases rec <;> first | cases h | cases (pick h).2
+  all_goals first
+    | exact ⟨Nat.le_succ _, Nat.le_refl _, Nat.le_refl _, rfl, rfl⟩
+    | exact ⟨Nat.le_refl _, Nat.le_succ _, Nat.le_refl _, rfl, rfl⟩
+    | exact ⟨Nat.le_refl _, Nat.le_refl _, Nat.le_succ _, rfl, rfl⟩
 
 theorem runExport_preserves_invariants (st st' : ExportState) (recs : List ExportRecord)
     (hn : 1 ≤ st.namesLen) (hl : 1 ≤ st.levelsLen) (hu : st.usedIds ≤ st.maxIds)
@@ -2201,10 +2193,14 @@ private theorem parseFlags_append (bs : List Bool) (rest : List (List Char)) :
 private theorem parseExportRec_append (r : ExportRecord) (rest : List (List Char)) :
     parseExportRec ((exportRecTokens r).map String.toList ++ rest) = some (r, rest) := by
   have hb {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
+  have hn := parseNat_toString
   cases r with
-  | nameStr _ _ e => cases e <;> exact hb (parseNat_toString _) (hb (parseNat_toString _) rfl)
-  | exprConst _ _ us => exact hb (parseNat_toString _) (hb (parseNat_toString _) (hb (parseNatList_append us rest) rfl))
-  | _ => (repeat refine hb (parseNat_toString _) ?_); rfl
+  | nameStr _ _ e => cases e <;> exact hb (hn _) (hb (hn _) rfl)
+  | exprConst _ _ us => exact hb (hn _) (hb (hn _) (hb (parseNatList_append us rest) rfl))
+  | levelMax | levelIMax | exprApp | exprProj => exact hb (hn _) (hb (hn _) (hb (hn _) rfl))
+  | exprLam | exprForall => exact hb (hn _) (hb (hn _) (hb (hn _) (hb (hn _) rfl)))
+  | exprLet => exact hb (hn _) (hb (hn _) (hb (hn _) (hb (hn _) (hb (hn _) rfl))))
+  | _ => exact hb (hn _) (hb (hn _) rfl)
 
 private theorem parseExportRecs_append (rs : List ExportRecord) (rest : List (List Char)) :
     parseExportRecs rs.length ((rs.flatMap exportRecTokens).map String.toList ++ rest) = some (rs, rest) := by
@@ -2215,7 +2211,10 @@ private theorem parseExportRecs_append (rs : List ExportRecord) (rest : List (Li
 private theorem parseArenaOp_append (op : ArenaOp) (rest : List (List Char)) :
     parseArenaOp ((arenaOpTokens op).map String.toList ++ rest) = some (op, rest) := by
   have hb {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
-  cases op <;> (repeat refine hb (parseNat_toString _) ?_) <;> rfl
+  cases op with
+  | evict => rfl
+  | expBVar | sesBVar | rollback => exact hb (parseNat_toString _) rfl
+  | _ => exact hb (parseNat_toString _) (hb (parseNat_toString _) rfl)
 
 private theorem parseArenaOps_append (ops : List ArenaOp) (rest : List (List Char)) :
     parseArenaOps ops.length ((ops.flatMap arenaOpTokens).map String.toList ++ rest) = some (ops, rest) := by

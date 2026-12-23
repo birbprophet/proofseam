@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -22,6 +23,11 @@ import {
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..");
 const EMPTY_TRIGGERS = new Set<string>();
+const EXPECTED_FORMAL_SHARDS = ["1/5", "2/5", "3/5", "4/5", "5/5"] as const;
+const UNROUTED_PATHS: ReadonlyArray<string> = [
+  "packages/core/src/bun-runtime.ts",
+  "scripts/unknown.ts",
+];
 
 const withTempRoot = <A>(fn: (root: string) => A): A => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "select-shards-mbt-"));
@@ -221,7 +227,13 @@ const assertFullFormalShards = (
   label: string
 ): void => {
   const entries = Arr.filter(out.matrix, (entry) => entry.formal);
-  assert.strictEqual(entries.length, FORMAL_SHARD_COUNT, label);
+  assert.strictEqual(FORMAL_SHARD_COUNT, 5, label);
+  assert.deepStrictEqual(
+    [...FORMAL_SHARD_SPECS],
+    [...EXPECTED_FORMAL_SHARDS],
+    label
+  );
+  assert.strictEqual(entries.length, 5, label);
   assert.deepStrictEqual(
     Arr.map(entries, (entry) => entry.formal_shard),
     [...FORMAL_SHARD_SPECS],
@@ -457,6 +469,44 @@ it.effect(
       assert.strictEqual(
         Str.split("mold-${{ env.MOLD_VERSION }}")(wf).length - 1,
         6
+      );
+
+      const fallback =
+        /case "\$lower" in\n([\s\S]*?\))\n\s*use_full=1\n\s*;;\n\s*esac/u.exec(
+          wf
+        );
+      assert.isNotNull(fallback);
+      const fallbackVerdict = (files: ReadonlyArray<string>) =>
+        Str.split("\n")(
+          Str.trim(
+            execFileSync(
+              "bash",
+              [
+                "-c",
+                `for file in "$@"; do\nlower="$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')"\ncase "$lower" in\n${fallback[1] ?? ""}\necho full\n;;\n*) echo scoped ;;\nesac\ndone`,
+                "bash",
+                ...files,
+              ],
+              { encoding: "utf8" }
+            )
+          )
+        );
+      const fullFiles = Arr.filter(
+        [
+          ...FAIL_CLOSED_PATHS,
+          ...BAD_GLOB_PATHS,
+          ...FULL_FORMAL_FILES,
+          ...workflowFiles,
+        ],
+        (file) => !Arr.contains(UNROUTED_PATHS, file)
+      );
+      assert.deepStrictEqual(
+        fallbackVerdict(fullFiles),
+        Arr.map(fullFiles, () => "full")
+      );
+      assert.deepStrictEqual(
+        fallbackVerdict(SCOPED_FORMAL_FILES),
+        Arr.map(SCOPED_FORMAL_FILES, () => "scoped")
       );
     })
 );
