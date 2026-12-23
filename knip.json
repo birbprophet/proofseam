@@ -21,11 +21,7 @@
       "entry": ["scripts/smoke-pack-cli.ts"],
       "ignoreBinaries": ["lean"],
       "project": ["src/**/*.ts!", "scripts/**/*.ts"],
-      "ignoreDependencies": [
-        "smol-toml",
-        "tree-sitter-rust",
-        "web-tree-sitter"
-      ]
+      "ignoreDependencies": ["smol-toml", "tree-sitter-rust", "web-tree-sitter"]
     },
     "apps/web": {
       "ignoreBinaries": ["convert", "google-chrome"],
