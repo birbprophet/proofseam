@@ -2251,6 +2251,16 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "policy: resolveDepPolicy(config),",
+          "replace": "policy: undefined,"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "if (sc.externals.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
           "find": "else if (untested > 0 || timedOut > 0 || killed === 0 || warnings.length > 0)",
           "replace": "else if (untested > 0 || timedOut > 0 || killed === 0)"
         },

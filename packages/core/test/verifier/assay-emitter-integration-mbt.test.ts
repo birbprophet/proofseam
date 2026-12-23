@@ -519,6 +519,50 @@ theorem emitScore_spec (b : Bool) (x : Nat) :
         assert.isAbove(soundRes.assay.reports[0]?.killed ?? 0, 0);
         assert.deepStrictEqual(soundRes.assay.reports[0]?.warnings, []);
 
+        const budgetRes = yield* VG.verifyModuleWithAssayGate({
+          config: { ...config, maxTcbLoc: 2200 + picked.step },
+          request: {
+            moduleName: "SoundEmitter",
+            specHash: "unpinned",
+            sourcePath: "SoundEmitter.lean",
+          },
+          checkEmitters: true,
+          samples: picked.samples,
+        }).pipe(Effect.provide(NodeServices.layer));
+        assert.isTrue(budgetRes.ok);
+        assert.notStrictEqual(
+          budgetRes.audit.receipt.specHash,
+          soundRes.audit.receipt.specHash
+        );
+
+        writeLeanFile(
+          dir,
+          "ExternalEmitter.lean",
+          `import ExtDep
+
+def externalEmit (x : Nat) : Nat := x + ${picked.step}
+`
+        );
+        const externalRes = yield* Effect.result(
+          V.runModuleDefinitionHoleGate({
+            config: {
+              ...config,
+              leanPaths: [dir],
+              leanDeps: [{ root: "ExtDep" }],
+            },
+            request: {
+              moduleName: "ExternalEmitter",
+              specHash: "unpinned",
+              sourcePath: "ExternalEmitter.lean",
+            },
+            targets: ["externalEmit"],
+            samples: picked.samples,
+          }).pipe(Effect.provide(NodeServices.layer))
+        );
+        assert.isTrue(Result.isFailure(externalRes));
+        if (Result.isFailure(externalRes))
+          assert.strictEqual(externalRes.failure.code, "unaudited-import");
+
         writeLeanFile(
           dir,
           "LeakyEmitter.lean",

@@ -15,6 +15,7 @@ import * as Str from "effect/String";
 import * as C from "../contract/index.ts";
 import { nodeProbeHost, probeMemGuard, spawnOk } from "../mem.ts";
 import { prepareLeanEnv, scanClosure } from "./lean-audit.ts";
+import { resolveDepPolicy } from "./olean-deps.ts";
 import {
   buildSandboxInvocation,
   execRaw,
@@ -417,9 +418,21 @@ export const runModuleDefinitionHoleGate = Effect.fn(
     );
   const projectDir = resolve(config.projectDir);
   const sc = yield* Effect.try({
-    try: () => scanClosure({ c: config, dir: projectDir, req: request }),
+    try: () =>
+      scanClosure({
+        c: config,
+        dir: projectDir,
+        req: request,
+        policy: resolveDepPolicy(config),
+      }),
     catch: toErr(mod),
   });
+  if (sc.externals.length > 0)
+    return yield* assayErr(
+      mod,
+      "unaudited-import",
+      `Assay gate does not support external .olean dependencies: ${Arr.join(sc.externals, ", ")}`
+    );
   if (request.specHash !== "unpinned" && request.specHash !== sc.specHash)
     return yield* assayErr(
       mod,
