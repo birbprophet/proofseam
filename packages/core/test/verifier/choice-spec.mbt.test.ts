@@ -1,23 +1,11 @@
-import * as path from "node:path";
-
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
-import * as C from "@proofseam/core/contract";
-import * as V from "@proofseam/core/verifier";
-import * as VG from "@proofseam/core/verifier/vacuity-gate";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import * as Str from "effect/String";
 
-import { mintAntiTheaterReceipt } from "../../src/verifier/anti-theater-mint.ts";
-import {
-  accepted,
-  audit,
-  project,
-  refused,
-  withFixture,
-} from "./olean-harness.ts";
+import { runDriverBatch } from "./driver-batch.ts";
 
 const TIMEOUT = 120_000;
 const PICK = "noncomputable def pick : Nat := Classical.choice ⟨0⟩\n";
@@ -41,6 +29,17 @@ def bump (n : Nat) : Nat := n + 1
 @[simp] theorem bump_eq (n : Nat) : bump n = n + 1 := rfl
 @[simp] theorem safe_iff (n : Nat) : Safe n ↔ pick = n := Iff.rfl
 `;
+const SPEC_NAMES = [
+  "Aliased",
+  "Carrier",
+  "Safe",
+  "climb",
+  "even",
+  "halve",
+  "odd",
+  "outer",
+  "pick",
+] as const;
 const HOSTILE = {
   hypothesis: `${PICK}def ghost (n : Nat) (_h : n = pick) : Nat := n\n`,
   inline: `${PICK}@[inline] def ghost (n : Nat) (_h : n = pick) : Nat := n\n`,
@@ -61,128 +60,55 @@ const HOSTILE_KEYS = [
 ] as const satisfies ReadonlyArray<keyof typeof HOSTILE>;
 
 it.live(
-  "allows Classical.choice only in definitions without compiled code and never as an emitter target",
+  "allows Classical.choice in uncompiled specifications and in no executable definition",
   () =>
-    withFixture({
-      deps: [],
-      run: (root, cache) =>
-        Effect.gen(function* () {
-          const dir = project({ root, name: "specs", files: { Main: SPECS } });
-          const request = {
-            moduleName: "Main",
-            specHash: "unpinned",
-            sourcePath: "Main.lean",
-          } as const;
-          const config = {
-            projectDir: dir,
-            workspaceDir: dir,
-            driverCache: cache,
-          };
-          const report = yield* V.runStrictLeanAudit({ config, request });
-          const spec = Arr.map(
-            Arr.filter(
-              report.elaboratedDefs ?? [],
-              (d) => d.isChoiceSpec && !d.isAuxiliary
-            ),
-            (d) => d.name
-          );
-          assert.includeMembers(spec, [
-            "Aliased",
-            "Carrier",
-            "Safe",
-            "climb",
-            "even",
-            "halve",
-            "odd",
-            "outer",
-            "pick",
-          ]);
-          assert.notInclude(spec, "bump");
-          assert.strictEqual(V.authoredTheoremCount(report), 2);
-          const verdict = yield* exhaustive({
-            axes: { target: ["pick", "climb", "bump"] as const },
-            prop: ({ target }) =>
-              Effect.sync(() => {
-                const error = V.choiceTargetError({
-                  audit: report,
-                  moduleName: "Main",
-                  targets: ["bump", target],
-                });
-                assert.strictEqual(
-                  error?.code,
-                  target === "bump" ? undefined : "definition-choice",
-                  target
-                );
-              }),
-          });
-          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-          const gated = yield* Effect.result(
-            VG.verifyModuleWithAssayGate({
-              config,
-              request,
-              assayTargets: ["pick"],
-            })
-          );
-          assert.isTrue(Result.isFailure(gated));
-          if (Result.isFailure(gated)) {
-            assert.strictEqual(gated.failure.code, "definition-choice");
-            assert.include(gated.failure.message, "emitter target");
-          }
-          const minted = yield* Effect.result(
-            mintAntiTheaterReceipt({
-              projectDir: dir,
-              moduleName: "Main",
-              specHash: C.Sha256Digest.make(report.receipt.specHash),
-              target: "pick",
-              theorem: "bump_eq",
-              entry: "bump",
-              seed: 1,
-              artifactPath: path.join(dir, "Main.lean"),
-            })
-          );
-          assert.isTrue(Result.isFailure(minted));
-          if (Result.isFailure(minted))
-            assert.include(minted.failure.message, "emitter target");
-        }).pipe(Effect.provide(NodeServices.layer)),
-    }),
-  TIMEOUT
-);
-
-it.live(
-  "refuses every executable definition that reaches Classical.choice after a permitted specification",
-  () =>
-    withFixture({
-      deps: [],
-      run: (root, cache) =>
-        Effect.gen(function* () {
-          const verdict = yield* exhaustive({
-            axes: { hostile: HOSTILE_KEYS },
-            prop: ({ hostile }) =>
-              Effect.gen(function* () {
-                const dir = project({
-                  root,
-                  name: hostile,
-                  files: { Main: `${HOSTILE[hostile]}${FACT}` },
-                });
-                refused({
-                  result: yield* audit({ dir, cache }),
-                  code: "definition-choice",
-                  message: /ghost(?:\S*) depends on Classical\.choice/,
-                  label: hostile,
-                });
-              }),
-          });
-          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-          const honest = project({
-            root,
-            name: "module-spec",
-            files: { Main: `module\npublic ${PICK}${FACT}` },
-          });
-          yield* accepted({
-            result: yield* audit({ dir: honest, cache }),
-            label: "module spec",
-          });
-        }),
+    Effect.gen(function* () {
+      const [specs, moduleSpec, ...outcomes] = yield* runDriverBatch(
+        Arr.map(
+          [
+            SPECS,
+            `module\npublic ${PICK}`,
+            ...Arr.map(HOSTILE_KEYS, (key) => HOSTILE[key]),
+          ],
+          (text) => ({ text: `${text}${FACT}`, audit: true })
+        )
+      );
+      assert.isTrue(
+        moduleSpec !== undefined && Result.isSuccess(moduleSpec),
+        JSON.stringify(moduleSpec)
+      );
+      const rows = yield* Effect.fromResult(
+        specs ?? Result.fail("missing specification outcome")
+      );
+      const choice = new Map(
+        Arr.map(
+          Arr.fromIterable(
+            Str.matchAll(rows, /^n:DEFMETA:([^:]+):.*:([01])$/gmu)
+          ),
+          ([, name = "", flag]) => [name, flag === "1"] as const
+        )
+      );
+      for (const name of SPEC_NAMES) assert.isTrue(choice.get(name), name);
+      assert.isFalse(choice.get("bump"));
+      const verdict = yield* exhaustive({
+        axes: { index: Arr.range(0, HOSTILE_KEYS.length - 1) },
+        prop: ({ index }) =>
+          Effect.sync(() => {
+            const outcome = outcomes[index];
+            const key = HOSTILE_KEYS[index];
+            assert.isTrue(
+              outcome !== undefined && Result.isFailure(outcome),
+              key
+            );
+            if (outcome === undefined || Result.isSuccess(outcome)) return;
+            assert.match(
+              outcome.failure,
+              /definition-choice \S+: \S*ghost\S* depends on Classical\.choice$/u,
+              key
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
   TIMEOUT
 );

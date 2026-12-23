@@ -57,6 +57,10 @@ const SPLIT_SUITES = {
     suites: 2,
     breaks: 12,
   },
+  "packages/core/test/verifier/choice-spec.mbt.test.ts": {
+    suites: 2,
+    breaks: 7,
+  },
   "packages/core/test/verifier/closure-budget-show.mbt.test.ts": {
     suites: 2,
     breaks: 2,
