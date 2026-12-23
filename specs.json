@@ -2957,6 +2957,445 @@
           "replace": "st.result = { output, exitCode: 0, check };"
         }
       ]
+    },
+    "packages/core/test/contract/strict-json.prop.test.ts": {
+      "covers": [
+        "packages/core/src/contract/strict-json.ts",
+        "packages/core/src/contract/workflow-yaml.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/strict-json.ts",
+          "find": "if (seen.has(key))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/strict-json.ts",
+          "find": "if (depth > maxDepth)\n      return fail(\"max-depth-exceeded\", \"JSON nesting depth limit exceeded\");\n    pos += 1;\n    skipWs();\n    const out: Array<S.Json>",
+          "replace": "if (false)\n      return fail(\"max-depth-exceeded\", \"JSON nesting depth limit exceeded\");\n    pos += 1;\n    skipWs();\n    const out: Array<S.Json>"
+        },
+        {
+          "file": "packages/core/src/contract/strict-json.ts",
+          "find": "if (!raw.isWellFormed() || Str.includes(\"\\0\")(raw))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/strict-json.ts",
+          "find": "if (pos !== len)\n    return fail(\"invalid-json\", \"Trailing characters after JSON value\");",
+          "replace": "if (false)\n    return fail(\"invalid-json\", \"Trailing characters after JSON value\");"
+        },
+        {
+          "file": "packages/core/src/contract/strict-json.ts",
+          "find": "if (pos < len && isDigit(codeAt(raw, pos)))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/strict-json.ts",
+          "find": "if (pos >= len) return fail(\"empty-input\", \"JSON input is empty\");",
+          "replace": "if (false) return fail(\"empty-input\", \"JSON input is empty\");"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (ln.content[0] === \"\\t\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (Str.startsWith(\"-\\t\")(ln.content))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (seenDocStart)\n          return mkErr(",
+          "replace": "if (false)\n          return mkErr("
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (ANCHOR_ALIAS_RE.test(trimmed))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (entry.key === \"<<\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (seen.has(entry.key))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (seen.has(key))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (!raw.isWellFormed() || Str.includes(\"\\0\")(raw))",
+          "replace": "if (false)"
+        }
+      ]
+    },
+    "packages/core/test/verifier/statement-immutability.mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/statement-immutability.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (FORBIDDEN_EVIDENCE_TOKEN_RE.test(raw))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (isForbiddenKernelAxiom(ax)) {\n      violations.push({\n        code: \"forbidden-gap\",\n        moduleName: \"<policy>\",",
+          "replace": "if (false) {\n      violations.push({\n        code: \"forbidden-gap\",\n        moduleName: \"<policy>\","
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (receipt.mode === \"diagnostic\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (!C.withinAuditBudget(receipt))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (theoremClaimCount !== receipt.theoremCount)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "(c) => !isPublicExpectedAxiomClaim(c)",
+          "replace": "() => true"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (BACKEND_RANK[head.backend] < BACKEND_RANK[base.backend])",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (head.rung === undefined || !C.satisfiesRung(head.rung, base.rung))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (NON_VACUITY_RANK[hv.status] < NON_VACUITY_RANK[bv.status])",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (failReason !== undefined) {\n          violations.push({\n            code: \"forbidden-gap\",\n            moduleName: base.moduleName,",
+          "replace": "if (false) {\n          violations.push({\n            code: \"forbidden-gap\",\n            moduleName: base.moduleName,"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (headClaim === undefined)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (\n          SURFACE_STATUS_RANK[headClaim.status] <\n          SURFACE_STATUS_RANK[baseClaim.status]\n        )",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (!baseNonStd.has(ax)) {\n              violations.push({\n                code: \"axiom-added\",\n                moduleName: base.moduleName,",
+          "replace": "if (false) {\n              violations.push({\n                code: \"axiom-added\",\n                moduleName: base.moduleName,"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (bEv.statementSignature !== hEv.statementSignature)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (!sameStmt)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (bFp.success !== hFp.success)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (!statementVerified)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (headClaim.status !== \"proven\") {\n          violations.push({\n            code: \"forbidden-gap\",\n            moduleName: head.moduleName,\n            theoremName: name,",
+          "replace": "if (false) {\n          violations.push({\n            code: \"forbidden-gap\",\n            moduleName: head.moduleName,\n            theoremName: name,"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (derivedClosure !== pin.closureDigest)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (actualPatch !== pin.patchDigest)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (report.reportDigest !== expectedReportDigest)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (thm.statementHash !== expectedStmtHash)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "baseReceipts[0].moduleName !== headReceipts[0].moduleName",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (C.canonicalJson(evAxioms) !== C.canonicalJson(repAxioms))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "ev.statementSignature !== `hash:${input.thm.statementHash}`",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (!sigAllowed.has(ax))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (hThm === undefined) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head statement report`,",
+          "replace": "if (false) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head statement report`,"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (hSig === undefined) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head theorem signatures`,",
+          "replace": "if (false) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head theorem signatures`,"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (headReport === undefined) {\n          violations.push({\n            code: \"unmatched-receipt\",\n            moduleName: head.moduleName,\n            message: `Missing StatementInspectReport for additive module ${head.moduleName}`,",
+          "replace": "if (false) {\n          violations.push({\n            code: \"unmatched-receipt\",\n            moduleName: head.moduleName,\n            message: `Missing StatementInspectReport for additive module ${head.moduleName}`,"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "ev.statementSignature !== textStatementSignature(input.thm.elaboratedType)",
+          "replace": "false"
+        }
+      ]
+    },
+    "packages/core/test/contract/contract-lock.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/contract-lock.ts",
+        "packages/core/src/contract/workflow-yaml.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (m.manifestDigest !== expected) return \"manifest digest mismatch\";",
+          "replace": "if (false) return \"manifest digest mismatch\";"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (permRank(level) > permRank(maxLevel))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (input.requireExplicit) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (!matchGlob(pat, groupVal))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (actualCancel !== rule.requireCancelInProgress)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (!hasOwn(jobs, reqJob))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (typeof uses !== \"string\" || !isPinnedUsesRef(uses, allowLocal))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "typeof jobUses !== \"string\" ||\n          !isPinnedUsesRef(jobUses, allowLocal)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (!matched) {\n      violations.push({\n        code: \"missing-required-gate\",",
+          "replace": "if (false) {\n      violations.push({\n        code: \"missing-required-gate\","
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (obs === undefined) {\n      violations.push({\n        code: \"locked-invariant-missing\",",
+          "replace": "if (false) {\n      violations.push({\n        code: \"locked-invariant-missing\","
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (!obs.passed)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (obs.oracleDigest !== locked.oracleDigest)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (obs.assertions === undefined || obs.assertions < locked.minAssertions)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (hw === undefined) {\n      violations.push({\n        code: \"workflow-lock-deleted\",",
+          "replace": "if (false) {\n      violations.push({\n        code: \"workflow-lock-deleted\","
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (permRank(headLevel) > permRank(baseLevel))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (bw.requirePinnedActionShas && !hw.requirePinnedActionShas)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (!headPatterns.has(pat))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (!headJobs.has(job))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (hi === undefined) {\n      violations.push({\n        code: \"invariant-lock-deleted\",",
+          "replace": "if (false) {\n      violations.push({\n        code: \"invariant-lock-deleted\","
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (hi.oracleDigest !== bi.oracleDigest)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (hi.minAssertions < bi.minAssertions)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "(jobVal[\"permissions\"] ?? doc[\"permissions\"])",
+          "replace": "(jobVal[\"permissions\"] ?? {})"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "requireExplicit: true,",
+          "replace": "requireExplicit: rule.requireExplicitJobPermissions,"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "return fail(\n            \"invalid-yaml\",\n            \"Unsupported escape in double-quoted scalar\",\n            line\n          );",
+          "replace": "out += esc;"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (UNSUPPORTED_UNICODE_RE.test(hex))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (!PLAIN_KEY_RE.test(key))\n        return",
+          "replace": "if (false)\n        return"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (key !== \"\" && !PLAIN_KEY_RE.test(key))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (FOREIGN_LINE_BREAK_RE.test(raw) || UNSAFE_CONTROL_RE.test(raw))",
+          "replace": "if (UNSAFE_CONTROL_RE.test(raw))"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "seenDocStart = true;\n  if (idx",
+          "replace": "seenDocStart = false;\n  if (idx"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (AMBIGUOUS_PLAIN_RE.test(trimmed))",
+          "replace": "if (false)"
+        }
+      ]
+    },
+    "packages/cli/test/contract-gates.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/cli-commands.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "fs.lstatSync(cur, { throwIfNoEntry: false })",
+          "replace": "fs.statSync(cur, { throwIfNoEntry: false })"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "if (basePath === undefined || headPath === undefined)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "if (manifestPath === undefined) {\n      const verdict = makeContractFailVerdict(",
+          "replace": "if (false) {\n      const verdict = makeContractFailVerdict("
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "exitCode: ok ? 0 : 2,",
+          "replace": "exitCode: 0,"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "return { output, exitCode: verdict.accepted ? 0 : 2 };",
+          "replace": "return { output, exitCode: 0 };"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (\n      cfg.show &&\n      (baseReceiptPath !== undefined ||\n        baseStatementsPath !== undefined ||\n        closureDigest !== undefined ||\n        patchDigest !== undefined)\n    )",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (O.isSome(cfg[optKey]) && !allowedOptions.has(optKey))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (assayRequested && baseReceiptPath !== undefined)",
+          "replace": "if (false)"
+        }
+      ]
     }
   }
 }

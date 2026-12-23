@@ -152,8 +152,8 @@ Commands:
   trace-diff --ref-* ... --port-* ...        lockstep trace diff (realize trace-diff)
   trace-audit --manifest PATH [RECEIPT...]   trace seam receipt gate
   witness ...                                delegate to proofseam-witness
-  verify MODULE [--project DIR] ...          kernel-check a Lean module
-  gate anti-theater|transcript|quorum|boundary ...  validate a contract/boundary gate
+  verify MODULE [--project DIR] [--base-receipt PATH] ...  kernel-check a Lean module
+  gate anti-theater|transcript|quorum|boundary|immutability|contract-lock ...  validate a contract/boundary gate
   gate stateful-drift [INPUT] [--known-violations FILE]  check persisted states or bounded event traces
   cache key|put|get|verify ...               Merkle content-hash receipt cache
   env [--cwd DIR] [--json]                   inspect pinned Lean/Cargo/kernel toolchain binaries
@@ -296,6 +296,10 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           cwd: optS("cwd"),
           sandbox: optS("sandbox"),
           specHash: optS("spec-hash"),
+          baseReceipt: optS("base-receipt"),
+          baseStatements: optS("base-statements"),
+          closureDigest: optS("closure-digest"),
+          patchDigest: optS("patch-digest"),
           show: boolF("show"),
           theorem: Flag.String("theorem").pipe(Flag.atLeast(0)),
           deps: verifyDepFlags,
@@ -313,6 +317,16 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           inputArg: optA("input"),
           inputFlag: optS("input"),
           knownViolations: optS("known-violations"),
+          baseReceipt: optS("base-receipt"),
+          headReceipt: optS("head-receipt"),
+          baseStatements: optS("base-statements"),
+          headStatements: optS("head-statements"),
+          closureDigest: optS("closure-digest"),
+          patchDigest: optS("patch-digest"),
+          manifest: optS("manifest"),
+          baseManifest: optS("base-manifest"),
+          observed: optS("observed"),
+          cwd: optS("cwd"),
           json: boolF("json"),
         },
         (c) => Cmd.executeGate(c).pipe(E.tap(tap(st)))
