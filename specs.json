@@ -1383,6 +1383,11 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| .eq x y eq => lhs == x && rhs == y && major == eq",
           "replace": "| .eq _ _ _ => true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .cast target ts => matchesCastRhs ts 0 target got",
+          "replace": "| .cast target ts => matchesCastInner ts 0 target got"
         }
       ]
     },

@@ -252,6 +252,15 @@ theorem bogus_thm (n m : Nat) (e : n = m) (h : True) :
   cases e; rfl
 ${forgeCongrThm("bogus_thm", "bogus.congr_simp", "#[.eq, .cast]")}`,
   },
+  congrCastUnchanged: {
+    extension: CONGR,
+    render: (c) =>
+      `def unchanged (n : Nat) (_h : True) : Nat := n + ${String(c)}
+theorem unchanged_thm (n m : Nat) (e : n = m) (h : True) :
+    unchanged n h = unchanged m h := by
+  cases e; rfl
+${forgeCongrThm("unchanged_thm", "unchanged.congr_simp", "#[.eq, .cast]")}`,
+  },
   extPriority: {
     extension: EXT,
     render: (c) =>
@@ -300,6 +309,7 @@ const HOSTILE_KEYS = [
   "congrCastUntransported",
   "congrCastWrongTarget",
   "congrCastBogusMajor",
+  "congrCastUnchanged",
   "extPriority",
   "extImported",
   "extDefinition",

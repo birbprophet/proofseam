@@ -216,10 +216,8 @@ def peelLams (extra : Array Expr) (minor : Expr) : Option Expr :=
     | .lam _ _ b _ => some (b.instantiate1 ex)
     | _ => none
 
-partial def matchesCastRhs (transports : Array CongrTransport) (start : Nat) (target : Expr) (e : Expr) : Bool :=
-  if e == target then
-    true
-  else
+mutual
+  partial def matchesCastRhs (transports : Array CongrTransport) (start : Nat) (target : Expr) (e : Expr) : Bool :=
     let fn := e.getAppFn
     let args := e.getAppArgs
     if (fn.constName? == some \`Eq.ndrec || fn.constName? == some \`Eq.rec) && args.size >= 6 then
@@ -229,12 +227,19 @@ partial def matchesCastRhs (transports : Array CongrTransport) (start : Nat) (ta
         let extra := args.extract 6 args.size
         if extra.all (isLaterInstRhs transports idx) then
           match peelLams extra args[3]! with
-          | some inner => matchesCastRhs transports (idx + 1) target inner
+          | some inner => matchesCastInner transports (idx + 1) target inner
           | none => false
         else
           false
     else
       false
+
+  partial def matchesCastInner (transports : Array CongrTransport) (start : Nat) (target : Expr) (e : Expr) : Bool :=
+    if e == target then
+      true
+    else
+      matchesCastRhs transports start target e
+end
 
 partial def matchesCongrShape (parent : Name) (kinds : List Meta.CongrArgKind) (type : Expr) (hetero : Bool)
     (used : Nat := 0) (lhs : Array Expr := #[]) (rhs : Array CongrRhs := #[])
