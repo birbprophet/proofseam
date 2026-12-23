@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
 
 import { runCli } from "../src/index.ts";
 import {
@@ -86,15 +87,37 @@ export const enforceLock = (input: {
     return verdict;
   }).pipe(Effect.scoped);
 
+export interface LockEdit {
+  readonly add: ReadonlyArray<string>;
+  readonly replace: ReadonlyArray<string>;
+}
+export const parseLockArgs = (
+  args: ReadonlyArray<string>
+): Result.Result<LockEdit | undefined, string> => {
+  const [mode, ...ids] = args;
+  if (mode === undefined) return Result.succeed(undefined);
+  const [add, replace] = Arr.span(ids, (id) => id !== "--replace");
+  const edit = { add, replace: Arr.drop(replace, 1) };
+  const valid =
+    mode === "--write" &&
+    !Arr.some([...edit.add, ...edit.replace], Str.startsWith("-")) &&
+    (replace.length === 0 || edit.replace.length > 0);
+  return valid
+    ? Result.succeed(edit)
+    : Result.fail(
+        "usage: vp run contract:lock [--write [ID...] [--replace ID...]]"
+      );
+};
+
 export const writeLock = ({
   root,
   add,
-}: {
-  readonly root: string;
-  readonly add: ReadonlyArray<string>;
-}) =>
+  replace,
+}: LockEdit & { readonly root: string }) =>
   Effect.gen(function* () {
-    const next = yield* lockResult(relock({ ...(yield* load(root)), add }));
+    const next = yield* lockResult(
+      relock({ ...(yield* load(root)), add, replace })
+    );
     yield* writeFileAtomic(
       join(root, LOCK_PATH),
       `${JSON.stringify(next, null, 2)}\n`

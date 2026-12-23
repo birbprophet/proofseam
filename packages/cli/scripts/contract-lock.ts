@@ -6,7 +6,12 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 
 import { baseFile } from "./merge-base.ts";
-import { enforceLock, lockResult, writeLock } from "./workflow-lock.ts";
+import {
+  enforceLock,
+  lockResult,
+  parseLockArgs,
+  writeLock,
+} from "./workflow-lock.ts";
 import { LOCK_PATH } from "./workflow-observer.ts";
 
 const ROOT = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
@@ -21,9 +26,9 @@ const check = Effect.gen(function* () {
   );
 });
 
-const [mode, ...add] = Arr.drop(process.argv, 2);
-await Effect.runPromise(
-  (mode === "--write" ? writeLock({ root: ROOT, add }) : check).pipe(
-    Effect.provide(NodeServices.layer)
-  )
-);
+const main = Effect.gen(function* () {
+  const edit = yield* lockResult(parseLockArgs(Arr.drop(process.argv, 2)));
+  yield* edit === undefined ? check : writeLock({ root: ROOT, ...edit });
+});
+
+await Effect.runPromise(main.pipe(Effect.provide(NodeServices.layer)));

@@ -214,6 +214,14 @@
       "description": "Every pull request and push to main runs the workflow on its own head commit, without a default shell or extra workflow variables."
     },
     {
+      "id": "ready-unique-steps",
+      "category": "workflow",
+      "oracleDigest": "sha256:b94fa708564c4466bbe8d62d5cac1c8acd5fa1f66474ad134205b628310c4286",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "No job has two steps with the same name."
+    },
+    {
       "id": "script:contract:lock",
       "category": "workflow",
       "oracleDigest": "sha256:cc031f59c3e6b65863eecd4df2c9a4bb8f3dd09dfeda3a110c04863b05fe8036",
@@ -358,5 +366,5 @@
       "description": "Task rust:test keeps its exact definition."
     }
   ],
-  "manifestDigest": "sha256:d2bebe0927a8618131229f2cd08948aeb04d23cc1852c67c110e1852d244667f"
+  "manifestDigest": "sha256:f42daa122972689273fffd1d45f538f603bb49cbadbf74d7b12fe7cbecbca98e"
 }

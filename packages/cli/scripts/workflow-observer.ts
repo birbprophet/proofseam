@@ -170,6 +170,17 @@ const runsInOrder = (sources: Sources): boolean =>
     return started >= 0 && started < names.indexOf(after);
   });
 
+const namesStepsOnce = (sources: Sources): boolean => {
+  const jobs = jobsOf(sources);
+  return Arr.every(Rec.keys(jobs), (id) => {
+    const names = Arr.flatMap(
+      recordsAt(recordAt(jobs, id), "steps"),
+      ({ name }) => (name === undefined ? [] : [name])
+    );
+    return new Set(names).size === names.length;
+  });
+};
+
 const stepLabel = ({ name, uses, run }: JsonRecord): Schema.Json => [
   name ?? null,
   typeof uses === "string" ? Str.split("@")(uses)[0] : null,
@@ -208,6 +219,13 @@ const RULES = new Map<string, Rule>([
         "; "
       )}.`,
       holds: runsInOrder,
+    },
+  ],
+  [
+    "ready-unique-steps",
+    {
+      description: "No job has two steps with the same name.",
+      holds: namesStepsOnce,
     },
   ],
 ]);
@@ -367,6 +385,7 @@ export const relock = (input: {
   readonly raw: RawSources;
   readonly manifest: C.ContractLockManifest;
   readonly add: ReadonlyArray<string>;
+  readonly replace: ReadonlyArray<string>;
 }): Result.Result<C.ContractLockManifest, string> =>
   Result.flatMap(parseSources(input.raw), (sources) => {
     const ids = Arr.dedupe([
@@ -381,6 +400,24 @@ export const relock = (input: {
           Arr.map(broken, (s) => s.entry.id),
           ", "
         )}`
+      );
+    const locked = new Map(
+      Arr.map(input.manifest.invariants, (i) => [i.id, i.oracleDigest] as const)
+    );
+    const changed = Arr.filter(seen, ({ entry: { id, oracleDigest } }) => {
+      const before = locked.get(id);
+      return (
+        before !== undefined &&
+        before !== oracleDigest &&
+        !Arr.contains(input.replace, id)
+      );
+    });
+    if (changed.length > 0)
+      return Result.fail(
+        `${LOCK_PATH} already locks another version of ${Arr.join(
+          Arr.map(changed, (s) => s.entry.id),
+          ", "
+        )}. Restore it. A change that the owner approved needs \`--replace ID...\``
       );
     return Result.mapError(
       C.makeContractLockManifest({

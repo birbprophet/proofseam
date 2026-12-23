@@ -4476,6 +4476,46 @@
           "file": "packages/cli/scripts/workflow-observer.ts",
           "find": "typeof uses === \"string\" ? Str.split(\"@\")(uses)[0] : null",
           "replace": "null"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "if (changed.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "        before !== oracleDigest &&\n",
+          "replace": "        before !== oracleDigest &&\n        !Str.startsWith(\"job:\")(id) &&\n"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "!Arr.contains(input.replace, id)",
+          "replace": "input.replace.length === 0"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "return new Set(names).size === names.length;",
+          "replace": "return true;"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-lock.ts",
+          "find": "Arr.drop(replace, 1)",
+          "replace": "replace"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-lock.ts",
+          "find": "mode === \"--write\" &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-lock.ts",
+          "find": "(replace.length === 0 || edit.replace.length > 0)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-lock.ts",
+          "find": "!Arr.some([...edit.add, ...edit.replace], Str.startsWith(\"-\")) &&",
+          "replace": "true &&"
         }
       ]
     },

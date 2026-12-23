@@ -22,7 +22,6 @@
       "ignoreBinaries": ["lean"],
       "project": ["src/**/*.ts!", "scripts/**/*.ts"],
       "ignoreDependencies": [
-        "@babel/parser",
         "smol-toml",
         "tree-sitter-rust",
         "web-tree-sitter"
