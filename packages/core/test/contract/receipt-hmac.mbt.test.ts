@@ -9,12 +9,14 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { referenceDigest } from "./receipt-reference.ts";
+
 const PREFIX = "hmac-sha256:";
 const HEX_LENGTH = 64;
 const SECRET = "receipt-hmac-secret";
 
 const referenceTag = (receipt: C.VerificationReceipt, secret: string) =>
-  `${PREFIX}${createHmac("sha256", secret).update(C.receiptDigest(receipt)).digest("hex")}`;
+  `${PREFIX}${createHmac("sha256", secret).update(referenceDigest(receipt)).digest("hex")}`;
 
 const flipAt = (tag: string, index: number) => {
   const at = PREFIX.length + index;

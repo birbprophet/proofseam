@@ -675,8 +675,16 @@
       ]
     },
     "packages/core/test/contract/receipt-hmac.mbt.test.ts": {
-      "covers": ["packages/core/src/contract/receipt.ts"],
+      "covers": [
+        "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/text.ts"
+      ],
       "breaks": [
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "createHash(\"sha256\").update(c)",
+          "replace": "createHash(\"sha256\").update(c).update(\"\\0\")"
+        },
         {
           "file": "packages/core/src/contract/receipt.ts",
           "find": "const { hmacSha256: _, ...unsigned } = { ...base.success, ...patch };",

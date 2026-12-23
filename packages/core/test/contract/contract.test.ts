@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { createHash, createHmac } from "node:crypto";
+import { createHmac } from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
@@ -11,6 +11,8 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import { type Receipt, referenceDigest } from "./receipt-reference.ts";
+
 const candidateId = S.decodeSync(C.CandidateId);
 
 const flipFirstHex = (tag: string): string => {
@@ -20,7 +22,6 @@ const flipFirstHex = (tag: string): string => {
   return `${prefix}${first}${Str.slice(1)(body)}`;
 };
 
-type Receipt = Omit<C.VerificationReceipt, "hmacSha256">;
 type Alternatives<T> = {
   readonly [K in keyof T]-?: ReadonlyArray<unknown>;
 };
@@ -35,48 +36,6 @@ const without = <T extends object>(base: T, keys: ReadonlyArray<keyof T>) =>
     const { [key]: _, ...rest } = base;
     return rest;
   });
-
-const present = (name: string, value: unknown) =>
-  value === undefined ? [] : [[name, value]];
-
-const TOOLS = ["proofseam-kcheck", "nanoda", "con-leche", "lean"] as const;
-
-const provenanceParts = (p: C.ReceiptProvenance) => [
-  "provenance",
-  p.gitSha,
-  p.gitDirty,
-  p.cliFlags,
-  p.unitDigest,
-  Arr.flatMap(TOOLS, (name) => present(name, p.toolBinaryDigests[name])),
-  ...present("vcSetDigest", p.vcSetDigest),
-  ...present("solverVersion", p.solverVersion),
-];
-
-const vacuityPart = (v: C.TheoremVacuityOutcome) => [
-  v.name,
-  v.hypothesisCount,
-  v.status,
-  v.witnessTheorem ?? "",
-];
-
-const referenceDigest = (r: Receipt): string => {
-  const body = JSON.stringify([
-    "proofseam:verification-receipt/1",
-    r.moduleName,
-    r.specHash,
-    r.backend,
-    r.toolchain,
-    r.tcbLoc,
-    r.deBruijnBudgetLoc,
-    r.theoremCount,
-    Arr.map(r.claims, (c) => [c.name, c.status, c.evidence]),
-    ...present("rung", r.rung),
-    ...present("mode", r.mode),
-    ...present("vacuity", r.vacuity && Arr.map(r.vacuity, vacuityPart)),
-    ...(r.provenance ? [provenanceParts(r.provenance)] : []),
-  ]);
-  return `sha256:${createHash("sha256").update(body, "utf8").digest("hex")}`;
-};
 
 const failureOf = <A, E>(r: Result.Result<A, E>): E | undefined =>
   Result.isFailure(r) ? r.failure : undefined;
