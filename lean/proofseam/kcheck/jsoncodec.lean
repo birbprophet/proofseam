@@ -345,7 +345,7 @@ theorem decodeBoolRowChars_jsonBoolRow (domain : String) (verdict : Bool) (token
   unfold decodeBoolRowChars jsonBoolRow
   have hlist : ("[" ++ jsonQuote domain ++ "," ++ toString verdict ++ "," ++ jsonQuote (String.intercalate " " tokens) ++ "]").toList =
       '[' :: ((jsonQuote domain).toList ++ ',' :: ((toString verdict).toList ++ ',' :: ((jsonQuote (String.intercalate " " tokens)).toList ++ [']']))) := by
-    simp only [String.toList_append, List.append_assoc]; rfl
+    simp only [String.toList_append, List.append_assoc, show ("[").toList = ['['] from rfl, show (",").toList = [','] from rfl, show ("]").toList = [']'] from rfl, List.cons_append, List.nil_append]
   have hvc : ',' ∉ (toString verdict).toList := by cases verdict <;> decide
   have hvp : parseBoolChars (toString verdict).toList = some verdict := by cases verdict <;> rfl
   rw [hlist]; dsimp only
@@ -356,7 +356,7 @@ theorem decodeTaggedRowChars_jsonTaggedRow (domain verdict tag : String) (tokens
   unfold decodeTaggedRowChars jsonTaggedRow
   have hlist : ("[" ++ jsonQuote domain ++ "," ++ jsonQuote verdict ++ "," ++ jsonQuote tag ++ "," ++ jsonQuote (String.intercalate " " tokens) ++ "]").toList =
       '[' :: ((jsonQuote domain).toList ++ ',' :: ((jsonQuote verdict).toList ++ ',' :: ((jsonQuote tag).toList ++ ',' :: ((jsonQuote (String.intercalate " " tokens)).toList ++ [']'])))) := by
-    simp only [String.toList_append, List.append_assoc]; rfl
+    simp only [String.toList_append, List.append_assoc, show ("[").toList = ['['] from rfl, show (",").toList = [','] from rfl, show ("]").toList = [']'] from rfl, List.cons_append, List.nil_append]
   rw [hlist]; dsimp only; simp only [parseJsonStringChars_jsonQuote, splitSpaceChars_tokens tokens htoks, some_bind, ↓reduceIte]
 
 def isCanonicalDecimal : List Nat → Bool
