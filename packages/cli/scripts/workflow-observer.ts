@@ -125,6 +125,57 @@ const testsHead = (sources: Sources): boolean => {
   );
 };
 
+const ORDERED_STEPS = [
+  [
+    "static",
+    "Start installing pinned Rust toolchain",
+    "Finish installing pinned Rust toolchain and tools",
+  ],
+  [
+    "static",
+    "Finish installing pinned Rust toolchain and tools",
+    "Start lint, guard, and packages checks",
+  ],
+  [
+    "static",
+    "Start lint, guard, and packages checks",
+    "Finish lint, guard, and packages checks",
+  ],
+  [
+    "shards",
+    "Start installing pinned Lean and minimal Rust toolchains",
+    "Finish installing pinned Lean and minimal Rust toolchains",
+  ],
+  [
+    "shards",
+    "Finish installing pinned Lean and minimal Rust toolchains",
+    "Prebuild Assay when the Lean cache misses",
+  ],
+  ["shards", "Prebuild Assay when the Lean cache misses", "Dogfood"],
+  [
+    "shards",
+    "Prebuild Assay when the Lean cache misses",
+    "Check formal models",
+  ],
+  ["shards", "Prebuild Assay when the Lean cache misses", "Check core MBT"],
+  ["shards", "Prebuild Lean workspace", "Check Lean"],
+] as const;
+const runsInOrder = (sources: Sources): boolean =>
+  Arr.every(ORDERED_STEPS, ([job, before, after]) => {
+    const names = Arr.map(
+      recordsAt(recordAt(jobsOf(sources), job), "steps"),
+      (step) => step["name"]
+    );
+    const started = names.lastIndexOf(before);
+    return started >= 0 && started < names.indexOf(after);
+  });
+
+const stepLabel = ({ name, uses, run }: JsonRecord): Schema.Json => [
+  name ?? null,
+  typeof uses === "string" ? Str.split("@")(uses)[0] : null,
+  name === undefined ? (run ?? null) : null,
+];
+
 interface Rule {
   readonly description: string;
   readonly holds: (sources: Sources) => boolean;
@@ -146,6 +197,19 @@ const RULES = new Map<string, Rule>([
       holds: testsHead,
     },
   ],
+  [
+    "ready-step-order",
+    {
+      description: `Steps run in order: ${Arr.join(
+        Arr.map(
+          ORDERED_STEPS,
+          ([job, before, after]) => `${job}: ${before} -> ${after}`
+        ),
+        "; "
+      )}.`,
+      holds: runsInOrder,
+    },
+  ],
 ]);
 
 type SourceKind = keyof typeof LOCK_SOURCES;
@@ -156,18 +220,20 @@ interface Locked {
 }
 const lockedJob = (id: string): Locked => ({
   source: "workflow",
-  description: `Job ${id} keeps its conditions, matrix, outputs, runner, and environment.`,
+  description: `Job ${id} keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps.`,
   find: (sources) => {
     const jobs = jobsOf(sources);
-    return Rec.has(jobs, id)
-      ? without(recordAt(jobs, id), [
-          "name",
-          "permissions",
-          "steps",
-          "timeout-minutes",
-          ...(id === AGGREGATE_JOB ? ["needs"] : []),
-        ])
-      : undefined;
+    if (!Rec.has(jobs, id)) return undefined;
+    const job = recordAt(jobs, id);
+    return {
+      ...without(job, [
+        "name",
+        "permissions",
+        "timeout-minutes",
+        ...(id === AGGREGATE_JOB ? ["needs"] : []),
+      ]),
+      steps: Arr.map(recordsAt(job, "steps"), stepLabel),
+    };
   },
 });
 const lockedStep = (job: string, name: string): Locked => ({

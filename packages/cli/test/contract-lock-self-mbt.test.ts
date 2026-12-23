@@ -50,6 +50,7 @@ const INVARIANTS = [
   "job:shards",
   "job:static",
   "ready-failure-propagation",
+  "ready-step-order",
   "ready-tests-head",
   "script:contract:lock",
   "script:dogfood",
@@ -102,7 +103,7 @@ const EDITS = {
     find: "      - name: Check Rust\n",
     replace:
       "      - name: Extra\n        run: vp run extra\n      - name: Check Rust\n",
-    breaks: [],
+    breaks: ["job:static"],
   },
   addedCheck: {
     file: "checks",
@@ -110,6 +111,22 @@ const EDITS = {
     replace:
       '      { "name": "extra", "cmd": "vp", "args": ["run", "extra"] },\n      { "name": "semguard"',
     breaks: [],
+  },
+  clearedDirectory: {
+    find: "      - name: Finish lint, guard, and packages checks\n",
+    replace:
+      '      - name: Clear\n        run: echo "STATIC_DIR=" >> "$GITHUB_ENV"\n      - name: Finish lint, guard, and packages checks\n',
+    breaks: ["job:static"],
+  },
+  unnamedStep: {
+    find: "      - name: Dogfood\n",
+    replace: "      - run: echo done\n      - name: Dogfood\n",
+    breaks: ["job:shards"],
+  },
+  otherAction: {
+    find: "uses: actions/cache@",
+    replace: "uses: other/cache@",
+    breaks: ["job:static"],
   },
   addedTask: {
     file: "tasks",
@@ -149,7 +166,7 @@ const EDITS = {
   localAction: {
     find: "uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
     replace: "uses: ./restore",
-    breaks: ["unpinned-action-sha"],
+    breaks: ["unpinned-action-sha", "job:shards"],
   },
   workflowWrite: {
     find: "permissions:\n  contents: read\n",
@@ -196,7 +213,7 @@ const EDITS = {
     find: "      - name: Check Rust\n",
     replace:
       "      - name: Extra\n        run: vp run extra\n        continue-on-error: true\n      - name: Check Rust\n",
-    breaks: ["ready-failure-propagation"],
+    breaks: ["ready-failure-propagation", "job:static"],
   },
   ignoredJob: {
     find: "    name: static\n",
@@ -272,7 +289,7 @@ const EDITS = {
     find: "    steps:\n      - uses: actions/checkout",
     replace:
       "    steps:\n      - name: Early\n        run: true\n      - uses: actions/checkout",
-    breaks: ["ready-tests-head"],
+    breaks: ["ready-tests-head", "job:select"],
   },
   swallowed: {
     find: "        run: vp run dogfood\n",
@@ -340,7 +357,7 @@ const EDITS = {
     find: "      - name: Check Rust\n",
     replace:
       "      - name: Check Rust\n        run: true\n      - name: Check Rust\n",
-    breaks: ["step:static/Check Rust"],
+    breaks: ["step:static/Check Rust", "job:static"],
   },
   droppedCheck: {
     file: "checks",
@@ -481,13 +498,12 @@ it.effect(
 );
 
 const ADDITIONS = {
-  "step:static/Extra": "addedStep",
   "check:guard/extra": "addedCheck",
   "script:extra": "addedScript",
   "task:extra": "addedTask",
 } as const satisfies Record<string, Name>;
 it.effect(
-  "locks new steps, checks, and scripts, and refuses ids it cannot find",
+  "locks new checks, scripts, and tasks, and refuses ids it cannot find",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
@@ -581,7 +597,7 @@ const READS = {
   full: '          EXTRA_RESULT: ${{ needs.extra.result }}\n        run: test "$EXTRA_RESULT" = success\n',
 } as const;
 it.effect(
-  "admits a new job only when the ready job needs it and reads its result",
+  "locks a new job only when the ready job needs it and reads its result, and never against the old lock",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
@@ -612,14 +628,182 @@ it.effect(
                 needed ? "needs: [select, static, shards, extra]" : needs
               )(edit("  ready:\n", `${JOB}  ready:\n`)(REAL.workflow))
             );
+            const raw = { ...REAL, workflow };
+            const label = JSON.stringify({ needed, reads });
+            const next = relock({
+              raw,
+              manifest: MANIFEST,
+              add: ["job:extra"],
+            });
             assert.strictEqual(
-              lock({ ...REAL, workflow }, MANIFEST, MANIFEST).accepted,
+              Result.isSuccess(next),
               needed && reads === "full",
-              JSON.stringify({ needed, reads })
+              label
+            );
+            assert.isFalse(lock(raw, MANIFEST, MANIFEST).accepted, label);
+            if (Result.isFailure(next)) return;
+            assert.isTrue(lock(raw, next.success).accepted, label);
+            assert.isFalse(lock(raw, next.success, MANIFEST).accepted, label);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const STEP_START = "\n      - ";
+const jobSteps = (id: string) => {
+  const [before, rest] = Str.split(`\n  ${id}:\n`)(REAL.workflow);
+  assert.isDefined(rest);
+  const end = /\n {2}[a-z]+:\n/u.exec(rest)?.index ?? rest.length;
+  const [head, ...steps] = Str.split(STEP_START)(
+    Str.trimEnd(Str.slice(0, end)(rest))
+  );
+  const tail = Str.slice(end)(rest);
+  return {
+    steps,
+    render: (next: ReadonlyArray<string>) =>
+      `${before}\n  ${id}:\n${Arr.join([head, ...next], STEP_START)}${tail === "" ? "\n" : tail}`,
+  };
+};
+const PAIRS = [
+  ["static", "Start installing", "Finish installing"],
+  ["static", "Finish installing", "Start lint"],
+  ["static", "Start lint", "Finish lint"],
+  ["shards", "Start installing", "Finish installing"],
+  ["shards", "Finish installing", "Prebuild Assay"],
+  ["shards", "Prebuild Assay", "Dogfood"],
+  ["shards", "Prebuild Assay", "Check formal models"],
+  ["shards", "Prebuild Assay", "Check core MBT"],
+  ["shards", "Prebuild Lean workspace", "Check Lean"],
+] as const;
+
+it.effect(
+  "refuses every moved step, and never locks one that runs before what it depends on",
+  () =>
+    Effect.gen(function* () {
+      const moves = Arr.flatMap(
+        ["select", "static", "shards"] as const,
+        (job) => {
+          const count = jobSteps(job).steps.length;
+          return Arr.flatMap(
+            Arr.makeBy(count, (from) => from),
+            (from) => Arr.makeBy(count, (to) => ({ job, from, to }))
+          );
+        }
+      );
+      let unlockable = 0;
+      const verdict = yield* exhaustive({
+        axes: { move: moves },
+        prop: ({ move: { job, from, to } }) =>
+          Effect.sync(() => {
+            const { steps, render } = jobSteps(job);
+            const moved = steps[from];
+            assert.isDefined(moved);
+            const rest = Arr.filter(steps, (_, i) => i !== from);
+            const next = [...Arr.take(rest, to), moved, ...Arr.drop(rest, to)];
+            const raw = { ...REAL, workflow: render(next) };
+            const label = JSON.stringify({ job, from, to });
+            const same = Arr.join(next, "") === Arr.join(steps, "");
+            assert.strictEqual(same, from === to, label);
+            assert.strictEqual(raw.workflow === REAL.workflow, same, label);
+            const at = (name: string) =>
+              Arr.map(next, Str.startsWith(`name: ${name}`)).indexOf(true);
+            const ordered = Arr.every(
+              PAIRS,
+              ([id, before, after]) => id !== job || at(before) < at(after)
+            );
+            const checkoutFirst = Str.startsWith("uses: actions/checkout@")(
+              next[0] ?? ""
+            );
+            const broken = brokenBy(lock(raw));
+            assert.sameMembers(
+              [...broken],
+              [
+                ...(same ? [] : [`job:${job}`]),
+                ...(ordered ? [] : ["ready-step-order"]),
+                ...(checkoutFirst ? [] : ["ready-tests-head"]),
+              ],
+              label
+            );
+            const relocked = relock({ raw, manifest: MANIFEST, add: [] });
+            assert.strictEqual(
+              Result.isSuccess(relocked),
+              ordered && checkoutFirst,
+              label
+            );
+            if (Result.isFailure(relocked)) {
+              unlockable += 1;
+              return;
+            }
+            assert.strictEqual(
+              lock(raw, relocked.success, MANIFEST).accepted,
+              same,
+              label
             );
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAbove(unlockable, 0);
+      const repeated = yield* exhaustive({
+        axes: { pair: PAIRS, copy: ["early", "late", "missing"] as const },
+        prop: ({ pair: [job, before, after], copy }) =>
+          Effect.sync(() => {
+            const { steps, render } = jobSteps(job);
+            const pick = (name: string) =>
+              Arr.filter(steps, Str.startsWith(`name: ${name}`));
+            const next = {
+              early: [
+                ...Arr.take(steps, 1),
+                ...pick(after),
+                ...Arr.drop(steps, 1),
+              ],
+              late: [...steps, ...pick(before)],
+              missing: Arr.filter(
+                steps,
+                (step) => !Str.startsWith(`name: ${before}`)(step)
+              ),
+            }[copy];
+            const raw = { ...REAL, workflow: render(next) };
+            const label = JSON.stringify({ job, before, after, copy });
+            assert.include(brokenBy(lock(raw)), "ready-step-order", label);
+            assert.isTrue(
+              Result.isFailure(relock({ raw, manifest: MANIFEST, add: [] })),
+              label
+            );
+          }),
+      });
+      assert.strictEqual(repeated._tag, "Passed", JSON.stringify(repeated));
+      const { steps, render } = jobSteps("static");
+      const unnamed = (command: string) => ({
+        ...REAL,
+        workflow: render([...steps, `run: ${command}`]),
+      });
+      const relocked = settled(
+        relock({ raw: unnamed("test -f ok"), manifest: MANIFEST, add: [] })
+      );
+      assert.isTrue(lock(unnamed("test -f ok"), relocked).accepted);
+      assert.deepStrictEqual(
+        [...brokenBy(lock(unnamed("echo done"), relocked))],
+        ["job:static"]
+      );
+      const isFinish = Str.startsWith("name: Finish lint");
+      const isStart = Str.startsWith("name: Start lint");
+      const skipped = {
+        ...REAL,
+        workflow: render(
+          Arr.flatMap(steps, (step) => {
+            if (isFinish(step)) return [];
+            return isStart(step)
+              ? [...Arr.filter(steps, isFinish), step]
+              : [step];
+          })
+        ),
+      };
+      assert.sameMembers(
+        [...brokenBy(lock(skipped))],
+        ["job:static", "ready-step-order"]
+      );
     }),
   TIMEOUT
 );

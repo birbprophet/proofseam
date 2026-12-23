@@ -4379,13 +4379,13 @@
         },
         {
           "file": "packages/cli/scripts/workflow-observer.ts",
-          "find": "          \"steps\",\n",
-          "replace": "          \"steps\",\n          \"outputs\",\n"
+          "find": "        \"timeout-minutes\",\n",
+          "replace": "        \"timeout-minutes\",\n        \"outputs\",\n"
         },
         {
           "file": "packages/cli/scripts/workflow-observer.ts",
-          "find": "          \"steps\",\n",
-          "replace": "          \"steps\",\n          \"strategy\",\n"
+          "find": "        \"timeout-minutes\",\n",
+          "replace": "        \"timeout-minutes\",\n        \"strategy\",\n"
         },
         {
           "file": "packages/cli/scripts/workflow-observer.ts",
@@ -4446,6 +4446,36 @@
           "file": "packages/cli/scripts/vite-tasks.ts",
           "find": "if (nodes === undefined) return refused;",
           "replace": "if (nodes === undefined) return Result.succeed({});"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "steps: Arr.map(recordsAt(job, \"steps\"), stepLabel),",
+          "replace": "steps: [],"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "started < names.indexOf(after)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "return started >= 0 &&",
+          "replace": "return true &&"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "started = names.lastIndexOf(before)",
+          "replace": "started = names.indexOf(before)"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "  name === undefined ? (run ?? null) : null,\n",
+          "replace": "  null,\n"
+        },
+        {
+          "file": "packages/cli/scripts/workflow-observer.ts",
+          "find": "typeof uses === \"string\" ? Str.split(\"@\")(uses)[0] : null",
+          "replace": "null"
         }
       ]
     },

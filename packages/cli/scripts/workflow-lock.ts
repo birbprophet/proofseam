@@ -81,7 +81,7 @@ export const enforceLock = (input: {
         message: `the CI contract is weaker than ${LOCK_PATH}: ${Arr.join(
           Arr.map(verdict.violations, (v) => `[${v.code}] ${v.message}`),
           "; "
-        )}. Restore it. New jobs, steps, checks, scripts, and tasks can be locked with \`vp run contract:lock --write ID...\`.`,
+        )}. Restore it. New checks, scripts, and tasks can be locked with \`vp run contract:lock --write ID...\`.`,
       });
     return verdict;
   }).pipe(Effect.scoped);

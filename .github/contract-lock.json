@@ -160,34 +160,34 @@
     {
       "id": "job:ready",
       "category": "workflow",
-      "oracleDigest": "sha256:6b5a9efc35dfe3b2ba1ba3970e650da1477700596df5831add4f434fefd328f9",
+      "oracleDigest": "sha256:d7d585efee11e929e3666b139784aa7742dcf00ed049c28221deb5dfa4aab2e0",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
-      "description": "Job ready keeps its conditions, matrix, outputs, runner, and environment."
+      "description": "Job ready keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
     },
     {
       "id": "job:select",
       "category": "workflow",
-      "oracleDigest": "sha256:b6ebaaedff90f16a153ec6807007e67b09082945c5656f03943408208611fada",
+      "oracleDigest": "sha256:5aa8c7c036a07a7916765fb90464640963dfc7843f247fc021f12e05522b2458",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
-      "description": "Job select keeps its conditions, matrix, outputs, runner, and environment."
+      "description": "Job select keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
     },
     {
       "id": "job:shards",
       "category": "workflow",
-      "oracleDigest": "sha256:1ac5dc402d6ed57411fe5f694125d2bc7f4b1c2ce0311711a5c49d3265effefe",
+      "oracleDigest": "sha256:4c3201c9429e418e8aba9a0b137e2e18eeea47d3adde4abe3e77973e5a977713",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
-      "description": "Job shards keeps its conditions, matrix, outputs, runner, and environment."
+      "description": "Job shards keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
     },
     {
       "id": "job:static",
       "category": "workflow",
-      "oracleDigest": "sha256:3a39b65d44ab86569a9c49aa40f7e2e10fa9bd85b66dc7b123d8674ec8d41910",
+      "oracleDigest": "sha256:c5e8c0203cdf7bf59cc9def9bb7bd08787a714983d74840fd84ff2a6216ba8c7",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
-      "description": "Job static keeps its conditions, matrix, outputs, runner, and environment."
+      "description": "Job static keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
     },
     {
       "id": "ready-failure-propagation",
@@ -196,6 +196,14 @@
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "The ready job always runs, needs every other job, and reads its result, and no job or step ignores a failure."
+    },
+    {
+      "id": "ready-step-order",
+      "category": "workflow",
+      "oracleDigest": "sha256:978e7074cbbcf374e1a7f16c3020352de95386498d6a0a80144a573c36063f78",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Steps run in order: static: Start installing pinned Rust toolchain -> Finish installing pinned Rust toolchain and tools; static: Finish installing pinned Rust toolchain and tools -> Start lint, guard, and packages checks; static: Start lint, guard, and packages checks -> Finish lint, guard, and packages checks; shards: Start installing pinned Lean and minimal Rust toolchains -> Finish installing pinned Lean and minimal Rust toolchains; shards: Finish installing pinned Lean and minimal Rust toolchains -> Prebuild Assay when the Lean cache misses; shards: Prebuild Assay when the Lean cache misses -> Dogfood; shards: Prebuild Assay when the Lean cache misses -> Check formal models; shards: Prebuild Assay when the Lean cache misses -> Check core MBT; shards: Prebuild Lean workspace -> Check Lean."
     },
     {
       "id": "ready-tests-head",
@@ -350,5 +358,5 @@
       "description": "Task rust:test keeps its exact definition."
     }
   ],
-  "manifestDigest": "sha256:7cadfcd217e9792c522fb9fa9609691aa690937441160dde228a65989bcf4edc"
+  "manifestDigest": "sha256:d2bebe0927a8618131229f2cd08948aeb04d23cc1852c67c110e1852d244667f"
 }
