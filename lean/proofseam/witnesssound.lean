@@ -55,7 +55,12 @@ theorem canonExpr_alpha_invariant {e f : SpecExpr} (h : Alpha [] [] e f) :
     canonExpr e = canonExpr f := by
   suffices ∀ {a b x y}, Alpha a b x y → normalize a x = normalize b y from this h
   intro a b x y ha
-  induction ha <;> simp_all [normalize]
+  induction ha with
+  | var h => exact congrArg Expr.var h
+  | const | int | bool => rfl
+  | not _ ih => exact congrArg Expr.not ih
+  | bin _ _ hl hr => rw [normalize, normalize, hl, hr]
+  | letE _ _ hv he => rw [normalize, normalize, hv, he]
 
 private def opTag : Op → String
   | .add => "+"
@@ -248,9 +253,9 @@ private theorem run_congr (w : Val) {f g : String → Value} (ctx : List Value) 
     (h : ∀ c ∈ refs e, f c = g c) : run w f ctx e = run w g ctx e := by
   induction e generalizing ctx with
   | var v => cases v <;> rfl
-  | const c => exact h c (by simp [refs])
+  | const c => exact h c List.mem_cons_self
   | int | bool => rfl
-  | not e ih => simp only [run, ih ctx h]
+  | not e ih => rw [run, run, ih ctx h]
   | bin op l r il ir =>
     rw [refs, List.forall_mem_append] at h
     rw [run, run, il ctx h.1, ir ctx h.2]

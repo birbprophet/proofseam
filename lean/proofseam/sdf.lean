@@ -47,7 +47,7 @@ theorem sdBox_symm (p b : Vec3) : sdBox (Vec3.neg p) b = sdBox p b := by
 
 theorem opUnion_comm (a b : Int) : opUnion a b = opUnion b a := by unfold opUnion; omega
 theorem opUnion_assoc (a b c : Int) : opUnion (opUnion a b) c = opUnion a (opUnion b c) := by
-  unfold opUnion; omega
+  exact Int.min_assoc a b c
 theorem opUnion_le_left (a b : Int) : opUnion a b ≤ a := by unfold opUnion; omega
 theorem opUnion_le_right (a b : Int) : opUnion a b ≤ b := by unfold opUnion; omega
 theorem opUnion_le_iff (a b c : Int) : opUnion a b ≤ c ↔ a ≤ c ∨ b ≤ c := by unfold opUnion; omega

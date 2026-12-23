@@ -47,9 +47,19 @@ theorem whnfFuel_fixes_whnf (env : DeltaEnv) (n : Nat) (e : Expr) (h : IsWhnf en
   | succ n ih =>
     cases e with
     | app f a =>
-      have hf := ih f (by cases f <;> simp_all [IsWhnf]) (Nat.lt_of_succ_lt_succ fuel)
-      cases f <;> simp_all [IsWhnf, whnfFuel, Expr.stripMData]
-    | _ => simp_all [IsWhnf, whnfFuel, Expr.stripMData]
+      have step (hw : IsWhnf env f) : whnfFuel env n f = some f :=
+        ih f hw (Nat.lt_of_succ_lt_succ fuel)
+      rw [whnfFuel]
+      dsimp only [Expr.stripMData]
+      cases f with
+      | lam | letE | mdata => exact False.elim h
+      | _ => rw [step h]
+    | fvar id =>
+      rw [whnfFuel]
+      dsimp only [Expr.stripMData]
+      rw [show env.unfold? id = none from h]
+    | letE | mdata => exact False.elim h
+    | _ => rfl
 
 theorem whnfFuel_isWhnf (env : DeltaEnv) (n : Nat) (e r : Expr)
     (h : whnfFuel env n e = some r) : IsWhnf env r := by
@@ -193,8 +203,13 @@ theorem headSteps_whnf (env : DeltaEnv) (n : Nat) (e : Expr) (h : IsWhnf env e) 
     headSteps env n e = e := by
   have fixed : headStep env e = e := by
     induction e with
-    | app f a ih => cases f <;> simp_all [IsWhnf, headStep]
-    | _ => simp_all [IsWhnf, headStep]
+    | app f a ih =>
+      cases f with
+      | lam | letE | mdata => exact False.elim h
+      | _ => exact congrArg (Expr.app · a) (ih h)
+    | fvar id => rw [headStep, show env.unfold? id = none from h]; rfl
+    | letE | mdata => exact False.elim h
+    | _ => rfl
   induction n with
   | zero => rfl
   | succ n ih => rw [headSteps, fixed, ih]

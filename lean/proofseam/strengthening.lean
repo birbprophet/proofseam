@@ -23,7 +23,11 @@ theorem acceptReceipt_eq_all8 (r : Receipt) :
   simp only [acceptReceipt, ReceiptGate.both, naiveAccept, theoremGate, surfaceGate,
     evidenceGate, replayGate, check1, check2, check3, check4, check5, check6, check7,
     check8, Bool.and_eq_true, decide_eq_true_eq]
-  simp only [and_assoc, and_left_comm, and_comm]
+  constructor
+  · rintro ⟨⟨hc, hk⟩, ⟨⟨hp, hu⟩, hl, hf⟩, ⟨ho, he⟩, ⟨hs, hd⟩, hh⟩
+    exact ⟨⟨⟨⟨⟨⟨⟨hp, hu⟩, hl⟩, hk, hf⟩, hc, ho⟩, he⟩, hs, hd⟩, hh⟩
+  · rintro ⟨⟨⟨⟨⟨⟨⟨hp, hu⟩, hl⟩, hk, hf⟩, hc, ho⟩, he⟩, hs, hd⟩, hh⟩
+    exact ⟨⟨hc, hk⟩, ⟨⟨hp, hu⟩, hl, hf⟩, ⟨ho, he⟩, ⟨hs, hd⟩, hh⟩
 
 private def validReceipt : Receipt where
   premise := fun x => x == 1

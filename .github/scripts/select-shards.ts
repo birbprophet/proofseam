@@ -32,7 +32,7 @@ const FAIL_BASENAME =
 
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
-export const FORMAL_SHARD_COUNT = 3;
+export const FORMAL_SHARD_COUNT = 5;
 
 export const FORMAL_SHARD_SPECS: ReadonlyArray<string> = Object.freeze(
   Array.from(

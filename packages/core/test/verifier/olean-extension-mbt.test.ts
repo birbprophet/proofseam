@@ -19,19 +19,19 @@ const LEAN = path.join(
   "lean"
 );
 
-const BUILDER = `import Lean
+const BUILDER = `prelude
+import Lean
 open Lean Elab
-unsafe def main (dirs : List String) : IO Unit := do
-  enableInitializersExecution
-  let base ← importModules #[{ module := \`Lean }] {} (loadExts := true)
+run_cmd
+  let base ← getEnv
   let opts := Options.empty.setBool \`Elab.async false
-  for dir in dirs do
+  for dir in (← IO.FS.lines "cases.txt") do
     let file := System.FilePath.mk dir / "Input.lean"
     let ic := Parser.mkInputContext (← IO.FS.readFile file) file.toString
     let (_, ps, msgs) ← Parser.parseHeader ic
     let done ← IO.processCommands ic ps (Command.mkState (base.setMainModule \`Input) msgs opts)
     for m in done.commandState.messages.toList do
-      if m.severity != .information then throw <| IO.userError (← m.toString)
+      if m.severity != .information then throwError (← m.toString)
     writeModule done.commandState.env (System.FilePath.mk dir / "input.olean")
 `;
 const RUNNER = `import Inspector
@@ -395,10 +395,14 @@ it.live(
           fs.writeFileSync(path.join(dir, "Input.lean"), source(c));
           return dir;
         });
+        fs.writeFileSync(
+          path.join(root, "cases.txt"),
+          `${Arr.join(dirs, "\n")}\n`
+        );
         yield* Effect.all(
           [
             lean(["-o", "Inspector.olean", "Inspector.lean"]),
-            lean(["--run", "Builder.lean", ...dirs]),
+            lean(["Builder.lean"]),
           ],
           { concurrency: 2 }
         );
