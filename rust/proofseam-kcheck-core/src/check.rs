@@ -37,6 +37,15 @@ pub struct TypeChecker<'a> {
     pub(crate) max_depth: u32,
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum CacheEvictionPolicy {
+    All,
+    WhnfOnly,
+    TypeOnly,
+    DefEqOnly,
+    RetainEvenKeys,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Mode {
     Check,
@@ -85,7 +94,7 @@ impl<'a> TypeChecker<'a> {
         &self.lctx
     }
 
-    pub fn lctx_mut(&mut self) -> &mut LocalContext {
+    fn clear_all_caches(&mut self) {
         for cache in [
             &mut self.whnf_cache,
             &mut self.core_cache,
@@ -97,6 +106,48 @@ impl<'a> TypeChecker<'a> {
         ] {
             cache.clear();
         }
+    }
+
+    pub fn evict_caches(&mut self, policy: CacheEvictionPolicy) {
+        match policy {
+            CacheEvictionPolicy::All => self.clear_all_caches(),
+            CacheEvictionPolicy::WhnfOnly => {
+                for slot in [
+                    &mut self.whnf_cache,
+                    &mut self.core_cache,
+                    &mut self.cheap_cache,
+                ] {
+                    slot.clear();
+                }
+            }
+            CacheEvictionPolicy::TypeOnly => {
+                for slot in [&mut self.checked_types, &mut self.inferred_types] {
+                    slot.clear();
+                }
+            }
+            CacheEvictionPolicy::DefEqOnly => {
+                for slot in [&mut self.equal, &mut self.unequal] {
+                    slot.clear();
+                }
+            }
+            CacheEvictionPolicy::RetainEvenKeys => {
+                for slot in [
+                    &mut self.whnf_cache,
+                    &mut self.core_cache,
+                    &mut self.cheap_cache,
+                    &mut self.checked_types,
+                    &mut self.inferred_types,
+                    &mut self.equal,
+                    &mut self.unequal,
+                ] {
+                    slot.retain(|key| key & 1 == 0);
+                }
+            }
+        }
+    }
+
+    pub fn lctx_mut(&mut self) -> &mut LocalContext {
+        self.evict_caches(CacheEvictionPolicy::All);
         &mut self.lctx
     }
 
