@@ -157,7 +157,11 @@ export {
   auditProofZoneDeclarations,
   inspectStatements,
 } from "./lean-audit.ts";
-export { LEAN_FORBIDDEN_WORDS, LEAN_INPUT_POLICY } from "./lean-driver.ts";
+export {
+  LEAN_FORBIDDEN_WORDS,
+  LEAN_INPUT_POLICY,
+  OLEAN_INSPECTOR,
+} from "./lean-driver.ts";
 export {
   buildSandboxInvocation,
   makeLeanDriverCache,

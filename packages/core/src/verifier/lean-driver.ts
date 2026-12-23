@@ -63,7 +63,10 @@ import Lean.Meta.Instances
 import Lean.Meta.Tactic.Simp.SimpTheorems
 import Lean.Compiler.ImplementedByAttr
 import Lean.Meta.Tactic.Grind.Extension
-import Lean.Meta.MethodSpecs`;
+import Lean.Meta.MethodSpecs
+import Lean.Meta.CongrTheorems
+import Lean.Meta.Tactic.Ext
+import Lean.Elab.PreDefinition.WF.Eqns`;
 
 const OLEAN_CHECKS = `
 def allowedEntries : NameSet := NameSet.ofList
@@ -175,6 +178,31 @@ def matchesGrindEntry (t : Meta.Grind.EMatchTheorem) (d : Name) (indName : Name)
         (pat.getArg! 2).consumeMData.getAppFn.constName? == some ctor
   t.proof.constName? == some d && symbolsOk && patsOk
 
+def matchesWfEqn (locals : NameMap ConstantInfo) (key : Name) (info : Elab.WF.EqnInfo) : Bool :=
+  let isLocalDef := fun n => match locals.find? n with
+    | some (.defnInfo _) => true
+    | _ => false
+  match locals.find? key with
+  | some (.defnInfo d) =>
+    info.declName == key && info.declNames.contains key && info.declNames.all isLocalDef &&
+      isLocalDef info.declNameNonRec && info.levelParams == d.levelParams && info.type == d.type
+  | _ => false
+
+def matchesCongrKinds (locals : NameMap ConstantInfo) (key : Name) : Bool :=
+  match key, locals.find? key with
+  | .str _ s, some (.thmInfo _) => s == Meta.congrSimpSuffix || Meta.isHCongrReservedNameSuffix s
+  | _, _ => false
+
+def matchesExtEntry (locals : NameMap ConstantInfo) (indNames : NameSet) (e : Meta.Ext.ExtTheorem) : Bool :=
+  match locals.find? e.declName with
+  | some (.thmInfo th) =>
+    let t := targetType th.type
+    e.priority == 1000 && t.isAppOfArity \`Eq 3 &&
+      match (t.getArg! 0).getAppFn.constName? with
+      | some indName => indNames.contains indName && isKeyConst e.keys[0]? indName
+      | none => false
+  | _ => false
+
 unsafe def checkEntriesUnsafe (ms : String) (data : ModuleData) (indData : ModuleData) : IO Unit := do
   let locals := indData.constants.foldl (init := ({} : NameMap ConstantInfo)) fun m c =>
     m.insert c.name c
@@ -278,6 +306,21 @@ unsafe def checkEntriesUnsafe (ms : String) (data : ModuleData) (indData : Modul
           (info.clsName == \`BEq || info.clsName == \`Ord ||
             info.clsName == \`LawfulBEq || info.clsName == \`ReflBEq)
       unless ok do denied := ext.toString :: denied
+    | "Lean.Elab.WF.eqnInfoExt" =>
+      let ok := vals.all fun v =>
+        let (key, info) : Name × Elab.WF.EqnInfo := unsafeCast v
+        matchesWfEqn locals key info
+      unless ok do denied := ext.toString :: denied
+    | "Lean.Meta.congrKindsExt" =>
+      let ok := vals.all fun v =>
+        let (key, _) : Name × Array Meta.CongrArgKind := unsafeCast v
+        matchesCongrKinds locals key
+      unless ok do denied := ext.toString :: denied
+    | "Lean.Meta.Ext.extExtension" =>
+      let ok := vals.all fun v =>
+        let e : Meta.Ext.ExtTheorem := unwrapScoped (unsafeCast v)
+        matchesExtEntry locals indNames e
+      unless ok do denied := ext.toString :: denied
     | _ =>
       denied := ext.toString :: denied
   unless denied.isEmpty do
@@ -365,6 +408,7 @@ partial def chk (ic : Parser.InputContext) (s : Syntax) (ls : Std.HashSet Nat) :
 export const DRV_SRC = `import Lean.Elab.Frontend
 import Lean.Elab.Tactic.Omega
 import Lean.Meta.Tactic.Contradiction
+import Lean.Meta.Tactic.Delta
 import Lean.Meta.Tactic.Subst
 ${OLEAN_IMPORTS}
 open Lean Elab
@@ -424,7 +468,7 @@ def takeBudget (budget : IO.Ref Nat) : IO Bool := do
   budget.set (rem - 1)
   return true
 def runMeta (env : Environment) (m : Meta.MetaM α) : IO α := do
-  match ← ((m.run {} {}).run { fileName := "", fileMap := default } { env }).toIO' with
+  match ← (((withCurrHeartbeats m).run {} {}).run { fileName := "", fileMap := default } { env }).toIO' with
   | .ok ((v, _), _) => pure v
   | .error e => die (← e.toMessageData.toString)
 def allowedVacuityAxioms : List Name := [\`propext, \`Classical.choice, \`Quot.sound]
@@ -598,11 +642,29 @@ partial def splitAndRefute (env : Environment) (cSet : Std.HashSet Name) (budget
       saved5.restore
     catch _ => saved5.restore
   return false
+def literalFalse (e : Expr) : CoreM Bool := do
+  let mut cur := e.consumeMData.headBeta
+  while let some next ← Meta.delta? cur do cur := next.consumeMData.headBeta
+  return cur.isConstOf \`False
+partial def refutedPremises (q : Expr) (xs : Array Expr) (k : Array Expr → Meta.MetaM α) : Meta.MetaM α := do
+  let w ← Meta.whnf q
+  if w.isAppOfArity \`And 2 then
+    Meta.withLocalDeclD \`h (w.getArg! 0) fun h => refutedPremises (w.getArg! 1) (xs.push h) k
+  else if w.isAppOfArity \`Exists 2 then
+    Meta.withLocalDeclD \`x (w.getArg! 0) fun x => refutedPremises ((w.getArg! 1).beta #[x]) (xs.push x) k
+  else if ← literalFalse q then
+    Meta.withLocalDeclD \`h q fun h => k (xs.push h)
+  else k xs
+partial def premiseTelescope (type : Expr) (k : Array Expr → Meta.MetaM α) (xs : Array Expr := #[]) : Meta.MetaM α := do
+  let t ← Meta.whnfHeadPred type fun e => return !(e.isAppOfArity \`Not 1 || e.isAppOfArity \`Ne 3)
+  match t with
+  | .forallE n d b bi => Meta.withLocalDecl n bi d fun x => premiseTelescope (b.instantiate1 x) k (xs.push x)
+  | _ => if t.isAppOfArity \`Not 1 then refutedPremises (t.getArg! 0) xs k else k xs
 def isVacuous (env : Environment) (cSet : Std.HashSet Name) (ci : ConstantInfo) : Meta.MetaM Bool := do
   let budget ← IO.mkRef 32
   tryCatchRuntimeEx
     (withHeartbeatCap 50_000_000 <| Meta.withLCtx {} #[] do
-      let goal ← Meta.forallTelescopeReducing ci.type fun xs _ => Meta.mkForallFVars xs (mkConst \`False)
+      let goal ← premiseTelescope ci.type fun xs => Meta.mkForallFVars xs (mkConst \`False)
       let m ← Meta.mkFreshExprMVar goal
       let (_, g) ← m.mvarId!.intros
       let ok ← splitAndRefute env cSet budget {} {} 10 g
@@ -638,7 +700,7 @@ def buildWitnessType (xs : Array Expr) (hypIdxs : Array Nat) : Meta.MetaM Expr :
       acc ← Meta.mkAppM \`Exists #[lam]
   return acc
 def checkVacuity (env : Environment) (cSet : Std.HashSet Name) (c : Name) (ci : ConstantInfo) : Meta.MetaM (Nat × String × String) := do
-  Meta.forallTelescopeReducing ci.type fun xs _ => do
+  premiseTelescope ci.type fun xs => do
     let mut hIdxs : Array Nat := #[]
     for i in [:xs.size] do
       let xt ← Meta.inferType xs[i]!
@@ -694,6 +756,47 @@ def constKind : ConstantInfo → String
     | .abbrev => "abbrev"
     | _ => "def"
   | _ => "other"
+structure AxiomMemo where
+  done : Std.HashMap Name (Array Name) := {}
+  busy : Std.HashSet Name := {}
+def axiomNode (env : Environment) (c : Name) : IO (Name × List Name × List Expr) := do
+  let find (n : Name) : IO ConstantInfo := match env.find? n with
+    | some ci => pure ci
+    | none => die s!"unresolved-dependency: {n}"
+  let block (ind : Name) : IO (Name × List Name × List Expr) := do
+    let .inductInfo root ← find ind | die s!"unresolved-dependency: {ind}"
+    let mut members : List Name := []
+    let mut types : List Expr := []
+    for n in root.all do
+      let .inductInfo v ← find n | die s!"unresolved-dependency: {n}"
+      members := n :: v.ctors ++ members
+      types := v.type :: types
+      for ctor in v.ctors do types := (← find ctor).type :: types
+    return (root.all.head?.getD ind, members, types)
+  match ← find c with
+  | .inductInfo _ => block c
+  | .ctorInfo v => block v.induct
+  | .defnInfo v => return (c, [], [v.type, v.value])
+  | .thmInfo v => return (c, [], [v.type, v.value])
+  | .opaqueInfo v => return (c, [], [v.type, v.value])
+  | .axiomInfo v => return (c, [], [v.type])
+  | .recInfo v => return (c, [], [v.type])
+  | .quotInfo _ => return (c, [], [])
+partial def axiomsOf (env : Environment) (memo : IO.Ref AxiomMemo) (c : Name) : IO (Array Name) := do
+  if let some axs := (← memo.get).done[c]? then return axs
+  let (root, members, exprs) ← axiomNode env c
+  if (← memo.get).busy.contains root then die s!"cyclic dependency: {root}"
+  memo.modify fun m => { m with busy := m.busy.insert root }
+  let mut found : NameSet := match env.find? c with
+    | some (.axiomInfo _) => NameSet.empty.insert c
+    | _ => {}
+  for e in exprs do
+    for dep in e.getUsedConstants do
+      if members.contains dep then continue
+      for ax in ← axiomsOf env memo dep do found := found.insert ax
+  let axs := found.toArray.qsort Name.lt
+  memo.modify fun m => { done := (root :: members).foldl (fun d n => d.insert n axs) m.done, busy := m.busy.erase root }
+  return axs
 def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
   match args with
@@ -708,12 +811,13 @@ def main (args : List String) : IO Unit := do
     let modConsts ← mods.mapM fun ms => match env.getModuleIdx? ms.toName with | some idx => pure (ms, env.header.moduleData[idx.toNat]!.constNames) | none => die s!"missing {ms}"
     let cSet : Std.HashSet Name := modConsts.foldl (fun s (_, cs) => cs.foldl (·.insert ·) s) {}
     let refs (e : Expr) := String.intercalate "," (e.getUsedConstants.toList.filter cSet.contains |>.eraseDups |>.map toString)
+    let memo ← IO.mkRef ({} : AxiomMemo)
     IO.println s!"{n}:START:{Lean.versionString}"
     for m in env.header.moduleNames do if !(\`Init).isPrefixOf m then IO.println s!"{n}:MOD:{m}"
     for (ms, cs) in modConsts do
       for c in cs do
         let some ci := env.find? c | die s!"missing {c}"
-        let axs ← (Lean.collectAxioms (m := ReaderT Environment IO) c).run env
+        let axs ← if ci.isUnsafe || ci.isPartial then (Lean.collectAxioms (m := ReaderT Environment IO) c).run env else axiomsOf env memo c
         let k := constKind ci
         let isPub := !c.isInternal && !isPrivateName c && !isIndAux env c
         let m1 ←

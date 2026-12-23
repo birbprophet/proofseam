@@ -32,48 +32,44 @@ const PROFILE_ROOTS = [
 ] as const;
 const ALLOWED_AXIOMS = new Set(["propext", "Classical.choice", "Quot.sound"]);
 const KERNEL_CLEAN = [
+  "proofseam.anchor",
+  "proofseam.antitheater",
   "proofseam.arith",
+  "proofseam.binding",
+  "proofseam.bindingcomp",
+  "proofseam.cegis",
+  "proofseam.cligate",
   "proofseam.compare",
+  "proofseam.controlmatrix",
   "proofseam.ir",
   "proofseam.kcheck.arena",
+  "proofseam.kcheck.conformance",
   "proofseam.kcheck.defeq",
   "proofseam.kcheck.inductive",
   "proofseam.kcheck.level",
+  "proofseam.kcheck.policy",
   "proofseam.kcheck.subst",
   "proofseam.kcheck.whnf",
   "proofseam.kcheck.whnfconformance",
   "proofseam.merkle",
+  "proofseam.morphism",
+  "proofseam.quorum",
   "proofseam.quorumkcheck",
   "proofseam.ratchet",
+  "proofseam.replay",
   "proofseam.rustemit",
+  "proofseam.scope",
   "proofseam.sdf",
   "proofseam.specaudit",
+  "proofseam.strengthening",
+  "proofseam.transcript",
+  "proofseam.tsconformance",
   "proofseam.vacuitygate",
+  "proofseam.verdictlattice",
+  "proofseam.witnesssound",
   "proofseam.zygotepool",
 ] as const;
-const VACUITY = "impossibility theorems rejected by the vacuity gate";
-const OLEAN = "olean extension outside the driver model";
-const BUILD = "staged build fails in the verifier sandbox";
-const KERNEL_GAPS: ReadonlyMap<string, string> = new Map([
-  ["proofseam.anchor", VACUITY],
-  ["proofseam.antitheater", OLEAN],
-  ["proofseam.binding", OLEAN],
-  ["proofseam.bindingcomp", OLEAN],
-  ["proofseam.cegis", VACUITY],
-  ["proofseam.cligate", VACUITY],
-  ["proofseam.controlmatrix", OLEAN],
-  ["proofseam.kcheck.conformance", BUILD],
-  ["proofseam.kcheck.policy", VACUITY],
-  ["proofseam.morphism", OLEAN],
-  ["proofseam.quorum", OLEAN],
-  ["proofseam.replay", VACUITY],
-  ["proofseam.scope", OLEAN],
-  ["proofseam.strengthening", OLEAN],
-  ["proofseam.transcript", BUILD],
-  ["proofseam.tsconformance", BUILD],
-  ["proofseam.verdictlattice", VACUITY],
-  ["proofseam.witnesssound", OLEAN],
-]);
+const KERNEL_GAPS: ReadonlyMap<string, string> = new Map();
 
 class DogfoodError extends Schema.TaggedError<
   DogfoodError,
@@ -104,6 +100,24 @@ const leanModules = (dir: string): Array<string> =>
       )(Str.slice(0, -5)(relative(join(ROOT, "lean"), full))),
     ];
   });
+
+const closureBytes = (moduleName: string): number => {
+  const seen = new Set<string>();
+  const visit = (name: string): number => {
+    if (seen.has(name)) return 0;
+    seen.add(name);
+    const source = readFileSync(
+      join(ROOT, "lean", `${Str.replaceAll(".", "/")(name)}.lean`),
+      "utf8"
+    );
+    return Arr.reduce(
+      Arr.fromIterable(Str.matchAll(source, /^import (proofseam\.\S+)$/gmu)),
+      source.length,
+      (total, match) => total + visit(match[1] ?? "")
+    );
+  };
+  return visit(moduleName);
+};
 
 const leanBinaryDigest = () => {
   const r = spawnSync("lean", ["--print-prefix"], {
@@ -194,8 +208,8 @@ const kernelStage = (
       drift.length === 0,
       `Lean modules not matching the kernel classification: ${Arr.join(drift, ", ")}`
     );
-    const receipts = yield* Effect.forEach(
-      KERNEL_CLEAN,
+    const verified = yield* Effect.forEach(
+      Arr.sortWith(KERNEL_CLEAN, closureBytes, Order.flip(Order.Number)),
       (moduleName) =>
         Effect.gen(function* () {
           const cliFlags = ["verify", moduleName, "--json"];
@@ -219,6 +233,7 @@ const kernelStage = (
         }),
       { concurrency: 4 }
     );
+    const receipts = Arr.sortWith(verified, (r) => r.moduleName, Order.String);
     for (const r of receipts) {
       const open = Arr.filter(r.claims, (c) => c.status !== "proven");
       yield* ensure(
@@ -279,10 +294,14 @@ const program = Effect.gen(function* () {
       "### Proofseam Self-Check",
       `Commit: \`${gitSha.value.slice(0, 12)}\`${gitDirty ? " (dirty)" : ""} | Mode: \`${seam.mode}\` | Lean: \`${lean === undefined ? "unpinned" : Str.slice(0, 19)(lean)}\` | Kernel: ${String(receipts.length)}/${String(receipts.length + KERNEL_GAPS.size)} modules, ${String(theorems)} theorems, axioms within ${Arr.join([...ALLOWED_AXIOMS], ", ")}`,
       `Seam scan: ${seam.output} Baselined: ${baselined.length === 0 ? "none" : Arr.join(baselined, ", ")}`,
-      `Kernel gaps (unverified): ${Arr.join(
-        Arr.map([...KERNEL_GAPS], ([m, why]) => `\`${m}\` ${why}`),
-        "; "
-      )}`,
+      `Kernel gaps (unverified): ${
+        KERNEL_GAPS.size === 0
+          ? "none"
+          : Arr.join(
+              Arr.map([...KERNEL_GAPS], ([m, why]) => `\`${m}\` ${why}`),
+              "; "
+            )
+      }`,
       W.renderAssuranceLedger(ledger),
       "",
     ],

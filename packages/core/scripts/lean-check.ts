@@ -696,7 +696,7 @@ const checkKCheckConformance = async (): Promise<void> => {
   const actual = await capture(
     "lake",
     ["env", "lean", "--stdin"],
-    "import proofseam.kcheck.conformance\n#eval Proofseam.KCheck.Conformance.emit 61\n"
+    "import proofseam.kcheck.conformance\n#eval (Proofseam.KCheck.Conformance.vectors 61).forM IO.println\n"
   );
   if (actual !== expected)
     fail(

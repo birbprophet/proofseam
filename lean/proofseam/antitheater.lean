@@ -55,13 +55,9 @@ structure KillRatio where
   minPct : Nat
 deriving Repr
 
-def KillRatio.meetsFloor (k : KillRatio) : Prop :=
+abbrev KillRatio.meetsFloor (k : KillRatio) : Prop :=
   0 < k.mutantsTotal ∧ k.mutantsKilled ≤ k.mutantsTotal ∧
   k.mutantsTotal * k.minPct ≤ k.mutantsKilled * 100
-
-instance (k : KillRatio) : Decidable k.meetsFloor := by
-  unfold KillRatio.meetsFloor
-  infer_instance
 
 structure Assumption where
   id : Nat
@@ -74,12 +70,8 @@ structure AssumptionsLedger where
   humanSignOffs : List Nat
 deriving Repr
 
-def AssumptionsLedger.linked (l : AssumptionsLedger) (a : Assumption) : Prop :=
+abbrev AssumptionsLedger.linked (l : AssumptionsLedger) (a : Assumption) : Prop :=
   a.id ∈ l.differentialWitnesses ∨ a.id ∈ l.humanSignOffs
-
-instance (l : AssumptionsLedger) (a : Assumption) : Decidable (l.linked a) := by
-  unfold AssumptionsLedger.linked
-  infer_instance
 
 def AssumptionsLedger.closed (l : AssumptionsLedger) : Prop :=
   ∀ a ∈ l.entries, a.active = true → l.linked a

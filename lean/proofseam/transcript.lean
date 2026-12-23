@@ -267,17 +267,17 @@ def run (m : TransitionMorphism outer outer) (s : S) : S :=
 variable (l : Lens S A)
 variable (hproj : ∀ s, outer.inv s → inner.inv (l.get s))
 variable (hset : ∀ s a, outer.inv s → inner.inv a → outer.inv (l.set s a))
-variable {F : Type w} (frame : S → F) (orthogonal : ∀ s a, frame (l.set s a) = frame s)
+variable {F : Type w} (frame : S → F)
 
-include orthogonal in
-theorem lens_frame_step (m : TransitionMorphism inner inner) (s s' : S)
+theorem lens_frame_step (orthogonal : ∀ s a, frame (l.set s a) = frame s)
+    (m : TransitionMorphism inner inner) (s s' : S)
     (h : (m.liftLens l hproj hset).step s = some s') : frame s' = frame s := by
   change (m.step (l.get s)).map (l.set s) = some s' at h
   obtain ⟨a, _, rfl⟩ := Option.map_eq_some_iff.mp h
   exact orthogonal s a
 
-include orthogonal in
-theorem lens_frame_noninterference (m : TransitionMorphism inner inner) (s : S) :
+theorem lens_frame_noninterference (orthogonal : ∀ s a, frame (l.set s a) = frame s)
+    (m : TransitionMorphism inner inner) (s : S) :
     frame (run (m.liftLens l hproj hset) s) = frame s := by
   unfold run
   cases h : (m.liftLens l hproj hset).step s with
@@ -287,8 +287,8 @@ theorem lens_frame_noninterference (m : TransitionMorphism inner inner) (s : S) 
 def runMany (ms : List (TransitionMorphism inner inner)) (s : S) : S :=
   ms.foldl (fun acc m => run (m.liftLens l hproj hset) acc) s
 
-include orthogonal in
-theorem lens_frame_noninterference_many (ms : List (TransitionMorphism inner inner)) (s : S) :
+theorem lens_frame_noninterference_many (orthogonal : ∀ s a, frame (l.set s a) = frame s)
+    (ms : List (TransitionMorphism inner inner)) (s : S) :
     frame (runMany l hproj hset ms s) = frame s := by
   induction ms generalizing s with
   | nil => rfl

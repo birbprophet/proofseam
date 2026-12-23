@@ -202,6 +202,4 @@ def vectors (seed : Nat) : List String :=
     (seeds.map fun s => replayRow s (some (if s.testBit 0 then s else step s))) ++
     verdictRows seeds ++ audits ++ (seeds.map fun s => auditRow 6 s (step s) (step (step s)))
 
-def emit : IO Unit := (vectors 61).forM IO.println
-
 end Proofseam.TSConformance

@@ -518,13 +518,17 @@ it.effect(
         "proofseam.kcheck.subst",
         "proofseam.kcheck.whnf",
       ] as const;
-      const allModules = [...baseClean, ...B.KCHECK_GAPS];
+      const gaps = [
+        "proofseam.kcheck.pending",
+        "proofseam.kcheck.stalled",
+      ] as const;
+      const allModules = [...baseClean, ...gaps];
       let completed = 0;
       const verdict = yield* checkTape({
         seed: 0x6a_7e07,
         runs: 80,
         gen: (t) => ({
-          dropGap: t.pick(B.KCHECK_GAPS) ?? "proofseam.kcheck.policy",
+          dropGap: t.pick(gaps) ?? "proofseam.kcheck.pending",
           newMod:
             t.pick([
               "proofseam.kcheck.whnfconformance",
@@ -589,24 +593,36 @@ it.effect(
               ["propext", "Quot.sound"]
             );
             assert.deepStrictEqual(B.axiomsOfEvidence("kernel only"), []);
-            const covOk = B.checkKcheckModuleCoverage({ found: allModules });
+            const covOk = B.checkKcheckModuleCoverage({
+              found: allModules,
+              gaps,
+            });
             assert.isTrue(covOk.ok);
             assert.deepStrictEqual(covOk.clean, [...baseClean]);
             assert.deepStrictEqual(covOk.missingGaps, []);
             const covMissingGap = B.checkKcheckModuleCoverage({
               found: Arr.filter(allModules, (m) => m !== dropGap),
+              gaps,
             });
             assert.isFalse(covMissingGap.ok);
             assert.deepStrictEqual(covMissingGap.missingGaps, [dropGap]);
             const covExpanded = B.checkKcheckModuleCoverage({
               found: [...allModules, newMod],
+              gaps,
             });
             assert.isTrue(covExpanded.ok);
             assert.isTrue(Arr.contains(covExpanded.clean, newMod));
             assert.deepStrictEqual(covExpanded.missingGaps, []);
             const covOnlyGaps = B.checkKcheckModuleCoverage({
-              found: B.KCHECK_GAPS,
+              found: gaps,
+              gaps,
             });
+            assert.deepStrictEqual(B.KCHECK_GAPS, []);
+            const covDefault = B.checkKcheckModuleCoverage({
+              found: allModules,
+            });
+            assert.isTrue(covDefault.ok);
+            assert.sameMembers([...covDefault.clean], allModules);
             assert.isFalse(covOnlyGaps.ok);
             assert.deepStrictEqual(covOnlyGaps.clean, []);
             const covEmpty = B.checkKcheckModuleCoverage({ found: [] });
@@ -787,7 +803,7 @@ it.effect(
                 coverage: {
                   ok: true,
                   clean: [],
-                  gaps: B.KCHECK_GAPS,
+                  gaps,
                   missingGaps: [],
                 },
                 modules: [],

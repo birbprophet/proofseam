@@ -1215,6 +1215,166 @@
           "replace": "NatOp::Div => self.mk_nat_lit(a.div_rem(&b).1),"
         }
       ]
+    },
+    "packages/core/test/verifier/vacuity-premise-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "return !(e.isAppOfArity \\`Not 1 || e.isAppOfArity \\`Ne 3)",
+          "replace": "return true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "refutedPremises (t.getArg! 0) xs k else k xs",
+          "replace": "k xs else k xs"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "else if ← literalFalse q then",
+          "replace": "else if false then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "while let some next ← Meta.delta? cur do",
+          "replace": "while let some next := (none : Option Expr) do"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "refutedPremises (w.getArg! 1) (xs.push h) k",
+          "replace": "refutedPremises (w.getArg! 1) xs k"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "premiseTelescope (b.instantiate1 x) k (xs.push x)",
+          "replace": "premiseTelescope (b.instantiate1 x) k xs"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let vac ← isVacuous env cSet ci",
+          "replace": "let vac := false"
+        }
+      ]
+    },
+    "packages/core/test/verifier/olean-extension-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "matchesWfEqn locals key info",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "info.declName == key && info.declNames.contains key",
+          "replace": "info.declNames.contains key"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "info.declNames.all isLocalDef",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "info.levelParams == d.levelParams && info.type == d.type",
+          "replace": "info.levelParams == d.levelParams"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "info.levelParams == d.levelParams && info.type",
+          "replace": "info.type"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "matchesCongrKinds locals key",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .str _ s, some (.thmInfo _) => s ==",
+          "replace": "| .str _ s, some _ => s =="
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "s == Meta.congrSimpSuffix || Meta.isHCongrReservedNameSuffix s",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "matchesExtEntry locals indNames e",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "e.priority == 1000 && t.isAppOfArity",
+          "replace": "t.isAppOfArity"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "indNames.contains indName && isKeyConst e.keys[0]? indName",
+          "replace": "isKeyConst e.keys[0]? indName"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "indNames.contains indName && isKeyConst e.keys[0]? indName",
+          "replace": "indNames.contains indName"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "indNames.contains indName && impl == decl.str \"_impl\"",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "    | _ =>\n      denied := ext.toString :: denied\n",
+          "replace": "    | _ => continue\n"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "info.declNames.contains key && info",
+          "replace": "info"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "      isLocalDef info.declNameNonRec && info",
+          "replace": "      info"
+        }
+      ]
+    },
+    "packages/core/test/verifier/axiom-closure-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "      if members.contains dep then continue\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .thmInfo v => return (c, [], [v.type, v.value])",
+          "replace": "| .thmInfo v => return (c, [], [v.type])"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .defnInfo v => return (c, [], [v.type, v.value])",
+          "replace": "| .defnInfo v => return (c, [], [v.type])"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "    | some (.axiomInfo _) => NameSet.empty.insert c\n",
+          "replace": "    | some (.axiomInfo _) => {}\n"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "for ctor in v.ctors do types := (← find ctor).type :: types",
+          "replace": "for ctor in v.ctors do discard <| find ctor"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(root :: members).foldl (fun d n => d.insert n axs) m.done",
+          "replace": "(root :: members).foldl (fun d n => d.insert n #[]) m.done"
+        }
+      ]
     }
   }
 }
