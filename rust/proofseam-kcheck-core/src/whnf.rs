@@ -138,6 +138,9 @@ impl TypeChecker<'_> {
                         _ => break,
                     }
                 }
+                if self.is_head_redex(body)? {
+                    return self.reduce_redexes(body, args, consumed).map(Some);
+                }
                 let (applied, rest) = args
                     .split_at_checked(consumed)
                     .ok_or(KernelError::InvalidExpr)?;
@@ -154,6 +157,46 @@ impl TypeChecker<'_> {
             _ if reduced == head => Ok(None),
             _ => self.rebuild_app(reduced, args).map(Some),
         }
+    }
+
+    fn is_head_redex(&self, expr: ExprId) -> Result<bool, KernelError> {
+        Ok(matches!(self.exprs.get(expr), Some(Expr::App { .. }))
+            && matches!(self.exprs.get(self.app_head(expr)?), Some(Expr::Lam { .. })))
+    }
+
+    fn reduce_redexes(
+        &mut self,
+        body: ExprId,
+        args: &[ExprId],
+        consumed: usize,
+    ) -> Result<ExprId, KernelError> {
+        let (applied, rest) = args
+            .split_at_checked(consumed)
+            .ok_or(KernelError::InvalidExpr)?;
+        let mut values = applied.to_vec();
+        let mut pending: Vec<ExprId> = rest.iter().rev().copied().collect();
+        let mut cur = body;
+        loop {
+            self.tick()?;
+            match self.exprs.get(cur).ok_or(KernelError::InvalidExpr)? {
+                Expr::MData { expr: inner } => cur = inner,
+                Expr::Lam { body, .. } if let Some(value) = pending.pop() => {
+                    values.push(value);
+                    cur = body;
+                }
+                Expr::App { .. } if self.is_head_redex(cur)? => {
+                    let outer = pending.len();
+                    cur = self.collect_app(cur, |arg| pending.push(arg))?;
+                    for arg in pending.iter_mut().skip(outer) {
+                        *arg = instantiate_rev(self.exprs, *arg, &values)?;
+                    }
+                }
+                _ => break,
+            }
+        }
+        pending.reverse();
+        let value = instantiate_rev(self.exprs, cur, &values)?;
+        self.rebuild_app(value, &pending)
     }
 
     pub(crate) fn with_app<T>(
@@ -180,7 +223,7 @@ impl TypeChecker<'_> {
         Ok((head, args))
     }
 
-    fn collect_app(
+    pub(crate) fn collect_app(
         &self,
         mut expr: ExprId,
         mut push: impl FnMut(ExprId),
@@ -286,7 +329,7 @@ impl TypeChecker<'_> {
         })
     }
 
-    fn project_field(
+    pub(crate) fn project_field(
         &mut self,
         type_name: NameId,
         idx: u32,
@@ -565,21 +608,28 @@ impl TypeChecker<'_> {
         }
     }
 
-    pub(crate) fn reduce_nat(&mut self, expr: ExprId) -> Result<Option<ExprId>, KernelError> {
+    pub(crate) fn nat_builtin(&self, expr: ExprId) -> Result<Option<NameId>, KernelError> {
         let Some(Expr::App { fn_expr, .. }) = self.exprs.get(expr) else {
             return Ok(None);
         };
+        let fn_expr = self.strip_mdata(fn_expr)?;
         let head = match self.exprs.get(fn_expr) {
-            Some(Expr::App { fn_expr: head, .. }) => head,
+            Some(Expr::App { fn_expr: head, .. }) => self.strip_mdata(head)?,
             _ => fn_expr,
         };
         let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
             return Ok(None);
         };
         let key = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
-        if !key.starts_with("Nat.") || (key != "Nat.succ" && !self.env.primitives.contains(key)) {
+        let known =
+            key.starts_with("Nat.") && (key == "Nat.succ" || self.env.primitives.contains(key));
+        Ok(known.then_some(name))
+    }
+
+    pub(crate) fn reduce_nat(&mut self, expr: ExprId) -> Result<Option<ExprId>, KernelError> {
+        let Some(name) = self.nat_builtin(expr)? else {
             return Ok(None);
-        }
+        };
         self.with_app(expr, |tc, _, args| tc.eval_nat_builtin(name, args))
     }
 
@@ -642,6 +692,16 @@ impl TypeChecker<'_> {
 
     fn scale_nat(&mut self, op: NatOp, a: &Nat, b: &Nat) -> Result<Option<Nat>, KernelError> {
         let count = b.to_u64().and_then(|count| usize::try_from(count).ok());
+        if matches!(op, NatOp::Pow)
+            && let Some(log) = a.exact_log2().filter(|&log| log > 0)
+        {
+            let shift = count
+                .and_then(|count| count.checked_mul(log))
+                .and_then(|shift| u64::try_from(shift).ok());
+            return shift.map_or(Ok(None), |shift| {
+                self.scale_nat(NatOp::ShiftLeft, &Nat::ONE, &Nat::from_u64(shift))
+            });
+        }
         let growth = match op {
             NatOp::ShiftRight => {
                 return Ok(Some(count.map_or(Nat::ZERO, |count| a.shr(count))));
@@ -723,12 +783,12 @@ impl TypeChecker<'_> {
                 }
                 _ => {}
             }
+            if reduced {
+                return Ok(None);
+            }
             if let Some(pred) = self.succ_argument(cur)? {
                 extra = extra.checked_add(1).ok_or(KernelError::NatLimitExceeded)?;
                 cur = pred;
-                reduced = false;
-            } else if reduced {
-                return Ok(None);
             } else {
                 cur = self.whnf(cur)?;
                 reduced = true;

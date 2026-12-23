@@ -1158,6 +1158,11 @@
           "file": "rust/proofseam-kcheck-core/src/inductive.rs",
           "find": "universes.get(usize::from(large)..) == Some(params.as_slice()),",
           "replace": "true || universes.get(usize::from(large)..) == Some(params.as_slice()),"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "(top.is_power_of_two() && low.iter().all(|&limb| limb == 0))",
+          "replace": "(top.is_power_of_two() && low.iter().all(|_| true))"
         }
       ]
     },
@@ -1213,6 +1218,46 @@
           "file": "rust/proofseam-kcheck-core/src/whnf.rs",
           "find": "NatOp::Div => self.mk_nat_lit(a.div_rem(&b).0),",
           "replace": "NatOp::Div => self.mk_nat_lit(a.div_rem(&b).1),"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "if !self.is_prop(field)? && !self.is_unit_like(field)? {",
+          "replace": "if false && !self.is_prop(field)? && !self.is_unit_like(field)? {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "Ok(reduced != value && tc.is_def_eq(reduced, other)?)",
+          "replace": "Ok(reduced != value || tc.is_def_eq(reduced, other)?)"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "if !self.is_structure_like(induct) || (missing > 0 && !self.env.is_v320()) {",
+          "replace": "if missing == 0 && !self.is_structure_like(induct) {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "Err(KernelError::StepLimitExceeded) if spent && !self.levels.exhausted() => None,",
+          "replace": "Err(KernelError::StepLimitExceeded) if spent && !self.levels.exhausted() => Some(true),"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "if equal {\n                    return tc.is_def_eq_args(lhs, rhs);",
+          "replace": "if equal {\n                    return Ok(true);"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "if term == constant {\n                    return Ok(true);",
+          "replace": "if true || term == constant {\n                    return Ok(true);"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "*arg = instantiate_rev(self.exprs, *arg, &values)?;",
+          "replace": "let _ = (&arg, &values);"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "Ok(self.env.primitives.contains(\"Nat\") && self.is_def_eq_const(left, right)?)",
+          "replace": "Ok(left == right || !self.env.primitives.contains(\"Nat\"))"
         }
       ]
     },

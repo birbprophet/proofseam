@@ -135,7 +135,7 @@ it.effect("binds the manifest pin to the reviewed code", () =>
         { axioms: [...arena.axioms, "sorryAx"] },
         {
           axiomExceptions: {
-            sorryAx: ["init", "init-prelude", "std", "mathlib"],
+            sorryAx: ["init", "init-prelude", "std", "mathlib", "cslib"],
           },
         },
       ],
@@ -175,7 +175,7 @@ it.effect("binds the manifest pin to the reviewed code", () =>
     fs.rmSync(dir, { recursive: true });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     assert.strictEqual(pending.size, 0);
-    assert.strictEqual(completed, 34);
+    assert.strictEqual(completed, 36);
   })
 );
 

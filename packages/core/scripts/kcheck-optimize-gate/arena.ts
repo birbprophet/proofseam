@@ -78,12 +78,12 @@ const MALFORMED = [
   },
 ];
 const REVIEWED = {
-  revision: "c145eacc41cb876d265acbdb584b7c55cd6b1e40",
+  revision: "e1b0de229177a1bc8dedca2280c250e3c287d2e8",
   corpusSha256:
-    "6cbb77d00135a62042fce9e197c85ca1d702dedada9295cceeb51ba4f32d80b6",
-  totals: { soundness: 218, completeness: 258 },
+    "5eca6b4e7719738fede9e3eda9c0479590155eb3e459a4de7ecf0a3856799fc0",
+  totals: { soundness: 226, completeness: 264 },
   axioms: ["propext", "Classical.choice", "Quot.sound"],
-  axiomExceptions: { sorryAx: ["init", "init-prelude", "std"] },
+  axiomExceptions: { sorryAx: ["init", "init-prelude", "std", "mathlib"] },
 };
 const PINNED = fileURLToPath(new URL("manifest.json", import.meta.url));
 
