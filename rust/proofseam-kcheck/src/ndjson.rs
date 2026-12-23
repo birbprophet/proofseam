@@ -346,7 +346,7 @@ impl StreamState {
     #[inline]
     fn next_id_after<const N: usize>(&self, at: &mut Cursor<'_>, prefix: &[u8; N]) -> Option<()> {
         at.skip(prefix)?;
-        self.next_expr.skip(at)
+        self.next_expr.skip(at, self.exprs.export_len())
     }
 
     #[inline]

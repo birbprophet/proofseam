@@ -258,9 +258,9 @@ impl Decimal {
     }
 
     #[inline]
-    pub fn skip(&self, at: &mut Cursor<'_>) -> Option<()> {
+    pub fn skip(&self, at: &mut Cursor<'_>, value: usize) -> Option<()> {
         if self.bits == 0 {
-            return None;
+            return (at.long_index()? == value).then_some(());
         }
         let found = u64::from_le_bytes(*at.0.first_chunk()?) ^ self.text;
         if found.wrapping_shl(self.bits.wrapping_neg()) != 0 {
