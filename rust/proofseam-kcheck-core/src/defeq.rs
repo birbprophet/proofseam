@@ -15,6 +15,17 @@ struct Delta {
     hint: ReducibilityHint,
 }
 
+const ARGS_PROBE: u64 = 1 << 10;
+const WALK_PROBE: u64 = 1 << 18;
+const PEEK_PROBE: u64 = 1 << 8;
+const NAT_PROBE: u64 = 1 << 14;
+
+enum Step {
+    Decided(bool),
+    Stuck,
+    Next(ExprId, ExprId),
+}
+
 enum Lazy {
     Decided(bool),
     Stuck(ExprId, ExprId),
@@ -111,11 +122,20 @@ impl TypeChecker<'_> {
         if let Some(result) = self.proof_irrelevance(t_core, s_core)? {
             return Ok(result);
         }
-        let (t, s) = match self.lazy_delta_reduction(t_core, s_core)? {
+        self.compare_lazily(t_core, s_core, true)
+    }
+
+    fn compare_lazily(
+        &mut self,
+        t: ExprId,
+        s: ExprId,
+        evaluate: bool,
+    ) -> Result<bool, KernelError> {
+        let (t, s) = match self.lazy_delta_reduction(t, s, evaluate)? {
             Lazy::Decided(result) => return Ok(result),
             Lazy::Stuck(t, s) => (t, s),
         };
-        if self.is_def_eq_atom(t, s)? {
+        if self.is_def_eq_const(t, s)? || self.is_def_eq_projection(t, s)? {
             return Ok(true);
         }
         let t_full = self.whnf_core(t, false)?;
@@ -125,6 +145,8 @@ impl TypeChecker<'_> {
         }
         Ok(self.is_def_eq_app(t, s)?
             || self.is_def_eq_eta(t, s)?
+            || self.recursor_eta(t, s)?
+            || self.recursor_eta(s, t)?
             || self.structure_eta(t, s)?
             || self.structure_eta(s, t)?
             || self.is_def_eq_unit(t, s)?)
@@ -216,8 +238,43 @@ impl TypeChecker<'_> {
     fn is_def_eq_unit(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
         let ty = self.infer_only(t)?;
         let ty = self.whnf(ty)?;
-        let head = self.app_head(ty)?;
-        let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
+        if !self.is_unit_like(ty)? {
+            return Ok(false);
+        }
+        let other = self.infer_only(s)?;
+        self.is_def_eq(ty, other)
+    }
+
+    fn is_unit_like(&mut self, ty: ExprId) -> Result<bool, KernelError> {
+        let key = u64::from(ty.0);
+        if let Some(known) = self.unit_like.get(key) {
+            return Ok(known != 0);
+        }
+        self.enter_depth()?;
+        let result = self.scoped(|tc| tc.has_one_value(ty));
+        self.leave_depth();
+        let unit = result?;
+        self.unit_like.insert(key, u32::from(unit));
+        Ok(unit)
+    }
+
+    fn has_one_value(&mut self, ty: ExprId) -> Result<bool, KernelError> {
+        let mut ty = self.whnf(ty)?;
+        while self.env.is_v320()
+            && let Some(Expr::Forall {
+                ty: domain, body, ..
+            }) = self.exprs.get(ty)
+        {
+            self.tick()?;
+            let var = self.local(domain)?;
+            let body = instantiate1(self.exprs, body, var)?;
+            ty = self.whnf(body)?;
+        }
+        self.with_app(ty, |tc, head, args| tc.has_unit_fields(head, args))
+    }
+
+    fn has_unit_fields(&mut self, head: ExprId, args: &[ExprId]) -> Result<bool, KernelError> {
+        let Some(Expr::Const { name, levels }) = self.exprs.get(head) else {
             return Ok(false);
         };
         let Some(Declaration::Inductive { header, ctors, .. }) = self.decl(name) else {
@@ -229,14 +286,50 @@ impl TypeChecker<'_> {
         let [ctor] = ctors.as_slice() else {
             return Ok(false);
         };
-        if !matches!(
-            self.env.get(ctor),
-            Some(Declaration::Constructor { num_fields: 0, .. })
-        ) {
+        let Some(Declaration::Constructor {
+            header,
+            num_params,
+            num_fields,
+            ..
+        }) = self.env.get(ctor)
+        else {
+            return Ok(false);
+        };
+        if *num_fields == 0 {
+            return Ok(true);
+        }
+        if !self.env.is_v320() || u32::try_from(args.len()).ok() != Some(*num_params) {
             return Ok(false);
         }
-        let other = self.infer_only(s)?;
-        self.is_def_eq(ty, other)
+        let levels = self
+            .exprs
+            .get_levels(levels)
+            .ok_or(KernelError::InvalidExpr)?
+            .to_vec();
+        let constant = self.mk_const_expr(ctor, &levels)?;
+        let mut ty = self.instantiate_params(header.ty, &header.level_params, constant)?;
+        for &arg in args {
+            let Some(Expr::Forall { body, .. }) = self.exprs.get(ty) else {
+                return Ok(false);
+            };
+            ty = instantiate1(self.exprs, body, arg)?;
+        }
+        for _ in 0..*num_fields {
+            self.tick()?;
+            let whnf = self.whnf(ty)?;
+            let Some(Expr::Forall {
+                ty: field, body, ..
+            }) = self.exprs.get(whnf)
+            else {
+                return Ok(false);
+            };
+            if !self.is_prop(field)? && !self.is_unit_like(field)? {
+                return Ok(false);
+            }
+            let var = self.local(field)?;
+            ty = instantiate1(self.exprs, body, var)?;
+        }
+        Ok(true)
     }
 
     fn delta(&mut self, expr: ExprId) -> Result<Option<Delta>, KernelError> {
@@ -268,13 +361,48 @@ impl TypeChecker<'_> {
         Ok((reduced != expr).then_some(reduced))
     }
 
-    fn lazy_delta_reduction(&mut self, mut t: ExprId, mut s: ExprId) -> Result<Lazy, KernelError> {
+    fn probe(
+        &mut self,
+        budget: u64,
+        f: impl FnOnce(&mut Self) -> Result<bool, KernelError>,
+    ) -> Result<Option<bool>, KernelError> {
+        let budget = budget.min(self.spare);
+        if budget == 0 {
+            return Ok(None);
+        }
+        let (start, outer) = (self.steps, self.max_steps);
+        let limit = outer.min(start.saturating_add(budget));
+        self.max_steps = limit;
+        let result = f(self);
+        self.max_steps = outer;
+        self.steps = self.steps.min(limit);
+        let answer = match result {
+            Err(KernelError::DepthLimitExceeded) => None,
+            Err(KernelError::StepLimitExceeded) if !self.levels.exhausted() => None,
+            other => Some(other?),
+        };
+        if answer != Some(true) {
+            let used = self.steps.saturating_sub(start);
+            self.spare = self.spare.saturating_sub(used);
+        }
+        Ok(answer)
+    }
+
+    fn lazy_delta_reduction(
+        &mut self,
+        mut t: ExprId,
+        mut s: ExprId,
+        evaluate: bool,
+    ) -> Result<Lazy, KernelError> {
         loop {
             self.tick()?;
             if let Some(result) = self.is_def_eq_offset(t, s)? {
                 return Ok(Lazy::Decided(result));
             }
-            if !self.exprs.has_fvar(t) && !self.exprs.has_fvar(s) {
+            if evaluate && !self.exprs.has_fvar(t) && !self.exprs.has_fvar(s) {
+                if self.is_def_eq_unevaluated(t, s)? {
+                    return Ok(Lazy::Decided(true));
+                }
                 if let Some(value) = self.reduce_nat(t)? {
                     return self.is_def_eq(value, s).map(Lazy::Decided);
                 }
@@ -285,41 +413,131 @@ impl TypeChecker<'_> {
             if self.string_literal_eq(t, s)? || self.string_literal_eq(s, t)? {
                 return Ok(Lazy::Decided(true));
             }
-            match (self.delta(t)?, self.delta(s)?) {
-                (None, None) => return Ok(Lazy::Stuck(t, s)),
-                (Some(_), None) => {
-                    if let Some(next) = self.unfold_projection(s)? {
-                        s = next;
-                    } else {
-                        t = self.unfold_core(t)?;
-                    }
+            if !evaluate {
+                let (left, right) = self.align_nat(t, s)?;
+                if left == right {
+                    return Ok(Lazy::Decided(true));
                 }
-                (None, Some(_)) => {
-                    if let Some(next) = self.unfold_projection(t)? {
-                        t = next;
-                    } else {
-                        s = self.unfold_core(s)?;
-                    }
+                if (left, right) != (t, s) {
+                    (t, s) = (left, right);
+                    continue;
                 }
-                (Some(left), Some(right)) => match compare_hints(left.hint, right.hint) {
-                    Ordering::Greater => t = self.unfold_core(t)?,
-                    Ordering::Less => s = self.unfold_core(s)?,
-                    Ordering::Equal => {
-                        if left.name == right.name
-                            && self.is_def_eq_levels(left.levels, right.levels)?
-                            && self.is_def_eq_same_head(t, s, left.hint)?
-                        {
-                            return Ok(Lazy::Decided(true));
-                        }
-                        t = self.unfold_core(t)?;
-                        s = self.unfold_core(s)?;
-                    }
-                },
             }
-            if let Some(result) = self.quick_def_eq(t, s)? {
-                return Ok(Lazy::Decided(result));
+            match self.delta_step(t, s)? {
+                Step::Decided(result) => return Ok(Lazy::Decided(result)),
+                Step::Stuck => return Ok(Lazy::Stuck(t, s)),
+                Step::Next(left, right) => (t, s) = (left, right),
             }
         }
+    }
+
+    fn align_nat(&mut self, t: ExprId, s: ExprId) -> Result<(ExprId, ExprId), KernelError> {
+        match (self.nat_builtin(t)?, self.nat_builtin(s)?) {
+            (Some(_), None) if self.delta(s)?.is_some() => Ok((t, self.unfold_core(s)?)),
+            (None, Some(_)) if self.delta(t)?.is_some() => Ok((self.unfold_core(t)?, s)),
+            (Some(left), Some(right)) if left == right => {
+                let half = self.max_steps.saturating_sub(self.steps).wrapping_shr(1);
+                let hint = ReducibilityHint::Regular(0);
+                let equal = self.probe(half, |tc| tc.is_def_eq_same_head(t, s, hint))?;
+                Ok((t, if equal == Some(true) { t } else { s }))
+            }
+            _ => Ok((t, s)),
+        }
+    }
+
+    fn is_def_eq_unevaluated(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
+        if matches!(self.exprs.get(t), Some(Expr::Lit(_)))
+            || matches!(self.exprs.get(s), Some(Expr::Lit(_)))
+            || (self.nat_builtin(t)?.is_none() && self.nat_builtin(s)?.is_none())
+        {
+            return Ok(false);
+        }
+        let answer = self.probe(NAT_PROBE, |tc| tc.compare_lazily(t, s, false))?;
+        Ok(answer == Some(true))
+    }
+
+    fn delta_step(&mut self, mut t: ExprId, mut s: ExprId) -> Result<Step, KernelError> {
+        match (self.delta(t)?, self.delta(s)?) {
+            (None, None) => return Ok(Step::Stuck),
+            (Some(_), None) => {
+                if let Some(next) = self.unfold_projection(s)? {
+                    s = next;
+                } else {
+                    t = self.unfold_core(t)?;
+                }
+            }
+            (None, Some(_)) => {
+                if let Some(next) = self.unfold_projection(t)? {
+                    t = next;
+                } else {
+                    s = self.unfold_core(s)?;
+                }
+            }
+            (Some(left), Some(right)) => match compare_hints(left.hint, right.hint) {
+                Ordering::Greater => {
+                    if self.unfolds_to(s, t)? {
+                        return Ok(Step::Decided(true));
+                    }
+                    t = self.unfold_core(t)?;
+                }
+                Ordering::Less => {
+                    if self.unfolds_to(t, s)? {
+                        return Ok(Step::Decided(true));
+                    }
+                    s = self.unfold_core(s)?;
+                }
+                Ordering::Equal => {
+                    if left.name == right.name
+                        && self.is_def_eq_levels(left.levels, right.levels)?
+                        && self.is_def_eq_shared_head(t, s, left.hint)?
+                    {
+                        return Ok(Step::Decided(true));
+                    }
+                    t = self.unfold_core(t)?;
+                    s = self.unfold_core(s)?;
+                }
+            },
+        }
+        Ok(match self.quick_def_eq(t, s)? {
+            Some(result) => Step::Decided(result),
+            None => Step::Next(t, s),
+        })
+    }
+
+    fn unfolds_to(&mut self, term: ExprId, constant: ExprId) -> Result<bool, KernelError> {
+        if !matches!(self.exprs.get(constant), Some(Expr::Const { .. }))
+            || !matches!(self.exprs.get(term), Some(Expr::App { .. }))
+        {
+            return Ok(false);
+        }
+        let answer = self.probe(PEEK_PROBE, |tc| {
+            let mut term = term;
+            while tc.delta(term)?.is_some() {
+                term = tc.unfold_core(term)?;
+                if term == constant {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })?;
+        Ok(answer == Some(true))
+    }
+
+    fn is_def_eq_shared_head(
+        &mut self,
+        t: ExprId,
+        s: ExprId,
+        hint: ReducibilityHint,
+    ) -> Result<bool, KernelError> {
+        if let Some(answer) = self.probe(ARGS_PROBE, |tc| tc.is_def_eq_same_head(t, s, hint))? {
+            return Ok(answer);
+        }
+        let unfolded = self.probe(WALK_PROBE, |tc| {
+            let left = tc.unfold_core(t)?;
+            let right = tc.unfold_core(s)?;
+            tc.is_def_eq(left, right)
+        })?;
+        Ok(unfolded == Some(true) || self.is_def_eq_same_head(t, s, hint)?)
     }
 
     fn is_def_eq_same_head(
@@ -448,33 +666,85 @@ impl TypeChecker<'_> {
         })
     }
 
-    fn is_def_eq_atom(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
-        let left = self.exprs.get(t).ok_or(KernelError::InvalidExpr)?;
-        let right = self.exprs.get(s).ok_or(KernelError::InvalidExpr)?;
-        match (left, right) {
+    fn is_def_eq_const(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
+        match (self.exprs.get(t), self.exprs.get(s)) {
             (
-                Expr::Const { name, levels },
-                Expr::Const {
+                Some(Expr::Const { name, levels }),
+                Some(Expr::Const {
                     name: other,
                     levels: other_levels,
-                },
+                }),
             ) => Ok(name == other && self.is_def_eq_levels(levels, other_levels)?),
-            (
-                Expr::Proj {
-                    type_name,
-                    idx,
-                    struct_expr,
-                },
-                Expr::Proj {
-                    type_name: other_type,
-                    idx: other_idx,
-                    struct_expr: other,
-                },
-            ) => Ok(type_name == other_type
-                && idx == other_idx
-                && self.is_def_eq(struct_expr, other)?),
             _ => Ok(false),
         }
+    }
+
+    fn is_def_eq_projection(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
+        let (left, right) = (self.app_head(t)?, self.app_head(s)?);
+        let (
+            Some(Expr::Proj {
+                type_name,
+                idx,
+                struct_expr: a,
+            }),
+            Some(Expr::Proj {
+                type_name: other_type,
+                idx: other_idx,
+                struct_expr: b,
+            }),
+        ) = (self.exprs.get(left), self.exprs.get(right))
+        else {
+            return Ok(false);
+        };
+        if type_name != other_type || idx != other_idx {
+            return Ok(false);
+        }
+        self.with_app(t, |tc, _, lhs| {
+            tc.with_app(s, |tc, _, rhs| {
+                if lhs.len() != rhs.len() {
+                    return Ok(false);
+                }
+                let (equal, a, b) = tc.align_structures(a, b)?;
+                if equal {
+                    return tc.is_def_eq_args(lhs, rhs);
+                }
+                let mut field = |value| {
+                    tc.with_app(value, |tc, head, args| {
+                        tc.project_field(type_name, idx, head, args)
+                    })
+                };
+                if let (Some(a), Some(b)) = (field(a)?, field(b)?) {
+                    let a = tc.rebuild_app(a, lhs)?;
+                    let b = tc.rebuild_app(b, rhs)?;
+                    return tc.is_def_eq(a, b);
+                }
+                if !tc.is_def_eq(a, b)? {
+                    return Ok(false);
+                }
+                tc.is_def_eq_args(lhs, rhs)
+            })
+        })
+    }
+
+    fn align_structures(
+        &mut self,
+        a: ExprId,
+        b: ExprId,
+    ) -> Result<(bool, ExprId, ExprId), KernelError> {
+        if a == b {
+            return Ok((true, a, b));
+        }
+        let mut a = self.whnf_core(a, true)?;
+        let mut b = self.whnf_core(b, true)?;
+        while a != b {
+            self.tick()?;
+            match self.delta_step(a, b)? {
+                Step::Next(left, right) => (a, b) = (left, right),
+                Step::Decided(true) => return Ok((true, a, b)),
+                Step::Decided(false) | Step::Stuck => return Ok((false, a, b)),
+            }
+        }
+        Ok((true, a, b))
     }
 
     fn is_def_eq_app(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
@@ -518,14 +788,27 @@ impl TypeChecker<'_> {
         else {
             return Ok(false);
         };
-        if !self.is_structure_like(induct)
-            || u32::try_from(args.len()).ok() != num_params.checked_add(*num_fields)
-        {
+        let total = num_params
+            .checked_add(*num_fields)
+            .and_then(|n| usize::try_from(n).ok());
+        let Some(missing) = total.and_then(|n| n.checked_sub(args.len())) else {
+            return Ok(false);
+        };
+        if !self.is_structure_like(induct) || (missing > 0 && !self.env.is_v320()) {
             return Ok(false);
         }
         let ty = self.infer_only(value)?;
         let other_ty = self.infer_only(other)?;
-        if !self.is_def_eq(ty, other_ty)? || self.is_prop(ty)? {
+        if !self.is_def_eq(ty, other_ty)? {
+            return Ok(false);
+        }
+        if missing > 0 {
+            return self.scoped(|tc| match tc.apply_locals(value, other, missing)? {
+                Some((value, other)) => tc.structure_eta(value, other),
+                None => Ok(false),
+            });
+        }
+        if self.is_prop(ty)? {
             return Ok(false);
         }
         let name = self.names.lookup(induct).ok_or(KernelError::InvalidExpr)?;
@@ -540,6 +823,79 @@ impl TypeChecker<'_> {
             }
         }
         Ok(true)
+    }
+
+    fn apply_locals(
+        &mut self,
+        mut value: ExprId,
+        mut other: ExprId,
+        count: usize,
+    ) -> Result<Option<(ExprId, ExprId)>, KernelError> {
+        let mut ty = self.infer_only(value)?;
+        for _ in 0..count {
+            self.tick()?;
+            let pi = self.whnf(ty)?;
+            let Some(Expr::Forall {
+                ty: domain, body, ..
+            }) = self.exprs.get(pi)
+            else {
+                return Ok(None);
+            };
+            let var = self.local(domain)?;
+            ty = instantiate1(self.exprs, body, var)?;
+            value = self.rebuild_app(value, &[var])?;
+            other = self.rebuild_app(other, &[var])?;
+        }
+        Ok(Some((value, other)))
+    }
+
+    fn recursor_eta(&mut self, value: ExprId, other: ExprId) -> Result<bool, KernelError> {
+        if !self.env.is_v320() {
+            return Ok(false);
+        }
+        let mut supplied = 0_usize;
+        let head = self.collect_app(value, |_| supplied = supplied.saturating_add(1))?;
+        let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
+            return Ok(false);
+        };
+        let Some(Declaration::Recursor {
+            num_params,
+            num_indices,
+            num_motives,
+            num_minors,
+            rules,
+            k,
+            ..
+        }) = self.decl(name)
+        else {
+            return Ok(false);
+        };
+        let [rule] = rules.as_slice() else {
+            return Ok(false);
+        };
+        let expands = *k
+            || matches!(self.env.get(&rule.ctor), Some(Declaration::Constructor { induct, .. })
+                if self.is_structure_like(induct));
+        let total = [*num_motives, *num_minors, *num_indices, 1]
+            .iter()
+            .try_fold(*num_params, |sum, &n| sum.checked_add(n))
+            .and_then(|n| usize::try_from(n).ok());
+        let missing = total.and_then(|n| n.checked_sub(supplied)).unwrap_or(0);
+        if !expands || missing == 0 {
+            return Ok(false);
+        }
+        let ty = self.infer_only(value)?;
+        let other_ty = self.infer_only(other)?;
+        if !self.is_def_eq(ty, other_ty)? {
+            return Ok(false);
+        }
+        self.scoped(|tc| {
+            let Some((value, other)) = tc.apply_locals(value, other, missing)? else {
+                return Ok(false);
+            };
+            let reduced = tc.whnf_core(value, false)?;
+            Ok(reduced != value && tc.is_def_eq(reduced, other)?)
+        })
     }
 
     fn is_def_eq_eta(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
