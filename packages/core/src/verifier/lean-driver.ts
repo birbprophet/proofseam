@@ -1032,8 +1032,7 @@ def isProjectHead (env : Environment) (cSet derivedSet : Std.HashSet Name) (c : 
 partial def survives (univ : Std.HashSet FVarId) (e : Expr) : Meta.MetaM Bool := do
   if !usesAnyFVar univ e then return false
   if e.hasLooseBVars || e.consumeMData.isFVar then return true
-  let some e ← tryCatchRuntimeEx (some <$> withHeartbeatCap 400000 (Meta.whnf e)) (fun _ => pure none)
-    | return false
+  let e ← withHeartbeatCap 400000 (Meta.whnf e)
   if let some c := e.getAppFn.constName? then
     if let some (.ctorInfo ci) := (← getEnv).find? c then
       return ← (e.getAppArgs.extract ci.numParams e.getAppNumArgs).anyM (survives univ)
@@ -1141,9 +1140,7 @@ def hasGenuineUniversal (env : Environment) (cSet derivedSet opaqueVal opaqueAll
   | .neutral => return !mentionsProject env cSet derivedSet e
   | _ => return false
 def isTypeDef (e : Expr) : Meta.MetaM Bool :=
-  tryCatchRuntimeEx
-    (withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (← Meta.whnf b).isSort)
-    (fun _ => return false)
+  withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (← Meta.whnf b).isSort
 def isPropDef (e : Expr) : Meta.MetaM Bool :=
   Meta.forallTelescopeReducing e fun _ b => Meta.isProp b
 def constKind (env : Environment) : ConstantInfo → String

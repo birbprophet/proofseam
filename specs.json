@@ -2345,6 +2345,11 @@
           "replace": "tryCatchRuntimeEx (withHeartbeatCap 400000 (Meta.isDefEq a b)) (fun _ => pure false)"
         },
         {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let e ← withHeartbeatCap 400000 (Meta.whnf e)",
+          "replace": "let some e ← tryCatchRuntimeEx (some <$> withHeartbeatCap 400000 (Meta.whnf e)) (fun _ => pure none)\n    | return false"
+        },
+        {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "(isPubMeta && !isDerived && !isPropMeta && !isType));",
           "replace": "false);"
@@ -2353,6 +2358,16 @@
           "file": "packages/core/src/verifier/vacuity-gate.ts",
           "find": "assay.specHash === audit.receipt.specHash &&\n      assayGatePassed(assay.reports);",
           "replace": "assay.specHash === audit.receipt.specHash;"
+        }
+      ]
+    },
+    "packages/core/test/verifier/type-def-budget-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (← Meta.whnf b).isSort",
+          "replace": "tryCatchRuntimeEx\n    (withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (← Meta.whnf b).isSort)\n    (fun _ => return false)"
         }
       ]
     },

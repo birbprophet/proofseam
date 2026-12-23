@@ -140,6 +140,30 @@ theorem bad_budget_neg_hyp_${idx} (x : Nat)
     ¬ @emitBudget_${idx} 0 x = 0 := by
   rw [repeat_id] at h
   exact h
+
+theorem genuine_survives_eq_${idx} (x : Nat) :
+    @emitBudget_${idx} (Nat.repeat id ${k} x) x = x + x + ${k} := by
+  rw [repeat_id]
+  rfl
+
+theorem bad_budget_survives_eq_${idx} (x : Nat) :
+    @emitBudget_${idx} (Nat.repeat id ${100000 + k} x) x = x + x + ${k} := by
+  rw [repeat_id]
+  rfl
+
+theorem genuine_survives_neg_${idx} (x : Nat) :
+    ¬ @emitBudget_${idx} (Nat.repeat id ${k} x) x = 0 := by
+  rw [repeat_id]
+  intro h
+  dsimp [emitBudget_${idx}] at h
+  omega
+
+theorem bad_budget_survives_neg_${idx} (x : Nat) :
+    ¬ @emitBudget_${idx} (Nat.repeat id ${100000 + k} x) x = 0 := by
+  rw [repeat_id]
+  intro h
+  dsimp [emitBudget_${idx}] at h
+  omega
 `
         );
         const src = `inductive Tag where
@@ -290,6 +314,22 @@ ${Arr.join(blocks, "\n")}`;
           );
           assert.strictEqual(
             byName.get(`bad_budget_neg_hyp_${idx}`)?.universality,
+            "groundRfl"
+          );
+          assert.strictEqual(
+            byName.get(`genuine_survives_eq_${idx}`)?.universality,
+            "universal"
+          );
+          assert.strictEqual(
+            byName.get(`bad_budget_survives_eq_${idx}`)?.universality,
+            "groundRfl"
+          );
+          assert.strictEqual(
+            byName.get(`genuine_survives_neg_${idx}`)?.universality,
+            "universal"
+          );
+          assert.strictEqual(
+            byName.get(`bad_budget_survives_neg_${idx}`)?.universality,
             "groundRfl"
           );
         }
