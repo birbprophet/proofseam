@@ -214,6 +214,11 @@ export const executeVerify = (cfg: {
         "usage",
         "--show cannot be combined with --base-receipt, --base-statements, --closure-digest, or --patch-digest"
       );
+    if (assayRequested && baseReceiptPath !== undefined)
+      return yield* cf(
+        "usage",
+        "--base-receipt cannot be combined with --assay or --check-emitters"
+      );
     if (
       baseReceiptPath === undefined &&
       (baseStatementsPath !== undefined ||

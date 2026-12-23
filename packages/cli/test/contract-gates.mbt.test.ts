@@ -31,6 +31,8 @@ const IMMUTABILITY_CASES = [
   "verifyShowWithBaseReceipt",
   "verifyShowWithClosureDigest",
   "verifyShowWithPatchDigest",
+  "verifyAssayWithBaseReceipt",
+  "verifyCheckEmittersWithBaseReceipt",
   "immutabilityForeignManifestFlag",
   "immutabilityForeignKnownViolations",
   "immutabilityForeignCwdFlag",
@@ -167,6 +169,8 @@ it.effect(
                 kind === "verifyShowWithBaseReceipt" ||
                 kind === "verifyShowWithClosureDigest" ||
                 kind === "verifyShowWithPatchDigest" ||
+                kind === "verifyAssayWithBaseReceipt" ||
+                kind === "verifyCheckEmittersWithBaseReceipt" ||
                 kind === "immutabilityForeignManifestFlag" ||
                 kind === "immutabilityForeignKnownViolations" ||
                 kind === "immutabilityForeignCwdFlag"
@@ -202,6 +206,25 @@ it.effect(
                       baseFile,
                       "--patch-digest",
                       headSpec,
+                    ];
+                    break;
+                  case "verifyAssayWithBaseReceipt":
+                    usageArgv = [
+                      "verify",
+                      mod,
+                      "--assay",
+                      "emit",
+                      "--base-receipt",
+                      baseFile,
+                    ];
+                    break;
+                  case "verifyCheckEmittersWithBaseReceipt":
+                    usageArgv = [
+                      "verify",
+                      mod,
+                      "--check-emitters",
+                      "--base-receipt",
+                      baseFile,
                     ];
                     break;
                   case "immutabilityForeignManifestFlag":

@@ -62,6 +62,7 @@ zero-cache kernel-elaborated transitive closure for every public theorem (or --t
 --assay DEF and --check-emitters run sandboxed Assay definition-hole checks on executable Lean defs.
 --check-emitters discovers emitters in MODULE via Lean metadata; use proofseam check to cover imported modules.
 --assay-samples N requires --assay or --check-emitters.
+--base-receipt cannot be combined with --assay or --check-emitters; run them separately.
 Exit 0 on a kernel-checked accepted result, 1 on usage error, 2 on rejection or Assay refusal.`;
 export const GATE_USAGE = `proofseam gate anti-theater|transcript|quorum|boundary [INPUT] [--input PATH] [--json]
 proofseam gate immutability [INPUT] [--base-receipt PATH --head-receipt PATH] [--base-statements PATH] [--head-statements PATH] [--closure-digest HASH] [--patch-digest HASH] [--json]
