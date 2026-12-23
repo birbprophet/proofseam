@@ -1665,42 +1665,43 @@
     "packages/core/test/verifier/kcheck-session-mutants.test.ts": {
       "covers": [
         "rust/proofseam-kcheck-core/src/check.rs",
+        "rust/proofseam-kcheck-core/src/state.rs",
         "rust/proofseam-kcheck-core/src/table.rs",
         "rust/proofseam-kcheck-core/src/defeq.rs"
       ],
       "breaks": [
         {
-          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
           "find": "self.evict_caches(CacheEvictionPolicy::All);",
           "replace": "self.evict_caches(CacheEvictionPolicy::WhnfOnly);"
         },
         {
-          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
           "find": "            &mut self.unequal,\n            &mut self.unit_like,",
           "replace": "            &mut self.unit_like,"
         },
         {
-          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
           "find": "&mut self.core_cache,\n                    &mut self.cheap_cache,\n                ] {",
           "replace": "&mut self.cheap_cache,\n                ] {"
         },
         {
-          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
           "find": "for slot in [&mut self.checked_types, &mut self.inferred_types] {",
           "replace": "for slot in [&mut self.inferred_types] {"
         },
         {
-          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
           "find": "for slot in [&mut self.checked_types, &mut self.inferred_types] {",
           "replace": "for slot in [&mut self.checked_types] {"
         },
         {
-          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
           "find": "for slot in [&mut self.equal, &mut self.unequal] {",
           "replace": "for slot in [&mut self.equal] {"
         },
         {
-          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
           "find": "slot.retain(|key| key & 1 == 0);",
           "replace": "slot.retain(|key| key & 1 == 1);"
         },
