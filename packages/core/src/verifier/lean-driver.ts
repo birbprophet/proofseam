@@ -188,14 +188,64 @@ def matchesWfEqn (locals : NameMap ConstantInfo) (key : Name) (info : Elab.WF.Eq
       isLocalDef info.declNameNonRec && info.levelParams == d.levelParams && info.type == d.type
   | _ => false
 
+inductive CongrTransport where
+  | eq (lhs rhs hyp : Expr)
+  | inst (lhs rhs : Expr)
+
+inductive CongrRhs where
+  | exact (e : Expr)
+  | cast (target : Expr) (transports : Array CongrTransport)
+
+def findTransport (transports : Array CongrTransport) (start : Nat) (lhs rhs major : Expr) : Option Nat :=
+  let matchesStep : CongrTransport → Bool
+    | .eq x y eq => lhs == x && rhs == y && major == eq
+    | .inst x y =>
+      lhs == x && rhs == y &&
+        major.isAppOfArity \`Subsingleton.elim 4 &&
+        major.getArg! 2 == x && major.getArg! 3 == y
+  (transports.extract start transports.size).findIdx? matchesStep |>.map (start + ·)
+
+def isLaterInstRhs (transports : Array CongrTransport) (after : Nat) (e : Expr) : Bool :=
+  (transports.extract (after + 1) transports.size).any fun
+    | .inst _ y => e == y
+    | .eq _ _ _ => false
+
+def peelLams (extra : Array Expr) (minor : Expr) : Option Expr :=
+  extra.foldlM (init := minor) fun cur ex =>
+    match cur with
+    | .lam _ _ b _ => some (b.instantiate1 ex)
+    | _ => none
+
+partial def matchesCastRhs (transports : Array CongrTransport) (start : Nat) (target : Expr) (e : Expr) : Bool :=
+  if e == target then
+    true
+  else
+    let fn := e.getAppFn
+    let args := e.getAppArgs
+    if (fn.constName? == some \`Eq.ndrec || fn.constName? == some \`Eq.rec) && args.size >= 6 then
+      match findTransport transports start args[1]! args[4]! args[5]! with
+      | none => false
+      | some idx =>
+        let extra := args.extract 6 args.size
+        if extra.all (isLaterInstRhs transports idx) then
+          match peelLams extra args[3]! with
+          | some inner => matchesCastRhs transports (idx + 1) target inner
+          | none => false
+        else
+          false
+    else
+      false
+
 partial def matchesCongrShape (parent : Name) (kinds : List Meta.CongrArgKind) (type : Expr) (hetero : Bool)
-    (used : Nat := 0) (lhs : Array Expr := #[]) (rhs : Array (Option Expr) := #[]) : Bool :=
+    (used : Nat := 0) (lhs : Array Expr := #[]) (rhs : Array CongrRhs := #[])
+    (transports : Array CongrTransport := #[]) : Bool :=
   let var := fun i => Expr.fvar ⟨.num \`_congr i⟩
   let next := fun (t : Expr) (i : Nat) => match t with
     | .forallE _ d b _ => some (d, b.instantiate1 (var i))
     | _ => none
   let a := var used
   let b := var (used + 1)
+  let c := var (used + 2)
   match kinds with
   | [] =>
     let sides := if hetero && type.isAppOfArity \`HEq 4 then some (type.getArg! 1, type.getArg! 3)
@@ -205,22 +255,26 @@ partial def matchesCongrShape (parent : Name) (kinds : List Meta.CongrArgKind) (
     | some (l, r) =>
       l.getAppFn.constName? == some parent && l.getAppFn == r.getAppFn && l.getAppArgs == lhs &&
         r.getAppArgs.size == rhs.size &&
-        (r.getAppArgs.zip rhs).all fun (got, want) => want.all (· == got)
+        (r.getAppArgs.zip rhs).all fun (got, want) =>
+          match want with
+          | .exact e => got == e
+          | .cast target ts => matchesCastRhs ts 0 target got
     | none => false
   | kind :: rest =>
     match next type used with
     | none => false
     | some (_, t1) =>
       match kind with
-      | .fixed => !hetero && matchesCongrShape parent rest t1 hetero (used + 1) (lhs.push a) (rhs.push (some a))
-      | .cast => !hetero && matchesCongrShape parent rest t1 hetero (used + 1) (lhs.push a) (rhs.push none)
+      | .fixed => !hetero && matchesCongrShape parent rest t1 hetero (used + 1) (lhs.push a) (rhs.push (.exact a)) transports
+      | .cast => !hetero && matchesCongrShape parent rest t1 hetero (used + 1) (lhs.push a) (rhs.push (.cast a transports)) transports
       | .fixedNoParam => false
       | _ =>
         match next t1 (used + 1) with
         | none => false
         | some (_, t2) =>
           if kind == .subsingletonInst then
-            !hetero && matchesCongrShape parent rest t2 hetero (used + 2) (lhs.push a) (rhs.push (some b))
+            !hetero && matchesCongrShape parent rest t2 hetero (used + 2) (lhs.push a) (rhs.push (.exact b))
+              (transports.push (.inst a b))
           else match next t2 (used + 2) with
             | none => false
             | some (h, t3) =>
@@ -228,7 +282,8 @@ partial def matchesCongrShape (parent : Name) (kinds : List Meta.CongrArgKind) (
                   h.isAppOfArity \`Eq 3 && h.getArg! 1 == a && h.getArg! 2 == b
                 else
                   hetero && h.isAppOfArity \`HEq 4 && h.getArg! 1 == a && h.getArg! 3 == b
-              linked && matchesCongrShape parent rest t3 hetero (used + 3) (lhs.push a) (rhs.push (some b))
+              let nextTransports := if kind == .eq then transports.push (.eq a b c) else transports
+              linked && matchesCongrShape parent rest t3 hetero (used + 3) (lhs.push a) (rhs.push (.exact b)) nextTransports
 
 def matchesCongrKinds (locals : NameMap ConstantInfo) (key : Name) (kinds : Array Meta.CongrArgKind) : Bool :=
   match key, locals.find? key with

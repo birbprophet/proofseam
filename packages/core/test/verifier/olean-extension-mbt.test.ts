@@ -59,6 +59,11 @@ const forgeWf = (key: string, change: string) =>
   modifyEnv fun env => Elab.WF.eqnInfoExt.addEntry (asyncDecl := \`${key}) (log := .unlogged) env (\`${key}, ${change})`;
 const forgeCongr = (key: string, kinds = "#[]") =>
   `run_meta modifyEnv fun env => Meta.congrKindsExt.addEntry (asyncDecl := \`${key}) (log := .unlogged) env (\`${key}, ${kinds})`;
+const forgeCongrThm = (src: string, dst: string, kinds: string) =>
+  `run_meta
+  let info ← getConstInfo \`${src}
+  addDecl <| .thmDecl { name := \`${dst}, levelParams := [], type := info.type, value := mkConst \`${src} }
+${forgeCongr(dst, kinds)}`;
 const forgeExt = (decl: string, head: string) =>
   `run_meta Meta.Ext.extExtension.add { declName := \`${decl}, priority := 1000, keys := #[.const \`${head} 0] }`;
 
@@ -70,6 +75,11 @@ const SAFE = {
   congruence: (c: number) =>
     `def choose (p : Prop) [Decidable p] : Nat := if p then ${String(c)} else 0
 theorem swapped {p q : Prop} [Decidable p] [Decidable q] (h : p ↔ q) : choose p = choose q := by simp only [h]`,
+  castTransport: (c: number) =>
+    `def guarded (p : Prop) [Decidable p] (h : (if p then 1 else 0) = 1) (_h2 : h = h) : Nat := ${String(c)}
+theorem transported {p q : Prop} [dp : Decidable p] [dq : Decidable q] (e : p = q) (h : (if p then 1 else 0) = 1) :
+    guarded p h rfl = guarded q (by subst e; rw [Subsingleton.elim dq dp]; exact h) rfl := by
+  simp only [e]`,
   heterogeneous: (c) =>
     `inductive Sized : Nat → Type where | mk (n : Nat) : Sized n
 def weight {n : Nat} (_ : Sized n) : Nat := n + ${String(c)}
@@ -81,6 +91,7 @@ const SAFE_KEYS = [
   "extTheorem",
   "extStructure",
   "congruence",
+  "castTransport",
   "heterogeneous",
 ] as const satisfies ReadonlyArray<keyof typeof SAFE>;
 
@@ -93,6 +104,7 @@ const COUNTS = {
   extTheorem: "0 0 1",
   extStructure: "0 0 1",
   congruence: "0 1 0",
+  castTransport: "0 1 0",
   heterogeneous: "0 2 0",
 } as const satisfies Record<keyof typeof SAFE, string>;
 
@@ -213,10 +225,32 @@ const HOSTILE = {
     render: (c) =>
       `def tally (n : Nat) : Nat := n + ${String(c)}
 theorem tallied (a b : Nat) (h : a = b) : HEq (tally a) (tally b) := by rw [h]
-run_meta
-  let info ← getConstInfo \`tallied
-  addDecl <| .thmDecl { name := \`tally.hcongr_2, levelParams := [], type := info.type, value := mkConst \`tallied }
-${forgeCongr("tally.hcongr_2", "#[.eq]")}`,
+${forgeCongrThm("tallied", "tally.hcongr_2", "#[.eq]")}`,
+  },
+  congrCastUntransported: {
+    extension: CONGR,
+    render: (c) =>
+      `def forged (n : Nat) (_h : n = n) : Nat := n + ${String(c)}
+theorem forged_thm (n m : Nat) (e : n = m) (h : n = n) : forged n h = forged m rfl := by cases e; rfl
+${forgeCongrThm("forged_thm", "forged.congr_simp", "#[.eq, .cast]")}`,
+  },
+  congrCastWrongTarget: {
+    extension: CONGR,
+    render: (c) =>
+      `def twin (n : Nat) (_h1 _h2 : n = n) : Nat := n + ${String(c)}
+theorem twin_thm (n m : Nat) (e : n = m) (h1 h2 : n = n) :
+    twin n h1 h2 = twin m (Eq.ndrec (motive := fun k => k = k) h1 e) (Eq.ndrec (motive := fun k => k = k) h1 e) := by
+  cases e; rfl
+${forgeCongrThm("twin_thm", "twin.congr_simp", "#[.eq, .cast, .cast]")}`,
+  },
+  congrCastBogusMajor: {
+    extension: CONGR,
+    render: (c) =>
+      `def bogus (n : Nat) (_h : True) : Nat := n + ${String(c)}
+theorem bogus_thm (n m : Nat) (e : n = m) (h : True) :
+    bogus n h = bogus m (@Eq.ndrec Nat 0 (fun _ => True) h 0 rfl) := by
+  cases e; rfl
+${forgeCongrThm("bogus_thm", "bogus.congr_simp", "#[.eq, .cast]")}`,
   },
   extPriority: {
     extension: EXT,
@@ -263,6 +297,9 @@ const HOSTILE_KEYS = [
   "congrPadded",
   "congrForeign",
   "congrArity",
+  "congrCastUntransported",
+  "congrCastWrongTarget",
+  "congrCastBogusMajor",
   "extPriority",
   "extImported",
   "extDefinition",
