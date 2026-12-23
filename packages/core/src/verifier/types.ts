@@ -326,7 +326,7 @@ export const MOD_TOK = "[A-Za-z_][A-Za-z0-9_'.]*";
 export const MOD_RE = /^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$/;
 const NAME_HEAD = "[\\p{L}_][\\p{L}\\p{N}_'!?]*";
 const NAME_PART = "[\\p{L}\\p{N}_'!?]+";
-const HYGIENE_MARK = `(?:_@|«_@»)(?=(?:\\.${NAME_PART})+?\\._hyg\\.\\d+(?![\\p{L}\\p{N}_'!?]))`;
+const HYGIENE_MARK = `(?:_@|«_@»)(?=(?:\\.${NAME_PART})+?\\._hyg\\.\\d+(?![\\p{L}\\p{N}_!?]|'(?!:)))`;
 export const CONST_RE = re({ s: `^${NAME_HEAD}(?:\\.${NAME_PART})*$` });
 export const CONST_SRC = `${NAME_HEAD}(?:\\.(?:${HYGIENE_MARK}|${NAME_PART}))*`;
 export const LIST_SRC = `(?:${CONST_SRC}(?:,${CONST_SRC})*)?`;
