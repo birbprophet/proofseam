@@ -1,6 +1,7 @@
 use super::fail::{Fail, Res};
 use super::state::{Core, Side};
 use super::table::{index, pair, split};
+use super::tally::{Event, hit};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Shape, Val};
 use crate::level::{LevelId, NameId};
@@ -56,6 +57,14 @@ impl Core {
     fn eval_node(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
         self.tick()?;
         let info = self.heap.terms.get(term);
+        hit(match info.node {
+            Node::App(..) => Event::EvalApp,
+            Node::Lam(..) => Event::EvalLam,
+            Node::Pi(..) => Event::EvalPi,
+            Node::Let(..) => Event::EvalLet,
+            Node::Proj { .. } => Event::EvalProj,
+            _ => Event::EvalLeaf,
+        });
         let value = match info.node {
             Node::App(f, x) => {
                 if info.size() > LARGE && info.shared() && !info.closed() {
@@ -101,7 +110,9 @@ impl Core {
     fn eval_shared(&mut self, term: TermId, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
         let at = self.heap.close(Shape::Thunk, term, scope)?;
         let known = self.caches.get(Side::Value, at);
+        hit(Event::EvalShared);
         if known != Val::NONE {
+            hit(Event::EvalSharedHit);
             return Ok(known);
         }
         let value = self.eval_app(f, x, scope)?;

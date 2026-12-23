@@ -2,6 +2,7 @@ use alloc::vec::Vec;
 
 use super::fail::{Code, Fail};
 use super::table::{Interner, hash1, hash2, index, pair};
+use super::tally::{Event, hit};
 use super::term::{Term, TermId, Terms};
 use crate::level::{LevelId, NameId};
 
@@ -267,6 +268,7 @@ impl Heap {
 
     #[inline]
     pub(super) fn app(&mut self, f: Val, a: Val) -> Result<Val, Code> {
+        hit(Event::AppProbe);
         let hash = hash_app(f, a);
         let slots = &self.slots;
         match self.known.seek(hash, |id| {
@@ -276,6 +278,7 @@ impl Heap {
         }) {
             Ok(id) => Ok(Val(id)),
             Err(at) => {
+                hit(Event::AppNew);
                 let function = *self.slot(f);
                 let level = function.level.max(self.level(a));
                 self.insert(at, hash, Cell::App(f, a), level, function.head)

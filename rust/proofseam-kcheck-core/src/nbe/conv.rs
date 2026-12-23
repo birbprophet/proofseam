@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 use super::fail::{Fail, Res};
 use super::state::{Core, Kind, Mode, Proof, Side, Traits, Word};
 use super::table::{index, pair};
+use super::tally::{Event, hit};
 use super::term::Node;
 use super::value::{Cell, Scope, Val};
 use crate::level::NameId;
@@ -48,8 +49,10 @@ impl Core {
         if a == b {
             return Ok(true);
         }
+        hit(Event::ConvCall);
         let key = key(a, b);
         if let Some(known) = self.caches.conv.get(key) {
+            hit(Event::ConvCached);
             return Ok(known != 0);
         }
         let equal = self.nested(|core, _| core.compare(a, b))?;
@@ -212,17 +215,23 @@ impl Core {
             ) if name == other && idx == at => self.attempt(ALIGN_BUDGET, |core| {
                 Ok(core.conv(value, inner)? && core.spines(a, b, NAMELESS)?)
             })?,
-            _ => None,
+            _ => return Ok(false),
         };
+        if result != Some(true) {
+            hit(Event::ConvAlignedFailed);
+        }
         Ok(result.unwrap_or(false))
     }
 
     fn compare(&mut self, a: Val, b: Val) -> Res<bool> {
         self.tick()?;
+        hit(Event::ConvCompare);
         if let Some(result) = self.decide(a, b)? {
+            hit(Event::ConvDecided);
             return Ok(result);
         }
         if self.aligned(a, b)? {
+            hit(Event::ConvAligned);
             return Ok(true);
         }
         for (value, goal) in [(a, b), (b, a)] {
@@ -234,6 +243,7 @@ impl Core {
             }
         }
         if let Some(result) = self.irrelevant(a, b)? {
+            hit(Event::ConvProof);
             return Ok(result);
         }
         let left = self.whnf(a, Mode::Cheap)?;
@@ -241,15 +251,21 @@ impl Core {
         if (left != a || right != b)
             && let Some(result) = self.decide(left, right)?
         {
+            hit(Event::ConvCheap);
             return Ok(result);
         }
         let (left, right) = match self.lazy_delta(left, right)? {
-            Step::Decided(result) => return Ok(result),
+            Step::Decided(result) => {
+                hit(Event::ConvDelta);
+                return Ok(result);
+            }
             Step::Stuck(left, right) => (left, right),
         };
         if self.congruent(left, right)? {
+            hit(Event::ConvCongruent);
             return Ok(true);
         }
+        hit(Event::ConvLate);
         let next = self.whnf(left, Mode::Core)?;
         let other = self.whnf(right, Mode::Core)?;
         if next != left || other != right {
@@ -433,9 +449,13 @@ impl Core {
         if self.caches.conv.get(failed) == Some(0) {
             return Ok(false);
         }
+        hit(Event::SameHead);
         let equal = self.attempt(SAME_BUDGET, |core| {
             core.nested(|core, _| core.spines(a, b, left.name))
         })?;
+        if equal != Some(true) {
+            hit(Event::SameHeadFailed);
+        }
         if equal == Some(false) {
             self.caches.conv.set(failed, 0);
         }

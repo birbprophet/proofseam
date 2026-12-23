@@ -14,6 +14,7 @@ mod quote;
 mod source;
 mod state;
 mod table;
+pub mod tally;
 mod term;
 mod value;
 

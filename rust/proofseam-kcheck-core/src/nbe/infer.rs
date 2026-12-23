@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 use super::fail::{Fail, Res};
 use super::state::{Core, Kind, Mode, Side, Traits, Word};
 use super::table::index;
+use super::tally::{Event, hit};
 use super::term::Node;
 use super::value::{Cell, Scope, Val};
 use crate::level::{LevelId, NameId};
@@ -22,6 +23,7 @@ impl Core {
     }
 
     fn infer_step(&mut self, at: Val, base: usize) -> Res<Val> {
+        hit(Event::Infer);
         self.tick()?;
         match self.heap.cell(at) {
             Cell::App(..) => {
@@ -66,11 +68,13 @@ impl Core {
                 continue;
             };
             let vars = self.heap.vars_len();
+            hit(Event::Telescope);
             let mut scope = self.heap.opened(term, env);
             let mut body = term;
             while self.args.len() > base
                 && let Node::Pi(_, inner) = self.node(body)
             {
+                hit(Event::TelescopeBinder);
                 let arg = self.args.pop().ok_or(Fail::Invalid)?;
                 scope = self.heap.bind(&scope, arg)?;
                 body = inner;

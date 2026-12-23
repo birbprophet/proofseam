@@ -1,6 +1,7 @@
 use super::fail::{Fail, Res};
 use super::state::{Core, Ctor, Kind, Mode, Proof, Side, Word};
 use super::table::index;
+use super::tally::{Event, hit};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Val};
 use crate::env::QuotKind;
@@ -42,6 +43,7 @@ impl Core {
         if known != Val::NONE {
             return Ok(known);
         }
+        hit(Event::WhnfMiss);
         let value = self
             .nested(|core, base| core.run(at, base, mode, None))?
             .value();

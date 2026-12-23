@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 use super::fail::{Fail, Res};
 use super::state::{Core, Side, Word};
 use super::table::{pair, split};
+use super::tally::{Event, hit};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Shape, UNKNOWN, Val};
 use crate::level::LevelId;
@@ -39,6 +40,7 @@ impl Core {
         if shared && let Some(known) = self.caches.checked.get(key) {
             let (ty, value) = split(known);
             if ty != 0 {
+                hit(Event::CheckKnown);
                 let (ty, mut value) = (Val(ty), Val(value));
                 if want && value == Val::NONE {
                     value = self.eval(term, scope)?;
@@ -59,6 +61,7 @@ impl Core {
 
     fn check_step(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
         self.tick()?;
+        hit(Event::CheckStep);
         match self.node(term) {
             Node::App(..) => self.check_app(term, scope, want),
             Node::Lam(..) => {
@@ -189,11 +192,13 @@ impl Core {
                 }
                 continue;
             };
+            hit(Event::Telescope);
             let mut frame = self.heap.opened(term, env);
             let mut body = term;
             while self.spine.len() > base
                 && let Node::Pi(domain, inner) = self.node(body)
             {
+                hit(Event::TelescopeBinder);
                 let arg = self.spine.pop().ok_or(Fail::Invalid)?;
                 let used = want || self.heap.terms.get(inner).uses(0);
                 let found = if matches!(self.node(arg), Node::Lam(..)) {
@@ -244,10 +249,17 @@ impl Core {
 
     fn expect(&mut self, actual: Val, wanted: TermId, scope: &Scope) -> Res<()> {
         let mut fuel = FIT_FUEL;
+        hit(Event::Expect);
         if self.fits(wanted, scope, actual, &mut fuel)? {
+            hit(Event::ExpectFits);
             return Ok(());
         }
         let wanted = self.eval(wanted, scope)?;
+        hit(if actual == wanted {
+            Event::ExpectEvaluated
+        } else {
+            Event::ExpectCompared
+        });
         if self.conv(actual, wanted)? {
             return Ok(());
         }

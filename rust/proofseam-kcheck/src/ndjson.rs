@@ -13,6 +13,7 @@ use proofseam_kcheck_core::inductive::check_and_insert_inductive;
 use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
 use proofseam_kcheck_core::nat::{Nat, decimal_parse_cost};
+use proofseam_kcheck_core::nbe::tally::{Event, hit};
 use proofseam_kcheck_core::nbe::{Checker, Switches};
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
@@ -1209,6 +1210,7 @@ fn read_stream<R: BufRead>(reader: &mut R, state: &mut StreamState) -> Result<()
             if spill.is_empty()
                 && let Some(next) = state.read_record(rest)
             {
+                hit(Event::ReadDirect);
                 rest = next;
                 line_no = line_no.saturating_add(1);
                 continue;
@@ -1250,6 +1252,7 @@ fn handle_bytes<'a>(
     if line.is_empty() {
         return Ok(());
     }
+    hit(Event::ReadGeneric);
     let value = parse_json(line, buffers).map_err(|err| CheckError::parse(line_no, err.message))?;
     state.handle_line(line_no, &value)?;
     buffers.recycle(value);

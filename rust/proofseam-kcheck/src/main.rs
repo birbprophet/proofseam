@@ -235,6 +235,10 @@ fn main() -> ExitCode {
         .stack_size(stack)
         .spawn(move || check_input(&args))
         .map(std::thread::JoinHandle::join);
+    #[cfg(feature = "attribution")]
+    for (name, count) in proofseam_kcheck_core::nbe::tally::totals() {
+        write_line_stderr(&format!("{count:>14} {name}"));
+    }
     match outcome {
         Ok(Ok(result)) => report(result),
         Ok(Err(_)) => {
