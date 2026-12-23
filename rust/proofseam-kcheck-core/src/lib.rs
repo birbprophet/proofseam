@@ -16,5 +16,10 @@ pub mod policy;
 pub mod subst;
 pub mod whnf;
 
+mod infer;
+mod literal;
 mod primitive;
+mod signature;
+mod spine;
+mod state;
 pub(crate) mod table;

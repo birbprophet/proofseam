@@ -1189,7 +1189,11 @@
       "covers": [
         "rust/proofseam-kcheck-core/src/whnf.rs",
         "rust/proofseam-kcheck-core/src/defeq.rs",
-        "rust/proofseam-kcheck-core/src/check.rs"
+        "rust/proofseam-kcheck-core/src/check.rs",
+        "rust/proofseam-kcheck-core/src/infer.rs",
+        "rust/proofseam-kcheck-core/src/state.rs",
+        "rust/proofseam-kcheck-core/src/spine.rs",
+        "rust/proofseam-kcheck-core/src/literal.rs"
       ],
       "breaks": [
         {
@@ -1228,7 +1232,7 @@
           "replace": "&& true)"
         },
         {
-          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
           "find": "if self.steps > self.max_steps || self.levels.exhausted() {",
           "replace": "if (false && self.steps > self.max_steps) || self.levels.exhausted() {"
         }
@@ -1359,7 +1363,10 @@
         "rust/proofseam-kcheck-core/src/env.rs",
         "rust/proofseam-kcheck-core/src/check.rs",
         "rust/proofseam-kcheck-core/src/defeq.rs",
-        "rust/proofseam-kcheck-core/src/whnf.rs"
+        "rust/proofseam-kcheck-core/src/whnf.rs",
+        "rust/proofseam-kcheck-core/src/infer.rs",
+        "rust/proofseam-kcheck-core/src/state.rs",
+        "rust/proofseam-kcheck-core/src/signature.rs"
       ],
       "breaks": [
         {
@@ -1383,12 +1390,12 @@
           "replace": "if false && !check_expr_level_params(self.levels, self.exprs, value, declared_params)? {"
         },
         {
-          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "file": "rust/proofseam-kcheck-core/src/infer.rs",
           "find": "if guarded && !self.is_prop(dom)? {",
           "replace": "if false && guarded && !self.is_prop(dom)? {"
         },
         {
-          "file": "rust/proofseam-kcheck-core/src/check.rs",
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
           "find": "cache.clear();",
           "replace": "let _ = cache;"
         },

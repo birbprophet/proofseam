@@ -1,8 +1,9 @@
 use alloc::vec::Vec;
 
-use crate::check::{KernelError, TypeChecker};
-use crate::env::{Declaration, InductiveFlags, QuotKind, RecursorRule};
-use crate::expr::{ConstArgsId, Expr, ExprId, LitId, Literal, Proof};
+use crate::env::{Declaration, QuotKind, RecursorRule};
+use crate::error::KernelError;
+use crate::expr::{ConstArgsId, Expr, ExprId, Literal, Proof};
+use crate::infer::TypeChecker;
 use crate::level::NameId;
 use crate::limits::MAX_NAT_BITS;
 use crate::nat::{Nat, NatOp};
@@ -210,60 +211,6 @@ impl TypeChecker<'_> {
             tc.spend(u64::try_from(args.len().wrapping_shr(3)).unwrap_or(u64::MAX))?;
             f(tc, head, args)
         })
-    }
-
-    pub(crate) fn app_head(&self, expr: ExprId) -> Result<ExprId, KernelError> {
-        self.collect_app(expr, |_| {})
-    }
-
-    pub(crate) fn unwind_app(&self, expr: ExprId) -> Result<(ExprId, Vec<ExprId>), KernelError> {
-        let mut args = Vec::new();
-        let head = self.collect_app(expr, |arg| args.push(arg))?;
-        args.reverse();
-        Ok((head, args))
-    }
-
-    pub(crate) fn collect_app(
-        &self,
-        mut expr: ExprId,
-        mut push: impl FnMut(ExprId),
-    ) -> Result<ExprId, KernelError> {
-        loop {
-            match self.exprs.get(expr).ok_or(KernelError::InvalidExpr)? {
-                Expr::App { fn_expr, arg_expr } => {
-                    push(arg_expr);
-                    expr = fn_expr;
-                }
-                Expr::MData { expr: inner } => {
-                    expr = inner;
-                }
-                _ => break,
-            }
-        }
-        Ok(expr)
-    }
-
-    pub(crate) fn rebuild_app(
-        &mut self,
-        mut head: ExprId,
-        args: &[ExprId],
-    ) -> Result<ExprId, KernelError> {
-        for &arg in args {
-            head = self
-                .exprs
-                .app(head, arg)
-                .ok_or(KernelError::ArenaExhausted)?;
-        }
-        Ok(head)
-    }
-
-    pub(crate) fn strip_mdata(&self, mut expr: ExprId) -> Result<ExprId, KernelError> {
-        loop {
-            match self.exprs.get(expr).ok_or(KernelError::InvalidExpr)? {
-                Expr::MData { expr: inner } => expr = inner,
-                _ => return Ok(expr),
-            }
-        }
     }
 
     pub(crate) fn unfold_definition(
@@ -584,50 +531,6 @@ impl TypeChecker<'_> {
         Ok(true)
     }
 
-    fn never_prop(&self, induct: &str) -> bool {
-        self.env
-            .get(induct)
-            .is_some_and(|decl| self.result_is_nonzero(decl.header().ty))
-    }
-
-    pub(crate) fn is_structure_like(&self, induct: &str) -> bool {
-        let Some(Declaration::Inductive {
-            num_indices,
-            is_rec,
-            flags,
-            ctors,
-            ..
-        }) = self.env.get(induct)
-        else {
-            return false;
-        };
-        if ctors.len() != 1 {
-            return false;
-        }
-        match flags {
-            InductiveFlags::V320 { has_eta, .. } => *has_eta,
-            InductiveFlags::V310 => *num_indices == 0 && !*is_rec,
-        }
-    }
-
-    pub(crate) fn nat_builtin(&self, expr: ExprId) -> Result<Option<NameId>, KernelError> {
-        let Some(Expr::App { fn_expr, .. }) = self.exprs.get(expr) else {
-            return Ok(None);
-        };
-        let fn_expr = self.strip_mdata(fn_expr)?;
-        let head = match self.exprs.get(fn_expr) {
-            Some(Expr::App { fn_expr: head, .. }) => self.strip_mdata(head)?,
-            _ => fn_expr,
-        };
-        let Some(Expr::Const { name, .. }) = self.exprs.get(head) else {
-            return Ok(None);
-        };
-        let key = self.names.get(name).ok_or(KernelError::InvalidExpr)?;
-        let known =
-            key.starts_with("Nat.") && (key == "Nat.succ" || self.env.primitives.contains(key));
-        Ok(known.then_some(name))
-    }
-
     pub(crate) fn reduce_nat(&mut self, expr: ExprId) -> Result<Option<ExprId>, KernelError> {
         let Some(name) = self.nat_builtin(expr)? else {
             return Ok(None);
@@ -692,75 +595,6 @@ impl TypeChecker<'_> {
         .map(Some)
     }
 
-    fn scale_nat(&mut self, op: NatOp, a: &Nat, b: &Nat) -> Result<Option<Nat>, KernelError> {
-        let count = b.to_u64().and_then(|count| usize::try_from(count).ok());
-        if matches!(op, NatOp::Pow)
-            && let Some(log) = a.exact_log2().filter(|&log| log > 0)
-        {
-            let shift = count
-                .and_then(|count| count.checked_mul(log))
-                .and_then(|shift| u64::try_from(shift).ok());
-            return shift.map_or(Ok(None), |shift| {
-                self.scale_nat(NatOp::ShiftLeft, &Nat::ONE, &Nat::from_u64(shift))
-            });
-        }
-        let growth = match op {
-            NatOp::ShiftRight => {
-                return Ok(Some(count.map_or(Nat::ZERO, |count| a.shr(count))));
-            }
-            NatOp::Pow if b.is_zero() => return Ok(Some(Nat::ONE)),
-            NatOp::Pow if a.bit_len() <= 1 => return Ok(Some(a.clone())),
-            _ if a.is_zero() => return Ok(Some(Nat::ZERO)),
-            NatOp::Pow => count.and_then(|count| count.checked_mul(a.bit_len())),
-            _ => count.and_then(|count| count.checked_add(a.bit_len())),
-        };
-        let (Some(count), Some(_)) = (count, growth.filter(|&bits| bits <= MAX_NAT_BITS)) else {
-            return Ok(None);
-        };
-        if !matches!(op, NatOp::Pow) {
-            self.spend_limbs(count.wrapping_shr(6))?;
-            return Ok(Some(a.shl(count)));
-        }
-        let mut value = Nat::ONE;
-        for bit in (0..usize::BITS.saturating_sub(count.leading_zeros())).rev() {
-            self.spend_op(NatOp::Mul, &value, &value)?;
-            value = value.mul(&value);
-            if count.wrapping_shr(bit) & 1 == 1 {
-                self.spend_op(NatOp::Mul, &value, a)?;
-                value = value.mul(a);
-            }
-        }
-        Ok(Some(value))
-    }
-
-    fn spend_op(&mut self, op: NatOp, lhs: &Nat, rhs: &Nat) -> Result<(), KernelError> {
-        let limbs = |nat: &Nat| u64::try_from(nat.as_limbs().len()).ok();
-        let cost = limbs(lhs)
-            .zip(limbs(rhs))
-            .and_then(|(lhs, rhs)| op.cost(lhs, rhs));
-        self.spend(cost.ok_or(KernelError::StepLimitExceeded)?)
-    }
-
-    fn spend_limbs(&mut self, limbs: usize) -> Result<(), KernelError> {
-        self.spend(u64::try_from(limbs).unwrap_or(u64::MAX))
-    }
-
-    pub(crate) fn literal(&mut self, lit: LitId) -> Result<Nat, KernelError> {
-        let limbs = self.exprs.get_nat_lit(lit).map(|nat| nat.as_limbs().len());
-        self.spend_limbs(limbs.ok_or(KernelError::InvalidExpr)?.wrapping_shr(3))?;
-        self.exprs
-            .get_nat_lit(lit)
-            .cloned()
-            .ok_or(KernelError::InvalidExpr)
-    }
-
-    fn mk_nat_lit(&mut self, value: Nat) -> Result<ExprId, KernelError> {
-        if value.bit_len() > MAX_NAT_BITS {
-            return Err(KernelError::NatLimitExceeded);
-        }
-        self.exprs.nat_lit(value).ok_or(KernelError::ArenaExhausted)
-    }
-
     fn eval_nat(&mut self, expr: ExprId) -> Result<Option<Nat>, KernelError> {
         let mut cur = expr;
         let mut extra = 0_u64;
@@ -796,148 +630,5 @@ impl TypeChecker<'_> {
                 reduced = true;
             }
         }
-    }
-
-    pub(crate) fn succ_argument(&self, expr: ExprId) -> Result<Option<ExprId>, KernelError> {
-        if let Some(Expr::App { fn_expr, arg_expr }) = self.exprs.get(expr) {
-            let head = self.strip_mdata(fn_expr)?;
-            if let Some(Expr::Const { name, .. }) = self.exprs.get(head)
-                && self.is_name(name, "Nat.succ")
-            {
-                return Ok(Some(arg_expr));
-            }
-        }
-        Ok(None)
-    }
-
-    fn mk_bool_const(&mut self, value: bool) -> Result<ExprId, KernelError> {
-        self.mk_const_expr(if value { "Bool.true" } else { "Bool.false" }, &[])
-    }
-
-    pub(crate) fn expand_nat_lit(
-        &mut self,
-        lit_id: crate::expr::LitId,
-    ) -> Result<Option<ExprId>, KernelError> {
-        if !self.env.primitives.contains("Nat") {
-            return Ok(None);
-        }
-        if let Some(pred) = self.literal(lit_id)?.pred() {
-            let succ_name = self
-                .names
-                .intern("Nat.succ")
-                .ok_or(KernelError::ArenaExhausted)?;
-            let succ_const = self
-                .exprs
-                .const_expr(succ_name, &[])
-                .ok_or(KernelError::ArenaExhausted)?;
-            let pred_lit = self
-                .exprs
-                .nat_lit(pred)
-                .ok_or(KernelError::ArenaExhausted)?;
-            let app = self
-                .exprs
-                .app(succ_const, pred_lit)
-                .ok_or(KernelError::ArenaExhausted)?;
-            Ok(Some(app))
-        } else {
-            let zero_name = self
-                .names
-                .intern("Nat.zero")
-                .ok_or(KernelError::ArenaExhausted)?;
-            let zero_const = self
-                .exprs
-                .const_expr(zero_name, &[])
-                .ok_or(KernelError::ArenaExhausted)?;
-            Ok(Some(zero_const))
-        }
-    }
-
-    pub(crate) fn expand_bytes_lit(
-        &mut self,
-        lit_id: crate::expr::LitId,
-    ) -> Result<ExprId, KernelError> {
-        let digits = self
-            .exprs
-            .get_str_lit(lit_id)
-            .ok_or(KernelError::InvalidExpr)?
-            .len();
-        self.spend(u64::try_from(digits).unwrap_or(u64::MAX))?;
-        let values: Option<Vec<u32>> = self
-            .exprs
-            .get_str_lit(lit_id)
-            .ok_or(KernelError::InvalidExpr)?
-            .as_bytes()
-            .chunks(2)
-            .map(|pair| {
-                pair.iter().try_fold(0_u32, |value, &digit| {
-                    let digit = char::from(digit).to_digit(16)?;
-                    value.checked_mul(16)?.checked_add(digit)
-                })
-            })
-            .collect();
-        let zero = self.levels.zero();
-        let bytes = self.mk_declared_const("ByteArray.mk", &[])?;
-        let array = self.mk_declared_const("Array.mk", &[zero])?;
-        let byte = self.mk_declared_const("UInt8", &[])?;
-        let of_nat = self.mk_declared_const("UInt8.ofNat", &[])?;
-        let nil = self.mk_declared_const("List.nil", &[zero])?;
-        let cons = self.mk_declared_const("List.cons", &[zero])?;
-        let mut list = self.rebuild_app(nil, &[byte])?;
-        for value in values.ok_or(KernelError::InvalidExpr)?.into_iter().rev() {
-            let code = self.mk_nat_lit(Nat::from_u64(u64::from(value)))?;
-            let head = self.rebuild_app(of_nat, &[code])?;
-            list = self.rebuild_app(cons, &[byte, head, list])?;
-        }
-        let array = self.rebuild_app(array, &[byte, list])?;
-        self.rebuild_app(bytes, &[array])
-    }
-
-    pub(crate) fn expand_str_lit(
-        &mut self,
-        lit_id: crate::expr::LitId,
-    ) -> Result<ExprId, KernelError> {
-        let chars: Vec<u32> = self
-            .exprs
-            .get_str_lit(lit_id)
-            .ok_or(KernelError::InvalidExpr)?
-            .chars()
-            .map(u32::from)
-            .collect();
-        let zero = self.levels.zero();
-        let string = self.mk_declared_const("String.ofList", &[])?;
-        let char_ty = self.mk_declared_const("Char", &[])?;
-        let char_of_nat = self.mk_declared_const("Char.ofNat", &[])?;
-        let nil_const = self.mk_declared_const("List.nil", &[zero])?;
-        let cons_const = self.mk_declared_const("List.cons", &[zero])?;
-        let cons_char = self
-            .exprs
-            .app(cons_const, char_ty)
-            .ok_or(KernelError::ArenaExhausted)?;
-
-        let mut list = self
-            .exprs
-            .app(nil_const, char_ty)
-            .ok_or(KernelError::ArenaExhausted)?;
-        for code in chars.into_iter().rev() {
-            let nat_expr = self
-                .exprs
-                .nat_lit(Nat::from_u64(u64::from(code)))
-                .ok_or(KernelError::ArenaExhausted)?;
-            let ch_expr = self
-                .exprs
-                .app(char_of_nat, nat_expr)
-                .ok_or(KernelError::ArenaExhausted)?;
-            let cons_head = self
-                .exprs
-                .app(cons_char, ch_expr)
-                .ok_or(KernelError::ArenaExhausted)?;
-            list = self
-                .exprs
-                .app(cons_head, list)
-                .ok_or(KernelError::ArenaExhausted)?;
-        }
-        self.exprs
-            .app(string, list)
-            .ok_or(KernelError::ArenaExhausted)
     }
 }

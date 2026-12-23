@@ -1,9 +1,10 @@
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use crate::check::{KernelError, TypeChecker};
 use crate::env::{Declaration, ReducibilityHint};
+use crate::error::KernelError;
 use crate::expr::{BinderInfo, ConstArgsId, Expr, ExprId, Literal};
+use crate::infer::TypeChecker;
 use crate::level::NameId;
 use crate::subst::{instantiate_rev, instantiate1};
 use crate::table::pair_key;
@@ -581,49 +582,6 @@ impl TypeChecker<'_> {
             }
         }
         Ok(true)
-    }
-
-    pub(crate) fn is_def_eq_levels(
-        &mut self,
-        lhs: ConstArgsId,
-        rhs: ConstArgsId,
-    ) -> Result<bool, KernelError> {
-        if lhs == rhs {
-            return Ok(true);
-        }
-        let l1 = self.exprs.get_levels(lhs).ok_or(KernelError::InvalidExpr)?;
-        let l2 = self.exprs.get_levels(rhs).ok_or(KernelError::InvalidExpr)?;
-        if l1.len() != l2.len() {
-            return Ok(false);
-        }
-        for (&a, &b) in l1.iter().zip(l2) {
-            if !self.levels.is_equiv(a, b) {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    fn nat_predecessor(&mut self, expr: ExprId) -> Result<Option<ExprId>, KernelError> {
-        if let Some(Expr::Lit(Literal::Nat(lit))) = self.exprs.get(expr) {
-            return self
-                .literal(lit)?
-                .pred()
-                .map(|pred| self.exprs.nat_lit(pred).ok_or(KernelError::ArenaExhausted))
-                .transpose();
-        }
-        self.succ_argument(expr)
-    }
-
-    fn is_nat_zero(&self, expr: ExprId) -> bool {
-        match self.exprs.get(expr) {
-            Some(Expr::Lit(Literal::Nat(lit))) => self
-                .exprs
-                .get_nat_lit(lit)
-                .is_some_and(crate::nat::Nat::is_zero),
-            Some(Expr::Const { name, .. }) => self.is_name(name, "Nat.zero"),
-            _ => false,
-        }
     }
 
     fn is_def_eq_offset(&mut self, t: ExprId, s: ExprId) -> Result<Option<bool>, KernelError> {
