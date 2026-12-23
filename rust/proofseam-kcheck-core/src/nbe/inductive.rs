@@ -4,9 +4,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::decl::{Header, check_params};
+use super::state::{
+    Core, Ctor, Fail, Inductive, Kind, Proof, Reason, Recursor, Res, Rule, Traits, Word,
+};
 use super::table::index;
 use super::term::{Node, TermId};
-use super::{Core, Ctor, Fail, Inductive, Kind, Proof, Reason, Recursor, Res, Rule, Traits, Word};
 use crate::env::InductiveFlags;
 use crate::level::{LevelId, NameId, NameTable};
 

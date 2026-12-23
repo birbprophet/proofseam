@@ -1,9 +1,9 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use super::state::{Core, Fail, Mode, Res, Side, Word};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Val};
-use super::{Core, Fail, Mode, Res, Side, Word};
 use crate::level::{LevelId, NameId};
 
 type Map = BTreeMap<(TermId, u32), TermId>;

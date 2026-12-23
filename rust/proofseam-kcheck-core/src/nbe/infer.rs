@@ -1,9 +1,9 @@
 use alloc::vec::Vec;
 
+use super::state::{Core, Fail, Kind, Mode, Res, Side, Traits, Word};
 use super::table::index;
 use super::term::Node;
 use super::value::{Cell, Scope, Val};
-use super::{Core, Fail, Kind, Mode, Res, Side, Traits, Word};
 use crate::level::{LevelId, NameId};
 
 impl Core {

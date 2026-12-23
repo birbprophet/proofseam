@@ -1,8 +1,8 @@
 use alloc::vec::Vec;
 
+use super::state::{Code, Fail};
 use super::table::{Interner, hash1, hash2, index, pair};
 use super::term::{Term, TermId, Terms};
-use super::{Code, Fail};
 use crate::level::{LevelId, NameId};
 
 const ID_LIMIT: u32 = (1 << 31) - 1;

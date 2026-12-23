@@ -1,9 +1,9 @@
 use alloc::vec::Vec;
 
+use super::state::{Constant, Core, Fail, Kind, Native, Proof, Res, Word};
 use super::table::index;
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope};
-use super::{Constant, Core, Fail, Kind, Native, Proof, Res, Word};
 use crate::env::{QuotKind, ReducibilityHint};
 use crate::level::{LevelId, NameId};
 
@@ -52,7 +52,7 @@ impl Core {
         self.depth = 0;
         self.fresh_level = 0;
         self.levels.refuel(self.limits.max_steps);
-        if !self.persist || self.heap.size() > super::EPOCH {
+        if !self.persist || self.heap.size() > super::state::EPOCH {
             self.reset();
         }
     }

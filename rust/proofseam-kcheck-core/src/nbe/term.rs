@@ -2,8 +2,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::state::{Code, Fail};
 use super::table::{Interner, Memo, hash1, hash2, index, pair, split};
-use super::{Code, Fail};
 use crate::level::{Level, LevelArena, LevelId, NameId};
 use crate::limits::payload_limit;
 use crate::nat::Nat;

@@ -1,6 +1,6 @@
 use super::decl::Header;
+use super::state::{Core, Fail, Native, Res, Word};
 use super::term::{Node, TermId};
-use super::{Core, Fail, Native, Res, Word};
 
 impl Core {
     pub(super) fn certify_native(

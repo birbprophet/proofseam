@@ -3,8 +3,8 @@ use alloc::vec::Vec;
 
 use super::decl::{Body, Header};
 use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl};
+use super::state::{Core, Fail, Res, Switches};
 use super::term::{TermId, Terms};
-use super::{Core, Fail, Res, Switches};
 use crate::check::KernelError;
 use crate::env::{Declaration, DeclarationHeader, EnvCounts, EnvError, Safety};
 use crate::expr::{ExprId, Proof};

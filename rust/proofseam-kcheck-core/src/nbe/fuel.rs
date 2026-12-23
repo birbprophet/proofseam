@@ -1,8 +1,8 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use super::state::{Core, Res, Word};
 use super::term::{Node, TermId};
-use super::{Core, Res, Word};
 
 struct Loop {
     head: TermId,

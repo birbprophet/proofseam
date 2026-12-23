@@ -1,9 +1,9 @@
 use alloc::vec::Vec;
 
+use super::state::{Core, Fail, Res, Side, Word};
 use super::table::{pair, split};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Shape, UNKNOWN, Val};
-use super::{Core, Fail, Res, Side, Word};
 use crate::level::LevelId;
 
 const FIT_FUEL: u32 = 64;

@@ -1,7 +1,7 @@
+use super::state::{Core, Fail, Res, Side};
 use super::table::{index, pair, split};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Shape, Val};
-use super::{Core, Fail, Res, Side};
 use crate::level::{LevelId, NameId};
 
 const LARGE: u32 = 12;

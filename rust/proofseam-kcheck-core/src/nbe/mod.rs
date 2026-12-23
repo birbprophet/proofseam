@@ -19,8 +19,3 @@ mod value;
 pub use import::Checker;
 pub use state::Switches;
 pub use term::Terms;
-
-use state::{
-    Code, Constant, Core, Ctor, EPOCH, Fail, Inductive, Kind, Mode, Native, Proof, Reason,
-    Recursor, Res, Rule, Side, Traits, Word,
-};

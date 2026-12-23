@@ -1,9 +1,9 @@
 use alloc::vec::Vec;
 
+use super::state::{Core, Fail, Kind, Mode, Proof, Res, Side, Traits, Word};
 use super::table::{index, pair};
 use super::term::Node;
 use super::value::{Cell, Scope, Val};
-use super::{Core, Fail, Kind, Mode, Proof, Res, Side, Traits, Word};
 use crate::level::NameId;
 use crate::nat::Nat;
 

@@ -1,8 +1,8 @@
 use alloc::vec::Vec;
 
+use super::state::{Core, Fail, Kind, Mode, Native, Res, Word};
 use super::term::{Node, TermId};
 use super::value::{Cell, Val};
-use super::{Core, Fail, Kind, Mode, Native, Res, Word};
 use crate::limbs::product_cost;
 use crate::limits::MAX_NAT_BITS;
 use crate::nat::{Nat, NatOp};
