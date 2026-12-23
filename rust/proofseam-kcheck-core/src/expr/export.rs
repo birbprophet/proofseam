@@ -152,7 +152,18 @@ impl ExprArena {
             ExportNode::Lam(ty, body) => return self.push_lam(ty, body),
             ExportNode::Forall(ty, body) => return self.push_forall(ty, body),
             ExportNode::BVar(idx) => idx.saturating_add(1),
-            ExportNode::Lit(_) | ExportNode::Sort(_) | ExportNode::Const(..) => 0,
+            ExportNode::Sort(_) => 0,
+            ExportNode::Const(_, levels) => {
+                self.get_levels(levels)?;
+                0
+            }
+            ExportNode::Lit(literal) => {
+                match literal {
+                    Literal::Nat(id) => self.get_nat_lit(id).map(|_| ())?,
+                    Literal::Str(id) | Literal::Bytes(id) => self.get_str_lit(id).map(|_| ())?,
+                }
+                0
+            }
             ExportNode::Let(ty, val, body) => store.loose(val)?.max(store.binder_loose(ty, body)?),
             ExportNode::Proj(_, _, inner) | ExportNode::Alias(inner) => store.loose(inner)?,
         };
@@ -162,7 +173,7 @@ impl ExprArena {
     #[inline]
     fn push_record(&mut self, node: ExportNode, loose: u32) -> Option<ExportId> {
         let id = u32::try_from(self.export.records.len()).ok()?;
-        if id.checked_add(1)? > self.max_nodes {
+        if self.scope.is_some() || id.checked_add(1)? > self.max_nodes {
             return None;
         }
         self.export.records.push(Record {

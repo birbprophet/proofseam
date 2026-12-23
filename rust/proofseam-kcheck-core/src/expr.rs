@@ -138,6 +138,7 @@ pub struct ExprMark {
     nat_lits: usize,
     str_lits: usize,
     payload: usize,
+    exports: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -241,11 +242,15 @@ impl ExprArena {
             nat_lits: self.nat_lits.len(),
             str_lits: self.str_lits.len(),
             payload: self.payload,
+            exports: self.export_len(),
         }
     }
 
     pub fn close_scope(&mut self, mark: ExprMark) -> Option<()> {
         if self.scope.take() != Some(mark.nodes) {
+            return None;
+        }
+        if mark.exports != self.export_len() {
             return None;
         }
         self.scoped.clear(self.nodes.len().checked_sub(mark.nodes)?);

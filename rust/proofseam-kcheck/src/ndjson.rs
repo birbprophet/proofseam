@@ -444,7 +444,16 @@ impl StreamState {
         Some(())
     }
 
+    #[inline]
     fn read_record<'a>(&mut self, bytes: &'a [u8]) -> Option<&'a [u8]> {
+        let Some(window) = bytes.get(..=MAX_LINE_BYTES) else {
+            return self.read_direct(bytes);
+        };
+        let left = self.read_direct(window)?.len();
+        bytes.get(window.len().saturating_sub(left)..)
+    }
+
+    fn read_direct<'a>(&mut self, bytes: &'a [u8]) -> Option<&'a [u8]> {
         let free_ids = self.free_ids.checked_sub(1)?;
         self.format_version?;
         let mut at = Cursor(bytes);

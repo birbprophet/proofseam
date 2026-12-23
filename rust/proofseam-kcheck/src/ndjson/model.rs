@@ -6,7 +6,7 @@ use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use super::tests::META;
-use super::{CheckError, StreamState, handle_bytes, read_stream};
+use super::{CheckError, MAX_LINE_BYTES, StreamState, handle_bytes, read_stream};
 use crate::json::model::{Generator, model};
 use crate::json::{JsonBuffers, JsonObject, JsonValue};
 
@@ -442,4 +442,44 @@ fn direct_lanes_agree_with_the_json_reader() {
         "{LANES}: {direct:?}"
     );
     assert!(accepted > 1_000 && refused > 1_000, "{accepted} {refused}");
+}
+
+#[test]
+fn line_limit_is_the_same_for_every_buffer_shape() {
+    let mut head = format!("{META}\n{NAME}\n");
+    for id in 1..=10 {
+        head.extend([format!(r#"{{"il":{id},"succ":0}}"#), "\n".into()]);
+    }
+    let open = r#"{"const":{"name":1,"us":["#;
+    let close = r#"]},"ie":0}"#;
+    let fixed = open.len().saturating_add(close.len());
+    let near = MAX_LINE_BYTES.saturating_sub(16);
+    for length in [near, MAX_LINE_BYTES]
+        .into_iter()
+        .chain((1..=2).map(|over| MAX_LINE_BYTES.saturating_add(over)))
+    {
+        let room = length.saturating_sub(fixed);
+        let first = if room.is_multiple_of(2) { "10" } else { "0" };
+        let rest = room.saturating_sub(first.len()).wrapping_shr(1);
+        let line = format!("{open}{first}{}{close}", ",0".repeat(rest));
+        assert_eq!(line.len(), length);
+        let stream = format!("{head}{line}\n");
+        let fresh = || StreamState::new(AxiomPolicy::strict(), Limits::DEFAULT, false);
+        let (mut whole, mut chunked, mut direct) = (fresh(), fresh(), fresh());
+        let contiguous = read_stream(&mut stream.as_bytes(), &mut whole);
+        let mut buffered = BufReader::with_capacity(1 << 16, stream.as_bytes());
+        assert_eq!(contiguous, read_stream(&mut buffered, &mut chunked));
+        assert_eq!(whole.exprs.export_len(), chunked.exprs.export_len());
+        assert_eq!(read_stream(&mut head.as_bytes(), &mut direct), Ok(()));
+        let framed = format!("{line}\n{:9}", "");
+        let read = direct.read_record(framed.as_bytes()).map(<[u8]>::len);
+        assert_eq!(read, (length == near).then_some(9), "{length}");
+        let refusal = CheckError::parse(13, "line length limit exceeded");
+        let expected = if length <= MAX_LINE_BYTES {
+            Ok(())
+        } else {
+            Err(refusal)
+        };
+        assert_eq!(contiguous, expected, "{length}");
+    }
 }

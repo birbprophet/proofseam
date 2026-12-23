@@ -6,10 +6,11 @@ use std::process::{Command, Output, Stdio};
 use proofseam_kcheck_core::check::{KernelError, TypeChecker, check_and_insert_decl};
 use proofseam_kcheck_core::env::{Declaration, DeclarationHeader, Environment};
 use proofseam_kcheck_core::expr::{
-    BinderInfo, ConstArgsId, ExportId, ExportNode, Expr, ExprArena, ExprId, Proof,
+    BinderInfo, ConstArgsId, ExportId, ExportNode, Expr, ExprArena, ExprId, Literal, Proof,
 };
 use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::limits::Limits;
+use proofseam_kcheck_core::nat::Nat;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -386,5 +387,129 @@ fn unreferenced_and_shared_nodes_stay_checked() -> Result<()> {
             assert!(stderr.contains(reason), "{at} {line}: {stderr}");
         }
     }
+    Ok(())
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Payload {
+    Levels(Vec<LevelId>),
+    Nat(Nat),
+    Text(String),
+}
+
+fn mint(exprs: &mut ExprArena, rng: &mut Rng) -> Result<ExportNode> {
+    let seed = u32::try_from(rng.below(40))?;
+    Ok(match rng.below(4) {
+        0 => ExportNode::Const(
+            NameId(1),
+            exprs
+                .intern_levels(&[LevelId(seed), LevelId(0)])
+                .ok_or("levels")?,
+        ),
+        1 => ExportNode::Lit(
+            exprs
+                .intern_nat(Nat::from_u64(u64::from(seed)))
+                .ok_or("nat")?,
+        ),
+        2 => ExportNode::Lit(Literal::Str(
+            exprs
+                .intern_text(format!("text {seed}").into())
+                .ok_or("text")?,
+        )),
+        _ => ExportNode::Lit(Literal::Bytes(
+            exprs
+                .intern_text(format!("{seed:04x}").into())
+                .ok_or("bytes")?,
+        )),
+    })
+}
+
+fn payload(exprs: &ExprArena, node: ExportNode) -> Option<Payload> {
+    match node {
+        ExportNode::Const(_, id) => exprs.get_levels(id).map(|ids| Payload::Levels(ids.into())),
+        ExportNode::Lit(Literal::Nat(id)) => exprs.get_nat_lit(id).cloned().map(Payload::Nat),
+        ExportNode::Lit(Literal::Str(id) | Literal::Bytes(id)) => {
+            exprs.get_str_lit(id).map(|text| Payload::Text(text.into()))
+        }
+        _ => None,
+    }
+}
+
+fn decoded(exprs: &mut ExprArena, id: ExportId) -> Option<Payload> {
+    let term = exprs.resolve_export(id)?;
+    let node = match exprs.get(term)? {
+        Expr::Const { name, levels } => ExportNode::Const(name, levels),
+        Expr::Lit(literal) => ExportNode::Lit(literal),
+        _ => return None,
+    };
+    payload(exprs, node)
+}
+
+#[test]
+fn rollback_never_changes_an_export_payload() -> Result<()> {
+    let mut rng = Rng(89);
+    let [mut scoped, mut dangling, mut stale, mut closed, mut kept] = [0_u32; 5];
+    for round in 0..ROUNDS {
+        let mut exprs = ExprArena::new();
+        let mut records: Vec<(ExportId, ExportNode, Payload)> = Vec::new();
+        let mut minted: Vec<ExportNode> = Vec::new();
+        let mut marks = Vec::new();
+        let mut open = None;
+        for _ in 0..60 {
+            match rng.below(8) {
+                0 if open.is_none() => {
+                    let mark = exprs.open_scope();
+                    marks.push(mark);
+                    open = Some((mark, exprs.export_len()));
+                }
+                1 | 2 => {
+                    let Some((mark, exports)) = open.take() else {
+                        continue;
+                    };
+                    assert_eq!(exprs.export_len(), exports, "round={round}");
+                    let used = if rng.below(3) == 0 {
+                        *marks.get(rng.below(marks.len())).ok_or("mark")?
+                    } else {
+                        mark
+                    };
+                    if exprs.close_scope(used).is_some() {
+                        closed = closed.saturating_add(1);
+                    } else {
+                        stale = stale.saturating_add(1);
+                    }
+                }
+                3 | 4 => minted.push(mint(&mut exprs, &mut rng)?),
+                _ => {
+                    let Some(&node) = minted.get(rng.below(minted.len().max(1))) else {
+                        continue;
+                    };
+                    let live = payload(&exprs, node);
+                    let pushed = exprs.push_export(node);
+                    if open.is_some() {
+                        assert_eq!(pushed, None, "round={round} accepted in a scope");
+                        scoped = scoped.saturating_add(1);
+                    } else if let Some(live) = live {
+                        records.push((pushed.ok_or("refused a live payload")?, node, live));
+                        kept = kept.saturating_add(1);
+                    } else {
+                        assert_eq!(pushed, None, "round={round} accepted a dangling id");
+                        dangling = dangling.saturating_add(1);
+                    }
+                }
+            }
+            for (_, node, expected) in &records {
+                assert_eq!(
+                    payload(&exprs, *node).as_ref(),
+                    Some(expected),
+                    "round={round}"
+                );
+            }
+        }
+        for (id, _, expected) in records {
+            assert_eq!(decoded(&mut exprs, id), Some(expected), "round={round}");
+        }
+    }
+    let seen = [scoped, dangling, stale, closed, kept];
+    assert!(seen.iter().all(|&count| count > 100), "{seen:?}");
     Ok(())
 }
