@@ -2563,8 +2563,13 @@
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "if (receipt.claims.length !== receipt.theoremCount)",
+          "find": "if (theoremClaimCount !== receipt.theoremCount)",
           "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "(c) => !isPublicExpectedAxiomClaim(c)",
+          "replace": "() => true"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
@@ -2650,6 +2655,36 @@
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "baseReceipts[0].moduleName !== headReceipts[0].moduleName",
           "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (C.canonicalJson(evAxioms) !== C.canonicalJson(repAxioms))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "ev.statementSignature !== `hash:${input.thm.statementHash}`",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (!sigAllowed.has(ax))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (hThm === undefined) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head statement report`,",
+          "replace": "if (false) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head statement report`,"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (hSig === undefined) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head theorem signatures`,",
+          "replace": "if (false) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head theorem signatures`,"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (headReport === undefined) {\n          violations.push({\n            code: \"unmatched-receipt\",\n            moduleName: head.moduleName,\n            message: `Missing StatementInspectReport for additive module ${head.moduleName}`,",
+          "replace": "if (false) {\n          violations.push({\n            code: \"unmatched-receipt\",\n            moduleName: head.moduleName,\n            message: `Missing StatementInspectReport for additive module ${head.moduleName}`,"
         }
       ]
     },
@@ -2764,7 +2799,10 @@
       ]
     },
     "packages/cli/test/contract-gates.mbt.test.ts": {
-      "covers": ["packages/cli/src/contract-gates.ts"],
+      "covers": [
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/cli-commands.ts"
+      ],
       "breaks": [
         {
           "file": "packages/cli/src/contract-gates.ts",
@@ -2790,6 +2828,16 @@
           "file": "packages/cli/src/contract-gates.ts",
           "find": "return { output, exitCode: verdict.accepted ? 0 : 2 };",
           "replace": "return { output, exitCode: 0 };"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (\n      cfg.show &&\n      (baseReceiptPath !== undefined ||\n        baseStatementsPath !== undefined ||\n        closureDigest !== undefined ||\n        patchDigest !== undefined)\n    )",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (O.isSome(cfg[optKey]) && !allowedOptions.has(optKey))",
+          "replace": "if (false)"
         }
       ]
     }

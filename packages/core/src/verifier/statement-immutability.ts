@@ -256,6 +256,21 @@ const KNOWN_KV_PREFIXES = [
   "prefilter=",
 ] as const;
 
+const isPublicExpectedAxiomClaim = (claim: C.SurfaceClaim): boolean => {
+  if (claim.status !== "assumed") return false;
+  const segments = Arr.map(Str.split(";")(claim.evidence), Str.trim);
+  if (segments[0] !== "expected axiom") return false;
+  for (let i = 1; i < segments.length; i += 1) {
+    const seg = segments[i] ?? "";
+    if (
+      seg === "" ||
+      !Arr.some(KNOWN_KV_PREFIXES, (p) => Str.startsWith(p)(seg))
+    )
+      return false;
+  }
+  return !isForbiddenKernelAxiom(claim.name);
+};
+
 const parseClaimEvidence = (
   claim: C.SurfaceClaim
 ): Result.Result<ParsedClaimEvidence, string> => {
@@ -283,13 +298,24 @@ const parseClaimEvidence = (
       nonVacuity: undefined,
     });
   }
-  if (raw === "expected axiom") {
+  const segments = Arr.map(Str.split(";")(raw), Str.trim);
+  const head = segments[0];
+  if (head === "expected axiom") {
     if (claim.status !== "assumed")
       return Result.fail(
         `Claim ${claim.name} uses expected axiom evidence with status ${claim.status}`
       );
     if (isForbiddenKernelAxiom(claim.name))
       return Result.fail(`Claim ${claim.name} declares forbidden axiom`);
+    for (let i = 1; i < segments.length; i += 1) {
+      const seg = segments[i] ?? "";
+      if (seg === "")
+        return Result.fail(`Claim ${claim.name} has empty evidence segment`);
+      if (Arr.some(KNOWN_KV_PREFIXES, (p) => Str.startsWith(p)(seg))) continue;
+      return Result.fail(
+        `Claim ${claim.name} has unrecognized evidence segment: ${seg}`
+      );
+    }
     return Result.succeed({
       axioms: [claim.name],
       statementSignature: `expected-axiom:${claim.name}`,
@@ -297,8 +323,6 @@ const parseClaimEvidence = (
       nonVacuity: undefined,
     });
   }
-  const segments = Arr.map(Str.split(";")(raw), Str.trim);
-  const head = segments[0];
   let expectAxioms = false;
   if (head === "lean4 kernel: axiom-free proof") {
     expectAxioms = false;
@@ -597,11 +621,15 @@ const normalizeReceipts = (
       continue;
     }
     seen.add(receipt.moduleName);
-    if (receipt.claims.length !== receipt.theoremCount) {
+    const theoremClaimCount = Arr.filter(
+      receipt.claims,
+      (c) => !isPublicExpectedAxiomClaim(c)
+    ).length;
+    if (theoremClaimCount !== receipt.theoremCount) {
       violations.push({
         code: "invalid-receipt",
         moduleName: receipt.moduleName,
-        message: `${side} receipt claim count ${String(receipt.claims.length)} != theoremCount ${String(receipt.theoremCount)}`,
+        message: `${side} receipt theorem claim count ${String(theoremClaimCount)} != theoremCount ${String(receipt.theoremCount)}`,
       });
     }
     if (
@@ -666,6 +694,220 @@ const specHashSetDigest = (
   return C.digestOf("spec-hash-set/1", [
     Arr.map(sorted, (r) => [r.moduleName, r.specHash]),
   ]);
+};
+
+const reconcileClaimWithReport = (input: {
+  readonly side: "base" | "head";
+  readonly moduleName: string;
+  readonly claim: C.SurfaceClaim;
+  readonly claimEv: Result.Result<ParsedClaimEvidence, string>;
+  readonly thm: InspectedTheoremStatement;
+  readonly violations: Array<StatementImmutabilityFinding>;
+}): void => {
+  if (Result.isFailure(input.claimEv)) return;
+  const ev = input.claimEv.success;
+  const evAxioms = sortUniqueStrings(ev.axioms);
+  const repAxioms = sortUniqueStrings(input.thm.axioms);
+  if (C.canonicalJson(evAxioms) !== C.canonicalJson(repAxioms)) {
+    input.violations.push({
+      code: "unmatched-receipt",
+      moduleName: input.moduleName,
+      theoremName: input.claim.name,
+      message: `${input.side} receipt axioms for ${input.claim.name} do not match statement report`,
+    });
+  }
+  if (
+    ev.statementSignature !== undefined &&
+    Str.startsWith("hash:")(ev.statementSignature) &&
+    ev.statementSignature !== `hash:${input.thm.statementHash}`
+  ) {
+    input.violations.push({
+      code: "unmatched-receipt",
+      moduleName: input.moduleName,
+      theoremName: input.claim.name,
+      message: `${input.side} receipt statement hash for ${input.claim.name} does not match statement report`,
+    });
+  }
+  if (
+    ev.closureDigest !== undefined &&
+    ev.closureDigest !== input.thm.transitiveClosureHash
+  ) {
+    input.violations.push({
+      code: "unmatched-receipt",
+      moduleName: input.moduleName,
+      theoremName: input.claim.name,
+      message: `${input.side} receipt closure digest for ${input.claim.name} does not match statement report`,
+    });
+  }
+};
+
+const reconcileClaimWithSignature = (input: {
+  readonly side: "base" | "head";
+  readonly moduleName: string;
+  readonly claim: C.SurfaceClaim;
+  readonly claimEv: Result.Result<ParsedClaimEvidence, string>;
+  readonly sig: C.TheoremSignature;
+  readonly violations: Array<StatementImmutabilityFinding>;
+}): void => {
+  for (const ax of input.sig.allowedAxioms) {
+    if (isForbiddenKernelAxiom(ax)) {
+      input.violations.push({
+        code: "forbidden-gap",
+        moduleName: input.moduleName,
+        theoremName: input.claim.name,
+        message: `${input.side} signature for ${input.claim.name} references forbidden axiom ${ax}`,
+      });
+    }
+  }
+  if (Result.isFailure(input.claimEv)) return;
+  const ev = input.claimEv.success;
+  const sigAllowed = new Set<string>(input.sig.allowedAxioms);
+  for (const ax of ev.axioms) {
+    if (!sigAllowed.has(ax)) {
+      input.violations.push({
+        code: "unmatched-receipt",
+        moduleName: input.moduleName,
+        theoremName: input.claim.name,
+        message: `${input.side} receipt axiom ${ax} for ${input.claim.name} is not permitted by theorem signature`,
+      });
+    }
+  }
+  if (
+    ev.statementSignature !== undefined &&
+    Str.startsWith("hash:")(ev.statementSignature) &&
+    ev.statementSignature !== `hash:${input.sig.statementHash}`
+  ) {
+    input.violations.push({
+      code: "unmatched-receipt",
+      moduleName: input.moduleName,
+      theoremName: input.claim.name,
+      message: `${input.side} receipt statement hash for ${input.claim.name} does not match theorem signature`,
+    });
+  }
+  if (
+    ev.statementSignature !== undefined &&
+    Str.startsWith("text:")(ev.statementSignature) &&
+    ev.statementSignature !== `text:${C.sha256Digest(input.sig.statement)}`
+  ) {
+    input.violations.push({
+      code: "unmatched-receipt",
+      moduleName: input.moduleName,
+      theoremName: input.claim.name,
+      message: `${input.side} receipt statement text for ${input.claim.name} does not match theorem signature`,
+    });
+  }
+};
+
+const reconcileAddedClaim = (input: {
+  readonly moduleName: string;
+  readonly headClaim: C.SurfaceClaim;
+  readonly headEv: Result.Result<ParsedClaimEvidence, string>;
+  readonly baseReportThms: ReadonlyMap<string, InspectedTheoremStatement>;
+  readonly headReport: StatementInspectReport | undefined;
+  readonly headReportThms: ReadonlyMap<string, InspectedTheoremStatement>;
+  readonly baseStmt: NormalizedStatements;
+  readonly headStmt: NormalizedStatements;
+  readonly allowedStd: ReadonlySet<string>;
+  readonly violations: Array<StatementImmutabilityFinding>;
+}): void => {
+  const name = input.headClaim.name;
+  if (input.headReport !== undefined) {
+    if (input.baseReportThms.has(name)) {
+      input.violations.push({
+        code: "unmatched-receipt",
+        moduleName: input.moduleName,
+        theoremName: name,
+        message: `Added theorem ${name} unexpectedly present in base statement report`,
+      });
+    }
+    const hThm = input.headReportThms.get(name);
+    if (hThm === undefined) {
+      input.violations.push({
+        code: "unmatched-receipt",
+        moduleName: input.moduleName,
+        theoremName: name,
+        message: `Added theorem ${name} missing from head statement report`,
+      });
+    } else {
+      for (const ax of hThm.axioms) {
+        if (isForbiddenKernelAxiom(ax)) {
+          input.violations.push({
+            code: "forbidden-gap",
+            moduleName: input.moduleName,
+            theoremName: name,
+            message: `Added theorem ${name} statement report uses forbidden axiom ${ax}`,
+          });
+        }
+      }
+      for (const ax of nonStandardAxiomsOf(hThm.axioms, input.allowedStd)) {
+        input.violations.push({
+          code: "axiom-added",
+          moduleName: input.moduleName,
+          theoremName: name,
+          message: `Added theorem ${name} statement report introduces non-standard axiom: ${ax}`,
+        });
+      }
+      const hFp = statementClosureDefinitionFingerprint(input.headReport, hThm);
+      if (Result.isFailure(hFp)) {
+        input.violations.push({
+          code: "closure-altered",
+          moduleName: input.moduleName,
+          theoremName: name,
+          message: hFp.failure,
+        });
+      }
+      reconcileClaimWithReport({
+        side: "head",
+        moduleName: input.moduleName,
+        claim: input.headClaim,
+        claimEv: input.headEv,
+        thm: hThm,
+        violations: input.violations,
+      });
+    }
+  }
+  if (
+    input.baseStmt.kind === "signatures" &&
+    input.headStmt.kind === "signatures"
+  ) {
+    if (input.baseStmt.byName.has(name)) {
+      input.violations.push({
+        code: "unmatched-receipt",
+        moduleName: input.moduleName,
+        theoremName: name,
+        message: `Added theorem ${name} unexpectedly present in base theorem signatures`,
+      });
+    }
+    const hSig = input.headStmt.byName.get(name);
+    if (hSig === undefined) {
+      input.violations.push({
+        code: "unmatched-receipt",
+        moduleName: input.moduleName,
+        theoremName: name,
+        message: `Added theorem ${name} missing from head theorem signatures`,
+      });
+    } else {
+      for (const ax of nonStandardAxiomsOf(
+        hSig.allowedAxioms,
+        input.allowedStd
+      )) {
+        input.violations.push({
+          code: "axiom-added",
+          moduleName: input.moduleName,
+          theoremName: name,
+          message: `Added theorem ${name} signature introduces non-standard axiom: ${ax}`,
+        });
+      }
+      reconcileClaimWithSignature({
+        side: "head",
+        moduleName: input.moduleName,
+        claim: input.headClaim,
+        claimEv: input.headEv,
+        sig: hSig,
+        violations: input.violations,
+      });
+    }
+  }
 };
 
 export const compareStatementImmutability = (
@@ -1094,94 +1336,142 @@ export const compareStatementImmutability = (
         if (baseReport !== undefined && headReport !== undefined) {
           const bThm = baseReportThms.get(name);
           const hThm = headReportThms.get(name);
-          if (bThm !== undefined || hThm !== undefined) {
-            if (bThm === undefined || hThm === undefined) {
+          const isAxiomPair =
+            isPublicExpectedAxiomClaim(baseClaim) &&
+            isPublicExpectedAxiomClaim(headClaim);
+          if (isAxiomPair) {
+            if (bThm !== undefined || hThm !== undefined) {
               violations.push({
-                code:
-                  bThm === undefined ? "unmatched-receipt" : "theorem-deleted",
+                code: "unmatched-receipt",
                 moduleName: base.moduleName,
                 theoremName: name,
-                message: `Theorem ${name} missing from ${bThm === undefined ? "base" : "head"} statement report`,
+                message: `Expected axiom claim ${name} unexpectedly appears in statement report`,
               });
-            } else {
-              for (const ax of hThm.axioms) {
-                if (isForbiddenKernelAxiom(ax)) {
-                  violations.push({
-                    code: "forbidden-gap",
-                    moduleName: base.moduleName,
-                    theoremName: name,
-                    message: `Head theorem ${name} uses forbidden axiom ${ax}`,
-                  });
-                }
-              }
-              const sameStmt =
-                bThm.statementHash === hThm.statementHash &&
-                bThm.rawType === hThm.rawType &&
-                bThm.elaboratedType === hThm.elaboratedType &&
-                C.canonicalJson([...bThm.levelParams]) ===
-                  C.canonicalJson([...hThm.levelParams]);
-              if (!sameStmt) {
+            }
+          } else if (bThm === undefined || hThm === undefined) {
+            violations.push({
+              code:
+                bThm === undefined ? "unmatched-receipt" : "theorem-deleted",
+              moduleName: base.moduleName,
+              theoremName: name,
+              message: `Theorem ${name} missing from ${bThm === undefined ? "base" : "head"} statement report`,
+            });
+          } else {
+            for (const ax of bThm.axioms) {
+              if (isForbiddenKernelAxiom(ax)) {
                 violations.push({
-                  code: "statement-altered",
+                  code: "forbidden-gap",
                   moduleName: base.moduleName,
                   theoremName: name,
-                  message: `Elaborated statement altered for theorem ${name}`,
+                  message: `Base theorem ${name} uses forbidden axiom ${ax}`,
+                });
+              }
+            }
+            for (const ax of hThm.axioms) {
+              if (isForbiddenKernelAxiom(ax)) {
+                violations.push({
+                  code: "forbidden-gap",
+                  moduleName: base.moduleName,
+                  theoremName: name,
+                  message: `Head theorem ${name} uses forbidden axiom ${ax}`,
+                });
+              }
+            }
+            reconcileClaimWithReport({
+              side: "base",
+              moduleName: base.moduleName,
+              claim: baseClaim,
+              claimEv: baseEv,
+              thm: bThm,
+              violations,
+            });
+            reconcileClaimWithReport({
+              side: "head",
+              moduleName: head.moduleName,
+              claim: headClaim,
+              claimEv: headEv,
+              thm: hThm,
+              violations,
+            });
+            const sameStmt =
+              bThm.statementHash === hThm.statementHash &&
+              bThm.rawType === hThm.rawType &&
+              bThm.elaboratedType === hThm.elaboratedType &&
+              C.canonicalJson([...bThm.levelParams]) ===
+                C.canonicalJson([...hThm.levelParams]);
+            if (!sameStmt) {
+              violations.push({
+                code: "statement-altered",
+                moduleName: base.moduleName,
+                theoremName: name,
+                message: `Elaborated statement altered for theorem ${name}`,
+              });
+            } else {
+              const bFp = statementClosureDefinitionFingerprint(
+                baseReport,
+                bThm
+              );
+              const hFp = statementClosureDefinitionFingerprint(
+                headReport,
+                hThm
+              );
+              if (Result.isFailure(bFp)) {
+                violations.push({
+                  code: "closure-altered",
+                  moduleName: base.moduleName,
+                  theoremName: name,
+                  message: bFp.failure,
+                });
+              } else if (Result.isFailure(hFp)) {
+                violations.push({
+                  code: "closure-altered",
+                  moduleName: base.moduleName,
+                  theoremName: name,
+                  message: hFp.failure,
+                });
+              } else if (bFp.success !== hFp.success) {
+                violations.push({
+                  code: "closure-altered",
+                  moduleName: base.moduleName,
+                  theoremName: name,
+                  message: `Referenced statement closure definition altered for theorem ${name}`,
                 });
               } else {
-                const bFp = statementClosureDefinitionFingerprint(
-                  baseReport,
-                  bThm
-                );
-                const hFp = statementClosureDefinitionFingerprint(
-                  headReport,
-                  hThm
-                );
-                if (Result.isFailure(bFp)) {
-                  violations.push({
-                    code: "closure-altered",
-                    moduleName: base.moduleName,
-                    theoremName: name,
-                    message: bFp.failure,
-                  });
-                } else if (Result.isFailure(hFp)) {
-                  violations.push({
-                    code: "closure-altered",
-                    moduleName: base.moduleName,
-                    theoremName: name,
-                    message: hFp.failure,
-                  });
-                } else if (bFp.success !== hFp.success) {
-                  violations.push({
-                    code: "closure-altered",
-                    moduleName: base.moduleName,
-                    theoremName: name,
-                    message: `Referenced statement closure definition altered for theorem ${name}`,
-                  });
-                } else {
-                  statementVerified = true;
-                }
+                statementVerified = true;
               }
-              const bNonStd = nonStandardAxiomsOf(bThm.axioms, allowedStd);
-              const hNonStd = nonStandardAxiomsOf(hThm.axioms, allowedStd);
-              for (const ax of hNonStd) {
-                if (!bNonStd.has(ax)) {
-                  violations.push({
-                    code: "axiom-added",
-                    moduleName: base.moduleName,
-                    theoremName: name,
-                    message: `Statement report theorem ${name} introduced non-standard axiom: ${ax}`,
-                  });
-                }
-              }
-              if (isStrictSubset(hNonStd, bNonStd)) strengthened = true;
             }
+            const bNonStd = nonStandardAxiomsOf(bThm.axioms, allowedStd);
+            const hNonStd = nonStandardAxiomsOf(hThm.axioms, allowedStd);
+            for (const ax of hNonStd) {
+              if (!bNonStd.has(ax)) {
+                violations.push({
+                  code: "axiom-added",
+                  moduleName: base.moduleName,
+                  theoremName: name,
+                  message: `Statement report theorem ${name} introduced non-standard axiom: ${ax}`,
+                });
+              }
+            }
+            if (isStrictSubset(hNonStd, bNonStd)) strengthened = true;
           }
         }
 
         if (baseStmt.kind === "signatures" && headStmt.kind === "signatures") {
           const bSig = baseStmt.byName.get(name);
           const hSig = headStmt.byName.get(name);
-          if (bSig === undefined || hSig === undefined) {
+          const isAxiomPair =
+            isPublicExpectedAxiomClaim(baseClaim) &&
+            isPublicExpectedAxiomClaim(headClaim);
+          if (isAxiomPair) {
+            if (bSig !== undefined || hSig !== undefined) {
+              violations.push({
+                code: "unmatched-receipt",
+                moduleName: base.moduleName,
+                theoremName: name,
+                message: `Expected axiom claim ${name} unexpectedly appears in theorem signatures`,
+              });
+            }
+          } else if (bSig === undefined || hSig === undefined) {
             violations.push({
               code:
                 bSig === undefined ? "unmatched-receipt" : "theorem-deleted",
@@ -1203,16 +1493,22 @@ export const compareStatementImmutability = (
             } else {
               statementVerified = true;
             }
-            for (const ax of hSig.allowedAxioms) {
-              if (isForbiddenKernelAxiom(ax)) {
-                violations.push({
-                  code: "forbidden-gap",
-                  moduleName: base.moduleName,
-                  theoremName: name,
-                  message: `Head signature for ${name} references forbidden axiom ${ax}`,
-                });
-              }
-            }
+            reconcileClaimWithSignature({
+              side: "base",
+              moduleName: base.moduleName,
+              claim: baseClaim,
+              claimEv: baseEv,
+              sig: bSig,
+              violations,
+            });
+            reconcileClaimWithSignature({
+              side: "head",
+              moduleName: head.moduleName,
+              claim: headClaim,
+              claimEv: headEv,
+              sig: hSig,
+              violations,
+            });
             const bNonStd = nonStandardAxiomsOf(bSig.allowedAxioms, allowedStd);
             const hNonStd = nonStandardAxiomsOf(hSig.allowedAxioms, allowedStd);
             for (const ax of hNonStd) {
@@ -1275,7 +1571,44 @@ export const compareStatementImmutability = (
             });
           }
         }
+        reconcileAddedClaim({
+          moduleName: head.moduleName,
+          headClaim,
+          headEv,
+          baseReportThms,
+          headReport,
+          headReportThms,
+          baseStmt,
+          headStmt,
+          allowedStd,
+          violations,
+        });
         addedTheorems.push(qualName);
+      }
+
+      if (baseReport !== undefined) {
+        for (const thm of baseReport.theorems) {
+          if (!baseClaims.has(thm.name)) {
+            violations.push({
+              code: "unmatched-receipt",
+              moduleName: base.moduleName,
+              theoremName: thm.name,
+              message: `Base statement report theorem ${thm.name} missing from base receipt`,
+            });
+          }
+        }
+      }
+      if (headReport !== undefined) {
+        for (const thm of headReport.theorems) {
+          if (!headClaims.has(thm.name)) {
+            violations.push({
+              code: "unmatched-receipt",
+              moduleName: head.moduleName,
+              theoremName: thm.name,
+              message: `Head statement report theorem ${thm.name} missing from head receipt`,
+            });
+          }
+        }
       }
     }
 
@@ -1300,6 +1633,44 @@ export const compareStatementImmutability = (
           });
         }
       }
+      let headReport: StatementInspectReport | undefined;
+      if (baseStmt.kind === "reports" && headStmt.kind === "reports") {
+        if (baseStmt.byModule.has(head.moduleName)) {
+          violations.push({
+            code: "unmatched-receipt",
+            moduleName: head.moduleName,
+            message: `Additive module ${head.moduleName} unexpectedly present in base statement reports`,
+          });
+        }
+        headReport = headStmt.byModule.get(head.moduleName);
+        if (headReport === undefined) {
+          violations.push({
+            code: "unmatched-receipt",
+            moduleName: head.moduleName,
+            message: `Missing StatementInspectReport for additive module ${head.moduleName}`,
+          });
+        } else {
+          if (headReport.specHash !== head.specHash) {
+            violations.push({
+              code: "unmatched-receipt",
+              moduleName: head.moduleName,
+              message: `Head statement report specHash ${headReport.specHash} != receipt ${head.specHash}`,
+            });
+          }
+          if (headReport.toolchain !== head.toolchain) {
+            violations.push({
+              code: "unmatched-receipt",
+              moduleName: head.moduleName,
+              message: `Statement report toolchain does not match receipt for ${head.moduleName}`,
+            });
+          }
+        }
+      }
+      const headReportThms = new Map(
+        Arr.map(headReport?.theorems ?? [], (t) => [t.name, t] as const)
+      );
+      const emptyBaseReportThms = new Map<string, InspectedTheoremStatement>();
+      const headClaimNames = new Set(Arr.map(head.claims, (c) => c.name));
       for (const headClaim of head.claims) {
         const qualName = `${head.moduleName}::${headClaim.name}`;
         if (headClaim.status !== "proven") {
@@ -1331,7 +1702,80 @@ export const compareStatementImmutability = (
             });
           }
         }
+        reconcileAddedClaim({
+          moduleName: head.moduleName,
+          headClaim,
+          headEv,
+          baseReportThms: emptyBaseReportThms,
+          headReport,
+          headReportThms,
+          baseStmt,
+          headStmt,
+          allowedStd,
+          violations,
+        });
         addedTheorems.push(qualName);
+      }
+      if (headReport !== undefined) {
+        for (const thm of headReport.theorems) {
+          if (!headClaimNames.has(thm.name)) {
+            violations.push({
+              code: "unmatched-receipt",
+              moduleName: head.moduleName,
+              theoremName: thm.name,
+              message: `Additive module statement report theorem ${thm.name} missing from head receipt`,
+            });
+          }
+        }
+      }
+    }
+
+    if (baseStmt.kind === "reports" && headStmt.kind === "reports") {
+      for (const rep of baseStmt.list) {
+        if (!baseByMod.has(rep.moduleName)) {
+          violations.push({
+            code: "unmatched-receipt",
+            moduleName: rep.moduleName,
+            message: `Base statement report for ${rep.moduleName} has no matching base receipt`,
+          });
+        }
+      }
+      for (const rep of headStmt.list) {
+        if (!headByMod.has(rep.moduleName)) {
+          violations.push({
+            code: "unmatched-receipt",
+            moduleName: rep.moduleName,
+            message: `Head statement report for ${rep.moduleName} has no matching head receipt`,
+          });
+        }
+      }
+    }
+    if (baseStmt.kind === "signatures" && headStmt.kind === "signatures") {
+      const allBaseNames = new Set(
+        Arr.flatMap(baseReceipts, (r) => Arr.map(r.claims, (c) => c.name))
+      );
+      const allHeadNames = new Set(
+        Arr.flatMap(headReceipts, (r) => Arr.map(r.claims, (c) => c.name))
+      );
+      for (const sig of baseStmt.list) {
+        if (!allBaseNames.has(sig.name)) {
+          violations.push({
+            code: "unmatched-receipt",
+            moduleName: "<statements>",
+            theoremName: sig.name,
+            message: `Base theorem signature ${sig.name} missing from base receipts`,
+          });
+        }
+      }
+      for (const sig of headStmt.list) {
+        if (!allHeadNames.has(sig.name)) {
+          violations.push({
+            code: "unmatched-receipt",
+            moduleName: "<statements>",
+            theoremName: sig.name,
+            message: `Head theorem signature ${sig.name} missing from head receipts`,
+          });
+        }
       }
     }
   }

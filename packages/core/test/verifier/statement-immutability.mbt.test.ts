@@ -109,10 +109,13 @@ const makeStatementReport = (input: {
 
 const SCENARIOS = [
   "identical",
+  "unchangedWithPublicExpectedAxiom",
+  "unchangedWithPublicExpectedAxiomAndStatements",
   "proofRefactorWithStatements",
   "proofRefactorWithEvidenceHash",
   "proofRefactorWithSignatures",
   "additiveVerifiedTheorem",
+  "additiveVerifiedTheoremWithStatements",
   "additiveVerifiedModule",
   "fewerNonStandardAxioms",
   "backendUpgrade",
@@ -145,6 +148,7 @@ const SCENARIOS = [
   "headDiagnosticMode",
   "headOverTcbBudget",
   "headTheoremCountMismatch",
+  "tamperedTheoremCountWithExpectedAxiom",
   "missingBaseReceipt",
   "missingHeadModule",
   "unmatchedModuleName",
@@ -161,6 +165,15 @@ const SCENARIOS = [
   "pinnedBaseReceiptMismatch",
   "pinnedHeadReceiptMismatch",
   "pinnedToolchainMismatch",
+  "addedClaimMissingFromReport",
+  "addedClaimAxiomMismatchReport",
+  "addedClaimStmtHashMismatchReport",
+  "addedClaimNonStandardAxiomInReport",
+  "addedClaimMissingFromSignatures",
+  "addedClaimInconsistentSignature",
+  "preservedClaimAxiomMismatchReport",
+  "preservedClaimAxiomMismatchSignature",
+  "additiveModuleMissingReport",
 ] as const;
 
 type Scenario = (typeof SCENARIOS)[number];
@@ -194,6 +207,7 @@ const EXPECTED_FAILURE_CODE: Readonly<
   headDiagnosticMode: "invalid-receipt",
   headOverTcbBudget: "invalid-receipt",
   headTheoremCountMismatch: "invalid-receipt",
+  tamperedTheoremCountWithExpectedAxiom: "invalid-receipt",
   missingBaseReceipt: "missing-receipt",
   missingHeadModule: "missing-receipt",
   unmatchedModuleName: "unmatched-receipt",
@@ -210,6 +224,15 @@ const EXPECTED_FAILURE_CODE: Readonly<
   pinnedBaseReceiptMismatch: "unverified-digest-pin",
   pinnedHeadReceiptMismatch: "unverified-digest-pin",
   pinnedToolchainMismatch: "unmatched-receipt",
+  addedClaimMissingFromReport: "unmatched-receipt",
+  addedClaimAxiomMismatchReport: "unmatched-receipt",
+  addedClaimStmtHashMismatchReport: "unmatched-receipt",
+  addedClaimNonStandardAxiomInReport: "axiom-added",
+  addedClaimMissingFromSignatures: "unmatched-receipt",
+  addedClaimInconsistentSignature: "unmatched-receipt",
+  preservedClaimAxiomMismatchReport: "unmatched-receipt",
+  preservedClaimAxiomMismatchSignature: "unmatched-receipt",
+  additiveModuleMissingReport: "unmatched-receipt",
 };
 
 const runScenario = (
@@ -263,6 +286,73 @@ const runScenario = (
         baseReceipt,
         headReceipt: baseReceipt,
       });
+    case "unchangedWithPublicExpectedAxiom": {
+      const withExpectedAxiom: C.VerificationReceipt = {
+        ...baseReceipt,
+        theoremCount: 2,
+        claims: [
+          ...baseReceipt.claims,
+          {
+            name: "CustomExpectedAxiom",
+            status: "assumed",
+            evidence: "expected axiom",
+          },
+        ],
+      };
+      return V.compareStatementImmutability({
+        baseReceipt: withExpectedAxiom,
+        headReceipt: withExpectedAxiom,
+      });
+    }
+    case "unchangedWithPublicExpectedAxiomAndStatements": {
+      const thms = [
+        {
+          name: "thm_a",
+          rawType: "F(C(Nat,[]),C(Eq,[]))",
+          elaboratedType: "forall n : Nat, n = n",
+          axioms: ["propext"],
+        },
+        {
+          name: "thm_b",
+          rawType: "C(True,[])",
+          elaboratedType: "True",
+          axioms: [],
+        },
+      ];
+      const rep = makeStatementReport({
+        moduleName: mod,
+        specHash: baseSpec,
+        toolchain,
+        theorems: thms,
+      });
+      const withExpectedAxiom: C.VerificationReceipt = {
+        ...baseReceipt,
+        theoremCount: 2,
+        claims: [
+          {
+            name: "thm_a",
+            status: "proven",
+            evidence: makeEvidence({ axioms: ["propext"] }),
+          },
+          {
+            name: "thm_b",
+            status: "proven",
+            evidence: makeEvidence({ axioms: [] }),
+          },
+          {
+            name: "CustomExpectedAxiom",
+            status: "assumed",
+            evidence: "expected axiom",
+          },
+        ],
+      };
+      return V.compareStatementImmutability({
+        baseReceipt: withExpectedAxiom,
+        headReceipt: withExpectedAxiom,
+        baseStatements: rep,
+        headStatements: rep,
+      });
+    }
     case "proofRefactorWithStatements": {
       const headReceipt: C.VerificationReceipt = {
         ...baseReceipt,
@@ -295,12 +385,26 @@ const runScenario = (
           },
         ],
       };
-      const thms = [
+      const baseThms = [
         {
           name: "thm_a",
           rawType: "F(C(Nat,[]),C(Eq,[]))",
           elaboratedType: "forall n : Nat, n = n",
           axioms: ["propext"],
+        },
+        {
+          name: "thm_b",
+          rawType: "C(True,[])",
+          elaboratedType: "True",
+          axioms: [],
+        },
+      ];
+      const headThms = [
+        {
+          name: "thm_a",
+          rawType: "F(C(Nat,[]),C(Eq,[]))",
+          elaboratedType: "forall n : Nat, n = n",
+          axioms: ["propext", "Quot.sound"],
         },
         {
           name: "thm_b",
@@ -316,13 +420,13 @@ const runScenario = (
           moduleName: mod,
           specHash: baseSpec,
           toolchain,
-          theorems: thms,
+          theorems: baseThms,
         }),
         headStatements: makeStatementReport({
           moduleName: mod,
           specHash: headSpec,
           toolchain,
-          theorems: thms,
+          theorems: headThms,
         }),
       });
     }
@@ -346,21 +450,27 @@ const runScenario = (
           allowedAxioms: [],
         },
       ];
+      const noStmtClaims: ReadonlyArray<C.SurfaceClaim> = [
+        {
+          name: "thm_a",
+          status: "proven",
+          evidence: makeEvidence({ axioms: ["propext"] }),
+        },
+        {
+          name: "thm_b",
+          status: "proven",
+          evidence: makeEvidence({ axioms: [] }),
+        },
+      ];
       return V.compareStatementImmutability({
         baseReceipt: {
           ...baseReceipt,
-          claims: Arr.map(baseReceipt.claims, (c) => ({
-            ...c,
-            evidence: makeEvidence({ axioms: ["propext"] }),
-          })),
+          claims: noStmtClaims,
         },
         headReceipt: {
           ...baseReceipt,
           specHash: headSpec,
-          claims: Arr.map(baseReceipt.claims, (c) => ({
-            ...c,
-            evidence: makeEvidence({ axioms: ["propext"] }),
-          })),
+          claims: noStmtClaims,
         },
         baseStatements: sigs,
         headStatements: sigs,
@@ -386,6 +496,81 @@ const runScenario = (
           ],
         },
       });
+    case "additiveVerifiedTheoremWithStatements": {
+      const baseThms = [
+        {
+          name: "thm_a",
+          rawType: "F(C(Nat,[]),C(Eq,[]))",
+          elaboratedType: "forall n : Nat, n = n",
+          axioms: ["propext"],
+        },
+        {
+          name: "thm_b",
+          rawType: "C(True,[])",
+          elaboratedType: "True",
+          axioms: [],
+        },
+      ];
+      const addedThm = {
+        name: "thm_c",
+        rawType: "C(True,[])",
+        elaboratedType: "True",
+        axioms: ["propext"],
+      };
+      const baseRep = makeStatementReport({
+        moduleName: mod,
+        specHash: baseSpec,
+        toolchain,
+        theorems: baseThms,
+      });
+      const headRep = makeStatementReport({
+        moduleName: mod,
+        specHash: headSpec,
+        toolchain,
+        theorems: [...baseThms, addedThm],
+      });
+      const addedStmtHash = V.computeStatementHash({
+        name: addedThm.name,
+        levelParams: [],
+        rawType: addedThm.rawType,
+      });
+      const baseNoStmt: C.VerificationReceipt = {
+        ...baseReceipt,
+        claims: [
+          {
+            name: "thm_a",
+            status: "proven",
+            evidence: makeEvidence({ axioms: ["propext"] }),
+          },
+          {
+            name: "thm_b",
+            status: "proven",
+            evidence: makeEvidence({ axioms: [] }),
+          },
+        ],
+      };
+      return V.compareStatementImmutability({
+        baseReceipt: baseNoStmt,
+        headReceipt: {
+          ...baseNoStmt,
+          specHash: headSpec,
+          theoremCount: 3,
+          claims: [
+            ...baseNoStmt.claims,
+            {
+              name: "thm_c",
+              status: "proven",
+              evidence: makeEvidence({
+                axioms: ["propext"],
+                stmtHash: addedStmtHash,
+              }),
+            },
+          ],
+        },
+        baseStatements: baseRep,
+        headStatements: headRep,
+      });
+    }
     case "additiveVerifiedModule":
       return V.compareStatementImmutability({
         baseReceipt: [baseReceipt],
@@ -1061,6 +1246,513 @@ const runScenario = (
         headReceipt: baseReceipt,
         pinned: { toolchain: "leanprover/lean4:v4.99.0" },
       });
+    case "tamperedTheoremCountWithExpectedAxiom": {
+      const tampered: C.VerificationReceipt = {
+        ...baseReceipt,
+        theoremCount: 3,
+        claims: [
+          ...baseReceipt.claims,
+          {
+            name: "CustomExpectedAxiom",
+            status: "assumed",
+            evidence: "expected axiom",
+          },
+        ],
+      };
+      return V.compareStatementImmutability({
+        baseReceipt: tampered,
+        headReceipt: tampered,
+      });
+    }
+    case "addedClaimMissingFromReport": {
+      const thms = [
+        {
+          name: "thm_a",
+          rawType: "F(C(Nat,[]),C(Eq,[]))",
+          elaboratedType: "forall n : Nat, n = n",
+          axioms: ["propext"],
+        },
+        {
+          name: "thm_b",
+          rawType: "C(True,[])",
+          elaboratedType: "True",
+          axioms: [],
+        },
+      ];
+      const baseNoStmt: C.VerificationReceipt = {
+        ...baseReceipt,
+        claims: [
+          {
+            name: "thm_a",
+            status: "proven",
+            evidence: makeEvidence({ axioms: ["propext"] }),
+          },
+          {
+            name: "thm_b",
+            status: "proven",
+            evidence: makeEvidence({ axioms: [] }),
+          },
+        ],
+      };
+      return V.compareStatementImmutability({
+        baseReceipt: baseNoStmt,
+        headReceipt: {
+          ...baseNoStmt,
+          specHash: headSpec,
+          theoremCount: 3,
+          claims: [
+            ...baseNoStmt.claims,
+            {
+              name: "thm_c",
+              status: "proven",
+              evidence: makeEvidence({ axioms: [] }),
+            },
+          ],
+        },
+        baseStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: baseSpec,
+          toolchain,
+          theorems: thms,
+        }),
+        headStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: headSpec,
+          toolchain,
+          theorems: thms,
+        }),
+      });
+    }
+    case "addedClaimAxiomMismatchReport": {
+      const baseThms = [
+        {
+          name: "thm_a",
+          rawType: "F(C(Nat,[]),C(Eq,[]))",
+          elaboratedType: "forall n : Nat, n = n",
+          axioms: ["propext"],
+        },
+        {
+          name: "thm_b",
+          rawType: "C(True,[])",
+          elaboratedType: "True",
+          axioms: [],
+        },
+      ];
+      const baseNoStmt: C.VerificationReceipt = {
+        ...baseReceipt,
+        claims: [
+          {
+            name: "thm_a",
+            status: "proven",
+            evidence: makeEvidence({ axioms: ["propext"] }),
+          },
+          {
+            name: "thm_b",
+            status: "proven",
+            evidence: makeEvidence({ axioms: [] }),
+          },
+        ],
+      };
+      return V.compareStatementImmutability({
+        baseReceipt: baseNoStmt,
+        headReceipt: {
+          ...baseNoStmt,
+          specHash: headSpec,
+          theoremCount: 3,
+          claims: [
+            ...baseNoStmt.claims,
+            {
+              name: "thm_c",
+              status: "proven",
+              evidence: makeEvidence({ axioms: [] }),
+            },
+          ],
+        },
+        baseStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: baseSpec,
+          toolchain,
+          theorems: baseThms,
+        }),
+        headStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: headSpec,
+          toolchain,
+          theorems: [
+            ...baseThms,
+            {
+              name: "thm_c",
+              rawType: "C(True,[])",
+              elaboratedType: "True",
+              axioms: ["propext"],
+            },
+          ],
+        }),
+      });
+    }
+    case "addedClaimStmtHashMismatchReport": {
+      const baseThms = [
+        {
+          name: "thm_a",
+          rawType: "F(C(Nat,[]),C(Eq,[]))",
+          elaboratedType: "forall n : Nat, n = n",
+          axioms: ["propext"],
+        },
+        {
+          name: "thm_b",
+          rawType: "C(True,[])",
+          elaboratedType: "True",
+          axioms: [],
+        },
+      ];
+      const baseNoStmt: C.VerificationReceipt = {
+        ...baseReceipt,
+        claims: [
+          {
+            name: "thm_a",
+            status: "proven",
+            evidence: makeEvidence({ axioms: ["propext"] }),
+          },
+          {
+            name: "thm_b",
+            status: "proven",
+            evidence: makeEvidence({ axioms: [] }),
+          },
+        ],
+      };
+      return V.compareStatementImmutability({
+        baseReceipt: baseNoStmt,
+        headReceipt: {
+          ...baseNoStmt,
+          specHash: headSpec,
+          theoremCount: 3,
+          claims: [
+            ...baseNoStmt.claims,
+            {
+              name: "thm_c",
+              status: "proven",
+              evidence: makeEvidence({
+                axioms: [],
+                stmtHash: C.sha256Digest("mismatched-added-stmt"),
+              }),
+            },
+          ],
+        },
+        baseStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: baseSpec,
+          toolchain,
+          theorems: baseThms,
+        }),
+        headStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: headSpec,
+          toolchain,
+          theorems: [
+            ...baseThms,
+            {
+              name: "thm_c",
+              rawType: "C(True,[])",
+              elaboratedType: "True",
+              axioms: [],
+            },
+          ],
+        }),
+      });
+    }
+    case "addedClaimNonStandardAxiomInReport": {
+      const baseThms = [
+        {
+          name: "thm_a",
+          rawType: "F(C(Nat,[]),C(Eq,[]))",
+          elaboratedType: "forall n : Nat, n = n",
+          axioms: ["propext"],
+        },
+        {
+          name: "thm_b",
+          rawType: "C(True,[])",
+          elaboratedType: "True",
+          axioms: [],
+        },
+      ];
+      const baseNoStmt: C.VerificationReceipt = {
+        ...baseReceipt,
+        claims: [
+          {
+            name: "thm_a",
+            status: "proven",
+            evidence: makeEvidence({ axioms: ["propext"] }),
+          },
+          {
+            name: "thm_b",
+            status: "proven",
+            evidence: makeEvidence({ axioms: [] }),
+          },
+        ],
+      };
+      return V.compareStatementImmutability({
+        baseReceipt: baseNoStmt,
+        headReceipt: {
+          ...baseNoStmt,
+          specHash: headSpec,
+          theoremCount: 3,
+          claims: [
+            ...baseNoStmt.claims,
+            {
+              name: "thm_c",
+              status: "proven",
+              evidence: makeEvidence({ axioms: ["propext"] }),
+            },
+          ],
+        },
+        baseStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: baseSpec,
+          toolchain,
+          theorems: baseThms,
+        }),
+        headStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: headSpec,
+          toolchain,
+          theorems: [
+            ...baseThms,
+            {
+              name: "thm_c",
+              rawType: "C(True,[])",
+              elaboratedType: "True",
+              axioms: ["propext", "HiddenCustomAxiom"],
+            },
+          ],
+        }),
+      });
+    }
+    case "addedClaimMissingFromSignatures": {
+      const sigs: ReadonlyArray<C.TheoremSignature> = [
+        {
+          name: "thm_a",
+          statementHash: stmt0,
+          statement: "forall n : Nat, n = n",
+          allowedAxioms: ["propext"],
+        },
+        {
+          name: "thm_b",
+          statementHash: stmt1,
+          statement: "True",
+          allowedAxioms: [],
+        },
+      ];
+      return V.compareStatementImmutability({
+        baseReceipt,
+        headReceipt: {
+          ...baseReceipt,
+          specHash: headSpec,
+          theoremCount: 3,
+          claims: [
+            ...baseReceipt.claims,
+            {
+              name: "thm_c",
+              status: "proven",
+              evidence: makeEvidence({
+                axioms: [],
+                stmtHash: C.sha256Digest("stmt-c"),
+              }),
+            },
+          ],
+        },
+        baseStatements: sigs,
+        headStatements: sigs,
+      });
+    }
+    case "addedClaimInconsistentSignature": {
+      const baseSigs: ReadonlyArray<C.TheoremSignature> = [
+        {
+          name: "thm_a",
+          statementHash: stmt0,
+          statement: "forall n : Nat, n = n",
+          allowedAxioms: ["propext"],
+        },
+        {
+          name: "thm_b",
+          statementHash: stmt1,
+          statement: "True",
+          allowedAxioms: [],
+        },
+      ];
+      return V.compareStatementImmutability({
+        baseReceipt,
+        headReceipt: {
+          ...baseReceipt,
+          specHash: headSpec,
+          theoremCount: 3,
+          claims: [
+            ...baseReceipt.claims,
+            {
+              name: "thm_c",
+              status: "proven",
+              evidence: makeEvidence({
+                axioms: ["propext"],
+                stmtHash: C.sha256Digest("stmt-c"),
+              }),
+            },
+          ],
+        },
+        baseStatements: baseSigs,
+        headStatements: [
+          ...baseSigs,
+          {
+            name: "thm_c",
+            statementHash: C.sha256Digest("stmt-c"),
+            statement: "True",
+            allowedAxioms: [],
+          },
+        ],
+      });
+    }
+    case "preservedClaimAxiomMismatchReport": {
+      const baseNoStmt: C.VerificationReceipt = {
+        ...baseReceipt,
+        claims: [
+          {
+            name: "thm_a",
+            status: "proven",
+            evidence: makeEvidence({ axioms: ["propext"] }),
+          },
+          {
+            name: "thm_b",
+            status: "proven",
+            evidence: makeEvidence({ axioms: [] }),
+          },
+        ],
+      };
+      return V.compareStatementImmutability({
+        baseReceipt: baseNoStmt,
+        headReceipt: { ...baseNoStmt, specHash: headSpec },
+        baseStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: baseSpec,
+          toolchain,
+          theorems: [
+            {
+              name: "thm_a",
+              rawType: "F(C(Nat,[]),C(Eq,[]))",
+              elaboratedType: "forall n : Nat, n = n",
+              axioms: ["propext"],
+            },
+            {
+              name: "thm_b",
+              rawType: "C(True,[])",
+              elaboratedType: "True",
+              axioms: [],
+            },
+          ],
+        }),
+        headStatements: makeStatementReport({
+          moduleName: mod,
+          specHash: headSpec,
+          toolchain,
+          theorems: [
+            {
+              name: "thm_a",
+              rawType: "F(C(Nat,[]),C(Eq,[]))",
+              elaboratedType: "forall n : Nat, n = n",
+              axioms: ["propext", "Quot.sound"],
+            },
+            {
+              name: "thm_b",
+              rawType: "C(True,[])",
+              elaboratedType: "True",
+              axioms: [],
+            },
+          ],
+        }),
+      });
+    }
+    case "preservedClaimAxiomMismatchSignature": {
+      const sigs: ReadonlyArray<C.TheoremSignature> = [
+        {
+          name: "thm_a",
+          statementHash: stmt0,
+          statement: "forall n : Nat, n = n",
+          allowedAxioms: [],
+        },
+        {
+          name: "thm_b",
+          statementHash: stmt1,
+          statement: "True",
+          allowedAxioms: [],
+        },
+      ];
+      return V.compareStatementImmutability({
+        baseReceipt,
+        headReceipt: baseReceipt,
+        baseStatements: sigs,
+        headStatements: sigs,
+      });
+    }
+    case "additiveModuleMissingReport": {
+      const baseNoStmt: C.VerificationReceipt = {
+        ...baseReceipt,
+        claims: [
+          {
+            name: "thm_a",
+            status: "proven",
+            evidence: makeEvidence({ axioms: ["propext"] }),
+          },
+          {
+            name: "thm_b",
+            status: "proven",
+            evidence: makeEvidence({ axioms: [] }),
+          },
+        ],
+      };
+      const baseRep = makeStatementReport({
+        moduleName: mod,
+        specHash: baseSpec,
+        toolchain,
+        theorems: [
+          {
+            name: "thm_a",
+            rawType: "F(C(Nat,[]),C(Eq,[]))",
+            elaboratedType: "forall n : Nat, n = n",
+            axioms: ["propext"],
+          },
+          {
+            name: "thm_b",
+            rawType: "C(True,[])",
+            elaboratedType: "True",
+            axioms: [],
+          },
+        ],
+      });
+      return V.compareStatementImmutability({
+        baseReceipt: [baseNoStmt],
+        headReceipt: [
+          baseNoStmt,
+          {
+            ...baseNoStmt,
+            moduleName: `${mod}.Extra`,
+            theoremCount: 1,
+            claims: [
+              {
+                name: "thm_extra",
+                status: "proven",
+                evidence: makeEvidence({ axioms: [] }),
+              },
+            ],
+            vacuity: [
+              {
+                name: "thm_extra",
+                hypothesisCount: 0,
+                status: "unconditioned",
+              },
+            ],
+          },
+        ],
+        baseStatements: [baseRep],
+        headStatements: [baseRep],
+      });
+    }
   }
 };
 
@@ -1071,7 +1763,7 @@ it.effect(
       const seen = new Set<Scenario>();
       const verdict = yield* checkTape({
         seed: 0x1337_5747,
-        runs: 600,
+        runs: 950,
         gen: (t) => ({
           scenario: t.pick(SCENARIOS) ?? "identical",
           id: t.int(1, 50),
@@ -1092,6 +1784,7 @@ it.effect(
               }
               if (
                 scenario === "additiveVerifiedTheorem" ||
+                scenario === "additiveVerifiedTheoremWithStatements" ||
                 scenario === "additiveVerifiedModule"
               ) {
                 assert.isAtLeast(res.addedTheorems.length, 1);

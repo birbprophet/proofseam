@@ -28,6 +28,12 @@ const IMMUTABILITY_CASES = [
   "verifyHelperViolationText",
   "verifyHelperMissingBase",
   "verifyHelperInvalidPin",
+  "verifyShowWithBaseReceipt",
+  "verifyShowWithClosureDigest",
+  "verifyShowWithPatchDigest",
+  "immutabilityForeignManifestFlag",
+  "immutabilityForeignKnownViolations",
+  "immutabilityForeignCwdFlag",
 ] as const;
 
 type ImmutabilityCase = (typeof IMMUTABILITY_CASES)[number];
@@ -41,6 +47,10 @@ const CONTRACT_CASES = [
   "flagModeNarrowedBase",
   "flagModeMissingObserved",
   "flagModeMissingManifestFlag",
+  "contractLockForeignBaseReceipt",
+  "contractLockForeignKnownViolations",
+  "boundaryForeignManifestFlag",
+  "statefulDriftForeignBaseReceipt",
 ] as const;
 
 type ContractCase = (typeof CONTRACT_CASES)[number];
@@ -81,7 +91,7 @@ it.effect(
       try {
         const verdict = yield* checkTape({
           seed: 0xc11_0001,
-          runs: 120,
+          runs: 220,
           gen: (t) => ({
             kind: t.pick(IMMUTABILITY_CASES) ?? "envelopePass",
             id: t.int(1, 30),
@@ -151,6 +161,95 @@ it.effect(
                   json: true,
                 });
                 assert.strictEqual(r.exitCode, 2);
+                return;
+              }
+              if (
+                kind === "verifyShowWithBaseReceipt" ||
+                kind === "verifyShowWithClosureDigest" ||
+                kind === "verifyShowWithPatchDigest" ||
+                kind === "immutabilityForeignManifestFlag" ||
+                kind === "immutabilityForeignKnownViolations" ||
+                kind === "immutabilityForeignCwdFlag"
+              ) {
+                let usageArgv: ReadonlyArray<string>;
+                switch (kind) {
+                  case "verifyShowWithBaseReceipt":
+                    usageArgv = [
+                      "verify",
+                      mod,
+                      "--show",
+                      "--base-receipt",
+                      baseFile,
+                    ];
+                    break;
+                  case "verifyShowWithClosureDigest":
+                    usageArgv = [
+                      "verify",
+                      mod,
+                      "--show",
+                      "--base-receipt",
+                      baseFile,
+                      "--closure-digest",
+                      baseSpec,
+                    ];
+                    break;
+                  case "verifyShowWithPatchDigest":
+                    usageArgv = [
+                      "verify",
+                      mod,
+                      "--show",
+                      "--base-receipt",
+                      baseFile,
+                      "--patch-digest",
+                      headSpec,
+                    ];
+                    break;
+                  case "immutabilityForeignManifestFlag":
+                    usageArgv = [
+                      "gate",
+                      "immutability",
+                      "--base-receipt",
+                      baseFile,
+                      "--head-receipt",
+                      headFile,
+                      "--manifest",
+                      baseFile,
+                      "--json",
+                    ];
+                    break;
+                  case "immutabilityForeignKnownViolations":
+                    usageArgv = [
+                      "gate",
+                      "immutability",
+                      "--base-receipt",
+                      baseFile,
+                      "--head-receipt",
+                      headFile,
+                      "--known-violations",
+                      baseFile,
+                      "--json",
+                    ];
+                    break;
+                  case "immutabilityForeignCwdFlag":
+                    usageArgv = [
+                      "gate",
+                      "immutability",
+                      "--base-receipt",
+                      baseFile,
+                      "--head-receipt",
+                      headFile,
+                      "--cwd",
+                      dir,
+                      "--json",
+                    ];
+                    break;
+                }
+                const usageRes = yield* Effect.result(
+                  runCli(usageArgv).pipe(Effect.provide(NodeServices.layer))
+                );
+                assert.isTrue(Result.isFailure(usageRes));
+                if (Result.isFailure(usageRes))
+                  assert.strictEqual(usageRes.failure.code, "usage");
                 return;
               }
 
@@ -284,7 +383,7 @@ it.effect(
       try {
         const verdict = yield* checkTape({
           seed: 0xc11_0002,
-          runs: 100,
+          runs: 180,
           gen: (t) => ({
             kind: t.pick(CONTRACT_CASES) ?? "envelopePass",
             id: t.int(1, 25),
@@ -361,6 +460,74 @@ jobs:
               fs.writeFileSync(manifestFile, C.canonicalJson(manifest), "utf8");
               fs.writeFileSync(obsFile, C.canonicalJson(obs), "utf8");
               fs.writeFileSync(path.join(repo, wfRel), wfYaml, "utf8");
+
+              if (
+                kind === "contractLockForeignBaseReceipt" ||
+                kind === "contractLockForeignKnownViolations" ||
+                kind === "boundaryForeignManifestFlag" ||
+                kind === "statefulDriftForeignBaseReceipt"
+              ) {
+                let usageArgv: ReadonlyArray<string>;
+                switch (kind) {
+                  case "contractLockForeignBaseReceipt":
+                    usageArgv = [
+                      "gate",
+                      "contract-lock",
+                      "--manifest",
+                      manifestFile,
+                      "--observed",
+                      obsFile,
+                      "--cwd",
+                      repo,
+                      "--base-receipt",
+                      manifestFile,
+                      "--json",
+                    ];
+                    break;
+                  case "contractLockForeignKnownViolations":
+                    usageArgv = [
+                      "gate",
+                      "contract-lock",
+                      "--manifest",
+                      manifestFile,
+                      "--observed",
+                      obsFile,
+                      "--cwd",
+                      repo,
+                      "--known-violations",
+                      obsFile,
+                      "--json",
+                    ];
+                    break;
+                  case "boundaryForeignManifestFlag":
+                    usageArgv = [
+                      "gate",
+                      "boundary",
+                      manifestFile,
+                      "--manifest",
+                      manifestFile,
+                      "--json",
+                    ];
+                    break;
+                  case "statefulDriftForeignBaseReceipt":
+                    usageArgv = [
+                      "gate",
+                      "stateful-drift",
+                      manifestFile,
+                      "--base-receipt",
+                      manifestFile,
+                      "--json",
+                    ];
+                    break;
+                }
+                const usageRes = yield* Effect.result(
+                  runCli(usageArgv).pipe(Effect.provide(NodeServices.layer))
+                );
+                assert.isTrue(Result.isFailure(usageRes));
+                if (Result.isFailure(usageRes))
+                  assert.strictEqual(usageRes.failure.code, "usage");
+                return;
+              }
 
               let argv: ReadonlyArray<string>;
               let expectedExit: number;

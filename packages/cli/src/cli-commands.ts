@@ -204,6 +204,17 @@ export const executeVerify = (cfg: {
     const closureDigest = g(cfg.closureDigest);
     const patchDigest = g(cfg.patchDigest);
     if (
+      cfg.show &&
+      (baseReceiptPath !== undefined ||
+        baseStatementsPath !== undefined ||
+        closureDigest !== undefined ||
+        patchDigest !== undefined)
+    )
+      return yield* cf(
+        "usage",
+        "--show cannot be combined with --base-receipt, --base-statements, --closure-digest, or --patch-digest"
+      );
+    if (
       baseReceiptPath === undefined &&
       (baseStatementsPath !== undefined ||
         closureDigest !== undefined ||
@@ -347,6 +358,64 @@ export const executeVerify = (cfg: {
     } satisfies CliResult;
   });
 
+type GateSpecificOption =
+  | "knownViolations"
+  | "baseReceipt"
+  | "headReceipt"
+  | "baseStatements"
+  | "headStatements"
+  | "closureDigest"
+  | "patchDigest"
+  | "manifest"
+  | "baseManifest"
+  | "observed"
+  | "cwd";
+
+const GATE_OPTION_FLAGS: ReadonlyArray<readonly [GateSpecificOption, string]> =
+  [
+    ["knownViolations", "--known-violations"],
+    ["baseReceipt", "--base-receipt"],
+    ["headReceipt", "--head-receipt"],
+    ["baseStatements", "--base-statements"],
+    ["headStatements", "--head-statements"],
+    ["closureDigest", "--closure-digest"],
+    ["patchDigest", "--patch-digest"],
+    ["manifest", "--manifest"],
+    ["baseManifest", "--base-manifest"],
+    ["observed", "--observed"],
+    ["cwd", "--cwd"],
+  ];
+
+const GATE_ALLOWED_OPTIONS: Readonly<
+  Record<Sh.GateName, ReadonlySet<GateSpecificOption>>
+> = {
+  "anti-theater": new Set(),
+  transcript: new Set(),
+  quorum: new Set(),
+  boundary: new Set(),
+  "stateful-drift": new Set(["knownViolations"]),
+  immutability: new Set([
+    "baseReceipt",
+    "headReceipt",
+    "baseStatements",
+    "headStatements",
+    "closureDigest",
+    "patchDigest",
+  ]),
+  "contract-lock": new Set(["manifest", "baseManifest", "observed", "cwd"]),
+};
+
+const findDisallowedGateOption = (
+  name: Sh.GateName,
+  cfg: Readonly<Record<GateSpecificOption, O.Option<string>>>
+): string | undefined => {
+  const allowedOptions = GATE_ALLOWED_OPTIONS[name];
+  for (const [optKey, flag] of GATE_OPTION_FLAGS) {
+    if (O.isSome(cfg[optKey]) && !allowedOptions.has(optKey)) return flag;
+  }
+  return undefined;
+};
+
 export const executeGate = (cfg: {
   readonly name: O.Option<string>;
   readonly inputArg: O.Option<string>;
@@ -373,6 +442,12 @@ export const executeGate = (cfg: {
         `gate needs a gate name and input\n${Sh.GATE_USAGE}`
       );
     const name = dName.success;
+    const disallowedFlag = findDisallowedGateOption(name, cfg);
+    if (disallowedFlag !== undefined)
+      return yield* cf(
+        "usage",
+        `Option ${disallowedFlag} is not allowed for gate ${name}`
+      );
     if (name === "immutability") {
       return yield* executeImmutabilityGate({
         inputArg: cfg.inputArg,
