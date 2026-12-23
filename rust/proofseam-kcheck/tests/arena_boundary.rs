@@ -285,6 +285,14 @@ impl<'a> Tokens<'a> {
         Ok(self.word()?.parse()?)
     }
 
+    fn bool_val(&mut self) -> Result<bool> {
+        match self.word()? {
+            "0" => Ok(false),
+            "1" => Ok(true),
+            other => Err(format!("invalid boolean token: {other}").into()),
+        }
+    }
+
     fn u64_list(&mut self) -> Result<Vec<u64>> {
         let len = self.usize_val()?;
         let mut out = Vec::with_capacity(len);
@@ -299,7 +307,7 @@ impl<'a> Tokens<'a> {
             "ns" => Ok(ExportRec::NameStr {
                 id: self.u64_val()?,
                 pre: self.u64_val()?,
-                empty: self.word()? == "1",
+                empty: self.bool_val()?,
             }),
             "nn" => Ok(ExportRec::NameNum {
                 id: self.u64_val()?,
@@ -465,6 +473,11 @@ fn replay_dag_vector(tokens: &mut Tokens<'_>, expected: bool) -> Result<()> {
                 "unexpected summary: {stdout}"
             );
         } else {
+            assert_eq!(
+                (exp_names, exp_levels, exp_exprs),
+                (0, 0, 0),
+                "rejected DAG row must emit zero sentinel counts"
+            );
             assert_eq!(out.status.code(), Some(1), "stderr={stderr}");
             assert!(!stderr.trim().is_empty(), "empty stderr on rejected stream");
         }
@@ -545,25 +558,33 @@ fn replay_nat_dec_vector(tokens: &mut Tokens<'_>, expected_verdict: bool) -> Res
     Ok(())
 }
 
+fn expr_mark_for_len(len: usize) -> Result<ExprMark> {
+    let cap = u32::try_from(len)?;
+    let mut arena = ExprArena::with_max_nodes(cap);
+    for idx in 0..cap {
+        arena.bvar(idx).ok_or("build mark arena")?;
+    }
+    Ok(arena.open_scope())
+}
+
 struct ArenaReplay {
-    total_cap: u32,
     exp_only_expr: ExprArena,
     dual_expr: ExprArena,
     exp_only_lvl: LevelArena,
     dual_lvl: LevelArena,
     in_session: bool,
     expr_mark: Option<ExprMark>,
+    export_marks: Vec<ExprMark>,
+    session_ops: Vec<ArenaOp>,
     export_expr_snap: Vec<Expr>,
     export_lvl_snap: Vec<Level>,
     export_len: usize,
-    partial_rb_seen: bool,
 }
 
 impl ArenaReplay {
     fn new(export_cap: u32, session_cap: u32) -> Self {
         let total_cap = export_cap.saturating_add(session_cap);
         Self {
-            total_cap,
             exp_only_expr: ExprArena::with_max_nodes(export_cap),
             dual_expr: ExprArena::with_max_nodes(total_cap),
             exp_only_lvl: LevelArena::with_limits(Limits {
@@ -576,10 +597,11 @@ impl ArenaReplay {
             }),
             in_session: false,
             expr_mark: None,
+            export_marks: Vec::new(),
+            session_ops: Vec::new(),
             export_expr_snap: Vec::new(),
             export_lvl_snap: Vec::new(),
             export_len: 0,
-            partial_rb_seen: false,
         }
     }
 
@@ -600,7 +622,12 @@ impl ArenaReplay {
         if res_expr.is_none() {
             assert_eq!(snapshot_expr_arena(&self.exp_only_expr), before_expr);
         } else {
+            let pre_len = self.dual_expr.len();
+            let pre_mark = self.dual_expr.clone().open_scope();
             assert_eq!(apply_expr_node(&mut self.dual_expr, op), res_expr);
+            if self.dual_expr.len() > pre_len {
+                self.export_marks.push(pre_mark);
+            }
         }
         let before_lvl = snapshot_level_arena(&self.exp_only_lvl);
         let res_lvl = apply_level_node(&mut self.exp_only_lvl, op);
@@ -611,9 +638,10 @@ impl ArenaReplay {
             assert_eq!(apply_level_node(&mut self.dual_lvl, op), res_lvl);
         }
         self.export_len = self.exp_only_expr.len();
+        assert_eq!(self.export_marks.len(), self.export_len);
     }
 
-    fn step_session(&mut self, op: ArenaOp, expected_ok: bool) {
+    fn step_session(&mut self, op: ArenaOp, expected_ok: bool) -> Result<()> {
         self.ensure_session();
         let before_lvl = snapshot_level_arena(&self.dual_lvl);
         let res_lvl = apply_level_node(&mut self.dual_lvl, op);
@@ -625,60 +653,108 @@ impl ArenaReplay {
             snapshot_level_arena(&self.dual_lvl).get(..self.export_lvl_snap.len()),
             Some(self.export_lvl_snap.as_slice())
         );
-        if !self.partial_rb_seen {
-            let before_expr = snapshot_expr_arena(&self.dual_expr);
-            let res_expr = apply_expr_node(&mut self.dual_expr, op);
-            assert_eq!(res_expr.is_some(), expected_ok, "ses expr op={op:?}");
-            if res_expr.is_none() {
-                assert_eq!(snapshot_expr_arena(&self.dual_expr), before_expr);
-            }
+
+        let before_expr = snapshot_expr_arena(&self.dual_expr);
+        let before_expr_len = self.dual_expr.len();
+        let res_expr = apply_expr_node(&mut self.dual_expr, op);
+        assert_eq!(res_expr.is_some(), expected_ok, "ses expr op={op:?}");
+        if let Some(expr_id) = res_expr {
+            let lvl_id = res_lvl.ok_or("missing level id for accepted session op")?;
             assert_eq!(
-                snapshot_expr_arena(&self.dual_expr).get(..self.export_expr_snap.len()),
-                Some(self.export_expr_snap.as_slice())
+                usize::try_from(expr_id.0)?,
+                usize::try_from(lvl_id.0)?.saturating_sub(1),
+                "expr and level session ids diverged on {op:?}"
             );
+            if self.dual_expr.len() > before_expr_len {
+                self.session_ops.push(op);
+            }
+        } else {
+            assert_eq!(snapshot_expr_arena(&self.dual_expr), before_expr);
         }
+        assert_eq!(
+            self.dual_expr.len(),
+            self.export_len.saturating_add(self.session_ops.len())
+        );
+        assert_eq!(self.dual_expr.len(), self.dual_lvl.len().saturating_sub(1));
+        assert_eq!(
+            snapshot_expr_arena(&self.dual_expr).get(..self.export_expr_snap.len()),
+            Some(self.export_expr_snap.as_slice())
+        );
+        Ok(())
     }
 
     fn step_rollback(&mut self, mark: usize, expected_ok: bool) -> Result<()> {
         self.ensure_session();
         let total_lvl = self.dual_lvl.len().saturating_sub(1);
-        let legal = mark >= self.export_len && mark <= total_lvl;
+        let total_expr = self.dual_expr.len();
+        assert_eq!(total_expr, total_lvl);
+        let legal = mark >= self.export_len && mark <= total_expr;
         assert_eq!(legal, expected_ok, "rb mark={mark} exp={}", self.export_len);
         if legal {
-            let before_len = self.dual_lvl.len();
+            let before_lvl_len = self.dual_lvl.len();
             let target_lvl = mark.saturating_add(1);
             assert!(self.dual_lvl.rollback(target_lvl).is_some());
             assert_eq!(self.dual_lvl.len(), target_lvl);
-            for evicted in target_lvl..before_len {
+            for evicted in target_lvl..before_lvl_len {
                 assert_eq!(self.dual_lvl.get(LevelId(u32::try_from(evicted)?)), None);
             }
             assert_eq!(
                 snapshot_level_arena(&self.dual_lvl).get(..self.export_lvl_snap.len()),
                 Some(self.export_lvl_snap.as_slice())
             );
-            if mark == self.export_len {
-                if let Some(m) = self.expr_mark.take() {
-                    assert!(self.dual_expr.close_scope(m).is_some());
-                    assert_eq!(snapshot_expr_arena(&self.dual_expr), self.export_expr_snap);
-                    self.expr_mark = Some(self.dual_expr.open_scope());
-                }
-                self.partial_rb_seen = false;
-            } else {
-                self.partial_rb_seen = true;
+
+            let before_expr_len = self.dual_expr.len();
+            let expected_expr_prefix = snapshot_expr_arena(&self.dual_expr)
+                .get(..mark)
+                .ok_or("rollback mark exceeds expr snapshot")?
+                .to_vec();
+            let scope_mark = self.expr_mark.take().ok_or("missing expr scope mark")?;
+            assert!(self.dual_expr.close_scope(scope_mark).is_some());
+            assert_eq!(self.dual_expr.len(), self.export_len);
+            for evicted in self.export_len..before_expr_len {
+                assert_eq!(self.dual_expr.get(ExprId(u32::try_from(evicted)?)), None);
             }
-        } else if self.export_len > 0 {
-            let mut wrong = ExprArena::with_max_nodes(self.total_cap);
-            let bad_mark = wrong.open_scope();
-            let before = snapshot_expr_arena(&self.dual_expr);
+            assert_eq!(snapshot_expr_arena(&self.dual_expr), self.export_expr_snap);
+            self.expr_mark = Some(self.dual_expr.open_scope());
+            let keep_session = mark.saturating_sub(self.export_len);
+            self.session_ops.truncate(keep_session);
+            for &op in &self.session_ops {
+                assert!(
+                    apply_expr_node(&mut self.dual_expr, op).is_some(),
+                    "failed to restore surviving session op {op:?}"
+                );
+            }
+            assert_eq!(self.dual_expr.len(), mark);
+            assert_eq!(snapshot_expr_arena(&self.dual_expr), expected_expr_prefix);
+            for evicted in mark..before_expr_len {
+                assert_eq!(self.dual_expr.get(ExprId(u32::try_from(evicted)?)), None);
+            }
+            assert_eq!(
+                snapshot_expr_arena(&self.dual_expr).get(..self.export_expr_snap.len()),
+                Some(self.export_expr_snap.as_slice())
+            );
+        } else {
+            let before_lvl = snapshot_level_arena(&self.dual_lvl);
+            if mark > total_lvl {
+                assert_eq!(self.dual_lvl.rollback(mark.saturating_add(1)), None);
+                assert_eq!(snapshot_level_arena(&self.dual_lvl), before_lvl);
+            }
+            let supplied_mark = if let Some(&recorded) = self.export_marks.get(mark) {
+                recorded
+            } else {
+                expr_mark_for_len(mark)?
+            };
+            let before_expr = snapshot_expr_arena(&self.dual_expr);
             let mut probe = self.dual_expr.clone();
-            assert_eq!(probe.close_scope(bad_mark), None);
-            assert_eq!(snapshot_expr_arena(&probe), before);
+            assert_eq!(probe.close_scope(supplied_mark), None);
+            assert_eq!(snapshot_expr_arena(&probe), before_expr);
         }
         Ok(())
     }
 
     fn step_evict(&mut self, expected_ok: bool) -> Result<()> {
         assert!(expected_ok);
+        self.ensure_session();
         let before_lvl_len = self.dual_lvl.len();
         let target_lvl = self.export_len.saturating_add(1);
         assert!(self.dual_lvl.rollback(target_lvl).is_some());
@@ -687,17 +763,16 @@ impl ArenaReplay {
             assert_eq!(self.dual_lvl.get(LevelId(u32::try_from(evicted)?)), None);
         }
         assert_eq!(snapshot_level_arena(&self.dual_lvl), self.export_lvl_snap);
-        if let Some(m) = self.expr_mark.take() {
-            let before_expr_len = self.dual_expr.len();
-            assert!(self.dual_expr.close_scope(m).is_some());
-            assert_eq!(self.dual_expr.len(), self.export_len);
-            for evicted in self.export_len..before_expr_len {
-                assert_eq!(self.dual_expr.get(ExprId(u32::try_from(evicted)?)), None);
-            }
-            assert_eq!(snapshot_expr_arena(&self.dual_expr), self.export_expr_snap);
-            self.expr_mark = Some(self.dual_expr.open_scope());
+        let scope_mark = self.expr_mark.take().ok_or("missing expr scope mark")?;
+        let before_expr_len = self.dual_expr.len();
+        assert!(self.dual_expr.close_scope(scope_mark).is_some());
+        assert_eq!(self.dual_expr.len(), self.export_len);
+        for evicted in self.export_len..before_expr_len {
+            assert_eq!(self.dual_expr.get(ExprId(u32::try_from(evicted)?)), None);
         }
-        self.partial_rb_seen = false;
+        assert_eq!(snapshot_expr_arena(&self.dual_expr), self.export_expr_snap);
+        self.expr_mark = Some(self.dual_expr.open_scope());
+        self.session_ops.clear();
         Ok(())
     }
 }
@@ -711,7 +786,7 @@ fn replay_arena_vector(tokens: &mut Tokens<'_>, expected_verdict: bool) -> Resul
     let op_count = tokens.usize_val()?;
     let mut outcomes = Vec::with_capacity(op_count);
     for _ in 0..op_count {
-        outcomes.push(tokens.word()? == "1");
+        outcomes.push(tokens.bool_val()?);
     }
     let mut ops = Vec::with_capacity(op_count);
     for _ in 0..op_count {
@@ -727,15 +802,26 @@ fn replay_arena_vector(tokens: &mut Tokens<'_>, expected_verdict: bool) -> Resul
             ArenaOp::SesBVar(_)
             | ArenaOp::SesApp(_, _)
             | ArenaOp::SesLam(_, _)
-            | ArenaOp::SesForall(_, _) => state.step_session(op, expected_ok),
+            | ArenaOp::SesForall(_, _) => state.step_session(op, expected_ok)?,
             ArenaOp::Rollback(mark) => state.step_rollback(mark, expected_ok)?,
             ArenaOp::Evict => state.step_evict(expected_ok)?,
         }
     }
+    let expected_total = final_exp.saturating_add(final_ses);
     assert_eq!(state.export_len, final_exp);
+    assert_eq!(state.dual_lvl.len().saturating_sub(1), expected_total);
+    assert_eq!(state.dual_expr.len(), expected_total);
     assert_eq!(
-        state.dual_lvl.len().saturating_sub(1),
-        final_exp.saturating_add(final_ses)
+        state
+            .dual_lvl
+            .len()
+            .saturating_sub(1)
+            .saturating_sub(state.export_len),
+        final_ses
+    );
+    assert_eq!(
+        state.dual_expr.len().saturating_sub(state.export_len),
+        final_ses
     );
     Ok(())
 }
@@ -942,6 +1028,8 @@ struct DagCoverage {
     valid_dags: usize,
     fast_path_streams: usize,
     id_limit_rejections: usize,
+    anon_name_rejections: usize,
+    oob_name_rejections: usize,
     by_kind: [usize; 8],
 }
 
@@ -951,10 +1039,11 @@ fn mutated_dag_line(
     names: usize,
     levels: usize,
     exprs: usize,
-) -> (usize, String, &'static str) {
+) -> (usize, bool, String, &'static str) {
     let next_n = names.saturating_add(1);
     let next_l = levels.saturating_add(1);
     let kind = usize::try_from(seed.checked_rem(8).unwrap_or(0)).unwrap_or(0);
+    let mut anon_name = false;
     let (line, expected) = match kind {
         0 => (
             format!(r#"{{"app":{{"arg":{exprs},"fn":0}},"ie":{exprs}}}"#),
@@ -968,7 +1057,8 @@ fn mutated_dag_line(
             )
         }
         2 => {
-            let bad_n = if seed.is_multiple_of(16) { 0 } else { next_n };
+            anon_name = seed.checked_div(8).unwrap_or(0).is_multiple_of(2);
+            let bad_n = if anon_name { 0 } else { next_n };
             (
                 format!(r#"{{"ie":{exprs},"const":{{"name":{bad_n},"us":[]}}}}"#),
                 "out of valid range",
@@ -1000,7 +1090,7 @@ fn mutated_dag_line(
             )
         }
     };
-    (kind, line, expected)
+    (kind, anon_name, line, expected)
 }
 
 #[test]
@@ -1035,7 +1125,7 @@ fn multi_seed_differential_dag_and_ndjson_reader() -> Result<()> {
         );
         cov.id_limit_rejections = cov.id_limit_rejections.saturating_add(1);
 
-        let (kind, mutated, expected_substr) =
+        let (kind, anon_name, mutated, expected_substr) =
             mutated_dag_line(seed, &mut rng, names, levels, exprs);
         let bad_stream = format!("{stream}{mutated}\n");
         let bad_out = run_kcheck(&["--parse-only", "-"], &bad_stream)?;
@@ -1045,6 +1135,13 @@ fn multi_seed_differential_dag_and_ndjson_reader() -> Result<()> {
             bad_err.contains(expected_substr),
             "seed={seed} expected '{expected_substr}' got '{bad_err}'"
         );
+        if kind == 2 {
+            if anon_name {
+                cov.anon_name_rejections = cov.anon_name_rejections.saturating_add(1);
+            } else {
+                cov.oob_name_rejections = cov.oob_name_rejections.saturating_add(1);
+            }
+        }
         if let Some(slot) = cov.by_kind.get_mut(kind) {
             *slot = slot.saturating_add(1);
         }
@@ -1053,6 +1150,8 @@ fn multi_seed_differential_dag_and_ndjson_reader() -> Result<()> {
     assert!(cov.valid_dags >= 64);
     assert!(cov.fast_path_streams >= 32);
     assert!(cov.id_limit_rejections >= 64);
+    assert!(cov.anon_name_rejections >= 4);
+    assert!(cov.oob_name_rejections >= 4);
     for count in cov.by_kind {
         assert!(count >= 8);
     }
@@ -1219,23 +1318,40 @@ fn check_expr_session_round(
     let seed = fixture.seed;
     let export_len = fixture.snapshot.len();
     let mark = dual.open_scope();
-    let mut session_ids = Vec::new();
+    let mut session_ids = Vec::with_capacity(usize::try_from(fixture.session_cap)?);
+    let probe_step = fixture.session_cap.saturating_sub(1);
     for sidx in 0..fixture.session_cap {
-        let allocated = match rng.below(4) {
+        if sidx == probe_step {
+            assert!(!dual.is_full(), "expected spare capacity before probes");
+            let spare_snap = snapshot_expr_arena(dual);
+
+            let oob_id = ExprId(u32::try_from(dual.len().saturating_add(5))?);
+            assert_eq!(dual.app(ExprId(0), oob_id), None);
+            assert_eq!(snapshot_expr_arena(dual), spare_snap);
+            cov.invalid_child_rejections = cov.invalid_child_rejections.saturating_add(1);
+
+            let huge_str = "x".repeat(payload_limit(fixture.total_cap).saturating_add(1));
+            assert_eq!(dual.str_lit(huge_str), None);
+            assert_eq!(snapshot_expr_arena(dual), spare_snap);
+            cov.payload_cap_rejections = cov.payload_cap_rejections.saturating_add(1);
+
+            assert!(!dual.is_full(), "probes must leave spare capacity");
+        }
+        let before_len = dual.len();
+        let newest = ExprId(u32::try_from(before_len.saturating_sub(1))?);
+        let id = match rng.below(4) {
             0 => dual.fvar(FVarId(
                 seed.saturating_mul(1000)
                     .saturating_add(round.saturating_mul(32))
                     .saturating_add(sidx),
             )),
             1 => {
-                let lhs = ExprId(u32::try_from(rng.below(dual.len()))?);
-                let rhs = ExprId(u32::try_from(rng.below(dual.len()))?);
-                dual.app(lhs, rhs)
+                let lhs = ExprId(u32::try_from(rng.below(before_len))?);
+                dual.app(lhs, newest)
             }
             2 => {
-                let ty = ExprId(u32::try_from(rng.below(dual.len()))?);
-                let body = ExprId(u32::try_from(rng.below(dual.len()))?);
-                dual.lam(NameId(0), ty, body, BinderInfo::Default)
+                let ty = ExprId(u32::try_from(rng.below(before_len))?);
+                dual.lam(NameId(0), ty, newest, BinderInfo::Default)
             }
             _ => {
                 let lit = Nat::from_u64(
@@ -1246,32 +1362,18 @@ fn check_expr_session_round(
                 );
                 dual.nat_lit(lit)
             }
-        };
-        if let Some(id) = allocated {
-            session_ids.push(id);
         }
+        .ok_or("valid randomized session allocation failed")?;
+        assert_eq!(usize::try_from(id.0)?, before_len);
+        assert_eq!(dual.len(), before_len.saturating_add(1));
+        session_ids.push(id);
     }
-    while !dual.is_full() {
-        let extra = u32::try_from(dual.len())?
-            .saturating_add(50_000)
-            .saturating_add(round.saturating_mul(100));
-        session_ids.push(dual.bvar(extra).ok_or("fill session")?);
-    }
+    assert_eq!(session_ids.len(), usize::try_from(fixture.session_cap)?);
     assert!(dual.is_full());
     let full_snap = snapshot_expr_arena(dual);
     assert_eq!(dual.bvar(999_999_u32.saturating_sub(seed)), None);
     assert_eq!(snapshot_expr_arena(dual), full_snap);
     cov.session_cap_rejections = cov.session_cap_rejections.saturating_add(1);
-
-    let oob_id = ExprId(u32::try_from(dual.len().saturating_add(5))?);
-    assert_eq!(dual.app(ExprId(0), oob_id), None);
-    assert_eq!(snapshot_expr_arena(dual), full_snap);
-    cov.invalid_child_rejections = cov.invalid_child_rejections.saturating_add(1);
-
-    let huge_str = "x".repeat(payload_limit(fixture.total_cap).saturating_add(1));
-    assert_eq!(dual.str_lit(huge_str), None);
-    assert_eq!(snapshot_expr_arena(dual), full_snap);
-    cov.payload_cap_rejections = cov.payload_cap_rejections.saturating_add(1);
 
     for &(id, k) in fixture.ids {
         assert_eq!(dual.bvar(k), Some(id));
