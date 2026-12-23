@@ -10,6 +10,10 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  CARGO_DENY_VERSION: 0.20.2
+  CARGO_MACHETE_VERSION: 0.9.2
+  MOLD_VERSION: 2.40.4
 jobs:
   select:
     name: select
@@ -88,10 +92,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             rust/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}
           restore-keys: |
-            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}-
-            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-
+            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-
       - name: Finish installing pinned Rust toolchain and tools
         if: needs.select.outputs.rust == 'true'
         run: |
@@ -120,19 +124,19 @@ jobs:
             tmp="$(mktemp -d)"
             trap 'rm -rf "$tmp"' EXIT
             if [ -n "$rust_triple" ] && [ ! -x "$cargo_bin/cargo-deny" ]; then
-              curl -fsSL --retry 3 "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-${rust_triple}.tar.gz" -o "$tmp/deny.tar.gz"
+              curl -fsSL --retry 3 "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-${rust_triple}.tar.gz" -o "$tmp/deny.tar.gz"
               echo "${deny_sha}  $tmp/deny.tar.gz" | sha256sum -c -
-              tar -xzf "$tmp/deny.tar.gz" -C "$cargo_bin" --strip-components=1 "cargo-deny-0.20.2-${rust_triple}/cargo-deny"
+              tar -xzf "$tmp/deny.tar.gz" -C "$cargo_bin" --strip-components=1 "cargo-deny-${CARGO_DENY_VERSION}-${rust_triple}/cargo-deny"
             fi
             if [ -n "$rust_triple" ] && [ ! -x "$cargo_bin/cargo-machete" ]; then
-              curl -fsSL --retry 3 "https://github.com/bnjbvr/cargo-machete/releases/download/v0.9.2/cargo-machete-v0.9.2-${rust_triple}.tar.gz" -o "$tmp/machete.tar.gz"
+              curl -fsSL --retry 3 "https://github.com/bnjbvr/cargo-machete/releases/download/v${CARGO_MACHETE_VERSION}/cargo-machete-v${CARGO_MACHETE_VERSION}-${rust_triple}.tar.gz" -o "$tmp/machete.tar.gz"
               echo "${machete_sha}  $tmp/machete.tar.gz" | sha256sum -c -
-              tar -xzf "$tmp/machete.tar.gz" -C "$cargo_bin" --strip-components=1 "cargo-machete-v0.9.2-${rust_triple}/cargo-machete"
+              tar -xzf "$tmp/machete.tar.gz" -C "$cargo_bin" --strip-components=1 "cargo-machete-v${CARGO_MACHETE_VERSION}-${rust_triple}/cargo-machete"
             fi
-            mold_dir="$HOME/.cache/proofseam/mold/2.40.4"
+            mold_dir="$HOME/.cache/proofseam/mold/${MOLD_VERSION}"
             if [ ! -x "$mold_dir/bin/mold" ]; then
               mkdir -p "$mold_dir"
-              curl -fsSL --retry 3 "https://github.com/rui314/mold/releases/download/v2.40.4/mold-2.40.4-${mold_triple}.tar.gz" -o "$tmp/mold.tar.gz"
+              curl -fsSL --retry 3 "https://github.com/rui314/mold/releases/download/v${MOLD_VERSION}/mold-${MOLD_VERSION}-${mold_triple}.tar.gz" -o "$tmp/mold.tar.gz"
               echo "${mold_sha}  $tmp/mold.tar.gz" | sha256sum -c -
               tar -xzf "$tmp/mold.tar.gz" -C "$mold_dir" --strip-components=1
             fi
@@ -266,7 +270,7 @@ jobs:
           restore-keys: |
             lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
       - name: Restore Lean build cache
-        if: matrix.shard.lean != true && matrix.shard.core_mbt == true
+        if: matrix.shard.lean != true && (matrix.shard.core_mbt == true || matrix.shard.formal == true)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -275,12 +279,47 @@ jobs:
           key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
           restore-keys: |
             lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
+      - name: Restore Cargo and mold cache
+        if: matrix.shard.lean == true || matrix.shard.formal == true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/proofseam/mold
+            ~/.cargo/bin/cargo-deny
+            ~/.cargo/bin/cargo-machete
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-
+            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-
+      - name: Use restored mold linker
+        if: matrix.shard.lean == true || matrix.shard.formal == true
+        run: |
+          set -euo pipefail
+          mold_bin="$HOME/.cache/proofseam/mold/${MOLD_VERSION}/bin"
+          if [ -x "$mold_bin/mold" ]; then
+            echo "$mold_bin" >> "$GITHUB_PATH"
+            echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+          fi
       - name: Finish installing pinned Lean and minimal Rust toolchains
         run: |
           set -euo pipefail
           tail --pid="$(cat "$TOOLCHAINS_DIR/pid")" -f /dev/null
           cat "$TOOLCHAINS_DIR/log"
           test -f "$TOOLCHAINS_DIR/ok"
+      - name: Start dogfood
+        if: matrix.shard.core_mbt == true
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/dogfood.XXXXXX")"
+          echo "DOGFOOD_DIR=$dir" >> "$GITHUB_ENV"
+          touch "$dir/summary"
+          (GITHUB_STEP_SUMMARY="$dir/summary" vp run dogfood && touch "$dir/ok") > "$dir/log" 2>&1 < /dev/null &
+          echo "$!" > "$dir/pid"
       - name: Prebuild Lean workspace
         if: matrix.shard.lean == true
         working-directory: lean
@@ -332,18 +371,22 @@ jobs:
           status=0
           pids=()
           if [ "$RUN_CORE_MBT" = "true" ]; then
-            vp run dogfood &
-            pids+=($!)
             VITEST_FS_MODULE_CACHE_PATH="$CORE_MBT_CACHE_PATH" vp test run --project integration-witness --project integration-verifier --maxWorkers=2 --reporter=default --reporter=github-actions &
             pids+=($!)
           fi
           if [ "$RUN_LEAN" = "true" ]; then
-            (vp run lean:check && VITEST_FS_MODULE_CACHE_PATH="$SDF_CACHE_PATH" vp test run --project integration-sdf --reporter=default --reporter=github-actions && bun run packages/core/scripts/kcheck-self-check.ts) &
+            (renice -n 10 -p "$BASHPID" > /dev/null && vp run lean:check && VITEST_FS_MODULE_CACHE_PATH="$SDF_CACHE_PATH" vp test run --project integration-sdf --reporter=default --reporter=github-actions && bun run packages/core/scripts/kcheck-self-check.ts) &
             pids+=($!)
           fi
           for pid in "${pids[@]}"; do
             wait "$pid" || status=$?
           done
+          if [ "$RUN_CORE_MBT" = "true" ]; then
+            tail --pid="$(cat "$DOGFOOD_DIR/pid")" -f /dev/null
+            cat "$DOGFOOD_DIR/log"
+            cat "$DOGFOOD_DIR/summary" >> "$GITHUB_STEP_SUMMARY"
+            test -f "$DOGFOOD_DIR/ok" || status=1
+          fi
           exit "$status"
   ready:
     name: ready
