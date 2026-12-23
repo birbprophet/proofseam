@@ -145,7 +145,7 @@ pub struct ExprMark {
     exports: usize,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ExprArena {
     pub(crate) subst: crate::subst::Scratch,
     nodes: Vec<Expr>,
@@ -164,6 +164,30 @@ pub struct ExprArena {
     max_nodes: u32,
     payload: usize,
     pub(crate) fuel: u64,
+}
+
+impl Clone for ExprArena {
+    fn clone(&self) -> Self {
+        Self {
+            subst: self.subst.clone(),
+            nodes: self.nodes.clone(),
+            meta: self.meta.clone(),
+            intern: self.intern.clone(),
+            scoped: self.scoped.clone(),
+            scope: self.scope,
+            opened: None,
+            export: self.export.clone(),
+            level_lists: self.level_lists.clone(),
+            level_list_intern: self.level_list_intern.clone(),
+            nat_lits: self.nat_lits.clone(),
+            nat_lit_intern: self.nat_lit_intern.clone(),
+            str_lits: self.str_lits.clone(),
+            str_lit_intern: self.str_lit_intern.clone(),
+            max_nodes: self.max_nodes,
+            payload: self.payload,
+            fuel: self.fuel,
+        }
+    }
 }
 
 impl Default for ExprArena {

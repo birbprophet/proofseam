@@ -560,3 +560,56 @@ fn foreign_marks_are_refused_without_touching_the_arena() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn clones_never_accept_a_mark_from_their_original() -> Result<()> {
+    let mut rng = Rng(101);
+    for round in 0..ROUNDS {
+        let seed = u64::try_from(rng.below(1_000))?;
+        let mut original = ExprArena::new();
+        let literal = original.intern_nat(Nat::from_u64(seed)).ok_or("literal")?;
+        let node = ExportNode::Lit(literal);
+        original.push_export(node).ok_or("export")?;
+        let mut early = original.clone();
+        let mark = original.open_scope();
+        for step in 0..u64::try_from(rng.below(3))? {
+            let value = seed.saturating_add(2_000).saturating_add(step);
+            original.nat_lit(Nat::from_u64(value)).ok_or("shared")?;
+        }
+        let mut replaced = ExprArena::new();
+        let replaced_mark = replaced.open_scope();
+        replaced.clone_from(&original);
+        let mut late = original.clone();
+        let mut nested = late.clone();
+        let mut after = original.clone();
+        let after_mark = after.open_scope();
+        original.close_scope(mark).ok_or("original mark")?;
+        let mut closed = original.clone();
+        let clones = [
+            &mut early,
+            &mut replaced,
+            &mut late,
+            &mut nested,
+            &mut after,
+            &mut closed,
+        ];
+        for clone in clones {
+            for step in 0..u64::try_from(rng.below(4))? {
+                let value = Nat::from_u64(seed.saturating_add(4_000).saturating_add(step));
+                let own = clone.nat_lit(value).ok_or("own literal")?;
+                clone.app(own, own).ok_or("own node")?;
+                clone.intern_levels(&[LevelId(u32::try_from(step)?)]);
+                clone.intern_text(format!("own {step}").into());
+            }
+            let before = format!("{clone:?}");
+            for foreign in [mark, replaced_mark] {
+                assert_eq!(clone.close_scope(foreign), None, "round={round}");
+                assert_eq!(format!("{clone:?}"), before, "round={round}");
+            }
+            let expected = Payload::Nat(Nat::from_u64(seed));
+            assert_eq!(payload(clone, node), Some(expected), "round={round}");
+        }
+        after.close_scope(after_mark).ok_or("own mark")?;
+    }
+    Ok(())
+}
