@@ -243,7 +243,7 @@ export const parseSpecsTriggers = (raw: unknown): Set<string> => {
         "synced",
       ],
     ],
-    ["mbt", ["covers", "breaks"]],
+    ["mbt", ["covers", "breaks", "timeoutSeconds"]],
   ];
   for (const [group, entryKeys] of groups) {
     const section = raw[group];
@@ -255,6 +255,16 @@ export const parseSpecsTriggers = (raw: unknown): Set<string> => {
         throw new Error(`${group}.${entryPath} must be object`);
       checkKeys(entry, entryKeys);
       if (entry["covers"] !== undefined) putTriggers(entry["covers"], triggers);
+      const timeoutSeconds = entry["timeoutSeconds"];
+      if (
+        group === "mbt" &&
+        timeoutSeconds !== undefined &&
+        (typeof timeoutSeconds !== "number" ||
+          !Number.isInteger(timeoutSeconds) ||
+          timeoutSeconds < 1 ||
+          timeoutSeconds > 120)
+      )
+        throw new Error("invalid timeoutSeconds");
       const twin = entry["twinTestRef"];
       if (twin !== undefined) {
         if (!isRecord(twin)) throw new Error("twinTestRef must be an object");
