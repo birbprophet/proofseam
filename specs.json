@@ -1802,7 +1802,10 @@
         "rust/proofseam-kcheck-core/src/state.rs",
         "rust/proofseam-kcheck-core/src/spine.rs",
         "rust/proofseam-kcheck-core/src/literal.rs",
-        "packages/core/test/verifier/kcheck-mutant-harness.ts"
+        "packages/core/test/verifier/kcheck-mutant-harness.ts",
+        "rust/proofseam-kcheck/tests/whnf_boundary.rs",
+        "rust/proofseam-kcheck/tests/whnf-boundary.jsonl",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs"
       ],
       "breaks": [
         {
@@ -1844,6 +1847,31 @@
           "file": "rust/proofseam-kcheck-core/src/state.rs",
           "find": "if self.steps > self.max_steps || self.levels.exhausted() {",
           "replace": "if (false && self.steps > self.max_steps) || self.levels.exhausted() {"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "        self.rebuild_app(value, &pending)\n",
+          "replace": "        self.rebuild_app(value, pending.get(..0).unwrap_or(&[]))\n"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "        pending.reverse();\n",
+          "replace": ""
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "*arg = instantiate_rev(self.exprs, *arg, &values)?;",
+          "replace": "let _ = (&arg, &values);"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "self.rebuild_app(value, rest).map(Some)",
+          "replace": "self.rebuild_app(value, rest.get(..0).unwrap_or(&[])).map(Some)"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "self.rebuild_app(body, args).map(Some)",
+          "replace": "self.rebuild_app(body, args.get(..0).unwrap_or(&[])).map(Some)"
         }
       ]
     },
@@ -1852,7 +1880,8 @@
         "rust/proofseam-kcheck-core/src/expr.rs",
         "rust/proofseam-kcheck-core/src/level.rs",
         "rust/proofseam-kcheck-core/src/nat.rs",
-        "packages/core/test/verifier/kcheck-mutant-harness.ts"
+        "packages/core/test/verifier/kcheck-mutant-harness.ts",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs"
       ],
       "breaks": [
         {
@@ -1914,7 +1943,10 @@
         "rust/proofseam-kcheck-core/src/nat.rs",
         "rust/proofseam-kcheck-core/src/policy.rs",
         "rust/proofseam-kcheck-core/src/inductive.rs",
-        "packages/core/test/verifier/kcheck-mutant-harness.ts"
+        "packages/core/test/verifier/kcheck-mutant-harness.ts",
+        "rust/proofseam-kcheck/tests/conformance/rules.rs",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs"
       ],
       "breaks": [
         {
@@ -1980,7 +2012,10 @@
         "rust/proofseam-kcheck-core/src/signature.rs",
         "packages/core/test/verifier/kcheck-rules-2-mutants.test.ts",
         "packages/core/test/verifier/kcheck-rules-3-mutants.test.ts",
-        "packages/core/test/verifier/kcheck-mutant-harness.ts"
+        "packages/core/test/verifier/kcheck-mutant-harness.ts",
+        "rust/proofseam-kcheck/tests/conformance/rules.rs",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs"
       ],
       "breaks": [
         {
@@ -2021,7 +2056,10 @@
         "rust/proofseam-kcheck-core/src/signature.rs",
         "packages/core/test/verifier/kcheck-rules-mutants.test.ts",
         "packages/core/test/verifier/kcheck-rules-3-mutants.test.ts",
-        "packages/core/test/verifier/kcheck-mutant-harness.ts"
+        "packages/core/test/verifier/kcheck-mutant-harness.ts",
+        "rust/proofseam-kcheck/tests/conformance/rules.rs",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs"
       ],
       "breaks": [
         {
@@ -2062,7 +2100,10 @@
         "rust/proofseam-kcheck-core/src/signature.rs",
         "packages/core/test/verifier/kcheck-rules-mutants.test.ts",
         "packages/core/test/verifier/kcheck-rules-2-mutants.test.ts",
-        "packages/core/test/verifier/kcheck-mutant-harness.ts"
+        "packages/core/test/verifier/kcheck-mutant-harness.ts",
+        "rust/proofseam-kcheck/tests/conformance/rules.rs",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs"
       ],
       "breaks": [
         {
@@ -2108,7 +2149,8 @@
         "rust/proofseam-kcheck-core/src/state.rs",
         "rust/proofseam-kcheck-core/src/table.rs",
         "rust/proofseam-kcheck-core/src/defeq.rs",
-        "packages/core/test/verifier/kcheck-mutant-harness.ts"
+        "packages/core/test/verifier/kcheck-mutant-harness.ts",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs"
       ],
       "breaks": [
         {
@@ -3951,6 +3993,36 @@
           "file": "packages/core/src/verifier/assay-gate.ts",
           "find": "const extraLeanPaths = [yield* stageAssayLibraries(mod)];",
           "replace": "const extraLeanPaths = [\"assay\", \"plausible\"].map((name) => join(projectDir, \".lake\", \"packages\", name, \".lake\", \"build\", \"lib\", \"lean\"));"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "const pins = PLATFORM_PINS.get(platform);",
+          "replace": "const pins =\n    PLATFORM_PINS.get(platform) ?? PLATFORM_PINS.get(\"linux-x64\");"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "const pins = PLATFORM_PINS.get(platform);",
+          "replace": "const pins = PLATFORM_PINS.get(Str.toLowerCase(platform));"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "if (measured !== lib.digest)",
+          "replace": "if (measured !== lib.digest && platform === \"linux-x64\")"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "\"darwin-arm64\",\n    {\n      assay:\n        \"sha256:91bb",
+          "replace": "\"darwin-arm64\",\n    {\n      assay:\n        \"sha256:01bb"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "\"linux-x64\",\n    {\n      assay:\n        \"sha256:91bb",
+          "replace": "\"linux-x64\",\n    {\n      assay:\n        \"sha256:01bb"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "${process.platform}-${process.arch}",
+          "replace": "${process.arch}-${process.platform}"
         }
       ]
     },

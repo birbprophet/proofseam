@@ -103,14 +103,14 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 - The theorem depends only on standard axioms. The mint accepts no sign-offs or differential witnesses.
 - `leanchecker` runs again on every module, whose `.olean` digests must be the same before and after.
 - The audit and the Assay run read the sources separately and must agree with the pinned spec hash.
-- Assay and Plausible come only from the verifier's own `lean/` build, never from the project or any caller option. The verifier reads each `.olean` and `.ir` file once, without following links, and compares each library's digest with a pin in `packages/core/src/verifier/assay-libs.ts`. A changed, missing, or added file is refused. The sandbox mounts a private copy of the bytes that were hashed.
+- Assay and Plausible come only from the verifier's own `lean/` build, never from the project or any caller option. The verifier reads each `.olean` and `.ir` file once, without following links, and compares each library's digest with the pin for the host platform in `packages/core/src/verifier/assay-libs.ts`. Pins exist for `linux-x64` and `darwin-arm64` only, selected by the exact Node.js platform and architecture. Any other platform is refused before a file is read, even if its bytes would match. A changed, missing, or added file is refused. The sandbox mounts a private copy of the bytes that were hashed.
 - A project module whose root is `Assay` or `Plausible`, in any letter case, is refused, because project modules come first on `LEAN_PATH`.
 
 **Not established:**
 
 - The seal uses a random key held by one verifier process. It shows that this process minted the receipt, so another process cannot check it and must mint its own.
 - Code already running inside the verifier process, the host, and the installed Lean toolchain are trusted.
-- The library pins record builds of the revisions in `lean/lake-manifest.json` with the pinned toolchain, observed to be identical across builds on Linux x86-64. They show that the bytes are those builds, not that Assay or Plausible is correct. A platform or upgrade that produces different bytes is refused until the pins are updated.
+- The library pins record builds of the revisions in `lean/lake-manifest.json` with the pinned toolchain, observed to be identical across builds on Linux x86-64 and on macOS arm64. The two platforms currently pin the same digests, so a match does not show which platform produced the bytes. The pins show that the bytes are those builds, not that Assay or Plausible is correct. An upgrade that produces different bytes is refused until the pins are updated. Checked by `assay-libs-mbt.test.ts`.
 - The private library copies are ordinary files owned by the verifier's user. Another process of that user could change one after it is hashed.
 - A call edge is a reference in an elaborated definition. A reference whose result is discarded still counts as an edge.
 - The mint does not check who consumes the committed artifact.
@@ -138,6 +138,23 @@ The merge base is the newest commit shared with `origin/main`. On `main` itself 
 - The lock covers `ready.yml`, the `lint` and `guard` checks in `toolchain.manifest.json`, and the package scripts and `vite.config.ts` tasks listed in the lock. It fixes the order of all `ready.yml` steps, but not the contents of the steps that set up tools and caches. It does not cover the rest of `vite.config.ts`, or the code that a locked command runs.
 - The fixture pin records the `.olean` bytes built by the pinned toolchain on Linux x86-64. A platform or toolchain that produces different bytes is refused until the pin is updated.
 
+## WHNF Vector Boundary
+
+`lean/proofseam/kcheck/whnfconformance.lean` evaluates the `whnf.lean` model on a fixed list of terms and emits one row per case. `vectors_sound` and `redexVectors_sound` prove that every reduced row holds a term convertible to the input and in weak head normal form under the model.
+
+**Checked, failing closed:**
+
+- `lean:check` regenerates the rows from Lean and requires them to equal `rust/proofseam-kcheck/tests/whnf-boundary.jsonl` exactly.
+- `whnf_boundary.rs` replays every committed row against the `proofseam-kcheck-core` reducer and definitional equality check. Rows cover beta, nested head redexes, zeta, delta, `mdata`, and stuck terms. `kcheck-whnf-mutants.test.ts` confirms that selected reducer faults make the replay fail.
+
+**Not established:**
+
+- Agreement outside the listed rows. No theorem relates the Rust code to `whnf.lean`.
+- Anything the model omits: literals, `Nat` operations, projections, recursors, quotients, universe parameters on constants, and local definitions.
+- The model's reducibility threshold as a Rust feature. The replay declares each binding at or below the threshold as opaque.
+- Equal step counts. Lean fuel and Rust steps are different measures; the exhaustion rows show only that both stop when their own limit is too small.
+- Live comparison in `rust:test`, which skips the Lean run when `lake` is not installed. A pull request that changes only the committed row file does not trigger `lean:check` in CI.
+
 ## Measured TCB LOC
 
 Measured at `main` (`cd7c445`). Counts show `wc -l` total lines and non-blank code lines; Rust crate rows also show pre-`#[cfg(test)]` production lines. Exact dependency and toolchain versions live only in their authority manifests (`package.json`, `.node-version`, `rust-toolchain.toml`, `rust/Cargo.toml`, `lean/lean-toolchain`, `lean/lakefile.toml`).
@@ -156,7 +173,7 @@ The de Bruijn TCB budget bounds only the driver-measured LOC of rebuilt sources 
 | `packages/core/src/realize` | 20 | 8,451 | 8,161 | `diff-fuzz-mbt.test.ts`, `sdf-equiv.test.ts`, `vectors.test.ts`, `rust:check` | Consolidate crate-collection/prep steps and offload parsing to typed upstream schemas |
 | `packages/core/src` (shared: `mem`, `bun-runtime`, `index`) | 3 | 383 | 366 | Strict typecheck, semguard layer isolation, `vp exec knip` | Keep shared helpers restricted to allocator/runtime primitives |
 | `packages/cli/src` | 17 | 5,937 | 5,793 | `smoke-pack-cli.ts`, `tui-story.test.ts`, strict CLI token/schema validation | Keep CLI as a thin composition root over `@proofseam/core`; trim non-gate TUI/helper surface |
-| `rust/proofseam-kcheck-core` | 11 | 6,961 (5,660 prod) | 6,554 (5,338 prod) | `#![no_std]`, `#![forbid(unsafe_code)]`, inline unit tests, `lean/proofseam/kcheck/{conformance,defeq,inductive,level,policy,subst,whnf}.lean` (`whnf.lean` is a model sound against its own `Convertible` relation; no vectors tie it to the Rust reducer) | All 7 `kcheck` specs imported in `lean/proofseam.lean`; expand Lean-to-Rust differential oracle and trim hot-path duplication |
+| `rust/proofseam-kcheck-core` | 11 | 6,961 (5,660 prod) | 6,554 (5,338 prod) | `#![no_std]`, `#![forbid(unsafe_code)]`, inline unit tests, `lean/proofseam/kcheck/{conformance,defeq,inductive,level,policy,subst,whnf}.lean` (`whnf.lean` is a model sound against its own `Convertible` relation; finite vectors tie it to the Rust reducer, see [WHNF Vector Boundary](#whnf-vector-boundary)) | All 7 `kcheck` specs imported in `lean/proofseam.lean`; expand Lean-to-Rust differential oracle and trim hot-path duplication |
 | `rust/proofseam-kcheck` (CLI binary) | 3 | 1,540 | 1,454 | `#![forbid(unsafe_code)]`, `rust:check`, `rust:test`, strict NDJSON/JSON parsers | Keep CLI strictly as IO/framing shell around `proofseam-kcheck-core` |
 | `rust/proofseam-core` | 2 | 394 (194 prod) | 361 (174 prod) | `#![no_std]`, `#![forbid(unsafe_code)]`, `sdf-equiv.test.ts`, `rust:test` | Keep crate limited to formally linked kernels and vector checks |
 | `lean/` (specs & proofs, incl. `lean/proofseam.lean`) | 29 | 5,349 | 4,500 | `lean:check` kernel elaboration, `leanchecker`, 467 theorems | Outside runtime TCB for proof checking itself; prune unused lemmas (all 7 `kcheck` specs now imported in `lean/proofseam.lean`) |
