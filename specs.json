@@ -2736,6 +2736,7 @@
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/test/verifier/closure-budget-show.mbt.test.ts"
       ],
+      "timeoutSeconds": 120,
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
