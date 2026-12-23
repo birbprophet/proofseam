@@ -675,6 +675,14 @@ const MISMATCHED = [
   assigned({ kind: { Upvar: 0 }, ty: TYPE }, use(MOVE)),
   assigned(PLACE, { Use: [{ Move: 0 }, "Yes"] }),
   assigned(PLACE, { Use: MOVE }),
+  assigned(
+    PLACE,
+    use({
+      Const: {
+        Value: [9, { kind: { Integer: { Unsigned: ["U8", "-4"] } }, ty: TYPE }],
+      },
+    })
+  ),
   assigned(PLACE, { Guess: MOVE }),
   switched({ ...SWITCH, branches: [[CONSTANT, 2]] }),
   switched({ ...SWITCH, fallback: 2 }),

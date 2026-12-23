@@ -29,8 +29,10 @@ const index: Shape = isIndex;
 const text: Shape = (value) => typeof value === "string";
 const flag: Shape = (value) => typeof value === "boolean";
 const nothing: Shape = (value) => value === null;
-const digits: Shape = (value) =>
-  typeof value === "string" && /^-?\d+$/u.test(value);
+const digits =
+  (pattern: RegExp): Shape =>
+  (value) =>
+    typeof value === "string" && pattern.test(value);
 const below =
   (limit: "locals" | "blocks" | "loops"): Shape =>
   (value, scope) =>
@@ -271,8 +273,8 @@ const constantPayload = record({
   kind: variant({
     Bool: flag,
     Integer: variant({
-      Signed: tuple(signedType, digits),
-      Unsigned: tuple(unsignedType, digits),
+      Signed: tuple(signedType, digits(/^-?\d+$/u)),
+      Unsigned: tuple(unsignedType, digits(/^\d+$/u)),
     }),
     Adt: tuple(nullable(index), list(constant)),
     Ref: tuple(globalPlace, nullable(unsizing)),
