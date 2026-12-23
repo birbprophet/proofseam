@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-use super::{JsonBuffers, JsonError, JsonObject, JsonValue, parse_json};
+use super::{Cursor, Decimal, JsonBuffers, JsonError, JsonObject, JsonValue, parse_json};
 
 type Parsed<T> = Result<T, &'static str>;
 const ATOMS: &str = r#"0|7|01|-0|1.5|2e+7|3E-1|1234567|12345678|123456789|9999999999999999999
@@ -315,4 +315,30 @@ fn reader_agrees_with_the_reference_model() {
     }
     assert_eq!(refused.len(), 22, "{refused:?}");
     assert!(accepted > 40_000, "only {accepted} accepted lines");
+}
+
+#[test]
+fn expected_ids_match_their_exact_text() {
+    let mut generator = Generator(73);
+    for power in 0..11_u32 {
+        let start = 10_usize.saturating_pow(power).saturating_sub(40);
+        let mut expected = Decimal::new(start);
+        for value in start..start.saturating_add(80) {
+            let near = value.saturating_add(generator.below(3)).saturating_sub(1);
+            let texts = [
+                value.to_string(),
+                near.to_string(),
+                format!("0{value}"),
+                format!("{value}0"),
+                format!("-{value}"),
+            ];
+            for text in texts {
+                let line = format!("{text}}}\n       ");
+                let mut at = Cursor(line.as_bytes());
+                let read = expected.skip(&mut at, value).and_then(|()| at.skip(b"}\n"));
+                assert_eq!(read.is_some(), text == value.to_string(), "{text}");
+            }
+            expected.advance(value.saturating_add(1));
+        }
+    }
 }

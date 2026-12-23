@@ -2,8 +2,10 @@ use std::collections::BTreeMap;
 
 use proofseam_kcheck_core::check::KernelError;
 use proofseam_kcheck_core::env::{Declaration, DeclarationHeader};
-use proofseam_kcheck_core::expr::{Expr, ExprArena, ExprId, FVarId};
-use proofseam_kcheck_core::level::{LevelArena, NameId, NameTable};
+use proofseam_kcheck_core::expr::{
+    ConstArgsId, ExportId, ExportNode, Expr, ExprArena, ExprId, FVarId, Proof,
+};
+use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::nbe::{Checker, Switches, Terms};
 use proofseam_kcheck_core::policy::AxiomPolicy;
@@ -20,63 +22,62 @@ pub struct Source<'a> {
 struct Translation<'a> {
     source: &'a Source<'a>,
     terms: Terms,
-    done: BTreeMap<ExprId, ExprId>,
+    done: BTreeMap<ExprId, ExportId>,
 }
 
 impl Translation<'_> {
+    fn args(&mut self, levels: &[LevelId]) -> Result<ConstArgsId, KernelError> {
+        self.terms
+            .intern_levels(levels)
+            .ok_or(KernelError::ArenaExhausted)
+    }
+
     fn term(&mut self, expr: ExprId) -> Result<ExprId, KernelError> {
+        let id = self.export(expr)?;
+        self.terms
+            .resolve_export(id)
+            .ok_or(KernelError::InvalidExpr)
+    }
+
+    fn export(&mut self, expr: ExprId) -> Result<ExportId, KernelError> {
         if let Some(&known) = self.done.get(&expr) {
             return Ok(known);
         }
-        let node = self
-            .source
-            .exprs
-            .get(expr)
-            .ok_or(KernelError::InvalidExpr)?;
-        let made = match node {
-            Expr::BVar(idx) => self.terms.bvar(idx),
+        let source = self.source;
+        let node = match source.exprs.get(expr).ok_or(KernelError::InvalidExpr)? {
+            Expr::BVar(idx) => ExportNode::BVar(idx),
             Expr::FVar(id) => {
-                let name = *self
-                    .source
+                let name = *source
                     .locals
                     .get(&id)
                     .ok_or(KernelError::UnknownFVar { fvar: id })?;
-                self.terms.const_expr(self.source.levels, name, &[])
+                ExportNode::Const(name, self.args(&[])?)
             }
-            Expr::Sort(level) => self.terms.sort(self.source.levels, level),
+            Expr::Sort(level) => ExportNode::Sort(level),
             Expr::Const { name, levels } => {
-                let args = self
-                    .source
+                let args = source
                     .exprs
                     .get_levels(levels)
                     .ok_or(KernelError::InvalidExpr)?;
-                self.terms.const_expr(self.source.levels, name, args)
+                ExportNode::Const(name, self.args(args)?)
             }
             Expr::App { fn_expr, arg_expr } => {
-                let function = self.term(fn_expr)?;
-                let arg = self.term(arg_expr)?;
-                self.terms.application(function, arg)
+                ExportNode::App(self.export(fn_expr)?, self.export(arg_expr)?)
             }
-            Expr::Lam { ty, body, .. } => {
-                let ty = self.term(ty)?;
-                let body = self.term(body)?;
-                self.terms.lam(ty, body)
-            }
+            Expr::Lam { ty, body, .. } => ExportNode::Lam(self.export(ty)?, self.export(body)?),
             Expr::Forall { ty, body, .. } => {
-                let ty = self.term(ty)?;
-                let body = self.term(body)?;
-                self.terms.forall(ty, body)
+                ExportNode::Forall(self.export(ty)?, self.export(body)?)
             }
             Expr::Let { ty, val, body, .. } => {
-                let ty = self.term(ty)?;
-                let value = self.term(val)?;
-                let body = self.term(body)?;
-                self.terms.let_expr(ty, value, body)
+                ExportNode::Let(self.export(ty)?, self.export(val)?, self.export(body)?)
             }
-            Expr::MData { expr } => Some(self.term(expr)?),
+            Expr::MData { expr } => ExportNode::Alias(self.export(expr)?),
             Expr::Lit(_) | Expr::Proj { .. } => return Err(KernelError::InvalidExpr),
         };
-        let made = made.ok_or(KernelError::ArenaExhausted)?;
+        let made = self
+            .terms
+            .push_export(source.levels, node)
+            .ok_or(KernelError::ArenaExhausted)?;
         self.done.insert(expr, made);
         Ok(made)
     }
@@ -94,10 +95,16 @@ impl Translation<'_> {
         match &mut decl {
             Declaration::Axiom { header, .. } => *header = own,
             Declaration::Definition { header, value, .. }
-            | Declaration::Theorem { header, value, .. }
             | Declaration::Opaque { header, value, .. } => {
                 *header = own;
                 *value = self.term(*value)?;
+            }
+            Declaration::Theorem { header, value, .. } => {
+                let Proof::Term(term) = *value else {
+                    return Err(KernelError::InvalidExpr);
+                };
+                *header = own;
+                *value = Proof::Term(self.term(term)?);
             }
             _ => return Err(KernelError::InvalidExpr),
         }
@@ -115,8 +122,7 @@ pub fn admit(
     let run = |switches| -> Result<Verdict, KernelError> {
         let mut names = source.names.clone();
         let mut levels = source.levels.clone();
-        let terms = Terms::source(limits.max_nodes, limits.max_nodes, &levels)
-            .ok_or(KernelError::ArenaExhausted)?;
+        let terms = Terms::source(limits.max_nodes, limits.max_nodes);
         let mut translation = Translation {
             source,
             terms,

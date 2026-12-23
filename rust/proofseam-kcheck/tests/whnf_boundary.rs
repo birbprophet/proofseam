@@ -11,7 +11,7 @@ use proofseam_kcheck_core::check::{KernelError, TypeChecker};
 use proofseam_kcheck_core::env::{
     Declaration, DeclarationHeader, Environment, ReducibilityHint, Safety,
 };
-use proofseam_kcheck_core::expr::{BinderInfo, Expr, ExprArena, ExprId, FVarId};
+use proofseam_kcheck_core::expr::{BinderInfo, Expr, ExprArena, ExprId, FVarId, Proof};
 use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::policy::AxiomPolicy;
@@ -633,7 +633,7 @@ impl Session {
                 level_params: Vec::new(),
                 ty: wanted,
             },
-            value,
+            value: Proof::Term(value),
             all: vec!["probe".into()],
         };
         let source = mirror::Source {

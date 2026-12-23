@@ -2,7 +2,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use core::fmt;
 
-use crate::expr::ExprId;
+use crate::expr::{ExprId, Proof};
 use crate::limits::Limits;
 use crate::policy::{AxiomPolicy, PolicyError};
 
@@ -81,7 +81,7 @@ pub enum Declaration {
     },
     Theorem {
         header: DeclarationHeader,
-        value: ExprId,
+        value: Proof,
         all: alloc::vec::Vec<String>,
     },
     Opaque {
@@ -364,7 +364,7 @@ mod tests {
     use super::{
         Declaration, DeclarationHeader, EnvError, Environment, QuotKind, ReducibilityHint, Safety,
     };
-    use crate::expr::ExprId;
+    use crate::expr::{ExprId, Proof};
     use crate::policy::{AxiomPolicy, PolicyError};
     use alloc::vec;
 
@@ -381,13 +381,13 @@ mod tests {
         let mut env = Environment::new(AxiomPolicy::standard());
         env.insert(Declaration::Theorem {
             header: mk_header("t", &["u", "v"]),
-            value: ExprId(0),
+            value: Proof::Term(ExprId(0)),
             all: vec!["t".into()],
         })?;
         assert_eq!(
             env.insert(Declaration::Theorem {
                 header: mk_header("t", &[]),
-                value: ExprId(0),
+                value: Proof::Term(ExprId(0)),
                 all: vec!["t".into()],
             }),
             Err(EnvError::DuplicateDeclaration { name: "t".into() })

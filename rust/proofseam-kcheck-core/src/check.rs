@@ -26,6 +26,7 @@ pub struct TypeChecker<'a> {
     inferred_types: Cache,
     pub(crate) equal: Cache,
     pub(crate) unequal: Cache,
+    pub(crate) unit_like: Cache,
     instances: Cache,
     decl_index: Cache,
     decls: Vec<Option<&'a Declaration>>,
@@ -33,6 +34,7 @@ pub struct TypeChecker<'a> {
     pub(crate) checking_decl: bool,
     pub(crate) steps: u64,
     pub(crate) max_steps: u64,
+    pub(crate) spare: u64,
     pub(crate) depth: u32,
     pub(crate) max_depth: u32,
 }
@@ -77,6 +79,7 @@ impl<'a> TypeChecker<'a> {
             inferred_types: Cache::new(),
             equal: Cache::new(),
             unequal: Cache::new(),
+            unit_like: Cache::new(),
             instances: Cache::new(),
             decl_index: Cache::new(),
             decls: Vec::new(),
@@ -84,6 +87,7 @@ impl<'a> TypeChecker<'a> {
             checking_decl: false,
             steps: 0,
             max_steps: limits.max_steps,
+            spare: limits.max_steps.wrapping_shr(4),
             depth: 0,
             max_depth: limits.max_depth,
         }
@@ -103,6 +107,7 @@ impl<'a> TypeChecker<'a> {
             &mut self.inferred_types,
             &mut self.equal,
             &mut self.unequal,
+            &mut self.unit_like,
         ] {
             cache.clear();
         }
@@ -707,7 +712,11 @@ impl<'a> TypeChecker<'a> {
                         decl: header.name.clone(),
                     });
                 }
-                self.check_value(&header.name, *value, header.ty, &declared_param_ids)
+                let value = self
+                    .exprs
+                    .proof_term(*value)
+                    .ok_or(KernelError::ArenaExhausted)?;
+                self.check_value(&header.name, value, header.ty, &declared_param_ids)
             }
             Declaration::Opaque {
                 value, is_unsafe, ..
@@ -1367,6 +1376,7 @@ pub(crate) fn isolated<T>(
     levels
         .rollback(level_mark)
         .ok_or(KernelError::InvalidExpr)?;
+    exprs.keep_demanded().ok_or(KernelError::ArenaExhausted)?;
     result
 }
 

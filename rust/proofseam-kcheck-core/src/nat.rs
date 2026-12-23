@@ -176,6 +176,13 @@ impl Nat {
         full_limbs.saturating_mul(64).saturating_add(top_bits)
     }
 
+    #[must_use]
+    pub fn exact_log2(&self) -> Option<usize> {
+        let (top, low) = self.as_limbs().split_last()?;
+        (top.is_power_of_two() && low.iter().all(|&limb| limb == 0))
+            .then(|| self.bit_len().saturating_sub(1))
+    }
+
     fn shl1_with_bit(&self, low_bit: bool) -> Self {
         let low = u64::from(low_bit);
         if let Repr::Small(v) = &self.0

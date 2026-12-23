@@ -1,142 +1,131 @@
 use std::borrow::Cow;
 
-use proofseam_kcheck_core::expr::{BinderInfo, ExprArena, ExprId};
-use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId};
+use proofseam_kcheck_core::expr::{
+    ConstArgsId, ExportId, ExportNode, ExprArena, ExprId, LitId, Literal,
+};
+use proofseam_kcheck_core::level::{LevelArena, LevelId};
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::nat::Nat;
 use proofseam_kcheck_core::nbe::Terms;
 
-use super::{ANONYMOUS, Engine};
+use super::Engine;
 
 pub enum Store {
     Tree(Box<ExprArena>),
     Shared(Box<Terms>),
 }
 
-const INFO: BinderInfo = BinderInfo::Default;
-
 impl Store {
-    pub fn new(engine: Engine, limits: Limits, levels: &LevelArena) -> Self {
-        let shared = match engine {
-            Engine::Current => None,
-            Engine::Nbe(_, export) => Terms::source(export, limits.max_nodes, levels),
-        };
-        shared.map_or_else(
-            || Self::Tree(Box::new(ExprArena::with_max_nodes(limits.max_nodes))),
-            |terms| Self::Shared(Box::new(terms)),
-        )
-    }
-
-    pub fn is_full(&self) -> bool {
-        match self {
-            Self::Tree(exprs) => exprs.is_full(),
-            Self::Shared(terms) => terms.is_full(),
-        }
-    }
-
-    pub fn is_closed(&self, expr: ExprId) -> bool {
-        match self {
-            Self::Tree(exprs) => exprs.is_closed(expr),
-            Self::Shared(terms) => terms.is_closed(expr),
-        }
-    }
-
-    pub fn bvar(&mut self, idx: u32) -> Option<ExprId> {
-        match self {
-            Self::Tree(exprs) => exprs.bvar(idx),
-            Self::Shared(terms) => terms.bvar(idx),
-        }
-    }
-
-    pub fn sort(&mut self, levels: &LevelArena, level: LevelId) -> Option<ExprId> {
-        match self {
-            Self::Tree(exprs) => exprs.sort(level),
-            Self::Shared(terms) => terms.sort(levels, level),
-        }
-    }
-
-    pub fn const_expr(
-        &mut self,
-        levels: &LevelArena,
-        name: NameId,
-        args: &[LevelId],
-    ) -> Option<ExprId> {
-        match self {
-            Self::Tree(exprs) => exprs.const_expr(name, args),
-            Self::Shared(terms) => terms.const_expr(levels, name, args),
+    pub fn new(engine: Engine, limits: Limits) -> Self {
+        match engine {
+            Engine::Current => Self::Tree(Box::new(ExprArena::with_max_nodes(limits.max_nodes))),
+            Engine::Nbe(_, export) => {
+                Self::Shared(Box::new(Terms::source(export, limits.max_nodes)))
+            }
         }
     }
 
     #[inline]
-    pub fn app(&mut self, function: ExprId, arg: ExprId) -> Option<ExprId> {
+    pub const fn export_len(&self) -> usize {
         match self {
-            Self::Tree(exprs) => exprs.app(function, arg),
-            Self::Shared(terms) => terms.application(function, arg),
+            Self::Tree(exprs) => exprs.export_len(),
+            Self::Shared(terms) => terms.export_len(),
         }
     }
 
-    pub fn lam(&mut self, ty: ExprId, body: ExprId) -> Option<ExprId> {
+    #[inline]
+    pub fn export_id(&self, index: usize) -> Option<ExportId> {
         match self {
-            Self::Tree(exprs) => exprs.lam(ANONYMOUS, ty, body, INFO),
-            Self::Shared(terms) => terms.lam(ty, body),
+            Self::Tree(exprs) => exprs.export_id(index),
+            Self::Shared(terms) => terms.export_id(index),
         }
     }
 
-    pub fn forall(&mut self, ty: ExprId, body: ExprId) -> Option<ExprId> {
+    pub fn export_is_closed(&self, id: ExportId) -> bool {
         match self {
-            Self::Tree(exprs) => exprs.forall(ANONYMOUS, ty, body, INFO),
-            Self::Shared(terms) => terms.forall(ty, body),
+            Self::Tree(exprs) => exprs.export_is_closed(id),
+            Self::Shared(terms) => terms.export_is_closed(id),
         }
     }
 
-    pub fn let_expr(&mut self, ty: ExprId, value: ExprId, body: ExprId) -> Option<ExprId> {
+    #[inline]
+    pub fn push_app(&mut self, function: ExportId, arg: ExportId) -> Option<ExportId> {
         match self {
-            Self::Tree(exprs) => exprs.let_expr(ANONYMOUS, ty, value, body, false),
-            Self::Shared(terms) => terms.let_expr(ty, value, body),
+            Self::Tree(exprs) => exprs.push_app(function, arg),
+            Self::Shared(terms) => terms.push_app(function, arg),
         }
     }
 
-    pub fn proj(&mut self, name: NameId, idx: u32, value: ExprId) -> Option<ExprId> {
+    #[inline]
+    pub fn push_lam(&mut self, ty: ExportId, body: ExportId) -> Option<ExportId> {
         match self {
-            Self::Tree(exprs) => exprs.proj(name, idx, value),
-            Self::Shared(terms) => terms.proj(name, idx, value),
+            Self::Tree(exprs) => exprs.push_lam(ty, body),
+            Self::Shared(terms) => terms.push_lam(ty, body),
         }
     }
 
-    pub fn nat_lit(&mut self, value: Nat) -> Option<ExprId> {
+    #[inline]
+    pub fn push_forall(&mut self, ty: ExportId, body: ExportId) -> Option<ExportId> {
         match self {
-            Self::Tree(exprs) => exprs.nat_lit(value),
-            Self::Shared(terms) => terms.nat_lit(value),
+            Self::Tree(exprs) => exprs.push_forall(ty, body),
+            Self::Shared(terms) => terms.push_forall(ty, body),
         }
     }
 
-    pub fn str_lit(&mut self, text: &str) -> Option<ExprId> {
+    pub fn push_export(&mut self, levels: &LevelArena, node: ExportNode) -> Option<ExportId> {
         match self {
-            Self::Tree(exprs) => exprs.intern_str(Cow::Borrowed(text)),
-            Self::Shared(terms) => terms.str_lit(text),
+            Self::Tree(exprs) => exprs.push_export(node),
+            Self::Shared(terms) => terms.push_export(levels, node),
         }
     }
 
-    pub fn bytes_lit(&mut self, hex: &str) -> Option<ExprId> {
+    pub fn resolve_export(&mut self, id: ExportId) -> Option<ExprId> {
         match self {
-            Self::Tree(exprs) => exprs.bytes_lit(Cow::Borrowed(hex)),
-            Self::Shared(terms) => terms.bytes_lit(hex),
+            Self::Tree(exprs) => exprs.resolve_export(id),
+            Self::Shared(terms) => terms.resolve_export(id),
+        }
+    }
+
+    pub fn resolve_body(&mut self, id: ExportId) -> Option<ExprId> {
+        match self {
+            Self::Tree(exprs) => exprs.resolve_body(id),
+            Self::Shared(terms) => terms.resolve_export(id),
+        }
+    }
+
+    pub const fn settle_exports(&mut self) {
+        if let Self::Tree(exprs) = self {
+            exprs.settle_exports();
+        }
+    }
+
+    pub fn intern_levels(&mut self, args: &[LevelId]) -> Option<ConstArgsId> {
+        match self {
+            Self::Tree(exprs) => exprs.intern_levels(args),
+            Self::Shared(terms) => terms.intern_levels(args),
+        }
+    }
+
+    pub fn intern_nat(&mut self, value: Nat) -> Option<Literal> {
+        match self {
+            Self::Tree(exprs) => exprs.intern_nat(value),
+            Self::Shared(terms) => terms.intern_nat(value),
+        }
+    }
+
+    pub fn intern_text(&mut self, text: &str) -> Option<LitId> {
+        match self {
+            Self::Tree(exprs) => exprs.intern_text(Cow::Borrowed(text)),
+            Self::Shared(terms) => terms.intern_text(text),
         }
     }
 
     #[cfg(test)]
-    pub fn len(&self) -> usize {
+    pub fn tree(&self) -> &ExprArena {
+        static EMPTY: std::sync::OnceLock<ExprArena> = std::sync::OnceLock::new();
         match self {
-            Self::Tree(exprs) => exprs.len(),
-            Self::Shared(terms) => terms.len(),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn get(&self, expr: ExprId) -> Option<proofseam_kcheck_core::expr::Expr> {
-        match self {
-            Self::Tree(exprs) => exprs.get(expr),
-            Self::Shared(_) => None,
+            Self::Tree(exprs) => exprs,
+            Self::Shared(_) => EMPTY.get_or_init(ExprArena::new),
         }
     }
 }

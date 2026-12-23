@@ -1,50 +1,58 @@
 use super::table::index;
 use super::term::{Node, TermId, Terms};
-use crate::expr::ExprId;
-use crate::level::{LevelArena, LevelId, NameId};
+use crate::expr::{ConstArgsId, ExportId, ExportNode, ExprId, LitId, Literal};
+use crate::level::{LevelArena, LevelId};
 use crate::nat::Nat;
-
-const fn id(term: TermId) -> ExprId {
-    ExprId(term.0)
-}
-
-const fn term(expr: ExprId) -> TermId {
-    TermId(expr.0)
-}
 
 impl Terms {
     #[must_use]
-    pub fn source(max_export: u32, max_scratch: u32, levels: &LevelArena) -> Option<Self> {
-        let mut terms = Self::new(max_export, max_scratch, true);
-        terms.base(levels, Node::Sort(levels.zero())).ok()?;
-        Some(terms)
-    }
-
-    #[must_use]
-    pub const fn len(&self) -> usize {
-        self.base_len()
-    }
-
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.base_len() == 0
-    }
-
-    #[must_use]
-    pub const fn is_full(&self) -> bool {
-        self.base_len() >= self.capacity()
-    }
-
-    #[must_use]
-    pub fn is_closed(&self, expr: ExprId) -> bool {
-        self.owns(term(expr)) && self.get(term(expr)).closed()
+    pub fn source(max_export: u32, max_scratch: u32) -> Self {
+        Self::new(max_export, max_scratch, true)
     }
 
     pub(super) fn owns(&self, at: TermId) -> bool {
         at.is_base() && index(at.0) < self.base_len()
     }
 
-    fn keep(&mut self, node: Node) -> Option<ExprId> {
+    #[must_use]
+    pub const fn export_len(&self) -> usize {
+        self.exports.len()
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn export_id(&self, at: usize) -> Option<ExportId> {
+        let id = u32::try_from(at).ok()?;
+        (at < self.export_len()).then_some(ExportId(id))
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn resolve_export(&self, id: ExportId) -> Option<ExprId> {
+        self.exports.get(index(id.0)).map(|term| ExprId(term.0))
+    }
+
+    #[inline]
+    fn exported(&self, id: ExportId) -> Option<TermId> {
+        self.exports.get(index(id.0)).copied()
+    }
+
+    #[must_use]
+    pub fn export_is_closed(&self, id: ExportId) -> bool {
+        self.exported(id).is_some_and(|at| self.get(at).closed())
+    }
+
+    #[inline]
+    fn export(&mut self, at: TermId) -> Option<ExportId> {
+        if self.export_len() >= self.capacity() {
+            return None;
+        }
+        let id = u32::try_from(self.exports.len()).ok()?;
+        self.exports.push(at);
+        Some(ExportId(id))
+    }
+
+    fn keep(&mut self, node: Node) -> Option<ExportId> {
         let known = match node {
             Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => self.refer(a) && self.refer(b),
             Node::Let(a, b, c) => self.refer(a) && self.refer(b) && self.refer(c),
@@ -55,69 +63,67 @@ impl Terms {
             return None;
         }
         let term = self.shape(node).ok()?;
-        self.append(term).ok().map(id)
-    }
-
-    pub fn bvar(&mut self, idx: u32) -> Option<ExprId> {
-        self.keep(Node::BVar(idx))
-    }
-
-    pub fn sort(&mut self, levels: &LevelArena, level: LevelId) -> Option<ExprId> {
-        self.base(levels, Node::Sort(level)).ok().map(id)
-    }
-
-    pub fn const_expr(
-        &mut self,
-        levels: &LevelArena,
-        name: NameId,
-        args: &[LevelId],
-    ) -> Option<ExprId> {
-        let args = self.level_list(args).ok()?;
-        self.base(levels, Node::Const { name, levels: args })
-            .ok()
-            .map(id)
+        let at = self.append(term).ok()?;
+        self.export(at)
     }
 
     #[inline]
-    pub fn application(&mut self, function: ExprId, arg: ExprId) -> Option<ExprId> {
-        self.append_app(term(function), term(arg)).map(id)
+    pub fn push_app(&mut self, function: ExportId, arg: ExportId) -> Option<ExportId> {
+        let at = self.append_app(self.exported(function)?, self.exported(arg)?)?;
+        self.export(at)
     }
 
-    pub fn lam(&mut self, ty: ExprId, body: ExprId) -> Option<ExprId> {
-        self.keep(Node::Lam(term(ty), term(body)))
+    pub fn push_lam(&mut self, ty: ExportId, body: ExportId) -> Option<ExportId> {
+        self.keep(Node::Lam(self.exported(ty)?, self.exported(body)?))
     }
 
-    pub fn forall(&mut self, ty: ExprId, body: ExprId) -> Option<ExprId> {
-        self.keep(Node::Pi(term(ty), term(body)))
+    pub fn push_forall(&mut self, ty: ExportId, body: ExportId) -> Option<ExportId> {
+        self.keep(Node::Pi(self.exported(ty)?, self.exported(body)?))
     }
 
-    pub fn let_expr(&mut self, ty: ExprId, value: ExprId, body: ExprId) -> Option<ExprId> {
-        self.keep(Node::Let(term(ty), term(value), term(body)))
+    pub fn push_export(&mut self, levels: &LevelArena, node: ExportNode) -> Option<ExportId> {
+        let node = match node {
+            ExportNode::App(function, arg) => return self.push_app(function, arg),
+            ExportNode::Lam(ty, body) => return self.push_lam(ty, body),
+            ExportNode::Forall(ty, body) => return self.push_forall(ty, body),
+            ExportNode::Alias(inner) => return self.export(self.exported(inner)?),
+            ExportNode::Sort(level) => {
+                let at = self.base(levels, Node::Sort(level)).ok()?;
+                return self.export(at);
+            }
+            ExportNode::Const(name, ConstArgsId(args)) => {
+                let node = Node::Const { name, levels: args };
+                let at = self.base(levels, node).ok()?;
+                return self.export(at);
+            }
+            ExportNode::BVar(idx) => Node::BVar(idx),
+            ExportNode::Let(ty, value, body) => Node::Let(
+                self.exported(ty)?,
+                self.exported(value)?,
+                self.exported(body)?,
+            ),
+            ExportNode::Proj(name, idx, value) => Node::Proj {
+                name,
+                idx,
+                value: self.exported(value)?,
+            },
+            ExportNode::Lit(Literal::Nat(id)) => Node::Nat(id.0),
+            ExportNode::Lit(Literal::Str(id)) => Node::Str(id.0),
+            ExportNode::Lit(Literal::Bytes(id)) => Node::Bytes(id.0),
+        };
+        self.keep(node)
     }
 
-    pub fn proj(&mut self, name: NameId, idx: u32, value: ExprId) -> Option<ExprId> {
-        self.keep(Node::Proj {
-            name,
-            idx,
-            value: term(value),
-        })
+    pub fn intern_levels(&mut self, args: &[LevelId]) -> Option<ConstArgsId> {
+        self.level_list(args).ok().map(ConstArgsId)
     }
 
-    pub fn nat_lit(&mut self, value: Nat) -> Option<ExprId> {
-        let value = self.base_nat(value).ok()?;
-        self.keep(Node::Nat(value))
+    pub fn intern_nat(&mut self, value: Nat) -> Option<Literal> {
+        let id = self.base_nat(value).ok()?;
+        Some(Literal::Nat(LitId(id)))
     }
 
-    pub fn str_lit(&mut self, text: &str) -> Option<ExprId> {
-        let text = self.string(text).ok()?;
-        self.keep(Node::Str(text))
-    }
-
-    pub fn bytes_lit(&mut self, hex: &str) -> Option<ExprId> {
-        if !crate::expr::is_byte_hex(hex) {
-            return None;
-        }
-        let text = self.string(hex).ok()?;
-        self.keep(Node::Bytes(text))
+    pub fn intern_text(&mut self, text: &str) -> Option<LitId> {
+        self.string(text).ok().map(LitId)
     }
 }

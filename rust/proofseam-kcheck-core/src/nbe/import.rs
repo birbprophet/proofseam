@@ -7,7 +7,7 @@ use super::term::{TermId, Terms};
 use super::{Core, Fail, Res, Switches};
 use crate::check::KernelError;
 use crate::env::{Declaration, DeclarationHeader, EnvCounts, EnvError, Safety};
-use crate::expr::ExprId;
+use crate::expr::{ExprId, Proof};
 use crate::level::{LevelArena, NameId, NameTable};
 use crate::limits::Limits;
 use crate::policy::AxiomPolicy;
@@ -202,7 +202,18 @@ impl Checker {
                 }
                 Body::Definition(term(*value)?, *hints)
             }
-            Declaration::Theorem { value, .. } => Body::Theorem(term(*value)?),
+            Declaration::Theorem { value, .. } => {
+                let value = match *value {
+                    Proof::Term(value) => value,
+                    Proof::Export(id) => self
+                        .core
+                        .heap
+                        .terms
+                        .resolve_export(id)
+                        .ok_or(KernelError::InvalidExpr)?,
+                };
+                Body::Theorem(term(value)?)
+            }
             Declaration::Opaque {
                 value, is_unsafe, ..
             } => {

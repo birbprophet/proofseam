@@ -138,6 +138,7 @@ pub fn parse_json<'a>(
     Ok(value)
 }
 
+#[inline]
 fn leading_bytes(marks: u64) -> usize {
     usize::try_from(marks.trailing_zeros().wrapping_shr(3)).unwrap_or(0)
 }
@@ -151,6 +152,33 @@ fn plain_bytes(word: u64) -> usize {
     leading_bytes(marks & HIGH_BITS)
 }
 
+#[inline]
+fn word_at(bytes: &[u8], pos: usize) -> Option<u64> {
+    let rest = bytes.get(pos..)?;
+    if let Some(word) = rest.first_chunk() {
+        return Some(u64::from_le_bytes(*word));
+    }
+    let missing = 8_usize.wrapping_sub(rest.len()).wrapping_shl(3);
+    u64::from_le_bytes(*bytes.last_chunk()?).checked_shr(u32::try_from(missing).ok()?)
+}
+
+fn skip_plain(bytes: &[u8], mut pos: usize) -> usize {
+    while let Some(word) = word_at(bytes, pos) {
+        let plain = plain_bytes(word);
+        pos = pos.wrapping_add(plain);
+        if plain < 8 {
+            break;
+        }
+    }
+    pos
+}
+
+#[inline]
+const fn digit_ends(digits: u64) -> u64 {
+    (digits.wrapping_add(ONES * 0x76) | digits) & HIGH_BITS
+}
+
+#[inline]
 const fn eight_digits(ones: u64) -> u64 {
     let pairs = ones.wrapping_mul(10).wrapping_add(ones >> 8) & 0x00ff_00ff_00ff_00ff;
     let quads = pairs.wrapping_mul(100).wrapping_add(pairs >> 16) & 0x0000_ffff_0000_ffff;
@@ -160,6 +188,15 @@ const fn eight_digits(ones: u64) -> u64 {
 pub struct Cursor<'a>(pub &'a [u8]);
 
 impl<'a> Cursor<'a> {
+    pub fn plain_string(&mut self) -> Option<&'a str> {
+        self.skip(b"\"")?;
+        let end = skip_plain(self.0, 0);
+        let (text, rest) = self.0.split_at_checked(end)?;
+        self.0 = rest;
+        self.skip(b"\"")?;
+        std::str::from_utf8(text).ok()
+    }
+
     #[inline]
     pub fn skip<const N: usize>(&mut self, expected: &[u8; N]) -> Option<()> {
         let (found, rest) = self.0.split_first_chunk()?;
@@ -167,26 +204,29 @@ impl<'a> Cursor<'a> {
     }
 
     #[inline]
-    pub fn number(&mut self) -> Option<usize> {
-        let word = u64::from_le_bytes(*self.0.first_chunk()?);
-        let digits = word ^ (ONES * 0x30);
-        let marks = (digits.wrapping_add(ONES * 0x76) | digits) & HIGH_BITS;
+    pub fn index_after<const N: usize>(&mut self, prefix: &[u8; N]) -> Option<usize> {
+        self.skip(prefix)?;
+        let digits = u64::from_le_bytes(*self.0.first_chunk()?) ^ (ONES * 0x30);
+        let marks = digit_ends(digits);
         if marks == 0 {
-            return self.long_number(digits);
+            return self.long_index();
         }
-        let bits = marks.trailing_zeros() & !7;
-        if bits == 0 || digits.trailing_zeros() >= 8 && bits != 8 {
+        let count = leading_bytes(marks);
+        if count == 0 || digits.trailing_zeros() >= 8 && count != 1 {
             return None;
         }
-        let value = eight_digits(digits.wrapping_shl(bits.wrapping_neg()));
-        self.0 = self.0.get(leading_bytes(marks)..)?;
-        usize::try_from(value).ok()
+        self.0 = self.0.get(count..)?;
+        let unused = (marks.trailing_zeros() & !7).wrapping_neg();
+        usize::try_from(eight_digits(digits.wrapping_shl(unused))).ok()
     }
 
     #[inline]
-    fn long_number(&mut self, digits: u64) -> Option<usize> {
-        if digits.trailing_zeros() >= 8 {
-            return None;
+    fn long_index(&mut self) -> Option<usize> {
+        let digits = u64::from_le_bytes(*self.0.first_chunk()?) ^ (ONES * 0x30);
+        if digit_ends(digits) != 0 || digits.trailing_zeros() >= 8 {
+            let (value, end) = Parser::short_uint(self.0, 0)?;
+            self.0 = self.0.get(end..)?;
+            return usize::try_from(value).ok();
         }
         let mut value = eight_digits(digits);
         let mut rest = self.0.get(8..)?;
@@ -197,27 +237,49 @@ impl<'a> Cursor<'a> {
         self.0 = rest;
         usize::try_from(value).ok()
     }
+}
 
-    #[inline]
-    pub fn index_after<const N: usize>(&mut self, prefix: &[u8; N]) -> Option<usize> {
-        self.skip(prefix)?;
-        self.number()
+#[derive(Default)]
+pub struct Decimal {
+    text: u64,
+    bits: u32,
+}
+
+impl Decimal {
+    pub fn new(value: usize) -> Self {
+        let text = value.to_string();
+        let mut word = [0; 8];
+        let Some(digits) = word.get_mut(..text.len()) else {
+            return Self::default();
+        };
+        digits.copy_from_slice(text.as_bytes());
+        Self {
+            text: u64::from_le_bytes(word),
+            bits: u32::try_from(text.len()).unwrap_or(0).wrapping_shl(3),
+        }
     }
 
-    pub fn plain_text(&mut self) -> Option<&'a str> {
-        let bytes = self.0;
-        let mut end = 0_usize;
-        loop {
-            let word = u64::from_le_bytes(*bytes.get(end..)?.first_chunk()?);
-            let plain = plain_bytes(word);
-            end = end.wrapping_add(plain);
-            if plain < 8 {
-                break;
-            }
+    pub fn advance(&mut self, value: usize) {
+        let last = self.bits.wrapping_sub(8);
+        if self.bits != 0 && self.text.wrapping_shr(last) != u64::from(b'9') {
+            self.text = self.text.wrapping_add(1_u64.wrapping_shl(last));
+        } else {
+            *self = Self::new(value);
         }
-        let (text, rest) = bytes.split_at_checked(end)?;
-        self.0 = rest;
-        std::str::from_utf8(text).ok()
+    }
+
+    #[inline]
+    pub fn skip(&self, at: &mut Cursor<'_>, value: usize) -> Option<()> {
+        if self.bits == 0 {
+            return (at.long_index()? == value).then_some(());
+        }
+        let found = u64::from_le_bytes(*at.0.first_chunk()?) ^ self.text;
+        if found.wrapping_shl(self.bits.wrapping_neg()) != 0 {
+            return None;
+        }
+        at.0 =
+            at.0.get(usize::try_from(self.bits.wrapping_shr(3)).ok()?..)?;
+        Some(())
     }
 }
 
@@ -249,30 +311,11 @@ impl<'a> Parser<'a, '_> {
         self.next_byte()
     }
 
-    fn word_at(bytes: &[u8], pos: usize) -> Option<u64> {
-        let rest = bytes.get(pos..)?;
-        if let Some(word) = rest.first_chunk() {
-            return Some(u64::from_le_bytes(*word));
-        }
-        let missing = 8_usize.wrapping_sub(rest.len()).wrapping_shl(3);
-        u64::from_le_bytes(*bytes.last_chunk()?).checked_shr(u32::try_from(missing).ok()?)
-    }
-
-    fn skip_plain(&mut self) {
-        while let Some(word) = Self::word_at(self.input.as_bytes(), self.pos) {
-            let plain = plain_bytes(word);
-            self.pos = self.pos.wrapping_add(plain);
-            if plain < 8 {
-                return;
-            }
-        }
-    }
-
     fn parse_plain_key(&mut self) -> Option<&'a str> {
         let quote = self.pos;
         let start = quote.wrapping_add(1);
         self.pos = start;
-        self.skip_plain();
+        self.pos = skip_plain(self.input.as_bytes(), self.pos);
         let end = self.pos;
         let bytes = self.input.as_bytes();
         if bytes.get(quote) != Some(&b'"') || bytes.get(end..)?.first_chunk() != Some(b"\":") {
@@ -295,9 +338,10 @@ impl<'a> Parser<'a, '_> {
         Ok(key)
     }
 
+    #[inline]
     fn short_uint(bytes: &[u8], pos: usize) -> Option<(u64, usize)> {
-        let digits = Self::word_at(bytes, pos)? ^ (ONES * 0x30);
-        let marks = (digits.wrapping_add(ONES * 0x76) | digits) & HIGH_BITS;
+        let digits = word_at(bytes, pos)? ^ (ONES * 0x30);
+        let marks = digit_ends(digits);
         let count = leading_bytes(marks);
         if count == 0 || digits.trailing_zeros() >= 8 && count != 1 {
             return None;
@@ -422,7 +466,7 @@ impl<'a> Parser<'a, '_> {
         let mut start = self.pos;
         let mut out = String::new();
         loop {
-            self.skip_plain();
+            self.pos = skip_plain(self.input.as_bytes(), self.pos);
             let Some(b) = self.next_byte() else {
                 return Err(JsonError::new("unterminated JSON string"));
             };

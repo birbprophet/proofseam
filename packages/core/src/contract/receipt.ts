@@ -593,6 +593,8 @@ const normalizeHmacKey = (
       : undefined;
   return secret instanceof Uint8Array ? usableHmacKey(secret) : undefined;
 };
+export const isUsableHmacKey = (secret: string | Uint8Array): boolean =>
+  normalizeHmacKey(secret) !== undefined;
 const computeReceiptHmacBytes = (
   r: VerificationReceipt,
   key: Uint8Array
@@ -651,6 +653,27 @@ export const verifyReceiptHmac: {
     return Result.succeed(r);
   }
 );
+export interface DeriveReceiptInput {
+  readonly parent: VerificationReceipt;
+  readonly patch: Partial<Omit<VerificationReceipt, "hmacSha256">>;
+  readonly secret?: string | Uint8Array;
+}
+export const deriveReceipt = (
+  input: DeriveReceiptInput
+): ReceiptHmacVerified => {
+  const { parent, patch, secret } = input;
+  const base =
+    secret === undefined
+      ? Result.succeed(parent)
+      : verifyReceiptHmac(parent, secret);
+  if (Result.isFailure(base)) return Result.fail(base.failure);
+  const { hmacSha256: _, ...unsigned } = { ...base.success, ...patch };
+  if (secret !== undefined) return signReceiptHmac(unsigned, secret);
+  return Result.mapError(
+    S.decodeResult(VerificationReceipt)(unsigned, strict),
+    () => "invalid-receipt" as const
+  );
+};
 const receiptProved = (
   r: VerificationReceipt,
   thms: ReadonlyArray<{ readonly name: string }>

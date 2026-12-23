@@ -128,6 +128,7 @@ impl Term {
 
 #[derive(Clone, Debug)]
 pub struct Terms {
+    pub(super) exports: Vec<TermId>,
     base: Vec<Term>,
     scratch: Vec<Term>,
     known_scratch: Interner,
@@ -194,6 +195,7 @@ impl Terms {
         let mut known_sets = Interner::new();
         known_sets.add(hash_ids([]), 0);
         Self {
+            exports: Vec::new(),
             base: Vec::new(),
             scratch: Vec::new(),
             known_scratch: Interner::new(),
