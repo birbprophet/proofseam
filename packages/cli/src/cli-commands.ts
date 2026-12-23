@@ -162,6 +162,7 @@ export const executeVerify = (cfg: {
   readonly closureDigest: O.Option<string>;
   readonly patchDigest: O.Option<string>;
   readonly show: boolean;
+  readonly allowEmpty: boolean;
   readonly theorem: ReadonlyArray<string>;
   readonly deps: VerifyDepInput;
   readonly assay: ReadonlyArray<string>;
@@ -181,6 +182,8 @@ export const executeVerify = (cfg: {
     const sb = sbRaw === undefined ? undefined : decSandbox(sbRaw);
     if (sb !== undefined && R.isFailure(sb))
       return yield* cf("usage", `Invalid --sandbox: ${sbRaw ?? ""}`);
+    if (cfg.show && cfg.allowEmpty)
+      return yield* cf("usage", "--allow-empty cannot be combined with --show");
     if (!cfg.show && cfg.theorem.length > 0)
       return yield* cf("usage", "--theorem requires --show");
     const assayTargets = yield* parseNameList({
@@ -241,6 +244,11 @@ export const executeVerify = (cfg: {
       output: `verify: ${m}`,
       exitCode: 2,
     });
+    const refusesEmpty = (audit: V.LeanAuditReport) =>
+      V.authoredTheoremCount(audit) === 0 && !cfg.allowEmpty;
+    const empty = vf(
+      `${mod} audited 0 theorems; pass --allow-empty to accept an empty module`
+    );
     const config = {
       projectDir: path.resolve(cwd, project),
       workspaceDir: cwd,
@@ -297,6 +305,7 @@ export const executeVerify = (cfg: {
         return vf(
           `${mod} spec hash ${audit.receipt.specHash} != pinned ${pin}`
         );
+      if (refusesEmpty(audit)) return empty;
       const specHash = S.is(C.Sha256Digest)(audit.receipt.specHash)
         ? audit.receipt.specHash
         : C.sha256Digest(audit.receipt.specHash);
@@ -318,17 +327,16 @@ export const executeVerify = (cfg: {
       } satisfies CliResult;
     }
     const ex = yield* E.exit(
-      Sh.verifyModules({
+      Sh.auditModuleStrict({
         config,
-        requests: [{ moduleName: mod, specHash: specPin.success, sourcePath }],
+        request: { moduleName: mod, specHash: specPin.success, sourcePath },
       })
     );
     if (Exit.isFailure(ex)) return vf(Sh.errorMessage(ex.cause));
-    const rec = ex.value[0];
-    if (rec === undefined)
-      return yield* cf("encode", "verifier returned no receipt");
+    const rec = ex.value.receipt;
     if (pin !== undefined && pin !== rec.specHash)
       return vf(`${mod} spec hash ${rec.specHash} != pinned ${pin}`);
+    if (refusesEmpty(ex.value)) return empty;
     if (baseReceiptPath !== undefined) {
       let headStatements: V.StatementInspectReport | undefined;
       if (baseStatementsPath !== undefined) {
@@ -358,7 +366,7 @@ export const executeVerify = (cfg: {
     const txt = () =>
       `verify: ${mod} kernel-checked ${rec.theoremCount} theorems | spec ${rec.specHash} | ${rec.toolchain}${loc}`;
     return {
-      output: yield* enc(encReceipts(ex.value), txt),
+      output: yield* enc(encReceipts([rec]), txt),
       exitCode: 0,
     } satisfies CliResult;
   });

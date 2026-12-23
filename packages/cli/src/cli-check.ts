@@ -217,6 +217,12 @@ const runVerifier = (
                   assayReports: [] as ReadonlyArray<V.AssayReport>,
                 };
               }
+              const choiceError = V.choiceTargetError({
+                audit,
+                moduleName,
+                targets,
+              });
+              if (choiceError !== undefined) return yield* choiceError;
               const pinnedSpecHash: V.VerifyRequest["specHash"] = S.is(
                 C.Sha256Digest
               )(audit.receipt.specHash)
@@ -430,11 +436,10 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
         samples: input.samples,
       })
     );
-  if (input.strict) {
+  if (input.strict)
     for (const d of yield* scanProfile(cwd)) verdicts.push(outsideVerdict(d));
-    if (tiers.length === 0 && verdicts.length === 0)
-      verdicts.push({ kind: "undecided", reason: "missing-evidence" });
-  }
+  if (tiers.length === 0 && verdicts.length === 0)
+    verdicts.push({ kind: "undecided", reason: "missing-evidence" });
   return {
     ...(verdicts.length > 0 ? { verdicts } : {}),
     tool: "proofseam",

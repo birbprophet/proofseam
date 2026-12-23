@@ -44,7 +44,7 @@ import {
   VerifierError,
   type VerifyRequest,
 } from "./index.ts";
-import { prepareLeanEnv } from "./lean-audit.ts";
+import { choiceTargetError, prepareLeanEnv } from "./lean-audit.ts";
 import {
   buildSandboxInvocation,
   execRaw,
@@ -836,6 +836,8 @@ export const verifyModuleWithAssayGate = Effect.fn("verifyModuleWithAssayGate")(
     });
     if (targets.length === 0)
       return { ok: false, audit, targets, assay: undefined };
+    const choiceError = choiceTargetError({ audit, moduleName: mod, targets });
+    if (choiceError !== undefined) return yield* choiceError;
     const pinnedSpecHash: VerifyRequest["specHash"] = S.is(C.Sha256Digest)(
       audit.receipt.specHash
     )

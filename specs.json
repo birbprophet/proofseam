@@ -1,8 +1,12 @@
 {
-  "critical": ["packages/core/src/contract/trajectory.ts"],
+  "critical": [
+    "packages/core/src/contract/trajectory.ts"
+  ],
   "specs": {
     "formal/seam-run.spock": {
-      "covers": ["packages/core/src/contract/trajectory.ts"],
+      "covers": [
+        "packages/core/src/contract/trajectory.ts"
+      ],
       "mode": "gate",
       "minStates": 10,
       "minStatesReason": "bounded model has only 15 reachable distinct states in exact exploration; floor 10 preserves at least two thirds of the exact state space",
@@ -147,7 +151,10 @@
       ]
     },
     "apps/web/test/deploy-preflight-mbt.test.ts": {
-      "covers": ["apps/web/deploy/preflight.ts", "apps/web/deploy/site.ts"],
+      "covers": [
+        "apps/web/deploy/preflight.ts",
+        "apps/web/deploy/site.ts"
+      ],
       "breaks": [
         {
           "file": "apps/web/deploy/site.ts",
@@ -452,7 +459,9 @@
       ]
     },
     "packages/core/test/realize/vectors.test.ts": {
-      "covers": ["packages/core/src/realize/index.ts"],
+      "covers": [
+        "packages/core/src/realize/index.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/realize/index.ts",
@@ -467,7 +476,9 @@
       ]
     },
     "packages/core/test/contract/anti-theater.test.ts": {
-      "covers": ["packages/core/src/contract/anti-theater.ts"],
+      "covers": [
+        "packages/core/src/contract/anti-theater.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/contract/anti-theater.ts",
@@ -517,7 +528,9 @@
       ]
     },
     "packages/core/test/contract/quorum.test.ts": {
-      "covers": ["packages/core/src/contract/quorum.ts"],
+      "covers": [
+        "packages/core/src/contract/quorum.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/contract/quorum.ts",
@@ -552,7 +565,9 @@
       ]
     },
     "packages/core/test/contract/transcript.test.ts": {
-      "covers": ["packages/core/src/contract/transcript.ts"],
+      "covers": [
+        "packages/core/src/contract/transcript.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/contract/transcript.ts",
@@ -753,7 +768,9 @@
       ]
     },
     "packages/cli/test/cache-hmac.mbt.test.ts": {
-      "covers": ["packages/cli/src/cache.ts"],
+      "covers": [
+        "packages/cli/src/cache.ts"
+      ],
       "breaks": [
         {
           "file": "packages/cli/src/cache.ts",
@@ -918,7 +935,9 @@
       ]
     },
     "packages/core/test/witness/transcript-binding-mbt.test.ts": {
-      "covers": ["packages/core/src/witness/transcript-binding.ts"],
+      "covers": [
+        "packages/core/src/witness/transcript-binding.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/witness/transcript-binding.ts",
@@ -953,7 +972,9 @@
       ]
     },
     "packages/core/test/realize/sdf-equiv.test.ts": {
-      "covers": ["rust/proofseam-core/src/sdf.rs"],
+      "covers": [
+        "rust/proofseam-core/src/sdf.rs"
+      ],
       "breaks": [
         {
           "file": "rust/proofseam-core/src/sdf.rs",
@@ -973,7 +994,9 @@
       ]
     },
     "packages/core/test/verifier/driver-cache-mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/sandbox.ts"],
+      "covers": [
+        "packages/core/src/verifier/sandbox.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/sandbox.ts",
@@ -1003,7 +1026,9 @@
       ]
     },
     "packages/core/test/realize/select-shards-mbt.test.ts": {
-      "covers": [".github/scripts/select-shards.ts"],
+      "covers": [
+        ".github/scripts/select-shards.ts"
+      ],
       "breaks": [
         {
           "file": ".github/scripts/select-shards.ts",
@@ -1101,7 +1126,9 @@
       ]
     },
     "packages/core/test/verifier/executable-identity-mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/sandbox.ts"],
+      "covers": [
+        "packages/core/src/verifier/sandbox.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/sandbox.ts",
@@ -1131,7 +1158,9 @@
       ]
     },
     "packages/core/test/verifier/executable-toctou.mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/sandbox.ts"],
+      "covers": [
+        "packages/core/src/verifier/sandbox.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/sandbox.ts",
@@ -2384,7 +2413,9 @@
       ]
     },
     "packages/core/test/verifier/axiom-closure-mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -2424,7 +2455,9 @@
       ]
     },
     "packages/cli/test/dogfood-receipt-mbt.test.ts": {
-      "covers": ["packages/cli/scripts/dogfood-receipt.ts"],
+      "covers": [
+        "packages/cli/scripts/dogfood-receipt.ts"
+      ],
       "breaks": [
         {
           "file": "packages/cli/scripts/dogfood-receipt.ts",
@@ -2790,7 +2823,9 @@
       ]
     },
     "packages/core/test/verifier/closure-budget.mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/index.ts"],
+      "covers": [
+        "packages/core/src/verifier/index.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/index.ts",
@@ -3102,7 +3137,9 @@
       ]
     },
     "packages/core/test/verifier/type-def-budget-mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -3282,7 +3319,9 @@
       ]
     },
     "packages/core/test/verifier/statement-immutability.mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/statement-immutability.ts"],
+      "covers": [
+        "packages/core/src/verifier/statement-immutability.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
@@ -3841,7 +3880,9 @@
       ]
     },
     "packages/core/test/verifier/assay-external-flags-mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/assay-gate.ts"],
+      "covers": [
+        "packages/core/src/verifier/assay-gate.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/assay-gate.ts",
@@ -3914,7 +3955,9 @@
       ]
     },
     "packages/cli/test/dogfood-mint-mbt.test.ts": {
-      "covers": ["packages/cli/scripts/dogfood-mint.ts"],
+      "covers": [
+        "packages/cli/scripts/dogfood-mint.ts"
+      ],
       "breaks": [
         {
           "file": "packages/cli/scripts/dogfood-mint.ts",
@@ -3962,6 +4005,281 @@
           "replace": "return bindMint({ ...input, minted: input.minted as MintedAntiTheaterReceipt });"
         }
       ]
+    },
+    "packages/core/test/verifier/name-grammar.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/types.ts",
+        "packages/core/src/verifier/lean-audit.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "(?=(?:\\\\.${NAME_PART})+?\\\\._hyg\\\\.\\\\d+(?![\\\\p{L}\\\\p{N}_!?]|'(?!:)))",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "\\\\d+(?![\\\\p{L}\\\\p{N}_!?]|'(?!:)))`",
+          "replace": "\\\\d+)`"
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "(?:${HYGIENE_MARK}|${NAME_PART})",
+          "replace": "(?:${NAME_PART})"
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "re({ s: `^${NAME_HEAD}(?:\\\\.${NAME_PART})*$` })",
+          "replace": "re({ s: `^${NAME_HEAD}(?:\\\\.(?:${HYGIENE_MARK}|${NAME_PART}))*$` })"
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "(?:_@|«_@»)",
+          "replace": "_@"
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "|'(?!:)",
+          "replace": ""
+        }
+      ]
+    },
+    "packages/core/test/verifier/lean-options.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(!value && Arr.some(SAFE_OPTIONS_OFF,",
+          "replace": "(Arr.some(SAFE_OPTIONS_OFF,"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(p) => Str.startsWith(p)(name)",
+          "replace": "(p) => Str.includes(p)(name)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(value == \"false\" && (\"",
+          "replace": "((\""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "name.startsWith p && name.length > p.length",
+          "replace": "(name.splitOn p).length > 1"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "raw.toString == id.toString && optionOk raw.toString value",
+          "replace": "optionOk id.toString value"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "unless optionArgsOk cs do die",
+          "replace": "unless true do die"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "\\`Lean.Parser.Term.set_option, \\`Lean.Parser.Tactic.set_option]",
+          "replace": "\\`Lean.Parser.Term.set_option]"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "(?:true|false)(?![\\p{L}\\p{N}_'!?.«])",
+          "replace": "(?:true|false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "isSafeLeanOption({ name, value: value === \"true\" })",
+          "replace": "true"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/choice-spec.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/verifier/anti-theater-mint.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "code.known && !code.compiled.contains d.name &&\n      ((targetType d.type).isSort || isTaggedSpec code d.name)",
+          "replace": "code.known && !code.compiled.contains d.name"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "isTaggedSpec code d.name)\n  | _ => false",
+          "replace": "true)\n  | _ => false"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "code.tagged.contains ((Name.str p s).str \"_unsafe_rec\")",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "([\"_f\", \"_sunfold\"].contains s && isTaggedSpec code p)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(targetType d.type).isSort ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "        choosing := choosing.insert user\n        todo := user :: todo",
+          "replace": "        choosing := choosing.insert user"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if choosing.contains c then 1 else 0",
+          "replace": "0"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "isChoiceSpec: dm[7] === \"1\"",
+          "replace": "isChoiceSpec: false"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "(d) => d.isChoiceSpec && targets.includes(d.name)",
+          "replace": "(d) => d.isChoiceSpec"
+        },
+        {
+          "file": "packages/core/src/verifier/vacuity-gate.ts",
+          "find": "if (choiceError !== undefined) return yield* choiceError;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/anti-theater-mint.ts",
+          "find": "if (choiceError !== undefined) return yield* choiceError;",
+          "replace": ""
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/olean-boundary.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "!code.compiled.contains d.name &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if kind matches .macroInline then compiled := compiled.insert name",
+          "replace": "let _ := (name, kind)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "for c in cs do unless isPlainName c do die s!\"olean-extension",
+          "replace": "for c in cs do unless true do die s!\"olean-extension"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/olean-extension-4-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/olean-extension-mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| none => matchesLocalSimp locals t d",
+          "replace": "| none => true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| none => matchesLocalSimp locals t d",
+          "replace": "| none => false"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "isLocalThm locals d && !t.keys.isEmpty &&",
+          "replace": "!t.keys.isEmpty &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "isLocalThm locals d && !t.keys.isEmpty &&",
+          "replace": "isLocalThm locals d &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "parent == d && s.startsWith \"_simp_\"",
+          "replace": "s.startsWith \"_simp_\""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "parent == d && s.startsWith \"_simp_\"",
+          "replace": "parent == d"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "s.startsWith \"_simp_\" && th.value.getUsedConstants.contains d",
+          "replace": "s.startsWith \"_simp_\""
+        }
+      ]
+    },
+    "packages/cli/test/empty-run.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-driver.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "V.authoredTheoremCount(audit) === 0 && !cfg.allowEmpty",
+          "replace": "false"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "V.authoredTheoremCount(audit) === 0 && !cfg.allowEmpty",
+          "replace": "V.authoredTheoremCount(audit) === 0"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (refusesEmpty(audit)) return empty;",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (cfg.show && cfg.allowEmpty)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "if (tiers.length === 0 && verdicts.length === 0)",
+          "replace": "if (input.strict && tiers.length === 0 && verdicts.length === 0)"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "if (choiceError !== undefined) return yield* choiceError;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "(t) => !t.isDerived).length",
+          "replace": "() => true).length"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "{if derivedSet.contains c then 1 else 0}\"\n        else if isDefLike",
+          "replace": "0\"\n        else if isDefLike"
+        }
+      ],
+      "timeoutSeconds": 120
     }
   }
 }
