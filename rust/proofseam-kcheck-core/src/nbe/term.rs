@@ -546,6 +546,34 @@ impl Terms {
     }
 
     #[inline]
+    pub(super) fn binder_term(
+        &mut self,
+        is_forall: bool,
+        ty: TermId,
+        body: TermId,
+    ) -> Option<Term> {
+        let domain = self.base.get_mut(index(ty.0))?;
+        domain.refer();
+        let domain = *domain;
+        let inner = self.base.get_mut(index(body.0))?;
+        inner.refer();
+        let inner = *inner;
+        let range = domain.range.max(inner.range.saturating_sub(1));
+        let mask = domain.mask | inner.mask.wrapping_shr(1) | (inner.mask & FAR);
+        Some(Term {
+            node: if is_forall {
+                Node::Pi(ty, body)
+            } else {
+                Node::Lam(ty, body)
+            },
+            mask: if range <= 31 { mask & !FAR } else { mask },
+            range,
+            shape: self.joined(&domain, &inner).ok()?,
+            depth: 0,
+        })
+    }
+
+    #[inline]
     pub(super) fn app_term(&mut self, f: TermId, x: TermId) -> Option<Term> {
         let function = self.base.get_mut(index(f.0))?;
         function.refer();

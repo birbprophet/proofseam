@@ -17,7 +17,9 @@ use proofseam_kcheck_core::nbe::tally::{Event, hit, hit_many};
 use proofseam_kcheck_core::nbe::{Checker, Switches};
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
-use crate::json::{Cursor, Decimal, JsonBuffers, JsonObject, JsonValue, application, parse_json};
+use crate::json::{
+    Cursor, Decimal, JsonBuffers, JsonObject, JsonValue, application, binder, parse_json,
+};
 
 const MAX_LINE_BYTES: usize = 32 << 20;
 const MAX_PLAIN_NAME: usize = 1 << 16;
@@ -476,7 +478,7 @@ impl StreamState {
         Some(())
     }
 
-    fn read_applications<'a>(&mut self, bytes: &'a [u8]) -> (&'a [u8], usize) {
+    fn read_run<'a>(&mut self, bytes: &'a [u8]) -> (&'a [u8], usize) {
         let Store::Shared(terms) = &mut self.exprs else {
             return (bytes, 0);
         };
@@ -485,12 +487,26 @@ impl StreamState {
         }
         let free = usize::try_from(self.free_ids).unwrap_or(0);
         let (mut rest, mut count) = (bytes, 0_usize);
-        while count < free
-            && let Some(found) = application(rest, &self.next_expr)
-            && let Some(next) = rest.get(found.len..)
-            && terms.push_application(found.function, found.arg).is_some()
-        {
-            rest = next;
+        while count < free {
+            let len = if let Some(found) = application(rest, &self.next_expr) {
+                if terms.push_application(found.function, found.arg).is_none() {
+                    break;
+                }
+                found.len
+            } else if let Some(found) = binder(rest, &self.next_expr) {
+                let named = usize::try_from(found.name).is_ok_and(|at| at < self.name_ids.len());
+                if !named
+                    || terms
+                        .push_binder(found.is_forall, found.ty, found.body)
+                        .is_none()
+                {
+                    break;
+                }
+                found.len
+            } else {
+                break;
+            };
+            rest = rest.get(len..).unwrap_or_default();
             count = count.wrapping_add(1);
             self.next_expr.advance(terms.export_len());
         }
@@ -1233,7 +1249,7 @@ fn read_stream<R: BufRead>(reader: &mut R, state: &mut StreamState) -> Result<()
         loop {
             if spill.is_empty() {
                 let count;
-                (rest, count) = state.read_applications(rest);
+                (rest, count) = state.read_run(rest);
                 line_no = line_no.saturating_add(count);
                 hit_many(Event::ReadRun, count);
             }

@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use super::{
-    Application, Cursor, Decimal, JsonBuffers, JsonError, JsonObject, JsonValue, application,
-    parse_json,
+    Application, Binder, Cursor, Decimal, JsonBuffers, JsonError, JsonObject, JsonValue,
+    application, binder, parse_json,
 };
 
 type Parsed<T> = Result<T, &'static str>;
@@ -393,6 +393,76 @@ fn fused_applications_agree_with_the_json_reader() {
             "{line}: {found:?}"
         );
         assert_eq!(application(line.as_bytes(), &expected), None, "{line}");
+        *if found.is_some() {
+            &mut read
+        } else {
+            &mut refused
+        } += 1;
+    }
+    assert!(read > 40_000 && refused > 40_000, "{read} {refused}");
+}
+
+fn plain_binder(line: &str, value: usize) -> Option<Binder> {
+    let (record, _) = line.split_once('\n')?;
+    let parsed = parse_json(record, &mut JsonBuffers::default()).ok()?;
+    let outer = parsed.as_object()?;
+    let is_forall = outer.contains_key("forallE");
+    let inner = outer
+        .get(if is_forall { "forallE" } else { "lam" })?
+        .as_object()?;
+    let id = |key: &str| inner.get(key).and_then(JsonValue::as_u64);
+    let (body, name, ty) = (id("body")?, id("name")?, id("type")?);
+    let info = inner.get("binderInfo")?.as_str()?;
+    let known = ["default", "implicit", "instImplicit", "strictImplicit"].contains(&info);
+    let fields = format!(r#"{{"binderInfo":"{info}","body":{body},"name":{name},"type":{ty}}}"#);
+    let canonical = if is_forall {
+        format!(r#"{{"forallE":{fields},"ie":{value}}}"#)
+    } else {
+        format!(r#"{{"ie":{value},"lam":{fields}}}"#)
+    };
+    (known && record == canonical).then_some(Binder {
+        is_forall,
+        body: u32::try_from(body).ok()?,
+        name: u32::try_from(name).ok()?,
+        ty: u32::try_from(ty).ok()?,
+        len: record.len().saturating_add(1),
+    })
+}
+
+#[test]
+fn fused_binders_agree_with_the_json_reader() {
+    let mut generator = Generator(83);
+    let (mut read, mut refused) = (0_usize, 0_usize);
+    for _ in 0..200_000_u32 {
+        let mut id = |most: usize| {
+            let digits = generator.below(most).saturating_add(1);
+            (1..digits).fold(generator.below(10), |id, _| {
+                id.saturating_mul(10).saturating_add(generator.below(10))
+            })
+        };
+        let (body, name, ty, value) = (id(10), id(8), id(10), id(9));
+        let info = generator.pick("default|default|implicit|instImplicit|strictImplicit|inst");
+        let fields =
+            format!(r#"{{"binderInfo":"{info}","body":{body},"name":{name},"type":{ty}}}"#);
+        let line = if generator.below(2) == 0 {
+            format!(r#"{{"forallE":{fields},"ie":{value}}}"#)
+        } else {
+            format!(r#"{{"ie":{value},"lam":{fields}}}"#)
+        };
+        let line = match generator.below(4) {
+            0 => generator.mutate(line),
+            1 => line.replace(":0", ":00"),
+            _ => line,
+        };
+        let framed = format!("{line}\n{:160}", "");
+        let found = binder(framed.as_bytes(), &Decimal::new(value));
+        let plain = plain_binder(&framed, value);
+        let wide =
+            plain.is_some_and(|plain| plain.body.max(plain.ty).max(plain.name) >= 1_000_000_000);
+        assert!(
+            found == plain || wide && found.is_none(),
+            "{line}: {found:?}"
+        );
         *if found.is_some() {
             &mut read
         } else {

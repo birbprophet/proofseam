@@ -418,6 +418,93 @@ pub fn application(bytes: &[u8], expected: &Decimal) -> Option<Application> {
     Some(Application { arg, function, len })
 }
 
+const BINDER_WINDOW: usize = 160;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Binder {
+    pub is_forall: bool,
+    pub body: u32,
+    pub name: u32,
+    pub ty: u32,
+    pub len: usize,
+}
+
+struct Scan<'a> {
+    window: &'a [u8; BINDER_WINDOW],
+    at: usize,
+}
+
+impl Scan<'_> {
+    #[inline]
+    fn text<const N: usize>(&mut self, expected: &[u8; N]) -> Option<()> {
+        let found = self.window.get(self.at..)?.first_chunk::<N>()?;
+        if found != expected {
+            return None;
+        }
+        self.at = self.at.wrapping_add(N);
+        Some(())
+    }
+
+    #[inline]
+    fn number(&mut self) -> Option<u32> {
+        let chunk = self.window.get(self.at..)?.first_chunk()?;
+        let (value, width) = short_number(u128::from_le_bytes(*chunk))?;
+        self.at = self.at.wrapping_add(width);
+        Some(value)
+    }
+
+    #[inline]
+    fn expected(&mut self, expected: &Decimal, kept: u128, width: usize) -> Option<()> {
+        let chunk = self.window.get(self.at..)?.first_chunk()?;
+        if (u128::from_le_bytes(*chunk) ^ expected.whole) & kept != 0 {
+            return None;
+        }
+        self.at = self.at.wrapping_add(width);
+        Some(())
+    }
+}
+
+#[inline]
+pub fn binder(bytes: &[u8], expected: &Decimal) -> Option<Binder> {
+    let window = bytes.first_chunk::<BINDER_WINDOW>()?;
+    if expected.width == 0 {
+        return None;
+    }
+    let mut scan = Scan { window, at: 0 };
+    let is_forall = window.get(2) == Some(&b'f');
+    if is_forall {
+        scan.text(b"{\"forallE\":{\"binderInfo\":\"")?;
+    } else {
+        scan.text(b"{\"ie\":")?;
+        let digits = expected.unit.wrapping_shl(8).wrapping_sub(1);
+        scan.expected(expected, digits, expected.width)?;
+        scan.text(b",\"lam\":{\"binderInfo\":\"")?;
+    }
+    scan.text(b"default")
+        .or_else(|| scan.text(b"implicit"))
+        .or_else(|| scan.text(b"instImplicit"))
+        .or_else(|| scan.text(b"strictImplicit"))?;
+    scan.text(b"\",\"body\":")?;
+    let body = scan.number()?;
+    scan.text(b",\"name\":")?;
+    let name = scan.number()?;
+    scan.text(b",\"type\":")?;
+    let ty = scan.number()?;
+    if is_forall {
+        scan.text(b"},\"ie\":")?;
+        scan.expected(expected, expected.kept, expected.width.wrapping_add(2))?;
+    } else {
+        scan.text(b"}}\n")?;
+    }
+    Some(Binder {
+        is_forall,
+        body,
+        name,
+        ty,
+        len: scan.at,
+    })
+}
+
 struct Parser<'a, 'b> {
     buffers: &'b mut JsonBuffers<'a>,
     input: &'a str,

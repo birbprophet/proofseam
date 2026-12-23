@@ -77,6 +77,16 @@ impl Terms {
         self.append(term).ok().map(|_| ())
     }
 
+    #[inline]
+    pub fn push_binder(&mut self, is_forall: bool, ty: u32, body: u32) -> Option<()> {
+        if self.export_len() >= self.capacity() {
+            return None;
+        }
+        let (ty, body) = (self.exported(ty)?, self.exported(body)?);
+        let term = self.binder_term(is_forall, ty, body)?;
+        self.append(term).ok().map(|_| ())
+    }
+
     pub fn push_lam(&mut self, ty: ExportId, body: ExportId) -> Option<ExportId> {
         self.keep(Node::Lam(self.exported(ty.0)?, self.exported(body.0)?))
     }
