@@ -1215,6 +1215,251 @@
           "replace": "NatOp::Div => self.mk_nat_lit(a.div_rem(&b).1),"
         }
       ]
+    },
+    "packages/core/test/verifier/vacuity-premise-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "return !(e.isAppOfArity \\`Not 1 || e.isAppOfArity \\`Ne 3)",
+          "replace": "return true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "then refutedPremises [t.getArg! 0] xs #[] k else",
+          "replace": "then k xs #[] else"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let isFalse ← literalFalse q",
+          "replace": "let isFalse := false"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "while let some next ← Meta.delta? cur do",
+          "replace": "while let some next := (none : Option Expr) do"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "refutedPremises (w.getArg! 0 :: w.getArg! 1 :: rest)",
+          "replace": "refutedPremises (w.getArg! 1 :: rest)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "premiseTelescope (b.instantiate1 x) k (xs.push x)",
+          "replace": "premiseTelescope (b.instantiate1 x) k xs"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let vac ← goals.anyM (isVacuous env cSet)",
+          "replace": "let vac := false"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "else claims.toList.mapM (withoutClaim xs)",
+          "replace": "else (claims.toList.drop (claims.size - 1)).mapM (withoutClaim xs)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "else claims.toList.mapM (withoutClaim xs)",
+          "replace": "else (claims.toList.take 1).mapM (withoutClaim xs)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "    if x.fvarId! == claim then continue\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let wt ← more.foldlM (fun acc w => Meta.mkAppM \\`And #[acc, w]) wt",
+          "replace": "let wt := wt; let _ := more"
+        }
+      ]
+    },
+    "packages/core/test/verifier/olean-extension-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "matchesWfEqn locals key info",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "info.declName == key && info.declNames.contains key",
+          "replace": "info.declNames.contains key"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "info.declNames.all isLocalDef",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "info.levelParams == d.levelParams && info.type == d.type",
+          "replace": "info.levelParams == d.levelParams"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "info.levelParams == d.levelParams && info.type",
+          "replace": "info.type"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "matchesCongrKinds locals key kinds",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "matchesCongrShape parent kinds.toList th.type false",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "s == s!\"{Meta.hcongrThmSuffixBasePrefix}{kinds.size}\" && ",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "matchesExtEntry locals indNames e",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "e.priority == 1000 && t.isAppOfArity",
+          "replace": "t.isAppOfArity"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "indNames.contains indName && isKeyConst e.keys[0]? indName",
+          "replace": "isKeyConst e.keys[0]? indName"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "indNames.contains indName && isKeyConst e.keys[0]? indName",
+          "replace": "indNames.contains indName"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "indNames.contains indName && impl == decl.str \"_impl\"",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "    | _ =>\n      denied := ext.toString :: denied\n",
+          "replace": "    | _ => continue\n"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "info.declNames.contains key && info",
+          "replace": "info"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "      isLocalDef info.declNameNonRec && info",
+          "replace": "      info"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "l.getAppFn.constName? == some parent && l.getAppFn",
+          "replace": "l.getAppFn"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "linked && matchesCongrShape",
+          "replace": "matchesCongrShape"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .cast target ts => matchesCastRhs ts 0 target got",
+          "replace": "| .cast _ _ => true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if e == target then",
+          "replace": "if e.isFVar then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .eq x y eq => lhs == x && rhs == y && major == eq",
+          "replace": "| .eq _ _ _ => true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .cast target ts => matchesCastRhs ts 0 target got",
+          "replace": "| .cast target ts => matchesCastInner ts 0 target got"
+        }
+      ]
+    },
+    "packages/core/test/verifier/axiom-closure-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "      if members.contains dep then continue\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .thmInfo v => return (c, [], [v.type, v.value])",
+          "replace": "| .thmInfo v => return (c, [], [v.type])"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .defnInfo v => return (c, [], [v.type, v.value])",
+          "replace": "| .defnInfo v => return (c, [], [v.type])"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "    | some (.axiomInfo _) => NameSet.empty.insert c\n",
+          "replace": "    | some (.axiomInfo _) => {}\n"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "for ctor in v.ctors do types := (← find ctor).type :: types",
+          "replace": "for ctor in v.ctors do discard <| find ctor"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(root :: members).foldl (fun d n => d.insert n axs) m.done",
+          "replace": "(root :: members).foldl (fun d n => d.insert n #[]) m.done"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .opaqueInfo v => return (c, [], [v.type, v.value])",
+          "replace": "| .opaqueInfo v => return (c, [], [v.type])"
+        }
+      ]
+    },
+    "packages/cli/test/dogfood-receipt-mbt.test.ts": {
+      "covers": ["packages/cli/scripts/dogfood-receipt.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "receipt === undefined || receipts.length !== 1",
+          "replace": "receipt === undefined"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "receipt.moduleName !== moduleName",
+          "replace": "false"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "open.length > 0",
+          "replace": "false"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "bad.length > 0",
+          "replace": "false"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "!C.receiptDischargesAll(receipt)",
+          "replace": "false"
+        }
+      ]
     }
   }
 }

@@ -34,12 +34,12 @@ def allAllowed (p : AxiomPolicy) (used : List String) : Bool :=
 theorem strict_denies_all (name : String) : strict.isAllowed name = false :=
   rfl
 
-theorem strict_subset_of_any (p : AxiomPolicy) : AllowsSubsetOf strict p := by
-  intro _ h
-  exact Bool.noConfusion h
-
 theorem allowsSubsetOf_refl (p : AxiomPolicy) : AllowsSubsetOf p p :=
   fun _ h => h
+
+theorem strict_subset_of_any (q : AxiomPolicy) :
+    AllowsSubsetOf q strict ↔ ∀ p, AllowsSubsetOf q p :=
+  ⟨fun h _ name allowed => Bool.noConfusion (h name allowed), fun h => h strict⟩
 
 theorem allowsSubsetOf_trans {a b c : AxiomPolicy}
     (hab : AllowsSubsetOf a b) (hbc : AllowsSubsetOf b c) : AllowsSubsetOf a c :=

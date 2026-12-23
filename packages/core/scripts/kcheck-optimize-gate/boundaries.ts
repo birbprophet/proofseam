@@ -16,10 +16,7 @@ import * as C from "../../src/contract/index.ts";
 import { findAeneasTools } from "../../src/realize/rust-toolchain.ts";
 import * as V from "../../src/verifier/index.ts";
 
-export const KCHECK_GAPS = [
-  "proofseam.kcheck.conformance",
-  "proofseam.kcheck.policy",
-] as const;
+export const KCHECK_GAPS: ReadonlyArray<string> = [];
 
 export const ALLOWED_KERNEL_AXIOMS: ReadonlySet<string> = new Set(
   C.STANDARD_KERNEL_AXIOMS

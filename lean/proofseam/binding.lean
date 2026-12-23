@@ -33,7 +33,6 @@ inductive RustTy where
   | tuple (elems : List RustTy)
   | option (inner : RustTy)
   | result (ok err : RustTy)
-deriving Repr
 
 inductive PreOp where
   | lt | le | gt | ge | eq | ne
@@ -57,7 +56,6 @@ structure FnSig where
   returnType : RustTy
   preconditions : List Precondition := []
   pointerWidth : PtrWidth := .w32
-deriving Repr
 
 def frame (s rest : String) : String :=
   String.ofList (s.length.repr.toList ++ '_' :: (s.toList ++ rest.toList))
@@ -161,7 +159,6 @@ inductive LeanTy where
   | const (name : String)
   | product (factors : List LeanTy)
   | app (fn arg : LeanTy)
-deriving Repr
 
 def aeneasTy : RustTy → LeanTy
   | .scalar s => .const (aeneasScalar s)

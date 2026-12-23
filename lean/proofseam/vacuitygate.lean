@@ -1,5 +1,7 @@
 namespace Proofseam.VacuityGate
 
+universe u
+
 inductive MutationOutcome where
   | killed | survived | timeout | error
 deriving DecidableEq, Repr
@@ -86,5 +88,21 @@ theorem vacuity_gate_detects_trivial_proof {target original mutated : String}
     evalVacuityGate req res = .vacuous ∧ evalVacuityGate req res ≠ .sound := by
   rw [survived_mutant_is_vacuous req typechecks]
   exact ⟨rfl, by decide⟩
+
+theorem refuted_conjunction_curries {premise claim : Prop} :
+    ¬ (premise ∧ claim) ↔ (premise → ¬ claim) :=
+  not_and
+
+theorem refuted_conjunction_symmetric {left right : Prop} :
+    ¬ (left ∧ right) ↔ ¬ (right ∧ left) :=
+  ⟨fun h k => h ⟨k.2, k.1⟩, fun h k => h ⟨k.2, k.1⟩⟩
+
+theorem unsatisfiable_conjunct_refutes_any_partner {premise : Prop} :
+    ¬ premise ↔ ∀ claim : Prop, ¬ (premise ∧ claim) ∧ ¬ (claim ∧ premise) :=
+  ⟨fun h _ => ⟨fun k => h k.1, fun k => h k.2⟩, fun h hp => (h True).1 ⟨hp, trivial⟩⟩
+
+theorem refuted_exists_curries {α : Sort u} {premise claim : α → Prop} :
+    (¬ ∃ x, premise x ∧ claim x) ↔ ∀ x, premise x → ¬ claim x :=
+  ⟨fun h x hp hc => h ⟨x, hp, hc⟩, fun h ⟨x, hp, hc⟩ => h x hp hc⟩
 
 end Proofseam.VacuityGate
