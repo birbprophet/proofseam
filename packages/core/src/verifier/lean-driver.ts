@@ -58,10 +58,29 @@ export const OLEAN_EXTENSIONS = [
   "_private.Lean.ExtraModUses.0.Lean.extraModUses",
 ] as const;
 
+const SAFE_OPTIONS_OFF = ["autoImplicit", "relaxedAutoImplicit"] as const;
+const SAFE_OPTION_FAMILIES = ["linter.", "pp.", "format."] as const;
+export const isSafeLeanOption = ({
+  name,
+  value,
+}: {
+  readonly name: string;
+  readonly value: boolean;
+}) =>
+  (!value && Arr.some(SAFE_OPTIONS_OFF, (o) => o === name)) ||
+  Arr.some(
+    SAFE_OPTION_FAMILIES,
+    (p) => Str.startsWith(p)(name) && name.length > p.length
+  );
+
 const OLEAN_IMPORTS = `import Lean.ScopedEnvExtension
 import Lean.Meta.Instances
 import Lean.Meta.Tactic.Simp.SimpTheorems
 import Lean.Compiler.ImplementedByAttr
+import Lean.Compiler.InlineAttrs
+import Lean.Compiler.IR.CompilerM
+import Lean.Compiler.LCNF.PhaseExt
+import Lean.Compiler.NoncomputableAttr
 import Lean.Meta.Tactic.Grind.Extension
 import Lean.Meta.MethodSpecs
 import Lean.Meta.CongrTheorems
@@ -135,6 +154,20 @@ def isSizeOfSpecType (ci : ConstantInfo) (indName : Name) (ctor : Name) : Bool :
         (lhs.getArg! 1).getAppFn.constName? == some (indName.str "_sizeOf_inst") &&
         (lhs.getArg! 2).getAppFn.constName? == some ctor
   | _ => false
+
+def isLocalThm (locals : NameMap ConstantInfo) (n : Name) : Bool :=
+  match locals.find? n with
+  | some (.thmInfo _) => true
+  | _ => false
+
+def matchesLocalSimp (locals : NameMap ConstantInfo) (t : Meta.SimpTheorem) (d : Name) : Bool :=
+  isLocalThm locals d && !t.keys.isEmpty &&
+    match t.proof.constName? with
+    | some p => p == d || match p, locals.find? p with
+      | .str parent s, some (.thmInfo th) =>
+        parent == d && s.startsWith "_simp_" && th.value.getUsedConstants.contains d
+      | _, _ => false
+    | none => false
 
 def isKeyConst (k : Option Meta.DiscrTree.Key) (nm : Name) : Bool :=
   match k with
@@ -375,10 +408,10 @@ unsafe def checkEntriesUnsafe (ms : String) (data : ModuleData) (indData : Modul
         | .thm t =>
           match t.origin with
           | .decl d _ _ =>
-            t.proof.constName? == some d &&
-              match simpThms.find? d with
-              | some (indName, ctor, isInjEq) => matchesSimpKeys t.keys indName ctor isInjEq
-              | none => false
+            match simpThms.find? d with
+            | some (indName, ctor, isInjEq) =>
+              t.proof.constName? == some d && matchesSimpKeys t.keys indName ctor isInjEq
+            | none => matchesLocalSimp locals t d
           | _ => false
         | _ => false
       unless ok do denied := ext.toString :: denied
@@ -446,23 +479,115 @@ def checkOleanFile (ms : String) (file : System.FilePath) : IO ModuleData := do
     checkEntries ms base base
     return base
 
+def sameSimpTheorem (env : Environment) (stored built : Meta.SimpTheorem) : Bool :=
+  let statement (e : Environment) (p : Expr) : Option (List Name × Expr) := match p with
+    | .const n [] => (e.find? n).map fun ci => (ci.levelParams, ci.type)
+    | _ => none
+  let name := stored.proof.constName?
+  stored.keys == built.keys && stored.perm == built.perm && stored.post == built.post &&
+    stored.rfl == built.rfl && stored.backwardRfl == built.backwardRfl &&
+    stored.levelParams == built.levelParams &&
+    (name == some stored.origin.key) == (built.proof.constName? == some stored.origin.key) &&
+    match statement env stored.proof, statement env built.proof with
+    | some a, some b => a == b
+    | _, _ => false
+
+def rebuildsSimpTheorem (stored : Meta.SimpTheorem) : Meta.MetaM Bool := do
+  let .decl d post inv := stored.origin | return false
+  let built ← Meta.mkSimpTheoremFromConst d post inv stored.priority
+  return built.any (sameSimpTheorem (← getEnv) stored)
+
+unsafe def checkSimpEntriesUnsafe (ms : String) (data : ModuleData) (env : Environment) : IO Unit := do
+  for (ext, vals) in data.entries do
+    unless ext == \`Lean.Meta.simpExtension do continue
+    for v in vals do
+      let e : Meta.SimpEntry := unwrapScoped (unsafeCast v)
+      let .thm t := e | throw <| IO.userError s!"olean-extension {ms}: Lean.Meta.simpExtension"
+      let same ← (((withCurrHeartbeats (rebuildsSimpTheorem t)).run' {} {}).run'
+        { fileName := "", fileMap := default } { env }).toIO'
+      unless same matches .ok true do
+        throw <| IO.userError s!"olean-extension {ms}: Lean.Meta.simpExtension entry for {t.origin.key} differs from the entry Lean builds"
+
+def checkSimpEntries (ms : String) (_data : ModuleData) (_env : Environment) : IO Unit :=
+  throw <| IO.userError s!"olean-extension {ms}: entry inspector unavailable"
+
+attribute [implemented_by checkSimpEntriesUnsafe] checkSimpEntries
+
+def standardAxioms : List Name := [${Arr.join(
+  Arr.map(C.STANDARD_KERNEL_AXIOMS, (a) => `\`${a}`),
+  ", "
+)}]
+
+structure CodeRecord where
+  known : Bool := false
+  compiled : NameSet := {}
+  tagged : NameSet := {}
+
+unsafe def codeRecordUnsafe (data : ModuleData) : CodeRecord := Id.run do
+  let mut compiled : NameSet := {}
+  let mut tagged : NameSet := {}
+  for (ext, vals) in data.entries do
+    for v in vals do
+      if ext == \`Lean.noncomputableExt then
+        tagged := tagged.insert (unsafeCast v : Name)
+      else if ext == \`Lean.IR.declMapExt then
+        compiled := compiled.insert (unsafeCast v : IR.Decl).name
+      else if ext == \`Lean.Compiler.LCNF.baseExt then
+        compiled := compiled.insert (unsafeCast v : Compiler.LCNF.Decl .pure).name
+      else if ext == \`Lean.Compiler.inlineAttrs then
+        let (name, kind) : Name × Compiler.InlineAttributeKind := unsafeCast v
+        if kind matches .macroInline then compiled := compiled.insert name
+  return { known := true, compiled, tagged }
+
+def codeRecord (_data : ModuleData) : CodeRecord := {}
+
+attribute [implemented_by codeRecordUnsafe] codeRecord
+
+def isTaggedSpec (code : CodeRecord) : Name → Bool
+  | .str p s =>
+    code.tagged.contains (.str p s) || code.tagged.contains ((Name.str p s).str "_unsafe_rec") ||
+      (["_f", "_sunfold"].contains s && isTaggedSpec code p)
+  | n => code.tagged.contains n
+
+def isSpecOnly (code : CodeRecord) (ci : ConstantInfo) : Bool :=
+  match ci with
+  | .defnInfo d =>
+    code.known && !code.compiled.contains d.name &&
+      ((targetType d.type).isSort || isTaggedSpec code d.name)
+  | _ => false
+
 def checkDefinitions (ms : String) (data : ModuleData)
-    (lookup : Name → Option ConstantInfo) : IO Unit := do
+    (lookup : Name → Option ConstantInfo) : IO NameSet := do
+  let roots := data.constants.filter fun
+    | .defnInfo _ | .opaqueInfo _ => true
+    | _ => false
   let mut seen : NameSet := {}
-  for ci in data.constants do
-    unless (match ci with | .defnInfo _ | .opaqueInfo _ => true | _ => false) do continue
-    let mut todo := [ci.name]
-    while let name :: rest := todo do
-      todo := rest
-      if seen.contains name then continue
-      if name == \`Classical.choice then
-        throw <| IO.userError s!"definition-choice {ms}: {ci.name} depends on {name}"
-      seen := seen.insert name
-      let some dep := lookup name | throw <| IO.userError s!"unresolved-dependency {ms}: {name}"
-      let refs := match dep with
-        | .thmInfo th => th.type.getUsedConstantsAsSet
-        | _ => dep.getUsedConstantsAsSet
-      todo := refs.toList ++ todo
+  let mut users : NameMap (List Name) := {}
+  let mut todo := roots.toList.map (·.name)
+  while let name :: rest := todo do
+    todo := rest
+    if seen.contains name || name == \`Classical.choice then continue
+    seen := seen.insert name
+    let some dep := lookup name | throw <| IO.userError s!"unresolved-dependency {ms}: {name}"
+    let refs := match dep with
+      | .thmInfo th => th.type.getUsedConstantsAsSet
+      | _ => dep.getUsedConstantsAsSet
+    for ref in refs do
+      users := users.insert ref (name :: (users.find? ref).getD [])
+      todo := ref :: todo
+  let mut choosing : NameSet := {}
+  todo := [\`Classical.choice]
+  while let name :: rest := todo do
+    todo := rest
+    for user in (users.find? name).getD [] do
+      unless choosing.contains user do
+        choosing := choosing.insert user
+        todo := user :: todo
+  let code := codeRecord data
+  for ci in roots do
+    if choosing.contains ci.name && !(standardAxioms.contains \`Classical.choice && isSpecOnly code ci) then
+      throw <| IO.userError s!"definition-choice {ms}: {ci.name} depends on Classical.choice"
+  return choosing
 `;
 
 export const OLEAN_INSPECTOR = `import Lean.Environment
@@ -475,7 +600,11 @@ def main : IO Unit := do
   let data ← checkOleanFile "input" "input.olean"
   let env ← importModules (data.imports.map fun i => { i with importAll := true }) {} (loadExts := false)
   let locals := data.constants.foldl (init := ({} : NameMap ConstantInfo)) fun m c => m.insert c.name c
-  checkDefinitions "input" data fun name => locals.find? name <|> env.find? name
+  discard <| checkDefinitions "input" data fun name => locals.find? name <|> env.find? name
+  initSearchPath (← findSysroot) ["."]
+  unsafe enableInitializersExecution
+  let full ← importModules #[{ module := \`input, importAll := true }] {} (loadExts := true)
+  checkSimpEntries "input" data (full.setExporting false)
   IO.println s!"OK:{Lean.versionString}"
 `;
 
@@ -487,7 +616,7 @@ export const LEAN_FORBIDDEN_WORDS = Str.split(
   `${LEAN_BAD_TOKENS} ${LEAN_BAD_IDENTS}`,
   " "
 );
-export const LEAN_INPUT_POLICY = `def K := ("declaration namespace section end open variable universe attribute moduleDoc eoi".splitOn " ", "inline reducible irreducible semireducible match_pattern".splitOn " ", "${Arr.join(DERIVED_CLASSES, " ")}".splitOn " ", "${LEAN_BAD_TOKENS}".splitOn " ", "${LEAN_BAD_IDENTS}".splitOn " ", "Lean.Parser.Term.quot Lean.Parser.Term.precheckedQuot Lean.Parser.Term.dynamicQuot Lean.Parser.Command.quot Lean.Parser.Tactic.quot Lean.Parser.Tactic.quotSeq Lean.Parser.Command.openScoped Lean.Parser.Term.openScoped Lean.Parser.Command.eraseAttr Lean.Parser.Tactic.config Lean.Parser.Tactic.valConfigItem".splitOn " ")
+export const LEAN_INPUT_POLICY = `def K := ("declaration namespace section end open variable universe attribute moduleDoc eoi set_option".splitOn " ", "inline reducible irreducible semireducible match_pattern".splitOn " ", "${Arr.join(DERIVED_CLASSES, " ")}".splitOn " ", "${LEAN_BAD_TOKENS}".splitOn " ", "${LEAN_BAD_IDENTS}".splitOn " ", "Lean.Parser.Term.quot Lean.Parser.Term.precheckedQuot Lean.Parser.Term.dynamicQuot Lean.Parser.Command.quot Lean.Parser.Tactic.quot Lean.Parser.Tactic.quotSeq Lean.Parser.Command.openScoped Lean.Parser.Term.openScoped Lean.Parser.Command.eraseAttr Lean.Parser.Tactic.config Lean.Parser.Tactic.valConfigItem".splitOn " ")
 def die (s : String) : IO α := throw <| IO.userError s
 def stdOk (m : Name) : Bool := (\`Init).isPrefixOf m || m == \`Std || (${DRV_STD} : List Name).any (·.isPrefixOf m)
 def stdTransOk (m : Name) : Bool := stdOk m || ((\`Std).isPrefixOf m && !((\`Std.Net).isPrefixOf m) && !((\`Std.Internal).isPrefixOf m))
@@ -497,11 +626,23 @@ def guilOk (raw : String) : Bool := (raw.splitOn ".").all fun s => if s.contains
 def chkMsg (ml : MessageLog) (bad : Bool) (fb : String) : IO Unit := if bad then do die (← match ml.toList.find? (fun m => m.severity == .error || m.severity == .warning) with | some m => m.toString | none => pure fb) else pure ()
 def addSpan (ic : Parser.InputContext) (p e : String.Pos.Raw) (ls : Std.HashSet Nat) : Std.HashSet Nat := if p < e then let l1 := (ic.fileMap.toPosition p).line; (List.range ((ic.fileMap.toPosition ⟨e.byteIdx - 1⟩).line - l1 + 1)).foldl (fun m d => m.insert (l1 + d)) ls else ls
 def addInfo (ic : Parser.InputContext) (ls : Std.HashSet Nat) : SourceInfo → Std.HashSet Nat | .original _ p _ e => addSpan ic p e ls | _ => ls
+def optionOk (name value : String) : Bool :=
+  (value == "false" && ("${Arr.join(SAFE_OPTIONS_OFF, " ")}".splitOn " ").contains name) ||
+    (["true", "false"].contains value && ("${Arr.join(SAFE_OPTION_FAMILIES, " ")}".splitOn " ").any fun p => name.startsWith p && name.length > p.length)
+def optionArgsOk (cs : Array Syntax) : Bool :=
+  match cs[1]!, cs[3]! with
+  | .ident _ raw id _, .atom _ value => cs[2]!.getArgs.isEmpty && raw.toString == id.toString && optionOk raw.toString value
+  | _, _ => false
+def optionKinds : List Name := [\`Lean.Parser.Command.set_option, \`Lean.Parser.Term.set_option, \`Lean.Parser.Tactic.set_option]
 partial def chk (ic : Parser.InputContext) (s : Syntax) (ls : Std.HashSet Nat) : IO (Std.HashSet Nat) := match s with
   | .node _ k cs => do
     if k == \`Lean.Parser.Command.docComment || k == \`Lean.Parser.Command.moduleDoc then return ls
     if k == strLitKind || k == charLitKind || k == interpolatedStrLitKind || k == numLitKind || k == scientificLitKind then return match s.getPos?, s.getTailPos? with | some p, some e => addSpan ic p e ls | _, _ => ls
     if K.2.2.2.2.2.contains k.toString then die s!"forbidden syntax {k}"
+    if optionKinds.contains k then
+      unless optionArgsOk cs do die s!"forbidden option {cs[1]!.getId}"
+      let .atom info "set_option" := cs[0]! | die "forbidden option keyword"
+      return ← (cs.extract 1 cs.size).foldlM (fun m c => chk ic c m) (addInfo ic ls info)
     if k == \`Lean.Parser.Term.attrInstance then let ak := cs[1]!.getKind.toString; if ak != "Lean.Parser.Attr.simp" && ak != "Lean.Parser.Attr.ext" && !(ak == "Lean.Parser.Attr.simple" && cs[1]![0]!.isIdent && K.2.1.contains cs[1]![0]!.getId.toString) then die s!"forbidden attr {ak}"
     if k == \`Lean.Parser.Command.derivingClass && !(cs[1]!.isIdent && K.2.2.1.contains cs[1]!.getId.toString) then die "forbidden deriving"
     cs.foldlM (fun m c => chk ic c m) ls
@@ -519,6 +660,10 @@ open Lean Elab
 ${OLEAN_CHECKS}
 private local instance : MonadEnv (ReaderT Environment IO) := ⟨read, fun _ => pure ()⟩
 ${LEAN_INPUT_POLICY}
+def isPlainName : Name → Bool
+  | .anonymous => true
+  | .num p _ => isPlainName p
+  | .str p s => !s.isEmpty && !s.any (fun (c : Char) => c.isWhitespace || c.val < 32 || ",:.«»".contains c) && isPlainName p
 def declTag (d : Syntax) : String := match d.getKind with
   | \`Lean.Parser.Command.definition => "def" | \`Lean.Parser.Command.structure => (match d[0]! with | .atom _ v => if v.trimAscii.toString == "class" then "class" else "structure" | _ => "structure")
   | .str _ tag => if tag == "classInductive" then "inductive" else tag | _ => "def"
@@ -1200,13 +1345,20 @@ def main (args : List String) : IO Unit := do
   match args with
   | "audit" :: n :: mods =>
     let env := (← importModules (mods.toArray.map fun m => { module := m.toName, importAll := true }) {} (loadExts := false)).setExporting false
+    let mut choosing : NameSet := {}
+    let mut inspected : List (String × ModuleData) := []
     for ms in mods do
       let file ← findOLean ms.toName
       let data ← checkOleanFile ms file
-      checkDefinitions ms data (fun name => env.find? name)
+      inspected := (ms, data) :: inspected
+      for name in ← checkDefinitions ms data (fun name => env.find? name) do
+        choosing := choosing.insert name
     unsafe enableInitializersExecution
     let vacEnv := (← importModules (mods.toArray.map fun m => { module := m.toName, importAll := true }) {} (loadExts := true)).setExporting false
+    for (ms, data) in inspected do checkSimpEntries ms data vacEnv
     let modConsts ← mods.mapM fun ms => match env.getModuleIdx? ms.toName with | some idx => pure (ms, env.header.moduleData[idx.toNat]!.constNames) | none => die s!"missing {ms}"
+    for (ms, cs) in modConsts do
+      for c in cs do unless isPlainName c do die s!"olean-extension {ms}: forbidden name {c.toString.quote}"
     let cSet : Std.HashSet Name := modConsts.foldl (fun s (_, cs) => cs.foldl (·.insert ·) s) {}
     let derivedSet : Std.HashSet Name := modConsts.foldl (init := {}) fun acc (_, cs) =>
       cs.foldl (init := acc) fun s c => if isDerivedDecl vacEnv cs c then s.insert c else s
@@ -1231,6 +1383,7 @@ def main (args : List String) : IO Unit := do
       for c in cs do
         let some ci := env.find? c | die s!"missing {c}"
         let axs ← if ci.isUnsafe || ci.isPartial then (Lean.collectAxioms (m := ReaderT Environment IO) c).run env else axiomsOf env memo c
+        for ax in axs do unless isPlainName ax do die s!"olean-extension {ms}: forbidden name {ax.toString.quote}"
         let k := constKind vacEnv ci
         let isDefLike := k == "def" || k == "abbrev" || k == "instance"
         let isAuxDef := isGenAux vacEnv c || (declRangeExt.find? vacEnv c).isNone || (parentIsInstance vacEnv c && derivedSet.contains c)
@@ -1261,12 +1414,12 @@ def main (args : List String) : IO Unit := do
             if isAuxThm || (← isVacuityExempt vacEnv c) then pure (0, "unconditioned", "")
             else checkVacuity vacEnv cSet c ci
           let univ ← if isAuxThm then pure false else runMeta univEnv (hasGenuineUniversal univEnv cSet derivedSet opaqueVal opaqueAll ci.type)
-          IO.println s!"{n}:VAC:{c}:{hCount}:{vStatus}:{wName}:{if univ then "universal" else "groundRfl"}:{if isAuxThm then 1 else 0}"
+          IO.println s!"{n}:VAC:{c}:{hCount}:{vStatus}:{wName}:{if univ then "universal" else "groundRfl"}:{if isAuxThm then 1 else 0}:{if derivedSet.contains c then 1 else 0}"
         else if isDefLike then
           let isPropVal ← runMeta vacEnv (isPropDef ci.type)
           let isTypeVal ← runMeta vacEnv (isTypeDef ci.type)
           let isDerived := k == "instance" && derivedSet.contains c
-          IO.println s!"{n}:DEFMETA:{c}:{if isPub then 1 else 0}:{if isAuxDef then 1 else 0}:{if isPropVal then 1 else 0}:{if isTypeVal then 1 else 0}:{if isDerived then 1 else 0}"
+          IO.println s!"{n}:DEFMETA:{c}:{if isPub then 1 else 0}:{if isAuxDef then 1 else 0}:{if isPropVal then 1 else 0}:{if isTypeVal then 1 else 0}:{if isDerived then 1 else 0}:{if choosing.contains c then 1 else 0}"
     IO.println s!"{n}:END"
   | "build" :: n :: mods =>
     let opts := Options.empty.setBool \`autoImplicit false |>.setBool \`relaxedAutoImplicit false |>.setBool \`warningAsError true |>.setBool \`Elab.async false
@@ -1292,6 +1445,7 @@ def main (args : List String) : IO Unit := do
         match ← EIO.toIO' ((Command.elabCommandTopLevel cmd { cmdPos := cpos, fileName := p, fileMap := ic.fileMap, snap? := none, cancelTk? := none }).run cs) with | .error e => die (← e.toMessageData.toString) | .ok (_, cs') => cs := cs'
         chkMsg cs.messages cs.messages.hasErrors "elab error"
       chkMsg cs.messages (cs.messages.toList.any fun m => m.severity == .error || m.severity == .warning) "warning"
+      for (c, _) in cs.env.constants.map₂.toList do unless isPlainName c do die s!"forbidden name {c.toString.quote}"
       let auxs := cs.env.constants.map₂.toList.filterMap fun (c, _) => if isGenAux cs.env c then some c.toString else none
       writeModule cs.env s!"{rel}.olean"; built := m.toName :: built; tot := tot + st.1.size
       IO.println s!"{n}:MODLOC:{m}:{st.1.size}:{String.intercalate "," st.2.toList}:{String.intercalate "," auxs}"

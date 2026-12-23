@@ -92,6 +92,7 @@ export interface ElaboratedDefInfo {
   readonly isProp: boolean;
   readonly isType: boolean;
   readonly isDerived: boolean;
+  readonly isChoiceSpec: boolean;
   readonly calls: ReadonlyArray<string>;
 }
 
@@ -100,6 +101,7 @@ export interface ElaboratedTheoremInfo {
   readonly moduleName: string;
   readonly universality: "universal" | "groundRfl";
   readonly isAuxiliary?: boolean | undefined;
+  readonly isDerived: boolean;
   readonly typeRefs: ReadonlyArray<string>;
   readonly valueRefs: ReadonlyArray<string>;
 }
@@ -322,9 +324,11 @@ export const DRV_STD = `[${Arr.join(
 export const badAx = isForbiddenKernelAxiom;
 export const MOD_TOK = "[A-Za-z_][A-Za-z0-9_'.]*";
 export const MOD_RE = /^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$/;
-export const CONST_SRC =
-  "[\\p{L}_][\\p{L}\\p{N}_'!?]*(?:\\.[\\p{L}\\p{N}_'!?]+)*";
-export const CONST_RE = re({ s: `^${CONST_SRC}$` });
+const NAME_HEAD = "[\\p{L}_][\\p{L}\\p{N}_'!?]*";
+const NAME_PART = "[\\p{L}\\p{N}_'!?]+";
+const HYGIENE_MARK = `(?:_@|«_@»)(?=(?:\\.${NAME_PART})+?\\._hyg\\.\\d+(?![\\p{L}\\p{N}_!?]|'(?!:)))`;
+export const CONST_RE = re({ s: `^${NAME_HEAD}(?:\\.${NAME_PART})*$` });
+export const CONST_SRC = `${NAME_HEAD}(?:\\.(?:${HYGIENE_MARK}|${NAME_PART}))*`;
 export const LIST_SRC = `(?:${CONST_SRC}(?:,${CONST_SRC})*)?`;
 export const SB_TAG = { linux: "bwrap", darwin: "sandbox-exec" } as const;
 

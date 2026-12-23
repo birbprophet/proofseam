@@ -358,10 +358,10 @@ export const auditReceipt = ({
     s: `^${n}:ROW:(${MOD_TOK}):(theorem|axiom|opaque|def|abbrev|instance|inductive|other):(0|1):(\\d+):'(${CONST_SRC})':'(${CONST_SRC})':(${LIST_SRC}):(${LIST_SRC}):(${LIST_SRC}):([^\\n]*)$`,
   });
   const vacRe = re({
-    s: `^${n}:VAC:(${CONST_SRC}):(\\d+):(unconditioned|witnessed|unwitnessed|vacuous):(${CONST_SRC}|):(universal|groundRfl):(0|1)$`,
+    s: `^${n}:VAC:(${CONST_SRC}):(\\d+):(unconditioned|witnessed|unwitnessed|vacuous):(${CONST_SRC}|):(universal|groundRfl):(0|1):(0|1)$`,
   });
   const defMetaRe = re({
-    s: `^${n}:DEFMETA:(${CONST_SRC}):(0|1):(0|1):(0|1):(0|1):(0|1)$`,
+    s: `^${n}:DEFMETA:(${CONST_SRC}):(0|1):(0|1):(0|1):(0|1):(0|1):(0|1)$`,
   });
   const nonVacuityMode: C.NonVacuityMode =
     cfg.nonVacuityMode ?? "refute-vacuous";
@@ -453,6 +453,7 @@ export const auditReceipt = ({
         moduleName: ms,
         universality: univRaw,
         isAuxiliary: vm[6] === "1",
+        isDerived: vm[7] === "1",
         typeRefs: sortUnique(typeRefs),
         valueRefs: sortUnique(valueRefs),
       });
@@ -501,6 +502,7 @@ export const auditReceipt = ({
         isProp: isPropMeta,
         isType,
         isDerived,
+        isChoiceSpec: dm[7] === "1",
         calls,
       });
       const includeCompiled =
@@ -593,6 +595,31 @@ export const auditReceipt = ({
       Order.String
     ),
   };
+};
+
+export const authoredTheoremCount = (audit: LeanAuditReport): number =>
+  Arr.filter(audit.elaboratedTheorems ?? [], (t) => !t.isDerived).length;
+
+export const choiceTargetError = ({
+  audit,
+  moduleName,
+  targets,
+}: {
+  readonly audit: LeanAuditReport;
+  readonly moduleName: string;
+  readonly targets: Args;
+}): VerifierError | undefined => {
+  const refused = Arr.filter(
+    audit.elaboratedDefs ?? [],
+    (d) => d.isChoiceSpec && targets.includes(d.name)
+  );
+  return refused.length === 0
+    ? undefined
+    : mkErr({
+        m: moduleName,
+        msg: `definition-choice ${moduleName}: emitter target depends on Classical.choice: ${joinCsv(Arr.map(refused, (d) => d.name))}`,
+        code: "definition-choice",
+      });
 };
 
 export const prepareLeanEnv = ({

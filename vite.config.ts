@@ -90,6 +90,7 @@ export default defineConfig({
           include: [
             "packages/core/test/verifier/**/*.test.ts",
             "packages/cli/test/verify-assay{,-check}-integration-mbt.test.ts",
+            "packages/cli/test/empty-{check,run}.mbt.test.ts",
           ],
           exclude: [
             "packages/core/test/verifier/kcheck-*-mutants.test.ts",
@@ -107,6 +108,7 @@ export default defineConfig({
           include: ["packages/cli/test/**/*.test.ts"],
           exclude: [
             "packages/cli/test/verify-assay{,-check}-integration-mbt.test.ts",
+            "packages/cli/test/empty-{check,run}.mbt.test.ts",
             splitSuites,
           ],
           testTimeout: 30_000,
