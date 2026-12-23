@@ -78,6 +78,10 @@ const SPLIT_SUITES = {
     breaks: 11,
   },
 };
+const SHARED_HARNESSES = {
+  "packages/cli/test/verify-assay-harness.ts": { suites: 2, breaks: 4 },
+  "packages/core/test/verifier/assay-harness.ts": { suites: 6, breaks: 24 },
+};
 const UNROUTED_PATHS: ReadonlyArray<string> = [
   "packages/core/src/bun-runtime.ts",
   "scripts/unknown.ts",
@@ -1151,6 +1155,43 @@ it.effect(
         coverageVerdict._tag,
         "Passed",
         JSON.stringify(coverageVerdict)
+      );
+
+      const harnessVerdict = yield* exhaustive({
+        axes: { harness: R.toEntries(SHARED_HARNESSES) },
+        prop: ({ harness: [harness, expected] }) =>
+          Effect.sync(() => {
+            const importers = Arr.filter(suites, (suite) =>
+              Arr.some(
+                [
+                  suite,
+                  ...Arr.map(
+                    Arr.filter(wrappers, (edge) => edge.wrapper === suite),
+                    (edge) => edge.original
+                  ),
+                ],
+                (file) =>
+                  path.posix.dirname(file) === path.posix.dirname(harness) &&
+                  Str.includes(`"./${path.posix.basename(harness)}"`)(
+                    fs.readFileSync(path.join(REPO_ROOT, file), "utf8")
+                  )
+              )
+            );
+            const selected = selectFormalTargets(repo, {
+              changed: [harness],
+            }).mbt;
+            assert.sameMembers([...selected], importers, harness);
+            assert.deepStrictEqual(
+              { suites: selected.length, breaks: breaksOf(selected) },
+              expected,
+              harness
+            );
+          }),
+      });
+      assert.strictEqual(
+        harnessVerdict._tag,
+        "Passed",
+        JSON.stringify(harnessVerdict)
       );
 
       const omissionVerdict = yield* exhaustive({
