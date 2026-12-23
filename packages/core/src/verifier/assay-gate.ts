@@ -1,6 +1,5 @@
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
@@ -14,6 +13,7 @@ import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
 import { nodeProbeHost, probeMemGuard, spawnOk } from "../mem.ts";
+import { shadowsAssayLibrary, stageAssayLibraries } from "./assay-libs.ts";
 import { prepareLeanEnv, scanClosure } from "./lean-audit.ts";
 import { resolveDepPolicy } from "./olean-deps.ts";
 import {
@@ -26,7 +26,6 @@ import {
 } from "./sandbox.ts";
 import { scanStatementSource } from "./statement-inspect.ts";
 import {
-  canon,
   CONST_RE,
   DEFAULT_MEMORY_MAX_MIB,
   type Lean4VerifierConfig,
@@ -83,28 +82,6 @@ const ASSAY_SUMMARY_RE =
 const ASSAY_HOLE_RE = /\b(?:error|warning):\s+hole:\s+(.+)$/iu;
 const ASSAY_WARN_RE = /\bwarning:\s*(?!hole:)(.*)$/iu;
 const ASSAY_OTHER_ERR_RE = /\berror:\s*(?!hole:)(.*)$/iu;
-
-export const DEFAULT_LEAN_DIR = fileURLToPath(
-  new URL("../../../../lean", import.meta.url)
-);
-const ASSAY_LIB_REL = join(
-  ".lake",
-  "packages",
-  "assay",
-  ".lake",
-  "build",
-  "lib",
-  "lean"
-);
-const PLAUSIBLE_LIB_REL = join(
-  ".lake",
-  "packages",
-  "plausible",
-  ".lake",
-  "build",
-  "lib",
-  "lean"
-);
 
 const assayErr = (
   moduleName: string,
@@ -266,40 +243,6 @@ export const resolveAssayTargets = ({
   return Arr.dedupe([...explicitTargets, ...emitterTargets]);
 };
 
-const linkedRepoLeanDir = (): string | undefined => {
-  const nm = join(dirname(DEFAULT_LEAN_DIR), "node_modules");
-  if (!existsSync(nm)) return undefined;
-  return Result.match(
-    Result.try(() => join(dirname(realpathSync(nm)), "lean")),
-    { onFailure: () => undefined, onSuccess: (d) => d }
-  );
-};
-
-export const resolveAssayLibDirs = ({
-  leanDir,
-  projectDir,
-}: {
-  readonly leanDir: string | undefined;
-  readonly projectDir: string;
-}): readonly [string, string] | undefined => {
-  const candidates = Arr.dedupe(
-    Arr.filter(
-      [leanDir, projectDir, DEFAULT_LEAN_DIR, linkedRepoLeanDir()],
-      (d): d is string => Boolean(d)
-    )
-  );
-  for (const base of candidates) {
-    const assayLib = join(base, ASSAY_LIB_REL);
-    const plausibleLib = join(base, PLAUSIBLE_LIB_REL);
-    if (
-      existsSync(join(assayLib, "Assay.olean")) &&
-      existsSync(join(plausibleLib, "Plausible.olean"))
-    )
-      return [assayLib, plausibleLib] as const;
-  }
-  return undefined;
-};
-
 export const assayOpt = ({
   name,
   value,
@@ -388,7 +331,6 @@ export interface ModuleDefinitionHoleGateInput {
   readonly samples?: number | undefined;
   readonly maxSize?: number | undefined;
   readonly seed?: number | undefined;
-  readonly leanDir?: string | undefined;
   readonly emission?: EmissionRequest | undefined;
 }
 
@@ -401,7 +343,6 @@ export const runModuleDefinitionHoleGate = Effect.fn(
   samples,
   maxSize,
   seed,
-  leanDir,
   emission,
 }: ModuleDefinitionHoleGateInput): Effect.fn.Return<
   ModuleAssayReport,
@@ -470,6 +411,13 @@ export const runModuleDefinitionHoleGate = Effect.fn(
       "invalid-input",
       "Assay gate refuses supplied external dependency options even when no module imports them"
     );
+  const shadow = Arr.findFirst(sc.closure, shadowsAssayLibrary);
+  if (shadow._tag === "Some")
+    return yield* assayErr(
+      mod,
+      "unaudited-import",
+      `Project module shadows a verifier library: ${shadow.value}`
+    );
   if (request.specHash !== "unpinned" && request.specHash !== sc.specHash)
     return yield* assayErr(
       mod,
@@ -491,14 +439,6 @@ export const runModuleDefinitionHoleGate = Effect.fn(
       scanError.value.failure.code,
       scanError.value.failure.message
     );
-  const libs = resolveAssayLibDirs({ leanDir, projectDir });
-  if (libs === undefined)
-    return yield* assayErr(
-      mod,
-      "process-failed",
-      "Assay not built; run lake build --wfail Assay in lean/"
-    );
-  const [assayLib, plausibleLib] = libs;
   const fs = yield* FS.FileSystem;
   const spawner = yield* CPS.ChildProcessSpawner;
   const [env, eh] = pickEnv(process.env);
@@ -517,13 +457,13 @@ export const runModuleDefinitionHoleGate = Effect.fn(
     maxMiB: memoryMaxMiB,
   });
   const e1 = prepareLeanEnv({ lean, env, eh });
-  const extraLeanPaths = [canon(assayLib), canon(plausibleLib)];
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "ps-assay-" });
       const tmpDir = yield* fs.makeTempDirectoryScoped({
         prefix: "ps-assay-tmp-",
       });
+      const extraLeanPaths = [yield* stageAssayLibraries(mod)];
       const [rS, rT] = [realpathSync(dir), realpathSync(tmpDir)];
       yield* Effect.forEach(
         sc.files,

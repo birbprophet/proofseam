@@ -76,7 +76,7 @@ A time-of-check to time-of-use (TOCTOU) swap replaces an executable after it is 
 
 ## Anti-Theater Mint Boundary
 
-`mintAntiTheaterReceipt` accepts names, a pinned spec hash, and paths. It takes no evidence, process spawner, executable path, or signing key from its caller.
+`mintAntiTheaterReceipt` accepts names, a pinned spec hash, and paths. It takes no evidence, process spawner, library or executable path, or signing key from its caller.
 
 **Checked, failing closed:**
 
@@ -87,11 +87,15 @@ A time-of-check to time-of-use (TOCTOU) swap replaces an executable after it is 
 - The theorem depends only on standard axioms. The mint accepts no sign-offs or differential witnesses.
 - `leanchecker` runs again on every module, whose `.olean` digests must be the same before and after.
 - The audit and the Assay run read the sources separately and must agree with the pinned spec hash.
+- Assay and Plausible come only from the verifier's own `lean/` build, never from the project or any caller option. The verifier reads each `.olean` and `.ir` file once, without following links, and compares each library's digest with a pin in `packages/core/src/verifier/assay-libs.ts`. A changed, missing, or added file is refused. The sandbox mounts a private copy of the bytes that were hashed.
+- A project module whose root is `Assay` or `Plausible`, in any letter case, is refused, because project modules come first on `LEAN_PATH`.
 
 **Not established:**
 
 - The seal uses a random key held by one verifier process. It shows that this process minted the receipt, so another process cannot check it and must mint its own.
 - Code already running inside the verifier process, the host, and the installed Lean toolchain are trusted.
+- The library pins record builds of the revisions in `lean/lake-manifest.json` with the pinned toolchain, observed to be identical across builds on Linux x86-64. They show that the bytes are those builds, not that Assay or Plausible is correct. A platform or upgrade that produces different bytes is refused until the pins are updated.
+- The private library copies are ordinary files owned by the verifier's user. Another process of that user could change one after it is hashed.
 - A call edge is a reference in an elaborated definition. A reference whose result is discarded still counts as an edge.
 - The mint does not check who consumes the committed artifact.
 - `acceptAntiTheaterReceipt` and `proofseam gate` check the content of a receipt, not whether a verifier minted it.

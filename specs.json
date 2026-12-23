@@ -3630,6 +3630,44 @@
         }
       ]
     },
+    "packages/core/test/verifier/assay-libs-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-libs.ts",
+        "packages/core/src/verifier/assay-gate.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "if (measured !== lib.digest)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK",
+          "replace": "constants.O_RDONLY"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "[path, C.sha256Digest(bytes)]",
+          "replace": "[path, bytes.length]"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "const root = Str.toLowerCase(Str.split(\".\")(moduleName)[0]);",
+          "replace": "const root = Str.split(\".\")(moduleName)[0];"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "if (shadow._tag === \"Some\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "const extraLeanPaths = [yield* stageAssayLibraries(mod)];",
+          "replace": "const extraLeanPaths = [\"assay\", \"plausible\"].map((name) => join(projectDir, \".lake\", \"packages\", name, \".lake\", \"build\", \"lib\", \"lean\"));"
+        }
+      ]
+    },
     "packages/cli/test/dogfood-mint-mbt.test.ts": {
       "covers": ["packages/cli/scripts/dogfood-mint.ts"],
       "breaks": [

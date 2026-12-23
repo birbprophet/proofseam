@@ -61,6 +61,11 @@ it.live(
             return path.join(dir, name);
           };
           const golden = put("golden.txt", `${yes}\n${no}\n`);
+          for (const name of ["Assay", "Plausible"]) {
+            const lib = `.lake/packages/${Str.toLowerCase(name)}/.lake/build/lib/lean`;
+            fs.mkdirSync(path.join(dir, lib), { recursive: true });
+            put(`${lib}/${name}.olean`, "counterfeit");
+          }
           const drifted = put("drifted.txt", `${yes}\n${yes}\n`);
           const audit = yield* V.runStrictLeanAudit({
             config: {
