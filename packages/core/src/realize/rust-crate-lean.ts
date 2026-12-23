@@ -176,6 +176,27 @@ export const expectedScript = (i: {
   return `import Lean.CoreM\n${imp}\n${defs}\n${normEDef(fn)}\ndef psRunExp${i.nonce} : _root_.Lean.Core.CoreM _root_.Unit := do\n  let env ← _root_.Lean.MonadEnv.getEnv\n  for (nm, expNm) in ([${items}] : _root_.List (_root_.String × _root_.Lean.Name)) do\n    match _root_.Lean.Environment.find? env expNm with\n    | some (.defnInfo expDi) =>\n      _root_.IO.println s!"EXP:${i.nonce}:{nm}:{${fn} expDi.value}"\n    | _ => _root_.Lean.throwError s!"missing expected definition {nm}"\n  _root_.IO.println "EXP_DONE:${i.nonce}"\n#eval psRunExp${i.nonce}\n`;
 };
 
+export const kernelVectorModule = (i: {
+  readonly imports: ReadonlyArray<string>;
+  readonly vectors: ReadonlyArray<{
+    readonly leanName: string;
+    readonly renderedArgs: ReadonlyArray<string>;
+    readonly renderedExpected: string;
+    readonly returnType: string;
+  }>;
+}): string =>
+  `${A.join(
+    [
+      ...A.map(i.imports, (m) => `import ${m}`),
+      ...A.map(
+        i.vectors,
+        (v, idx) =>
+          `theorem psVec${String(idx)} : (${A.join([`_root_.${v.leanName}`, ...v.renderedArgs], " ")} : ${v.returnType}) = (${v.renderedExpected} : ${v.returnType}) := _root_.rfl`
+      ),
+    ],
+    "\n"
+  )}\n`;
+
 export const parseExpNorms = (i: {
   readonly lines: ReadonlyArray<string>;
   readonly nonce: string;

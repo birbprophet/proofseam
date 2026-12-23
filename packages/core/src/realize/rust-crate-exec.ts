@@ -32,6 +32,7 @@ import {
   expectedScript,
   expectedStatement,
   fileToMod,
+  kernelVectorModule,
   leadingLeanImports,
   type LeancheckerReplayModuleReport,
   listLeanFiles,
@@ -62,8 +63,13 @@ import {
 } from "./rust-diagnostics.ts";
 import { isolatedTempRoot, RUST_TOOLCHAIN_CHANNEL } from "./rust-guard.ts";
 import type { NoStdRustRealizationConfig } from "./rust-spec.ts";
-import { type ProbedToolchain, probeToolchain } from "./rust-toolchain.ts";
+import {
+  type ProbedToolchain,
+  probeToolchain,
+  toolchainPinIssues,
+} from "./rust-toolchain.ts";
 
+const KERNEL_VECTOR_MODULE = "KernelVectorRun";
 type Extra = Parameters<typeof rejected>[0]["extra"];
 type OptFiber = Fiber.Fiber<ProcResult> | "failed" | undefined;
 const rej = (s: CrateRealizationStage, reason: string, extra?: Extra) =>
@@ -291,7 +297,10 @@ const stageVec = (
   crateDir: string,
   ch: string
 ): E.Effect<OptFiber, never, Scope.Scope> => {
-  if (p.validatedVectors.length === 0) return E.succeed<OptFiber>(undefined);
+  if (p.validatedVectors.length === 0)
+    return E.succeed<OptFiber>(
+      p.vectorPolicy === "none" ? undefined : "failed"
+    );
   const dir = join(stage, "vec_harness");
   const body = A.map(p.validatedVectors, (v) =>
     A.join(
@@ -349,6 +358,39 @@ const stageVec = (
     )
   );
 };
+
+const checkKernelVectors = (
+  p: PreparedCrateRealization,
+  t: ProbedToolchain,
+  leanOut: string,
+  leanPath: string,
+  replay: E.Effect<ReplayRunResult>
+): E.Effect<string | undefined> =>
+  E.gen(function* () {
+    const src = join(leanOut, modToFile(KERNEL_VECTOR_MODULE));
+    const data = kernelVectorModule({
+      imports: A.filter(
+        A.map(p.validated.leanFiles, (lf) => lf.moduleName),
+        (m) => m !== p.req.crateManifest.leanBundle.proofModuleName
+      ),
+      vectors: A.map(p.validatedVectors, (v) => v.kernel),
+    });
+    if (!(yield* writeStagedFile({ path: src, data })))
+      return "Failed to write kernel vector module";
+    const compiled = yield* compileLeanAsync({
+      lean: t.lean,
+      src,
+      outOlean: olean(src),
+      cwd: leanOut,
+      leanPath,
+    });
+    if (compiled.code !== 0)
+      return `Kernel vector check failed: ${trimOut(compiled)}`;
+    const replayed = yield* replay;
+    return replayed.report.passed
+      ? undefined
+      : `Kernel vector replay failed: ${trimOut(replayed.chk)}`;
+  });
 
 const checkVecResult = (
   p: PreparedCrateRealization,
@@ -525,6 +567,18 @@ const executeStaged = (
           { coverage: p.coverage, extractionDigest }
         );
 
+      const kernelVecF =
+        p.vectorPolicy === "kernel"
+          ? yield* E.forkScoped(
+              checkKernelVectors(
+                p,
+                t,
+                leanOut,
+                bLp,
+                replay(KERNEL_VECTOR_MODULE, leanOut, bLp)
+              )
+            )
+          : undefined;
       const nonce = randomBytes(8).toString("hex");
       const sortedSigs = A.sort(p.sigs, byKey("rustPath"));
       const perSig = A.map(sortedSigs, (s) =>
@@ -686,7 +740,12 @@ const executeStaged = (
         stagedSourceHash: p.stagedSourceHash,
         workspaceSubset: p.req.crateManifest.workspaceSubset === true,
         excludeCfgTest: p.req.crateManifest.excludeCfgTest === true,
+        vectorPolicy: p.vectorPolicy,
       });
+      if (kernelVecF) {
+        const msg = yield* Fiber.join(kernelVecF);
+        if (msg !== undefined) return rej("vectors", msg, base);
+      }
       if (vecF) {
         const vr = yield* Fiber.join(vecF);
         const ve = checkVecResult(p, vr, base);
@@ -713,6 +772,10 @@ const executeStaged = (
         crateSpecHash,
         verifiedFunctions: p.targets,
         vectorsChecked: p.validatedVectors.length,
+        vectorPolicy: p.vectorPolicy,
+        ...(p.vectorsDigest === undefined
+          ? {}
+          : { vectorsDigest: p.vectorsDigest }),
         coverage: p.coverage,
         wasmChecked,
         kernelVersion: t.kernelVersion,
@@ -730,6 +793,17 @@ export const runCrateRustRealization = (i: {
   readonly config?: Omit<NoStdRustRealizationConfig, "workspaceRoot">;
 }): E.Effect<CrateRustRealizationOutcome> =>
   E.suspend(() => {
+    const pinIssues = toolchainPinIssues(i.config?.expectedToolchainPins);
+    if (pinIssues.length > 0) {
+      const message = A.join(pinIssues, "; ");
+      return E.succeed(
+        rej("toolchain", message, {
+          diagnostics: [
+            codeDiag({ code: "CRATE_TOOLCHAIN_PROVENANCE_DRIFT", message }),
+          ],
+        })
+      );
+    }
     const prep = prepareCrateRealization({
       workspaceRoot: i.workspaceRoot,
       request: i.request,

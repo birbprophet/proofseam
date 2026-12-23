@@ -4,6 +4,7 @@ import { delimiter, dirname, join } from "node:path";
 
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
+import { dual } from "effect/Function";
 import * as Order from "effect/Order";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
@@ -69,8 +70,40 @@ const EXP_LEAN = Str.replace(/^leanprover\/lean4:v/u, "")(LEAN_TC);
 const encJ = S.encodeSync(S.fromJsonString(S.Json));
 const decStamp = S.decodeUnknownResult(S.fromJsonString(ProvisionStamp));
 const isPin = (p: string) => /^[0-9a-f]{7,40}$/u.test(p);
+const isFullSha = (p: string) => /^[0-9a-f]{40}$/u.test(p);
 const pinOk = (got: string, exp: string) =>
   isPin(exp) && (Str.startsWith(exp)(got) || Str.startsWith(got)(exp));
+export const matchesFullCommitPin: {
+  (expected: string): (observed: string) => boolean;
+  (observed: string, expected: string): boolean;
+} = dual(2, (observed: string, expected: string): boolean => {
+  const want = Str.toLowerCase(expected);
+  return isFullSha(want) && Str.toLowerCase(observed) === want;
+});
+
+export const toolchainPinIssues = (
+  pins: ExpectedToolchainPins | undefined
+): ReadonlyArray<string> => [
+  ...(pins?.charonCommit !== undefined &&
+  !isFullSha(Str.toLowerCase(pins.charonCommit))
+    ? [
+        `Expected Charon commit must be a full 40-character hex SHA: ${pins.charonCommit}`,
+      ]
+    : []),
+  ...(pins?.aeneasVersion !== undefined && !/^\S+$/u.test(pins.aeneasVersion)
+    ? [
+        `Expected Aeneas version must be non-empty without whitespace: ${pins.aeneasVersion}`,
+      ]
+    : []),
+];
+
+export const parseCharonVersion = (
+  stdout: string
+): { readonly version: string; readonly commit: string } | undefined => {
+  const m = /^(\S+)\s+\(([0-9a-f]{7,40})\)/mu.exec(Str.trim(stdout));
+  const [version, commit] = [m?.[1], m?.[2]];
+  return version && commit && semVer(version) ? { version, commit } : undefined;
+};
 
 const sidecar = <T>(
   p: string,
@@ -143,7 +176,11 @@ export const verifyToolchainProvenance = (i: {
     iss.push(
       `Lean commit drift: got ${i.leanCommit}, expected ${ex.leanCommit}`
     );
-  if (ex?.charonCommit !== undefined && !pinOk(i.charonCommit, ex.charonCommit))
+  iss.push(...toolchainPinIssues(ex));
+  if (
+    ex?.charonCommit !== undefined &&
+    !matchesFullCommitPin(i.charonCommit, ex.charonCommit)
+  )
     iss.push(
       `Charon commit drift: got ${i.charonCommit}, expected ${ex.charonCommit}`
     );
@@ -320,13 +357,8 @@ export const probeToolchain = (i: {
       return {
         err: "Charon/Aeneas toolchain unavailable; proven status requires fresh extraction",
       };
-    const cm =
-      chV?.code === 0
-        ? /^(\S+)\s+\(([0-9a-f]{7,40})\)/mu.exec(Str.trim(chV.stdout))
-        : null;
-    const [charonVersion, charonCommit] = [cm?.[1], cm?.[2]];
-    if (!charonVersion || !charonCommit || !semVer(charonVersion))
-      return { err: "Charon provenance check failed" };
+    const charon = chV?.code === 0 ? parseCharonVersion(chV.stdout) : undefined;
+    if (!charon) return { err: "Charon provenance check failed" };
     const aeneasVersion =
       aeV?.code === 0
         ? /^aeneas\s+(\S+)/mu.exec(Str.trim(aeV.stdout))?.[1]
@@ -356,8 +388,8 @@ export const probeToolchain = (i: {
       leanCommit: Str.slice(0, 12)(leanCommit),
       kernelVersion,
       cargoVersion,
-      charonVersion,
-      charonCommit: Str.slice(0, 12)(charonCommit),
+      charonVersion: charon.version,
+      charonCommit: charon.commit,
       aeneasVersion,
       charonStamp: cs.value,
       aeneasStamp: as.value,

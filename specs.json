@@ -3962,6 +3962,232 @@
           "replace": "return bindMint({ ...input, minted: input.minted as MintedAntiTheaterReceipt });"
         }
       ]
+    },
+    "packages/core/test/contract/step-order.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/contract-lock.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (index === undefined) {\n      violations.push({\n        code: \"missing-ordered-step\",",
+          "replace": "if (index === undefined) {\n      continue;\n      violations.push({\n        code: \"missing-ordered-step\","
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (hits.length > 1) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "index <= previous.index",
+          "replace": "index < previous.index"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "index <= previous.index",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "for (const order of rule.requiredStepOrder ?? [])",
+          "replace": "for (const order of [] as ReadonlyArray<WorkflowStepOrderRule>)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (r.sequence.length < 2)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (!uniqueBy(r.sequence, selectorKey))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "\"workflow step selector requires stepName, runIncludes, or usesPrefix\"",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (!kept) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (base.job !== head.job) return false;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "return matched === wanted.length;",
+          "replace": "return matched > 0;"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (selectorKey(selector) === wanted[matched]) matched += 1;",
+          "replace": "if (Arr.contains(wanted, selectorKey(selector))) matched += 1;"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "...(w.requiredStepOrder === undefined\n    ? []",
+          "replace": "...(true\n    ? []"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "[r.job, Arr.map(r.sequence, canonicalSelector)]",
+          "replace": "[r.job, Arr.map(sortBy(r.sequence, selectorKey), canonicalSelector)]"
+        }
+      ]
+    },
+    "packages/core/test/realize/toolchain-pins-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-toolchain.ts",
+        "packages/core/src/realize/cli.ts",
+        "packages/core/src/realize/rust-crate-exec.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/test/realize/tiny-crate.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "return isFullSha(want) && Str.toLowerCase(observed) === want;",
+          "replace": "return Str.startsWith(want)(observed) || Str.startsWith(observed)(want);"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "return isFullSha(want) && Str.toLowerCase(observed) === want;",
+          "replace": "return Str.toLowerCase(observed) === want;"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "return isFullSha(want) && Str.toLowerCase(observed) === want;",
+          "replace": "return isFullSha(want) && Str.slice(0, 12)(observed) === Str.slice(0, 12)(want);"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "const want = Str.toLowerCase(expected);",
+          "replace": "const want = expected;"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "? { version, commit }",
+          "replace": "? { version, commit: Str.slice(0, 12)(commit) }"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "!isFullSha(Str.toLowerCase(pins.charonCommit))",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "i.aeneasVersion !== ex.aeneasVersion)",
+          "replace": "!Str.startsWith(ex.aeneasVersion)(i.aeneasVersion))"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-exec.ts",
+          "find": "if (pinIssues.length > 0) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "config: { expectedToolchainPins },",
+          "replace": "config: {},"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "config: config?.realize?.toolchainPins,",
+          "replace": "config: undefined,"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "a !== undefined && b !== undefined && a !== b",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "config?.charonCommit ?? flags.charonCommit",
+          "replace": "config?.charonCommit"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "config?.aeneasVersion ?? flags.aeneasVersion",
+          "replace": "flags.aeneasVersion"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "return isFullSha(want) && Str.toLowerCase(observed) === want;",
+          "replace": "return isFullSha(want) && Str.startsWith(Str.toLowerCase(observed))(want);"
+        }
+      ]
+    },
+    "packages/core/test/realize/vector-policy-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-crate-prepare.ts",
+        "packages/core/src/realize/rust-crate-lean.ts",
+        "packages/core/src/realize/rust-ir.ts",
+        "packages/core/test/realize/tiny-crate.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "const vectorPolicy = req.vectorPolicy ?? \"required\";",
+          "replace": "const vectorPolicy = req.vectorPolicy ?? (req.vectors.length === 0 ? \"none\" : \"required\");"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "if (R.isFailure(vd)) return vd.failure;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "return vectors.length === 0\n      ? R.succeed(undefined)",
+          "replace": "return true\n      ? R.succeed(undefined)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "inputJson: C.canonicalJson({ args: v.args, fnName: v.fnName }),",
+          "replace": "inputJson: C.canonicalJson({ args: v.args }),"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "i.vectorPolicy === undefined || i.vectorPolicy === \"required\"",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": ":= _root_.rfl`",
+          "replace": ":= by sorry`"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "_root_.Int.negSucc (nat_lit ${String(-n - 1n)})",
+          "replace": "_root_.Int.negSucc (nat_lit ${String(-n)})"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "return `(${ty}.ofNat (nat_lit ${String(n)}))`;",
+          "replace": "return `(${ty}.ofNat ${String(n)})`;"
+        }
+      ]
+    },
+    "packages/core/test/realize/rust-realize-vectors.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-crate-exec.ts",
+        "packages/core/src/realize/rust-crate-prepare.ts",
+        "packages/core/src/realize/rust-toolchain.ts",
+        "packages/core/test/realize/tiny-crate.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "if (R.isSuccess(digest)) return R.succeed(digest.success);",
+          "replace": "if (vectors.length === 0 || R.isSuccess(digest)) return R.succeed(undefined);"
+        }
+      ]
     }
   }
 }

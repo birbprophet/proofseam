@@ -18,9 +18,15 @@ import { auditRustCrate, CrateAuditReport } from "./crate-audit.ts";
 import { lst, writeAtomicFile } from "./proc.ts";
 import { runCrateRustRealization } from "./rust-crate-exec.ts";
 import { LeancheckerReplayReport } from "./rust-crate-lean.ts";
-import { CrateRealizationStage } from "./rust-crate-prepare.ts";
+import {
+  ConformanceVectorPolicy,
+  CrateRealizationStage,
+} from "./rust-crate-prepare.ts";
 import { CrateDiagnostic } from "./rust-diagnostics.ts";
-import { ToolchainProvenance } from "./rust-toolchain.ts";
+import {
+  type ExpectedToolchainPins,
+  ToolchainProvenance,
+} from "./rust-toolchain.ts";
 import {
   auditTraceSeamCoverage,
   formatTraceAuditMarkdown,
@@ -50,10 +56,14 @@ const fail = (code: RealizeCliError["code"], message: string) =>
 export const USAGE = `proofseam-realize audit [CRATE_DIR] [--trim-workspace] [--exclude-cfg-test] [--json | --markdown] [--gate]
   [--config PATH] [--cwd DIR] [--allow-external]
 proofseam-realize verify WORKSPACE_DIR --request PATH [--trim-workspace] [--exclude-cfg-test] [--json | --markdown] [--gate]
-  [--config PATH] [--cwd DIR]
+  [--config PATH] [--cwd DIR] [--expected-charon-commit SHA] [--expected-aeneas-version VERSION]
 audit runs a static no_std crate audit with no Lean, Charon, or Aeneas toolchain.
 Without CRATE_DIR, audit checks every realize.crates entry in proofseam.json.
 CRATE_DIR must stay inside --cwd with no symlinked path components unless --allow-external is set.
+verify needs at least one conformance vector unless the request sets "vectorPolicy": "none".
+"vectorPolicy": "kernel" also has the Lean kernel check each expected value against the spec.
+Expected pins also come from realize.toolchainPins in proofseam.json; a flag must agree with the config.
+The Charon pin must be the full 40-character commit; both pins must match exactly.
 proofseam-realize trace-diff (--ref-trace PATH | --ref-cmd CMD) (--port-trace PATH | --port-cmd CMD) ...
 proofseam-realize trace-audit --manifest PATH [RECEIPT...] [--cwd DIR] [--json | --markdown]
 Exit 0 on success, 1 on usage, IO, or config error, 2 on a blocked gate.
@@ -100,6 +110,8 @@ export const CrateVerifyOutcome = S.Union([
     crateSpecHash: S.String,
     verifiedFunctions: S.Array(S.String),
     vectorsChecked: S.Number,
+    vectorPolicy: ConformanceVectorPolicy,
+    vectorsDigest: S.optionalKey(S.String),
     coverage: Coverage,
     wasmChecked: S.Boolean,
     kernelVersion: S.String,
@@ -404,6 +416,29 @@ type SetRes = (r: CliResult) => void;
 const useRes = <X>(r: Res.Result<X, string>) =>
   Res.isFailure(r) ? fail("usage", r.failure) : E.succeed(r.success);
 
+export const resolveExpectedPins = (i: {
+  readonly config: ExpectedToolchainPins | undefined;
+  readonly flags: ExpectedToolchainPins;
+}): Res.Result<ExpectedToolchainPins, string> => {
+  const { config, flags } = i;
+  const clash = (a: string | undefined, b: string | undefined) =>
+    a !== undefined && b !== undefined && a !== b;
+  const lower = (x: string | undefined) =>
+    x === undefined ? undefined : Str.toLowerCase(x);
+  if (clash(lower(config?.charonCommit), lower(flags.charonCommit)))
+    return Res.fail(
+      "--expected-charon-commit disagrees with realize.toolchainPins.charonCommit"
+    );
+  if (clash(config?.aeneasVersion, flags.aeneasVersion))
+    return Res.fail(
+      "--expected-aeneas-version disagrees with realize.toolchainPins.aeneasVersion"
+    );
+  return Res.succeed({
+    charonCommit: config?.charonCommit ?? flags.charonCommit,
+    aeneasVersion: config?.aeneasVersion ?? flags.aeneasVersion,
+  });
+};
+
 const auditCmd = (set: SetRes) =>
   Command.make(
     "audit",
@@ -485,6 +520,8 @@ const verifyCmd = (set: SetRes) =>
       ...crateFlags,
       workspace: Argument.String("workspace"),
       request: rFlag("request"),
+      expectedCharonCommit: oFlag("expected-charon-commit"),
+      expectedAeneasVersion: oFlag("expected-aeneas-version"),
     },
     (cfg) =>
       E.gen(function* () {
@@ -492,6 +529,15 @@ const verifyCmd = (set: SetRes) =>
         const cwd = path.resolve(ov(cfg.cwd) ?? ".");
         const config = yield* loadCfg(cwd, ov(cfg.config));
         const gate = cfg.gate || config?.mode === "gate";
+        const expectedToolchainPins = yield* useRes(
+          resolveExpectedPins({
+            config: config?.realize?.toolchainPins,
+            flags: {
+              charonCommit: ov(cfg.expectedCharonCommit),
+              aeneasVersion: ov(cfg.expectedAeneasVersion),
+            },
+          })
+        );
         const rawReq = yield* readText(
           path.resolve(cwd, cfg.request),
           "Request"
@@ -506,6 +552,7 @@ const verifyCmd = (set: SetRes) =>
             cfg.trimWorkspace,
             cfg.excludeCfgTest
           ),
+          config: { expectedToolchainPins },
         });
         const outcome = yield* decVerify(raw0).pipe(
           E.mapError((e) => fail("encode", String(e)))
