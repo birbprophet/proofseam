@@ -20,7 +20,14 @@ import {
   probeMemGuard,
   spawnOk,
 } from "../mem.ts";
-import { DRV_SRC, OLEAN_INSPECTOR } from "./lean-driver.ts";
+import { OLEAN_INSPECTOR } from "./lean-driver.ts";
+import {
+  type DepPolicy,
+  policyDigests,
+  refuseProjectShadow,
+  resolveDepPolicy,
+  reusedOleanDigest,
+} from "./olean-deps.ts";
 import {
   buildSandboxInvocation,
   compileCachedLeanBin,
@@ -42,7 +49,9 @@ import {
 } from "./statement-inspect.ts";
 import {
   addSet,
+  AENEAS_ROOTS,
   type Args,
+  auditedToolchainImport,
   axErr,
   badAx,
   canon,
@@ -65,6 +74,7 @@ import {
   MOD_TOK,
   modFile,
   type ModuleDeclaration,
+  type OleanArtifact,
   type Pair,
   ProofZoneDeclKind,
   type ProofZoneViolation,
@@ -80,7 +90,6 @@ import {
   type StatementInspectConfig,
   STD_ALLOWED,
   STD_AX,
-  stdOk,
   stdTransOk,
   type StepO,
   toErr,
@@ -143,10 +152,12 @@ export const scanClosure = ({
   c,
   dir,
   req,
+  policy,
 }: {
   readonly c: Pick<Cfg, "workspaceDir" | "expectedAxioms">;
   readonly dir: string;
   readonly req: VerifyRequest;
+  readonly policy?: DepPolicy | undefined;
 }) => {
   const impErr = (msg: string): never =>
     fail({ msg, code: "unaudited-import" });
@@ -171,8 +182,11 @@ export const scanClosure = ({
   if (Str.replaceAll(P.sep, ".")(rel) !== mod)
     fail({ msg: `module mismatch ${mod}` });
   const files: Array<Pair> = [];
-  const digests: Array<string> = [hexHash(`tc:${TOOLCHAIN}`)];
-  const [visiting, seen] = [mkSet(), mkSet()];
+  const digests: Array<string> = [
+    hexHash(`tc:${TOOLCHAIN}`),
+    ...(policy === undefined ? [] : policyDigests(policy)),
+  ];
+  const [visiting, seen, externals] = [mkSet(), mkSet(), mkSet()];
   let stdRoot = false;
   const visit = (m: string) => {
     if (visiting.has(m)) impErr(`Cyclic import: ${m}`);
@@ -186,9 +200,11 @@ export const scanClosure = ({
       const local = existsSync(modFile({ d: realProj, m: imp }));
       const root = Str.split(".")(imp)[0];
       if (RES_ROOTS.has(root) && local) impErr(`Shadowing forbidden: ${imp}`);
-      if (local) visit(imp);
-      else if (root !== "Init" && !stdOk(imp))
-        impErr(`Unaudited import: ${imp}`);
+      if (policy?.roots.has(root) === true) {
+        refuseProjectShadow({ projectDir: realProj, root });
+        externals.add(imp);
+      } else if (local) visit(imp);
+      else if (!auditedToolchainImport(imp)) impErr(`Unaudited import: ${imp}`);
     }
     visiting.delete(m);
     seen.add(m);
@@ -196,7 +212,14 @@ export const scanClosure = ({
   };
   visit(mod);
   const specHash = C.sha256Digest(Arr.join(sortStr(digests), "\n"));
-  return { closure: Arr.map(files, ([m]) => m), files, specHash, stdRoot };
+  return {
+    closure: Arr.map(files, ([m]) => m),
+    files,
+    specHash,
+    stdRoot,
+    digests,
+    externals: sortStr([...externals]),
+  };
 };
 
 type ProofZoneResult = Result.Result<void, ReadonlyArray<ProofZoneViolation>>;
@@ -222,10 +245,12 @@ export const parseBuildOutput = ({
   out,
   nonce,
   expectedMods,
+  budgetLoc = C.DEFAULT_DE_BRUIJN_BUDGET_LOC,
 }: {
   readonly out: string;
   readonly nonce: string;
   readonly expectedMods: number;
+  readonly budgetLoc?: number | undefined;
 }) => {
   const lines = splitLines(out);
   const pre = `^${nonce}:`;
@@ -246,7 +271,7 @@ export const parseBuildOutput = ({
   }
   if (!drv || meta.size !== expectedMods) spf("Driver spoofing or bad version");
   const tcbLoc = Number(drv[1]);
-  if (tcbLoc > C.DEFAULT_DE_BRUIJN_BUDGET_LOC)
+  if (tcbLoc > budgetLoc)
     fail({
       msg: `TCB LOC ${String(tcbLoc)} exceeds budget`,
       code: "budget-exceeded",
@@ -308,6 +333,8 @@ export const auditReceipt = ({
   cfg,
   strictInternal,
   tags: [out, n, sbTag, memTag],
+  budgetLoc,
+  oleans,
 }: {
   readonly req: VerifyRequest;
   readonly sc: ReturnType<typeof scanClosure>;
@@ -315,6 +342,8 @@ export const auditReceipt = ({
   readonly cfg: Cfg;
   readonly strictInternal: boolean;
   readonly tags: readonly [string, string, string, string];
+  readonly budgetLoc: number;
+  readonly oleans: ReadonlyArray<OleanArtifact>;
 }): LeanAuditReport => {
   const lines = splitLines(out);
   if (
@@ -342,12 +371,18 @@ export const auditReceipt = ({
   for (; i < lines.length; i += 1) {
     const m = modRe.exec(lines[i] ?? "")?.[1];
     if (m === undefined) break;
-    if (!closureSet.has(m) && stdTransOk({ m, full: sc.stdRoot })) continue;
+    const external = AENEAS_ROOTS.includes(Str.split(".")(m)[0]);
+    if (!closureSet.has(m) && !external && stdTransOk({ m, full: sc.stdRoot }))
+      continue;
     if (!MOD_RE.test(m) || !closureSet.has(m))
       fail({ msg: `Unaudited olean: ${m}`, code: "unaudited-import" });
     seenMods.add(m);
   }
   if (seenMods.size !== closureSet.size) spf("Module closure mismatch");
+  const reuseTag =
+    oleans.length === 0
+      ? ""
+      : `; reused-oleans=${String(oleans.length)}(${reusedOleanDigest(oleans)}); reused-loc=unmeasured`;
   const claims: Array<C.SurfaceClaim> = [];
   const decls: Array<ModuleDeclaration> = [];
   const rawDefs: Array<RawDef> = [];
@@ -427,7 +462,7 @@ export const auditReceipt = ({
       claims.push({
         name,
         status,
-        evidence: `${base}${vacPart}; mem=${memTag}; sandbox=${sbTag}`,
+        evidence: `${base}${vacPart}; mem=${memTag}; sandbox=${sbTag}${reuseTag}`,
       });
     } else if ((kind === "def" || kind === "abbrev") && !auxSet.has(name)) {
       if (!body) spf("Malformed DEF row");
@@ -484,7 +519,7 @@ export const auditReceipt = ({
       backend: "lean4",
       toolchain: TOOLCHAIN,
       tcbLoc,
-      deBruijnBudgetLoc: C.DEFAULT_DE_BRUIJN_BUDGET_LOC,
+      deBruijnBudgetLoc: budgetLoc,
       theoremCount,
       claims: Arr.sortWith(claims, (c) => c.name, Order.String),
       mode: strictInternal ? "strict" : "diagnostic",
@@ -501,6 +536,7 @@ export const auditReceipt = ({
     compiledDefs: buildCompiledDefs(rawDefs, comparedBy, supportBy),
     vacuity: sortedVacuity,
     vacuousTheorems: sortedVacuous,
+    ...(oleans.length === 0 ? {} : { reusedOleans: oleans }),
   };
 };
 
@@ -589,6 +625,9 @@ export const inspectStatements = ({
         msg: "Invalid memoryMaxMiB",
         code: "invalid-input",
       });
+    const policy = yield* sync(() =>
+      resolveDepPolicy({ maxTcbLoc: c.maxTcbLoc })
+    );
     const requestedTheorems = yield* sync(() => {
       if (req.theorems === undefined) return undefined;
       if (req.theorems.length === 0)
@@ -630,6 +669,7 @@ export const inspectStatements = ({
       scanClosure({
         c,
         dir: P.resolve(c.projectDir),
+        policy,
         req: {
           moduleName: req.moduleName,
           specHash: req.specHash ?? "unpinned",
@@ -680,7 +720,7 @@ export const inspectStatements = ({
             lean,
             env: e1,
             name: "d",
-            src: DRV_SRC,
+            src: policy.drvSrc,
             timeoutMs: ms,
             opts: { guard: mg },
           }),
@@ -746,6 +786,7 @@ export const inspectStatements = ({
         out: dOut,
         nonce: dn,
         expectedMods: sc.closure.length,
+        budgetLoc: policy.budgetLoc,
       })
     );
     const nonce = rnd();

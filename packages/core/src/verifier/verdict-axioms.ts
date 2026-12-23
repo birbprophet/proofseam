@@ -486,9 +486,9 @@ export interface BuildFromAuditReportsInput {
 }
 
 const AXIOM_FREE_EVIDENCE_RE =
-  /^lean4 kernel: axiom-free proof(?:; non-vacuity=(?:unconditioned|witnessed|unwitnessed|vacuous))?; mem=(?:systemd|watchdog); sandbox=(bwrap|sandbox-exec|none)$/u;
+  /^lean4 kernel: axiom-free proof(?:; non-vacuity=(?:unconditioned|witnessed|unwitnessed|vacuous))?; mem=(?:systemd|watchdog); sandbox=(bwrap|sandbox-exec|none)(?:; reused-oleans=[1-9]\d*\(sha256:[0-9a-f]{64}\); reused-loc=unmeasured)?$/u;
 const AXIOM_PROOF_EVIDENCE_RE =
-  /^lean4 kernel proof; axioms: ([^;]+)(?:; non-vacuity=(?:unconditioned|witnessed|unwitnessed|vacuous))?; mem=(?:systemd|watchdog); sandbox=(bwrap|sandbox-exec|none)$/u;
+  /^lean4 kernel proof; axioms: ([^;]+)(?:; non-vacuity=(?:unconditioned|witnessed|unwitnessed|vacuous))?; mem=(?:systemd|watchdog); sandbox=(bwrap|sandbox-exec|none)(?:; reused-oleans=[1-9]\d*\(sha256:[0-9a-f]{64}\); reused-loc=unmeasured)?$/u;
 
 export const extractAssumptionsFromAuditReport = ({
   report,

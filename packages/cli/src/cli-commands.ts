@@ -18,6 +18,7 @@ import {
   loadKnownViolations,
 } from "./known-violations.ts";
 import { statefulDrift } from "./stateful-drift.ts";
+import { parseVerifyDeps, type VerifyDepInput } from "./verify-deps.ts";
 
 const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
   Sh.fail({ code, message });
@@ -116,6 +117,7 @@ export const executeVerify = (cfg: {
   readonly specHash: O.Option<string>;
   readonly show: boolean;
   readonly theorem: ReadonlyArray<string>;
+  readonly deps: VerifyDepInput;
   readonly json: boolean;
 }) =>
   E.gen(function* () {
@@ -133,6 +135,8 @@ export const executeVerify = (cfg: {
     if (!cfg.show && cfg.theorem.length > 0)
       return yield* cf("usage", "--theorem requires --show");
     const cwd = path.resolve(g(cfg.cwd) ?? ".");
+    const deps = parseVerifyDeps({ input: cfg.deps, cwd, show: cfg.show });
+    if (R.isFailure(deps)) return yield* cf("usage", deps.failure);
     const project = g(cfg.project) ?? "lean";
     const sourcePath =
       g(cfg.source) ??
@@ -146,6 +150,7 @@ export const executeVerify = (cfg: {
       projectDir: path.resolve(cwd, project),
       workspaceDir: cwd,
       ...(sb === undefined ? {} : { sandboxMode: sb.success }),
+      ...deps.success,
     };
     const enc = (ef: E.Effect<string, S.SchemaError>, raw: () => string) =>
       cfg.json
@@ -190,8 +195,12 @@ export const executeVerify = (cfg: {
       return yield* cf("encode", "verifier returned no receipt");
     if (pin !== undefined && pin !== rec.specHash)
       return vf(`${mod} spec hash ${rec.specHash} != pinned ${pin}`);
+    const loc =
+      deps.success.maxTcbLoc === undefined
+        ? ""
+        : ` | tcb ${rec.tcbLoc}/${rec.deBruijnBudgetLoc} loc`;
     const txt = () =>
-      `verify: ${mod} kernel-checked ${rec.theoremCount} theorems | spec ${rec.specHash} | ${rec.toolchain}`;
+      `verify: ${mod} kernel-checked ${rec.theoremCount} theorems | spec ${rec.specHash} | ${rec.toolchain}${loc}`;
     return {
       output: yield* enc(encReceipts(ex.value), txt),
       exitCode: 0,
