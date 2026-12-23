@@ -9,6 +9,11 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
+import {
+  checkPureModules,
+  readPureSources,
+} from "./kcheck-optimize-gate/realize.ts";
+
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const leanDir = join(root, "lean");
 const rustManifest = join(root, "rust", "Cargo.toml");
@@ -283,6 +288,28 @@ const checkRejections = async (targets: ReadonlyArray<Target>) => {
     );
   }
 };
+
+const requirePureModules = (): string => {
+  const report = checkPureModules({ sources: readPureSources(root) });
+  if (!report.ok)
+    throw new Error(
+      `kcheck-core pure modules broke the realize contract: ${Arr.join(
+        Arr.map(
+          Arr.filter(report.checks, ({ ok }) => !ok),
+          ({ detail, name }) => `${name}: ${detail}`
+        ),
+        "; "
+      )}`
+    );
+  return Arr.join(
+    Arr.map(report.checks, ({ detail, name }) => `${name}=${detail}`),
+    " | "
+  );
+};
+
+process.stdout.write(
+  `kcheck-self-check: realize contract ok: ${requirePureModules()}\n`
+);
 
 const [{ targets, modules }] = await Promise.all([
   listTargets(),
