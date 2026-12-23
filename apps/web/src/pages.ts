@@ -87,7 +87,7 @@ export const SUBPAGES: readonly SubpageDef[] = [
         bullets: [
           "TypeScript & JavaScript: analyze flags nondeterminism (Date.now, Math.random) and unsafe code (eval, Function); gate boundary walks transitive imports.",
           "Lean 4: witness compares base and head specifications; verify kernel-checks modules; analyze rejects forbidden proof syntax.",
-          "Rust: realize audit checks #![no_std], #![forbid(unsafe_code)] crates; realize verify runs native conformance vectors and wasm32 checks.",
+          "Rust: realize audit checks #![no_std], #![forbid(unsafe_code)] crates; realize verify runs native conformance vectors and an optional wasm32 compilation check.",
           "Other languages: compare executable oracles emitting JSONL via trace-diff.",
         ],
       },
@@ -97,9 +97,9 @@ export const SUBPAGES: readonly SubpageDef[] = [
           "Most commands return 0 on pass, 1 on usage/IO/schema/tool error, and 2 on a finding or gate refusal.",
         ],
         bullets: [
-          "gate stateful-drift: 0 PASS_SEALED, 1 infra/input error, 2 IMPL_VIOLATION, 3 BOUNDARY_CHANGE.",
+          "gate stateful-drift: 0 PASS_SEALED, 1 infra/input error, 2 IMPL_VIOLATION or VACUOUS_CHECK, 3 BOUNDARY_CHANGE; with --known-violations, 0 when every violation is pinned and 2 for new, changed, or stale entries.",
           "formal: 1 findings/execution error, 2 usage error.",
-          "trace-diff and trace-audit: 1 divergence, refusal, or error.",
+          "trace-diff and trace-audit: 1 divergence, refusal, or error; trace-diff with --known-violations returns 2 for unmatched, changed, or stale entries.",
           "analyze --preview, witness without --gate, and advisory realize exit 0 after a completed run even when findings exist.",
         ],
       },
@@ -133,13 +133,13 @@ export const SUBPAGES: readonly SubpageDef[] = [
         heading: "Why Proofseam exists",
         paragraphs: [
           "Proof assistants guarantee that a theorem matches its proof. They do not guarantee that a revised theorem still implies the original one.",
-          "When an edit quietly replaces P ↔ Q with P → Q, or cap n < 8 with cap n ≤ 8, both versions typecheck. Proofseam compares base and head specifications directly and reports whether the original guarantee still holds, with a concrete witness when it fails.",
+          "When an edit quietly replaces P ↔ Q with P → Q, or cap n < 8 with cap n ≤ 8, both versions typecheck. Proofseam compares base and head specifications directly and reports whether the original guarantee still holds, emitting a concrete witness x* when synthesis succeeds within profile and otherwise classifying the drift direction without a witness.",
         ],
       },
       {
         heading: "Architecture",
         paragraphs: [
-          "The repository is organized as a strict lower-triangular dependency DAG across two Effect 4 TypeScript packages, standalone Lean 4 tools, and #![no_std] Rust verification surfaces.",
+          "The repository enforces a lower-triangular dependency graph across two Effect 4 TypeScript packages, standalone Lean 4 modules, and #![no_std] Rust crates.",
         ],
         bullets: [
           "@proofseam/core — zero internal workspace dependencies; organizes contract (Effect 4 schemas), verifier (kernel and receipt checks), realize (conformance vectors and #![no_std] Rust auditing), and witness (Lean 4/Lake spec-drift synthesis).",
@@ -191,7 +191,7 @@ export const SUBPAGES: readonly SubpageDef[] = [
         heading: "Website requests",
         paragraphs: [
           "The public website at www.proofseam.com serves static pages, recorded Lean examples, and read-only discovery endpoints from Cloudflare Workers. The application code does not set cookies, store user accounts, or submit forms to a database.",
-          "Cloudflare may record aggregate, privacy-preserving traffic metrics via Cloudflare Web Analytics and standard edge security logs.",
+          "Cloudflare may record aggregate traffic metrics via Cloudflare Web Analytics and standard edge security logs.",
         ],
       },
       {
@@ -365,7 +365,7 @@ export const renderLlmsTxt = (): string =>
     [
       "# Proofseam",
       "",
-      "> Catch silent specification drift and weakened guarantees in Lean 4, Rust, and TypeScript—even when every proof compiles. Free and open source under Apache-2.0.",
+      "> Catch silent specification drift and weakened guarantees in Lean 4, Rust, and TypeScript, even when every proof compiles. Free and open source under Apache-2.0.",
       "",
       "## Documentation & Guides",
       "",
@@ -402,7 +402,7 @@ export const renderHomeMarkdown = (): string =>
     [
       "# Proofseam · Catch silent spec drift",
       "",
-      "> It still compiles. It proves less. Proofseam catches the edits a compiler accepts and a reviewer misses.",
+      "> It still compiles. It proves less. Proofseam flags weakened theorems, spec drift, and unsafe boundaries that still pass typechecking.",
       "",
       "Catch silent specification drift and weakened guarantees in Lean 4, `#![no_std]` Rust, and Effect 4 TypeScript.",
       "",

@@ -36,7 +36,7 @@ mechanical rewrites (--fix [--dry-run]), or manage the monotonic baseline ratche
 Exit 0 on clean/preview/updated baseline, 1 on usage, IO, or schema error, 2 on findings or regression.`;
 export const MCP_USAGE = `proofseam mcp
 Run the Proofseam MCP JSON-RPC 2.0 diagnostics server over stdio.
-Exposes tools: proofseam_explain, proofseam_analyze, proofseam_gate_boundary.
+Exposes tools: proofseam_explain, proofseam_analyze, proofseam_gate_boundary, audit_assumptions, spec_audit.
 Exit 0 on clean EOF, 1 on usage or transport error.`;
 export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--check-emitters] [--assay DEF]...
   [--assay-samples N] [--json] [--tui]

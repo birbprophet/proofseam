@@ -2,7 +2,7 @@
 
 Catch weakened proofs, spec drift, and unsafe boundaries in Lean 4, Rust, and TypeScript.
 
-A proof can compile and still stop proving what you think it proves. Proofseam diffs the guarantees themselves and gives you a concrete counterexample when something quietly gets weaker.
+A proof can compile after its theorem gets weaker. Proofseam compares base and head specifications directly and reports when a guarantee drops, with a concrete witness when synthesis succeeds.
 
 [Visit website](https://www.proofseam.com)
 
@@ -33,14 +33,16 @@ printf '%s\n' 'def f (x : Nat) := x + 1' \
 npx -y @proofseam/cli witness "$dir/base.lean" "$dir/head.lean" --gate
 ```
 
-Proofseam exits `2` with `SILENT_WEAKENING` and a concrete witness showing that `f x = x` now satisfies the new theorem even though it breaks the old one.
+Proofseam exits `2` with `SILENT_WEAKENING` (`direction: "weaker"`, `detail: "head weaker than base"`), because `f x ≥ x` no longer implies `f x = x + 1`.
 
 ## What it checks
 
-- **Lean 4:** diffs theorem statements and definitions (`witness`), kernel-checks modules (`verify`), and rejects forbidden proof syntax like `sorry`, `admit`, `unsafe`, or `implemented_by` (`analyze`).
-- **TypeScript & JavaScript:** flags `Date.now`, `Math.random`, `eval`, and `Function` (`analyze`), and checks transitive module imports at a boundary (`gate boundary`). Supports Effect 4 and `@alchemy.run/domain` state/migration checks (`gate stateful-drift`).
-- **Rust:** audits `#![no_std]` and `#![forbid(unsafe_code)]` crates (`realize audit`), and checks conformance vectors across native and `wasm32` (`realize verify`).
-- **Any other language:** compares black-box reference and candidate executables over JSONL traces (`trace-diff`).
+| Language | Commands | Checks |
+| --- | --- | --- |
+| Lean 4 | `witness`, `verify`, `analyze` | Compares theorem statements and definitions (`witness`), kernel-checks modules and rejects forbidden syntax such as `unsafe` or `implemented_by` (`verify` / `lean-audit`), and flags `sorry`, tactic `admit`, `debug.skipKernelTC`, and unclosed syntax (`analyze`). |
+| TypeScript & JavaScript | `analyze`, `gate boundary`, `gate stateful-drift` | Flags `Date.now`, `Math.random`, `eval`, and `Function` (`analyze`), walks transitive module imports at a boundary (`gate boundary`), and checks JSON-described schema migrations and bounded state-machine invariants (`gate stateful-drift`). |
+| Rust | `realize audit`, `realize verify` | Audits `#![no_std]` and `#![forbid(unsafe_code)]` crates (`realize audit`), and executes conformance vectors natively while an optional `wasm32` check verifies `cargo check --lib --target wasm32-unknown-unknown` compilation (`realize verify`). |
+| Other languages | `trace-diff`, `trace-audit` | Compares black-box reference and candidate executables over JSONL traces (`trace-diff`) and gates trace seam receipts (`trace-audit`). |
 
 ## Common commands
 
@@ -59,7 +61,7 @@ See [skills/proofseam/SKILL.md](skills/proofseam/SKILL.md) for JSON input shapes
 
 - `0`: passed (or completed in non-gating mode such as `analyze --preview` or `witness` without `--gate`).
 - `1`: usage, IO, schema, or tool error (`trace-diff` and `trace-audit` also return `1` on divergence).
-- `2`: finding or gate failure (in `gate stateful-drift`, means the implementation broke the contract).
+- `2`: finding or gate failure (in `gate stateful-drift`, `IMPL_VIOLATION` or `VACUOUS_CHECK` when the optional `negativeControl` fails to diverge).
 - `3`: `BOUNDARY_CHANGE` in `gate stateful-drift` (the schema or invariant itself changed; stop for human review).
 
 ## MCP server
@@ -75,7 +77,7 @@ See [skills/proofseam/SKILL.md](skills/proofseam/SKILL.md) for JSON input shapes
 }
 ```
 
-Exposes `proofseam_explain`, `proofseam_analyze`, and `proofseam_gate_boundary` over stdio.
+Exposes `proofseam_explain`, `proofseam_analyze`, `proofseam_gate_boundary`, `audit_assumptions`, and `spec_audit` over stdio.
 
 ## Developing from source
 
