@@ -37,7 +37,9 @@
           "--project",
           "!integration-realize-rust",
           "--project",
-          "!integration-sdf"
+          "!integration-sdf",
+          "--project",
+          "!integration-kcheck-mutants"
         ]
       }
     ]

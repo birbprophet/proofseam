@@ -18,8 +18,30 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const GOLDEN_VECTORS: &str = include_str!("whnf-boundary.jsonl");
 const SEED_COUNT: u32 = 64;
+const MAX_SEED_COUNT: u32 = 1024;
 const HINT_TRAP_LEN: u32 = 24;
 const HINT_PROBE_BUDGET: u64 = 10;
+
+fn seed_count(default: u32) -> Result<u32> {
+    assert!(default > 0 && default <= MAX_SEED_COUNT);
+    match std::env::var("PROOFSEAM_KCHECK_SEEDS") {
+        Ok(raw) => {
+            let parsed = raw
+                .trim()
+                .parse::<u32>()
+                .map_err(|err| format!("invalid PROOFSEAM_KCHECK_SEEDS={raw:?}: {err}"))?;
+            if parsed == 0 || parsed > MAX_SEED_COUNT {
+                return Err(format!(
+                    "PROOFSEAM_KCHECK_SEEDS must be in 1..={MAX_SEED_COUNT}, got {parsed}"
+                )
+                .into());
+            }
+            Ok(parsed)
+        }
+        Err(std::env::VarError::NotPresent) => Ok(default),
+        Err(err) => Err(format!("unreadable PROOFSEAM_KCHECK_SEEDS: {err}").into()),
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum RawLevel {
@@ -798,14 +820,51 @@ fn parse_row(row: &str) -> Result<(&str, &str, &str, &str)> {
     let (tag, payload) = rest
         .split_once("\",\"")
         .ok_or_else(|| format!("missing tag: {row}"))?;
+    for (label, field) in [
+        ("domain", domain),
+        ("verdict", verdict),
+        ("tag", tag),
+        ("payload", payload),
+    ] {
+        if field.is_empty() || field.contains('"') || field.contains('\\') {
+            return Err(format!("invalid {label} field in row: {row}").into());
+        }
+    }
     Ok((domain, verdict, tag, payload))
 }
 
+fn validate_tag(domain: &str, verdict: &str, tag: &str) -> Result<()> {
+    let valid = match (domain, verdict) {
+        ("whnf", "ok") => matches!(
+            tag,
+            "beta" | "combined" | "delta" | "mdata" | "mdata-spine" | "neutral" | "zeta"
+        ),
+        ("whnf", "exhausted") => tag == "exhaust",
+        ("defeq", "true") => matches!(
+            tag,
+            "beta" | "beta-zeta" | "delta" | "mdata" | "refl" | "zeta"
+        ),
+        ("defeq", "false") => matches!(tag, "delta" | "neq"),
+        ("hint", "true" | "false") => matches!(tag, "grid" | "seeded"),
+        ("exhaust", "boundary") => matches!(
+            tag,
+            "beta-chain" | "delta-beta" | "delta-chain" | "seeded-delta" | "spine" | "zeta-chain"
+        ),
+        _ => false,
+    };
+    if !valid {
+        return Err(format!("unexpected tag {tag:?} for ({domain}, {verdict})").into());
+    }
+    Ok(())
+}
+
 fn check_vectors(rows: &str) -> Result<()> {
+    assert!(!rows.is_empty(), "empty vector fixture");
     let mut seen = BTreeSet::new();
     let mut counts: BTreeMap<(&str, &str), u32> = BTreeMap::new();
     for line in rows.lines() {
         let (domain, verdict, tag, payload) = parse_row(line)?;
+        validate_tag(domain, verdict, tag)?;
         assert!(
             seen.insert((domain, verdict, tag, payload)),
             "duplicate vector: {line}"
@@ -873,8 +932,12 @@ fn live_oracle() -> Result<Option<String>> {
 }
 
 #[test]
-fn lean_whnf_boundary_conformance() -> Result<()> {
-    check_vectors(GOLDEN_VECTORS)?;
+fn lean_whnf_boundary_vectors() -> Result<()> {
+    check_vectors(GOLDEN_VECTORS)
+}
+
+#[test]
+fn lean_whnf_boundary_oracle_sync() -> Result<()> {
     if let Some(live) = live_oracle()? {
         assert_eq!(
             live, GOLDEN_VECTORS,
@@ -1298,8 +1361,10 @@ fn run_defeq_laws_and_exhaustion(rng: &mut Rng, cov: &mut Coverage) -> Result<()
 
 #[test]
 fn whnf_defeq_differential_multi_seed() -> Result<()> {
+    let seeds = seed_count(SEED_COUNT)?;
+    let mut executed_seeds = 0_u32;
     let mut cov = Coverage::default();
-    for seed_idx in 0..SEED_COUNT {
+    for seed_idx in 0..seeds {
         let seed = 0x5748_4e46_u32.wrapping_add(seed_idx.wrapping_mul(0x9e37_79b9));
         let mut rng = Rng::new(seed);
         for _ in 0..4 {
@@ -1310,23 +1375,25 @@ fn whnf_defeq_differential_multi_seed() -> Result<()> {
         for _ in 0..2 {
             run_ldecl_zeta_check(&mut rng, &mut cov)?;
         }
+        executed_seeds = executed_seeds.saturating_add(1);
     }
-    assert!(cov.beta >= 256);
-    assert!(cov.zeta_expr >= 256);
-    assert!(cov.zeta_ldecl >= 128);
-    assert!(cov.delta_unfolded >= 256);
-    assert!(cov.delta_blocked >= 256);
-    assert!(cov.hint_true >= 128);
-    assert!(cov.hint_false >= 128);
-    assert!(cov.mdata >= 256);
-    assert!(cov.stuck_neutral >= 256);
-    assert!(cov.step_exhaustion >= 256);
-    assert!(cov.defeq_true >= 512);
-    assert!(cov.defeq_false >= 512);
-    assert!(cov.defeq_refl >= 512);
-    assert!(cov.defeq_symm >= 512);
-    assert!(cov.defeq_trans >= 256);
-    assert!(cov.defeq_congr >= 512);
-    assert!(cov.whnf_idempotent >= 1024);
+    assert!(executed_seeds > 0 && executed_seeds == seeds);
+    assert!(cov.beta >= seeds.saturating_mul(4));
+    assert!(cov.zeta_expr >= seeds.saturating_mul(4));
+    assert!(cov.zeta_ldecl >= seeds.saturating_mul(2));
+    assert!(cov.delta_unfolded >= seeds.saturating_mul(4));
+    assert!(cov.delta_blocked >= seeds.saturating_mul(4));
+    assert!(cov.hint_true >= seeds.saturating_mul(2));
+    assert!(cov.hint_false >= seeds.saturating_mul(2));
+    assert!(cov.mdata >= seeds.saturating_mul(4));
+    assert!(cov.stuck_neutral >= seeds.saturating_mul(4));
+    assert!(cov.step_exhaustion >= seeds.saturating_mul(4));
+    assert!(cov.defeq_true >= seeds.saturating_mul(8));
+    assert!(cov.defeq_false >= seeds.saturating_mul(8));
+    assert!(cov.defeq_refl >= seeds.saturating_mul(8));
+    assert!(cov.defeq_symm >= seeds.saturating_mul(8));
+    assert!(cov.defeq_trans >= seeds.saturating_mul(4));
+    assert!(cov.defeq_congr >= seeds.saturating_mul(8));
+    assert!(cov.whnf_idempotent >= seeds.saturating_mul(16));
     Ok(())
 }
