@@ -10,7 +10,7 @@ use proofseam_kcheck_core::check::{
 use proofseam_kcheck_core::env::{
     Declaration, DeclarationHeader, Environment, ReducibilityHint, Safety,
 };
-use proofseam_kcheck_core::expr::{BinderInfo, ExprArena, ExprId, FVarId};
+use proofseam_kcheck_core::expr::{BinderInfo, ExprArena, ExprId, FVarId, Proof};
 use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::policy::AxiomPolicy;
@@ -538,7 +538,7 @@ fn build_prop_theorem(st: &mut State, name: &str, prop: ExprId) -> Result<Declar
     let value = st.lam(prop, inner_val)?;
     Ok(Declaration::Theorem {
         header: mk_header(name, &[], ty),
-        value,
+        value: Proof::Term(value),
         all: vec![String::from(name)],
     })
 }
@@ -618,7 +618,7 @@ fn build_decl(st: &mut State, recipe: &DeclRecipe) -> Result<Declaration> {
         }),
         DeclRecipe::BadNonPropTheorem { name } => Ok(Declaration::Theorem {
             header: mk_header(name, &[], type0),
-            value: prop,
+            value: Proof::Term(prop),
             all: vec![name.clone()],
         }),
         DeclRecipe::ValidPropTheorem { name } => build_prop_theorem(st, name, prop),
