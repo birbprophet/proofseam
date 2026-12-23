@@ -16,11 +16,13 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import { loadConfig } from "../src/cli-check.ts";
 import { runCli } from "../src/index.ts";
+import { attributeReceipt, axiomsOf } from "./dogfood-receipt.ts";
 
 const ROOT = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
 const PROFILE_ROOTS = [
@@ -30,7 +32,6 @@ const PROFILE_ROOTS = [
   "rust/proofseam-kcheck/src",
   "rust/proofseam-kcheck-core/src",
 ] as const;
-const ALLOWED_AXIOMS = new Set(["propext", "Classical.choice", "Quot.sound"]);
 const KERNEL_CLEAN = [
   "proofseam.anchor",
   "proofseam.antitheater",
@@ -184,11 +185,6 @@ const seamStage = Effect.gen(function* () {
   return { mode: loaded.config.mode, manifest, output: r.output };
 });
 
-const axiomsOf = (evidence: string) => {
-  const m = /axioms: ([^;]+)/u.exec(evidence);
-  return m?.[1] === undefined ? [] : Str.split(",")(m[1]);
-};
-
 const kernelStage = (
   gitSha: C.GitSha,
   gitDirty: boolean,
@@ -215,11 +211,16 @@ const kernelStage = (
           const cliFlags = ["verify", moduleName, "--json"];
           const r = yield* cli(cliFlags);
           yield* ensure(r.exitCode === 0, `${moduleName}: ${r.output}`);
-          const [receipt] = yield* Schema.decodeEffect(
+          const decoded = yield* Schema.decodeEffect(
             Schema.fromJsonString(Receipts)
           )(r.output);
-          if (receipt === undefined)
-            return yield* fail(`${moduleName}: no receipt`);
+          const attributed = attributeReceipt({
+            moduleName,
+            receipts: decoded,
+          });
+          if (Result.isFailure(attributed))
+            return yield* fail(attributed.failure);
+          const receipt = attributed.success;
           return yield* Schema.decodeEffect(C.VerificationReceipt)({
             ...receipt,
             provenance: {
@@ -233,26 +234,7 @@ const kernelStage = (
         }),
       { concurrency: 4 }
     );
-    const receipts = Arr.sortWith(verified, (r) => r.moduleName, Order.String);
-    for (const r of receipts) {
-      const open = Arr.filter(r.claims, (c) => c.status !== "proven");
-      yield* ensure(
-        open.length === 0,
-        `${r.moduleName}: unproven claims ${Arr.join(
-          Arr.map(open, (c) => c.name),
-          ", "
-        )}`
-      );
-      const bad = Arr.filter(
-        Arr.flatMap(r.claims, (c) => axiomsOf(c.evidence)),
-        (a) => !ALLOWED_AXIOMS.has(a)
-      );
-      yield* ensure(
-        bad.length === 0,
-        `${r.moduleName}: prohibited axioms ${Arr.join(Arr.dedupe(bad), ", ")}`
-      );
-    }
-    return receipts;
+    return Arr.sortWith(verified, (r) => r.moduleName, Order.String);
   });
 
 const program = Effect.gen(function* () {
@@ -292,7 +274,7 @@ const program = Effect.gen(function* () {
   const markdown = Arr.join(
     [
       "### Proofseam Self-Check",
-      `Commit: \`${gitSha.value.slice(0, 12)}\`${gitDirty ? " (dirty)" : ""} | Mode: \`${seam.mode}\` | Lean: \`${lean === undefined ? "unpinned" : Str.slice(0, 19)(lean)}\` | Kernel: ${String(receipts.length)}/${String(receipts.length + KERNEL_GAPS.size)} modules, ${String(theorems)} theorems, axioms within ${Arr.join([...ALLOWED_AXIOMS], ", ")}`,
+      `Commit: \`${gitSha.value.slice(0, 12)}\`${gitDirty ? " (dirty)" : ""} | Mode: \`${seam.mode}\` | Lean: \`${lean === undefined ? "unpinned" : Str.slice(0, 19)(lean)}\` | Kernel: ${String(receipts.length)}/${String(receipts.length + KERNEL_GAPS.size)} modules, ${String(theorems)} theorems, axioms within ${Arr.join(C.STANDARD_KERNEL_AXIOMS, ", ")}`,
       `Seam scan: ${seam.output} Baselined: ${baselined.length === 0 ? "none" : Arr.join(baselined, ", ")}`,
       `Kernel gaps (unverified): ${
         KERNEL_GAPS.size === 0

@@ -1226,13 +1226,13 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "refutedPremises (t.getArg! 0) xs k else k xs",
-          "replace": "k xs else k xs"
+          "find": "then refutedPremises [t.getArg! 0] xs #[] k else",
+          "replace": "then k xs #[] else"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "else if ← literalFalse q then",
-          "replace": "else if false then"
+          "find": "let isFalse ← literalFalse q",
+          "replace": "let isFalse := false"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -1241,8 +1241,8 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "refutedPremises (w.getArg! 1) (xs.push h) k",
-          "replace": "refutedPremises (w.getArg! 1) xs k"
+          "find": "refutedPremises (w.getArg! 0 :: w.getArg! 1 :: rest)",
+          "replace": "refutedPremises (w.getArg! 1 :: rest)"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -1251,8 +1251,28 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "let vac ← isVacuous env cSet ci",
+          "find": "let vac ← goals.anyM (isVacuous env cSet)",
           "replace": "let vac := false"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "else claims.toList.mapM (withoutClaim xs)",
+          "replace": "else (claims.toList.drop (claims.size - 1)).mapM (withoutClaim xs)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "else claims.toList.mapM (withoutClaim xs)",
+          "replace": "else (claims.toList.take 1).mapM (withoutClaim xs)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "    if x.fvarId! == claim then continue\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let wt ← more.foldlM (fun acc w => Meta.mkAppM \\`And #[acc, w]) wt",
+          "replace": "let wt := wt; let _ := more"
         }
       ]
     },
@@ -1286,18 +1306,18 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "matchesCongrKinds locals key",
+          "find": "matchesCongrKinds locals key kinds",
           "replace": "true"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "| .str _ s, some (.thmInfo _) => s ==",
-          "replace": "| .str _ s, some _ => s =="
+          "find": "matchesCongrShape parent kinds.toList th.type false",
+          "replace": "true"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "s == Meta.congrSimpSuffix || Meta.isHCongrReservedNameSuffix s",
-          "replace": "true"
+          "find": "s == s!\"{Meta.hcongrThmSuffixBasePrefix}{kinds.size}\" && ",
+          "replace": ""
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -1338,6 +1358,16 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "      isLocalDef info.declNameNonRec && info",
           "replace": "      info"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "l.getAppFn.constName? == some parent && l.getAppFn",
+          "replace": "l.getAppFn"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "linked && matchesCongrShape",
+          "replace": "matchesCongrShape"
         }
       ]
     },
@@ -1373,6 +1403,41 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(root :: members).foldl (fun d n => d.insert n axs) m.done",
           "replace": "(root :: members).foldl (fun d n => d.insert n #[]) m.done"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .opaqueInfo v => return (c, [], [v.type, v.value])",
+          "replace": "| .opaqueInfo v => return (c, [], [v.type])"
+        }
+      ]
+    },
+    "packages/cli/test/dogfood-receipt-mbt.test.ts": {
+      "covers": ["packages/cli/scripts/dogfood-receipt.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "receipt === undefined || receipts.length !== 1",
+          "replace": "receipt === undefined"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "receipt.moduleName !== moduleName",
+          "replace": "false"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "open.length > 0",
+          "replace": "false"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "bad.length > 0",
+          "replace": "false"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "!C.receiptDischargesAll(receipt)",
+          "replace": "false"
         }
       ]
     }

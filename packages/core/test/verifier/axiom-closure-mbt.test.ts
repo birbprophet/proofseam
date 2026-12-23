@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { promisify } from "node:util";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -74,7 +76,11 @@ const reach = (nodes: ReadonlyArray<Node>, dep: number): Set<string> =>
 
 const sorted = (xs: Iterable<string>) => Arr.sort(xs, Order.String);
 
-const audit = (dir: string, expectedAxioms: ReadonlyArray<string>) =>
+const audit = (
+  dir: string,
+  driverCache: V.LeanDriverCache,
+  expectedAxioms: ReadonlyArray<string>
+) =>
   Effect.flatMap(V.VerifierBackend, (backend) =>
     backend.auditModule({
       moduleName: "Sample",
@@ -87,17 +93,111 @@ const audit = (dir: string, expectedAxioms: ReadonlyArray<string>) =>
         projectDir: dir,
         workspaceDir: dir,
         sandboxMode: "auto",
+        driverCache,
         expectedAxioms,
       }).pipe(Layer.provide(NodeServices.layer))
     ),
     Effect.result
   );
 
+const exec = promisify(execFile);
+const elan = process.env.ELAN_HOME;
+const LEAN = path.join(
+  elan !== undefined && elan !== "" ? elan : path.join(os.homedir(), ".elan"),
+  V.KERNEL_PIN.elanBinDir,
+  "lean"
+);
+
+const HIDDEN = `axiom inValue : 0 = 0
+axiom inType : 1 = 1
+axiom unused : 2 = 2
+def Marked {p : Prop} (_ : p) : Type := Nat
+opaque hidden : { n : Nat // n = n } := ⟨0, inValue⟩
+opaque typed : Marked inType := (0 : Nat)
+inductive Loaded where
+  | bare
+  | loaded (tag : Marked inType)
+mutual
+inductive Left where
+  | bare
+  | next (r : Right)
+inductive Right where
+  | loaded (tag : Marked inValue)
+  | back (l : Left)
+end
+def packed : { n : Nat // 4 = 4 } := ⟨0, (fun (_ : 0 = 0) (h : 4 = 4) => h) inValue rfl⟩
+theorem viaSum : Loaded.bare = Loaded.bare := rfl
+theorem viaMutual : Left.bare = Left.bare := rfl
+theorem viaPacked : packed = packed := rfl
+theorem viaTheorem : 0 = 0 := inValue
+theorem viaHidden : hidden = hidden := rfl
+theorem viaBoth : (hidden, typed) = (hidden, typed) := rfl
+theorem viaNeither : 3 = 3 := rfl
+`;
+const PROBE = `import Driver
+import Hidden
+open Lean
+local instance : MonadEnv (ReaderT Environment IO) := ⟨read, fun _ => pure ()⟩
+run_meta do
+  let env ← importModules #[{ module := \`Hidden, importAll := true }] {} (loadExts := false)
+  let memo ← IO.mkRef ({} : AxiomMemo)
+  let some idx := env.getModuleIdx? \`Hidden | throwError "missing module"
+  for c in env.header.moduleData[idx.toNat]!.constNames do
+    let some ci := env.find? c | throwError "missing constant"
+    if ci.isUnsafe || ci.isPartial then continue
+    let axs ← axiomsOf env memo c
+    unless axs == (← (Lean.collectAxioms (m := ReaderT Environment IO) c).run env) do throwError "mismatch {c}"
+    if [\`hidden, \`typed, \`viaHidden, \`viaBoth, \`viaSum, \`viaMutual, \`viaPacked, \`viaTheorem, \`viaNeither].contains c then
+      IO.println s!"{c}: {axs.toList}"
+`;
+
+const followsReference = Effect.scoped(
+  Effect.gen(function* () {
+    const root = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "axiom-opaque-")))
+      ),
+      (d) => Effect.sync(() => fs.rmSync(d, { recursive: true, force: true }))
+    );
+    const lean = (args: ReadonlyArray<string>) =>
+      Effect.tryPromise(() =>
+        exec(LEAN, ["-j1", ...args], {
+          cwd: root,
+          env: { PATH: process.env.PATH, LEAN_PATH: root },
+        })
+      );
+    fs.writeFileSync(
+      path.join(root, "Driver.lean"),
+      Str.replace("def main (args", "def driverMain (args")(V.DRV_SRC)
+    );
+    fs.writeFileSync(path.join(root, "Hidden.lean"), HIDDEN);
+    fs.writeFileSync(path.join(root, "Probe.lean"), PROBE);
+    yield* Effect.forEach(
+      ["Driver", "Hidden"],
+      (name) => lean(["-o", `${name}.olean`, `${name}.lean`]),
+      { concurrency: 2, discard: true }
+    );
+    const { stdout } = yield* lean(["Probe.lean"]);
+    assert.sameMembers(Str.split("\n")(Str.trim(stdout)), [
+      "hidden: [inValue]",
+      "typed: [inType]",
+      "viaHidden: [inValue]",
+      "viaBoth: [inType, inValue]",
+      "viaSum: [inType]",
+      "viaMutual: [inValue]",
+      "viaPacked: [inValue]",
+      "viaTheorem: [inValue]",
+      "viaNeither: []",
+    ]);
+  })
+);
+
 it.live(
-  "attributes exactly the reachable axioms and refuses undeclared ones",
+  "follows opaque values like the reference collector, attributes exactly the reachable axioms, and refuses undeclared ones",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
+        yield* followsReference;
         const nodes: Array<Node> = [
           { kind: "sum", deps: [0] },
           { kind: "theorem", deps: [4] },
@@ -137,10 +237,11 @@ it.live(
             "\n"
           )}\n`
         );
-        const [full, partial] = yield* Effect.all(
-          [audit(dir, AXIOMS), audit(dir, Arr.drop(AXIOMS, 1))],
-          { concurrency: 2 }
+        const cache = yield* Effect.acquireRelease(
+          Effect.sync(() => V.makeLeanDriverCache()),
+          (c) => Effect.sync(() => c.dispose())
         );
+        const full = yield* audit(dir, cache, AXIOMS);
         const report = yield* Effect.fromResult(full);
         for (const [i, node] of nodes.entries()) {
           if (node.kind !== "theorem") continue;
@@ -163,6 +264,7 @@ it.live(
             expected.length === 0 ? "proven" : "assumed"
           );
         }
+        const partial = yield* audit(dir, cache, Arr.drop(AXIOMS, 1));
         assert.isTrue(Result.isFailure(partial));
         if (Result.isFailure(partial))
           assert.strictEqual(partial.failure.code, "unexpected-axiom");

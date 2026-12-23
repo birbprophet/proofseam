@@ -72,6 +72,40 @@ const SHAPES = {
     (id, c) =>
       `theorem ${id} (x : Nat) : ¬ (x < 0 ∧ x = ${c}) := fun h => absurd h.1 (Nat.not_lt_zero x)`
   ),
+  smuggledConjunctReversed: vacuous(
+    1,
+    (id, c) =>
+      `theorem ${id} (x : Nat) : ¬ (x = ${c} ∧ x < 0) := fun h => absurd h.2 (Nat.not_lt_zero x)`
+  ),
+  smuggledExistsReversed: vacuous(
+    1,
+    (id, c) =>
+      `theorem ${id} : ¬ ∃ x : Nat, x = ${c} ∧ x < 0 := fun ⟨x, _, h⟩ => absurd h (Nat.not_lt_zero x)`
+  ),
+  ambientConjunct: vacuous(
+    2,
+    (id, c) =>
+      `theorem ${id} (x y : Nat) (k : x < ${c}) : ¬ (y = ${c} ∧ ${c} < x) := by omega`
+  ),
+  idleFirst: vacuous(
+    2,
+    (id, c) =>
+      `theorem ${id} (x y : Nat) : ¬ (y = ${c} ∧ x = 1 ∧ x = 2) := by omega`
+  ),
+  idleMiddle: vacuous(
+    2,
+    (id, c) =>
+      `theorem ${id} (x y : Nat) : ¬ (x = 1 ∧ y = ${c} ∧ x = 2) := by omega`
+  ),
+  idleLast: vacuous(
+    2,
+    (id, c) =>
+      `theorem ${id} (x y : Nat) : ¬ ((x = 1 ∧ x = 2) ∧ y = ${c}) := by omega`
+  ),
+  falseLast: vacuous(
+    1,
+    (id, c) => `theorem ${id} (x : Nat) : ¬ (x = ${c} ∧ False) := fun h => h.2`
+  ),
   smuggledExists: vacuous(
     1,
     (id, c) =>
@@ -119,6 +153,32 @@ const SHAPES = {
     (id, c) =>
       `theorem ${id} : ∀ x : Nat, x < ${c + 1} → ¬ (${c + 1} < x) := by omega`
   ),
+  contradictoryPair: satisfiable(
+    1,
+    (id, c) =>
+      `theorem ${id} (x : Nat) : ¬ (x = ${c} ∧ x = ${c + 1}) := by omega`
+  ),
+  contradictoryPairReversed: satisfiable(
+    1,
+    (id, c) =>
+      `theorem ${id} (x : Nat) : ¬ (x = ${c + 1} ∧ x = ${c}) := by omega`
+  ),
+  contradictoryTriple: satisfiable(
+    2,
+    (id, c) =>
+      `theorem ${id} (x y : Nat) : ¬ (x < y ∧ y < ${c + 2} ∧ ${c} < x) := by omega`
+  ),
+  halfWitness: satisfiable(
+    1,
+    (id, c) =>
+      `theorem ${id}_nonvacuous : ∃ x : Nat, x < ${c + 1} := ⟨0, by omega⟩\ntheorem ${id} : ¬ ∃ x : Nat, x < ${c + 1} ∧ ${c + 1} < x := by omega`
+  ),
+  fullWitness: {
+    expected: "witnessed",
+    hypotheses: 1,
+    render: (id, c) =>
+      `theorem ${id}_nonvacuous : (∃ x : Nat, ${c + 1} < x) ∧ ∃ x : Nat, x < ${c + 1} := ⟨⟨${c + 2}, by omega⟩, ⟨0, by omega⟩⟩\ntheorem ${id} : ¬ ∃ x : Nat, x < ${c + 1} ∧ ${c + 1} < x := by omega`,
+  },
   exclusivePair: satisfiable(
     1,
     (id, c) =>
@@ -134,7 +194,14 @@ const KEYS = [
   "hiddenUniversal",
   "hiddenPremiseNot",
   "smuggledConjunct",
+  "smuggledConjunctReversed",
   "smuggledExists",
+  "smuggledExistsReversed",
+  "ambientConjunct",
+  "idleFirst",
+  "idleMiddle",
+  "idleLast",
+  "falseLast",
   "hiddenConjunct",
   "literalFalse",
   "aliasedFalse",
@@ -147,6 +214,11 @@ const KEYS = [
   "guardedNot",
   "guardedNe",
   "curriedNot",
+  "contradictoryPair",
+  "contradictoryPairReversed",
+  "contradictoryTriple",
+  "halfWitness",
+  "fullWitness",
   "exclusivePair",
 ] as const satisfies ReadonlyArray<keyof typeof SHAPES>;
 

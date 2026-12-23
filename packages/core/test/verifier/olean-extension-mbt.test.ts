@@ -19,6 +19,21 @@ const LEAN = path.join(
   "lean"
 );
 
+const BUILDER = `import Lean
+open Lean Elab
+unsafe def main (dirs : List String) : IO Unit := do
+  enableInitializersExecution
+  let base ← importModules #[{ module := \`Lean }] {} (loadExts := true)
+  let opts := Options.empty.setBool \`Elab.async false
+  for dir in dirs do
+    let file := System.FilePath.mk dir / "Input.lean"
+    let ic := Parser.mkInputContext (← IO.FS.readFile file) file.toString
+    let (_, ps, msgs) ← Parser.parseHeader ic
+    let done ← IO.processCommands ic ps (Command.mkState (base.setMainModule \`Input) msgs opts)
+    for m in done.commandState.messages.toList do
+      if m.severity != .information then throw <| IO.userError (← m.toString)
+    writeModule done.commandState.env (System.FilePath.mk dir / "input.olean")
+`;
 const RUNNER = `import Inspector
 open Lean
 def main (dirs : List String) : IO Unit := do
@@ -42,8 +57,8 @@ const forgeWf = (key: string, change: string) =>
   `run_meta
   let some info := Elab.WF.eqnInfoExt.find? (← getEnv) \`halve | throwError "missing"
   modifyEnv fun env => Elab.WF.eqnInfoExt.addEntry (asyncDecl := \`${key}) (log := .unlogged) env (\`${key}, ${change})`;
-const forgeCongr = (key: string) =>
-  `run_meta modifyEnv fun env => Meta.congrKindsExt.addEntry (asyncDecl := \`${key}) (log := .unlogged) env (\`${key}, #[])`;
+const forgeCongr = (key: string, kinds = "#[]") =>
+  `run_meta modifyEnv fun env => Meta.congrKindsExt.addEntry (asyncDecl := \`${key}) (log := .unlogged) env (\`${key}, ${kinds})`;
 const forgeExt = (decl: string, head: string) =>
   `run_meta Meta.Ext.extExtension.add { declName := \`${decl}, priority := 1000, keys := #[.const \`${head} 0] }`;
 
@@ -55,14 +70,22 @@ const SAFE = {
   congruence: (c: number) =>
     `def choose (p : Prop) [Decidable p] : Nat := if p then ${String(c)} else 0
 theorem swapped {p q : Prop} [Decidable p] [Decidable q] (h : p ↔ q) : choose p = choose q := by simp only [h]`,
-} as const;
+  heterogeneous: (c) =>
+    `inductive Sized : Nat → Type where | mk (n : Nat) : Sized n
+def weight {n : Nat} (_ : Sized n) : Nat := n + ${String(c)}
+theorem weighed {n m : Nat} (v : Sized n) (w : Sized m) (_h : n = m) (_e : HEq v w) : weight v = weight w := by grind`,
+} as const satisfies Record<string, (c: number) => string>;
 const SAFE_KEYS = [
   "plain",
   "wellFounded",
   "extTheorem",
   "extStructure",
   "congruence",
+  "heterogeneous",
 ] as const satisfies ReadonlyArray<keyof typeof SAFE>;
+
+const forgeKinds = (c: number, kinds: string) =>
+  `${SAFE.congruence(c)}\n${forgeCongr("choose.congr_simp", kinds)}`;
 
 const COUNTS = {
   plain: "0 0 0",
@@ -70,6 +93,7 @@ const COUNTS = {
   extTheorem: "0 0 1",
   extStructure: "0 0 1",
   congruence: "0 1 0",
+  heterogeneous: "0 2 0",
 } as const satisfies Record<keyof typeof SAFE, string>;
 
 interface Hostile {
@@ -163,6 +187,37 @@ const HOSTILE = {
     render: (c) =>
       `def absent.hcongr_${String(c)} : Nat := 0\n${forgeCongr(`absent.hcongr_${String(c)}`)}`,
   },
+  congrTruncated: {
+    extension: CONGR,
+    render: (c) => forgeKinds(c, "#[.eq]"),
+  },
+  congrMisread: {
+    extension: CONGR,
+    render: (c) => forgeKinds(c, "#[.fixed, .fixed]"),
+  },
+  congrHetero: {
+    extension: CONGR,
+    render: (c) => forgeKinds(c, "#[.heq, .subsingletonInst]"),
+  },
+  congrPadded: {
+    extension: CONGR,
+    render: (c) => forgeKinds(c, "#[.eq, .subsingletonInst, .fixedNoParam]"),
+  },
+  congrForeign: {
+    extension: CONGR,
+    render: () =>
+      `theorem absent.congr_simp (n : Nat) : Nat.succ n = Nat.succ n := rfl\n${forgeCongr("absent.congr_simp", "#[.fixed]")}`,
+  },
+  congrArity: {
+    extension: CONGR,
+    render: (c) =>
+      `def tally (n : Nat) : Nat := n + ${String(c)}
+theorem tallied (a b : Nat) (h : a = b) : HEq (tally a) (tally b) := by rw [h]
+run_meta
+  let info ← getConstInfo \`tallied
+  addDecl <| .thmDecl { name := \`tally.hcongr_2, levelParams := [], type := info.type, value := mkConst \`tallied }
+${forgeCongr("tally.hcongr_2", "#[.eq]")}`,
+  },
   extPriority: {
     extension: EXT,
     render: (c) =>
@@ -202,6 +257,12 @@ const HOSTILE_KEYS = [
   "wfLevels",
   "congrPlain",
   "congrDefinition",
+  "congrTruncated",
+  "congrMisread",
+  "congrHetero",
+  "congrPadded",
+  "congrForeign",
+  "congrArity",
   "extPriority",
   "extImported",
   "extDefinition",
@@ -265,10 +326,10 @@ it.live(
           (dir) =>
             Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
         );
-        const lean = (cwd: string, args: ReadonlyArray<string>) =>
+        const lean = (args: ReadonlyArray<string>) =>
           Effect.tryPromise(() =>
             exec(LEAN, ["-j1", ...args], {
-              cwd,
+              cwd: root,
               env: { PATH: process.env.PATH, LEAN_PATH: root },
             })
           );
@@ -279,6 +340,7 @@ it.live(
             "def inspectorMain : IO Unit"
           )(OLEAN_INSPECTOR)
         );
+        fs.writeFileSync(path.join(root, "Builder.lean"), BUILDER);
         fs.writeFileSync(path.join(root, "Runner.lean"), RUNNER);
         const dirs = Arr.map(cases, (c, i) => {
           const dir = path.join(root, `case${String(i)}`);
@@ -288,16 +350,12 @@ it.live(
         });
         yield* Effect.all(
           [
-            lean(root, ["-o", "Inspector.olean", "Inspector.lean"]),
-            Effect.forEach(
-              dirs,
-              (dir) => lean(dir, ["-o", "input.olean", "Input.lean"]),
-              { concurrency: 4, discard: true }
-            ),
+            lean(["-o", "Inspector.olean", "Inspector.lean"]),
+            lean(["--run", "Builder.lean", ...dirs]),
           ],
           { concurrency: 2 }
         );
-        const { stdout } = yield* lean(root, ["--run", "Runner.lean", ...dirs]);
+        const { stdout } = yield* lean(["--run", "Runner.lean", ...dirs]);
         assert.deepStrictEqual(
           Str.split("\n")(Str.trim(stdout)),
           Arr.map(cases, ({ safe, hostile }) =>

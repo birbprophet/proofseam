@@ -188,9 +188,53 @@ def matchesWfEqn (locals : NameMap ConstantInfo) (key : Name) (info : Elab.WF.Eq
       isLocalDef info.declNameNonRec && info.levelParams == d.levelParams && info.type == d.type
   | _ => false
 
-def matchesCongrKinds (locals : NameMap ConstantInfo) (key : Name) : Bool :=
+partial def matchesCongrShape (parent : Name) (kinds : List Meta.CongrArgKind) (type : Expr) (hetero : Bool)
+    (used : Nat := 0) (lhs : Array Expr := #[]) (rhs : Array (Option Expr) := #[]) : Bool :=
+  let var := fun i => Expr.fvar ⟨.num \`_congr i⟩
+  let next := fun (t : Expr) (i : Nat) => match t with
+    | .forallE _ d b _ => some (d, b.instantiate1 (var i))
+    | _ => none
+  let a := var used
+  let b := var (used + 1)
+  match kinds with
+  | [] =>
+    let sides := if hetero && type.isAppOfArity \`HEq 4 then some (type.getArg! 1, type.getArg! 3)
+      else if !hetero && type.isAppOfArity \`Eq 3 then some (type.getArg! 1, type.getArg! 2)
+      else none
+    match sides with
+    | some (l, r) =>
+      l.getAppFn.constName? == some parent && l.getAppFn == r.getAppFn && l.getAppArgs == lhs &&
+        r.getAppArgs.size == rhs.size &&
+        (r.getAppArgs.zip rhs).all fun (got, want) => want.all (· == got)
+    | none => false
+  | kind :: rest =>
+    match next type used with
+    | none => false
+    | some (_, t1) =>
+      match kind with
+      | .fixed => !hetero && matchesCongrShape parent rest t1 hetero (used + 1) (lhs.push a) (rhs.push (some a))
+      | .cast => !hetero && matchesCongrShape parent rest t1 hetero (used + 1) (lhs.push a) (rhs.push none)
+      | .fixedNoParam => false
+      | _ =>
+        match next t1 (used + 1) with
+        | none => false
+        | some (_, t2) =>
+          if kind == .subsingletonInst then
+            !hetero && matchesCongrShape parent rest t2 hetero (used + 2) (lhs.push a) (rhs.push (some b))
+          else match next t2 (used + 2) with
+            | none => false
+            | some (h, t3) =>
+              let linked := if kind == .eq then
+                  h.isAppOfArity \`Eq 3 && h.getArg! 1 == a && h.getArg! 2 == b
+                else
+                  hetero && h.isAppOfArity \`HEq 4 && h.getArg! 1 == a && h.getArg! 3 == b
+              linked && matchesCongrShape parent rest t3 hetero (used + 3) (lhs.push a) (rhs.push (some b))
+
+def matchesCongrKinds (locals : NameMap ConstantInfo) (key : Name) (kinds : Array Meta.CongrArgKind) : Bool :=
   match key, locals.find? key with
-  | .str _ s, some (.thmInfo _) => s == Meta.congrSimpSuffix || Meta.isHCongrReservedNameSuffix s
+  | .str parent s, some (.thmInfo th) =>
+    if s == Meta.congrSimpSuffix then matchesCongrShape parent kinds.toList th.type false
+    else s == s!"{Meta.hcongrThmSuffixBasePrefix}{kinds.size}" && matchesCongrShape parent kinds.toList th.type true
   | _, _ => false
 
 def matchesExtEntry (locals : NameMap ConstantInfo) (indNames : NameSet) (e : Meta.Ext.ExtTheorem) : Bool :=
@@ -313,8 +357,8 @@ unsafe def checkEntriesUnsafe (ms : String) (data : ModuleData) (indData : Modul
       unless ok do denied := ext.toString :: denied
     | "Lean.Meta.congrKindsExt" =>
       let ok := vals.all fun v =>
-        let (key, _) : Name × Array Meta.CongrArgKind := unsafeCast v
-        matchesCongrKinds locals key
+        let (key, kinds) : Name × Array Meta.CongrArgKind := unsafeCast v
+        matchesCongrKinds locals key kinds
       unless ok do denied := ext.toString :: denied
     | "Lean.Meta.Ext.extExtension" =>
       let ok := vals.all fun v =>
@@ -646,25 +690,39 @@ def literalFalse (e : Expr) : CoreM Bool := do
   let mut cur := e.consumeMData.headBeta
   while let some next ← Meta.delta? cur do cur := next.consumeMData.headBeta
   return cur.isConstOf \`False
-partial def refutedPremises (q : Expr) (xs : Array Expr) (k : Array Expr → Meta.MetaM α) : Meta.MetaM α := do
+partial def refutedPremises (todo : List Expr) (xs : Array Expr) (claims : Array FVarId) (k : Array Expr → Array FVarId → Meta.MetaM α) : Meta.MetaM α := do
+  let q :: rest := todo | k xs claims
   let w ← Meta.whnf q
   if w.isAppOfArity \`And 2 then
-    Meta.withLocalDeclD \`h (w.getArg! 0) fun h => refutedPremises (w.getArg! 1) (xs.push h) k
+    refutedPremises (w.getArg! 0 :: w.getArg! 1 :: rest) xs claims k
   else if w.isAppOfArity \`Exists 2 then
-    Meta.withLocalDeclD \`x (w.getArg! 0) fun x => refutedPremises ((w.getArg! 1).beta #[x]) (xs.push x) k
-  else if ← literalFalse q then
-    Meta.withLocalDeclD \`h q fun h => k (xs.push h)
-  else k xs
-partial def premiseTelescope (type : Expr) (k : Array Expr → Meta.MetaM α) (xs : Array Expr := #[]) : Meta.MetaM α := do
+    let dom := w.getArg! 0
+    let isClaim ← Meta.isProp dom
+    Meta.withLocalDeclD \`x dom fun x =>
+      refutedPremises ((w.getArg! 1).beta #[x] :: rest) (xs.push x) (if isClaim then claims.push x.fvarId! else claims) k
+  else
+    let isFalse ← literalFalse q
+    Meta.withLocalDeclD \`h q fun h =>
+      refutedPremises rest (xs.push h) (if isFalse then claims else claims.push h.fvarId!) k
+partial def premiseTelescope (type : Expr) (k : Array Expr → Array FVarId → Meta.MetaM α) (xs : Array Expr := #[]) : Meta.MetaM α := do
   let t ← Meta.whnfHeadPred type fun e => return !(e.isAppOfArity \`Not 1 || e.isAppOfArity \`Ne 3)
   match t with
   | .forallE n d b bi => Meta.withLocalDecl n bi d fun x => premiseTelescope (b.instantiate1 x) k (xs.push x)
-  | _ => if t.isAppOfArity \`Not 1 then refutedPremises (t.getArg! 0) xs k else k xs
-def isVacuous (env : Environment) (cSet : Std.HashSet Name) (ci : ConstantInfo) : Meta.MetaM Bool := do
+  | _ => if t.isAppOfArity \`Not 1 then refutedPremises [t.getArg! 0] xs #[] k else k xs #[]
+def withoutClaim (xs : Array Expr) (claim : FVarId) : Meta.MetaM (Array Expr) := do
+  let mut dropped : Array FVarId := #[claim]
+  let mut kept : Array Expr := #[]
+  for x in xs do
+    if x.fvarId! == claim then continue
+    let xt ← instantiateMVars (← Meta.inferType x)
+    if dropped.any xt.containsFVar then dropped := dropped.push x.fvarId! else kept := kept.push x
+  return kept
+def premiseSets (xs : Array Expr) (claims : Array FVarId) : Meta.MetaM (List (Array Expr)) :=
+  if claims.isEmpty then pure [xs] else claims.toList.mapM (withoutClaim xs)
+def isVacuous (env : Environment) (cSet : Std.HashSet Name) (goal : Expr) : Meta.MetaM Bool := do
   let budget ← IO.mkRef 32
   tryCatchRuntimeEx
     (withHeartbeatCap 50_000_000 <| Meta.withLCtx {} #[] do
-      let goal ← premiseTelescope ci.type fun xs => Meta.mkForallFVars xs (mkConst \`False)
       let m ← Meta.mkFreshExprMVar goal
       let (_, g) ← m.mvarId!.intros
       let ok ← splitAndRefute env cSet budget {} {} 10 g
@@ -700,14 +758,21 @@ def buildWitnessType (xs : Array Expr) (hypIdxs : Array Nat) : Meta.MetaM Expr :
       acc ← Meta.mkAppM \`Exists #[lam]
   return acc
 def checkVacuity (env : Environment) (cSet : Std.HashSet Name) (c : Name) (ci : ConstantInfo) : Meta.MetaM (Nat × String × String) := do
-  premiseTelescope ci.type fun xs => do
-    let mut hIdxs : Array Nat := #[]
-    for i in [:xs.size] do
-      let xt ← Meta.inferType xs[i]!
-      if !(← isKnownInhabited env cSet xt) then hIdxs := hIdxs.push i
-    if hIdxs.isEmpty then
-      return (0, "unconditioned", "")
-    let wt ← buildWitnessType xs hIdxs
+  premiseTelescope ci.type fun all claims => do
+    let mut hCount := 0
+    let mut witnesses : List Expr := []
+    let mut goals : List Expr := []
+    for xs in ← premiseSets all claims do
+      let mut hIdxs : Array Nat := #[]
+      for i in [:xs.size] do
+        let xt ← Meta.inferType xs[i]!
+        if !(← isKnownInhabited env cSet xt) then hIdxs := hIdxs.push i
+      if hIdxs.isEmpty then continue
+      hCount := max hCount hIdxs.size
+      witnesses := witnesses ++ [← buildWitnessType xs hIdxs]
+      goals := goals ++ [← Meta.mkForallFVars xs (mkConst \`False)]
+    let wt :: more := witnesses | return (0, "unconditioned", "")
+    let wt ← more.foldlM (fun acc w => Meta.mkAppM \`And #[acc, w]) wt
     let mut cands := [c.appendAfter "_nonvacuous", c.str "nonvacuous"]
     if let some pInfo := env.getProjectionFnInfo? c then
       if let some (.ctorInfo ctor) := env.find? pInfo.ctorName then
@@ -722,9 +787,9 @@ def checkVacuity (env : Environment) (cSet : Std.HashSet Name) (c : Name) (ci : 
           let ok ← Meta.withNewMCtxDepth (Meta.isDefEq wt' wt)
           if ok then found := some wName
       | _ => pure ()
-    if let some wName := found then return (hIdxs.size, "witnessed", wName.toString)
-    let vac ← isVacuous env cSet ci
-    return (hIdxs.size, if vac then "vacuous" else "unwitnessed", "")
+    if let some wName := found then return (hCount, "witnessed", wName.toString)
+    let vac ← goals.anyM (isVacuous env cSet)
+    return (hCount, if vac then "vacuous" else "unwitnessed", "")
 partial def countAndsM (e : Expr) : Meta.MetaM Nat := Meta.forallTelescopeReducing e fun _ b => do
   let b ← Meta.whnf b; if b.isAppOfArity \`And 2 then return (← countAndsM b.appFn!.appArg!) + (← countAndsM b.appArg!) else pure 1
 def propParams (t : Expr) : Meta.MetaM Nat := Meta.forallTelescopeReducing t fun xs _ => do

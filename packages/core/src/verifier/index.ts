@@ -158,6 +158,7 @@ export {
   inspectStatements,
 } from "./lean-audit.ts";
 export {
+  DRV_SRC,
   LEAN_FORBIDDEN_WORDS,
   LEAN_INPUT_POLICY,
   OLEAN_INSPECTOR,
