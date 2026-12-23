@@ -997,6 +997,76 @@
         }
       ]
     },
+    "packages/core/test/verifier/executable-toctou.mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/sandbox.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "if (C.sha256Digest(bytes) !== sha256)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "  if (sha256 === undefined)\n    return Result.fail(",
+          "replace": "  if (false)\n    return Result.fail("
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;",
+          "replace": "constants.O_RDONLY | constants.O_NONBLOCK;"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "if (!st.isFile() || (st.mode & 0o111) === 0)",
+          "replace": "if (!st.isFile())"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "    EXEC_PINS.set(verified.success.path, verified.success.sha256);",
+          "replace": "    EXEC_PINS.size;"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "  STAGED_EXECS.set(staged, { path: command, sha256 });\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "stream: Stream.succeed(staged),",
+          "replace": "stream: Stream.fromEffect(Effect.sync(() => readFileSync(pinned?.path ?? \"\"))),"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "    \"--ro-bind-data\",\n    String(STAGED_FD),\n    command,",
+          "replace": "    \"--ro-bind\",\n    command,\n    command,"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "if (i.root === i.command || !under({ r: i.root, t: i.command }))",
+          "replace": "if (true)"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "const sha256 = exposed ? undefined : EXEC_PINS.get(command);",
+          "replace": "const sha256 = EXEC_PINS.get(command);"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "\n        if (r._tag === \"Success\" && pinExec(out)) bin = out;",
+          "replace": "\n        if (r._tag === \"Success\" && isExec(out)) bin = out;"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "\n              if (r._tag === \"Success\" && pinExec(out)) bin = out;",
+          "replace": "\n              if (r._tag === \"Success\" && isExec(out)) bin = out;"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "    \"--remount-ro\",\n    \"/\",\n",
+          "replace": ""
+        }
+      ]
+    },
     "packages/core/test/verifier/kcheck-whnf-mutants.test.ts": {
       "covers": [
         "rust/proofseam-kcheck-core/src/whnf.rs",

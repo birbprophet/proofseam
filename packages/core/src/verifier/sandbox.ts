@@ -8,6 +8,9 @@ import {
   lstatSync,
   mkdtempSync,
   openSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
   readSync,
   realpathSync,
   rmSync,
@@ -150,6 +153,73 @@ const MAC_ANC = sp(
 );
 const MAC_PRE = `(version 1)\n(deny default)\n(deny network*)\n(allow sysctl-read)\n(allow file-read-metadata)\n(allow file-read* ${MAC_RD} (literal "/usr/bin/true"))\n(allow process-exec (literal "/usr/bin/true"))`;
 
+interface PinnedExec {
+  readonly path: string;
+  readonly sha256: C.Sha256Digest | undefined;
+}
+const EXEC_PINS = new Map<string, C.Sha256Digest>();
+const STAGED_EXECS = new WeakMap<Args, PinnedExec>();
+const STAGED_FD = 3;
+const bindEntry = (p: string) => {
+  const st = lstatSync(p, { throwIfNoEntry: false });
+  if (st?.isSymbolicLink()) return ["--symlink", readlinkSync(p), p];
+  return st?.isDirectory() || st?.isFile() ? ["--ro-bind-try", p, p] : [];
+};
+const bindRoot = (i: { readonly root: string; readonly command: string }) => {
+  if (i.root === i.command || !under({ r: i.root, t: i.command }))
+    return ["--ro-bind", i.root, i.root];
+  const out: Array<string> = [];
+  const chain = Str.split(P.sep)(P.relative(i.root, i.command));
+  let dir = i.root;
+  for (const next of chain) {
+    const names = Result.try(() => readdirSync(dir));
+    for (const name of Result.isSuccess(names) ? names.success : []) {
+      if (name === next) continue;
+      const entry = Result.try(() => bindEntry(P.join(dir, name)));
+      if (Result.isSuccess(entry)) out.push(...entry.success);
+    }
+    dir = P.join(dir, next);
+  }
+  return out;
+};
+const bindRoots = (i: {
+  readonly roots: ReadonlyArray<string>;
+  readonly command: string;
+}) => {
+  const roots = Arr.dedupe(i.roots);
+  const outer = Arr.filter(
+    roots,
+    (t) => !Arr.some(roots, (r) => r !== t && under({ r, t }))
+  );
+  return Arr.flatMap(outer, (root) => bindRoot({ root, command: i.command }));
+};
+const stageExec = ({
+  head,
+  command,
+  args,
+  shared = "",
+}: {
+  readonly head: Args;
+  readonly command: string;
+  readonly args: Args;
+  readonly shared?: string;
+}): Args => {
+  const bind = [
+    "--perms",
+    "0555",
+    "--ro-bind-data",
+    String(STAGED_FD),
+    command,
+    "--remount-ro",
+    "/",
+  ];
+  const staged = [...head, ...bind, "--", command, ...args];
+  const exposed = shared !== "" && under({ r: shared, t: command });
+  const sha256 = exposed ? undefined : EXEC_PINS.get(command);
+  STAGED_EXECS.set(staged, { path: command, sha256 });
+  return staged;
+};
+
 const sbplQ = (p: string) =>
   `"${Str.replaceAll('"', '\\"')(Str.replaceAll("\\", "\\\\")(safe({ v: p, req: true })))}"`;
 const roPaths = (s: SandboxSpec, lin: boolean) => {
@@ -205,19 +275,20 @@ const ancs = (ps: Args) => {
 export const buildSandboxInvocation = (s: SandboxSpec) => {
   const [stg, cmd] = [canon(s.stageDir), safe({ v: s.sandboxBin, req: true })];
   const [rw, e0] = [s.writableStage === true, s.env ?? {}];
-  const tail = ["--", safe({ v: s.command, req: true }), ...s.args];
+  const command = safe({ v: s.command, req: true });
   const d0 = s.driverDir !== undefined ? [canon(s.driverDir)] : [];
   const xLp = Arr.map(s.extraLeanPaths ?? [], (p) => canon(p));
   if (s.platform === "linux") {
     const ds = [...roPaths(s, true), ...d0, ...xLp];
-    const a = [...BW_HEAD, ...Arr.flatMap(ds, (p) => ["--ro-bind", p, p])];
+    const a = [...BW_HEAD, ...bindRoots({ roots: ds, command })];
     a.push(rw ? "--bind" : "--ro-bind", stg, stg, "--chdir", stg, "--clearenv");
     const em = Rec.toEntries(
       mkSbEnv({ e: e0, s: stg, t: "/tmp", extraLeanPaths: xLp })
     );
     for (const [k, v] of Arr.sortWith(em, ([x]) => x, Order.String))
       a.push("--setenv", safeKey(k), safe({ v }));
-    return { command: cmd, args: [...a, ...tail], env: MIN_ENV };
+    const args = stageExec({ head: a, command, args: s.args, shared: stg });
+    return { command: cmd, args, env: MIN_ENV };
   }
   if (s.platform === "darwin") {
     const tmp = canon(s.tmpDir ?? fail({ msg: "tmpDir required on darwin" }));
@@ -227,12 +298,56 @@ export const buildSandboxInvocation = (s: SandboxSpec) => {
     const wr = sbplList("subpath", rw ? [tmp, stg] : [tmp]);
     const pf = `(version 1)\n(deny default)\n(deny network*)\n(deny process-info*)\n(allow process-info* (target self))\n(allow signal (target self))\n(allow sysctl-read ${MAC_SYS})\n${md}\n(allow process-exec ${ex})\n(allow file-read* ${MAC_RD} ${sbplList("subpath", rs)})\n(allow file-write-data (literal "/dev/null") (literal "/dev/dtracehelper"))\n(allow file-write* ${wr})\n(deny file-map-executable ${sbplList("subpath", [stg, tmp])})`;
     const env = mkSbEnv({ e: e0, s: stg, t: tmp, extraLeanPaths: xLp });
-    return { command: cmd, args: ["-p", pf, ...tail], env };
+    const args = ["-p", pf, "--", command, ...s.args];
+    return { command: cmd, args, env };
   }
   return fail({
     msg: `OS sandbox unsupported on ${s.platform}`,
     code: "sandbox-unavailable",
   });
+};
+
+const EXEC_OPEN_FLAGS =
+  constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+const readPinnedExec = ({
+  path,
+  sha256,
+}: PinnedExec): Result.Result<Uint8Array, VerifierError> => {
+  if (sha256 === undefined)
+    return Result.fail(
+      mkErr({
+        m: "",
+        msg: `Executable has no verified private identity: ${path}`,
+        code: "process-failed",
+      })
+    );
+  const opened = Result.try({
+    try: () => openSync(path, EXEC_OPEN_FLAGS),
+    catch: toErr(""),
+  });
+  if (Result.isFailure(opened)) return Result.fail(opened.failure);
+  const fd = opened.success;
+  const read = Result.try({
+    try: () => {
+      const st = fstatSync(fd);
+      if (!st.isFile() || (st.mode & 0o111) === 0)
+        fail({
+          msg: `Staged executable is not an executable file: ${path}`,
+          code: "process-failed",
+        });
+      const bytes = readFileSync(fd);
+      if (C.sha256Digest(bytes) !== sha256)
+        fail({
+          msg: `Executable changed after verification: ${path}`,
+          code: "process-failed",
+        });
+      return bytes;
+    },
+    catch: toErr(""),
+  });
+  Result.try(() => closeSync(fd));
+  return read;
 };
 
 export const execRaw = ({
@@ -253,6 +368,11 @@ export const execRaw = ({
       const [cmd, args, env] = g
         ? guardCommand({ guard: g, cmd: c0, args: a0, env: o.env })
         : [c0, a0, o.env];
+      const pinned = STAGED_EXECS.get(a0);
+      const staged =
+        pinned === undefined
+          ? undefined
+          : yield* Effect.fromResult(readPinnedExec(pinned));
       const h = yield* s.spawn(
         ChildProcess.make(cmd, [...args], {
           ...o,
@@ -260,6 +380,16 @@ export const execRaw = ({
           extendEnv: false,
           stdin: "ignore",
           forceKillAfter: "2 seconds",
+          ...(staged === undefined
+            ? {}
+            : {
+                additionalFds: {
+                  [`fd${STAGED_FD}`]: {
+                    type: "input",
+                    stream: Stream.succeed(staged),
+                  },
+                },
+              }),
         })
       );
       const rd = (x: typeof h.stdout) =>
@@ -325,9 +455,7 @@ const verifyExecCandidate = (
       const real = safe({ v: realpathSync(checked), req: true });
       if (!P.isAbsolute(real))
         fail({ msg: `Resolved executable path must be absolute: ${real}` });
-      const flags =
-        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-      return [real, openSync(real, flags)] as const;
+      return [real, openSync(real, EXEC_OPEN_FLAGS)] as const;
     },
     catch: toErr(""),
   });
@@ -352,6 +480,8 @@ const verifyExecCandidate = (
     catch: toErr(""),
   });
   Result.try(() => closeSync(fd));
+  if (Result.isSuccess(verified))
+    EXEC_PINS.set(verified.success.path, verified.success.sha256);
   return verified;
 };
 
@@ -395,6 +525,9 @@ export const resolveExecutableIdentity = (i: {
     })
   );
 };
+
+const pinExec = (command: string) =>
+  Result.isSuccess(resolveExecutableIdentity({ command }));
 
 export const resolveSb = ({
   s,
@@ -441,7 +574,11 @@ export const resolveSb = ({
     const ok = okIdent.success.path;
     const pA =
       p === "linux"
-        ? [...BW_HEAD, "--clearenv", "--", ok]
+        ? stageExec({
+            head: [...BW_HEAD, "--clearenv"],
+            command: ok,
+            args: [],
+          })
         : ["-p", MAC_PRE, "--", ok];
     const pr = yield* execP({ s, c0: raw, a0: pA, o: { env: MIN_ENV } }).pipe(
       Effect.timeout(Duration.seconds(5)),
@@ -608,7 +745,7 @@ export const compileCachedLeanBin = ({
         const r = yield* Effect.result(
           Effect.timeout(b, Duration.millis(timeoutMs))
         );
-        if (r._tag === "Success" && isExec(out)) bin = out;
+        if (r._tag === "Success" && pinExec(out)) bin = out;
       }
       const pair: Pair = [d, bin];
       if (bin !== "") {
@@ -699,7 +836,7 @@ export const makeGetDrv = ({
               const r = yield* Effect.result(
                 Effect.timeout(b, Duration.seconds(30))
               );
-              if (r._tag === "Success" && isExec(out)) bin = out;
+              if (r._tag === "Success" && pinExec(out)) bin = out;
             }
             const pair: Pair = [d, bin];
             if (bin !== "") {
