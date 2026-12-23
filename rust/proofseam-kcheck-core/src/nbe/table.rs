@@ -137,7 +137,7 @@ impl Interner {
     }
 
     pub(super) fn clear(&mut self) {
-        self.slots.clear();
+        self.slots.fill(EMPTY);
         self.len = 0;
     }
 }
@@ -191,6 +191,7 @@ impl Memo {
     fn grow(&mut self) {
         if self.len >= self.limit {
             self.clear();
+            return;
         }
         let size = self.slots.len().wrapping_mul(2).max(START);
         let old = core::mem::replace(&mut self.slots, vec![(EMPTY, 0); size]);
@@ -202,16 +203,16 @@ impl Memo {
     }
 
     pub(super) fn clear(&mut self) {
-        self.slots.clear();
+        self.slots.fill((EMPTY, 0));
         self.len = 0;
     }
 
     pub(super) fn empty(&mut self) {
         if self.slots.len() > SMALL {
-            self.clear();
-        } else {
-            self.slots.fill((EMPTY, 0));
+            self.slots.clear();
             self.len = 0;
+        } else {
+            self.clear();
         }
     }
 }

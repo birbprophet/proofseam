@@ -25,6 +25,15 @@ impl Core {
         self.eval_node(term, scope)
     }
 
+    #[inline]
+    pub(super) fn eval_branch(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
+        if self.heap.terms.get(term).closed() {
+            self.eval_closed(term, scope)
+        } else {
+            self.eval_node(term, scope)
+        }
+    }
+
     fn eval_closed(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
         if scope.root == 0 || self.heap.terms.get(term).params() == 0 {
             let value = self.eval_node(term, scope)?;
@@ -124,13 +133,13 @@ impl Core {
         }
         let mut value = self.leaf(head, scope);
         if value == Val::NONE {
-            value = self.eval(head, scope)?;
+            value = self.eval_branch(head, scope)?;
         }
         let mut redex = matches!(self.node(head), Node::BVar(_));
         loop {
             let mut arg = self.leaf(last, scope);
             if arg == Val::NONE {
-                arg = self.eval(last, scope)?;
+                arg = self.eval_branch(last, scope)?;
             }
             if redex && matches!(self.heap.cell(value), Cell::Lam { .. }) {
                 let args = self.args.len();

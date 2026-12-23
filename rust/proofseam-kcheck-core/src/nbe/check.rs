@@ -198,6 +198,9 @@ impl Core {
                 let found = if matches!(self.node(arg), Node::Lam(..)) {
                     let expected = self.eval(domain, &frame)?;
                     self.check_goal(arg, scope, expected, used)?
+                } else if let Some((value, ty)) = self.variable(arg, scope) {
+                    self.expect(ty, domain, &frame)?;
+                    value
                 } else {
                     let found = self.check(arg, scope, used)?;
                     self.expect(found.ty, domain, &frame)?;
@@ -224,6 +227,18 @@ impl Core {
             ty,
             value: if want { value } else { Val::NONE },
         })
+    }
+
+    #[inline]
+    fn variable(&self, term: TermId, scope: &Scope) -> Option<(Val, Val)> {
+        let Node::BVar(idx) = self.node(term) else {
+            return None;
+        };
+        let value = self.heap.peek(scope, idx);
+        match self.heap.cell(value) {
+            Cell::Local { ty, .. } => Some((value, ty)),
+            _ => None,
+        }
     }
 
     fn expect(&mut self, actual: Val, wanted: TermId, scope: &Scope) -> Res<()> {

@@ -501,18 +501,27 @@ impl Heap {
         self.note(0, Val(root));
         let (mut used, mut state) = (1_usize, u64::from(root));
         let mut mask = info.mask & !FAR;
-        let top = if info.range() <= scope.count {
-            scope.top
-        } else {
-            0
-        };
+        let first = index(scope.env).wrapping_add(1);
+        let (mut near, mut skipped) = (scope.mask, 0_u32);
         while mask != 0 {
             let idx = mask.trailing_zeros();
-            let value = if top == 0 {
+            let value = if idx < scope.count {
+                let at = scope.top.wrapping_sub(1).wrapping_sub(index(idx));
+                self.vars.get(at).copied().unwrap_or(Val::NONE)
+            } else if scope.chain != 0 {
                 self.peek(scope, idx)
             } else {
-                let at = top.wrapping_sub(1).wrapping_sub(index(idx));
-                self.vars.get(at).copied().unwrap_or(Val::NONE)
+                let bit = 1_u32.wrapping_shl(idx.wrapping_sub(scope.count));
+                while near & bit.wrapping_sub(1) != 0 {
+                    near &= near.wrapping_sub(1);
+                    skipped = skipped.wrapping_add(1);
+                }
+                if near & bit == 0 {
+                    Val::NONE
+                } else {
+                    let at = first.wrapping_add(index(skipped));
+                    self.pool.get(at).copied().map_or(Val::NONE, Val)
+                }
             };
             self.note(used, value);
             used = used.wrapping_add(1);
