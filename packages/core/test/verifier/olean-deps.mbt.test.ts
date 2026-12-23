@@ -199,11 +199,7 @@ it.effect(
               ...(leanPath ? ["/a"] : []),
               ...(oleanDir ? ["/b"] : []),
             ]);
-            assert.sameMembers(
-              [...roots.keys()],
-              Arr.dedupe(["Aeneas", "AeneasMeta", ...names]),
-              label
-            );
+            assert.sameMembers([...roots.keys()], names, label);
             for (const d of deps)
               assert.strictEqual(roots.get(d.root), PINS[d.pin], label);
             const added = Arr.filter(names, (n) => n !== "Aeneas");
@@ -488,16 +484,20 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const seen = new Set<string>();
-      const roots = resolveDepPolicy({
-        leanPaths: ["/ext"],
-        leanDeps: [{ root: "Dep" }],
-      }).roots;
+      const rootsFor = (aeneas: boolean) =>
+        resolveDepPolicy({
+          leanPaths: ["/ext"],
+          leanDeps: [{ root: "Dep" }, ...(aeneas ? [{ root: "Aeneas" }] : [])],
+        }).roots;
       const verdict = yield* checkTape({
         seed: 0x218_003,
-        runs: 160,
+        runs: 400,
         gen: (t) => ({
+          aeneas: t.int(0, 4) > 0,
+          shadow: t.pick(["none", "none", "none", "Dep", "Aeneas"] as const),
+          form: t.pick(["file", "dir"] as const),
           seeds: Arr.dedupe(
-            Arr.makeBy(t.int(1, 2), () => t.pick(MODULES.slice(0, 5)) ?? "Dep")
+            Arr.makeBy(t.int(1, 2), () => t.pick(MODULES.slice(0, 3)) ?? "Dep")
           ),
           graph: Arr.map(MODULES, (name) => ({
             name,
@@ -512,10 +512,23 @@ it.effect(
             ),
           })),
         }),
-        prop: ({ seeds, graph }) =>
+        prop: ({ aeneas, shadow, form, seeds, graph }) =>
           withRoot((root) =>
             Effect.gen(function* () {
               const dir = path.join(root, "ext");
+              const projectDir = path.join(root, "project");
+              fs.mkdirSync(projectDir);
+              if (shadow !== undefined && shadow !== "none")
+                write(
+                  path.join(
+                    projectDir,
+                    form === "file" ? `${shadow}.lean` : `${shadow}/Own.lean`
+                  ),
+                  ""
+                );
+              const external = aeneas
+                ? /^(?:Dep|Aeneas)(?:\.|$)/u
+                : /^Dep(?:\.|$)/u;
               const importsOf = (m: string) =>
                 Arr.flatMap(graph, (g) => (g.name === m ? g.imports : []));
               for (const { name } of graph)
@@ -531,15 +544,21 @@ it.effect(
                 reachable.add(m);
                 for (const imp of importsOf(m)) {
                   imported.add(imp);
-                  if (/^(?:Dep|Aeneas)(?:\.|$)/u.test(imp)) todo.push(imp);
+                  if (external.test(imp)) todo.push(imp);
                 }
               }
-              const allowed = Arr.every(
-                [...imported],
-                (imp) =>
-                  reachable.has(imp) ||
-                  Arr.some(TOOLCHAIN_IMPORTS, (ok) => ok === imp)
+              const shadowed = Arr.some(
+                [...reachable],
+                (m) => m === shadow || Str.startsWith(`${shadow ?? ""}.`)(m)
               );
+              const allowed =
+                !shadowed &&
+                Arr.every(
+                  [...imported],
+                  (imp) =>
+                    reachable.has(imp) ||
+                    Arr.some(TOOLCHAIN_IMPORTS, (ok) => ok === imp)
+                );
               const written = new Map<string, string>();
               const inspected: Array<string> = [];
               const result = yield* Effect.result(
@@ -550,7 +569,8 @@ it.effect(
                       written.set(rel, Buffer.from(bytes).toString("utf8"));
                     }),
                   dirs: [dir],
-                  roots,
+                  projectDir,
+                  roots: rootsFor(aeneas),
                   seeds,
                   inspect: (modules) =>
                     Effect.sync(() => {
@@ -559,7 +579,12 @@ it.effect(
                     }),
                 })
               );
-              seen.add(allowed ? "allowed" : "refused");
+              const seedShadow = Arr.some(seeds, (m) =>
+                Str.startsWith(shadow ?? "none")(m)
+              );
+              if (allowed) seen.add("allowed");
+              else if (!shadowed) seen.add("unaudited");
+              else seen.add(seedShadow ? "seed-shadow" : "transitive-shadow");
               assert.isFalse(
                 Arr.some([...written.values()], Str.startsWith("Hidden"))
               );
@@ -567,8 +592,10 @@ it.effect(
                 assertRefused(
                   result,
                   "unaudited-import",
-                  /Unaudited external import/,
-                  JSON.stringify({ seeds, graph })
+                  shadowed
+                    ? /shadows external root|Unaudited external import/
+                    : /Unaudited external import/,
+                  JSON.stringify({ aeneas, shadow, seeds, graph })
                 );
                 return;
               }
@@ -586,7 +613,10 @@ it.effect(
           ),
       });
       passed(verdict);
-      assert.sameMembers([...seen], ["allowed", "refused"]);
+      assert.sameMembers(
+        [...seen],
+        ["allowed", "unaudited", "seed-shadow", "transitive-shadow"]
+      );
     }),
   TIMEOUT
 );
@@ -657,20 +687,17 @@ it.effect(
                   o.moduleName
                 )
               );
-            for (const specHash of ["unpinned", hash] as const) {
-              const pinned = attempt(() =>
-                checkRootPins({ roots: rootsOf(base, true), oleans, specHash })
-              );
-              if (same || lost) assert.isTrue(Result.isSuccess(pinned), label);
-              else
-                assertRefused(pinned, "unaudited-import", /!= pinned/, label);
-              const open = attempt(() =>
-                checkRootPins({ roots: rootsOf(base, false), oleans, specHash })
-              );
-              if (specHash === "unpinned" && oleans.length > 0)
-                assertRefused(open, "unaudited-import", /Unpinned/, label);
-              else assert.isTrue(Result.isSuccess(open), label);
-            }
+            const pinned = attempt(() =>
+              checkRootPins({ roots: rootsOf(base, true), oleans })
+            );
+            if (same || lost) assert.isTrue(Result.isSuccess(pinned), label);
+            else assertRefused(pinned, "unaudited-import", /!= pinned/, label);
+            const open = attempt(() =>
+              checkRootPins({ roots: rootsOf(base, false), oleans })
+            );
+            if (oleans.length > 0)
+              assertRefused(open, "unaudited-import", /Unpinned/, label);
+            else assert.isTrue(Result.isSuccess(open), label);
           }),
       });
       passed(verdict);
@@ -757,14 +784,14 @@ it.effect(
   "separates external imports from project source and rejects unlisted external modules",
   () =>
     Effect.gen(function* () {
-      const { roots } = resolveDepPolicy({
+      const policy = resolveDepPolicy({
         leanPaths: ["/ext"],
-        leanDeps: [{ root: "Dep" }],
+        leanDeps: [{ root: "Dep" }, { root: "Aeneas" }],
       });
       const verdict = yield* exhaustive({
         axes: {
           shadow: ["none", "file", "dir"] as const,
-          root: ["Dep", "Aeneas", "Other"] as const,
+          root: ["Dep", "Aeneas", "AeneasMeta", "Other"] as const,
           hidden: [false, true] as const,
         },
         prop: ({ shadow, root, hidden }) =>
@@ -781,13 +808,14 @@ it.effect(
               const cfg = { workspaceDir: dir, projectDir: dir };
               const label = `${shadow} ${root}`;
               const scanned = attempt(() =>
-                scanClosure({ c: cfg, dir, req, roots })
+                scanClosure({ c: cfg, dir, req, policy })
               );
-              if (root === "Other" || shadow !== "none") {
+              const undeclared = root === "Other" || root === "AeneasMeta";
+              if (undeclared || shadow !== "none") {
                 assertRefused(
                   scanned,
                   "unaudited-import",
-                  root === "Other" ? /Unaudited import/ : /shadows/,
+                  undeclared ? /Unaudited import/ : /shadows/,
                   label
                 );
                 return;
@@ -851,5 +879,93 @@ it.effect(
       });
       passed(verdict);
     }),
+  TIMEOUT
+);
+
+const IDENTITY_BUDGETS = [undefined, 2199, 2200, 2201] as const;
+const IDENTITY_PINS = [undefined, sha("a"), sha("b")] as const;
+
+it.effect(
+  "gives two verifications one spec hash exactly when budget and pin policy agree",
+  () =>
+    withRoot((dir) =>
+      Effect.gen(function* () {
+        write(path.join(dir, "Main.lean"), "theorem ok : True := trivial\n");
+        const identity = (c: V.LeanDependencyConfig) =>
+          scanClosure({
+            c: { workspaceDir: dir },
+            dir,
+            req: {
+              moduleName: "Main",
+              specHash: "unpinned",
+              sourcePath: "Main.lean",
+            },
+            policy: resolveDepPolicy(c),
+          });
+        const bare = scanClosure({
+          c: { workspaceDir: dir },
+          dir,
+          req: {
+            moduleName: "Main",
+            specHash: "unpinned",
+            sourcePath: "Main.lean",
+          },
+        }).specHash;
+        const seen = new Set<string>();
+        const verdict = yield* checkTape({
+          seed: 0x218_005,
+          runs: 1500,
+          gen: (t) =>
+            Arr.makeBy(2, () => ({
+              budget: t.int(0, 3),
+              dep: t.int(0, 3),
+              other: t.int(0, 3),
+              reversed: t.int(0, 1) === 1,
+            })),
+          prop: (sides) =>
+            Effect.sync(() => {
+              const built = Arr.map(
+                sides,
+                ({ budget, dep, other, reversed }) => {
+                  const maxTcbLoc = IDENTITY_BUDGETS[budget];
+                  const deps = Arr.flatMap(
+                    [
+                      ["Dep", dep],
+                      ["Other", other],
+                    ] as const,
+                    ([root, pin]) =>
+                      pin === 3 ? [] : [{ root, sha256: IDENTITY_PINS[pin] }]
+                  );
+                  const sc = identity({
+                    maxTcbLoc,
+                    leanPaths: ["/ext"],
+                    leanDeps: reversed ? Arr.reverse(deps) : deps,
+                  });
+                  return {
+                    key: JSON.stringify([maxTcbLoc ?? 2200, dep, other]),
+                    plain: (maxTcbLoc ?? 2200) === 2200 && deps.length === 0,
+                    direct: sc.specHash,
+                    reused: bindSpecHash({
+                      digests: sc.digests,
+                      oleans: [{ moduleName: "Dep", sha256: sha("x") }],
+                    }),
+                  };
+                }
+              );
+              const [a, b] = built;
+              if (b === undefined) return;
+              const same = a.key === b.key;
+              seen.add(String(same));
+              const label = `${a.key} ${b.key}`;
+              assert.strictEqual(a.direct === b.direct, same, label);
+              assert.strictEqual(a.reused === b.reused, same, label);
+              for (const side of built)
+                assert.strictEqual(side.direct === bare, side.plain, side.key);
+            }),
+        });
+        passed(verdict);
+        assert.sameMembers([...seen], ["true", "false"]);
+      })
+    ),
   TIMEOUT
 );

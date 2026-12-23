@@ -31,10 +31,18 @@ const swapFile = (from: string, to: string) => {
   fs.renameSync(`${to}.next`, to);
 };
 
-const PINS = ["none", "root", "spec", "wrongRoot", "wrongSpec"] as const;
+const PINS = [
+  "none",
+  "root",
+  "spec",
+  "both",
+  "wrongRoot",
+  "wrongSpec",
+] as const;
 const SWAPS = ["none", "host", "staged"] as const;
 const REFUSALS = {
   none: ["unaudited-import", /Unpinned external root Dep/],
+  spec: ["unaudited-import", /Unpinned external root Dep/],
   wrongRoot: ["unaudited-import", /!= pinned/],
   wrongSpec: ["invalid-input", /spec hash .* != pinned/],
 } as const;
@@ -108,10 +116,14 @@ it.live(
                 const label = `${pinned} ${swap}`;
                 const ext = path.join(root, "deps", `${pinned}-${swap}`);
                 let swaps = 0;
-                const rootPin =
-                  pinned === "root" || pinned === "wrongRoot"
-                    ? { sha256: pinned === "root" ? pin : wrong }
-                    : {};
+                const rootPin = {
+                  none: {},
+                  spec: {},
+                  root: { sha256: pin },
+                  both: { sha256: pin },
+                  wrongSpec: { sha256: pin },
+                  wrongRoot: { sha256: wrong },
+                }[pinned];
                 const deps = [{ root: "Dep", ...rootPin }];
                 const attempt = auditOnce({
                   dir,
@@ -120,14 +132,10 @@ it.live(
                     swap === "host"
                       ? { oleanDir: ext, reuseOleans: true, leanDeps: deps }
                       : { leanPaths: [ext], leanDeps: deps },
-                  ...(pinned === "spec" || pinned === "wrongSpec"
-                    ? {
-                        specHash:
-                          pinned === "spec"
-                            ? C.Sha256Digest.make(receipt.specHash)
-                            : wrong,
-                      }
+                  ...(pinned === "spec" || pinned === "both"
+                    ? { specHash: C.Sha256Digest.make(receipt.specHash) }
                     : {}),
+                  ...(pinned === "wrongSpec" ? { specHash: wrong } : {}),
                   beforeSpawn: (args) => {
                     if (swap === "none" || !args.includes("build")) return;
                     swaps += 1;
@@ -153,7 +161,7 @@ it.live(
                     return attempt;
                   })
                 );
-                if (pinned !== "root" && pinned !== "spec") {
+                if (pinned !== "root" && pinned !== "both") {
                   const [code, message] = REFUSALS[pinned];
                   refused({ result, code, message, label });
                   assert.strictEqual(swaps, 0, label);

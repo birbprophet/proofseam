@@ -12,10 +12,11 @@ import * as T from "effect/String";
 export const VERIFY_DEPS_USAGE = `  [--lean-path DIR]... [--lean-dep ROOT[=sha256:HEX]]... [--olean-dir DIR --reuse-oleans]
   [--max-tcb-loc N]
 --lean-path adds a directory of prebuilt .olean dependencies; --reuse-oleans with
---olean-dir adds one Lake build directory. Only the Aeneas, AeneasMeta, and --lean-dep
-roots load from them, and every loaded root needs a --lean-dep digest or --spec-hash.
+--olean-dir adds one Lake build directory. Only roots declared with --lean-dep load
+from them, and every loaded root needs its own digest; an unpinned run prints it.
 Reused .olean files are copied, hashed, inspected, and kernel-checked; modules with
 source in --project are always rebuilt. Reuse needs an OS sandbox.
+The spec hash covers --max-tcb-loc and every --lean-dep declaration.
 --max-tcb-loc sets the closure LOC budget for rebuilt sources (default ${String(C.DEFAULT_DE_BRUIJN_BUDGET_LOC)}).`;
 
 export const verifyDepFlags = {

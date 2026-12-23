@@ -271,7 +271,7 @@ export const under = ({
   readonly t: string;
   readonly sep?: string;
 }) => t === r || Str.startsWith(`${r}${sep}`)(t);
-export const stdOk = (m: string) =>
+const stdOk = (m: string) =>
   m === "Std" ||
   Arr.some(STD_OK, (p) => under({ r: p, t: m, sep: "." })) ||
   Arr.some(AENEAS_ROOTS, (p) => under({ r: p, t: m, sep: "." }));
@@ -285,6 +285,10 @@ export const stdTransOk = ({
   stdOk(m) ||
   (under({ r: "Std", t: m, sep: "." }) &&
     (full || !Arr.some(STD_BLOCKED, (p) => under({ r: p, t: m, sep: "." }))));
+export const auditedToolchainImport = (m: string) => {
+  const root = Str.split(".")(m)[0];
+  return root === "Init" || (!AENEAS_ROOTS.includes(root) && stdOk(m));
+};
 export const DRV_STD = `[${Arr.join(
   Arr.map([...STD_OK, ...AENEAS_ROOTS], (p) => `\`${p}`),
   ", "

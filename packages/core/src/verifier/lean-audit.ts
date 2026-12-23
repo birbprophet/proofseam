@@ -23,6 +23,8 @@ import {
 import { OLEAN_INSPECTOR } from "./lean-driver.ts";
 import {
   type DepPolicy,
+  policyDigests,
+  refuseProjectShadow,
   resolveDepPolicy,
   reusedOleanDigest,
 } from "./olean-deps.ts";
@@ -49,6 +51,7 @@ import {
   addSet,
   AENEAS_ROOTS,
   type Args,
+  auditedToolchainImport,
   axErr,
   badAx,
   canon,
@@ -87,7 +90,6 @@ import {
   type StatementInspectConfig,
   STD_ALLOWED,
   STD_AX,
-  stdOk,
   stdTransOk,
   type StepO,
   toErr,
@@ -150,12 +152,12 @@ export const scanClosure = ({
   c,
   dir,
   req,
-  roots,
+  policy,
 }: {
   readonly c: Pick<Cfg, "workspaceDir" | "expectedAxioms">;
   readonly dir: string;
   readonly req: VerifyRequest;
-  readonly roots?: DepPolicy["roots"] | undefined;
+  readonly policy?: DepPolicy | undefined;
 }) => {
   const impErr = (msg: string): never =>
     fail({ msg, code: "unaudited-import" });
@@ -180,7 +182,10 @@ export const scanClosure = ({
   if (Str.replaceAll(P.sep, ".")(rel) !== mod)
     fail({ msg: `module mismatch ${mod}` });
   const files: Array<Pair> = [];
-  const digests: Array<string> = [hexHash(`tc:${TOOLCHAIN}`)];
+  const digests: Array<string> = [
+    hexHash(`tc:${TOOLCHAIN}`),
+    ...(policy === undefined ? [] : policyDigests(policy)),
+  ];
   const [visiting, seen, externals] = [mkSet(), mkSet(), mkSet()];
   let stdRoot = false;
   const visit = (m: string) => {
@@ -195,19 +200,11 @@ export const scanClosure = ({
       const local = existsSync(modFile({ d: realProj, m: imp }));
       const root = Str.split(".")(imp)[0];
       if (RES_ROOTS.has(root) && local) impErr(`Shadowing forbidden: ${imp}`);
-      if (
-        roots?.has(root) === true &&
-        (!local || !AENEAS_ROOTS.includes(root))
-      ) {
-        if (
-          existsSync(modFile({ d: realProj, m: root })) ||
-          existsSync(P.join(realProj, root))
-        )
-          impErr(`Project source shadows external root: ${root}`);
+      if (policy?.roots.has(root) === true) {
+        refuseProjectShadow({ projectDir: realProj, root });
         externals.add(imp);
       } else if (local) visit(imp);
-      else if (root !== "Init" && !stdOk(imp))
-        impErr(`Unaudited import: ${imp}`);
+      else if (!auditedToolchainImport(imp)) impErr(`Unaudited import: ${imp}`);
     }
     visiting.delete(m);
     seen.add(m);
@@ -672,6 +669,7 @@ export const inspectStatements = ({
       scanClosure({
         c,
         dir: P.resolve(c.projectDir),
+        policy,
         req: {
           moduleName: req.moduleName,
           specHash: req.specHash ?? "unpinned",

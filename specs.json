@@ -1846,7 +1846,8 @@
     "packages/core/test/verifier/olean-deps.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/olean-deps.ts",
-        "packages/core/src/verifier/lean-audit.ts"
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/types.ts"
       ],
       "breaks": [
         {
@@ -1966,12 +1967,12 @@
         },
         {
           "file": "packages/core/src/verifier/olean-deps.ts",
-          "find": "if (pin === undefined && specHash === \"unpinned\")",
+          "find": "if (pin === undefined)",
           "replace": "if (false)"
         },
         {
           "file": "packages/core/src/verifier/olean-deps.ts",
-          "find": "if (pin !== undefined && pin !== actual)",
+          "find": "if (pin !== actual)",
           "replace": "if (false)"
         },
         {
@@ -2006,8 +2007,48 @@
         },
         {
           "file": "packages/core/src/verifier/olean-deps.ts",
-          "find": "if (root !== \"Init\" && !stdOk(imp))",
+          "find": "if (!auditedToolchainImport(imp))",
           "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "refuseProjectShadow({ projectDir, root });",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "`policy:${String(budgetLoc)}`",
+          "replace": "\"policy\""
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "`${root}=${pin ?? \"\"}`",
+          "replace": "`${root}=`"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "budgetLoc === C.DEFAULT_DE_BRUIJN_BUDGET_LOC && roots.size === 0",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "roots: declared,",
+          "replace": "roots: new Map([...Arr.map(AENEAS_ROOTS, (r) => [r, undefined] as const), ...declared]),"
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "(!AENEAS_ROOTS.includes(root) && stdOk(m))",
+          "replace": "stdOk(m)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "refuseProjectShadow({ projectDir: realProj, root });",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "...(policy === undefined ? [] : policyDigests(policy)),",
+          "replace": ""
         },
         {
           "file": "packages/core/src/verifier/olean-deps.ts",
@@ -2035,13 +2076,13 @@
           "replace": "!closureSet.has(m) &&"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
-          "find": "existsSync(modFile({ d: realProj, m: root })) ||",
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "present(P.join(projectDir, `${root}.lean`)) ||",
           "replace": "false ||"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
-          "find": "existsSync(P.join(realProj, root))",
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "present(P.join(projectDir, root))",
           "replace": "false"
         }
       ]
@@ -2059,7 +2100,7 @@
         },
         {
           "file": "packages/core/src/verifier/index.ts",
-          "find": "checkRootPins({ roots: policy.roots, oleans, specHash: rawPin });",
+          "find": "checkRootPins({ roots: policy.roots, oleans });",
           "replace": ""
         },
         {
@@ -2086,6 +2127,11 @@
           "file": "packages/core/src/verifier/index.ts",
           "find": "if (external && !s0[0])",
           "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "projectDir: realpathSync(projDir),",
+          "replace": "projectDir: \"/nonexistent\","
         }
       ]
     },
@@ -2129,6 +2175,11 @@
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "        budgetLoc: policy.budgetLoc,\n",
           "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "        dir: P.resolve(c.projectDir),\n        policy,",
+          "replace": "        dir: P.resolve(c.projectDir),"
         }
       ]
     },

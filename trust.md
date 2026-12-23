@@ -52,15 +52,17 @@ A time-of-check to time-of-use (TOCTOU) swap replaces an executable after it is 
 
 ## External Olean Boundary
 
-`proofseam verify` always rebuilds modules that have source in `--project`. Modules under `Aeneas`, `AeneasMeta`, or a root declared with `--lean-dep` may instead load as prebuilt `.olean` files from `--lean-path`, or from `--olean-dir` with `--reuse-oleans`.
+`proofseam verify` always rebuilds modules that have source in `--project`. Only modules under a root declared with `--lean-dep` may instead load as prebuilt `.olean` files from `--lean-path`, or from `--olean-dir` with `--reuse-oleans`.
 
 **Checked, failing closed:**
 
-- Each directory must be a real, unique directory that is not a symlink and holds no `Init`, `Lean`, `Std`, or `Lake` root. A root found in two directories, or also present in the project, is refused.
+- Each directory must be a real, unique directory that is not a symlink and holds no `Init`, `Lean`, `Std`, or `Lake` root. A root found in two directories is refused.
+- Project source takes precedence: a root that is also defined in the project is refused, whether the project imports it directly or another `.olean` imports it.
 - Each `.olean` is opened with `O_NOFOLLOW`, copied from one read into a private directory, and hashed from those same bytes. Links below the directory are refused. The sandbox mounts only the private copies, read-only; the supplied directories are never mounted. The copies are hashed again after checking, before a receipt is issued.
 - The extension inspector runs on every copied file before any of them can run code in the build. The import closure is followed from the copied bytes; an import outside the allowed roots and the audited `Init` and `Std` modules is refused. Files that no import reaches are never copied.
 - Every reused module goes through `leanchecker`, the axiom closure audit, the opaque-declaration check, and the vacuity gate, exactly like a rebuilt one.
-- Every loaded root needs a digest pin (`--lean-dep ROOT=sha256:HEX`) or a pinned `--spec-hash`. The spec hash covers each reused module name and digest, and claim evidence records `reused-oleans=N(sha256:...)`.
+- Every loaded root, direct or transitive, needs its own digest pin (`--lean-dep ROOT=sha256:HEX`). No root is admitted by default, `Aeneas` included, and a pinned `--spec-hash` does not replace a root pin. The spec hash covers each reused module name and digest, and claim evidence records `reused-oleans=N(sha256:...)`.
+- The spec hash, which is also the receipt cache key's closure hash, covers the effective closure budget and the declared root pins, so different settings never share one. With the default budget and no declared roots it keeps its earlier value.
 - Reuse requires an active OS sandbox.
 
 **Not established:**

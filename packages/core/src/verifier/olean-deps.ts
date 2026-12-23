@@ -21,6 +21,7 @@ import { DRV_SRC, OLEAN_INSPECTOR } from "./lean-driver.ts";
 import {
   AENEAS_ROOTS,
   type Args,
+  auditedToolchainImport,
   DRV_STD,
   fail,
   hexHash,
@@ -32,10 +33,8 @@ import {
   safe,
   sortStr,
   spf,
-  stdOk,
   toErr,
   type VerifierError,
-  type VerifyRequest,
 } from "./types.ts";
 
 export interface DepPolicy {
@@ -118,16 +117,46 @@ export const resolveDepPolicy = (c: LeanDependencyConfig): DepPolicy => {
     [...declared.keys()],
     (r) => !AENEAS_ROOTS.includes(r)
   );
-  const roots = new Map<string, C.Sha256Digest | undefined>([
-    ...Arr.map(AENEAS_ROOTS, (r) => [r, undefined] as const),
-    ...declared,
-  ]);
   return {
     budgetLoc,
     searchDirs,
-    roots,
+    roots: declared,
     drvSrc: driverSource(budgetLoc, extra),
   };
+};
+
+export const policyDigests = ({
+  budgetLoc,
+  roots,
+}: Pick<DepPolicy, "budgetLoc" | "roots">): Args =>
+  budgetLoc === C.DEFAULT_DE_BRUIJN_BUDGET_LOC && roots.size === 0
+    ? []
+    : [
+        hexHash(
+          Arr.join(
+            [
+              `policy:${String(budgetLoc)}`,
+              ...sortStr(
+                Arr.map([...roots], ([root, pin]) => `${root}=${pin ?? ""}`)
+              ),
+            ],
+            "\0"
+          )
+        ),
+      ];
+
+export const refuseProjectShadow = ({
+  projectDir,
+  root,
+}: {
+  readonly projectDir: string;
+  readonly root: string;
+}) => {
+  if (
+    present(P.join(projectDir, `${root}.lean`)) ||
+    present(P.join(projectDir, root))
+  )
+    denyImport(`Project source shadows external root: ${root}`);
 };
 
 export const resolveSearchDirs = (raw: Args): Args => {
@@ -228,20 +257,18 @@ export const bindSpecHash = ({
 export const checkRootPins = ({
   roots,
   oleans,
-  specHash,
 }: {
   readonly roots: DepPolicy["roots"];
   readonly oleans: ReadonlyArray<OleanArtifact>;
-  readonly specHash: VerifyRequest["specHash"];
 }) => {
   for (const root of Arr.dedupe(Arr.map(oleans, (o) => rootOf(o.moduleName)))) {
     const pin = roots.get(root);
     const actual = reusedOleanDigest(
       Arr.filter(oleans, (o) => rootOf(o.moduleName) === root)
     );
-    if (pin === undefined && specHash === "unpinned")
+    if (pin === undefined)
       denyImport(`Unpinned external root ${root}: loaded ${actual}`);
-    if (pin !== undefined && pin !== actual)
+    if (pin !== actual)
       denyImport(`External root ${root} digest ${actual} != pinned ${pin}`);
   }
 };
@@ -297,6 +324,7 @@ export const parseOleanImports = ({
 export const collectOleans = ({
   put,
   dirs,
+  projectDir,
   roots,
   seeds,
   inspect,
@@ -306,6 +334,7 @@ export const collectOleans = ({
     bytes: Uint8Array
   ) => Effect.Effect<void, PlatformError>;
   readonly dirs: Args;
+  readonly projectDir: string;
   readonly roots: DepPolicy["roots"];
   readonly seeds: Args;
   readonly inspect: (
@@ -316,11 +345,14 @@ export const collectOleans = ({
   const stage = (moduleName: string) =>
     Effect.gen(function* () {
       const bytes = yield* Effect.try({
-        try: () =>
-          readExternalOlean({
-            dir: locateRoot({ dirs, root: rootOf(moduleName) }),
+        try: () => {
+          const root = rootOf(moduleName);
+          refuseProjectShadow({ projectDir, root });
+          return readExternalOlean({
+            dir: locateRoot({ dirs, root }),
             moduleName,
-          }),
+          });
+        },
         catch: toErr(""),
       });
       yield* put(oleanRel(moduleName), bytes);
@@ -331,7 +363,7 @@ export const collectOleans = ({
     for (const imp of Arr.flatten(imports)) {
       const root = rootOf(imp);
       if (!roots.has(root)) {
-        if (root !== "Init" && !stdOk(imp))
+        if (!auditedToolchainImport(imp))
           denyImport(`Unaudited external import: ${imp}`);
       } else if (!seen.has(imp)) {
         seen.add(imp);

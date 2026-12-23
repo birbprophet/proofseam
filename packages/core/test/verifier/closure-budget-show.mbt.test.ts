@@ -5,6 +5,8 @@ import * as V from "@proofseam/core/verifier";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
+import { scanClosure } from "../../src/verifier/lean-audit.ts";
+import { resolveDepPolicy } from "../../src/verifier/olean-deps.ts";
 import {
   LINES,
   project,
@@ -62,6 +64,21 @@ it.live(
                   loc <= limit,
                   label
                 );
+                if (Result.isSuccess(shown))
+                  assert.strictEqual(
+                    shown.success.specHash,
+                    scanClosure({
+                      c: { workspaceDir: dir },
+                      dir,
+                      req: {
+                        moduleName: "Main",
+                        specHash: "unpinned",
+                        sourcePath: "Main.lean",
+                      },
+                      policy: resolveDepPolicy({ maxTcbLoc }),
+                    }).specHash,
+                    label
+                  );
                 if (Result.isFailure(shown))
                   assert.strictEqual(
                     shown.failure.code,

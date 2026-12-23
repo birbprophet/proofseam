@@ -261,7 +261,7 @@ const makeLeanAudit = (
         resolveSearchDirs(policy.searchDirs)
       );
       const local = yield* sync(() =>
-        scanClosure({ c: cfg, dir: projDir, req, roots: policy.roots })
+        scanClosure({ c: cfg, dir: projDir, req, policy })
       );
       const external = local.externals.length > 0;
       const rawPin: unknown = req.specHash;
@@ -365,6 +365,7 @@ const makeLeanAudit = (
             return Effect.andThen(mk, fs.writeFile(dest, bytes, opts));
           },
           dirs: searchDirs,
+          projectDir: realpathSync(projDir),
           roots: policy.roots,
           seeds: local.externals,
           inspect: (modules) => {
@@ -392,7 +393,7 @@ const makeLeanAudit = (
           }
         : local;
       yield* sync(() => {
-        checkRootPins({ roots: policy.roots, oleans, specHash: rawPin });
+        checkRootPins({ roots: policy.roots, oleans });
         if (rawPin !== "unpinned" && rawPin !== sc.specHash)
           fail({ msg: `spec hash ${sc.specHash} != pinned ${rawPin}` });
       });
