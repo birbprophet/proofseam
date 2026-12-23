@@ -4,6 +4,8 @@ import * as path from "node:path";
 
 import * as C from "@proofseam/core/contract";
 import * as A from "effect/Array";
+import * as Cfg from "effect/Config";
+import * as CP from "effect/ConfigProvider";
 import * as E from "effect/Effect";
 import { dual } from "effect/Function";
 import * as O from "effect/Option";
@@ -17,11 +19,13 @@ import * as Sh from "./cli-shared.ts";
 export const MERKLE_CACHE_ENTRY_SCHEMA_VERSION =
   "merkle-cache-entry/1" as const;
 export const DEFAULT_MERKLE_CACHE_DIR = ".proofseam-cache/merkle";
+const RECEIPT_HMAC_KEY_ENV = "PROOFSEAM_RECEIPT_HMAC_KEY";
 export const CACHE_USAGE = `proofseam cache key [INPUT] [--input PATH] [--json]
 proofseam cache put (--key PATH | --dag PATH) --receipt PATH [--cache-dir DIR] [--json]
 proofseam cache get (--key PATH | --dag PATH | --cache-key DIGEST) [--cache-dir DIR] [--json]
 proofseam cache verify (--key PATH | --dag PATH | --cache-key DIGEST) [--cache-dir DIR] [--json]
 Default --cache-dir is ${DEFAULT_MERKLE_CACHE_DIR}.
+When ${RECEIPT_HMAC_KEY_ENV} is set, put, get, and verify require a valid receipt HMAC tag; a blank key is an error.
 Exit 0 on hit/ok, 1 on usage, IO, schema, or DAG error, 2 on cache miss or tampered entry.`;
 
 const HEX_RE = /^sha256:([0-9a-f]{64})$/u;
@@ -129,6 +133,7 @@ export const MerkleCacheInvalidReason = S.Literals([
   "invalid-entry",
   "key-mismatch",
   "entry-hash-mismatch",
+  "hmac-rejected",
   "unsafe-path",
 ]);
 export type MerkleCacheInvalidReason = typeof MerkleCacheInvalidReason.Type;
@@ -151,7 +156,10 @@ export const MerkleCacheVerifyResult = S.Struct({
   reason: S.NullOr(S.String),
 });
 export type MerkleCacheVerifyResult = typeof MerkleCacheVerifyResult.Type;
-export interface PutCachedReceiptInput {
+interface ReceiptHmacOption {
+  readonly hmacKey?: string | Uint8Array;
+}
+export interface PutCachedReceiptInput extends ReceiptHmacOption {
   readonly cacheDir: string;
   readonly key: C.MerkleCacheKey;
   readonly receipt: C.VerificationReceipt;
@@ -161,9 +169,11 @@ export interface PutCachedReceiptResult {
   readonly entryPath: string;
   readonly alreadyCached: boolean;
 }
-export type LookupCachedReceiptInput =
-  | { readonly cacheDir: string; readonly key: C.MerkleCacheKey }
-  | { readonly cacheDir: string; readonly cacheKey: string };
+export type LookupCachedReceiptInput = ReceiptHmacOption &
+  (
+    | { readonly cacheDir: string; readonly key: C.MerkleCacheKey }
+    | { readonly cacheDir: string; readonly cacheKey: string }
+  );
 export const CacheAction = S.Literals(["key", "put", "get", "verify"]);
 export type CacheAction = typeof CacheAction.Type;
 export const CacheReport = S.Struct({
@@ -242,6 +252,15 @@ export const decodeVerificationReceipt = decStore(
 export const computeKey = (i: MerkleCacheKeyInput) =>
   C.computeMerkleCacheKey(i);
 
+const keyErr = ({ hmacKey }: ReceiptHmacOption) =>
+  hmacKey === undefined || C.isUsableHmacKey(hmacKey)
+    ? undefined
+    : "Receipt HMAC key is blank or malformed";
+const tagErr = (r: C.VerificationReceipt, { hmacKey }: ReceiptHmacOption) => {
+  if (hmacKey === undefined) return undefined;
+  const v = C.verifyReceiptHmac(r, hmacKey);
+  return R.isFailure(v) ? `Receipt HMAC rejected: ${v.failure}` : undefined;
+};
 const hexOf = (k: string) => {
   const hex = HEX_RE.exec(k)?.[1];
   const d = S.decodeResult(C.Sha256Digest)(k);
@@ -373,18 +392,17 @@ const publish = (dir: string, target: string, hex: string, body: string) => {
   return sf("io", `Failed to publish ${target}: ${Sh.causeMsg(ln.failure)}`);
 };
 const reconcile = (
-  cacheDir: string,
-  key: C.MerkleCacheKey,
+  input: PutCachedReceiptInput,
   entry: MerkleReceiptCacheEntry,
   entryPath: string
 ): R.Result<PutCachedReceiptResult, MerkleCacheStoreError> => {
-  const ex = getCachedReceipt({ cacheDir, key });
+  const ex = getCachedReceipt(input);
   if (R.isFailure(ex)) return R.fail(ex.failure);
   const f = ex.success;
   if (f._tag === "Hit")
     return f.entry.entryHash === entry.entryHash
       ? R.succeed({ entry: f.entry, entryPath, alreadyCached: true })
-      : sf("conflict", `Immutable entry conflict for ${key.cacheKey}`);
+      : sf("conflict", `Immutable entry conflict for ${entry.key.cacheKey}`);
   if (f._tag === "Invalid")
     return sf(
       f.reason === "unsafe-path" ? "unsafe-path" : "conflict",
@@ -401,6 +419,8 @@ export const putCachedReceipt = (
   if (R.isFailure(r)) return R.fail(r.failure);
   const bind = checkBind(k.success, r.success);
   if (bind !== undefined) return sf("schema", bind);
+  const badTag = tagErr(r.success, input);
+  if (badTag !== undefined) return sf("schema", badTag);
   const entry: MerkleReceiptCacheEntry = {
     schemaVersion: MERKLE_CACHE_ENTRY_SCHEMA_VERSION,
     key: k.success,
@@ -429,12 +449,12 @@ export const putCachedReceipt = (
     const bad = statErr(p.success, ex, false);
     return bad !== undefined
       ? sf("unsafe-path", bad)
-      : reconcile(input.cacheDir, k.success, entry, p.success);
+      : reconcile(input, entry, p.success);
   }
   const pub = publish(dir, p.success, hex.success[1], encEntry(entry));
   if (R.isFailure(pub)) return R.fail(pub.failure);
   return pub.success === "exists"
-    ? reconcile(input.cacheDir, k.success, entry, p.success)
+    ? reconcile(input, entry, p.success)
     : R.succeed({ entry, entryPath: p.success, alreadyCached: false });
 };
 
@@ -463,7 +483,8 @@ const validateEntry = (
   text: string,
   cacheKey: C.Sha256Digest,
   expected: C.MerkleCacheKey | undefined,
-  entryPath: string
+  entryPath: string,
+  hmac: ReceiptHmacOption
 ): MerkleCacheLookupResult => {
   const bad = (
     reason: MerkleCacheInvalidReason,
@@ -502,6 +523,8 @@ const validateEntry = (
       "entry-hash-mismatch",
       `entryHash ${env.success.entryHash} != ${hash}`
     );
+  const forged = tagErr(rec.success, hmac);
+  if (forged !== undefined) return bad("hmac-rejected", forged);
   return {
     _tag: "Hit",
     entry: {
@@ -516,6 +539,8 @@ const validateEntry = (
 export const getCachedReceipt = (
   input: LookupCachedReceiptInput
 ): R.Result<MerkleCacheLookupResult, MerkleCacheStoreError> => {
+  const badKey = keyErr(input);
+  if (badKey !== undefined) return sf("schema", badKey);
   const t = targetOf(input);
   if (R.isFailure(t)) return R.fail(t.failure);
   const [cacheKey, expected, entryPath] = t.success;
@@ -545,7 +570,7 @@ export const getCachedReceipt = (
   if (raw.success._tag === "Unsafe")
     return bad("unsafe-path", raw.success.message);
   return R.succeed(
-    validateEntry(raw.success.text, cacheKey, expected, entryPath)
+    validateEntry(raw.success.text, cacheKey, expected, entryPath, input)
   );
 };
 export const verifyCachedReceipt = (
@@ -643,6 +668,22 @@ const readKeyFile = E.fnUntraced(function* (filePath: string) {
   if (R.isFailure(dec)) return yield* cf("schema", dec.failure.message);
   return dec.success;
 });
+const readHmacOption = E.suspend(
+  (): E.Effect<ReceiptHmacOption, Sh.ProofseamCliError> =>
+    Cfg.option(Cfg.String(RECEIPT_HMAC_KEY_ENV)).pipe(
+      E.provideService(
+        CP.ConfigProvider,
+        CP.fromEnv({ preserveEmptyStrings: true })
+      ),
+      E.mapBoth({
+        onFailure: () => cf("config", `Unreadable ${RECEIPT_HMAC_KEY_ENV}`),
+        onSuccess: O.match({
+          onNone: () => ({}),
+          onSome: (hmacKey) => ({ hmacKey }),
+        }),
+      })
+    )
+);
 export const executeCache = (cfg: {
   readonly action: O.Option<string>;
   readonly inputArg: O.Option<string>;
@@ -688,6 +729,7 @@ export const executeCache = (cfg: {
     if (inPos !== undefined || inFlag !== undefined)
       return yield* u(`Unexpected input argument for cache ${action}`);
     const cacheDir = dirFlag ?? DEFAULT_MERKLE_CACHE_DIR;
+    const hmac = yield* readHmacOption;
     if (action === "put") {
       if (cacheKey !== undefined)
         return yield* u("cache put does not accept --cache-key");
@@ -702,7 +744,12 @@ export const executeCache = (cfg: {
       const recRaw = yield* readJsonIn(recFile, false);
       const rec = decodeVerificationReceipt(recRaw);
       if (R.isFailure(rec)) return yield* cf("schema", rec.failure.message);
-      const st = putCachedReceipt({ cacheDir, key, receipt: rec.success });
+      const st = putCachedReceipt({
+        cacheDir,
+        key,
+        receipt: rec.success,
+        ...hmac,
+      });
       if (R.isFailure(st)) return yield* mapErr(st.failure, false);
       const { entry, entryPath } = st.success;
       return yield* done(
@@ -722,7 +769,9 @@ export const executeCache = (cfg: {
     if (keyFile !== undefined) key = yield* readKeyFile(keyFile);
     else if (dagFile !== undefined) key = yield* readKeyDag(dagFile, false);
     const lookup: LookupCachedReceiptInput =
-      key !== null ? { cacheDir, key } : { cacheDir, cacheKey: cacheKey ?? "" };
+      key !== null
+        ? { cacheDir, key, ...hmac }
+        : { cacheDir, cacheKey: cacheKey ?? "", ...hmac };
     const res = verifyCachedReceipt(lookup);
     if (R.isFailure(res)) return yield* mapErr(res.failure, true);
     const v = res.success;

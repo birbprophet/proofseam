@@ -222,16 +222,24 @@ const kernelStage = (
           if (Result.isFailure(attributed))
             return yield* fail(attributed.failure);
           const receipt = attributed.success;
-          return yield* Schema.decodeEffect(C.VerificationReceipt)({
-            ...receipt,
-            provenance: {
-              gitSha,
-              gitDirty,
-              cliFlags,
-              unitDigest: receipt.specHash,
-              toolBinaryDigests: lean === undefined ? {} : { lean },
+          const unitDigest = yield* Schema.decodeEffect(C.Sha256Digest)(
+            receipt.specHash
+          );
+          const derived = C.deriveReceipt({
+            parent: receipt,
+            patch: {
+              provenance: {
+                gitSha,
+                gitDirty,
+                cliFlags,
+                unitDigest,
+                toolBinaryDigests: lean === undefined ? {} : { lean },
+              },
             },
           });
+          if (Result.isFailure(derived))
+            return yield* fail(`${moduleName}: ${derived.failure}`);
+          return derived.success;
         }),
       { concurrency: 4 }
     );

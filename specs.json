@@ -674,6 +674,116 @@
         }
       ]
     },
+    "packages/core/test/contract/receipt-hmac.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/receipt.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "const { hmacSha256: _, ...unsigned } = { ...base.success, ...patch };",
+          "replace": "const unsigned = { ...base.success, ...patch };"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "const { hmacSha256: _, ...unsigned } = { ...base.success, ...patch };",
+          "replace": "const { hmacSha256: _, ...rest } = base.success; const unsigned = { ...rest, ...patch };"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": ": verifyReceiptHmac(parent, secret);",
+          "replace": ": Result.succeed(parent);"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "if (secret !== undefined) return signReceiptHmac(unsigned, secret);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "if (secret !== undefined) return signReceiptHmac(unsigned, secret);",
+          "replace": "if (secret !== undefined) return Result.succeed({ ...base.success, ...patch });"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "S.decodeResult(VerificationReceipt)(unsigned, strict)",
+          "replace": "Result.succeed(unsigned)"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "/^hmac-sha256:[0-9a-f]{64}$/",
+          "replace": "/^hmac-sha256:[0-9a-f]{64}/"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "/^hmac-sha256:[0-9a-f]{64}$/",
+          "replace": "/^hmac-sha256:[0-9a-f]*$/"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "!timingSafeEqual(actual, expected)",
+          "replace": "!timingSafeEqual(actual.subarray(0, 16), expected.subarray(0, 16))"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "normalizeHmacKey(secret) !== undefined;",
+          "replace": "secret.length > 0;"
+        }
+      ]
+    },
+    "packages/cli/test/cache-hmac.mbt.test.ts": {
+      "covers": ["packages/cli/src/cache.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "if (forged !== undefined) return bad(\"hmac-rejected\", forged);",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "if (hmacKey === undefined) return undefined;",
+          "replace": "if (hmacKey === undefined || r.hmacSha256 === undefined) return undefined;"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "if (badTag !== undefined) return sf(\"schema\", badTag);",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "const ex = getCachedReceipt(input);",
+          "replace": "const ex = getCachedReceipt({ cacheDir: input.cacheDir, key: input.key });"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "hmacKey === undefined || C.isUsableHmacKey(hmacKey)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "preserveEmptyStrings: true",
+          "replace": "preserveEmptyStrings: false"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "onSome: (hmacKey) => ({ hmacKey }),",
+          "replace": "onSome: () => ({}),"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "receipt: rec.success,\n        ...hmac,",
+          "replace": "receipt: rec.success,"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "? { cacheDir, key, ...hmac }",
+          "replace": "? { cacheDir, key }"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "cacheKey: cacheKey ?? \"\", ...hmac }",
+          "replace": "cacheKey: cacheKey ?? \"\" }"
+        }
+      ]
+    },
     "packages/core/test/verifier/independent-kernel-mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/independent-kernel.ts",

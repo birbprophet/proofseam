@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
@@ -59,24 +59,24 @@ const vacuityPart = (v: C.TheoremVacuityOutcome) => [
   v.witnessTheorem ?? "",
 ];
 
-const referenceDigest = (r: Receipt): string =>
-  C.sha256Digest(
-    JSON.stringify([
-      "proofseam:verification-receipt/1",
-      r.moduleName,
-      r.specHash,
-      r.backend,
-      r.toolchain,
-      r.tcbLoc,
-      r.deBruijnBudgetLoc,
-      r.theoremCount,
-      Arr.map(r.claims, (c) => [c.name, c.status, c.evidence]),
-      ...present("rung", r.rung),
-      ...present("mode", r.mode),
-      ...present("vacuity", r.vacuity && Arr.map(r.vacuity, vacuityPart)),
-      ...(r.provenance ? [provenanceParts(r.provenance)] : []),
-    ])
-  );
+const referenceDigest = (r: Receipt): string => {
+  const body = JSON.stringify([
+    "proofseam:verification-receipt/1",
+    r.moduleName,
+    r.specHash,
+    r.backend,
+    r.toolchain,
+    r.tcbLoc,
+    r.deBruijnBudgetLoc,
+    r.theoremCount,
+    Arr.map(r.claims, (c) => [c.name, c.status, c.evidence]),
+    ...present("rung", r.rung),
+    ...present("mode", r.mode),
+    ...present("vacuity", r.vacuity && Arr.map(r.vacuity, vacuityPart)),
+    ...(r.provenance ? [provenanceParts(r.provenance)] : []),
+  ]);
+  return `sha256:${createHash("sha256").update(body, "utf8").digest("hex")}`;
+};
 
 const failureOf = <A, E>(r: Result.Result<A, E>): E | undefined =>
   Result.isFailure(r) ? r.failure : undefined;
