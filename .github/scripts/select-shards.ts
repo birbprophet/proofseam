@@ -30,11 +30,6 @@ const FAIL = new Set<string>([
 const FAIL_BASENAME =
   /(^|\/)(package\.json|tsconfig[^/]*\.json|vite\.config\.ts|Cargo\.toml)$/u;
 
-const STATIC = new Set<string>([
-  ".github/workflows/stitch-guard.yml",
-  ".github/workflows/release.yml",
-]);
-
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
 type JsonValue =
@@ -299,8 +294,10 @@ export const selectShards = (input: {
     if (
       typeof f !== "string" ||
       isUnsafePath(f) ||
+      BAD_GLOB.test(f) ||
       FAIL.has(f) ||
       FAIL_BASENAME.test(f) ||
+      under(f, ".github/workflows") ||
       under(f, ".semguard") ||
       under(f, "packages/core/src/contract")
     )
@@ -312,7 +309,6 @@ export const selectShards = (input: {
       lower.endsWith(".spec.json")
     )
       add("formal");
-    if (STATIC.has(f)) continue;
     if (
       f === "packages/core/scripts/lean-check.ts" ||
       f === "packages/core/test/realize/sdf-equiv.test.ts"

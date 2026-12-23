@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
@@ -17,6 +18,15 @@ import {
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..");
 const EMPTY_TRIGGERS = new Set<string>();
+
+const withTempRoot = <A>(fn: (root: string) => A): A => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "select-shards-mbt-"));
+  try {
+    return fn(root);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+};
 
 const FAIL_CLOSED_PATHS = [
   "package.json",
@@ -42,12 +52,16 @@ const FAIL_CLOSED_PATHS = [
   "toolchain.manifest.json",
   ".node-version",
   ".github/workflows/ready.yml",
+  ".github/workflows/stitch-guard.yml",
+  ".github/workflows/release.yml",
+  ".github/workflows/aeneas-main.yml",
+  ".github/workflows/deploy-web.yml",
+  ".github/workflows/nested/custom.yml",
   ".github/scripts/select-shards.ts",
   "packages/core/src/index.ts",
   "packages/core/src/mem.ts",
   ".semguard/rules/layer-isolation.dl",
   "packages/core/src/contract/receipt.ts",
-  ".github/workflows/deploy-web.yml",
   "packages/core/src/bun-runtime.ts",
   "scripts/unknown.ts",
   "anything/custom.spock",
@@ -65,6 +79,29 @@ const UNSAFE_PATHS: ReadonlyArray<unknown> = [
   null,
   42,
 ];
+
+const BAD_GLOB_PATHS = [
+  "docs/guide*.md",
+  "docs/guide?.md",
+  "apps/web/[id].ts",
+  "apps/web/id].ts",
+  "docs/{a,b}.md",
+  "docs/a}.md",
+  "docs/!draft.md",
+  "docs/#notes.md",
+] as const;
+
+const RAW_INVALID_SPECS_JSON = [
+  '{"critical":["docs/a.md"],"critical":["docs/b.md"]}',
+  '{"critical":["docs/a.md"],"crit\\u0069cal":["docs/b.md"]}',
+  '{"mbt":{"formal/a.ts":{"covers":["docs/a.md"]},"formal/a.ts":{"covers":["docs/b.md"]}}}',
+  '{"mbt":{"formal/a.ts":{"covers":["docs/a.md"],"covers":["docs/b.md"]}}}',
+  '{"specs":{"formal/a.spock":{"synced":{"docs/a.md":"1","docs/a.md":"2"}}}}',
+  '{"__proto__":{},"critical":["docs/a.md"]}',
+  '{"critical":["docs/a.md"]} {}',
+  '{"critical":["docs/guide*.md"]}',
+  '{"critical":["../escape"]}',
+] as const;
 
 const EXACT_ROUTES = [
   ["rust/proofseam-core/src/lib.rs", ["lean", "rust", "packages", "core-mbt"]],
@@ -88,8 +125,6 @@ const EXACT_ROUTES = [
   ["examples/demo.ts", []],
   ["examples/quickstart/run.ts", ["core-mbt"]],
   ["README.md", []],
-  [".github/workflows/stitch-guard.yml", []],
-  [".github/workflows/release.yml", []],
   ["packages/core/scripts/lean-check.ts", ["lean"]],
   ["packages/core/test/realize/sdf-equiv.test.ts", ["lean"]],
   ["packages/cli/test/package-smoke.test.ts", ["packages"]],
@@ -111,7 +146,7 @@ const unionShards = (
 };
 
 it.effect(
-  "routes every config, manifest, Rust, Lean, web, and unsafe path fail-closed",
+  "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed",
   () =>
     Effect.gen(function* () {
       const failVerdict = yield* exhaustive({
@@ -131,6 +166,24 @@ it.effect(
       });
       assert.strictEqual(failVerdict._tag, "Passed");
 
+      const workflowFiles = Arr.map(
+        fs.readdirSync(path.join(REPO_ROOT, ".github/workflows")),
+        (name) => `.github/workflows/${name}`
+      );
+      assert.isTrue(workflowFiles.length > 0);
+      for (const wfPath of workflowFiles) {
+        assert.deepStrictEqual(
+          selectShards({ files: [wfPath], triggers: EMPTY_TRIGGERS }),
+          [...ALL_SHARDS],
+          wfPath
+        );
+        assert.deepStrictEqual(
+          selectShards({ files: [wfPath], triggers: new Set([wfPath]) }),
+          [...ALL_SHARDS],
+          wfPath
+        );
+      }
+
       const unsafeVerdict = yield* exhaustive({
         axes: {
           bad: UNSAFE_PATHS,
@@ -146,6 +199,52 @@ it.effect(
           }),
       });
       assert.strictEqual(unsafeVerdict._tag, "Passed");
+
+      const globVerdict = yield* exhaustive({
+        axes: {
+          globPath: BAD_GLOB_PATHS,
+          trigger: [false, true] as const,
+        },
+        prop: ({ globPath, trigger }) =>
+          Effect.sync(() => {
+            const tr = trigger ? new Set([globPath]) : EMPTY_TRIGGERS;
+            assert.deepStrictEqual(
+              selectShards({ files: [globPath], triggers: tr }),
+              [...ALL_SHARDS],
+              globPath
+            );
+            assert.deepStrictEqual(
+              selectShards({
+                files: ["docs/overview.md", globPath],
+                triggers: tr,
+              }),
+              [...ALL_SHARDS],
+              globPath
+            );
+            assert.throws(
+              () => parseSpecsTriggers({ critical: [globPath] }),
+              undefined,
+              undefined,
+              globPath
+            );
+            assert.throws(
+              () => parseSpecsTriggers({ mbt: { [globPath]: { covers: [] } } }),
+              undefined,
+              undefined,
+              globPath
+            );
+            assert.throws(
+              () =>
+                parseSpecsTriggers({
+                  mbt: { "formal/a.ts": { covers: [globPath] } },
+                }),
+              undefined,
+              undefined,
+              globPath
+            );
+          }),
+      });
+      assert.strictEqual(globVerdict._tag, "Passed");
 
       const routeVerdict = yield* exhaustive({
         axes: {
@@ -180,6 +279,41 @@ it.effect(
         const res = selectShards({ files: [trig], triggers });
         assert.include(res, "formal", trig);
       }
+
+      const rawJsonVerdict = yield* exhaustive({
+        axes: {
+          rawJson: RAW_INVALID_SPECS_JSON,
+        },
+        prop: ({ rawJson }) =>
+          Effect.sync(() => {
+            withTempRoot((root) => {
+              const specFile = path.join(root, "specs.json");
+              fs.writeFileSync(specFile, rawJson, "utf8");
+              assert.throws(
+                () => loadSpecsTriggers(specFile),
+                undefined,
+                undefined,
+                rawJson
+              );
+            });
+          }),
+      });
+      assert.strictEqual(rawJsonVerdict._tag, "Passed");
+
+      withTempRoot((root) => {
+        const validSpec = path.join(root, "specs.json");
+        fs.writeFileSync(
+          validSpec,
+          '{"critical":["docs/a.md"],"mbt":{"formal/x.ts":{"covers":["docs/b.md"]}}}',
+          "utf8"
+        );
+        assert.deepStrictEqual([...loadSpecsTriggers(validSpec)].sort(), [
+          "docs/a.md",
+          "docs/b.md",
+          "formal/x.ts",
+        ]);
+      });
+
       assert.throws(() => parseSpecsTriggers([]));
       assert.throws(() => parseSpecsTriggers({ unknown: [] }));
       assert.throws(() => parseSpecsTriggers({ critical: ["a/*.ts"] }));
@@ -187,7 +321,7 @@ it.effect(
       assert.throws(() =>
         parseSpecsTriggers({ mbt: { "a.ts": { covers: "bad" } } })
       );
-      const wf = readFileSync(
+      const wf = fs.readFileSync(
         path.join(REPO_ROOT, ".github/workflows/ready.yml"),
         "utf8"
       );
