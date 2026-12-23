@@ -2200,10 +2200,11 @@ private theorem parseFlags_append (bs : List Bool) (rest : List (List Char)) :
 
 private theorem parseExportRec_append (r : ExportRecord) (rest : List (List Char)) :
     parseExportRec ((exportRecTokens r).map String.toList ++ rest) = some (r, rest) := by
+  have hb {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
   cases r with
-  | nameStr _ _ e => cases e <;> simp [exportRecTokens, parseExportRec, parseNatChars_toDigits, parseFlagChars]
-  | exprConst _ _ _ => simp [exportRecTokens, parseExportRec, parseNatChars_toDigits, parseNatList, parseNatListBody_append]
-  | _ => simp [exportRecTokens, parseExportRec, parseNatChars_toDigits]
+  | nameStr _ _ e => cases e <;> exact hb (parseNat_toString _) (hb (parseNat_toString _) rfl)
+  | exprConst _ _ us => exact hb (parseNat_toString _) (hb (parseNat_toString _) (hb (parseNatList_append us rest) rfl))
+  | _ => (repeat refine hb (parseNat_toString _) ?_); rfl
 
 private theorem parseExportRecs_append (rs : List ExportRecord) (rest : List (List Char)) :
     parseExportRecs rs.length ((rs.flatMap exportRecTokens).map String.toList ++ rest) = some (rs, rest) := by
@@ -2213,7 +2214,8 @@ private theorem parseExportRecs_append (rs : List ExportRecord) (rest : List (Li
 
 private theorem parseArenaOp_append (op : ArenaOp) (rest : List (List Char)) :
     parseArenaOp ((arenaOpTokens op).map String.toList ++ rest) = some (op, rest) := by
-  cases op <;> simp [arenaOpTokens, parseArenaOp, parseNatChars_toDigits]
+  have hb {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
+  cases op <;> (repeat refine hb (parseNat_toString _) ?_) <;> rfl
 
 private theorem parseArenaOps_append (ops : List ArenaOp) (rest : List (List Char)) :
     parseArenaOps ops.length ((ops.flatMap arenaOpTokens).map String.toList ++ rest) = some (ops, rest) := by
@@ -2233,24 +2235,26 @@ theorem decodeRow_encodeCase_dag (maxIds : Nat) (recs : List ExportRecord) :
   have hrecs_clean : (recs.flatMap exportRecTokens).all isCleanToken = true := by simp [List.all_flatMap, isCleanToken_exportRec]
   have hc0 : isCleanToken "0" = true := by decide
   have hrecs := parseExportRecs_append recs []; rw [List.append_nil] at hrecs
+  have hbind {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
   unfold encodeCase decodeRow decodeRowChars; dsimp only
   cases hrun : runExport (ExportState.init maxIds) recs with
   | none =>
     rw [show caseVerdict (.dag maxIds recs) = false by simp [caseVerdict, hrun]]
     rw [decodeRawRowChars_jsonRow "dag" false _ (by decide) (by simp [isCleanToken_repr, hc0, hrecs_clean])]
-    have hp0 : parseNatChars ['0'] = some 0 := rfl
-    simp [parseNatChars_toDigits, hp0, hrecs]
+    refine hbind rfl (hbind (parseNat_toString maxIds) (hbind (parseNat_toString 0) (hbind (parseNat_toString 0) (hbind (parseNat_toString 0) (hbind (parseNat_toString recs.length) ?_))))); dsimp only; rw [hrecs]
   | some st =>
     rw [show caseVerdict (.dag maxIds recs) = true by simp [caseVerdict, hrun]]
     rw [decodeRawRowChars_jsonRow "dag" true _ (by decide) (by simp [isCleanToken_repr, hrecs_clean])]
-    simp [parseNatChars_toDigits, hrecs]
+    refine hbind rfl (hbind (parseNat_toString maxIds) (hbind (parseNat_toString _) (hbind (parseNat_toString _) (hbind (parseNat_toString _) (hbind (parseNat_toString recs.length) ?_))))); dsimp only; rw [hrecs]
 
 theorem decodeRow_encodeCase_natLimb (raw : List Nat) :
     decodeRow (encodeCase (.natLimb raw)) = some (.natLimb (caseVerdict (.natLimb raw)) raw (trimLimbs raw)) := by
   unfold encodeCase decodeRow decodeRowChars
   rw [decodeRawRowChars_jsonRow "nat_limb" _ _ (by decide) (by simp [isCleanToken_natList])]
   have ht := parseNatList_append (trimLimbs raw) []; rw [List.append_nil] at ht
-  simp [List.map_append, parseNatList_append, ht]
+  have hbind {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
+  have hr := parseNatList_append raw ((natListTokens (trimLimbs raw)).map String.toList); rw [← List.map_append] at hr
+  refine hbind rfl (hbind hr ?_); dsimp only; rw [ht]
 
 theorem decodeRow_encodeCase_natCmp (a b : List Nat) :
     decodeRow (encodeCase (.natCmp a b)) =
@@ -2260,21 +2264,26 @@ theorem decodeRow_encodeCase_natCmp (a b : List Nat) :
     cases cmpLimbs (trimLimbs a) (trimLimbs b) <;> decide
   rw [decodeRawRowChars_jsonRow "nat_cmp" _ _ (by decide) (by simp [ho, isCleanToken_natList])]
   have hb := parseNatList_append b []; rw [List.append_nil] at hb
-  simp [List.cons_append, List.map_append, parseOrderingChars_orderingToken, parseNatList_append, hb]
+  have hbind {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
+  have ha := parseNatList_append a ((natListTokens b).map String.toList); rw [← List.map_append] at ha
+  refine hbind rfl (hbind (parseOrderingChars_orderingToken _) (hbind ha ?_)); dsimp only; rw [hb]
 
 theorem decodeRow_encodeCase_natAdd (a b : List Nat) :
     decodeRow (encodeCase (.natAdd a b)) = some (.natAdd (caseVerdict (.natAdd a b)) a b (addLimbs limbBase a b)) := by
   unfold encodeCase decodeRow decodeRowChars
   rw [decodeRawRowChars_jsonRow "nat_add" _ _ (by decide) (by simp [isCleanToken_natList])]
   have hs := parseNatList_append (addLimbs limbBase a b) []; rw [List.append_nil] at hs
-  simp [List.append_assoc, List.map_append, parseNatList_append, hs]
+  have hbind {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
+  have ha := parseNatList_append a ((natListTokens b ++ natListTokens (addLimbs limbBase a b)).map String.toList); rw [← List.map_append, ← List.append_assoc] at ha
+  have hb := parseNatList_append b ((natListTokens (addLimbs limbBase a b)).map String.toList); rw [← List.map_append] at hb
+  refine hbind rfl (hbind ha (hbind hb ?_)); dsimp only; rw [hs]
 
 theorem decodeRow_encodeCase_natDec (digits : List Nat) :
     decodeRow (encodeCase (.natDec digits)) = some (.natDec (caseVerdict (.natDec digits)) digits) := by
   unfold encodeCase decodeRow decodeRowChars
   rw [decodeRawRowChars_jsonRow "nat_dec" _ _ (by decide) (isCleanToken_natList digits)]
   have hd := parseNatList_append digits []; rw [List.append_nil] at hd
-  simp [hd]
+  show (match parseNatList ((natListTokens digits).map String.toList) with | some (ds, []) => some (DecodedRow.natDec _ ds) | _ => none) = _; rw [hd]
 
 theorem decodeRow_encodeCase_arena (ec sc : Nat) (ops : List ArenaOp) :
     decodeRow (encodeCase (.arena ec sc ops)) =
@@ -2287,13 +2296,10 @@ theorem decodeRow_encodeCase_arena (ec sc : Nat) (ops : List ArenaOp) :
   have hops_clean : (ops.flatMap arenaOpTokens).all isCleanToken = true := by simp [List.all_flatMap, isCleanToken_arenaOp]
   unfold encodeCase decodeRow decodeRowChars; dsimp only
   rw [decodeRawRowChars_jsonRow "arena" _ _ (by decide) (by simp [isCleanToken_repr, hf_clean, hops_clean])]
-  have hflags : parseFlags ops.length
-      ((evalArenaTrace (DualArena.empty ec sc) ops).2.map (String.toList ∘ fun b => if b then "1" else "0") ++
-        (ops.flatMap arenaOpTokens).map String.toList) =
-      some ((evalArenaTrace (DualArena.empty ec sc) ops).2, (ops.flatMap arenaOpTokens).map String.toList) := by
-    rw [← evalArenaTrace_outcomes_length (DualArena.empty ec sc) ops]; exact parseFlags_append _ _
+  have hflags := parseFlags_append (evalArenaTrace (DualArena.empty ec sc) ops).2 ((ops.flatMap arenaOpTokens).map String.toList); rw [evalArenaTrace_outcomes_length, ← List.map_map, ← List.map_append] at hflags
   have hops := parseArenaOps_append ops []; rw [List.append_nil] at hops
-  simp [List.cons_append, List.map_append, parseNatChars_toDigits, hflags, hops]
+  have hbind {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
+  refine hbind rfl (hbind (parseNat_toString ec) (hbind (parseNat_toString sc) (hbind (parseNat_toString _) (hbind (parseNat_toString _) (hbind (parseNat_toString ops.length) (hbind hflags ?_)))))); dsimp only; rw [hops]
 
 theorem encodeCase_sound (c : VectorCase) :
     ∃ d : DecodedRow, decodeRow (encodeCase c) = some d ∧ d.verdict = caseVerdict c ∧ d.MatchesCase c ∧ d.Sound := by
