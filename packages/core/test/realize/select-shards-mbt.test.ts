@@ -70,8 +70,8 @@ const SPLIT_SUITES = {
     breaks: 17,
   },
   "packages/core/test/verifier/olean-extension-mbt.test.ts": {
-    suites: 3,
-    breaks: 22,
+    suites: 4,
+    breaks: 29,
   },
   "packages/core/test/verifier/olean-reuse.mbt.test.ts": {
     suites: 2,
