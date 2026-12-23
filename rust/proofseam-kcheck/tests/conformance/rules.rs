@@ -1340,9 +1340,8 @@ fn cheap_orders_answer_within_a_tight_budget() -> Result<()> {
         let stuck = k.define("stuck", holder, stuck, None)?;
         let alias = k.define("alias", holder, stuck, regular(1))?;
         for _ in 0..per_seed {
-            let (a, b) = match (generator.below(2), traps.as_slice()) {
-                (0, &[first, second]) | (_, &[second, first]) => (first, second),
-                _ => return Err("two traps".into()),
+            let ((0, &[a, b]) | (_, &[b, a])) = (generator.below(2), traps.as_slice()) else {
+                return Err("two traps".into());
             };
             let honest = generator.below(2) == 0;
             let kind = generator.below(4);
