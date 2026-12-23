@@ -762,7 +762,7 @@ if (!antiGaming.ok) {
       })
     : undefined;
   const realize = opts.realize
-    ? Boundaries.runRealizeCheck(rootDir)
+    ? await Boundaries.runRealizeCheck(rootDir)
     : undefined;
   const bench =
     opts.mode === "bench"

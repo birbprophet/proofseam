@@ -131,6 +131,11 @@
         },
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "input.pureModules.ok &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
           "find": "input.modules.length > 0 &&",
           "replace": "true &&"
         },
@@ -1182,6 +1187,117 @@
           "file": "packages/core/src/verifier/sandbox.ts",
           "find": "    \"--remount-ro\",\n    \"/\",\n",
           "replace": ""
+        }
+      ]
+    },
+    "packages/core/test/realize/rust-realize-kcheck.test.ts": {
+      "covers": [
+        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+        "packages/core/scripts/kcheck-optimize-gate/realize.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "  ok: bad.length === 0,",
+          "replace": "  ok: bad.length !== 0,"
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-realize-mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "ok: checks.length > 0 && Arr.every(checks, (c) => c.ok),",
+          "replace": "ok: checks.length > 0,"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "ok: bad.length === 0,\n  detail: bad.length === 0 ? \"clean\"",
+          "replace": "ok: true,\n  detail: bad.length === 0 ? \"clean\""
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "!scan.present ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "ok: scopeError === undefined,",
+          "replace": "ok: true,"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "emptyCheck(\"undisclosed-functions\", without(functions, claimed)),",
+          "replace": "emptyCheck(\"undisclosed-functions\", []),"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "emptyCheck(\"missing-functions\", without(claimed, functions)),",
+          "replace": "emptyCheck(\"missing-functions\", []),"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "Arr.map(scan.impure, (token) => `${module}: ${token}`)",
+          "replace": "Arr.map([], (token) => `${module}: ${token}`)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "without(scan.refs, MODULES),",
+          "replace": "without([], MODULES),"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "if (hasErrors || translated.crate_name !== CRATE) return undefined;",
+          "replace": "if (translated.crate_name !== CRATE) return undefined;"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "if (decl === null || decl.item_meta.has_errors || !isBody(decl.body))",
+          "replace": "if (decl === null || decl.item_meta.has_errors)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "if (isShared(name)) return seen.get(name.Deduplicated) ?? \"?\";",
+          "replace": "if (isShared(name)) return \"?\";"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "ok: code === 0,",
+          "replace": "ok: true,"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "without(contract.translated, lean.definitions)",
+          "replace": "without([], lean.definitions)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "without(lean.axioms, contract.externalAxioms)",
+          "replace": "without([], contract.externalAxioms)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "...(documented.length === total ? [] : [\"unattributed axiom\"]),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (!structure.ok)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (tools.status !== \"unverified\" || extraction === undefined)",
+          "replace": "if (extraction === undefined)"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (!extraction.ok)",
+          "replace": "if (false)"
         }
       ]
     },
