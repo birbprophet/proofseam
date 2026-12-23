@@ -232,7 +232,7 @@ const skipTrivia = (raw: string, from: number): number => {
 const safeOptionEnd = (raw: string, from: number): number | undefined => {
   const nameAt = skipTrivia(raw, from);
   const name = matchAt(OPTION_NAME_RE, raw, nameAt);
-  if (name === undefined || nameAt === from) return undefined;
+  if (name === undefined) return undefined;
   const nameEnd = nameAt + name.length;
   const valueAt = skipTrivia(raw, nameEnd);
   const value = matchAt(OPTION_VALUE_RE, raw, valueAt);

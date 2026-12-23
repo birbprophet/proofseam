@@ -30,6 +30,7 @@ const REFUSED = {
 >;
 const DEPS = [
   "specification",
+  "hygienic",
   "inlined",
   "misnamed",
   "notation",
@@ -76,7 +77,7 @@ it.live(
                   pin === undefined
                     ? first
                     : yield* attempt(C.Sha256Digest.make(pin));
-                if (dep !== "specification") {
+                if (dep !== "specification" && dep !== "hygienic") {
                   const [code, message] = REFUSED[dep];
                   refused({ result, code, message, label: dep });
                   return;
@@ -85,8 +86,12 @@ it.live(
                 assert.deepStrictEqual(
                   Arr.map(receipt.claims, (c) => [c.name, c.status]),
                   [
-                    ["Dep.add_zero", "proven"],
-                    ["Dep.safe_iff", "proven"],
+                    ...(dep === "hygienic"
+                      ? []
+                      : [
+                          ["Dep.add_zero", "proven"],
+                          ["Dep.safe_iff", "proven"],
+                        ]),
                     ["Main.ok", "proven"],
                   ]
                 );

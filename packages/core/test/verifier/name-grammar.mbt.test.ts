@@ -44,10 +44,19 @@ interface Sample {
   readonly tail: ReadonlyArray<string>;
   readonly fault: Fault;
   readonly scoped: boolean;
+  readonly escaped: boolean;
 }
-const render = ({ head, body, scope, tail, fault, scoped }: Sample) => {
+const render = ({
+  head,
+  body,
+  scope,
+  tail,
+  fault,
+  scoped,
+  escaped,
+}: Sample) => {
   const dots = (xs: ReadonlyArray<string>) => Arr.join(xs, ".");
-  const mark = ["_@", ...scope];
+  const mark = [escaped ? "«_@»" : "_@", ...scope];
   const plain = scoped
     ? [head, ...body, ...mark, "_hyg", "3", ...tail]
     : [head, ...body, ...tail];
@@ -95,6 +104,7 @@ it.effect(
             tail: parts(2),
             fault: t.pick(FAULTS) ?? "none",
             scoped: t.int(0, 1) === 1,
+            escaped: t.int(0, 1) === 1,
           };
         },
         prop: (sample) =>

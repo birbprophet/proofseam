@@ -19,6 +19,8 @@ const TIMEOUT = 120_000;
 const PICK = "noncomputable def pick : Nat := Classical.choice ⟨0⟩\n";
 const FACT = "theorem Main.ok : 1 = 1 := rfl\n";
 const SPECS = `${PICK}def Safe (n : Nat) : Prop := pick = n
+def Alias := Nat → Prop
+noncomputable def Aliased : Alias := fun n => n = pick
 def Carrier : Type := { n : Nat // n = pick }
 noncomputable section
 def climb : Nat → Nat | 0 => pick | n + 1 => climb n + 1
@@ -41,6 +43,7 @@ const HOSTILE = {
   abbreviation: `${PICK}abbrev ghost (n : Nat) (_h : n = pick) : Nat := n\n`,
   recursive: `${PICK}def ghost (h : 1 = pick) : Nat → Nat | 0 => 1 | n + 1 => ghost h n + 1\n`,
   indirect: `${PICK}def Safe (n : Nat) : Prop := pick = n\ndef ghost (n : Nat) (_h : Safe n) : Nat := n\n`,
+  undetermined: `${PICK}def Alias := Nat → Prop\ndef ghost : Alias := fun n => n = pick\n`,
   moduleSystem: `module\npublic ${PICK}def ghost (n : Nat) (_h : n = pick) : Nat := n\n`,
 } as const;
 const HOSTILE_KEYS = [
@@ -49,6 +52,7 @@ const HOSTILE_KEYS = [
   "abbreviation",
   "recursive",
   "indirect",
+  "undetermined",
   "moduleSystem",
 ] as const satisfies ReadonlyArray<keyof typeof HOSTILE>;
 
@@ -79,6 +83,7 @@ it.live(
             (d) => d.name
           );
           assert.includeMembers(spec, [
+            "Aliased",
             "Carrier",
             "Safe",
             "climb",

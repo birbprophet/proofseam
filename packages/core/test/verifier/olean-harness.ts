@@ -26,18 +26,24 @@ const LEAN = path.join(
   "lean"
 );
 
-const forger = (name: string, type: string, value: string) => `import Lean
+const forger = (names: string, type: string, value: string) => `import Lean
 open Lean
 def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
   let env ← importModules #[{ module := \`Init }] {} (loadExts := false)
-  let decl := Declaration.thmDecl
-    { name := ${name}, levelParams := [], type := mkConst \`\`${type}, value := mkConst \`\`${value} }
-  match (env.setMainModule \`Dep).addDeclCore 0 1000 decl none (doCheck := false) with
-  | .ok env => writeModule env args.head!
-  | .error _ => throw <| IO.userError "forge failed"
+  let decls := ([${names}] : List Name).map fun name => Declaration.thmDecl
+    { name, levelParams := [], type := mkConst \`\`${type}, value := mkConst \`\`${value} }
+  let mut out := env.setMainModule \`Dep
+  for decl in decls do
+    match out.addDeclCore 0 1000 decl none (doCheck := false) with
+    | .ok next => out := next
+    | .error _ => throw <| IO.userError "forge failed"
+  writeModule out args.head!
 `;
+const SCOPED =
+  '.num (.str (.str (.num (.str (.str `Dep.helper "_@") "Dep") 7) "_hygCtx") "_hyg") 3';
 const FORGERS = {
+  hygienic: forger(`${SCOPED}, .str (${SCOPED}) "eq_1"`, "True", "True.intro"),
   forged: forger("`Dep.forged", "False", "True.intro"),
   misnamed: forger(
     '.num (.str (.str `Dep "a,Main.ok") "_hyg") 1',
@@ -84,6 +90,7 @@ const DEPS = {
     Dep: "@[simp] def Dep.twice (n : Nat) : Nat := n + n\ntheorem Dep.fine : Dep.twice 1 = 2 := rfl\n",
   },
   misnamed: {},
+  hygienic: {},
   initializer: {
     Dep: 'initialize throw (IO.userError "initializer executed")\n',
   },
@@ -126,7 +133,7 @@ const lean = (cwd: string, args: ReadonlyArray<string>) =>
 const compile = (root: string, dep: Dep) => {
   const dir = path.join(root, "deps", dep);
   fs.mkdirSync(dir, { recursive: true });
-  if (dep === "forged" || dep === "misnamed") {
+  if (dep === "forged" || dep === "misnamed" || dep === "hygienic") {
     write(path.join(root, `${dep}.lean`), FORGERS[dep]);
     return lean(root, ["--run", `${dep}.lean`, path.join(dir, "Dep.olean")]);
   }
