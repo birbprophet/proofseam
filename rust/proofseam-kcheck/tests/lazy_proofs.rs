@@ -463,7 +463,7 @@ fn rollback_never_changes_an_export_payload() -> Result<()> {
                     open = Some((mark, exprs.export_len()));
                 }
                 1 | 2 => {
-                    let Some((mark, exports)) = open.take() else {
+                    let Some((mark, exports)) = open else {
                         continue;
                     };
                     assert_eq!(exprs.export_len(), exports, "round={round}");
@@ -472,7 +472,11 @@ fn rollback_never_changes_an_export_payload() -> Result<()> {
                     } else {
                         mark
                     };
-                    if exprs.close_scope(used).is_some() {
+                    let current = used == mark;
+                    let accepted = exprs.close_scope(used).is_some();
+                    assert_eq!(accepted, current, "round={round}");
+                    if accepted {
+                        open = None;
                         closed = closed.saturating_add(1);
                     } else {
                         stale = stale.saturating_add(1);
@@ -511,5 +515,48 @@ fn rollback_never_changes_an_export_payload() -> Result<()> {
     }
     let seen = [scoped, dangling, stale, closed, kept];
     assert!(seen.iter().all(|&count| count > 100), "{seen:?}");
+    Ok(())
+}
+
+#[test]
+fn foreign_marks_are_refused_without_touching_the_arena() -> Result<()> {
+    let mut rng = Rng(97);
+    for round in 0..ROUNDS {
+        let seed = u64::try_from(rng.below(1_000))?;
+        let (mut victim, mut other) = (ExprArena::new(), ExprArena::new());
+        let literal = victim.intern_nat(Nat::from_u64(seed)).ok_or("literal")?;
+        let node = ExportNode::Lit(literal);
+        let export = victim.push_export(node).ok_or("literal export")?;
+        other
+            .push_export(ExportNode::BVar(0))
+            .ok_or("bvar export")?;
+        assert_eq!((victim.len(), other.len()), (0, 0));
+        assert_eq!(victim.export_len(), other.export_len());
+        let mut twin = victim.clone();
+        let own = victim.open_scope();
+        let extra = u64::try_from(rng.below(4))?;
+        for step in 0..extra {
+            let value = seed.saturating_add(2_000).saturating_add(step);
+            victim
+                .nat_lit(Nat::from_u64(value))
+                .ok_or("session literal")?;
+        }
+        let before = format!("{victim:?}");
+        for foreign in [other.open_scope(), twin.open_scope()] {
+            assert_eq!(victim.close_scope(foreign), None, "round={round}");
+            assert_eq!(format!("{victim:?}"), before, "round={round}");
+        }
+        victim.close_scope(own).ok_or("own mark")?;
+        assert_eq!(victim.close_scope(own), None, "round={round}");
+        let fresh = victim.intern_nat(Nat::from_u64(seed.saturating_add(1)));
+        assert_ne!(fresh.ok_or("fresh literal")?, literal, "round={round}");
+        let expected = Payload::Nat(Nat::from_u64(seed));
+        assert_eq!(payload(&victim, node).as_ref(), Some(&expected));
+        assert_eq!(
+            decoded(&mut victim, export),
+            Some(expected),
+            "round={round}"
+        );
+    }
     Ok(())
 }

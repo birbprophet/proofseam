@@ -2,6 +2,7 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::level::{LevelId, NameId};
 use crate::nat::Nat;
@@ -131,8 +132,11 @@ impl ExprMeta {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+static NEXT_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExprMark {
+    epoch: u64,
     nodes: usize,
     level_lists: usize,
     nat_lits: usize,
@@ -149,6 +153,7 @@ pub struct ExprArena {
     intern: InternTable,
     scoped: InternTable,
     scope: Option<usize>,
+    opened: Option<ExprMark>,
     export: export::ExportStore,
     level_lists: Vec<Vec<LevelId>>,
     level_list_intern: InternTable,
@@ -185,6 +190,7 @@ impl ExprArena {
             intern: InternTable::new(),
             scoped: InternTable::new(),
             scope: None,
+            opened: None,
             export: export::ExportStore::default(),
             level_lists: Vec::new(),
             level_list_intern: InternTable::new(),
@@ -234,23 +240,35 @@ impl ExprArena {
         self.str_lits.get(idx).map(String::as_str)
     }
 
-    pub const fn open_scope(&mut self) -> ExprMark {
-        self.scope = Some(self.nodes.len());
-        ExprMark {
+    pub fn open_scope(&mut self) -> ExprMark {
+        let mark = ExprMark {
+            epoch: NEXT_EPOCH.fetch_add(1, Ordering::Relaxed),
             nodes: self.nodes.len(),
             level_lists: self.level_lists.len(),
             nat_lits: self.nat_lits.len(),
             str_lits: self.str_lits.len(),
             payload: self.payload,
             exports: self.export_len(),
-        }
+        };
+        self.scope = Some(mark.nodes);
+        self.opened = Some(mark);
+        mark
+    }
+
+    const fn extends(&self, mark: &ExprMark) -> bool {
+        self.nodes.len() >= mark.nodes
+            && self.level_lists.len() >= mark.level_lists
+            && self.nat_lits.len() >= mark.nat_lits
+            && self.str_lits.len() >= mark.str_lits
+            && self.payload >= mark.payload
+            && self.export_len() == mark.exports
     }
 
     pub fn close_scope(&mut self, mark: ExprMark) -> Option<()> {
-        if self.scope.take() != Some(mark.nodes) {
+        if self.opened != Some(mark) || !self.extends(&mark) {
             return None;
         }
-        if mark.exports != self.export_len() {
+        if self.scope.take() != Some(mark.nodes) {
             return None;
         }
         self.scoped.clear(self.nodes.len().checked_sub(mark.nodes)?);
