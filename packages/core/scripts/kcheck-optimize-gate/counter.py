@@ -39,4 +39,4 @@ for name, handle in zip(("stdout", "stderr"), files):
     handle.seek(0)
     report[name] = handle.read().decode("utf-8", "replace")
 report["cpuMs"] = (usage.ru_utime + usage.ru_stime) * 1e3
-print(json.dumps({**report, "peakRssKiB": usage.ru_maxrss, "instructions": count, "reason": reason}))
+print(json.dumps({**report, "peakRssKiB": usage.ru_maxrss // (1024 if sys.platform == "darwin" else 1), "instructions": count, "reason": reason}))
