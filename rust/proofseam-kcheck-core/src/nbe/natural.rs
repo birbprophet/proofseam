@@ -143,6 +143,18 @@ impl Core {
     fn scale_nat(&mut self, native: Native, a: &Nat, b: &Nat) -> Res<Option<Nat>> {
         self.spend_op(NatOp::ShiftRight, a, b)?;
         let count = b.to_u64().and_then(|count| usize::try_from(count).ok());
+        if native == Native::Pow
+            && let Some(count) = count
+            && let Some(power) = a.bit_len().checked_sub(1)
+            && *a == Nat::ONE.shl(power)
+        {
+            let shift = power.checked_mul(count).filter(|&bits| bits < MAX_NAT_BITS);
+            let Some(shift) = shift else {
+                return Ok(None);
+            };
+            self.spend(u64::try_from(shift.wrapping_shr(6)).unwrap_or(u64::MAX))?;
+            return Ok(Some(Nat::ONE.shl(shift)));
+        }
         let growth = match native {
             Native::ShiftRight => {
                 return Ok(Some(count.map_or(Nat::ZERO, |count| a.shr(count))));
