@@ -57,122 +57,6 @@ const BENIGN = [
   "#[cfg(test)]\nmod extra { use crate::check::KernelError; fn probe() { unsafe {} } }",
 ] as const;
 
-it.effect(
-  "rejects every structural escape from the pure module contract",
-  () =>
-    Effect.gen(function* () {
-      const clean = M.checkPureModules({ sources: SOURCES });
-      assert.deepStrictEqual(failing(clean), []);
-      assert.isTrue(clean.ok);
-      let completed = 0;
-      const verdict = yield* checkTape({
-        seed: 0x6a_7e31,
-        runs: 20,
-        gen: (t) => ({
-          module: t.pick(MODULES) ?? "level",
-          pure: t.pick(M.PURE_MODULES) ?? "level",
-          impure: t.pick(IMPURE) ?? IMPURE[0],
-          escape: t.pick(ESCAPES) ?? ESCAPES[0],
-          benign: t.pick(BENIGN) ?? BENIGN[0],
-          claimed: t.pick(CLAIMED) ?? "level::hash_level",
-          method:
-            t.pick(["strict", "zero", "default", "is_empty"] as const) ??
-            "strict",
-          added: `probe_${String(t.int(1, 9999))}`,
-          attribute:
-            t.pick(["#![no_std]", "#![forbid(unsafe_code)]"] as const) ??
-            "#![no_std]",
-        }),
-        prop: (d) =>
-          Effect.sync(() => {
-            const failsWith = (
-              sources: ReadonlyMap<string, string>,
-              check: string,
-              contract = CONTRACT
-            ) => {
-              const report = M.checkPureModules({ sources, contract });
-              assert.isFalse(report.ok, check);
-              assert.include(failing(report), check);
-            };
-            const append = (text: string) => (source: string) =>
-              `${source}\n${text}\n`;
-            assert.isTrue(
-              M.checkPureModules({ sources: edit(d.module, append(d.benign)) })
-                .ok,
-              d.benign
-            );
-            failsWith(edit(d.module, append(d.impure)), "pure-tokens");
-            failsWith(edit(d.module, append(d.escape)), "dependency-closure");
-            failsWith(
-              new Map(Arr.filter([...SOURCES], ([name]) => name !== d.module)),
-              "modules-present"
-            );
-            failsWith(
-              edit(d.module, append("fn broken( {")),
-              "modules-present"
-            );
-            failsWith(
-              edit("lib", Str.replace(`mod ${d.module};`, "")),
-              "modules-present"
-            );
-            failsWith(edit("lib", Str.replace(d.attribute, "")), "crate-scope");
-            failsWith(
-              edit(d.pure, append(`const fn ${d.added}() {}`)),
-              "undisclosed-functions"
-            );
-            failsWith(
-              edit(
-                d.pure,
-                append(`struct Twin;\nimpl Twin { const fn ${d.method}() {} }`)
-              ),
-              "undisclosed-functions"
-            );
-            failsWith(
-              edit(
-                d.pure,
-                append(
-                  `impl Twin { fn ${d.added}() {} }\nimpl Twin { fn ${d.added}() {} }`
-                )
-              ),
-              "colliding-functions"
-            );
-            const drop = (names: ReadonlyArray<string>) =>
-              Arr.filter(names, (name) => name !== d.claimed);
-            failsWith(SOURCES, "undisclosed-functions", {
-              ...CONTRACT,
-              translated: drop(CONTRACT.translated),
-              extractedOnly: drop(CONTRACT.extractedOnly),
-            });
-            failsWith(SOURCES, "missing-functions", {
-              ...CONTRACT,
-              extractedOnly: [
-                ...CONTRACT.extractedOnly,
-                `${d.pure}::Twin::${d.added}`,
-              ],
-            });
-            failsWith(SOURCES, "translated-per-module", {
-              ...CONTRACT,
-              translated: Arr.filter(
-                CONTRACT.translated,
-                (name) => !Str.startsWith(`${d.pure}::`)(name)
-              ),
-            });
-            failsWith(SOURCES, "ambiguous-functions", {
-              ...CONTRACT,
-              extractedOnly: [
-                ...CONTRACT.extractedOnly,
-                ...CONTRACT.translated,
-              ],
-            });
-            completed += 1;
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.strictEqual(completed, 20);
-    }),
-  60_000
-);
-
 type SourceFn = (typeof FUNCTIONS)[number];
 const partOf = (part: string) => {
   if (part === "{type}")
@@ -975,111 +859,6 @@ const failsWith = (change: Partial<M.RealizeEvidence>, check: string) => {
   assert.include(failing(report), check);
 };
 
-it.effect(
-  "binds every LLBC body to one declared source function",
-  () =>
-    Effect.gen(function* () {
-      assert.deepStrictEqual(
-        M.readLlbcInventory({
-          llbc: llbcOf({ seeds: SEEDS }),
-          sources: SOURCES,
-        }),
-        { extracted: [...CLAIMED].sort(Str.Order), unexpected: [] }
-      );
-      assert.isTrue(
-        M.evaluateRealizeEvidence({
-          evidence: {
-            ...GOOD,
-            llbc: llbcOf({
-              seeds: Arr.map(SEEDS, (seed) => ({
-                ...seed,
-                body: flatOf(["Return"], localsOf(seed.fn.arity)),
-              })),
-            }),
-          },
-        }).ok
-      );
-      let completed = 0;
-      const verdict = yield* checkTape({
-        seed: 0x6a_7e33,
-        runs: 12,
-        gen: (t) => ({
-          at: t.int(0, SEEDS.length - 1),
-          step: t.int(1, SEEDS.length - 1),
-          body: t.int(0, BAD_BODIES.length - 1),
-          added: `probe_${String(t.int(1, 9999))}`,
-        }),
-        prop: (d) =>
-          Effect.sync(() => {
-            const target = SEEDS[d.at];
-            const other = SEEDS[(d.at + d.step) % SEEDS.length];
-            assert.isDefined(target);
-            assert.isDefined(other);
-            const withTarget = (change: Partial<DeclSeed>) =>
-              llbcOf({
-                seeds: Arr.map(SEEDS, (seed) =>
-                  seed === target ? { ...seed, ...change } : seed
-                ),
-              });
-            const broken: ReadonlyArray<Partial<DeclSeed>> = [
-              { body: BAD_BODIES[d.body] },
-              { body: goodBody(target.fn.arity + 1) },
-              { inputs: target.fn.arity + 1 },
-              {
-                inputs: target.fn.arity + 1,
-                body: goodBody(target.fn.arity + 1),
-              },
-              { broken: true },
-              { foreign: true },
-              { text: `${target.fn.text} ` },
-              { line: 1 },
-              { fn: other.fn },
-              { path: Str.replace(/\w+$/u, d.added)(target.path) },
-            ];
-            for (const change of broken) {
-              const llbc = withTarget(change);
-              failsWith({ llbc }, "unextracted-functions");
-              failsWith({ llbc }, "unexpected-extractions");
-            }
-            for (const change of [
-              { body: { Structured: null } },
-              { body: goodBody(target.fn.arity + 1) },
-              { fn: other.fn },
-            ])
-              assert.isFalse(
-                Arr.contains(
-                  M.readLlbcInventory({
-                    llbc: withTarget(change),
-                    sources: SOURCES,
-                  })?.extracted ?? [],
-                  target.fn.key
-                )
-              );
-            failsWith(
-              {
-                llbc: llbcOf({
-                  seeds: Arr.filter(SEEDS, (seed) => seed !== target),
-                }),
-              },
-              "unextracted-functions"
-            );
-            failsWith(
-              { llbc: llbcOf({ seeds: [...SEEDS, target] }) },
-              "unexpected-extractions"
-            );
-            failsWith(
-              { llbc: llbcOf({ seeds: [...SEEDS, { ...target, id: d.at }] }) },
-              "llbc-complete"
-            );
-            completed += 1;
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.strictEqual(completed, 12);
-    }),
-  60_000
-);
-
 const readOne = (
   body: unknown,
   options: {
@@ -1120,43 +899,6 @@ const statusOf = (body: unknown, parts: Partial<CrateParts> = {}) =>
   )?.get(5);
 const isValid = (body: unknown): boolean => typeof statusOf(body) === "object";
 
-it.effect(
-  "refuses every malformed or unresolved LLBC body",
-  () =>
-    Effect.gen(function* () {
-      for (const body of [...RICH_BODIES, GOOD_BODY, FLAT_BODY]) {
-        accepts(body);
-        assert.isTrue(isValid(body));
-      }
-      for (const body of BAD_BODIES) refuses(body, JSON.stringify(body));
-      assert.isAbove(MALFORMED.length, 5000);
-      const singleKeyed = Arr.filter(
-        MALFORMED,
-        ({ path }) => path.at(-1) === "Scalar" || path.at(-1) === "Local"
-      );
-      assert.isAbove(singleKeyed.length, 20);
-      const sweeps = {
-        malformed: MALFORMED,
-        aliased: ALIASED,
-        misfiled: MISFILED,
-      } as const;
-      const verdict = yield* exhaustive({
-        axes: { sweep: ["malformed", "aliased", "misfiled"] },
-        prop: ({ sweep }) =>
-          Effect.sync(() => {
-            assert.isNotEmpty(sweeps[sweep]);
-            for (const { body, next, path } of sweeps[sweep])
-              assert.isFalse(
-                isValid(body),
-                `${sweep} ${Arr.join(path, ".")} = ${JSON.stringify(next)}`
-              );
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }),
-  60_000
-);
-
 const redefined = (id: number, payload: unknown): ReadonlyArray<Definition> =>
   Arr.map(PRELUDE, (each) => (each.id === id ? { ...each, payload } : each));
 const UNTYPED = [
@@ -1170,56 +912,6 @@ const UNTYPED = [
   { parent: null, elem: { Ident: ["level", 0] } },
   "True",
 ] as const;
-
-it.effect(
-  "keeps shared identifiers inside their own category",
-  () =>
-    Effect.gen(function* () {
-      for (const { body, path } of REFERENCES)
-        assert.isTrue(isValid(replaceAt(body, path, ref(COMMON))));
-      accepts(
-        replaceAt(GOOD_BODY, TYPE_AT, ref(ONLY.type)),
-        redefined(ONLY.type, { Slice: [ref(COMMON), null] })
-      );
-      for (const payload of UNTYPED) {
-        const prelude = redefined(ONLY.type, payload);
-        assert.isUndefined(
-          readOne(GOOD_BODY, { prelude }).inventory,
-          JSON.stringify(payload)
-        );
-      }
-      const verdict = yield* exhaustive({
-        axes: {
-          category: ["span", "type", "constant", "trait", "header"],
-          form: ["twice", "again"],
-        },
-        prop: ({ category, form }) =>
-          Effect.sync(() => {
-            const id = form === "twice" ? COMMON : ONLY[category];
-            const { inventory } = readOne(GOOD_BODY, {
-              prelude: [
-                ...PRELUDE,
-                { category, id, payload: PAYLOADS[category] },
-              ],
-            });
-            assert.isUndefined(inventory, `${category} ${form}`);
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      const names: ReadonlyArray<(name: unknown) => unknown> = [
-        () => [partOf("level")],
-        () => null,
-        () => ref(ONLY.type),
-        () => ({ Value: [500, PAYLOADS.type] }),
-        (name) => ({ ...(isObject(name) ? name : {}), junk: true }),
-        (name) => replaceAt(name, ["Value", "1", "elem"], { Ident: ["x"] }),
-        (name) => replaceAt(name, ["Value", "1", "parent"], ref(999)),
-      ];
-      for (const nameOf of names)
-        assert.isUndefined(readOne(GOOD_BODY, { nameOf }).inventory);
-    }),
-  60_000
-);
 
 const LAYOUT = {
   size: {
@@ -1574,110 +1266,6 @@ const ARITIES = {
   "nat::<Nat as Ord>::cmp": 2,
 };
 
-it.effect(
-  "registers shared identifiers only from checked crate positions",
-  () =>
-    Effect.gen(function* () {
-      assert.isTrue(isHealthy(RICH_CRATE));
-      assert.isAbove(CORRUPT_CRATES.length, 15_000);
-      assert.strictEqual(statusOf(HIDDEN_BODY), "malformed");
-      for (const target_information of [
-        [{ key: "target", value: SMUGGLED }],
-        [{ key: "target", value: { nested: [ref(ONLY.type)] } }],
-      ])
-        assert.isUndefined(
-          L.readBodies(
-            crateOf({ names: [], functions: [], items: { target_information } })
-          )
-        );
-      const legitimate = [
-        ...PRELUDE,
-        { category: "type", id: HIDDEN, payload: PAYLOADS.type },
-      ] as const;
-      assert.deepStrictEqual(statusOf(HIDDEN_BODY, { prelude: legitimate }), {
-        arity: 0,
-      });
-      const late = {
-        ...typeDeclOf("Normal", { Alias: SMUGGLED }, "None"),
-        generics: NO_PARAMS,
-      };
-      const early = L.readBodies(
-        crateOf({
-          names: [],
-          functions: [functionOf(5, HIDDEN_BODY)],
-          items: { type_decls: [late] },
-        })
-      );
-      assert.deepStrictEqual(early?.get(5), { arity: 0 });
-      const forward = L.readBodies(
-        crateOf({
-          names: [],
-          functions: [
-            functionOf(5, HIDDEN_BODY),
-            {
-              ...functionOf(6, "Opaque"),
-              src: { InherentImpl: { self_ty: SMUGGLED } },
-            },
-          ],
-        })
-      );
-      assert.strictEqual(forward?.get(5), "malformed");
-      const smuggled = Arr.flatMap(nodesOf(HOST_CRATE), hosts);
-      assert.isAbove(smuggled.length, 500);
-      const verdict = yield* exhaustive({
-        axes: { sweep: ["smuggled", "corrupt"] },
-        prop: ({ sweep }) =>
-          Effect.sync(() => {
-            if (sweep === "smuggled")
-              for (const crate of smuggled)
-                assert.notStrictEqual(
-                  typeof L.readBodies(crate)?.get(5),
-                  "object",
-                  JSON.stringify(crate)
-                );
-            else
-              for (const { body, next, path } of CORRUPT_CRATES)
-                assert.isFalse(
-                  isHealthy(body),
-                  `${Arr.join(path, ".")} = ${JSON.stringify(next)}`
-                );
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      const [fn] = FUNCTIONS;
-      assert.isDefined(fn);
-      const refusedElsewhere = M.readLlbcInventory({
-        llbc: JSON.stringify(
-          crateOf({
-            names: [],
-            functions: [
-              {
-                ...functionOf(5, { Structured: null }),
-                item_meta: metaOf(
-                  null,
-                  { ...RANGE, file_id: 999 },
-                  { is_local: true, has_errors: false }
-                ),
-              },
-            ],
-          })
-        ),
-        sources: SOURCES,
-      });
-      assert.strictEqual(refusedElsewhere?.unexpected.length, 1);
-      for (const [key, arity] of Rec.toEntries(ARITIES))
-        assert.deepStrictEqual(
-          Arr.map(
-            Arr.filter(FUNCTIONS, (each) => each.key === key),
-            (each) => each.arity
-          ),
-          [arity],
-          key
-        );
-    }),
-  60_000
-);
-
 const SCOPE_FAULTS = {
   "premature end": { before: `end ${CRATE}`, closing: "" },
   "other namespace": {
@@ -1756,6 +1344,99 @@ const NESTED_NAMESPACES = [
   "namespace a.b\nend b\nend a",
   "namespace a\nnamespace b\nend a.b",
 ] as const;
+
+it.effect(
+  "verifies only when tools, structure, and extraction all hold",
+  () =>
+    Effect.gen(function* () {
+      const report = (ok: boolean): M.RealizeReport => ({
+        ok,
+        checks: [{ name: "probe", ok, detail: "probe" }],
+      });
+      const verdict = yield* exhaustive({
+        axes: {
+          tooled: [true, false],
+          structured: [true, false],
+          extracted: ["absent", "bad", "good"],
+        },
+        prop: ({ extracted, structured, tooled }) =>
+          Effect.sync(() => {
+            const result = B.settleRealizeResult({
+              tools: B.evaluateRealizeStatus({
+                charonPath: tooled ? "/opt/bin/charon" : undefined,
+                aeneasPath: tooled ? "/opt/bin/aeneas" : undefined,
+                leanPaths: tooled ? ["/opt/lean"] : [],
+              }),
+              structure: report(structured),
+              extraction:
+                extracted === "absent"
+                  ? undefined
+                  : report(extracted === "good"),
+            });
+            const expected = tooled && structured && extracted === "good";
+            assert.strictEqual(result.ok, expected);
+            assert.strictEqual(result.status === "verified", expected);
+            if (!structured || (tooled && extracted === "bad"))
+              assert.strictEqual(result.status, "rejected");
+            else if (!tooled) assert.strictEqual(result.status, "unavailable");
+            else if (extracted === "absent")
+              assert.strictEqual(result.status, "unverified");
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  60_000
+);
+
+it.effect(
+  "keeps shared identifiers inside their own category",
+  () =>
+    Effect.gen(function* () {
+      for (const { body, path } of REFERENCES)
+        assert.isTrue(isValid(replaceAt(body, path, ref(COMMON))));
+      accepts(
+        replaceAt(GOOD_BODY, TYPE_AT, ref(ONLY.type)),
+        redefined(ONLY.type, { Slice: [ref(COMMON), null] })
+      );
+      for (const payload of UNTYPED) {
+        const prelude = redefined(ONLY.type, payload);
+        assert.isUndefined(
+          readOne(GOOD_BODY, { prelude }).inventory,
+          JSON.stringify(payload)
+        );
+      }
+      const verdict = yield* exhaustive({
+        axes: {
+          category: ["span", "type", "constant", "trait", "header"],
+          form: ["twice", "again"],
+        },
+        prop: ({ category, form }) =>
+          Effect.sync(() => {
+            const id = form === "twice" ? COMMON : ONLY[category];
+            const { inventory } = readOne(GOOD_BODY, {
+              prelude: [
+                ...PRELUDE,
+                { category, id, payload: PAYLOADS[category] },
+              ],
+            });
+            assert.isUndefined(inventory, `${category} ${form}`);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      const names: ReadonlyArray<(name: unknown) => unknown> = [
+        () => [partOf("level")],
+        () => null,
+        () => ref(ONLY.type),
+        () => ({ Value: [500, PAYLOADS.type] }),
+        (name) => ({ ...(isObject(name) ? name : {}), junk: true }),
+        (name) => replaceAt(name, ["Value", "1", "elem"], { Ident: ["x"] }),
+        (name) => replaceAt(name, ["Value", "1", "parent"], ref(999)),
+      ];
+      for (const nameOf of names)
+        assert.isUndefined(readOne(GOOD_BODY, { nameOf }).inventory);
+    }),
+  60_000
+);
 
 it.effect(
   "tracks Lean scopes through every open and close",
@@ -1987,41 +1668,360 @@ it.effect(
 );
 
 it.effect(
-  "verifies only when tools, structure, and extraction all hold",
+  "binds every LLBC body to one declared source function",
   () =>
     Effect.gen(function* () {
-      const report = (ok: boolean): M.RealizeReport => ({
-        ok,
-        checks: [{ name: "probe", ok, detail: "probe" }],
-      });
-      const verdict = yield* exhaustive({
-        axes: {
-          tooled: [true, false],
-          structured: [true, false],
-          extracted: ["absent", "bad", "good"],
-        },
-        prop: ({ extracted, structured, tooled }) =>
+      assert.deepStrictEqual(
+        M.readLlbcInventory({
+          llbc: llbcOf({ seeds: SEEDS }),
+          sources: SOURCES,
+        }),
+        { extracted: [...CLAIMED].sort(Str.Order), unexpected: [] }
+      );
+      assert.isTrue(
+        M.evaluateRealizeEvidence({
+          evidence: {
+            ...GOOD,
+            llbc: llbcOf({
+              seeds: Arr.map(SEEDS, (seed) => ({
+                ...seed,
+                body: flatOf(["Return"], localsOf(seed.fn.arity)),
+              })),
+            }),
+          },
+        }).ok
+      );
+      let completed = 0;
+      const verdict = yield* checkTape({
+        seed: 0x6a_7e33,
+        runs: 12,
+        gen: (t) => ({
+          at: t.int(0, SEEDS.length - 1),
+          step: t.int(1, SEEDS.length - 1),
+          body: t.int(0, BAD_BODIES.length - 1),
+          added: `probe_${String(t.int(1, 9999))}`,
+        }),
+        prop: (d) =>
           Effect.sync(() => {
-            const result = B.settleRealizeResult({
-              tools: B.evaluateRealizeStatus({
-                charonPath: tooled ? "/opt/bin/charon" : undefined,
-                aeneasPath: tooled ? "/opt/bin/aeneas" : undefined,
-                leanPaths: tooled ? ["/opt/lean"] : [],
-              }),
-              structure: report(structured),
-              extraction:
-                extracted === "absent"
-                  ? undefined
-                  : report(extracted === "good"),
+            const target = SEEDS[d.at];
+            const other = SEEDS[(d.at + d.step) % SEEDS.length];
+            assert.isDefined(target);
+            assert.isDefined(other);
+            const withTarget = (change: Partial<DeclSeed>) =>
+              llbcOf({
+                seeds: Arr.map(SEEDS, (seed) =>
+                  seed === target ? { ...seed, ...change } : seed
+                ),
+              });
+            const broken: ReadonlyArray<Partial<DeclSeed>> = [
+              { body: BAD_BODIES[d.body] },
+              { body: goodBody(target.fn.arity + 1) },
+              { inputs: target.fn.arity + 1 },
+              {
+                inputs: target.fn.arity + 1,
+                body: goodBody(target.fn.arity + 1),
+              },
+              { broken: true },
+              { foreign: true },
+              { text: `${target.fn.text} ` },
+              { line: 1 },
+              { fn: other.fn },
+              { path: Str.replace(/\w+$/u, d.added)(target.path) },
+            ];
+            for (const change of broken) {
+              const llbc = withTarget(change);
+              failsWith({ llbc }, "unextracted-functions");
+              failsWith({ llbc }, "unexpected-extractions");
+            }
+            for (const change of [
+              { body: { Structured: null } },
+              { body: goodBody(target.fn.arity + 1) },
+              { fn: other.fn },
+            ])
+              assert.isFalse(
+                Arr.contains(
+                  M.readLlbcInventory({
+                    llbc: withTarget(change),
+                    sources: SOURCES,
+                  })?.extracted ?? [],
+                  target.fn.key
+                )
+              );
+            failsWith(
+              {
+                llbc: llbcOf({
+                  seeds: Arr.filter(SEEDS, (seed) => seed !== target),
+                }),
+              },
+              "unextracted-functions"
+            );
+            failsWith(
+              { llbc: llbcOf({ seeds: [...SEEDS, target] }) },
+              "unexpected-extractions"
+            );
+            failsWith(
+              { llbc: llbcOf({ seeds: [...SEEDS, { ...target, id: d.at }] }) },
+              "llbc-complete"
+            );
+            completed += 1;
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(completed, 12);
+    }),
+  60_000
+);
+
+it.effect(
+  "rejects every structural escape from the pure module contract",
+  () =>
+    Effect.gen(function* () {
+      const clean = M.checkPureModules({ sources: SOURCES });
+      assert.deepStrictEqual(failing(clean), []);
+      assert.isTrue(clean.ok);
+      let completed = 0;
+      const verdict = yield* checkTape({
+        seed: 0x6a_7e31,
+        runs: 20,
+        gen: (t) => ({
+          module: t.pick(MODULES) ?? "level",
+          pure: t.pick(M.PURE_MODULES) ?? "level",
+          impure: t.pick(IMPURE) ?? IMPURE[0],
+          escape: t.pick(ESCAPES) ?? ESCAPES[0],
+          benign: t.pick(BENIGN) ?? BENIGN[0],
+          claimed: t.pick(CLAIMED) ?? "level::hash_level",
+          method:
+            t.pick(["strict", "zero", "default", "is_empty"] as const) ??
+            "strict",
+          added: `probe_${String(t.int(1, 9999))}`,
+          attribute:
+            t.pick(["#![no_std]", "#![forbid(unsafe_code)]"] as const) ??
+            "#![no_std]",
+        }),
+        prop: (d) =>
+          Effect.sync(() => {
+            const failsWith = (
+              sources: ReadonlyMap<string, string>,
+              check: string,
+              contract = CONTRACT
+            ) => {
+              const report = M.checkPureModules({ sources, contract });
+              assert.isFalse(report.ok, check);
+              assert.include(failing(report), check);
+            };
+            const append = (text: string) => (source: string) =>
+              `${source}\n${text}\n`;
+            assert.isTrue(
+              M.checkPureModules({ sources: edit(d.module, append(d.benign)) })
+                .ok,
+              d.benign
+            );
+            failsWith(edit(d.module, append(d.impure)), "pure-tokens");
+            failsWith(edit(d.module, append(d.escape)), "dependency-closure");
+            failsWith(
+              new Map(Arr.filter([...SOURCES], ([name]) => name !== d.module)),
+              "modules-present"
+            );
+            failsWith(
+              edit(d.module, append("fn broken( {")),
+              "modules-present"
+            );
+            failsWith(
+              edit("lib", Str.replace(`mod ${d.module};`, "")),
+              "modules-present"
+            );
+            failsWith(edit("lib", Str.replace(d.attribute, "")), "crate-scope");
+            failsWith(
+              edit(d.pure, append(`const fn ${d.added}() {}`)),
+              "undisclosed-functions"
+            );
+            failsWith(
+              edit(
+                d.pure,
+                append(`struct Twin;\nimpl Twin { const fn ${d.method}() {} }`)
+              ),
+              "undisclosed-functions"
+            );
+            failsWith(
+              edit(
+                d.pure,
+                append(
+                  `impl Twin { fn ${d.added}() {} }\nimpl Twin { fn ${d.added}() {} }`
+                )
+              ),
+              "colliding-functions"
+            );
+            const drop = (names: ReadonlyArray<string>) =>
+              Arr.filter(names, (name) => name !== d.claimed);
+            failsWith(SOURCES, "undisclosed-functions", {
+              ...CONTRACT,
+              translated: drop(CONTRACT.translated),
+              extractedOnly: drop(CONTRACT.extractedOnly),
             });
-            const expected = tooled && structured && extracted === "good";
-            assert.strictEqual(result.ok, expected);
-            assert.strictEqual(result.status === "verified", expected);
-            if (!structured || (tooled && extracted === "bad"))
-              assert.strictEqual(result.status, "rejected");
-            else if (!tooled) assert.strictEqual(result.status, "unavailable");
-            else if (extracted === "absent")
-              assert.strictEqual(result.status, "unverified");
+            failsWith(SOURCES, "missing-functions", {
+              ...CONTRACT,
+              extractedOnly: [
+                ...CONTRACT.extractedOnly,
+                `${d.pure}::Twin::${d.added}`,
+              ],
+            });
+            failsWith(SOURCES, "translated-per-module", {
+              ...CONTRACT,
+              translated: Arr.filter(
+                CONTRACT.translated,
+                (name) => !Str.startsWith(`${d.pure}::`)(name)
+              ),
+            });
+            failsWith(SOURCES, "ambiguous-functions", {
+              ...CONTRACT,
+              extractedOnly: [
+                ...CONTRACT.extractedOnly,
+                ...CONTRACT.translated,
+              ],
+            });
+            completed += 1;
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(completed, 20);
+    }),
+  60_000
+);
+
+it.effect(
+  "registers shared identifiers only from checked crate positions",
+  () =>
+    Effect.gen(function* () {
+      assert.isTrue(isHealthy(RICH_CRATE));
+      assert.isAbove(CORRUPT_CRATES.length, 15_000);
+      assert.strictEqual(statusOf(HIDDEN_BODY), "malformed");
+      for (const target_information of [
+        [{ key: "target", value: SMUGGLED }],
+        [{ key: "target", value: { nested: [ref(ONLY.type)] } }],
+      ])
+        assert.isUndefined(
+          L.readBodies(
+            crateOf({ names: [], functions: [], items: { target_information } })
+          )
+        );
+      const legitimate = [
+        ...PRELUDE,
+        { category: "type", id: HIDDEN, payload: PAYLOADS.type },
+      ] as const;
+      assert.deepStrictEqual(statusOf(HIDDEN_BODY, { prelude: legitimate }), {
+        arity: 0,
+      });
+      const late = {
+        ...typeDeclOf("Normal", { Alias: SMUGGLED }, "None"),
+        generics: NO_PARAMS,
+      };
+      const early = L.readBodies(
+        crateOf({
+          names: [],
+          functions: [functionOf(5, HIDDEN_BODY)],
+          items: { type_decls: [late] },
+        })
+      );
+      assert.deepStrictEqual(early?.get(5), { arity: 0 });
+      const forward = L.readBodies(
+        crateOf({
+          names: [],
+          functions: [
+            functionOf(5, HIDDEN_BODY),
+            {
+              ...functionOf(6, "Opaque"),
+              src: { InherentImpl: { self_ty: SMUGGLED } },
+            },
+          ],
+        })
+      );
+      assert.strictEqual(forward?.get(5), "malformed");
+      const smuggled = Arr.flatMap(nodesOf(HOST_CRATE), hosts);
+      assert.isAbove(smuggled.length, 500);
+      const verdict = yield* exhaustive({
+        axes: { sweep: ["smuggled", "corrupt"] },
+        prop: ({ sweep }) =>
+          Effect.sync(() => {
+            if (sweep === "smuggled")
+              for (const crate of smuggled)
+                assert.notStrictEqual(
+                  typeof L.readBodies(crate)?.get(5),
+                  "object",
+                  JSON.stringify(crate)
+                );
+            else
+              for (const { body, next, path } of CORRUPT_CRATES)
+                assert.isFalse(
+                  isHealthy(body),
+                  `${Arr.join(path, ".")} = ${JSON.stringify(next)}`
+                );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      const [fn] = FUNCTIONS;
+      assert.isDefined(fn);
+      const refusedElsewhere = M.readLlbcInventory({
+        llbc: JSON.stringify(
+          crateOf({
+            names: [],
+            functions: [
+              {
+                ...functionOf(5, { Structured: null }),
+                item_meta: metaOf(
+                  null,
+                  { ...RANGE, file_id: 999 },
+                  { is_local: true, has_errors: false }
+                ),
+              },
+            ],
+          })
+        ),
+        sources: SOURCES,
+      });
+      assert.strictEqual(refusedElsewhere?.unexpected.length, 1);
+      for (const [key, arity] of Rec.toEntries(ARITIES))
+        assert.deepStrictEqual(
+          Arr.map(
+            Arr.filter(FUNCTIONS, (each) => each.key === key),
+            (each) => each.arity
+          ),
+          [arity],
+          key
+        );
+    }),
+  60_000
+);
+
+it.effect(
+  "refuses every malformed or unresolved LLBC body",
+  () =>
+    Effect.gen(function* () {
+      for (const body of [...RICH_BODIES, GOOD_BODY, FLAT_BODY]) {
+        accepts(body);
+        assert.isTrue(isValid(body));
+      }
+      for (const body of BAD_BODIES) refuses(body, JSON.stringify(body));
+      assert.isAbove(MALFORMED.length, 5000);
+      const singleKeyed = Arr.filter(
+        MALFORMED,
+        ({ path }) => path.at(-1) === "Scalar" || path.at(-1) === "Local"
+      );
+      assert.isAbove(singleKeyed.length, 20);
+      const sweeps = {
+        malformed: MALFORMED,
+        aliased: ALIASED,
+        misfiled: MISFILED,
+      } as const;
+      const verdict = yield* exhaustive({
+        axes: { sweep: ["malformed", "aliased", "misfiled"] },
+        prop: ({ sweep }) =>
+          Effect.sync(() => {
+            assert.isNotEmpty(sweeps[sweep]);
+            for (const { body, next, path } of sweeps[sweep])
+              assert.isFalse(
+                isValid(body),
+                `${sweep} ${Arr.join(path, ".")} = ${JSON.stringify(next)}`
+              );
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

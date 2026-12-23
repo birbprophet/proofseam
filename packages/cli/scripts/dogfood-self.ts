@@ -22,7 +22,7 @@ import * as Str from "effect/String";
 
 import { loadConfig } from "../src/cli-check.ts";
 import { runCli } from "../src/index.ts";
-import { attributeReceipt, axiomsOf } from "./dogfood-receipt.ts";
+import { attributeReceipt, axiomsOf, selectShard } from "./dogfood-receipt.ts";
 
 const ROOT = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
 const PROFILE_ROOTS = [
@@ -206,8 +206,13 @@ const kernelStage = (
       drift.length === 0,
       `Lean modules not matching the kernel classification: ${Arr.join(drift, ", ")}`
     );
+    const selected = selectShard({
+      items: Arr.sortWith(KERNEL_CLEAN, closureBytes, Order.flip(Order.Number)),
+      args: process.argv.slice(2),
+    });
+    if (Result.isFailure(selected)) return yield* fail(selected.failure);
     const verified = yield* Effect.forEach(
-      Arr.sortWith(KERNEL_CLEAN, closureBytes, Order.flip(Order.Number)),
+      selected.success,
       (moduleName) =>
         Effect.gen(function* () {
           const cliFlags = ["verify", moduleName, "--json"];
@@ -284,7 +289,7 @@ const program = Effect.gen(function* () {
   const markdown = Arr.join(
     [
       "### Proofseam Self-Check",
-      `Commit: \`${gitSha.value.slice(0, 12)}\`${gitDirty ? " (dirty)" : ""} | Mode: \`${seam.mode}\` | Lean: \`${lean === undefined ? "unpinned" : Str.slice(0, 19)(lean)}\` | Kernel: ${String(receipts.length)}/${String(receipts.length + KERNEL_GAPS.size)} modules, ${String(theorems)} theorems, axioms within ${Arr.join(C.STANDARD_KERNEL_AXIOMS, ", ")}`,
+      `Commit: \`${gitSha.value.slice(0, 12)}\`${gitDirty ? " (dirty)" : ""} | Mode: \`${seam.mode}\` | Lean: \`${lean === undefined ? "unpinned" : Str.slice(0, 19)(lean)}\` | Kernel: ${String(receipts.length)}/${String(KERNEL_CLEAN.length + KERNEL_GAPS.size)} modules, ${String(theorems)} theorems, axioms within ${Arr.join(C.STANDARD_KERNEL_AXIOMS, ", ")}`,
       `Seam scan: ${seam.output} Baselined: ${baselined.length === 0 ? "none" : Arr.join(baselined, ", ")}`,
       `Kernel gaps (unverified): ${
         KERNEL_GAPS.size === 0

@@ -15,6 +15,8 @@ import * as Str from "effect/String";
 
 import {
   ALL_SHARDS,
+  CORE_SHARD_SPECS,
+  DOGFOOD_SHARD_SPECS,
   FORMAL_SHARD_COUNT,
   FORMAL_SHARD_SPECS,
   buildSelectOutput,
@@ -27,11 +29,24 @@ import {
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..");
 const EMPTY_TRIGGERS = new Set<string>();
-const EXPECTED_FORMAL_SHARDS = ["1/5", "2/5", "3/5", "4/5", "5/5"] as const;
+const EXPECTED_FORMAL_SHARDS = [
+  "1/8",
+  "2/8",
+  "3/8",
+  "4/8",
+  "5/8",
+  "6/8",
+  "7/8",
+  "8/8",
+] as const;
 const TEST_TIMEOUT_MS = 60_000;
 const SPLIT_SUITES = {
+  "packages/core/test/verifier/assay-universality-mbt.test.ts": {
+    suites: 3,
+    breaks: 12,
+  },
   "packages/core/test/verifier/kcheck-realize-mbt.test.ts": {
-    suites: 4,
+    suites: 7,
     breaks: 88,
   },
   "packages/core/test/verifier/kcheck-rules-mutants.test.ts": {
@@ -47,6 +62,49 @@ const SPLIT_SUITES = {
     breaks: 11,
   },
 };
+const VERIFIER_TESTS = "packages/core/test/verifier";
+const PARTITIONED_SUITES = [
+  {
+    breaks: 24,
+    harness: [`${VERIFIER_TESTS}/assay-harness.ts`],
+    suites: [
+      `${VERIFIER_TESTS}/assay-emitter-integration-mbt.test.ts`,
+      `${VERIFIER_TESTS}/assay-metadata-mbt.test.ts`,
+      `${VERIFIER_TESTS}/assay-output-mbt.test.ts`,
+      `${VERIFIER_TESTS}/assay-refusal-mbt.test.ts`,
+      `${VERIFIER_TESTS}/assay-universality-2-mbt.test.ts`,
+      `${VERIFIER_TESTS}/assay-universality-3-mbt.test.ts`,
+      `${VERIFIER_TESTS}/assay-universality-mbt.test.ts`,
+    ],
+  },
+  {
+    breaks: 5,
+    harness: [
+      `${VERIFIER_TESTS}/olean-harness.ts`,
+      `${VERIFIER_TESTS}/olean-reuse-harness.ts`,
+    ],
+    suites: [
+      `${VERIFIER_TESTS}/olean-reuse-refusal.mbt.test.ts`,
+      `${VERIFIER_TESTS}/olean-reuse.mbt.test.ts`,
+    ],
+  },
+  {
+    breaks: 2,
+    harness: [`${VERIFIER_TESTS}/olean-harness.ts`],
+    suites: [
+      `${VERIFIER_TESTS}/olean-pins.mbt.test.ts`,
+      `${VERIFIER_TESTS}/olean-roots.mbt.test.ts`,
+    ],
+  },
+  {
+    breaks: 4,
+    harness: [],
+    suites: [
+      "packages/cli/test/check-assay-integration-mbt.test.ts",
+      "packages/cli/test/verify-assay-integration-mbt.test.ts",
+    ],
+  },
+] as const;
 const UNROUTED_PATHS: ReadonlyArray<string> = [
   "packages/core/src/bun-runtime.ts",
   "scripts/unknown.ts",
@@ -239,32 +297,25 @@ const assertHostedChecks = (
 ): void => {
   const lean = Arr.contains(ids, "lean");
   const coreMbt = Arr.contains(ids, "core-mbt");
+  const idle = { formal: false, lean: false, core_mbt: false, dogfood: false };
+  const whole = lean ? [{ ...idle, id: "core" as const, lean }] : [];
+  const expected: ReturnType<typeof buildSelectOutput>["matrix"] = coreMbt
+    ? [
+        {
+          ...idle,
+          id: "core-1",
+          lean,
+          core_mbt: true,
+          core_shard: "1/2",
+        },
+        { ...idle, id: "core-2", core_mbt: true, core_shard: "2/2" },
+        { ...idle, id: "dogfood-1", dogfood: true, dogfood_shard: "1/2" },
+        { ...idle, id: "dogfood-2", dogfood: true, dogfood_shard: "2/2" },
+      ]
+    : whole;
   assert.deepStrictEqual(
     Arr.filter(out.matrix, (entry) => !entry.formal),
-    [
-      ...(lean || coreMbt
-        ? [
-            {
-              id: "core" as const,
-              formal: false,
-              lean,
-              core_mbt: coreMbt,
-              dogfood: false,
-            },
-          ]
-        : []),
-      ...(coreMbt
-        ? [
-            {
-              id: "dogfood" as const,
-              formal: false,
-              lean: false,
-              core_mbt: false,
-              dogfood: true,
-            },
-          ]
-        : []),
-    ],
+    [...expected],
     label
   );
   for (const entry of out.matrix)
@@ -296,13 +347,13 @@ const assertFullFormalShards = (
   label: string
 ): void => {
   const entries = Arr.filter(out.matrix, (entry) => entry.formal);
-  assert.strictEqual(FORMAL_SHARD_COUNT, 5, label);
+  assert.strictEqual(FORMAL_SHARD_COUNT, 8, label);
   assert.deepStrictEqual(
     [...FORMAL_SHARD_SPECS],
     [...EXPECTED_FORMAL_SHARDS],
     label
   );
-  assert.strictEqual(entries.length, 5, label);
+  assert.strictEqual(entries.length, 8, label);
   assert.deepStrictEqual(
     Arr.map(entries, (entry) => entry.formal_shard),
     [...FORMAL_SHARD_SPECS],
@@ -567,12 +618,46 @@ it.effect(
       };
       assert.strictEqual(
         step("Dogfood"),
-        "name: Dogfood\n        if: matrix.shard.dogfood == true\n        run: vp run dogfood"
+        'name: Dogfood\n        if: matrix.shard.dogfood == true\n        run: vp run dogfood --shard "${{ matrix.shard.dogfood_shard }}"'
       );
       assert.include(
         step("Check Lean and core MBT"),
-        "if: matrix.shard.id == 'core'"
+        "if: matrix.shard.lean == true || matrix.shard.core_mbt == true"
       );
+      assert.include(
+        step("Check Lean and core MBT"),
+        "CORE_SHARD: ${{ matrix.shard.core_shard }}"
+      );
+      assert.include(
+        step("Check Lean and core MBT"),
+        'vp test run --project integration-witness --project integration-verifier --shard "$CORE_SHARD" '
+      );
+      const config = fs.readFileSync(
+        path.join(REPO_ROOT, "vite.config.ts"),
+        "utf8"
+      );
+      assert.strictEqual(
+        Str.split(`"${VERIFIER_TESTS}/*-[2-9]-mbt.test.ts"`)(config).length - 1,
+        2
+      );
+      const verifierTests = fs.readdirSync(
+        path.join(REPO_ROOT, VERIFIER_TESTS)
+      );
+      const repeated = Arr.filter(verifierTests, (name) =>
+        /-[2-9]-mbt\.test\.ts$/u.test(name)
+      );
+      assert.isAbove(repeated.length, 0);
+      for (const name of repeated) {
+        const original = Str.replace(/-[2-9]-mbt/u, "-mbt")(name);
+        assert.include(verifierTests, original);
+        assert.strictEqual(
+          fs.readFileSync(path.join(REPO_ROOT, VERIFIER_TESTS, name), "utf8"),
+          `import "./${original}";\n`,
+          name
+        );
+      }
+      assert.deepStrictEqual([...CORE_SHARD_SPECS], ["1/2", "2/2"]);
+      assert.deepStrictEqual([...DOGFOOD_SHARD_SPECS], ["1/2", "2/2"]);
       assert.include(
         step("Check formal models"),
         "if: matrix.shard.formal == true"
@@ -675,7 +760,7 @@ it.effect(
               set.has("formal")
             );
             assert.strictEqual(
-              Arr.some(out.matrix, (m) => m.id === "core"),
+              Arr.some(out.matrix, (m) => m.lean || m.core_mbt),
               set.has("lean") || set.has("core-mbt")
             );
             assert.include(out.payload, `has_shards=${String(out.has_shards)}`);
@@ -820,7 +905,7 @@ it.effect(
       assertFullFormalShards(mixedOut, "mixed");
       assert.strictEqual(
         mixedOut.matrix.length,
-        FORMAL_SHARD_COUNT + 2,
+        FORMAL_SHARD_COUNT + 4,
         "mixed"
       );
       assertHostedChecks(mixedOut, mixedPlan.ids, "mixed");
@@ -971,6 +1056,32 @@ it.effect(
         coverageVerdict._tag,
         "Passed",
         JSON.stringify(coverageVerdict)
+      );
+
+      const partitionVerdict = yield* exhaustive({
+        axes: { partition: PARTITIONED_SUITES },
+        prop: ({ partition: { breaks, harness, suites: parts } }) =>
+          Effect.sync(() => {
+            const [first] = parts;
+            assert.strictEqual(breaksOf(parts), breaks, first);
+            const sourcesOf = (suite: string): ReadonlyArray<string> =>
+              Arr.filter(mbt[suite]?.covers ?? [], (file) =>
+                Str.includes("/src/")(file)
+              );
+            for (const part of parts)
+              assert.deepStrictEqual(sourcesOf(part), sourcesOf(first), part);
+            for (const file of [...sourcesOf(first), ...harness])
+              assert.includeMembers(
+                [...selectFormalTargets(repo, { changed: [file] }).mbt],
+                [...parts],
+                file
+              );
+          }),
+      });
+      assert.strictEqual(
+        partitionVerdict._tag,
+        "Passed",
+        JSON.stringify(partitionVerdict)
       );
 
       const omissionVerdict = yield* exhaustive({

@@ -49,6 +49,7 @@ export default defineConfig({
             "packages/cli/test/**/*.test.ts",
             "packages/core/test/{realize,witness,verifier}/**/*.test.ts",
           ],
+          testTimeout: 30_000,
         },
       },
       {
@@ -87,9 +88,12 @@ export default defineConfig({
           name: "integration-verifier",
           include: [
             "packages/core/test/verifier/**/*.test.ts",
-            "packages/cli/test/verify-assay-integration-mbt.test.ts",
+            "packages/cli/test/*-assay-integration-mbt.test.ts",
           ],
-          exclude: ["packages/core/test/verifier/kcheck-*-mutants.test.ts"],
+          exclude: [
+            "packages/core/test/verifier/kcheck-*-mutants.test.ts",
+            "packages/core/test/verifier/*-[2-9]-mbt.test.ts",
+          ],
           hookTimeout: 30_000,
           maxConcurrency: 3,
           testTimeout: 30_000,
@@ -98,9 +102,18 @@ export default defineConfig({
       {
         extends: true,
         test: {
+          name: "integration-verifier-slices",
+          include: ["packages/core/test/verifier/*-[2-9]-mbt.test.ts"],
+          hookTimeout: 30_000,
+          testTimeout: 30_000,
+        },
+      },
+      {
+        extends: true,
+        test: {
           name: "integration-cli",
           include: ["packages/cli/test/**/*.test.ts"],
-          exclude: ["packages/cli/test/verify-assay-integration-mbt.test.ts"],
+          exclude: ["packages/cli/test/*-assay-integration-mbt.test.ts"],
           testTimeout: 30_000,
         },
       },

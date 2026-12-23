@@ -32,14 +32,18 @@ const FAIL_BASENAME =
 
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
-export const FORMAL_SHARD_COUNT = 5;
+export const FORMAL_SHARD_COUNT = 8;
+export const CORE_SHARD_COUNT = 2;
+export const DOGFOOD_SHARD_COUNT = 2;
 
-export const FORMAL_SHARD_SPECS: ReadonlyArray<string> = Object.freeze(
-  Array.from(
-    { length: FORMAL_SHARD_COUNT },
-    (_, index) => `${index + 1}/${FORMAL_SHARD_COUNT}`
-  )
-);
+const shardSpecs = (total: number): ReadonlyArray<string> =>
+  Object.freeze(
+    Array.from({ length: total }, (_, index) => `${index + 1}/${total}`)
+  );
+
+export const FORMAL_SHARD_SPECS = shardSpecs(FORMAL_SHARD_COUNT);
+export const CORE_SHARD_SPECS = shardSpecs(CORE_SHARD_COUNT);
+export const DOGFOOD_SHARD_SPECS = shardSpecs(DOGFOOD_SHARD_COUNT);
 
 type JsonValue =
   | null
@@ -403,12 +407,19 @@ export const selectPlan = (input: {
 };
 
 export interface SelectMatrixEntry {
-  readonly id: "formal" | `formal-${number}` | "core" | "dogfood";
+  readonly id:
+    | "formal"
+    | `formal-${number}`
+    | "core"
+    | `core-${number}`
+    | `dogfood-${number}`;
   readonly formal: boolean;
   readonly formal_shard?: string;
   readonly lean: boolean;
   readonly core_mbt: boolean;
+  readonly core_shard?: string;
   readonly dogfood: boolean;
+  readonly dogfood_shard?: string;
 }
 
 export interface SelectOutput {
@@ -441,8 +452,23 @@ export const buildSelectOutput = (
       });
   } else if (selected.has("formal"))
     matrix.push({ ...idle, id: "formal", formal: true });
-  if (lean || core_mbt) matrix.push({ ...idle, id: "core", lean, core_mbt });
-  if (core_mbt) matrix.push({ ...idle, id: "dogfood", dogfood: true });
+  if (core_mbt) {
+    for (const [position, core_shard] of CORE_SHARD_SPECS.entries())
+      matrix.push({
+        ...idle,
+        id: `core-${position + 1}`,
+        lean: lean && position === 0,
+        core_mbt,
+        core_shard,
+      });
+    for (const [position, dogfood_shard] of DOGFOOD_SHARD_SPECS.entries())
+      matrix.push({
+        ...idle,
+        id: `dogfood-${position + 1}`,
+        dogfood: true,
+        dogfood_shard,
+      });
+  } else if (lean) matrix.push({ ...idle, id: "core", lean });
   const has_shards = matrix.length > 0;
   const packages = selected.has("packages");
   const rust = selected.has("rust");

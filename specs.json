@@ -1039,6 +1039,11 @@
           "file": ".github/scripts/select-shards.ts",
           "find": "const has_shards = matrix.length > 0;",
           "replace": "const has_shards = matrix.length >= 0;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "lean: lean && position === 0,",
+          "replace": "lean: false,"
         }
       ]
     },
@@ -1275,7 +1280,17 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
           "find": "Number.isSafeInteger(value) && Number(value) >= 0;",
           "replace": "Number.isSafeInteger(value);"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-realize-2-mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
+        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
           "find": "block(value, { ...scope, loops: scope.loops + 1 }),",
@@ -1320,17 +1335,7 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "} else if (rawString !== undefined) {",
           "replace": "} else if (rawString !== undefined && i < 0) {"
-        }
-      ]
-    },
-    "packages/core/test/verifier/kcheck-realize-2-mbt.test.ts": {
-      "covers": [
-        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
-        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
-        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
-        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "ok: bad.length === 0,\n  detail: bad.length === 0 ? \"clean\"",
@@ -1350,7 +1355,17 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "...(documented.length === total ? [] : [\"unattributed axiom\"]),",
           "replace": ""
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-realize-3-mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
+        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "emptyCheck(\"colliding-functions\", repeated(inventory)),",
@@ -1415,7 +1430,17 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
           "find": "tuple(unsignedType, digits(/^\\d+$/u))",
           "replace": "tuple(unsignedType, digits(/^-?\\d+$/u))"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-realize-4-mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
+        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
           "find": "isIndex(value) && shared[category].has(value),",
@@ -1440,17 +1465,7 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "} else if (character !== undefined) {",
           "replace": "} else if (character !== undefined && i < 0) {"
-        }
-      ]
-    },
-    "packages/core/test/verifier/kcheck-realize-3-mbt.test.ts": {
-      "covers": [
-        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
-        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
-        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
-        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "!scan.present ||",
@@ -1490,7 +1505,17 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "without(contract.auxiliary, lean.auxiliary)",
           "replace": "without([], lean.auxiliary)"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-realize-5-mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
+        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "if (kept === undefined) faults.push(Str.trim(`unmatched end ${name}`));",
@@ -1550,7 +1575,17 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "if (bodies === undefined) return undefined;",
           "replace": "if (bodies === undefined) return { extracted: [], unexpected: [] };"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-realize-6-mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
+        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "child.type === \"parameter\" || child.type === \"self_parameter\"",
@@ -1560,17 +1595,7 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "`${inner}»` : inner;",
           "replace": "`${inner}«` : inner;"
-        }
-      ]
-    },
-    "packages/core/test/verifier/kcheck-realize-4-mbt.test.ts": {
-      "covers": [
-        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
-        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
-        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
-        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "ok: scopeError === undefined,",
@@ -1620,7 +1645,17 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
           "find": "return shape !== undefined && shape(value[tag], scope);",
           "replace": "return shape !== undefined;"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-realize-7-mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+        "packages/core/scripts/kcheck-optimize-gate/boundaries.ts",
+        "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
+        "packages/core/test/verifier/kcheck-realize-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/scripts/kcheck-optimize-gate/llbc.ts",
           "find": "Arr.every(shapes, (shape, at) => shape(value[at], scope));",
@@ -2338,6 +2373,16 @@
           "file": "packages/cli/scripts/dogfood-receipt.ts",
           "find": "!C.receiptDischargesAll(receipt)",
           "replace": "false"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "at % total === index - 1",
+          "replace": "at % total < index - 1"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-receipt.ts",
+          "find": "args.length !== 2 ||",
+          "replace": ""
         }
       ]
     },
@@ -2588,19 +2633,11 @@
     "packages/core/test/verifier/olean-reuse.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
-        "packages/core/src/verifier/lean-audit.ts"
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/olean-reuse-harness.ts"
       ],
       "breaks": [
-        {
-          "file": "packages/core/src/verifier/index.ts",
-          "find": "if (rawPin !== \"unpinned\" && rawPin !== sc.specHash)",
-          "replace": "if (false)"
-        },
-        {
-          "file": "packages/core/src/verifier/index.ts",
-          "find": "checkRootPins({ roots: policy.roots, oleans });",
-          "replace": ""
-        },
         {
           "file": "packages/core/src/verifier/index.ts",
           "find": "yield* sync(() => recheckStagedOleans({ stageDir: depDir, oleans }));",
@@ -2618,14 +2655,45 @@
         }
       ]
     },
+    "packages/core/test/verifier/olean-reuse-refusal.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/olean-reuse-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "if (rawPin !== \"unpinned\" && rawPin !== sc.specHash)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "checkRootPins({ roots: policy.roots, oleans });",
+          "replace": ""
+        }
+      ]
+    },
     "packages/core/test/verifier/olean-roots.mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/index.ts"],
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/index.ts",
           "find": "if (external && !s0[0])",
           "replace": "if (false)"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/olean-pins.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/index.ts",
           "find": "projectDir: realpathSync(projDir),",
@@ -2744,7 +2812,8 @@
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
-        "packages/core/src/verifier/vacuity-gate.ts"
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/test/verifier/assay-harness.ts"
       ],
       "breaks": [
         {
@@ -2753,29 +2822,25 @@
           "replace": "policy: undefined,"
         },
         {
+          "file": "packages/core/src/verifier/vacuity-gate.ts",
+          "find": "assay.specHash === audit.receipt.specHash &&\n      assayGatePassed(assay.reports);",
+          "replace": "assay.specHash === audit.receipt.specHash;"
+        }
+      ]
+    },
+    "packages/core/test/verifier/assay-refusal-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/test/verifier/assay-harness.ts"
+      ],
+      "breaks": [
+        {
           "file": "packages/core/src/verifier/assay-gate.ts",
           "find": "if (sc.externals.length > 0)",
           "replace": "if (false)"
-        },
-        {
-          "file": "packages/core/src/verifier/assay-gate.ts",
-          "find": "else if (untested > 0 || timedOut > 0 || killed === 0 || warnings.length > 0)",
-          "replace": "else if (untested > 0 || timedOut > 0 || killed === 0)"
-        },
-        {
-          "file": "packages/core/src/verifier/assay-gate.ts",
-          "find": "reports.length > 0 && Arr.every(reports, isSoundAssayReport);",
-          "replace": "Arr.every(reports, isSoundAssayReport);"
-        },
-        {
-          "file": "packages/core/src/verifier/assay-gate.ts",
-          "find": "!d.isDerived &&",
-          "replace": "true &&"
-        },
-        {
-          "file": "packages/core/src/verifier/assay-gate.ts",
-          "find": "return Arr.dedupe([...explicitTargets, ...emitterTargets]);",
-          "replace": "return explicitTargets.length > 0 ? explicitTargets : emitterTargets;"
         },
         {
           "file": "packages/core/src/verifier/assay-gate.ts",
@@ -2791,7 +2856,70 @@
           "file": "packages/core/src/verifier/assay-gate.ts",
           "find": "if (uniqueTargets.length === 0)",
           "replace": "if (false)"
+        }
+      ]
+    },
+    "packages/core/test/verifier/assay-output-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/test/verifier/assay-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "else if (untested > 0 || timedOut > 0 || killed === 0 || warnings.length > 0)",
+          "replace": "else if (untested > 0 || timedOut > 0 || killed === 0)"
         },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "reports.length > 0 && Arr.every(reports, isSoundAssayReport);",
+          "replace": "Arr.every(reports, isSoundAssayReport);"
+        }
+      ]
+    },
+    "packages/core/test/verifier/assay-metadata-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/test/verifier/assay-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "!d.isDerived &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "return Arr.dedupe([...explicitTargets, ...emitterTargets]);",
+          "replace": "return explicitTargets.length > 0 ? explicitTargets : emitterTargets;"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let isDerived := k == \"instance\" && derivedSet.contains c",
+          "replace": "let isDerived := k == \"instance\""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "(isPubMeta && !isDerived && !isPropMeta && !isType));",
+          "replace": "false);"
+        }
+      ]
+    },
+    "packages/core/test/verifier/assay-universality-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/test/verifier/assay-harness.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if a == .genuine && b == .genuine then .genuine",
@@ -2811,7 +2939,19 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial\n  let eRed ← reduceOpaque opaqueVal e1",
           "replace": "if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial\n  let eRed := e1"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/assay-universality-2-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/test/verifier/assay-harness.ts",
+        "packages/core/test/verifier/assay-universality-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e0) then return .trivial",
@@ -2831,7 +2971,19 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if !(← isPropDef di.type) then\n                  oVal := oVal.insert c\n                  setIrreducibleAttribute c",
           "replace": "if false then\n                  oVal := oVal.insert c\n                  setIrreducibleAttribute c"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/assay-universality-3-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/test/verifier/assay-harness.ts",
+        "packages/core/test/verifier/assay-universality-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| .neutral => return !mentionsProject env cSet derivedSet e",
@@ -2844,11 +2996,6 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "let isDerived := k == \"instance\" && derivedSet.contains c",
-          "replace": "let isDerived := k == \"instance\""
-        },
-        {
-          "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "withHeartbeatCap 400000 (Meta.isDefEq a b)",
           "replace": "tryCatchRuntimeEx (withHeartbeatCap 400000 (Meta.isDefEq a b)) (fun _ => pure false)"
         },
@@ -2856,16 +3003,6 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let e ← withHeartbeatCap 400000 (Meta.whnf e)",
           "replace": "let some e ← tryCatchRuntimeEx (some <$> withHeartbeatCap 400000 (Meta.whnf e)) (fun _ => pure none)\n    | return false"
-        },
-        {
-          "file": "packages/core/src/verifier/lean-audit.ts",
-          "find": "(isPubMeta && !isDerived && !isPropMeta && !isType));",
-          "replace": "false);"
-        },
-        {
-          "file": "packages/core/src/verifier/vacuity-gate.ts",
-          "find": "assay.specHash === audit.receipt.specHash &&\n      assayGatePassed(assay.reports);",
-          "replace": "assay.specHash === audit.receipt.specHash;"
         }
       ]
     },
@@ -2940,7 +3077,16 @@
           "file": "packages/cli/src/cli-commands.ts",
           "find": "exitCode: ok ? 0 : 2,",
           "replace": "exitCode: 0,"
-        },
+        }
+      ]
+    },
+    "packages/cli/test/check-assay-integration-mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/index.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/cli/src/cli-check.ts",
           "find": "return [...rootResults, ...importedResults];",

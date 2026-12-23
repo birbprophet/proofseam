@@ -49,3 +49,19 @@ export const attributeReceipt = (input: {
     );
   return Result.succeed(receipt);
 };
+
+export const selectShard = <A>(input: {
+  readonly items: ReadonlyArray<A>;
+  readonly args: ReadonlyArray<string>;
+}): Result.Result<ReadonlyArray<A>, string> => {
+  const { args, items } = input;
+  if (args.length === 0) return Result.succeed(items);
+  const spec = /^([1-9]\d?)\/([1-9]\d?)$/u.exec(args[1] ?? "");
+  const [index, total] = [Number(spec?.[1]), Number(spec?.[2])];
+  if (args.length !== 2 || args[0] !== "--shard")
+    return Result.fail(`expected --shard <i/n>, got ${Arr.join(args, " ")}`);
+  const selected = Arr.filter(items, (_, at) => at % total === index - 1);
+  return selected.length === 0
+    ? Result.fail(`shard ${String(index)}/${String(total)} selects nothing`)
+    : Result.succeed(selected);
+};

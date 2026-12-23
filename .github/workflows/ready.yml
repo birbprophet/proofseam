@@ -272,7 +272,7 @@ jobs:
           restore-keys: |
             lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
       - name: Restore Lean build cache
-        if: matrix.shard.lean != true && matrix.shard.core_mbt == true
+        if: matrix.shard.lean != true && (matrix.shard.core_mbt == true || matrix.shard.formal == true)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -315,7 +315,7 @@ jobs:
           test -f "$TOOLCHAINS_DIR/ok"
       - name: Dogfood
         if: matrix.shard.dogfood == true
-        run: vp run dogfood
+        run: vp run dogfood --shard "${{ matrix.shard.dogfood_shard }}"
       - name: Prebuild Assay when the Lean cache misses
         if: matrix.shard.core_mbt == true || matrix.shard.formal == true
         working-directory: lean
@@ -377,10 +377,11 @@ jobs:
             vp exec formal "${args[@]}"
           fi
       - name: Check Lean and core MBT
-        if: matrix.shard.id == 'core'
+        if: matrix.shard.lean == true || matrix.shard.core_mbt == true
         env:
           RUN_LEAN: ${{ matrix.shard.lean == true }}
           RUN_CORE_MBT: ${{ matrix.shard.core_mbt == true }}
+          CORE_SHARD: ${{ matrix.shard.core_shard }}
           PROOFSEAM_LEAN_PREBUILT: "1"
           CORE_MBT_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-core-mbt
           SDF_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-sdf
@@ -389,7 +390,7 @@ jobs:
           status=0
           pids=()
           if [ "$RUN_CORE_MBT" = "true" ]; then
-            VITEST_FS_MODULE_CACHE_PATH="$CORE_MBT_CACHE_PATH" vp test run --project integration-witness --project integration-verifier --maxWorkers=2 --reporter=default --reporter=github-actions &
+            VITEST_FS_MODULE_CACHE_PATH="$CORE_MBT_CACHE_PATH" vp test run --project integration-witness --project integration-verifier --shard "$CORE_SHARD" --maxWorkers=4 --reporter=default --reporter=github-actions &
             pids+=($!)
           fi
           if [ "$RUN_LEAN" = "true" ]; then

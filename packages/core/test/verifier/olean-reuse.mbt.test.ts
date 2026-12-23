@@ -3,49 +3,15 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
-import * as Str from "effect/String";
 
-import {
-  accepted,
-  audit,
-  auditOnce,
-  project,
-  refused,
-  rel,
-  settled,
-  TIMEOUT,
-  withFixture,
-} from "./olean-harness.ts";
-
-const digestIn = (message: string) =>
-  C.Sha256Digest.make(/sha256:[0-9a-f]{64}/u.exec(message)?.[0] ?? "");
-const swapFile = (from: string, to: string) => {
-  fs.copyFileSync(from, `${to}.next`);
-  fs.renameSync(`${to}.next`, to);
-};
-
-const PINS = [
-  "none",
-  "root",
-  "spec",
-  "both",
-  "wrongRoot",
-  "wrongSpec",
-] as const;
-const SWAPS = ["none", "host", "staged"] as const;
-const REFUSALS = {
-  none: ["unaudited-import", /Unpinned external root Dep/],
-  spec: ["unaudited-import", /Unpinned external root Dep/],
-  wrongRoot: ["unaudited-import", /!= pinned/],
-  wrongSpec: ["invalid-input", /spec hash .* != pinned/],
-} as const;
+import { rel, settled, TIMEOUT, withFixture } from "./olean-harness.ts";
+import { replayReuse } from "./olean-reuse-harness.ts";
 
 it.live(
   "reuses real prebuilt oleans only under a matching pin and never uses bytes swapped after hashing",
@@ -54,137 +20,11 @@ it.live(
       deps: ["honest", "swapped"],
       run: (root, cache) =>
         Effect.gen(function* () {
-          const dir = project({
+          const { dir, honest, pin } = yield* replayReuse({
             root,
-            name: "reuse",
-            files: {
-              Main: "import Dep\ntheorem Main.ok : Dep.twice 3 = 6 := rfl\n",
-            },
+            cache,
+            pins: ["root", "both"],
           });
-          const honest = path.join(root, "deps", "honest");
-          const evil = path.join(root, "deps", "swapped", "Dep", "Base.olean");
-          const leanDeps = [{ root: "Dep" }];
-          const probe = (from: string) =>
-            Effect.map(
-              audit({ dir, cache, config: { leanPaths: [from], leanDeps } }),
-              (result) =>
-                digestIn(
-                  refused({
-                    result,
-                    code: "unaudited-import",
-                    message: /Unpinned external root Dep/,
-                    label: from,
-                  })
-                )
-            );
-          const pin = yield* probe(honest);
-          const wrong = yield* probe(path.join(root, "deps", "swapped"));
-          assert.notStrictEqual(pin, wrong);
-          const receipt = yield* accepted({
-            result: yield* audit({
-              dir,
-              cache,
-              config: {
-                leanPaths: [honest],
-                leanDeps: [{ root: "Dep", sha256: pin }],
-              },
-            }),
-            label: "baseline",
-          });
-          assert.deepStrictEqual(
-            Arr.map(receipt.claims, (c) => [c.name, c.status]),
-            [
-              ["Dep.four", "proven"],
-              ["Dep.twice_eq", "proven"],
-              ["Main.ok", "proven"],
-            ]
-          );
-          for (const claim of receipt.claims)
-            assert.include(
-              claim.evidence,
-              `; reused-oleans=2(${pin}); reused-loc=unmeasured`
-            );
-          assert.deepStrictEqual(
-            [receipt.tcbLoc, receipt.deBruijnBudgetLoc],
-            [2, 2200]
-          );
-          assert.isTrue(C.receiptDischargesAll(receipt));
-          const verdict = yield* exhaustive({
-            axes: { pinned: PINS, swap: SWAPS },
-            prop: ({ pinned, swap }) =>
-              Effect.gen(function* () {
-                const label = `${pinned} ${swap}`;
-                const ext = path.join(root, "deps", `${pinned}-${swap}`);
-                let swaps = 0;
-                const rootPin = {
-                  none: {},
-                  spec: {},
-                  root: { sha256: pin },
-                  both: { sha256: pin },
-                  wrongSpec: { sha256: pin },
-                  wrongRoot: { sha256: wrong },
-                }[pinned];
-                const deps = [{ root: "Dep", ...rootPin }];
-                const attempt = auditOnce({
-                  dir,
-                  cache,
-                  config:
-                    swap === "host"
-                      ? { oleanDir: ext, reuseOleans: true, leanDeps: deps }
-                      : { leanPaths: [ext], leanDeps: deps },
-                  ...(pinned === "spec" || pinned === "both"
-                    ? { specHash: C.Sha256Digest.make(receipt.specHash) }
-                    : {}),
-                  ...(pinned === "wrongSpec" ? { specHash: wrong } : {}),
-                  beforeSpawn: (args) => {
-                    if (swap === "none" || !args.includes("build")) return;
-                    swaps += 1;
-                    const at = args.indexOf("LEAN_PATH");
-                    const staged = Str.split(path.delimiter)(
-                      args[at + 1] ?? ""
-                    )[1];
-                    assert.include(staged, "ps-dep-");
-                    swapFile(
-                      evil,
-                      path.join(
-                        swap === "host" ? ext : (staged ?? ""),
-                        "Dep",
-                        "Base.olean"
-                      )
-                    );
-                  },
-                });
-                const result = yield* settled(
-                  Effect.suspend(() => {
-                    swaps = 0;
-                    fs.cpSync(honest, ext, { recursive: true });
-                    return attempt;
-                  })
-                );
-                if (pinned !== "root" && pinned !== "both") {
-                  const [code, message] = REFUSALS[pinned];
-                  refused({ result, code, message, label });
-                  assert.strictEqual(swaps, 0, label);
-                  return;
-                }
-                assert.strictEqual(swaps, swap === "none" ? 0 : 1, label);
-                if (swap === "staged")
-                  refused({
-                    result,
-                    code: "spoofing",
-                    message: /changed during verification: Dep\.Base/,
-                    label,
-                  });
-                else
-                  assert.deepStrictEqual(
-                    yield* accepted({ result, label }),
-                    receipt,
-                    label
-                  );
-              }),
-          });
-          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-
           const audited = yield* settled(
             Effect.flatMap(V.VerifierBackend, (backend) =>
               backend.auditModule({
