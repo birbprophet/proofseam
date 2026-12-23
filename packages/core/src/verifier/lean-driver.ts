@@ -899,7 +899,7 @@ def withOpaqueProject (opaqueSet : Std.HashSet Name) (x : Meta.MetaM α) : Meta.
       x
 def defEqOpaque (opaqueSet : Std.HashSet Name) (a b : Expr) : Meta.MetaM Bool :=
   withOpaqueProject opaqueSet <| Meta.withNewMCtxDepth <|
-    tryCatchRuntimeEx (withHeartbeatCap 400000 (Meta.isDefEq a b)) (fun _ => pure false)
+    withHeartbeatCap 400000 (Meta.isDefEq a b)
 def whnfOpaque (opaqueSet : Std.HashSet Name) (e : Expr) : Meta.MetaM Expr :=
   withOpaqueProject opaqueSet <| Meta.whnf e.consumeMData
 partial def reduceOpaque (opaqueSet : Std.HashSet Name) (e : Expr) : Meta.MetaM Expr :=

@@ -122,6 +122,24 @@ theorem bad_neg_hyp_sym_${idx} (x : Nat) (h : ¬ 0 = emit_${idx} x) :
 
 theorem bad_neg_hyp_or_${idx} (x : Nat) (h : ¬ emit_${idx} x = 0) :
     ¬ (emit_${idx} x = 0 ∨ emit_${idx} x = 0) := fun hOr => hOr.elim h h
+
+def emitBudget_${idx} {n : Nat} (x : Nat) : Nat := x + n + ${k}
+
+theorem bad_budget_refl_${idx} (x : Nat) :
+    @emitBudget_${idx} (Nat.repeat id ${100000 + k} 0) x = @emitBudget_${idx} 0 x := by
+  rw [repeat_id]
+
+theorem bad_budget_hyp_${idx} (x : Nat)
+    (h : @emitBudget_${idx} (Nat.repeat id ${100000 + k} 0) x = x + ${k}) :
+    @emitBudget_${idx} 0 x = x + ${k} := by
+  rw [repeat_id] at h
+  exact h
+
+theorem bad_budget_neg_hyp_${idx} (x : Nat)
+    (h : ¬ @emitBudget_${idx} (Nat.repeat id ${100000 + k} 0) x = 0) :
+    ¬ @emitBudget_${idx} 0 x = 0 := by
+  rw [repeat_id] at h
+  exact h
 `
         );
         const src = `inductive Tag where
@@ -142,6 +160,11 @@ def emitProof (_ : True) : Nat := 1
 
 theorem bad_proof_const (x : Nat) :
     emitProof (Function.const Nat trivial x) = 1 := rfl
+
+theorem repeat_id (n a : Nat) : Nat.repeat id n a = a := by
+  induction n generalizing a with
+  | zero => rfl
+  | succ n ih => exact ih a
 ${Arr.join(blocks, "\n")}`;
         writeLeanFile(dir, "UnivCheck.lean", src);
         const audit = yield* V.runStrictLeanAudit({
@@ -255,6 +278,18 @@ ${Arr.join(blocks, "\n")}`;
           );
           assert.strictEqual(
             byName.get(`bad_neg_hyp_or_${idx}`)?.universality,
+            "groundRfl"
+          );
+          assert.strictEqual(
+            byName.get(`bad_budget_refl_${idx}`)?.universality,
+            "groundRfl"
+          );
+          assert.strictEqual(
+            byName.get(`bad_budget_hyp_${idx}`)?.universality,
+            "groundRfl"
+          );
+          assert.strictEqual(
+            byName.get(`bad_budget_neg_hyp_${idx}`)?.universality,
             "groundRfl"
           );
         }

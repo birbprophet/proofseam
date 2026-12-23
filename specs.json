@@ -2340,6 +2340,11 @@
           "replace": "let isDerived := k == \"instance\""
         },
         {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "withHeartbeatCap 400000 (Meta.isDefEq a b)",
+          "replace": "tryCatchRuntimeEx (withHeartbeatCap 400000 (Meta.isDefEq a b)) (fun _ => pure false)"
+        },
+        {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "(isPubMeta && !isDerived && !isPropMeta && !isType));",
           "replace": "false);"
