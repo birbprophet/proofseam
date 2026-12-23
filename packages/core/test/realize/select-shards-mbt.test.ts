@@ -30,6 +30,10 @@ const EMPTY_TRIGGERS = new Set<string>();
 const EXPECTED_FORMAL_SHARDS = ["1/5", "2/5", "3/5", "4/5", "5/5"] as const;
 const TEST_TIMEOUT_MS = 60_000;
 const SPLIT_SUITES = {
+  "packages/core/test/verifier/kcheck-realize-mbt.test.ts": {
+    suites: 4,
+    breaks: 88,
+  },
   "packages/core/test/verifier/kcheck-rules-mutants.test.ts": {
     suites: 3,
     breaks: 17,

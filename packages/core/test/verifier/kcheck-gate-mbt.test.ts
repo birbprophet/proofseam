@@ -44,6 +44,7 @@ const RUNS = [
     (text) => ({ run: run(1, text), want: "decline" })
   ),
 ];
+const PURE_OK = { ok: true, checks: [] } as const;
 const GATE = "../../scripts/kcheck-optimize-gate";
 const MANIFEST = path.join(import.meta.dirname, GATE, "manifest.json");
 const decodeManifest = S.decodeUnknownSync(
@@ -796,6 +797,7 @@ it.effect(
                 coverage: covExpanded,
                 modules: [],
                 rustScope: cleanScope,
+                pureModules: PURE_OK,
               }).ok
             );
             assert.isFalse(
@@ -808,6 +810,15 @@ it.effect(
                 },
                 modules: [],
                 rustScope: cleanScope,
+                pureModules: PURE_OK,
+              }).ok
+            );
+            assert.isFalse(
+              B.summarizeBoundaries({
+                coverage: covExpanded,
+                modules: expandedResults,
+                rustScope: cleanScope,
+                pureModules: { ok: false, checks: [] },
               }).ok
             );
             assert.isTrue(
@@ -815,6 +826,7 @@ it.effect(
                 coverage: covExpanded,
                 modules: expandedResults,
                 rustScope: cleanScope,
+                pureModules: PURE_OK,
               }).ok
             );
             assert.isFalse(
@@ -825,6 +837,7 @@ it.effect(
                   (r) => r.moduleName !== newMod
                 ),
                 rustScope: cleanScope,
+                pureModules: PURE_OK,
               }).ok
             );
             assert.isFalse(
@@ -836,6 +849,7 @@ it.effect(
                     : r
                 ),
                 rustScope: cleanScope,
+                pureModules: PURE_OK,
               }).ok
             );
             completed += 1;
@@ -843,7 +857,8 @@ it.effect(
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       assert.strictEqual(completed, 80);
-    })
+    }),
+  60_000
 );
 
 it.effect("resolves binary paths once without PATH shadowing", () =>

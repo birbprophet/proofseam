@@ -15,6 +15,12 @@ import * as Str from "effect/String";
 import * as C from "../../src/contract/index.ts";
 import { findAeneasTools } from "../../src/realize/rust-toolchain.ts";
 import * as V from "../../src/verifier/index.ts";
+import {
+  checkPureModules,
+  extractPureModules,
+  readPureSources,
+  type RealizeReport,
+} from "./realize.ts";
 
 export const KCHECK_GAPS: ReadonlyArray<string> = [];
 
@@ -350,10 +356,12 @@ export const checkRustScope = (input: {
 
 export interface RealizeResult {
   readonly ok: boolean;
-  readonly status: "unavailable" | "unverified";
+  readonly status: "unavailable" | "unverified" | "rejected" | "verified";
   readonly reason: string;
   readonly charonPath: string | null;
   readonly aeneasPath: string | null;
+  readonly structure?: RealizeReport | undefined;
+  readonly extraction?: RealizeReport | undefined;
 }
 
 export const evaluateRealizeStatus = (input: {
@@ -382,13 +390,63 @@ export const evaluateRealizeStatus = (input: {
   };
 };
 
-export const runRealizeCheck = (rootDir: string): RealizeResult => {
-  const tools = findAeneasTools({ workspaceRoot: rootDir });
-  return evaluateRealizeStatus({
-    charonPath: tools?.charon,
-    aeneasPath: tools?.aeneas,
-    leanPaths: tools?.leanPaths,
+const failedChecks = (report: RealizeReport): ReadonlyArray<string> =>
+  Arr.map(
+    Arr.filter(report.checks, (c) => !c.ok),
+    (c) => `${c.name}: ${c.detail}`
+  );
+
+export const settleRealizeResult = (input: {
+  readonly tools: RealizeResult;
+  readonly structure: RealizeReport;
+  readonly extraction?: RealizeReport | undefined;
+}): RealizeResult => {
+  const { extraction, structure, tools } = input;
+  if (!structure.ok)
+    return {
+      ...tools,
+      ok: false,
+      status: "rejected",
+      reason: Arr.join(failedChecks(structure), "; "),
+      structure,
+    };
+  if (tools.status !== "unverified" || extraction === undefined)
+    return { ...tools, ok: false, structure };
+  if (!extraction.ok)
+    return {
+      ...tools,
+      ok: false,
+      status: "rejected",
+      reason: Arr.join(failedChecks(extraction), "; "),
+      structure,
+      extraction,
+    };
+  return {
+    ...tools,
+    ok: true,
+    status: "verified",
+    reason:
+      "level, policy, and nat extract through Charon; contracted functions translate through Aeneas and pass the Lean kernel",
+    structure,
+    extraction,
+  };
+};
+
+export const runRealizeCheck = async (
+  rootDir: string
+): Promise<RealizeResult> => {
+  const found = findAeneasTools({ workspaceRoot: rootDir });
+  const tools = evaluateRealizeStatus({
+    charonPath: found?.charon,
+    aeneasPath: found?.aeneas,
+    leanPaths: found?.leanPaths,
   });
+  const structure = checkPureModules({ sources: readPureSources(rootDir) });
+  const extraction =
+    structure.ok && tools.status === "unverified"
+      ? await Effect.runPromise(extractPureModules({ rootDir }))
+      : undefined;
+  return settleRealizeResult({ tools, structure, extraction });
 };
 
 export interface BoundarySummary {
@@ -396,12 +454,14 @@ export interface BoundarySummary {
   readonly coverage: ModuleCoverageResult;
   readonly modules: ReadonlyArray<ModuleBoundaryResult>;
   readonly rustScope: RustScopeResult;
+  readonly pureModules: RealizeReport;
 }
 
 export const summarizeBoundaries = (input: {
   readonly coverage: ModuleCoverageResult;
   readonly modules: ReadonlyArray<ModuleBoundaryResult>;
   readonly rustScope: RustScopeResult;
+  readonly pureModules: RealizeReport;
 }): BoundarySummary => {
   const verified = Arr.sort(
     Arr.map(input.modules, (m) => m.moduleName),
@@ -415,12 +475,14 @@ export const summarizeBoundaries = (input: {
     ok:
       input.coverage.ok &&
       input.rustScope.ok &&
+      input.pureModules.ok &&
       input.modules.length > 0 &&
       allCleanVerified &&
       Arr.every(input.modules, (m) => m.ok),
     coverage: input.coverage,
     modules: input.modules,
     rustScope: input.rustScope,
+    pureModules: input.pureModules,
   };
 };
 
@@ -486,6 +548,9 @@ export const runVerifyBoundaries = async (input: {
     input.coreLibPath,
     input.coreSrcDir
   );
+  const pureModules = checkPureModules({
+    sources: readPureSources(input.rootDir),
+  });
   const projectDir = resolve(input.rootDir, "lean");
   const verifierLayer = V.makeLean4VerifierLayer({
     projectDir,
@@ -531,5 +596,5 @@ export const runVerifyBoundaries = async (input: {
       );
     }).pipe(Effect.provide(verifierLayer))
   );
-  return summarizeBoundaries({ coverage, modules, rustScope });
+  return summarizeBoundaries({ coverage, modules, rustScope, pureModules });
 };
