@@ -36,19 +36,20 @@ fn ranks(all: u32, left: u32, right: u32) -> u64 {
     if run & run.wrapping_add(1) == 0 {
         return pair(left.wrapping_shr(start), right.wrapping_shr(start));
     }
-    let (mut rest, mut bit, mut out) = (all, 1_u32, (0, 0));
-    while rest != 0 {
-        let lowest = rest.isolate_lowest_one();
-        if left & lowest != 0 {
-            out.0 |= bit;
+    let (mut left, mut right) = (left.wrapping_shr(start), right.wrapping_shr(start));
+    let mut run = run;
+    loop {
+        let gap = run.trailing_ones();
+        let above = run.wrapping_shr(gap);
+        if above == 0 {
+            return pair(left, right);
         }
-        if right & lowest != 0 {
-            out.1 |= bit;
-        }
-        bit = bit.wrapping_shl(1);
-        rest ^= lowest;
+        let width = above.trailing_zeros();
+        let low = 1_u32.wrapping_shl(gap).wrapping_sub(1);
+        run = run & low | run.wrapping_shr(width) & !low;
+        left = left & low | left.wrapping_shr(width) & !low;
+        right = right & low | right.wrapping_shr(width) & !low;
     }
-    pair(out.0, out.1)
 }
 
 impl Copies {
