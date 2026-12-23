@@ -2,6 +2,7 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::admission::DeclarationAdmission;
 use crate::env::{
     Declaration, DeclarationHeader, EnvError, Environment, QuotKind, RecursorRule, Safety,
 };
@@ -14,7 +15,6 @@ pub use crate::state::CacheEvictionPolicy;
 use crate::subst::check_expr_level_params;
 
 pub(crate) trait DeclarationRules {
-    fn check_decl(&mut self, decl: &Declaration) -> Result<(), KernelError>;
     fn validate_decl_header(
         &mut self,
         header: &DeclarationHeader,
@@ -42,8 +42,8 @@ pub(crate) trait DeclarationRules {
     fn check_standard_axiom(&mut self, header: &DeclarationHeader) -> Result<(), KernelError>;
 }
 
-impl DeclarationRules for TypeChecker<'_> {
-    fn check_decl(&mut self, decl: &Declaration) -> Result<(), KernelError> {
+impl DeclarationAdmission for TypeChecker<'_> {
+    fn admit(&mut self, decl: &Declaration) -> Result<(), KernelError> {
         let header = decl.header();
         let declared_param_ids = self.validate_decl_header(header)?;
         match decl {
@@ -89,7 +89,9 @@ impl DeclarationRules for TypeChecker<'_> {
             }
         }
     }
+}
 
+impl DeclarationRules for TypeChecker<'_> {
     fn validate_decl_header(
         &mut self,
         header: &DeclarationHeader,

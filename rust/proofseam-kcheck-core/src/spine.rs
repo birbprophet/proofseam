@@ -125,4 +125,54 @@ impl State<'_> {
             key.starts_with("Nat.") && (key == "Nat.succ" || self.env.primitives.contains(key));
         Ok(known.then_some(name))
     }
+
+    pub(crate) fn is_true_const(&self, expr: ExprId) -> bool {
+        matches!(self.exprs.get(expr), Some(Expr::Const { name, .. }) if self.is_name(name, "Bool.true"))
+    }
+
+    pub(crate) fn project_field(
+        &mut self,
+        type_name: NameId,
+        idx: u32,
+        head: ExprId,
+        args: &[ExprId],
+    ) -> Result<Option<ExprId>, KernelError> {
+        if let Some(Expr::Const { name, .. }) = self.exprs.get(head)
+            && let Some(Declaration::Constructor {
+                induct,
+                num_params,
+                num_fields,
+                ..
+            }) = self.decl(name)
+            && self.is_name(type_name, induct)
+            && idx < *num_fields
+        {
+            let total = usize::try_from(num_params.saturating_add(*num_fields))
+                .map_err(|_| KernelError::InvalidExpr)?;
+            let field = usize::try_from(num_params.saturating_add(idx))
+                .map_err(|_| KernelError::InvalidExpr)?;
+            if args.len() == total {
+                return Ok(args.get(field).copied());
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn is_def_eq_const(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
+        match (self.exprs.get(t), self.exprs.get(s)) {
+            (
+                Some(Expr::Const { name, levels }),
+                Some(Expr::Const {
+                    name: other,
+                    levels: other_levels,
+                }),
+            ) => Ok(name == other && self.is_def_eq_levels(levels, other_levels)?),
+            _ => Ok(false),
+        }
+    }
+
+    pub(crate) fn is_head_redex(&self, expr: ExprId) -> Result<bool, KernelError> {
+        Ok(matches!(self.exprs.get(expr), Some(Expr::App { .. }))
+            && matches!(self.exprs.get(self.app_head(expr)?), Some(Expr::Lam { .. })))
+    }
 }

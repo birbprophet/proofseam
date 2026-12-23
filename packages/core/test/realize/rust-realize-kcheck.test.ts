@@ -11,7 +11,7 @@ import * as M from "../../scripts/kcheck-optimize-gate/realize.ts";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const CONTRACT = M.KCHECK_REALIZE_CONTRACT;
-const UNTRANSLATABLE = "policy::impl::is_allowed";
+const UNTRANSLATABLE = "policy::AxiomPolicy::is_allowed";
 const REQUIRED = (process.env["PROOFSEAM_AENEAS_CACHE"] ?? "") !== "";
 if (!REQUIRED)
   process.env["PROOFSEAM_AENEAS_CACHE"] = join(ROOT, "absent-aeneas-cache");

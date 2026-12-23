@@ -9,7 +9,6 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import {
-  extractQualifiedRustFunctionNames,
   stripRustCfgTestItems,
   validateRustCrateScope,
 } from "../../src/realize/index.ts";
@@ -19,7 +18,11 @@ import {
   listLeanFiles,
 } from "../../src/realize/rust-crate-lean.ts";
 import { elanBin, isolatedTempRoot } from "../../src/realize/rust-guard.ts";
-import { maskRustSource } from "../../src/realize/rust-syntax.ts";
+import {
+  maskRustSource,
+  type RustNode,
+  withRustTree,
+} from "../../src/realize/rust-syntax.ts";
 import { findAeneasTools } from "../../src/realize/rust-toolchain.ts";
 
 const CRATE = "proofseam_kcheck_core";
@@ -33,113 +36,179 @@ const MODULES: ReadonlyArray<string> = [...PURE_MODULES, ...SUPPORT_MODULES];
 export interface RealizeContract {
   readonly translated: ReadonlyArray<string>;
   readonly extractedOnly: ReadonlyArray<string>;
+  readonly leanNames: Readonly<Record<string, string>>;
+  readonly auxiliary: ReadonlyArray<string>;
   readonly externalAxioms: ReadonlyArray<string>;
 }
 
 export const KCHECK_REALIZE_CONTRACT: RealizeContract = {
   translated: [
+    "level::LevelArena::all_params_declared",
+    "level::LevelArena::burn",
+    "level::LevelArena::covers",
+    "level::LevelArena::exhausted",
+    "level::LevelArena::get",
+    "level::LevelArena::get_meta",
+    "level::LevelArena::is_always_zero",
+    "level::LevelArena::is_empty",
+    "level::LevelArena::is_nonzero",
+    "level::LevelArena::len",
+    "level::LevelArena::node_meta",
+    "level::LevelArena::refuel",
+    "level::LevelArena::struct_eq",
+    "level::LevelArena::zero",
+    "level::NameTable::is_empty",
+    "level::NameTable::len",
     "level::hash_level",
-    "level::impl::all_params_declared",
-    "level::impl::burn",
-    "level::impl::covers",
-    "level::impl::exhausted",
-    "level::impl::get_meta",
-    "level::impl::is_always_zero",
-    "level::impl::is_empty",
-    "level::impl::is_nonzero",
-    "level::impl::len",
-    "level::impl::node_meta",
-    "level::impl::refuel",
-    "level::impl::struct_eq",
-    "level::impl::zero",
+    "nat::Nat::as_limbs",
+    "nat::Nat::bit_len",
+    "nat::Nat::from_u64",
+    "nat::Nat::is_zero",
+    "nat::Nat::to_u64",
+    "nat::NatOp::cost",
+    "nat::NatOp::named",
     "nat::decimal_parse_cost",
     "nat::division_cost",
-    "nat::impl::as_limbs",
-    "nat::impl::bit_len",
-    "nat::impl::cost",
-    "nat::impl::from_u64",
-    "nat::impl::is_zero",
-    "nat::impl::named",
-    "nat::impl::to_u64",
     "nat::quotient_limbs",
     "nat::split_u128",
-    "policy::impl::standard",
-    "policy::impl::strict",
+    "policy::AxiomPolicy::standard",
+    "policy::AxiomPolicy::strict",
   ],
   extractedOnly: [
+    "level::<LevelArena as Default>::default",
+    "level::<NameTable as Default>::default",
+    "level::LevelArena::imax",
+    "level::LevelArena::intern_node",
+    "level::LevelArena::is_equiv",
+    "level::LevelArena::is_zero_equiv",
+    "level::LevelArena::leq",
+    "level::LevelArena::leq_normalized",
+    "level::LevelArena::leq_offset",
+    "level::LevelArena::max",
+    "level::LevelArena::mk_imax",
+    "level::LevelArena::mk_imax_normalized",
+    "level::LevelArena::mk_max",
+    "level::LevelArena::mk_max_normalized",
+    "level::LevelArena::new",
+    "level::LevelArena::normalize",
+    "level::LevelArena::normalize_node",
+    "level::LevelArena::param",
+    "level::LevelArena::rollback",
+    "level::LevelArena::subst_params",
+    "level::LevelArena::succ",
+    "level::LevelArena::with_limits",
+    "level::NameTable::get",
+    "level::NameTable::intern",
+    "level::NameTable::intern_name",
+    "level::NameTable::lookup",
+    "level::NameTable::new",
+    "level::NameTable::with_max_bytes",
     "level::hash_name",
-    "level::impl::default",
-    "level::impl::get",
-    "level::impl::imax",
-    "level::impl::intern",
-    "level::impl::intern_name",
-    "level::impl::intern_node",
-    "level::impl::is_equiv",
-    "level::impl::is_zero_equiv",
-    "level::impl::leq",
-    "level::impl::leq_normalized",
-    "level::impl::leq_offset",
-    "level::impl::lookup",
-    "level::impl::max",
-    "level::impl::mk_imax",
-    "level::impl::mk_imax_normalized",
-    "level::impl::mk_max",
-    "level::impl::mk_max_normalized",
-    "level::impl::new",
-    "level::impl::normalize",
-    "level::impl::normalize_node",
-    "level::impl::param",
-    "level::impl::rollback",
-    "level::impl::subst_params",
-    "level::impl::succ",
-    "level::impl::with_limits",
-    "level::impl::with_max_bytes",
-    "nat::impl::add",
-    "nat::impl::cmp",
-    "nat::impl::default",
-    "nat::impl::div_rem",
-    "nat::impl::div_rem_u64",
-    "nat::impl::fmt",
-    "nat::impl::from",
-    "nat::impl::from_limbs",
-    "nat::impl::mul",
-    "nat::impl::parse_decimal",
-    "nat::impl::parse_decimal_canonical",
-    "nat::impl::partial_cmp",
-    "nat::impl::pred",
-    "nat::impl::shl",
-    "nat::impl::shl1_with_bit",
-    "nat::impl::shr",
-    "nat::impl::sub",
-    "nat::impl::succ",
+    "nat::<Nat as Default>::default",
+    "nat::<Nat as From<u64>>::from",
+    "nat::<Nat as Ord>::cmp",
+    "nat::<Nat as PartialOrd>::partial_cmp",
+    "nat::<Nat as fmt::Display>::fmt",
+    "nat::<NatError as fmt::Display>::fmt",
+    "nat::Nat::add",
+    "nat::Nat::div_rem",
+    "nat::Nat::div_rem_u64",
+    "nat::Nat::exact_log2",
+    "nat::Nat::from_limbs",
+    "nat::Nat::mul",
+    "nat::Nat::parse_decimal",
+    "nat::Nat::parse_decimal_canonical",
+    "nat::Nat::pred",
+    "nat::Nat::shl",
+    "nat::Nat::shl1_with_bit",
+    "nat::Nat::shr",
+    "nat::Nat::sub",
+    "nat::Nat::succ",
     "nat::parse_validated_digits",
     "nat::trim_leading_zeros",
-    "policy::impl::allows_subset_of",
-    "policy::impl::check_axiom",
-    "policy::impl::custom",
-    "policy::impl::fmt",
-    "policy::impl::is_allowed",
-    "policy::impl::with_allowed",
+    "policy::<PolicyError as fmt::Display>::fmt",
+    "policy::AxiomPolicy::allows_subset_of",
+    "policy::AxiomPolicy::check_axiom",
+    "policy::AxiomPolicy::custom",
+    "policy::AxiomPolicy::is_allowed",
+    "policy::AxiomPolicy::with_allowed",
+  ],
+  leanNames: {
+    "level::LevelArena::exhausted": "level.LevelArena.impl.exhausted",
+  },
+  auxiliary: [
+    "alloc.alloc.Global.Insts.CoreAllocAllocatorClone",
+    "core.alloc.AllocatorClone",
+    "level.Level",
+    "level.Level.Insts.CoreCloneClone",
+    "level.Level.Insts.CoreCloneClone.clone",
+    "level.Level.Insts.CoreMarkerCopy",
+    "level.LevelArena",
+    "level.LevelArena.all_params_declared_loop",
+    "level.LevelArena.all_params_declared_loop.body",
+    "level.LevelArena.covers.closure",
+    "level.LevelArena.covers.closure.Insts.CoreOpsFunctionFnOnceTupleBool",
+    "level.LevelArena.covers.closure.Insts.CoreOpsFunctionFnOnceTupleBool.call_once",
+    "level.LevelArena.covers.closure_1",
+    "level.LevelArena.covers.closure_1.Insts.CoreOpsFunctionFnOnceTupleNameIdBool",
+    "level.LevelArena.covers.closure_1.Insts.CoreOpsFunctionFnOnceTupleNameIdBool.call_once",
+    "level.LevelArena.is_always_zero.closure",
+    "level.LevelArena.is_always_zero.closure.Insts.CoreOpsFunctionFnOnceTupleLevelMetaBool",
+    "level.LevelArena.is_always_zero.closure.Insts.CoreOpsFunctionFnOnceTupleLevelMetaBool.call_once",
+    "level.LevelArena.is_nonzero.closure",
+    "level.LevelArena.is_nonzero.closure.Insts.CoreOpsFunctionFnOnceTupleLevelMetaBool",
+    "level.LevelArena.is_nonzero.closure.Insts.CoreOpsFunctionFnOnceTupleLevelMetaBool.call_once",
+    "level.LevelId",
+    "level.LevelId.Insts.CoreCmpEq",
+    "level.LevelId.Insts.CoreCmpEq.assert_fields_are_eq",
+    "level.LevelId.Insts.CoreCmpOrd",
+    "level.LevelId.Insts.CoreCmpOrd.cmp",
+    "level.LevelId.Insts.CoreCmpPartialEqLevelId",
+    "level.LevelId.Insts.CoreCmpPartialEqLevelId.eq",
+    "level.LevelId.Insts.CoreCmpPartialOrdLevelId",
+    "level.LevelId.Insts.CoreCmpPartialOrdLevelId.partial_cmp",
+    "level.LevelMeta",
+    "level.LevelMeta.Insts.CoreCloneClone",
+    "level.LevelMeta.Insts.CoreCloneClone.clone",
+    "level.LevelMeta.Insts.CoreMarkerCopy",
+    "level.NameId",
+    "level.NameId.Insts.CoreCmpPartialEqNameId",
+    "level.NameId.Insts.CoreCmpPartialEqNameId.eq",
+    "level.NameTable",
+    "nat.DECIMAL_CHUNK_DIGITS",
+    "nat.Nat",
+    "nat.NatOp",
+    "nat.Repr",
+    "policy.AxiomPolicy",
+    "table.HashMixer",
+    "table.HashMixer.finish",
+    "table.HashMixer.mix_u32",
+    "table.HashMixer.mix_u64",
+    "table.HashMixer.mix_u8",
+    "table.HashMixer.new",
+    "table.InternTable",
   ],
   externalAxioms: [
-    "alloc::collections::btree::set::BTreeSet",
-    "alloc::collections::btree::set::impl::insert",
-    "alloc::collections::btree::set::impl::new",
-    "alloc::vec::impl::as_slice",
-    "alloc::vec::impl::pop",
-    "core::convert::num::ptr_try_from_impls::impl::try_from",
-    "core::mem::maybe_uninit::MaybeUninit",
-    "core::num::impl::div_euclid",
-    "core::num::impl::saturating_mul",
-    "core::option::impl::branch",
-    "core::option::impl::copied",
-    "core::option::impl::eq",
-    "core::option::impl::from_residual",
-    "core::option::impl::map_or_else",
-    "core::result::impl::ok",
-    "core::slice::impl::last",
-    "core::slice::raw::from_ref",
-    "core::str::traits::impl::eq",
+    "Str.Insts.CoreCmpPartialEqStr.eq",
+    "U64.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from",
+    "Usize.Insts.CoreConvertTryFromU32TryFromIntError.try_from",
+    "alloc.collections.btree.set.BTreeSet",
+    "alloc.collections.btree.set.BTreeSet.insert",
+    "alloc.collections.btree.set.BTreeSetTGlobal.new",
+    "alloc.vec.Vec.as_slice",
+    "alloc.vec.Vec.pop",
+    "core.mem.maybe_uninit.MaybeUninit",
+    "core.num.U64.div_euclid",
+    "core.num.U64.saturating_mul",
+    "core.num.Usize.saturating_mul",
+    "core.option.Option.Insts.CoreCmpPartialEqOption.eq",
+    "core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual",
+    "core.option.Option.Insts.CoreOpsTry_traitTry.branch",
+    "core.option.Option.map_or_else",
+    "core.option.OptionShared0T.copied",
+    "core.result.Result.ok",
+    "core.slice.Slice.last",
+    "core.slice.raw.from_ref",
   ],
 };
 
@@ -156,6 +225,24 @@ export interface RealizeReport {
 
 const sorted = (xs: Iterable<string>): ReadonlyArray<string> =>
   Arr.sort(Arr.dedupe(Arr.fromIterable(xs)), Order.String);
+const repeated = (xs: ReadonlyArray<string>): ReadonlyArray<string> =>
+  sorted(Arr.filter(xs, (x, index) => xs.indexOf(x) !== index));
+const memoLast = <K extends ReadonlyArray<unknown>, V>(
+  compute: (...key: K) => V
+): ((...key: K) => V) => {
+  let last: { readonly key: K; readonly value: V } | undefined;
+  return (...key) => {
+    const known = last;
+    if (
+      known !== undefined &&
+      Arr.every(key, (part, i) => part === known.key[i])
+    )
+      return known.value;
+    const value = compute(...key);
+    last = { key, value };
+    return value;
+  };
+};
 const without = (
   xs: ReadonlyArray<string>,
   ys: ReadonlyArray<string>
@@ -186,12 +273,153 @@ const crateRefs = (code: string): ReadonlyArray<string> =>
     (hit) => hit[1] ?? ""
   );
 
+interface SourceSpan {
+  readonly file: string;
+  readonly at: string;
+  readonly from: readonly [number, number];
+  readonly to: readonly [number, number];
+}
+
+interface SourceFunction extends SourceSpan {
+  readonly key: string;
+  readonly text: string;
+  readonly llbcPath: string;
+  readonly leanName: string | undefined;
+  readonly leanDoc: string | undefined;
+}
+
+interface GeneratedOrigin extends SourceSpan {
+  readonly names: ReadonlyArray<string>;
+}
+
 interface ModuleScan {
-  readonly functions: ReadonlyArray<string>;
+  readonly functions: ReadonlyArray<SourceFunction>;
+  readonly generated: ReadonlyArray<GeneratedOrigin>;
   readonly impure: ReadonlyArray<string>;
   readonly refs: ReadonlyArray<string>;
   readonly present: boolean;
 }
+
+const CLOSURE_CALLS = ["call", "call_mut", "call_once"] as const;
+const DERIVED = [
+  "assert_fields_are_eq",
+  "clone",
+  "cmp",
+  "default",
+  "eq",
+  "fmt",
+  "hash",
+  "partial_cmp",
+] as const;
+const COMPILER_ITEM = "?";
+
+const spanText = (
+  from: readonly [number, number],
+  to: readonly [number, number]
+): string =>
+  Arr.join(
+    Arr.map([from, to], ([line, col]) => `${String(line)}:${String(col)}`),
+    "-"
+  );
+
+const nodeSpan = (module: string, node: RustNode): SourceSpan => {
+  const from = [node.startPosition.row + 1, node.startPosition.column] as const;
+  const to = [node.endPosition.row + 1, node.endPosition.column] as const;
+  return {
+    file: `proofseam-kcheck-core/src/${module}.rs`,
+    at: spanText(from, to),
+    from,
+    to,
+  };
+};
+
+const typeText = (node: RustNode | null): string =>
+  Str.replaceAll(/\s+/gu, " ")(node?.text ?? COMPILER_ITEM);
+
+const scanItems = (module: string, source: string) =>
+  withRustTree({
+    src: source,
+    fn: (tree) => {
+      const functions: Array<SourceFunction> = [];
+      const generated: Array<GeneratedOrigin> = [];
+      const addFunction = (node: RustNode, owner: RustNode | undefined) => {
+        const name = node.childForFieldName("name")?.text ?? COMPILER_ITEM;
+        const self = typeText(owner?.childForFieldName("type") ?? null);
+        const trait = owner?.childForFieldName("trait") ?? null;
+        const nested = owner !== undefined && owner.type !== "impl_item";
+        const base = {
+          ...nodeSpan(module, node),
+          text: node.text,
+          leanName: undefined,
+          leanDoc: undefined,
+        };
+        if (nested)
+          functions.push({
+            ...base,
+            key: `${module}::<${owner.type} ${typeText(owner.childForFieldName("name"))}>::${name}`,
+            llbcPath: COMPILER_ITEM,
+          });
+        else if (trait !== null)
+          functions.push({
+            ...base,
+            key: `${module}::<${self} as ${typeText(trait)}>::${name}`,
+            llbcPath: `${module}::{trait}::${name}`,
+          });
+        else if (owner === undefined)
+          functions.push({
+            ...base,
+            key: `${module}::${name}`,
+            llbcPath: `${module}::${name}`,
+            leanName: `${module}.${name}`,
+            leanDoc: `[${CRATE}::${module}::${name}]:`,
+          });
+        else
+          functions.push({
+            ...base,
+            key: `${module}::${self}::${name}`,
+            llbcPath: `${module}::{type}::${name}`,
+            leanName: `${module}.${self}.${name}`,
+            leanDoc: `[${CRATE}::${module}::{${CRATE}::${module}::${self}}::${name}]:`,
+          });
+      };
+      const walk = (node: RustNode, owner: RustNode | undefined): void => {
+        let inner = owner;
+        const name = node.childForFieldName("name")?.text ?? "";
+        const origin = nodeSpan(module, node);
+        if (
+          node.type === "function_item" ||
+          node.type === "function_signature_item"
+        ) {
+          addFunction(node, owner);
+          generated.push({
+            ...origin,
+            names: [...CLOSURE_CALLS, COMPILER_ITEM],
+          });
+          inner = node;
+        } else if (
+          node.type === "impl_item" ||
+          node.type === "trait_item" ||
+          node.type === "mod_item"
+        )
+          inner = node;
+        else if (node.type === "const_item")
+          generated.push({ ...origin, names: [name] });
+        else if (node.type === "struct_item" || node.type === "enum_item")
+          generated.push({
+            ...origin,
+            names: [name, ...CLOSURE_CALLS, COMPILER_ITEM],
+          });
+        else if (
+          node.type === "attribute_item" &&
+          node.text.startsWith("#[derive(")
+        )
+          generated.push({ ...origin, names: DERIVED });
+        for (const child of node.namedChildren) walk(child, inner);
+      };
+      walk(tree.rootNode, undefined);
+      return { functions, generated };
+    },
+  });
 
 const scans = new Map<string, ModuleScan>();
 
@@ -202,10 +430,7 @@ const scanModule = (module: string, source: string): ModuleScan => {
   const stripped = stripRustCfgTestItems(source) ?? "";
   const code = maskRustSource({ src: stripped }) ?? "";
   const scan: ModuleScan = {
-    functions: extractQualifiedRustFunctionNames({
-      code: stripped,
-      modulePath: [module],
-    }),
+    ...scanItems(module, stripped),
     impure: sorted(
       Arr.map(Arr.fromIterable(Str.matchAll(IMPURE_RE)(code)), (hit) => hit[0])
     ),
@@ -215,6 +440,16 @@ const scanModule = (module: string, source: string): ModuleScan => {
   scans.set(key, scan);
   return scan;
 };
+
+const pureScans = (sources: ReadonlyMap<string, string>) =>
+  Arr.map(PURE_MODULES, (module) =>
+    scanModule(module, sources.get(module) ?? "")
+  );
+
+export const sourceFunctions = (
+  sources: ReadonlyMap<string, string>
+): ReadonlyArray<SourceFunction> =>
+  Arr.flatMap(pureScans(sources), (scan) => scan.functions);
 
 export const checkPureModules = (input: {
   readonly sources: ReadonlyMap<string, string>;
@@ -226,9 +461,10 @@ export const checkPureModules = (input: {
     module,
     scan: scanModule(module, input.sources.get(module) ?? ""),
   }));
-  const functions = Arr.flatMap(scanned, ({ module, scan }) =>
-    Arr.contains(PURE_MODULES, module) ? [...scan.functions] : []
+  const inventory = Arr.flatMap(pureScans(input.sources), (scan) =>
+    Arr.map(scan.functions, (fn) => fn.key)
   );
+  const functions = sorted(inventory);
   const claimed = [...contract.translated, ...contract.extractedOnly];
   const scopeError = validateRustCrateScope({ code: lib });
   const libCode = maskRustSource({ src: lib }) ?? "";
@@ -265,6 +501,7 @@ export const checkPureModules = (input: {
         )
       )
     ),
+    emptyCheck("colliding-functions", repeated(inventory)),
     emptyCheck("undisclosed-functions", without(functions, claimed)),
     emptyCheck("missing-functions", without(claimed, functions)),
     {
@@ -283,10 +520,38 @@ export const checkPureModules = (input: {
   ]);
 };
 
+const Point = Schema.Struct({ line: Schema.Finite, col: Schema.Finite });
+const NonNull = Schema.Record(Schema.String, Schema.Unknown);
+const Body = Schema.Union([
+  Schema.Struct({
+    Structured: Schema.Struct({
+      locals: Schema.Struct({
+        arg_count: Schema.Finite,
+        locals: Schema.NonEmptyArray(NonNull),
+      }),
+      body: Schema.Struct({
+        span: NonNull,
+        statements: Schema.NonEmptyArray(NonNull),
+      }),
+    }),
+  }),
+  Schema.Struct({
+    Unstructured: Schema.Struct({
+      locals: Schema.Struct({
+        arg_count: Schema.Finite,
+        locals: Schema.NonEmptyArray(NonNull),
+      }),
+      body: Schema.NonEmptyArray(NonNull),
+    }),
+  }),
+]);
 const Llbc = Schema.Struct({
   has_errors: Schema.Boolean,
   translated: Schema.Struct({
     crate_name: Schema.String,
+    files: Schema.Array(
+      Schema.Struct({ id: Schema.Finite, name: Schema.Unknown })
+    ),
     item_names: Schema.Array(
       Schema.Struct({ key: Schema.Unknown, value: Schema.Unknown })
     ),
@@ -294,7 +559,21 @@ const Llbc = Schema.Struct({
       Schema.NullOr(
         Schema.Struct({
           def_id: Schema.Finite,
-          item_meta: Schema.Struct({ has_errors: Schema.Boolean }),
+          item_meta: Schema.Struct({
+            is_local: Schema.Boolean,
+            has_errors: Schema.Boolean,
+            source_text: Schema.NullOr(Schema.String),
+            span: Schema.Struct({
+              Untagged: Schema.Struct({
+                data: Schema.Struct({
+                  file_id: Schema.Finite,
+                  beg: Point,
+                  end: Point,
+                }),
+              }),
+            }),
+          }),
+          signature: Schema.Struct({ inputs: Schema.Array(Schema.Unknown) }),
           body: Schema.Unknown,
         })
       )
@@ -302,16 +581,17 @@ const Llbc = Schema.Struct({
   }),
 });
 const decodeLlbc = Schema.decodeUnknownResult(Schema.fromJsonString(Llbc));
+const isBody = Schema.is(Body);
 const isFunKey = Schema.is(Schema.Struct({ Fun: Schema.Finite }));
+const isLocalFile = Schema.is(Schema.Struct({ Local: Schema.String }));
 const isIdent = Schema.is(
   Schema.Struct({ Ident: Schema.Tuple([Schema.String, Schema.Finite]) })
 );
-const isImpl = Schema.is(Schema.Struct({ Impl: Schema.Unknown }));
-const isBody = Schema.is(
-  Schema.Union([
-    Schema.Struct({ Structured: Schema.Unknown }),
-    Schema.Struct({ Unstructured: Schema.Unknown }),
-  ])
+const isTypeImpl = Schema.is(
+  Schema.Struct({ Impl: Schema.Struct({ Ty: Schema.Unknown }) })
+);
+const isTraitImpl = Schema.is(
+  Schema.Struct({ Impl: Schema.Struct({ Trait: Schema.Unknown }) })
 );
 const isShared = Schema.is(Schema.Struct({ Deduplicated: Schema.Finite }));
 const isNameNode = Schema.is(
@@ -325,7 +605,8 @@ const isNameNode = Schema.is(
 
 const partName = (part: unknown): string => {
   if (isIdent(part)) return part.Ident[0];
-  return isImpl(part) ? "impl" : "?";
+  if (isTypeImpl(part)) return "{type}";
+  return isTraitImpl(part) ? "{trait}" : COMPILER_ITEM;
 };
 
 const makeNameReader = () => {
@@ -334,7 +615,7 @@ const makeNameReader = () => {
     if (Array.isArray(name)) return Arr.join(Arr.map(name, partName), "::");
     if (name === null) return "";
     if (isShared(name)) return seen.get(name.Deduplicated) ?? "?";
-    if (!isNameNode(name)) return "?";
+    if (!isNameNode(name)) return COMPILER_ITEM;
     const [id, { elem, parent }] = name.Value;
     const prefix = read(parent);
     const path =
@@ -345,85 +626,276 @@ const makeNameReader = () => {
   return read;
 };
 
-export const extractedFunctions = (
-  rawLlbc: string
-): ReadonlyArray<string> | undefined => {
-  const decoded = decodeLlbc(rawLlbc);
+const hasArity = (body: typeof Body.Type, arity: number): boolean => {
+  const { locals } = "Structured" in body ? body.Structured : body.Unstructured;
+  return locals.arg_count === arity && locals.locals.length > arity;
+};
+
+type Decoded = Extract<
+  ReturnType<typeof decodeLlbc>,
+  { readonly _tag: "Success" }
+>["success"];
+type FunDecl = NonNullable<Decoded["translated"]["fun_decls"][number]>;
+
+const declSpan = (
+  decl: FunDecl,
+  files: ReadonlyMap<number, string>
+): SourceSpan => {
+  const { beg, end, file_id: file } = decl.item_meta.span.Untagged.data;
+  const from = [beg.line, beg.col] as const;
+  const to = [end.line, end.col] as const;
+  return {
+    file: files.get(file) ?? COMPILER_ITEM,
+    at: spanText(from, to),
+    from,
+    to,
+  };
+};
+
+const before = (
+  a: readonly [number, number],
+  b: readonly [number, number]
+): boolean => a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]);
+
+const inside = (outer: SourceSpan, inner: SourceSpan): boolean =>
+  outer.file === inner.file &&
+  before(outer.from, inner.from) &&
+  before(inner.to, outer.to);
+
+interface LlbcInventory {
+  readonly extracted: ReadonlyArray<string>;
+  readonly unexpected: ReadonlyArray<string>;
+}
+
+export const readLlbcInventory = (input: {
+  readonly llbc: string;
+  readonly sources: ReadonlyMap<string, string>;
+}): LlbcInventory | undefined => {
+  const decoded = decodeLlbc(input.llbc);
   if (Result.isFailure(decoded)) return undefined;
   const { has_errors: hasErrors, translated } = decoded.success;
   if (hasErrors || translated.crate_name !== CRATE) return undefined;
+  const files = new Map(
+    Arr.flatMap(translated.files, ({ id, name }) =>
+      isLocalFile(name) ? [[id, name.Local] as const] : []
+    )
+  );
   const read = makeNameReader();
   const names = new Map<number, string>();
   for (const { key, value } of translated.item_names) {
     const name = read(value);
-    if (isFunKey(key)) names.set(key.Fun, name);
+    if (!isFunKey(key)) continue;
+    if (names.has(key.Fun)) return undefined;
+    names.set(key.Fun, name);
   }
-  return sorted(
-    Arr.flatMap(translated.fun_decls, (decl) => {
-      if (decl === null || decl.item_meta.has_errors || !isBody(decl.body))
-        return [];
-      const name = names.get(decl.def_id) ?? "";
-      return Str.startsWith(`${CRATE}::`)(name)
-        ? [Str.slice(CRATE.length + 2)(name)]
-        : [];
-    })
+  const refused: Array<FunDecl> = [];
+  const decls = Arr.flatMap(translated.fun_decls, (decl) => {
+    if (decl === null || decl.item_meta.has_errors || !isBody(decl.body)) {
+      if (decl !== null) refused.push(decl);
+      return [];
+    }
+    return [{ decl, body: decl.body }];
+  });
+  if (
+    repeated(
+      Arr.map([...refused, ...Arr.map(decls, ({ decl }) => decl)], (decl) =>
+        String(decl.def_id)
+      )
+    ).length > 0
+  )
+    return undefined;
+  const scans = pureScans(input.sources);
+  const functions = Arr.flatMap(scans, (scan) => scan.functions);
+  const generated = Arr.flatMap(scans, (scan) => scan.generated);
+  const pureFiles = new Set(
+    Arr.map(PURE_MODULES, (module) => `proofseam-kcheck-core/src/${module}.rs`)
   );
-};
-
-const collapseImpls = (path: string): string => {
-  let depth = 0;
-  let out = "";
-  for (const char of path) {
-    if (char === "{") {
-      if (depth === 0) out += "impl";
-      depth += 1;
-    } else if (char === "}") depth -= 1;
-    else if (depth === 0) out += char;
+  const extracted: Array<string> = [];
+  const unexpected: Array<string> = [];
+  const locate = (decl: FunDecl) => {
+    const span = declSpan(decl, files);
+    const path = names.get(decl.def_id) ?? COMPILER_ITEM;
+    const pure =
+      pureFiles.has(span.file) ||
+      Arr.some(PURE_MODULES, (module) =>
+        Str.startsWith(`${CRATE}::${module}::`)(path)
+      );
+    return { span, path, pure, label: `${path} at ${span.file}:${span.at}` };
+  };
+  for (const decl of refused) {
+    const { label, pure } = locate(decl);
+    if (pure) unexpected.push(label);
   }
-  return out;
+  for (const { body, decl } of decls) {
+    const { label, path, pure, span } = locate(decl);
+    if (!pure) continue;
+    if (
+      !decl.item_meta.is_local ||
+      !hasArity(body, decl.signature.inputs.length)
+    ) {
+      unexpected.push(label);
+      continue;
+    }
+    const match = Arr.filter(
+      functions,
+      (fn) =>
+        `${CRATE}::${fn.llbcPath}` === path &&
+        fn.file === span.file &&
+        fn.at === span.at &&
+        fn.text === decl.item_meta.source_text
+    );
+    if (match[0] !== undefined) {
+      extracted.push(match[0].key);
+      continue;
+    }
+    const terminal = Str.split("::")(path).at(-1) ?? COMPILER_ITEM;
+    if (
+      !Arr.some(
+        generated,
+        (origin) => inside(origin, span) && Arr.contains(origin.names, terminal)
+      )
+    )
+      unexpected.push(label);
+  }
+  return {
+    extracted: sorted(extracted),
+    unexpected: sorted([
+      ...unexpected,
+      ...Arr.map(repeated(extracted), (key) => `duplicate ${key}`),
+    ]),
+  };
 };
 
-interface LeanTranslation {
-  readonly definitions: ReadonlyArray<string>;
-  readonly axioms: ReadonlyArray<string>;
+interface LeanDeclaration {
+  readonly kind: string;
+  readonly name: string;
+  readonly doc: string;
+  readonly source: string;
 }
 
-const LEAN_ITEM_RE =
-  /\/-- \[([^\n]+)\]:?\n(?:(?!-\/)[\s\S])*-\/\s*(?:@\[(?:"[^"]*"|[^\]"])*\]\s*)*(def|axiom)\b/gu;
+const LEAN_DECL_RE =
+  /(?<![\w.'«])(def|axiom|theorem|lemma|opaque|abbrev|instance|example|inductive|structure|class|impl_def|macro|macro_rules|syntax|elab|elab_rules|notation|infixl?|infixr|prefix|postfix|initialize|builtin_initialize|constant|unsafe|partial|extern|sorry|admit|native_decide|alias|export|attribute|run_cmd|run_elab|run_meta)(?![\w.'])(?:[ \t\n]+([^\s({[:]+))?/gu;
+const DEFINITION_KINDS = ["def", "structure", "inductive", "impl_def"] as const;
+const LEAN_HEAD_RE = /^\s*(?:@\[[^\]]*\]\s*|(?:noncomputable|public)\s+)*$/u;
 
-const readLeanTranslation = (lean: string): LeanTranslation => {
-  const items = Arr.map(
-    Arr.fromIterable(Str.matchAll(LEAN_ITEM_RE)(lean)),
-    (hit) => ({ path: collapseImpls(hit[1] ?? ""), kind: hit[2] ?? "" })
-  );
-  const named = (kind: string) =>
-    Arr.map(
-      Arr.filter(items, (item) => item.kind === kind),
-      (item) => item.path
-    );
-  const documented = named("axiom");
-  const total = Arr.fromIterable(Str.matchAll(/\baxiom\b/gu)(lean)).length;
-  const escapes = sorted(
-    Arr.map(
-      Arr.fromIterable(
-        Str.matchAll(/\b(?:sorry|admit|unsafe|native_decide)\b/gu)(lean)
-      ),
-      (hit) => hit[0]
+const maskLean = (lean: string) => {
+  const docs: Array<{ readonly end: number; readonly text: string }> = [];
+  let code = "";
+  for (let i = 0; i < lean.length;) {
+    let end = i + 1;
+    if (Str.startsWith("--")(lean.slice(i, i + 2))) {
+      while (end < lean.length && lean[end] !== "\n") end += 1;
+    } else if (lean.slice(i, i + 2) === "/-") {
+      let depth = 1;
+      end = i + 2;
+      while (end < lean.length && depth > 0) {
+        const pair = lean.slice(end, end + 2);
+        if (pair === "/-" || pair === "-/") {
+          depth += pair === "/-" ? 1 : -1;
+          end += 2;
+        } else end += 1;
+      }
+      if (lean[i + 2] === "-")
+        docs.push({ end, text: Str.trim(lean.slice(i + 3, end - 2)) });
+    } else if (lean[i] === '"') {
+      while (end < lean.length && lean[end] !== '"')
+        end += lean[end] === "\\" ? 2 : 1;
+      end += 1;
+    } else {
+      code += lean[i] ?? "";
+      i += 1;
+      continue;
+    }
+    code += Str.replaceAll(/[^\n]/gu, " ")(lean.slice(i, end));
+    i = end;
+  }
+  return { code, docs };
+};
+
+const readLeanDeclarations = ({
+  code,
+  docs,
+}: ReturnType<typeof maskLean>): ReadonlyArray<LeanDeclaration> =>
+  Arr.map(Arr.fromIterable(Str.matchAll(LEAN_DECL_RE)(code)), (hit) => {
+    const start = hit.index ?? 0;
+    const near = Arr.findLast(docs, (doc) => doc.end <= start);
+    const doc =
+      near._tag === "Some" &&
+      LEAN_HEAD_RE.test(code.slice(near.value.end, start))
+        ? near.value.text
+        : "";
+    const [head, source = ""] = Str.split("\n")(doc);
+    return {
+      kind: hit[1] ?? "",
+      name: hit[2] ?? "",
+      doc: Str.trim(head),
+      source: Str.trim(source),
+    };
+  });
+
+const reconcileLean = (input: {
+  readonly lean: string;
+  readonly sources: ReadonlyMap<string, string>;
+  readonly contract: RealizeContract;
+}) => {
+  const { contract } = input;
+  const masked = maskLean(input.lean);
+  const declarations = readLeanDeclarations(masked);
+  const functions = new Map(
+    Arr.flatMap(pureScans(input.sources), (scan) =>
+      Arr.map(scan.functions, (fn) => [fn.key, fn] as const)
     )
   );
-  return {
-    definitions: sorted(
-      Arr.flatMap(named("def"), (path) =>
-        Str.startsWith(`${CRATE}::`)(path)
-          ? [Str.slice(CRATE.length + 2)(path)]
-          : []
-      )
+  const scopes = Arr.map(
+    Arr.fromIterable(
+      Str.matchAll(/(?<![\w.])namespace\s+(\S+)/gu)(masked.code)
     ),
+    (hit) => hit[1] ?? ""
+  );
+  const translated = new Set<LeanDeclaration>();
+  const definitions = Arr.filter(contract.translated, (key) => {
+    const fn = functions.get(key);
+    const name = contract.leanNames[key] ?? fn?.leanName;
+    if (fn?.leanDoc === undefined || name === undefined) return false;
+    const hits = Arr.filter(
+      declarations,
+      (decl) =>
+        decl.kind === "def" &&
+        decl.name === name &&
+        decl.doc === fn.leanDoc &&
+        decl.source === `Source: '${fn.file}', lines ${fn.at}`
+    );
+    for (const hit of hits) translated.add(hit);
+    return hits.length === 1;
+  });
+  const others = Arr.filter(declarations, (decl) => !translated.has(decl));
+  const isAuxiliary = (decl: LeanDeclaration) =>
+    Arr.contains(DEFINITION_KINDS, decl.kind);
+  const axiomDecls = Arr.filter(others, (decl) => decl.kind === "axiom");
+  const total = axiomDecls.length;
+  const documented = Arr.filter(axiomDecls, (decl) => decl.doc !== "");
+  const auxiliary = Arr.map(
+    Arr.filter(others, isAuxiliary),
+    (decl) => decl.name
+  );
+  return {
+    definitions,
+    scoped: scopes.length === 1 && scopes[0] === CRATE,
     axioms: sorted([
-      ...documented,
-      ...escapes,
+      ...Arr.map(axiomDecls, (decl) => decl.name),
       ...(documented.length === total ? [] : ["unattributed axiom"]),
     ]),
+    auxiliary,
+    forbidden: sorted(
+      Arr.map(
+        Arr.filter(
+          others,
+          (decl) => decl.kind !== "axiom" && !isAuxiliary(decl)
+        ),
+        (decl) => Str.trim(`${decl.kind} ${decl.name}`)
+      )
+    ),
+    repeatedNames: repeated(Arr.map(declarations, (decl) => decl.name)),
   };
 };
 
@@ -433,7 +905,20 @@ export interface RealizeEvidence {
   readonly leanCode: number;
   readonly llbc: string;
   readonly lean: string;
+  readonly sources: ReadonlyMap<string, string>;
 }
+
+const lastInventory = memoLast(
+  (llbc: string, sources: ReadonlyMap<string, string>) =>
+    readLlbcInventory({ llbc, sources })
+);
+const lastReconciled = memoLast(
+  (
+    lean: string,
+    sources: ReadonlyMap<string, string>,
+    contract: RealizeContract
+  ) => reconcileLean({ lean, sources, contract })
+);
 
 export const evaluateRealizeEvidence = (input: {
   readonly evidence: RealizeEvidence;
@@ -441,8 +926,9 @@ export const evaluateRealizeEvidence = (input: {
 }): RealizeReport => {
   const { evidence } = input;
   const contract = input.contract ?? KCHECK_REALIZE_CONTRACT;
-  const extracted = extractedFunctions(evidence.llbc);
-  const lean = readLeanTranslation(evidence.lean);
+  const inventory = lastInventory(evidence.llbc, evidence.sources);
+  const lean = lastReconciled(evidence.lean, evidence.sources, contract);
+  const claimed = [...contract.translated, ...contract.extractedOnly];
   const exit = (name: string, code: number): RealizeCheck => ({
     name,
     ok: code === 0,
@@ -454,27 +940,49 @@ export const evaluateRealizeEvidence = (input: {
     exit("lean-kernel", evidence.leanCode),
     {
       name: "llbc-complete",
-      ok: extracted !== undefined && extracted.length > 0,
+      ok: inventory !== undefined && inventory.extracted.length > 0,
       detail:
-        extracted === undefined
+        inventory === undefined
           ? "malformed or erroneous LLBC"
-          : `${String(extracted.length)} function bodies`,
+          : `${String(inventory.extracted.length)} source functions`,
     },
     emptyCheck(
       "unextracted-functions",
-      without(
-        [...contract.translated, ...contract.extractedOnly],
-        extracted ?? []
-      )
+      without(claimed, inventory?.extracted ?? [])
+    ),
+    emptyCheck(
+      "unexpected-extractions",
+      sorted([
+        ...(inventory?.unexpected ?? []),
+        ...without(inventory?.extracted ?? [], claimed),
+      ])
     ),
     emptyCheck(
       "untranslated-functions",
       without(contract.translated, lean.definitions)
     ),
+    {
+      name: "lean-namespace",
+      ok: lean.scoped,
+      detail: lean.scoped ? CRATE : "unexpected namespace",
+    },
+    emptyCheck(
+      "unexpected-translations",
+      sorted([
+        ...without(lean.auxiliary, contract.auxiliary),
+        ...lean.forbidden,
+        ...Arr.map(lean.repeatedNames, (name) => `duplicate ${name}`),
+      ])
+    ),
+    emptyCheck(
+      "stale-translations",
+      without(contract.auxiliary, lean.auxiliary)
+    ),
     emptyCheck(
       "undisclosed-axioms",
       without(lean.axioms, contract.externalAxioms)
     ),
+    emptyCheck("stale-axioms", without(contract.externalAxioms, lean.axioms)),
     {
       name: "contract-nonempty",
       ok: contract.translated.length > 0,
@@ -497,8 +1005,7 @@ export const readPureSources = (
   );
 };
 
-const charonPattern = (name: string): string =>
-  `${CRATE}::${Str.replaceAll("::impl::", "::_::")(name)}`;
+const charonPattern = (name: string): string => `${CRATE}::${name}`;
 
 const readIf = (file: string): string =>
   existsSync(file) ? readFileSync(file, "utf8") : "";
@@ -514,6 +1021,7 @@ export const extractPureModules = (input: {
   readonly contract?: RealizeContract | undefined;
 }): Effect.Effect<RealizeReport> => {
   const contract = input.contract ?? KCHECK_REALIZE_CONTRACT;
+  const sources = readPureSources(input.rootDir);
   const tools = findAeneasTools({ workspaceRoot: input.rootDir });
   if (tools === undefined)
     return Effect.succeed(
@@ -619,6 +1127,7 @@ export const extractPureModules = (input: {
             leanCode: lean.code,
             llbc: readIf(whole.llbc),
             lean: readIf(file),
+            sources,
           },
         });
       }),

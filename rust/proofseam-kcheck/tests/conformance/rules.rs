@@ -509,11 +509,10 @@ fn values_have_their_stated_types() -> Result<()> {
             let other = generator.pick(&choices)?;
             let stated = generator.pick(&[ty, other])?;
             let hints = generator.pick(&[None, ABBREV])?;
-            let actual = k.insert(value_decl(
-                header(&format!("v{round}"), stated),
-                value,
-                hints,
-            ));
+            let decl = value_decl(header(&format!("v{round}"), stated), value, hints);
+            let direct = k.tc().check_decl(&decl);
+            let actual = k.insert(decl);
+            assert_eq!(direct, actual);
             if stated == ty {
                 assert_eq!(actual, Ok(()));
                 count(&mut reached, kind);

@@ -16,6 +16,14 @@ const CLAIMED = [...CONTRACT.translated, ...CONTRACT.extractedOnly];
 const MODULES = [...M.PURE_MODULES, ...M.SUPPORT_MODULES] as const;
 const CRATE = "proofseam_kcheck_core";
 
+const FUNCTIONS = M.sourceFunctions(SOURCES);
+const LEAN_NAMES = new Map(
+  Arr.map(FUNCTIONS, (fn) => [
+    fn.key,
+    CONTRACT.leanNames[fn.key] ?? fn.leanName ?? "",
+  ])
+);
+
 const failing = (report: M.RealizeReport): ReadonlyArray<string> =>
   Arr.map(
     Arr.filter(report.checks, (c) => !c.ok),
@@ -63,6 +71,9 @@ it.effect("rejects every structural escape from the pure module contract", () =>
         escape: t.pick(ESCAPES) ?? ESCAPES[0],
         benign: t.pick(BENIGN) ?? BENIGN[0],
         claimed: t.pick(CLAIMED) ?? "level::hash_level",
+        method:
+          t.pick(["strict", "zero", "default", "is_empty"] as const) ??
+          "strict",
         added: `probe_${String(t.int(1, 9999))}`,
         attribute:
           t.pick(["#![no_std]", "#![forbid(unsafe_code)]"] as const) ??
@@ -102,6 +113,22 @@ it.effect("rejects every structural escape from the pure module contract", () =>
             edit(d.pure, append(`const fn ${d.added}() {}`)),
             "undisclosed-functions"
           );
+          failsWith(
+            edit(
+              d.pure,
+              append(`struct Twin;\nimpl Twin { const fn ${d.method}() {} }`)
+            ),
+            "undisclosed-functions"
+          );
+          failsWith(
+            edit(
+              d.pure,
+              append(
+                `impl Twin { fn ${d.added}() {} }\nimpl Twin { fn ${d.added}() {} }`
+              )
+            ),
+            "colliding-functions"
+          );
           const drop = (names: ReadonlyArray<string>) =>
             Arr.filter(names, (name) => name !== d.claimed);
           failsWith(SOURCES, "undisclosed-functions", {
@@ -113,7 +140,7 @@ it.effect("rejects every structural escape from the pure module contract", () =>
             ...CONTRACT,
             extractedOnly: [
               ...CONTRACT.extractedOnly,
-              `${d.pure}::impl::${d.added}`,
+              `${d.pure}::Twin::${d.added}`,
             ],
           });
           failsWith(SOURCES, "translated-per-module", {
@@ -135,8 +162,11 @@ it.effect("rejects every structural escape from the pure module contract", () =>
   })
 );
 
-const partOf = (part: string) =>
-  part === "impl" ? { Impl: { Ty: 0 } } : { Ident: [part, 0] };
+type SourceFn = (typeof FUNCTIONS)[number];
+const partOf = (part: string) => {
+  if (part === "{type}") return { Impl: { Ty: 0 } };
+  return part === "{trait}" ? { Impl: { Trait: 0 } } : { Ident: [part, 0] };
+};
 const makeSharedName = () => {
   const seen = new Map<string, number>();
   const share = (parts: ReadonlyArray<string>): unknown => {
@@ -151,151 +181,391 @@ const makeSharedName = () => {
   };
   return share;
 };
+const GOOD_BODY = {
+  Structured: {
+    locals: { arg_count: 0, locals: [{ index: 0 }] },
+    body: { span: { Deduplicated: 0 }, statements: [{ id: 0 }] },
+  },
+};
+const FLAT_BODY = {
+  Unstructured: {
+    locals: { arg_count: 0, locals: [{ index: 0 }] },
+    body: [{ statements: [] }],
+  },
+};
+const BAD_BODIES: ReadonlyArray<unknown> = [
+  null,
+  "Opaque",
+  {},
+  { Structured: null },
+  { Structured: {} },
+  { Structured: "body" },
+  { Unstructured: null },
+  { Unstructured: { ...FLAT_BODY.Unstructured, body: [] } },
+  { Structured: { ...GOOD_BODY.Structured, body: null } },
+  {
+    Structured: {
+      ...GOOD_BODY.Structured,
+      body: { span: {}, statements: [] },
+    },
+  },
+  {
+    Structured: {
+      ...GOOD_BODY.Structured,
+      locals: { arg_count: 0, locals: [] },
+    },
+  },
+];
+const BAD_ARITY = {
+  Structured: {
+    ...GOOD_BODY.Structured,
+    locals: { arg_count: 1, locals: [{ index: 0 }, { index: 1 }] },
+  },
+};
+interface DeclSeed {
+  readonly path: string;
+  readonly fn: SourceFn;
+  readonly body?: unknown;
+  readonly text?: string;
+  readonly line?: number;
+  readonly broken?: boolean;
+  readonly foreign?: boolean;
+  readonly id?: number;
+}
+const seedOf = (fn: SourceFn): DeclSeed => ({ path: fn.llbcPath, fn });
+const SEEDS = Arr.map(FUNCTIONS, seedOf);
+const FILES = Arr.dedupe(Arr.map(FUNCTIONS, (fn) => fn.file));
 const llbcOf = (input: {
-  readonly names: ReadonlyArray<string>;
+  readonly seeds: ReadonlyArray<DeclSeed>;
   readonly shared?: boolean;
   readonly crate?: string;
   readonly hasErrors?: boolean;
-  readonly opaque?: string;
-  readonly broken?: string;
 }) => {
   const share = makeSharedName();
-  const nameOf = (name: string) => {
-    const parts = Str.split("::")(`${CRATE}::${name}`);
-    return input.shared === true ? share(parts) : Arr.map(parts, partOf);
-  };
   return JSON.stringify({
     has_errors: input.hasErrors ?? false,
     translated: {
       crate_name: input.crate ?? CRATE,
-      item_names: Arr.map(input.names, (name, id) => ({
-        key: { Fun: id },
-        value: nameOf(name),
-      })),
+      files: Arr.map(FILES, (Local, id) => ({ id, name: { Local } })),
+      item_names: Arr.map(input.seeds, ({ path }, id) => {
+        const parts = Str.split("::")(`${CRATE}::${path}`);
+        return {
+          key: { Fun: id },
+          value: input.shared === true ? share(parts) : Arr.map(parts, partOf),
+        };
+      }),
       fun_decls: [
         null,
-        ...Arr.map(input.names, (name, id) => ({
-          def_id: id,
-          item_meta: { has_errors: name === input.broken },
-          body: name === input.opaque ? "Opaque" : { Structured: {} },
+        ...Arr.map(input.seeds, (seed, id) => ({
+          def_id: seed.id ?? id,
+          item_meta: {
+            is_local: seed.foreign !== true,
+            has_errors: seed.broken === true,
+            source_text: seed.text ?? seed.fn.text,
+            span: {
+              Untagged: {
+                data: {
+                  file_id: FILES.indexOf(seed.fn.file),
+                  beg: {
+                    line: seed.fn.from[0] + (seed.line ?? 0),
+                    col: seed.fn.from[1],
+                  },
+                  end: { line: seed.fn.to[0], col: seed.fn.to[1] },
+                },
+              },
+            },
+          },
+          signature: { inputs: [] },
+          body: "body" in seed ? seed.body : GOOD_BODY,
         })),
       ],
     },
   });
 };
-const leanItem = (kind: "def" | "axiom", path: string) =>
-  `/-- [${Str.replaceAll("::impl::", "::{x::{y}}::")(path)}]:\n    Source: 'a.rs', lines 1:0-2:1 -/\n@[rust_fun "{[@T]}::f"]\n${kind} item : Nat\n`;
+interface LeanSeed {
+  readonly kind: string;
+  readonly name: string;
+  readonly doc: string;
+  readonly source: string;
+}
+const leanSeed = (key: string): LeanSeed => {
+  const [fn] = Arr.filter(FUNCTIONS, (each) => each.key === key);
+  return {
+    kind: "def",
+    name: LEAN_NAMES.get(key) ?? "",
+    doc: fn?.leanDoc ?? "",
+    source: `Source: '${fn?.file ?? ""}', lines ${fn?.at ?? ""}`,
+  };
+};
+const plainSeed = (kind: string, name: string): LeanSeed => ({
+  kind,
+  name,
+  doc: `[external::${name}]`,
+  source: "Source: '/rustc/library/core/src/lib.rs', lines 1:0-1:1",
+});
+const leanItem = (seed: LeanSeed) =>
+  `/-- ${seed.doc}\n    ${seed.source}\n    Visibility: public -/\n@[rust_fun "{[@T]}::def"]\n${seed.kind} ${seed.name} : Nat\n`;
 const leanOf = (
-  defs: ReadonlyArray<string>,
-  axioms: ReadonlyArray<string>
+  seeds: ReadonlyArray<LeanSeed>,
+  namespace = `namespace ${CRATE}`
 ): string =>
   Arr.join(
-    [
-      ...Arr.map(axioms, (name) => leanItem("axiom", name)),
-      ...Arr.map(defs, (name) => leanItem("def", `${CRATE}::${name}`)),
-    ],
+    [`-- def generated\n/- axiom note /- nested -/ -/\n${namespace}\n`].concat(
+      Arr.map(seeds, leanItem)
+    ),
     "\n"
   );
+const LEAN_SEEDS = [
+  ...Arr.map(CONTRACT.externalAxioms, (name) => plainSeed("axiom", name)),
+  ...Arr.map(CONTRACT.auxiliary, (name) => plainSeed("def", name)),
+  ...Arr.map(CONTRACT.translated, leanSeed),
+];
+const GOOD: M.RealizeEvidence = {
+  charonCode: 0,
+  aeneasCode: 0,
+  leanCode: 0,
+  llbc: llbcOf({ seeds: SEEDS }),
+  lean: leanOf(LEAN_SEEDS),
+  sources: SOURCES,
+};
+const failsWith = (change: Partial<M.RealizeEvidence>, check: string) => {
+  const report = M.evaluateRealizeEvidence({
+    evidence: { ...GOOD, ...change },
+  });
+  assert.isFalse(report.ok, check);
+  assert.include(failing(report), check);
+};
 
-it.effect("accepts only complete, axiom-disclosed extraction evidence", () =>
+it.effect("binds every LLBC body to one declared source function", () =>
   Effect.gen(function* () {
-    const good: M.RealizeEvidence = {
-      charonCode: 0,
-      aeneasCode: 0,
-      leanCode: 0,
-      llbc: llbcOf({ names: CLAIMED }),
-      lean: leanOf(CONTRACT.translated, CONTRACT.externalAxioms),
-    };
-    assert.deepStrictEqual(
-      failing(M.evaluateRealizeEvidence({ evidence: good })),
-      []
+    for (const shared of [true, false])
+      assert.deepStrictEqual(
+        M.readLlbcInventory({
+          llbc: llbcOf({ seeds: SEEDS, shared }),
+          sources: SOURCES,
+        }),
+        { extracted: [...CLAIMED].sort(Str.Order), unexpected: [] }
+      );
+    assert.isTrue(
+      M.evaluateRealizeEvidence({
+        evidence: {
+          ...GOOD,
+          llbc: llbcOf({
+            seeds: Arr.map(SEEDS, (seed) => ({ ...seed, body: FLAT_BODY })),
+          }),
+        },
+      }).ok
     );
+    let completed = 0;
+    const verdict = yield* checkTape({
+      seed: 0x6a_7e33,
+      runs: 12,
+      gen: (t) => ({
+        at: t.int(0, SEEDS.length - 1),
+        step: t.int(1, SEEDS.length - 1),
+        body: t.int(0, BAD_BODIES.length - 1),
+        shared: t.int(0, 1) === 1,
+        added: `probe_${String(t.int(1, 9999))}`,
+      }),
+      prop: (d) =>
+        Effect.sync(() => {
+          const target = SEEDS[d.at];
+          const other = SEEDS[(d.at + d.step) % SEEDS.length];
+          assert.isDefined(target);
+          assert.isDefined(other);
+          const withTarget = (change: Partial<DeclSeed>) =>
+            llbcOf({
+              shared: d.shared,
+              seeds: Arr.map(SEEDS, (seed) =>
+                seed === target ? { ...seed, ...change } : seed
+              ),
+            });
+          const broken: ReadonlyArray<Partial<DeclSeed>> = [
+            { body: BAD_BODIES[d.body] },
+            { body: BAD_ARITY },
+            { broken: true },
+            { foreign: true },
+            { text: `${target.fn.text} ` },
+            { line: 1 },
+            { fn: other.fn },
+            { path: Str.replace(/\w+$/u, d.added)(target.path) },
+          ];
+          for (const change of broken) {
+            const llbc = withTarget(change);
+            failsWith({ llbc }, "unextracted-functions");
+            failsWith({ llbc }, "unexpected-extractions");
+          }
+          for (const change of [
+            { body: { Structured: null } },
+            { body: BAD_ARITY },
+            { fn: other.fn },
+          ])
+            assert.isFalse(
+              Arr.contains(
+                M.readLlbcInventory({
+                  llbc: withTarget(change),
+                  sources: SOURCES,
+                })?.extracted ?? [],
+                target.fn.key
+              )
+            );
+          failsWith(
+            {
+              llbc: llbcOf({
+                seeds: Arr.filter(SEEDS, (seed) => seed !== target),
+              }),
+            },
+            "unextracted-functions"
+          );
+          failsWith(
+            { llbc: llbcOf({ seeds: [...SEEDS, target] }) },
+            "unexpected-extractions"
+          );
+          failsWith(
+            { llbc: llbcOf({ seeds: [...SEEDS, { ...target, id: d.at }] }) },
+            "llbc-complete"
+          );
+          completed += 1;
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    assert.strictEqual(completed, 12);
+  })
+);
+
+it.effect("reconciles Lean declarations with the contract both ways", () =>
+  Effect.gen(function* () {
     assert.deepStrictEqual(
-      M.extractedFunctions(llbcOf({ names: CLAIMED, shared: true })),
-      M.extractedFunctions(good.llbc)
+      failing(M.evaluateRealizeEvidence({ evidence: GOOD })),
+      []
     );
     assert.isFalse(
       M.evaluateRealizeEvidence({
-        evidence: good,
+        evidence: GOOD,
         contract: { ...CONTRACT, translated: [] },
       }).ok
     );
     let completed = 0;
     const verdict = yield* checkTape({
       seed: 0x6a_7e32,
-      runs: 20,
+      runs: 12,
       gen: (t) => ({
-        claimed: t.pick(CLAIMED) ?? "level::hash_level",
-        translated: t.pick(CONTRACT.translated) ?? "level::hash_level",
-        step:
+        at: t.int(0, CONTRACT.translated.length - 1),
+        step: t.int(1, CONTRACT.translated.length - 1),
+        auxiliary: t.pick(CONTRACT.auxiliary) ?? "",
+        axiom: t.pick(CONTRACT.externalAxioms) ?? "",
+        phase:
           t.pick(["charonCode", "aeneasCode", "leanCode"] as const) ??
           "charonCode",
         code: t.pick([1, 2, 101, 124, -1] as const) ?? 1,
         escape: t.pick(["sorry", "admit", "native_decide"] as const) ?? "sorry",
-        shared: t.int(0, 1) === 1,
-        axiom: `core::probe::fn_${String(t.int(1, 9999))}`,
+        kind:
+          t.pick([
+            "theorem",
+            "opaque",
+            "abbrev",
+            "instance",
+            "alias",
+          ] as const) ?? "theorem",
+        added: `level.probe_${String(t.int(1, 9999))}`,
       }),
       prop: (d) =>
         Effect.sync(() => {
-          const failsWith = (
-            change: Partial<M.RealizeEvidence>,
-            check: string
-          ) => {
-            const report = M.evaluateRealizeEvidence({
-              evidence: { ...good, ...change },
-            });
-            assert.isFalse(report.ok, check);
-            assert.include(failing(report), check);
-          };
-          const step = {
+          const phases = {
             charonCode: "charon-extraction",
             aeneasCode: "aeneas-translation",
             leanCode: "lean-kernel",
           } as const;
-          failsWith({ [d.step]: d.code }, step[d.step]);
+          failsWith({ [d.phase]: d.code }, phases[d.phase]);
           failsWith({ llbc: "" }, "llbc-complete");
           failsWith(
-            { llbc: llbcOf({ names: CLAIMED, hasErrors: true }) },
+            { llbc: llbcOf({ seeds: SEEDS, hasErrors: true }) },
             "llbc-complete"
           );
           failsWith(
-            { llbc: llbcOf({ names: CLAIMED, crate: "other" }) },
+            { llbc: llbcOf({ seeds: SEEDS, crate: "other" }) },
             "llbc-complete"
           );
-          for (const llbc of [
-            llbcOf({
-              names: Arr.filter(CLAIMED, (name) => name !== d.claimed),
-              shared: d.shared,
-            }),
-            llbcOf({ names: CLAIMED, opaque: d.claimed, shared: d.shared }),
-            llbcOf({ names: CLAIMED, broken: d.claimed, shared: d.shared }),
-          ])
-            failsWith({ llbc }, "unextracted-functions");
-          const kept = Arr.filter(
-            CONTRACT.translated,
-            (name) => name !== d.translated
+          const key = CONTRACT.translated[d.at] ?? "";
+          const name = LEAN_NAMES.get(key) ?? "";
+          const other = leanSeed(
+            CONTRACT.translated[(d.at + d.step) % CONTRACT.translated.length] ??
+              ""
           );
+          const change = (target: string, next: Partial<LeanSeed>) =>
+            leanOf(
+              Arr.map(LEAN_SEEDS, (seed) =>
+                seed.name === target ? { ...seed, ...next } : seed
+              )
+            );
+          const drop = (target: string) =>
+            leanOf(Arr.filter(LEAN_SEEDS, (seed) => seed.name !== target));
+          failsWith({ lean: drop(name) }, "untranslated-functions");
+          for (const next of [
+            { name: d.added },
+            { doc: other.doc },
+            { doc: "" },
+            { source: other.source },
+          ]) {
+            const lean = change(name, next);
+            failsWith({ lean }, "untranslated-functions");
+            failsWith({ lean }, "unexpected-translations");
+          }
           failsWith(
-            { lean: leanOf(kept, CONTRACT.externalAxioms) },
+            { lean: change(name, { kind: "axiom" }) },
             "untranslated-functions"
           );
-          const opaque = leanOf(kept, [
-            ...CONTRACT.externalAxioms,
-            `${CRATE}::${d.translated}`,
-          ]);
-          failsWith({ lean: opaque }, "untranslated-functions");
-          failsWith({ lean: opaque }, "undisclosed-axioms");
-          for (const extra of [
-            leanItem("axiom", d.axiom),
-            "axiom undocumented : False",
-            `theorem gap : False := by ${d.escape}`,
+          failsWith(
+            { lean: change(name, { kind: "axiom" }) },
+            "undisclosed-axioms"
+          );
+          const extra = (seed: LeanSeed) => leanOf([...LEAN_SEEDS, seed]);
+          failsWith(
+            { lean: extra(plainSeed("def", d.added)) },
+            "unexpected-translations"
+          );
+          failsWith({ lean: extra(leanSeed(key)) }, "unexpected-translations");
+          failsWith(
+            { lean: extra(plainSeed("def", d.auxiliary)) },
+            "unexpected-translations"
+          );
+          failsWith(
+            { lean: extra(plainSeed(d.kind, d.added)) },
+            "unexpected-translations"
+          );
+          failsWith(
+            { lean: `${GOOD.lean}\n  by ${d.escape}` },
+            "unexpected-translations"
+          );
+          failsWith({ lean: drop(d.auxiliary) }, "stale-translations");
+          failsWith({ lean: drop(d.axiom) }, "stale-axioms");
+          failsWith(
+            { lean: extra(plainSeed("axiom", d.added)) },
+            "undisclosed-axioms"
+          );
+          failsWith(
+            {
+              lean: Str.replace(
+                leanItem(plainSeed("axiom", d.axiom)),
+                `axiom ${d.axiom} : Nat\n`
+              )(GOOD.lean),
+            },
+            "undisclosed-axioms"
+          );
+          for (const namespace of [
+            "",
+            "namespace other",
+            `namespace ${CRATE}\nnamespace inner`,
           ])
-            failsWith({ lean: `${good.lean}\n${extra}` }, "undisclosed-axioms");
+            failsWith(
+              { lean: leanOf(LEAN_SEEDS, namespace) },
+              "lean-namespace"
+            );
           completed += 1;
         }),
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    assert.strictEqual(completed, 20);
+    assert.strictEqual(completed, 12);
   })
 );
 

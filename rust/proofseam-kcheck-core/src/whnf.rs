@@ -160,11 +160,6 @@ impl TypeChecker<'_> {
         }
     }
 
-    fn is_head_redex(&self, expr: ExprId) -> Result<bool, KernelError> {
-        Ok(matches!(self.exprs.get(expr), Some(Expr::App { .. }))
-            && matches!(self.exprs.get(self.app_head(expr)?), Some(Expr::Lam { .. })))
-    }
-
     fn reduce_redexes(
         &mut self,
         body: ExprId,
@@ -276,34 +271,6 @@ impl TypeChecker<'_> {
         self.with_app(value, |tc, head, args| {
             tc.project_field(type_name, idx, head, args)
         })
-    }
-
-    pub(crate) fn project_field(
-        &mut self,
-        type_name: NameId,
-        idx: u32,
-        head: ExprId,
-        args: &[ExprId],
-    ) -> Result<Option<ExprId>, KernelError> {
-        if let Some(Expr::Const { name, .. }) = self.exprs.get(head)
-            && let Some(Declaration::Constructor {
-                induct,
-                num_params,
-                num_fields,
-                ..
-            }) = self.decl(name)
-            && self.is_name(type_name, induct)
-            && idx < *num_fields
-        {
-            let total = usize::try_from(num_params.saturating_add(*num_fields))
-                .map_err(|_| KernelError::InvalidExpr)?;
-            let field = usize::try_from(num_params.saturating_add(idx))
-                .map_err(|_| KernelError::InvalidExpr)?;
-            if args.len() == total {
-                return Ok(args.get(field).copied());
-            }
-        }
-        Ok(None)
     }
 
     fn reduce_quot(

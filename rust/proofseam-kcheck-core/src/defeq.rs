@@ -153,10 +153,6 @@ impl TypeChecker<'_> {
             || self.is_def_eq_unit(t, s)?)
     }
 
-    fn is_true_const(&self, expr: ExprId) -> bool {
-        matches!(self.exprs.get(expr), Some(Expr::Const { name, .. }) if self.is_name(name, "Bool.true"))
-    }
-
     fn quick_def_eq(&mut self, t: ExprId, s: ExprId) -> Result<Option<bool>, KernelError> {
         if t == s {
             return Ok(Some(true));
@@ -626,19 +622,6 @@ impl TypeChecker<'_> {
         self.with_app(expanded, |tc, _, lhs| {
             tc.with_app(other, |tc, _, rhs| tc.is_def_eq_args(lhs, rhs))
         })
-    }
-
-    fn is_def_eq_const(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
-        match (self.exprs.get(t), self.exprs.get(s)) {
-            (
-                Some(Expr::Const { name, levels }),
-                Some(Expr::Const {
-                    name: other,
-                    levels: other_levels,
-                }),
-            ) => Ok(name == other && self.is_def_eq_levels(levels, other_levels)?),
-            _ => Ok(false),
-        }
     }
 
     fn is_def_eq_projection(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {

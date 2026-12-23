@@ -2,12 +2,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::{Deref, DerefMut};
 
+use crate::admission::DeclarationAdmission;
 use crate::env::{Declaration, Environment};
 use crate::error::KernelError;
 use crate::expr::{BinderInfo, ConstArgsId, Expr, ExprArena, ExprId, FVarId, Literal};
 use crate::level::{LevelArena, LevelId, NameId, NameTable};
-use crate::state::State;
-use crate::subst::{LocalDecl, abstract_fvars, instantiate_rev};
+use crate::state::{CacheEvictionPolicy, State};
+use crate::subst::{LocalContext, LocalDecl, abstract_fvars, instantiate_rev};
 
 pub struct TypeChecker<'a> {
     state: State<'a>,
@@ -67,6 +68,23 @@ impl<'a> TypeChecker<'a> {
         let result = f(self);
         self.lctx.truncate(saved);
         result
+    }
+
+    #[must_use]
+    pub const fn lctx(&self) -> &LocalContext {
+        self.state.lctx()
+    }
+
+    pub fn lctx_mut(&mut self) -> &mut LocalContext {
+        self.state.lctx_mut()
+    }
+
+    pub fn evict_caches(&mut self, policy: CacheEvictionPolicy) {
+        self.state.evict_caches(policy);
+    }
+
+    pub fn check_decl(&mut self, decl: &Declaration) -> Result<(), KernelError> {
+        self.admit(decl)
     }
 
     pub fn infer_type(&mut self, expr: ExprId) -> Result<ExprId, KernelError> {
