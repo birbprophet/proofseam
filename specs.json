@@ -1236,8 +1236,8 @@
         },
         {
           "file": "rust/proofseam-kcheck-core/src/defeq.rs",
-          "find": "Err(KernelError::StepLimitExceeded) if !self.levels.exhausted() => None,",
-          "replace": "Err(KernelError::StepLimitExceeded) if !self.levels.exhausted() => Some(true),"
+          "find": "Err(KernelError::StepLimitExceeded) if spent && !self.levels.exhausted() => None,",
+          "replace": "Err(KernelError::StepLimitExceeded) if spent && !self.levels.exhausted() => Some(true),"
         },
         {
           "file": "rust/proofseam-kcheck-core/src/defeq.rs",

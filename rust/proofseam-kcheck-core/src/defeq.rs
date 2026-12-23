@@ -375,10 +375,11 @@ impl TypeChecker<'_> {
         self.max_steps = limit;
         let result = f(self);
         self.max_steps = outer;
+        let spent = self.steps > limit;
         self.steps = self.steps.min(limit);
         let answer = match result {
             Err(KernelError::DepthLimitExceeded) => None,
-            Err(KernelError::StepLimitExceeded) if !self.levels.exhausted() => None,
+            Err(KernelError::StepLimitExceeded) if spent && !self.levels.exhausted() => None,
             other => Some(other?),
         };
         if answer != Some(true) {

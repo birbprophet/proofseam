@@ -1187,6 +1187,13 @@ fn members_are_equal_exactly_in_types_with_one_value() -> Result<()> {
             let first = k.bind(&vars, first.term, true)?;
             let second = k.bind(&vars, second.term, true)?;
             assert_eq!(k.equal(first, second)?, members != Members::Many, "{round}");
+            let (foreign, _) = generator.pick(&near)?;
+            let vars = [k.var(ty)?, k.var(foreign)?];
+            let [first, second] = vars;
+            let first = k.bind(&vars, first.term, true)?;
+            let second = k.bind(&vars, second.term, true)?;
+            let same = foreign == ty && members != Members::Many;
+            assert_eq!(k.equal(first, second)?, same, "{round}");
             let case = match members {
                 Members::Proof => 0,
                 Members::One => 1,
