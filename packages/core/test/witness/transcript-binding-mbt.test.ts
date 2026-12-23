@@ -194,7 +194,7 @@ describe("@proofseam/core/witness transcript-binding MBT oracle", () => {
               completed += 1;
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.strictEqual(completed, 144);
         assert.strictEqual(pending.size, 0);
       })

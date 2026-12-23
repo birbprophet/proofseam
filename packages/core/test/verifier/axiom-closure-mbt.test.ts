@@ -6,7 +6,6 @@ import { promisify } from "node:util";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -14,6 +13,8 @@ import * as Layer from "effect/Layer";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
+
+import { drawTapeRuns, replayTapeRuns, type Tape } from "../tape-replay.ts";
 
 const AXIOMS = ["ax0", "ax1", "ax2", "ax3"] as const;
 const KINDS = ["theorem", "sum", "mutual", "definition"] as const;
@@ -198,7 +199,12 @@ it.live(
     Effect.scoped(
       Effect.gen(function* () {
         yield* followsReference;
-        const nodes: Array<Node> = [
+        const gen = (t: Tape) => ({
+          kind: t.pick(KINDS) ?? "theorem",
+          picks: Arr.makeBy(t.int(0, 2), () => t.int(0, 1 << 20)),
+        });
+        const drawn = drawTapeRuns({ seed: 0xa1_0c5, runs: 60, gen });
+        const fixed: ReadonlyArray<Node> = [
           { kind: "sum", deps: [0] },
           { kind: "theorem", deps: [4] },
           { kind: "mutual", deps: [1] },
@@ -207,20 +213,17 @@ it.live(
           { kind: "theorem", deps: [8, 5] },
           { kind: "theorem", deps: [] },
         ];
-        const verdict = yield* checkTape({
-          seed: 0xa1_0c5,
-          runs: 60,
-          gen: (t) => ({
-            kind: t.pick(KINDS) ?? "theorem",
-            picks: Arr.makeBy(t.int(0, 2), () => t.int(0, 1 << 20)),
-          }),
-          prop: ({ kind, picks }) =>
-            Effect.sync(() => {
-              const size = nodes.length + AXIOMS.length;
-              nodes.push({ kind, deps: Arr.map(picks, (p) => p % size) });
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        const nodeOf = (
+          { kind, picks }: ReturnType<typeof gen>,
+          run: number
+        ): Node => {
+          const size = fixed.length + run + AXIOMS.length;
+          return { kind, deps: Arr.map(picks, (p) => p % size) };
+        };
+        const nodes = [
+          ...fixed,
+          ...Arr.map(drawn, ({ value }, run) => nodeOf(value, run)),
+        ];
         const dir = yield* Effect.acquireRelease(
           Effect.sync(() =>
             fs.realpathSync(
@@ -243,15 +246,16 @@ it.live(
         );
         const full = yield* audit(dir, cache, AXIOMS);
         const report = yield* Effect.fromResult(full);
-        for (const [i, node] of nodes.entries()) {
-          if (node.kind !== "theorem") continue;
+        const judge = (node: Node, i: number) => {
+          assert.deepStrictEqual(nodes[i], node);
+          if (node.kind !== "theorem") return;
           const id = i + AXIOMS.length;
           const claim = Arr.findFirst(
             report.receipt.claims,
             (c) => c.name === `n${String(id)}`
           );
           assert.isTrue(claim._tag === "Some", `n${String(id)}`);
-          if (claim._tag !== "Some") continue;
+          if (claim._tag !== "Some") return;
           const listed = /axioms: ([^;]+)/u.exec(claim.value.evidence)?.[1];
           const expected = sorted(reach(nodes, id));
           assert.deepStrictEqual(
@@ -263,7 +267,14 @@ it.live(
             claim.value.status,
             expected.length === 0 ? "proven" : "assumed"
           );
-        }
+        };
+        yield* replayTapeRuns({
+          drawn,
+          gen,
+          prop: (value, run) =>
+            Effect.sync(() => judge(nodeOf(value, run), fixed.length + run)),
+        });
+        for (const [i, node] of fixed.entries()) judge(node, i);
         const partial = yield* audit(dir, cache, Arr.drop(AXIOMS, 1));
         assert.isTrue(Result.isFailure(partial));
         if (Result.isFailure(partial))

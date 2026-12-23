@@ -353,7 +353,11 @@ it.effect(
             );
           }),
       });
-      assert.strictEqual(failVerdict._tag, "Passed");
+      assert.strictEqual(
+        failVerdict._tag,
+        "Passed",
+        JSON.stringify(failVerdict)
+      );
 
       const workflowFiles = Arr.map(
         fs.readdirSync(path.join(REPO_ROOT, ".github/workflows")),
@@ -387,7 +391,11 @@ it.effect(
             );
           }),
       });
-      assert.strictEqual(unsafeVerdict._tag, "Passed");
+      assert.strictEqual(
+        unsafeVerdict._tag,
+        "Passed",
+        JSON.stringify(unsafeVerdict)
+      );
 
       const globVerdict = yield* exhaustive({
         axes: {
@@ -433,7 +441,11 @@ it.effect(
             );
           }),
       });
-      assert.strictEqual(globVerdict._tag, "Passed");
+      assert.strictEqual(
+        globVerdict._tag,
+        "Passed",
+        JSON.stringify(globVerdict)
+      );
 
       const routeVerdict = yield* exhaustive({
         axes: {
@@ -457,7 +469,11 @@ it.effect(
             assert.strictEqual(out.rust, Arr.contains(actual, "rust"), file);
           }),
       });
-      assert.strictEqual(routeVerdict._tag, "Passed");
+      assert.strictEqual(
+        routeVerdict._tag,
+        "Passed",
+        JSON.stringify(routeVerdict)
+      );
 
       assert.deepStrictEqual(
         selectShards({ files: [], triggers: EMPTY_TRIGGERS }),
@@ -494,7 +510,11 @@ it.effect(
             });
           }),
       });
-      assert.strictEqual(rawJsonVerdict._tag, "Passed");
+      assert.strictEqual(
+        rawJsonVerdict._tag,
+        "Passed",
+        JSON.stringify(rawJsonVerdict)
+      );
 
       withTempRoot((root) => {
         const validSpec = path.join(root, "specs.json");
@@ -686,7 +706,11 @@ it.effect(
             assertSingleFormalShard(buildSelectOutput(plan), file);
           }),
       });
-      assert.strictEqual(scopedVerdict._tag, "Passed");
+      assert.strictEqual(
+        scopedVerdict._tag,
+        "Passed",
+        JSON.stringify(scopedVerdict)
+      );
 
       const unionPlan = selectPlan({
         files: [
@@ -719,7 +743,11 @@ it.effect(
             assertHostedChecks(out, plan.ids, file);
           }),
       });
-      assert.strictEqual(fullOnlyVerdict._tag, "Passed");
+      assert.strictEqual(
+        fullOnlyVerdict._tag,
+        "Passed",
+        JSON.stringify(fullOnlyVerdict)
+      );
 
       const fallbackVerdict = yield* exhaustive({
         axes: {
@@ -737,7 +765,11 @@ it.effect(
             assertHostedChecks(out, plan.ids, file);
           }),
       });
-      assert.strictEqual(fallbackVerdict._tag, "Passed");
+      assert.strictEqual(
+        fallbackVerdict._tag,
+        "Passed",
+        JSON.stringify(fallbackVerdict)
+      );
 
       const failVerdict = yield* exhaustive({
         axes: {
@@ -756,7 +788,11 @@ it.effect(
             assertHostedChecks(out, plan.ids, String(bad));
           }),
       });
-      assert.strictEqual(failVerdict._tag, "Passed");
+      assert.strictEqual(
+        failVerdict._tag,
+        "Passed",
+        JSON.stringify(failVerdict)
+      );
 
       const emptyPlan = selectPlan({ files: [], triggers: EMPTY_TRIGGERS });
       assert.deepStrictEqual([...emptyPlan.ids], [...ALL_SHARDS]);

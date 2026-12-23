@@ -18,6 +18,8 @@ import * as Option from "effect/Option";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import { checkTapeRuns } from "../tape-replay.ts";
+
 const h = C.sha256Digest;
 const HDR =
   '{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":"611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9","version":"4.36.0"}}}\n';
@@ -197,7 +199,7 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
               completed += 1;
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.strictEqual(completed, 80);
       })
   );
@@ -323,7 +325,7 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
               completed += 1;
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.strictEqual(completed, 80);
       })
   );
@@ -367,17 +369,11 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
                 });
               })
           );
-        const drawnRuns: Array<{
-          readonly seed: number;
-          readonly term: (typeof TERMINATIONS)[number];
-          readonly shape: (typeof STDOUT_SHAPES)[number];
-          readonly noisy: boolean;
-          readonly forbidden: string;
-        }> = [];
         let completed = 0;
-        const verdict = yield* checkTape({
+        yield* checkTapeRuns({
           seed: 0x6b_c4e3,
           runs: 120,
+          concurrency: 8,
           gen: (t) => ({
             seed: t.next(),
             term: t.int(0, 1) === 0 ? "0" : (t.pick(TERMINATIONS) ?? "0"),
@@ -386,15 +382,7 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
             forbidden:
               t.int(0, 4) === 0 ? (t.pick(FORBIDDEN_AXIOMS) ?? "sorryAx") : "",
           }),
-          prop: (entry) =>
-            Effect.sync(() => {
-              drawnRuns.push(entry);
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed");
-        yield* Effect.forEach(
-          drawnRuns,
-          ({ seed, term, shape, noisy, forbidden }) =>
+          prop: ({ seed, term, shape, noisy, forbidden }) =>
             Effect.gen(function* () {
               const [drawn] = yield* A.sampleEffect(axiomSet, {
                 seed,
@@ -492,11 +480,11 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
               else assert.strictEqual(outcome, "Inconclusive");
               completed += 1;
             }),
-          { concurrency: 8, discard: true }
-        );
+        });
         fs.rmSync(dir, { recursive: true, force: true });
         assert.strictEqual(completed, 120);
-      })
+      }),
+    60_000
   );
 
   it.effect(
@@ -589,7 +577,7 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
               completed += 1;
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.strictEqual(completed, 120);
         assert.strictEqual(pending.size, 0);
       })
@@ -683,7 +671,7 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
               completed += 1;
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.strictEqual(completed, 60);
       })
   );
@@ -802,7 +790,7 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
               completed += 1;
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed");
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.strictEqual(completed, 120);
       })
   );

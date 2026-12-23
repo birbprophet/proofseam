@@ -4,13 +4,14 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { checkTape } from "@milkenjoyer/formal/mbt";
 import type * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+
+import { drawTapeRuns, replayTapeRuns, type Tape } from "../tape-replay.ts";
 
 interface Shape {
   readonly expected: C.VacuityStatus;
@@ -232,20 +233,13 @@ it.live(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const cases: Array<Case> = Arr.map(KEYS, (key) => ({ key, value: 5 }));
-        const verdict = yield* checkTape({
-          seed: 0x7ac_187,
-          runs: 24,
-          gen: (t): Case => ({
-            key: t.pick(KEYS) ?? "closedNot",
-            value: t.int(0, 400),
-          }),
-          prop: (c) =>
-            Effect.sync(() => {
-              cases.push(c);
-            }),
+        const gen = (t: Tape): Case => ({
+          key: t.pick(KEYS) ?? "closedNot",
+          value: t.int(0, 400),
         });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        const drawn = drawTapeRuns({ seed: 0x7ac_187, runs: 24, gen });
+        const fixed = Arr.map(KEYS, (key): Case => ({ key, value: 5 }));
+        const cases = [...fixed, ...Arr.map(drawn, ({ value }) => value)];
         const dir = yield* Effect.acquireRelease(
           Effect.sync(() =>
             fs.realpathSync(
@@ -282,7 +276,7 @@ it.live(
         const status = new Map(
           Arr.map(report.receipt.claims, (c) => [c.name, c.status] as const)
         );
-        for (const [i, c] of cases.entries()) {
+        const judge = (c: Case, i: number) => {
           const { expected, hypotheses } = SHAPES[c.key];
           const label = `${c.key} ${String(c.value)}`;
           const outcome = got.get(name(i));
@@ -296,7 +290,18 @@ it.live(
             expected === "vacuous" ? "inconclusive" : "proven",
             label
           );
-        }
+          assert.strictEqual(
+            Arr.contains(report.vacuousTheorems, name(i)),
+            expected === "vacuous",
+            label
+          );
+        };
+        yield* replayTapeRuns({
+          drawn,
+          gen,
+          prop: (c, run) => Effect.sync(() => judge(c, fixed.length + run)),
+        });
+        for (const [i, c] of fixed.entries()) judge(c, i);
         assert.sameMembers(
           [...report.vacuousTheorems],
           Arr.flatMap(cases, (c, i) =>

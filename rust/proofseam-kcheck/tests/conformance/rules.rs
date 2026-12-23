@@ -5,7 +5,7 @@ use proofseam_kcheck_core::check::KernelError::{
 };
 use proofseam_kcheck_core::check::{TypeChecker, check_and_insert_decl};
 use proofseam_kcheck_core::env::{
-    Declaration, DeclarationHeader, Environment, InductiveFlags, QuotKind, RecursorRule,
+    Declaration, DeclarationHeader, EnvError, Environment, InductiveFlags, QuotKind, RecursorRule,
     ReducibilityHint, Safety,
 };
 use proofseam_kcheck_core::expr::{BinderInfo, Expr, ExprId, FVarId, Proof};
@@ -44,13 +44,81 @@ impl Kernel {
     }
 
     fn insert(&mut self, decl: Declaration) -> std::result::Result<(), KernelError> {
-        check_and_insert_decl(
+        let before = self.snapshot();
+        let label = String::from(decl.name());
+        let verdict = check_and_insert_decl(
             &mut self.env,
             &mut self.names,
             &mut self.levels,
             &mut self.exprs,
             decl,
-        )
+        );
+        if verdict.is_err() {
+            self.assert_unchanged(&before, &label);
+        }
+        verdict
+    }
+
+    fn assert_redeclaration_refused(
+        &mut self,
+        name: &str,
+        ty: ExprId,
+        value: ExprId,
+        hints: Option<ReducibilityHint>,
+    ) {
+        let conflicting = if hints.is_none() { ABBREV } else { None };
+        let decl = value_decl(header(name, ty), value, conflicting);
+        assert_ne!(self.env.get(name), Some(&decl), "{name} does not conflict");
+        let name = name.into();
+        let duplicate = EnvError::DuplicateDeclaration { name };
+        self.assert_env_refuses(&decl, &duplicate);
+        assert_eq!(self.insert(decl), Err(KernelError::Env(duplicate)));
+    }
+
+    fn assert_env_refuses(&mut self, decl: &Declaration, expected: &EnvError) {
+        let before = self.snapshot();
+        assert_eq!(self.env.insert(decl.clone()).as_ref(), Err(expected));
+        self.assert_unchanged(&before, &format!("environment refusal: {expected}"));
+    }
+
+    fn assert_axiom_refused(&mut self, prop: ExprId) {
+        let name = "sorryAx".into();
+        let denied = PolicyError::DisallowedAxiom { name };
+        let sorry = Declaration::Axiom {
+            header: header("sorryAx", prop),
+            is_unsafe: false,
+        };
+        self.assert_env_refuses(&sorry, &EnvError::PolicyViolation(denied.clone()));
+        assert_eq!(self.insert(sorry), Err(KernelError::Policy(denied)));
+    }
+
+    fn assert_headers_refused(&mut self, ty: ExprId, value: ExprId) {
+        let decl = || String::from("bad_header");
+        let param = || String::from("u");
+        for (name, level_params, expected) in [
+            (String::new(), vec![], EnvError::EmptyName),
+            (
+                decl(),
+                vec![param(), String::new()],
+                EnvError::EmptyLevelParam { decl: decl() },
+            ),
+            (
+                decl(),
+                vec![param(), param()],
+                EnvError::DuplicateLevelParam {
+                    decl: decl(),
+                    param: param(),
+                },
+            ),
+        ] {
+            let header = DeclarationHeader {
+                level_params,
+                ..header(&name, ty)
+            };
+            let refused = value_decl(header, value, ABBREV);
+            self.assert_env_refuses(&refused, &expected);
+            assert_eq!(self.insert(refused), Err(KernelError::Env(expected)));
+        }
     }
 
     fn equal(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
@@ -371,7 +439,7 @@ fn values_use_declared_levels_and_honest_annotations() -> Result<()> {
     let mut reached = [0; 5];
     for seed_idx in 0..seeds {
         let mut k = Kernel::default();
-        let mut generator = Generator(derive_seed(0x6c65_7631, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x6c65_7631, seed_idx));
         let (prop, type0) = (k.sort(0)?, k.sort(1)?);
         let mut param = |name| -> Result<LevelId> {
             let id = k.names.intern(name).ok_or(ArenaExhausted)?;
@@ -439,7 +507,7 @@ fn values_have_their_stated_types() -> Result<()> {
     let mut reached = [0; 8];
     for seed_idx in 0..seeds {
         let mut k = Kernel::default();
-        let mut generator = Generator(derive_seed(0x7374_6174, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x7374_6174, seed_idx));
         let id = k.names.intern("u").ok_or(ArenaExhausted)?;
         let u = k.levels.param(id).ok_or(ArenaExhausted)?;
         let sort_u = k.exprs.sort(u).ok_or(ArenaExhausted)?;
@@ -480,13 +548,8 @@ fn values_have_their_stated_types() -> Result<()> {
         assert_eq!(undeclared, Err(UndeclaredLevelParam { decl }));
         let wrong = k.insert(value_decl(header("wrong_level", prop), type0, ABBREV));
         assert!(matches!(wrong, Err(TypeMismatch { .. })), "{wrong:?}");
-        let name = "sorryAx".into();
-        let denied = KernelError::Policy(PolicyError::DisallowedAxiom { name });
-        let sorry = k.insert(Declaration::Axiom {
-            header: header("sorryAx", prop),
-            is_unsafe: false,
-        });
-        assert_eq!(sorry, Err(denied));
+        k.assert_axiom_refused(prop);
+        k.assert_headers_refused(type0, prop);
 
         k.add_nat()?;
         let nat = k.constant("Nat", &[])?;
@@ -516,6 +579,7 @@ fn values_have_their_stated_types() -> Result<()> {
             ));
             if stated == ty {
                 assert_eq!(actual, Ok(()));
+                k.assert_redeclaration_refused(&format!("v{round}"), other, value, hints);
                 count(&mut reached, kind);
             } else {
                 let expected = stated;
@@ -555,7 +619,7 @@ fn native_arithmetic_matches_machine_integers() -> Result<()> {
     let per_seed = ROUNDS_PER_SEED.saturating_mul(3);
     for seed_idx in 0..seeds {
         let mut k = Kernel::default();
-        let mut generator = Generator(derive_seed(0x6e61_7469, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x6e61_7469, seed_idx));
         k.data()?;
         let no = k.constant("Bool.false", &[])?;
         let yes = k.constant("Bool.true", &[])?;
@@ -631,7 +695,7 @@ fn eta_and_proof_irrelevance_compare_types() -> Result<()> {
             ])),
             ..Kernel::default()
         };
-        let mut generator = Generator(derive_seed(0x6574_6131, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x6574_6131, seed_idx));
         let [nat, bool_ty] = k.data()?;
         let prop = k.sort(0)?;
         let (first, second) = (k.axiom("P", prop)?, k.axiom("Q", prop)?);
@@ -690,7 +754,7 @@ fn definitions_unfold_and_opaques_do_not() -> Result<()> {
     let mut reached = [0; 2];
     for seed_idx in 0..seeds {
         let mut k = Kernel::default();
-        let mut generator = Generator(derive_seed(0x6465_6c74, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x6465_6c74, seed_idx));
         k.add_nat()?;
         let nat = k.constant("Nat", &[])?;
         let unary = k.pi(nat, nat)?;
@@ -772,7 +836,7 @@ fn projections_reach_their_field_unless_it_leaks_from_a_proof() -> Result<()> {
     let mut total = 0_u32;
     for seed_idx in 0..seeds {
         let mut k = Kernel::default();
-        let mut generator = Generator(derive_seed(0x7072_6f6a, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x7072_6f6a, seed_idx));
         let [nat, bool_ty] = k.data()?;
         let prop = k.sort(0)?;
         let var = k.exprs.bvar(0).ok_or(ArenaExhausted)?;
@@ -915,7 +979,7 @@ fn refusals_leave_the_checker_usable() -> Result<()> {
     };
     let mut reached = [0; 5];
     for seed_idx in 0..seeds {
-        let mut generator = Generator(derive_seed(0x6c65_616b, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x6c65_616b, seed_idx));
         for _ in 0..ROUNDS_PER_SEED {
             let mut tc = k.tc();
             let query = generator.below(5);
@@ -951,7 +1015,7 @@ fn quotients_need_their_canonical_types() -> Result<()> {
     let mut executed_seeds = 0_u32;
     let (mut reached, mut refused) = ([0; 8], 0_u32);
     for seed_idx in 0..seeds {
-        let mut generator = Generator(derive_seed(0x7175_6f74, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x7175_6f74, seed_idx));
         for round in 0..ROUNDS_PER_SEED {
             let newer = round & 1 == 1;
             let mut k = Kernel::default();
@@ -1062,7 +1126,7 @@ fn answers_follow_replaced_local_bindings() -> Result<()> {
     }
     let mut reached = [0; 6];
     for seed_idx in 0..seeds {
-        let mut generator = Generator(derive_seed(0x6361_6368, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x6361_6368, seed_idx));
         for _ in 0..ROUNDS_PER_SEED {
             let (ty, value) = generator.pick(&bindings)?;
             bind(&mut tc, ty, value);
@@ -1147,7 +1211,7 @@ fn members_are_equal_exactly_in_types_with_one_value() -> Result<()> {
     let mut reached = [0; 6];
     for (seed_idx, newer) in (0..seeds).flat_map(|seed| [(seed, true), (seed, false)]) {
         let mut k = Kernel::default();
-        let mut generator = Generator(derive_seed(0x756e_6974, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x756e_6974, seed_idx));
 
         k.env.set_v320(newer);
         let (truth, _) = k.truth()?;
@@ -1226,7 +1290,7 @@ fn partial_constructors_and_recursors_expand_only_with_eta() -> Result<()> {
     let mut reached = [0; 6];
     for (seed_idx, newer) in (0..seeds).flat_map(|seed| [(seed, true), (seed, false)]) {
         let mut k = Kernel::default();
-        let mut generator = Generator(derive_seed(0x7061_7274, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x7061_7274, seed_idx));
 
         k.env.set_v320(newer);
         let (truth, proof) = k.truth()?;
@@ -1312,7 +1376,7 @@ fn cheap_orders_answer_within_a_tight_budget() -> Result<()> {
             env: Environment::with_limits(AxiomPolicy::strict(), limits),
             ..Kernel::default()
         };
-        let mut generator = Generator(derive_seed(0x6c61_7a79, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x6c61_7a79, seed_idx));
         let two = k.record("Two", false, vec![vec![], vec![]], false)?;
         let unary = k.pi(two, two)?;
         k.record("Pair", false, vec![vec![two, two]], false)?;
@@ -1398,7 +1462,7 @@ fn nested_redexes_substitute_once_and_in_order() -> Result<()> {
     let mut executed_seeds = 0_u32;
     for seed_idx in 0..seeds {
         let mut k = Kernel::default();
-        let mut generator = Generator(derive_seed(0x6265_7461, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x6265_7461, seed_idx));
         let ty = k.sort(1)?;
         let head = k.var(ty)?.term;
         for _ in 0..4 {
@@ -1453,7 +1517,7 @@ fn successors_by_name_alone_keep_their_universes_apart() -> Result<()> {
             env: Environment::new(AxiomPolicy::custom(["A", "a", "b", "Nat.succ"])),
             ..Kernel::default()
         };
-        let mut generator = Generator(derive_seed(0x7375_6363, seed_idx));
+        let mut generator = Generator::new(derive_seed(0x7375_6363, seed_idx));
         let sort = k.sort(1)?;
         let carrier = k.axiom("A", sort)?;
         let args = [k.axiom("a", carrier)?, k.axiom("b", carrier)?];
