@@ -272,7 +272,7 @@ jobs:
           restore-keys: |
             lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
       - name: Restore Lean build cache
-        if: matrix.shard.lean != true && (matrix.shard.core_mbt == true || matrix.shard.dogfood == true)
+        if: matrix.shard.core_mbt == true || matrix.shard.formal == true || matrix.shard.dogfood == true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -336,10 +336,26 @@ jobs:
         env:
           CARGO_BUILD_JOBS: "1"
           CARGO_INCREMENTAL: "1"
+          FORMAL_JOBS: "3"
+          FORMAL_SCOPED: ${{ matrix.shard.formal_scoped }}
+          FORMAL_SLOTS: ${{ matrix.shard.formal_slots }}
+          FORMAL_TOTAL: ${{ matrix.shard.formal_total }}
         run: |
           set -euo pipefail
-          if [ -n "${{ matrix.shard.formal_shard }}" ]; then
-            vp exec formal --shard "${{ matrix.shard.formal_shard }}"
+          [[ "$FORMAL_SLOTS" =~ ^[1-9][0-9]*(\ [1-9][0-9]*)*$ ]]
+          [[ "$FORMAL_TOTAL" =~ ^[1-9][0-9]*$ ]]
+          run_slots() {
+            tr ' ' '\n' <<< "$FORMAL_SLOTS" | xargs -P "$FORMAL_JOBS" -I '{}' bash -c '
+              status=0
+              slot="$1"
+              shift
+              log="$(vp exec formal "$@" --shard "$slot" 2>&1)" || status=$?
+              printf "%s\nformal slot %s: exit %s after %ss\n" "$log" "$slot" "$status" "$SECONDS"
+              exit "$status"
+            ' bash "{}/$FORMAL_TOTAL" "$@"
+          }
+          if [ "$FORMAL_SCOPED" != "true" ]; then
+            run_slots
             exit 0
           fi
           base="$(git merge-base "$BASE" HEAD 2>/dev/null || true)"
@@ -372,34 +388,26 @@ jobs:
             args+=(--changed "$file")
           done < "$diff_out"
           if [ "$use_full" -eq 1 ] || [ "${#args[@]}" -eq 0 ]; then
-            vp exec formal
+            run_slots
           else
-            vp exec formal "${args[@]}"
+            run_slots "${args[@]}"
           fi
-      - name: Check Lean and core MBT
-        if: matrix.shard.id == 'core'
+      - name: Check Lean
+        if: matrix.shard.lean == true
         env:
-          RUN_LEAN: ${{ matrix.shard.lean == true }}
-          RUN_CORE_MBT: ${{ matrix.shard.core_mbt == true }}
           PROOFSEAM_LEAN_PREBUILT: "1"
-          CORE_MBT_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-core-mbt
-          SDF_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-sdf
+          VITEST_FS_MODULE_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-sdf
         run: |
           set -euo pipefail
-          status=0
-          pids=()
-          if [ "$RUN_CORE_MBT" = "true" ]; then
-            VITEST_FS_MODULE_CACHE_PATH="$CORE_MBT_CACHE_PATH" vp test run --project integration-witness --project integration-verifier --maxWorkers=2 --reporter=default --reporter=github-actions &
-            pids+=($!)
-          fi
-          if [ "$RUN_LEAN" = "true" ]; then
-            (renice -n 10 -p "$BASHPID" > /dev/null && vp run lean:check && VITEST_FS_MODULE_CACHE_PATH="$SDF_CACHE_PATH" vp test run --project integration-sdf --reporter=default --reporter=github-actions && bun run packages/core/scripts/kcheck-self-check.ts) &
-            pids+=($!)
-          fi
-          for pid in "${pids[@]}"; do
-            wait "$pid" || status=$?
-          done
-          exit "$status"
+          vp run lean:check
+          vp test run --project integration-sdf --reporter=default --reporter=github-actions
+          bun run packages/core/scripts/kcheck-self-check.ts
+      - name: Check core MBT
+        if: matrix.shard.core_mbt == true
+        env:
+          CORE_SHARD: ${{ matrix.shard.core_shard }}
+          VITEST_FS_MODULE_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-core-mbt
+        run: vp test run --project integration-witness --project integration-verifier --shard "$CORE_SHARD" --maxWorkers=3 --reporter=default --reporter=github-actions
   ready:
     name: ready
     needs: [select, static, shards]
