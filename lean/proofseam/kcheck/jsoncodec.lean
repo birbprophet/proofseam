@@ -197,11 +197,30 @@ theorem quoteChar_control_roundtrip (n : Nat) (hn : n < 32) :
     (∃ r, quoteChar (Char.ofNat n) = '\\' :: r) :=
   ⟨jsonUnquote_jsonQuote _, jsonQuote_no_control _, quoteChar_control_starts_backslash n hn⟩
 
-theorem rfc8259_named_escapes :
-    quoteChar '"' = ['\\', '"'] ∧ quoteChar '\\' = ['\\', '\\'] ∧ quoteChar (Char.ofNat 0) = ['\\', 'u', '0', '0', '0', '0'] ∧
-    quoteChar (Char.ofNat 8) = ['\\', 'b'] ∧ quoteChar (Char.ofNat 9) = ['\\', 't'] ∧ quoteChar (Char.ofNat 10) = ['\\', 'n'] ∧
-    quoteChar (Char.ofNat 12) = ['\\', 'f'] ∧ quoteChar (Char.ofNat 13) = ['\\', 'r'] ∧ quoteChar (Char.ofNat 31) = ['\\', 'u', '0', '0', '1', 'f'] :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+theorem quoteChar_rfc8259_escape (c : Char) (h : c = '"' ∨ c = '\\' ∨ c.toNat < 32) (rest : List Char) :
+    ∃ tail, quoteChar c = '\\' :: tail ∧ decodeEscape (tail ++ rest) = some (c, rest) ∧
+      (∀ ch ∈ tail, 32 ≤ ch.toNat) ∧
+      ((c = '"' ∧ tail = ['"']) ∨ (c = '\\' ∧ tail = ['\\']) ∨
+       (c.toNat = 8 ∧ tail = ['b']) ∨ (c.toNat = 9 ∧ tail = ['t']) ∨ (c.toNat = 10 ∧ tail = ['n']) ∨
+       (c.toNat = 12 ∧ tail = ['f']) ∨ (c.toNat = 13 ∧ tail = ['r']) ∨
+       (c.toNat < 32 ∧ tail = ['u', '0', '0', hexDigitChar (c.toNat / 16), hexDigitChar (c.toNat % 16)])) := by
+  rcases h with rfl | rfl | hctrl
+  · exact ⟨['"'], rfl, rfl, fun ch hch => by simp only [List.mem_singleton] at hch; subst hch; decide, Or.inl ⟨rfl, rfl⟩⟩
+  · exact ⟨['\\'], rfl, rfl, fun ch hch => by simp only [List.mem_singleton] at hch; subst hch; decide, Or.inr (Or.inl ⟨rfl, rfl⟩)⟩
+  · have hq : c ≠ '"' := fun heq => by subst heq; exact absurd hctrl (by decide)
+    have hbs : c ≠ '\\' := fun heq => by subst heq; exact absurd hctrl (by decide)
+    refine ⟨quoteControlTail c.toNat, by simp only [quoteChar, hq, hbs, hctrl, ↓reduceIte], decodeEscape_quoteControlTail c hctrl rest, quoteControlTail_no_control c.toNat hctrl, ?_⟩
+    by_cases h8 : c.toNat = 8
+    · exact Or.inr (Or.inr (Or.inl ⟨h8, by rw [h8]; rfl⟩))
+    · by_cases h9 : c.toNat = 9
+      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨h9, by rw [h9]; rfl⟩)))
+      · by_cases h10 : c.toNat = 10
+        · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨h10, by rw [h10]; rfl⟩))))
+        · by_cases h12 : c.toNat = 12
+          · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨h12, by rw [h12]; rfl⟩)))))
+          · by_cases h13 : c.toNat = 13
+            · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨h13, by rw [h13]; rfl⟩))))))
+            · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨hctrl, by simp only [quoteControlTail, h8, h9, h10, h12, h13, ↓reduceIte]⟩))))))
 
 theorem jsonQuote_inj {a b : String} (h : jsonQuote a = jsonQuote b) : a = b := by
   have h1 := jsonUnquote_jsonQuote a; rw [h, jsonUnquote_jsonQuote] at h1; exact Option.some.inj h1.symm
