@@ -133,7 +133,7 @@ export const SUBPAGES: readonly SubpageDef[] = [
         heading: "Why Proofseam exists",
         paragraphs: [
           "Proof assistants guarantee that a theorem matches its proof. They do not guarantee that a revised theorem still implies the original one.",
-          "When an edit quietly replaces P ↔ Q with P → Q, or cap n < 8 with cap n ≤ 8, both versions typecheck. Proofseam compares base and head specifications directly and reports whether the original guarantee still holds, emitting a concrete witness x* when synthesis succeeds within profile and otherwise classifying the drift direction without a witness.",
+          "When an edit quietly replaces P ↔ Q with P → Q, or cap n < 8 with cap n ≤ 8, both versions typecheck. Proofseam compares base and head specifications directly and reports whether the original guarantee still holds, emitting a concrete witness x* when synthesis succeeds within profile and otherwise reporting the finding without a witness.",
         ],
       },
       {

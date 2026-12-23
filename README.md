@@ -59,9 +59,9 @@ See [skills/proofseam/SKILL.md](skills/proofseam/SKILL.md) for JSON input shapes
 
 ## Exit codes
 
-- `0`: passed (or completed in non-gating mode such as `analyze --preview` or `witness` without `--gate`).
+- `0`: passed (or completed in non-gating mode such as `analyze --preview` or `witness` without `--gate`); `gate stateful-drift --known-violations` exits `0` when every finding is pinned, including a pinned `IMPL_VIOLATION` or `BOUNDARY_CHANGE`.
 - `1`: usage, IO, schema, or tool error (`trace-diff` and `trace-audit` also return `1` on divergence).
-- `2`: finding or gate failure (in `gate stateful-drift`, `IMPL_VIOLATION` or `VACUOUS_CHECK` when the optional `negativeControl` fails to diverge).
+- `2`: finding or gate failure (in `gate stateful-drift`, `IMPL_VIOLATION` or `VACUOUS_CHECK` when the optional `negativeControl` fails to diverge; with `--known-violations`, a new, changed, or stale entry exits `2`, and a stale entry makes `PASS_SEALED` exit `2`).
 - `3`: `BOUNDARY_CHANGE` in `gate stateful-drift` (the schema or invariant itself changed; stop for human review).
 
 ## MCP server
