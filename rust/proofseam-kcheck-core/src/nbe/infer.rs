@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 
-use super::state::{Core, Fail, Kind, Mode, Res, Side, Traits, Word};
+use super::fail::{Fail, Res};
+use super::state::{Core, Kind, Mode, Side, Traits, Word};
 use super::table::index;
 use super::term::Node;
 use super::value::{Cell, Scope, Val};
@@ -58,7 +59,7 @@ impl Core {
     pub(super) fn apply_type(&mut self, ty: Val, base: usize) -> Res<Val> {
         let mut ty = ty;
         while self.args.len() > base {
-            ty = self.as_pi(ty)?.ok_or(Fail::NotFunction(ty))?;
+            ty = self.as_pi(ty)?.ok_or(Fail::NotFunction(ty.0))?;
             let Cell::Pi { term, env } = self.heap.cell(ty) else {
                 let arg = self.args.pop().ok_or(Fail::Invalid)?;
                 ty = self.codomain(ty, arg)?;
@@ -112,7 +113,7 @@ impl Core {
 
     pub(super) fn sort_of(&mut self, at: Val) -> Res<LevelId> {
         let ty = self.infer(at)?;
-        self.as_sort(ty)?.ok_or_else(|| Fail::NotSort(at).into())
+        self.as_sort(ty)?.ok_or_else(|| Fail::NotSort(at.0).into())
     }
 
     pub(super) fn as_sort(&mut self, ty: Val) -> Res<Option<LevelId>> {

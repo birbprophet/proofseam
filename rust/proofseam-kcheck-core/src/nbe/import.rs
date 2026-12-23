@@ -1,9 +1,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::decl::{Body, Header};
-use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl};
-use super::state::{Core, Fail, Res, Switches};
+use super::decl::{Body, Header, admit};
+use super::fail::{Fail, Res};
+use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl, admit_family};
+use super::state::{Core, Switches};
 use super::term::{TermId, Terms};
 use crate::check::KernelError;
 use crate::env::{Declaration, DeclarationHeader, EnvCounts, EnvError, Safety};
@@ -33,15 +34,11 @@ fn describe(names: &NameTable, fail: Fail) -> KernelError {
             expected: 0,
             got: 0,
         },
-        Fail::NotSort(term) => KernelError::ExpectedSort {
-            expr: ExprId(term.0),
-        },
-        Fail::NotFunction(term) => KernelError::ExpectedFunction {
-            expr: ExprId(term.0),
-        },
-        Fail::Mismatch(term) => KernelError::TypeMismatch {
-            expected: ExprId(term.0),
-            actual: ExprId(term.0),
+        Fail::NotSort(at) => KernelError::ExpectedSort { expr: ExprId(at) },
+        Fail::NotFunction(at) => KernelError::ExpectedFunction { expr: ExprId(at) },
+        Fail::Mismatch(at) => KernelError::TypeMismatch {
+            expected: ExprId(at),
+            actual: ExprId(at),
         },
         Fail::Projection(name, idx) => KernelError::InvalidProjection {
             type_name: text(name),
@@ -123,8 +120,7 @@ impl Checker {
                 let header = self
                     .header(names, decl.header())
                     .map_err(|code| describe(names, code.fail(self.core.fault)))?;
-                self.core
-                    .admit(&header, body)
+                admit(&mut self.core, &header, body)
                     .map_err(|code| describe(names, code.fail(self.core.fault)))?;
             } else {
                 self.family(names, decl, &mut block)
@@ -133,8 +129,7 @@ impl Checker {
             self.count(decl);
         }
         if !block.types.is_empty() || !block.ctors.is_empty() || !block.recs.is_empty() {
-            self.core
-                .admit_family(names, &block)
+            admit_family(&mut self.core, names, &block)
                 .map_err(|code| describe(names, code.fail(self.core.fault)))?;
         }
         Ok(())

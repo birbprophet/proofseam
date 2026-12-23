@@ -2,6 +2,7 @@ mod check;
 mod conv;
 mod decl;
 mod eval;
+mod fail;
 mod fuel;
 mod import;
 mod inductive;

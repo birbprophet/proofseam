@@ -1,237 +1,237 @@
 use super::decl::Header;
-use super::state::{Core, Fail, Native, Res, Word};
+use super::fail::{Fail, Res};
+use super::fuel::fuel_equations;
+use super::state::{Core, Native, Word};
 use super::term::{Node, TermId};
 
-impl Core {
-    pub(super) fn certify_native(
-        &mut self,
-        header: &Header,
-        value: TermId,
-    ) -> Option<(Word, Option<Native>)> {
-        let (word, native) = [
-            (Word::Add, Some(Native::Add)),
-            (Word::Sub, Some(Native::Sub)),
-            (Word::Mul, Some(Native::Mul)),
-            (Word::Beq, Some(Native::Beq)),
-            (Word::Ble, Some(Native::Ble)),
-            (Word::Div, Some(Native::Div)),
-            (Word::ModCore, None),
-            (Word::Mod, Some(Native::Mod)),
-            (Word::Pow, Some(Native::Pow)),
-            (Word::Gcd, Some(Native::Gcd)),
-            (Word::Land, Some(Native::Land)),
-            (Word::Lor, Some(Native::Lor)),
-            (Word::Xor, Some(Native::Xor)),
-            (Word::ShiftLeft, Some(Native::ShiftLeft)),
-            (Word::ShiftRight, Some(Native::ShiftRight)),
-        ]
-        .into_iter()
-        .find(|(word, _)| self.is(header.name, *word))?;
-        self.reset();
-        match self.satisfies(word, header, value) {
-            Ok(true) => Some((word, native)),
-            Ok(false) => None,
-            Err(_) => {
-                self.reset();
-                None
-            }
+pub(super) fn certify_native(
+    core: &mut Core,
+    header: &Header,
+    value: TermId,
+) -> Option<(Word, Option<Native>)> {
+    let (word, native) = [
+        (Word::Add, Some(Native::Add)),
+        (Word::Sub, Some(Native::Sub)),
+        (Word::Mul, Some(Native::Mul)),
+        (Word::Beq, Some(Native::Beq)),
+        (Word::Ble, Some(Native::Ble)),
+        (Word::Div, Some(Native::Div)),
+        (Word::ModCore, None),
+        (Word::Mod, Some(Native::Mod)),
+        (Word::Pow, Some(Native::Pow)),
+        (Word::Gcd, Some(Native::Gcd)),
+        (Word::Land, Some(Native::Land)),
+        (Word::Lor, Some(Native::Lor)),
+        (Word::Xor, Some(Native::Xor)),
+        (Word::ShiftLeft, Some(Native::ShiftLeft)),
+        (Word::ShiftRight, Some(Native::ShiftRight)),
+    ]
+    .into_iter()
+    .find(|(word, _)| core.is(header.name, *word))?;
+    core.reset();
+    match satisfies(core, word, header, value) {
+        Ok(true) => Some((word, native)),
+        Ok(false) => None,
+        Err(_) => {
+            core.reset();
+            None
         }
     }
+}
 
-    fn satisfies(&mut self, word: Word, header: &Header, value: TermId) -> Res<bool> {
-        if !self.certified(Word::Nat) || !header.params.is_empty() {
+fn satisfies(core: &mut Core, word: Word, header: &Header, value: TermId) -> Res<bool> {
+    if !core.certified(Word::Nat) || !header.params.is_empty() {
+        return Ok(false);
+    }
+    let nat = core.word_app(Word::Nat, &[])?;
+    let result = if matches!(word, Word::Beq | Word::Ble) {
+        if !core.certified(Word::Bool) {
             return Ok(false);
         }
-        let nat = self.word_app(Word::Nat, &[])?;
-        let result = if matches!(word, Word::Beq | Word::Ble) {
-            if !self.certified(Word::Bool) {
+        core.word_app(Word::Bool, &[])?
+    } else {
+        nat
+    };
+    let value = core.imported(value)?;
+    let mut ty = core.imported(header.ty)?;
+    for _ in 0..2 {
+        let Node::Pi(domain, body) = core.node(ty) else {
+            return Ok(false);
+        };
+        if domain != nat {
+            return Ok(false);
+        }
+        ty = body;
+    }
+    if ty != result {
+        return Ok(false);
+    }
+    let x = core.var(nat)?;
+    let y = core.var(nat)?;
+    let zero = core.word_app(Word::Zero, &[])?;
+    let sx = core.word_app(Word::Succ, &[x])?;
+    let sy = core.word_app(Word::Succ, &[y])?;
+    let xy = core.apps(value, &[x, y])?;
+    match word {
+        Word::Add => {
+            let step = core.word_app(Word::Succ, &[xy])?;
+            Ok(equation(core, value, x, zero, x)? && equation(core, value, x, sy, step)?)
+        }
+        Word::Mul if core.certified(Word::Add) => {
+            let step = core.word_app(Word::Add, &[xy, x])?;
+            Ok(equation(core, value, x, zero, zero)? && equation(core, value, x, sy, step)?)
+        }
+        Word::Sub => {
+            let low = core.word_app(Word::Pred, &[zero])?;
+            let high = core.word_app(Word::Pred, &[sx])?;
+            if !nat_equal(core, low, zero)? || !nat_equal(core, high, x)? {
                 return Ok(false);
             }
-            self.word_app(Word::Bool, &[])?
-        } else {
-            nat
-        };
-        let value = self.imported(value)?;
-        let mut ty = self.imported(header.ty)?;
-        for _ in 0..2 {
-            let Node::Pi(domain, body) = self.node(ty) else {
-                return Ok(false);
+            let step = core.word_app(Word::Pred, &[xy])?;
+            Ok(equation(core, value, x, zero, x)? && equation(core, value, x, sy, step)?)
+        }
+        Word::Beq | Word::Ble => {
+            let yes = core.word_app(Word::True, &[])?;
+            let no = core.word_app(Word::False, &[])?;
+            let below = if word == Word::Ble { yes } else { no };
+            Ok(equation(core, value, zero, zero, yes)?
+                && equation(core, value, zero, sy, below)?
+                && equation(core, value, sx, zero, no)?
+                && equation(core, value, sx, sy, xy)?)
+        }
+        Word::Div | Word::ModCore if core.certified(Word::Ble) && core.certified(Word::Sub) => {
+            division(core, word, xy, x, y, zero)
+        }
+        Word::Mod if core.certified(Word::ModCore) => {
+            let body = core.apps(value, &[sx, y])?;
+            let direct = core.word_app(Word::ModCore, &[sx, y])?;
+            let (_, yes) = branches(core, body, y, sx, sx)?;
+            Ok(equation(core, value, zero, y, zero)? && nat_equal(core, yes, direct)?)
+        }
+        Word::Gcd | Word::Land | Word::Lor | Word::Xor
+            if [Word::Add, Word::Beq, Word::Div, Word::Mod]
+                .into_iter()
+                .all(|word| core.certified(word)) =>
+        {
+            fuel_equations(core, word, value)
+        }
+        Word::Pow | Word::ShiftLeft | Word::ShiftRight => {
+            let operation = if word == Word::ShiftRight {
+                Word::Div
+            } else {
+                Word::Mul
             };
-            if domain != nat {
+            if !core.certified(operation) {
                 return Ok(false);
             }
-            ty = body;
-        }
-        if ty != result {
-            return Ok(false);
-        }
-        let x = self.var(nat)?;
-        let y = self.var(nat)?;
-        let zero = self.word_app(Word::Zero, &[])?;
-        let sx = self.word_app(Word::Succ, &[x])?;
-        let sy = self.word_app(Word::Succ, &[y])?;
-        let xy = self.apps(value, &[x, y])?;
-        match word {
-            Word::Add => {
-                let step = self.word_app(Word::Succ, &[xy])?;
-                Ok(self.equation(value, x, zero, x)? && self.equation(value, x, sy, step)?)
-            }
-            Word::Mul if self.certified(Word::Add) => {
-                let step = self.word_app(Word::Add, &[xy, x])?;
-                Ok(self.equation(value, x, zero, zero)? && self.equation(value, x, sy, step)?)
-            }
-            Word::Sub => {
-                let low = self.word_app(Word::Pred, &[zero])?;
-                let high = self.word_app(Word::Pred, &[sx])?;
-                if !self.nat_equal(low, zero)? || !self.nat_equal(high, x)? {
-                    return Ok(false);
+            let one = core.word_app(Word::Succ, &[zero])?;
+            let two = core.word_app(Word::Succ, &[one])?;
+            let (base, step) = match word {
+                Word::Pow => (one, core.word_app(operation, &[xy, x])?),
+                Word::ShiftRight => (x, core.word_app(operation, &[xy, two])?),
+                _ => {
+                    let doubled = core.word_app(operation, &[two, x])?;
+                    (x, core.apps(value, &[doubled, y])?)
                 }
-                let step = self.word_app(Word::Pred, &[xy])?;
-                Ok(self.equation(value, x, zero, x)? && self.equation(value, x, sy, step)?)
-            }
-            Word::Beq | Word::Ble => {
-                let yes = self.word_app(Word::True, &[])?;
-                let no = self.word_app(Word::False, &[])?;
-                let below = if word == Word::Ble { yes } else { no };
-                Ok(self.equation(value, zero, zero, yes)?
-                    && self.equation(value, zero, sy, below)?
-                    && self.equation(value, sx, zero, no)?
-                    && self.equation(value, sx, sy, xy)?)
-            }
-            Word::Div | Word::ModCore if self.certified(Word::Ble) && self.certified(Word::Sub) => {
-                self.division(word, xy, x, y, zero)
-            }
-            Word::Mod if self.certified(Word::ModCore) => {
-                let body = self.apps(value, &[sx, y])?;
-                let core = self.word_app(Word::ModCore, &[sx, y])?;
-                let (_, yes) = self.branches(body, y, sx, sx)?;
-                Ok(self.equation(value, zero, y, zero)? && self.nat_equal(yes, core)?)
-            }
-            Word::Gcd | Word::Land | Word::Lor | Word::Xor
-                if [Word::Add, Word::Beq, Word::Div, Word::Mod]
-                    .into_iter()
-                    .all(|word| self.certified(word)) =>
-            {
-                self.fuel_equations(word, value)
-            }
-            Word::Pow | Word::ShiftLeft | Word::ShiftRight => {
-                let operation = if word == Word::ShiftRight {
-                    Word::Div
-                } else {
-                    Word::Mul
-                };
-                if !self.certified(operation) {
-                    return Ok(false);
-                }
-                let one = self.word_app(Word::Succ, &[zero])?;
-                let two = self.word_app(Word::Succ, &[one])?;
-                let (base, step) = match word {
-                    Word::Pow => (one, self.word_app(operation, &[xy, x])?),
-                    Word::ShiftRight => (x, self.word_app(operation, &[xy, two])?),
-                    _ => {
-                        let doubled = self.word_app(operation, &[two, x])?;
-                        (x, self.apps(value, &[doubled, y])?)
-                    }
-                };
-                Ok(self.equation(value, x, zero, base)? && self.equation(value, x, sy, step)?)
-            }
-            _ => Ok(false),
+            };
+            Ok(equation(core, value, x, zero, base)? && equation(core, value, x, sy, step)?)
         }
+        _ => Ok(false),
     }
+}
 
-    fn equation(&mut self, value: TermId, x: TermId, y: TermId, expected: TermId) -> Res<bool> {
-        let actual = self.apps(value, &[x, y])?;
-        self.equal(actual, expected)
-    }
+fn equation(core: &mut Core, value: TermId, x: TermId, y: TermId, expected: TermId) -> Res<bool> {
+    let actual = core.apps(value, &[x, y])?;
+    core.equal(actual, expected)
+}
 
-    pub(super) fn nat_equal(&mut self, a: TermId, b: TermId) -> Res<bool> {
-        let nat = self.word_app(Word::Nat, &[])?;
-        let left = self.type_of(a)?;
-        let right = self.type_of(b)?;
-        Ok(self.equal(left, nat)? && self.equal(right, nat)? && self.equal(a, b)?)
-    }
+pub(super) fn nat_equal(core: &mut Core, a: TermId, b: TermId) -> Res<bool> {
+    let nat = core.word_app(Word::Nat, &[])?;
+    let left = core.type_of(a)?;
+    let right = core.type_of(b)?;
+    Ok(core.equal(left, nat)? && core.equal(right, nat)? && core.equal(a, b)?)
+}
 
-    pub(super) fn proof_argument(&mut self, function: TermId) -> Res<TermId> {
-        let ty = self.type_of(function)?;
-        let ty = self.reduce(ty)?;
-        let Node::Pi(domain, _) = self.node(ty) else {
-            return Err(Fail::Invalid.into());
-        };
-        let at = self.open_term(domain)?;
-        if !self.is_prop(at)? {
-            return Err(Fail::Invalid.into());
-        }
-        self.var(domain)
+pub(super) fn proof_argument(core: &mut Core, function: TermId) -> Res<TermId> {
+    let ty = core.type_of(function)?;
+    let ty = core.reduce(ty)?;
+    let Node::Pi(domain, _) = core.node(ty) else {
+        return Err(Fail::Invalid.into());
+    };
+    let at = core.open_term(domain)?;
+    if !core.is_prop(at)? {
+        return Err(Fail::Invalid.into());
     }
+    core.var(domain)
+}
 
-    fn branches(
-        &mut self,
-        body: TermId,
-        x: TermId,
-        y: TermId,
-        otherwise: TermId,
-    ) -> Res<(TermId, TermId)> {
-        let ty = self.type_of(body)?;
-        let nat = self.word_app(Word::Nat, &[])?;
-        if !self.equal(ty, nat)? {
-            return Err(Fail::Invalid.into());
-        }
-        let reduced = self.reduce(body)?;
-        let (head, args) = self.unwind(reduced);
-        let [_, no, yes, test, _] = args.as_slice() else {
-            return Err(Fail::Invalid.into());
-        };
-        let expected = self.word_app(Word::Ble, &[x, y])?;
-        let one = self.levels.succ(self.levels.zero()).ok_or(Fail::Nodes)?;
-        let rec = self.con(self.word(Word::BoolRec), &[one])?;
-        if head != rec || !self.equal(*test, expected)? {
-            return Err(Fail::Invalid.into());
-        }
-        let refuted = self.proof_argument(*no)?;
-        let fallback = self.app(*no, refuted)?;
-        if !self.nat_equal(fallback, otherwise)? {
-            return Err(Fail::Invalid.into());
-        }
-        let shown = self.proof_argument(*yes)?;
-        Ok((shown, self.app(*yes, shown)?))
+fn branches(
+    core: &mut Core,
+    body: TermId,
+    x: TermId,
+    y: TermId,
+    otherwise: TermId,
+) -> Res<(TermId, TermId)> {
+    let ty = core.type_of(body)?;
+    let nat = core.word_app(Word::Nat, &[])?;
+    if !core.equal(ty, nat)? {
+        return Err(Fail::Invalid.into());
     }
+    let reduced = core.reduce(body)?;
+    let (head, args) = core.unwind(reduced);
+    let [_, no, yes, test, _] = args.as_slice() else {
+        return Err(Fail::Invalid.into());
+    };
+    let expected = core.word_app(Word::Ble, &[x, y])?;
+    let one = core.levels.succ(core.levels.zero()).ok_or(Fail::Nodes)?;
+    let rec = core.con(core.word(Word::BoolRec), &[one])?;
+    if head != rec || !core.equal(*test, expected)? {
+        return Err(Fail::Invalid.into());
+    }
+    let refuted = proof_argument(core, *no)?;
+    let fallback = core.app(*no, refuted)?;
+    if !nat_equal(core, fallback, otherwise)? {
+        return Err(Fail::Invalid.into());
+    }
+    let shown = proof_argument(core, *yes)?;
+    Ok((shown, core.app(*yes, shown)?))
+}
 
-    fn division(
-        &mut self,
-        word: Word,
-        body: TermId,
-        x: TermId,
-        y: TermId,
-        zero: TermId,
-    ) -> Res<bool> {
-        let div = word == Word::Div;
-        let go = if div { Word::DivGo } else { Word::ModGo };
-        let fallback = if div { zero } else { x };
-        let one = self.word_app(Word::Succ, &[zero])?;
-        let (positive, start) = self.branches(body, one, y, fallback)?;
-        let sx = self.word_app(Word::Succ, &[x])?;
-        let bound = self.word_app(Word::LtSucc, &[x])?;
-        let initial = self.word_app(go, &[y, positive, sx, x, bound])?;
-        if !self.nat_equal(start, initial)? {
-            return Ok(false);
-        }
-        let nat = self.word_app(Word::Nat, &[])?;
-        let x = self.var(nat)?;
-        let fallback = if div { zero } else { x };
-        let fuel = self.var(nat)?;
-        let next = self.word_app(Word::Succ, &[fuel])?;
-        let partial = self.word_app(go, &[y, positive, next, x])?;
-        let bound = self.proof_argument(partial)?;
-        let call = self.app(partial, bound)?;
-        let (le, step) = self.branches(call, y, x, fallback)?;
-        let smaller = self.word_app(Word::Sub, &[x, y])?;
-        let proof = self.word_app(Word::Fuel, &[x, y, fuel, positive, le, bound])?;
-        let recursive = self.word_app(go, &[y, positive, fuel, smaller, proof])?;
-        let expected = if div {
-            self.word_app(Word::Succ, &[recursive])?
-        } else {
-            recursive
-        };
-        self.nat_equal(step, expected)
+fn division(
+    core: &mut Core,
+    word: Word,
+    body: TermId,
+    x: TermId,
+    y: TermId,
+    zero: TermId,
+) -> Res<bool> {
+    let div = word == Word::Div;
+    let go = if div { Word::DivGo } else { Word::ModGo };
+    let fallback = if div { zero } else { x };
+    let one = core.word_app(Word::Succ, &[zero])?;
+    let (positive, start) = branches(core, body, one, y, fallback)?;
+    let sx = core.word_app(Word::Succ, &[x])?;
+    let bound = core.word_app(Word::LtSucc, &[x])?;
+    let initial = core.word_app(go, &[y, positive, sx, x, bound])?;
+    if !nat_equal(core, start, initial)? {
+        return Ok(false);
     }
+    let nat = core.word_app(Word::Nat, &[])?;
+    let x = core.var(nat)?;
+    let fallback = if div { zero } else { x };
+    let fuel = core.var(nat)?;
+    let next = core.word_app(Word::Succ, &[fuel])?;
+    let partial = core.word_app(go, &[y, positive, next, x])?;
+    let bound = proof_argument(core, partial)?;
+    let call = core.app(partial, bound)?;
+    let (le, step) = branches(core, call, y, x, fallback)?;
+    let smaller = core.word_app(Word::Sub, &[x, y])?;
+    let proof = core.word_app(Word::Fuel, &[x, y, fuel, positive, le, bound])?;
+    let recursive = core.word_app(go, &[y, positive, fuel, smaller, proof])?;
+    let expected = if div {
+        core.word_app(Word::Succ, &[recursive])?
+    } else {
+        recursive
+    };
+    nat_equal(core, step, expected)
 }

@@ -2,7 +2,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::state::{Code, Fail};
+use super::fail::{Code, Fail};
 use super::table::{Interner, Memo, hash1, hash2, index, pair, split};
 use crate::level::{Level, LevelArena, LevelId, NameId};
 use crate::limits::payload_limit;

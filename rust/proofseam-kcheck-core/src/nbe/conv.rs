@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 
-use super::state::{Core, Fail, Kind, Mode, Proof, Res, Side, Traits, Word};
+use super::fail::{Fail, Res};
+use super::state::{Core, Kind, Mode, Proof, Side, Traits, Word};
 use super::table::{index, pair};
 use super::term::Node;
 use super::value::{Cell, Scope, Val};

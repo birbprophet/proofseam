@@ -4,9 +4,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::decl::{Header, check_params};
-use super::state::{
-    Core, Ctor, Fail, Inductive, Kind, Proof, Reason, Recursor, Res, Rule, Traits, Word,
-};
+use super::decl::{add, begin, check_header, check_scope};
+use super::fail::{Fail, Reason, Res};
+use super::state::{Core, Ctor, Inductive, Kind, Proof, Recursor, Rule, Traits, Word};
 use super::table::index;
 use super::term::{Node, TermId};
 use crate::env::InductiveFlags;
@@ -138,370 +138,364 @@ fn count(n: usize) -> Res<u32> {
     u32::try_from(n).map_err(|_| Fail::Nodes.into())
 }
 
-impl Core {
-    pub(super) fn admit_family(&mut self, names: &mut NameTable, block: &Block) -> Res<()> {
-        self.begin();
-        self.caches.begin_pending();
-        self.declared = self.constants.len();
-        let certified = self.check_family(names, block);
-        self.declared = usize::MAX;
-        self.caches.end_pending();
-        if let Some(word) = certified? {
-            self.certify(word);
-            self.reset();
-        }
-        Ok(())
+pub(super) fn admit_family(core: &mut Core, names: &mut NameTable, block: &Block) -> Res<()> {
+    begin(core);
+    core.caches.begin_pending();
+    core.declared = core.constants.len();
+    let certified = check_family(core, names, block);
+    core.declared = usize::MAX;
+    core.caches.end_pending();
+    if let Some(word) = certified? {
+        core.certify(word);
+        core.reset();
     }
+    Ok(())
+}
 
-    fn check_family(&mut self, names: &mut NameTable, block: &Block) -> Res<Option<Word>> {
-        let first = block
-            .types
-            .first()
-            .ok_or(Fail::Inductive(Reason::EmptyFamily))?;
-        let fresh: BTreeSet<NameId> = block
-            .types
-            .iter()
-            .map(|t| t.header.name)
-            .chain(block.ctors.iter().map(|c| c.header.name))
-            .chain(block.recs.iter().map(|r| r.header.name))
-            .collect();
-        let total = block
-            .types
-            .len()
-            .saturating_add(block.ctors.len())
-            .saturating_add(block.recs.len());
-        require(fresh.len() == total, Reason::DuplicateDeclaration)?;
-        for decl in &block.types {
-            self.check_header(&decl.header)?;
-        }
-        for decl in &block.types {
-            self.add(&decl.header, Kind::Pending)?;
-        }
-        let mut family = self.open_family(block, first)?;
-        let mut constructors = Vec::new();
-        for decl in &block.ctors {
-            self.check_header(&decl.header)?;
-            constructors.push(Ctor {
-                induct: decl.induct,
-                cidx: decl.cidx,
-                params: index(decl.params),
-                fields: index(decl.fields),
-            });
-        }
-        for (decl, &ctor) in block.ctors.iter().zip(&constructors) {
-            self.add(&decl.header, Kind::Constructor(ctor))?;
-        }
-        let recursive = family.cases(self)?;
-        let shape = family.shape(self, recursive)?;
-        let word = family.primitive(self)?;
-        family.recursors(self, names, shape)?;
-        self.install(block, shape)?;
-        Ok(word)
+fn check_family(core: &mut Core, names: &mut NameTable, block: &Block) -> Res<Option<Word>> {
+    let first = block
+        .types
+        .first()
+        .ok_or(Fail::Inductive(Reason::EmptyFamily))?;
+    let fresh: BTreeSet<NameId> = block
+        .types
+        .iter()
+        .map(|t| t.header.name)
+        .chain(block.ctors.iter().map(|c| c.header.name))
+        .chain(block.recs.iter().map(|r| r.header.name))
+        .collect();
+    let total = block
+        .types
+        .len()
+        .saturating_add(block.ctors.len())
+        .saturating_add(block.recs.len());
+    require(fresh.len() == total, Reason::DuplicateDeclaration)?;
+    for decl in &block.types {
+        check_header(core, &decl.header)?;
     }
-
-    fn install(&mut self, block: &Block, shape: Shape) -> Res<()> {
-        for (at, decl) in block.types.iter().enumerate() {
-            let traits = match decl.flags {
-                InductiveFlags::V320 { .. } => declared(decl.flags),
-                InductiveFlags::V310 => Traits((shape.traits.0 | Traits::ETA.0) ^ Traits::ETA.0)
-                    .with(Traits::ETA, shape.traits.has(Traits::ETA) && at == 0)
-                    .with(
-                        Traits::PROJECTIONS,
-                        decl.ctors.len() == 1 && decl.indices == 0,
-                    ),
-            };
-            let mut result = decl.header.ty;
-            while let Node::Pi(_, body) = self.node(result) {
-                result = body;
-            }
-            let sort = match self.node(result) {
-                Node::Sort(level) => Some(level),
-                _ => None,
-            };
-            let proof = match sort {
-                Some(level) if self.levels.is_always_zero(level) => Proof::Always,
-                Some(level) if self.levels.is_nonzero(level) => Proof::Never,
-                _ => Proof::Maybe,
-            };
-            let info = Inductive {
-                params: index(decl.params),
-                indices: index(decl.indices),
-                ctors: decl.ctors.clone(),
-                all: decl.all.clone(),
-                traits: traits.with(Traits::GUARDED, !shape.v320 && proof != Proof::Never),
-                proof,
-            };
-            let id = count(self.inductives.len())?;
-            self.inductives.push(info);
-            let slot = *self
-                .by_name
-                .get(index(decl.header.name.0))
-                .ok_or(Fail::Invalid)?;
-            self.constants
-                .get_mut(index(slot.checked_sub(1).ok_or(Fail::Invalid)?))
-                .ok_or(Fail::Invalid)?
-                .kind = Kind::Inductive(id);
-        }
-        for decl in &block.recs {
-            let prefix = index(decl.params)
-                .saturating_add(index(decl.motives))
-                .saturating_add(index(decl.minors));
-            let induct = self.major_name(decl)?;
-            let (eta, proof) = self.inductive(induct).map_or((false, Proof::Maybe), |i| {
-                (i.traits.has(Traits::ETA), i.proof)
-            });
-            let id = count(self.recursors.len())?;
-            let mut rules = Vec::with_capacity(decl.rules.len());
-            for rule in &decl.rules {
-                rules.push(self.compile_rule(rule, prefix)?);
-            }
-            self.recursors.push(Recursor {
-                prefix,
-                major: prefix.saturating_add(index(decl.indices)),
-                params: index(decl.params),
-                rules,
-                k: decl.k,
-                induct,
-                eta,
-                proof,
-            });
-            self.add(&decl.header, Kind::Recursor(id))?;
-        }
-        Ok(())
+    for decl in &block.types {
+        add(core, &decl.header, Kind::Pending)?;
     }
+    let mut family = open_family(core, block, first)?;
+    let mut constructors = Vec::new();
+    for decl in &block.ctors {
+        check_header(core, &decl.header)?;
+        constructors.push(Ctor {
+            induct: decl.induct,
+            cidx: decl.cidx,
+            params: index(decl.params),
+            fields: index(decl.fields),
+        });
+    }
+    for (decl, &ctor) in block.ctors.iter().zip(&constructors) {
+        add(core, &decl.header, Kind::Constructor(ctor))?;
+    }
+    let recursive = family.cases(core)?;
+    let shape = family.shape(core, recursive)?;
+    let word = family.primitive(core)?;
+    family.recursors(core, names, shape)?;
+    install(core, block, shape)?;
+    Ok(word)
+}
 
-    fn compile_rule(&mut self, rule: &RuleDecl, prefix: usize) -> Res<Rule> {
-        let fields = index(rule.fields);
-        let total = prefix.saturating_add(fields);
-        let mut body = rule.rhs;
-        for _ in 0..total {
-            let Node::Lam(_, inner) = self.node(body) else {
-                return Err(Fail::Invalid.into());
-            };
-            body = inner;
+fn install(core: &mut Core, block: &Block, shape: Shape) -> Res<()> {
+    for (at, decl) in block.types.iter().enumerate() {
+        let traits = match decl.flags {
+            InductiveFlags::V320 { .. } => declared(decl.flags),
+            InductiveFlags::V310 => Traits((shape.traits.0 | Traits::ETA.0) ^ Traits::ETA.0)
+                .with(Traits::ETA, shape.traits.has(Traits::ETA) && at == 0)
+                .with(
+                    Traits::PROJECTIONS,
+                    decl.ctors.len() == 1 && decl.indices == 0,
+                ),
+        };
+        let mut result = decl.header.ty;
+        while let Node::Pi(_, body) = core.node(result) {
+            result = body;
         }
-        let (head, args) = self.unwind(body);
-        let Node::BVar(minor) = self.node(head) else {
+        let sort = match core.node(result) {
+            Node::Sort(level) => Some(level),
+            _ => None,
+        };
+        let proof = match sort {
+            Some(level) if core.levels.is_always_zero(level) => Proof::Always,
+            Some(level) if core.levels.is_nonzero(level) => Proof::Never,
+            _ => Proof::Maybe,
+        };
+        let info = Inductive {
+            params: index(decl.params),
+            indices: index(decl.indices),
+            ctors: decl.ctors.clone(),
+            all: decl.all.clone(),
+            traits: traits.with(Traits::GUARDED, !shape.v320 && proof != Proof::Never),
+            proof,
+        };
+        let id = count(core.inductives.len())?;
+        core.inductives.push(info);
+        let slot = *core
+            .by_name
+            .get(index(decl.header.name.0))
+            .ok_or(Fail::Invalid)?;
+        core.constants
+            .get_mut(index(slot.checked_sub(1).ok_or(Fail::Invalid)?))
+            .ok_or(Fail::Invalid)?
+            .kind = Kind::Inductive(id);
+    }
+    for decl in &block.recs {
+        let prefix = index(decl.params)
+            .saturating_add(index(decl.motives))
+            .saturating_add(index(decl.minors));
+        let induct = major_name(core, decl)?;
+        let (eta, proof) = core.inductive(induct).map_or((false, Proof::Maybe), |i| {
+            (i.traits.has(Traits::ETA), i.proof)
+        });
+        let id = count(core.recursors.len())?;
+        let mut rules = Vec::with_capacity(decl.rules.len());
+        for rule in &decl.rules {
+            rules.push(compile_rule(core, rule, prefix)?);
+        }
+        core.recursors.push(Recursor {
+            prefix,
+            major: prefix.saturating_add(index(decl.indices)),
+            params: index(decl.params),
+            rules,
+            k: decl.k,
+            induct,
+            eta,
+            proof,
+        });
+        add(core, &decl.header, Kind::Recursor(id))?;
+    }
+    Ok(())
+}
+
+fn compile_rule(core: &mut Core, rule: &RuleDecl, prefix: usize) -> Res<Rule> {
+    let fields = index(rule.fields);
+    let total = prefix.saturating_add(fields);
+    let mut body = rule.rhs;
+    for _ in 0..total {
+        let Node::Lam(_, inner) = core.node(body) else {
             return Err(Fail::Invalid.into());
         };
-        let (plain, calls) = args.split_at_checked(fields).ok_or(Fail::Invalid)?;
-        for (var, idx) in plain.iter().rev().zip(0..) {
-            if self.node(*var) != Node::BVar(idx) {
-                return Err(Fail::Invalid.into());
-            }
-        }
-        let start = self.calls.len();
-        if !calls.iter().all(|&call| self.heap.terms.owns(call)) {
+        body = inner;
+    }
+    let (head, args) = core.unwind(body);
+    let Node::BVar(minor) = core.node(head) else {
+        return Err(Fail::Invalid.into());
+    };
+    let (plain, calls) = args.split_at_checked(fields).ok_or(Fail::Invalid)?;
+    for (var, idx) in plain.iter().rev().zip(0..) {
+        if core.node(*var) != Node::BVar(idx) {
             return Err(Fail::Invalid.into());
         }
-        self.calls.extend(calls);
-        Ok(Rule {
-            ctor: rule.ctor,
-            fields,
-            minor: total
-                .checked_sub(index(minor))
-                .and_then(|at| at.checked_sub(1))
-                .filter(|&at| at < prefix)
-                .ok_or(Fail::Invalid)?,
-            calls: (start, calls.len()),
-        })
     }
+    let start = core.calls.len();
+    if !calls.iter().all(|&call| core.heap.terms.owns(call)) {
+        return Err(Fail::Invalid.into());
+    }
+    core.calls.extend(calls);
+    Ok(Rule {
+        ctor: rule.ctor,
+        fields,
+        minor: total
+            .checked_sub(index(minor))
+            .and_then(|at| at.checked_sub(1))
+            .filter(|&at| at < prefix)
+            .ok_or(Fail::Invalid)?,
+        calls: (start, calls.len()),
+    })
+}
 
-    fn major_name(&self, decl: &RecDecl) -> Res<NameId> {
-        let skip = decl
-            .params
-            .saturating_add(decl.motives)
-            .saturating_add(decl.minors)
-            .saturating_add(decl.indices);
-        let mut ty = decl.header.ty;
-        for _ in 0..skip {
-            let Node::Pi(_, body) = self.node(ty) else {
-                return Err(Fail::Invalid.into());
-            };
-            ty = body;
-        }
-        let Node::Pi(domain, _) = self.node(ty) else {
+fn major_name(core: &Core, decl: &RecDecl) -> Res<NameId> {
+    let skip = decl
+        .params
+        .saturating_add(decl.motives)
+        .saturating_add(decl.minors)
+        .saturating_add(decl.indices);
+    let mut ty = decl.header.ty;
+    for _ in 0..skip {
+        let Node::Pi(_, body) = core.node(ty) else {
             return Err(Fail::Invalid.into());
         };
-        match self.node(self.unwind(domain).0) {
-            Node::Const { name, .. } => Ok(name),
-            _ => Err(Fail::Invalid.into()),
-        }
+        ty = body;
     }
+    let Node::Pi(domain, _) = core.node(ty) else {
+        return Err(Fail::Invalid.into());
+    };
+    match core.node(core.unwind(domain).0) {
+        Node::Const { name, .. } => Ok(name),
+        _ => Err(Fail::Invalid.into()),
+    }
+}
 
-    fn open_family<'a>(&mut self, block: &'a Block, first: &TypeDecl) -> Res<Family<'a>> {
-        let (params, _) = {
-            let ty = self.imported(first.header.ty)?;
-            self.telescope(ty, first.params)?
+fn open_family<'a>(core: &mut Core, block: &'a Block, first: &TypeDecl) -> Res<Family<'a>> {
+    let (params, _) = {
+        let ty = core.imported(first.header.ty)?;
+        telescope(core, ty, first.params)?
+    };
+    let mut levels = Vec::new();
+    for &name in &first.header.params {
+        levels.push(core.levels.param(name).ok_or(Fail::Nodes)?);
+    }
+    let all: Vec<NameId> = block.types.iter().map(|t| t.header.name).collect();
+    let mut result = None;
+    let mut members = Vec::new();
+    let mut constructors = block.ctors.iter();
+    for decl in &block.types {
+        require(
+            decl.all == all
+                && decl.header.params == first.header.params
+                && decl.params == first.params
+                && decl.nested == first.nested,
+            Reason::InconsistentMutualFamily,
+        )?;
+        let head = core.con(decl.header.name, &levels)?;
+        let base = core.apps(head, &params)?;
+        core.type_of(base)?;
+        let tail = core.declared_type(base)?;
+        let (indices, sort) = telescope(core, tail, decl.indices)?;
+        let Node::Sort(level) = core.node(sort) else {
+            return Err(Fail::Inductive(Reason::InvalidIndexTelescope).into());
         };
-        let mut levels = Vec::new();
-        for &name in &first.header.params {
-            levels.push(self.levels.param(name).ok_or(Fail::Nodes)?);
-        }
-        let all: Vec<NameId> = block.types.iter().map(|t| t.header.name).collect();
-        let mut result = None;
-        let mut members = Vec::new();
-        let mut constructors = block.ctors.iter();
-        for decl in &block.types {
+        require(
+            core.levels_equal(*result.get_or_insert(level), level)?,
+            Reason::InconsistentResultUniverses,
+        )?;
+        for (at, &name) in decl.ctors.iter().enumerate() {
+            let ctor = constructors
+                .next()
+                .ok_or(Fail::Inductive(Reason::MissingConstructor))?;
             require(
-                decl.all == all
-                    && decl.header.params == first.header.params
-                    && decl.params == first.params
-                    && decl.nested == first.nested,
-                Reason::InconsistentMutualFamily,
+                ctor.header.name == name
+                    && ctor.induct == decl.header.name
+                    && ctor.cidx == count(at)?
+                    && ctor.params == decl.params
+                    && ctor.header.params == decl.header.params,
+                Reason::ConstructorMetadataMismatch,
             )?;
-            let head = self.con(decl.header.name, &levels)?;
-            let base = self.apps(head, &params)?;
-            self.type_of(base)?;
-            let tail = self.declared_type(base)?;
-            let (indices, sort) = self.telescope(tail, decl.indices)?;
-            let Node::Sort(level) = self.node(sort) else {
-                return Err(Fail::Inductive(Reason::InvalidIndexTelescope).into());
-            };
-            require(
-                self.levels_equal(*result.get_or_insert(level), level)?,
-                Reason::InconsistentResultUniverses,
-            )?;
-            for (at, &name) in decl.ctors.iter().enumerate() {
-                let ctor = constructors
-                    .next()
-                    .ok_or(Fail::Inductive(Reason::MissingConstructor))?;
-                require(
-                    ctor.header.name == name
-                        && ctor.induct == decl.header.name
-                        && ctor.cidx == count(at)?
-                        && ctor.params == decl.params
-                        && ctor.header.params == decl.header.params,
-                    Reason::ConstructorMetadataMismatch,
-                )?;
-            }
-            members.push(Member {
-                name: decl.header.name,
-                base,
-                indices,
-                cases: Vec::new(),
-            });
         }
-        require(constructors.next().is_none(), Reason::ExtraConstructor)?;
-        Ok(Family {
-            block,
-            pending: all,
-            params,
-            level: result.ok_or(Fail::Invalid)?,
-            members,
-        })
+        members.push(Member {
+            name: decl.header.name,
+            base,
+            indices,
+            cases: Vec::new(),
+        });
     }
+    require(constructors.next().is_none(), Reason::ExtraConstructor)?;
+    Ok(Family {
+        block,
+        pending: all,
+        params,
+        level: result.ok_or(Fail::Invalid)?,
+        members,
+    })
+}
 
-    fn telescope(&mut self, mut ty: TermId, arity: u32) -> Res<(Vec<TermId>, TermId)> {
-        let mut vars = Vec::new();
-        for _ in 0..arity {
-            self.tick()?;
-            ty = self.reduce(ty)?;
-            let Node::Pi(domain, body) = self.node(ty) else {
-                return Err(Fail::Inductive(Reason::TruncatedTelescope).into());
-            };
-            let var = self.binder(domain)?;
-            vars.push(var);
-            ty = self.instantiated(body, var)?;
-        }
-        Ok((vars, self.reduce(ty)?))
+fn telescope(core: &mut Core, mut ty: TermId, arity: u32) -> Res<(Vec<TermId>, TermId)> {
+    let mut vars = Vec::new();
+    for _ in 0..arity {
+        core.tick()?;
+        ty = core.reduce(ty)?;
+        let Node::Pi(domain, body) = core.node(ty) else {
+            return Err(Fail::Inductive(Reason::TruncatedTelescope).into());
+        };
+        let var = binder(core, domain)?;
+        vars.push(var);
+        ty = core.instantiated(body, var)?;
     }
+    Ok((vars, core.reduce(ty)?))
+}
 
-    fn binder(&mut self, mut domain: TermId) -> Res<TermId> {
-        loop {
-            let (head, args) = self.unwind(domain);
-            let Node::Const { name, .. } = self.node(head) else {
-                break;
-            };
-            let inner = match args.as_slice() {
-                [inner] if self.is(name, Word::OutParam) || self.is(name, Word::SemiOutParam) => {
-                    *inner
-                }
-                [inner, _] if self.is(name, Word::OptParam) || self.is(name, Word::AutoParam) => {
-                    *inner
-                }
-                _ => break,
-            };
-            if !self.equal(domain, inner)? {
-                break;
-            }
-            domain = inner;
+fn binder(core: &mut Core, mut domain: TermId) -> Res<TermId> {
+    loop {
+        let (head, args) = core.unwind(domain);
+        let Node::Const { name, .. } = core.node(head) else {
+            break;
+        };
+        let inner = match args.as_slice() {
+            [inner] if core.is(name, Word::OutParam) || core.is(name, Word::SemiOutParam) => *inner,
+            [inner, _] if core.is(name, Word::OptParam) || core.is(name, Word::AutoParam) => *inner,
+            _ => break,
+        };
+        if !core.equal(domain, inner)? {
+            break;
         }
-        self.var(domain)
+        domain = inner;
     }
+    core.var(domain)
+}
 
-    fn mentions(&mut self, root: TermId, names: &[NameId]) -> Res<bool> {
-        let mut todo = Vec::from([root]);
-        let mut seen = BTreeSet::new();
-        while let Some(term) = todo.pop() {
-            if !seen.insert(term) {
-                continue;
-            }
-            self.tick()?;
-            match self.node(term) {
-                Node::Const { name, .. } => {
-                    if names.contains(&name) {
-                        return Ok(true);
-                    }
-                }
-                Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => todo.extend([a, b]),
-                Node::Let(a, b, c) => todo.extend([a, b, c]),
-                Node::Proj { value, .. } => todo.push(value),
-                Node::BVar(_)
-                | Node::FVar { .. }
-                | Node::Sort(_)
-                | Node::Nat(_)
-                | Node::Str(_)
-                | Node::Bytes(_) => {}
-            }
+fn mentions(core: &mut Core, root: TermId, names: &[NameId]) -> Res<bool> {
+    let mut todo = Vec::from([root]);
+    let mut seen = BTreeSet::new();
+    while let Some(term) = todo.pop() {
+        if !seen.insert(term) {
+            continue;
         }
-        Ok(false)
+        core.tick()?;
+        match core.node(term) {
+            Node::Const { name, .. } => {
+                if names.contains(&name) {
+                    return Ok(true);
+                }
+            }
+            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => todo.extend([a, b]),
+            Node::Let(a, b, c) => todo.extend([a, b, c]),
+            Node::Proj { value, .. } => todo.push(value),
+            Node::BVar(_)
+            | Node::FVar { .. }
+            | Node::Sort(_)
+            | Node::Nat(_)
+            | Node::Str(_)
+            | Node::Bytes(_) => {}
+        }
     }
+    Ok(false)
+}
 
-    fn exact(&mut self, actual: TermId, expected: TermId, reason: Reason) -> Res<()> {
-        let mut todo = Vec::from([(actual, expected)]);
-        let mut seen = BTreeSet::new();
-        while let Some((a, b)) = todo.pop() {
-            if a == b || !seen.insert((a, b)) {
-                continue;
-            }
-            self.tick()?;
-            match (self.node(a), self.node(b)) {
-                (Node::Lam(first, second), Node::Lam(third, last))
-                | (Node::Pi(first, second), Node::Pi(third, last))
-                | (Node::App(first, second), Node::App(third, last)) => {
-                    todo.extend([(first, third), (second, last)]);
-                }
-                (Node::Let(ty, value, body), Node::Let(other, bound, inner)) => {
-                    todo.extend([(ty, other), (value, bound), (body, inner)]);
-                }
-                (Node::Sort(u), Node::Sort(v)) => require(self.levels_equal(u, v)?, reason)?,
-                (
-                    Node::Const { name, levels },
-                    Node::Const {
-                        name: other,
-                        levels: others,
-                    },
-                ) => require(name == other && self.lists_equal(levels, others)?, reason)?,
-                (
-                    Node::Proj { name, idx, value },
-                    Node::Proj {
-                        name: other,
-                        idx: at,
-                        value: inner,
-                    },
-                ) if name == other && idx == at => todo.push((value, inner)),
-                _ => return Err(Fail::Inductive(reason).into()),
-            }
+fn exact(core: &mut Core, actual: TermId, expected: TermId, reason: Reason) -> Res<()> {
+    let mut todo = Vec::from([(actual, expected)]);
+    let mut seen = BTreeSet::new();
+    while let Some((a, b)) = todo.pop() {
+        if a == b || !seen.insert((a, b)) {
+            continue;
         }
-        Ok(())
+        core.tick()?;
+        match (core.node(a), core.node(b)) {
+            (Node::Lam(first, second), Node::Lam(third, last))
+            | (Node::Pi(first, second), Node::Pi(third, last))
+            | (Node::App(first, second), Node::App(third, last)) => {
+                todo.extend([(first, third), (second, last)]);
+            }
+            (Node::Let(ty, value, body), Node::Let(other, bound, inner)) => {
+                todo.extend([(ty, other), (value, bound), (body, inner)]);
+            }
+            (Node::Sort(u), Node::Sort(v)) => require(core.levels_equal(u, v)?, reason)?,
+            (
+                Node::Const { name, levels },
+                Node::Const {
+                    name: other,
+                    levels: others,
+                },
+            ) => require(name == other && core.lists_equal(levels, others)?, reason)?,
+            (
+                Node::Proj { name, idx, value },
+                Node::Proj {
+                    name: other,
+                    idx: at,
+                    value: inner,
+                },
+            ) if name == other && idx == at => todo.push((value, inner)),
+            _ => return Err(Fail::Inductive(reason).into()),
+        }
     }
+    Ok(())
 }
 
 impl Family<'_> {
     fn free(&self, core: &mut Core, term: TermId) -> Res<()> {
         require(
-            !core.mentions(term, &self.pending)?,
+            !mentions(core, term, &self.pending)?,
             Reason::NonPositiveOccurrenceInDomainOrIndex,
         )
     }
@@ -590,7 +584,7 @@ impl Family<'_> {
             )?;
             ty = core.instantiated(body, param)?;
         }
-        let (fields, target) = core.telescope(ty, count(shape.fields)?)?;
+        let (fields, target) = telescope(core, ty, count(shape.fields)?)?;
         let (target, result) = self.split(core, target)?;
         require(
             target == base,
@@ -613,7 +607,7 @@ impl Family<'_> {
             let sort = core.sort_term(domain)?;
             case.singleton &= core.level_zero(sort)? || case.result.contains(&field);
             case.sorts.push(sort);
-            if core.mentions(domain, &self.pending)? {
+            if mentions(core, domain, &self.pending)? {
                 case.mentions = true;
                 let call = self.call(core, field, domain)?;
                 case.calls.push(call);
@@ -627,7 +621,7 @@ impl Family<'_> {
         let mut ty = core.reduce(domain)?;
         while let Node::Pi(domain, body) = core.node(ty) {
             self.free(core, domain)?;
-            let var = core.binder(domain)?;
+            let var = binder(core, domain)?;
             binders.push(var);
             let next = core.instantiated(body, var)?;
             ty = core.reduce(next)?;
@@ -666,7 +660,7 @@ impl Family<'_> {
                     {
                         let mut found = false;
                         for &param in params {
-                            found |= core.mentions(param, &self.pending)?;
+                            found |= mentions(core, param, &self.pending)?;
                         }
                         if found {
                             let base = core.apps(head, params)?;
@@ -743,7 +737,7 @@ impl Family<'_> {
         )?;
         core.type_of(base)?;
         let tail = core.declared_type(base)?;
-        let (indices, sort) = core.telescope(tail, indices)?;
+        let (indices, sort) = telescope(core, tail, indices)?;
         for &var in &indices {
             let domain = core.var_type(var)?;
             self.free(core, domain)?;
@@ -1074,11 +1068,11 @@ impl Family<'_> {
                 Reason::RecursorMetadataMismatch,
             )?;
             check_params(&decl.header)?;
-            core.check_scope(&decl.header, decl.header.ty)?;
+            check_scope(core, &decl.header, decl.header.ty)?;
             let tail = Self::major_type(core, member, Some(motive), sort)?;
             let ty = core.bound(&prefix, tail, false)?;
             let own = core.imported(decl.header.ty)?;
-            core.exact(own, ty, Reason::RecursorSignatureMismatch)?;
+            exact(core, own, ty, Reason::RecursorSignatureMismatch)?;
             let (own, others) = rest
                 .split_at_checked(member.cases.len())
                 .ok_or(Fail::Invalid)?;
@@ -1086,7 +1080,7 @@ impl Family<'_> {
             let ruled = if shape.ruled() { member.cases.len() } else { 0 };
             require(decl.rules.len() == ruled, Reason::RecursorRuleCountMismatch)?;
             for ((rule, case), &minor) in decl.rules.iter().zip(&member.cases).zip(own) {
-                core.check_scope(&decl.header, rule.rhs)?;
+                check_scope(core, &decl.header, rule.rhs)?;
                 case.check_rule(core, rule, minor, &prefix, &functions)?;
             }
         }
@@ -1131,7 +1125,7 @@ impl Case {
         let vars = [prefix, &self.fields].concat();
         let rhs = core.bound(&vars, body, true)?;
         let own = core.imported(rule.rhs)?;
-        core.exact(own, rhs, Reason::RecursorRuleMismatch)
+        exact(core, own, rhs, Reason::RecursorRuleMismatch)
     }
 }
 

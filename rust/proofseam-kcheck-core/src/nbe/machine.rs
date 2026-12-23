@@ -1,4 +1,5 @@
-use super::state::{Core, Ctor, Fail, Kind, Mode, Proof, Res, Side, Word};
+use super::fail::{Fail, Res};
+use super::state::{Core, Ctor, Kind, Mode, Proof, Side, Word};
 use super::table::index;
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Val};

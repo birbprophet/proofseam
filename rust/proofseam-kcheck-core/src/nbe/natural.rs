@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 
-use super::state::{Core, Fail, Kind, Mode, Native, Res, Word};
+use super::fail::{Fail, Res};
+use super::state::{Core, Kind, Mode, Native, Word};
 use super::term::{Node, TermId};
 use super::value::{Cell, Val};
 use crate::limbs::product_cost;

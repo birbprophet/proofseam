@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 
-use super::state::{Core, Fail, Res, Side, Word};
+use super::fail::{Fail, Res};
+use super::state::{Core, Side, Word};
 use super::table::{pair, split};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Shape, UNKNOWN, Val};
@@ -93,7 +94,7 @@ impl Core {
         }
         let ty = self.declared_value(word)?;
         if !self.literal_typed(word, ty)? {
-            return Err(Fail::Mismatch(value).into());
+            return Err(Fail::Mismatch(value.0).into());
         }
         Ok(Typed { ty, value })
     }
@@ -105,7 +106,7 @@ impl Core {
         want: bool,
     ) -> Res<(LevelId, Val)> {
         let found = self.check(term, scope, want)?;
-        let level = self.as_sort(found.ty)?.ok_or(Fail::NotSort(found.ty))?;
+        let level = self.as_sort(found.ty)?.ok_or(Fail::NotSort(found.ty.0))?;
         Ok((level, found.value))
     }
 
@@ -176,7 +177,7 @@ impl Core {
         }
         let Typed { mut ty, mut value } = self.check(head, scope, want)?;
         while self.spine.len() > base {
-            ty = self.as_pi(ty)?.ok_or(Fail::NotFunction(ty))?;
+            ty = self.as_pi(ty)?.ok_or(Fail::NotFunction(ty.0))?;
             let vars = self.heap.vars_len();
             let Cell::Pi { term, env } = self.heap.cell(ty) else {
                 let arg = self.spine.pop().ok_or(Fail::Invalid)?;
@@ -250,7 +251,7 @@ impl Core {
         if self.conv(actual, wanted)? {
             return Ok(());
         }
-        Err(Fail::Mismatch(actual).into())
+        Err(Fail::Mismatch(actual.0).into())
     }
 
     pub(super) fn check_goal(
@@ -264,7 +265,7 @@ impl Core {
         if !matches!(info.node, Node::Lam(..)) {
             let found = self.check(term, scope, want)?;
             if !self.conv(found.ty, expected)? {
-                return Err(Fail::Mismatch(found.ty).into());
+                return Err(Fail::Mismatch(found.ty.0).into());
             }
             return Ok(found.value);
         }
@@ -290,7 +291,7 @@ impl Core {
     fn check_against(&mut self, term: TermId, scope: &Scope, expected: Val) -> Res<()> {
         let (mut term, mut scope, mut expected) = (term, *scope, expected);
         while let Node::Lam(..) = self.node(term) {
-            expected = self.as_pi(expected)?.ok_or(Fail::Mismatch(expected))?;
+            expected = self.as_pi(expected)?.ok_or(Fail::Mismatch(expected.0))?;
             let Cell::Pi { term: goal, env } = self.heap.cell(expected) else {
                 let Node::Lam(ty, body) = self.node(term) else {
                     return Err(Fail::Invalid.into());
@@ -299,7 +300,7 @@ impl Core {
                 let (_, own) = self.check_sort(ty, &scope, true)?;
                 let domain = self.domain(expected)?;
                 if !self.conv(own, domain)? {
-                    return Err(Fail::Mismatch(own).into());
+                    return Err(Fail::Mismatch(own.0).into());
                 }
                 let level = self.heap.reach(term, &scope).max(self.heap.level(own));
                 let local = self.heap.local(level.max(self.heap.level(expected)), own)?;

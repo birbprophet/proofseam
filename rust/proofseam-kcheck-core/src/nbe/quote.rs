@@ -1,7 +1,8 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use super::state::{Core, Fail, Mode, Res, Side, Word};
+use super::fail::{Fail, Res};
+use super::state::{Core, Mode, Side, Word};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Val};
 use crate::level::{LevelId, NameId};
