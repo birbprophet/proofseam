@@ -2694,7 +2694,10 @@
       ]
     },
     "packages/core/test/contract/contract-lock.mbt.test.ts": {
-      "covers": ["packages/core/src/contract/contract-lock.ts"],
+      "covers": [
+        "packages/core/src/contract/contract-lock.ts",
+        "packages/core/src/contract/workflow-yaml.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/contract/contract-lock.ts",
@@ -2810,6 +2813,41 @@
           "file": "packages/core/src/contract/contract-lock.ts",
           "find": "requireExplicit: true,",
           "replace": "requireExplicit: rule.requireExplicitJobPermissions,"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "return fail(\n            \"invalid-yaml\",\n            \"Unsupported escape in double-quoted scalar\",\n            line\n          );",
+          "replace": "out += esc;"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (UNSUPPORTED_UNICODE_RE.test(hex))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (!PLAIN_KEY_RE.test(key))\n        return",
+          "replace": "if (false)\n        return"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (key !== \"\" && !PLAIN_KEY_RE.test(key))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (FOREIGN_LINE_BREAK_RE.test(raw) || UNSAFE_CONTROL_RE.test(raw))",
+          "replace": "if (UNSAFE_CONTROL_RE.test(raw))"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "seenDocStart = true;\n  if (idx",
+          "replace": "seenDocStart = false;\n  if (idx"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (AMBIGUOUS_PLAIN_RE.test(trimmed))",
+          "replace": "if (false)"
         }
       ]
     },

@@ -38,8 +38,24 @@ const BLOCK_SCALAR_RE = /^([|>])([+-]?)([1-9]?)(?:\s+#.*)?$/u;
 const BLOCK_SCALAR_ALT_RE = /^([|>])([1-9])([+-]?)(?:\s+#.*)?$/u;
 const NUMBER_RE = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/u;
 const ANCHOR_ALIAS_RE = /^[&*][^\s,[\]{}]+/u;
+const PLAIN_KEY_RE = /^(?:<<|[A-Za-z0-9_](?:[A-Za-z0-9_./+@$-]| (?! ))*)$/u;
+const AMBIGUOUS_PLAIN_RE =
+  /^(?:[!&*%@`|>,\]}[{"'#]|(?:[-?:]|---|\.\.\.)(?:[ \t]|$))|:(?:[ \t]|$)|[ \t]#/u;
+const FLOW_UNSAFE_PLAIN_RE = /["'#[{]/u;
+const FLOW_KEY_END_RE = /^[ \t,}]/u;
+const FOREIGN_LINE_BREAK_RE = /\r(?!\n)|[\u0085\u2028\u2029]/u;
+const UNSAFE_CONTROL_RE = /(?![\t\n\r])\p{Cc}|\ufeff/u;
+const UNSUPPORTED_UNICODE_RE = /^(?:0000|[dD][89a-fA-F])/u;
+
+const trimBlank = (text: string): string =>
+  Str.replace(/^[ \t]+|[ \t]+$/gu, "")(text);
+const trimBlankStart = (text: string): string =>
+  Str.replace(/^[ \t]+/u, "")(text);
+const trimBlankEnd = (text: string): string =>
+  Str.replace(/[ \t]+$/u, "")(text);
 
 const stripInlineComment = (raw: string): string => {
+  const quotable = /^["'[{]/u.test(raw);
   let quote: "" | "'" | '"' = "";
   for (let i = 0; i < raw.length; i += 1) {
     const ch = raw[i] ?? "";
@@ -61,15 +77,15 @@ const stripInlineComment = (raw: string): string => {
       if (ch === '"') quote = "";
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if (quotable && (ch === "'" || ch === '"')) {
       quote = ch;
       continue;
     }
     if (ch === "#" && (i === 0 || raw[i - 1] === " " || raw[i - 1] === "\t")) {
-      return Str.trimEnd(Str.slice(0, i)(raw));
+      return trimBlankEnd(Str.slice(0, i)(raw));
     }
   }
-  return Str.trimEnd(raw);
+  return trimBlankEnd(raw);
 };
 
 const parseQuotedScalar = (
@@ -129,10 +145,20 @@ const parseQuotedScalar = (
               "Invalid \\u escape in YAML string",
               line
             );
+          if (UNSUPPORTED_UNICODE_RE.test(hex))
+            return fail(
+              "invalid-yaml",
+              "Unsupported \\u escape in YAML string",
+              line
+            );
           out += String.fromCharCode(Number.parseInt(hex, 16));
           i += 4;
         } else {
-          out += esc;
+          return fail(
+            "invalid-yaml",
+            "Unsupported escape in double-quoted scalar",
+            line
+          );
         }
         continue;
       }
@@ -149,17 +175,18 @@ const parsePlainScalar = (
   raw: string,
   line: number
 ): Result.Result<S.Json, WorkflowYamlError> => {
-  const trimmed = Str.trim(raw);
+  const trimmed = trimBlank(raw);
   if (ANCHOR_ALIAS_RE.test(trimmed))
     return fail(
       "anchor-alias-forbidden",
       "YAML anchors and aliases are forbidden in security-checked workflows",
       line
     );
-  if (trimmed === "" || trimmed === "null" || trimmed === "~")
-    return Result.succeed(null);
-  if (trimmed === "true") return Result.succeed(true);
-  if (trimmed === "false") return Result.succeed(false);
+  if (/^(?:|~|null|Null|NULL)$/u.test(trimmed)) return Result.succeed(null);
+  if (/^(?:true|True|TRUE)$/u.test(trimmed)) return Result.succeed(true);
+  if (/^(?:false|False|FALSE)$/u.test(trimmed)) return Result.succeed(false);
+  if (AMBIGUOUS_PLAIN_RE.test(trimmed))
+    return fail("invalid-yaml", "Ambiguous plain scalar", line);
   if (NUMBER_RE.test(trimmed)) {
     const n = Number(trimmed);
     if (Number.isFinite(n)) return Result.succeed(n);
@@ -200,23 +227,15 @@ const parseFlowValue = (
       return Result.succeed(q.success.value);
     }
     const start = pos;
-    let braceExpr = 0;
     while (pos < len) {
       const c = raw[pos] ?? "";
-      if (c === "$" && raw[pos + 1] === "{" && raw[pos + 2] === "{") {
-        braceExpr += 1;
-        pos += 3;
-        continue;
-      }
-      if (braceExpr > 0 && c === "}" && raw[pos + 1] === "}") {
-        braceExpr -= 1;
-        pos += 2;
-        continue;
-      }
-      if (braceExpr === 0 && (c === "," || c === "]" || c === "}")) break;
+      if (c === "," || c === "]" || c === "}") break;
       pos += 1;
     }
-    return parsePlainScalar(Str.slice(start, pos)(raw), line);
+    const plain = Str.slice(start, pos)(raw);
+    if (FLOW_UNSAFE_PLAIN_RE.test(plain))
+      return fail("invalid-yaml", "Ambiguous plain scalar in flow", line);
+    return parsePlainScalar(plain, line);
   };
 
   const readSeq = (
@@ -232,6 +251,8 @@ const parseFlowValue = (
       return Result.succeed(out);
     }
     while (pos < len) {
+      if (raw[pos] === ",")
+        return fail("invalid-yaml", "Empty flow sequence entry", line);
       const v = readVal(d);
       if (Result.isFailure(v)) return Result.fail(v.failure);
       out.push(v.success);
@@ -283,7 +304,11 @@ const parseFlowValue = (
           if (c === ":" || c === "," || c === "}") break;
           pos += 1;
         }
-        key = Str.trim(Str.slice(start, pos)(raw));
+        key = trimBlank(Str.slice(start, pos)(raw));
+        if (key !== "" && !PLAIN_KEY_RE.test(key))
+          return fail("invalid-yaml", "Unsupported plain key in flow", line);
+        if (raw[pos] === ":" && !FLOW_KEY_END_RE.test(raw[pos + 1] ?? ""))
+          return fail("invalid-yaml", "Expected space after flow key", line);
       }
       if (key === "")
         return fail("invalid-yaml", "Empty key in flow mapping", line);
@@ -352,17 +377,18 @@ const splitMappingEntry = (
 > => {
   if (content === "") return Result.succeed(undefined);
   const first = content[0] ?? "";
+  if (first === "{" || first === "[") return Result.succeed(undefined);
   if (first === "'" || first === '"') {
     const q = parseQuotedScalar(content, line);
     if (Result.isFailure(q)) return Result.fail(q.failure);
-    const after = Str.trimStart(Str.slice(q.success.next)(content));
+    const after = trimBlankStart(Str.slice(q.success.next)(content));
     if (
       after[0] === ":" &&
       (after.length === 1 || after[1] === " " || after[1] === "\t")
     ) {
       return Result.succeed({
         key: q.success.value,
-        rest: Str.trimStart(Str.slice(1)(after)),
+        rest: trimBlankStart(Str.slice(1)(after)),
       });
     }
     return Result.succeed(undefined);
@@ -370,6 +396,8 @@ const splitMappingEntry = (
   let braceExpr = 0;
   for (let i = 0; i < content.length; i += 1) {
     const ch = content[i] ?? "";
+    if (ch === "#" && (content[i - 1] === " " || content[i - 1] === "\t"))
+      return Result.succeed(undefined);
     if (ch === "$" && content[i + 1] === "{" && content[i + 2] === "{") {
       braceExpr += 1;
       i += 2;
@@ -387,11 +415,13 @@ const splitMappingEntry = (
         content[i + 1] === " " ||
         content[i + 1] === "\t")
     ) {
-      const key = Str.trim(Str.slice(0, i)(content));
+      const key = trimBlank(Str.slice(0, i)(content));
       if (key === "") return fail("invalid-yaml", "Empty mapping key", line);
+      if (!PLAIN_KEY_RE.test(key))
+        return fail("invalid-yaml", "Unsupported plain mapping key", line);
       return Result.succeed({
         key,
-        rest: Str.trimStart(Str.slice(i + 1)(content)),
+        rest: trimBlankStart(Str.slice(i + 1)(content)),
       });
     }
   }
@@ -418,7 +448,13 @@ export const parseWorkflowYaml = (
       "Workflow YAML contains NUL or lone surrogate",
       1
     );
-  const normalized = Str.replace(/\r\n?/g, "\n")(raw);
+  if (FOREIGN_LINE_BREAK_RE.test(raw) || UNSAFE_CONTROL_RE.test(raw))
+    return fail(
+      "invalid-yaml",
+      "Workflow YAML contains an unsupported control or line-break character",
+      1
+    );
+  const normalized = Str.replace(/\r\n/g, "\n")(raw);
   const rawLines = Str.split("\n")(normalized);
   const lines: Array<YamlLine> = [];
   for (let i = 0; i < rawLines.length; i += 1) {
@@ -437,7 +473,7 @@ export const parseWorkflowYaml = (
   let seenDocStart = false;
 
   const isBlankOrComment = (ln: YamlLine): boolean => {
-    const trimmed = Str.trim(ln.content);
+    const trimmed = trimBlank(ln.content);
     return trimmed === "" || Str.startsWith("#")(trimmed);
   };
 
@@ -461,7 +497,7 @@ export const parseWorkflowYaml = (
         idx += 1;
         continue;
       }
-      const trimmed = Str.trim(ln.content);
+      const trimmed = trimBlank(ln.content);
       if (ln.indent === 0 && trimmed === "---") {
         if (seenDocStart)
           return mkErr(
@@ -507,7 +543,7 @@ export const parseWorkflowYaml = (
     while (idx < lines.length) {
       const ln = lines[idx];
       if (ln === undefined) break;
-      const isBlank = Str.trim(ln.raw) === "";
+      const isBlank = trimBlank(ln.raw) === "";
       if (isBlank) {
         if (blockIndent !== -1 && ln.raw.length > blockIndent) {
           collected.push(Str.slice(blockIndent)(ln.raw));
@@ -580,7 +616,7 @@ export const parseWorkflowYaml = (
     if (first === "'" || first === '"') {
       const q = parseQuotedScalar(stripped, lineNo);
       if (Result.isFailure(q)) return q;
-      const tail = Str.trim(Str.slice(q.success.next)(stripped));
+      const tail = trimBlank(Str.slice(q.success.next)(stripped));
       if (tail !== "")
         return fail(
           "invalid-yaml",
@@ -620,7 +656,7 @@ export const parseWorkflowYaml = (
       return parseMapping(first.indent, depth);
     }
     idx += 1;
-    return parseInlineValue(first.content, first.indent, first.lineNo, depth);
+    return parseInlineValue(first.content, minIndent - 1, first.lineNo, depth);
   };
 
   const parseSequence = (
@@ -828,6 +864,7 @@ export const parseWorkflowYaml = (
 
   const initErr = skipTrivia();
   if (initErr !== undefined) return Result.fail(initErr);
+  seenDocStart = true;
   if (idx >= lines.length)
     return fail("empty-input", "Workflow YAML input is empty", 1);
   const root = parseBlock(0, 0);

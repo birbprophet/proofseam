@@ -271,6 +271,156 @@ ${jobPermissions}    steps:
   30_000
 );
 
+const EQUIVALENT_JOB_KEYS = [
+  "build:",
+  "build :",
+  "'build':",
+  '"build":',
+  '"\\u0062uild":',
+  '"buil\\u0064" :',
+] as const;
+
+const AMBIGUOUS_JOB_KEYS = [
+  '"\\x62uild":',
+  '"\\U00000062uild":',
+  '"\\142uild":',
+  '"\\u62uild":',
+  '"\\ud800build":',
+  '"\\u0000build":',
+  "&a build:",
+  "!!str build:",
+  "!local build:",
+  "*build :",
+  "? build:",
+  "{ build: }:",
+  "build\u00a0:",
+] as const;
+
+const CAPPED_JOB_BODY =
+  "    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n";
+
+const AMBIGUOUS_DOCUMENTS = {
+  lineSeparator: (doc: string) => `# note\u2028permissions: write-all\n${doc}`,
+  paragraphSeparator: (doc: string) => `# note\u2029name: ci\n${doc}`,
+  nextLine: (doc: string) => `# note\u0085name: ci\n${doc}`,
+  carriageReturn: (doc: string) => `# note\rname: ci\n${doc}`,
+  byteOrderMark: (doc: string) => `\ufeff${doc}`,
+  secondDocument: (doc: string) => `name: ci\n---\n${doc}`,
+  documentMarkerText: (doc: string) => `--- name\n${doc}`,
+  flowAnchorKey: (doc: string) => `env: { &a A: b }\n${doc}`,
+  flowTagKey: (doc: string) => `env: { !!str A: b }\n${doc}`,
+  flowUnspacedColon: (doc: string) => `env: { A:b }\n${doc}`,
+  flowInnerQuote: (doc: string) => `env: { A: it's, B: 'c' }\n${doc}`,
+  flowSequencePair: (doc: string) => `env: [A: b]\n${doc}`,
+  taggedValue: (doc: string) => `name: !!str ci\n${doc}`,
+  nestedPlainMapping: (doc: string) => `name: a: b\n${doc}`,
+} as const;
+
+type AmbiguousDocument = keyof typeof AMBIGUOUS_DOCUMENTS;
+
+const AMBIGUOUS_DOCUMENT_NAMES = Rec.keys(
+  AMBIGUOUS_DOCUMENTS
+) as ReadonlyArray<AmbiguousDocument>;
+
+const SUPPORTED_ESCAPES = '"\\/bfnrtu';
+
+const UNSUPPORTED_ESCAPES = Arr.filter(
+  Arr.makeBy(0x7f - 0x20, (i) => String.fromCharCode(0x20 + i)),
+  (ch) => !Str.includes(ch)(SUPPORTED_ESCAPES)
+);
+
+it.effect(
+  "contract-lock never lets an alternate YAML spelling of a job key escape its permission cap",
+  () =>
+    Effect.gen(function* () {
+      const manifest = yield* Effect.fromResult(
+        C.makeContractLockManifest({
+          workflows: [
+            {
+              id: "spelled",
+              path: ".github/workflows/spelled.yml",
+              maxPermissions: { contents: "write" },
+              jobMaxPermissions: { build: { contents: "read" } },
+              requireExplicitWorkflowPermissions: false,
+              requireExplicitJobPermissions: false,
+              requirePinnedActionShas: true,
+            },
+          ],
+        })
+      );
+      const codesOf = (yaml: string) =>
+        Arr.map(
+          C.evaluateContractLock({
+            manifest,
+            workflows: { ".github/workflows/spelled.yml": yaml },
+          }).violations,
+          (v) => v.code
+        );
+      const workflowWith = (key: string) =>
+        `permissions:\n  contents: write\njobs:\n  ${key}\n${CAPPED_JOB_BODY}`;
+      const seen = new Set<string>();
+      const verdict = yield* checkTape({
+        seed: 0xc0a7_e5c5,
+        runs: 1500,
+        gen: (t) => ({
+          kind:
+            t.pick([
+              "equivalent",
+              "ambiguous",
+              "escape",
+              "document",
+            ] as const) ?? "equivalent",
+          equivalent: t.pick(EQUIVALENT_JOB_KEYS) ?? "build:",
+          ambiguous: t.pick(AMBIGUOUS_JOB_KEYS) ?? '"\\x62uild":',
+          escape: t.pick(UNSUPPORTED_ESCAPES) ?? "x",
+          at: t.int(0, 5),
+          document: t.pick(AMBIGUOUS_DOCUMENT_NAMES) ?? "secondDocument",
+        }),
+        prop: ({ kind, equivalent, ambiguous, escape, at, document }) =>
+          Effect.sync(() => {
+            if (kind === "equivalent") {
+              seen.add(equivalent);
+              assert.deepStrictEqual(codesOf(workflowWith(equivalent)), [
+                "permission-escalation",
+              ]);
+              return;
+            }
+            if (kind === "ambiguous") {
+              seen.add(ambiguous);
+              assert.deepStrictEqual(codesOf(workflowWith(ambiguous)), [
+                "workflow-parse-error",
+              ]);
+              return;
+            }
+            if (kind === "escape") {
+              seen.add(`escape:${escape}`);
+              const key = `"${Str.slice(0, at)("build")}\\${escape}${Str.slice(at)("build")}":`;
+              assert.deepStrictEqual(codesOf(workflowWith(key)), [
+                "workflow-parse-error",
+              ]);
+              return;
+            }
+            seen.add(document);
+            const source = AMBIGUOUS_DOCUMENTS[document](
+              `jobs:\n  build:\n    permissions: { contents: read }\n${CAPPED_JOB_BODY}`
+            );
+            assert.deepStrictEqual(codesOf(source), ["workflow-parse-error"]);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers(
+        [...seen],
+        [
+          ...EQUIVALENT_JOB_KEYS,
+          ...AMBIGUOUS_JOB_KEYS,
+          ...Arr.map(UNSUPPORTED_ESCAPES, (ch) => `escape:${ch}`),
+          ...AMBIGUOUS_DOCUMENT_NAMES,
+        ]
+      );
+    }),
+  30_000
+);
+
 const DIFF_FAULTS = [
   "identical",
   "additiveWorkflowAndInvariant",
