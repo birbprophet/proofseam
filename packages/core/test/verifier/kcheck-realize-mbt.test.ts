@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 
 import * as B from "../../scripts/kcheck-optimize-gate/boundaries.ts";
@@ -181,18 +182,168 @@ const makeSharedName = () => {
   };
   return share;
 };
-const GOOD_BODY = {
-  Structured: {
-    locals: { arg_count: 0, locals: [{ index: 0 }] },
-    body: { span: { Deduplicated: 0 }, statements: [{ id: 0 }] },
-  },
+const RANGE = {
+  file_id: 0,
+  beg: { line: 1, col: 0 },
+  end: { line: 2, col: 1 },
 };
-const FLAT_BODY = {
+const SPAN = { Value: [7, { data: RANGE, generated_from_span: null }] };
+const SEEN = { Deduplicated: 7 };
+const TYPE = { Value: [9, { Scalar: "Bool" }] };
+const LOCAL = { index: 0, name: null, span: SPAN, ty: TYPE, mutable: true };
+const LOCALS = { arg_count: 0, locals: [LOCAL] };
+const PLACE = { kind: { Local: 0 }, ty: { Deduplicated: 9 } };
+const statement = (kind: unknown) => ({
+  id: 1,
+  span: SEEN,
+  kind,
+  comments_before: [],
+});
+const flat = (kind: unknown) => ({ span: SEEN, kind, comments_before: [] });
+const block = (kinds: ReadonlyArray<unknown>) => ({
+  id: 0,
+  span: SEEN,
+  statements: Arr.map(kinds, statement),
+});
+const CALLEE = { func: { Regular: 1 }, args: [{ Move: 1 }], safety: "Inherit" };
+const DROPPED = {
+  place: PLACE,
+  fn_ptr: { kind: { Fun: 1 }, generics: { types: [] } },
+  kind: "Precise",
+};
+const SWITCH = {
+  scrutinee: { Copy: 1 },
+  branches: [[{ Literal: 0 }, 0]],
+  fallback: null,
+};
+const PLAIN = [
+  { StorageLive: 0 },
+  { StorageDead: 0 },
+  { Assign: [PLACE, { Use: 1 }] },
+  { Borrowck: { FakeRead: 1 } },
+  { PlaceMention: PLACE },
+];
+const structuredOf = (kinds: ReadonlyArray<unknown>) => ({
+  Structured: { span: SPAN, locals: LOCALS, body: block(kinds) },
+});
+const flatOf = (terminators: ReadonlyArray<unknown>) => ({
   Unstructured: {
-    locals: { arg_count: 0, locals: [{ index: 0 }] },
-    body: [{ statements: [] }],
+    span: SPAN,
+    locals: LOCALS,
+    body: Arr.map(terminators, (kind) => ({
+      statements: Arr.map(PLAIN, flat),
+      terminator: flat(kind),
+    })),
   },
+});
+const GOOD_BODY = structuredOf(["Return"]);
+const FLAT_BODY = flatOf(["Return"]);
+const RICH_BODIES = [
+  structuredOf([
+    ...PLAIN,
+    { Loop: block([{ Break: 0 }, { Continue: 0 }]) },
+    { Switch: { data: SWITCH, branches: [block(["UndefinedBehavior"])] } },
+    { Call: { call: CALLEE, dest: PLACE, on_unwind: block(["UnwindResume"]) } },
+    {
+      Drop: {
+        ...DROPPED,
+        on_unwind: block([{ UnwindTerminate: ["Abi", { id: 1 }] }]),
+      },
+    },
+    "Return",
+  ]),
+  flatOf([
+    { Goto: { target: 1 } },
+    { Switch: { data: SWITCH, branches: [1, 2] } },
+    { Call: { call: CALLEE, dest: PLACE, target: 1, on_unwind: 2 } },
+    { Drop: { ...DROPPED, target: 1, on_unwind: 2 } },
+    { UnwindTerminate: ["Abi", { id: 1 }] },
+    "UnwindResume",
+  ]),
+] as const;
+type Path = ReadonlyArray<string>;
+const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null;
+const objectPaths = (value: unknown, path: Path = []): ReadonlyArray<Path> => {
+  if (!isObject(value)) return [];
+  return [
+    ...(Arr.isArray(value) ? [] : [path]),
+    ...Arr.flatMap(Rec.toEntries(value), ([key, child]) =>
+      objectPaths(child, [...path, key])
+    ),
+  ];
 };
+const childAt = (value: unknown, path: Path): unknown =>
+  Arr.reduce(path, value, (node, key) =>
+    isObject(node) ? new Map(Rec.toEntries(node)).get(key) : undefined
+  );
+const keysAt = (value: unknown, path: Path): ReadonlyArray<string> => {
+  const node = childAt(value, path);
+  return isObject(node) ? Rec.keys(node) : [];
+};
+const replaceAt = (value: unknown, path: Path, next: unknown): unknown => {
+  const [key, ...rest] = path;
+  if (key === undefined) return next;
+  if (Arr.isArray(value))
+    return Arr.map(value, (child: unknown, i) =>
+      String(i) === key ? replaceAt(child, rest, next) : child
+    );
+  return Rec.fromEntries(
+    Arr.map(
+      Rec.toEntries(isObject(value) ? value : {}),
+      ([name, child]) =>
+        [name, name === key ? replaceAt(child, rest, next) : child] as const
+    )
+  );
+};
+const isFixedShape = (body: unknown, path: Path): boolean => {
+  const node = childAt(body, path);
+  const owner = childAt(body, Arr.dropRight(path, 1));
+  return (
+    Arr.contains(["span", "ty"], path.at(-1) ?? "") ||
+    (path.at(-1) === "kind" && isObject(owner) && "comments_before" in owner) ||
+    (isObject(node) && Rec.keys(node).length > 1)
+  );
+};
+const without = (value: unknown, key: string): unknown =>
+  Rec.fromEntries(
+    Arr.filter(
+      Rec.toEntries(isObject(value) ? value : {}),
+      ([name]) => name !== key
+    )
+  );
+const MALFORMED = Arr.flatMap(RICH_BODIES, (body) =>
+  Arr.flatMap(objectPaths(body), (path) => [
+    replaceAt(body, path, {}),
+    replaceAt(body, path, null),
+    ...(isFixedShape(body, path)
+      ? [
+          replaceAt(body, path, { junk: true }),
+          ...Arr.map(
+            Arr.filter(keysAt(body, path), (key) => key !== "types"),
+            (key) => replaceAt(body, path, without(childAt(body, path), key))
+          ),
+        ]
+      : []),
+  ])
+);
+const SPAN_AT = ["Structured", "body", "span"];
+const TYPE_AT = ["Structured", "locals", "locals", "0", "ty"];
+const LOCAL_AT = ["Structured", "locals", "locals", "0", "index"];
+const MISMATCHED = [
+  replaceAt(GOOD_BODY, SPAN_AT, { Deduplicated: 999 }),
+  replaceAt(GOOD_BODY, SPAN_AT, { Deduplicated: 9 }),
+  replaceAt(RICH_BODIES[0], TYPE_AT, { Deduplicated: 999 }),
+  replaceAt(GOOD_BODY, TYPE_AT, { Deduplicated: 7 }),
+  replaceAt(GOOD_BODY, LOCAL_AT, 1),
+  replaceAt(GOOD_BODY, LOCAL_AT, -1),
+  structuredOf([]),
+  structuredOf([{ Error: "unsupported" }]),
+  structuredOf(["Unknown"]),
+  structuredOf([{ Goto: { target: 0 } }]),
+  flatOf([]),
+  flatOf([{ Loop: block(["Return"]) }]),
+];
 const BAD_BODIES: ReadonlyArray<unknown> = [
   null,
   "Opaque",
@@ -201,27 +352,12 @@ const BAD_BODIES: ReadonlyArray<unknown> = [
   { Structured: {} },
   { Structured: "body" },
   { Unstructured: null },
-  { Unstructured: { ...FLAT_BODY.Unstructured, body: [] } },
-  { Structured: { ...GOOD_BODY.Structured, body: null } },
-  {
-    Structured: {
-      ...GOOD_BODY.Structured,
-      body: { span: {}, statements: [] },
-    },
-  },
-  {
-    Structured: {
-      ...GOOD_BODY.Structured,
-      locals: { arg_count: 0, locals: [] },
-    },
-  },
+  ...MISMATCHED,
 ];
-const BAD_ARITY = {
-  Structured: {
-    ...GOOD_BODY.Structured,
-    locals: { arg_count: 1, locals: [{ index: 0 }, { index: 1 }] },
-  },
-};
+const BAD_ARITY = replaceAt(GOOD_BODY, ["Structured", "locals"], {
+  arg_count: 1,
+  locals: [LOCAL, { ...LOCAL, index: 1 }],
+});
 interface DeclSeed {
   readonly path: string;
   readonly fn: SourceFn;
@@ -307,12 +443,15 @@ const leanItem = (seed: LeanSeed) =>
   `/-- ${seed.doc}\n    ${seed.source}\n    Visibility: public -/\n@[rust_fun "{[@T]}::def"]\n${seed.kind} ${seed.name} : Nat\n`;
 const leanOf = (
   seeds: ReadonlyArray<LeanSeed>,
-  namespace = `namespace ${CRATE}`
+  opening = `namespace ${CRATE}`,
+  closing = `end ${CRATE}`
 ): string =>
   Arr.join(
-    [`-- def generated\n/- axiom note /- nested -/ -/\n${namespace}\n`].concat(
-      Arr.map(seeds, leanItem)
-    ),
+    [
+      `-- def generated\n/- axiom note /- nested -/ -/\n@[expose] public section\nnoncomputable section\n${opening}\n`,
+      ...Arr.map(seeds, leanItem),
+      `${closing}\n`,
+    ],
     "\n"
   );
 const LEAN_SEEDS = [
@@ -430,6 +569,148 @@ it.effect("binds every LLBC body to one declared source function", () =>
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     assert.strictEqual(completed, 12);
+  })
+);
+
+it.effect("refuses every malformed or unresolved LLBC body", () =>
+  Effect.gen(function* () {
+    const fn = FUNCTIONS[0];
+    assert.isDefined(fn);
+    const read = (body: unknown) =>
+      M.readLlbcInventory({
+        llbc: llbcOf({ seeds: [{ ...seedOf(fn), body }] }),
+        sources: SOURCES,
+      });
+    for (const body of [...RICH_BODIES, GOOD_BODY, FLAT_BODY])
+      assert.deepStrictEqual(read(body), {
+        extracted: [fn.key],
+        unexpected: [],
+      });
+    const bodies = new Map(
+      Arr.map([...BAD_BODIES, ...MALFORMED], (body, at) => [at, body] as const)
+    );
+    assert.isAbove(MALFORMED.length, 300);
+    const verdict = yield* exhaustive({
+      axes: { at: [...bodies.keys()] },
+      prop: ({ at }) =>
+        Effect.sync(() => {
+          const body = bodies.get(at);
+          const result = read(body);
+          const shown = JSON.stringify(body);
+          assert.deepStrictEqual(result?.extracted, [], shown);
+          assert.strictEqual(result?.unexpected.length, 1, shown);
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+  })
+);
+
+const SCOPE_FAULTS = {
+  "premature end": { before: `end ${CRATE}`, closing: "" },
+  "other namespace": {
+    before: `end ${CRATE}\nnamespace other`,
+    closing: "end other",
+  },
+  "nested namespace": {
+    before: "namespace inner",
+    closing: `end inner\nend ${CRATE}`,
+  },
+  "dotted namespace": {
+    before: `namespace a.b\nend b`,
+    closing: `end a\nend ${CRATE}`,
+  },
+} as const;
+const CLOSING_FAULTS = {
+  unclosed: "",
+  "wrong name": "end other",
+  "bare end": "end",
+  "extra end": `end ${CRATE}\nend ${CRATE}`,
+  "extra bare end": `end ${CRATE}\nend\nend\nend`,
+  "partial name": `end inner.${CRATE}`,
+  "unmatched section": `section a\nend b\nend ${CRATE}`,
+  "section left open": `section a\nend ${CRATE}`,
+  "unnamed namespace": `end ${CRATE}\nnamespace`,
+} as const;
+const BALANCED = [
+  "section\nend",
+  "section a\nend a",
+  "section a.b\nend a.b",
+  "section a.b\nend b\nend a",
+  "mutual\nend",
+] as const;
+const NESTED_NAMESPACES = [
+  "namespace a.b\nend a.b",
+  "namespace a.b\nend b\nend a",
+  "namespace a\nnamespace b\nend a.b",
+] as const;
+
+it.effect("tracks Lean scopes through every open and close", () =>
+  Effect.gen(function* () {
+    const insertBefore = (at: number, text: string, closing?: string) =>
+      Arr.reduce(
+        [leanItem(leanSeed(CONTRACT.translated[at] ?? ""))],
+        leanOf(LEAN_SEEDS, undefined, closing),
+        (lean, item) => Str.replace(item, `${text}\n${item}`)(lean)
+      );
+    const evaluate = (lean: string) =>
+      M.evaluateRealizeEvidence({ evidence: { ...GOOD, lean } });
+    const verdict = yield* exhaustive({
+      axes: {
+        at: [0, 9, 19, CONTRACT.translated.length - 1],
+        fault: [
+          "premature end",
+          "other namespace",
+          "nested namespace",
+          "dotted namespace",
+        ],
+      },
+      prop: ({ at, fault }) =>
+        Effect.sync(() => {
+          const { before, closing } = SCOPE_FAULTS[fault];
+          const report = evaluate(insertBefore(at, before, closing));
+          assert.isFalse(report.ok);
+          assert.include(failing(report), "lean-scopes");
+          assert.include(failing(report), "untranslated-functions");
+          const find = (name: string) =>
+            Arr.join(
+              Arr.map(
+                Arr.filter(report.checks, (c) => c.name === name),
+                (c) => c.detail
+              ),
+              ""
+            );
+          assert.include(
+            find("lean-scopes"),
+            LEAN_NAMES.get(CONTRACT.translated[at] ?? "") ?? "missing"
+          );
+          assert.include(
+            find("untranslated-functions"),
+            CONTRACT.translated[at] ?? "missing"
+          );
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    for (const [fault, closing] of Rec.toEntries(CLOSING_FAULTS)) {
+      const names = failing(evaluate(leanOf(LEAN_SEEDS, undefined, closing)));
+      assert.include(names, "lean-scopes", fault);
+      assert.notInclude(names, "untranslated-functions", fault);
+    }
+    for (const text of BALANCED)
+      assert.deepStrictEqual(
+        failing(evaluate(insertBefore(9, text))),
+        [],
+        text
+      );
+    for (const text of NESTED_NAMESPACES)
+      assert.deepStrictEqual(
+        failing(evaluate(insertBefore(9, text))),
+        ["lean-namespace"],
+        text
+      );
+    assert.include(
+      failing(evaluate(insertBefore(9, `end ${CRATE}\nnamespace ${CRATE}`))),
+      "lean-namespace"
+    );
   })
 );
 

@@ -1388,6 +1388,101 @@
           "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
           "find": "scoped: scopes.length === 1 && scopes[0] === CRATE,",
           "replace": "scoped: true,"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "return value !== null && Object.keys(value).length > 0;",
+          "replace": "return value !== null;"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "!Array.isArray(value) && Object.keys(value).length === 1",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "        data: SourceRange,\n        generated_from_span: Schema.NullOr(SourceRange),",
+          "replace": "        data: Filled,\n        generated_from_span: Schema.NullOr(SourceRange),"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "  span: Span,\n  ty: Ty,\n  mutable: Schema.Boolean,",
+          "replace": "  span: Filled,\n  ty: Filled,\n  mutable: Schema.Boolean,"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "Arr.every(locals, (local, position) => local.index === position)",
+          "replace": "locals.length > 0"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "    span: Span,\n    kind,\n",
+          "replace": "    span: Filled,\n    kind,\n"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "  statements: Schema.Array(StructuredStatement),",
+          "replace": "  statements: Schema.Array(Filled),"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "statements: Schema.NonEmptyArray(StructuredStatement),",
+          "replace": "statements: Schema.NonEmptyArray(Filled),"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "statements: Schema.Array(statementOf(Schema.Union(PLAIN_KINDS))),",
+          "replace": "statements: Schema.Array(Filled),"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "  terminator: Terminator,",
+          "replace": "  terminator: Filled,"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "body: Schema.NonEmptyArray(FlatBlock),",
+          "replace": "body: Schema.NonEmptyArray(Filled),"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "danglingReferences(body, nodes)\n",
+          "replace": "false\n"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "Arr.every(popped, (scope, i) => scope.name === closing[i])",
+          "replace": "popped.length > 0"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "if (kept === undefined) faults.push(Str.trim(`unmatched end ${name}`));",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "if (namespaceOf(stack) !== \"\") faults.push(\"unclosed namespace\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "faults.push(\"unnamed namespace\");",
+          "replace": "faults.length;"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "decl.scope === CRATE &&\n",
+          "replace": "true &&\n"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "decl.scope === CRATE\n          ? []",
+          "replace": "decl.scope !== \"\"\n          ? []"
+        },
+        {
+          "file": "packages/core/scripts/kcheck-optimize-gate/realize.ts",
+          "find": "emptyCheck(\"lean-scopes\", lean.misplaced),",
+          "replace": "emptyCheck(\"lean-scopes\", []),"
         }
       ]
     },

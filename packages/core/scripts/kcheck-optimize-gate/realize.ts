@@ -519,28 +519,169 @@ export const checkPureModules = (input: {
   ]);
 };
 
-const Point = Schema.Struct({ line: Schema.Finite, col: Schema.Finite });
-const NonNull = Schema.Record(Schema.String, Schema.Unknown);
+const Index = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const Point = Schema.Struct({ line: Index, col: Index });
+const SourceRange = Schema.Struct({ file_id: Index, beg: Point, end: Point });
+const isFilled = (value: unknown): boolean => {
+  if (typeof value === "object")
+    return value !== null && Object.keys(value).length > 0;
+  return value !== undefined && value !== "";
+};
+const Filled = Schema.Unknown.check(Schema.makeFilter(isFilled));
+const Tagged = Schema.Record(Schema.String, Filled).check(
+  Schema.makeFilter(
+    (value) => !Array.isArray(value) && Object.keys(value).length === 1
+  )
+);
+const Tag = Schema.Union([Schema.NonEmptyString, Tagged]);
+const Shared = Schema.Struct({ Deduplicated: Index });
+const Span = Schema.Union([
+  Shared,
+  Schema.Struct({
+    Value: Schema.Tuple([
+      Index,
+      Schema.Struct({
+        data: SourceRange,
+        generated_from_span: Schema.NullOr(SourceRange),
+      }),
+    ]),
+  }),
+]);
+const Ty = Schema.Union([
+  Shared,
+  Schema.Struct({ Value: Schema.Tuple([Index, Tag]) }),
+]);
+const Place = Schema.Struct({ kind: Tag, ty: Ty });
+const Local = Schema.Struct({
+  index: Index,
+  name: Schema.NullOr(Schema.String),
+  span: Span,
+  ty: Ty,
+  mutable: Schema.Boolean,
+});
+const Locals = Schema.Struct({
+  arg_count: Index,
+  locals: Schema.NonEmptyArray(Local),
+}).check(
+  Schema.makeFilter(({ locals }) =>
+    Arr.every(locals, (local, position) => local.index === position)
+  )
+);
+const Callee = Schema.Struct({
+  func: Tagged,
+  args: Schema.Array(Tagged),
+  safety: Schema.NonEmptyString,
+});
+const Dropped = {
+  place: Place,
+  fn_ptr: Schema.Struct({ kind: Tag, generics: Filled }),
+  kind: Schema.NonEmptyString,
+};
+const SwitchData = Schema.Struct({
+  scrutinee: Tagged,
+  branches: Schema.Array(Schema.Tuple([Filled, Index])),
+  fallback: Schema.NullOr(Index),
+});
+const Unwinding = Schema.Struct({
+  UnwindTerminate: Schema.Tuple([Schema.NonEmptyString, Filled]),
+});
+const Exit = Schema.Literals(["Return", "UnwindResume", "UndefinedBehavior"]);
+const PLAIN_KINDS = [
+  Schema.Struct({ StorageLive: Index }),
+  Schema.Struct({ StorageDead: Index }),
+  Schema.Struct({ Assign: Schema.Tuple([Place, Tagged]) }),
+  Schema.Struct({ Borrowck: Tagged }),
+  Schema.Struct({ PlaceMention: Place }),
+] as const;
+const statementOf = <K extends Schema.Constraint>(kind: K) =>
+  Schema.Struct({
+    span: Span,
+    kind,
+    comments_before: Schema.Array(Schema.String),
+  });
+
+interface Block {
+  readonly id: number;
+  readonly span: typeof Span.Type;
+  readonly statements: ReadonlyArray<{
+    readonly id: number;
+    readonly span: typeof Span.Type;
+    readonly kind: unknown;
+  }>;
+}
+const Nested: Schema.Codec<Block> = Schema.suspend(() => StructuredBlock);
+const StructuredStatement = Schema.Struct({
+  ...statementOf(
+    Schema.Union([
+      ...PLAIN_KINDS,
+      Exit,
+      Unwinding,
+      Schema.Struct({
+        Call: Schema.Struct({ call: Callee, dest: Place, on_unwind: Nested }),
+      }),
+      Schema.Struct({ Drop: Schema.Struct({ ...Dropped, on_unwind: Nested }) }),
+      Schema.Struct({
+        Switch: Schema.Struct({
+          data: SwitchData,
+          branches: Schema.NonEmptyArray(Nested),
+        }),
+      }),
+      Schema.Struct({ Loop: Nested }),
+      Schema.Struct({ Break: Index }),
+      Schema.Struct({ Continue: Index }),
+    ])
+  ).fields,
+  id: Index,
+});
+const StructuredBlock = Schema.Struct({
+  id: Index,
+  span: Span,
+  statements: Schema.Array(StructuredStatement),
+});
+const Terminator = statementOf(
+  Schema.Union([
+    Exit,
+    Unwinding,
+    Schema.Struct({ Goto: Schema.Struct({ target: Index }) }),
+    Schema.Struct({
+      Call: Schema.Struct({
+        call: Callee,
+        dest: Place,
+        target: Index,
+        on_unwind: Index,
+      }),
+    }),
+    Schema.Struct({
+      Drop: Schema.Struct({ ...Dropped, target: Index, on_unwind: Index }),
+    }),
+    Schema.Struct({
+      Switch: Schema.Struct({
+        data: SwitchData,
+        branches: Schema.NonEmptyArray(Index),
+      }),
+    }),
+  ])
+);
+const FlatBlock = Schema.Struct({
+  statements: Schema.Array(statementOf(Schema.Union(PLAIN_KINDS))),
+  terminator: Terminator,
+});
 const Body = Schema.Union([
   Schema.Struct({
     Structured: Schema.Struct({
-      locals: Schema.Struct({
-        arg_count: Schema.Finite,
-        locals: Schema.NonEmptyArray(NonNull),
-      }),
+      span: Span,
+      locals: Locals,
       body: Schema.Struct({
-        span: NonNull,
-        statements: Schema.NonEmptyArray(NonNull),
+        ...StructuredBlock.fields,
+        statements: Schema.NonEmptyArray(StructuredStatement),
       }),
     }),
   }),
   Schema.Struct({
     Unstructured: Schema.Struct({
-      locals: Schema.Struct({
-        arg_count: Schema.Finite,
-        locals: Schema.NonEmptyArray(NonNull),
-      }),
-      body: Schema.NonEmptyArray(NonNull),
+      span: Span,
+      locals: Locals,
+      body: Schema.NonEmptyArray(FlatBlock),
     }),
   }),
 ]);
@@ -564,11 +705,7 @@ const Llbc = Schema.Struct({
             source_text: Schema.NullOr(Schema.String),
             span: Schema.Struct({
               Untagged: Schema.Struct({
-                data: Schema.Struct({
-                  file_id: Schema.Finite,
-                  beg: Point,
-                  end: Point,
-                }),
+                data: SourceRange,
               }),
             }),
           }),
@@ -579,7 +716,14 @@ const Llbc = Schema.Struct({
     ),
   }),
 });
-const decodeLlbc = Schema.decodeUnknownResult(Schema.fromJsonString(Llbc));
+const decodeLlbc = Schema.decodeUnknownResult(Llbc);
+const decodeJson = Schema.decodeUnknownResult(
+  Schema.fromJsonString(Schema.Unknown)
+);
+const isInlineSpan = Schema.is(Span.members[1]);
+const isInline = Schema.is(
+  Schema.Struct({ Value: Schema.Tuple([Index, Filled]) })
+);
 const isBody = Schema.is(Body);
 const isFunKey = Schema.is(Schema.Struct({ Fun: Schema.Finite }));
 const isLocalFile = Schema.is(Schema.Struct({ Local: Schema.String }));
@@ -630,6 +774,43 @@ const hasArity = (body: typeof Body.Type, arity: number): boolean => {
   return locals.arg_count === arity && locals.locals.length > arity;
 };
 
+interface SharedNodes {
+  readonly spans: Set<number>;
+  readonly others: Set<number>;
+}
+
+const visit = (
+  value: unknown,
+  enter: (field: string, value: unknown) => void
+): void => {
+  if (typeof value !== "object" || value === null) return;
+  for (const [field, child] of Object.entries(value)) {
+    enter(field, child);
+    visit(child, enter);
+  }
+};
+
+const sharedNodes = (root: unknown): SharedNodes => {
+  const nodes: SharedNodes = { spans: new Set(), others: new Set() };
+  visit(root, (_, value) => {
+    if (typeof value !== "object" || value === null || !("Value" in value))
+      return;
+    if (isInlineSpan(value)) nodes.spans.add(value.Value[0]);
+    else if (isInline(value)) nodes.others.add(value.Value[0]);
+  });
+  return nodes;
+};
+
+const danglingReferences = (body: unknown, nodes: SharedNodes): boolean => {
+  let dangling = false;
+  visit(body, (field, value) => {
+    if (field !== "span" && field !== "ty") return;
+    const known = field === "span" ? nodes.spans : nodes.others;
+    if (isShared(value) && !known.has(value.Deduplicated)) dangling = true;
+  });
+  return dangling;
+};
+
 type Decoded = Extract<
   ReturnType<typeof decodeLlbc>,
   { readonly _tag: "Success" }
@@ -670,8 +851,11 @@ export const readLlbcInventory = (input: {
   readonly llbc: string;
   readonly sources: ReadonlyMap<string, string>;
 }): LlbcInventory | undefined => {
-  const decoded = decodeLlbc(input.llbc);
+  const json = decodeJson(input.llbc);
+  if (Result.isFailure(json)) return undefined;
+  const decoded = decodeLlbc(json.success);
   if (Result.isFailure(decoded)) return undefined;
+  const nodes = sharedNodes(json.success);
   const { has_errors: hasErrors, translated } = decoded.success;
   if (hasErrors || translated.crate_name !== CRATE) return undefined;
   const files = new Map(
@@ -730,7 +914,8 @@ export const readLlbcInventory = (input: {
     if (!pure) continue;
     if (
       !decl.item_meta.is_local ||
-      !hasArity(body, decl.signature.inputs.length)
+      !hasArity(body, decl.signature.inputs.length) ||
+      danglingReferences(body, nodes)
     ) {
       unexpected.push(label);
       continue;
@@ -770,6 +955,12 @@ interface LeanDeclaration {
   readonly name: string;
   readonly doc: string;
   readonly source: string;
+  readonly scope: string;
+}
+
+interface LeanScope {
+  readonly kind: "namespace" | "section" | "mutual";
+  readonly name: string;
 }
 
 const LEAN_DECL_RE =
@@ -811,10 +1002,73 @@ const maskLean = (lean: string) => {
   return { code, docs };
 };
 
-const readLeanDeclarations = ({
-  code,
-  docs,
-}: ReturnType<typeof maskLean>): ReadonlyArray<LeanDeclaration> =>
+const LEAN_SCOPE_RE =
+  /(?<![\w.'«])(?:(namespace)(?![\w.'])\s*([^\s]*)|(section|mutual|end)(?![\w.'])[ \t]*([^\s]*))/gu;
+
+const splitName = (name: string): ReadonlyArray<string> =>
+  name === "" ? [""] : Str.split(".")(name);
+
+const closeScopes = (
+  stack: ReadonlyArray<LeanScope>,
+  name: string
+): ReadonlyArray<LeanScope> | undefined => {
+  const closing = splitName(name);
+  const kept = Arr.dropRight(stack, closing.length);
+  const popped = Arr.drop(stack, kept.length);
+  return popped.length === closing.length &&
+    Arr.every(popped, (scope, i) => scope.name === closing[i])
+    ? kept
+    : undefined;
+};
+
+const namespaceOf = (stack: ReadonlyArray<LeanScope>): string =>
+  Arr.join(
+    Arr.flatMap(stack, (scope) =>
+      scope.kind === "namespace" ? [scope.name] : []
+    ),
+    "."
+  );
+
+const readLeanScopes = (code: string) => {
+  let stack: ReadonlyArray<LeanScope> = [];
+  const faults: Array<string> = [];
+  const changes = Arr.map(
+    Arr.fromIterable(Str.matchAll(LEAN_SCOPE_RE)(code)),
+    (hit) => {
+      const word = hit[1] ?? hit[3] ?? "";
+      const name = hit[2] ?? hit[4] ?? "";
+      if (word === "end") {
+        const kept = closeScopes(stack, name);
+        if (kept === undefined) faults.push(Str.trim(`unmatched end ${name}`));
+        stack = kept ?? [];
+      } else if (word === "namespace" || word === "section") {
+        if (word === "namespace" && name === "")
+          faults.push("unnamed namespace");
+        stack = [
+          ...stack,
+          ...Arr.map(splitName(name), (part): LeanScope => ({
+            kind: word,
+            name: part,
+          })),
+        ];
+      } else stack = [...stack, { kind: "mutual", name: "" }];
+      return { at: hit.index ?? 0, scope: namespaceOf(stack) };
+    }
+  );
+  if (namespaceOf(stack) !== "") faults.push("unclosed namespace");
+  return {
+    faults,
+    scopeAt: (position: number): string => {
+      const last = Arr.findLast(changes, ({ at }) => at < position);
+      return last._tag === "Some" ? last.value.scope : "";
+    },
+  };
+};
+
+const readLeanDeclarations = (
+  { code, docs }: ReturnType<typeof maskLean>,
+  scopeAt: (position: number) => string
+): ReadonlyArray<LeanDeclaration> =>
   Arr.map(Arr.fromIterable(Str.matchAll(LEAN_DECL_RE)(code)), (hit) => {
     const start = hit.index ?? 0;
     const near = Arr.findLast(docs, (doc) => doc.end <= start);
@@ -829,6 +1083,7 @@ const readLeanDeclarations = ({
       name: hit[2] ?? "",
       doc: Str.trim(head),
       source: Str.trim(source),
+      scope: scopeAt(start),
     };
   });
 
@@ -839,7 +1094,8 @@ const reconcileLean = (input: {
 }) => {
   const { contract } = input;
   const masked = maskLean(input.lean);
-  const declarations = readLeanDeclarations(masked);
+  const { faults, scopeAt } = readLeanScopes(masked.code);
+  const declarations = readLeanDeclarations(masked, scopeAt);
   const functions = new Map(
     Arr.flatMap(pureScans(input.sources), (scan) =>
       Arr.map(scan.functions, (fn) => [fn.key, fn] as const)
@@ -860,6 +1116,7 @@ const reconcileLean = (input: {
       declarations,
       (decl) =>
         decl.kind === "def" &&
+        decl.scope === CRATE &&
         decl.name === name &&
         decl.doc === fn.leanDoc &&
         decl.source === `Source: '${fn.file}', lines ${fn.at}`
@@ -879,6 +1136,14 @@ const reconcileLean = (input: {
   );
   return {
     definitions,
+    misplaced: sorted([
+      ...faults,
+      ...Arr.flatMap(declarations, (decl) =>
+        decl.scope === CRATE
+          ? []
+          : [`${decl.name} in ${decl.scope === "" ? "root" : decl.scope}`]
+      ),
+    ]),
     scoped: scopes.length === 1 && scopes[0] === CRATE,
     axioms: sorted([
       ...Arr.map(axiomDecls, (decl) => decl.name),
@@ -965,6 +1230,7 @@ export const evaluateRealizeEvidence = (input: {
       ok: lean.scoped,
       detail: lean.scoped ? CRATE : "unexpected namespace",
     },
+    emptyCheck("lean-scopes", lean.misplaced),
     emptyCheck(
       "unexpected-translations",
       sorted([
