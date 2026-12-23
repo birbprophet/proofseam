@@ -1,18 +1,20 @@
 import * as Arr from "effect/Array";
 
-const CATEGORIES = [
-  "span",
-  "type",
-  "constant",
-  "trait",
-  "header",
-  "name",
-] as const;
-type Category = (typeof CATEGORIES)[number];
-export type SharedIds = Readonly<Record<Category, ReadonlySet<number>>>;
+type Category =
+  | "span"
+  | "type"
+  | "constant"
+  | "trait"
+  | "header"
+  | "name"
+  | "size"
+  | "inhabited";
+type BodyStatus = "absent" | "malformed" | { readonly arity: number };
+type Bodies = ReadonlyMap<number, BodyStatus>;
 
 interface Scope {
-  readonly shared: SharedIds;
+  readonly shared: Readonly<Record<Category, Set<number>>>;
+  readonly bodies: Map<number, BodyStatus>;
   readonly locals: number;
   readonly blocks: number;
   readonly loops: number;
@@ -65,10 +67,10 @@ const record =
   (value, scope) =>
     isObject(value) &&
     Object.keys(value).length === Object.keys(fields).length &&
-    Arr.every(
-      Object.entries(fields),
-      ([name, shape]) => Object.hasOwn(value, name) && shape(value[name], scope)
-    );
+    Arr.every(Object.entries(value), ([name, child]) => {
+      const shape = Object.hasOwn(fields, name) ? fields[name] : undefined;
+      return shape !== undefined && shape(child, scope);
+    });
 const variant =
   (cases: Fields): Shape =>
   (value, scope) => {
@@ -82,17 +84,24 @@ const lazy =
   (get: () => Shape): Shape =>
   (value, scope) =>
     get()(value, scope);
-const registered =
-  (category: Category): Shape =>
-  (value, { shared }) =>
-    isIndex(value) && shared[category].has(value);
+const keyed = (key: Shape, value: Shape): Shape => list(record({ key, value }));
+const inert = (value: unknown): boolean =>
+  typeof value !== "object" ||
+  value === null ||
+  (!Object.hasOwn(value, "Value") &&
+    !Object.hasOwn(value, "Deduplicated") &&
+    Arr.every(Object.values(value), inert));
 const sharedOf = (category: Category): Shape =>
   variant({
-    Deduplicated: registered(category),
-    Value: tuple(
-      registered(category),
-      lazy(() => PAYLOADS[category])
-    ),
+    Deduplicated: (value, { shared }) =>
+      isIndex(value) && shared[category].has(value),
+    Value: (value, scope) => {
+      if (!tuple(index, PAYLOADS[category])(value, scope)) return false;
+      const id = Array.isArray(value) ? Number(value[0]) : -1;
+      if (scope.shared[category].has(id)) return false;
+      scope.shared[category].add(id);
+      return true;
+    },
   });
 
 const span = sharedOf("span");
@@ -106,6 +115,7 @@ const spanPayload = record({
   data: range,
   generated_from_span: nullable(range),
 });
+const plainSpan = variant({ Untagged: spanPayload });
 
 const variable = variant({ Bound: tuple(index, index), Free: index });
 const region = either(
@@ -173,18 +183,19 @@ const traitParam = record({
   ),
   trait_: regionBinder(declaration),
 });
+const params = record({
+  regions: list(regionParam),
+  types: list(typeParam),
+  const_generics: list(record({ index, name: text, ty: type })),
+  trait_clauses: list(traitParam),
+  outlives: list(regionBinder(outlives)),
+  trait_type_constraints: list(
+    regionBinder(record({ trait_ref: traitRef, type_id: index, ty: type }))
+  ),
+});
 const binder = (inner: Shape): Shape =>
   record({
-    params: record({
-      regions: list(regionParam),
-      types: list(typeParam),
-      const_generics: list(record({ index, name: text, ty: type })),
-      trait_clauses: list(traitParam),
-      outlives: list(regionBinder(outlives)),
-      trait_type_constraints: list(
-        regionBinder(record({ trait_ref: traitRef, type_id: index, ty: type }))
-      ),
-    }),
+    params,
     skip_binder: inner,
     kind: either(
       word("InherentImplBlock", "TraitImplBlock", "Dyn", "Other"),
@@ -269,22 +280,51 @@ const globalPlace = record({
   kind: variant({ Global: variant({ Global: declaration }) }),
   ty: type,
 });
+const integerValue = variant({
+  Signed: tuple(signedType, digits(/^-?\d+$/u)),
+  Unsigned: tuple(unsignedType, digits(/^\d+$/u)),
+});
 const constantPayload = record({
   kind: variant({
     Bool: flag,
-    Integer: variant({
-      Signed: tuple(signedType, digits(/^-?\d+$/u)),
-      Unsigned: tuple(unsignedType, digits(/^\d+$/u)),
-    }),
+    Integer: integerValue,
     Adt: tuple(nullable(index), list(constant)),
     Ref: tuple(globalPlace, nullable(unsizing)),
     Str: text,
     FnDef: functionPointer,
     Var: variable,
     Discriminant: tuple(typeDeclaration, index),
+    SizeOf: type,
+    AlignOf: type,
+    OffsetOf: tuple(typeDeclaration, nullable(index), index),
+    Call: tuple(functionPointer, list(constant)),
+    Opaque: text,
   }),
   ty: type,
 });
+
+const size = sharedOf("size");
+const sizePayload = variant({
+  Constant: constant,
+  FromMetadata: word("DynSize", "DynAlign", "SliceLength"),
+  Max: list(size),
+  Min: list(size),
+  Plus: tuple(size, size),
+  Scale: tuple(size, constant),
+  AtLeast: size,
+  AlignTo: record({ base: size, target_align: size }),
+  IfInhabited: record({ ty: type, then_size: size, else_size: size }),
+});
+const inhabited = sharedOf("inhabited");
+const inhabitedPayload = either(
+  word("True", "False"),
+  variant({
+    ConstIsZero: constant,
+    GenericType: type,
+    And: list(inhabited),
+    Or: list(inhabited),
+  })
+);
 
 const namePayload = record({
   parent: nullable(sharedOf("name")),
@@ -314,6 +354,8 @@ const PAYLOADS: Readonly<Record<Category, Shape>> = {
   trait: traitPayload,
   header: binder(declaration),
   name: namePayload,
+  size: sizePayload,
+  inhabited: inhabitedPayload,
 };
 
 const local = below("locals");
@@ -492,107 +534,427 @@ const flatBlock = record({
   }),
   kind: word("Regular", "Cleanup", "Terminate"),
 });
-const bodyOf = (contents: Shape): Shape =>
+const lengthOf = (value: unknown): number =>
+  Array.isArray(value) ? value.length : 0;
+const isNumbered = (value: unknown, position: number): boolean =>
+  isObject(value) && value["index"] === position;
+const localTable: Shape = (value, scope) =>
   record({
-    span,
-    bound_body_regions: index,
-    locals: record({
-      arg_count: index,
-      locals: filled(
-        record({
-          index: local,
-          name: nullable(text),
-          span,
-          ty: type,
-          mutable: flag,
-          borrowck_constraints: list(constraint),
-          drop_flag_for: nullable(place),
-        })
-      ),
-    }),
-    body: contents,
-    comments: list(tuple(index, list(text))),
-  });
+    arg_count: index,
+    locals: filled(
+      record({
+        index: local,
+        name: nullable(text),
+        span,
+        ty: type,
+        mutable: flag,
+        borrowck_constraints: list(constraint),
+        drop_flag_for: nullable(place),
+      })
+    ),
+  })(value, scope) &&
+  isObject(value) &&
+  Array.isArray(value["locals"]) &&
+  Arr.every(value["locals"], isNumbered) &&
+  Number(value["arg_count"]) < value["locals"].length;
+const bodyOf =
+  (contents: Shape): Shape =>
+  (value, scope) => {
+    if (!isObject(value) || !isObject(value["locals"])) return false;
+    return record({
+      span,
+      bound_body_regions: index,
+      locals: localTable,
+      body: contents,
+      comments: list(tuple(index, list(text))),
+    })(value, {
+      ...scope,
+      locals: lengthOf(value["locals"]["locals"]),
+      blocks: lengthOf(value["body"]),
+      loops: 0,
+    });
+  };
 const body = variant({
   Structured: bodyOf(
     record({ span, id: index, statements: filled(statement) })
   ),
   Unstructured: bodyOf(filled(flatBlock)),
 });
-
-const EMPTY = { locals: 0, blocks: 0, loops: 0 };
-const lengthAt = (value: unknown, path: ReadonlyArray<string>): number => {
-  const found = Arr.reduce(path, value, (node, key) =>
-    isObject(node) && Object.hasOwn(node, key) ? node[key] : undefined
-  );
-  return Array.isArray(found) ? found.length : 0;
+const absentBody = either(
+  word("Opaque", "Missing"),
+  variant({
+    Intrinsic: record({
+      name: text,
+      arg_names: list(nullable(text)),
+      fallback: nullable(declaration),
+      fallback_is_spec: flag,
+    }),
+  })
+);
+const arityOf = (value: unknown): number => {
+  const [inner] = isObject(value) ? Object.values(value) : [];
+  return isObject(inner) && isObject(inner["locals"])
+    ? Number(inner["locals"]["arg_count"])
+    : -1;
 };
-const isNumbered = (value: unknown, position: number): boolean =>
-  isObject(value) && value["index"] === position;
-
-export const isBodyOfArity = (input: {
-  readonly body: unknown;
-  readonly arity: number;
-  readonly shared: SharedIds;
-}): boolean => {
-  const { arity, body: value, shared } = input;
-  if (!isObject(value)) return false;
-  const inner = value["Structured"] ?? value["Unstructured"];
-  if (!isObject(inner) || !isObject(inner["locals"])) return false;
-  const { arg_count: args, locals } = inner["locals"];
-  const count = lengthAt(inner, ["locals", "locals"]);
-  return (
-    body(value, {
-      ...EMPTY,
-      shared,
-      locals: count,
-      blocks: lengthAt(inner, ["body"]),
-    }) &&
-    Array.isArray(locals) &&
-    Arr.every(locals, isNumbered) &&
-    args === arity &&
-    count > arity
-  );
+const bodyStatus = (value: unknown, scope: Scope): BodyStatus => {
+  if (body(value, scope)) return { arity: arityOf(value) };
+  return absentBody(value, scope) ? "absent" : "malformed";
 };
 
-export const isName = (input: {
-  readonly name: unknown;
-  readonly shared: SharedIds;
-}): boolean => sharedOf("name")(input.name, { ...EMPTY, shared: input.shared });
+const attributes = record({
+  attributes: list(
+    variant({ DocComment: text, Builtin: inert, Unknown: inert })
+  ),
+  inline: nullable(word("Hint", "Never", "Always")),
+  rename: nullable(text),
+  public: flag,
+  exported: flag,
+});
+const itemMeta = record({
+  name: sharedOf("name"),
+  span: plainSpan,
+  source_text: nullable(text),
+  attr_info: attributes,
+  is_local: flag,
+  started_from: flag,
+  is_extern: flag,
+  opacity: word("Transparent", "Foreign", "Opaque", "Invisible"),
+  lang_item: nullable(text),
+  diagnostic_item: nullable(text),
+  has_errors: flag,
+});
+const signature = record({
+  is_unsafe: flag,
+  abi: word("Rust", "RustCall"),
+  is_variadic: flag,
+  inputs: list(type),
+  output: type,
+});
+const offset = record({
+  guarantee: nullable(
+    variant({
+      AtOffset: size,
+      GuaranteedAlignment: size,
+      ReprCField: either(word("Tag"), variant({ Field: index })),
+    })
+  ),
+  chosen: nullable(index),
+});
+const integerType = variant({ Signed: signedType, Unsigned: unsignedType });
+const discriminator: Shape = either(
+  word("Invalid"),
+  variant({
+    Known: index,
+    Branch: record({
+      offset,
+      int_ty: integerType,
+      children: list(
+        tuple(
+          record({ start: integerValue, end: integerValue }),
+          lazy(() => discriminator)
+        )
+      ),
+      fallback: lazy(() => discriminator),
+    }),
+  })
+);
+const sizeChoice = record({
+  chosen: nullable(size),
+  guarantee: nullable(size),
+});
+const layouts = keyed(
+  text,
+  record({
+    size: sizeChoice,
+    align: sizeChoice,
+    discriminator: nullable(discriminator),
+    inhabited,
+    variant_layouts: list(
+      nullable(
+        record({
+          field_offsets: list(offset),
+          inhabited,
+          tagger: list(tuple(index, integerValue)),
+        })
+      )
+    ),
+    union_chunks: nullable(list(tuple(index, index))),
+    repr: record({
+      repr_algo: word("Rust", "C", "Simd"),
+      align_modif: nullable(variant({ Align: index, Pack: index })),
+      transparent: flag,
+      explicit_discr_type: nullable(integerType),
+    }),
+  })
+);
+const fieldsOf = list(
+  record({
+    span: plainSpan,
+    attr_info: attributes,
+    name: text,
+    is_positional: flag,
+    ty: type,
+  })
+);
+const dynPredicate = record({ binder: binder(type) });
+const boundImpl = regionBinder(declaration);
+const typeDecl = record({
+  def_id: index,
+  item_meta: itemMeta,
+  generics: params,
+  src: either(
+    word("Normal"),
+    variant({
+      Closure: record({
+        info: record({
+          kind: word("Fn", "FnMut", "FnOnce"),
+          closure_body: declaration,
+          fn_once_impl: boundImpl,
+          fn_mut_impl: nullable(boundImpl),
+          fn_impl: nullable(boundImpl),
+          signature: regionBinder(signature),
+        }),
+      }),
+      VTable: record({
+        dyn_predicate: dynPredicate,
+        field_map: list(
+          either(
+            word("Size", "Align", "Drop"),
+            variant({ Method: tuple(index, list(index)), SuperTrait: index })
+          )
+        ),
+        supertrait_map: list(nullable(index)),
+      }),
+      Builtin: word("Tuple", "Box", "Str"),
+    })
+  ),
+  kind: either(
+    word("Opaque"),
+    variant({
+      Struct: fieldsOf,
+      Union: fieldsOf,
+      Alias: type,
+      Enum: list(
+        record({
+          id: index,
+          span: plainSpan,
+          attr_info: attributes,
+          name: text,
+          fields: fieldsOf,
+          discriminant: integerValue,
+        })
+      ),
+    })
+  ),
+  layout: layouts,
+  monomorphic_layouts: keyed(generics, layouts),
+  ptr_metadata: either(
+    word("None", "Length"),
+    variant({ VTable: typeDeclaration, InheritFrom: type })
+  ),
+  marker_traits: nullable(
+    record({
+      is_sized: flag,
+      is_send: flag,
+      is_sync: flag,
+      is_freeze: flag,
+      is_unpin: flag,
+    })
+  ),
+});
+const defaulted = record({ trait_ref: declaration, item_id: index });
+const implemented = record({
+  impl_ref: declaration,
+  trait_ref: declaration,
+  item_id: index,
+  reuses_default: flag,
+});
+const funDecl: Shape = (value, scope) =>
+  record({
+    def_id: (id) => isIndex(id) && !scope.bodies.has(id),
+    item_meta: itemMeta,
+    generics: params,
+    signature,
+    src: either(
+      word("Normal", "AdtConstructor", "VTableShim"),
+      variant({
+        InherentImpl: record({ self_ty: type }),
+        TraitDefault: defaulted,
+        TraitImpl: implemented,
+        GlobalInitializer: declaration,
+      })
+    ),
+    body: (content) => {
+      if (!isObject(value)) return false;
+      scope.bodies.set(Number(value["def_id"]), bodyStatus(content, scope));
+      return true;
+    },
+  })(value, scope);
+const globalDecl = record({
+  def_id: index,
+  item_meta: itemMeta,
+  generics: params,
+  ty: type,
+  size: sizeChoice,
+  align: sizeChoice,
+  ptr_metadata: constant,
+  src: either(
+    word("Normal"),
+    variant({
+      TraitDefault: defaulted,
+      TraitImpl: implemented,
+      VTableInstance: record({
+        self_ty: type,
+        dyn_ty: dynPredicate,
+        trait_ref: declaration,
+        impl_ref: nullable(declaration),
+      }),
+    })
+  ),
+  global_kind: either(
+    word("NamedConst", "AnonConst", "VTable"),
+    variant({
+      Static: record({ is_mut: flag, is_safe: flag, is_thread_local: flag }),
+    })
+  ),
+  value: constant,
+});
+const assocType = record({ value: type, implied_trait_refs: list(polyTrait) });
+const bound = (inner: Shape): Shape => list(nullable(binder(inner)));
+const traitDecl = record({
+  def_id: index,
+  item_meta: itemMeta,
+  src: word("Normal", "TraitAlias"),
+  is_unsafe: flag,
+  is_auto: flag,
+  impl_restriction: either(
+    word("Unrestricted"),
+    variant({ Restricted: sharedOf("name") })
+  ),
+  generics: params,
+  implied_clauses: list(traitParam),
+  consts: list(
+    nullable(
+      record({
+        name: text,
+        attr_info: attributes,
+        ty: type,
+        default: nullable(declaration),
+      })
+    )
+  ),
+  types: bound(
+    record({
+      name: text,
+      attr_info: attributes,
+      default: nullable(assocType),
+      implied_clauses: list(traitParam),
+    })
+  ),
+  methods: bound(
+    record({
+      name: text,
+      item_meta: itemMeta,
+      signature,
+      default: nullable(declaration),
+    })
+  ),
+  vtable: nullable(typeDeclaration),
+});
+const traitImpl = record({
+  def_id: index,
+  item_meta: itemMeta,
+  src: word("Normal", "TraitAlias", "Builtin"),
+  impl_trait: declaration,
+  is_negative: flag,
+  is_unsafe: flag,
+  generics: params,
+  implied_trait_refs: list(polyTrait),
+  consts: list(nullable(declaration)),
+  types: bound(assocType),
+  methods: bound(declaration),
+  vtable: either(
+    word("NotDynCompatible", "Lazy"),
+    variant({ VTable: declaration })
+  ),
+});
+const itemId = variant({
+  Type: index,
+  TraitDecl: index,
+  TraitImpl: index,
+  Fun: index,
+  Global: index,
+});
+const group = variant({ NonRec: index, Rec: list(index) });
+const mixedGroup = variant({ NonRec: itemId, Rec: list(itemId) });
+const crate = record({
+  charon_version: text,
+  has_errors: flag,
+  translated: record({
+    crate_name: text,
+    preset: word("Aeneas"),
+    target_information: keyed(text, inert),
+    runtime_checks: record({
+      ub_checks: flag,
+      overflow_checks: flag,
+      contract_checks: flag,
+    }),
+    files: list(
+      record({
+        id: index,
+        name: variant({ Virtual: text, Local: text, NotReal: text }),
+        crate_name: text,
+        contents: nullable(text),
+      })
+    ),
+    item_names: keyed(itemId, sharedOf("name")),
+    assoc_item_names: list(
+      nullable(
+        record({
+          types: list(nullable(text)),
+          methods: list(nullable(text)),
+          consts: list(nullable(text)),
+        })
+      )
+    ),
+    short_names: keyed(itemId, sharedOf("name")),
+    type_decls: list(nullable(typeDecl)),
+    fun_decls: list(nullable(funDecl)),
+    global_decls: list(nullable(globalDecl)),
+    trait_decls: list(nullable(traitDecl)),
+    trait_impls: list(nullable(traitImpl)),
+    entry_point: nullable(declaration),
+    ordered_decls: list(
+      variant({
+        Type: group,
+        Fun: group,
+        Global: group,
+        TraitDecl: group,
+        TraitImpl: group,
+        Mixed: mixedGroup,
+      })
+    ),
+  }),
+});
 
-const isDefinition = (
-  value: Readonly<Record<string, unknown>>
-): value is { readonly Value: readonly [number, unknown] } =>
-  Object.keys(value).length === 1 &&
-  Array.isArray(value["Value"]) &&
-  value["Value"].length === 2 &&
-  isIndex(value["Value"][0]);
-
-export const collectSharedIds = (root: unknown): SharedIds | undefined => {
-  const shared: Record<Category, Set<number>> = {
-    span: new Set(),
-    type: new Set(),
-    constant: new Set(),
-    trait: new Set(),
-    header: new Set(),
-    name: new Set(),
+export const readBodies = (root: unknown): Bodies | undefined => {
+  const bodies = new Map<number, BodyStatus>();
+  const scope: Scope = {
+    shared: {
+      span: new Set(),
+      type: new Set(),
+      constant: new Set(),
+      trait: new Set(),
+      header: new Set(),
+      name: new Set(),
+      size: new Set(),
+      inhabited: new Set(),
+    },
+    bodies,
+    locals: 0,
+    blocks: 0,
+    loops: 0,
   };
-  const scope: Scope = { shared, ...EMPTY };
-  const repeats: Array<number> = [];
-  const register = (value: Readonly<Record<string, unknown>>): void => {
-    if (!isDefinition(value)) return;
-    const [id, payload] = value.Value;
-    for (const category of CATEGORIES)
-      if (PAYLOADS[category](payload, scope)) {
-        if (shared[category].has(id)) repeats.push(id);
-        shared[category].add(id);
-      }
-  };
-  const walk = (value: unknown): void => {
-    if (typeof value !== "object" || value === null) return;
-    for (const child of Object.values(value)) walk(child);
-    if (isObject(value)) register(value);
-  };
-  walk(root);
-  return repeats.length > 0 ? undefined : shared;
+  return crate(root, scope) ? bodies : undefined;
 };

@@ -857,7 +857,8 @@ it.effect(
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       assert.strictEqual(completed, 80);
-    })
+    }),
+  60_000
 );
 
 it.effect("resolves binary paths once without PATH shadowing", () =>

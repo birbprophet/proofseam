@@ -231,6 +231,7 @@ const NO_GENERICS = {
   trait_refs: [],
 };
 const DECLARATION = { id: 0, generics: NO_GENERICS };
+const EMPTY_BINDER = { regions: [], outlives: [] };
 const NO_PARAMS = {
   regions: [],
   types: [],
@@ -246,18 +247,81 @@ const PAYLOADS = {
   trait: { kind: "SelfId", trait_decl_ref: DECLARATION },
   header: { params: NO_PARAMS, skip_binder: DECLARATION, kind: "Dyn" },
 } as const;
-const PRELUDE: ReadonlyArray<unknown> = [
-  { Value: [COMMON, PAYLOADS.type] },
-  { Value: [ONLY.type, "Never"] },
-  { Value: [ONLY.span, PAYLOADS.span] },
-  { Value: [ONLY.constant, PAYLOADS.constant] },
-  { Value: [ONLY.trait, PAYLOADS.trait] },
-  { Value: [ONLY.header, PAYLOADS.header] },
-  ...Arr.map(
-    [PAYLOADS.span, PAYLOADS.constant, PAYLOADS.trait, PAYLOADS.header],
-    (payload) => ({ Value: [COMMON, payload] })
+interface Definition {
+  readonly category: keyof typeof PAYLOADS;
+  readonly id: number;
+  readonly payload: unknown;
+}
+const PRELUDE: ReadonlyArray<Definition> = [
+  { category: "type", id: COMMON, payload: PAYLOADS.type },
+  { category: "type", id: ONLY.type, payload: "Never" },
+  ...Arr.flatMap(["span", "constant", "trait", "header"] as const, (category) =>
+    Arr.map([ONLY[category], COMMON], (id) => ({
+      category,
+      id,
+      payload: PAYLOADS[category],
+    }))
   ),
 ];
+const define = ({ id, payload }: Pick<Definition, "id" | "payload">) => ({
+  Value: [id, payload],
+});
+const ROOT_NAME = 600;
+const nameNode = (id: number, elem: unknown) =>
+  define({ id, payload: { parent: null, elem } });
+const preludeNames = (
+  prelude: ReadonlyArray<Definition>
+): ReadonlyArray<unknown> => {
+  const only = (category: Definition["category"]) =>
+    Arr.filter(prelude, (each) => each.category === category);
+  return [
+    nameNode(ROOT_NAME, {
+      Impl: {
+        Ty: {
+          params: {
+            ...NO_PARAMS,
+            const_generics: Arr.map(only("type"), (each, index) => ({
+              index,
+              name: "N",
+              ty: define(each),
+            })),
+            trait_clauses: Arr.map(only("span"), (each, clause) => ({
+              clause_id: clause,
+              span: define(each),
+              origin: "Dyn",
+              trait_: { ...EMPTY_BINDER, skip_binder: DECLARATION },
+            })),
+            trait_type_constraints: Arr.map(only("trait"), (each) => ({
+              ...EMPTY_BINDER,
+              skip_binder: { trait_ref: define(each), type_id: 0, ty: TYPE },
+            })),
+          },
+          skip_binder: define({
+            id: 700,
+            payload: {
+              Adt: {
+                id: 0,
+                generics: {
+                  ...NO_GENERICS,
+                  const_generics: Arr.map(only("constant"), define),
+                },
+                builtin: null,
+              },
+            },
+          }),
+          kind: "Other",
+        },
+      },
+    }),
+    ...Arr.map(only("header"), (each, i) =>
+      nameNode(ROOT_NAME + 1 + i, {
+        Impl: {
+          Trait: { impl_id: 0, impl_trait: define(each), is_negative: false },
+        },
+      })
+    ),
+  ];
+};
 const inlined = (from: number, payloads: ReadonlyArray<unknown>) =>
   Arr.map(payloads, (payload, i) => ({ Value: [from + i, payload] }));
 
@@ -449,7 +513,11 @@ const SWITCH = {
   fallback: 1,
 };
 const LEAVE = { UnwindTerminate: ["Abi", DECLARATION] };
-const LOCALS = { arg_count: 0, locals: [LOCAL] };
+const localsOf = (arity: number) => ({
+  arg_count: arity,
+  locals: Arr.makeBy(arity + 1, (i) => localOf(i)),
+});
+const LOCALS = localsOf(0);
 const bodyWith = (locals: unknown, body: unknown) => ({
   span: SPAN,
   bound_body_regions: 0,
@@ -461,9 +529,12 @@ const structuredOf = (
   kinds: ReadonlyArray<unknown>,
   locals: unknown = LOCALS
 ) => ({ Structured: bodyWith(locals, block(kinds)) });
-const flatOf = (terminators: ReadonlyArray<unknown>) => ({
+const flatOf = (
+  terminators: ReadonlyArray<unknown>,
+  locals: unknown = LOCALS
+) => ({
   Unstructured: bodyWith(
-    LOCALS,
+    locals,
     Arr.map(terminators, (kind) => ({
       statements: Arr.map(PLAIN, flat),
       terminator: flat(kind),
@@ -700,10 +771,6 @@ const BAD_BODIES: ReadonlyArray<unknown> = [
   { Unstructured: null },
   ...MISMATCHED,
 ];
-const BAD_ARITY = replaceAt(GOOD_BODY, ["Structured", "locals"], {
-  arg_count: 1,
-  locals: [LOCAL, localOf(1)],
-});
 interface DeclSeed {
   readonly path: string;
   readonly fn: SourceFn;
@@ -713,59 +780,143 @@ interface DeclSeed {
   readonly broken?: boolean;
   readonly foreign?: boolean;
   readonly id?: number;
+  readonly inputs?: number;
 }
 const seedOf = (fn: SourceFn): DeclSeed => ({ path: fn.llbcPath, fn });
 const SEEDS = Arr.map(FUNCTIONS, seedOf);
 const FILES = Arr.dedupe(Arr.map(FUNCTIONS, (fn) => fn.file));
-const llbcOf = (input: {
-  readonly seeds: ReadonlyArray<DeclSeed>;
-  readonly prelude?: ReadonlyArray<unknown>;
-  readonly nameOf?: (name: unknown) => unknown;
+const ATTRIBUTES = {
+  attributes: [
+    { DocComment: "note" },
+    { Builtin: { Inline: "Hint" } },
+    { Unknown: { path: "default", args: null } },
+  ],
+  inline: "Hint",
+  rename: null,
+  public: true,
+  exported: false,
+};
+const metaOf = (
+  text: string | null,
+  data: unknown,
+  flags: { readonly is_local: boolean; readonly has_errors: boolean }
+) => ({
+  name: ref(ROOT_NAME),
+  span: { Untagged: { data, generated_from_span: null } },
+  source_text: text,
+  attr_info: ATTRIBUTES,
+  is_local: flags.is_local,
+  started_from: true,
+  is_extern: false,
+  opacity: "Transparent",
+  lang_item: null,
+  diagnostic_item: null,
+  has_errors: flags.has_errors,
+});
+const META = metaOf(null, RANGE, { is_local: false, has_errors: false });
+const signatureOf = (inputs: number) => ({
+  is_unsafe: false,
+  abi: "Rust",
+  is_variadic: false,
+  inputs: inputs === 0 ? [] : Arr.makeBy(inputs, () => TYPE),
+  output: TYPE,
+});
+interface CrateParts {
+  readonly names: ReadonlyArray<unknown>;
+  readonly functions: ReadonlyArray<unknown>;
+  readonly prelude?: ReadonlyArray<Definition>;
+  readonly items?: Readonly<Record<string, unknown>>;
   readonly crate?: string;
   readonly hasErrors?: boolean;
-}) => {
+}
+const crateOf = (input: CrateParts) => ({
+  charon_version: "0.1.0",
+  translated: {
+    crate_name: input.crate ?? CRATE,
+    preset: "Aeneas",
+    target_information: [{ key: "target", value: { arch: "X86_64" } }],
+    runtime_checks: {
+      ub_checks: true,
+      overflow_checks: true,
+      contract_checks: false,
+    },
+    files: Arr.map(FILES, (Local, id) => ({
+      id,
+      name: { Local },
+      crate_name: CRATE,
+      contents: null,
+    })),
+    item_names: [
+      ...Arr.map(preludeNames(input.prelude ?? PRELUDE), (value, id) => ({
+        key: { TraitImpl: id },
+        value,
+      })),
+      ...input.names,
+    ],
+    assoc_item_names: [null, { types: ["Output"], methods: [], consts: [] }],
+    short_names: [{ key: { Fun: 0 }, value: ref(ROOT_NAME) }],
+    type_decls: [null],
+    fun_decls: [null, ...input.functions],
+    global_decls: [null],
+    trait_decls: [null],
+    trait_impls: [null],
+    entry_point: null,
+    ordered_decls: [
+      { Fun: { NonRec: 0 } },
+      { Mixed: { Rec: [{ Fun: 0 }, { Global: 0 }] } },
+    ],
+    ...input.items,
+  },
+  has_errors: input.hasErrors ?? false,
+});
+const functionOf = (id: number, body: unknown, inputs = 0) => ({
+  def_id: id,
+  item_meta: META,
+  generics: NO_PARAMS,
+  signature: signatureOf(inputs),
+  src: "Normal",
+  body,
+});
+const goodBody = (arity: number) => structuredOf(["Return"], localsOf(arity));
+const llbcOf = (
+  input: Omit<CrateParts, "names" | "functions"> & {
+    readonly seeds: ReadonlyArray<DeclSeed>;
+    readonly nameOf?: (name: unknown) => unknown;
+  }
+) => {
   const share = makeSharedName();
   const nameOf = input.nameOf ?? ((name: unknown) => name);
-  return JSON.stringify({
-    has_errors: input.hasErrors ?? false,
-    translated: {
-      crate_name: input.crate ?? CRATE,
-      type_decls: input.prelude ?? PRELUDE,
-      files: Arr.map(FILES, (Local, id) => ({ id, name: { Local } })),
-      item_names: Arr.map(input.seeds, ({ path }, id) => {
-        const parts = Str.split("::")(`${CRATE}::${path}`);
-        return {
-          key: { Fun: id },
-          value: nameOf(share(parts)),
-        };
-      }),
-      fun_decls: [
-        null,
-        ...Arr.map(input.seeds, (seed, id) => ({
-          def_id: seed.id ?? id,
-          item_meta: {
+  return JSON.stringify(
+    crateOf({
+      ...input,
+      names: Arr.map(input.seeds, ({ path }, id) => ({
+        key: { Fun: id },
+        value: nameOf(share(Str.split("::")(`${CRATE}::${path}`))),
+      })),
+      functions: Arr.map(input.seeds, (seed, id) => ({
+        ...functionOf(
+          seed.id ?? id,
+          "body" in seed ? seed.body : goodBody(seed.fn.arity),
+          seed.inputs ?? seed.fn.arity
+        ),
+        item_meta: metaOf(
+          seed.text ?? seed.fn.text,
+          {
+            file_id: FILES.indexOf(seed.fn.file),
+            beg: {
+              line: seed.fn.from[0] + (seed.line ?? 0),
+              col: seed.fn.from[1],
+            },
+            end: { line: seed.fn.to[0], col: seed.fn.to[1] },
+          },
+          {
             is_local: seed.foreign !== true,
             has_errors: seed.broken === true,
-            source_text: seed.text ?? seed.fn.text,
-            span: {
-              Untagged: {
-                data: {
-                  file_id: FILES.indexOf(seed.fn.file),
-                  beg: {
-                    line: seed.fn.from[0] + (seed.line ?? 0),
-                    col: seed.fn.from[1],
-                  },
-                  end: { line: seed.fn.to[0], col: seed.fn.to[1] },
-                },
-              },
-            },
-          },
-          signature: { inputs: [] },
-          body: "body" in seed ? seed.body : GOOD_BODY,
-        })),
-      ],
-    },
-  });
+          }
+        ),
+      })),
+    })
+  );
 };
 interface LeanSeed {
   readonly kind: string;
@@ -840,7 +991,10 @@ it.effect(
           evidence: {
             ...GOOD,
             llbc: llbcOf({
-              seeds: Arr.map(SEEDS, (seed) => ({ ...seed, body: FLAT_BODY })),
+              seeds: Arr.map(SEEDS, (seed) => ({
+                ...seed,
+                body: flatOf(["Return"], localsOf(seed.fn.arity)),
+              })),
             }),
           },
         }).ok
@@ -869,7 +1023,12 @@ it.effect(
               });
             const broken: ReadonlyArray<Partial<DeclSeed>> = [
               { body: BAD_BODIES[d.body] },
-              { body: BAD_ARITY },
+              { body: goodBody(target.fn.arity + 1) },
+              { inputs: target.fn.arity + 1 },
+              {
+                inputs: target.fn.arity + 1,
+                body: goodBody(target.fn.arity + 1),
+              },
               { broken: true },
               { foreign: true },
               { text: `${target.fn.text} ` },
@@ -884,7 +1043,7 @@ it.effect(
             }
             for (const change of [
               { body: { Structured: null } },
-              { body: BAD_ARITY },
+              { body: goodBody(target.fn.arity + 1) },
               { fn: other.fn },
             ])
               assert.isFalse(
@@ -924,7 +1083,7 @@ it.effect(
 const readOne = (
   body: unknown,
   options: {
-    readonly prelude?: ReadonlyArray<unknown>;
+    readonly prelude?: ReadonlyArray<Definition>;
     readonly nameOf?: (name: unknown) => unknown;
   } = {}
 ) => {
@@ -940,7 +1099,7 @@ const readOne = (
 };
 const accepts = (
   body: unknown,
-  prelude: ReadonlyArray<unknown> = PRELUDE
+  prelude: ReadonlyArray<Definition> = PRELUDE
 ): void => {
   const { inventory, key } = readOne(body, { prelude });
   assert.deepStrictEqual(
@@ -949,21 +1108,17 @@ const accepts = (
     JSON.stringify(body)
   );
 };
-const refuses = (
-  body: unknown,
-  shown: string,
-  prelude: ReadonlyArray<unknown> = PRELUDE
-): void => {
-  const { inventory } = readOne(body, { prelude });
+const refuses = (body: unknown, shown: string): void => {
+  const { inventory } = readOne(body);
   assert.deepStrictEqual(inventory?.extracted, [], shown);
   assert.strictEqual(inventory?.unexpected.length, 1, shown);
 };
 
-const isValid = (body: unknown): boolean => {
-  const shared = L.collectSharedIds([PRELUDE, body]);
-  assert.isDefined(shared);
-  return L.isBodyOfArity({ body, arity: 0, shared });
-};
+const statusOf = (body: unknown, parts: Partial<CrateParts> = {}) =>
+  L.readBodies(
+    crateOf({ names: [], functions: [functionOf(5, body)], ...parts })
+  )?.get(5);
+const isValid = (body: unknown): boolean => typeof statusOf(body) === "object";
 
 it.effect(
   "refuses every malformed or unresolved LLBC body",
@@ -1002,10 +1157,8 @@ it.effect(
   60_000
 );
 
-const redefined = (id: number, payload: unknown): ReadonlyArray<unknown> =>
-  Arr.map(PRELUDE, (node) =>
-    isInline(node) && node.Value[0] === id ? { Value: [id, payload] } : node
-  );
+const redefined = (id: number, payload: unknown): ReadonlyArray<Definition> =>
+  Arr.map(PRELUDE, (each) => (each.id === id ? { ...each, payload } : each));
 const UNTYPED = [
   JUNK,
   { Scalar: "Junk" },
@@ -1030,7 +1183,10 @@ it.effect(
       );
       for (const payload of UNTYPED) {
         const prelude = redefined(ONLY.type, payload);
-        refuses(GOOD_BODY, JSON.stringify(payload), prelude);
+        assert.isUndefined(
+          readOne(GOOD_BODY, { prelude }).inventory,
+          JSON.stringify(payload)
+        );
       }
       const verdict = yield* exhaustive({
         axes: {
@@ -1041,7 +1197,10 @@ it.effect(
           Effect.sync(() => {
             const id = form === "twice" ? COMMON : ONLY[category];
             const { inventory } = readOne(GOOD_BODY, {
-              prelude: [...PRELUDE, { Value: [id, PAYLOADS[category]] }],
+              prelude: [
+                ...PRELUDE,
+                { category, id, payload: PAYLOADS[category] },
+              ],
             });
             assert.isUndefined(inventory, `${category} ${form}`);
           }),
@@ -1058,6 +1217,463 @@ it.effect(
       ];
       for (const nameOf of names)
         assert.isUndefined(readOne(GOOD_BODY, { nameOf }).inventory);
+    }),
+  60_000
+);
+
+const LAYOUT = {
+  size: {
+    chosen: define({ id: 1, payload: { Constant: CONSTANT } }),
+    guarantee: define({
+      id: 2,
+      payload: {
+        AtLeast: define({
+          id: 3,
+          payload: { AlignTo: { base: ref(1), target_align: ref(1) } },
+        }),
+      },
+    }),
+  },
+  align: {
+    chosen: define({
+      id: 4,
+      payload: {
+        Max: [define({ id: 5, payload: { Plus: [ref(1), ref(3)] } })],
+      },
+    }),
+    guarantee: define({ id: 6, payload: { FromMetadata: "DynAlign" } }),
+  },
+  discriminator: {
+    Branch: {
+      offset: { guarantee: { GuaranteedAlignment: ref(1) }, chosen: 0 },
+      int_ty: { Signed: "I8" },
+      children: [
+        [
+          {
+            start: { Signed: ["I8", "0"] },
+            end: { Unsigned: ["U8", "1"] },
+          },
+          { Known: 0 },
+        ],
+      ],
+      fallback: "Invalid",
+    },
+  },
+  inhabited: define({
+    id: 1,
+    payload: {
+      Or: [
+        define({ id: 2, payload: "True" }),
+        define({ id: 3, payload: { And: [ref(2)] } }),
+        define({ id: 4, payload: { GenericType: TYPE } }),
+      ],
+    },
+  }),
+  variant_layouts: [
+    {
+      field_offsets: [{ guarantee: { AtOffset: ref(1) }, chosen: 0 }],
+      inhabited: ref(2),
+      tagger: [[0, { Signed: ["I8", "0"] }]],
+    },
+  ],
+  union_chunks: [[0, 1]],
+  repr: {
+    repr_algo: "Rust",
+    align_modif: { Align: 8 },
+    transparent: false,
+    explicit_discr_type: { Unsigned: "U8" },
+  },
+};
+const FIELD = {
+  span: META.span,
+  attr_info: ATTRIBUTES,
+  name: "field",
+  is_positional: false,
+  ty: TYPE,
+};
+const typeDeclOf = (src: unknown, kind: unknown, metadata: unknown) => ({
+  def_id: 0,
+  item_meta: META,
+  generics: PARAMS,
+  src,
+  kind,
+  layout: [],
+  monomorphic_layouts: [{ key: GENERICS, value: [] }],
+  ptr_metadata: metadata,
+  marker_traits: null,
+});
+const PREDICATE = { binder: binderOf("Dyn") };
+const IMPLEMENTED = {
+  impl_ref: DECLARATION,
+  trait_ref: DECLARATION,
+  item_id: 0,
+  reuses_default: false,
+};
+const DEFAULTED = { trait_ref: DECLARATION, item_id: 0 };
+const ASSOCIATED = { value: TYPE, implied_trait_refs: [bound(TRAIT)] };
+const boundItem = (inner: unknown) => ({
+  params: NO_PARAMS,
+  skip_binder: inner,
+  kind: "Other",
+});
+const globalOf = (src: unknown, kind: unknown) => ({
+  def_id: 0,
+  item_meta: META,
+  generics: NO_PARAMS,
+  ty: TYPE,
+  size: { chosen: ref(1), guarantee: null },
+  align: { chosen: ref(1), guarantee: null },
+  ptr_metadata: CONSTANT,
+  src,
+  global_kind: kind,
+  value: CONSTANT,
+});
+const RICH_ITEMS = {
+  type_decls: [
+    {
+      ...typeDeclOf("Normal", { Struct: [FIELD] }, "None"),
+      layout: [{ key: "target", value: LAYOUT }],
+      marker_traits: {
+        is_sized: true,
+        is_send: true,
+        is_sync: true,
+        is_freeze: true,
+        is_unpin: true,
+      },
+    },
+    typeDeclOf(
+      {
+        Closure: {
+          info: {
+            kind: "Fn",
+            closure_body: DECLARATION,
+            fn_once_impl: bound(DECLARATION),
+            fn_mut_impl: bound(DECLARATION),
+            fn_impl: bound(DECLARATION),
+            signature: bound(signatureOf(1)),
+          },
+        },
+      },
+      {
+        Enum: [
+          {
+            id: 0,
+            span: META.span,
+            attr_info: ATTRIBUTES,
+            name: "Case",
+            fields: [FIELD],
+            discriminant: { Signed: ["Isize", "0"] },
+          },
+        ],
+      },
+      { VTable: TYPE_DECLARATION }
+    ),
+    typeDeclOf(
+      {
+        VTable: {
+          dyn_predicate: PREDICATE,
+          field_map: ["Size", { Method: [0, [0]] }, { SuperTrait: 0 }],
+          supertrait_map: [0],
+        },
+      },
+      { Alias: TYPE },
+      { InheritFrom: TYPE }
+    ),
+    typeDeclOf({ Builtin: "Box" }, "Opaque", "Length"),
+  ],
+  fun_decls: Arr.map(
+    [
+      "Normal",
+      { InherentImpl: { self_ty: TYPE } },
+      { TraitDefault: DEFAULTED },
+      { TraitImpl: IMPLEMENTED },
+      { GlobalInitializer: DECLARATION },
+    ],
+    (src, id) => ({
+      ...functionOf(id, "Opaque", 1),
+      generics: PARAMS,
+      src,
+      body:
+        id === 0
+          ? {
+              Intrinsic: {
+                name: "unreachable",
+                arg_names: ["v"],
+                fallback: DECLARATION,
+                fallback_is_spec: false,
+              },
+            }
+          : "Opaque",
+    })
+  ),
+  global_decls: [
+    globalOf("Normal", "AnonConst"),
+    globalOf(
+      { TraitImpl: IMPLEMENTED },
+      { Static: { is_mut: false, is_safe: true, is_thread_local: false } }
+    ),
+    globalOf(
+      {
+        VTableInstance: {
+          self_ty: TYPE,
+          dyn_ty: PREDICATE,
+          trait_ref: DECLARATION,
+          impl_ref: DECLARATION,
+        },
+      },
+      "VTable"
+    ),
+  ],
+  trait_decls: [
+    {
+      def_id: 0,
+      item_meta: META,
+      src: "Normal",
+      is_unsafe: false,
+      is_auto: false,
+      impl_restriction: { Restricted: ref(ROOT_NAME) },
+      generics: PARAMS,
+      implied_clauses: PARAMS.trait_clauses,
+      consts: [
+        {
+          name: "LIMIT",
+          attr_info: ATTRIBUTES,
+          ty: TYPE,
+          default: DECLARATION,
+        },
+      ],
+      types: [
+        boundItem({
+          name: "Output",
+          attr_info: ATTRIBUTES,
+          default: ASSOCIATED,
+          implied_clauses: PARAMS.trait_clauses,
+        }),
+      ],
+      methods: [
+        boundItem({
+          name: "call",
+          item_meta: META,
+          signature: signatureOf(1),
+          default: DECLARATION,
+        }),
+      ],
+      vtable: TYPE_DECLARATION,
+    },
+  ],
+  trait_impls: [
+    {
+      def_id: 0,
+      item_meta: META,
+      src: "Builtin",
+      impl_trait: DECLARATION,
+      is_negative: false,
+      is_unsafe: false,
+      generics: PARAMS,
+      implied_trait_refs: [bound(TRAIT)],
+      consts: [DECLARATION],
+      types: [boundItem(ASSOCIATED)],
+      methods: [boundItem(DECLARATION)],
+      vtable: { VTable: DECLARATION },
+    },
+  ],
+};
+const RICH_CRATE = crateOf({ names: [], functions: [], items: RICH_ITEMS });
+const isHealthy = (crate: unknown): boolean => {
+  const bodies = L.readBodies(crate);
+  return (
+    bodies !== undefined &&
+    !Arr.contains(Arr.fromIterable(bodies.values()), "malformed")
+  );
+};
+const CRATE_TEXT = [
+  ...FREE_TEXT,
+  "charon_version",
+  "crate_name",
+  "Local",
+  "key",
+  "DocComment",
+  "types.0",
+  "arg_names.0",
+] as const;
+const CRATE_NULLABLE = [
+  ...NULLABLE,
+  "guarantee",
+  "chosen",
+  "discriminator",
+  "variant_layouts.0",
+  "union_chunks",
+  "align_modif",
+  "explicit_discr_type",
+  "marker_traits",
+  "fn_mut_impl",
+  "fn_impl",
+  "impl_ref",
+  "default",
+  "fallback",
+  "assoc_item_names.1",
+  ...Arr.flatMap(["type", "fun", "global", "trait"], (kind) =>
+    Arr.makeBy(5, (i) => `${kind}_decls.${String(i)}`)
+  ),
+  "trait_impls.0",
+  "consts.0",
+  "implied_clauses.0.span",
+  "implied_clauses.1.span",
+  "methods.0",
+  "types.0",
+] as const;
+const INERT_AT =
+  /\.(?:target_information\.0\.value|attributes\.\d+\.(?:Builtin|Unknown))(?:\.|$)/u;
+const INERT_TAGS = [{ Builtin: JUNK }, { Unknown: JUNK }] as const;
+const isFreeEdit = ({ node, path }: Located, next: unknown): boolean =>
+  INERT_AT.test(`.${Arr.join(path, ".")}`) ||
+  Arr.some(INERT_TAGS, (tag) => JSON.stringify(tag) === JSON.stringify(next)) ||
+  (path.at(-2) === "target_information" &&
+    isObject(next) &&
+    next["value"] === JUNK) ||
+  (next === "Junk" && endsWithAny(path, CRATE_TEXT)) ||
+  (next === null && endsWithAny(path, CRATE_NULLABLE)) ||
+  (next === 1_000_000 && typeof node === "number");
+const CORRUPT_CRATES = Arr.flatMap(nodesOf(RICH_CRATE), (located) =>
+  Arr.filter(
+    corruptedAt(RICH_CRATE)(located),
+    ({ next }) => !isFreeEdit(located, next)
+  )
+);
+const HIDDEN = 800;
+const HIDDEN_BODY = replaceAt(GOOD_BODY, TYPE_AT, ref(HIDDEN));
+const SMUGGLED = define({ id: HIDDEN, payload: PAYLOADS.type });
+const HOST_CRATE = crateOf({
+  names: [],
+  functions: [functionOf(5, HIDDEN_BODY)],
+});
+const hosts = ({ node, path }: Located): ReadonlyArray<unknown> => {
+  if (Arr.isArray(node))
+    return path.at(-1) === "inputs" || endsWithAny(path, ["generics.types"])
+      ? []
+      : [replaceAt(HOST_CRATE, path, [SMUGGLED, ...node])];
+  if (isObject(node))
+    return "Deduplicated" in node
+      ? []
+      : [
+          replaceAt(HOST_CRATE, path, { extra: SMUGGLED, ...node }),
+          replaceAt(HOST_CRATE, path, { ...node, extra: SMUGGLED }),
+        ];
+  return [
+    replaceAt(HOST_CRATE, path, SMUGGLED),
+    replaceAt(HOST_CRATE, path, { nested: [SMUGGLED] }),
+  ];
+};
+const ARITIES = {
+  "level::LevelArena::new": 0,
+  "level::LevelArena::len": 1,
+  "level::LevelArena::get": 2,
+  "level::hash_level": 1,
+  "nat::Nat::is_zero": 1,
+  "nat::Nat::from_u64": 1,
+  "nat::<Nat as Ord>::cmp": 2,
+};
+
+it.effect(
+  "registers shared identifiers only from checked crate positions",
+  () =>
+    Effect.gen(function* () {
+      assert.isTrue(isHealthy(RICH_CRATE));
+      assert.isAbove(CORRUPT_CRATES.length, 15_000);
+      assert.strictEqual(statusOf(HIDDEN_BODY), "malformed");
+      for (const target_information of [
+        [{ key: "target", value: SMUGGLED }],
+        [{ key: "target", value: { nested: [ref(ONLY.type)] } }],
+      ])
+        assert.isUndefined(
+          L.readBodies(
+            crateOf({ names: [], functions: [], items: { target_information } })
+          )
+        );
+      const legitimate = [
+        ...PRELUDE,
+        { category: "type", id: HIDDEN, payload: PAYLOADS.type },
+      ] as const;
+      assert.deepStrictEqual(statusOf(HIDDEN_BODY, { prelude: legitimate }), {
+        arity: 0,
+      });
+      const late = {
+        ...typeDeclOf("Normal", { Alias: SMUGGLED }, "None"),
+        generics: NO_PARAMS,
+      };
+      const early = L.readBodies(
+        crateOf({
+          names: [],
+          functions: [functionOf(5, HIDDEN_BODY)],
+          items: { type_decls: [late] },
+        })
+      );
+      assert.deepStrictEqual(early?.get(5), { arity: 0 });
+      const forward = L.readBodies(
+        crateOf({
+          names: [],
+          functions: [
+            functionOf(5, HIDDEN_BODY),
+            {
+              ...functionOf(6, "Opaque"),
+              src: { InherentImpl: { self_ty: SMUGGLED } },
+            },
+          ],
+        })
+      );
+      assert.strictEqual(forward?.get(5), "malformed");
+      const smuggled = Arr.flatMap(nodesOf(HOST_CRATE), hosts);
+      assert.isAbove(smuggled.length, 500);
+      const verdict = yield* exhaustive({
+        axes: { sweep: ["smuggled", "corrupt"] },
+        prop: ({ sweep }) =>
+          Effect.sync(() => {
+            if (sweep === "smuggled")
+              for (const crate of smuggled)
+                assert.notStrictEqual(
+                  typeof L.readBodies(crate)?.get(5),
+                  "object",
+                  JSON.stringify(crate)
+                );
+            else
+              for (const { body, next, path } of CORRUPT_CRATES)
+                assert.isFalse(
+                  isHealthy(body),
+                  `${Arr.join(path, ".")} = ${JSON.stringify(next)}`
+                );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      const [fn] = FUNCTIONS;
+      assert.isDefined(fn);
+      const refusedElsewhere = M.readLlbcInventory({
+        llbc: JSON.stringify(
+          crateOf({
+            names: [],
+            functions: [
+              {
+                ...functionOf(5, { Structured: null }),
+                item_meta: metaOf(
+                  null,
+                  { ...RANGE, file_id: 999 },
+                  { is_local: true, has_errors: false }
+                ),
+              },
+            ],
+          })
+        ),
+        sources: SOURCES,
+      });
+      assert.strictEqual(refusedElsewhere?.unexpected.length, 1);
+      for (const [key, arity] of Rec.toEntries(ARITIES))
+        assert.deepStrictEqual(
+          Arr.map(
+            Arr.filter(FUNCTIONS, (each) => each.key === key),
+            (each) => each.arity
+          ),
+          [arity],
+          key
+        );
     }),
   60_000
 );
@@ -1096,6 +1712,20 @@ const CLOSING_FAULTS = {
   "file section closed": `end ${CRATE}\nend`,
   "file section reopened": `end ${CRATE}\nend\nnoncomputable section`,
 } as const;
+const ESCAPED_FAULTS = {
+  "escaped end": `section extra\nopen «x end extra y»\nend ${CRATE}`,
+  "escaped end lines": `section extra\nopen «x\nend extra\ny»\nend ${CRATE}`,
+  "dotted escaped end": `section extra\nopen a.«end extra».b\nend ${CRATE}`,
+  "opening after escape": `open «x»mutual\nend ${CRATE}`,
+  "quote in escape": `open «"»\nmutual\nopen «"»\nend ${CRATE}`,
+  "comment in escape": `open «/-»\nmutual\nopen «-/»\nend ${CRATE}`,
+  "escaped scope name": `section «a b»\nend «c d»\nend ${CRATE}`,
+  "unterminated escape": `open «x\nend ${CRATE}`,
+  "quote character": `#check '"'\nmutual\n#check '"'\nend ${CRATE}`,
+  "escaped quote character": `#check '\\"'\nmutual\n#check '\\"'\nend ${CRATE}`,
+  "raw string": `#check r"\\"\nmutual\n-- "\nend ${CRATE}`,
+  "hashed raw string": `#check r#"""#\nmutual\n-- "\nend ${CRATE}`,
+} as const;
 const FILE_FAULTS = {
   "extra section": `section\nnamespace ${CRATE}`,
   "extra file section": `noncomputable section\nnamespace ${CRATE}`,
@@ -1113,6 +1743,13 @@ const BALANCED = [
   "section a.b\nend a.b",
   "section a.b\nend b\nend a",
   "mutual\nend",
+  "open «end»",
+  "open «x end y» a.«mutual».b",
+  "section a\nopen «x»end a",
+  "#check '\"'",
+  '#check r"\\"',
+  "#check f'",
+  '#check r#""mutual"#',
 ] as const;
 const NESTED_NAMESPACES = [
   "namespace a.b\nend a.b",
@@ -1177,6 +1814,12 @@ it.effect(
         assert.deepStrictEqual(
           failing(evaluate(leanOf(LEAN_SEEDS, opening))),
           ["lean-scopes"],
+          fault
+        );
+      for (const [fault, closing] of Rec.toEntries(ESCAPED_FAULTS))
+        assert.include(
+          failing(evaluate(leanOf(LEAN_SEEDS, undefined, closing))),
+          "lean-scopes",
           fault
         );
       for (const text of BALANCED)

@@ -24,7 +24,7 @@ import {
   withRustTree,
 } from "../../src/realize/rust-syntax.ts";
 import { findAeneasTools } from "../../src/realize/rust-toolchain.ts";
-import { collectSharedIds, isBodyOfArity, isName } from "./llbc.ts";
+import { readBodies } from "./llbc.ts";
 
 const CRATE = "proofseam_kcheck_core";
 const CRATE_DIR = "rust/proofseam-kcheck-core";
@@ -283,6 +283,7 @@ interface SourceSpan {
 interface SourceFunction extends SourceSpan {
   readonly key: string;
   readonly text: string;
+  readonly arity: number;
   readonly llbcPath: string;
   readonly leanName: string | undefined;
   readonly leanDoc: string | undefined;
@@ -350,6 +351,11 @@ const scanItems = (module: string, source: string) =>
         const base = {
           ...nodeSpan(module, node),
           text: node.text,
+          arity: Arr.filter(
+            node.childForFieldName("parameters")?.namedChildren ?? [],
+            (child) =>
+              child.type === "parameter" || child.type === "self_parameter"
+          ).length,
           leanName: undefined,
           leanDoc: undefined,
         };
@@ -645,8 +651,8 @@ export const readLlbcInventory = (input: {
   if (Result.isFailure(json)) return undefined;
   const decoded = decodeLlbc(json.success);
   if (Result.isFailure(decoded)) return undefined;
-  const shared = collectSharedIds(json.success);
-  if (shared === undefined) return undefined;
+  const bodies = readBodies(json.success);
+  if (bodies === undefined) return undefined;
   const { has_errors: hasErrors, translated } = decoded.success;
   if (hasErrors || translated.crate_name !== CRATE) return undefined;
   const files = new Map(
@@ -657,7 +663,6 @@ export const readLlbcInventory = (input: {
   const read = makeNameReader();
   const names = new Map<number, string>();
   for (const { key, value } of translated.item_names) {
-    if (!isName({ name: value, shared })) return undefined;
     const name = read(value);
     if (!isFunKey(key)) continue;
     if (names.has(key.Fun)) return undefined;
@@ -686,15 +691,14 @@ export const readLlbcInventory = (input: {
   };
   for (const decl of decls) {
     const { label, path, pure, span } = locate(decl);
-    if (!pure) continue;
+    const body = bodies.get(decl.def_id) ?? "malformed";
+    if (!pure && body !== "malformed") continue;
+    const arity = decl.signature.inputs.length;
     if (
       !decl.item_meta.is_local ||
       decl.item_meta.has_errors ||
-      !isBodyOfArity({
-        body: decl.body,
-        arity: decl.signature.inputs.length,
-        shared,
-      })
+      typeof body === "string" ||
+      body.arity !== arity
     ) {
       unexpected.push(label);
       continue;
@@ -705,6 +709,7 @@ export const readLlbcInventory = (input: {
         `${CRATE}::${fn.llbcPath}` === path &&
         fn.file === span.file &&
         fn.at === span.at &&
+        fn.arity === arity &&
         fn.text === decl.item_meta.source_text
     );
     if (match[0] !== undefined) {
@@ -748,11 +753,18 @@ const LEAN_DECL_RE =
 const DEFINITION_KINDS = ["def", "structure", "inductive", "impl_def"] as const;
 const LEAN_HEAD_RE = /^\s*(?:@\[[^\]]*\]\s*|(?:noncomputable|public)\s+)*$/u;
 
+const LEAN_RAW_RE = /^r(#*)"/u;
+const LEAN_CHAR_RE = /^'(?:\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|.)|[^\\'])'/u;
+
 const maskLean = (lean: string) => {
   const docs: Array<{ readonly end: number; readonly text: string }> = [];
   let code = "";
   for (let i = 0; i < lean.length;) {
     let end = i + 1;
+    const fresh = !/[\w.'!?»]/u.test(lean[i - 1] ?? "");
+    const rest = fresh && /['r]/u.test(lean[i] ?? "") ? lean.slice(i) : "";
+    const rawString = LEAN_RAW_RE.exec(rest)?.[1];
+    const character = LEAN_CHAR_RE.exec(rest)?.[0];
     if (Str.startsWith("--")(lean.slice(i, i + 2))) {
       while (end < lean.length && lean[end] !== "\n") end += 1;
     } else if (lean.slice(i, i + 2) === "/-") {
@@ -767,10 +779,25 @@ const maskLean = (lean: string) => {
       }
       if (lean[i + 2] === "-")
         docs.push({ end, text: Str.trim(lean.slice(i + 3, end - 2)) });
+    } else if (lean[i] === "«") {
+      while (end < lean.length && lean[end] !== "»") end += 1;
+      end += 1;
+      const inner = Str.replaceAll(/[^\n]/gu, "«")(lean.slice(i, end - 1));
+      code += lean[end - 1] === "»" ? `${inner}»` : inner;
+      i = end;
+      continue;
+    } else if (rawString !== undefined) {
+      const close = lean.indexOf(
+        `"${Str.repeat(rawString.length)("#")}`,
+        i + rawString.length + 2
+      );
+      end = close < 0 ? lean.length : close + rawString.length + 1;
     } else if (lean[i] === '"') {
       while (end < lean.length && lean[end] !== '"')
         end += lean[end] === "\\" ? 2 : 1;
       end += 1;
+    } else if (character !== undefined) {
+      end = i + character.length;
     } else {
       code += lean[i] ?? "";
       i += 1;
@@ -837,6 +864,7 @@ const readLeanScopes = (code: string) => {
       const word = hit[1] ?? hit[3] ?? "";
       const name = hit[2] ?? hit[4] ?? "";
       const at = hit.index ?? 0;
+      if (Str.includes("«")(name)) faults.push(`escaped scope ${word}`);
       if (word === "end") {
         const kept = closeScopes(stack, name);
         if (kept === undefined) faults.push(Str.trim(`unmatched end ${name}`));
