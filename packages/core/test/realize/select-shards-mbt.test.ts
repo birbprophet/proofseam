@@ -45,6 +45,10 @@ const BREAKS = Arr.makeBy(40, () => ({
 }));
 const TEST_TIMEOUT_MS = 60_000;
 const SPLIT_SUITES = {
+  "packages/core/test/verifier/anti-theater-mint-mbt.test.ts": {
+    suites: 2,
+    breaks: 5,
+  },
   "packages/core/test/verifier/assay-emitter-integration-mbt.test.ts": {
     suites: 3,
     breaks: 6,
@@ -78,9 +82,25 @@ const SPLIT_SUITES = {
     breaks: 11,
   },
 };
-const SHARED_HARNESSES = {
-  "packages/cli/test/verify-assay-harness.ts": { suites: 2, breaks: 4 },
-  "packages/core/test/verifier/assay-harness.ts": { suites: 6, breaks: 24 },
+const EXTRACTED_SUITES = {
+  "packages/cli/test/verify-assay-integration-mbt.test.ts": {
+    helper: "packages/cli/test/verify-assay-harness.ts",
+    suites: ["packages/cli/test/verify-assay-check-integration-mbt.test.ts"],
+    breaks: 4,
+  },
+  "packages/core/test/verifier/assay-emitter-integration-mbt.test.ts": {
+    helper: "packages/core/test/verifier/assay-harness.ts",
+    suites: [
+      "packages/core/test/verifier/assay-universality-mbt.test.ts",
+      "packages/core/test/verifier/assay-discovery-mbt.test.ts",
+    ],
+    breaks: 24,
+  },
+  "packages/core/test/verifier/olean-roots.mbt.test.ts": {
+    helper: undefined,
+    suites: ["packages/core/test/verifier/olean-root-pins.mbt.test.ts"],
+    breaks: 2,
+  },
 };
 const UNROUTED_PATHS: ReadonlyArray<string> = [
   "packages/core/src/bun-runtime.ts",
@@ -1068,7 +1088,7 @@ it.effect(
 );
 
 it.effect(
-  "selects every break of a split suite when its original test file changes",
+  "selects every break of a split family when its original, split, or helper file changes",
   () =>
     Effect.gen(function* () {
       const manifest = yield* loadSpecsManifest(
@@ -1131,24 +1151,72 @@ it.effect(
         decodeErrors: [],
       };
 
+      const extracted = R.toEntries(EXTRACTED_SUITES);
+      const extractedSuites: ReadonlyArray<string> = Arr.flatMap(
+        extracted,
+        ([original, family]) => [original, ...family.suites]
+      );
+      const families = [
+        ...Arr.map(extracted, ([original, { suites: parts, ...family }]) => ({
+          ...family,
+          members: Arr.flatMap([original, ...parts], groupOf),
+        })),
+        ...Arr.map(
+          Arr.filter(
+            R.toEntries(SPLIT_SUITES),
+            ([original]) => !Arr.contains(extractedSuites, original)
+          ),
+          ([original, { breaks }]) => ({
+            helper: undefined,
+            breaks,
+            members: groupOf(original),
+          })
+        ),
+      ];
+      for (const { helper, members } of families) {
+        assert.isAbove(members.length, 1);
+        if (helper === undefined) continue;
+        const importers = Arr.flatMap(
+          Arr.filter(
+            suites,
+            (suite) =>
+              path.posix.dirname(suite) === path.posix.dirname(helper) &&
+              Str.includes(`"./${path.posix.basename(helper)}"`)(
+                fs.readFileSync(path.join(REPO_ROOT, suite), "utf8")
+              )
+          ),
+          groupOf
+        );
+        assert.isAbove(importers.length, 0, helper);
+        for (const suite of importers) assert.include(members, suite, helper);
+      }
+      const edits = Arr.flatMap(families, (family) =>
+        Arr.map(
+          [
+            ...family.members,
+            ...(family.helper === undefined ? [] : [family.helper]),
+          ],
+          (file) => ({ ...family, file })
+        )
+      );
+
       const coverageVerdict = yield* exhaustive({
         axes: {
-          split: R.toEntries(SPLIT_SUITES),
+          edit: edits,
           extra: [undefined, ...SAFE_EXTRA_FILES, ...originals],
         },
-        prop: ({ split: [original, expected], extra }) =>
+        prop: ({ edit: { file, members, breaks }, extra }) =>
           Effect.sync(() => {
             const selection = selectFormalTargets(repo, {
-              changed: extra === undefined ? [original] : [extra, original],
+              changed: extra === undefined ? [file] : [extra, file],
             });
-            assert.isFalse(selection.all, original);
-            assert.isFalse(selection.fallbackToAll, original);
-            const group = groupOf(original);
-            const selected = Arr.filter(group, (suite) =>
+            assert.isFalse(selection.all, file);
+            assert.isFalse(selection.fallbackToAll, file);
+            const selected = Arr.filter(members, (suite) =>
               Arr.contains(selection.mbt, suite)
             );
-            assert.deepStrictEqual(selected, [...group], original);
-            assert.strictEqual(breaksOf(selected), expected.breaks, original);
+            assert.deepStrictEqual(selected, [...members], file);
+            assert.strictEqual(breaksOf(selected), breaks, file);
           }),
       });
       assert.strictEqual(
@@ -1157,52 +1225,23 @@ it.effect(
         JSON.stringify(coverageVerdict)
       );
 
-      const harnessVerdict = yield* exhaustive({
-        axes: { harness: R.toEntries(SHARED_HARNESSES) },
-        prop: ({ harness: [harness, expected] }) =>
-          Effect.sync(() => {
-            const importers = Arr.filter(suites, (suite) =>
-              Arr.some(
-                [
-                  suite,
-                  ...Arr.map(
-                    Arr.filter(wrappers, (edge) => edge.wrapper === suite),
-                    (edge) => edge.original
-                  ),
-                ],
-                (file) =>
-                  path.posix.dirname(file) === path.posix.dirname(harness) &&
-                  Str.includes(`"./${path.posix.basename(harness)}"`)(
-                    fs.readFileSync(path.join(REPO_ROOT, file), "utf8")
-                  )
-              )
-            );
-            const selected = selectFormalTargets(repo, {
-              changed: [harness],
-            }).mbt;
-            assert.sameMembers([...selected], importers, harness);
-            assert.deepStrictEqual(
-              { suites: selected.length, breaks: breaksOf(selected) },
-              expected,
-              harness
-            );
-          }),
-      });
-      assert.strictEqual(
-        harnessVerdict._tag,
-        "Passed",
-        JSON.stringify(harnessVerdict)
+      const omissions = Arr.flatMap(edits, ({ file, members }) =>
+        Arr.map(
+          Arr.filter(members, (suite) => suite !== file),
+          (suite) => ({ file, members, suite })
+        )
       );
-
       const omissionVerdict = yield* exhaustive({
-        axes: { edge: wrappers },
-        prop: ({ edge: { original, wrapper } }) =>
+        axes: {
+          omission: omissions,
+        },
+        prop: ({ omission: { file, members, suite } }) =>
           Effect.sync(() => {
-            const entry = mbt[wrapper];
+            const entry = mbt[suite];
             assert.isDefined(entry);
             const [head, ...tail] = Arr.filter(
               entry.covers,
-              (file) => file !== original
+              (covered) => covered !== file
             );
             assert.isDefined(head);
             const selection = selectFormalTargets(
@@ -1212,18 +1251,18 @@ it.effect(
                   ...manifest.file,
                   mbt: {
                     ...mbt,
-                    [wrapper]: { ...entry, covers: [head, ...tail] },
+                    [suite]: { ...entry, covers: [head, ...tail] },
                   },
                 },
               },
-              { changed: [original] }
+              { changed: [file] }
             );
             assert.deepStrictEqual(
-              Arr.filter(groupOf(original), (suite) =>
-                Arr.contains(selection.mbt, suite)
+              Arr.filter(members, (member) =>
+                Arr.contains(selection.mbt, member)
               ),
-              Arr.filter(groupOf(original), (suite) => suite !== wrapper),
-              wrapper
+              Arr.filter(members, (member) => member !== suite),
+              `${suite} without ${file}`
             );
           }),
       });
