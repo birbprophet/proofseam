@@ -260,7 +260,7 @@ impl Core {
     }
 
     pub(super) fn level_at(&mut self, level: LevelId, root: u32) -> Res<LevelId> {
-        if root == 0 || !self.levels.has_param(level) {
+        if root == 0 {
             return Ok(level);
         }
         let key = pair(level.0, root);

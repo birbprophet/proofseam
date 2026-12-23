@@ -402,14 +402,11 @@ impl Terms {
     }
 
     fn level_params(&mut self, arena: &LevelArena, level: LevelId) -> Result<u32, Code> {
-        if !arena.has_param(level) {
-            return Ok(0);
-        }
         let mut todo = vec![level];
         let mut seen = Vec::new();
         let mut set = Vec::new();
         while let Some(at) = todo.pop() {
-            if !arena.has_param(at) || seen.contains(&at) {
+            if seen.contains(&at) {
                 continue;
             }
             seen.push(at);

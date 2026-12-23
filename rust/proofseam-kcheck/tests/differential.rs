@@ -741,6 +741,13 @@ fn equation(sides: impl FnOnce(&mut Lines) -> (usize, usize), local: bool) -> St
     lines.text
 }
 
+fn combined(a: &Nat, b: &Nat, op: impl Fn(u64, u64) -> u64) -> Nat {
+    let (a, b) = (a.as_limbs(), b.as_limbs());
+    let limb = |limbs: &[u64], at| limbs.get(at).copied().unwrap_or(0);
+    let limbs = (0..a.len().max(b.len())).map(|at| op(limb(a, at), limb(b, at)));
+    Nat::from_limbs(limbs.collect())
+}
+
 fn sides_agree(label: &str, right: &str, wrong: &str) -> Result<Option<bool>> {
     for mask in [ALL, ALL & !KEPT_ARENAS] {
         let found = (masked(right, mask)?, masked(wrong, mask)?);
@@ -766,9 +773,9 @@ fn bitwise_operations_on_long_numbers_are_computed_whole() -> Result<()> {
         };
         let (a, b) = (long(), long());
         let (name, value) = match seed.checked_rem(3) {
-            Some(0) => (2206, a.bitwise(&b, |x, y| x & y)),
-            Some(1) => (2190, a.bitwise(&b, |x, y| x | y)),
-            _ => (2207, a.bitwise(&b, |x, y| x ^ y)),
+            Some(0) => (2206, combined(&a, &b, |x, y| x & y)),
+            Some(1) => (2190, combined(&a, &b, |x, y| x | y)),
+            _ => (2207, combined(&a, &b, |x, y| x ^ y)),
         };
         let stream = |value: &Nat| {
             equation(

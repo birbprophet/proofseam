@@ -79,6 +79,13 @@ const fn product_cost(a: u64, b: u64) -> Option<u64> {
     work.checked_add(linear)
 }
 
+pub fn merged(a: &[u64], b: &[u64], op: impl Fn(u64, u64) -> u64) -> Vec<u64> {
+    let limb = |limbs: &[u64], at| limbs.get(at).copied().unwrap_or(0);
+    (0..a.len().max(b.len()))
+        .map(|at| op(limb(a, at), limb(b, at)))
+        .collect()
+}
+
 fn schoolbook(a: &[u64], b: &[u64]) -> Vec<u64> {
     let mut out = vec![0; a.len().saturating_add(b.len())];
     for (offset, &factor) in b.iter().enumerate() {

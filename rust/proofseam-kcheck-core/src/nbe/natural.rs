@@ -4,11 +4,22 @@ use super::fail::{Fail, Res};
 use super::state::{Core, Kind, Mode, Native, Side, Word};
 use super::term::{Node, TermId};
 use super::value::{Cell, Val};
-use crate::limbs::cost_of;
+use crate::limbs::{cost_of, merged, product};
 use crate::limits::MAX_NAT_BITS;
 use crate::nat::{Nat, NatOp};
 
 const LARGE: usize = 64;
+
+fn multiplied(a: &Nat, b: &Nat) -> Nat {
+    if a.as_limbs().len() <= 1 && b.as_limbs().len() <= 1 {
+        return a.mul(b);
+    }
+    Nat::from_limbs(product(a.as_limbs(), b.as_limbs()))
+}
+
+fn combined(a: &Nat, b: &Nat, op: impl Fn(u64, u64) -> u64) -> Nat {
+    Nat::from_limbs(merged(a.as_limbs(), b.as_limbs(), op))
+}
 
 impl Core {
     pub(super) fn nat_value(&mut self, value: Nat) -> Res<Val> {
@@ -175,13 +186,13 @@ impl Core {
                 if a.bit_len().saturating_add(b.bit_len()) > MAX_NAT_BITS {
                     return Err(Fail::NatSize.into());
                 }
-                a.mul(&b)
+                multiplied(&a, &b)
             }
             Native::Div => a.div_rem(&b).0,
             Native::Mod => a.div_rem(&b).1,
-            Native::Land => a.bitwise(&b, |x, y| x & y),
-            Native::Lor => a.bitwise(&b, |x, y| x | y),
-            Native::Xor => a.bitwise(&b, |x, y| x ^ y),
+            Native::Land => combined(&a, &b, |x, y| x & y),
+            Native::Lor => combined(&a, &b, |x, y| x | y),
+            Native::Xor => combined(&a, &b, |x, y| x ^ y),
             _ => return Err(Fail::Invalid.into()),
         }))
     }
@@ -233,10 +244,10 @@ impl Core {
         let mut value = Nat::ONE;
         for bit in (0..usize::BITS.saturating_sub(count.leading_zeros())).rev() {
             self.spend_op(NatOp::Mul, &value, &value)?;
-            value = value.mul(&value);
+            value = multiplied(&value, &value);
             if count.wrapping_shr(bit) & 1 == 1 {
                 self.spend_op(NatOp::Mul, &value, a)?;
-                value = value.mul(a);
+                value = multiplied(&value, a);
             }
         }
         Ok(Some(value))

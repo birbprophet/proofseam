@@ -248,11 +248,6 @@ impl LevelArena {
         self.get_meta(id).is_some_and(|meta| meta.zero)
     }
 
-    #[must_use]
-    pub(crate) fn has_param(&self, id: LevelId) -> bool {
-        self.get_meta(id).is_none_or(|meta| meta.has_param)
-    }
-
     pub fn mk_max(&mut self, lhs: LevelId, rhs: LevelId) -> Option<LevelId> {
         let a = self.normalize(lhs)?;
         let b = self.normalize(rhs)?;
