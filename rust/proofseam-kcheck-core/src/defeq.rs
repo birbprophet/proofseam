@@ -436,7 +436,7 @@ impl TypeChecker<'_> {
         match (self.nat_builtin(t)?, self.nat_builtin(s)?) {
             (Some(_), None) if self.delta(s)?.is_some() => Ok((t, self.unfold_core(s)?)),
             (None, Some(_)) if self.delta(t)?.is_some() => Ok((self.unfold_core(t)?, s)),
-            (Some(left), Some(right)) if left == right => {
+            (Some(left), Some(right)) if left == right && self.is_certified_nat_head(t, s)? => {
                 let half = self.max_steps.saturating_sub(self.steps).wrapping_shr(1);
                 let hint = ReducibilityHint::Regular(0);
                 let equal = self.probe(half, |tc| tc.is_def_eq_same_head(t, s, hint))?;
@@ -444,6 +444,11 @@ impl TypeChecker<'_> {
             }
             _ => Ok((t, s)),
         }
+    }
+
+    fn is_certified_nat_head(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
+        let (left, right) = (self.app_head(t)?, self.app_head(s)?);
+        Ok(self.env.primitives.contains("Nat") && self.is_def_eq_const(left, right)?)
     }
 
     fn is_def_eq_unevaluated(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {

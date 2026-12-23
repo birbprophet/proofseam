@@ -1346,12 +1346,12 @@ fn cheap_orders_answer_within_a_tight_budget() -> Result<()> {
         let stuck = k.apps(hold, [keep])?;
         let stuck = k.define("stuck", holder, stuck, None)?;
         let alias = k.define("alias", holder, stuck, regular(1))?;
-        for _ in 0..per_seed {
+        for round in 0..per_seed {
             let ((0, &[a, b]) | (_, &[b, a])) = (generator.below(2), traps.as_slice()) else {
                 return Err("two traps".into());
             };
-            let honest = generator.below(2) == 0;
-            let kind = generator.below(4);
+            let honest = round & 4 == 0;
+            let kind = round & 3;
             let (left, right) = match kind {
                 0 => {
                     let head = if honest { drop } else { keep };
@@ -1440,5 +1440,57 @@ fn nested_redexes_substitute_once_and_in_order() -> Result<()> {
         executed_seeds = executed_seeds.saturating_add(1);
     }
     assert!(executed_seeds > 0 && executed_seeds == seeds);
+    Ok(())
+}
+
+#[test]
+fn successors_by_name_alone_keep_their_universes_apart() -> Result<()> {
+    let seeds = seed_count(DEFAULT_SEEDS)?;
+    let mut executed_seeds = 0_u32;
+    let mut reached = [0; 3];
+    for seed_idx in 0..seeds {
+        let mut k = Kernel {
+            env: Environment::new(AxiomPolicy::custom(["A", "a", "b", "Nat.succ"])),
+            ..Kernel::default()
+        };
+        let mut generator = Generator(derive_seed(0x7375_6363, seed_idx));
+        let sort = k.sort(1)?;
+        let carrier = k.axiom("A", sort)?;
+        let args = [k.axiom("a", carrier)?, k.axiom("b", carrier)?];
+        let unary = k.pi(carrier, carrier)?;
+        k.insert(Declaration::Axiom {
+            header: DeclarationHeader {
+                level_params: vec!["u".into()],
+                ..header("Nat.succ", unary)
+            },
+            is_unsafe: false,
+        })?;
+        let mut levels = vec![(k.levels.zero(), 0_u32)];
+        for height in 1..4 {
+            let (below, _) = *levels.last().ok_or("level")?;
+            levels.push((k.levels.succ(below).ok_or(ArenaExhausted)?, height));
+        }
+        for _ in 0..ROUNDS_PER_SEED {
+            let mut side = || -> Result<_> {
+                let ((level, height), (other, floor)) =
+                    (generator.pick(&levels)?, generator.pick(&levels)?);
+                let level = k.levels.max(level, other).ok_or(ArenaExhausted)?;
+                let arg = generator.pick(&args)?;
+                let head = k.constant("Nat.succ", &[level])?;
+                Ok((k.apps(head, [arg])?, height.max(floor), arg))
+            };
+            let (left, right) = (side()?, side()?);
+            let case = match (left.1 == right.1, left.2 == right.2) {
+                (true, true) => 0,
+                (false, true) => 1,
+                (_, false) => 2,
+            };
+            assert_eq!(k.equal(left.0, right.0)?, case == 0);
+            count(&mut reached, case);
+        }
+        executed_seeds = executed_seeds.saturating_add(1);
+    }
+    assert!(executed_seeds > 0 && executed_seeds == seeds);
+    assert_reached(&reached, ROUNDS_PER_SEED.saturating_mul(seeds), seeds);
     Ok(())
 }

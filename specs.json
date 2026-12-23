@@ -1253,6 +1253,11 @@
           "file": "rust/proofseam-kcheck-core/src/whnf.rs",
           "find": "*arg = instantiate_rev(self.exprs, *arg, &values)?;",
           "replace": "let _ = (&arg, &values);"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "Ok(self.env.primitives.contains(\"Nat\") && self.is_def_eq_const(left, right)?)",
+          "replace": "Ok(left == right || !self.env.primitives.contains(\"Nat\"))"
         }
       ]
     },

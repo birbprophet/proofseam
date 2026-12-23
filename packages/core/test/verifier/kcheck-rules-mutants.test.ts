@@ -19,6 +19,7 @@ describeRustSuite({
     "rules::partial_constructors_and_recursors_expand_only_with_eta",
     "rules::cheap_orders_answer_within_a_tight_budget",
     "rules::nested_redexes_substitute_once_and_in_order",
+    "rules::successors_by_name_alone_keep_their_universes_apart",
   ],
   seeded: "rules::values_have_their_stated_types",
 });
