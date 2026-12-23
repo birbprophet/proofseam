@@ -15,6 +15,10 @@ describeRustSuite({
     "rules::refusals_leave_the_checker_usable",
     "rules::quotients_need_their_canonical_types",
     "rules::answers_follow_replaced_local_bindings",
+    "rules::members_are_equal_exactly_in_types_with_one_value",
+    "rules::partial_constructors_and_recursors_expand_only_with_eta",
+    "rules::cheap_orders_answer_within_a_tight_budget",
+    "rules::nested_redexes_substitute_once_and_in_order",
   ],
   seeded: "rules::values_have_their_stated_types",
 });

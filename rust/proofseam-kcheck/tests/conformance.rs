@@ -822,6 +822,16 @@ impl Generator {
         }
     }
 
+    fn logarithm(&mut self) {
+        let bits = usize::try_from(self.next() % 400).unwrap_or(0);
+        let power = Nat::ONE.shl(bits);
+        assert_eq!(power.exact_log2(), Some(bits));
+        let other = self.wide(6);
+        let ones: u32 = other.as_limbs().iter().map(|limb| limb.count_ones()).sum();
+        assert_eq!(other.exact_log2().is_some(), ones == 1);
+        assert_eq!(power.add(&Nat::ONE).exact_log2().is_some(), bits == 0);
+    }
+
     fn monotonicity(&mut self) {
         let base = match self.next() & 3 {
             0 => AxiomPolicy::strict(),
@@ -855,6 +865,7 @@ fn seeded_invariants() -> Result<()> {
         for _ in 0..160 {
             generator.scaling(&mut k)?;
             generator.division();
+            generator.logarithm();
             generator.equivalence()?;
             generator.round_trip()?;
             generator.monotonicity();

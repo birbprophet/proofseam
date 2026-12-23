@@ -78,7 +78,7 @@ impl<'a> TypeChecker<'a> {
             checking_decl: false,
             steps: 0,
             max_steps: limits.max_steps,
-            spare: limits.max_steps.wrapping_shr(3),
+            spare: limits.max_steps.wrapping_shr(4),
             depth: 0,
             max_depth: limits.max_depth,
         }

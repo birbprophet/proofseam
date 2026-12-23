@@ -15,8 +15,8 @@ struct Delta {
     hint: ReducibilityHint,
 }
 
-const ARGS_PROBE: u64 = 1 << 10;
-const WALK_PROBE: u64 = 1 << 18;
+const ARGS_PROBE: u64 = 1 << 11;
+const WALK_PROBE: u64 = 1 << 19;
 const PEEK_PROBE: u64 = 1 << 8;
 const NAT_PROBE: u64 = 1 << 14;
 
@@ -270,7 +270,7 @@ impl TypeChecker<'_> {
             let body = instantiate1(self.exprs, body, var)?;
             ty = self.whnf(body)?;
         }
-        self.with_app(ty, |tc, head, args| tc.has_unit_fields(head, args))
+        self.with_app(ty, Self::has_unit_fields)
     }
 
     fn has_unit_fields(&mut self, head: ExprId, args: &[ExprId]) -> Result<bool, KernelError> {
@@ -498,10 +498,8 @@ impl TypeChecker<'_> {
                 }
             },
         }
-        Ok(match self.quick_def_eq(t, s)? {
-            Some(result) => Step::Decided(result),
-            None => Step::Next(t, s),
-        })
+        let decided = self.quick_def_eq(t, s)?;
+        Ok(decided.map_or(Step::Next(t, s), Step::Decided))
     }
 
     fn unfolds_to(&mut self, term: ExprId, constant: ExprId) -> Result<bool, KernelError> {

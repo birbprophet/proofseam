@@ -138,6 +138,9 @@ impl TypeChecker<'_> {
                         _ => break,
                     }
                 }
+                if self.is_head_redex(body)? {
+                    return self.reduce_redexes(body, args, consumed).map(Some);
+                }
                 let (applied, rest) = args
                     .split_at_checked(consumed)
                     .ok_or(KernelError::InvalidExpr)?;
@@ -154,6 +157,46 @@ impl TypeChecker<'_> {
             _ if reduced == head => Ok(None),
             _ => self.rebuild_app(reduced, args).map(Some),
         }
+    }
+
+    fn is_head_redex(&self, expr: ExprId) -> Result<bool, KernelError> {
+        Ok(matches!(self.exprs.get(expr), Some(Expr::App { .. }))
+            && matches!(self.exprs.get(self.app_head(expr)?), Some(Expr::Lam { .. })))
+    }
+
+    fn reduce_redexes(
+        &mut self,
+        body: ExprId,
+        args: &[ExprId],
+        consumed: usize,
+    ) -> Result<ExprId, KernelError> {
+        let (applied, rest) = args
+            .split_at_checked(consumed)
+            .ok_or(KernelError::InvalidExpr)?;
+        let mut values = applied.to_vec();
+        let mut pending: Vec<ExprId> = rest.iter().rev().copied().collect();
+        let mut cur = body;
+        loop {
+            self.tick()?;
+            match self.exprs.get(cur).ok_or(KernelError::InvalidExpr)? {
+                Expr::MData { expr: inner } => cur = inner,
+                Expr::Lam { body, .. } if let Some(value) = pending.pop() => {
+                    values.push(value);
+                    cur = body;
+                }
+                Expr::App { .. } if self.is_head_redex(cur)? => {
+                    let outer = pending.len();
+                    cur = self.collect_app(cur, |arg| pending.push(arg))?;
+                    for arg in pending.iter_mut().skip(outer) {
+                        *arg = instantiate_rev(self.exprs, *arg, &values)?;
+                    }
+                }
+                _ => break,
+            }
+        }
+        pending.reverse();
+        let value = instantiate_rev(self.exprs, cur, &values)?;
+        self.rebuild_app(value, &pending)
     }
 
     pub(crate) fn with_app<T>(
@@ -652,11 +695,12 @@ impl TypeChecker<'_> {
         if matches!(op, NatOp::Pow)
             && let Some(log) = a.exact_log2().filter(|&log| log > 0)
         {
-            let shift = count.and_then(|count| count.checked_mul(log));
-            return match shift.and_then(|shift| u64::try_from(shift).ok()) {
-                Some(shift) => self.scale_nat(NatOp::ShiftLeft, &Nat::ONE, &Nat::from_u64(shift)),
-                None => Ok(None),
-            };
+            let shift = count
+                .and_then(|count| count.checked_mul(log))
+                .and_then(|shift| u64::try_from(shift).ok());
+            return shift.map_or(Ok(None), |shift| {
+                self.scale_nat(NatOp::ShiftLeft, &Nat::ONE, &Nat::from_u64(shift))
+            });
         }
         let growth = match op {
             NatOp::ShiftRight => {
