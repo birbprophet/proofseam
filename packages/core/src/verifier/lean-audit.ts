@@ -59,6 +59,8 @@ import {
   CONST_RE,
   CONST_SRC,
   DEFAULT_MEMORY_MAX_MIB,
+  type ElaboratedDefInfo,
+  type ElaboratedTheoremInfo,
   type EnvMap,
   fail,
   hexHash,
@@ -353,10 +355,13 @@ export const auditReceipt = ({
     spf("Axiom spoofing or bad version");
   const modRe = re({ s: `^${n}:MOD:(${MOD_TOK})$` });
   const rowRe = re({
-    s: `^${n}:ROW:(${MOD_TOK}):(theorem|axiom|opaque|def|abbrev|inductive|other):(0|1):(\\d+):'(${CONST_SRC})':'(${CONST_SRC})':(${LIST_SRC}):(${LIST_SRC}):(${LIST_SRC}):([^\\n]*)$`,
+    s: `^${n}:ROW:(${MOD_TOK}):(theorem|axiom|opaque|def|abbrev|instance|inductive|other):(0|1):(\\d+):'(${CONST_SRC})':'(${CONST_SRC})':(${LIST_SRC}):(${LIST_SRC}):(${LIST_SRC}):([^\\n]*)$`,
   });
   const vacRe = re({
-    s: `^${n}:VAC:(${CONST_SRC}):(\\d+):(unconditioned|witnessed|unwitnessed|vacuous):(${CONST_SRC}|)$`,
+    s: `^${n}:VAC:(${CONST_SRC}):(\\d+):(unconditioned|witnessed|unwitnessed|vacuous):(${CONST_SRC}|):(universal|groundRfl):(0|1)$`,
+  });
+  const defMetaRe = re({
+    s: `^${n}:DEFMETA:(${CONST_SRC}):(0|1):(0|1):(0|1):(0|1):(0|1)$`,
   });
   const nonVacuityMode: C.NonVacuityMode =
     cfg.nonVacuityMode ?? "refute-vacuous";
@@ -386,6 +391,8 @@ export const auditReceipt = ({
   const claims: Array<C.SurfaceClaim> = [];
   const decls: Array<ModuleDeclaration> = [];
   const rawDefs: Array<RawDef> = [];
+  const elaboratedDefs: Array<ElaboratedDefInfo> = [];
+  const elaboratedTheorems: Array<ElaboratedTheoremInfo> = [];
   const vacuity: Array<C.TheoremVacuityOutcome> = [];
   const vacuousTheorems: Array<string> = [];
   const [comparedBy, supportBy]: [SetMap, SetMap] = [new Map(), new Map()];
@@ -424,10 +431,10 @@ export const auditReceipt = ({
         claims.push({ name, status: "assumed", evidence: "expected axiom" });
     } else if (kind === "theorem" && isPub === "1") {
       theoremCount += 1;
-      for (const ref of splitCsv(tr ?? ""))
-        addSet({ m: comparedBy, k: ref, v: name });
-      for (const ref of splitCsv(vr ?? ""))
-        addSet({ m: supportBy, k: ref, v: name });
+      const typeRefs = splitCsv(tr ?? "");
+      const valueRefs = splitCsv(vr ?? "");
+      for (const ref of typeRefs) addSet({ m: comparedBy, k: ref, v: name });
+      for (const ref of valueRefs) addSet({ m: supportBy, k: ref, v: name });
       if (metric > 0) {
         laundered.push(name);
         atomicAssumptionCount += metric;
@@ -438,6 +445,17 @@ export const auditReceipt = ({
       const vStatusRaw = vm[3] ?? "";
       if (!Schema.is(C.VacuityStatus)(vStatusRaw))
         spf("Vacuity provenance spoofing");
+      const univRaw = vm[5];
+      if (univRaw !== "universal" && univRaw !== "groundRfl")
+        spf("Universality provenance spoofing");
+      elaboratedTheorems.push({
+        name,
+        moduleName: ms,
+        universality: univRaw,
+        isAuxiliary: vm[6] === "1",
+        typeRefs: sortUnique(typeRefs),
+        valueRefs: sortUnique(valueRefs),
+      });
       const outcome: C.TheoremVacuityOutcome = {
         name,
         hypothesisCount: Number(vm[2]),
@@ -464,15 +482,42 @@ export const auditReceipt = ({
         status,
         evidence: `${base}${vacPart}; mem=${memTag}; sandbox=${sbTag}${reuseTag}`,
       });
-    } else if ((kind === "def" || kind === "abbrev") && !auxSet.has(name)) {
-      if (!body) spf("Malformed DEF row");
-      rawDefs.push({
+    } else if (kind === "def" || kind === "abbrev" || kind === "instance") {
+      i += 1;
+      const dm = defMetaRe.exec(lines[i] ?? "");
+      if (dm === null || dm[1] !== name) spf("Def metadata spoofing");
+      const isPubMeta = dm[2] === "1";
+      const isAux = dm[3] === "1" || auxSet.has(name);
+      const isPropMeta = dm[4] === "1";
+      const isType = dm[5] === "1";
+      const isDerived = dm[6] === "1";
+      const calls = sortUnique(splitCsv(vr ?? ""));
+      elaboratedDefs.push({
+        name,
         moduleName: ms,
         kind,
-        name,
-        calls: splitCsv(vr ?? ""),
-        bodyDigest: C.sha256Digest(body),
+        isPublic: isPubMeta,
+        isAuxiliary: isAux,
+        isProp: isPropMeta,
+        isType,
+        isDerived,
+        calls,
       });
+      const includeCompiled =
+        !isAux &&
+        (kind === "def" ||
+          kind === "abbrev" ||
+          (isPubMeta && !isDerived && !isPropMeta && !isType));
+      if (includeCompiled) {
+        if (!body) spf("Malformed DEF row");
+        rawDefs.push({
+          moduleName: ms,
+          kind,
+          name,
+          calls,
+          bodyDigest: C.sha256Digest(body),
+        });
+      }
     }
   }
   let [customDefCount, specAndAssumptionsLoc, proofMachineryLoc] = [0, 0, 0];
@@ -512,6 +557,9 @@ export const auditReceipt = ({
       code: "vacuous-theorem",
     });
   }
+  const rootFile = Arr.findFirst(sc.files, ([m]) => m === req.moduleName);
+  const moduleSourceHash =
+    rootFile._tag === "Some" ? C.sha256Digest(rootFile.value[1]) : undefined;
   return {
     receipt: {
       moduleName: req.moduleName,
@@ -537,6 +585,13 @@ export const auditReceipt = ({
     vacuity: sortedVacuity,
     vacuousTheorems: sortedVacuous,
     ...(oleans.length === 0 ? {} : { reusedOleans: oleans }),
+    ...(moduleSourceHash === undefined ? {} : { moduleSourceHash }),
+    elaboratedDefs: Arr.sortWith(elaboratedDefs, (d) => d.name, Order.String),
+    elaboratedTheorems: Arr.sortWith(
+      elaboratedTheorems,
+      (t) => t.name,
+      Order.String
+    ),
   };
 };
 

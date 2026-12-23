@@ -85,7 +85,10 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-verifier",
-          include: ["packages/core/test/verifier/**/*.test.ts"],
+          include: [
+            "packages/core/test/verifier/**/*.test.ts",
+            "packages/cli/test/verify-assay-integration-mbt.test.ts",
+          ],
           exclude: ["packages/core/test/verifier/kcheck-*-mutants.test.ts"],
           hookTimeout: 30_000,
           maxConcurrency: 3,
@@ -97,6 +100,7 @@ export default defineConfig({
         test: {
           name: "integration-cli",
           include: ["packages/cli/test/**/*.test.ts"],
+          exclude: ["packages/cli/test/verify-assay-integration-mbt.test.ts"],
           testTimeout: 30_000,
         },
       },

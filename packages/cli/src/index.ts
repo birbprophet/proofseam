@@ -101,6 +101,7 @@ export {
   TierOutcome,
   TIERS,
   VERIFY_USAGE,
+  VerifyAssayReport,
   WATCH_USAGE,
 } from "./cli-shared.ts";
 export {
@@ -224,12 +225,25 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
     readonly cwd: O.Option<string>;
     readonly config: O.Option<string>;
     readonly json: boolean;
+    readonly checkEmitters?: boolean;
+    readonly assay?: ReadonlyArray<string>;
+    readonly assaySamples?: O.Option<string>;
   }) =>
     E.gen(function* () {
+      const assayTargets = yield* Cmd.parseNameList({
+        flag: "--assay",
+        raw: c.assay ?? [],
+      });
+      const samples = yield* Cmd.parseAssaySamples(
+        g(c.assaySamples ?? O.none())
+      );
       const check = yield* Ch.runCheck({
         strict,
+        samples,
         cwd: g(c.cwd) ?? ".",
         config: g(c.config),
+        checkEmitters: c.checkEmitters,
+        assayTargets,
       });
       const output = c.json
         ? yield* Ch.encCheck(check).pipe(
@@ -257,7 +271,17 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
         { target: optA("path"), json: boolF("json") },
         (c) => runProfile(g(c.target), c.json, strict).pipe(E.tap(tap(st)))
       ),
-      Command.make("check", { ...checkFlags, tui: boolF("tui") }, runCheckCmd),
+      Command.make(
+        "check",
+        {
+          ...checkFlags,
+          tui: boolF("tui"),
+          checkEmitters: boolF("check-emitters"),
+          assay: Flag.String("assay").pipe(Flag.atLeast(0)),
+          assaySamples: optS("assay-samples"),
+        },
+        runCheckCmd
+      ),
       Command.make(
         "watch",
         { ...checkFlags, cacheDir: optS("cache-dir") },
@@ -275,6 +299,9 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           show: boolF("show"),
           theorem: Flag.String("theorem").pipe(Flag.atLeast(0)),
           deps: verifyDepFlags,
+          assay: Flag.String("assay").pipe(Flag.atLeast(0)),
+          checkEmitters: boolF("check-emitters"),
+          assaySamples: optS("assay-samples"),
           json: boolF("json"),
         },
         (c) => Cmd.executeVerify(c).pipe(E.tap(tap(st)))

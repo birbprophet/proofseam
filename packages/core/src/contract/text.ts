@@ -272,6 +272,9 @@ const Crate = St({
     S.Int.check(S.isBetween({ minimum: 1, maximum: MAX_CRATE_FILE_BYTES }))
   ),
 });
+const AssayTargetName = NE.check(
+  F((s: string) => Str.trim(s) === s || "whitespace in Assay target")
+);
 export const ProofseamConfig = St({
   version: L(1),
   mode: ProofseamMode.pipe(
@@ -286,6 +289,15 @@ export const ProofseamConfig = St({
     })
   ),
   realize: Opt(St({ crates: A(Crate) })),
+  verifier: Opt(
+    St({
+      checkEmitters: Opt(B),
+      assayTargets: Opt(S.NonEmptyArray(AssayTargetName)),
+      assaySamples: Opt(
+        S.Int.check(S.isBetween({ minimum: 1, maximum: 100_000 }))
+      ),
+    })
+  ),
 });
 export type ProofseamConfig = typeof ProofseamConfig.Type;
 export const ProofseamConfigJson = S.fromJsonString(ProofseamConfig);

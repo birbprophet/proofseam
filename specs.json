@@ -2240,6 +2240,165 @@
           "replace": ""
         }
       ]
+    },
+    "packages/core/test/verifier/assay-emitter-integration-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/vacuity-gate.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "else if (untested > 0 || timedOut > 0 || killed === 0 || warnings.length > 0)",
+          "replace": "else if (untested > 0 || timedOut > 0 || killed === 0)"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "reports.length > 0 && Arr.every(reports, isSoundAssayReport);",
+          "replace": "Arr.every(reports, isSoundAssayReport);"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "!d.isDerived &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "return Arr.dedupe([...explicitTargets, ...emitterTargets]);",
+          "replace": "return explicitTargets.length > 0 ? explicitTargets : emitterTargets;"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "if (sandboxMode !== \"strict\" && sandboxMode !== \"auto\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "if (compiled.code !== 0 || diagnostics !== \"\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "if (uniqueTargets.length === 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if a == .genuine && b == .genuine then .genuine",
+          "replace": "if a == .genuine || b == .genuine then .genuine"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if (← isTrivialConclusion e1) || hyps.any (fun h => hypImpliesAtom h e1) then return .trivial",
+          "replace": "if ← isTrivialConclusion e1 then return .trivial"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .neutral => return !mentionsProject env cSet derivedSet e",
+          "replace": "| .neutral => return true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if applied && (← args.anyM (survives univ)) then return true",
+          "replace": "if applied then return true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let isDerived := k == \"instance\" && derivedSet.contains c",
+          "replace": "let isDerived := k == \"instance\""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "(isPubMeta && !isDerived && !isPropMeta && !isType));",
+          "replace": "false);"
+        },
+        {
+          "file": "packages/core/src/verifier/vacuity-gate.ts",
+          "find": "assay.specHash === audit.receipt.specHash &&\n      assayGatePassed(assay.reports);",
+          "replace": "assay.specHash === audit.receipt.specHash;"
+        }
+      ]
+    },
+    "packages/cli/test/verify-assay-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/text.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/index.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "S.Int.check(S.isBetween({ minimum: 1, maximum: 100_000 }))",
+          "replace": "S.Int"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "Opt(S.NonEmptyArray(AssayTargetName))",
+          "replace": "Opt(A(AssayTargetName))"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (n === \"\") throw cf(\"usage\", `Empty name in ${flag}`);",
+          "replace": "if (n === \"\") continue;"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (samples !== undefined && !assayRequested)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (!Number.isSafeInteger(n) || n < 1 || n > 100_000)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (cfg.show && (assayRequested || samples !== undefined))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "if (effectiveSamples !== undefined && !assayRequested)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "if (assayRequested && !plan.verifier)",
+          "replace": "if (false)"
+        }
+      ]
+    },
+    "packages/cli/test/verify-assay-integration-mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/index.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "exitCode: ok ? 0 : 2,",
+          "replace": "exitCode: 0,"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "return [...rootResults, ...importedResults];",
+          "replace": "return rootResults;"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "A.every(results, (r) => r.ok) && V.assayGatePassed(allAssayReports);",
+          "replace": "true;"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "st.result = { output, exitCode: check.ok ? 0 : 2, check };",
+          "replace": "st.result = { output, exitCode: 0, check };"
+        }
+      ]
     }
   }
 }
