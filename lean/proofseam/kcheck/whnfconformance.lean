@@ -1,3 +1,4 @@
+import proofseam.kcheck.jsoncodec
 import proofseam.kcheck.whnf
 
 namespace Proofseam.KCheck.WhnfConformance
@@ -571,19 +572,11 @@ def bindingTokens (b : DeltaBinding) : List String :=
 def tableTokens (t : DeltaTable) : List String :=
   hintTokens t.threshold ++ (toString t.bindings.length :: t.bindings.flatMap bindingTokens)
 
-def quoteChars : List Char → List Char
-  | [] => []
-  | c :: cs =>
-    if c == '"' then '\\' :: '"' :: quoteChars cs
-    else if c == '\\' then '\\' :: '\\' :: quoteChars cs
-    else c :: quoteChars cs
+abbrev quoteChars := JsonCodec.quoteChars
 
-def jsonQuote (s : String) : String :=
-  "\"" ++ String.ofList (quoteChars s.toList) ++ "\""
+abbrev jsonQuote := JsonCodec.jsonQuote
 
-def jsonRow (domain verdict tag : String) (tokens : List String) : String :=
-  "[" ++ jsonQuote domain ++ "," ++ jsonQuote verdict ++ "," ++ jsonQuote tag ++ "," ++
-    jsonQuote (String.intercalate " " tokens) ++ "]"
+abbrev jsonRow := JsonCodec.jsonTaggedRow
 
 structure RowRecord where
   domain : String
@@ -656,103 +649,6 @@ def vectorRecords (seed : Nat) : List RowRecord :=
 def vectors (seed : Nat) : List String :=
   (vectorRecords seed).map RowRecord.render
 
-private theorem list_append_ne_of_zip_ne :
-    ∀ (xs ys a b : List Char),
-      (xs.zip ys).any (fun p => p.1 != p.2) = true → xs ++ a ≠ ys ++ b
-  | [], _, _, _, h => by simp at h
-  | _, [], _, _, h => by simp at h
-  | x :: xs, y :: ys, a, b, h => by
-    simp only [List.zip_cons_cons, List.any_cons, Bool.or_eq_true, bne_iff_ne, ne_eq] at h
-    intro heq
-    injection heq with hxy hrest
-    rcases h with hne | htail
-    · exact hne hxy
-    · exact list_append_ne_of_zip_ne xs ys a b htail hrest
-
-private theorem jsonRow_ne_of_verdict_prefix (d v1 v2 t1 t2 : String) (p1 p2 : List String)
-    (hne : ((("[" ++ jsonQuote d ++ "," ++ jsonQuote v1 ++ ",").toList).zip
-      (("[" ++ jsonQuote d ++ "," ++ jsonQuote v2 ++ ",").toList)).any (fun p => p.1 != p.2) = true) :
-    jsonRow d v1 t1 p1 ≠ jsonRow d v2 t2 p2 := by
-  intro h
-  unfold jsonRow at h
-  let pfx1 := "[" ++ jsonQuote d ++ "," ++ jsonQuote v1 ++ ","
-  let pfx2 := "[" ++ jsonQuote d ++ "," ++ jsonQuote v2 ++ ","
-  let sfx1 := jsonQuote t1 ++ "," ++ jsonQuote (String.intercalate " " p1) ++ "]"
-  let sfx2 := jsonQuote t2 ++ "," ++ jsonQuote (String.intercalate " " p2) ++ "]"
-  have hstr : pfx1 ++ sfx1 = pfx2 ++ sfx2 := by
-    simp only [pfx1, pfx2, sfx1, sfx2, String.append_assoc] at h ⊢
-    exact h
-  have hlist : pfx1.toList ++ sfx1.toList = pfx2.toList ++ sfx2.toList := by
-    rw [← String.toList_append, ← String.toList_append]
-    exact congrArg String.toList hstr
-  exact list_append_ne_of_zip_ne pfx1.toList pfx2.toList sfx1.toList sfx2.toList hne hlist
-
-private theorem quoteChars_inj : ∀ {xs ys : List Char}, quoteChars xs = quoteChars ys → xs = ys
-  | [], [], _ => rfl
-  | [], y :: ys, h => by
-    unfold quoteChars at h
-    split at h
-    · cases h
-    · split at h <;> cases h
-  | x :: xs, [], h => by
-    unfold quoteChars at h
-    split at h
-    · cases h
-    · split at h <;> cases h
-  | x :: xs, y :: ys, h => by
-    unfold quoteChars at h
-    by_cases hx1 : x == '"'
-    · by_cases hy1 : y == '"'
-      · simp only [hx1, hy1, ↓reduceIte] at h
-        injection h with _ h2
-        injection h2 with _ h3
-        rw [beq_iff_eq.mp hx1, beq_iff_eq.mp hy1, quoteChars_inj h3]
-      · by_cases hy2 : y == '\\'
-        · simp [hx1, hy1, hy2] at h
-        · simp only [hx1, hy1, hy2, ↓reduceIte] at h
-          injection h with hxy _
-          exact absurd (beq_iff_eq.mpr hxy.symm) hy2
-    · by_cases hx2 : x == '\\'
-      · by_cases hy1 : y == '"'
-        · simp [hx1, hx2, hy1] at h
-        · by_cases hy2 : y == '\\'
-          · simp only [hx1, hx2, hy1, hy2, ↓reduceIte] at h
-            injection h with _ h2
-            injection h2 with _ h3
-            rw [beq_iff_eq.mp hx2, beq_iff_eq.mp hy2, quoteChars_inj h3]
-          · simp only [hx1, hx2, hy1, hy2, ↓reduceIte] at h
-            injection h with hxy _
-            exact absurd (beq_iff_eq.mpr hxy.symm) hy2
-      · by_cases hy1 : y == '"'
-        · simp only [hx1, hx2, hy1, ↓reduceIte] at h
-          injection h with hxy _
-          exact absurd (beq_iff_eq.mpr hxy) hx2
-        · by_cases hy2 : y == '\\'
-          · simp only [hx1, hx2, hy1, hy2, ↓reduceIte] at h
-            injection h with hxy _
-            exact absurd (beq_iff_eq.mpr hxy) hx2
-          · simp only [hx1, hx2, hy1, hy2] at h
-            injection h with hxy hrest
-            rw [hxy, quoteChars_inj hrest]
-
-private theorem jsonQuote_inj {a b : String} (h : jsonQuote a = jsonQuote b) : a = b := by
-  unfold jsonQuote at h
-  have hl := congrArg String.toList h
-  simp only [String.toList_append, String.toList_ofList] at hl
-  have hm := List.append_cancel_left (List.append_cancel_right hl)
-  exact String.ext_iff.mpr (quoteChars_inj hm)
-
-private theorem jsonRow_payload_inj {d v t : String} {p1 p2 : List String}
-    (h : jsonRow d v t p1 = jsonRow d v t p2) :
-    String.intercalate " " p1 = String.intercalate " " p2 := by
-  unfold jsonRow at h
-  have hl := congrArg String.toList h
-  simp only [String.toList_append] at hl
-  have hq : (jsonQuote (String.intercalate " " p1)).toList =
-      (jsonQuote (String.intercalate " " p2)).toList :=
-    List.append_cancel_left (List.append_cancel_right hl)
-  exact jsonQuote_inj (String.ext_iff.mpr hq)
-
 theorem vectors_eq_rows (seed : Nat) :
     vectors seed =
       (whnfCases seed).map whnfRow ++
@@ -823,7 +719,7 @@ theorem whnfRow_exhausted_iff (c : WhnfCase) :
     simp
   | some r =>
     simp only [reduceCtorEq, iff_false]
-    exact jsonRow_ne_of_verdict_prefix "whnf" "ok" "exhausted" c.tag c.tag _ _ (by decide +kernel)
+    exact JsonCodec.jsonTaggedRow_ne_of_verdict_prefix "whnf" "ok" "exhausted" c.tag c.tag _ _ (by decide +kernel)
 
 theorem whnfRow_ok_sound (c : WhnfCase) (toks : List String)
     (h : whnfRow c = jsonRow "whnf" "ok" c.tag toks) :
@@ -838,11 +734,11 @@ theorem whnfRow_ok_sound (c : WhnfCase) (toks : List String)
   cases hr : whnfFuel c.table.toEnv c.fuel c.expr with
   | none =>
     simp only [hr] at h
-    exact absurd h (jsonRow_ne_of_verdict_prefix "whnf" "exhausted" "ok" c.tag c.tag _ _ (by decide +kernel))
+    exact absurd h (JsonCodec.jsonTaggedRow_ne_of_verdict_prefix "whnf" "exhausted" "ok" c.tag c.tag _ _ (by decide +kernel))
   | some r =>
     simp only [hr] at h
     exact ⟨r, rfl, whnfFuel_sound _ _ _ _ hr, whnfFuel_isWhnf _ _ _ _ hr,
-      (jsonRow_payload_inj h).symm⟩
+      (JsonCodec.jsonTaggedRow_payload_inj h).symm⟩
 
 theorem defEqRecord_domain (c : DefEqCase) : (defEqRecord c).domain = "defeq" := rfl
 
@@ -866,7 +762,7 @@ theorem defEqRow_true_iff (c : DefEqCase) :
     simp
   | false =>
     simp only [Bool.false_eq_true, iff_false]
-    exact jsonRow_ne_of_verdict_prefix "defeq" "false" "true" c.tag c.tag _ _ (by decide +kernel)
+    exact JsonCodec.jsonTaggedRow_ne_of_verdict_prefix "defeq" "false" "true" c.tag c.tag _ _ (by decide +kernel)
 
 theorem defEqRow_false_iff (c : DefEqCase) :
     defEqRow c = jsonRow "defeq" "false" c.tag
@@ -878,7 +774,7 @@ theorem defEqRow_false_iff (c : DefEqCase) :
     simp
   | true =>
     simp only [Bool.true_eq_false, iff_false]
-    exact jsonRow_ne_of_verdict_prefix "defeq" "true" "false" c.tag c.tag _ _ (by decide +kernel)
+    exact JsonCodec.jsonTaggedRow_ne_of_verdict_prefix "defeq" "true" "false" c.tag c.tag _ _ (by decide +kernel)
 
 theorem defEqRecord_true_sound (c : DefEqCase) (h : (defEqRecord c).verdict = "true") :
     isDefEqFuel c.table.toEnv c.fuel c.lhs c.rhs = true ∧
@@ -915,7 +811,7 @@ theorem hintRow_true_iff (c : HintOrderCase) :
     simp
   | false =>
     simp only [Bool.false_eq_true, iff_false]
-    exact jsonRow_ne_of_verdict_prefix "hint" "false" "true" c.tag c.tag _ _ (by decide +kernel)
+    exact JsonCodec.jsonTaggedRow_ne_of_verdict_prefix "hint" "false" "true" c.tag c.tag _ _ (by decide +kernel)
 
 theorem hintRow_false_iff (c : HintOrderCase) :
     hintRow c = jsonRow "hint" "false" c.tag (hintTokens c.lhs ++ hintTokens c.rhs) ↔
@@ -926,7 +822,7 @@ theorem hintRow_false_iff (c : HintOrderCase) :
     simp
   | true =>
     simp only [Bool.true_eq_false, iff_false]
-    exact jsonRow_ne_of_verdict_prefix "hint" "true" "false" c.tag c.tag _ _ (by decide +kernel)
+    exact JsonCodec.jsonTaggedRow_ne_of_verdict_prefix "hint" "true" "false" c.tag c.tag _ _ (by decide +kernel)
 
 theorem hintRow_true_asymm (c : HintOrderCase)
     (h : hintRow c = jsonRow "hint" "true" c.tag (hintTokens c.lhs ++ hintTokens c.rhs)) :
@@ -1009,7 +905,7 @@ theorem exhaustRow_invalid_iff (c : ExhaustCase) :
       simp
     | some r =>
       simp only [reduceCtorEq, exists_false, or_self, iff_false]
-      exact jsonRow_ne_of_verdict_prefix "exhaust" "boundary" "invalid" c.tag c.tag _ _ (by decide +kernel)
+      exact JsonCodec.jsonTaggedRow_ne_of_verdict_prefix "exhaust" "boundary" "invalid" c.tag c.tag _ _ (by decide +kernel)
 
 theorem exhaustRow_invalid_of_low_ok (c : ExhaustCase) (r : Expr)
     (hlo : whnfFuel c.table.toEnv c.lowFuel c.expr = some r) :
@@ -1032,16 +928,16 @@ theorem exhaustRow_boundary_sound (c : ExhaustCase) (toks : List String)
   cases hlo : whnfFuel c.table.toEnv c.lowFuel c.expr with
   | some _ =>
     simp only [hlo] at h
-    exact absurd h (jsonRow_ne_of_verdict_prefix "exhaust" "invalid" "boundary" c.tag c.tag _ _ (by decide +kernel))
+    exact absurd h (JsonCodec.jsonTaggedRow_ne_of_verdict_prefix "exhaust" "invalid" "boundary" c.tag c.tag _ _ (by decide +kernel))
   | none =>
     cases hhi : whnfFuel c.table.toEnv c.highFuel c.expr with
     | none =>
       simp only [hlo, hhi] at h
-      exact absurd h (jsonRow_ne_of_verdict_prefix "exhaust" "invalid" "boundary" c.tag c.tag _ _ (by decide +kernel))
+      exact absurd h (JsonCodec.jsonTaggedRow_ne_of_verdict_prefix "exhaust" "invalid" "boundary" c.tag c.tag _ _ (by decide +kernel))
     | some r =>
       simp only [hlo, hhi] at h
       exact ⟨rfl, r, rfl, whnfFuel_sound _ _ _ _ hhi, whnfFuel_isWhnf _ _ _ _ hhi,
-        (jsonRow_payload_inj h).symm⟩
+        (JsonCodec.jsonTaggedRow_payload_inj h).symm⟩
 
 theorem vectors_sound (seed : Nat) (row : String) (h : row ∈ vectors seed) :
     (∃ c ∈ whnfCases seed,

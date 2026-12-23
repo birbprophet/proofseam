@@ -1,4 +1,5 @@
 import proofseam.kcheck.defeq
+import proofseam.kcheck.jsoncodec
 import proofseam.kcheck.level
 
 namespace Proofseam.KCheck.Session
@@ -140,19 +141,14 @@ theorem whnfFuel_preserves_consts (env : Env) (hc : EnvClosed env) (n : Nat) (e 
     | app fn arg =>
       simp only [SExpr.usedConsts, List.mem_append] at he; simp only [whnfFuel] at hw
       cases hwf : whnfFuel env n fn with
-      | none => rw [hwf] at hw; cases hw
+      | none => simp [hwf] at hw
       | some g =>
         rw [hwf] at hw; have hg := ih fn g (fun k hk => he k (Or.inl hk)) hwf
         cases g with
-        | lam dom body =>
-          refine ih (SExpr.instAt 0 arg body) r (fun k hk => ?_) hw
-          rcases SExpr.mem_usedConsts_instAt body arg 0 k hk with hb | ha
-          · exact hg k (by simp [SExpr.usedConsts, hb])
-          · exact he k (Or.inr ha)
+        | lam _ body =>
+          exact ih (SExpr.instAt 0 arg body) r (fun k hk => (SExpr.mem_usedConsts_instAt body arg 0 k hk).elim (fun hb => hg k (by simp [SExpr.usedConsts, hb])) (fun ha => he k (Or.inr ha))) hw
         | bvar _ | sort _ | const _ _ | app _ _ | forallE _ _ =>
-          cases hw; intro k hk; rcases List.mem_append.mp hk with h1 | h2
-          · exact hg k h1
-          · exact he k (Or.inr h2)
+          cases hw; exact fun k hk => (List.mem_append.mp hk).elim (hg k) (fun h2 => he k (Or.inr h2))
     | const name lvls =>
       simp only [whnfFuel] at hw
       cases hlu : lookupDecl env name with
@@ -161,10 +157,7 @@ theorem whnfFuel_preserves_consts (env : Env) (hc : EnvClosed env) (n : Nat) (e 
         rw [hlu] at hw; dsimp only at hw; split at hw
         · cases hval : d.val with
           | none => rw [hval] at hw; cases hw; exact he
-          | some v =>
-            rw [hval] at hw
-            refine ih _ r (fun k hk => ?_) hw
-            rw [SExpr.usedConsts_substLevels] at hk; exact hc name d hlu k (by simp [Decl.usedConsts, hval, hk])
+          | some v => rw [hval] at hw; exact ih _ r (fun k hk => by rw [SExpr.usedConsts_substLevels] at hk; exact hc name d hlu k (by simp [Decl.usedConsts, hval, hk])) hw
         · cases hw; exact he
     | bvar _ | sort _ | lam _ _ | forallE _ _ => simp only [whnfFuel] at hw; cases hw; exact he
 
@@ -186,13 +179,9 @@ theorem whnfFuel_congr_envs (e1 e2 : Env) (hc1 : EnvClosed e1) (hc2 : EnvClosed 
         | lam dom body =>
           have hg1 := whnfFuel_preserves_consts e1 hc1 n fn (.lam dom body) (fun k hk => h1 k (Or.inl hk)) (hfeq.trans hwf2)
           have hg2 := whnfFuel_preserves_consts e2 hc2 n fn (.lam dom body) (fun k hk => h2 k (Or.inl hk)) hwf2
-          refine ih (SExpr.instAt 0 arg body) (fun k hk => ?_) (fun k hk => ?_)
-          · rcases SExpr.mem_usedConsts_instAt body arg 0 k hk with hb | ha
-            · exact hg1 k (by simp [SExpr.usedConsts, hb])
-            · exact h1 k (Or.inr ha)
-          · rcases SExpr.mem_usedConsts_instAt body arg 0 k hk with hb | ha
-            · exact hg2 k (by simp [SExpr.usedConsts, hb])
-            · exact h2 k (Or.inr ha)
+          exact ih (SExpr.instAt 0 arg body)
+            (fun k hk => (SExpr.mem_usedConsts_instAt body arg 0 k hk).elim (fun hb => hg1 k (by simp [SExpr.usedConsts, hb])) (fun ha => h1 k (Or.inr ha)))
+            (fun k hk => (SExpr.mem_usedConsts_instAt body arg 0 k hk).elim (fun hb => hg2 k (by simp [SExpr.usedConsts, hb])) (fun ha => h2 k (Or.inr ha)))
         | bvar _ | sort _ | const _ _ | app _ _ | forallE _ _ => rfl
     | const name lvls =>
       have hlu := lookup_eq_of_consistent hcon (h1 name (by simp [SExpr.usedConsts])) (h2 name (by simp [SExpr.usedConsts]))
@@ -204,9 +193,9 @@ theorem whnfFuel_congr_envs (e1 e2 : Env) (hc1 : EnvClosed e1) (hc2 : EnvClosed 
         · cases hval : d.val with
           | none => rfl
           | some v =>
-            refine ih (SExpr.substLevels (d.levelParams.zip lvls) v) (fun k hk => ?_) (fun k hk => ?_)
-            · rw [SExpr.usedConsts_substLevels] at hk; exact hc1 name d hl1 k (by simp [Decl.usedConsts, hval, hk])
-            · rw [SExpr.usedConsts_substLevels] at hk; exact hc2 name d hl2 k (by simp [Decl.usedConsts, hval, hk])
+            exact ih (SExpr.substLevels (d.levelParams.zip lvls) v)
+              (fun k hk => by rw [SExpr.usedConsts_substLevels] at hk; exact hc1 name d hl1 k (by simp [Decl.usedConsts, hval, hk]))
+              (fun k hk => by rw [SExpr.usedConsts_substLevels] at hk; exact hc2 name d hl2 k (by simp [Decl.usedConsts, hval, hk]))
         · rfl
     | bvar _ | sort _ | lam _ _ | forallE _ _ => rfl
 
@@ -221,11 +210,8 @@ theorem whnfFuel_mono_prefix (e1 e2 : Env) (hc1 : EnvClosed e1) (hc2 : EnvClosed
 def isDefEqUnfolded (env : Env) : Nat → SExpr → SExpr → Bool
   | 0, _, _ => false
   | n + 1, a, b =>
-    decide (a = b) ||
-      match whnfFuel env (n + 1) a, whnfFuel env (n + 1) b with
-      | some (.sort u), some (.sort v) => decide (u.normalize = v.normalize)
-      | some x, some y => decide (x = y)
-      | _, _ => false
+    decide (a = b) || match whnfFuel env (n + 1) a, whnfFuel env (n + 1) b with
+      | some (.sort u), some (.sort v) => decide (u.normalize = v.normalize) | some x, some y => decide (x = y) | _, _ => false
 
 theorem isDefEqUnfolded_symm (env : Env) (n : Nat) (a b : SExpr) :
     isDefEqUnfolded env n a b = isDefEqUnfolded env n b a := by
@@ -234,46 +220,27 @@ theorem isDefEqUnfolded_symm (env : Env) (n : Nat) (a b : SExpr) :
   | succ n =>
     simp only [isDefEqUnfolded]
     cases whnfFuel env (n + 1) a with
-    | none =>
-      cases whnfFuel env (n + 1) b <;> simp [eq_comm]
-    | some x =>
-      cases whnfFuel env (n + 1) b with
-      | none => simp [eq_comm]
-      | some y =>
-        cases x <;> cases y <;> simp [eq_comm]
+    | none => cases whnfFuel env (n + 1) b <;> simp [eq_comm]
+    | some x => cases whnfFuel env (n + 1) b with | none => simp [eq_comm] | some y => cases x <;> cases y <;> simp [eq_comm]
 
-theorem isDefEqUnfolded_congr_envs (e1 e2 : Env)
-    (hc1 : EnvClosed e1) (hc2 : EnvClosed e2) (hcon : ConsistentEnvs e1 e2)
-    (n : Nat) (a b : SExpr)
-    (ha1 : ∀ k ∈ a.usedConsts, containsConst e1 k = true)
-    (ha2 : ∀ k ∈ a.usedConsts, containsConst e2 k = true)
-    (hb1 : ∀ k ∈ b.usedConsts, containsConst e1 k = true)
-    (hb2 : ∀ k ∈ b.usedConsts, containsConst e2 k = true) :
+theorem isDefEqUnfolded_congr_envs (e1 e2 : Env) (hc1 : EnvClosed e1) (hc2 : EnvClosed e2) (hcon : ConsistentEnvs e1 e2)
+    (n : Nat) (a b : SExpr) (ha1 : ∀ k ∈ a.usedConsts, containsConst e1 k = true) (ha2 : ∀ k ∈ a.usedConsts, containsConst e2 k = true)
+    (hb1 : ∀ k ∈ b.usedConsts, containsConst e1 k = true) (hb2 : ∀ k ∈ b.usedConsts, containsConst e2 k = true) :
     isDefEqUnfolded e1 n a b = isDefEqUnfolded e2 n a b := by
-  cases n with
-  | zero => rfl
-  | succ n =>
-    simp only [isDefEqUnfolded,
-      whnfFuel_congr_envs e1 e2 hc1 hc2 hcon (n + 1) a ha1 ha2,
-      whnfFuel_congr_envs e1 e2 hc1 hc2 hcon (n + 1) b hb1 hb2]
+  cases n with | zero => rfl | succ n => simp only [isDefEqUnfolded, whnfFuel_congr_envs e1 e2 hc1 hc2 hcon (n + 1) a ha1 ha2, whnfFuel_congr_envs e1 e2 hc1 hc2 hcon (n + 1) b hb1 hb2]
 
 def specArgs? (env : Env) (a b : SExpr) : Option (SExpr × SExpr) :=
   match a, b with
   | .app (.const c1 ls1) x, .app (.const c2 ls2) y =>
     if c1 == c2 && ls1.map Level.normalize == ls2.map Level.normalize then
       match lookupDecl env c1 with
-      | some d =>
-        if isRegularHint d.hint && d.levelParams.length == ls1.length && d.val.isSome then
-          some (x, y)
-        else none
+      | some d => if isRegularHint d.hint && d.levelParams.length == ls1.length && d.val.isSome then some (x, y) else none
       | none => none
     else none
   | _, _ => none
 
 def specAttempt (env : Env) (specBudget : Nat) (a b : SExpr) : Bool :=
-  match specArgs? env a b with
-  | some (x, y) => isDefEqUnfolded env specBudget x y
-  | none => false
+  match specArgs? env a b with | some (x, y) => isDefEqUnfolded env specBudget x y | none => false
 
 theorem specAttempt_symm (env : Env) (specBudget : Nat) (a b : SExpr) :
     specAttempt env specBudget a b = specAttempt env specBudget b a := by
@@ -300,21 +267,18 @@ theorem specAttempt_symm (env : Env) (specBudget : Nat) (a b : SExpr) :
                 · simp only [Bool.eq_false_iff.mpr hreg, Bool.false_eq_true, ↓reduceIte]
             · simp only [beq_self_eq_true, beq_false_of_ne hl, beq_false_of_ne (Ne.symm hl), Bool.and_false, Bool.false_eq_true, ↓reduceIte]
           · simp only [beq_false_of_ne hc, beq_false_of_ne (Ne.symm hc), Bool.false_and, Bool.false_eq_true, ↓reduceIte]
-        | bvar _ | sort _ | app _ _ | lam _ _ | forallE _ _ => rfl
-      | bvar _ | sort _ | const _ _ | lam _ _ | forallE _ _ => rfl
-    | bvar _ | sort _ | app _ _ | lam _ _ | forallE _ _ => cases b with | app fb _ => cases fb <;> rfl | _ => rfl
-  | bvar _ | sort _ | const _ _ | lam _ _ | forallE _ _ => cases b with | app fb _ => cases fb <;> rfl | _ => rfl
+        | _ => rfl
+      | _ => rfl
+    | _ => cases b with | app fb _ => cases fb <;> rfl | _ => rfl
+  | _ => cases b with | app fb _ => cases fb <;> rfl | _ => rfl
 
 def isDefEqNoCache (env : Env) (fuel specBudget : Nat) (a b : SExpr) : Bool :=
   if fuel = 0 then false else if a = b then true else if specAttempt env specBudget a b then true else isDefEqUnfolded env fuel a b
 
-def pairInCache (cache : List (SExpr × SExpr)) (a b : SExpr) : Bool :=
-  cache.contains (a, b) || cache.contains (b, a)
+def pairInCache (cache : List (SExpr × SExpr)) (a b : SExpr) : Bool := cache.contains (a, b) || cache.contains (b, a)
 
-def isDefEqWithSpecCache (env : Env) (fuel specBudget : Nat)
-    (cache : List (SExpr × SExpr)) (a b : SExpr) : Bool × List (SExpr × SExpr) :=
-  if fuel = 0 then (false, cache)
-  else if a = b then (true, cache)
+def isDefEqWithSpecCache (env : Env) (fuel specBudget : Nat) (cache : List (SExpr × SExpr)) (a b : SExpr) : Bool × List (SExpr × SExpr) :=
+  if fuel = 0 then (false, cache) else if a = b then (true, cache)
   else match specArgs? env a b with
     | some (x, y) =>
       if pairInCache cache a b then (isDefEqUnfolded env fuel a b, cache)
@@ -352,12 +316,8 @@ theorem spec_cache_preserves_verdict (env : Env) (fuel specBudget : Nat)
         · simp only [Bool.eq_false_iff.mpr hmem, Bool.false_eq_true, ↓reduceIte]
           by_cases hxy : isDefEqUnfolded env specBudget x y = true
           · simp only [hxy, ↓reduceIte]; exact ⟨trivial, hv⟩
-          · have hxyf := Bool.eq_false_iff.mpr hxy
-            simp only [hxyf, Bool.false_eq_true, ↓reduceIte]
-            refine ⟨trivial, fun p q hpq => ?_⟩
-            rcases List.mem_cons.mp hpq with heq | hrest
-            · cases heq; simp only [specAttempt, hsp, hxyf]
-            · exact hv p q hrest
+          · have hxyf := Bool.eq_false_iff.mpr hxy; simp only [hxyf, Bool.false_eq_true, ↓reduceIte]
+            refine ⟨trivial, fun p q hpq => (List.mem_cons.mp hpq).elim (fun heq => by cases heq; simp only [specAttempt, hsp, hxyf]) (hv p q)⟩
 
 theorem spec_failure_never_poisons_fallback (env : Env) (fuel specBudget : Nat)
     (cache : List (SExpr × SExpr)) (a b : SExpr) (hfuel : fuel ≠ 0) (hfallback : isDefEqUnfolded env fuel a b = true) :
@@ -371,8 +331,7 @@ theorem spec_failure_never_poisons_fallback (env : Env) (fuel specBudget : Nat)
     | some xy =>
       by_cases hmem : pairInCache cache a b = true
       · simp only [hmem, ↓reduceIte, hfallback]
-      · simp only [Bool.eq_false_iff.mpr hmem, Bool.false_eq_true, ↓reduceIte]
-        cases isDefEqUnfolded env specBudget xy.1 xy.2 <;> simp [hfallback]
+      · simp only [Bool.eq_false_iff.mpr hmem, Bool.false_eq_true, ↓reduceIte]; cases isDefEqUnfolded env specBudget xy.1 xy.2 <;> simp [hfallback]
 
 theorem spec_cache_only_short_circuits_speculation (env : Env) (fuel specBudget : Nat)
     (cache : List (SExpr × SExpr)) (a b : SExpr) (hfuel : fuel ≠ 0) (hab : a ≠ b) (hmem : pairInCache cache a b = true) :
@@ -400,12 +359,12 @@ theorem whnfFuel_sound (env : Env) (n : Nat) (e r : SExpr) (hw : whnfFuel env n 
     | app fn arg =>
       simp only [whnfFuel] at hw
       cases hwf : whnfFuel env n fn with
-      | none => rw [hwf] at hw; cases hw
+      | none => simp [hwf] at hw
       | some g =>
         rw [hwf] at hw; have hfg := ih fn g hwf
         cases g with
         | lam dom body => exact .trans (.appCongr hfg (.refl arg)) (.trans (.beta dom body arg) (ih _ r hw))
-        | bvar _ | sort _ | const _ _ | app _ _ | forallE _ _ => cases hw; exact .appCongr hfg (.refl arg)
+        | _ => cases hw; exact .appCongr hfg (.refl arg)
     | const name lvls =>
       simp only [whnfFuel] at hw
       cases hlu : lookupDecl env name with
@@ -414,21 +373,19 @@ theorem whnfFuel_sound (env : Env) (n : Nat) (e r : SExpr) (hw : whnfFuel env n 
         rw [hlu] at hw; dsimp only at hw
         by_cases hcond : (d.hint != .irreducible && d.levelParams.length == lvls.length) = true
         · simp only [hcond, ↓reduceIte] at hw; simp only [Bool.and_eq_true, bne_iff_ne, beq_iff_eq] at hcond
-          cases hval : d.val with
-          | none => rw [hval] at hw; cases hw; exact .refl _
-          | some v => rw [hval] at hw; exact .trans (.delta hlu hcond.1 hcond.2 hval) (ih _ r hw)
+          cases hval : d.val with | none => rw [hval] at hw; cases hw; exact .refl _ | some v => rw [hval] at hw; exact .trans (.delta hlu hcond.1 hcond.2 hval) (ih _ r hw)
         · simp only [Bool.eq_false_iff.mpr hcond, Bool.false_eq_true, ↓reduceIte] at hw; cases hw; exact .refl _
-    | bvar _ | sort _ | lam _ _ | forallE _ _ => simp only [whnfFuel] at hw; cases hw; exact .refl _
+    | _ => simp only [whnfFuel] at hw; cases hw; exact .refl _
 
 theorem isDefEqUnfolded_sound (env : Env) (n : Nat) (a b : SExpr) (h : isDefEqUnfolded env n a b = true) : SConvertible env a b := by
   cases n with
   | zero => exact Bool.noConfusion h
   | succ n =>
     simp only [isDefEqUnfolded, Bool.or_eq_true, decide_eq_true_eq] at h
-    rcases h with heq | hred
-    · subst heq; exact .refl _
+    rcases h with rfl | hred
+    · exact .refl _
     · cases ha : whnfFuel env (n + 1) a with
-      | none => rw [ha] at hred; exact Bool.noConfusion hred
+      | none => simp [ha] at hred
       | some x =>
         rw [ha] at hred
         cases hb : whnfFuel env (n + 1) b with
@@ -436,12 +393,31 @@ theorem isDefEqUnfolded_sound (env : Env) (n : Nat) (a b : SExpr) (h : isDefEqUn
         | some y =>
           rw [hb] at hred; have hax := whnfFuel_sound env (n + 1) a x ha; have hby := whnfFuel_sound env (n + 1) b y hb
           cases x with
-          | sort u =>
-            cases y with
-            | sort v => exact .trans hax (.trans (.sortNorm (of_decide_eq_true hred)) (.symm hby))
-            | bvar _ | const _ _ | app _ _ | lam _ _ | forallE _ _ => exact nomatch (of_decide_eq_true hred)
-          | bvar _ | const _ _ | app _ _ | lam _ _ | forallE _ _ =>
-            have hxy := of_decide_eq_true hred; subst hxy; exact .trans hax (.symm hby)
+          | sort u => cases y with | sort v => exact .trans hax (.trans (.sortNorm (of_decide_eq_true hred)) (.symm hby)) | _ => exact nomatch (of_decide_eq_true hred)
+          | _ => have hxy := of_decide_eq_true hred; subst hxy; exact .trans hax (.symm hby)
+
+private theorem specArgs?_eq_some (env : Env) (a b x y : SExpr) (h : specArgs? env a b = some (x, y)) :
+    ∃ c ls1 ls2, a = .app (.const c ls1) x ∧ b = .app (.const c ls2) y ∧ ls1.map Level.normalize = ls2.map Level.normalize := by
+  cases a with
+  | app fa xa =>
+    cases fa with
+    | const c1 ls1 =>
+      cases b with
+      | app fb xb =>
+        cases fb with
+        | const c2 ls2 =>
+          simp only [specArgs?] at h; split at h
+          · rename_i hc; simp only [Bool.and_eq_true, beq_iff_eq] at hc; cases hlu : lookupDecl env c1 with
+            | none => simp [hlu] at h
+            | some d =>
+              rw [hlu] at h; dsimp only at h; split at h
+              · cases h; rcases hc with ⟨rfl, hl⟩; exact ⟨c1, ls1, ls2, rfl, rfl, hl⟩
+              · cases h
+          · cases h
+        | _ => cases h
+      | _ => cases h
+    | _ => cases h
+  | _ => cases h
 
 theorem spec_cache_sound_wrt_convertible (env : Env) (fuel specBudget : Nat)
     (cache : List (SExpr × SExpr)) (a b : SExpr) (h : (isDefEqWithSpecCache env fuel specBudget cache a b).1 = true) :
@@ -463,30 +439,8 @@ theorem spec_cache_sound_wrt_convertible (env : Env) (fuel specBudget : Nat)
           cases hxy : isDefEqUnfolded env specBudget x y with
           | false => simp only [hxy, Bool.false_eq_true, ↓reduceIte] at h; exact isDefEqUnfolded_sound env fuel a b h
           | true =>
-            cases a with
-            | app fa xa =>
-              cases fa with
-              | const c1 ls1 =>
-                cases b with
-                | app fb xb =>
-                  cases fb with
-                  | const c2 ls2 =>
-                    simp only [specArgs?] at hsp
-                    split at hsp
-                    · rename_i hcond; simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-                      cases hlu : lookupDecl env c1 with
-                      | none => rw [hlu] at hsp; cases hsp
-                      | some d =>
-                        rw [hlu] at hsp; dsimp only at hsp
-                        split at hsp
-                        · cases hsp; rcases hcond with ⟨hc, hl⟩; subst hc
-                          exact .appCongr (.constNorm hl) (isDefEqUnfolded_sound env specBudget x y hxy)
-                        · cases hsp
-                    · cases hsp
-                  | _ => cases hsp
-                | _ => cases hsp
-              | _ => cases hsp
-            | _ => cases hsp
+            obtain ⟨c, ls1, ls2, rfl, rfl, hl⟩ := specArgs?_eq_some env a b x y hsp
+            exact .appCongr (.constNorm hl) (isDefEqUnfolded_sound env specBudget x y hxy)
 
 theorem specCacheValid_mono_prefix (e1 e2 : Env) (specBudget : Nat) (cache : List (SExpr × SExpr))
     (hc1 : EnvClosed e1) (hc2 : EnvClosed e2) (hpre : EnvPrefix e1 e2)
@@ -510,9 +464,7 @@ theorem specCacheValid_mono_prefix (e1 e2 : Env) (specBudget : Nat) (cache : Lis
           simp only [specAttempt, specArgs?, ← hlueq] at hfail ⊢
           by_cases hcond : (c1 == c2 && ls1.map Level.normalize == ls2.map Level.normalize) = true
           · simp only [hcond, ↓reduceIte] at hfail ⊢
-            cases hlu : lookupDecl e1 c1 with
-            | none => rfl
-            | some d =>
+            cases hlu : lookupDecl e1 c1 with | none => rfl | some d =>
               rw [hlu] at hfail; dsimp only at hfail ⊢
               by_cases hreg : (isRegularHint d.hint && d.levelParams.length == ls1.length && d.val.isSome) = true
               · simp only [hreg, ↓reduceIte] at hfail ⊢
@@ -544,53 +496,38 @@ def specUnequalKey (a b : Nat) : Nat := pairKey (max a b) (min a b)
 def isFinalKey (k : Nat) : Bool := decide (k / idBound < k % idBound)
 def isSpecKey (k : Nat) : Bool := decide (k % idBound < k / idBound)
 
-theorem pairKey_injective (a1 b1 a2 b2 : Nat) (hb1 : b1 < idBound) (hb2 : b2 < idBound)
-    (heq : pairKey a1 b1 = pairKey a2 b2) : a1 = a2 ∧ b1 = b2 := by
+theorem pairKey_injective (a1 b1 a2 b2 : Nat) (hb1 : b1 < idBound) (hb2 : b2 < idBound) (heq : pairKey a1 b1 = pairKey a2 b2) : a1 = a2 ∧ b1 = b2 := by
   simp only [pairKey, idBound] at heq hb1 hb2; omega
-
-theorem finalUnequalKey_symm (a b : Nat) : finalUnequalKey a b = finalUnequalKey b a := by
-  unfold finalUnequalKey; rw [Nat.min_comm, Nat.max_comm]
-
-theorem specUnequalKey_symm (a b : Nat) : specUnequalKey a b = specUnequalKey b a := by
-  unfold specUnequalKey; rw [Nat.min_comm, Nat.max_comm]
-
+theorem finalUnequalKey_symm (a b : Nat) : finalUnequalKey a b = finalUnequalKey b a := by unfold finalUnequalKey; rw [Nat.min_comm, Nat.max_comm]
+theorem specUnequalKey_symm (a b : Nat) : specUnequalKey a b = specUnequalKey b a := by unfold specUnequalKey; rw [Nat.min_comm, Nat.max_comm]
 theorem finalUnequalKey_eq_iff (a b c d : Nat) (ha : a < idBound) (hb : b < idBound) (hc : c < idBound) (hd : d < idBound) :
     finalUnequalKey a b = finalUnequalKey c d ↔ (a = c ∧ b = d) ∨ (a = d ∧ b = c) := by
-  simp only [finalUnequalKey, pairKey, idBound] at ha hb hc hd ⊢; constructor <;> intro h <;> omega
-
+  refine ⟨fun h => ?_, fun h => h.elim (fun h => h.1 ▸ h.2 ▸ rfl) (fun h => h.1 ▸ h.2 ▸ finalUnequalKey_symm a b)⟩
+  have hk := pairKey_injective _ _ _ _ (Nat.max_lt.mpr ⟨ha, hb⟩) (Nat.max_lt.mpr ⟨hc, hd⟩) h; omega
 theorem specUnequalKey_eq_iff (a b c d : Nat) (ha : a < idBound) (hb : b < idBound) (hc : c < idBound) (hd : d < idBound) :
     specUnequalKey a b = specUnequalKey c d ↔ (a = c ∧ b = d) ∨ (a = d ∧ b = c) := by
-  simp only [specUnequalKey, pairKey, idBound] at ha hb hc hd ⊢; constructor <;> intro h <;> omega
-
+  refine ⟨fun h => ?_, fun h => h.elim (fun h => h.1 ▸ h.2 ▸ rfl) (fun h => h.1 ▸ h.2 ▸ specUnequalKey_symm a b)⟩
+  have hk := pairKey_injective _ _ _ _ (Nat.lt_of_le_of_lt (Nat.le_trans (Nat.min_le_left a b) (Nat.le_max_left a b)) (Nat.max_lt.mpr ⟨ha, hb⟩)) (Nat.lt_of_le_of_lt (Nat.le_trans (Nat.min_le_left c d) (Nat.le_max_left c d)) (Nat.max_lt.mpr ⟨hc, hd⟩)) h; omega
 theorem final_spec_key_disjoint (a b c d : Nat) (ha : a < idBound) (hb : b < idBound) (hc : c < idBound) (hd : d < idBound) (hne : a ≠ b) :
     (finalUnequalKey a b == specUnequalKey c d) = false := by
   rw [beq_eq_false_iff_ne]; simp only [finalUnequalKey, specUnequalKey, pairKey, idBound] at ha hb hc hd ⊢; omega
-
 theorem spec_final_key_disjoint (a b c d : Nat) (ha : a < idBound) (hb : b < idBound) (hc : c < idBound) (hd : d < idBound) (hne : c ≠ d) :
     (finalUnequalKey a b == specUnequalKey c d) = false := by
   rw [beq_eq_false_iff_ne]; simp only [finalUnequalKey, specUnequalKey, pairKey, idBound] at ha hb hc hd ⊢; omega
-
-theorem isFinalKey_finalUnequalKey (a b : Nat) (ha : a < idBound) (hb : b < idBound) (hne : a ≠ b) :
-    isFinalKey (finalUnequalKey a b) = true := by
+theorem isFinalKey_finalUnequalKey (a b : Nat) (ha : a < idBound) (hb : b < idBound) (hne : a ≠ b) : isFinalKey (finalUnequalKey a b) = true := by
   unfold isFinalKey; rw [decide_eq_true_eq]; simp only [finalUnequalKey, pairKey, idBound] at ha hb ⊢; omega
-
-theorem isSpecKey_specUnequalKey (a b : Nat) (ha : a < idBound) (hb : b < idBound) (hne : a ≠ b) :
-    isSpecKey (specUnequalKey a b) = true := by
+theorem isSpecKey_specUnequalKey (a b : Nat) (ha : a < idBound) (hb : b < idBound) (hne : a ≠ b) : isSpecKey (specUnequalKey a b) = true := by
   unfold isSpecKey; rw [decide_eq_true_eq]; simp only [specUnequalKey, pairKey, idBound] at ha hb ⊢; omega
-
 theorem final_spec_partition_disjoint (k : Nat) (h : isFinalKey k = true) : isSpecKey k = false := by
   unfold isFinalKey at h; rw [decide_eq_true_eq] at h; unfold isSpecKey; rw [decide_eq_false_iff_not]; omega
-
 theorem spec_write_never_poisons_final_lookup (unequal : List Nat) (a b c d : Nat)
     (ha : a < idBound) (hb : b < idBound) (hc : c < idBound) (hd : d < idBound) (hne : a ≠ b) :
     (specUnequalKey c d :: unequal).contains (finalUnequalKey a b) = unequal.contains (finalUnequalKey a b) := by
   simp only [List.contains_cons, final_spec_key_disjoint a b c d ha hb hc hd hne, Bool.false_or]
-
 theorem final_write_never_poisons_spec_lookup (unequal : List Nat) (a b c d : Nat)
     (ha : a < idBound) (hb : b < idBound) (hc : c < idBound) (hd : d < idBound) (hne : c ≠ d) :
     (finalUnequalKey a b :: unequal).contains (specUnequalKey c d) = unequal.contains (specUnequalKey c d) := by
-  have hne' : (specUnequalKey c d == finalUnequalKey a b) = false :=
-    beq_false_of_ne (Ne.symm (beq_eq_false_iff_ne.mp (spec_final_key_disjoint a b c d ha hb hc hd hne)))
+  have hne' : (specUnequalKey c d == finalUnequalKey a b) = false := beq_false_of_ne (Ne.symm (beq_eq_false_iff_ne.mp (spec_final_key_disjoint a b c d ha hb hc hd hne)))
   simp only [List.contains_cons, hne', Bool.false_or]
 
 structure ArenaIds where
@@ -607,8 +544,7 @@ def SharedDefEqCache.empty : SharedDefEqCache := { equal := [], unequal := [] }
 
 def isDefEqWithSharedCache (ids : ArenaIds) (env : Env) (fuel specBudget : Nat)
     (cache : SharedDefEqCache) (a b : SExpr) : Bool × SharedDefEqCache :=
-  if fuel = 0 then (false, cache)
-  else if a = b then (true, cache)
+  if fuel = 0 then (false, cache) else if a = b then (true, cache)
   else match ids.idOf a, ids.idOf b with
     | some ia, some ib =>
       let finalKey := finalUnequalKey ia ib
@@ -620,11 +556,9 @@ def isDefEqWithSharedCache (ids : ArenaIds) (env : Env) (fuel specBudget : Nat)
           if cache.unequal.contains specKey then
             let res := isDefEqUnfolded env fuel a b
             (res, if res then { cache with equal := finalKey :: cache.equal } else { cache with unequal := finalKey :: cache.unequal })
-          else if isDefEqUnfolded env specBudget x y then
-            (true, { cache with equal := finalKey :: cache.equal })
+          else if isDefEqUnfolded env specBudget x y then (true, { cache with equal := finalKey :: cache.equal })
           else
-            let unequalWithSpec := specKey :: cache.unequal
-            let res := isDefEqUnfolded env fuel a b
+            let unequalWithSpec := specKey :: cache.unequal; let res := isDefEqUnfolded env fuel a b
             (res, if res then { equal := finalKey :: cache.equal, unequal := unequalWithSpec } else { equal := cache.equal, unequal := finalKey :: unequalWithSpec })
         | none =>
           let res := isDefEqUnfolded env fuel a b
@@ -638,23 +572,18 @@ def SharedDefEqCacheValid (ids : ArenaIds) (env : Env) (fuel specBudget : Nat) (
     (∃ p q ip iq, ids.idOf p = some ip ∧ ids.idOf q = some iq ∧ ip ≠ iq ∧ k = specUnequalKey ip iq ∧ specAttempt env specBudget p q = false))
 
 theorem sharedDefEqCacheValid_empty (ids : ArenaIds) (env : Env) (fuel specBudget : Nat) :
-    SharedDefEqCacheValid ids env fuel specBudget SharedDefEqCache.empty :=
-  ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+    SharedDefEqCacheValid ids env fuel specBudget SharedDefEqCache.empty := ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
 
-private theorem shared_final_hit_eq (ids : ArenaIds) (env : Env) (fuel specBudget : Nat)
-    (a b : SExpr) (ia ib : Nat) (ha : ids.idOf a = some ia) (hb : ids.idOf b = some ib)
-    (p q : SExpr) (ip iq : Nat) (hp : ids.idOf p = some ip) (hq : ids.idOf q = some iq)
-    (hkey : finalUnequalKey ia ib = finalUnequalKey ip iq) :
-    isDefEqNoCache env fuel specBudget a b = isDefEqNoCache env fuel specBudget p q := by
+private theorem shared_final_hit_eq (ids : ArenaIds) (env : Env) (fuel specBudget : Nat) (a b : SExpr) (ia ib : Nat)
+    (ha : ids.idOf a = some ia) (hb : ids.idOf b = some ib) (p q : SExpr) (ip iq : Nat) (hp : ids.idOf p = some ip) (hq : ids.idOf q = some iq)
+    (hkey : finalUnequalKey ia ib = finalUnequalKey ip iq) : isDefEqNoCache env fuel specBudget a b = isDefEqNoCache env fuel specBudget p q := by
   rcases (finalUnequalKey_eq_iff ia ib ip iq (ids.bound a ia ha) (ids.bound b ib hb) (ids.bound p ip hp) (ids.bound q iq hq)).mp hkey with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · rw [ids.inj a p ia ha hp, ids.inj b q ib hb hq]
   · rw [ids.inj a q ia ha hq, ids.inj b p ib hb hp, isDefEqNoCache_symm]
 
-private theorem shared_spec_hit_eq (ids : ArenaIds) (env : Env) (specBudget : Nat)
-    (a b : SExpr) (ia ib : Nat) (ha : ids.idOf a = some ia) (hb : ids.idOf b = some ib)
-    (p q : SExpr) (ip iq : Nat) (hp : ids.idOf p = some ip) (hq : ids.idOf q = some iq)
-    (hkey : specUnequalKey ia ib = specUnequalKey ip iq) :
-    specAttempt env specBudget a b = specAttempt env specBudget p q := by
+private theorem shared_spec_hit_eq (ids : ArenaIds) (env : Env) (specBudget : Nat) (a b : SExpr) (ia ib : Nat)
+    (ha : ids.idOf a = some ia) (hb : ids.idOf b = some ib) (p q : SExpr) (ip iq : Nat) (hp : ids.idOf p = some ip) (hq : ids.idOf q = some iq)
+    (hkey : specUnequalKey ia ib = specUnequalKey ip iq) : specAttempt env specBudget a b = specAttempt env specBudget p q := by
   rcases (specUnequalKey_eq_iff ia ib ip iq (ids.bound a ia ha) (ids.bound b ib hb) (ids.bound p ip hp) (ids.bound q iq hq)).mp hkey with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · rw [ids.inj a p ia ha hp, ids.inj b q ib hb hq]
   · rw [ids.inj a q ia ha hq, ids.inj b p ib hb hp, specAttempt_symm]
@@ -666,25 +595,13 @@ private theorem recordFinal_valid (ids : ArenaIds) (env : Env) (fuel specBudget 
       (∃ p q ip iq, ids.idOf p = some ip ∧ ids.idOf q = some iq ∧ ip ≠ iq ∧ k = finalUnequalKey ip iq ∧ isDefEqNoCache env fuel specBudget p q = false) ∨
       (∃ p q ip iq, ids.idOf p = some ip ∧ ids.idOf q = some iq ∧ ip ≠ iq ∧ k = specUnequalKey ip iq ∧ specAttempt env specBudget p q = false))
     (hnoCache : isDefEqNoCache env fuel specBudget a b = isDefEqUnfolded env fuel a b) :
-    let res := isDefEqUnfolded env fuel a b
-    let finalKey := finalUnequalKey ia ib
-    res = isDefEqNoCache env fuel specBudget a b ∧
-    SharedDefEqCacheValid ids env fuel specBudget
+    let res := isDefEqUnfolded env fuel a b; let finalKey := finalUnequalKey ia ib
+    res = isDefEqNoCache env fuel specBudget a b ∧ SharedDefEqCacheValid ids env fuel specBudget
       (if res then { equal := finalKey :: equal, unequal := unequal } else { equal := equal, unequal := finalKey :: unequal }) := by
   dsimp only
   cases hres : isDefEqUnfolded env fuel a b with
-  | true =>
-    simp only [↓reduceIte, hnoCache, hres]
-    refine ⟨trivial, fun k hk => ?_, huneqV⟩
-    rcases List.mem_cons.mp hk with rfl | hrest
-    · exact ⟨a, b, ia, ib, ha, hb, hneId, rfl, hnoCache.trans hres⟩
-    · exact heqV k hrest
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte, hnoCache, hres]
-    refine ⟨trivial, heqV, fun k hk => ?_⟩
-    rcases List.mem_cons.mp hk with rfl | hrest
-    · exact Or.inl ⟨a, b, ia, ib, ha, hb, hneId, rfl, hnoCache.trans hres⟩
-    · exact huneqV k hrest
+  | true => simp only [↓reduceIte, hnoCache, hres]; exact ⟨trivial, fun k hk => (List.mem_cons.mp hk).elim (fun rfl => ⟨a, b, ia, ib, ha, hb, hneId, rfl, hnoCache.trans hres⟩) (heqV k), huneqV⟩
+  | false => simp only [Bool.false_eq_true, ↓reduceIte, hnoCache, hres]; exact ⟨trivial, heqV, fun k hk => (List.mem_cons.mp hk).elim (fun rfl => Or.inl ⟨a, b, ia, ib, ha, hb, hneId, rfl, hnoCache.trans hres⟩) (huneqV k)⟩
 
 theorem shared_unequal_cache_preserves_verdict (ids : ArenaIds) (env : Env)
     (fuel specBudget : Nat) (cache : SharedDefEqCache) (a b : SExpr) (hv : SharedDefEqCacheValid ids env fuel specBudget cache) :
@@ -698,12 +615,8 @@ theorem shared_unequal_cache_preserves_verdict (ids : ArenaIds) (env : Env)
     by_cases hab : a = b
     · simp only [hab, ↓reduceIte, isDefEqNoCache, hf]; exact ⟨trivial, hvFull⟩
     · simp only [hab, ↓reduceIte]
-      cases ha : ids.idOf a with
-      | none => exact ⟨rfl, hvFull⟩
-      | some ia =>
-        cases hb : ids.idOf b with
-        | none => exact ⟨rfl, hvFull⟩
-        | some ib =>
+      cases ha : ids.idOf a with | none => exact ⟨rfl, hvFull⟩ | some ia =>
+        cases hb : ids.idOf b with | none => exact ⟨rfl, hvFull⟩ | some ib =>
           dsimp only; have hneId : ia ≠ ib := fun h => hab (ids.inj a b ia ha (h ▸ hb))
           have hiaB := ids.bound a ia ha; have hibB := ids.bound b ib hb
           by_cases hhitEq : cache.equal.contains (finalUnequalKey ia ib) = true
@@ -713,63 +626,46 @@ theorem shared_unequal_cache_preserves_verdict (ids : ArenaIds) (env : Env)
           · simp only [Bool.eq_false_iff.mpr hhitEq, Bool.false_eq_true, ↓reduceIte]
             by_cases hhitUneq : cache.unequal.contains (finalUnequalKey ia ib) = true
             · simp only [hhitUneq, ↓reduceIte]
-              rcases huneqV _ (by simpa [List.contains_eq_mem] using hhitUneq) with
-                ⟨p, q, ip, iq, hp, hq, _, hkey, hfalse⟩ | ⟨p, q, ip, iq, hp, hq, _, hkey, _⟩
+              rcases huneqV _ (by simpa [List.contains_eq_mem] using hhitUneq) with ⟨p, q, ip, iq, hp, hq, _, hkey, hfalse⟩ | ⟨p, q, ip, iq, hp, hq, _, hkey, _⟩
               · rw [shared_final_hit_eq ids env fuel specBudget a b ia ib ha hb p q ip iq hp hq hkey, hfalse]; exact ⟨rfl, hvFull⟩
               · exact False.elim ((beq_eq_false_iff_ne.mp (final_spec_key_disjoint ia ib ip iq hiaB hibB (ids.bound p ip hp) (ids.bound q iq hq) hneId)) hkey)
             · simp only [Bool.eq_false_iff.mpr hhitUneq, Bool.false_eq_true, ↓reduceIte]
               cases hsp : specArgs? env a b with
-              | none =>
-                exact recordFinal_valid ids env fuel specBudget cache.equal cache.unequal a b ia ib ha hb hneId heqV huneqV
-                  (by simp only [isDefEqNoCache, hf, hab, specAttempt, hsp, Bool.false_eq_true, ↓reduceIte])
+              | none => exact recordFinal_valid ids env fuel specBudget cache.equal cache.unequal a b ia ib ha hb hneId heqV huneqV (by simp only [isDefEqNoCache, hf, hab, specAttempt, hsp, Bool.false_eq_true, ↓reduceIte])
               | some xy =>
                 rcases xy with ⟨x, y⟩; dsimp only
                 by_cases hhitSpec : cache.unequal.contains (specUnequalKey ia ib) = true
                 · simp only [hhitSpec, ↓reduceIte]
                   have hspecFail : specAttempt env specBudget a b = false := by
-                    rcases huneqV _ (by simpa [List.contains_eq_mem] using hhitSpec) with
-                      ⟨p, q, ip, iq, hp, hq, _, hkey, _⟩ | ⟨p, q, ip, iq, hp, hq, _, hkey, hfail⟩
+                    rcases huneqV _ (by simpa [List.contains_eq_mem] using hhitSpec) with ⟨p, q, ip, iq, hp, hq, _, hkey, _⟩ | ⟨p, q, ip, iq, hp, hq, _, hkey, hfail⟩
                     · exact False.elim ((beq_eq_false_iff_ne.mp (spec_final_key_disjoint ip iq ia ib (ids.bound p ip hp) (ids.bound q iq hq) hiaB hibB hneId)) hkey.symm)
                     · rw [shared_spec_hit_eq ids env specBudget a b ia ib ha hb p q ip iq hp hq hkey]; exact hfail
-                  exact recordFinal_valid ids env fuel specBudget cache.equal cache.unequal a b ia ib ha hb hneId heqV huneqV
-                    (by simp only [isDefEqNoCache, hf, hab, hspecFail, Bool.false_eq_true, ↓reduceIte])
+                  exact recordFinal_valid ids env fuel specBudget cache.equal cache.unequal a b ia ib ha hb hneId heqV huneqV (by simp only [isDefEqNoCache, hf, hab, hspecFail, Bool.false_eq_true, ↓reduceIte])
                 · simp only [Bool.eq_false_iff.mpr hhitSpec, Bool.false_eq_true, ↓reduceIte]
                   by_cases hxy : isDefEqUnfolded env specBudget x y = true
                   · simp only [hxy, ↓reduceIte]
                     have hnoCache : isDefEqNoCache env fuel specBudget a b = true := by simp only [isDefEqNoCache, hf, hab, specAttempt, hsp, hxy, ↓reduceIte]
-                    rw [hnoCache]; refine ⟨rfl, fun k hk => ?_, huneqV⟩
-                    rcases List.mem_cons.mp hk with rfl | hrest
-                    · exact ⟨a, b, ia, ib, ha, hb, hneId, rfl, hnoCache⟩
-                    · exact heqV k hrest
-                  · have hxyF := Bool.eq_false_iff.mpr hxy
-                    have hspecFail : specAttempt env specBudget a b = false := by simp only [specAttempt, hsp, hxyF]
+                    rw [hnoCache]; exact ⟨rfl, fun k hk => (List.mem_cons.mp hk).elim (fun rfl => ⟨a, b, ia, ib, ha, hb, hneId, rfl, hnoCache⟩) (heqV k), huneqV⟩
+                  · have hxyF := Bool.eq_false_iff.mpr hxy; have hspecFail : specAttempt env specBudget a b = false := by simp only [specAttempt, hsp, hxyF]
                     simp only [hxyF, Bool.false_eq_true, ↓reduceIte]
-                    refine recordFinal_valid ids env fuel specBudget cache.equal (specUnequalKey ia ib :: cache.unequal) a b ia ib ha hb hneId heqV
-                      (fun k hk => ?_) (by simp only [isDefEqNoCache, hf, hab, hspecFail, Bool.false_eq_true, ↓reduceIte])
-                    rcases List.mem_cons.mp hk with rfl | hrest
-                    · exact Or.inr ⟨a, b, ia, ib, ha, hb, hneId, rfl, hspecFail⟩
-                    · exact huneqV k hrest
+                    exact recordFinal_valid ids env fuel specBudget cache.equal (specUnequalKey ia ib :: cache.unequal) a b ia ib ha hb hneId heqV
+                      (fun k hk => (List.mem_cons.mp hk).elim (fun rfl => Or.inr ⟨a, b, ia, ib, ha, hb, hneId, rfl, hspecFail⟩) (huneqV k))
+                      (by simp only [isDefEqNoCache, hf, hab, hspecFail, Bool.false_eq_true, ↓reduceIte])
 
 theorem shared_unequal_refines_spec_cache (ids : ArenaIds) (env : Env)
     (fuel specBudget : Nat) (shared : SharedDefEqCache) (spec : List (SExpr × SExpr)) (a b : SExpr)
     (hsh : SharedDefEqCacheValid ids env fuel specBudget shared) (hsp : SpecCacheValid env specBudget spec) :
     (isDefEqWithSharedCache ids env fuel specBudget shared a b).1 = (isDefEqWithSpecCache env fuel specBudget spec a b).1 := by
-  rw [(shared_unequal_cache_preserves_verdict ids env fuel specBudget shared a b hsh).1,
-    (spec_cache_preserves_verdict env fuel specBudget spec a b hsp).1]
+  rw [(shared_unequal_cache_preserves_verdict ids env fuel specBudget shared a b hsh).1, (spec_cache_preserves_verdict env fuel specBudget spec a b hsp).1]
 
 theorem shared_spec_write_never_poisons_verdict (ids : ArenaIds) (env : Env)
     (fuel specBudget : Nat) (cache : SharedDefEqCache) (a b c d : SExpr) (ic id' : Nat)
     (hv : SharedDefEqCacheValid ids env fuel specBudget cache) (hc : ids.idOf c = some ic) (hd : ids.idOf d = some id')
     (hcd : c ≠ d) (hfail : specAttempt env specBudget c d = false) :
     (isDefEqWithSharedCache ids env fuel specBudget { cache with unequal := specUnequalKey ic id' :: cache.unequal } a b).1 =
-      isDefEqNoCache env fuel specBudget a b := by
-  have hneId : ic ≠ id' := fun h => hcd (ids.inj c d ic hc (h ▸ hd))
-  have hv' : SharedDefEqCacheValid ids env fuel specBudget { cache with unequal := specUnequalKey ic id' :: cache.unequal } := by
-    refine ⟨hv.1, fun k hk => ?_⟩
-    rcases List.mem_cons.mp hk with rfl | hrest
-    · exact Or.inr ⟨c, d, ic, id', hc, hd, hneId, rfl, hfail⟩
-    · exact hv.2 k hrest
-  exact (shared_unequal_cache_preserves_verdict ids env fuel specBudget _ a b hv').1
+      isDefEqNoCache env fuel specBudget a b :=
+  (shared_unequal_cache_preserves_verdict ids env fuel specBudget { cache with unequal := specUnequalKey ic id' :: cache.unequal } a b
+    ⟨hv.1, fun k hk => (List.mem_cons.mp hk).elim (fun rfl => Or.inr ⟨c, d, ic, id', hc, hd, fun h => hcd (ids.inj c d ic hc (h ▸ hd)), rfl, hfail⟩) (hv.2 k)⟩).1
 
 theorem shared_unequal_sound_wrt_convertible (ids : ArenaIds) (env : Env)
     (fuel specBudget : Nat) (cache : SharedDefEqCache) (a b : SExpr)
@@ -842,49 +738,20 @@ theorem typing_isolation_sound (env : Env) (F : Nat) (wcache : List (SExpr × SE
   | zero => rfl
   | succ d ih =>
     cases e with
-    | bvar _ => rfl | sort _ => rfl | const _ _ => rfl
-    | lam dom body =>
-      simp only [inferTypeWithWhnfCache, ih ctx dom, ih (dom :: ctx) body]
-      cases inferTypeWithWhnfCache env F [] ctx d dom with
-      | none => rfl
-      | some domTy => dsimp only; rw [whnfWithCache_eq env F wcache hs domTy, whnfWithCache_eq env F [] (fun _ _ h => nomatch h) domTy]
-    | forallE dom body =>
-      simp only [inferTypeWithWhnfCache, ih ctx dom, ih (dom :: ctx) body]
-      cases inferTypeWithWhnfCache env F [] ctx d dom with
-      | none => rfl
-      | some domTy =>
-        dsimp only; rw [whnfWithCache_eq env F wcache hs domTy, whnfWithCache_eq env F [] (fun _ _ h => nomatch h) domTy]
-        cases whnfFuel env F domTy with
-        | none => rfl
-        | some s =>
-          cases s with
-          | sort u =>
-            dsimp only
-            cases inferTypeWithWhnfCache env F [] (dom :: ctx) d body with
-            | none => rfl
-            | some bodyTy => dsimp only; rw [whnfWithCache_eq env F wcache hs bodyTy, whnfWithCache_eq env F [] (fun _ _ h => nomatch h) bodyTy]
-          | bvar _ | const _ _ | app _ _ | lam _ _ | forallE _ _ => rfl
-    | app fn arg =>
-      simp only [inferTypeWithWhnfCache, ih ctx fn, ih ctx arg]
-      cases inferTypeWithWhnfCache env F [] ctx d fn with
-      | none => rfl
-      | some fnTy => dsimp only; rw [whnfWithCache_eq env F wcache hs fnTy, whnfWithCache_eq env F [] (fun _ _ h => nomatch h) fnTy]
+    | bvar _ | sort _ | const _ _ => rfl
+    | lam dom body | forallE dom body => simp only [inferTypeWithWhnfCache, ih ctx dom, ih (dom :: ctx) body, whnfWithCache_eq env F wcache hs, whnfWithCache_eq env F [] (fun _ _ h => nomatch h)]
+    | app fn arg => simp only [inferTypeWithWhnfCache, ih ctx fn, ih ctx arg, whnfWithCache_eq env F wcache hs, whnfWithCache_eq env F [] (fun _ _ h => nomatch h)]
 
 theorem erased_arg_typing_isolation (env : Env) (F depth : Nat) (wcache : List (SExpr × SExpr)) (hs : WhnfCacheSound env F wcache)
     (dom body badArg : SExpr) (herased : body.hasLooseBVarGe 0 = false) (hbad : inferTypeFuel env F [] depth badArg = none) :
     whnfFuel env (F + 2) (.app (.lam dom body) badArg) = whnfFuel env (F + 1) body ∧
     inferTypeWithWhnfCache env F wcache [] (depth + 1) (.app (.lam dom body) badArg) = none := by
-  constructor
-  · simp only [whnfFuel, SExpr.instAt_closed body badArg 0 herased]
-  · rw [typing_isolation_sound env F wcache hs [] (depth + 1) (.app (.lam dom body) badArg)]
-    simp only [inferTypeFuel, inferTypeWithWhnfCache]
-    cases inferTypeWithWhnfCache env F [] [] depth (.lam dom body) with
-    | none => rfl
-    | some fnTy =>
-      dsimp only
-      cases whnfWithCache env F [] fnTy with
-      | none => rfl
-      | some fw => cases fw with | forallE _ _ => unfold inferTypeFuel at hbad; dsimp only; rw [hbad] | _ => rfl
+  refine ⟨by simp only [whnfFuel, SExpr.instAt_closed body badArg 0 herased], ?_⟩
+  rw [typing_isolation_sound env F wcache hs [] (depth + 1) (.app (.lam dom body) badArg)]
+  simp only [inferTypeFuel, inferTypeWithWhnfCache]
+  cases inferTypeWithWhnfCache env F [] [] depth (.lam dom body) with
+  | none => rfl
+  | some fnTy => dsimp only; cases whnfWithCache env F [] fnTy with | none => rfl | some fw => cases fw with | forallE _ _ => unfold inferTypeFuel at hbad; dsimp only; rw [hbad] | _ => rfl
 
 def erasedIllTypedTerm : SExpr := .app (.lam (.sort .zero) (.sort .zero)) (.app (.sort .zero) (.sort .zero))
 
@@ -893,6 +760,17 @@ theorem typing_isolation_counterexample_witness :
     inferTypeFuel [] 4 [] 4 (.sort .zero) = some (.sort (.succ .zero)) ∧
     inferTypeWithWhnfCache [] 4 [(erasedIllTypedTerm, .sort .zero)] [] 4 erasedIllTypedTerm = none := by
   decide
+
+private theorem ctx_cons_closed (env : Env) (dom : SExpr) (ctx : List SExpr)
+    (hctx : ∀ t ∈ ctx, ∀ k ∈ t.usedConsts, containsConst env k = true)
+    (hdom : ∀ k ∈ dom.usedConsts, containsConst env k = true) :
+    ∀ t ∈ dom :: ctx, ∀ k ∈ t.usedConsts, containsConst env k = true := fun t ht => by
+  rcases List.mem_cons.mp ht with rfl | hr; exact hdom; exact hctx t hr
+
+private theorem liftConst_of_prefix {e1 e2 : Env} (hpre : EnvPrefix e1 e2) (k : Nat)
+    (hk : containsConst e1 k = true) : containsConst e2 k = true := by
+  simp only [containsConst] at hk ⊢
+  cases hlu : lookupDecl e1 k with | none => simp [hlu] at hk | some d => rw [hpre k d hlu]; rfl
 
 theorem inferTypeFuel_preserves_consts (env : Env) (hc : EnvClosed env) (F depth : Nat)
     (ctx : List SExpr) (e ty : SExpr)
@@ -907,190 +785,121 @@ theorem inferTypeFuel_preserves_consts (env : Env) (hc : EnvClosed env) (F depth
     cases e with
     | bvar idx =>
       simp only [inferTypeWithWhnfCache] at hinfer
-      cases hget : ctx[idx]? with
-      | none => rw [hget] at hinfer; cases hinfer
-      | some t =>
-        rw [hget] at hinfer; cases hinfer
-        exact fun k hk => hctx t (List.mem_of_getElem? hget) k (SExpr.mem_usedConsts_liftBVars t 0 (idx + 1) k hk)
+      cases hget : ctx[idx]? with | none => simp [hget] at hinfer | some t => rw [hget] at hinfer; cases hinfer; exact fun k hk => hctx t (List.mem_of_getElem? hget) k (SExpr.mem_usedConsts_liftBVars t 0 (idx + 1) k hk)
     | sort _ => simp only [inferTypeWithWhnfCache] at hinfer; cases hinfer; intro k hk; simp [SExpr.usedConsts] at hk
     | const name lvls =>
       simp only [inferTypeWithWhnfCache] at hinfer
-      cases hlu : lookupDecl env name with
-      | none => rw [hlu] at hinfer; cases hinfer
-      | some decl =>
+      cases hlu : lookupDecl env name with | none => simp [hlu] at hinfer | some decl =>
         rw [hlu] at hinfer; dsimp only at hinfer; split at hinfer
         · cases hinfer; intro k hk; rw [SExpr.usedConsts_substLevels] at hk; exact hc name decl hlu k (by simp [Decl.usedConsts, hk])
         · cases hinfer
     | lam dom body =>
       simp only [SExpr.usedConsts, List.mem_append] at he; simp only [inferTypeWithWhnfCache] at hinfer
-      cases hdt : inferTypeWithWhnfCache env F [] ctx d dom with
-      | none => rw [hdt] at hinfer; cases hinfer
-      | some domTy =>
+      cases hdt : inferTypeWithWhnfCache env F [] ctx d dom with | none => simp [hdt] at hinfer | some domTy =>
         rw [hdt] at hinfer; dsimp only at hinfer
-        cases hdw : whnfWithCache env F [] domTy with
-        | none => rw [hdw] at hinfer; cases hinfer
-        | some s =>
+        cases hdw : whnfWithCache env F [] domTy with | none => simp [hdw] at hinfer | some s =>
           rw [hdw] at hinfer
           cases s with
           | sort _ =>
-            cases hbt : inferTypeWithWhnfCache env F [] (dom :: ctx) d body with
-            | none => rw [hbt] at hinfer; cases hinfer
-            | some bodyTy =>
+            cases hbt : inferTypeWithWhnfCache env F [] (dom :: ctx) d body with | none => simp [hbt] at hinfer | some bodyTy =>
               rw [hbt] at hinfer; cases hinfer
-              have hctx' : ∀ t ∈ dom :: ctx, ∀ k ∈ t.usedConsts, containsConst env k = true := fun t ht => by
-                rcases List.mem_cons.mp ht with rfl | hr; exact fun k hk => he k (Or.inl hk); exact hctx t hr
-              have hbtC := ih (dom :: ctx) body bodyTy hctx' (fun k hk => he k (Or.inr hk)) hbt
-              intro k hk; simp only [SExpr.usedConsts, List.mem_append] at hk
-              rcases hk with h1 | h2; exact he k (Or.inl h1); exact hbtC k h2
-          | bvar _ | const _ _ | app _ _ | lam _ _ | forallE _ _ => cases hinfer
+              have hbtC := ih (dom :: ctx) body bodyTy (ctx_cons_closed env dom ctx hctx (fun k hk => he k (Or.inl hk))) (fun k hk => he k (Or.inr hk)) hbt
+              exact fun k hk => (List.mem_append.mp hk).elim (fun h1 => he k (Or.inl h1)) (hbtC k)
+          | _ => cases hinfer
     | forallE dom body =>
       simp only [inferTypeWithWhnfCache] at hinfer
-      cases hdt : inferTypeWithWhnfCache env F [] ctx d dom with
-      | none => rw [hdt] at hinfer; cases hinfer
-      | some domTy =>
+      cases hdt : inferTypeWithWhnfCache env F [] ctx d dom with | none => simp [hdt] at hinfer | some domTy =>
         rw [hdt] at hinfer; dsimp only at hinfer
-        cases hdw : whnfWithCache env F [] domTy with
-        | none => rw [hdw] at hinfer; cases hinfer
-        | some s1 =>
+        cases hdw : whnfWithCache env F [] domTy with | none => simp [hdw] at hinfer | some s1 =>
           rw [hdw] at hinfer
           cases s1 with
-          | sort u =>
-            cases hbt : inferTypeWithWhnfCache env F [] (dom :: ctx) d body with
-            | none => rw [hbt] at hinfer; cases hinfer
-            | some bodyTy =>
+          | sort _ =>
+            cases hbt : inferTypeWithWhnfCache env F [] (dom :: ctx) d body with | none => simp [hbt] at hinfer | some bodyTy =>
               rw [hbt] at hinfer; dsimp only at hinfer
-              cases hbw : whnfWithCache env F [] bodyTy with
-              | none => rw [hbw] at hinfer; cases hinfer
-              | some s2 =>
-                rw [hbw] at hinfer
-                cases s2 with
-                | sort _ => cases hinfer; intro k hk; simp [SExpr.usedConsts] at hk
-                | bvar _ | const _ _ | app _ _ | lam _ _ | forallE _ _ => cases hinfer
-          | bvar _ | const _ _ | app _ _ | lam _ _ | forallE _ _ => cases hinfer
+              cases hbw : whnfWithCache env F [] bodyTy with | none => simp [hbw] at hinfer | some s2 => rw [hbw] at hinfer; cases s2 with | sort _ => cases hinfer; intro k hk; simp [SExpr.usedConsts] at hk | _ => cases hinfer
+          | _ => cases hinfer
     | app fn arg =>
       simp only [SExpr.usedConsts, List.mem_append] at he; simp only [inferTypeWithWhnfCache] at hinfer
-      cases hft : inferTypeWithWhnfCache env F [] ctx d fn with
-      | none => rw [hft] at hinfer; cases hinfer
-      | some fnTy =>
-        rw [hft] at hinfer; dsimp only at hinfer
-        have hftC := ih ctx fn fnTy hctx (fun k hk => he k (Or.inl hk)) hft
-        cases hfw : whnfWithCache env F [] fnTy with
-        | none => rw [hfw] at hinfer; cases hinfer
-        | some fw =>
-          rw [hfw] at hinfer
-          have hfwC := whnfFuel_preserves_consts env hc F fnTy fw hftC (by simpa [whnfWithCache, lookupWhnf] using hfw)
+      cases hft : inferTypeWithWhnfCache env F [] ctx d fn with | none => simp [hft] at hinfer | some fnTy =>
+        rw [hft] at hinfer; dsimp only at hinfer; have hftC := ih ctx fn fnTy hctx (fun k hk => he k (Or.inl hk)) hft
+        cases hfw : whnfWithCache env F [] fnTy with | none => simp [hfw] at hinfer | some fw =>
+          rw [hfw] at hinfer; have hfwC := whnfFuel_preserves_consts env hc F fnTy fw hftC (by simpa [whnfWithCache, lookupWhnf] using hfw)
           cases fw with
           | forallE dom cod =>
-            cases hat : inferTypeWithWhnfCache env F [] ctx d arg with
-            | none => rw [hat] at hinfer; cases hinfer
-            | some argTy =>
+            cases hat : inferTypeWithWhnfCache env F [] ctx d arg with | none => simp [hat] at hinfer | some argTy =>
               rw [hat] at hinfer; dsimp only at hinfer; split at hinfer
-              · cases hinfer; intro k hk
-                rcases SExpr.mem_usedConsts_instAt cod arg 0 k hk with h1 | h2
-                · exact hfwC k (by simp [SExpr.usedConsts, h1])
-                · exact he k (Or.inr h2)
+              · cases hinfer; exact fun k hk => (SExpr.mem_usedConsts_instAt cod arg 0 k hk).elim (fun h1 => hfwC k (by simp [SExpr.usedConsts, h1])) (fun h2 => he k (Or.inr h2))
               · cases hinfer
-          | bvar _ | sort _ | const _ _ | app _ _ | lam _ _ => cases hinfer
+          | _ => cases hinfer
 
-theorem inferTypeFuel_congr_envs (e1 e2 : Env)
-    (hc1 : EnvClosed e1) (hc2 : EnvClosed e2) (hcon : ConsistentEnvs e1 e2)
+theorem inferTypeFuel_congr_envs (e1 e2 : Env) (hc1 : EnvClosed e1) (hc2 : EnvClosed e2) (hcon : ConsistentEnvs e1 e2)
     (F depth : Nat) (ctx : List SExpr) (e : SExpr)
-    (hctx1 : ∀ t ∈ ctx, ∀ k ∈ t.usedConsts, containsConst e1 k = true)
-    (hctx2 : ∀ t ∈ ctx, ∀ k ∈ t.usedConsts, containsConst e2 k = true)
-    (h1 : ∀ k ∈ e.usedConsts, containsConst e1 k = true)
-    (h2 : ∀ k ∈ e.usedConsts, containsConst e2 k = true) :
+    (hctx1 : ∀ t ∈ ctx, ∀ k ∈ t.usedConsts, containsConst e1 k = true) (hctx2 : ∀ t ∈ ctx, ∀ k ∈ t.usedConsts, containsConst e2 k = true)
+    (h1 : ∀ k ∈ e.usedConsts, containsConst e1 k = true) (h2 : ∀ k ∈ e.usedConsts, containsConst e2 k = true) :
     inferTypeFuel e1 F ctx depth e = inferTypeFuel e2 F ctx depth e := by
   unfold inferTypeFuel
   induction depth generalizing ctx e with
   | zero => rfl
   | succ d ih =>
     cases e with
-    | bvar _ => rfl | sort _ => rfl
-    | const name _ =>
-      simp only [inferTypeWithWhnfCache,
-        lookup_eq_of_consistent hcon (h1 name (by simp [SExpr.usedConsts])) (h2 name (by simp [SExpr.usedConsts]))]
+    | bvar _ | sort _ => rfl
+    | const name _ => simp only [inferTypeWithWhnfCache, lookup_eq_of_consistent hcon (h1 name (by simp [SExpr.usedConsts])) (h2 name (by simp [SExpr.usedConsts]))]
     | lam dom body =>
       simp only [SExpr.usedConsts, List.mem_append] at h1 h2
-      have hctx1' : ∀ t ∈ dom :: ctx, ∀ k ∈ t.usedConsts, containsConst e1 k = true := fun t ht => by
-        rcases List.mem_cons.mp ht with rfl | hr; exact fun k hk => h1 k (Or.inl hk); exact hctx1 t hr
-      have hctx2' : ∀ t ∈ dom :: ctx, ∀ k ∈ t.usedConsts, containsConst e2 k = true := fun t ht => by
-        rcases List.mem_cons.mp ht with rfl | hr; exact fun k hk => h2 k (Or.inl hk); exact hctx2 t hr
       have hdEq := ih ctx dom hctx1 hctx2 (fun k hk => h1 k (Or.inl hk)) (fun k hk => h2 k (Or.inl hk))
-      have hbEq := ih (dom :: ctx) body hctx1' hctx2' (fun k hk => h1 k (Or.inr hk)) (fun k hk => h2 k (Or.inr hk))
+      have hbEq := ih (dom :: ctx) body (ctx_cons_closed e1 dom ctx hctx1 (fun k hk => h1 k (Or.inl hk))) (ctx_cons_closed e2 dom ctx hctx2 (fun k hk => h2 k (Or.inl hk))) (fun k hk => h1 k (Or.inr hk)) (fun k hk => h2 k (Or.inr hk))
       simp only [inferTypeWithWhnfCache, hdEq, hbEq]
-      cases hdt2 : inferTypeWithWhnfCache e2 F [] ctx d dom with
-      | none => rfl
-      | some domTy =>
-        have hdt1C := inferTypeFuel_preserves_consts e1 hc1 F d ctx dom domTy hctx1 (fun k hk => h1 k (Or.inl hk)) (hdEq.trans hdt2)
-        have hdt2C := inferTypeFuel_preserves_consts e2 hc2 F d ctx dom domTy hctx2 (fun k hk => h2 k (Or.inl hk)) hdt2
-        simp only [whnfWithCache, lookupWhnf, whnfFuel_congr_envs e1 e2 hc1 hc2 hcon F domTy hdt1C hdt2C]
+      cases hdt2 : inferTypeWithWhnfCache e2 F [] ctx d dom with | none => rfl | some domTy =>
+        simp only [whnfWithCache, lookupWhnf, whnfFuel_congr_envs e1 e2 hc1 hc2 hcon F domTy
+          (inferTypeFuel_preserves_consts e1 hc1 F d ctx dom domTy hctx1 (fun k hk => h1 k (Or.inl hk)) (hdEq.trans hdt2))
+          (inferTypeFuel_preserves_consts e2 hc2 F d ctx dom domTy hctx2 (fun k hk => h2 k (Or.inl hk)) hdt2)]
     | forallE dom body =>
       simp only [SExpr.usedConsts, List.mem_append] at h1 h2
-      have hctx1' : ∀ t ∈ dom :: ctx, ∀ k ∈ t.usedConsts, containsConst e1 k = true := fun t ht => by
-        rcases List.mem_cons.mp ht with rfl | hr; exact fun k hk => h1 k (Or.inl hk); exact hctx1 t hr
-      have hctx2' : ∀ t ∈ dom :: ctx, ∀ k ∈ t.usedConsts, containsConst e2 k = true := fun t ht => by
-        rcases List.mem_cons.mp ht with rfl | hr; exact fun k hk => h2 k (Or.inl hk); exact hctx2 t hr
+      have hctx1' := ctx_cons_closed e1 dom ctx hctx1 (fun k hk => h1 k (Or.inl hk)); have hctx2' := ctx_cons_closed e2 dom ctx hctx2 (fun k hk => h2 k (Or.inl hk))
       have hdEq := ih ctx dom hctx1 hctx2 (fun k hk => h1 k (Or.inl hk)) (fun k hk => h2 k (Or.inl hk))
       have hbEq := ih (dom :: ctx) body hctx1' hctx2' (fun k hk => h1 k (Or.inr hk)) (fun k hk => h2 k (Or.inr hk))
       simp only [inferTypeWithWhnfCache, hdEq, hbEq]
-      cases hdt2 : inferTypeWithWhnfCache e2 F [] ctx d dom with
-      | none => rfl
-      | some domTy =>
-        have hdt1C := inferTypeFuel_preserves_consts e1 hc1 F d ctx dom domTy hctx1 (fun k hk => h1 k (Or.inl hk)) (hdEq.trans hdt2)
-        have hdt2C := inferTypeFuel_preserves_consts e2 hc2 F d ctx dom domTy hctx2 (fun k hk => h2 k (Or.inl hk)) hdt2
-        simp only [whnfWithCache, lookupWhnf, whnfFuel_congr_envs e1 e2 hc1 hc2 hcon F domTy hdt1C hdt2C]
-        cases whnfFuel e2 F domTy with
-        | none => rfl
-        | some s =>
+      cases hdt2 : inferTypeWithWhnfCache e2 F [] ctx d dom with | none => rfl | some domTy =>
+        simp only [whnfWithCache, lookupWhnf, whnfFuel_congr_envs e1 e2 hc1 hc2 hcon F domTy
+          (inferTypeFuel_preserves_consts e1 hc1 F d ctx dom domTy hctx1 (fun k hk => h1 k (Or.inl hk)) (hdEq.trans hdt2))
+          (inferTypeFuel_preserves_consts e2 hc2 F d ctx dom domTy hctx2 (fun k hk => h2 k (Or.inl hk)) hdt2)]
+        cases whnfFuel e2 F domTy with | none => rfl | some s =>
           cases s with
           | sort _ =>
             dsimp only
-            cases hbt2 : inferTypeWithWhnfCache e2 F [] (dom :: ctx) d body with
-            | none => rfl
-            | some bodyTy =>
-              have hbt1C := inferTypeFuel_preserves_consts e1 hc1 F d (dom :: ctx) body bodyTy hctx1' (fun k hk => h1 k (Or.inr hk)) (hbEq.trans hbt2)
-              have hbt2C := inferTypeFuel_preserves_consts e2 hc2 F d (dom :: ctx) body bodyTy hctx2' (fun k hk => h2 k (Or.inr hk)) hbt2
-              dsimp only; rw [whnfFuel_congr_envs e1 e2 hc1 hc2 hcon F bodyTy hbt1C hbt2C]
-          | bvar _ | const _ _ | app _ _ | lam _ _ | forallE _ _ => rfl
+            cases hbt2 : inferTypeWithWhnfCache e2 F [] (dom :: ctx) d body with | none => rfl | some bodyTy =>
+              dsimp only; rw [whnfFuel_congr_envs e1 e2 hc1 hc2 hcon F bodyTy
+                (inferTypeFuel_preserves_consts e1 hc1 F d (dom :: ctx) body bodyTy hctx1' (fun k hk => h1 k (Or.inr hk)) (hbEq.trans hbt2))
+                (inferTypeFuel_preserves_consts e2 hc2 F d (dom :: ctx) body bodyTy hctx2' (fun k hk => h2 k (Or.inr hk)) hbt2)]
+          | _ => rfl
     | app fn arg =>
       simp only [SExpr.usedConsts, List.mem_append] at h1 h2
       have hfnEq := ih ctx fn hctx1 hctx2 (fun k hk => h1 k (Or.inl hk)) (fun k hk => h2 k (Or.inl hk))
       have hargEq := ih ctx arg hctx1 hctx2 (fun k hk => h1 k (Or.inr hk)) (fun k hk => h2 k (Or.inr hk))
       simp only [inferTypeWithWhnfCache, hfnEq, hargEq]
-      cases hft2 : inferTypeWithWhnfCache e2 F [] ctx d fn with
-      | none => rfl
-      | some fnTy =>
+      cases hft2 : inferTypeWithWhnfCache e2 F [] ctx d fn with | none => rfl | some fnTy =>
         have hft1C := inferTypeFuel_preserves_consts e1 hc1 F d ctx fn fnTy hctx1 (fun k hk => h1 k (Or.inl hk)) (hfnEq.trans hft2)
         have hft2C := inferTypeFuel_preserves_consts e2 hc2 F d ctx fn fnTy hctx2 (fun k hk => h2 k (Or.inl hk)) hft2
-        have hfwEq := whnfFuel_congr_envs e1 e2 hc1 hc2 hcon F fnTy hft1C hft2C
-        simp only [whnfWithCache, lookupWhnf, hfwEq]
-        cases hfw2 : whnfFuel e2 F fnTy with
-        | none => rfl
-        | some fw =>
+        have hfwEq := whnfFuel_congr_envs e1 e2 hc1 hc2 hcon F fnTy hft1C hft2C; simp only [whnfWithCache, lookupWhnf, hfwEq]
+        cases hfw2 : whnfFuel e2 F fnTy with | none => rfl | some fw =>
           cases fw with
           | forallE dom cod =>
             dsimp only
             have hfw1C := whnfFuel_preserves_consts e1 hc1 F fnTy (.forallE dom cod) hft1C (hfwEq.trans hfw2)
             have hfw2C := whnfFuel_preserves_consts e2 hc2 F fnTy (.forallE dom cod) hft2C hfw2
-            cases hat2 : inferTypeWithWhnfCache e2 F [] ctx d arg with
-            | none => rfl
-            | some argTy =>
-              have hat1C := inferTypeFuel_preserves_consts e1 hc1 F d ctx arg argTy hctx1 (fun k hk => h1 k (Or.inr hk)) (hargEq.trans hat2)
-              have hat2C := inferTypeFuel_preserves_consts e2 hc2 F d ctx arg argTy hctx2 (fun k hk => h2 k (Or.inr hk)) hat2
-              dsimp only
-              rw [isDefEqUnfolded_congr_envs e1 e2 hc1 hc2 hcon F argTy dom hat1C hat2C
+            cases hat2 : inferTypeWithWhnfCache e2 F [] ctx d arg with | none => rfl | some argTy =>
+              dsimp only; rw [isDefEqUnfolded_congr_envs e1 e2 hc1 hc2 hcon F argTy dom
+                (inferTypeFuel_preserves_consts e1 hc1 F d ctx arg argTy hctx1 (fun k hk => h1 k (Or.inr hk)) (hargEq.trans hat2))
+                (inferTypeFuel_preserves_consts e2 hc2 F d ctx arg argTy hctx2 (fun k hk => h2 k (Or.inr hk)) hat2)
                 (fun k hk => hfw1C k (by simp [SExpr.usedConsts, hk])) (fun k hk => hfw2C k (by simp [SExpr.usedConsts, hk]))]
-          | bvar _ | sort _ | const _ _ | app _ _ | lam _ _ => rfl
+          | _ => rfl
 
 theorem inferTypeFuel_mono_prefix (e1 e2 : Env)
     (hc1 : EnvClosed e1) (hc2 : EnvClosed e2) (hpre : EnvPrefix e1 e2)
     (F depth : Nat) (e : SExpr) (h1 : ∀ k ∈ e.usedConsts, containsConst e1 k = true) :
-    inferTypeFuel e2 F [] depth e = inferTypeFuel e1 F [] depth e := by
-  have h2 : ∀ k ∈ e.usedConsts, containsConst e2 k = true := fun k hk => by
-    have hk1 := h1 k hk; simp only [containsConst] at hk1 ⊢
-    cases hlu : lookupDecl e1 k with | none => simp [hlu] at hk1 | some d => rw [hpre k d hlu]; rfl
-  exact (inferTypeFuel_congr_envs e1 e2 hc1 hc2 (envPrefix_consistent hpre) F depth [] e
-    (fun _ h => nomatch h) (fun _ h => nomatch h) h1 h2).symm
+    inferTypeFuel e2 F [] depth e = inferTypeFuel e1 F [] depth e :=
+  (inferTypeFuel_congr_envs e1 e2 hc1 hc2 (envPrefix_consistent hpre) F depth [] e
+    (fun _ h => nomatch h) (fun _ h => nomatch h) h1 (fun k hk => liftConst_of_prefix hpre k (h1 k hk))).symm
 
 structure DeclScope where
   env : Env
@@ -1103,7 +912,6 @@ structure CacheInfo where
 deriving DecidableEq, Repr
 
 def exprInfo (e : SExpr) : CacheInfo := { usedLevels := e.usedLevels, usedConsts := e.usedConsts }
-
 def scopeVisibleGuard (scope : DeclScope) (info : CacheInfo) : Bool :=
   info.usedLevels.all (fun u => scope.levelParams.contains u) && info.usedConsts.all (fun c => containsConst scope.env c)
 
@@ -1129,11 +937,7 @@ theorem reuse_sound_iff_guarded (originEnv : Env) (scope : DeclScope) (F D : Nat
     (hderived : EntryDerivedIn originEnv F D entry) :
     ReusableSoundly scope F D entry ↔ scopeVisibleGuard scope entry.info = true := by
   rcases hderived with ⟨hinfo, horigConsts, hinferOrig⟩; rw [hinfo, scope_visibility_guard_iff]
-  constructor
-  · rintro ⟨⟨hlevels, hconsts⟩, _⟩; exact ⟨hlevels, hconsts⟩
-  · rintro ⟨hlevels, hconsts⟩; refine ⟨⟨hlevels, hconsts⟩, ?_⟩
-    rw [← inferTypeFuel_congr_envs originEnv scope.env hcOrig hcScope hcon F D [] entry.expr (fun _ h => nomatch h) (fun _ h => nomatch h) horigConsts hconsts]
-    exact hinferOrig
+  exact ⟨fun ⟨h, _⟩ => h, fun ⟨hl, hc⟩ => ⟨⟨hl, hc⟩, by rw [← inferTypeFuel_congr_envs originEnv scope.env hcOrig hcScope hcon F D [] entry.expr (fun _ h => nomatch h) (fun _ h => nomatch h) horigConsts hc]; exact hinferOrig⟩⟩
 
 def noDup : List Nat → Bool | [] => true | x :: xs => !xs.contains x && noDup xs
 
@@ -1180,9 +984,7 @@ theorem dropEveryOther_sub {α : Type} (xs : List α) (x : α) (h : x ∈ dropEv
 def evictSession (s : SessionState) (policy : EvictPolicy) : SessionState :=
   match policy with
   | .all => { s with whnfCache := [], typeCache := [], specFailCache := [] }
-  | .whnfOnly => { s with whnfCache := [] }
-  | .typeOnly => { s with typeCache := [] }
-  | .specOnly => { s with specFailCache := [] }
+  | .whnfOnly => { s with whnfCache := [] } | .typeOnly => { s with typeCache := [] } | .specOnly => { s with specFailCache := [] }
   | .keepEveryOther => { s with whnfCache := dropEveryOther s.whnfCache, typeCache := dropEveryOther s.typeCache, specFailCache := dropEveryOther s.specFailCache }
 
 def lookupTypeGuarded (scope : DeclScope) (tcache : List TypedCacheEntry) (e : SExpr) : Option SExpr :=
@@ -1215,9 +1017,7 @@ def checkDeclSession (s : SessionState) (F D S : Nat) (decl : Decl) : Bool × Se
                 match vTyOpt with
                 | some vTy =>
                   let (eqOk, spec') := isDefEqWithSpecCache s.env F S s.specFailCache vTy decl.ty
-                  if eqOk then
-                    let valEntry : TypedCacheEntry := { expr := v, ty := vTy, info := exprInfo v }
-                    (true, { env := decl :: s.env, whnfCache := whnfEntry :: s.whnfCache, typeCache := valEntry :: tyEntry :: s.typeCache, specFailCache := spec' })
+                  if eqOk then (true, { env := decl :: s.env, whnfCache := whnfEntry :: s.whnfCache, typeCache := { expr := v, ty := vTy, info := exprInfo v } :: tyEntry :: s.typeCache, specFailCache := spec' })
                   else (false, s)
                 | none => (false, s)
         | _ => (false, s)
@@ -1239,13 +1039,11 @@ theorem evict_preserves_invariant (F D S : Nat) (s : SessionState) (policy : Evi
   | whnfOnly => exact ⟨hclosed, (fun _ h => nomatch h), htype, hspecV, hspecC⟩
   | typeOnly => exact ⟨hclosed, hwhnf, (fun _ h => nomatch h), hspecV, hspecC⟩
   | specOnly => exact ⟨hclosed, hwhnf, htype, (fun _ _ h => nomatch h), (fun _ _ h => nomatch h)⟩
-  | keepEveryOther => exact ⟨hclosed, (fun e h => hwhnf e (dropEveryOther_sub _ e h)), (fun e h => htype e (dropEveryOther_sub _ e h)),
-      (fun p q h => hspecV p q (dropEveryOther_sub _ (p, q) h)), (fun p q h => hspecC p q (dropEveryOther_sub _ (p, q) h))⟩
+  | keepEveryOther => exact ⟨hclosed, (fun e h => hwhnf e (dropEveryOther_sub _ e h)), (fun e h => htype e (dropEveryOther_sub _ e h)), (fun p q h => hspecV p q (dropEveryOther_sub _ (p, q) h)), (fun p q h => hspecC p q (dropEveryOther_sub _ (p, q) h))⟩
 
 private theorem activeWhnfPairs_sound (env : Env) (F : Nat) (scope : DeclScope) (wcache : List WhnfCacheEntry)
     (hw : ∀ entry ∈ wcache, whnfFuel env F entry.expr = some entry.reduced) : WhnfCacheSound env F (activeWhnfPairs scope wcache) := by
-  intro e r hmem; simp only [activeWhnfPairs, List.mem_map, List.mem_filter] at hmem
-  rcases hmem with ⟨entry, ⟨hent, _⟩, heq⟩; cases heq; exact hw entry hent
+  intro e r hmem; simp only [activeWhnfPairs, List.mem_map, List.mem_filter] at hmem; rcases hmem with ⟨entry, ⟨hent, _⟩, heq⟩; cases heq; exact hw entry hent
 
 private theorem lookupTypeGuarded_sound (env : Env) (F D : Nat) (scope : DeclScope) (tcache : List TypedCacheEntry) (e ty : SExpr)
     (ht : ∀ entry ∈ tcache, EntryDerivedIn env F D entry) (hlu : lookupTypeGuarded scope tcache e = some ty) :
@@ -1255,14 +1053,11 @@ private theorem lookupTypeGuarded_sound (env : Env) (F D : Nat) (scope : DeclSco
   | cons entry rest ih =>
     simp only [lookupTypeGuarded] at hlu
     by_cases hcond : (entry.expr == e && scopeVisibleGuard scope entry.info) = true
-    · simp only [hcond, ↓reduceIte] at hlu; cases hlu; simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-      rw [← hcond.1]; exact (ht entry List.mem_cons_self).2.2
-    · simp only [Bool.eq_false_iff.mpr hcond, Bool.false_eq_true, ↓reduceIte] at hlu
-      exact ih (fun x hx => ht x (List.mem_cons_of_mem entry hx)) hlu
+    · simp only [hcond, ↓reduceIte] at hlu; cases hlu; simp only [Bool.and_eq_true, beq_iff_eq] at hcond; rw [← hcond.1]; exact (ht entry List.mem_cons_self).2.2
+    · simp only [Bool.eq_false_iff.mpr hcond, Bool.false_eq_true, ↓reduceIte] at hlu; exact ih (fun x hx => ht x (List.mem_cons_of_mem entry hx)) hlu
 
 theorem rejected_decl_rollback (s : SessionState) (F D S : Nat) (decl : Decl)
-    (hrej : (checkDeclSession s F D S decl).1 = false) :
-    (checkDeclSession s F D S decl).2 = s := by
+    (hrej : (checkDeclSession s F D S decl).1 = false) : (checkDeclSession s F D S decl).2 = s := by
   unfold checkDeclSession at hrej ⊢
   by_cases h1 : (containsConst s.env decl.name || !noDup decl.levelParams) = true
   · simp only [h1, ↓reduceIte]
@@ -1272,146 +1067,114 @@ theorem rejected_decl_rollback (s : SessionState) (F D S : Nat) (decl : Decl)
     · simp only [Bool.eq_false_iff.mpr h2, Bool.false_eq_true, ↓reduceIte] at hrej ⊢
       cases hty : (match lookupTypeGuarded { env := s.env, levelParams := decl.levelParams } s.typeCache decl.ty with
         | some t => some t | none => inferTypeWithWhnfCache s.env F (activeWhnfPairs { env := s.env, levelParams := decl.levelParams } s.whnfCache) [] D decl.ty) with
-      | none => rfl
-      | some tyOfTy =>
+      | none => rfl | some tyOfTy =>
         rw [hty] at hrej; dsimp only at hrej ⊢
         cases hw : whnfWithCache s.env F (activeWhnfPairs { env := s.env, levelParams := decl.levelParams } s.whnfCache) tyOfTy with
-        | none => rfl
-        | some sTy =>
+        | none => rfl | some sTy =>
           rw [hw] at hrej
           cases sTy with
-          | bvar _ | const _ _ | app _ _ | lam _ _ | forallE _ _ => rfl
           | sort u =>
             dsimp only at hrej ⊢
             by_cases h3 : (decl.isTheorem && !u.isAlwaysZero) = true
             · simp only [h3, ↓reduceIte]
             · simp only [Bool.eq_false_iff.mpr h3, Bool.false_eq_true, ↓reduceIte] at hrej ⊢
-              cases hval : decl.val with
-              | none => rw [hval] at hrej; exact Bool.noConfusion hrej
-              | some v =>
+              cases hval : decl.val with | none => rw [hval] at hrej; exact Bool.noConfusion hrej | some v =>
                 rw [hval] at hrej; dsimp only at hrej ⊢
                 by_cases h4 : (!v.isClosed || !scopeVisibleGuard { env := s.env, levelParams := decl.levelParams } (exprInfo v)) = true
                 · simp only [h4, ↓reduceIte]
                 · simp only [Bool.eq_false_iff.mpr h4, Bool.false_eq_true, ↓reduceIte] at hrej ⊢
                   cases hvty : (match lookupTypeGuarded { env := s.env, levelParams := decl.levelParams } s.typeCache v with
                     | some t => some t | none => inferTypeWithWhnfCache s.env F (activeWhnfPairs { env := s.env, levelParams := decl.levelParams } s.whnfCache) [] D v) with
-                  | none => rfl
-                  | some vTy =>
+                  | none => rfl | some vTy =>
                     rw [hvty] at hrej; dsimp only at hrej ⊢
                     cases heq : (isDefEqWithSpecCache s.env F S s.specFailCache vTy decl.ty).1 with
-                    | true => simp only [heq, ↓reduceIte] at hrej; exact Bool.noConfusion hrej
-                    | false => simp only [Bool.false_eq_true, ↓reduceIte]
+                    | true => simp only [heq, ↓reduceIte] at hrej; exact Bool.noConfusion hrej | false => simp only [Bool.false_eq_true, ↓reduceIte]
+          | _ => rfl
 
-theorem session_step_equiv_fresh (F D S : Nat) (s : SessionState) (decl : Decl)
-    (hs : SessionInvariant F D S s) :
+private theorem whnfCache_cons_lift {e1 e2 : Env} {F : Nat} {wcache : List WhnfCacheEntry} {ex red : SExpr}
+    (hc1 : EnvClosed e1) (hc2 : EnvClosed e2) (hpre : EnvPrefix e1 e2)
+    (hexC : ∀ k ∈ ex.usedConsts, containsConst e1 k = true) (hred : whnfFuel e1 F ex = some red)
+    (hw : ∀ entry ∈ wcache, entry.info = exprInfo entry.expr ∧ (∀ k ∈ entry.expr.usedConsts, containsConst e1 k = true) ∧ whnfFuel e1 F entry.expr = some entry.reduced) :
+    ∀ entry ∈ ({ expr := ex, reduced := red, info := exprInfo ex } : WhnfCacheEntry) :: wcache,
+      entry.info = exprInfo entry.expr ∧ (∀ k ∈ entry.expr.usedConsts, containsConst e2 k = true) ∧ whnfFuel e2 F entry.expr = some entry.reduced := by
+  intro entry hent; rcases List.mem_cons.mp hent with rfl | hrest
+  · exact ⟨rfl, fun k hk => liftConst_of_prefix hpre k (hexC k hk), by rw [whnfFuel_mono_prefix e1 e2 hc1 hc2 hpre F ex hexC]; exact hred⟩
+  · obtain ⟨hm, hc, hr⟩ := hw entry hrest; exact ⟨hm, fun k hk => liftConst_of_prefix hpre k (hc k hk), by rw [whnfFuel_mono_prefix e1 e2 hc1 hc2 hpre F entry.expr hc]; exact hr⟩
+
+private theorem typeCache_cons_lift {e1 e2 : Env} {F D : Nat} {tcache : List TypedCacheEntry} {ex ty : SExpr}
+    (hc1 : EnvClosed e1) (hc2 : EnvClosed e2) (hpre : EnvPrefix e1 e2)
+    (hexC : ∀ k ∈ ex.usedConsts, containsConst e1 k = true) (hinfer : inferTypeFuel e1 F [] D ex = some ty)
+    (ht : ∀ entry ∈ tcache, EntryDerivedIn e1 F D entry) :
+    ∀ entry ∈ ({ expr := ex, ty := ty, info := exprInfo ex } : TypedCacheEntry) :: tcache, EntryDerivedIn e2 F D entry := by
+  intro entry hent; rcases List.mem_cons.mp hent with rfl | hrest
+  · exact ⟨rfl, fun k hk => liftConst_of_prefix hpre k (hexC k hk), by rw [inferTypeFuel_mono_prefix e1 e2 hc1 hc2 hpre F D ex hexC]; exact hinfer⟩
+  · obtain ⟨hm, hc, hr⟩ := ht entry hrest; exact ⟨hm, fun k hk => liftConst_of_prefix hpre k (hc k hk), by rw [inferTypeFuel_mono_prefix e1 e2 hc1 hc2 hpre F D entry.expr hc]; exact hr⟩
+
+private theorem lookupOrInfer_eq (env : Env) (F D : Nat) (scope : DeclScope) (wcache : List WhnfCacheEntry) (tcache : List TypedCacheEntry) (e : SExpr)
+    (hw : ∀ entry ∈ wcache, whnfFuel env F entry.expr = some entry.reduced) (ht : ∀ entry ∈ tcache, EntryDerivedIn env F D entry) :
+    (match lookupTypeGuarded scope tcache e with | some t => some t | none => inferTypeWithWhnfCache env F (activeWhnfPairs scope wcache) [] D e) =
+      inferTypeFuel env F [] D e := by
+  cases hlu : lookupTypeGuarded scope tcache e with
+  | some t => exact (lookupTypeGuarded_sound env F D scope tcache e t ht hlu).symm
+  | none => exact typing_isolation_sound env F (activeWhnfPairs scope wcache) (activeWhnfPairs_sound env F scope wcache hw) [] D e
+
+theorem session_step_equiv_fresh (F D S : Nat) (s : SessionState) (decl : Decl) (hs : SessionInvariant F D S s) :
     (checkDeclSession s F D S decl).1 = (checkDeclFresh s.env F D S decl).1 ∧
     (checkDeclSession s F D S decl).2.env = (checkDeclFresh s.env F D S decl).2 ∧
     SessionInvariant F D S (checkDeclSession s F D S decl).2 := by
-  rcases hs with ⟨hclosed, hwhnf, htype, hspecV, hspecC⟩
-  have hinv : SessionInvariant F D S s := ⟨hclosed, hwhnf, htype, hspecV, hspecC⟩
+  rcases hs with ⟨hclosed, hwhnf, htype, hspecV, hspecC⟩; have hinv : SessionInvariant F D S s := ⟨hclosed, hwhnf, htype, hspecV, hspecC⟩
   unfold checkDeclSession checkDeclFresh
   by_cases hhdr : (containsConst s.env decl.name || !noDup decl.levelParams) = true
   · simp only [hhdr, ↓reduceIte]; exact ⟨trivial, trivial, hinv⟩
-  · have hhdrf := Bool.eq_false_iff.mpr hhdr
-    have hnotIn : containsConst s.env decl.name = false := (Bool.or_eq_false_iff.mp hhdrf).1
-    simp only [hhdrf, Bool.false_eq_true, ↓reduceIte]
-    let scope : DeclScope := { env := s.env, levelParams := decl.levelParams }
+  · have hhdrf := Bool.eq_false_iff.mpr hhdr; have hnotIn : containsConst s.env decl.name = false := (Bool.or_eq_false_iff.mp hhdrf).1
+    simp only [hhdrf, Bool.false_eq_true, ↓reduceIte]; let scope : DeclScope := { env := s.env, levelParams := decl.levelParams }
     by_cases htyScope : (!decl.ty.isClosed || !scopeVisibleGuard scope (exprInfo decl.ty)) = true
     · simp only [scope] at htyScope; simp only [htyScope, ↓reduceIte]; exact ⟨trivial, trivial, hinv⟩
     · have htyScopef := Bool.eq_false_iff.mpr htyScope
-      have htyConsts : ∀ k ∈ decl.ty.usedConsts, containsConst s.env k = true := by
-        simp only [Bool.or_eq_false_iff, Bool.not_eq_false'] at htyScopef
-        exact ((scope_visibility_guard_iff scope (exprInfo decl.ty)).mp htyScopef.2).2
+      have htyConsts : ∀ k ∈ decl.ty.usedConsts, containsConst s.env k = true := by simp only [Bool.or_eq_false_iff, Bool.not_eq_false'] at htyScopef; exact ((scope_visibility_guard_iff scope (exprInfo decl.ty)).mp htyScopef.2).2
       simp only [scope] at htyScopef; simp only [htyScopef, Bool.false_eq_true, ↓reduceIte]
       have hwSound := activeWhnfPairs_sound s.env F scope s.whnfCache (fun e he => (hwhnf e he).2.2)
-      have htyEq : (match lookupTypeGuarded scope s.typeCache decl.ty with
-          | some t => some t | none => inferTypeWithWhnfCache s.env F (activeWhnfPairs scope s.whnfCache) [] D decl.ty) =
-          inferTypeFuel s.env F [] D decl.ty := by
-        cases hlu : lookupTypeGuarded scope s.typeCache decl.ty with
-        | some t => exact (lookupTypeGuarded_sound s.env F D scope s.typeCache decl.ty t htype hlu).symm
-        | none => exact typing_isolation_sound s.env F (activeWhnfPairs scope s.whnfCache) hwSound [] D decl.ty
-      simp only [scope] at htyEq; rw [htyEq]
-      cases htyRes : inferTypeFuel s.env F [] D decl.ty with
-      | none => exact ⟨rfl, rfl, hinv⟩
-      | some tyOfTy =>
-        dsimp only
-        have htyOfTyConsts := inferTypeFuel_preserves_consts s.env hclosed F D [] decl.ty tyOfTy (fun _ h => nomatch h) htyConsts htyRes
-        have hwhnfEq := whnfWithCache_eq s.env F (activeWhnfPairs scope s.whnfCache) hwSound tyOfTy
-        simp only [scope] at hwhnfEq; rw [hwhnfEq]
-        cases hwhnfRes : whnfFuel s.env F tyOfTy with
-        | none => exact ⟨rfl, rfl, hinv⟩
-        | some sTy =>
+      have htyEq := lookupOrInfer_eq s.env F D scope s.whnfCache s.typeCache decl.ty (fun e he => (hwhnf e he).2.2) htype; simp only [scope] at htyEq; rw [htyEq]
+      cases htyRes : inferTypeFuel s.env F [] D decl.ty with | none => exact ⟨rfl, rfl, hinv⟩ | some tyOfTy =>
+        dsimp only; have htyOfTyConsts := inferTypeFuel_preserves_consts s.env hclosed F D [] decl.ty tyOfTy (fun _ h => nomatch h) htyConsts htyRes
+        have hwhnfEq := whnfWithCache_eq s.env F (activeWhnfPairs scope s.whnfCache) hwSound tyOfTy; simp only [scope] at hwhnfEq; rw [hwhnfEq]
+        cases hwhnfRes : whnfFuel s.env F tyOfTy with | none => exact ⟨rfl, rfl, hinv⟩ | some sTy =>
           cases sTy with
-          | bvar _ | const _ _ | app _ _ | lam _ _ | forallE _ _ => exact ⟨rfl, rfl, hinv⟩
           | sort u =>
             dsimp only
             by_cases hthm : (decl.isTheorem && !u.isAlwaysZero) = true
             · simp only [hthm, ↓reduceIte]; exact ⟨trivial, trivial, hinv⟩
-            · simp only [Bool.eq_false_iff.mpr hthm, Bool.false_eq_true, ↓reduceIte]
-              have hpre := envPrefix_cons hnotIn
-              have liftC : ∀ k, containsConst s.env k = true → containsConst (decl :: s.env) k = true := fun k hk => by
-                simp only [containsConst] at hk ⊢; cases hlu : lookupDecl s.env k with | none => simp [hlu] at hk | some d => rw [hpre k d hlu]; rfl
+            · simp only [Bool.eq_false_iff.mpr hthm, Bool.false_eq_true, ↓reduceIte]; have hpre := envPrefix_cons hnotIn
               cases hval : decl.val with
               | none =>
                 have hclosed' := envClosed_cons hclosed hnotIn (fun k hk => by simp only [Decl.usedConsts, hval, List.append_nil] at hk; exact htyConsts k hk)
-                refine ⟨rfl, rfl, hclosed', ?_, ?_, specCacheValid_mono_prefix s.env (decl :: s.env) S s.specFailCache hclosed hclosed' hpre hspecV hspecC⟩
-                · intro entry hent; rcases List.mem_cons.mp hent with rfl | hrest
-                  · exact ⟨rfl, fun k hk => liftC k (htyOfTyConsts k hk), by rw [whnfFuel_mono_prefix s.env (decl :: s.env) hclosed hclosed' hpre F tyOfTy htyOfTyConsts]; exact hwhnfRes⟩
-                  · obtain ⟨hm, hc, hr⟩ := hwhnf entry hrest
-                    exact ⟨hm, fun k hk => liftC k (hc k hk), by rw [whnfFuel_mono_prefix s.env (decl :: s.env) hclosed hclosed' hpre F entry.expr hc]; exact hr⟩
-                · intro entry hent; rcases List.mem_cons.mp hent with rfl | hrest
-                  · exact ⟨rfl, fun k hk => liftC k (htyConsts k hk), by rw [inferTypeFuel_mono_prefix s.env (decl :: s.env) hclosed hclosed' hpre F D decl.ty htyConsts]; exact htyRes⟩
-                  · obtain ⟨hm, hc, hr⟩ := htype entry hrest
-                    exact ⟨hm, fun k hk => liftC k (hc k hk), by rw [inferTypeFuel_mono_prefix s.env (decl :: s.env) hclosed hclosed' hpre F D entry.expr hc]; exact hr⟩
+                exact ⟨rfl, rfl, hclosed', whnfCache_cons_lift hclosed hclosed' hpre htyOfTyConsts hwhnfRes hwhnf, typeCache_cons_lift hclosed hclosed' hpre htyConsts htyRes htype, specCacheValid_mono_prefix s.env (decl :: s.env) S s.specFailCache hclosed hclosed' hpre hspecV hspecC⟩
               | some v =>
                 dsimp only
                 by_cases hvScope : (!v.isClosed || !scopeVisibleGuard scope (exprInfo v)) = true
                 · simp only [scope] at hvScope; simp only [hvScope, ↓reduceIte]; exact ⟨trivial, trivial, hinv⟩
                 · have hvScopef := Bool.eq_false_iff.mpr hvScope
-                  have hvConsts : ∀ k ∈ v.usedConsts, containsConst s.env k = true := by
-                    simp only [Bool.or_eq_false_iff, Bool.not_eq_false'] at hvScopef
-                    exact ((scope_visibility_guard_iff scope (exprInfo v)).mp hvScopef.2).2
+                  have hvConsts : ∀ k ∈ v.usedConsts, containsConst s.env k = true := by simp only [Bool.or_eq_false_iff, Bool.not_eq_false'] at hvScopef; exact ((scope_visibility_guard_iff scope (exprInfo v)).mp hvScopef.2).2
                   simp only [scope] at hvScopef; simp only [hvScopef, Bool.false_eq_true, ↓reduceIte]
-                  have hvTyEq : (match lookupTypeGuarded scope s.typeCache v with
-                      | some t => some t | none => inferTypeWithWhnfCache s.env F (activeWhnfPairs scope s.whnfCache) [] D v) =
-                      inferTypeFuel s.env F [] D v := by
-                    cases hlu : lookupTypeGuarded scope s.typeCache v with
-                    | some t => exact (lookupTypeGuarded_sound s.env F D scope s.typeCache v t htype hlu).symm
-                    | none => exact typing_isolation_sound s.env F (activeWhnfPairs scope s.whnfCache) hwSound [] D v
-                  simp only [scope] at hvTyEq; rw [hvTyEq]
-                  cases hvRes : inferTypeFuel s.env F [] D v with
-                  | none => exact ⟨rfl, rfl, hinv⟩
-                  | some vTy =>
-                    dsimp only
-                    have hvTyConsts := inferTypeFuel_preserves_consts s.env hclosed F D [] v vTy (fun _ h => nomatch h) hvConsts hvRes
+                  have hvTyEq := lookupOrInfer_eq s.env F D scope s.whnfCache s.typeCache v (fun e he => (hwhnf e he).2.2) htype; simp only [scope] at hvTyEq; rw [hvTyEq]
+                  cases hvRes : inferTypeFuel s.env F [] D v with | none => exact ⟨rfl, rfl, hinv⟩ | some vTy =>
+                    dsimp only; have hvTyConsts := inferTypeFuel_preserves_consts s.env hclosed F D [] v vTy (fun _ h => nomatch h) hvConsts hvRes
                     obtain ⟨hspEq, hspValid⟩ := spec_cache_preserves_verdict s.env F S s.specFailCache vTy decl.ty hspecV
                     have hspecC' : SpecCacheClosed s.env (isDefEqWithSpecCache s.env F S s.specFailCache vTy decl.ty).2 := by
                       unfold isDefEqWithSpecCache; split; exact hspecC; split; exact hspecC; split
-                      · split; exact hspecC; split; exact hspecC
-                        intro p q hpq; rcases List.mem_cons.mp hpq with heq | hrest
-                        · cases heq; exact ⟨hvTyConsts, htyConsts⟩
-                        · exact hspecC p q hrest
+                      · split; exact hspecC; split; exact hspecC; exact fun p q hpq => (List.mem_cons.mp hpq).elim (fun heq => by cases heq; exact ⟨hvTyConsts, htyConsts⟩) (hspecC p q)
                       · exact hspecC
                     rw [← hspEq]
                     cases heqOk : (isDefEqWithSpecCache s.env F S s.specFailCache vTy decl.ty).1 with
                     | false => simp only [Bool.false_eq_true, ↓reduceIte]; exact ⟨trivial, trivial, hinv⟩
                     | true =>
                       simp only [↓reduceIte]
-                      have hdeclConsts : ∀ k ∈ decl.usedConsts, containsConst s.env k = true := fun k hk => by
-                        simp only [Decl.usedConsts, hval, List.mem_append] at hk; rcases hk with h1 | h2; exact htyConsts k h1; exact hvConsts k h2
-                      have hclosed' := envClosed_cons hclosed hnotIn hdeclConsts
-                      refine ⟨trivial, trivial, hclosed', ?_, ?_, specCacheValid_mono_prefix s.env (decl :: s.env) S
-                        (isDefEqWithSpecCache s.env F S s.specFailCache vTy decl.ty).2 hclosed hclosed' hpre hspValid hspecC'⟩
-                      · intro entry hent; rcases List.mem_cons.mp hent with rfl | hrest
-                        · exact ⟨rfl, fun k hk => liftC k (htyOfTyConsts k hk), by rw [whnfFuel_mono_prefix s.env (decl :: s.env) hclosed hclosed' hpre F tyOfTy htyOfTyConsts]; exact hwhnfRes⟩
-                        · obtain ⟨hm, hc, hr⟩ := hwhnf entry hrest
-                          exact ⟨hm, fun k hk => liftC k (hc k hk), by rw [whnfFuel_mono_prefix s.env (decl :: s.env) hclosed hclosed' hpre F entry.expr hc]; exact hr⟩
-                      · intro entry hent; rcases List.mem_cons.mp hent with rfl | hrest
-                        · exact ⟨rfl, fun k hk => liftC k (hvConsts k hk), by rw [inferTypeFuel_mono_prefix s.env (decl :: s.env) hclosed hclosed' hpre F D v hvConsts]; exact hvRes⟩
-                        · rcases List.mem_cons.mp hrest with rfl | hrest2
-                          · exact ⟨rfl, fun k hk => liftC k (htyConsts k hk), by rw [inferTypeFuel_mono_prefix s.env (decl :: s.env) hclosed hclosed' hpre F D decl.ty htyConsts]; exact htyRes⟩
-                          · obtain ⟨hm, hc, hr⟩ := htype entry hrest2
-                            exact ⟨hm, fun k hk => liftC k (hc k hk), by rw [inferTypeFuel_mono_prefix s.env (decl :: s.env) hclosed hclosed' hpre F D entry.expr hc]; exact hr⟩
+                      have hclosed' := envClosed_cons hclosed hnotIn (fun k hk => by simp only [Decl.usedConsts, hval, List.mem_append] at hk; exact hk.elim (htyConsts k) (hvConsts k))
+                      have htc1 := typeCache_cons_lift hclosed hclosed' hpre htyConsts htyRes htype
+                      exact ⟨trivial, trivial, hclosed', whnfCache_cons_lift hclosed hclosed' hpre htyOfTyConsts hwhnfRes hwhnf,
+                        fun entry hent => (List.mem_cons.mp hent).elim (fun h => by cases h; exact ⟨rfl, fun k hk => liftConst_of_prefix hpre k (hvConsts k hk), by rw [inferTypeFuel_mono_prefix s.env (decl :: s.env) hclosed hclosed' hpre F D v hvConsts]; exact hvRes⟩) (htc1 entry),
+                        specCacheValid_mono_prefix s.env (decl :: s.env) S (isDefEqWithSpecCache s.env F S s.specFailCache vTy decl.ty).2 hclosed hclosed' hpre hspValid hspecC'⟩
+          | _ => exact ⟨rfl, rfl, hinv⟩
 
 inductive SessionEvent where | checkDecl (decl : Decl) | evict (policy : EvictPolicy) deriving DecidableEq, Repr
 
@@ -1472,21 +1235,17 @@ private theorem lookupArenaIdx_ge (xs : List SExpr) (base : Nat) (e : SExpr) (i 
   induction xs generalizing base with
   | nil => cases h
   | cons x rest ih =>
-    simp only [lookupArenaIdx] at h
-    split at h
+    simp only [lookupArenaIdx] at h; split at h
     · cases h; simp only [List.length_cons]; omega
     · obtain ⟨h1, h2⟩ := ih (base + 1) h; simp only [List.length_cons]; omega
 
 private theorem lookupArenaIdx_inj (xs : List SExpr) (base : Nat) (e1 e2 : SExpr) (i : Nat)
-    (h1 : lookupArenaIdx xs base e1 = some i) (h2 : lookupArenaIdx xs base e2 = some i) :
-    e1 = e2 := by
+    (h1 : lookupArenaIdx xs base e1 = some i) (h2 : lookupArenaIdx xs base e2 = some i) : e1 = e2 := by
   induction xs generalizing base with
   | nil => cases h1
   | cons x rest ih =>
-    simp only [lookupArenaIdx] at h1 h2
-    split at h1
-    · rename_i he1; cases h1
-      split at h2
+    simp only [lookupArenaIdx] at h1 h2; split at h1
+    · rename_i he1; cases h1; split at h2
       · rename_i he2; exact he1.trans he2.symm
       · have hge := (lookupArenaIdx_ge rest (i + 1) e2 i h2).1; omega
     · split at h2
@@ -1510,15 +1269,14 @@ theorem shared_unequal_witness :
       { equal := [], unequal := r1.2.unequal } specWitnessLhs specWitnessRhs).1 = true := by
   decide
 
-def row (domain : String) (verdict : Bool) (tokens : List String) : String :=
-  "[\"" ++ domain ++ "\"," ++ toString verdict ++ ",\"" ++ String.intercalate " " tokens ++ "\"]"
+abbrev row := JsonCodec.jsonBoolRow
 
 def lcg (s : Nat) : Nat := (1664525 * s + 1013904223) % 4294967296
 
 def levelOfNat (n : Nat) : Level :=
   match n % 4 with | 0 => .zero | 1 => .succ .zero | 2 => .succ (.succ .zero) | _ => .succ (.succ (.succ .zero))
 
-def boolDigit (b : Bool) : String := if b then "1" else "0"
+abbrev boolDigit := JsonCodec.boolDigit
 
 def evictTag : EvictPolicy → String
   | .all => "evict_all" | .whnfOnly => "evict_whnf" | .typeOnly => "evict_type" | .specOnly => "evict_spec" | .keepEveryOther => "evict_half"
@@ -1792,30 +1550,6 @@ theorem structuredVectors_sound (seed : Nat) :
   · exact specIsolationVectors_sound (lcg (seed + n * 31)) v hv
   · exact rollbackStreamVector_sound seed n
 
-private def takeUntilChar (sep : Char) : List Char → Option (List Char × List Char)
-  | [] => none | c :: cs => if c = sep then some ([], cs) else (takeUntilChar sep cs).map fun (p, r) => (c :: p, r)
-private def splitSpaceNonEmpty : List Char → List (List Char)
-  | [] => [[]] | c :: cs => if c = ' ' then [] :: splitSpaceNonEmpty cs else match splitSpaceNonEmpty cs with | [] => [[c]] | w :: ws => (c :: w) :: ws
-private def splitSpaceChars : List Char → List (List Char) | [] => [] | c :: cs => splitSpaceNonEmpty (c :: cs)
-private def parseBoolChars : List Char → Option Bool | ['t', 'r', 'u', 'e'] => some true | ['f', 'a', 'l', 's', 'e'] => some false | _ => none
-
-private def decodeRawRowChars (cs : List Char) : Option (List Char × Bool × List (List Char)) :=
-  match cs with
-  | '[' :: '"' :: r0 => takeUntilChar '"' r0 >>= fun (domChars, r1) => match r1 with
-    | ',' :: r2 => takeUntilChar ',' r2 >>= fun (verChars, r3) => parseBoolChars verChars >>= fun verdict => match r3 with
-      | '"' :: r4 => takeUntilChar '"' r4 >>= fun (payChars, r5) => if r5 = [']'] then some (domChars, verdict, splitSpaceChars payChars) else none
-      | _ => none
-    | _ => none
-  | _ => none
-
-private def evalDecimalAux (acc : Nat) : List Nat → Nat | [] => acc | d :: ds => evalDecimalAux (acc * 10 + d) ds
-private def evalDecimal (ds : List Nat) : Nat := evalDecimalAux 0 ds
-private def isCanonicalDecimal : List Nat → Bool | [] => false | [d] => decide (d < 10) | d :: ds => decide (0 < d ∧ d < 10) && ds.all (fun x => decide (x < 10))
-private def parseDigitChar : Char → Option Nat | '0' => some 0 | '1' => some 1 | '2' => some 2 | '3' => some 3 | '4' => some 4 | '5' => some 5 | '6' => some 6 | '7' => some 7 | '8' => some 8 | '9' => some 9 | _ => none
-private def parseDigitChars : List Char → Option (List Nat) | [] => some [] | c :: cs => parseDigitChar c >>= fun d => parseDigitChars cs >>= fun ds => some (d :: ds)
-private def parseNatChars (cs : List Char) : Option Nat := parseDigitChars cs >>= fun ds => if isCanonicalDecimal ds then some (evalDecimal ds) else none
-private def parseBitChar : Char → Option Bool | '0' => some false | '1' => some true | _ => none
-private def parseBitsChars : List Char → Option (List Bool) | [] => some [] | c :: cs => parseBitChar c >>= fun b => parseBitsChars cs >>= fun bs => some (b :: bs)
 private def parseTypingKindChars (cs : List Char) : Option TypingCaseKind :=
   if cs == "erased_ill_typed".toList then some .erasedIllTyped else if cs == "erased_type_mismatch".toList then some .erasedTypeMismatch else if cs == "well_typed_erased".toList then some .wellTypedErased else none
 private def parseScopeKindChars (cs : List Char) : Option ScopeCaseKind :=
@@ -1847,172 +1581,18 @@ def DecodedRow.Sound (seed : Nat) : DecodedRow → Prop
   | .rollbackStream eqv i u w pol bs => SessionVectorSound (.rollbackStream seed i u w pol bs eqv)
 
 private def decodeRowChars (cs : List Char) : Option DecodedRow :=
-  decodeRawRowChars cs >>= fun (domain, verdict, tokens) =>
+  JsonCodec.decodeBoolRowChars cs >>= fun (domain, verdict, tokens) =>
     if domain == "typing_isolation".toList then match tokens with
-      | [tK, tU, tV] => parseTypingKindChars tK >>= fun k => parseNatChars tU >>= fun u => parseNatChars tV >>= fun v => some (.typingIsolation verdict k u v) | _ => none
+      | [tK, tU, tV] => parseTypingKindChars tK >>= fun k => JsonCodec.parseNatChars tU >>= fun u => JsonCodec.parseNatChars tV >>= fun v => some (.typingIsolation verdict k u v) | _ => none
     else if domain == "scope_guard".toList then match tokens with
-      | [tK, tDU, tUU, tEC, tUC] => parseScopeKindChars tK >>= fun k => parseNatChars tDU >>= fun du => parseNatChars tUU >>= fun uu => parseNatChars tEC >>= fun ec => parseNatChars tUC >>= fun uc => some (.scopeGuard verdict k du uu ec uc) | _ => none
+      | [tK, tDU, tUU, tEC, tUC] => parseScopeKindChars tK >>= fun k => JsonCodec.parseNatChars tDU >>= fun du => JsonCodec.parseNatChars tUU >>= fun uu => JsonCodec.parseNatChars tEC >>= fun ec => JsonCodec.parseNatChars tUC >>= fun uc => some (.scopeGuard verdict k du uu ec uc) | _ => none
     else if domain == "spec_isolation".toList then match tokens with
-      | [tK, tH] => parseSpecKindChars tK >>= fun k => parseNatChars tH >>= fun h => some (.specIsolation verdict k h) | _ => none
+      | [tK, tH] => parseSpecKindChars tK >>= fun k => JsonCodec.parseNatChars tH >>= fun h => some (.specIsolation verdict k h) | _ => none
     else if domain == "rollback_stream".toList then match tokens with
-      | [tI, tU, tV, tP, tB] => parseNatChars tI >>= fun i => parseNatChars tU >>= fun u => parseNatChars tV >>= fun v => parseEvictTagChars tP >>= fun p => parseBitsChars tB >>= fun bs => some (.rollbackStream verdict i u v p bs) | _ => none
+      | [tI, tU, tV, tP, tB] => JsonCodec.parseNatChars tI >>= fun i => JsonCodec.parseNatChars tU >>= fun u => JsonCodec.parseNatChars tV >>= fun v => parseEvictTagChars tP >>= fun p => JsonCodec.parseBitsChars tB >>= fun bs => some (.rollbackStream verdict i u v p bs) | _ => none
     else none
 
 def decodeRow (line : String) : Option DecodedRow := decodeRowChars line.toList
-private def isCleanToken (s : String) : Bool := !s.toList.isEmpty && s.toList.all (fun c => c != ' ' && c != '"')
-private theorem some_bind {α β : Type} (x : α) (f : α → Option β) : (some x >>= f) = f x := rfl
-private theorem hbind {α β : Type} {o : Option α} {x : α} {f : α → Option β} {y} (h : o = some x) (hf : f x = y) : (o >>= f) = y := by rw [h]; exact hf
-
-private theorem takeUntilChar_append (sep : Char) (pfx rest : List Char) (h : sep ∉ pfx) : takeUntilChar sep (pfx ++ sep :: rest) = some (pfx, rest) := by
-  induction pfx with | nil => simp [takeUntilChar] | cons c cs ih =>
-    have hne : c ≠ sep := fun heq => h (heq ▸ List.mem_cons_self); simp [takeUntilChar, hne, ih (fun hm => h (List.mem_cons_of_mem c hm))]
-
-private theorem splitSpaceNonEmpty_clean (w : List Char) (h : ' ' ∉ w) : splitSpaceNonEmpty w = [w] := by
-  induction w with | nil => rfl | cons c cs ih =>
-    have hne : c ≠ ' ' := fun heq => h (heq ▸ List.mem_cons_self); simp [splitSpaceNonEmpty, hne, ih (fun hm => h (List.mem_cons_of_mem c hm))]
-
-private theorem splitSpaceNonEmpty_append_space (w rest : List Char) (h : ' ' ∉ w) : splitSpaceNonEmpty (w ++ ' ' :: rest) = w :: splitSpaceNonEmpty rest := by
-  induction w with | nil => simp [splitSpaceNonEmpty] | cons c cs ih =>
-    have hne : c ≠ ' ' := fun heq => h (heq ▸ List.mem_cons_self); simp [splitSpaceNonEmpty, hne, ih (fun hm => h (List.mem_cons_of_mem c hm))]
-
-private theorem splitSpaceNonEmpty_intercalate_cons (w : List Char) (ws : List (List Char)) (hclean : ∀ u ∈ w :: ws, ' ' ∉ u) : splitSpaceNonEmpty ([' '].intercalate (w :: ws)) = w :: ws := by
-  induction ws generalizing w with
-  | nil => simpa [List.intercalate] using splitSpaceNonEmpty_clean w (hclean w List.mem_cons_self)
-  | cons w2 ws ih =>
-    have hinter : [' '].intercalate (w :: w2 :: ws) = w ++ ' ' :: [' '].intercalate (w2 :: ws) := by simp [List.intercalate, List.intersperse]
-    rw [hinter, splitSpaceNonEmpty_append_space w _ (hclean w List.mem_cons_self), ih w2 (fun u hu => hclean u (List.mem_cons_of_mem w hu))]
-
-private theorem splitSpaceChars_intercalate (ws : List (List Char)) (hne : ∀ w ∈ ws, w ≠ []) (hcl : ∀ w ∈ ws, ' ' ∉ w) : splitSpaceChars ([' '].intercalate ws) = ws := by
-  cases ws with
-  | nil => rfl
-  | cons w ws => cases hw : w with
-    | nil => exact absurd hw (hne w List.mem_cons_self)
-    | cons c cs =>
-      have hhead : ∃ c' cs', [' '].intercalate ((c :: cs) :: ws) = c' :: cs' := by cases ws with
-        | nil => exact ⟨c, cs, by simp [List.intercalate]⟩ | cons w2 ws2 => exact ⟨c, cs ++ ' ' :: [' '].intercalate (w2 :: ws2), by simp [List.intercalate, List.intersperse]⟩
-      obtain ⟨c', cs', hcons⟩ := hhead; rw [hcons]; dsimp [splitSpaceChars]; rw [← hcons]
-      exact splitSpaceNonEmpty_intercalate_cons (c :: cs) ws (by simpa [hw] using hcl)
-
-private theorem intercalate_space_no_quote (ws : List (List Char)) (hq : ∀ w ∈ ws, '"' ∉ w) : '"' ∉ [' '].intercalate ws := by
-  induction ws with
-  | nil => simp [List.intercalate]
-  | cons w ws ih => cases ws with
-    | nil => simpa [List.intercalate] using hq w List.mem_cons_self
-    | cons w2 ws2 =>
-      have hinter : [' '].intercalate (w :: w2 :: ws2) = w ++ ' ' :: [' '].intercalate (w2 :: ws2) := by simp [List.intercalate, List.intersperse]
-      rw [hinter]; intro hm; rcases List.mem_append.mp hm with h1 | h2
-      · exact hq w List.mem_cons_self h1
-      · rcases List.mem_cons.mp h2 with heq | h3; exact absurd heq (by decide); exact ih (fun u hu => hq u (List.mem_cons_of_mem w hu)) h3
-
-private theorem isCleanToken_spec (t : String) (h : isCleanToken t = true) : t.toList ≠ [] ∧ ∀ c ∈ t.toList, c ≠ ' ' ∧ c ≠ '"' := by
-  simp only [isCleanToken, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true, bne_iff_ne] at h; exact h
-
-private theorem decodeRawRowChars_row (domain : String) (verdict : Bool) (tokens : List String)
-    (hdom : '"' ∉ domain.toList) (htoks : tokens.all isCleanToken = true) :
-    decodeRawRowChars (row domain verdict tokens).toList = some (domain.toList, verdict, tokens.map String.toList) := by
-  have ht : ∀ t ∈ tokens, t.toList ≠ [] ∧ ∀ c ∈ t.toList, c ≠ ' ' ∧ c ≠ '"' := fun t hm => isCleanToken_spec t (List.all_eq_true.mp htoks t hm)
-  unfold decodeRawRowChars row
-  have hlist : ("[\"" ++ domain ++ "\"," ++ toString verdict ++ ",\"" ++ String.intercalate " " tokens ++ "\"]").toList =
-      '[' :: '"' :: (domain.toList ++ '"' :: ',' :: ((toString verdict).toList ++ ',' :: '"' :: ([' '].intercalate (tokens.map String.toList) ++ ['"', ']']))) := by
-    simp only [String.toList_append, String.toList_intercalate, List.append_assoc]; rfl
-  have hvc : ',' ∉ (toString verdict).toList := by cases verdict <;> decide
-  have hvp : parseBoolChars (toString verdict).toList = some verdict := by cases verdict <;> rfl
-  have hpq : '"' ∉ [' '].intercalate (tokens.map String.toList) := by
-    apply intercalate_space_no_quote; intro w hw; obtain ⟨t, hm, rfl⟩ := List.mem_map.mp hw; exact fun hq => (ht t hm).2 '"' hq |>.2 rfl
-  have hsp : splitSpaceChars ([' '].intercalate (tokens.map String.toList)) = tokens.map String.toList := by
-    apply splitSpaceChars_intercalate
-    · intro w hw; obtain ⟨t, hm, rfl⟩ := List.mem_map.mp hw; exact (ht t hm).1
-    · intro w hw; obtain ⟨t, hm, rfl⟩ := List.mem_map.mp hw; exact fun hs => (ht t hm).2 ' ' hs |>.1 rfl
-  rw [hlist]; dsimp only
-  simp only [takeUntilChar_append '"' domain.toList _ hdom, takeUntilChar_append ',' (toString verdict).toList _ hvc, hvp, takeUntilChar_append '"' _ _ hpq, hsp, some_bind, ↓reduceIte]
-
-private theorem evalDecimalAux_shift (a b : Nat) (ds : List Nat) : evalDecimalAux (a + b) ds = a * 10 ^ ds.length + evalDecimalAux b ds := by
-  induction ds generalizing a b with
-  | nil => simp only [evalDecimalAux, List.length_nil, Nat.pow_zero, Nat.mul_one]
-  | cons d ds ih => simp only [evalDecimalAux, List.length_cons, Nat.pow_succ]; rw [Nat.add_mul, Nat.add_assoc, ih (a * 10) (b * 10 + d), Nat.mul_assoc, Nat.mul_comm 10 (10 ^ ds.length), ← Nat.mul_assoc]
-
-private theorem evalDecimal_cons (d : Nat) (ds : List Nat) : evalDecimal (d :: ds) = d * 10 ^ ds.length + evalDecimal ds := by
-  simpa [evalDecimal, evalDecimalAux] using evalDecimalAux_shift d 0 ds
-
-private theorem parseDigitChar_digitChar (d : Nat) (h : d < 10) : parseDigitChar (Nat.digitChar d) = some d := by
-  have : d = 0 ∨ d = 1 ∨ d = 2 ∨ d = 3 ∨ d = 4 ∨ d = 5 ∨ d = 6 ∨ d = 7 ∨ d = 8 ∨ d = 9 := by omega
-  rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
-
-private theorem parseDigitChar_clean (c : Char) (d : Nat) (h : parseDigitChar c = some d) : c ≠ ' ' ∧ c ≠ '"' := by
-  unfold parseDigitChar at h; split at h <;> (try cases h) <;> decide
-
-private theorem parseDigitChars_clean (cs : List Char) (ds : List Nat) (h : parseDigitChars cs = some ds) : (ds ≠ [] → cs ≠ []) ∧ ∀ c ∈ cs, c ≠ ' ' ∧ c ≠ '"' := by
-  induction cs generalizing ds with
-  | nil => cases h; exact ⟨fun hne => absurd rfl hne, by simp⟩
-  | cons c cs ih =>
-    unfold parseDigitChars at h; cases hc : parseDigitChar c with | none => simp [hc] at h | some d =>
-      cases hcs : parseDigitChars cs with | none => simp [hc, hcs] at h | some rest =>
-        simp only [hc, hcs, some_bind, Option.some.injEq] at h; subst h; have ih' := ih rest hcs
-        refine ⟨fun _ => List.cons_ne_nil _ _, fun x hx => ?_⟩
-        cases List.mem_cons.mp hx with | inl he => subst he; exact parseDigitChar_clean x d hc | inr ht => exact ih'.2 x ht
-
-private theorem toDigitsCore_spec (fuel n : Nat) (ds : List Char) (accDs : List Nat)
-    (hlt : n < fuel) (hacc : parseDigitChars ds = some accDs) (hbd : ∀ d ∈ accDs, d < 10) :
-    ∃ res : List Nat, parseDigitChars (Nat.toDigitsCore 10 fuel n ds) = some res ∧ res ≠ [] ∧ (∀ d ∈ res, d < 10) ∧
-      (res.head? = some 0 → n = 0 ∧ res = 0 :: accDs) ∧ evalDecimal res = n * 10 ^ accDs.length + evalDecimal accDs := by
-  induction fuel generalizing n ds accDs with
-  | zero => omega
-  | succ fuel ih =>
-    have hunfold : Nat.toDigitsCore 10 (fuel + 1) n ds = if n / 10 = 0 then Nat.digitChar (n % 10) :: ds else Nat.toDigitsCore 10 fuel (n / 10) (Nat.digitChar (n % 10) :: ds) := rfl
-    rw [hunfold]; have hmod : n % 10 < 10 := Nat.mod_lt n (by omega)
-    have hpn : parseDigitChars (Nat.digitChar (n % 10) :: ds) = some ((n % 10) :: accDs) := by simp [parseDigitChars, parseDigitChar_digitChar (n % 10) hmod, hacc]
-    have hbn : ∀ d ∈ (n % 10) :: accDs, d < 10 := fun d hd => by cases List.mem_cons.mp hd with | inl he => subst he; exact hmod | inr ht => exact hbd d ht
-    by_cases hq : n / 10 = 0
-    · simp only [hq, ↓reduceIte]
-      have hn : n = n % 10 := by have hdm := Nat.div_add_mod n 10; rw [hq, Nat.mul_zero, Nat.zero_add] at hdm; exact hdm.symm
-      refine ⟨(n % 10) :: accDs, hpn, List.cons_ne_nil _ _, hbn, ?_, by rw [evalDecimal_cons, ← hn]⟩
-      intro hh; simp only [List.head?_cons, Option.some.injEq] at hh; exact ⟨by omega, by rw [hh]⟩
-    · simp only [hq, ↓reduceIte]
-      obtain ⟨res, hp, hne, hrb, hh, hev⟩ := ih (n / 10) _ _ (by omega) hpn hbn
-      refine ⟨res, hp, hne, hrb, fun h0 => absurd (hh h0).1 hq, ?_⟩
-      rw [hev, List.length_cons, evalDecimal_cons, Nat.pow_succ]; have hdm := Nat.div_add_mod n 10
-      have hmul : (n / 10) * (10 ^ accDs.length * 10) + (n % 10) * 10 ^ accDs.length = (10 * (n / 10) + n % 10) * 10 ^ accDs.length := by
-        rw [Nat.add_mul, Nat.mul_comm 10 (n / 10), Nat.mul_assoc, Nat.mul_comm 10 (10 ^ accDs.length)]
-      rw [← Nat.add_assoc, hmul, hdm]
-
-private theorem parseNatChars_toString (n : Nat) : parseNatChars (toString n).toList = some n := by
-  obtain ⟨res, hparse, hne, hbd, hhead, hev⟩ := toDigitsCore_spec (n + 1) n [] [] (Nat.lt_succ_self n) rfl (by simp)
-  have hcan : isCanonicalDecimal res = true := by cases res with
-    | nil => exact absurd rfl hne
-    | cons d ds => cases ds with
-      | nil => simp [isCanonicalDecimal, hbd d List.mem_cons_self]
-      | cons y ys =>
-        have hd_lt := hbd d List.mem_cons_self; have hd_ne0 : d ≠ 0 := fun h0 => by subst h0; cases (hhead rfl).2
-        simp only [isCanonicalDecimal, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]; exact ⟨⟨by omega, hd_lt⟩, fun x hx => hbd x (List.mem_cons_of_mem d hx)⟩
-  have hev_n : evalDecimal res = n := by simpa [evalDecimal, evalDecimalAux] using hev
-  rw [show (toString n).toList = Nat.toDigits 10 n by simp [toString, Nat.repr]]; unfold parseNatChars Nat.toDigits; rw [hparse, some_bind, hcan]; simp only [↓reduceIte, hev_n]
-
-private theorem isCleanToken_toString (n : Nat) : isCleanToken (toString n) = true := by
-  obtain ⟨res, hparse, hne, _, _, _⟩ := toDigitsCore_spec (n + 1) n [] [] (Nat.lt_succ_self n) rfl (by simp)
-  have hcl := parseDigitChars_clean (Nat.toDigits 10 n) res hparse
-  simp only [isCleanToken, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true, bne_iff_ne, show (toString n).toList = Nat.toDigits 10 n by simp [toString, Nat.repr]]
-  exact ⟨hcl.1 hne, hcl.2⟩
-
-private theorem bits_toList (bs : List Bool) : (String.intercalate "" (bs.map boolDigit)).toList = bs.map fun b => if b then '1' else '0' := by
-  induction bs with | nil => rfl | cons b bs ih => cases bs with
-    | nil => cases b <;> rfl
-    | cons b2 bs2 =>
-      have hstep : (String.intercalate "" ((b :: b2 :: bs2).map boolDigit)).toList = (boolDigit b).toList ++ (String.intercalate "" ((b2 :: bs2).map boolDigit)).toList := by
-        simp only [List.map_cons, String.toList_intercalate, List.intercalate, List.intersperse, List.flatten_cons]; rfl
-      rw [hstep, ih]; cases b <;> rfl
-
-private theorem parseBitsChars_bits (bs : List Bool) : parseBitsChars (String.intercalate "" (bs.map boolDigit)).toList = some bs := by
-  rw [bits_toList]; induction bs with | nil => rfl | cons b bs ih => cases b <;> simp only [List.map_cons, Bool.false_eq_true, ↓reduceIte, parseBitsChars, parseBitChar, some_bind, ih]
-
-private theorem bits_all_clean (bs : List Bool) : (bs.map fun x => if x then '1' else '0').all (fun c => c != ' ' && c != '"') = true := by
-  induction bs with | nil => rfl | cons x _ ih => cases x <;> exact ih
-
-private theorem isCleanToken_bits (bs : List Bool) (hne : bs ≠ []) : isCleanToken (String.intercalate "" (bs.map boolDigit)) = true := by
-  rw [isCleanToken, bits_toList]; cases bs with
-  | nil => exact absurd rfl hne
-  | cons b bs =>
-    have h1 : ((if b then '1' else '0') != ' ' && (if b then '1' else '0') != '"') = true := by cases b <;> decide
-    simp only [List.map_cons, List.isEmpty_cons, Bool.not_false, List.all_cons, h1, bits_all_clean bs, Bool.and_self]
 
 private theorem parseTypingKind_roundtrip (k : TypingCaseKind) : parseTypingKindChars (typingCaseTag k).toList = some k := by cases k <;> decide
 private theorem parseScopeKind_roundtrip (k : ScopeCaseKind) : parseScopeKindChars (scopeCaseTag k).toList = some k := by cases k <;> decide
@@ -2021,36 +1601,36 @@ private theorem parseEvictTag_roundtrip (p : EvictPolicy) : parseEvictTagChars (
 
 theorem decodeRow_renderVector_typingIsolation (k : TypingCaseKind) (u v : Nat) (verdict : Bool) :
     decodeRow (renderVector (.typingIsolation k u v verdict)) = some (.typingIsolation verdict k u v) := by
-  have hk : isCleanToken (typingCaseTag k) = true := by cases k <;> decide
+  have hk : JsonCodec.isCleanToken (typingCaseTag k) = true := by cases k <;> decide
   unfold renderVector decodeRow decodeRowChars
-  rw [decodeRawRowChars_row "typing_isolation" verdict _ (by decide) (by simp only [List.all_cons, List.all_nil, Bool.and_true, hk, isCleanToken_toString])]
-  refine hbind rfl ?_; simp only [beq_self_eq_true, ↓reduceIte, List.map_cons, List.map_nil]
-  exact hbind (parseTypingKind_roundtrip k) (hbind (parseNatChars_toString u) (hbind (parseNatChars_toString v) rfl))
+  rw [JsonCodec.decodeBoolRowChars_jsonBoolRow "typing_isolation" verdict _ (by simp only [List.all_cons, List.all_nil, Bool.and_true, hk, JsonCodec.isCleanToken_toString])]
+  refine JsonCodec.optionBind_eq rfl ?_; simp only [beq_self_eq_true, ↓reduceIte, List.map_cons, List.map_nil]
+  exact JsonCodec.optionBind_eq (parseTypingKind_roundtrip k) (JsonCodec.optionBind_eq (JsonCodec.parseNatChars_toString u) (JsonCodec.optionBind_eq (JsonCodec.parseNatChars_toString v) rfl))
 
 theorem decodeRow_renderVector_scopeGuard (k : ScopeCaseKind) (du uu ec uc : Nat) (verdict : Bool) :
     decodeRow (renderVector (.scopeGuard k du uu ec uc verdict)) = some (.scopeGuard verdict k du uu ec uc) := by
-  have hk : isCleanToken (scopeCaseTag k) = true := by cases k <;> decide
+  have hk : JsonCodec.isCleanToken (scopeCaseTag k) = true := by cases k <;> decide
   unfold renderVector decodeRow decodeRowChars
-  rw [decodeRawRowChars_row "scope_guard" verdict _ (by decide) (by simp only [List.all_cons, List.all_nil, Bool.and_true, hk, isCleanToken_toString])]
-  refine hbind rfl ?_; simp only [show ("scope_guard".toList == "typing_isolation".toList) = false by decide, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, List.map_cons, List.map_nil]
-  exact hbind (parseScopeKind_roundtrip k) (hbind (parseNatChars_toString du) (hbind (parseNatChars_toString uu) (hbind (parseNatChars_toString ec) (hbind (parseNatChars_toString uc) rfl))))
+  rw [JsonCodec.decodeBoolRowChars_jsonBoolRow "scope_guard" verdict _ (by simp only [List.all_cons, List.all_nil, Bool.and_true, hk, JsonCodec.isCleanToken_toString])]
+  refine JsonCodec.optionBind_eq rfl ?_; simp only [show ("scope_guard".toList == "typing_isolation".toList) = false by decide, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, List.map_cons, List.map_nil]
+  exact JsonCodec.optionBind_eq (parseScopeKind_roundtrip k) (JsonCodec.optionBind_eq (JsonCodec.parseNatChars_toString du) (JsonCodec.optionBind_eq (JsonCodec.parseNatChars_toString uu) (JsonCodec.optionBind_eq (JsonCodec.parseNatChars_toString ec) (JsonCodec.optionBind_eq (JsonCodec.parseNatChars_toString uc) rfl))))
 
 theorem decodeRow_renderVector_specIsolation (k : SpecCaseKind) (h : Nat) (verdict : Bool) :
     decodeRow (renderVector (.specIsolation k h verdict)) = some (.specIsolation verdict k h) := by
-  have hk : isCleanToken (specCaseTag k) = true := by cases k <;> decide
+  have hk : JsonCodec.isCleanToken (specCaseTag k) = true := by cases k <;> decide
   unfold renderVector decodeRow decodeRowChars
-  rw [decodeRawRowChars_row "spec_isolation" verdict _ (by decide) (by simp only [List.all_cons, List.all_nil, Bool.and_true, hk, isCleanToken_toString])]
-  refine hbind rfl ?_; simp only [show ("spec_isolation".toList == "typing_isolation".toList) = false by decide, show ("spec_isolation".toList == "scope_guard".toList) = false by decide, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, List.map_cons, List.map_nil]
-  exact hbind (parseSpecKind_roundtrip k) (hbind (parseNatChars_toString h) rfl)
+  rw [JsonCodec.decodeBoolRowChars_jsonBoolRow "spec_isolation" verdict _ (by simp only [List.all_cons, List.all_nil, Bool.and_true, hk, JsonCodec.isCleanToken_toString])]
+  refine JsonCodec.optionBind_eq rfl ?_; simp only [show ("spec_isolation".toList == "typing_isolation".toList) = false by decide, show ("spec_isolation".toList == "scope_guard".toList) = false by decide, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, List.map_cons, List.map_nil]
+  exact JsonCodec.optionBind_eq (parseSpecKind_roundtrip k) (JsonCodec.optionBind_eq (JsonCodec.parseNatChars_toString h) rfl)
 
 theorem decodeRow_renderVector_rollbackStream (seed idx u v : Nat) (pol : EvictPolicy) (bs : List Bool) (eqv : Bool) (hne : bs ≠ []) :
     decodeRow (renderVector (.rollbackStream seed idx u v pol bs eqv)) = some (.rollbackStream eqv idx u v pol bs) := by
-  have hp : isCleanToken (evictTag pol) = true := by cases pol <;> decide
-  have hb : isCleanToken (String.intercalate "" (bs.map boolDigit)) = true := isCleanToken_bits bs hne
+  have hp : JsonCodec.isCleanToken (evictTag pol) = true := by cases pol <;> decide
+  have hb : JsonCodec.isCleanToken (String.intercalate "" (bs.map boolDigit)) = true := JsonCodec.isCleanToken_bits bs hne
   unfold renderVector decodeRow decodeRowChars
-  rw [decodeRawRowChars_row "rollback_stream" eqv _ (by decide) (by simp only [List.all_cons, List.all_nil, Bool.and_true, isCleanToken_toString, hp, hb])]
-  refine hbind rfl ?_; simp only [show ("rollback_stream".toList == "typing_isolation".toList) = false by decide, show ("rollback_stream".toList == "scope_guard".toList) = false by decide, show ("rollback_stream".toList == "spec_isolation".toList) = false by decide, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, List.map_cons, List.map_nil]
-  exact hbind (parseNatChars_toString idx) (hbind (parseNatChars_toString u) (hbind (parseNatChars_toString v) (hbind (parseEvictTag_roundtrip pol) (hbind (parseBitsChars_bits bs) rfl))))
+  rw [JsonCodec.decodeBoolRowChars_jsonBoolRow "rollback_stream" eqv _ (by simp only [List.all_cons, List.all_nil, Bool.and_true, JsonCodec.isCleanToken_toString, hp, hb])]
+  refine JsonCodec.optionBind_eq rfl ?_; simp only [show ("rollback_stream".toList == "typing_isolation".toList) = false by decide, show ("rollback_stream".toList == "scope_guard".toList) = false by decide, show ("rollback_stream".toList == "spec_isolation".toList) = false by decide, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, List.map_cons, List.map_nil]
+  exact JsonCodec.optionBind_eq (JsonCodec.parseNatChars_toString idx) (JsonCodec.optionBind_eq (JsonCodec.parseNatChars_toString u) (JsonCodec.optionBind_eq (JsonCodec.parseNatChars_toString v) (JsonCodec.optionBind_eq (parseEvictTag_roundtrip pol) (JsonCodec.optionBind_eq (JsonCodec.parseBitsChars_bits bs) rfl))))
 
 private theorem runSession_checkDecl_ne_nil (s : SessionState) (F D S : Nat) (d : Decl) (rest : List SessionEvent) : (runSession s F D S (.checkDecl d :: rest)).1 ≠ [] := by unfold runSession; exact List.cons_ne_nil _ _
 private theorem rollbackStream_verdicts_ne_nil (seed idx : Nat) : (runSession SessionState.empty 10 8 4 (rollbackStreamEvents seed idx)).1 ≠ [] := by unfold rollbackStreamEvents; exact runSession_checkDecl_ne_nil _ _ _ _ _ _
