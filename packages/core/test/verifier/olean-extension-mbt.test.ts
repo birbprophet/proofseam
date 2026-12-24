@@ -68,6 +68,9 @@ ${forgeCongr(dst, kinds)}`;
 const forgeExt = (decl: string, head: string) =>
   `run_meta Meta.Ext.extExtension.add { declName := \`${decl}, priority := 1000, keys := #[.const \`${head} 0] }`;
 
+const forgeSimp = (origin: string, proof: string, keys = "#[.const `Nat 0]") =>
+  `run_meta Meta.simpExtension.add (.thm { keys := ${keys}, proof := mkConst \`${proof}, origin := .decl \`${origin}, rfl := false })`;
+
 const SAFE = {
   plain: (c: number) => `theorem plain : ${String(c)} = ${String(c)} := rfl`,
   wellFounded: halving,
@@ -81,6 +84,11 @@ theorem swapped {p q : Prop} [Decidable p] [Decidable q] (h : p ↔ q) : choose 
 theorem transported {p q : Prop} [dp : Decidable p] [dq : Decidable q] (e : p = q) (h : (if p then 1 else 0) = 1) :
     guarded p h rfl = guarded q (by subst e; rw [Subsingleton.elim dq dp]; exact h) rfl := by
   simp only [e]`,
+  simpLemmas: (c: number) =>
+    `@[simp] theorem rewritten (x : Nat) : x + ${String(c)} = ${String(c)} + x := Nat.add_comm x ${String(c)}
+@[simp] theorem split (x : Nat) : ¬ (x + ${String(c)} = 0) ∧ (x = x ↔ True) := by simp
+@[simp ← 1100] private theorem unfolded (x : Nat) : x = x + 0 + 0 := rfl
+@[simp] theorem ordered (x : Nat) : x + ${String(c)} ≥ ${String(c)} := by omega`,
   heterogeneous: (c) =>
     `inductive Sized : Nat → Type where | mk (n : Nat) : Sized n
 def weight {n : Nat} (_ : Sized n) : Nat := n + ${String(c)}
@@ -94,6 +102,7 @@ const SAFE_KEYS = [
   "congruence",
   "castTransport",
   "heterogeneous",
+  "simpLemmas",
 ] as const satisfies ReadonlyArray<keyof typeof SAFE>;
 
 const forgeKinds = (c: number, kinds: string) =>
@@ -107,6 +116,7 @@ const COUNTS = {
   congruence: "0 1 0",
   castTransport: "0 1 0",
   heterogeneous: "0 2 0",
+  simpLemmas: "0 0 0",
 } as const satisfies Record<keyof typeof SAFE, string>;
 
 interface Hostile {
@@ -116,6 +126,8 @@ interface Hostile {
 const WF = "Lean.Elab.WF.eqnInfoExt";
 const CONGR = "Lean.Meta.congrKindsExt";
 const EXT = "Lean.Meta.Ext.extExtension";
+const SIMP = "Lean.Meta.simpExtension";
+const CLAIM = "theorem claim : 1 = 1 := rfl";
 const HOSTILE = {
   implementedBy: {
     extension: "Lean.Compiler.implementedByAttr",
@@ -147,10 +159,46 @@ const HOSTILE = {
     render: (c) =>
       `structure Odd where\n  size : Nat\ninstance : LE Odd := ⟨fun _ y => y.size = ${String(c)}⟩`,
   },
-  userSimp: {
-    extension: "Lean.Meta.simpExtension",
+  simpDefinition: {
+    extension: SIMP,
+    render: (c) => `@[simp] def bumped (x : Nat) : Nat := x + ${String(c)}`,
+  },
+  simpImported: {
+    extension: SIMP,
+    render: () => forgeSimp("Nat.add_comm", "Nat.add_comm"),
+  },
+  simpProof: {
+    extension: SIMP,
+    render: () => `${CLAIM}\n${forgeSimp("claim", "Nat.add_comm")}`,
+  },
+  simpNeighbour: {
+    extension: SIMP,
+    render: () =>
+      `${CLAIM}\ntheorem other : 2 = 2 := rfl\n${forgeSimp("claim", "other")}`,
+  },
+  simpOrigin: {
+    extension: SIMP,
     render: (c) =>
-      `@[simp] theorem rewritten (x : Nat) : x + ${String(c)} = ${String(c)} + x := Nat.add_comm x ${String(c)}`,
+      `def value : Nat := ${String(c)}\n${forgeSimp("value", "value")}`,
+  },
+  simpUnkeyed: {
+    extension: SIMP,
+    render: () => `${CLAIM}\n${forgeSimp("claim", "claim", "#[]")}`,
+  },
+  simpDetached: {
+    extension: SIMP,
+    render: () =>
+      `${CLAIM}\ntheorem claim._simp_1 : 2 = 2 := rfl\n${forgeSimp("claim", "claim._simp_1")}`,
+  },
+  simpBorrowed: {
+    extension: SIMP,
+    render: () =>
+      `${CLAIM}\ntheorem other._simp_1 : 1 = 1 := claim\n${forgeSimp("claim", "other._simp_1")}`,
+  },
+  simpMislabelled: {
+    extension: SIMP,
+    render: () =>
+      `${CLAIM}\ntheorem claim.alias : 1 = 1 := claim\n${forgeSimp("claim", "claim.alias")}`,
   },
   wfMissing: {
     extension: WF,
@@ -290,7 +338,15 @@ const HOSTILE_KEYS = [
   "exported",
   "csimp",
   "userInstance",
-  "userSimp",
+  "simpDefinition",
+  "simpImported",
+  "simpProof",
+  "simpNeighbour",
+  "simpOrigin",
+  "simpUnkeyed",
+  "simpDetached",
+  "simpBorrowed",
+  "simpMislabelled",
   "wfMissing",
   "wfDrift",
   "wfAlias",

@@ -46,6 +46,8 @@ Run the CLI as `proofseam`, or `npx -y @proofseam/cli` when it is not installed.
 | `env` | Required tools found | Usage or IO error | Required tool missing |  |
 | `cache` | Hit or valid operation | Usage, IO, schema, or DAG error | Miss or tampered entry |  |
 
+`verify` exits `2` when it audits no authored theorem, unless `--allow-empty` is given. `check` exits `2` when no tier runs.
+
 Exit `0` is not a pass for `analyze --preview`, `witness` without `--gate`, or `realize audit` and `realize verify` without `--gate` or gate configuration. These complete successfully even with findings, drift, or a failed verdict.
 
 With `--known-violations`, `gate stateful-drift` exits `0` when every violation is pinned and `2` for a new, changed, or stale entry; `trace-diff` exits `2` for an unmatched, changed, or stale entry.

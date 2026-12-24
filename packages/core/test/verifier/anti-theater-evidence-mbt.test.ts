@@ -35,6 +35,7 @@ const def = (name: string, calls: ReadonlyArray<string>): Def => ({
   isProp: false,
   isType: false,
   isDerived: false,
+  isChoiceSpec: false,
   calls,
 });
 
@@ -315,6 +316,7 @@ const build = (relays: number, killed: number, witnessed: boolean) => {
           name: "pin",
           moduleName: "M",
           universality: "universal",
+          isDerived: false,
           typeRefs: ["target"],
           valueRefs: [],
         },

@@ -23,7 +23,7 @@ import * as Stream from "effect/Stream";
 import * as T from "effect/String";
 
 export type CliServices = ChildProcessSpawner | FileSystem | Path;
-export const CLI_VERSION = "1.0.4";
+export const CLI_VERSION = "1.1.0";
 export const STRICT = { onExcessProperty: "error" } as const;
 export const UNPINNED = "unpinned";
 
@@ -45,7 +45,7 @@ Runs formal, witness, realize, and verifier tiers that are enabled for DIR.
 --check-emitters covers every library root and each local module it imports.
 Assay flags fail closed when DIR has no lean/lakefile.toml or when --assay-samples has no active Assay flag.
 --tui opens the interactive terminal UI only when stdout is a TTY and --json is absent.
-Exit 0 when every enabled tier passes, 1 on usage or config error, 2 on a failed tier.`;
+Exit 0 when every enabled tier passes, 1 on usage or config error, 2 on a failed tier or when no tier ran.`;
 export const WATCH_USAGE = `proofseam watch [--cwd DIR] [--config PATH] [--cache-dir DIR] [--json]
 Watches DIR and opens the interactive terminal UI when stdout is a TTY and --json is absent.
 In non-TTY or --json mode, runs a single check snapshot and exits fail-closed (0 pass, 1 error, 2 fail).`;
@@ -53,7 +53,8 @@ export const VERIFY_USAGE = `proofseam verify MODULE [--project DIR] [--source P
   [--sandbox strict|auto|off] [--spec-hash HASH] [--base-receipt PATH]
   [--base-statements PATH] [--closure-digest HASH] [--patch-digest HASH]
   [--show] [--theorem NAME]...
-  [--assay DEF]... [--check-emitters] [--assay-samples N] [--json]
+  [--assay DEF]... [--check-emitters] [--assay-samples N] [--allow-empty]
+  [--json]
 MODULE is a dotted Lean module name inside --project (default lean).
 --source defaults to PROJECT/MODULE.lean; --spec-hash pins the closure hash.
 --base-receipt diffs the verified head receipt against a base VerificationReceipt fail-closed.
@@ -63,7 +64,8 @@ zero-cache kernel-elaborated transitive closure for every public theorem (or --t
 --check-emitters discovers emitters in MODULE via Lean metadata; use proofseam check to cover imported modules.
 --assay-samples N requires --assay or --check-emitters.
 --base-receipt cannot be combined with --assay or --check-emitters; run them separately.
-Exit 0 on a kernel-checked accepted result, 1 on usage error, 2 on rejection or Assay refusal.`;
+A run that audits 0 theorems is refused unless --allow-empty is given; --show always refuses it.
+Exit 0 on a kernel-checked accepted result, 1 on usage error, 2 on rejection, an empty run, or Assay refusal.`;
 export const GATE_USAGE = `proofseam gate anti-theater|transcript|quorum|boundary [INPUT] [--input PATH] [--json]
 proofseam gate immutability [INPUT] [--base-receipt PATH --head-receipt PATH] [--base-statements PATH] [--head-statements PATH] [--closure-digest HASH] [--patch-digest HASH] [--json]
 proofseam gate contract-lock [INPUT] [--manifest PATH] [--base-manifest PATH] [--observed PATH] [--cwd DIR] [--json]
@@ -306,7 +308,7 @@ const VAL_FLAGS = ws(
 const VERIFY_VAL_FLAGS = ws("--lean-path --lean-dep --olean-dir --max-tcb-loc");
 for (const flag of VERIFY_VAL_FLAGS) VAL_FLAGS.add(flag);
 const BOOL_FLAGS = ws(
-  "--json --preview --fix --dry-run --show --tui --reuse-oleans --check-emitters"
+  "--json --preview --fix --dry-run --show --tui --reuse-oleans --check-emitters --allow-empty"
 );
 export const validateCliTokens = (av: ReadonlyArray<string>) => {
   const out: Array<string> = [];

@@ -185,6 +185,8 @@ export type {
 export {
   auditOlean,
   auditProofZoneDeclarations,
+  authoredTheoremCount,
+  choiceTargetError,
   inspectStatements,
 } from "./lean-audit.ts";
 export {
