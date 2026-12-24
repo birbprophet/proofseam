@@ -1355,6 +1355,25 @@ const UNLOADABLE_SOURCES = [
   "const a = 1 const b = 2;",
   "export const value;",
 ] as const;
+const ERASED_IMPORTS: ReadonlyArray<string> = [
+  'import type { T } from "./le\\u0061f.ts";',
+  "import type { T } from './le\\x61f.ts';",
+  'import type { T } from "./le\\\naf.ts";',
+  'import type T from /* " */ "./leaf.ts";',
+  'import type // don\'t\n * as T from "./leaf.ts";',
+  'import type { /* don\'t; */ from, type as as } from "./leaf.ts";',
+  'import type { \\u0061 as b, "b-c" as c, 名前 } from "./leaf.ts"',
+  'import { type T } from "./le\\u0061f.ts";',
+  'export type { T } from "./le\\u0061f.ts";',
+  'export type { "a;b" as T } from "./leaf.ts";',
+  'export type /* = */ * from "./le\\u0061f.ts";',
+  'export type * as T from "./leaf.ts";',
+  'type T = import(/* " */ "./le\\u0061f.ts").T;',
+  'let a: typeof import("./leaf.ts", { with: { "resolution-mode": "require" } });',
+  'declare module "x" { import { T } from "./leaf.ts"; }',
+  'type A = 1; export type { A }\nimport type { T } from "./leaf.ts";',
+  'const later = import(/* a */ "./le\\u0061f.ts" /* b */);',
+];
 const BAD_SOURCES = [
   ...MALFORMED_SOURCES,
   'import { a } from "./missing.ts";',
@@ -1369,7 +1388,17 @@ const BAD_SOURCES = [
   'import a from "/packages/core/test/witness/leaf.ts";',
   'import a from "../../../../../leaf.ts";',
   'import a = require("./leaf.ts");',
-  'const later = import("./le\\u0061f.ts");',
+  'const flag = 1; const a = await import(/* first */ flag ? "./hop1.ts" : /* second */ "./leaf.ts");',
+  'const flag = 1; const a = await import(// "./leaf.ts")\n flag ? "./hop1.ts" : "./leaf.ts");',
+  'const flag = 1; const a = await import(/* "./leaf.ts") */ flag);',
+  'type T = import(/* "./leaf.ts") */ typeof name).T;',
+  'import type { T } from "./miss\\u0069ng.ts";',
+  'export type { T } from "./miss\\u0069ng.ts";',
+  'export type * from "./miss\\u0069ng.ts";',
+  'import { type T } from "./miss\\u0069ng.ts";',
+  'type T = import("./miss\\u0069ng.ts").T;',
+  'declare module "x" { import a = require("./leaf.ts"); }',
+  'declare module "x" { import { T } from "./miss\\u0069ng.ts"; }',
   "const later = import(name);",
   "const later = require(name);",
   "const of = 1; const n = of / [await import(name)].length / 2;",
@@ -1754,7 +1783,14 @@ it.effect(
           source: form("./leaf.ts"),
           files: [`${WITNESS}/leaf.ts`],
         })),
-        ...Arr.map(DECOYS, (source) => ({ source, files: [] })),
+        ...Arr.map(ERASED_IMPORTS, (source) => ({
+          source,
+          files: [`${WITNESS}/leaf.ts`],
+        })),
+        ...Arr.map(
+          [...DECOYS, "type A = 1; export type { A };", "export type B = {};"],
+          (source) => ({ source, files: [] })
+        ),
       ];
       const goodClosers = closeAll(
         Arr.map(goodCases, ({ source }) => caseOf(source))

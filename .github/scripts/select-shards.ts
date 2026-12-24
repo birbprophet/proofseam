@@ -53,7 +53,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/cli/test/verify-assay-check-integration-mbt.test.ts", 25],
   ["packages/cli/test/verify-assay-integration-mbt.test.ts", 28],
   ["packages/core/test/realize/sdf-equiv.test.ts", 1.3],
-  ["packages/core/test/realize/select-shards-mbt.test.ts", 3.3],
+  ["packages/core/test/realize/select-shards-mbt.test.ts", 2.5],
   ["packages/core/test/verifier/anti-theater-mint-mbt.test.ts", 18],
   ["packages/core/test/verifier/assay-discovery-mbt.test.ts", 12],
   ["packages/core/test/verifier/assay-emitter-integration-mbt.test.ts", 32],
@@ -371,31 +371,71 @@ const CODE_FILE = /\.[cm]?[jt]sx?$/u;
 const TYPESCRIPT_FILE = /\.(?:[cm]?ts|tsx)$/u;
 const PRODUCTION_SOURCE = /^packages\/[^/]+\/src\//u;
 const PARSE_MODULES = "--parse-modules";
-const GAP = String.raw`(?:\s|//[^\r\n\u2028\u2029]*|/\*[\s\S]*?\*/)*`;
-const LITERAL = String.raw`(?:"([^"\\\r\n]+)"|'([^'\\\r\n]+)'|${"`"}([^${"`"}\\$]+)${"`"})`;
-const CALL = new RegExp(`${GAP}\\(`, "uy");
-const LITERAL_CALL = new RegExp(`${GAP}\\(${GAP}${LITERAL}${GAP}[),]`, "uy");
-const TYPE_DECLARATION = new RegExp(
-  `${GAP}type(?:\\s|//[^\\r\\n]*|/\\*[\\s\\S]*?\\*/|[^"'\`;=/])*?from${GAP}${LITERAL}`,
-  "uy"
-);
+const GAPS: ReadonlyArray<RegExp> = [
+  /\s+/uy,
+  /\/\/[^\r\n\u2028\u2029]*/uy,
+  /\/\*[\s\S]*?\*\//uy,
+];
+const QUOTED = /"(?:[^"\\\r\n]|\\[\s\S])*"|'(?:[^'\\\r\n]|\\[\s\S])*'/uy;
+const PLAIN_TEMPLATE = /`[^`\\$]*`/uy;
+const NAME = /(?:[\p{ID_Continue}$\u200c\u200d]|\\u)+/uy;
 
 interface ModuleImports {
   readonly error: string;
   readonly specifiers: ReadonlyArray<string>;
 }
 
-const matchAt = (
-  pattern: RegExp,
-  source: string,
-  at: number
-): RegExpExecArray | null => {
+const textAt = (pattern: RegExp, source: string, at: number): string => {
   pattern.lastIndex = at;
-  return pattern.exec(source);
+  return pattern.exec(source)?.[0] ?? "";
 };
 
-const literalOf = (match: RegExpExecArray): string =>
-  match[1] ?? match[2] ?? match[3] ?? "";
+const skipGaps = (source: string, start: number): number => {
+  let at = start;
+  for (;;) {
+    const from = at;
+    for (const gap of GAPS) at += textAt(gap, source, at).length;
+    if (at === from) return at;
+  }
+};
+
+const decodeQuoted = (quoted: string): string => {
+  const [request] = new vm.SourceTextModule(`import ${quoted}`).moduleRequests;
+  if (request === undefined) throw new Error("unreadable module specifier");
+  return request.specifier;
+};
+
+const callSpecifier = (source: string, open: number): string => {
+  const at = skipGaps(source, open + 1);
+  const quoted = textAt(QUOTED, source, at);
+  const literal = quoted || textAt(PLAIN_TEMPLATE, source, at);
+  const next = source[skipGaps(source, at + literal.length)] ?? "";
+  if (literal === "" || !/[),]/u.test(next))
+    throw new Error(`unsupported import call at ${open}`);
+  return quoted === "" ? literal.slice(1, -1) : decodeQuoted(quoted);
+};
+
+const erasedSpecifier = (source: string, start: number): string | undefined => {
+  let at = skipGaps(source, start);
+  if (source[at] === "(") return callSpecifier(source, at);
+  let previous = "from";
+  for (;;) {
+    const quoted = textAt(QUOTED, source, at);
+    if (quoted !== "" && previous === "from") return decodeQuoted(quoted);
+    const token =
+      quoted || textAt(NAME, source, at) || textAt(/[{},*]/uy, source, at);
+    if (previous === "}" && token !== "from" && token !== ",") return undefined;
+    if (token === "") throw new Error(`unsupported type import at ${start}`);
+    previous = token;
+    at = skipGaps(source, at + token.length);
+  }
+};
+
+const isErasedExportList = (source: string, start: number): boolean => {
+  const at = skipGaps(source, start);
+  const type = textAt(NAME, source, at) === "type" ? "type".length : 0;
+  return /[{*]/u.test(source[skipGaps(source, at + type)] ?? "");
+};
 
 const parsesAsModule = (source: string): boolean => {
   try {
@@ -418,18 +458,16 @@ const findSpecifiers = (file: string, source: string): ReadonlySet<string> => {
   )) {
     const end = index + word.length;
     if (!code.startsWith(word, index)) {
-      const erased =
-        matchAt(LITERAL_CALL, source, end) ??
-        matchAt(TYPE_DECLARATION, source, end);
-      if (erased !== null) found.add(literalOf(erased));
+      if (word === "require") continue;
+      if (word === "export" && !isErasedExportList(source, end)) continue;
+      const erased = erasedSpecifier(source, end);
+      if (erased !== undefined) found.add(erased);
       continue;
     }
-    if (word === "export" || matchAt(CALL, code, end) === null) continue;
+    const open = skipGaps(code, end);
+    if (word === "export" || code[open] !== "(") continue;
     const masked = `${code.slice(0, index)}1 1${code.slice(end)}`;
-    if (parsesAsModule(masked)) continue;
-    const call = matchAt(LITERAL_CALL, code, end);
-    if (call === null) throw new Error(`unsupported ${word} at ${index}`);
-    found.add(literalOf(call));
+    if (!parsesAsModule(masked)) found.add(callSpecifier(code, open));
   }
   return found;
 };

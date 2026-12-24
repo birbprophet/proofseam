@@ -1122,11 +1122,6 @@
         },
         {
           "file": ".github/scripts/select-shards.ts",
-          "find": "if (parsesAsModule(masked)) continue;",
-          "replace": "if (parsesAsModule(masked) || /\\/\\s*\\[/u.test(code.slice(0, index)))\n      continue;"
-        },
-        {
-          "file": ".github/scripts/select-shards.ts",
           "find": "const masked = `${code.slice(0, index)}1 1${code.slice(end)}`;",
           "replace": "const masked = code;"
         },
@@ -1142,18 +1137,43 @@
         },
         {
           "file": ".github/scripts/select-shards.ts",
-          "find": "if (erased !== null) found.add(literalOf(erased));",
-          "replace": ""
-        },
-        {
-          "file": ".github/scripts/select-shards.ts",
-          "find": "if (call === null) throw new Error(`unsupported ${word} at ${index}`);",
-          "replace": "if (call === null) continue;"
-        },
-        {
-          "file": ".github/scripts/select-shards.ts",
           "find": "const code = TYPESCRIPT_FILE.test(file)\n    ? stripTypeScriptTypes(source)\n    : source;",
           "replace": "const code = stripTypeScriptTypes(source);"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (!parsesAsModule(masked)) found.add(callSpecifier(code, open));",
+          "replace": "if (!parsesAsModule(masked) && !/\\/\\s*\\[/u.test(code.slice(0, index)))\n      found.add(callSpecifier(code, open));"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "literal === \"\" || !/[),]/u.test(next)",
+          "replace": "literal === \"\""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "  /\\/\\*[\\s\\S]*?\\*\\//uy,",
+          "replace": "  /\\/\\*[\\s\\S]*\\*\\//uy,"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "  return request.specifier;\n",
+          "replace": "  return quoted.slice(1, -1);\n"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (erased !== undefined) found.add(erased);",
+          "replace": "if (erased !== undefined) continue;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (token === \"\") throw new Error(`unsupported type import at ${start}`);",
+          "replace": "if (token === \"\") return undefined;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "/[{*]/u.test(source[skipGaps(source, at + type)] ?? \"\")",
+          "replace": "/[{]/u.test(source[skipGaps(source, at + type)] ?? \"\")"
         }
       ]
     },
