@@ -9675,21 +9675,7 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "v.tag === \"opaque\" ? v.roams : v.tag !== \"api\";",
           "replace": "true;"
-        }
-      ]
-    },
-    "packages/core/test/witness/obligation-tautology-2.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/witness/obligation-tautology.ts",
-        "packages/core/src/witness/obligation-syntax.ts",
-        "packages/core/src/witness/obligation-values.ts",
-        "packages/core/src/witness/dx.ts",
-        "packages/core/src/witness/js-parse.ts",
-        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
-        "packages/core/test/witness/obligation-tautology-3.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/src/witness/obligation-syntax.ts",
           "find": "holders.has(key) || holders.has(null)",
@@ -9709,7 +9695,21 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (op === \"+\" || op === \"-\" || op === \"~\") convert(st, operand);",
           "replace": ""
-        },
+        }
+      ]
+    },
+    "packages/core/test/witness/obligation-tautology-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-3.mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "convert(st, cur, operand);",
@@ -10019,21 +10019,7 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (target.tag === \"choice\" && A.some(target.options, mayObligate))",
           "replace": "if (false)"
-        }
-      ]
-    },
-    "packages/core/test/witness/obligation-tautology-3.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/witness/obligation-tautology.ts",
-        "packages/core/src/witness/obligation-syntax.ts",
-        "packages/core/src/witness/obligation-values.ts",
-        "packages/core/src/witness/dx.ts",
-        "packages/core/src/witness/js-parse.ts",
-        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
-        "packages/core/test/witness/obligation-tautology-2.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "unknownCall(st, [target, ...(base === undefined ? [] : [base]), ...vals]);",
@@ -10073,7 +10059,21 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (v.tag !== \"obj\" || !v.isArray) return undefined;",
           "replace": ""
-        },
+        }
+      ]
+    },
+    "packages/core/test/witness/obligation-tautology-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-2.mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "dropFields(cell, (k) => isIndex(k) && Number(k) >= (size ?? 0));",
@@ -10353,6 +10353,71 @@
           "file": "packages/core/src/witness/obligation-values.ts",
           "find": "return success();\n      default",
           "replace": "return fresh();\n      default"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return a <= b ? a >= b : false;",
+          "replace": "return false;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return a <= b ? a >= b : false;",
+          "replace": "return a <= b;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (nullish(known) === true && isIdentity(other)) return lit(false);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (matches(true, known.value)) return other;",
+          "replace": "if (matches(true, known.value)) return lit(true);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return matches(false, known.value) ? not(other) : lit(false);",
+          "replace": "return not(other);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "strict ? x === y : looseEqual(x, y)",
+          "replace": "x === y"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (isMutable(a) || isMutable(b)) return success();\n    return term(strict",
+          "replace": "return term(strict"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (isMutable(a) || isMutable(b)) return success();\n    return a === b ? lit",
+          "replace": "return a === b ? lit"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "[\"assert.equal\", \"equal\"]",
+          "replace": "[\"assert.equal\", \"same\"]"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "(kind === \"equal\" && values.isBoolean(a))",
+          "replace": "kind === \"equal\""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "(kind === \"equal\" && values.isBoolean(a))",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (assertion === \"equal\" || assertion === \"unlike\")",
+          "replace": "if (assertion === \"equal\")"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (assertion === \"equal\" || assertion === \"unlike\")",
+          "replace": "if (assertion === \"unlike\")"
         }
       ]
     },
@@ -10496,6 +10561,21 @@
           "file": "packages/core/src/contract/coverage-drop.ts",
           "find": "for (const d of disclosures)",
           "replace": "for (const d of [] as typeof disclosures)"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (!isLive(file)) out.delete(file);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "    ...headFiles.keys(),\n    ...entriesOf(input.headManifest),\n  ]))\n    if (files.get",
+          "replace": "    ...entriesOf(input.headManifest),\n  ]))\n    if (files.get"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "    ...headFiles.keys(),\n    ...entriesOf(input.headManifest),\n  ]))\n    if (files.get",
+          "replace": "    ...headFiles.keys(),\n  ]))\n    if (files.get"
         }
       ]
     }

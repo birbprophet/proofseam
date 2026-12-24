@@ -62,6 +62,15 @@ Verify.model({ spec: {
 
 type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
+  [VACUOUS, () => prop("const o = { v: target }; §assert(o != null);")],
+  [VACUOUS, () => prop("§assert.equal(1 || target, true);")],
+  [
+    VACUOUS,
+    () =>
+      prop(
+        "const p = f(1) < 1; assert.equal(p && §(target === target), true);"
+      ),
+  ],
   [VACUOUS, () => prop("assert.isTrue(§(target || true) && f(1) === other);")],
   [VACUOUS, () => prop("assert.isTrue(f(1) && §(other === other));")],
   [VACUOUS, () => prop("assert.isTrue(!§(target && false));")],
@@ -1164,6 +1173,16 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
 ];
 
 const NEGATIVE: ReadonlyArray<Case> = [
+  () =>
+    prop(`const m = { r: target };
+const o = { valueOf() { m.r = other; return 1; } };
+assert.notEqual(o, 2);\nassert(m.r === target);`),
+  () =>
+    prop(`let n = 0; const o = { valueOf() { n += 1; return n; } };
+assert((o == 2) === (o == 2));`),
+  () =>
+    prop(`let n = 0; const o = { valueOf() { n += 1; return n; } };
+assert((o < 2) === (o < 2)); assert(o <= o);`),
   () => prop("assert.strictEqual(target || true, true);"),
   () => prop("assert.isTrue(target || true);"),
   () => prop("assert.isFalse(target && false);"),
@@ -1834,6 +1853,82 @@ const resized = (make: () => Holder, size: Length): Option.Option<Holder> =>
     holder.length = size;
     return holder;
   })();
+const PRIMITIVES = [
+  true,
+  false,
+  0,
+  -0,
+  1,
+  "",
+  "0",
+  "1",
+  " 1 ",
+  "01",
+  "a",
+  1n,
+  9_007_199_254_740_993n,
+  "9007199254740993",
+  9_007_199_254_740_992,
+  null,
+  undefined,
+] as const;
+type Primitive = (typeof PRIMITIVES)[number];
+const showPrimitive = (v: Primitive): string => {
+  if (typeof v === "string") return JSON.stringify(v);
+  if (typeof v === "bigint") return `${v}n`;
+  return Object.is(v, -0) ? "-0" : String(v);
+};
+const passes = (check: () => void): boolean =>
+  Option.isSome(Option.liftThrowable(check)());
+const LOOSE_CHECKS = {
+  "assert.equal(a, b);": (a: unknown, b: unknown) =>
+    passes(() => assert.equal(a, b)),
+  "assert.notEqual(a, b);": (a: unknown, b: unknown) =>
+    passes(() => assert.notEqual(a, b)),
+  "assert(a == b);": (a: unknown, b: unknown) =>
+    passes(() => assert.equal(a, b)),
+  "assert(a != b);": (a: unknown, b: unknown) =>
+    passes(() => assert.notEqual(a, b)),
+} as const;
+const STRICT_CHECKS = {
+  "assert.strictEqual(a, b);": (a: unknown, b: unknown) =>
+    passes(() => assert.strictEqual(a, b)),
+  "assert.notStrictEqual(a, b);": (a: unknown, b: unknown) =>
+    passes(() => assert.notStrictEqual(a, b)),
+} as const;
+interface Cell {
+  r: number;
+}
+const COERCIBLES = {
+  "{ valueOf() { m.r = other; return 1; } }": (m: Cell) => ({
+    valueOf() {
+      m.r = 9;
+      return 1;
+    },
+  }),
+  "{ toString() { m.r = other; return 'a'; } }": (m: Cell) => ({
+    toString() {
+      m.r = 9;
+      return "a";
+    },
+  }),
+  "{ [Symbol.toPrimitive]() { m.r = other; return 1; } }": (m: Cell) => ({
+    [Symbol.toPrimitive]() {
+      m.r = 9;
+      return 1;
+    },
+  }),
+  "[{ toString() { m.r = other; return 'a'; } }]": (m: Cell) => [
+    {
+      toString() {
+        m.r = 9;
+        return "a";
+      },
+    },
+  ],
+  "[1]": () => [1],
+  "{ v: 1 }": () => ({ v: 1 }),
+} as const;
 interface Surface {
   readonly source: (depth: number) => string;
   readonly codes: ReadonlyArray<Code>;
@@ -2755,6 +2850,81 @@ assert(${check});`)}`;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "claims a loose comparison of primitives exactly when the assertion library always accepts it",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: {
+            check: R.keys(LOOSE_CHECKS),
+            left: [...PRIMITIVES, "flag"] as const,
+            right: PRIMITIVES,
+          },
+          prop: ({ check, left, right }) =>
+            Effect.sync(() => {
+              const flag = left === "flag";
+              const inputs = flag ? [true, false] : [left];
+              const constant = Arr.every(inputs, (x) =>
+                LOOSE_CHECKS[check](x, right)
+              );
+              const source = `${IMPORTS}${prop(`const a = ${flag ? "f(1) < 1" : showPrimitive(left)};
+const b = ${showPrimitive(right)}; ${check}`)}`;
+              assert.strictEqual(scan(source).length > 0, constant, source);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "keeps an alias claim after an assertion only when running that assertion changes no state",
+    () =>
+      Effect.gen(function* () {
+        const checks = { ...LOOSE_CHECKS, ...STRICT_CHECKS };
+        const seen = { changed: 0, kept: 0 };
+        const verdict = yield* exhaustive({
+          axes: {
+            made: R.keys(COERCIBLES),
+            check: R.keys(checks),
+            right: [1, 2, "a", "b", true, null, "o"] as const,
+            swap: [false, true],
+          },
+          prop: ({ made, check, right, swap }) =>
+            Effect.sync(() => {
+              const m: Cell = { r: 1 };
+              const o = COERCIBLES[made](m);
+              const other = right === "o" ? o : right;
+              const reached = swap
+                ? checks[check](other, o)
+                : checks[check](o, other);
+              if (!reached) return;
+              const shown = right === "o" ? "o" : JSON.stringify(right);
+              const [a, b] = swap ? [shown, "o"] : ["o", shown];
+              const source = `${IMPORTS}${prop(`const m = { r: target }; const o = ${made};
+const a = ${a}; const b = ${b}; ${check}
+assert(m.r === target);`)}`;
+              const end = Str.split("\n")(source).length - 1;
+              const found = Arr.map(
+                Arr.filter(scan(source), ({ line }) => line === end),
+                ({ code }) => code
+              );
+              const changed = m.r !== 1;
+              if (changed) assert.deepStrictEqual(found, [], source);
+              const strict = Str.includes("trictEqual")(check);
+              const inert =
+                Str.includes("1]")(made) || Str.includes("v: 1")(made);
+              if (strict || inert)
+                assert.deepStrictEqual(found, [CIRCULAR], source);
+              seen[changed ? "changed" : "kept"] += 1;
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.isAtLeast(Math.min(seen.changed, seen.kept), 40);
       }),
     30_000
   );

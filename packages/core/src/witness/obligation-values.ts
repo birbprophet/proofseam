@@ -88,10 +88,10 @@ const primitiveKey = (v: Primitive): string => {
   return `${v === null ? "null" : typeof v}:${String(v)}`;
 };
 
-const looseEqual = (a: Primitive, b: Primitive): boolean | undefined => {
+const looseEqual = (a: Primitive, b: Primitive): boolean => {
   const nullish = (v: Primitive) => v === null || v === undefined;
   if (nullish(a) || nullish(b)) return nullish(a) && nullish(b);
-  return typeof a === typeof b ? a === b : undefined;
+  return a <= b ? a >= b : false;
 };
 const bigintOp = (op: string, a: bigint, b: bigint): Primitive => {
   switch (op) {
@@ -403,19 +403,25 @@ export const makeValues = (charge: (work: number) => void) => {
     return term("is", ordered(a, b));
   };
   const equal = (a: Val, b: Val, strict = true): Val => {
-    if (a.tag === "lit" && b.tag === "lit") {
-      const known = strict ? a.value === b.value : looseEqual(a.value, b.value);
-      if (known !== undefined) return lit(known);
-    }
+    const matches = (x: Primitive, y: Primitive) =>
+      strict ? x === y : looseEqual(x, y);
+    if (a.tag === "lit" && b.tag === "lit")
+      return lit(matches(a.value, b.value));
     if (a === b) return lit(true);
     if (isIdentity(a) && isIdentity(b)) return lit(false);
     if (strict && cannotEqual(a, b)) return lit(false);
-    for (const [flag, other] of [
+    for (const [known, other] of [
       [a, b],
       [b, a],
-    ] as const)
-      if (flag.tag === "lit" && typeof flag.value === "boolean" && strict)
-        if (isBoolean(other)) return flag.value ? other : not(other);
+    ] as const) {
+      if (known.tag !== "lit") continue;
+      if (nullish(known) === true && isIdentity(other)) return lit(false);
+      if (!isBoolean(other)) continue;
+      if (matches(true, known.value)) return other;
+      return matches(false, known.value) ? not(other) : lit(false);
+    }
+    if (!strict && nullish(a) !== true && nullish(b) !== true)
+      if (isMutable(a) || isMutable(b)) return success();
     return term(strict ? "eq" : "loose", ordered(a, b));
   };
   const order = (op: "<" | "<=", a: Val, b: Val): Val => {
@@ -423,6 +429,7 @@ export const makeValues = (charge: (work: number) => void) => {
       const out = foldOrder(op, a.value, b.value);
       if (out !== undefined) return lit(out);
     }
+    if (isMutable(a) || isMutable(b)) return success();
     return a === b ? lit(op === "<=") : term(op, [a, b]);
   };
   const binary = (op: string, a: Val, b: Val): Val => {

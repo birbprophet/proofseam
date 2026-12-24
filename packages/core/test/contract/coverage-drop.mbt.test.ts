@@ -160,6 +160,10 @@ const without = (w: World, file: string): World =>
       ? null
       : { ...s, covers, breaks };
   });
+const erased = (w: World, file: string): World => ({
+  ...without(w, file),
+  models: Rec.filter(w.models, (covered) => covered !== file),
+});
 const discloseAll = (
   w: World,
   file: string
@@ -300,15 +304,70 @@ const FAULTS = {
   deletedFileMayDrop: ({ w, file }) => ({
     input: inputOf({
       base: w,
-      head: without(w, file),
+      head: erased(w, file),
       deleted: [file],
       disclosures: discloseAll(w, file),
     }),
     codes: [],
   }),
   deletedFileUndisclosed: ({ w, file }) => ({
-    input: inputOf({ base: w, head: without(w, file), deleted: [file] }),
+    input: inputOf({ base: w, head: erased(w, file), deleted: [file] }),
     codes: ["mutation-break-deleted"],
+  }),
+  deletedSourceStillTargeted: ({ w, file }) => ({
+    input: inputOf({ base: w, head: w, deleted: [file] }),
+    codes: ["mutation-break-deleted", "unresolved-file"],
+  }),
+  deletedSourceStillTargetedDisclosed: ({ w, file }) => ({
+    input: inputOf({
+      base: w,
+      head: w,
+      deleted: [file],
+      disclosures: discloseAll(w, file),
+    }),
+    codes: ["unresolved-file"],
+  }),
+  deletedSourceStillCovered: ({ w, file }) => {
+    const head = erased(w, file);
+    const extra = {
+      path: "test/extra.test.ts",
+      covers: [...Arr.filter(LIVE, (f) => f !== file).slice(0, 1), file],
+      breaks: [edit(Arr.getUnsafe(LIVE, file === "src/a.ts" ? 1 : 0), 998)],
+      tests: [],
+    };
+    return {
+      input: inputOf({
+        base: w,
+        head: { ...head, suites: [...head.suites, extra] },
+        deleted: [file],
+        disclosures: discloseAll(w, file),
+      }),
+      codes: ["unresolved-file"],
+    };
+  },
+  deletedSourceStillBroken: ({ w, file }) => ({
+    input: inputOf({
+      base: w,
+      head: {
+        ...erased(w, file),
+        suites: mapSuites(w, (s) => {
+          const covers = Arr.filter(s.covers, (c) => c !== file);
+          return covers.length === 0 ? null : { ...s, covers };
+        }).suites,
+      },
+      deleted: [file],
+      disclosures: discloseAll(w, file),
+    }),
+    codes: ["unresolved-file"],
+  }),
+  deletedSourceStillModelled: ({ w, file }) => ({
+    input: inputOf({
+      base: { ...w, models: { "formal/a.spock": file } },
+      head: { ...without(w, file), models: { "formal/a.spock": file } },
+      deleted: [file],
+      disclosures: discloseAll(w, file),
+    }),
+    codes: ["unresolved-file"],
   }),
   touchedFileKeepsRecordsMayDrop: ({ w, file }) => ({
     input: inputOf({ base: w, head: w, touched: [file] }),
@@ -669,6 +728,7 @@ describe("@proofseam/core/contract coverage-drop gate", () => {
             const edited =
               Str.endsWith("MayDrop")(name) ||
               name === "deletedFileUndisclosed" ||
+              Str.startsWith("deletedSource")(name) ||
               Str.startsWith("touchedFileFlag")(name) ||
               name === "unchangedExportInTouchedFile" ||
               name === "touchedFileWithoutSymbols";
@@ -689,7 +749,7 @@ describe("@proofseam/core/contract coverage-drop gate", () => {
         const seen = { accepted: 0, zero: 0, partial: 0 };
         const verdict = yield* checkTape({
           seed: 0x0246_1002,
-          runs: 300,
+          runs: 600,
           gen: (t) => {
             const base = genWorld(t);
             const head = mapSuites(base, (s) => {
@@ -701,12 +761,19 @@ describe("@proofseam/core/contract coverage-drop gate", () => {
               base,
               head,
               touched: Arr.filter(LIVE, () => t.int(0, 4) === 0),
+              deleted: Arr.filter(
+                LIVE.slice(t.int(0, 8)),
+                () => t.int(0, 1) === 0
+              ),
             };
           },
-          prop: ({ base, head, touched }) =>
+          prop: ({ base, head, touched, deleted }) =>
             Effect.sync(() => {
-              const v = gate(inputOf({ base, head, touched }));
-              const kept = Arr.filter(LIVE, (f) => !touched.includes(f));
+              const v = gate(inputOf({ base, head, touched, deleted }));
+              const kept = Arr.filter(
+                LIVE,
+                (f) => !touched.includes(f) && !deleted.includes(f)
+              );
               const count = (w: World, file: string) =>
                 Arr.reduce(
                   w.suites,
@@ -719,7 +786,10 @@ describe("@proofseam/core/contract coverage-drop gate", () => {
               const lost = Arr.reduce(
                 LIVE,
                 0,
-                (n, f) => n + count(base, f) - count(head, f)
+                (n, f) =>
+                  n +
+                  count(base, f) -
+                  (deleted.includes(f) ? 0 : count(head, f))
               );
               const has = (code: C.CoverageDropViolationCode) =>
                 Arr.filter(v.violations, (x) => x.code === code);
@@ -732,7 +802,19 @@ describe("@proofseam/core/contract coverage-drop gate", () => {
                 Arr.map(has("suite-coverage-dropped"), (x) => x.target),
                 Arr.filter(kept, (f) => suites(head, f) === 0)
               );
+              const targeted = Arr.dedupe([
+                ...Arr.flatMap(head.suites, (s) => [
+                  ...s.covers,
+                  ...Arr.map(s.breaks, (b) => b.file),
+                ]),
+                ...Rec.values(head.models),
+              ]);
+              assert.deepStrictEqual(
+                Arr.map(has("unresolved-file"), (x) => x.target),
+                Arr.filter(deleted, (f) => targeted.includes(f))
+              );
               assert.isFalse(v.accepted && lost > 0);
+              assert.isFalse(v.accepted && deleted.length > 0);
               if (v.accepted) seen.accepted += 1;
               else if (has("mutation-coverage-dropped").length > 0)
                 seen.zero += 1;

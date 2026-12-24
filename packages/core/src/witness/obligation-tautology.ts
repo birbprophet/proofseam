@@ -137,6 +137,7 @@ type AssertKind =
   | "true"
   | "false"
   | "same"
+  | "equal"
   | "deep"
   | "differ"
   | "unlike"
@@ -149,7 +150,7 @@ const ASSERTIONS: ReadonlyMap<string, AssertKind> = new Map([
   ["assert.isFalse", "false"],
   ["assert.isNotOk", "falsy"],
   ["assert.notOk", "falsy"],
-  ["assert.equal", "same"],
+  ["assert.equal", "equal"],
   ["assert.strictEqual", "same"],
   ["assert.deepEqual", "deep"],
   ["assert.deepStrictEqual", "deep"],
@@ -164,6 +165,7 @@ const ARITY: Readonly<Record<AssertKind, number>> = {
   false: 1,
   undefined: 1,
   same: 2,
+  equal: 2,
   deep: 2,
   differ: 2,
   unlike: 2,
@@ -1422,8 +1424,9 @@ const evaluateProgram = (
           return negated ? x.tag === "lit" && x !== undef : x === undef;
         case "differ":
           return equal === false;
+        case "equal":
         case "unlike":
-          return values.truth(values.equal(x, y, false)) === false;
+          return values.truth(values.equal(x, y, false)) === (kind === "equal");
         case "same":
           return equal === !negated;
         case "deep":
@@ -1437,7 +1440,10 @@ const evaluateProgram = (
           return false;
       }
     };
-    const paired = kind === "same" || kind === "deep";
+    const paired =
+      kind === "same" ||
+      kind === "deep" ||
+      (kind === "equal" && values.isBoolean(a));
     if (kind === "truthy") return asCondition(!negated, false);
     if (kind === "falsy") return asCondition(negated, false);
     if (kind === "true" || kind === "false")
@@ -1840,6 +1846,8 @@ const evaluateProgram = (
     if (assertion !== undefined) {
       if (!isStated(items, ARITY[assertion])) return unknownCall(st, vals);
       judge(st, assertion, call, nodes, vals, false);
+      if (assertion === "equal" || assertion === "unlike")
+        convert(st, first, second);
       return undef;
     }
     if (GUARDS.has(path) && !isStated(items, 1)) return unknownCall(st, vals);

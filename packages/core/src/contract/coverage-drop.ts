@@ -249,6 +249,7 @@ const indexCoverage = (
   for (const [spec, entry] of modelsOf(manifest))
     if (isLive(spec))
       for (const file of entry.covers) at(file).models.add(spec);
+  for (const file of out.keys()) if (!isLive(file)) out.delete(file);
   return out;
 };
 
@@ -312,12 +313,15 @@ export const evaluateCoverageDrop = (
         target: path,
         message: `No base/head snapshot was supplied for ${path}`,
       });
-  for (const path of sorted(entriesOf(input.headManifest)))
+  for (const path of sorted([
+    ...headFiles.keys(),
+    ...entriesOf(input.headManifest),
+  ]))
     if (files.get(path)?.head === null)
       violations.push({
         code: "unresolved-file",
         target: path,
-        message: `Head manifest lists ${path}, which does not exist in head`,
+        message: `Head manifest lists or targets ${path}, which does not exist in head`,
       });
 
   const checkSymbolClaims = (
