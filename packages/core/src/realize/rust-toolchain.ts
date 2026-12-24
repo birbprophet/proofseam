@@ -4,6 +4,7 @@ import { delimiter, dirname, join } from "node:path";
 
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
+import { dual } from "effect/Function";
 import * as Order from "effect/Order";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
@@ -30,7 +31,8 @@ export const ProvisionStamp = S.Struct({
   platform: WF,
 });
 export type ProvisionStamp = typeof ProvisionStamp.Type;
-export const ToolchainProvenance = S.Struct({
+const isFullSha = (p: string) => /^[0-9a-f]{40}$/u.test(p);
+const PROVENANCE_IDENTITY = {
   leanToolchain: WF,
   leanCommit: WF,
   kernelVersion: WF,
@@ -38,11 +40,38 @@ export const ToolchainProvenance = S.Struct({
   charonVersion: WF,
   charonCommit: WF,
   aeneasVersion: WF,
+};
+export const ToolchainProvenance = S.Struct({
+  ...PROVENANCE_IDENTITY,
   coherent: S.Boolean,
   issues: S.Array(WF),
+  digest: S.optionalKey(C.Sha256Digest),
+}).check(
+  S.makeFilter((p) => {
+    if (p.coherent !== (p.issues.length === 0))
+      return "coherent iff zero provenance issues";
+    if (p.coherent !== (p.digest !== undefined))
+      return "provenance digest iff coherent";
+    return !p.coherent || isFullSha(p.charonCommit)
+      ? undefined
+      : "coherent provenance requires a full Charon commit";
+  })
+);
+export type ToolchainProvenance = typeof ToolchainProvenance.Type;
+export const VerifiedToolchainProvenance = S.Struct({
+  ...PROVENANCE_IDENTITY,
+  charonCommit: WF.check(
+    S.makeFilter(
+      (c: string) => isFullSha(c) || "expected a full lowercase Charon commit"
+    )
+  ),
+  coherent: S.Literal(true),
+  issues: S.Tuple([]),
   digest: C.Sha256Digest,
 });
-export type ToolchainProvenance = typeof ToolchainProvenance.Type;
+export type VerifiedToolchainProvenance =
+  typeof VerifiedToolchainProvenance.Type;
+const isVerifiedProvenance = S.is(VerifiedToolchainProvenance);
 export interface ExpectedToolchainPins {
   readonly leanCommit?: string | undefined;
   readonly charonCommit?: string | undefined;
@@ -56,7 +85,7 @@ export interface ProbedToolchain {
   readonly charon: string;
   readonly aeneas: string;
   readonly leanPaths: ReadonlyArray<string>;
-  readonly provenance: ToolchainProvenance;
+  readonly provenance: VerifiedToolchainProvenance;
 }
 
 const semVer = (raw: string | undefined) => {
@@ -71,6 +100,37 @@ const decStamp = S.decodeUnknownResult(S.fromJsonString(ProvisionStamp));
 const isPin = (p: string) => /^[0-9a-f]{7,40}$/u.test(p);
 const pinOk = (got: string, exp: string) =>
   isPin(exp) && (Str.startsWith(exp)(got) || Str.startsWith(got)(exp));
+export const matchesFullCommitPin: {
+  (expected: string): (observed: string) => boolean;
+  (observed: string, expected: string): boolean;
+} = dual(
+  2,
+  (observed: string, expected: string): boolean =>
+    isFullSha(expected) && observed === expected
+);
+
+export const toolchainPinIssues = (
+  pins: ExpectedToolchainPins | undefined
+): ReadonlyArray<string> => [
+  ...(pins?.charonCommit !== undefined && !isFullSha(pins.charonCommit)
+    ? [
+        `Expected Charon commit must be a full 40-character lowercase hex SHA: ${pins.charonCommit}`,
+      ]
+    : []),
+  ...(pins?.aeneasVersion !== undefined && !/^\S+$/u.test(pins.aeneasVersion)
+    ? [
+        `Expected Aeneas version must be non-empty without whitespace: ${pins.aeneasVersion}`,
+      ]
+    : []),
+];
+
+export const parseCharonVersion = (
+  stdout: string
+): { readonly version: string; readonly commit: string } | undefined => {
+  const m = /^(\S+)\s+\(([0-9a-f]{40})\)/mu.exec(Str.trim(stdout));
+  const [version, commit] = [m?.[1], m?.[2]];
+  return version && commit && semVer(version) ? { version, commit } : undefined;
+};
 
 const sidecar = <T>(
   p: string,
@@ -102,7 +162,7 @@ export const verifyToolchainProvenance = (i: {
   const iss: Array<string> = [...(i.stampErrors ?? [])];
   if (!isPin(i.leanCommit))
     iss.push(`Invalid Lean commit pin: ${i.leanCommit}`);
-  if (!isPin(i.charonCommit))
+  if (!isFullSha(i.charonCommit))
     iss.push(`Invalid Charon commit pin: ${i.charonCommit}`);
   if (Str.trim(i.aeneasVersion) === "")
     iss.push("Missing Aeneas version/revision pin");
@@ -143,7 +203,11 @@ export const verifyToolchainProvenance = (i: {
     iss.push(
       `Lean commit drift: got ${i.leanCommit}, expected ${ex.leanCommit}`
     );
-  if (ex?.charonCommit !== undefined && !pinOk(i.charonCommit, ex.charonCommit))
+  iss.push(...toolchainPinIssues(ex));
+  if (
+    ex?.charonCommit !== undefined &&
+    !matchesFullCommitPin(i.charonCommit, ex.charonCommit)
+  )
     iss.push(
       `Charon commit drift: got ${i.charonCommit}, expected ${ex.charonCommit}`
     );
@@ -155,18 +219,20 @@ export const verifyToolchainProvenance = (i: {
       `Aeneas version drift: got ${i.aeneasVersion}, expected ${ex.aeneasVersion}`
     );
   const issues = A.sort(A.dedupe(iss), Order.String);
-  const digest = C.sha256Digest(
-    encJ([
-      "proofseam:toolchain-provenance/1",
-      LEAN_TC,
-      i.leanCommit,
-      i.kernelVersion,
-      i.cargoVersion,
-      i.charonVersion,
-      i.charonCommit,
-      i.aeneasVersion,
-    ])
-  );
+  const coherent = issues.length === 0;
+  const digest = () =>
+    C.sha256Digest(
+      encJ([
+        "proofseam:toolchain-provenance/1",
+        LEAN_TC,
+        i.leanCommit,
+        i.kernelVersion,
+        i.cargoVersion,
+        i.charonVersion,
+        i.charonCommit,
+        i.aeneasVersion,
+      ])
+    );
   return Object.freeze({
     leanToolchain: LEAN_TC,
     leanCommit: i.leanCommit,
@@ -175,9 +241,9 @@ export const verifyToolchainProvenance = (i: {
     charonVersion: i.charonVersion,
     charonCommit: i.charonCommit,
     aeneasVersion: i.aeneasVersion,
-    coherent: issues.length === 0,
+    coherent,
     issues: Object.freeze(issues),
-    digest,
+    ...(coherent ? { digest: digest() } : {}),
   });
 };
 
@@ -320,13 +386,8 @@ export const probeToolchain = (i: {
       return {
         err: "Charon/Aeneas toolchain unavailable; proven status requires fresh extraction",
       };
-    const cm =
-      chV?.code === 0
-        ? /^(\S+)\s+\(([0-9a-f]{7,40})\)/mu.exec(Str.trim(chV.stdout))
-        : null;
-    const [charonVersion, charonCommit] = [cm?.[1], cm?.[2]];
-    if (!charonVersion || !charonCommit || !semVer(charonVersion))
-      return { err: "Charon provenance check failed" };
+    const charon = chV?.code === 0 ? parseCharonVersion(chV.stdout) : undefined;
+    if (!charon) return { err: "Charon provenance check failed" };
     const aeneasVersion =
       aeV?.code === 0
         ? /^aeneas\s+(\S+)/mu.exec(Str.trim(aeV.stdout))?.[1]
@@ -356,8 +417,8 @@ export const probeToolchain = (i: {
       leanCommit: Str.slice(0, 12)(leanCommit),
       kernelVersion,
       cargoVersion,
-      charonVersion,
-      charonCommit: Str.slice(0, 12)(charonCommit),
+      charonVersion: charon.version,
+      charonCommit: charon.commit,
       aeneasVersion,
       charonStamp: cs.value,
       aeneasStamp: as.value,
@@ -365,7 +426,7 @@ export const probeToolchain = (i: {
       stampErrors,
       expected: i.cfg.expectedToolchainPins,
     });
-    if (!provenance.coherent)
+    if (!isVerifiedProvenance(provenance))
       return {
         err: `Toolchain provenance drift: ${A.join(provenance.issues, "; ")}`,
       };

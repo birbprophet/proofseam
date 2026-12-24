@@ -1088,4 +1088,58 @@ theorem emitted_whnf_has_reduced_and_exhausted :
         ⟨whnfRecord c, List.mem_map_of_mem hc,
           beq_iff_eq.mpr ((whnfRecord_exhausted_iff c).mpr ((evalWhnf_exhausted_iff c).mp hr))⟩
 
+def redexCases (seed : Nat) : List WhnfCase :=
+  let a := Expr.fvar 1
+  let b := Expr.fvar 2
+  let c := Expr.fvar 3
+  let f := Expr.fvar 4
+  let h2 := Expr.fvar 8
+  let tId := mkTable .irreducible [{ id := 20, hint := .abbrevHint, value := idLam }]
+  let fixed := [
+    (emptyTable, .app (.lam ty0 (.app idLam (.bvar 0))) a),
+    (emptyTable, .app (.lam ty0 (.app (.mdata idLam) (.bvar 0))) a),
+    (tId, .app (.lam ty0 (.app idLam (.app (.fvar 20) (.bvar 0)))) a),
+    (emptyTable, .app (.app (.app (.lam ty0 (.app (.lam ty0 h2) (.bvar 0))) a) b) c),
+    (emptyTable, .app (.app (.lam ty0 (.app (.lam ty0 (.lam ty0 (.app (.app h2 (.bvar 1)) (.bvar 0)))) (.bvar 0))) a) b),
+    (emptyTable, .app (.app (.lam ty1 (.lam ty0 (.app (.lam ty0 (.app (.bvar 2) (.bvar 0))) (.app (.bvar 1) (.bvar 0))))) f) a),
+    (emptyTable, .app (.lam ty0 (.app (.lam ty0 (.lam ty0 (.app (.app h2 (.bvar 1)) (.bvar 2)))) (.bvar 0))) (.bvar 3))
+  ]
+  let seeded := (List.range 16).map fun n =>
+    let s1 := step (seed + n * 17 + 1)
+    let x := Expr.fvar (100 + n * 4 + s1 % 2)
+    let y := Expr.fvar (102 + n * 4 + step s1 % 2)
+    let f := Expr.fvar (200 + n)
+    let h := Expr.fvar (300 + n)
+    let inner := if s1 % 2 = 0 then h else .lam ty0 (.app (.app h (.bvar 0)) (.bvar 1))
+    (emptyTable, .app (.app (.app (.lam ty0 (.app (.lam ty0 inner) (.app f (.bvar 0)))) x) y) (.app f x))
+  (fixed ++ seeded).map fun (table, expr) => { tag := "redex", table, fuel := 12, expr }
+
+def redexVectors (seed : Nat) : List String :=
+  (redexCases seed).map whnfRow
+
+def boundaryVectors (seed : Nat) : List String :=
+  vectors seed ++ redexVectors seed
+
+theorem redexVectors_sound (seed : Nat) (row : String) (h : row ∈ redexVectors seed) :
+    ∃ c ∈ redexCases seed,
+      (∃ r, whnfFuel c.table.toEnv c.fuel c.expr = some r ∧
+        Convertible c.table.toEnv c.expr r ∧
+        IsWhnf c.table.toEnv r ∧
+        row = jsonRow "whnf" "ok" c.tag
+          (tableTokens c.table ++ (toString c.fuel :: exprTokens c.expr ++ exprTokens r))) ∨
+      (whnfFuel c.table.toEnv c.fuel c.expr = none ∧
+        row = jsonRow "whnf" "exhausted" c.tag
+          (tableTokens c.table ++ (toString c.fuel :: exprTokens c.expr))) := by
+  obtain ⟨c, hc, rfl⟩ := List.mem_map.mp h
+  refine ⟨c, hc, ?_⟩
+  cases hr : whnfFuel c.table.toEnv c.fuel c.expr with
+  | some r =>
+    obtain ⟨hrow, hconv, hwhnf⟩ := whnfRow_of_reduced c r hr
+    exact Or.inl ⟨r, rfl, hconv, hwhnf, hrow⟩
+  | none => exact Or.inr ⟨rfl, (whnfRow_exhausted_iff c).mpr hr⟩
+
+theorem emitted_redex_all_reduced :
+    (redexCases 174).all (fun c => (whnfFuel c.table.toEnv c.fuel c.expr).isSome) = true := by
+  decide
+
 end Proofseam.KCheck.WhnfConformance

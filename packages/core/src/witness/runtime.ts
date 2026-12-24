@@ -18,6 +18,7 @@ import * as Order from "effect/Order";
 import { ChildProcess } from "effect/process";
 import * as CPS from "effect/process/ChildProcessSpawner";
 import * as Rec from "effect/Record";
+import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Sem from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -34,6 +35,18 @@ import {
   spawnOk,
   watchTree,
 } from "../mem.ts";
+import {
+  bindAround,
+  isBelow,
+  pinnedIdentity,
+  readPinnedExec,
+  refuseExec,
+  resolveStagedExec,
+  stageArgs,
+  type StagedExec,
+  type StagedExecError,
+  stageInput,
+} from "../staged-exec.ts";
 import {
   type Call,
   dedupeP,
@@ -122,6 +135,7 @@ export const mkEnv = ({
   const sr = rp(j(eh, "toolchains", dir));
   const bD = j(sr, "bin");
   if (!ex(j(bD, "lean"))) throw new Error(`Missing toolchain: ${tc}`);
+  for (const n of ["lean", "lake"]) resolveStagedExec(j(bD, n));
   const e1 = { PATH: `${bD}:/usr/bin:/bin`, HOME: home, ELAN_HOME: eh };
   const env = { ...e1, ELAN_TOOLCHAIN: tc, LEAN_SYSROOT: sr };
   const b0 = j(home, ".cache/proofseam-witness");
@@ -229,12 +243,14 @@ const formatExecError = (
 };
 
 const MAX_BUFFER = 128_000_000;
+const EXEC_FD = 3;
 const exec = (
   [cmd0, args0]: Call,
   o: Opt,
   phase: string,
   si?: string,
-  redact: SArr = []
+  redact: SArr = [],
+  staged?: Uint8Array
 ): E.Effect<string, WitnessError> =>
   E.scoped(
     E.gen(function* () {
@@ -253,6 +269,9 @@ const exec = (
           extendEnv: false,
           stdin,
           forceKillAfter: "1 second",
+          ...(staged === undefined
+            ? {}
+            : { additionalFds: { [`fd${EXEC_FD}`]: stageInput(staged) } }),
         })
       );
       const read = (st: typeof handle.stdout) =>
@@ -337,8 +356,32 @@ const BW_RO = words(
   `/lib /lib64 /bin /sbin /etc/ld.so.cache /etc/ld.so.conf\n  /etc/ld.so.conf.d /etc/localtime /etc/alternatives /sys/devices/system/cpu`
 );
 
-const buildSb = (ca: Call, st: string, rt: Rt, r?: string, ro?: SArr) => {
-  const [[cmd, args], rSt, rR] = [ca, rp(st), r ? rp(r) : ""];
+export const bindReadable = (i: {
+  readonly roots: SArr;
+  readonly command: string;
+}) =>
+  A.flatMap(i.roots, (root) =>
+    bindAround({
+      root,
+      target: root,
+      command: i.command,
+      bind: () => "--ro-bind",
+    })
+  );
+interface SbCall {
+  readonly call: Call;
+  readonly stage: string;
+  readonly staged?: Uint8Array;
+}
+const buildSb = (
+  exe: StagedExec,
+  args: SArr,
+  st: string,
+  rt: Rt,
+  r?: string,
+  ro?: SArr
+): SbCall | null => {
+  const [cmd, rSt, rR] = [exe.path, rp(st), r ? rp(r) : ""];
   const rd0 = [rt.sr, rt.bC, rSt, ...A.flatMap(ro ?? [], (x) => [x, rp(x)])];
   const rdR = A.dedupe(r && rR ? [...rd0, r, rR] : rd0);
   const gs = A.dedupe(
@@ -367,7 +410,7 @@ ${gs.length > 0 ? `(deny file-read* ${sb(gs)} ${sb(gs, "literal")})` : ""}
 (allow file-write* (subpath "${q(rSt)}"))
 (deny file-map-executable (subpath "${q(rSt)}"))`;
     const a = ["-p", pf, "--", cmd, ...args];
-    return ["/usr/bin/sandbox-exec", a, rSt] as const;
+    return { call: ["/usr/bin/sandbox-exec", a], stage: rSt };
   }
   if (process.platform === "linux" && ex("/usr/bin/bwrap")) {
     const bwR = A.flatMap(BW_RO, (x) => ["--ro-bind-try", x, x]);
@@ -377,15 +420,25 @@ ${gs.length > 0 ? `(deny file-read* ${sb(gs)} ${sb(gs, "literal")})` : ""}
       (x) => !A.some(bwRo0, (anc) => anc !== x && inPath({ root: anc, x }))
     );
     const bwGs = dedupeP(A.flatMap(bwRo0, (x) => [j(x, ".git")]));
-    const m = A.flatMap(bwRo, (x) => ["--ro-bind", x, x]);
+    const m = bindReadable({ roots: bwRo, command: cmd });
     const gm = A.flatMap(bwGs, (g) => {
       if (!ex(g)) return [];
       const d = fs.statSync(g).isDirectory();
       return d ? ["--tmpfs", g] : ["--ro-bind", "/dev/null", g];
     });
-    const tl = ["--bind", rSt, rSt, "--chdir", rR || rSt, "--", cmd, ...args];
+    const tl = [
+      "--bind",
+      rSt,
+      rSt,
+      "--chdir",
+      rR || rSt,
+      ...stageArgs({ fd: EXEC_FD, target: cmd }),
+      "--",
+      cmd,
+      ...args,
+    ];
     const a = [...BW_FLAGS, ...bwR, ...m, ...gm, ...tl];
-    return ["/usr/bin/bwrap", a, rSt] as const;
+    return { call: ["/usr/bin/bwrap", a], stage: rSt, staged: exe.bytes };
   }
   return null;
 };
@@ -410,12 +463,21 @@ const clearStaleLock = (lock: string, now: number): E.Effect<void> =>
     if (st !== undefined && now - st.mtimeMs > 300_000) rm(lock);
   });
 
+const pinDriver = (bin: string, fresh: boolean) =>
+  E.fromResult(
+    Result.flatMap(pinnedIdentity(bin), (known) =>
+      !fresh && known !== undefined
+        ? Result.succeed(bin)
+        : Result.map(resolveStagedExec(bin), () => bin)
+    )
+  ).pipe(E.mapError((e) => err(e.message)));
+
 const binM = new Map<string, Def.Deferred<string, WitnessError>>();
 export const ensureBin = E.fnUntraced(function* (rt: Rt) {
   const src = yield* readDriver();
   const h = createHash("sha256").update(`${rt.sr}\0${src}`);
   const bin = j(rt.bC, `drv-${Str.slice(0, 16)(h.digest("hex"))}`);
-  if (ex(bin)) return bin;
+  if (ex(bin)) return yield* pinDriver(bin, false);
   const inflight = binM.get(bin);
   if (inflight) return yield* Def.await(inflight);
   const d = Def.makeUnsafe<string, WitnessError>();
@@ -436,7 +498,7 @@ export const ensureBin = E.fnUntraced(function* (rt: Rt) {
         }),
       step: () => undefined,
     });
-    if (ex(bin)) return bin;
+    if (ex(bin)) return yield* pinDriver(bin, false);
     st = yield* sync(() => fs.mkdtempSync(j(rt.bC, "b-")));
     const [cf, of] = [j(st, "d.c"), j(st, "d.bin")];
     const o1 = {
@@ -459,7 +521,7 @@ export const ensureBin = E.fnUntraced(function* (rt: Rt) {
     yield* exec([rt.q("lean"), lnA], o1, "build-driver");
     yield* exec([rt.q("leanc"), lc], o1, "build-driver");
     yield* sync(() => fs.renameSync(of, bin));
-    return bin;
+    return yield* pinDriver(bin, true);
   }).pipe(
     E.ensuring(
       E.sync(() => {
@@ -652,35 +714,44 @@ export const lakeMeta = ({
   };
 };
 
-export const runSb = ({
-  ctx,
-  ca,
-  wD,
-  env0,
-  phase,
-  x,
-}: {
+interface SbRun {
   readonly ctx: Ctx;
   readonly ca: Call;
   readonly wD: string;
   readonly env0: Env;
   readonly phase: string;
   readonly x?: SbX;
-}) =>
-  sync(() => buildSb(ca, wD, ctx[0], ctx[2], x?.[0])).pipe(
+}
+const runStagedSb = ({
+  ctx,
+  ca: [cmd, args],
+  wD,
+  env0,
+  phase,
+  x,
+}: SbRun): E.Effect<string, WitnessError | StagedExecError> =>
+  E.suspend(() => E.fromResult(readPinnedExec(cmd))).pipe(
+    E.filterOrFail(
+      (exe) => !isBelow({ root: rp(wD), path: exe.path }),
+      (exe) => refuseExec({ code: "exposed", path: exe.path })
+    ),
+    E.flatMap((exe) =>
+      sync(() => buildSb(exe, args, wD, ctx[0], ctx[2], x?.[0]))
+    ),
     E.flatMap((sb) => {
       if (!sb) return E.fail(err("OS sandbox unavailable"));
-      const env = { ...env0, HOME: sb[2], TMPDIR: sb[2] };
+      const { call, stage, staged } = sb;
+      const env = { ...env0, HOME: stage, TMPDIR: stage };
       const timeout = ctx[3] ?? x?.[2] ?? 60_000;
-      const [cwd, sem, mem] = [ctx[2] ?? sb[2], ctx[0].sem, ctx[0].mem];
+      const [cwd, sem, mem] = [ctx[2] ?? stage, ctx[0].sem, ctx[0].mem];
       const o = { cwd, env, timeout, sem, mem };
-      return exec([sb[0], sb[1]], o, phase, x?.[1], [
-        wD,
-        sb[2],
-        p.dirname(sb[2]),
-      ]);
+      const redact = [wD, stage, p.dirname(stage)];
+      return exec(call, o, phase, x?.[1], redact, staged);
     })
   );
+const identityErr = (e: StagedExecError) => E.fail(err(e.message));
+export const runSb = (i: SbRun) =>
+  runStagedSb(i).pipe(E.catchTag("StagedExecError", identityErr));
 
 export const resolveDeps = ({
   ctx,
@@ -720,14 +791,19 @@ export const resolveDeps = ({
           ...lakeRo(own0.root, own0.root),
         ])
       : [];
-    const lpO = yield* runSb({
+    const lpO = yield* runStagedSb({
       ctx,
       ca: lc,
       wD: lD,
       env0: rt.env,
       phase: "resolve-deps",
       x: [ro, "", 55_000],
-    }).pipe(E.orElseSucceed(() => ""));
+    }).pipe(
+      E.catchTags({
+        StagedExecError: identityErr,
+        WitnessError: () => E.succeed(""),
+      })
+    );
     const p0 = `PSW_LP:${m}:`;
     const hit = A.findLast(Str.split("\n")(lpO), Str.startsWith(p0));
     if (hit._tag !== "Some") return fallback;

@@ -944,7 +944,7 @@
       }
     },
     "proofseam.kcheck.whnfconformance": {
-      "specHash": "sha256:3a34966fe521e5d4203267901ad03d4fa2a405509a68358b3cd2d95722f0f202",
+      "specHash": "sha256:8ffcd9e3e7737f9333144ba1b34bea222d46b7f569e022ac8444047c241bafdc",
       "theorems": {
         "Proofseam.KCheck.WhnfConformance.RowRecord.render.eq_1": "sha256:2c0975849873ba88f3606a7257b31be938197684e7ca675cd2ef0a253536d9f3",
         "Proofseam.KCheck.WhnfConformance.defEqRecord_domain": "sha256:28bc8514de7ddedc1e288e4635da28a8f835446068ed7f9c5784af6473e03ece",
@@ -960,6 +960,7 @@
         "Proofseam.KCheck.WhnfConformance.emitted_exhaust_174_sound": "sha256:f281d2dd1903fe62c843bc397ddc64d29606cf335dd05790293aa92a5ce6f129",
         "Proofseam.KCheck.WhnfConformance.emitted_exhaust_all_boundary": "sha256:61fe03da13bc8e29c74739d8ebf962528c437a3793132fcbfc9f83c51db2510f",
         "Proofseam.KCheck.WhnfConformance.emitted_hint_has_both_verdicts": "sha256:0aaad1d69cb5065ccdb3071987fbae126ac16f2614ef904e73a95031b595efb4",
+        "Proofseam.KCheck.WhnfConformance.emitted_redex_all_reduced": "sha256:4d505c6b68d7439a0eab968e997fcab0d4ff35bc4b7e1a5b3649d4962258e688",
         "Proofseam.KCheck.WhnfConformance.emitted_whnf_has_reduced_and_exhausted": "sha256:6bfe9ade34e01ed64cd82307b5f0695d147ab140e3b839f096f620e228dbed42",
         "Proofseam.KCheck.WhnfConformance.evalDefEq.eq_1": "sha256:8f509039803e876b2a91c3ffd952ce16c66924a02e9f7e5700581182f617bc23",
         "Proofseam.KCheck.WhnfConformance.evalDefEq_fuel_zero": "sha256:e1a38020cf8444acdfd66927f36234ca7ae2f4b63be4b87e97086007106e9e37",
@@ -1001,6 +1002,7 @@
         "Proofseam.KCheck.WhnfConformance.hintRow_true_asymm": "sha256:18de8ee1c4d14259ce4e67eb15306d95bdb27fe5f98eed69bf8746be4b6b02da",
         "Proofseam.KCheck.WhnfConformance.hintRow_true_iff": "sha256:303660e221685b1215978fe060b2c8873ca5a929ddf21d061dedb19d37f2fb90",
         "Proofseam.KCheck.WhnfConformance.lookupBinding_nil": "sha256:fa44f26973312c3651cae6812cea26f4750ec8bea50340281f12fd931b5b4bc6",
+        "Proofseam.KCheck.WhnfConformance.redexVectors_sound": "sha256:fcf445450cbe23d0023a15ee03d3a5f7e81e175da2e2627a3250008bb36e3964",
         "Proofseam.KCheck.WhnfConformance.vectorRecords.eq_1": "sha256:1b683eb629ca6ed88f344699a6919033bc2a8ceb1f2c46294ab0de4cd0274cc3",
         "Proofseam.KCheck.WhnfConformance.vectors.eq_1": "sha256:018d7ad1d0d2f4095ee886c1c24348a7a2fdeb75a91b23d95c07dbed22e66468",
         "Proofseam.KCheck.WhnfConformance.vectors_eq_rows": "sha256:c42d96c9f53e8ffc5006df5c4aa28c4448f7aa6faf164b38c7ef97b721da927a",

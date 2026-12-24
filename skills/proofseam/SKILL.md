@@ -32,7 +32,7 @@ Run the CLI as `proofseam`, or `npx -y @proofseam/cli` when it is not installed.
 | --- | --- | --- |
 | TypeScript and JavaScript | `analyze`, `gate boundary` | Static source and import checks only; neither proves arbitrary runtime effects. |
 | Lean 4 | `analyze`, `witness`, `verify` | Covers Lean proof syntax, base-vs-head spec diffs, and kernel replay of `.olean` modules. |
-| Rust | `realize audit`, `realize verify` | `#![no_std]`, `#![forbid(unsafe_code)]` crates only. `analyze` does not scan `.rs`. |
+| Rust | `realize audit`, `realize verify` | `#![no_std]`, `#![forbid(unsafe_code)]` crates only. `analyze` does not scan `.rs`. `realize verify` refuses an empty vector list unless the request sets `vectorPolicy: "none"`; pin tools with `--expected-charon-commit` (full lowercase commit) and `--expected-aeneas-version`. |
 | Other languages | `trace-diff`, `trace-audit` | Black-box JSONL oracle comparison only; no source-level analysis. |
 
 ## Exit codes
