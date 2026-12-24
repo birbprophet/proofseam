@@ -1060,6 +1060,66 @@
           "file": ".github/scripts/select-shards.ts",
           "find": "const has_shards = matrix.length > 0;",
           "replace": "const has_shards = matrix.length >= 0;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "for (const file of closure)\n      if (CODE_FILE",
+          "replace": "for (const file of [...closure])\n      if (CODE_FILE"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (is(end + 1, \"from\")) put(end + 2);",
+          "replace": "if (false) put(end + 2);"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (is(start, \"*\")) putFrom(start);",
+          "replace": "if (false) putFrom(start);"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "    throw new Error(`unresolved local import ${specifier} in ${importer}`);",
+          "replace": "    return undefined;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "throw new Error(`missing source file: ${importer}`);",
+          "replace": "return [];"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "formal_scoped: scoped,",
+          "replace": "formal_scoped: !fullFormal,"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "const numbered = scoped ? affected : suites;",
+          "replace": "const numbered = affected;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "triggers: closeTriggers({\n            triggers: loadSpecsTriggers(),\n            suites: closed,\n          }),",
+          "replace": "triggers: loadSpecsTriggers(),"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "        suites = closed;\n",
+          "replace": ""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "const partial = git([\"config\", \"--default\", \"\", \"--get\", PROMISOR_KEY]);",
+          "replace": "const partial = git([\"version\"]);"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "const aliased = resolveAlias(bare, aliases);",
+          "replace": "const aliased: string | undefined = undefined;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (take(BLANK) !== undefined) continue;",
+          "replace": "if (take(/\\s+/uy) !== undefined) continue;"
         }
       ]
     },

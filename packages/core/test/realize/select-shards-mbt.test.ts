@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import { parse } from "@babel/parser";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { loadSpecsManifest, selectFormalTargets } from "@milkenjoyer/formal";
@@ -10,8 +11,10 @@ import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
+import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Result from "effect/Result";
+import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import {
@@ -19,13 +22,17 @@ import {
   FORMAL_SHARD_TARGET_SECONDS,
   type FormalSuite,
   type SelectPlan,
+  type SourceTree,
   buildSelectOutput,
+  closeFormalSuites,
+  closeTriggers,
   formalSuiteSeconds,
   isUnsafePath,
   loadFormalSuites,
   loadSpecsTriggers,
   packFormalShards,
   parseFormalSuites,
+  parseModuleSpecifiers,
   parseSpecsTriggers,
   selectPlan,
   selectShards,
@@ -1288,5 +1295,575 @@ it.effect(
         JSON.stringify(omissionVerdict)
       );
     }).pipe(Effect.provide(NodeServices.layer)),
+  TEST_TIMEOUT_MS
+);
+
+const WITNESS = "packages/core/test/witness";
+const IMPORT_FORMS: ReadonlyArray<(specifier: string) => string> = [
+  (s) => `import { a } from "${s}";`,
+  (s) => `import type {\n  A,\n  B,\n} from '${s}';`,
+  (s) => `import d, * as ns from "${s}";`,
+  (s) => `import "${s}";`,
+  (s) => `export { a as b, type C } from "${s}";`,
+  (s) => `export type { A } from "${s}";`,
+  (s) => `export * from "${s}";`,
+  (s) => `export * as ns from "${s}";`,
+  (s) => `const later = () => import("${s}");`,
+  (s) => `const later = \`\${await import(\`${s}\`)}\`;`,
+];
+const DECOYS = [
+  '// import "./missing.ts";',
+  '/* export * from "./missing.ts"; */',
+  'const t = `import "./missing.ts"; ${[`export * from "./missing.ts"`].length}`;',
+  "const q = 'import \"./missing.ts\"';",
+  'const r = /[/"`]import "\\.\\/missing\\.ts"/u;',
+  'const o = { import: "./missing.ts" }; o.import;',
+  "export { local }; export const half = (4 / 2) / 1;",
+] as const;
+const BAD_SOURCES = [
+  'import { a } from "./missing.ts";',
+  'export * from "./missing.ts";',
+  'export { a } from "./missing.ts";',
+  'import "./missing.ts";',
+  'const later = import("./missing.ts");',
+  'import a from "@proofseam/unknown";',
+  'import a from "#internal";',
+  'import a from "/packages/core/test/witness/leaf.ts";',
+  'import a from "../../../../../leaf.ts";',
+  'import a = require("./leaf.ts");',
+  'import "./le\\u0061f.ts";',
+  "const later = import(name);",
+  'const later = import("./leaf.ts" + name);',
+  "const later = import(`./${name}.ts`);",
+  "import { a } from",
+  "export * from leaf;",
+  "const s = 'open",
+  "const t = `open",
+  "const t = `${open`;",
+  "const r = /open",
+  "/* open",
+  "const o = { a: [1) };",
+  "const o = {",
+] as const;
+const GOOD_TARGETS = [
+  ["./leaf.ts", [`${WITNESS}/leaf.ts`]],
+  ["./leaf", [`${WITNESS}/leaf.ts`]],
+  ["./leaf.js", [`${WITNESS}/leaf.ts`]],
+  ["./leaf.ts?raw", [`${WITNESS}/leaf.ts`]],
+  ["./nested", [`${WITNESS}/nested/index.ts`]],
+  ["../witness/data.json", [`${WITNESS}/data.json`]],
+  ["@proofseam/core/witness", [`${WITNESS}/nested/index.ts`]],
+  ["@proofseam/core/witness/leaf", [`${WITNESS}/leaf.ts`]],
+  ["effect/Array", []],
+  ["node:fs", []],
+] as const;
+const FIXTURE_TSCONFIG = JSON.stringify({
+  compilerOptions: {
+    paths: {
+      "@proofseam/core/*": ["./packages/core/absent/*.ts"],
+      "@proofseam/core/witness": [`./${WITNESS}/nested/index.ts`],
+      "@proofseam/core/witness/*": [`./${WITNESS}/*.ts`],
+    },
+  },
+});
+
+const decodeMatrix = S.decodeUnknownSync(
+  S.fromJsonString(
+    S.Array(
+      S.Struct({
+        formal: S.Boolean,
+        formal_scoped: S.optionalKey(S.Boolean),
+        formal_slots: S.optionalKey(S.String),
+        formal_total: S.optionalKey(S.Number),
+      })
+    )
+  )
+);
+
+const treeOf = (sources: Readonly<Record<string, string>>): SourceTree => {
+  const all = new Map([
+    ["tsconfig.json", FIXTURE_TSCONFIG],
+    ...R.toEntries(sources),
+  ]);
+  return {
+    files: new Set(all.keys()),
+    read: (file) => {
+      const source = all.get(file);
+      assert.isDefined(source, file);
+      return source;
+    },
+  };
+};
+
+const repoTree = (): SourceTree => {
+  const files = new Set<string>(
+    Arr.filter(fs.readdirSync(REPO_ROOT), (name) => Str.includes(".")(name))
+  );
+  const visit = (dir: string): void => {
+    for (const entry of fs.readdirSync(path.join(REPO_ROOT, dir), {
+      withFileTypes: true,
+    })) {
+      const file = `${dir}/${entry.name}`;
+      if (entry.isFile()) files.add(file);
+      else if (
+        entry.isDirectory() &&
+        !Arr.contains(["node_modules", "dist"], entry.name)
+      )
+        visit(file);
+    }
+  };
+  for (const dir of [".github", "apps", "packages"]) visit(dir);
+  return {
+    files,
+    read: (file) => fs.readFileSync(path.join(REPO_ROOT, file), "utf8"),
+  };
+};
+
+const babelSpecifiers = (file: string, source: string): Array<string> => {
+  const found = new Set<string>();
+  const visit = (node: unknown): void => {
+    if (Arr.isArray(node)) {
+      for (const child of node) visit(child);
+      return;
+    }
+    if (!P.isObject(node)) return;
+    const type = P.hasProperty(node, "type") ? node.type : undefined;
+    const key = type === "TSImportType" ? "argument" : "source";
+    const request = P.hasProperty(node, key) ? node[key] : undefined;
+    if (
+      typeof type === "string" &&
+      /^(?:Import|Export|TSImportType)/u.test(type) &&
+      P.hasProperty(request, "value") &&
+      typeof request.value === "string"
+    )
+      found.add(request.value);
+    for (const child of R.values({ ...node })) visit(child);
+  };
+  visit(
+    parse(source, {
+      sourceType: "module",
+      createImportExpressions: true,
+      plugins: Str.endsWith("x")(file) ? ["typescript", "jsx"] : ["typescript"],
+    }).program
+  );
+  return [...found].sort();
+};
+
+const slotsOf = (
+  file: string,
+  suites: ReadonlyArray<FormalSuite>
+): ReadonlyArray<string> => {
+  const plan = selectPlan({
+    files: [file],
+    triggers: closeTriggers({ triggers: EMPTY_TRIGGERS, suites: suites }),
+  });
+  assert.include(plan.ids, "formal", file);
+  const out = outputOf(plan, [file], suites);
+  const ordered = Arr.sort(
+    suites,
+    Order.combine(
+      Order.mapInput(Order.flip(Order.Number), (s: FormalSuite) => s.breaks),
+      Order.mapInput(Order.String, (s: FormalSuite) => s.path)
+    )
+  );
+  const entries = Arr.filter(out.matrix, (entry) => entry.formal);
+  const pool =
+    entries[0]?.formal_scoped === true
+      ? Arr.filter(ordered, ({ inputs }) => inputs.has(file))
+      : ordered;
+  return Arr.flatMap(entries, (entry) => {
+    assert.strictEqual(entry.formal_total, pool.length, file);
+    return Arr.map(
+      Str.split(" ")(entry.formal_slots ?? ""),
+      (slot) => pool[Number(slot) - 1]?.path ?? slot
+    );
+  }).sort();
+};
+
+it.effect(
+  "selects a suite for exactly the files its generated import graph reaches",
+  () =>
+    Effect.gen(function* () {
+      const nodeFile = (index: number): string =>
+        `${WITNESS}/n${index}${index < 2 ? ".mbt.test" : ""}.ts`;
+      const verdict = yield* checkTape({
+        seed: 0x246_0002,
+        runs: 200,
+        gen: (t) => {
+          const size = t.int(3, 8);
+          return {
+            size,
+            edges: Arr.makeBy(size * size, () =>
+              t.int(0, 3) === 0 ? t.int(1, IMPORT_FORMS.length) : 0
+            ),
+            aliased: t.int(0, 1) === 1,
+            decoy: t.int(0, DECOYS.length - 1),
+            covered: t.int(2, size - 1),
+            broken: t.int(0, 2) === 0 ? t.int(0, size - 1) : -1,
+          };
+        },
+        prop: ({ size, edges, aliased, decoy, covered, broken }) =>
+          Effect.sync(() => {
+            const nodes = Arr.makeBy(size, (index) => index);
+            const specifierOf = (target: number): string => {
+              const name = path.posix.basename(nodeFile(target), ".ts");
+              return aliased
+                ? `@proofseam/core/witness/${name}`
+                : `./${name}.ts`;
+            };
+            const sources = R.fromEntries(
+              Arr.map(nodes, (from) => [
+                nodeFile(from),
+                Arr.join(
+                  [
+                    DECOYS[(decoy + from) % DECOYS.length] ?? "",
+                    ...Arr.map(nodes, (to) => {
+                      const form =
+                        IMPORT_FORMS[(edges[from * size + to] ?? 0) - 1];
+                      return form === undefined ? "" : form(specifierOf(to));
+                    }),
+                    from === broken ? 'export * from "./missing.ts";' : "",
+                  ],
+                  "\n"
+                ),
+              ])
+            );
+            const reach = (roots: ReadonlyArray<number>) => {
+              let seen = new Set(roots);
+              for (const _ of nodes)
+                seen = new Set([
+                  ...seen,
+                  ...Arr.filter(nodes, (to) =>
+                    Arr.some(
+                      nodes,
+                      (from) =>
+                        seen.has(from) && (edges[from * size + to] ?? 0) > 0
+                    )
+                  ),
+                ]);
+              return seen;
+            };
+            const reached: ReadonlyArray<ReadonlySet<number>> = [
+              reach([0, covered]),
+              reach([1]),
+            ];
+            const suites = parseFormalSuites({
+              mbt: {
+                [nodeFile(0)]: { covers: [nodeFile(covered)] },
+                [nodeFile(1)]: { covers: ["docs/a.md"], breaks: BREAKS },
+              },
+            });
+            const close = () =>
+              closeFormalSuites({ suites, tree: treeOf(sources) });
+            if (Arr.some(reached, (set) => set.has(broken))) {
+              assert.throws(close, /unresolved local import/u);
+              return;
+            }
+            const closed = close();
+            for (const node of nodes) {
+              const file = nodeFile(node);
+              const expected = Arr.filter(
+                [0, 1],
+                (suite) => reached[suite]?.has(node) === true
+              );
+              if (expected.length > 0)
+                assert.deepStrictEqual(
+                  slotsOf(file, closed),
+                  Arr.map(expected, nodeFile),
+                  file
+                );
+              else
+                assert.isFalse(
+                  closeTriggers({
+                    triggers: EMPTY_TRIGGERS,
+                    suites: closed,
+                  }).has(file),
+                  file
+                );
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+      const suitePath = `${WITNESS}/root.mbt.test.ts`;
+      const closeSource = (source: string) =>
+        closeFormalSuites({
+          suites: parseFormalSuites({
+            mbt: { [suitePath]: { covers: [suitePath] } },
+          }),
+          tree: treeOf({
+            [suitePath]: source,
+            [`${WITNESS}/leaf.ts`]: "export {};",
+            [`${WITNESS}/data.json`]: "{ not code",
+            [`${WITNESS}/nested/index.ts`]: "export {};",
+          }),
+        });
+      const badVerdict = yield* exhaustive({
+        axes: { source: BAD_SOURCES },
+        prop: ({ source }) =>
+          Effect.sync(() => {
+            assert.throws(
+              () => closeSource(source),
+              undefined,
+              undefined,
+              source
+            );
+          }),
+      });
+      assert.strictEqual(badVerdict._tag, "Passed", JSON.stringify(badVerdict));
+      const goodVerdict = yield* exhaustive({
+        axes: { target: GOOD_TARGETS },
+        prop: ({ target: [specifier, files] }) =>
+          Effect.sync(() => {
+            assert.deepStrictEqual(
+              [...(closeSource(`import "${specifier}";`)[0]?.closure ?? [])],
+              [suitePath, ...files],
+              specifier
+            );
+          }),
+      });
+      assert.strictEqual(
+        goodVerdict._tag,
+        "Passed",
+        JSON.stringify(goodVerdict)
+      );
+      assert.throws(
+        () =>
+          closeFormalSuites({
+            suites: parseFormalSuites({
+              mbt: { [suitePath]: { covers: [`${WITNESS}/gone.ts`] } },
+            }),
+            tree: treeOf({ [suitePath]: "" }),
+          }),
+        /missing source file/u
+      );
+    }),
+  TEST_TIMEOUT_MS
+);
+
+it.effect(
+  "closes every repository suite and selects it for undeclared harness edits",
+  () =>
+    Effect.gen(function* () {
+      const tree = repoTree();
+      const closed = closeFormalSuites({ suites: SUITES, tree });
+      assert.strictEqual(closed.length, SUITES.length);
+      const reached = Arr.filter(
+        [...closeTriggers({ triggers: EMPTY_TRIGGERS, suites: closed })],
+        (file) => /\.[cm]?[jt]sx?$/u.test(file)
+      );
+      const verdict = yield* exhaustive({
+        axes: { file: reached },
+        prop: ({ file }) =>
+          Effect.sync(() => {
+            const source = tree.read(file);
+            assert.deepStrictEqual(
+              [...parseModuleSpecifiers(source)].sort(),
+              babelSpecifiers(file, source),
+              file
+            );
+            const plan = selectPlan({
+              files: [file],
+              triggers: new Set([file]),
+            });
+            if (!plan.fullFormal)
+              assert.deepStrictEqual(
+                slotsOf(file, closed),
+                Arr.map(
+                  Arr.filter(
+                    closed,
+                    ({ closure }) => closure?.has(file) === true
+                  ),
+                  (suite) => suite.path
+                ).sort(),
+                file
+              );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+      const harnesses = Arr.filter(reached, (file) =>
+        /^packages\/[^/]+\/test\/.*-harness\.ts$/u.test(file)
+      );
+      assert.isAbove(harnesses.length, 3);
+      for (const harness of harnesses) {
+        const undeclared = closeFormalSuites({
+          suites: Arr.map(SUITES, (suite) => ({
+            ...suite,
+            inputs: new Set(
+              Arr.filter([...suite.inputs], (file) => file !== harness)
+            ),
+          })),
+          tree,
+        });
+        const declared = Arr.map(
+          Arr.filter(SUITES, ({ inputs }) => inputs.has(harness)),
+          (suite) => suite.path
+        ).sort();
+        assert.isAbove(declared.length, 0, harness);
+        assert.deepStrictEqual(slotsOf(harness, undeclared), declared, harness);
+      }
+    }),
+  TEST_TIMEOUT_MS
+);
+
+it.effect(
+  "selects suites from committed helper edits in full and blobless sparse clones",
+  () =>
+    Effect.gen(function* () {
+      const suite = (name: string): string => `${WITNESS}/${name}.mbt.test.ts`;
+      const script = ".github/scripts/select-shards.ts";
+      const sources = {
+        "tsconfig.json": FIXTURE_TSCONFIG,
+        "docs/a.md": "a",
+        "docs/b.md": "b",
+        [script]: fs.readFileSync(path.join(REPO_ROOT, script), "utf8"),
+        [suite("wide")]: "export {};",
+        [suite("deep")]: 'import { a } from "./direct.ts";',
+        [suite("alias")]: 'import "@proofseam/core/witness/aliased";',
+        [`${WITNESS}/direct.ts`]: 'export * from "./second.ts";',
+        [`${WITNESS}/second.ts`]: 'import "./cycle.ts"; export const a = 1;',
+        [`${WITNESS}/cycle.ts`]: 'import "./second.ts";',
+        [`${WITNESS}/aliased.ts`]: "export {};",
+        "specs.json": JSON.stringify({
+          mbt: {
+            [suite("wide")]: {
+              covers: ["docs/a.md"],
+              breaks: Arr.take(BREAKS, 3),
+            },
+            [suite("deep")]: {
+              covers: [suite("deep")],
+              breaks: Arr.map(Arr.take(BREAKS, 2), (edit) => ({
+                ...edit,
+                file: suite("deep"),
+              })),
+            },
+            [suite("alias")]: { covers: [suite("alias")] },
+          },
+        }),
+      };
+      const unscoped = (slots: string) => ({ scoped: false, slots, total: 3 });
+      const cases = [
+        [`${WITNESS}/direct.ts`, " ", unscoped("2")],
+        [`${WITNESS}/second.ts`, " ", unscoped("2")],
+        [`${WITNESS}/cycle.ts`, " ", unscoped("2")],
+        [`${WITNESS}/aliased.ts`, " ", unscoped("3")],
+        [`${WITNESS}/cycle.ts`, 'import "./missing.ts";', unscoped("1 2 3")],
+        ["docs/a.md", " ", { scoped: true, slots: "1", total: 1 }],
+        ["docs/b.md", " ", undefined],
+      ] as const;
+      const verdict = yield* exhaustive({
+        axes: { blobless: [false, true] },
+        prop: ({ blobless }) =>
+          Effect.sync(() => {
+            withTempRoot((root) => {
+              const env = {
+                PATH: readPath,
+                HOME: root,
+                GIT_CONFIG_GLOBAL: "/dev/null",
+                GIT_CONFIG_NOSYSTEM: "1",
+                GIT_AUTHOR_NAME: "t",
+                GIT_AUTHOR_EMAIL: "t@example.com",
+                GIT_COMMITTER_NAME: "t",
+                GIT_COMMITTER_EMAIL: "t@example.com",
+              };
+              const origin = path.join(root, "origin");
+              const git = (
+                cwd: string,
+                ...args: ReadonlyArray<string>
+              ): string =>
+                Str.trim(
+                  execFileSync("git", [...args], {
+                    cwd,
+                    env,
+                    encoding: "utf8",
+                    stdio: ["ignore", "pipe", "pipe"],
+                  })
+                );
+              fs.mkdirSync(origin);
+              git(origin, "init", "-q", "-b", "main");
+              git(origin, "config", "uploadpack.allowFilter", "true");
+              for (const [file, source] of R.toEntries(sources)) {
+                fs.mkdirSync(path.join(origin, path.dirname(file)), {
+                  recursive: true,
+                });
+                fs.writeFileSync(path.join(origin, file), source);
+              }
+              git(origin, "add", "-A");
+              git(origin, "commit", "-q", "-m", "base");
+              const base = git(origin, "rev-parse", "HEAD");
+              const select = (cwd: string, label: string) => {
+                const result = spawnSync(process.execPath, [script], {
+                  cwd,
+                  env: {
+                    ...env,
+                    EVENT_NAME: "pull_request",
+                    BASE: base,
+                    GIT_NO_LAZY_FETCH: "1",
+                  },
+                  encoding: "utf8",
+                });
+                assert.strictEqual(
+                  result.status,
+                  0,
+                  `${label}: ${result.stderr}`
+                );
+                const matrix = /^matrix=(.*)$/mu.exec(result.stdout)?.[1] ?? "";
+                const formal = Arr.filter(
+                  decodeMatrix(matrix),
+                  (entry) => entry.formal
+                );
+                assert.isAtMost(formal.length, 1, label);
+                return {
+                  fallback: Str.includes("selecting every shard")(
+                    result.stderr
+                  ),
+                  formal: Arr.map(formal, (entry) => ({
+                    scoped: entry.formal_scoped,
+                    slots: entry.formal_slots,
+                    total: entry.formal_total,
+                  }))[0],
+                };
+              };
+              for (const [index, [file, extra, formal]] of cases.entries()) {
+                if (blobless && index % 3 !== 1) continue;
+                git(origin, "reset", "-q", "--hard", base);
+                fs.appendFileSync(path.join(origin, file), `\n${extra}\n`);
+                git(origin, "commit", "-q", "-a", "-m", "edit");
+                const clone = path.join(root, `clone-${index}`);
+                if (blobless) {
+                  git(
+                    root,
+                    "clone",
+                    "-q",
+                    "--filter=blob:none",
+                    "--no-checkout",
+                    `file://${origin}`,
+                    clone
+                  );
+                  git(
+                    clone,
+                    "sparse-checkout",
+                    "set",
+                    "--no-cone",
+                    "specs.json",
+                    script
+                  );
+                  git(clone, "checkout", "-q", "main");
+                  assert.isFalse(
+                    fs.existsSync(path.join(clone, "tsconfig.json"))
+                  );
+                }
+                assert.deepStrictEqual(
+                  select(blobless ? clone : origin, file),
+                  { fallback: extra !== " ", formal },
+                  file
+                );
+              }
+            });
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
   TEST_TIMEOUT_MS
 );

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ALL_SHARDS: ReadonlyArray<string> = Object.freeze([
@@ -50,6 +50,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/cli/test/verify-assay-check-integration-mbt.test.ts", 25],
   ["packages/cli/test/verify-assay-integration-mbt.test.ts", 28],
   ["packages/core/test/realize/sdf-equiv.test.ts", 1.3],
+  ["packages/core/test/realize/select-shards-mbt.test.ts", 3.3],
   ["packages/core/test/verifier/anti-theater-mint-mbt.test.ts", 18],
   ["packages/core/test/verifier/assay-discovery-mbt.test.ts", 12],
   ["packages/core/test/verifier/assay-emitter-integration-mbt.test.ts", 32],
@@ -339,6 +340,7 @@ export interface FormalSuite {
   readonly path: string;
   readonly breaks: number;
   readonly inputs: ReadonlySet<string>;
+  readonly closure?: ReadonlySet<string>;
 }
 
 export const parseFormalSuites = (raw: unknown): ReadonlyArray<FormalSuite> => {
@@ -356,6 +358,291 @@ export const loadFormalSuites = (
   filePath = "specs.json"
 ): ReadonlyArray<FormalSuite> => parseFormalSuites(readSpecs(filePath));
 
+const CODE_FILE = /\.[cm]?[jt]sx?$/u;
+const REGEX_PREFIX_WORDS = new Set<string>([
+  "await",
+  "case",
+  "delete",
+  "do",
+  "else",
+  "in",
+  "instanceof",
+  "new",
+  "of",
+  "return",
+  "throw",
+  "typeof",
+  "void",
+  "yield",
+]);
+const CLOSERS: ReadonlyMap<string, string> = new Map([
+  ["(", ")"],
+  ["[", "]"],
+  ["{", "}"],
+]);
+const WORD = /[\p{ID_Start}$_#\d][\p{ID_Continue}$\u200c\u200d]*/uy;
+const BLANK = /(?:\s|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?\*\/)+/uy;
+const QUOTED = /"(?:[^"\\\r\n]|\\[\s\S])*"|'(?:[^'\\\r\n]|\\[\s\S])*'/uy;
+const TEMPLATE_CHUNK = /(?:[^`\\$]|\\[\s\S]|\$(?!\{))*(`|\$\{)/uy;
+const REGEX_LITERAL =
+  /\/(?:[^/\\[\r\n]|\\[^\r\n]|\[(?:[^\]\\\r\n]|\\[^\r\n])*\])+\/[a-z]*/uy;
+
+interface SourceToken {
+  readonly kind: "word" | "string" | "template" | "regex" | "punct";
+  readonly text: string;
+}
+
+const tokenizeSource = (source: string): ReadonlyArray<SourceToken> => {
+  const tokens: Array<SourceToken> = [];
+  const open: Array<string> = [];
+  let at = source.startsWith("#!") ? source.search(/$/mu) : 0;
+  const take = (pattern: RegExp): string | undefined => {
+    pattern.lastIndex = at;
+    const text = pattern.exec(source)?.[0];
+    if (text !== undefined) at += text.length;
+    return text;
+  };
+  const need = (pattern: RegExp, what: string): string => {
+    const start = at;
+    const text = take(pattern);
+    if (text === undefined)
+      throw new Error(`unterminated ${what} at offset ${start}`);
+    return text;
+  };
+  const takeTemplate = (): void => {
+    const text = need(TEMPLATE_CHUNK, "template");
+    tokens.push({ kind: "template", text });
+    if (text.endsWith("${")) open.push("`");
+  };
+  const regexAllowed = (): boolean => {
+    const last = tokens.at(-1);
+    if (last === undefined) return true;
+    if (last.kind === "word") return REGEX_PREFIX_WORDS.has(last.text);
+    return last.kind === "punct" && !/[)\]}]/u.test(last.text);
+  };
+  while (at < source.length) {
+    if (take(BLANK) !== undefined) continue;
+    const word = take(WORD);
+    if (word !== undefined) {
+      tokens.push({ kind: "word", text: word });
+      continue;
+    }
+    const ch = source[at] ?? "";
+    if (ch === '"' || ch === "'") {
+      const text = need(QUOTED, "string");
+      tokens.push({ kind: "string", text: text.slice(1, -1) });
+    } else if (ch === "/" && source[at + 1] === "*") {
+      throw new Error(`unterminated comment at offset ${at}`);
+    } else if (ch === "/" && regexAllowed()) {
+      tokens.push({ kind: "regex", text: need(REGEX_LITERAL, "regex") });
+    } else if (ch === "`") {
+      at += 1;
+      takeTemplate();
+    } else if (ch === "}" && open.at(-1) === "`") {
+      open.pop();
+      at += 1;
+      takeTemplate();
+    } else {
+      const closer = CLOSERS.get(ch);
+      if (closer !== undefined) open.push(closer);
+      else if (/[)\]}]/u.test(ch) && open.pop() !== ch)
+        throw new Error(`unbalanced '${ch}' at offset ${at}`);
+      tokens.push({ kind: "punct", text: ch });
+      at += 1;
+    }
+  }
+  if (open.length > 0) throw new Error("unbalanced source brackets");
+  return tokens;
+};
+
+export const parseModuleSpecifiers = (source: string): ReadonlySet<string> => {
+  const tokens = tokenizeSource(source);
+  const found = new Set<string>();
+  const is = (index: number, text: string): boolean => {
+    const token = tokens[index];
+    return (
+      token !== undefined &&
+      (token.kind === "word" || token.kind === "punct") &&
+      token.text === text
+    );
+  };
+  const put = (index: number): void => {
+    const token = tokens[index];
+    const text =
+      token?.kind === "template" ? token.text.slice(0, -1) : token?.text;
+    if (
+      (token?.kind !== "string" && token?.kind !== "template") ||
+      text === undefined ||
+      text === "" ||
+      token.text.endsWith("${") ||
+      text.includes("\\")
+    )
+      throw new Error("unsupported module specifier");
+    found.add(text);
+  };
+  const putFrom = (start: number): void => {
+    for (let index = start; index < tokens.length; index += 1) {
+      const token = tokens[index];
+      if (is(index, "from") && tokens[index + 1]?.kind === "string") {
+        put(index + 1);
+        return;
+      }
+      if (token?.kind === "punct" && !/[{},*]/u.test(token.text)) break;
+    }
+    throw new Error("unsupported module declaration");
+  };
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (is(index - 1, ".") && !is(index - 2, ".")) continue;
+    if (is(index, "import")) {
+      if (is(index + 1, "(")) {
+        if (!is(index + 3, ")") && !is(index + 3, ","))
+          throw new Error("unsupported dynamic import");
+        put(index + 2);
+      } else if (tokens[index + 1]?.kind === "string") put(index + 1);
+      else if (!is(index + 1, ".") && !is(index + 1, ":")) putFrom(index + 1);
+    } else if (is(index, "export")) {
+      const start = is(index + 1, "type") ? index + 2 : index + 1;
+      if (is(start, "*")) putFrom(start);
+      if (!is(start, "{")) continue;
+      let end = start;
+      while (!is(end, "}")) end += 1;
+      if (is(end + 1, "from")) put(end + 2);
+    }
+  }
+  return found;
+};
+
+export interface SourceTree {
+  readonly files: ReadonlySet<string>;
+  readonly read: (path: string) => string;
+}
+
+const readAliases = (
+  tree: SourceTree
+): ReadonlyArray<readonly [string, string]> => {
+  const config = parseStrictJson(tree.read("tsconfig.json"));
+  const options = isRecord(config) ? config["compilerOptions"] : undefined;
+  const paths = isRecord(options) ? options["paths"] : undefined;
+  if (!isRecord(paths)) throw new Error("tsconfig.json must declare paths");
+  return Object.entries(paths).map(([alias, targets]) => {
+    const target: unknown = Array.isArray(targets) ? targets[0] : undefined;
+    if (
+      !Array.isArray(targets) ||
+      targets.length !== 1 ||
+      typeof target !== "string" ||
+      !target.startsWith("./") ||
+      alias.split("*").length > 2 ||
+      alias.split("*").length !== target.split("*").length
+    )
+      throw new Error(`unsupported tsconfig path: ${alias}`);
+    return [alias, target.slice(2)] as const;
+  });
+};
+
+const resolveAlias = (
+  specifier: string,
+  aliases: ReadonlyArray<readonly [string, string]>
+): string | undefined => {
+  const exact = aliases.find(([alias]) => alias === specifier);
+  if (exact !== undefined) return exact[1];
+  let best: { readonly size: number; readonly path: string } | undefined;
+  for (const [alias, target] of aliases) {
+    const [head = "", tail] = alias.split("*");
+    if (
+      tail !== undefined &&
+      head.length > (best?.size ?? -1) &&
+      specifier.length >= head.length + tail.length &&
+      specifier.startsWith(head) &&
+      specifier.endsWith(tail)
+    )
+      best = {
+        size: head.length,
+        path: target
+          .split("*")
+          .join(specifier.slice(head.length, specifier.length - tail.length)),
+      };
+  }
+  return best?.path;
+};
+
+const localTarget = (input: {
+  readonly importer: string;
+  readonly specifier: string;
+  readonly aliases: ReadonlyArray<readonly [string, string]>;
+  readonly files: ReadonlySet<string>;
+}): string | undefined => {
+  const { importer, specifier, aliases, files } = input;
+  const bare = specifier.replace(/\?.*$/u, "");
+  const aliased = resolveAlias(bare, aliases);
+  if (
+    aliased === undefined &&
+    !/^(?:\.{1,2}(?:\/|$)|[/#]|file:|@proofseam(?:\/|$))/u.test(bare)
+  )
+    return undefined;
+  const base =
+    aliased ??
+    (bare.startsWith(".")
+      ? posix.join(posix.dirname(importer), bare).replace(/\/$/u, "")
+      : bare);
+  const stem = base.replace(/\.([cm]?)jsx?$/u, ".$1ts");
+  const target = [
+    base,
+    stem,
+    stem.replace(/\.ts$/u, ".tsx"),
+    `${base}.ts`,
+    `${base}.tsx`,
+    `${base}.js`,
+    `${base}/index.ts`,
+    `${base}/index.tsx`,
+    `${base}/index.js`,
+  ].find((candidate) => files.has(candidate));
+  if (target === undefined)
+    throw new Error(`unresolved local import ${specifier} in ${importer}`);
+  return target;
+};
+
+export const closeFormalSuites = ({
+  suites,
+  tree,
+}: {
+  readonly suites: ReadonlyArray<FormalSuite>;
+  readonly tree: SourceTree;
+}): ReadonlyArray<FormalSuite> => {
+  const aliases = readAliases(tree);
+  const edges = new Map<string, ReadonlyArray<string>>();
+  const importsOf = (importer: string): ReadonlyArray<string> => {
+    const known = edges.get(importer);
+    if (known !== undefined) return known;
+    if (!tree.files.has(importer))
+      throw new Error(`missing source file: ${importer}`);
+    const targets = [...parseModuleSpecifiers(tree.read(importer))].flatMap(
+      (specifier) =>
+        localTarget({ importer, specifier, aliases, files: tree.files }) ?? []
+    );
+    edges.set(importer, targets);
+    return targets;
+  };
+  return suites.map((suite) => {
+    const closure = new Set(suite.inputs);
+    for (const file of closure)
+      if (CODE_FILE.test(file))
+        for (const target of importsOf(file)) closure.add(target);
+    return { ...suite, closure };
+  });
+};
+
+export const closeTriggers = ({
+  triggers,
+  suites,
+}: {
+  readonly triggers: ReadonlySet<string>;
+  readonly suites: ReadonlyArray<FormalSuite>;
+}): ReadonlySet<string> =>
+  new Set([
+    ...triggers,
+    ...suites.flatMap(({ inputs, closure }) => [...(closure ?? inputs)]),
+  ]);
+
 export const formalSuiteSeconds = ({
   path,
   breaks,
@@ -370,17 +657,27 @@ export interface FormalShard {
   readonly seconds: number;
 }
 
-export const packFormalShards = (
-  suites: ReadonlyArray<FormalSuite>
-): ReadonlyArray<FormalShard> => {
+const packSlots = ({
+  suites,
+  numbered,
+}: {
+  readonly suites: ReadonlyArray<FormalSuite>;
+  readonly numbered: ReadonlyArray<FormalSuite>;
+}): ReadonlyArray<FormalShard> => {
   const bySlot = (a: FormalSuite, b: FormalSuite): number => {
     if (a.breaks !== b.breaks) return b.breaks - a.breaks;
     return a.path < b.path ? -1 : 1;
   };
-  const costs = [...suites].sort(bySlot).map((suite, index) => ({
-    slot: index + 1,
-    seconds: formalSuiteSeconds(suite),
-  }));
+  const chosen = new Set(suites.map(({ path }) => path));
+  const costs = [...numbered]
+    .sort(bySlot)
+    .flatMap((suite, index) =>
+      chosen.has(suite.path)
+        ? [{ slot: index + 1, seconds: formalSuiteSeconds(suite) }]
+        : []
+    );
+  if (costs.length !== suites.length)
+    throw new Error("every packed suite needs exactly one slot");
   if (costs.length === 0) return [{ slots: [1], total: 1, seconds: 0 }];
   const work = costs.reduce((sum, { seconds }) => sum + seconds, 0);
   const bins = Array.from(
@@ -399,8 +696,12 @@ export const packFormalShards = (
     lightest.slots.push(slot);
     lightest.seconds += seconds;
   }
-  return bins.map((bin) => ({ ...bin, total: costs.length }));
+  return bins.map((bin) => ({ ...bin, total: numbered.length }));
 };
+
+export const packFormalShards = (
+  suites: ReadonlyArray<FormalSuite>
+): ReadonlyArray<FormalShard> => packSlots({ suites, numbered: suites });
 
 const under = (f: string, prefix: string): boolean =>
   f === prefix || f.startsWith(`${prefix}/`);
@@ -557,15 +858,22 @@ export const buildSelectOutput = ({
   const core_mbt = selected.has("core-mbt");
   const idle = { formal: false, lean: false, core_mbt: false, dogfood: false };
   if (selected.has("formal")) {
-    const affected = fullFormal
-      ? suites
-      : suites.filter(({ inputs }) => changed.some((file) => inputs.has(file)));
-    for (const [position, shard] of packFormalShards(affected).entries())
+    const declared = suites.filter(({ inputs }) =>
+      changed.some((file) => inputs.has(file))
+    );
+    const reached = suites.filter(({ inputs, closure = inputs }) =>
+      changed.some((file) => closure.has(file))
+    );
+    const scoped = !fullFormal && reached.length === declared.length;
+    const affected = fullFormal ? suites : reached;
+    const numbered = scoped ? affected : suites;
+    const shards = packSlots({ suites: affected, numbered });
+    for (const [position, shard] of shards.entries())
       matrix.push({
         ...idle,
         id: `formal-${position + 1}`,
         formal: true,
-        formal_scoped: !fullFormal,
+        formal_scoped: scoped,
         formal_slots: shard.slots.join(" "),
         formal_total: shard.total,
       });
@@ -588,6 +896,66 @@ export const buildSelectOutput = ({
   return { matrix, has_shards, packages, rust, payload };
 };
 
+const GIT_MAX_BUFFER = 256 * 1024 * 1024;
+const PROMISOR_KEY = "remote.origin.promisor";
+
+const loadHeadTree = (): SourceTree => {
+  const git = (args: ReadonlyArray<string>, input = ""): Buffer =>
+    execFileSync("git", [...args], {
+      input,
+      maxBuffer: GIT_MAX_BUFFER,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+  const blobs = new Map<string, string>();
+  for (const entry of git(["ls-tree", "-r", "-z", "HEAD"])
+    .toString("utf8")
+    .split("\0")) {
+    const match = /^100\d{3} blob ([0-9a-f]+)\t([\s\S]+)$/u.exec(entry);
+    if (match !== null) blobs.set(match[2] ?? "", match[1] ?? "");
+  }
+  const paths = [...blobs.keys()].filter(
+    (path) => path === "tsconfig.json" || CODE_FILE.test(path)
+  );
+  const request = paths.map((path) => `${blobs.get(path) ?? ""}\n`).join("");
+  const partial = git(["config", "--default", "", "--get", PROMISOR_KEY]);
+  if (partial.toString("utf8").trim() === "true")
+    git(
+      [
+        "-c",
+        "fetch.negotiationAlgorithm=noop",
+        "fetch",
+        "origin",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--recurse-submodules=no",
+        "--filter=blob:none",
+        "--stdin",
+      ],
+      request
+    );
+  const batch = git(["cat-file", "--batch"], request);
+  const sources = new Map<string, string>();
+  let at = 0;
+  for (const path of paths) {
+    const end = batch.indexOf(0x0a, at);
+    const header = batch.toString("utf8", at, end);
+    const size = /^[0-9a-f]+ blob (\d+)$/u.exec(header)?.[1];
+    if (end < 0 || size === undefined)
+      throw new Error(`unreadable blob: ${path}`);
+    at = end + 1 + Number(size);
+    sources.set(path, batch.toString("utf8", end + 1, at));
+    at += 1;
+  }
+  return {
+    files: new Set(blobs.keys()),
+    read: (path) => {
+      const source = sources.get(path);
+      if (source === undefined) throw new Error(`unreadable source: ${path}`);
+      return source;
+    },
+  };
+};
+
 export const runCli = (
   env: Readonly<Record<string, string | undefined>> = process.env
 ): void => {
@@ -600,11 +968,12 @@ export const runCli = (
   const git = (args: ReadonlyArray<string>, trim = true): string => {
     const out = execFileSync("git", [...args], {
       encoding: "utf8",
+      maxBuffer: GIT_MAX_BUFFER,
       stdio: ["ignore", "pipe", "pipe"],
     });
     return trim ? out.trim() : out;
   };
-  const suites = loadFormalSuites();
+  let suites = loadFormalSuites();
   let changed: ReadonlyArray<string> = [];
   let plan: SelectPlan = { ids: [...ALL_SHARDS], fullFormal: true };
   if (canDiff) {
@@ -627,12 +996,18 @@ export const runCli = (
         )
           .split("\0")
           .filter((f) => f.length > 0);
+        const closed = closeFormalSuites({ suites, tree: loadHeadTree() });
         plan = selectPlan({
           files: changed,
-          triggers: loadSpecsTriggers(),
+          triggers: closeTriggers({
+            triggers: loadSpecsTriggers(),
+            suites: closed,
+          }),
         });
+        suites = closed;
       }
-    } catch {
+    } catch (cause) {
+      process.stderr.write(`selecting every shard: ${String(cause)}\n`);
       plan = { ids: [...ALL_SHARDS], fullFormal: true };
     }
   }
