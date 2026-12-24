@@ -526,31 +526,35 @@ impl Core {
 
     fn spines(&mut self, a: Val, b: Val, name: NameId) -> Res<bool> {
         let base = self.args.len();
-        self.spread(a);
-        let middle = self.args.len();
-        self.spread(b);
-        let end = self.args.len();
-        let skip = self.constant(name).map_or(0, |c| c.skip);
-        let result = self.arguments(base, middle, end, skip)?;
-        self.args.truncate(base);
-        Ok(result)
-    }
-
-    fn arguments(&mut self, base: usize, middle: usize, end: usize, skip: u64) -> Res<bool> {
-        let count = middle.saturating_sub(base);
-        if count != end.saturating_sub(middle) {
-            return Ok(false);
+        let (mut a, mut b) = (a, b);
+        while a != b {
+            match (self.heap.cell(a), self.heap.cell(b)) {
+                (Cell::App(f, x), Cell::App(g, y)) => {
+                    self.args.push(x);
+                    self.args.push(y);
+                    a = f;
+                    b = g;
+                }
+                (Cell::App(..), _) | (_, Cell::App(..)) => {
+                    self.args.truncate(base);
+                    return Ok(false);
+                }
+                _ => break,
+            }
         }
-        let mut skip = skip;
-        for at in 0..count {
+        let mut skip = self.constant(name).map_or(0, |c| c.skip);
+        if skip != 0 {
+            for _ in 0..self.arity(a) {
+                skip = skip.wrapping_shr(1);
+            }
+        }
+        while self.args.len() > base {
+            let right = self.args.pop().ok_or(Fail::Invalid)?;
+            let left = self.args.pop().ok_or(Fail::Invalid)?;
             let skipped = skip & 1 != 0;
             skip = skip.wrapping_shr(1);
-            if skipped {
-                continue;
-            }
-            let left = self.arg(base, middle, at).ok_or(Fail::Invalid)?;
-            let right = self.arg(middle, end, at).ok_or(Fail::Invalid)?;
-            if !self.conv(left, right)? {
+            if !skipped && !self.conv(left, right)? {
+                self.args.truncate(base);
                 return Ok(false);
             }
         }
