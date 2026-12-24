@@ -741,38 +741,33 @@ def proofUsesOnlyStd (env : Environment) (cSet : Std.HashSet Name) (e : Expr) : 
       todo := refs.toList ++ todo
     | none => return false
   return true
-def isKnownInhabited (env : Environment) (cSet : Std.HashSet Name) (xt : Expr) : Meta.MetaM Bool := do
-  tryCatchRuntimeEx
-    (withHeartbeatCap 20_000_000 do
-      if (← Meta.whnf xt).isSort then return true
-      if (← Meta.isProp xt) then return false
-      let cleanLctx := (← getLCtx).foldl (init := ({} : LocalContext)) fun acc d =>
-        if d.isImplementationDetail then acc
-        else if d.type.isSort then acc.addDecl d
-        else acc
-      Meta.withLCtx cleanLctx #[] do
-        try
-          let inhTy ← Meta.mkAppM \`Inhabited #[xt]
-          if let .some prf ← Meta.trySynthInstance inhTy then
-            let prf ← instantiateMVars prf
-            if proofUsesOnlyStd env cSet prf then return true
-        catch _ => pure ()
-        try
-          let neTy ← Meta.mkAppM \`Nonempty #[xt]
-          if let .some prf ← Meta.trySynthInstance neTy then
-            let prf ← instantiateMVars prf
-            if proofUsesOnlyStd env cSet prf then return true
-        catch _ => pure ()
-        if let some indName := xt.getAppFn.constName? then
-          if let some (.inductInfo ind) := env.find? indName then
-            if xt.getAppArgs.size == ind.numParams then
-              let hasNullary := ind.ctors.any fun ctor =>
-                match env.find? ctor with
-                | some (.ctorInfo ci) => ci.numFields == 0
-                | _ => false
-              if hasNullary then return true
-        return false)
-    (fun _ => return false)
+def isKnownInhabited (env : Environment) (cSet : Std.HashSet Name) (xt : Expr) (strict : Bool := false) : Meta.MetaM Bool := do
+  let attempt (m : Meta.MetaM Bool) : Meta.MetaM Bool :=
+    if strict then m else try m catch _ => pure false
+  let hasInstance (cls : Name) : Meta.MetaM Bool := do
+    let .some prf ← Meta.trySynthInstance (← Meta.mkAppM cls #[xt]) | return false
+    return proofUsesOnlyStd env cSet (← instantiateMVars prf)
+  let check : Meta.MetaM Bool := withHeartbeatCap 20_000_000 do
+    if (← Meta.whnf xt).isSort then return true
+    if (← Meta.isProp xt) then return false
+    let lctx ← getLCtx
+    let scope := if strict then lctx else lctx.foldl (init := ({} : LocalContext)) fun acc d =>
+      if d.isImplementationDetail then acc
+      else if d.type.isSort then acc.addDecl d
+      else acc
+    Meta.withLCtx scope #[] do
+      if ← attempt (hasInstance \`Inhabited) then return true
+      if ← attempt (hasInstance \`Nonempty) then return true
+      if let some indName := xt.getAppFn.constName? then
+        if let some (.inductInfo ind) := env.find? indName then
+          if xt.getAppArgs.size == ind.numParams then
+            let hasNullary := ind.ctors.any fun ctor =>
+              match env.find? ctor with
+              | some (.ctorInfo ci) => ci.numFields == 0
+              | _ => false
+            if hasNullary then return true
+      return false
+  if strict then check else tryCatchRuntimeEx check (fun _ => return false)
 partial def isStructOrEmpty (env : Environment) (cSet : Std.HashSet Name) (ty : Expr) : Meta.MetaM Bool := do
   if ← isKnownInhabited env cSet ty then return false
   let some indName := ty.getAppFn.constName? | return false
@@ -949,14 +944,14 @@ partial def fieldPremises (env : Environment) (cSet : Std.HashSet Name) (fields 
   let q := d.headBeta
   let isClaim ← Meta.isProp q
   let isIdle := !b.hasLooseBVars
-  if isClaim || isIdle then
+  let isOpen ← if isClaim then pure true else if isIdle then (! ·) <$> isKnownInhabited env cSet q (strict := true) else pure false
+  if isOpen then
     if let some (fn, inner) ← soleConstructor? q then
       let curried ← Meta.forallTelescope inner fun ys _ => Meta.mkForallFVars ys (b.instantiate1 (mkAppN fn ys))
       return ← fieldPremises env cSet curried xs claims k
   let absurd ← if isClaim then literalFalse q else pure false
-  let counts ← if isClaim then pure !absurd else if isIdle then (! ·) <$> isKnownInhabited env cSet q else pure false
   Meta.withLocalDeclD n (if absurd then mkConst \`False else q) fun x =>
-    fieldPremises env cSet (b.instantiate1 x) (xs.push x) (if counts then claims.push x.fvarId! else claims) k
+    fieldPremises env cSet (b.instantiate1 x) (xs.push x) (if isOpen && !absurd then claims.push x.fvarId! else claims) k
 def withFieldSets (env : Environment) (cSet : Std.HashSet Name) (all : Array Expr) (claims : Array FVarId) (k : List (Array Expr) → Meta.MetaM α) : Meta.MetaM α := do
   let splits ← claims.anyM fun c => return (← soleConstructor? (← c.getType)).isSome
   if !splits then return ← k []

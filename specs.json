@@ -2193,6 +2193,21 @@
         }
       ]
     },
+    "packages/core/test/verifier/vacuity-abort-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if strict then m else try m",
+          "replace": "if false then m else try m"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "  if strict then check else",
+          "replace": "  if false then check else"
+        }
+      ]
+    },
     "packages/core/test/verifier/vacuity-premise-mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
@@ -2200,6 +2215,26 @@
         "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "|| needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let scope := if strict then lctx else",
+          "replace": "let scope := if false then lctx else"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "  if isOpen then\n    if let",
+          "replace": "  if isClaim then\n    if let"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "isKnownInhabited env cSet q (strict := true)",
+          "replace": "isKnownInhabited env cSet q"
+        },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(← premiseSets all claims) ++ fieldSets do",
@@ -2217,12 +2252,12 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if isIdle then (! ·) <$> isKnownInhabited env cSet q else",
+          "find": "if isIdle then (! ·) <$> isKnownInhabited env cSet q (strict := true) else",
           "replace": "if isIdle then pure false else"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "(! ·) <$> isKnownInhabited env cSet q else",
+          "find": "(! ·) <$> isKnownInhabited env cSet q (strict := true) else",
           "replace": "pure true else"
         },
         {
@@ -2249,11 +2284,6 @@
         "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
-        {
-          "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "  if isClaim || isIdle then\n    if let",
-          "replace": "  if isClaim then\n    if let"
-        },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "ctor.numFields == 0 || args.size",

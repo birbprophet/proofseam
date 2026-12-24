@@ -87,7 +87,7 @@ const SPLIT_SUITES = {
   },
   "packages/core/test/verifier/vacuity-premise-mbt.test.ts": {
     suites: 2,
-    breaks: 21,
+    breaks: 24,
   },
 };
 const EXTRACTED_SUITES = {

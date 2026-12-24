@@ -345,6 +345,26 @@ const SHAPES = {
       `structure ${id}_claim (x : Nat) : Prop where\n  a : ∃ _ : Nat, x + ${c} < x\ntheorem ${id} (x : Nat) : ¬ ${id}_claim x := fun ⟨_, a⟩ => by omega`,
     projections("a")
   ),
+  ambientParameter: vacuous(
+    2,
+    (id, c) =>
+      `structure ${id}_claim (x : Nat) (h : x ≠ ${c}) : Prop where\n  a : x = ${c}\n  b : h = h\ntheorem ${id} (x : Nat) (h : x ≠ ${c}) : ¬ ${id}_claim x h := fun k => h k.a`,
+    projections("a", "b")
+  ),
+  ambientUnreferenced: satisfiable(
+    1,
+    (id, c) =>
+      `structure ${id}_claim (x y : Nat) : Prop where\n  a : x = ${c}\n  b : y = y\ntheorem ${id} (x y : Nat) (h : x ≠ ${c}) : ¬ ${id}_claim x y := fun k => h k.a`
+  ),
+  idleDependent: open(
+    (id, c) =>
+      `inductive ${id}_claim (x : Nat) : Prop\n  | mk (i : Fin (x + 1)) (a : x + ${c} < x) : ${id}_claim x\ntheorem ${id} (x : Nat) : ¬ ${id}_claim x := fun ⟨_, a⟩ => by omega`
+  ),
+  idleFamily: vacuous(
+    1,
+    (id, c) =>
+      `inductive ${id}_claim (f : Nat → Type) (x : Nat) : Prop\n  | mk (i : f x) (a : x + ${c} < x) : ${id}_claim f x\ntheorem ${id} (f : Nat → Type) (x : Nat) : ¬ ${id}_claim f x := fun ⟨_, a⟩ => by omega`
+  ),
   emptyType: open(
     (id) => `theorem ${id} : ¬ Nonempty Empty := fun ⟨x⟩ => x.elim`
   ),
@@ -426,6 +446,10 @@ const KEYS = [
   "idleProduct",
   "idleBinder",
   "idleExists",
+  "ambientParameter",
+  "ambientUnreferenced",
+  "idleDependent",
+  "idleFamily",
   "emptyType",
   "refutedIff",
   "indexedClaim",
