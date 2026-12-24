@@ -109,7 +109,7 @@ export const CrateVerifyOutcome = S.Union([
     extractionDigest: S.String,
     crateSpecHash: S.String,
     verifiedFunctions: S.Array(S.String),
-    vectorsChecked: S.Number,
+    vectorsChecked: S.Int.check(S.isGreaterThanOrEqualTo(0)),
     vectorPolicy: ConformanceVectorPolicy,
     vectorsDigest: S.optionalKey(C.Sha256Digest),
     coverage: Coverage,

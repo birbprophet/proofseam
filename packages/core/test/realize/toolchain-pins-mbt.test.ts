@@ -381,8 +381,12 @@ const OUTCOME_KINDS = [
   "upperCommit",
   "zeroVectors",
   "negativeVectors",
+  "fractionalVectors",
+  "nonFiniteVectors",
   "missingVectorsDigest",
   "noneWithCount",
+  "noneWithNegative",
+  "noneWithFraction",
   "noneWithDigest",
 ] as const;
 type OutcomeKind = (typeof OUTCOME_KINDS)[number];
@@ -462,10 +466,21 @@ const outcomeOf = (kind: OutcomeKind, sha: string, at: number): unknown => {
       return { ...verified, vectorsChecked: 0 };
     case "negativeVectors":
       return { ...verified, vectorsChecked: -1 - at };
+    case "fractionalVectors":
+      return { ...verified, vectorsChecked: at + 0.5 };
+    case "nonFiniteVectors":
+      return { ...verified, vectorsChecked: Infinity };
     case "missingVectorsDigest":
       return withoutKey("vectorsDigest")(verified);
     case "noneWithCount":
       return withoutKey("vectorsDigest")({ ...none, vectorsChecked: at + 1 });
+    case "noneWithNegative":
+      return withoutKey("vectorsDigest")({ ...none, vectorsChecked: -1 - at });
+    case "noneWithFraction":
+      return withoutKey("vectorsDigest")({
+        ...none,
+        vectorsChecked: -0.5 - at,
+      });
     case "noneWithDigest":
       return none;
   }

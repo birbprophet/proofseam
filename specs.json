@@ -5196,6 +5196,16 @@
           "file": "packages/core/src/realize/cli.ts",
           "find": "checked === (o.vectorsDigest !== undefined)",
           "replace": "true"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "vectorsChecked: S.Int.check(S.isGreaterThanOrEqualTo(0)),",
+          "replace": "vectorsChecked: S.Int,"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "vectorsChecked: S.Int.check(S.isGreaterThanOrEqualTo(0)),",
+          "replace": "vectorsChecked: S.Number.check(S.isGreaterThanOrEqualTo(0)),"
         }
       ]
     },
