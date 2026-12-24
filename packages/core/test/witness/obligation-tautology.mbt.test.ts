@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Num from "effect/Number";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
+import * as R from "effect/Record";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
@@ -1563,37 +1564,49 @@ const ERASERS = [
   'Reflect.defineProperty(m, "extra", { value: 1 });',
   "Object.setPrototypeOf(m, null);",
 ] as const;
-const DECLARED = {
-  flag: "const flag = true;",
-  x: "const x = ext(1);",
-  ok: "const ok = m.r === target;",
-} as const;
+const DECLARED: ReadonlyMap<string, string> = new Map([
+  ["flag", "const flag = true;"],
+  ["x", "const x = ext(1);"],
+  ["ok", "const ok = m.r === target;"],
+]);
 const ORDERS = [
-  ["flag", "x", "ok"],
-  ["ok", "x", "flag"],
-  ["x", "flag", "ok"],
-  ["x", "ok", "flag"],
-  ["flag", "ok", "x"],
-  ["ok", "flag", "x"],
+  "flag x ok",
+  "ok x flag",
+  "x flag ok",
+  "x ok flag",
+  "flag ok x",
+  "ok flag x",
 ] as const;
-const PAIRED: ReadonlyArray<
-  readonly [boolean, (a: string, b: string) => string]
-> = [
-  [true, (a, b) => `Object.is(${a}, ${b})`],
-  [true, (a, b) => `(${a} === ${b})`],
-  [true, (a, b) => `(${a} !== ${b})`],
-  [true, (a, b) => `(${a} == ${b})`],
-  [true, (a, b) => `(${a} != ${b})`],
-  [true, (a, b) => `(${a} * ${b})`],
-  [true, (a, b) => `(${a} & ${b})`],
-  [true, (a, b) => `(${a} | ${b})`],
-  [true, (a, b) => `(${a} ^ ${b})`],
-  [false, (a, b) => `(${a} + ${b})`],
-  [false, (a, b) => `(${a} - ${b})`],
-  [false, (a, b) => `(${a} < ${b})`],
-  [false, (a, b) => `(${a} && ${b})`],
-  [false, (a, b) => `(${a} || ${b})`],
-];
+type Operand = number | boolean | string;
+const isFalsy = (a: Operand) => a === false || a === 0 || a === "";
+const looselyEqual = (a: Operand, b: Operand) =>
+  typeof a === typeof b ? a === b : Number(a) === Number(b);
+const OPERATORS = {
+  "===": (a: Operand, b: Operand) => a === b,
+  "!==": (a: Operand, b: Operand) => a !== b,
+  "*": (a: Operand, b: Operand) => Number(a) * Number(b),
+  "&": (a: Operand, b: Operand) => Number(a) & Number(b),
+  "|": (a: Operand, b: Operand) => Number(a) | Number(b),
+  "^": (a: Operand, b: Operand) => Number(a) ^ Number(b),
+  "-": (a: Operand, b: Operand) => Number(a) - Number(b),
+  "+": (a: Operand, b: Operand) =>
+    typeof a === "string" || typeof b === "string"
+      ? `${String(a)}${String(b)}`
+      : Number(a) + Number(b),
+  "<": (a: Operand, b: Operand) => Number(a) < Number(b),
+  "&&": (a: Operand, b: Operand) => (isFalsy(a) ? a : b),
+  "||": (a: Operand, b: Operand) => (isFalsy(a) ? b : a),
+  "==": (a: Operand, b: Operand) => looselyEqual(a, b),
+  "!=": (a: Operand, b: Operand) => !looselyEqual(a, b),
+  is: (a: Operand, b: Operand) => Object.is(a, b),
+} as const;
+const OPERANDS: ReadonlyArray<Operand> = [true, false, 0, 1, 2, "", "a", "1"];
+const commutesInJs = (op: keyof typeof OPERATORS): boolean =>
+  Arr.every(OPERANDS, (a) =>
+    Arr.every(OPERANDS, (b) =>
+      Object.is(OPERATORS[op](a, b), OPERATORS[op](b, a))
+    )
+  );
 interface Surface {
   readonly source: (depth: number) => string;
   readonly codes: ReadonlyArray<Code>;
@@ -2226,27 +2239,30 @@ describe("@proofseam/core/witness tautological-obligation detector", () => {
         const verdict = yield* exhaustive({
           axes: {
             order: ORDERS,
-            pair: PAIRED,
+            op: R.keys(OPERATORS),
             swapLeft: [false, true],
             swapRight: [false, true],
           },
-          prop: ({ order, pair: [commutes, show], swapLeft, swapRight }) =>
+          prop: ({ order, op, swapLeft, swapRight }) =>
             Effect.sync(() => {
-              const side = (name: string, swap: boolean) =>
-                swap ? show(name, "x") : show("x", name);
+              const side = (name: string, swap: boolean) => {
+                const [a, b] = swap ? [name, "x"] : ["x", name];
+                return op === "is"
+                  ? `Object.is(${a}, ${b})`
+                  : `(${a} ${op} ${b})`;
+              };
+              const setup = Arr.map(
+                Str.split(" ")(order),
+                (name) => DECLARED.get(name) ?? ""
+              );
               const source = `${IMPORTS}${prop(
-                `const m = { r: target };\n${Arr.join(
-                  Arr.map(order, (name) => DECLARED[name]),
-                  "\n"
-                )}\nassert(${side("ok", swapLeft)} === ${side("flag", swapRight)});`
+                `const m = { r: target };\n${Arr.join(setup, "\n")}\nassert(${side("ok", swapLeft)} === ${side("flag", swapRight)});`
               )}`;
               const found = Arr.map(scan(source), (f) => f.code);
-              if (!commutes && swapLeft !== swapRight) {
-                assert.deepStrictEqual(found, [], source);
-                return;
-              }
-              assert.strictEqual(found.length, 1, source);
-              assert.include([CIRCULAR, VACUOUS], found[0], source);
+              const expected = swapLeft === swapRight || commutesInJs(op);
+              assert.strictEqual(found.length, expected ? 1 : 0, source);
+              if (expected)
+                assert.include([CIRCULAR, VACUOUS], found[0], source);
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
