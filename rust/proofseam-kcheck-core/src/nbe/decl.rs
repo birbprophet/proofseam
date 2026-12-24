@@ -5,7 +5,7 @@ use super::primitive::certify_native;
 use super::state::{Constant, Core, Kind, Native, Proof, Word};
 use super::table::index;
 use super::term::{Node, TermId};
-use super::value::{Cell, Scope};
+use super::value::Cell;
 use crate::env::{QuotKind, ReducibilityHint};
 use crate::level::{LevelId, NameId};
 
@@ -99,7 +99,7 @@ fn proof_shape(core: &mut Core, ty: TermId) -> Res<(u64, Proof)> {
     let mut skip = 0_u64;
     let mut bit = 1_u64;
     let vars = core.heap.vars_len();
-    let (mut term, mut scope) = (ty, Scope::rooted(0));
+    let (mut term, mut scope) = (ty, core.heap.scope(0)?);
     while let Node::Pi(domain, body) = core.node(term) {
         let domain = core.eval(domain, &scope)?;
         if bit != 0 && core.is_prop(domain)? {
@@ -204,7 +204,8 @@ fn set_native(core: &mut Core, name: NameId, found: Native) -> Res<()> {
 fn check_value(core: &mut Core, header: &Header, value: TermId) -> Res<()> {
     check_scope(core, header, value)?;
     let expected = core.open_term(header.ty)?;
-    core.check_goal(value, &Scope::rooted(0), expected, false)?;
+    let scope = core.heap.scope(0)?;
+    core.check_goal(value, &scope, expected, false)?;
     Ok(())
 }
 

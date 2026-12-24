@@ -4,7 +4,7 @@ use super::fail::{Fail, Res};
 use super::state::{Core, Mode, Side, Word};
 use super::table::{Memo, pair, split};
 use super::term::{Node, TermId};
-use super::value::{Cell, Scope, Val};
+use super::value::{Cell, Val};
 use crate::level::{LevelId, NameId};
 
 const MAP_LIMIT: usize = 1 << 20;
@@ -27,8 +27,6 @@ impl Map {
         self.0.set(pair(place, term.0), pair(0, result.0));
     }
 }
-
-const TOP: Scope = Scope::rooted(0);
 
 impl Core {
     pub(super) fn local_term(&mut self, at: Val) -> Res<TermId> {
@@ -146,7 +144,8 @@ impl Core {
     }
 
     pub(super) fn open_term(&mut self, term: TermId) -> Res<Val> {
-        self.eval(term, &TOP)
+        let scope = self.heap.scope(0)?;
+        self.eval(term, &scope)
     }
 
     pub(super) fn reduce(&mut self, term: TermId) -> Res<TermId> {
@@ -162,7 +161,8 @@ impl Core {
     }
 
     pub(super) fn type_of(&mut self, term: TermId) -> Res<TermId> {
-        let ty = self.check(term, &TOP, false)?.ty;
+        let scope = self.heap.scope(0)?;
+        let ty = self.check(term, &scope, false)?.ty;
         self.quote(ty)
     }
 
@@ -221,7 +221,8 @@ impl Core {
     }
 
     pub(super) fn sort_term(&mut self, term: TermId) -> Res<LevelId> {
-        Ok(self.check_sort(term, &TOP, false)?.0)
+        let scope = self.heap.scope(0)?;
+        Ok(self.check_sort(term, &scope, false)?.0)
     }
 
     pub(super) fn equal(&mut self, a: TermId, b: TermId) -> Res<bool> {

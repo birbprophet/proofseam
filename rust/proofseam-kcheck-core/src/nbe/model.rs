@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use super::fail::{Fail, Res};
 use super::source::{Binding, Records};
 use super::term::{Node, TermId, Terms};
-use super::value::{Cell, Heap, Scope, Shape, Val};
+use super::value::{Cell, Heap, Shape, Val};
 use crate::expr::{ExportId, ExportNode};
 use crate::level::LevelArena;
 
@@ -62,7 +62,7 @@ fn closures_return_their_own_captures_and_nothing_else() -> Res<()> {
     for _ in 0..400_u32 {
         let mut heap = Heap::new(NODES, true, true);
         let sort = heap.make(Cell::Sort(levels.zero()))?;
-        let mut scope = Scope::rooted(0);
+        let mut scope = heap.scope(0)?;
         let mut bound = Vec::new();
         for level in 0..170 {
             let value = heap.local(level, sort)?;
@@ -114,7 +114,7 @@ fn reopened_closures_never_regain_a_dropped_variable() -> Res<()> {
     for _ in 0..2_000_u32 {
         let mut heap = Heap::new(NODES, true, true);
         let sort = heap.make(Cell::Sort(levels.zero()))?;
-        let mut scope = Scope::rooted(0);
+        let mut scope = heap.scope(0)?;
         let mut bound = Vec::new();
         for level in 0..170 {
             let value = heap.local(level, sort)?;
@@ -169,7 +169,7 @@ fn covers_agrees_with_closing_the_term_again() -> Res<()> {
         let sort = heap.make(Cell::Sort(levels.zero()))?;
         let mut scopes = Vec::new();
         for shifted in [false, true] {
-            let mut scope = Scope::rooted(0);
+            let mut scope = heap.scope(0)?;
             for level in 0..70_u32 {
                 let shift = u32::from(shifted && level.is_multiple_of(3));
                 let value = heap.local(level.saturating_add(shift), sort)?;
@@ -270,7 +270,7 @@ fn deepening_after_binding_keeps_every_variable_and_level() -> Res<()> {
     for _ in 0..400_u32 {
         let mut heap = Heap::new(NODES, true, true);
         let sort = heap.make(Cell::Sort(levels.zero()))?;
-        let mut scope = Scope::rooted(0);
+        let mut scope = heap.scope(0)?;
         let mut bound = Vec::new();
         let size = pick(&mut random, &[3_u32, 40, 140])?;
         for level in 0..size {
@@ -310,7 +310,7 @@ fn handles_without_a_term_are_never_closed() -> Res<()> {
             reading(&mut heap, &levels, &[idx]).ok_or(Fail::Nodes)?;
         }
         let sort = heap.make(Cell::Sort(levels.zero()))?;
-        let mut scope = Scope::rooted(0);
+        let mut scope = heap.scope(0)?;
         for _ in 0..8_u32 {
             scope = heap.deepen(&scope, sort)?;
         }
@@ -399,5 +399,56 @@ fn copies_found_while_reading_are_the_ones_found_afterwards() -> Res<()> {
         }
     }
     assert!(copied > 10_000, "{copied}");
+    Ok(())
+}
+
+#[test]
+fn scopes_from_before_a_clear_or_without_a_root_change_nothing() -> Res<()> {
+    let mut random = Random(0x1d8e_4e27_c47d_124f);
+    let levels = LevelArena::new();
+    let mut stale = 0_usize;
+    for _ in 0..400_u32 {
+        let mut heap = Heap::new(NODES, true, true);
+        for root in 1..=random.below(6) {
+            assert!(heap.scope(root).is_err(), "{root}");
+        }
+        assert!(heap.scope(u32::MAX).is_err());
+        let mut scopes = Vec::new();
+        let mut sort = heap.make(Cell::Sort(levels.zero()))?;
+        for _ in 0..30_u32 {
+            if random.below(6) == 0 {
+                heap.clear();
+                sort = heap.make(Cell::Sort(levels.zero()))?;
+                for (live, _) in &mut scopes {
+                    *live = false;
+                }
+            }
+            scopes.push((true, heap.scope(0)?));
+            let (live, scope) = pick(&mut random, &scopes)?;
+            let before = (heap.vars_len(), heap.size());
+            let made = match random.below(4) {
+                0 => heap.bind(&scope, sort),
+                1 => heap.deepen(&scope, sort),
+                2 => {
+                    let mut scope = scope;
+                    heap.extend(&mut scope, sort).map(|()| scope)
+                }
+                _ => {
+                    let term = TermId(0);
+                    heap.close(Shape::Lam, term, &scope).map(|_| scope)
+                }
+            };
+            if live {
+                if let Ok(scope) = made {
+                    scopes.push((true, scope));
+                }
+            } else {
+                count(&mut stale);
+                assert!(made.is_err());
+                assert_eq!((heap.vars_len(), heap.size()), before);
+            }
+        }
+    }
+    assert!(stale > 1_000, "{stale}");
     Ok(())
 }

@@ -298,7 +298,8 @@ impl Core {
     ) -> Res<Next> {
         let root = self.const_root(name, levels)?;
         let vars = self.heap.vars_len();
-        let head = self.descend(value, Scope::rooted(root), base, pick)?;
+        let scope = self.heap.scope(root)?;
+        let head = self.descend(value, scope, base, pick)?;
         self.heap.vars.truncate(vars);
         Ok(head)
     }
@@ -451,7 +452,7 @@ impl Core {
         if calls != 0 {
             let root = self.const_root(name, levels)?;
             let vars = self.heap.vars_len();
-            let mut scope = Scope::rooted(root);
+            let mut scope = self.heap.scope(root)?;
             for at in 0..prefix {
                 let value = self.arg(base, end, at).ok_or(Fail::Invalid)?;
                 self.heap.extend(&mut scope, value)?;

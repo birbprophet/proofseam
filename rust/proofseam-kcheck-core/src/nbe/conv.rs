@@ -5,7 +5,7 @@ use super::state::{Core, Kind, Mode, Proof, Side, Traits, Word};
 use super::table::{index, pair};
 use super::tally::{Event, hit};
 use super::term::Node;
-use super::value::{Cell, Scope, Val};
+use super::value::{Cell, Val};
 use crate::level::NameId;
 use crate::nat::Nat;
 
@@ -137,11 +137,8 @@ impl Core {
                 Val::NONE
             };
             scope = self.heap.bind(&scope, local)?;
-            frame = Scope {
-                top: scope.top,
-                count: scope.count,
-                ..frame
-            };
+            frame.top = scope.top;
+            frame.count = scope.count;
             left = body;
             right = inner;
         }

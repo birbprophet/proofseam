@@ -12,6 +12,7 @@ const NEAR: u32 = 31;
 const UNKNOWN: u32 = u32::MAX;
 const FAR: u32 = 1 << NEAR;
 const DEEP: u32 = 128;
+const DEAD: u32 = u32::MAX;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) struct Val(pub(super) u32);
@@ -91,21 +92,7 @@ pub(super) struct Scope {
     pub(super) root: u32,
     pub(super) context: u32,
     pub(super) chain: u32,
-}
-
-impl Scope {
-    pub(super) const fn rooted(root: u32) -> Self {
-        Self {
-            top: 0,
-            count: 0,
-            env: 0,
-            mask: 0,
-            extent: 0,
-            root,
-            context: 0,
-            chain: 0,
-        }
-    }
+    generation: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -127,6 +114,7 @@ pub struct Heap {
     known_roots: Interner,
     contexts: Vec<Context>,
     known_contexts: Interner,
+    generation: u32,
     max_nodes: usize,
     share_locals: bool,
 }
@@ -183,6 +171,7 @@ impl Heap {
             known_roots: Interner::new(),
             contexts: Vec::new(),
             known_contexts: Interner::new(),
+            generation: 0,
             max_nodes: index(max_nodes.min(ID_LIMIT)),
             share_locals,
         };
@@ -191,6 +180,7 @@ impl Heap {
     }
 
     pub(super) fn clear(&mut self) {
+        self.generation = self.generation.saturating_add(1);
         self.terms.clear_scratch();
         self.slots.clear();
         self.known.clear();
@@ -337,12 +327,37 @@ impl Heap {
         self.insert(at, hash, cell, next, Val::NONE)
     }
 
+    pub(super) fn scope(&self, root: u32) -> Result<Scope, Code> {
+        if index(root) >= self.roots.len() || self.generation == DEAD {
+            return Err(Fail::Invalid.into());
+        }
+        Ok(Scope {
+            top: 0,
+            count: 0,
+            env: 0,
+            mask: 0,
+            extent: 0,
+            root,
+            context: 0,
+            chain: 0,
+            generation: self.generation,
+        })
+    }
+
+    #[inline]
+    const fn holds(&self, scope: &Scope) -> bool {
+        scope.generation == self.generation
+    }
+
     pub(super) const fn vars_len(&self) -> usize {
         self.vars.len()
     }
 
     #[inline]
     pub(super) fn bind(&mut self, scope: &Scope, value: Val) -> Result<Scope, Code> {
+        if !self.holds(scope) {
+            return Err(Fail::Invalid.into());
+        }
         let mut top = self.vars.len();
         if scope.top != top && scope.count != 0 {
             let start = scope.top.wrapping_sub(index(scope.count));
@@ -363,6 +378,9 @@ impl Heap {
 
     #[inline]
     pub(super) fn extend(&mut self, scope: &mut Scope, value: Val) -> Result<(), Code> {
+        if !self.holds(scope) {
+            return Err(Fail::Invalid.into());
+        }
         if scope.top != self.vars.len() && scope.count != 0 {
             *scope = self.bind(scope, value)?;
             return Ok(());
@@ -387,6 +405,9 @@ impl Heap {
     }
 
     fn link(&mut self, parent: u32, value: Val) -> Result<u32, Code> {
+        if index(parent) >= self.contexts.len() {
+            return Err(Fail::Invalid.into());
+        }
         let hash = hash1(pair(parent, value.0));
         let contexts = &self.contexts;
         match self.known_contexts.seek(hash, |id| {
@@ -442,14 +463,20 @@ impl Heap {
         let info = self.terms.get(term);
         let deep = is_deep(info);
         let first = index(env).wrapping_add(1);
+        let root = self.pool.get(index(env));
         Scope {
             top: self.vars.len(),
             count: 0,
             env,
             mask: if deep { 0 } else { info.mask },
             extent: info.range(),
-            root: self.pool.get(index(env)).copied().unwrap_or(u32::MAX),
+            root: root.copied().unwrap_or(u32::MAX),
             context: UNKNOWN,
+            generation: if root.is_some() {
+                self.generation
+            } else {
+                DEAD
+            },
             chain: if deep {
                 self.pool.get(first).copied().unwrap_or(0)
             } else {
@@ -580,6 +607,9 @@ impl Heap {
     }
 
     pub(super) fn close(&mut self, shape: Shape, term: TermId, scope: &Scope) -> Result<Val, Code> {
+        if !self.holds(scope) {
+            return Err(Fail::Invalid.into());
+        }
         let info = *self.terms.get(term);
         if info.missing() {
             return Err(Fail::Invalid.into());
@@ -713,8 +743,20 @@ impl Heap {
             }
             return Some((used, state));
         }
-        let mut at = index(scope.env).wrapping_add(1);
+        let first = index(scope.env).wrapping_add(1);
         let mut near = scope.mask & !FAR;
+        if near & near.wrapping_add(1) == 0 && wanted & !near == 0 {
+            while wanted != 0 {
+                let at = first.wrapping_add(index(wanted.trailing_zeros()));
+                let value = *self.pool.get(at)?;
+                *key.words.get_mut(used)? = value;
+                state = step(state, value);
+                used = used.wrapping_add(1);
+                wanted &= wanted.wrapping_sub(1);
+            }
+            return Some((used, state));
+        }
+        let mut at = first;
         while wanted != 0 {
             let bit = wanted.isolate_lowest_one();
             while near & bit.wrapping_sub(1) != 0 {

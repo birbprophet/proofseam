@@ -5,7 +5,7 @@ use super::state::{Core, Kind, Mode, Side, Traits, Word};
 use super::table::index;
 use super::tally::{Event, hit};
 use super::term::Node;
-use super::value::{Cell, Scope, Val};
+use super::value::{Cell, Val};
 use crate::level::{LevelId, NameId};
 
 impl Core {
@@ -34,7 +34,10 @@ impl Core {
             Cell::Const { name, levels } => {
                 let root = self.const_root(name, levels)?;
                 let ty = self.constant(name).ok_or(Fail::Unknown(name))?.ty;
-                self.eval(ty, &Scope::rooted(root))
+                {
+                    let scope = self.heap.scope(root)?;
+                    self.eval(ty, &scope)
+                }
             }
             Cell::Sort(level) => {
                 let next = self.levels.succ(level).ok_or(Fail::Nodes)?;

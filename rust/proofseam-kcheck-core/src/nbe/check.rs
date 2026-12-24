@@ -379,11 +379,8 @@ impl Core {
                     Val::NONE
                 };
                 scope = self.heap.deepen(&scope, local)?;
-                frame = Scope {
-                    top: scope.top,
-                    count: frame.count.checked_add(1).ok_or(Fail::Nodes)?,
-                    ..frame
-                };
+                frame.top = scope.top;
+                frame.count = frame.count.checked_add(1).ok_or(Fail::Nodes)?;
                 term = body;
                 goal = codomain;
             }
