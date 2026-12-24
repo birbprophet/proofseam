@@ -9335,7 +9335,10 @@
       ]
     },
     "packages/core/test/contract/workflow-yaml-diff.mbt.test.ts": {
-      "covers": ["packages/core/src/contract/workflow-yaml.ts"],
+      "covers": [
+        "packages/core/src/contract/workflow-yaml.ts",
+        "packages/core/test/contract/workflow-yaml-oracle.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/contract/workflow-yaml.ts",
@@ -9471,6 +9474,26 @@
           "file": "packages/core/src/contract/workflow-yaml.ts",
           "find": "style === \"|\" ? Arr.join(collected, \"\\n\") : foldLines(collected);",
           "replace": "Arr.join(collected, \"\\n\");"
+        },
+        {
+          "file": "packages/core/test/contract/workflow-yaml-oracle.ts",
+          "find": "if (node.anchor !== undefined) return refused(\"anchor\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/test/contract/workflow-yaml-oracle.ts",
+          "find": "if (node.tag !== undefined) return refused(\"tag\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/test/contract/workflow-yaml-oracle.ts",
+          "find": "const name = convert(key);\n    if (!name.ok) return name;",
+          "replace": "const name = {\n      ok: true,\n      value: Yaml.isScalar(key) ? key.value : undefined,\n    } as const;"
+        },
+        {
+          "file": "packages/core/test/contract/workflow-yaml-oracle.ts",
+          "find": "if (typeof name.value !== \"string\") return refused(\"non-string key\");",
+          "replace": "if (typeof name.value !== \"string\") continue;"
         }
       ]
     }

@@ -315,7 +315,7 @@ The command check is tested against real `bash` runs in `shell-scan.mbt.test.ts`
 
 **Checked:**
 
-- `workflow-yaml-diff.mbt.test.ts` compares it with the `yaml` package, a development dependency that is not shipped. For every tested document that `parseWorkflowYaml` accepts, `yaml` must report one document with no errors or warnings, no anchors, aliases, custom tags, or non-string keys, and exactly the same value.
+- `workflow-yaml-diff.mbt.test.ts` compares it with the `yaml` package, a development dependency that is not shipped. For every tested document that `parseWorkflowYaml` accepts, `yaml` must report one document with no errors or warnings, no anchors, aliases, or explicit tags on any key or value, no non-string keys, and exactly the same value.
 - The inputs are a fixed table of constructs, workflows with generated scalars, keys, flow collections, block scalars, and document markers in the name, trigger, permission, condition, `needs`, `env`, and `run` positions, random token streams, and edited excerpts of this repository's workflows. Seeds are fixed. Minimum acceptance counts keep the comparison from passing because everything is refused.
 
 **Refused, failing closed:**

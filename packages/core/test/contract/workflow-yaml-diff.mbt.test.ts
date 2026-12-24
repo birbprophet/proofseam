@@ -10,82 +10,14 @@ import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
-import * as Yaml from "yaml";
 
 import type { Tape } from "../tape-replay.ts";
-
-type Decoded =
-  | { readonly ok: true; readonly value: unknown }
-  | { readonly ok: false; readonly reason: string };
-
-const refused = (reason: string): Decoded => ({ ok: false, reason });
-const CORE_TAGS = new Set(
-  Arr.map(
-    ["str", "int", "float", "bool", "null", "map", "seq"],
-    (name) => `tag:yaml.org,2002:${name}`
-  )
-);
-const UNPRINTABLE =
-  /[^\t\n\r\u0020-\u007e\u0085\u00a0-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/u;
-
-const convert = (node: unknown): Decoded => {
-  if (node === null) return { ok: true, value: null };
-  if (!Yaml.isNode(node) || Yaml.isAlias(node)) return refused("alias");
-  if (node.anchor !== undefined) return refused("anchor");
-  if (node.tag !== undefined && !CORE_TAGS.has(node.tag))
-    return refused(`tag ${node.tag}`);
-  if (Yaml.isScalar(node))
-    return typeof node.value === "number" && !Number.isFinite(node.value)
-      ? refused("non-finite number")
-      : { ok: true, value: node.value };
-  if (Yaml.isSeq(node)) {
-    const items: Array<unknown> = [];
-    for (const item of node.items) {
-      const next = convert(item);
-      if (!next.ok) return next;
-      items.push(next.value);
-    }
-    return { ok: true, value: items };
-  }
-  if (!Yaml.isMap(node)) return refused("unknown node");
-  const out: Record<string, unknown> = {};
-  for (const { key, value } of node.items) {
-    if (!Yaml.isScalar(key) || typeof key.value !== "string")
-      return refused(`non-string key ${String(key)}`);
-    if (key.value === "<<") return refused("merge key");
-    const next = convert(value);
-    if (!next.ok) return next;
-    Object.defineProperty(out, key.value, {
-      value: next.value,
-      enumerable: true,
-      configurable: true,
-      writable: true,
-    });
-  }
-  return { ok: true, value: out };
-};
-
-const oracle = (raw: string): Decoded => {
-  if (UNPRINTABLE.test(raw)) return refused("unprintable character");
-  const docs = Yaml.parseAllDocuments(raw, {
-    version: "1.2",
-    schema: "core",
-    strict: true,
-    uniqueKeys: true,
-    merge: false,
-    logLevel: "silent",
-  });
-  const [doc] = docs;
-  if (doc === undefined || docs.length !== 1)
-    return refused(`${String(docs.length)} documents`);
-  const [problem] = [...doc.errors, ...doc.warnings];
-  return problem === undefined ? convert(doc.contents) : refused(problem.code);
-};
+import { decodeReference } from "./workflow-yaml-oracle.ts";
 
 const agrees = (raw: string): boolean => {
   const actual = parseWorkflowYaml(raw);
   if (Result.isFailure(actual)) return false;
-  const expected = oracle(raw);
+  const expected = decodeReference(raw);
   assert.isTrue(
     expected.ok && isDeepStrictEqual(actual.success, expected.value),
     `accepted input diverges from YAML 1.2: ${JSON.stringify({ raw, actual: actual.success, expected })}`
@@ -220,6 +152,83 @@ it.effect(
 );
 
 const some = (t: Tape, xs: ReadonlyArray<string>): string => t.pick(xs) ?? "";
+
+const POSITIONS = {
+  blockKey: (node: string) => `${node}: build\n`,
+  nestedKey: (node: string) => `jobs:\n  - ${node}: build\n`,
+  flowKey: (node: string) => `jobs: { ${node}: build }\n`,
+  blockValue: (node: string) => `name: ${node}\n`,
+  sequenceItem: (node: string) => `- ${node}\n`,
+  flowItem: (node: string) => `name: [${node}]\n`,
+} as const;
+const POSITION_NAMES = Rec.keys(POSITIONS) as ReadonlyArray<
+  keyof typeof POSITIONS
+>;
+
+it.effect(
+  "the reference decoder accepts a key or value exactly when it has no anchor and no tag",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          anchor: ["", "&key "],
+          tag: ["", "!!str ", "! ", "!custom ", "!<tag:example.com,2026:x> "],
+          text: ["name", '"name"', "'name'"],
+          position: POSITION_NAMES,
+        },
+        prop: ({ anchor, tag, text, position }) =>
+          Effect.sync(() => {
+            const raw = POSITIONS[position](`${anchor}${tag}${text}`);
+            const bare = anchor === "" && tag === "";
+            assert.strictEqual(decodeReference(raw).ok, bare, raw);
+            assert.strictEqual(agrees(raw), bare, raw);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);
+
+it.effect(
+  "the reference decoder refuses a typed plain key and keeps the same key when quoted",
+  () =>
+    Effect.gen(function* () {
+      const kinds = new Set<string>();
+      const verdict = yield* checkTape({
+        seed: 0x234_0003,
+        runs: 120,
+        gen: (t) => {
+          const whole = String(t.int(-999, 999));
+          const kind =
+            t.pick(["int", "float", "bool", "null"] as const) ?? "int";
+          const key = {
+            int: whole,
+            float: `${whole}.${String(t.int(1, 99))}`,
+            bool: some(t, ["true", "True", "false", "FALSE"]),
+            null: some(t, ["null", "Null", "~"]),
+          }[kind];
+          return { kind, key, flow: t.int(0, 1) === 1 };
+        },
+        prop: ({ kind, key, flow: inFlow }) =>
+          Effect.sync(() => {
+            kinds.add(kind);
+            const place = POSITIONS[inFlow ? "flowKey" : "blockKey"];
+            assert.isFalse(decodeReference(place(key)).ok, key);
+            assert.isFalse(agrees(place(key)), key);
+            const entry = { [key]: "build" };
+            assert.deepStrictEqual(decodeReference(place(`"${key}"`)), {
+              ok: true,
+              value: inFlow ? { jobs: entry } : entry,
+            });
+            assert.isTrue(agrees(place(`"${key}"`)), key);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers([...kinds], ["int", "float", "bool", "null"]);
+    }),
+  30_000
+);
+
 const join = (
   t: Tape,
   parts: ReadonlyArray<string>,
