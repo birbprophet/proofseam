@@ -1860,8 +1860,8 @@
         },
         {
           "file": "rust/proofseam-kcheck-core/src/whnf.rs",
-          "find": "*arg = instantiate_rev(self.exprs, *arg, &values)?;",
-          "replace": "let _ = (&arg, &values);"
+          "find": "let value = instantiate_rev(self.exprs, cur, &values)?;",
+          "replace": "let value = instantiate_rev(self.exprs, cur, &[])?;"
         },
         {
           "file": "rust/proofseam-kcheck-core/src/whnf.rs",
