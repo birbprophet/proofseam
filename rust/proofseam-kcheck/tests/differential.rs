@@ -55,9 +55,15 @@ impl Verdict {
 }
 
 fn check(stream: &str, engine: &[&str]) -> Result<Verdict> {
+    let limits = ["--max-steps", "2000000", "--max-depth", "2000"];
+    check_within(stream, engine, &limits)
+}
+
+fn check_within(stream: &str, engine: &[&str], limits: &[&str]) -> Result<Verdict> {
     let axioms = ["A", "T", "R", "P", "l", "c", "k"].map(|name| format!("--allow-axiom={name}"));
     let mut child = Command::new(env!("CARGO_BIN_EXE_proofseam-kcheck"))
-        .args(["--max-steps", "2000000", "--max-depth", "2000", "-"])
+        .args(limits)
+        .arg("-")
         .args(axioms)
         .args(engine)
         .stdin(Stdio::piped())
@@ -897,6 +903,70 @@ fn deep_nesting_ends_in_a_limit_and_never_in_a_crash() -> Result<()> {
             if found != (Verdict::Accept, Verdict::Limit) {
                 return Err(format!("shape {shape}, caches {mask:#x}: {found:?}"));
             }
+        }
+    }
+    Ok(())
+}
+
+fn ignored_arguments(length: usize) -> String {
+    let mut lines = Lines {
+        text: format!("{META}\n{{\"il\":1,\"succ\":0}}\n"),
+        next: 0,
+    };
+    for (at, name) in ["A", "l", "c", "R", "P", "first", "check"]
+        .into_iter()
+        .enumerate()
+    {
+        let id = at.saturating_add(1);
+        let _ = writeln!(
+            lines.text,
+            "{{\"in\":{id},\"str\":{{\"pre\":0,\"str\":\"{name}\"}}}}"
+        );
+    }
+    let axiom = |lines: &mut Lines, name: usize, ty: usize| {
+        let _ = writeln!(
+            lines.text,
+            "{{\"axiom\":{{\"isUnsafe\":false,\"levelParams\":[],\"name\":{name},\"type\":{ty}}}}}"
+        );
+        lines.constant(name, "")
+    };
+    let define = |lines: &mut Lines, name: usize, ty: usize, value: usize| {
+        let _ = writeln!(
+            lines.text,
+            "{{\"def\":{{\"all\":[{name}],\"hints\":{{\"regular\":1}},\"levelParams\":[],\"name\":{name},\"safety\":\"safe\",\"type\":{ty},\"value\":{value}}}}}"
+        );
+    };
+    let (sort, prop) = (lines.push("\"sort\":1"), lines.push("\"sort\":0"));
+    let domain = axiom(&mut lines, 1, sort);
+    let ends = [axiom(&mut lines, 2, domain), axiom(&mut lines, 3, domain)];
+    let map = lines.bind("forallE", domain, domain);
+    let step = axiom(&mut lines, 4, map);
+    let predicate = lines.bind("forallE", domain, prop);
+    let predicate = axiom(&mut lines, 5, predicate);
+    let binary = lines.bind("forallE", domain, map);
+    let outer = lines.push("\"bvar\":1");
+    let inner = lines.bind("lam", domain, outer);
+    let first = lines.bind("lam", domain, inner);
+    define(&mut lines, 6, binary, first);
+    let first = lines.constant(6, "");
+    let [from, to] = ends.map(|end| {
+        let ignored = lines.apply(step, &[end]);
+        let chain = (0..length).fold(ends[0], |chain, _| lines.apply(first, &[chain, ignored]));
+        lines.apply(predicate, &[chain])
+    });
+    let ty = lines.bind("forallE", from, to);
+    let var = lines.push("\"bvar\":0");
+    let value = lines.bind("lam", from, var);
+    define(&mut lines, 7, ty, value);
+    lines.text
+}
+
+#[test]
+fn chains_that_differ_only_in_ignored_arguments_are_equal() -> Result<()> {
+    for length in [1, 7, 400, 3_000, 10_000] {
+        let found = check_within(&ignored_arguments(length), &["--nbe"], &[])?;
+        if found != Verdict::Accept {
+            return Err(format!("length {length}: {found:?}"));
         }
     }
     Ok(())

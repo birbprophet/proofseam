@@ -50,6 +50,7 @@ fn rank(hint: ReducibilityHint) -> u64 {
 pub(super) fn begin(core: &mut Core) {
     core.steps = 0;
     core.ceiling = core.limits.max_steps;
+    core.wasted = 0;
     core.depth = 0;
     core.fresh_level = 0;
     core.levels.refuel(core.limits.max_steps);

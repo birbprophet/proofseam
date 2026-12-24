@@ -19,6 +19,8 @@ struct Look {
 
 const ALIGN_BUDGET: u64 = 1 << 12;
 const SAME_BUDGET: u64 = 1 << 20;
+const LEAST_BUDGET: u64 = 1 << 8;
+const MOST_WASTED: u64 = 1 << 23;
 const NATIVE_BUDGET: u64 = 1 << 16;
 const SUM_BUDGET: u64 = 1 << 12;
 const SUM_UNFOLDS: u32 = 4;
@@ -188,6 +190,25 @@ impl Core {
         self.conv(ty, other).map(Some)
     }
 
+    fn shortcut(
+        &mut self,
+        budget: u64,
+        f: impl FnOnce(&mut Self) -> Res<bool>,
+    ) -> Res<Option<bool>> {
+        let budget = if self.wasted > MOST_WASTED {
+            budget.min(LEAST_BUDGET)
+        } else {
+            budget
+        };
+        let start = self.steps;
+        let result = self.attempt(budget, f)?;
+        if result.is_none() && self.ceiling == self.limits.max_steps {
+            let spent = self.steps.wrapping_sub(start);
+            self.wasted = self.wasted.saturating_add(spent);
+        }
+        Ok(result)
+    }
+
     fn is_word(&self, at: Val, word: Word) -> bool {
         matches!(self.heap.cell(at), Cell::Const { name, .. } if self.is(name, word))
     }
@@ -205,7 +226,7 @@ impl Core {
                 if !self.lists_equal(levels, others)? {
                     return Ok(false);
                 }
-                self.attempt(ALIGN_BUDGET, |core| core.spines(a, b, name))?
+                self.shortcut(ALIGN_BUDGET, |core| core.spines(a, b, name))?
             }
             (
                 Cell::Proj { name, idx, value },
@@ -214,7 +235,7 @@ impl Core {
                     idx: at,
                     value: inner,
                 },
-            ) if name == other && idx == at => self.attempt(ALIGN_BUDGET, |core| {
+            ) if name == other && idx == at => self.shortcut(ALIGN_BUDGET, |core| {
                 Ok(core.conv(value, inner)? && core.spines(a, b, NAMELESS)?)
             })?,
             _ => return Ok(false),
@@ -512,7 +533,7 @@ impl Core {
             return Ok(false);
         }
         hit(Event::SameHead);
-        let equal = self.attempt(SAME_BUDGET, |core| {
+        let equal = self.shortcut(SAME_BUDGET, |core| {
             core.nested(|core, _| core.spines(a, b, left.name))
         })?;
         if equal != Some(true) {
