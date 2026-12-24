@@ -23,6 +23,7 @@ import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import { ChildProcess } from "effect/process";
 import * as Rec from "effect/Record";
@@ -617,21 +618,49 @@ export const resolveBins = ({
   return [pick("lean"), pick("leanchecker")];
 };
 
+const PROTOCOL_LINE_RE =
+  /[0-9a-f]{16}:(?:START|MOD|MODLOC|OLEAN|ROW|PREM|VAC|DEFMETA|FORBID|SEAM|THM|DEF):[^\n]*(?:\n|$)/uy;
+const MODLOC_RE = /^[0-9a-f]{16}:MODLOC:([^:\n]+):/u;
+const UNCAUGHT = "uncaught exception: ";
+
+export const splitProtocol = (raw: string) => {
+  const built = mkSet();
+  let at = 0;
+  for (;;) {
+    PROTOCOL_LINE_RE.lastIndex = at;
+    const line = PROTOCOL_LINE_RE.exec(raw)?.[0];
+    if (line === undefined) break;
+    const done = MODLOC_RE.exec(line)?.[1];
+    if (done !== undefined) built.add(done);
+    at += line.length;
+  }
+  const detail = Str.trim(Str.slice(at)(raw));
+  return { built, detail: detail === "" ? "no diagnostic output" : detail };
+};
+export const readable = (detail: string) =>
+  Str.startsWith(UNCAUGHT)(detail)
+    ? Str.slice(UNCAUGHT.length)(detail)
+    : detail;
+
 export const wrapErr =
   ({
     mod,
     lbl,
     ms,
+    closure = [],
   }: {
     readonly mod: string;
     readonly lbl: string;
     readonly ms: number;
+    readonly closure?: Args | undefined;
   }) =>
-  (c: unknown) => {
+  (raw: unknown) => {
+    const { built, detail } = splitProtocol(typeof raw === "string" ? raw : "");
+    const c = typeof raw === "string" ? detail : raw;
     if (lbl === "audit" && typeof c === "string") {
       const failure = oleanFailure(c);
       if (failure._tag === "Some")
-        return mkErr({ m: mod, msg: c, code: failure.value });
+        return mkErr({ m: mod, msg: readable(c), code: failure.value });
     }
     if (Cause.isTimeoutError(c))
       return mkErr({
@@ -646,9 +675,13 @@ export const wrapErr =
         code: "budget-exceeded",
       });
     const isB = typeof c === "string" && lbl === "lean build";
+    const failing = isB
+      ? Arr.findFirst(closure, (m) => !built.has(m))
+      : Option.none<string>();
+    const where = Option.isSome(failing) ? ` in ${failing.value}` : "";
     const msg =
       typeof c === "string"
-        ? `${lbl} failed: ${Str.slice(-4000)(c)}`
+        ? `${lbl} failed${where}: ${Str.slice(-4000)(readable(c))}`
         : errStr(c);
     return mkErr({ m: mod, msg, code: isB ? drvCode(c) : "process-failed" });
   };

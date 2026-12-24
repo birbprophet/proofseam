@@ -248,6 +248,13 @@ const EXAMPLES = {
     "!(success() || 1)",
     nest(50, "false"),
     nest(51, "true"),
+    `0xffffffff == -1 || ${nest(51, "true")}`,
+    `true || @ ${nest(51, "true")}`,
+    `'open ${nest(51, "true")}`,
+    `${Str.repeat(51)("!")}true`,
+    `${Str.repeat(26)("!(")}true`,
+    `!github.ref != ${nest(51, "true")}`,
+    `${Str.repeat(51)("x[")}0`,
   ],
   open: [
     "always()",
@@ -294,6 +301,18 @@ const EXAMPLES = {
     "0o37777777777 == -1",
     "contains('a', 'b')",
     nest(50, "true"),
+    nest(50, "1 != 2"),
+    `0xffffffff == -1 || ${nest(50, "true")}`,
+    `'${nest(51, "it''s")}'`,
+    Arr.join(
+      Arr.makeBy(60, () => "!github.ref"),
+      " || "
+    ),
+    Arr.join(
+      Arr.makeBy(60, () => "(github.ref) != 1"),
+      " || "
+    ),
+    `${Str.repeat(50)("!")}true`,
   ],
 } as const;
 

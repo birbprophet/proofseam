@@ -30,6 +30,8 @@ interface Element {
   readonly start: number;
   readonly end: number;
   readonly writes: boolean;
+  readonly setup: boolean;
+  readonly external: boolean;
   enforced: boolean;
 }
 
@@ -62,7 +64,34 @@ const CONTROL = /exit|return|exec|break|continue|set|trap/u;
 const VARIABLE = /^_?\$[^/]*$/u;
 const LOOKUP = /(?:^|\s)command\s+-[vV]/u;
 const FUNCTION = /(^|\s)([\w-]+)\s*$/u;
-const HEREDOC = /^<<-?\s*(["']?)([A-Za-z_][A-Za-z0-9_]*)\1/u;
+const HEREDOC = /^<<(-?)[ \t]*((?:\\.|'[^']*'|"[^"]*"|[^\s;&|<>()'"\\])+)/u;
+const OPAQUE = /(?:^|\s)#|<<|\$'|\bcase\b/u;
+const COMMAND_START =
+  /^(?:(?:if|elif|while|until|then|do|else|time|!|\{)(?:\s+|$))*$/u;
+const PREFIX =
+  /^(?:\\\n|\s|(?:if|elif|while|until|then|do|else|!|\{)\s|[A-Za-z_]\w*\+?=(?:[^\s'"`()\\]|'[^']*'|"[^"`(\\]*")*\s|(?:command(?:\s+-p)?|time(?:\s+-p)?|env(?:\s+-i)?|sudo(?:\s+-[En])*|nohup|builtin|timeout\s+\d+[smhd]?)(?:\s+--)?\s)*(?:[^\s'"`$()\\]*\/)?$/u;
+const SETUP = new Set([
+  "alias",
+  "cd",
+  "declare",
+  "getopts",
+  "hash",
+  "let",
+  "local",
+  "popd",
+  "pushd",
+  "read",
+  "readonly",
+  "set",
+  "shift",
+  "shopt",
+  "trap",
+  "typeset",
+  "ulimit",
+  "umask",
+  "unalias",
+  "unset",
+]);
 const FAILS = /^(?:exit\s+[1-9][0-9]*|exit\s+_?\$\?_?|return\s+[1-9]|false)$/u;
 const COLLECTS = /\$!|\bwait\b/u;
 const LOOPS = ["while", "until", "for", "select"];
@@ -76,6 +105,25 @@ const CONTINUES = new Map<string, ReadonlyArray<string>>([
   ["esac", ["case"]],
   ["}", ["{"]],
 ]);
+const BUILTINS = new Set([
+  ".",
+  "bg",
+  "break",
+  "caller",
+  "continue",
+  "coproc",
+  "disown",
+  "eval",
+  "exit",
+  "false",
+  "fg",
+  "jobs",
+  "kill",
+  "return",
+  "source",
+  "times",
+  "wait",
+]);
 const TESTS = new Set(["[", "[[", "test", "let"]);
 const SUCCEEDS = new Set([":", "true", "echo", "printf"]);
 const RUNTIME_TEST = /\$|(?:^|\s)-[b-mp-yA-Z]\s/u;
@@ -88,36 +136,76 @@ const indexFrom = (text: string, needle: string, from: number): number =>
 const nameOf = (word: string): string =>
   Str.replaceAll(/^.*\/|["'\\_]/gu, "")(word);
 
-const substitutionEnd = (text: string, from: number): number => {
+const nestedEnd = (input: {
+  readonly text: string;
+  readonly from: number;
+  readonly open: string;
+  readonly close: string;
+  readonly quoted: boolean;
+}): number => {
+  const { text, from, open, close, quoted } = input;
   let depth = 0;
   let quote = "";
   for (let at = from; at < text.length; at += 1) {
     const ch = text[at] ?? "";
     if (ch === "\\" && quote !== "'") at += 1;
     else if (quote !== "") quote = ch === quote ? "" : quote;
-    else if (ch === "'" || ch === '"') quote = ch;
-    else if (ch === "(") depth += 1;
-    else if (ch === ")") {
+    else if (ch === '"' || (ch === "'" && !quoted)) quote = ch;
+    else if (ch === open) depth += 1;
+    else if (ch === close) {
       depth -= 1;
       if (depth === 0)
-        return /\bcase\b/u.test(Str.slice(from, at)(text))
+        return (open === "{" ? /\$'/u : OPAQUE).test(
+          Str.slice(from + 1, at)(text)
+        )
           ? text.length
           : at + 1;
     }
   }
   return text.length;
 };
+const parenEnd = (text: string, from: number): number =>
+  nestedEnd({ text, from, open: "(", close: ")", quoted: false });
+const braceEnd = (text: string, from: number, quoted: boolean): number =>
+  nestedEnd({ text, from, open: "{", close: "}", quoted });
 
+const backtickEnd = (text: string, from: number): number => {
+  for (let at = from + 1; at < text.length; at += 1) {
+    if (text[at] === "\\") at += 1;
+    else if (text[at] === "`") return at + 1;
+  }
+  return text.length;
+};
+
+const testEnd = (text: string, from: number): number => {
+  let quote = "";
+  for (let at = from; at < text.length; at += 1) {
+    const ch = text[at] ?? "";
+    if (ch === "\\" && quote !== "'") at += 1;
+    else if (quote !== "") quote = ch === quote ? "" : quote;
+    else if (ch === "'" || ch === '"') quote = ch;
+    else if (/^\s\]\](?:[\s;&|)]|$)/u.test(Str.slice(at, at + 4)(text)))
+      return at + 3;
+  }
+  return text.length;
+};
+
+interface Heredoc {
+  readonly tabs: boolean;
+  readonly delimiter: string;
+}
 const afterHeredoc = (
   text: string,
   from: number,
-  delimiter: string
+  { tabs, delimiter }: Heredoc
 ): number => {
   let at = from;
   while (at < text.length) {
     const next = indexFrom(text, "\n", at);
     const end = next < 0 ? text.length : next;
-    if (Str.trim(Str.slice(at, end)(text)) === delimiter) return end;
+    const line = Str.slice(at, end)(text);
+    if ((tabs ? Str.replace(/^\t+/u, "")(line) : line) === delimiter)
+      return end;
     at = end + 1;
   }
   return text.length;
@@ -126,13 +214,14 @@ const afterHeredoc = (
 const scan = (text: string) => {
   const data = Arr.makeBy(text.length, () => false);
   const statements: Array<Statement> = [];
-  const heredocs: Array<string> = [];
+  const heredocs: Array<Heredoc> = [];
   let parts: Array<Part> = [];
   let operators: Array<string> = [];
   let source = "";
   let start = 0;
   let quote = "";
   let closes = false;
+  let ansi = false;
   let at = 0;
   const endPart = (end: number) => {
     parts.push({ start, end, text: Str.trim(source) });
@@ -153,6 +242,11 @@ const scan = (text: string) => {
     const ch = text[at] ?? "";
     const next = text[at + 1] ?? "";
     const before = text[at - 1] ?? "\n";
+    if (ansi && ch === "\\") {
+      source += "_";
+      hide(at + 2);
+      continue;
+    }
     if (ch === "\\" && quote !== "'") {
       if (next === "\n") source += " ";
       else source += /[A-Za-z0-9]/u.test(next) ? next : "_";
@@ -163,18 +257,27 @@ const scan = (text: string) => {
     const opener = quote === "" ? /[$<>]/u : /\$/u;
     if (quote !== "'" && ch === "(" && opener.test(before)) {
       source += "_";
-      hide(substitutionEnd(text, at));
+      hide(parenEnd(text, at));
+      continue;
+    }
+    if (quote !== "'" && ch === "{" && before === "$") {
+      source += "_";
+      hide(braceEnd(text, at, quote !== ""));
       continue;
     }
     if (quote !== "'" && ch === "`") {
-      const end = indexFrom(text, "`", at + 1);
       source += "$_";
-      hide(end < 0 ? text.length : end + 1);
+      hide(backtickEnd(text, at));
       continue;
     }
     if (quote !== "" || ch === "'" || ch === '"') {
-      if (quote === "") quote = ch;
-      else if (ch === quote) quote = "";
+      if (quote === "") {
+        quote = ch;
+        ansi = ch === "'" && Str.endsWith("$")(source);
+      } else if (ch === quote) {
+        quote = "";
+        ansi = false;
+      }
       source += /[A-Za-z0-9_./:$?-]/u.test(ch) ? ch : "_";
       hide(at + 1);
       continue;
@@ -186,13 +289,29 @@ const scan = (text: string) => {
     }
     const heredoc = before === "<" ? null : HEREDOC.exec(Str.slice(at)(text));
     if (heredoc !== null) {
-      heredocs.push(heredoc[2] ?? "");
+      heredocs.push({
+        tabs: heredoc[1] === "-",
+        delimiter: Str.replaceAll(/\\(.)|["']/gu, "$1")(heredoc[2] ?? ""),
+      });
       at += heredoc[0].length;
       continue;
     }
     if (ch === "(" && next === ")" && FUNCTION.test(source)) {
       source = Str.replace(FUNCTION, "$1function $2 ")(source);
       at += 2;
+      continue;
+    }
+    const starts = COMMAND_START.test(Str.trimStart(source));
+    if (ch === "(" && (!starts || next === "(")) {
+      source += "$_";
+      hide(parenEnd(text, at));
+      continue;
+    }
+    if (starts && /^\[\[\s/u.test(Str.slice(at, at + 3)(text))) {
+      const end = testEnd(text, at);
+      source += Str.replaceAll(/[&|;<>()\n]/gu, "_")(Str.slice(at, end)(text));
+      at += 2;
+      hide(end);
       continue;
     }
     if (ch === "\n") {
@@ -295,6 +414,9 @@ const insideCompound = (command: string): string => {
   return rest;
 };
 
+const takesName = (option: string | undefined): boolean =>
+  /^[-+][a-z]*o$/u.test(option ?? "");
+
 const loopLevels = (count: string | undefined): number => {
   const digits = Str.replaceAll(/["'_]/gu, "")(count ?? "1");
   return /^[1-9][0-9]*$/u.test(digits)
@@ -313,6 +435,23 @@ const swallows = (input: {
     if (operator === "&&") return !input.last;
     return operator === "&" || !input.pipefail;
   });
+
+const startsCommand = (input: {
+  readonly run: string;
+  readonly required: string;
+  readonly from: number;
+  readonly element: Element;
+}): boolean => {
+  const { run, required, from, element } = input;
+  const next = run[from + required.length] ?? " ";
+  if (!/[\s;&|()<>"'`]/u.test(next) && !/\s$/u.test(required)) return false;
+  if (Str.startsWith("-")(required))
+    return element.external && /\s$/u.test(Str.slice(0, from)(run));
+  const skipped = /^[\s;&|(){}!]*/u.exec(required)?.[0].length ?? 0;
+  return PREFIX.test(
+    Str.slice(element.start, Math.max(element.start, from + skipped))(run)
+  );
+};
 
 const collect = (text: string, shell: string | undefined) => {
   const { data, statements, closed: terminated } = scan(text);
@@ -375,6 +514,7 @@ const collect = (text: string, shell: string | undefined) => {
     ),
     () => -1
   );
+  let previous: ReadonlyArray<Element> = [];
   for (const [index, statement] of statements.entries()) {
     const { operators } = statement;
     const last = index >= lastBusy;
@@ -389,6 +529,9 @@ const collect = (text: string, shell: string | undefined) => {
       if (frame.total && !frame.falls) leave("succeed", 1);
       closed = frames.pop();
     };
+    if (statement.closes && top().kind === "case")
+      for (const element of previous) element.enforced = false;
+    const listed = elements.length;
     if (statement.closes) {
       if (top().kind === "(") close();
       else if (top().kind !== "case") balanced = false;
@@ -485,6 +628,11 @@ const collect = (text: string, shell: string | undefined) => {
       const element: Element = {
         start: part.start,
         end: part.end,
+        setup: SETUP.has(nameOf(name)),
+        external:
+          !SETUP.has(nameOf(name)) &&
+          !TESTS.has(nameOf(name)) &&
+          !BUILTINS.has(nameOf(name)),
         writes: runs && />(?!&|\s*\/dev\/null)/u.test(command),
         enforced:
           runs &&
@@ -512,11 +660,16 @@ const collect = (text: string, shell: string | undefined) => {
         }
       }
       top().members.push(element);
+      let ended = unquoted(Str.split(/\s+/u)(inner)[0]) !== "set";
       if (builtin === "set")
         for (const [i, arg] of args.entries()) {
           const on = Str.startsWith("-")(arg);
-          const option = /^[-+][a-z]*o$/u.test(arg) ? args[i + 1] : undefined;
-          if (on && (frames.length > 0 || operators.length > 0)) continue;
+          const option = takesName(arg) ? args[i + 1] : undefined;
+          if (!on && !Str.startsWith("+")(arg) && !takesName(args[i - 1]))
+            ended = true;
+          if (arg === "--" || arg === "-") ended = true;
+          if (on && (ended || frames.length > 0 || operators.length > 0))
+            continue;
           if (/^[-+][a-z]*e/u.test(arg) || option === "errexit") errexit = on;
           if (option === "pipefail") pipefail = on;
         }
@@ -537,6 +690,7 @@ const collect = (text: string, shell: string | undefined) => {
     }
     if (statement.opens) open("(", negated || operators.length > 0);
     if (statement.caseEnd) nextBranch();
+    previous = Arr.drop(elements, listed);
   }
   if (!balanced || frames.length > 0)
     for (const element of elements) element.enforced = false;
@@ -551,7 +705,7 @@ export const commandEnforced = (input: {
   const { run, required, shell } = input;
   const { data, elements } = collect(run, shell);
   if (required === undefined)
-    return Arr.some(elements, (e) => e.enforced || e.writes);
+    return Arr.some(elements, (e) => (e.enforced && !e.setup) || e.writes);
   for (
     let from = indexFrom(run, required, 0);
     from >= 0;
@@ -559,14 +713,11 @@ export const commandEnforced = (input: {
   ) {
     const end = from + required.length;
     const touched = Arr.filter(elements, (e) => e.start < end && from < e.end);
-    const leading = Str.slice(touched[0]?.start ?? from, from)(run);
-    const printed = Arr.some(Str.split(/\s+/u)(leading), (word) =>
-      INERT.has(nameOf(word))
-    );
+    const [element] = touched;
     if (
-      !printed &&
+      element !== undefined &&
       data[from] === false &&
-      touched.length > 0 &&
+      startsCommand({ run, required, from, element }) &&
       Arr.every(touched, (e) => e.enforced)
     )
       return true;

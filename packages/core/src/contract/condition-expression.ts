@@ -114,46 +114,54 @@ const tokensOf = (text: string): ReadonlyArray<string> | undefined => {
   return tokens;
 };
 
-const evaluate = (
-  tokens: ReadonlyArray<string>
-): Value | "invalid" | "too-deep" => {
+const nestsTooDeeply = (condition: string): boolean => {
+  const text = Str.replaceAll(/'[^']*'/gu, "")(condition);
+  const open: Array<string> = [];
+  const endNegations = () => {
+    while (open[open.length - 1] === "!") open.pop();
+  };
+  for (let at = 0; at < text.length; at += 1) {
+    const ch = text[at] ?? "";
+    if (ch === "(" || ch === "[" || (ch === "!" && text[at + 1] !== "="))
+      open.push(ch);
+    else if (/[)\],&|=<>!]/u.test(ch)) {
+      endNegations();
+      if (ch === ")" || ch === "]") open.pop();
+    }
+    if (open.length > MAX_DEPTH) return true;
+  }
+  return false;
+};
+
+const evaluate = (tokens: ReadonlyArray<string>): Value | undefined => {
   let at = 0;
-  let depth = 0;
-  let fault: "invalid" | "too-deep" | undefined;
-  const fail = (reason: "invalid" | "too-deep"): Value => {
-    fault ??= reason;
+  const state = { valid: true };
+  const fail = (): Value => {
+    state.valid = false;
     at = tokens.length;
     return UNKNOWN;
   };
   const expect = (token: string) => {
     if (tokens[at] === token) at += 1;
-    else fail("invalid");
-  };
-  const nested = (parse: () => Value): Value => {
-    if (depth >= MAX_DEPTH) return fail("too-deep");
-    depth += 1;
-    const value = parse();
-    depth -= 1;
-    return value;
+    else fail();
   };
   const operand = (): Value => {
     const token = tokens[at];
-    if (token === undefined) return fail("invalid");
+    if (token === undefined) return fail();
     at += 1;
-    if (token === "!")
-      return nested(() => {
-        const truth = truthOf(operand());
-        return truth === undefined ? BOOLEAN : literal(!truth);
-      });
+    if (token === "!") {
+      const truth = truthOf(operand());
+      return truth === undefined ? BOOLEAN : literal(!truth);
+    }
     if (token === "(") {
-      const value = nested(() => binary(0));
+      const value = binary(0);
       expect(")");
       return value;
     }
     if (Str.startsWith("'")(token))
       return literal(Str.replaceAll("''", "'")(Str.slice(1, -1)(token)));
     if (NUMBER.test(token)) return literal(Number(token));
-    if (!/^[A-Za-z_]/u.test(token)) return fail("invalid");
+    if (!/^[A-Za-z_]/u.test(token)) return fail();
     const keyword = KEYWORDS.get(token);
     if (keyword !== undefined) return literal(keyword);
     return reference(token);
@@ -163,8 +171,8 @@ const evaluate = (
     if (tokens[at] === "(") {
       at += 1;
       const empty = tokens[at] === ")";
-      while (!empty && fault === undefined) {
-        nested(() => binary(0));
+      while (!empty && state.valid) {
+        binary(0);
         if (tokens[at] !== ",") break;
         at += 1;
       }
@@ -179,10 +187,10 @@ const evaluate = (
       at += 1;
       if (tokens[at - 1] === "[") {
         if (tokens[at] === "*") at += 1;
-        else nested(() => binary(0));
+        else binary(0);
         expect("]");
       } else if (/^(?:\*|[A-Za-z_])/u.test(tokens[at] ?? "")) at += 1;
-      else fail("invalid");
+      else fail();
     }
     return value;
   };
@@ -201,17 +209,16 @@ const evaluate = (
     return value;
   };
   const value = binary(0);
-  if (at < tokens.length) fail("invalid");
-  return fault ?? value;
+  if (at < tokens.length) fail();
+  return state.valid ? value : undefined;
 };
 
 export const conditionRefused = (condition: string): boolean => {
   const text = Str.trim(condition);
   const inner = /^\$\{\{([\s\S]*)\}\}$/u.exec(text)?.[1] ?? text;
   if (Str.trim(inner) === "") return true;
+  if (nestsTooDeeply(inner)) return true;
   const tokens = tokensOf(inner);
-  if (tokens === undefined) return false;
-  const value = evaluate(tokens);
-  if (value === "too-deep") return true;
-  return value !== "invalid" && truthOf(value) === false;
+  const value = tokens === undefined ? undefined : evaluate(tokens);
+  return value !== undefined && truthOf(value) === false;
 };

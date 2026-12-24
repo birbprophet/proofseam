@@ -9,7 +9,8 @@ import * as Rec from "effect/Record";
 import { commandEnforced } from "../../src/contract/shell-scan.ts";
 
 const GATE = "gate run all";
-const PRELUDE = "gate() { return 7; }\nON=1\n";
+const GATES = [GATE, "gate"] as const;
+const PRELUDE = "gate() { echo ran >&3; return 7; }\nON=1\n";
 
 const WRAPPERS = {
   same: (s: string) => s,
@@ -49,8 +50,18 @@ const WRAPPERS = {
   countedBreak: (s: string) =>
     `for h in 1; do\nfor i in 1; do\nfor j in 1; do\nbreak 2\ndone\ndone\n${s}\ndone`,
   evalPlain: (s: string) => `eval "A=1"\n${s}`,
+  namedRestore: (s: string) => `set +o errexit\nset -o errexit -u\n${s}`,
   quotedRestore: (s: string) => `set +e\n"set" -e\n${s}`,
   quotedFailure: (s: string) => `test -n "$ON" || { 'exit' 1; }\n${s}`,
+  assignedBefore: (s: string) => `A=1 B="c d" ${s}`,
+  heredocTabs: (s: string) => `cat <<-EOF > /dev/null\n  EOF\n\tEOF\n${s}`,
+  heredocEscaped: (s: string) => `cat <<\\EOF > /dev/null\n$(\nEOF\n${s}`,
+  arrayBefore: (s: string) => `A=(b "c d")\n${s}`,
+  testBefore: (s: string) => `[[ -n "$ON" && a < b ]]\n${s}`,
+  ansiBefore: (s: string) => `: $'it\\'s'\n${s}`,
+  expandedBefore: (s: string) => `: "\${A:-b c}" \${#ON}\n${s}`,
+  arithmeticBefore: (s: string) => `((ON))\n${s}`,
+  setBefore: (s: string) => `set -- a b\n${s}`,
   orTrue: (s: string) => `${s} || true`,
   orColon: (s: string) => `${s} || :`,
   orStatus: (s: string) => `${s} || status=$?`,
@@ -63,6 +74,9 @@ const WRAPPERS = {
   negated: (s: string) => `! ${s}`,
   ignored: (s: string) => `set +e\n${s}\n:`,
   ignoredLong: (s: string) => `set +o errexit\n${s}\n:`,
+  falseRestore: (s: string) => `set +e\nset -- -e\n${s}\n:`,
+  lateRestore: (s: string) => `set +e\nset a -e\n${s}\n:`,
+  outsideRestore: (s: string) => `set +e\nenv set -e\n${s}\n:`,
   echoed: (s: string) => `echo ${s}`,
   echoedPath: (s: string) => `/bin/echo ${s}`,
   echoedWrapped: (s: string) => `command echo ${s}`,
@@ -159,6 +173,38 @@ const WRAPPERS = {
   evalExit: (s: string) => `eval "exit 0"\n${s}`,
   evalJoined: (s: string) => `eval "e"'xit 0'\n${s}`,
   evalIgnore: (s: string) => `"eval" 'set +e'\n${s}\n:`,
+  positional: (s: string) => `set -- ${s}`,
+  exported: (s: string) => `export A="${s}"`,
+  exportedNames: (s: string) => `export ${s}`,
+  declared: (s: string) => `declare ${s}`,
+  readOnly: (s: string) => `readonly ${s}`,
+  unsetNames: (s: string) => `unset ${s}`,
+  readNames: (s: string) => `read ${s} <<< a`,
+  truth: (s: string) => `true ${s}`,
+  listed: (s: string) => `ls -d / ${s} || :`,
+  gitArgument: (s: string) => `git --version ${s}`,
+  sudoUser: (s: string) => `sudo -u ${s}`,
+  array: (s: string) => `A=(${s})`,
+  declaredArray: (s: string) => `declare -a A=(${s})`,
+  grownArray: (s: string) => `A+=(${s})`,
+  matched: (s: string) => `[[ "${s}" =~ (${s}) ]]`,
+  testOperand: (s: string) => `[[ -n "$ON" && ${s} ]]`,
+  documentEscaped: (s: string) => `cat <<\\EOF\n${s}\nEOF`,
+  documentSpaced: (s: string) => `cat <<"E F"\n${s}\nE F`,
+  documentTabbed: (s: string) => `cat <<EOF\n\tEOF\n${s}\nEOF`,
+  documentIndented: (s: string) => `cat <<EOF\n  EOF\n${s}\nEOF`,
+  documentTabs: (s: string) => `cat <<-EOF\n  EOF\n${s}\n\tEOF`,
+  ansiQuoted: (s: string) => `: $'\\'\n${s}\n#'`,
+  expanded: (s: string) => `: \${A:=\n${s}\n#}`,
+  expandedQuoted: (s: string) => `: "\${A:-\n${s}\n}"`,
+  tickedEscape: (s: string) => `: \`echo \\\`\n${s}\n#\\\`\``,
+  coprocess: (s: string) => `coproc ${s}`,
+  listItem: (s: string) => `for i in ${s}; do\n:\ndone`,
+  casePattern: (s: string) => `case "$ON" in\n${s}) ;;\nesac`,
+  casePatterns: (s: string) => `case "$ON" in\na|${s}) ;;\nesac`,
+  assignedName: (s: string) => `${s}=1`,
+  longerName: (s: string) => `${s}-other || :`,
+  sourced: (s: string) => `source ${s} || :`,
   shortCircuit: (s: string) => `true || ${s}`,
   skippedAnd: (s: string) => `false && ${s}\n:`,
   exited: (s: string) => `exit 0\n${s}`,
@@ -182,14 +228,18 @@ const PLAIN = Arr.take(NAMES, NAMES.indexOf("orTrue"));
 const SHELLS = [undefined, "bash", "sh"] as const;
 type Shell = (typeof SHELLS)[number];
 
-const failsUnder = (run: string, shell: Shell): boolean => {
+const outcomeUnder = (run: string, shell: Shell) => {
   const args = shell === "bash" ? ["-eo", "pipefail"] : ["-e"];
-  const { status } = spawnSync(
+  const { status, output } = spawnSync(
     "bash",
     ["--noprofile", "--norc", ...args, "-c", `${PRELUDE}${run}`],
-    { stdio: "ignore", timeout: 5000 }
+    { stdio: ["ignore", "ignore", "ignore", "pipe"], timeout: 5000 }
   );
-  return status !== 0;
+  return { fails: status !== 0, ran: String(output[3] ?? "") !== "" };
+};
+const failsUnder = (run: string, shell: Shell): boolean => {
+  const { fails, ran } = outcomeUnder(run, shell);
+  return fails && ran;
 };
 
 it.effect(
@@ -204,18 +254,19 @@ it.effect(
         gen: (t) => ({
           layers: Arr.makeBy(t.int(1, 4), () => t.pick(NAMES) ?? "same"),
           shell: t.pick(SHELLS),
+          gate: t.pick(GATES) ?? GATE,
         }),
-        prop: ({ layers, shell }) =>
+        prop: ({ layers, shell, gate }) =>
           Effect.sync(() => {
-            const run = Arr.reduce(layers, GATE, (s, name) =>
+            const run = Arr.reduce(layers, gate as string, (s, name) =>
               WRAPPERS[name](s)
             );
             for (const name of layers) seen.add(name);
-            const enforced = commandEnforced({ run, required: GATE, shell });
+            const enforced = commandEnforced({ run, required: gate, shell });
             verdicts.add(String(enforced));
             if (enforced)
               assert.isTrue(
-                failsUnder(run, shell),
+                outcomeUnder(run, shell).fails,
                 JSON.stringify({ layers, shell, run })
               );
           }),
@@ -232,13 +283,13 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: { name: NAMES },
-        prop: ({ name }) =>
+        axes: { name: NAMES, gate: GATES },
+        prop: ({ name, gate }) =>
           Effect.sync(() => {
-            const run = WRAPPERS[name](GATE);
+            const run = WRAPPERS[name](gate);
             const plain = Arr.contains(PLAIN, name);
             assert.strictEqual(
-              commandEnforced({ run, required: GATE, shell: undefined }),
+              commandEnforced({ run, required: gate, shell: undefined }),
               plain,
               name
             );
@@ -274,6 +325,37 @@ it.effect(
       assert.isTrue(
         commandEnforced({ run: collected, required: GATE, shell: undefined })
       );
+      const holds = (run: string, required: string) =>
+        commandEnforced({ run, required, shell: undefined });
+      for (const [run, required] of [
+        ["tool run --only unit", "--only unit"],
+        ["./bin/tool run", "tool run"],
+        ["sudo -E tool run", "tool run"],
+        ["timeout 5 tool run", "tool run"],
+        ["env -i A=1 tool run", "tool run"],
+        ["command -p -- tool run", "tool run"],
+        ["tool run --verbose", "tool run"],
+        ["A=1 tool run", "A=1 tool run"],
+        ["cd a && tool run", "&& tool run"],
+      ] as const)
+        assert.isTrue(holds(run, required), run);
+      for (const [run, required] of [
+        ["set -- --only unit", "--only unit"],
+        ["echo --only unit", "--only unit"],
+        ["test --only unit", "--only unit"],
+        ["eval --only unit", "--only unit"],
+        ["tool x--only unit", "--only unit"],
+        ["tool --only unit2", "--only unit"],
+        ["other tool run", "tool run"],
+        ["mytool run", "tool run"],
+        ["tool run2", "tool run"],
+        ["tool run:none", "tool run"],
+        ["sudo -p tool run", "tool run"],
+        ["env -u tool run", "tool run"],
+        ["exec -a tool run", "tool run"],
+        ["$X/tool run", "tool run"],
+      ] as const)
+        assert.isFalse(holds(run, required), run);
       const whole = (run: string) =>
         commandEnforced({ run, required: undefined, shell: undefined });
       for (const run of [GATE, `echo a >> "$OUT"`, `echo a\n${GATE}`])
@@ -283,6 +365,10 @@ it.effect(
         "echo a",
         `${GATE} || true`,
         `echo ${GATE} > /dev/null`,
+        `set -- ${GATE}`,
+        `command -v ${GATE}`,
+        `"$ON" ${GATE}`,
+        "cd /",
         `\\echo ${GATE}`,
         `"echo" ${GATE}`,
       ])
