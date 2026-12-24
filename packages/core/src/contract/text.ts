@@ -288,7 +288,12 @@ export const ProofseamConfig = St({
       theorems: Opt(A(NE)),
     })
   ),
-  realize: Opt(St({ crates: A(Crate) })),
+  realize: Opt(
+    St({
+      crates: A(Crate),
+      toolchainPins: Opt(St({ charonCommit: Opt(NE), aeneasVersion: Opt(NE) })),
+    })
+  ),
   verifier: Opt(
     St({
       checkEmitters: Opt(B),

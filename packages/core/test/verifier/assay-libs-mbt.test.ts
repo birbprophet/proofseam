@@ -15,6 +15,7 @@ import * as Str from "effect/String";
 import {
   DEFAULT_LEAN_DIR,
   readAssayLibraries,
+  readAssayLibrariesFor,
 } from "../../src/verifier/assay-libs.ts";
 
 const libDir = (base: string, name: string) =>
@@ -124,6 +125,85 @@ it.live(
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.isTrue(Result.isSuccess(load()));
+      })
+    ),
+  60_000
+);
+
+const PINNED_PLATFORMS = ["linux-x64", "darwin-arm64"] as const;
+const UNPINNED_PLATFORMS = [
+  "",
+  "constructor",
+  "__proto__",
+  "darwin-x64",
+  "linux-arm64",
+  "linux-ia32",
+  "win32-x64",
+  "x64-linux",
+  "arm64-darwin",
+  "undefined-undefined",
+] as const;
+
+it.live(
+  "accepts only pinned platforms and authenticates bytes under each one",
+  () =>
+    withTemp((dir) =>
+      Effect.gen(function* () {
+        const names = ["assay", "plausible"] as const;
+        const genuine = genuineLeanDir();
+        for (const name of names)
+          fs.cpSync(libDir(genuine, name), libDir(dir, name), {
+            recursive: true,
+          });
+        const failure = (dirs: ReadonlyArray<string>, platform: string) => {
+          const result = readAssayLibrariesFor(platform)(dirs);
+          return Result.isFailure(result) ? result.failure : undefined;
+        };
+        const verdict = yield* checkTape({
+          seed: 0x185b_000b,
+          runs: 60,
+          gen: (t) => ({
+            pinned: t.pick(PINNED_PLATFORMS) ?? "linux-x64",
+            alien: t.pick(UNPINNED_PLATFORMS) ?? "",
+            mangle:
+              t.pick(["none", "upper", "prefix", "suffix"] as const) ?? "none",
+            name: t.pick(names) ?? "assay",
+            at: t.int(0, 0xff_ffff),
+          }),
+          prop: ({ pinned, alien, mangle, name, at }) =>
+            Effect.sync(() => {
+              assert.isUndefined(failure([dir], pinned), pinned);
+              const mangled = {
+                none: alien,
+                upper: Str.toUpperCase(pinned),
+                prefix: Str.slice(0, at % pinned.length)(pinned),
+                suffix: `${pinned}-${String(at)}`,
+              };
+              const unknown = mangled[mangle];
+              for (const dirs of [[dir], [path.join(dir, "missing")], []])
+                assert.strictEqual(
+                  failure(dirs, unknown),
+                  `No pinned Assay and Plausible libraries for platform ${unknown}`
+                );
+              const root = name === "assay" ? "Assay" : "Plausible";
+              const file = path.join(libDir(dir, name), `${root}.olean`);
+              const bytes = fs.readFileSync(file);
+              const forged = Uint8Array.from(bytes);
+              const i = at % forged.length;
+              forged[i] = (forged[i] ?? 0) ^ 1;
+              fs.chmodSync(file, 0o644);
+              fs.writeFileSync(file, forged);
+              try {
+                assert.include(
+                  failure([dir], pinned),
+                  `Unauthenticated ${root} library`
+                );
+              } finally {
+                fs.writeFileSync(file, bytes);
+              }
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       })
     ),
   60_000

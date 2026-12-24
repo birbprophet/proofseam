@@ -22,26 +22,36 @@ import * as Str from "effect/String";
 import * as C from "../contract/index.ts";
 import { errStr, fail, toErr, type VerifierError } from "./types.ts";
 
-interface AssayLibrary {
-  readonly name: string;
-  readonly root: string;
-  readonly digest: C.Sha256Digest;
-}
+const ASSAY_LIBRARIES = [
+  { name: "assay", root: "Assay" },
+  { name: "plausible", root: "Plausible" },
+] as const;
 
-const ASSAY_LIBRARIES: ReadonlyArray<AssayLibrary> = [
-  {
-    name: "assay",
-    root: "Assay",
-    digest:
-      "sha256:91bbeb7ba5ac16a0c33c38db136853393057da5d4b445a72a6eb828f16135b9c",
-  },
-  {
-    name: "plausible",
-    root: "Plausible",
-    digest:
-      "sha256:fb8b7a4d8472de744bc3aa36346359bacd79fd1ba6741032677340f079dde375",
-  },
-];
+type AssayLibrary = (typeof ASSAY_LIBRARIES)[number];
+
+const PLATFORM_PINS: ReadonlyMap<
+  string,
+  Readonly<Record<AssayLibrary["name"], C.Sha256Digest>>
+> = new Map([
+  [
+    "linux-x64",
+    {
+      assay:
+        "sha256:91bbeb7ba5ac16a0c33c38db136853393057da5d4b445a72a6eb828f16135b9c",
+      plausible:
+        "sha256:fb8b7a4d8472de744bc3aa36346359bacd79fd1ba6741032677340f079dde375",
+    },
+  ],
+  [
+    "darwin-arm64",
+    {
+      assay:
+        "sha256:91bbeb7ba5ac16a0c33c38db136853393057da5d4b445a72a6eb828f16135b9c",
+      plausible:
+        "sha256:fb8b7a4d8472de744bc3aa36346359bacd79fd1ba6741032677340f079dde375",
+    },
+  ],
+]);
 
 type LibraryFile = readonly [path: string, bytes: Uint8Array];
 
@@ -103,28 +113,40 @@ const libraryDigest = (files: ReadonlyArray<LibraryFile>): C.Sha256Digest =>
     )
   );
 
-export const readAssayLibraries = (
-  leanDirs: ReadonlyArray<string>
-): Result.Result<ReadonlyArray<LibraryFile>, string> => {
-  const leanDir = Arr.findFirst(leanDirs, hasLibraries);
-  if (leanDir._tag === "None")
-    return Result.fail(
-      "Assay not built; run lake build --wfail Assay in the verifier's lean/"
-    );
-  return Result.try({
-    try: () =>
-      Arr.flatMap(ASSAY_LIBRARIES, (lib) => {
-        const files = readLibrary(libraryDir(leanDir.value, lib));
-        const measured = libraryDigest(files);
-        if (measured !== lib.digest)
-          fail({
-            msg: `Unauthenticated ${lib.root} library: ${measured} != pinned ${lib.digest}`,
-          });
-        return files;
-      }),
-    catch: errStr,
-  });
-};
+export const readAssayLibrariesFor =
+  (platform: string) =>
+  (
+    leanDirs: ReadonlyArray<string>
+  ): Result.Result<ReadonlyArray<LibraryFile>, string> => {
+    const pins = PLATFORM_PINS.get(platform);
+    if (pins === undefined)
+      return Result.fail(
+        `No pinned Assay and Plausible libraries for platform ${platform}`
+      );
+    const leanDir = Arr.findFirst(leanDirs, hasLibraries);
+    if (leanDir._tag === "None")
+      return Result.fail(
+        "Assay not built; run lake build --wfail Assay in the verifier's lean/"
+      );
+    return Result.try({
+      try: () =>
+        Arr.flatMap(ASSAY_LIBRARIES, (library) => {
+          const lib = { ...library, digest: pins[library.name] };
+          const files = readLibrary(libraryDir(leanDir.value, lib));
+          const measured = libraryDigest(files);
+          if (measured !== lib.digest)
+            fail({
+              msg: `Unauthenticated ${lib.root} library: ${measured} != pinned ${lib.digest}`,
+            });
+          return files;
+        }),
+      catch: errStr,
+    });
+  };
+
+export const readAssayLibraries = readAssayLibrariesFor(
+  `${process.platform}-${process.arch}`
+);
 
 export const stageAssayLibraries = Effect.fn("stageAssayLibraries")(function* (
   moduleName: string
