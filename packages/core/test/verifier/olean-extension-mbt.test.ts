@@ -121,6 +121,7 @@ const COUNTS = {
 
 interface Hostile {
   readonly extension: string;
+  readonly detail?: string;
   readonly render: (c: number) => string;
 }
 const WF = "Lean.Elab.WF.eqnInfoExt";
@@ -156,6 +157,8 @@ const HOSTILE = {
   },
   userInstance: {
     extension: "Lean.Meta.instanceExtension",
+    detail:
+      ' (not a public derived or Decidable instance of this module: "instLEOdd")',
     render: (c) =>
       `structure Odd where\n  size : Nat\ninstance : LE Odd := ⟨fun _ y => y.size = ${String(c)}⟩`,
   },
@@ -461,7 +464,7 @@ it.live(
         const expected = ({ safe, hostile }: Case) =>
           hostile === undefined
             ? `ok ${COUNTS[safe]}`
-            : `olean-extension input: ${HOSTILE[hostile].extension}`;
+            : `olean-extension input: ${HOSTILE[hostile].extension}${hostile === "userInstance" ? HOSTILE[hostile].detail : ""}`;
         yield* replayTapeRuns({
           drawn,
           gen,
