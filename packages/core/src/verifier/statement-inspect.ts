@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
+import { isSafeLeanOption } from "./lean-driver.ts";
 import { badAx, joinCsv, sortStr, STD_AX } from "./types.ts";
 
 export { OLEAN_EXTENSIONS } from "./lean-driver.ts";
@@ -204,6 +205,43 @@ const checkIdentToken = (
     : parseErr(code, `Forbidden identifier ${tok} in ${path}`);
 };
 
+const TRIVIA_RE = /[ \t\r\n]+|--[^\n]*/y;
+const OPTION_NAME_RE = /[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*/y;
+const OPTION_VALUE_RE = /(?:true|false)(?![\p{L}\p{N}_'!?.«])/uy;
+const matchAt = (r: RegExp, raw: string, at: number) => {
+  r.lastIndex = at;
+  return r.exec(raw)?.[0];
+};
+const skipTrivia = (raw: string, from: number): number => {
+  let i = from;
+  for (;;) {
+    const plain = matchAt(TRIVIA_RE, raw, i);
+    if (plain !== undefined) i += plain.length;
+    else if (Str.startsWith("/-")(Str.slice(i, i + 2)(raw))) {
+      let depth = 0;
+      do {
+        const pair = Str.slice(i, i + 2)(raw);
+        if (pair === "") return i;
+        if (pair === "/-") depth += 1;
+        else if (pair === "-/") depth -= 1;
+        i += pair === "/-" || pair === "-/" ? 2 : 1;
+      } while (depth > 0);
+    } else return i;
+  }
+};
+const safeOptionEnd = (raw: string, from: number): number | undefined => {
+  const nameAt = skipTrivia(raw, from);
+  const name = matchAt(OPTION_NAME_RE, raw, nameAt);
+  if (name === undefined) return undefined;
+  const nameEnd = nameAt + name.length;
+  const valueAt = skipTrivia(raw, nameEnd);
+  const value = matchAt(OPTION_VALUE_RE, raw, valueAt);
+  if (value === undefined || valueAt === nameEnd) return undefined;
+  return isSafeLeanOption({ name, value: value === "true" })
+    ? valueAt + value.length
+    : undefined;
+};
+
 export const scanStatementSource = ({
   raw,
   path,
@@ -329,7 +367,15 @@ export const scanStatementSource = ({
         else if (cc === "." && isIdentStart(raw[i + 1] ?? "")) i += 2;
         else break;
       }
-      const err = checkIdentToken(Str.slice(start, i)(raw), path);
+      const tok = Str.slice(start, i)(raw);
+      const optionEnd =
+        tok === "set_option" ? safeOptionEnd(raw, i) : undefined;
+      if (optionEnd !== undefined) {
+        i = optionEnd;
+        prevWasIdent = true;
+        continue;
+      }
+      const err = checkIdentToken(tok, path);
       if (err !== undefined) return Result.fail(err);
       prevWasIdent = true;
       continue;

@@ -26,20 +26,41 @@ const LEAN = path.join(
   "lean"
 );
 
-const FORGER = `import Lean
+const forger = (names: string, type: string, value: string) => `import Lean
 open Lean
 def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
   let env ← importModules #[{ module := \`Init }] {} (loadExts := false)
-  let decl := Declaration.thmDecl
-    { name := \`Dep.forged, levelParams := [], type := mkConst \`\`False, value := mkConst \`\`True.intro }
-  match (env.setMainModule \`Dep).addDeclCore 0 1000 decl none (doCheck := false) with
-  | .ok env => writeModule env args.head!
-  | .error _ => throw <| IO.userError "forge failed"
+  let decls := ([${names}] : List Name).map fun name => Declaration.thmDecl
+    { name, levelParams := [], type := mkConst \`\`${type}, value := mkConst \`\`${value} }
+  let mut out := env.setMainModule \`Dep
+  for decl in decls do
+    match out.addDeclCore 0 1000 decl none (doCheck := false) with
+    | .ok next => out := next
+    | .error _ => throw <| IO.userError "forge failed"
+  writeModule out args.head!
 `;
+const SCOPED =
+  '.num (.str (.str (.num (.str (.str `Dep.helper "_@") "Dep") 7) "_hygCtx") "_hyg") 3';
+const FORGERS = {
+  hygienic: forger(`${SCOPED}, .str (${SCOPED}) "eq_1"`, "True", "True.intro"),
+  forged: forger("`Dep.forged", "False", "True.intro"),
+  misindexed: Str.replace(
+    "  writeModule",
+    `  out := Meta.simpExtension.addEntry out (.thm
+    { keys := #[.const \`\`Nat 0], proof := mkConst \`Dep.fact, origin := .decl \`Dep.fact, rfl := false })
+  writeModule`
+  )(forger("`Dep.fact", "True", "True.intro")),
+  misnamed: forger(
+    '.num (.str (.str `Dep "a,Main.ok") "_hyg") 1',
+    "True",
+    "True.intro"
+  ),
+};
 const BASE = `def Dep.twice (n : Nat) : Nat := n + n
 theorem Dep.twice_eq (n : Nat) : Dep.twice n = 2 * n := by unfold Dep.twice; omega
 `;
+const PICK = "noncomputable def Dep.pick : Nat := Classical.choice ⟨0⟩\n";
 const TOP = "import Dep.Base\ntheorem Dep.four : Dep.twice 2 = 4 := rfl\n";
 const DEPS = {
   honest: { "Dep.Base": BASE, Dep: TOP },
@@ -51,8 +72,32 @@ const DEPS = {
   opaque: { Dep: "opaque Dep.sealed : Nat\n" },
   vacuous: { Dep: "theorem Dep.hollow (h : False) : 1 = 2 := h.elim\n" },
   choosing: {
-    Dep: "noncomputable def Dep.pick : Nat := Classical.choice ⟨0⟩\n",
+    Dep: `${PICK}def Dep.ghost (n : Nat) (_h : n = Dep.pick) : Nat := n\n`,
   },
+  inlined: {
+    Dep: `${PICK}noncomputable def Dep.run._unsafe_rec : Nat := Dep.pick
+@[macro_inline] def Dep.run (n : Nat) (_h : n = Dep.pick) : Nat := n\n`,
+  },
+  specification: {
+    Dep: `${PICK}def Dep.Safe (n : Nat) : Prop := Dep.pick = n
+@[simp] theorem Dep.safe_iff (n : Nat) : Dep.Safe n ↔ Dep.pick = n := Iff.rfl
+@[simp] theorem Dep.add_zero (n : Nat) : n + 0 = n := rfl\n`,
+  },
+  notation: {
+    Dep: 'notation "⟪" x "⟫" => Nat.succ x\ntheorem Dep.fine : ⟪1⟫ = 2 := rfl\n',
+  },
+  tactic: {
+    Dep: 'macro "finish" : tactic => `(tactic| rfl)\ntheorem Dep.fine : 1 = 1 := by finish\n',
+  },
+  metaprogram: {
+    Dep: "import Lean.Elab.Term\ntheorem Dep.fine : 1 = 1 := rfl\n",
+  },
+  simpDefinition: {
+    Dep: "@[simp] def Dep.twice (n : Nat) : Nat := n + n\ntheorem Dep.fine : Dep.twice 1 = 2 := rfl\n",
+  },
+  misnamed: {},
+  misindexed: {},
+  hygienic: {},
   initializer: {
     Dep: 'initialize throw (IO.userError "initializer executed")\n',
   },
@@ -95,9 +140,14 @@ const lean = (cwd: string, args: ReadonlyArray<string>) =>
 const compile = (root: string, dep: Dep) => {
   const dir = path.join(root, "deps", dep);
   fs.mkdirSync(dir, { recursive: true });
-  if (dep === "forged") {
-    write(path.join(root, "Forger.lean"), FORGER);
-    return lean(root, ["--run", "Forger.lean", path.join(dir, "Dep.olean")]);
+  if (
+    dep === "forged" ||
+    dep === "misnamed" ||
+    dep === "misindexed" ||
+    dep === "hygienic"
+  ) {
+    write(path.join(root, `${dep}.lean`), FORGERS[dep]);
+    return lean(root, ["--run", `${dep}.lean`, path.join(dir, "Dep.olean")]);
   }
   return Effect.forEach(
     Rec.toEntries<string, string>(DEPS[dep]),

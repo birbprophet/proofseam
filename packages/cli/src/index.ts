@@ -301,6 +301,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           closureDigest: optS("closure-digest"),
           patchDigest: optS("patch-digest"),
           show: boolF("show"),
+          allowEmpty: boolF("allow-empty"),
           theorem: Flag.String("theorem").pipe(Flag.atLeast(0)),
           deps: verifyDepFlags,
           assay: Flag.String("assay").pipe(Flag.atLeast(0)),

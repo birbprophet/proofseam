@@ -61,6 +61,10 @@ const SPLIT_SUITES = {
     suites: 2,
     breaks: 12,
   },
+  "packages/core/test/verifier/choice-spec.mbt.test.ts": {
+    suites: 2,
+    breaks: 7,
+  },
   "packages/core/test/verifier/closure-budget-show.mbt.test.ts": {
     suites: 2,
     breaks: 2,
@@ -74,8 +78,8 @@ const SPLIT_SUITES = {
     breaks: 17,
   },
   "packages/core/test/verifier/olean-extension-mbt.test.ts": {
-    suites: 3,
-    breaks: 22,
+    suites: 4,
+    breaks: 29,
   },
   "packages/core/test/verifier/olean-reuse.mbt.test.ts": {
     suites: 2,

@@ -23,6 +23,7 @@ import {
   selectModuleEmitterTargets,
 } from "./assay-gate.ts";
 import { runReplayedLeanAudit } from "./index.ts";
+import { choiceTargetError } from "./lean-audit.ts";
 import { makeLeanDriverCache } from "./sandbox.ts";
 import {
   CONST_RE,
@@ -138,6 +139,12 @@ export const mintAntiTheaterReceipt = (
         config,
         request,
       });
+      const choiceError = choiceTargetError({
+        audit,
+        moduleName,
+        targets: [target, entry],
+      });
+      if (choiceError !== undefined) return yield* choiceError;
       const assay = yield* runModuleDefinitionHoleGate({
         config,
         request,
