@@ -145,6 +145,30 @@ export const ReceiptProvenance = St({
   solverVersion: Opt(NE),
 });
 export type ReceiptProvenance = typeof ReceiptProvenance.Type;
+export const MetaRoot = St({
+  root: NE.check(S.isPattern(/^[A-Za-z_][A-Za-z0-9_']*$/)),
+  sha256: H,
+});
+export type MetaRoot = typeof MetaRoot.Type;
+export const ReusedOleans = St({
+  modules: Pos,
+  sha256: H,
+  metaRoots: A(MetaRoot),
+}).check(
+  F(
+    (r) =>
+      strictlySortedStrings(Arr.map(r.metaRoots, (m) => m.root)) ||
+      "meta roots must be sorted and unique"
+  )
+);
+export type ReusedOleans = typeof ReusedOleans.Type;
+export const metaDepsEvidence = (roots: ReadonlyArray<MetaRoot>) =>
+  `meta-deps=${Arr.join(
+    Arr.map(roots, (m) => `${m.root}(${m.sha256})`),
+    ","
+  )}`;
+export const reusedOleansEvidence = (r: ReusedOleans) =>
+  `reused-oleans=${String(r.modules)}(${r.sha256})${r.metaRoots.length === 0 ? "" : `; ${metaDepsEvidence(r.metaRoots)}`}`;
 const ReceiptFields = St({
   moduleName: NE,
   specHash: NE,
@@ -158,6 +182,7 @@ const ReceiptFields = St({
   mode: Opt(ReceiptMode),
   vacuity: Opt(A(TheoremVacuityOutcome)),
   forbiddenDecls: Opt(A(NE)),
+  reusedOleans: Opt(ReusedOleans),
   provenance: Opt(ReceiptProvenance),
   hmacSha256: Opt(HmacSha256Tag),
 });
@@ -622,6 +647,16 @@ export const receiptDigest = (r: VerificationReceipt) =>
     ...(r.forbiddenDecls === undefined
       ? []
       : [["forbiddenDecls", r.forbiddenDecls]]),
+    ...(r.reusedOleans === undefined
+      ? []
+      : [
+          [
+            "reusedOleans",
+            r.reusedOleans.modules,
+            r.reusedOleans.sha256,
+            Arr.map(r.reusedOleans.metaRoots, (m) => [m.root, m.sha256]),
+          ],
+        ]),
     ...(r.provenance === undefined ? [] : [provenancePart(r.provenance)]),
   ]);
 export type ReceiptHmacError =

@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import * as P from "node:path";
 
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 
@@ -8,6 +9,7 @@ import type { MemGuard } from "../mem.ts";
 import {
   collectOleans,
   type DepPolicy,
+  inspectorArg,
   oleanImportInspector,
   parseOleanImports,
 } from "./olean-deps.ts";
@@ -57,6 +59,7 @@ export const stageExternalOleans = Effect.fn("stageExternalOleans")(
     readonly projectDir: string;
     readonly dirs: Args;
     readonly roots: DepPolicy["roots"];
+    readonly metaRoots: DepPolicy["metaRoots"];
     readonly seeds: Args;
   }): Effect.fn.Return<
     ReadonlyArray<OleanArtifact>,
@@ -84,10 +87,18 @@ export const stageExternalOleans = Effect.fn("stageExternalOleans")(
       dirs: i.dirs,
       projectDir: i.projectDir,
       roots: i.roots,
+      metaRoots: i.metaRoots,
       seeds: i.seeds,
       inspect: (modules) => {
         const nonce = i.nonce();
-        const args = [...pre, nonce, depDir, ...modules];
+        const args = [
+          ...pre,
+          nonce,
+          depDir,
+          ...Arr.map(modules, (m) =>
+            inspectorArg({ metaRoots: i.metaRoots, moduleName: m })
+          ),
+        ];
         return Effect.flatMap(
           i.run("audit", iBin || lean, args, { drv: iDir }),
           ({ out }) => sync(() => parseOleanImports({ out, nonce, modules }))
