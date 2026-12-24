@@ -33,6 +33,8 @@ const BORROWS = [
   { text: "&mut raw", verdict: "clean" },
   { text: "&raw const y", verdict: "pointer" },
   { text: "&raw mut y", verdict: "pointer" },
+  { text: "&&raw const y", verdict: "pointer" },
+  { text: "& raw\n mut y", verdict: "pointer" },
   { text: "&raw /* gap */ const y", verdict: "pointer" },
   { text: "&raw y", verdict: "malformed" },
   { text: "&raw const", verdict: "malformed" },
@@ -56,6 +58,30 @@ it.effect(
             const constructs = Arr.dedupe(
               Arr.map(classifyRustProfile(src, "lib.rs"), (d) => d.construct)
             );
+            const lexical = {
+              macro: `${HEADER}pub fn g(raw: u32) { m!(${borrow.text}); }\n`,
+              text: `${HEADER}pub fn g() { let r = "${borrow.text}"; }\n/* ${borrow.text} */\n`,
+              test: `${HEADER}pub fn g() {}\n${test}`,
+            };
+            const verdictOf = (source: string, excludeCfgTest: boolean) =>
+              validateCrateRustSource({
+                src: source,
+                isCrateRoot: true,
+                allowedExternCrates: [],
+                excludeCfgTest,
+              });
+            const pointer = borrow.verdict === "pointer";
+            const refusal = pointer ? "Forbidden Rust" : undefined;
+            assert.isUndefined(verdictOf(lexical.text, false), lexical.text);
+            if (borrow.verdict !== "malformed") {
+              assert.strictEqual(
+                verdictOf(lexical.macro, false),
+                refusal,
+                lexical.macro
+              );
+              assert.strictEqual(verdictOf(lexical.test, false), refusal);
+              assert.isUndefined(verdictOf(lexical.test, true), lexical.test);
+            }
             const rejected = validateCrateRustSource({
               src,
               isCrateRoot: true,
@@ -71,10 +97,10 @@ it.effect(
             }
             assert.deepStrictEqual(
               constructs,
-              borrow.verdict === "pointer" ? ["raw pointer"] : [],
+              pointer ? ["raw pointer"] : [],
               src
             );
-            assert.isUndefined(rejected, src);
+            assert.strictEqual(rejected, refusal, src);
             assert.strictEqual(
               stripped,
               Str.replace(

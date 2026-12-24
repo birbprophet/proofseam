@@ -23,26 +23,32 @@ import { HEADER, packageToml, withFixture } from "./crate-fixture.ts";
 const LIBM = { name: "libm", exactVersion: "=0.2.16" };
 const FULL: CrateAllowlist = {
   allowedNoStdDeps: [LIBM],
-  allowedFeatures: ["bar", "default"],
+  allowedFeatures: ["bar", "default", "libm/default"],
   allowedCrateTypes: ["cdylib"],
 };
 type Shape = {
   readonly lib: string;
   readonly deps: string;
   readonly shared: string;
+  readonly dev: string;
+  readonly use: string;
 };
+const BARE_LIBM = 'libm = "=0.2.16"';
+const PINNED_LIBM = 'libm = { version = "=0.2.16", default-features = false }';
 const SHAPE: Shape = {
   lib: '["rlib", "cdylib"]',
-  deps: 'libm = "=0.2.16"\nb = { path = "../b", features = ["bar"] }',
+  deps: 'libm = { version = "=0.2.16", default-features = false }\nb = { path = "../b", features = ["bar"] }',
   shared: 'b = { path = "b" }',
+  dev: "",
+  use: "",
 };
 const files = (shape: Shape) => ({
   "Cargo.toml": `[workspace]\nmembers = ["a", "b"]\nresolver = "3"\n[workspace.dependencies]\n${shape.shared}\n`,
   "a/Cargo.toml": packageToml({
     name: "a",
-    rest: `[lib]\ncrate-type = ${shape.lib}\n[dependencies]\n${shape.deps}\n[features]\ndefault = []\n`,
+    rest: `[lib]\ncrate-type = ${shape.lib}\n[dependencies]\n${shape.deps}\n[features]\ndefault = []\n${shape.dev === "" ? "" : `[dev-dependencies]\n${shape.dev}\n`}`,
   }),
-  "a/src/lib.rs": `${HEADER}pub fn f(raw: u32) -> u32 { let r = (&raw, 1u32); *r.0 }\n`,
+  "a/src/lib.rs": `${HEADER}${shape.use}pub fn f(raw: u32) -> u32 { let r = (&raw, 1u32); *r.0 }\n`,
   "b/Cargo.toml": packageToml({ name: "b", rest: "[features]\nbar = []\n" }),
   "b/src/lib.rs": `${HEADER}pub fn g(x: u32) -> u32 { x }\n`,
 });
@@ -50,6 +56,7 @@ const flag = [false, true] as const;
 
 const firstRefusal = (i: {
   readonly dep: boolean;
+  readonly defaults: boolean;
   readonly own: boolean;
   readonly path: boolean;
   readonly type: boolean;
@@ -57,6 +64,7 @@ const firstRefusal = (i: {
   if (!i.own) return ["CRATE_FEATURE_REJECTED", "default"];
   if (!i.type) return ["CRATE_INVALID_CARGO_TOML", undefined];
   if (!i.dep) return ["CRATE_DEPENDENCY_REJECTED", "libm"];
+  if (!i.defaults) return ["CRATE_FEATURE_REJECTED", "libm/default"];
   return i.path ? undefined : ["CRATE_FEATURE_REJECTED", "b/bar"];
 };
 
@@ -68,6 +76,7 @@ it.effect(
       const verdict = yield* exhaustive({
         axes: {
           dep: flag,
+          defaults: flag,
           own: flag,
           path: flag,
           type: flag,
@@ -79,6 +88,7 @@ it.effect(
             allowedFeatures: [
               ...(c.path ? ["bar"] : []),
               ...(c.own ? ["default"] : []),
+              ...(c.defaults ? ["libm/default"] : []),
             ],
             allowedCrateTypes: c.type ? ["cdylib"] : [],
           };
@@ -104,7 +114,13 @@ it.effect(
             },
           });
           return withFixture({
-            files: { ...files(SHAPE), "proofseam.json": config },
+            files: {
+              ...files({
+                ...SHAPE,
+                deps: `${BARE_LIBM}\nb = { path = "../b", features = ["bar"] }`,
+              }),
+              "proofseam.json": config,
+            },
             use: (cwd) =>
               Effect.gen(function* () {
                 const result = yield* runCli([
@@ -141,14 +157,12 @@ it.effect(
         },
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.strictEqual(new Set(digests.values()).size, 16);
+      assert.strictEqual(new Set(digests.values()).size, 32);
     }),
   60_000
 );
 
-const SHAPES: ReadonlyArray<
-  Partial<Shape> & { readonly pass: boolean; readonly drop?: string }
-> = [
+const SHAPES: ReadonlyArray<Partial<Shape> & { readonly pass: boolean }> = [
   { pass: true },
   { lib: '["lib"]', pass: true },
   { lib: '["lib", "cdylib"]', pass: true },
@@ -160,8 +174,18 @@ const SHAPES: ReadonlyArray<
   { lib: '["bin"]', pass: false },
   { deps: 'libm = "=0.2.15"', pass: false },
   { deps: 'libm = "0.2.16"', pass: false },
+  { deps: BARE_LIBM, pass: false },
+  { deps: PINNED_LIBM, pass: true },
+  { deps: 'libm = { version = "=0.2.16" }', pass: false },
+  { deps: "libm = { workspace = true }", shared: PINNED_LIBM, pass: true },
+  { deps: "libm = { workspace = true }", shared: BARE_LIBM, pass: false },
   {
-    deps: 'libm = { version = "=0.2.16", features = ["bar"] }',
+    deps: "libm = { workspace = true, default-features = false }",
+    shared: BARE_LIBM,
+    pass: false,
+  },
+  {
+    deps: 'libm = { version = "=0.2.16", default-features = false, features = ["bar"] }',
     pass: false,
   },
   { deps: 'b = { path = "../b", features = ["baz"] }', pass: false },
@@ -182,9 +206,24 @@ const SHAPES: ReadonlyArray<
   },
   {
     deps: 'libm = { workspace = true, features = ["bar"] }',
-    shared: 'libm = "=0.2.16"',
+    shared: PINNED_LIBM,
     pass: false,
   },
+  { deps: "", dev: PINNED_LIBM, pass: true },
+  { dev: PINNED_LIBM, pass: true },
+  { deps: "", dev: BARE_LIBM, pass: false },
+  { deps: "", dev: 'libm = "=0.2.15"', pass: false },
+  { dev: 'proptest = "1"', pass: false },
+  {
+    dev: 'proptest = { version = "=1.5.0", default-features = false }',
+    pass: false,
+  },
+  { dev: 'x = { git = "https://example.com/x" }', pass: false },
+  { deps: "", dev: 'b = { path = "../b", features = ["bar"] }', pass: true },
+  { deps: "", dev: 'b = { path = "../b", features = ["baz"] }', pass: false },
+  { deps: "", dev: 'b = { path = "../missing" }', pass: false },
+  { deps: PINNED_LIBM, use: "use libm::sqrt;\n", pass: true },
+  { deps: "", dev: PINNED_LIBM, use: "use libm::sqrt;\n", pass: false },
 ];
 
 it.effect(
@@ -192,8 +231,8 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: { shape: SHAPES },
-        prop: ({ shape: { pass, ...shape } }) =>
+        axes: { shape: SHAPES, excludeCfgTest: flag },
+        prop: ({ shape: { pass, ...shape }, excludeCfgTest }) =>
           withFixture({
             files: files({ ...SHAPE, ...shape }),
             use: (cwd) =>
@@ -202,6 +241,7 @@ it.effect(
                   cwd,
                   crateDir: "a",
                   trimWorkspace: true,
+                  excludeCfgTest,
                   allowlist: {
                     ...FULL,
                     allowedFeatures: ["bar", "baz", "default"],
@@ -209,8 +249,10 @@ it.effect(
                 });
                 assert.strictEqual(
                   report.verdict,
-                  pass ? "pass" : "rejected",
-                  JSON.stringify([shape, report.issues])
+                  pass && (excludeCfgTest || shape.dev === undefined)
+                    ? "pass"
+                    : "rejected",
+                  JSON.stringify([shape, excludeCfgTest, report.issues])
                 );
               }),
           }),
@@ -225,6 +267,7 @@ const REFUSED_ENTRIES = [
   { allowedNoStdDeps: [{ name: "Libm", exactVersion: "=0.2.16" }] },
   { allowedNoStdDeps: ["libm"] },
   { allowedFeatures: ["dep:x"] },
+  { allowedFeatures: ["libm/arch"] },
   { allowedFeatures: "bar" },
   { allowedCrateTypes: ["dylib"] },
   { allowedCrateTypes: ["staticlib"] },
@@ -237,6 +280,7 @@ const REFUSED_FLAGS = [
   ["--allow-dep", "libm@=0.2.16@=0.2.16"],
   ["--allow-dep", "libm@=0.2.15"],
   ["--allow-feature", "dep:x"],
+  ["--allow-feature", "libm/arch"],
   ["--allow-crate-type", "dylib"],
 ] as const;
 

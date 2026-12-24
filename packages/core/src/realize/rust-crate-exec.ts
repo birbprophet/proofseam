@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -32,6 +32,10 @@ import {
   expectedScript,
   expectedStatement,
   fileToMod,
+  KERNEL_VECTOR_MODULE,
+  kernelVectorAuditScript,
+  kernelVectorFailure,
+  kernelVectorModule,
   leadingLeanImports,
   type LeancheckerReplayModuleReport,
   listLeanFiles,
@@ -62,7 +66,11 @@ import {
 } from "./rust-diagnostics.ts";
 import { isolatedTempRoot, RUST_TOOLCHAIN_CHANNEL } from "./rust-guard.ts";
 import type { NoStdRustRealizationConfig } from "./rust-spec.ts";
-import { type ProbedToolchain, probeToolchain } from "./rust-toolchain.ts";
+import {
+  type ProbedToolchain,
+  probeToolchain,
+  toolchainPinIssues,
+} from "./rust-toolchain.ts";
 
 type Extra = Parameters<typeof rejected>[0]["extra"];
 type OptFiber = Fiber.Fiber<ProcResult> | "failed" | undefined;
@@ -291,7 +299,10 @@ const stageVec = (
   crateDir: string,
   ch: string
 ): E.Effect<OptFiber, never, Scope.Scope> => {
-  if (p.validatedVectors.length === 0) return E.succeed<OptFiber>(undefined);
+  if (p.validatedVectors.length === 0)
+    return E.succeed<OptFiber>(
+      p.vectorPolicy === "none" ? undefined : "failed"
+    );
   const dir = join(stage, "vec_harness");
   const body = A.map(p.validatedVectors, (v) =>
     A.join(
@@ -349,6 +360,70 @@ const stageVec = (
     )
   );
 };
+
+const fileDigest = (file: string): string | undefined =>
+  R.getOrUndefined(
+    R.try(() => createHash("sha256").update(readFileSync(file)).digest("hex"))
+  );
+
+const checkKernelVectors = (
+  p: PreparedCrateRealization,
+  t: ProbedToolchain,
+  leanOut: string,
+  leanPath: string,
+  replay: E.Effect<ReplayRunResult>
+): E.Effect<string | undefined> =>
+  E.gen(function* () {
+    const nonce = randomBytes(8).toString("hex");
+    const src = join(leanOut, modToFile(KERNEL_VECTOR_MODULE));
+    const audit = join(leanOut, "KernelVectorAudit.lean");
+    const imports = A.filter(
+      A.map(p.validated.leanFiles, (lf) => lf.moduleName),
+      (m) => m !== p.req.crateManifest.leanBundle.proofModuleName
+    );
+    const vectors = A.map(p.validatedVectors, (v) => v.kernel);
+    const staged = yield* stageEphemeralFiles({
+      files: [
+        { path: src, data: kernelVectorModule({ imports, vectors }) },
+        {
+          path: audit,
+          data: kernelVectorAuditScript({
+            nonce,
+            imports,
+            vectors,
+            allowedAxioms: p.allowedAxioms,
+          }),
+        },
+      ],
+      concurrency: 2,
+    });
+    if (!staged) return "Failed to write kernel vector modules";
+    const compiled = yield* compileLeanAsync({
+      lean: t.lean,
+      src,
+      outOlean: olean(src),
+      cwd: leanOut,
+      leanPath,
+    });
+    if (compiled.code !== 0)
+      return `Kernel vector check failed: ${trimOut(compiled)}`;
+    const compiledDigest = fileDigest(olean(src));
+    const [replayed, audited] = yield* E.all(
+      [
+        replay,
+        runLeanAsync({ lean: t.lean, args: [audit], cwd: leanOut, leanPath }),
+      ],
+      { concurrency: 2 }
+    );
+    return kernelVectorFailure({
+      nonce,
+      vectors,
+      audited,
+      replayed,
+      compiledDigest,
+      checkedDigest: fileDigest(olean(src)),
+    });
+  });
 
 const checkVecResult = (
   p: PreparedCrateRealization,
@@ -525,6 +600,18 @@ const executeStaged = (
           { coverage: p.coverage, extractionDigest }
         );
 
+      const kernelVecF =
+        p.vectorPolicy === "kernel"
+          ? yield* E.forkScoped(
+              checkKernelVectors(
+                p,
+                t,
+                leanOut,
+                bLp,
+                replay(KERNEL_VECTOR_MODULE, leanOut, bLp)
+              )
+            )
+          : undefined;
       const nonce = randomBytes(8).toString("hex");
       const sortedSigs = A.sort(p.sigs, byKey("rustPath"));
       const perSig = A.map(sortedSigs, (s) =>
@@ -639,9 +726,9 @@ const executeStaged = (
           return (f ? Fiber.join(f) : replay(m, leanOut, fLp)).pipe(
             E.map((res) => {
               repMods.push(res.report);
-              return res.chk.code !== 0 || res.report.timedOut
-                ? { moduleName: m, chk: res.chk }
-                : undefined;
+              return res.report.passed
+                ? undefined
+                : { moduleName: m, chk: res.chk };
             })
           );
         }
@@ -687,7 +774,12 @@ const executeStaged = (
         workspaceSubset: p.req.crateManifest.workspaceSubset === true,
         excludeCfgTest: p.req.crateManifest.excludeCfgTest === true,
         policy: p.req.crateManifest,
+        vectorPolicy: p.vectorPolicy,
       });
+      if (kernelVecF) {
+        const msg = yield* Fiber.join(kernelVecF);
+        if (msg !== undefined) return rej("vectors", msg, base);
+      }
       if (vecF) {
         const vr = yield* Fiber.join(vecF);
         const ve = checkVecResult(p, vr, base);
@@ -714,6 +806,10 @@ const executeStaged = (
         crateSpecHash,
         verifiedFunctions: p.targets,
         vectorsChecked: p.validatedVectors.length,
+        vectorPolicy: p.vectorPolicy,
+        ...(p.vectorsDigest === undefined
+          ? {}
+          : { vectorsDigest: p.vectorsDigest }),
         coverage: p.coverage,
         wasmChecked,
         kernelVersion: t.kernelVersion,
@@ -731,6 +827,17 @@ export const runCrateRustRealization = (i: {
   readonly config?: Omit<NoStdRustRealizationConfig, "workspaceRoot">;
 }): E.Effect<CrateRustRealizationOutcome> =>
   E.suspend(() => {
+    const pinIssues = toolchainPinIssues(i.config?.expectedToolchainPins);
+    if (pinIssues.length > 0) {
+      const message = A.join(pinIssues, "; ");
+      return E.succeed(
+        rej("toolchain", message, {
+          diagnostics: [
+            codeDiag({ code: "CRATE_TOOLCHAIN_PROVENANCE_DRIFT", message }),
+          ],
+        })
+      );
+    }
     const prep = prepareCrateRealization({
       workspaceRoot: i.workspaceRoot,
       request: i.request,

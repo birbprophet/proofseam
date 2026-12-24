@@ -21,22 +21,38 @@ if (!REQUIRED)
   );
 
 const CASES = [
-  { files: SEQUENCE_FILES, last: "3", stage: undefined, reason: "" },
+  {
+    files: SEQUENCE_FILES,
+    last: "3",
+    policy: "kernel",
+    stage: undefined,
+    reason: "",
+  },
   {
     files: SEQUENCE_FILES,
     last: "2",
+    policy: "kernel",
+    stage: "vectors",
+    reason: "Kernel vector check failed",
+  },
+  {
+    files: SEQUENCE_FILES,
+    last: "2",
+    policy: "required",
     stage: "vectors",
     reason: "Concrete vector disagreement",
   },
   {
     files: WEAKENED_FILES["extra hypothesis"],
     last: "3",
+    policy: "required",
     stage: "lean-proof",
     reason: "Statement mismatch",
   },
   {
     files: WEAKENED_FILES["narrower precondition"],
     last: "3",
+    policy: "required",
     stage: "lean-proof",
     reason: "Statement mismatch",
   },
@@ -55,7 +71,11 @@ it.effect(
               Effect.gen(function* () {
                 const outcome = yield* runCrateRustRealization({
                   workspaceRoot,
-                  request: sequenceRequest(c.last),
+                  request: sequenceRequest({
+                    last: c.last,
+                    policy: c.policy,
+                    sliceLength: 64,
+                  }),
                 });
                 const detail = JSON.stringify(outcome);
                 if (outcome._tag === "Verified")
@@ -66,7 +86,7 @@ it.effect(
                 assert.include(outcome.reason, c.reason);
                 assert.deepStrictEqual(
                   Arr.map(outcome.concreteDisagreements, (d) => d.caseId),
-                  c.stage === "vectors" ? ["last"] : []
+                  c.reason === "Concrete vector disagreement" ? ["last"] : []
                 );
               }),
           }),

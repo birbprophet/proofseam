@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
 import {
   computeCrateSpecHash,
+  MAX_KERNEL_SEQUENCE_LENGTH,
   MAX_RUST_SEQUENCE_LENGTH,
   renderAeneasLeanType,
   renderRustLiteral,
@@ -247,7 +248,11 @@ it.effect(
         files: SEQUENCE_FILES,
         use: (workspaceRoot) =>
           Effect.sync(() => {
-            const request = sequenceRequest("3");
+            const request = sequenceRequest({
+              last: "3",
+              policy: "required",
+              sliceLength: 2,
+            });
             const prepared = prepareCrateRealization({
               workspaceRoot,
               request,
@@ -264,7 +269,7 @@ it.effect(
                 ["9u32"],
                 ["[1u32, 2u32, 3u32]"],
                 ["&[]"],
-                ["&[7u32, 8u32]"],
+                ["&[0u32, 1u32]"],
                 ["[1u32, 2u32, 3u32]"],
               ]
             );
@@ -281,6 +286,46 @@ it.effect(
             assert.strictEqual(strict._tag, "Rejected");
           }),
       });
+    }),
+  30_000
+);
+
+it.effect(
+  "bounds kernel-checked sequences and names the limit it refuses",
+  () =>
+    withFixture({
+      files: SEQUENCE_FILES,
+      use: (workspaceRoot) =>
+        Effect.gen(function* () {
+          const verdict = yield* exhaustive({
+            axes: {
+              policy: ["required", "kernel"] as const,
+              sliceLength: [
+                0,
+                MAX_KERNEL_SEQUENCE_LENGTH,
+                MAX_KERNEL_SEQUENCE_LENGTH + 1,
+                MAX_RUST_SEQUENCE_LENGTH,
+              ],
+            },
+            prop: ({ policy, sliceLength }) =>
+              Effect.sync(() => {
+                const prepared = prepareCrateRealization({
+                  workspaceRoot,
+                  request: sequenceRequest({ last: "3", policy, sliceLength }),
+                });
+                const refused =
+                  policy === "kernel" &&
+                  sliceLength > MAX_KERNEL_SEQUENCE_LENGTH;
+                assert.strictEqual(
+                  prepared._tag === "Ok" ? "" : prepared.reason,
+                  refused
+                    ? "len-n: vectorPolicy kernel supports at most 64 elements per sequence"
+                    : ""
+                );
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        }),
     }),
   30_000
 );

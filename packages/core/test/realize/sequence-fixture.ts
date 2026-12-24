@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 import * as Str from "effect/String";
 
@@ -66,7 +67,11 @@ export const WEAKENED_FILES = {
   },
 };
 
-export const sequenceRequest = (lastExpected: string) => ({
+export const sequenceRequest = (i: {
+  readonly last: string;
+  readonly policy: "required" | "kernel";
+  readonly sliceLength: number;
+}) => ({
   crateManifest: {
     crateRoot: ".",
     crateName: "seqs",
@@ -117,10 +122,15 @@ export const sequenceRequest = (lastExpected: string) => ({
       caseId: "last",
       fnName: "last",
       args: [["1", "2", "3"]],
-      expected: lastExpected,
+      expected: i.last,
     },
     { caseId: "len-0", fnName: "len", args: [[]], expected: "0" },
-    { caseId: "len-2", fnName: "len", args: [["7", "8"]], expected: "2" },
+    {
+      caseId: "len-n",
+      fnName: "len",
+      args: [Arr.makeBy(i.sliceLength, String)],
+      expected: String(i.sliceLength),
+    },
     {
       caseId: "same",
       fnName: "same",
@@ -128,6 +138,7 @@ export const sequenceRequest = (lastExpected: string) => ({
       expected: ["1", "2", "3"],
     },
   ],
+  vectorPolicy: i.policy,
   aeneasModuleName: "Seqs",
   checkWasm: true,
 });

@@ -275,6 +275,9 @@ export const AllowedNoStdDep = St({
   exactVersion: ExactCrateVersion,
 });
 export type AllowedNoStdDep = typeof AllowedNoStdDep.Type;
+export const AllowedCrateFeature = WellFormedString.check(
+  S.isPattern(/^[a-z][a-z0-9_-]{0,63}(?:\/default)?$/u)
+);
 export const AllowedCrateType = Lit(["cdylib"]);
 export type AllowedCrateType = typeof AllowedCrateType.Type;
 const Crate = St({
@@ -282,7 +285,7 @@ const Crate = St({
   trimWorkspace: Opt(B),
   excludeCfgTest: Opt(B),
   allowedNoStdDeps: Opt(A(AllowedNoStdDep)),
-  allowedFeatures: Opt(A(RustCrateIdent)),
+  allowedFeatures: Opt(A(AllowedCrateFeature)),
   allowedCrateTypes: Opt(A(AllowedCrateType)),
   maxFileBytes: Opt(
     S.Int.check(S.isBetween({ minimum: 1, maximum: MAX_CRATE_FILE_BYTES }))
@@ -304,7 +307,12 @@ export const ProofseamConfig = St({
       theorems: Opt(A(NE)),
     })
   ),
-  realize: Opt(St({ crates: A(Crate) })),
+  realize: Opt(
+    St({
+      crates: A(Crate),
+      toolchainPins: Opt(St({ charonCommit: Opt(NE), aeneasVersion: Opt(NE) })),
+    })
+  ),
   verifier: Opt(
     St({
       checkEmitters: Opt(B),

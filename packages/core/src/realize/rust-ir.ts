@@ -44,7 +44,15 @@ export type RustType =
   | { readonly kind: "slice"; readonly element: RustType }
   | { readonly kind: "option"; readonly inner: RustType }
   | { readonly kind: "result"; readonly ok: RustType; readonly err: RustType };
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Arr.isArray(v);
 export const MAX_RUST_SEQUENCE_LENGTH = 1024;
+export const MAX_KERNEL_SEQUENCE_LENGTH = 64;
+export const exceedsKernelSequence = (v: unknown): boolean =>
+  Arr.isArray(v)
+    ? v.length > MAX_KERNEL_SEQUENCE_LENGTH ||
+      Arr.some(v, exceedsKernelSequence)
+    : isObj(v) && Arr.some(Rec.values(v), exceedsKernelSequence);
 const seqLength = S.Int.check(
   S.isBetween({ minimum: 0, maximum: MAX_RUST_SEQUENCE_LENGTH })
 );
@@ -109,8 +117,6 @@ const OPS = {
   ne: ["!=", "≠", (a: bigint, b: bigint) => a !== b],
 } as const;
 const { fail, succeed: ok, isFailure } = R;
-const isObj = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Arr.isArray(v);
 const intOf = (t: RustType): RustIntType | undefined =>
   t.kind === "scalar" && S.is(RustIntType)(t.scalar) ? t.scalar : undefined;
 const parseIntLit = (t: RustIntType, raw: unknown, pw = 32): Res<bigint> => {
@@ -210,6 +216,7 @@ const rt = (t: RustType): string => {
 };
 export const renderRustType = rt;
 const AE = "Aeneas.Std";
+const RESULT = `${AE}.core.result.Result`;
 const lt = (t: RustType): string => {
   if (t.kind === "scalar")
     return t.scalar === "bool" ? "Bool" : `${AE}.${Str.capitalize(t.scalar)}`;
@@ -223,33 +230,68 @@ const lt = (t: RustType): string => {
   if (t.kind === "slice") return `${AE}.Slice ${a(t.element)}`;
   return t.kind === "option"
     ? `Option ${a(t.inner)}`
-    : `${AE}.core.result.Result ${a(t.ok)} ${a(t.err)}`;
+    : `${RESULT} ${a(t.ok)} ${a(t.err)}`;
 };
 export const renderAeneasLeanType = lt;
-type ValLit = { readonly json: S.Json; readonly rust: string };
+type ValLit = {
+  readonly json: S.Json;
+  readonly rust: string;
+  readonly lean: string;
+};
+const leanSequence = (
+  kind: "array" | "slice",
+  items: ReadonlyArray<string>
+) => {
+  const list = `[${Arr.join(items, ", ")}]`;
+  return kind === "array"
+    ? `(_root_.${AE}.Array.from ${list} _root_.rfl)`
+    : `(_root_.${AE}.Slice.from ${list} (by scalar_tac))`;
+};
+const leanInt = (t: RustIntType, n: bigint): string => {
+  const ty = `_root_.${AE}.${Str.capitalize(t)}`;
+  if (Str.startsWith("u")(t)) return `(${ty}.ofNat (nat_lit ${String(n)}))`;
+  const int =
+    n < 0n
+      ? `_root_.Int.negSucc (nat_lit ${String(-n - 1n)})`
+      : `_root_.Int.ofNat (nat_lit ${String(n)})`;
+  return `(${ty}.ofInt (${int}))`;
+};
 type ValInput = { type: unknown; value: unknown; pointerWidth?: number };
 const valAt = (t: RustType, v: unknown, p: string, pw = 32): Res<ValLit> => {
   if (t.kind === "scalar") {
     if (t.scalar === "bool")
       return typeof v === "boolean"
-        ? ok({ json: v, rust: String(v) })
+        ? ok({ json: v, rust: String(v), lean: `_root_.Bool.${String(v)}` })
         : fail(`${p}: expected boolean`);
     const n = parseIntLit(t.scalar, v, pw);
     if (isFailure(n)) return fail(`${p}: ${n.failure}`);
     const s = String(n.success);
-    return ok({ json: s, rust: `${s}${t.scalar}` });
+    return ok({
+      json: s,
+      rust: `${s}${t.scalar}`,
+      lean: leanInt(t.scalar, n.success),
+    });
   }
   if (t.kind === "tuple") {
     if (!Arr.isArray(v) || v.length !== t.elements.length)
       return fail(`${p}: expected tuple length ${String(t.elements.length)}`);
-    const [js, rs]: [Array<S.Json>, Array<string>] = [[], []];
+    const [js, rs, ls]: [Array<S.Json>, Array<string>, Array<string>] = [
+      [],
+      [],
+      [],
+    ];
     for (const [i, el] of t.elements.entries()) {
       const r = valAt(el, v[i], `${p}[${String(i)}]`, pw);
       if (isFailure(r)) return r;
       js.push(r.success.json);
       rs.push(r.success.rust);
+      ls.push(r.success.lean);
     }
-    return ok({ json: js, rust: `(${Arr.join(rs, ", ")})` });
+    return ok({
+      json: js,
+      rust: `(${Arr.join(rs, ", ")})`,
+      lean: `(${Arr.join(ls, ", ")})`,
+    });
   }
   if (t.kind === "array" || t.kind === "slice") {
     if (!Arr.isArray(v)) return fail(`${p}: expected ${t.kind} elements`);
@@ -269,28 +311,38 @@ const valAt = (t: RustType, v: unknown, p: string, pw = 32): Res<ValLit> => {
           Arr.map(items, (x) => x.rust),
           ", "
         )}]`,
+        lean: leanSequence(
+          t.kind,
+          Arr.map(items, (x) => x.lean)
+        ),
       })
     );
   }
   if (!isObj(v) || Rec.keys(v).length !== 1)
     return fail(`${p}: ${t.kind} needs one tag key`);
   const k = Rec.keys(v)[0];
-  const w = (x: RustType, key: string, c: string) =>
+  const w = (x: RustType, key: string, c: string, l: string) =>
     R.map(valAt(x, v[key], `${p}.${key}`, pw), (r) => ({
       json: { [key]: r.json },
       rust: `${c}(${r.rust})`,
+      lean: `(_root_.${l} ${r.lean})`,
     }));
   if (t.kind === "option") {
     if (k === "none")
       return v["none"] === true
-        ? ok({ json: { none: true }, rust: `Option::None::<${rt(t.inner)}>` })
+        ? ok({
+            json: { none: true },
+            rust: `Option::None::<${rt(t.inner)}>`,
+            lean: "_root_.Option.none",
+          })
         : fail(`${p}.none: expected true`);
-    if (k === "some") return w(t.inner, "some", "Option::Some");
+    if (k === "some") return w(t.inner, "some", "Option::Some", "Option.some");
     return fail(`${p}: bad option tag "${k ?? ""}"`);
   }
   const ty = `${rt(t.ok)}, ${rt(t.err)}`;
-  if (k === "ok") return w(t.ok, "ok", `Result::<${ty}>::Ok`);
-  if (k === "err") return w(t.err, "err", `Result::<${ty}>::Err`);
+  if (k === "ok") return w(t.ok, "ok", `Result::<${ty}>::Ok`, `${RESULT}.Ok`);
+  if (k === "err")
+    return w(t.err, "err", `Result::<${ty}>::Err`, `${RESULT}.Err`);
   return fail(`${p}: bad result tag "${k ?? ""}"`);
 };
 const ck = (i: ValInput): Res<ValLit> => {
@@ -311,6 +363,8 @@ const ck = (i: ValInput): Res<ValLit> => {
 };
 export const validateRustValue = (i: ValInput) => R.map(ck(i), (r) => r.json);
 export const renderRustLiteral = (i: ValInput) => R.map(ck(i), (r) => r.rust);
+export const renderAeneasLeanLiteral = (i: ValInput) =>
+  R.map(ck(i), (r) => r.lean);
 export const renderRustPreconditionExpr: {
   (lhsType: RustIntType | undefined): (pre: RustPrecondition) => string;
   (pre: RustPrecondition, lhsType?: RustIntType): string;

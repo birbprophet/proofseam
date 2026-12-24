@@ -33,6 +33,7 @@ type TomlRec = Record<string, unknown>;
 export type TT = {
   readonly s: Record<string, TomlRec>;
   readonly d: Record<string, RecS>;
+  readonly dev: Record<string, RecS>;
 };
 type TO = {
   readonly ws?: boolean | undefined;
@@ -108,6 +109,11 @@ const collectDeps = (
   return undefined;
 };
 
+const depEntries = (t: TT) => [
+  ...A.map(R.toEntries(t.d), ([n, dep]) => [n, dep, false] as const),
+  ...A.map(R.toEntries(t.dev), ([n, dep]) => [n, dep, true] as const),
+];
+
 const okProf = (raw: unknown): raw is TomlRec =>
   isTomlObj(raw) &&
   A.every(
@@ -142,6 +148,7 @@ const pToml = (toml: string, o: TO = {}): TT | string => {
   if (bad(parsed)) return "Toml";
   const s: Record<string, TomlRec> = {};
   const d: Record<string, RecS> = {};
+  const dev: Record<string, RecS> = {};
   const [ws, mix] = [o.ws === true, o.mixed === true];
   const devOk = (o.dev === true || o.lazy === true) && (!ws || mix);
   for (const [k, v] of R.toEntries(parsed.success)) {
@@ -160,6 +167,8 @@ const pToml = (toml: string, o: TO = {}): TT | string => {
       }
     } else if (k === "dev-dependencies") {
       if (!devOk) return k;
+      const e = ws ? undefined : collectDeps(v, false, false, dev);
+      if (e !== undefined) return e;
     } else if (k === "test" || k === "example") {
       if (!devOk || !A.isArray(v)) return k;
     } else if (k === "lints") {
@@ -190,7 +199,7 @@ const pToml = (toml: string, o: TO = {}): TT | string => {
       return badKey(k, v, k === "target");
     else return k;
   }
-  return { s, d };
+  return { s, d, dev };
 };
 
 const pkgEd = (p: TomlRec, wp: TomlRec | undefined): OptS => {
@@ -254,7 +263,7 @@ const validateParsedCargoToml = (
   )
     return f("Lib");
   const out: Array<string> = [];
-  for (const [n, raw] of R.toEntries(c.d)) {
+  for (const [n, raw, isDev] of depEntries(c)) {
     const fw = raw["workspace"] === "true";
     const sp = fw ? w?.d[n] : raw;
     if (!sp || "" in sp || n === "std") return f(n);
@@ -290,7 +299,13 @@ const validateParsedCargoToml = (
       )
         return f(n);
     }
-    out.push(normC(n));
+    if (
+      !("path" in sp) &&
+      sp["default-features"] !== "false" &&
+      !A.contains(i.allowedFeatures ?? [], `${n}/default`)
+    )
+      return f(`${n}/default`);
+    if (!isDev) out.push(normC(n));
   }
   return ok({ deps: A.sort(A.dedupe(out), Order.String) });
 };
@@ -370,7 +385,7 @@ const pathDeps = (
 ): Res.Result<SArr, string> => {
   const out: Array<string> = [];
   if (typeof pd !== "object") return ok(out);
-  for (const [n, raw] of R.toEntries(pd.d)) {
+  for (const [n, raw] of depEntries(pd)) {
     const fw = raw["workspace"] === "true";
     const sp = fw ? wd[n] : raw;
     if (sp === undefined || !("path" in sp)) continue;
@@ -478,12 +493,15 @@ const cargoFailureDiag = (
       message: `Unlisted or invalid Cargo feature "${err}" in ${p}`,
     });
   const [dep, feature] = S.split("/")(err);
-  if (feature !== undefined && R.has(parsed?.d ?? {}, dep))
+  if (
+    feature !== undefined &&
+    A.some(parsed ? depEntries(parsed) : [], ([n]) => n === dep)
+  )
     return codeDiag({
       code: "CRATE_FEATURE_REJECTED",
       path: p,
       symbol: err,
-      message: `Unlisted or undeclared Cargo feature "${feature}" on path dependency "${dep}" in ${p}`,
+      message: `Unlisted or undeclared Cargo feature "${feature}" on dependency "${dep}" in ${p}`,
     });
   return codeDiag({
     code: "CRATE_DEPENDENCY_REJECTED",

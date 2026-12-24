@@ -24,6 +24,7 @@ import * as A from "effect/Array";
 import * as R from "effect/Result";
 import * as S from "effect/String";
 
+import { resolveStagedExec } from "../staged-exec.ts";
 import { lst, sanitizedEnv, sortedUnique } from "./proc.ts";
 import {
   extractFunctionNamesAst,
@@ -63,7 +64,9 @@ export const isExecFile = (p: string): boolean => {
     return m === 0x7f454c46 || MACHO.has(m) || b.readUInt16BE(0) === 0x4d5a;
   });
   R.try(() => closeSync(fd));
-  return R.isSuccess(rd) && rd.success;
+  return (
+    R.isSuccess(rd) && rd.success && R.isSuccess(resolveStagedExec(resolve(p)))
+  );
 };
 
 export const resolveExecutable = (nm: string): string | undefined => {

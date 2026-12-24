@@ -68,6 +68,11 @@ export {
   buildLeancheckerReplayArgs,
   DEFAULT_MAX_REPLAY_MS,
   expectedStatement,
+  judgeReplay,
+  type KernelVector,
+  kernelVectorAuditScript,
+  kernelVectorFailure,
+  kernelVectorModule,
   LeancheckerReplayModuleReport,
   LeancheckerReplayReport,
   leadingLeanImports,
@@ -79,8 +84,11 @@ export {
 } from "./rust-crate-lean.ts";
 export {
   computeCrateSpecHash,
+  ConformanceVectorPolicy,
+  prepareCrateRealization,
   CrateRealizationStage,
   CrateRustRealizationRequest,
+  typedVectorsDigest,
   TypedConformanceVectorInput,
 } from "./rust-crate-prepare.ts";
 export type { CrateRustRealizationOutcome } from "./rust-crate-prepare.ts";
@@ -122,13 +130,19 @@ export {
 } from "./rust-spec.ts";
 export {
   type ExpectedToolchainPins,
+  matchesFullCommitPin,
+  parseCharonVersion,
   ProvisionStamp,
   ToolchainProvenance,
+  toolchainPinIssues,
+  VerifiedToolchainProvenance,
   verifyToolchainProvenance,
 } from "./rust-toolchain.ts";
 export {
   LeanQualifiedIdent,
+  MAX_KERNEL_SEQUENCE_LENGTH,
   MAX_RUST_SEQUENCE_LENGTH,
+  renderAeneasLeanLiteral,
   renderAeneasLeanType,
   renderLeanPreconditionProp,
   renderRustLiteral,

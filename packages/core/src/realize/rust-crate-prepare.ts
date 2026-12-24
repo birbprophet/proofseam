@@ -16,6 +16,7 @@ import {
 import {
   DEFAULT_MAX_REPLAY_MS,
   encJ,
+  type KernelVector,
   leadingLeanImports,
   type LeancheckerReplayReport,
   sha,
@@ -40,7 +41,11 @@ import {
 } from "./rust-diagnostics.ts";
 import { guardOps, type RustFunctionCoverage } from "./rust-guard.ts";
 import {
+  exceedsKernelSequence,
   LeanQualifiedIdent,
+  MAX_KERNEL_SEQUENCE_LENGTH,
+  renderAeneasLeanLiteral,
+  renderAeneasLeanType,
   renderRustLiteral,
   renderRustType,
   RustFunctionSignature,
@@ -48,7 +53,7 @@ import {
   validateTypedConformanceVector as valVec,
 } from "./rust-ir.ts";
 import type { ConcreteDisagreement } from "./rust-spec.ts";
-import type { ToolchainProvenance } from "./rust-toolchain.ts";
+import type { VerifiedToolchainProvenance } from "./rust-toolchain.ts";
 
 export const TypedConformanceVectorInput = S.Struct({
   caseId: C.CaseId,
@@ -58,10 +63,17 @@ export const TypedConformanceVectorInput = S.Struct({
 });
 export type TypedConformanceVectorInput =
   typeof TypedConformanceVectorInput.Type;
+export const ConformanceVectorPolicy = S.Literals([
+  "required",
+  "kernel",
+  "none",
+]);
+export type ConformanceVectorPolicy = typeof ConformanceVectorPolicy.Type;
 export const CrateRustRealizationRequest = S.Struct({
   crateManifest: RustCrateManifest,
   signatures: S.Array(RustFunctionSignature),
   vectors: S.Array(TypedConformanceVectorInput),
+  vectorPolicy: S.optionalKey(ConformanceVectorPolicy),
   aeneasModuleName: LeanQualifiedIdent,
   allowedAxioms: S.optionalKey(S.Array(C.KernelAxiom)),
   coveragePolicy: S.optionalKey(S.Literals(["strict", "disclose"])),
@@ -94,12 +106,14 @@ export type CrateRustRealizationOutcome =
       readonly crateSpecHash: C.Sha256Digest;
       readonly verifiedFunctions: ReadonlyArray<string>;
       readonly vectorsChecked: number;
+      readonly vectorPolicy: ConformanceVectorPolicy;
+      readonly vectorsDigest?: C.Sha256Digest;
       readonly coverage: RustFunctionCoverage;
       readonly wasmChecked: boolean;
       readonly kernelVersion: string;
       readonly leancheckerModules: ReadonlyArray<string>;
       readonly diagnostics: ReadonlyArray<CD>;
-      readonly toolchainProvenance: ToolchainProvenance;
+      readonly toolchainProvenance: VerifiedToolchainProvenance;
       readonly replayReport: LeancheckerReplayReport;
     }
   | {
@@ -218,6 +232,7 @@ export const computeCrateSpecHash = (i: {
   readonly workspaceSubset?: boolean | undefined;
   readonly excludeCfgTest?: boolean | undefined;
   readonly policy?: CrateManifestPolicy | undefined;
+  readonly vectorPolicy?: ConformanceVectorPolicy | undefined;
 }): C.Sha256Digest =>
   sha({
     ...policyFields(i.policy ?? {}),
@@ -230,14 +245,29 @@ export const computeCrateSpecHash = (i: {
     leanBundleHash: i.leanBundleHash,
     signatures: A.sort(i.signatures, byKey("rustPath")),
     stagedSourceHash: i.stagedSourceHash ?? i.crateSourceHash,
+    ...(i.vectorPolicy === undefined || i.vectorPolicy === "required"
+      ? {}
+      : { vectorPolicy: i.vectorPolicy }),
     vectors: A.sort(i.vectors, byKey("caseId")),
     workspaceSubset: i.workspaceSubset ?? false,
   });
+
+export const typedVectorsDigest = (
+  vectors: ReadonlyArray<TypedConformanceVectorInput>
+) =>
+  C.checkedDifferentialVectorsDigest(
+    A.map(vectors, (v) => ({
+      caseId: v.caseId,
+      inputJson: C.canonicalJson({ args: v.args, fnName: v.fnName }),
+      expectedJson: C.canonicalJson(v.expected),
+    }))
+  );
 
 type ValVec = {
   readonly input: TypedConformanceVectorInput;
   readonly renderedArgs: ReadonlyArray<string>;
   readonly renderedExpected: string;
+  readonly kernel: KernelVector;
   readonly returnType: string;
   readonly fnName: string;
 };
@@ -250,6 +280,8 @@ export interface PreparedCrateRealization {
   readonly sigs: ReadonlyArray<RustFunctionSignature>;
   readonly targets: ReadonlyArray<string>;
   readonly validatedVectors: ReadonlyArray<ValVec>;
+  readonly vectorPolicy: ConformanceVectorPolicy;
+  readonly vectorsDigest: C.Sha256Digest | undefined;
   readonly validated: ValidatedRustCrate;
   readonly scope: CrateScope;
   readonly deadCodeDiags: ReadonlyArray<CD>;
@@ -268,9 +300,34 @@ export interface PreparedCrateRealization {
 
 const DecReq = S.decodeUnknownResult(CrateRustRealizationRequest);
 
+const checkVectorPolicy = (
+  policy: ConformanceVectorPolicy,
+  vectors: ReadonlyArray<TypedConformanceVectorInput>
+): R.Result<C.Sha256Digest | undefined, Rej> => {
+  const bad = (msg: string) =>
+    R.fail(
+      rjD("validate", "CRATE_INVALID_VECTOR", msg, {
+        fieldPath: "vectors",
+        context: `vectorPolicy=${policy}`,
+      })
+    );
+  if (policy === "none")
+    return vectors.length === 0
+      ? R.succeed(undefined)
+      : bad("vectorPolicy none forbids conformance vectors");
+  const digest = typedVectorsDigest(vectors);
+  if (R.isSuccess(digest)) return R.succeed(digest.success);
+  return bad(
+    digest.failure === "empty-vectors"
+      ? "At least one conformance vector is required unless vectorPolicy is none"
+      : "Duplicate conformance vector caseId"
+  );
+};
+
 const validateVecs = (
   sigs: ReadonlyArray<RustFunctionSignature>,
-  vecs: ReadonlyArray<TypedConformanceVectorInput>
+  vecs: ReadonlyArray<TypedConformanceVectorInput>,
+  policy: ConformanceVectorPolicy
 ): R.Result<ReadonlyArray<ValVec>, Rej> => {
   const byFn = new Map(A.map(sigs, (s) => [s.rustPath, s] as const));
   const out: Array<ValVec> = [];
@@ -301,29 +358,47 @@ const validateVecs = (
       },
     });
     if (R.isFailure(vr)) return bad(v, vr.failure);
+    if (
+      policy === "kernel" &&
+      A.some([...v.args, v.expected], exceedsKernelSequence)
+    )
+      return bad(
+        v,
+        `${v.caseId}: vectorPolicy kernel supports at most ${String(MAX_KERNEL_SEQUENCE_LENGTH)} elements per sequence`
+      );
     const pw = sig.pointerWidth ?? 32;
     const args: Array<string> = [];
+    const leanArgs: Array<string> = [];
     for (let k = 0; k < sig.params.length; k += 1) {
       const p = sig.params[k];
       if (!p) return bad(v, `${v.caseId}: missing param`);
-      const rl = renderRustLiteral({
-        type: p.type,
-        value: v.args[k],
-        pointerWidth: pw,
-      });
+      const lit = { type: p.type, value: v.args[k], pointerWidth: pw };
+      const rl = renderRustLiteral(lit);
       if (R.isFailure(rl)) return bad(v, `${v.caseId}: ${rl.failure}`);
       args.push(rl.success);
+      const ll = renderAeneasLeanLiteral(lit);
+      if (R.isFailure(ll)) return bad(v, `${v.caseId}: ${ll.failure}`);
+      leanArgs.push(ll.success);
     }
-    const re = renderRustLiteral({
+    const expected = {
       type: sig.returnType,
       value: v.expected,
       pointerWidth: pw,
-    });
+    };
+    const re = renderRustLiteral(expected);
     if (R.isFailure(re)) return bad(v, `${v.caseId}: ${re.failure}`);
+    const le = renderAeneasLeanLiteral(expected);
+    if (R.isFailure(le)) return bad(v, `${v.caseId}: ${le.failure}`);
     out.push({
       input: v,
       renderedArgs: args,
       renderedExpected: re.success,
+      kernel: {
+        leanName: sig.leanName,
+        renderedArgs: leanArgs,
+        renderedExpected: le.success,
+        returnType: renderAeneasLeanType(sig.returnType),
+      },
       returnType: renderRustType(sig.returnType),
       fnName: v.fnName,
     });
@@ -405,7 +480,10 @@ export const prepareCrateRealization = (i: {
       { fieldPath: "signatures", context: ctx }
     );
   }
-  const vr = validateVecs(sigs, req.vectors);
+  const vectorPolicy = req.vectorPolicy ?? "required";
+  const vd = checkVectorPolicy(vectorPolicy, req.vectors);
+  if (R.isFailure(vd)) return vd.failure;
+  const vr = validateVecs(sigs, req.vectors, vectorPolicy);
   if (R.isFailure(vr)) return vr.failure;
   const cr = collect({
     workspaceRoot: i.workspaceRoot,
@@ -544,6 +622,8 @@ export const prepareCrateRealization = (i: {
       sigs,
       targets,
       validatedVectors: vr.success,
+      vectorPolicy,
+      vectorsDigest: vd.success,
       validated: v,
       scope,
       deadCodeDiags: dc,

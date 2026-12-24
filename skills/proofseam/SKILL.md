@@ -32,7 +32,7 @@ Run the CLI as `proofseam`, or `npx -y @proofseam/cli` when it is not installed.
 | --- | --- | --- |
 | TypeScript and JavaScript | `analyze`, `gate boundary` | Static source and import checks only; neither proves arbitrary runtime effects. |
 | Lean 4 | `analyze`, `witness`, `verify` | Covers Lean proof syntax, base-vs-head spec diffs, and kernel replay of `.olean` modules. |
-| Rust | `realize audit`, `realize verify` | `#![no_std]`, `#![forbid(unsafe_code)]` crates only. `analyze` does not scan `.rs`. |
+| Rust | `realize audit`, `realize verify` | `#![no_std]`, `#![forbid(unsafe_code)]` crates only. `analyze` does not scan `.rs`. `realize verify` refuses an empty vector list unless the request sets `vectorPolicy: "none"`; pin tools with `--expected-charon-commit` (full lowercase commit) and `--expected-aeneas-version`. |
 | Other languages | `trace-diff`, `trace-audit` | Black-box JSONL oracle comparison only; no source-level analysis. |
 
 ## Rust allowlists
@@ -40,7 +40,7 @@ Run the CLI as `proofseam`, or `npx -y @proofseam/cli` when it is not installed.
 `realize audit` refuses external dependencies, Cargo features, and extra crate types unless they are listed. Use flags, or the crate's entry in `proofseam.json`; the two are combined.
 
 ```sh
-proofseam realize audit crates/a --trim-workspace --gate --allow-dep libm@=0.2.16 --allow-feature default --allow-crate-type cdylib
+proofseam realize audit crates/a --trim-workspace --gate --allow-dep libm@=0.2.16 --allow-feature default --allow-feature libm/default --allow-crate-type cdylib
 ```
 
 ```json
@@ -52,7 +52,7 @@ proofseam realize audit crates/a --trim-workspace --gate --allow-dep libm@=0.2.1
         "path": "crates/a",
         "trimWorkspace": true,
         "allowedNoStdDeps": [{ "name": "libm", "exactVersion": "=0.2.16" }],
-        "allowedFeatures": ["default"],
+        "allowedFeatures": ["default", "libm/default"],
         "allowedCrateTypes": ["cdylib"]
       }
     ]
@@ -60,7 +60,9 @@ proofseam realize audit crates/a --trim-workspace --gate --allow-dep libm@=0.2.1
 }
 ```
 
-A `realize verify` request uses the same three keys in `crateManifest`. Its signatures accept `{ "kind": "array", "element": T, "length": N }` anywhere and `{ "kind": "slice", "element": T }` as a whole parameter type; both take JSON arrays as vector values.
+A registry dependency must set `default-features = false` in `Cargo.toml`, unless `NAME/default` is allowed as above. `[dev-dependencies]` follow the same rules and need `--exclude-cfg-test`. Raw-pointer borrows (`&raw const`, `&raw mut`) are always refused.
+
+A `realize verify` request uses the same three keys in `crateManifest`. Its signatures accept `{ "kind": "array", "element": T, "length": N }` anywhere and `{ "kind": "slice", "element": T }` as a whole parameter type; both take JSON arrays as vector values, with at most 1,024 elements, or 64 under `"vectorPolicy": "kernel"`.
 
 ## Exit codes
 

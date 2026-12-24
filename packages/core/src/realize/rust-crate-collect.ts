@@ -12,6 +12,7 @@ import * as S from "effect/String";
 import {
   AllowedCrateType,
   AllowedNoStdDep,
+  AllowedCrateFeature,
   RustCrateIdent as Id,
   sha256Digest,
   WellFormedString as W,
@@ -66,7 +67,7 @@ const RK =
 const LK =
   /^(?:import|prelude|module|public|meta|namespace|end|section|open|variable|universe|def|theorem|lemma|axiom|opaque|structure|class|inductive|instance|where|with|let|in|fun|match|if|then|else|do|by|have|show|from|sorry|admit|unsafe|partial|private|protected|noncomputable|mutual|macro|syntax|elab|notation|infix|infixl|infixr|prefix|postfix|set_option|export|local|scoped|attribute|deriving)$/u;
 const BB =
-  /\b(?:unsafe|extern|macro_rules)\b|(?:\b|::\s*)std\s*::|\b(?:include|include_str|include_bytes|env|option_env|asm|global_asm)\s*!/u;
+  /&\s*raw\s+(?:const|mut)\b|\b(?:unsafe|extern|macro_rules)\b|(?:\b|::\s*)std\s*::|\b(?:include|include_str|include_bytes|env|option_env|asm|global_asm)\s*!/u;
 const B =
   /\b(?:path|link|link_name|link_section|export_name|no_mangle|proc_macro|proc_macro_derive|proc_macro_attribute|global_asm|expect|cfg_attr)\b/u;
 const BL =
@@ -108,7 +109,7 @@ export const RustCrateManifest = T.Struct({
   allowedNoStdDeps: T.optionalKey(T.Array(AllowedNoStdDep)),
   workspaceMemberPaths: T.optionalKey(T.Array(RP)),
   workspaceSubset: T.optionalKey(T.Boolean),
-  allowedFeatures: T.optionalKey(T.Array(Id)),
+  allowedFeatures: T.optionalKey(T.Array(AllowedCrateFeature)),
   allowedCrateTypes: T.optionalKey(T.Array(AllowedCrateType)),
   excludeCfgTest: T.optionalKey(T.Boolean),
   allowAlloc: T.optionalKey(T.Boolean),
@@ -367,8 +368,8 @@ const srcDiag = (se: string, fp: string, root: boolean): CD => {
     );
   if (se === "Forbidden Rust") {
     const msg = root
-      ? `Crate root ${fp} violates #![no_std], #![forbid(unsafe_code)], or forbidden Rust rules`
-      : `Forbidden unsafe, extern, std::, macro_rules, or environment macro in ${fp}`;
+      ? `Crate root ${fp} violates #![no_std], #![forbid(unsafe_code)], or forbidden Rust rules, including raw-pointer borrows`
+      : `Forbidden unsafe, extern, std::, macro_rules, raw-pointer borrow, or environment macro in ${fp}`;
     return cd("CRATE_FORBIDDEN_RUST", msg, fp);
   }
   if (B.test(se) || /\ballow\s*\(/u.test(se))

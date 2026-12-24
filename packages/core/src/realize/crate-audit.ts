@@ -9,10 +9,10 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import {
+  AllowedCrateFeature,
   AllowedCrateType,
   AllowedNoStdDep,
   digestOf,
-  RustCrateIdent,
 } from "../contract/index.ts";
 import {
   linkedComponent,
@@ -52,7 +52,7 @@ const NO_TARGET = "NO_TARGET_FUNCTION: no valid Rust target function";
 
 export const CrateAllowlist = S.Struct({
   allowedNoStdDeps: S.Array(AllowedNoStdDep),
-  allowedFeatures: S.Array(RustCrateIdent),
+  allowedFeatures: S.Array(AllowedCrateFeature),
   allowedCrateTypes: S.Array(AllowedCrateType),
 });
 export type CrateAllowlist = typeof CrateAllowlist.Type;
