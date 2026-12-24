@@ -287,6 +287,41 @@ const drawValue = (
   };
 };
 
+const splitLean = (text: string): ReadonlyArray<string> => {
+  if (text === "[]") return [];
+  const parts: Array<string> = [];
+  let [nesting, start] = [0, 1];
+  for (let k = 1; k < text.length - 1; k += 1) {
+    if (text[k] === "(" || text[k] === "[") nesting += 1;
+    if (text[k] === ")" || text[k] === "]") nesting -= 1;
+    if (text[k] === "," && nesting === 0) {
+      parts.push(Str.slice(start, k)(text));
+      start = k + 2;
+    }
+  }
+  parts.push(Str.slice(start, -1)(text));
+  return parts;
+};
+
+const drawElements = (t: Tape, type: RustType): ReadonlyArray<Schema.Json> =>
+  Arr.makeBy(t.int(0, 3), () => {
+    if (type.kind !== "scalar") assert.fail("sequence element must be scalar");
+    return type.scalar === "bool" ? t.int(0, 1) === 1 : String(t.int(0, 127));
+  });
+const drawSequence = (t: Tape) => {
+  const element: RustType = {
+    kind: "scalar",
+    scalar: t.pick(["bool", "u8", "i64"]) ?? "u8",
+  };
+  const value = drawElements(t, element);
+  return t.int(0, 1) === 1
+    ? { type: { kind: "slice", element } as const, value }
+    : {
+        type: { kind: "array", element, length: value.length } as const,
+        value,
+      };
+};
+
 const readLean = (type: RustType, text: string): Schema.Json => {
   if (type.kind === "scalar") {
     if (type.scalar === "bool") return text === "_root_.Bool.true";
@@ -303,18 +338,21 @@ const readLean = (type: RustType, text: string): Schema.Json => {
     const digits = BigInt(int[2] ?? "0");
     return String(int[1] === "negSucc" ? -digits - 1n : digits);
   }
+  const list =
+    type.kind === "array"
+      ? /^\(_root_\.Aeneas\.Std\.Array\.from (\[.*\]) _root_\.rfl\)$/u.exec(
+          text
+        )
+      : /^\(_root_\.Aeneas\.Std\.Slice\.from (\[.*\]) \(by scalar_tac\)\)$/u.exec(
+          text
+        );
+  if (type.kind === "array" || type.kind === "slice") {
+    const body = list?.[1];
+    if (body === undefined) assert.fail(`unreadable Lean sequence ${text}`);
+    return Arr.map(splitLean(body), (x) => readLean(type.element, x));
+  }
   if (type.kind === "tuple") {
-    const parts: Array<string> = [];
-    let [nesting, start] = [0, 1];
-    for (let k = 1; k < text.length - 1; k += 1) {
-      if (text[k] === "(") nesting += 1;
-      if (text[k] === ")") nesting -= 1;
-      if (text[k] === "," && nesting === 0) {
-        parts.push(Str.slice(start, k)(text));
-        start = k + 2;
-      }
-    }
-    parts.push(Str.slice(start, -1)(text));
+    const parts = splitLean(text);
     assert.strictEqual(parts.length, type.elements.length, text);
     return Arr.map(type.elements, (el, k) => readLean(el, parts[k] ?? ""));
   }
@@ -342,7 +380,7 @@ it.effect(
         seed: 0xec70_1ea2,
         runs: 500,
         gen: (t) => ({
-          arg: drawValue(t, 2),
+          arg: t.int(0, 2) === 0 ? drawSequence(t) : drawValue(t, 2),
           expected: drawValue(t, 2),
         }),
         prop: ({ arg, expected }) =>

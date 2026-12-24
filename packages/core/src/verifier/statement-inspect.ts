@@ -78,6 +78,9 @@ export const StatementInspectReport = Schema.Struct({
   importedTheorems: Schema.optionalKey(
     Schema.NonEmptyArray(InspectedTheoremStatement)
   ),
+  expectedAxioms: Schema.optionalKey(
+    Schema.NonEmptyArray(InspectedTheoremStatement)
+  ),
   closure: Schema.Array(StatementClosureEntry),
   reportDigest: C.Sha256Digest,
 });
@@ -463,6 +466,9 @@ export const computeStatementReportDigest = (input: {
   readonly importedTheorems?:
     | ReadonlyArray<InspectedTheoremStatement>
     | undefined;
+  readonly expectedAxioms?:
+    | ReadonlyArray<InspectedTheoremStatement>
+    | undefined;
   readonly closure: ReadonlyArray<StatementClosureEntry>;
 }): C.Sha256Digest =>
   C.sha256Digest(
@@ -490,6 +496,19 @@ export const computeStatementReportDigest = (input: {
                 statementHash: t.statementHash,
                 transitiveClosureHash: t.transitiveClosureHash,
               })
+            ),
+          }),
+      ...(input.expectedAxioms === undefined
+        ? {}
+        : {
+            expectedAxioms: Arr.map(
+              Arr.sortWith(input.expectedAxioms, (t) => t.name, Order.String),
+              (t) => [
+                t.module,
+                t.name,
+                t.statementHash,
+                t.transitiveClosureHash,
+              ]
             ),
           }),
       closureCount: input.closure.length,
@@ -667,10 +686,22 @@ def main (args : List String) : IO Unit := do
   for m in env.header.moduleNames do
     if !(\`Init).isPrefixOf m then
       IO.println s!"{nonce}:MOD:{m}"
+  let mut used : NameSet := {}
+  for t in targets do
+    for ax in ← collectAx env t do
+      used := used.insert (parseName ax)
+  let mut declared : List Name := []
+  for ms in mods do
+    let some idx := env.getModuleIdx? (parseName ms) | dieCode "spoofing" s!"missing module {ms}"
+    for c in env.header.moduleData[idx.toNat]!.constNames do
+      if let some (.axiomInfo _) := env.find? c then
+        if requested.isEmpty || used.contains c then
+          declared := c :: declared
+  let axioms := declared.eraseDups.mergeSort fun a b => a.toString <= b.toString
   let mut seen : NameSet := {}
   let mut todo : List Name := []
-  for t in targets do
-    let some (.thmInfo ti) := env.find? t | dieCode "missing-theorem" s!"missing theorem {t}"
+  for (tag, t) in targets.map (("THM", ·)) ++ axioms.map (("AXM", ·)) do
+    let some ti := env.find? t | dieCode "missing-theorem" s!"missing statement {t}"
     let axs ← collectAx env t
     let directRefs := ti.type.getUsedConstants.toList.eraseDups.mergeSort fun a b => a.toString <= b.toString
     let raw ← match normExpr ti.type with
@@ -686,7 +717,7 @@ def main (args : List String) : IO Unit := do
       ("axioms", toJsonArr axs),
       ("directReferences", toJsonArr (directRefs.map toString))
     ]
-    IO.println s!"{nonce}:THM:{j.compress}"
+    IO.println s!"{nonce}:{tag}:{j.compress}"
     for r in directRefs do
       todo := r :: todo
   let mut count := 0
@@ -816,10 +847,13 @@ export const parseStatementInspectorOutput = (
   const seenMods = new Set<string>();
   const rawThms: Array<RawThmLine> = [];
   const seenThms = new Set<string>();
+  const rawAxioms: Array<RawThmLine> = [];
+  const seenAxioms = new Set<string>();
   const defs = new Map<string, StatementClosureEntry>();
-  const [modPrefix, thmPrefix, defPrefix] = [
+  const [modPrefix, thmPrefix, axmPrefix, defPrefix] = [
     `${input.nonce}:MOD:`,
     `${input.nonce}:THM:`,
+    `${input.nonce}:AXM:`,
     `${input.nonce}:DEF:`,
   ];
   const extraAx = new Set(
@@ -837,7 +871,7 @@ export const parseStatementInspectorOutput = (
     }
     return undefined;
   };
-  let phase: "mod" | "thm" | "def" = "mod";
+  let phase: "mod" | "thm" | "axm" | "def" = "mod";
   for (let i = 1; i < lines.length - 1; i += 1) {
     const line = lines[i] ?? "";
     if (Str.startsWith(modPrefix)(line)) {
@@ -852,7 +886,7 @@ export const parseStatementInspectorOutput = (
       continue;
     }
     if (Str.startsWith(thmPrefix)(line)) {
-      if (phase === "def")
+      if (phase === "axm" || phase === "def")
         return Result.fail(parseErr("spoofing", "Out-of-order THM line"));
       phase = "thm";
       const parsed = decThm(Str.slice(thmPrefix.length)(line));
@@ -881,6 +915,41 @@ export const parseStatementInspectorOutput = (
         ...thm,
         axioms: sortUnique(thm.axioms),
         directReferences: sortUnique(thm.directReferences),
+      });
+      continue;
+    }
+    if (Str.startsWith(axmPrefix)(line)) {
+      if (phase === "def")
+        return Result.fail(parseErr("spoofing", "Out-of-order AXM line"));
+      phase = "axm";
+      const parsed = decThm(Str.slice(axmPrefix.length)(line));
+      if (Result.isFailure(parsed))
+        return Result.fail(
+          parseErr(
+            "spoofing",
+            `Malformed AXM payload: ${parsed.failure.message}`
+          )
+        );
+      const axiom = parsed.success;
+      if (
+        STD_AX.has(axiom.name) ||
+        !closureSet.has(axiom.module) ||
+        !axiom.axioms.includes(axiom.name)
+      )
+        return Result.fail(
+          parseErr("spoofing", `Inconsistent axiom entry: ${axiom.name}`)
+        );
+      if (seenThms.has(axiom.name) || seenAxioms.has(axiom.name))
+        return Result.fail(
+          parseErr("spoofing", `Duplicate axiom entry: ${axiom.name}`)
+        );
+      seenAxioms.add(axiom.name);
+      const axErrFound = checkAxioms(`Axiom ${axiom.name}`, axiom.axioms);
+      if (axErrFound !== undefined) return Result.fail(axErrFound);
+      rawAxioms.push({
+        ...axiom,
+        axioms: sortUnique(axiom.axioms),
+        directReferences: sortUnique(axiom.directReferences),
       });
       continue;
     }
@@ -944,6 +1013,14 @@ export const parseStatementInspectorOutput = (
         `Unexpected Lean axioms: ${joinCsv(sortStr([...badAxioms]))}`
       )
     );
+  const unstated = Arr.filter(
+    sortUnique(Arr.flatMap(rawThms, (t) => t.axioms)),
+    (ax) => !STD_AX.has(ax) && !seenAxioms.has(ax)
+  );
+  if (unstated.length > 0)
+    return Result.fail(
+      parseErr("spoofing", `Axioms without a stated type: ${joinCsv(unstated)}`)
+    );
   if (defs.size > MAX_STATEMENT_CLOSURE_CONSTS)
     return Result.fail(
       parseErr(
@@ -951,12 +1028,16 @@ export const parseStatementInspectorOutput = (
         `Statement transitive closure exceeds ${String(MAX_STATEMENT_CLOSURE_CONSTS)} constants`
       )
     );
-  const theorems: Array<InspectedTheoremStatement> = [];
-  for (const thm of Arr.sortWith(rawThms, (t) => t.name, Order.String)) {
+  const stated: Array<InspectedTheoremStatement> = [];
+  for (const thm of Arr.sortWith(
+    [...rawThms, ...rawAxioms],
+    (t) => t.name,
+    Order.String
+  )) {
     const closureRes = computeClosureForTheorem(thm.directReferences, defs);
     if (Result.isFailure(closureRes)) return Result.fail(closureRes.failure);
     const closureDefs = closureRes.success;
-    theorems.push({
+    stated.push({
       name: thm.name,
       module: thm.module,
       levelParams: [...thm.levelParams],
@@ -980,6 +1061,9 @@ export const parseStatementInspectorOutput = (
       closureNames: Arr.map(closureDefs, (d) => d.name),
     });
   }
+  const theorems = Arr.filter(stated, (t) => !seenAxioms.has(t.name));
+  const axioms = Arr.filter(stated, (t) => seenAxioms.has(t.name));
+  const expectedAxioms = Arr.isArrayNonEmpty(axioms) ? axioms : undefined;
   const own = Arr.filter(theorems, (t) => t.module === input.moduleName);
   const imported = Arr.filter(theorems, (t) => t.module !== input.moduleName);
   const importedTheorems = Arr.isArrayNonEmpty(imported) ? imported : undefined;
@@ -997,6 +1081,7 @@ export const parseStatementInspectorOutput = (
     memGuard: input.memGuard,
     theorems: own,
     ...(importedTheorems === undefined ? {} : { importedTheorems }),
+    ...(expectedAxioms === undefined ? {} : { expectedAxioms }),
     closure,
     reportDigest: computeStatementReportDigest({
       moduleName: input.moduleName,
@@ -1004,6 +1089,7 @@ export const parseStatementInspectorOutput = (
       toolchain: input.toolchain,
       theorems: own,
       importedTheorems,
+      expectedAxioms,
       closure,
     }),
   });
@@ -1022,10 +1108,12 @@ export const formatStatementInspectReport = (
     `  specHash: ${report.specHash}`,
     `  reportDigest: ${report.reportDigest}`,
   ];
-  for (const thm of [...report.theorems, ...imported]) {
+  const axioms = report.expectedAxioms ?? [];
+  const axiomNames = new Set(Arr.map(axioms, (axiom) => axiom.name));
+  for (const thm of [...report.theorems, ...imported, ...axioms]) {
     lines.push(
       ``,
-      `theorem ${thm.name}${thm.module === report.moduleName ? "" : ` (${thm.module})`}`,
+      `${axiomNames.has(thm.name) ? "axiom" : "theorem"} ${thm.name}${thm.module === report.moduleName ? "" : ` (${thm.module})`}`,
       `  statementHash: ${thm.statementHash}`,
       `  transitiveClosureHash: ${thm.transitiveClosureHash}`,
       `  axioms: ${thm.axioms.length === 0 ? "none" : joinCsv(thm.axioms)}`,

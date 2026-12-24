@@ -60,6 +60,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/test/verifier/assay-libs-mbt.test.ts", 5],
   ["packages/core/test/verifier/assay-universality-mbt.test.ts", 13],
   ["packages/core/test/verifier/axiom-closure-mbt.test.ts", 11],
+  ["packages/core/test/verifier/axiom-types.mbt.test.ts", 11],
   ["packages/core/test/verifier/choice-spec.mbt.test.ts", 13],
   ["packages/core/test/verifier/choice-target.mbt.test.ts", 17],
   ["packages/core/test/verifier/closure-budget-show.mbt.test.ts", 31],

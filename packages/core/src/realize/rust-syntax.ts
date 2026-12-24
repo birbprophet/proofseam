@@ -58,12 +58,57 @@ parser.setLanguage(
   )
 );
 
+const parseRust = (src: string): Tree => {
+  const tree = parser.parse(src);
+  if (!tree) throw new Error("Failed to parse Rust source");
+  return tree;
+};
+const isTriv = (n: Node) =>
+  n.type === "line_comment" || n.type === "block_comment";
+const leavesOf = (n: Node, out: Array<Node>): Array<Node> => {
+  if (isTriv(n)) return out;
+  if (n.childCount === 0) {
+    if (!n.isMissing) out.push(n);
+  } else for (const c of n.children) leavesOf(c, out);
+  return out;
+};
+const rawIdentBorrows = (root: Node): ReadonlyArray<number> => {
+  const ls = leavesOf(root, []);
+  return A.flatMap(ls, (n, k) => {
+    const [amp, next] = [ls[k - 1], ls[k + 1]?.text];
+    return n.type === "raw" &&
+      amp?.type === "&" &&
+      next !== "const" &&
+      next !== "mut"
+      ? [amp.startIndex]
+      : [];
+  });
+};
+const parseRawIdents = (src: string): Tree => {
+  const tree = parseRust(src);
+  if (!tree.rootNode.hasError) return tree;
+  let cur = src;
+  let at = rawIdentBorrows(tree.rootNode);
+  while (at.length > 0) {
+    const out = S.split("")(cur);
+    for (const k of at) out[k] = "*";
+    cur = A.join(out, "");
+    const next = parseRust(cur);
+    if (!next.rootNode.hasError) {
+      tree.delete();
+      return next;
+    }
+    at = rawIdentBorrows(next.rootNode);
+    next.delete();
+  }
+  return tree;
+};
+
 export const withRustTree = <T>(i: {
   readonly src: string;
   readonly fn: (tree: Tree) => T;
 }): T => {
-  const tree = parser.parse(i.src);
-  if (!tree) throw new Error("Failed to parse Rust source");
+  const tree = parseRawIdents(i.src);
   try {
     return i.fn(tree);
   } finally {
@@ -107,8 +152,6 @@ const SKIP_FN = new Set([
   "attribute_item",
   "inner_attribute_item",
 ]);
-const isTriv = (n: Node) =>
-  n.type === "line_comment" || n.type === "block_comment";
 const kids = (n: Node) => A.filter(n.namedChildren, (c) => !isTriv(c));
 
 const blank = (src: string, spans: ReadonlyArray<Span>, keep = false) => {
@@ -170,6 +213,59 @@ export const isTestAttribute = (n: Node): boolean => {
   return (
     ps.length === 1 && ps[0]?.type === "identifier" && ps[0].text === "test"
   );
+};
+
+export interface RustModuleDecl {
+  readonly name: string;
+  readonly start: number;
+  readonly inline: boolean;
+  readonly topLevel: boolean;
+  readonly cfgTest: boolean;
+}
+const hasCfgTest = (n: Node): boolean => {
+  for (let p = n.previousNamedSibling; p; p = p.previousNamedSibling) {
+    if (isCfgTest(p)) return true;
+    if (p.type !== "attribute_item" && !isTriv(p)) return false;
+  }
+  return false;
+};
+const moduleDecls = (
+  n: Node,
+  out: Array<RustModuleDecl>
+): ReadonlyArray<RustModuleDecl> => {
+  const name = n.type === "mod_item" ? n.childForFieldName("name") : null;
+  if (name)
+    out.push({
+      name: unrawIdent(name.text),
+      start: n.startIndex,
+      inline: n.childForFieldName("body") !== null,
+      topLevel: n.parent?.type === "source_file",
+      cfgTest: hasCfgTest(n),
+    });
+  for (const c of n.namedChildren) moduleDecls(c, out);
+  return out;
+};
+const isAttribute = (n: Node): boolean =>
+  n.type === "attribute_item" || n.type === "inner_attribute_item";
+const isNameValue = (n: Node): boolean =>
+  A.some(
+    n.namedChildren,
+    (c) => c.type === "attribute" && c.childForFieldName("value") !== null
+  );
+const isItemMacro = (n: Node): boolean =>
+  (isAttribute(n) && !isNameValue(n)) ||
+  ((n.parent?.type === "source_file" ||
+    n.parent?.type === "declaration_list") &&
+    (n.type === "macro_invocation" ||
+      (n.type === "expression_statement" &&
+        n.namedChildren[0]?.type === "macro_invocation")));
+const macroModuleNames = (n: Node, out: Set<string>): ReadonlySet<string> => {
+  if (isItemMacro(n)) {
+    const ls = leavesOf(n, []);
+    for (const [k, leaf] of ls.entries())
+      if (ls[k - 1]?.text === "mod") out.add(unrawIdent(leaf.text));
+  } else for (const c of n.namedChildren) macroModuleNames(c, out);
+  return out;
 };
 
 const cfgSpans = (n: Node, sp: Array<Span>, cont: boolean): boolean => {
@@ -316,15 +412,39 @@ export const analyzeRustAst = (i: {
       const mSp: Array<Span> = [];
       masked(t.rootNode, mSp);
       const mask = blank(i.src, mSp);
+      const modules = moduleDecls(t.rootNode, []);
+      const macroModules = macroModuleNames(t.rootNode, new Set());
+      const localModules = (tests: ReadonlyArray<Span>) =>
+        new Set(
+          A.map(
+            A.filter(
+              modules,
+              (m) => !A.some(tests, ([st, en]) => m.start >= st && m.start < en)
+            ),
+            (m) => m.name
+          )
+        );
+      const base = { mask, modules, macroModules };
       if (!i.excludeCfgTest)
-        return { mask, strippedSrc: i.src, strippedMask: mask };
+        return {
+          ...base,
+          strippedSrc: i.src,
+          strippedMask: mask,
+          localModules: localModules([]),
+        };
       const tSp: Array<Span> = [];
       if (t.rootNode.hasError || !cfgSpans(t.rootNode, tSp, true))
-        return { mask, strippedSrc: undefined, strippedMask: undefined };
+        return {
+          ...base,
+          strippedSrc: undefined,
+          strippedMask: undefined,
+          localModules: new Set<string>(),
+        };
       return {
-        mask,
+        ...base,
         strippedSrc: blank(i.src, tSp),
         strippedMask: blank(mask, tSp),
+        localModules: localModules(tSp),
       };
     },
   });
