@@ -203,6 +203,11 @@ impl Core {
         matches!(self.heap.cell(at), Cell::Const { name, .. } if self.is(name, word))
     }
 
+    fn is_true(&self, at: Val) -> bool {
+        self.certified(Word::Bool)
+            && matches!(self.heap.cell(at), Cell::Const { name, levels: 0 } if self.is(name, Word::True))
+    }
+
     fn aligned(&mut self, a: Val, b: Val) -> Res<bool> {
         let (first, second) = (self.heap.head(a), self.heap.head(b));
         let result = match (self.heap.cell(first), self.heap.cell(second)) {
@@ -254,9 +259,9 @@ impl Core {
             return Ok(true);
         }
         for (value, goal) in [(a, b), (b, a)] {
-            if self.is_word(goal, Word::True) && self.heap.level(value) == 0 {
+            if self.is_true(goal) && self.heap.level(value) == 0 {
                 let value = self.whnf(value, Mode::Full)?;
-                if self.is_word(value, Word::True) {
+                if self.is_true(value) {
                     return Ok(true);
                 }
             }

@@ -5,11 +5,12 @@ use super::decl::{Body, Header, admit};
 use super::fail::{Fail, Res};
 use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl, admit_family};
 use super::state::{Core, Switches};
-use super::term::{TermId, Terms};
+use super::tables::Tables;
+use super::term::TermId;
 use crate::check::KernelError;
 use crate::env::{Declaration, DeclarationHeader, EnvCounts, EnvError, ReducibilityHint, Safety};
 use crate::expr::{ExportId, ExprId, Proof};
-use crate::level::{Level, LevelArena, LevelId, NameId, NameTable};
+use crate::level::{NameId, NameTable};
 use crate::limits::Limits;
 use crate::policy::AxiomPolicy;
 
@@ -22,32 +23,9 @@ pub struct Entry<'a> {
     pub hints: Option<ReducibilityHint>,
 }
 
-#[derive(Clone, Debug)]
-struct Mark<T> {
-    len: usize,
-    last: Option<T>,
-}
-
-fn last_name(names: &NameTable, len: usize) -> Option<&str> {
-    names.get(NameId(u32::try_from(len.checked_sub(1)?).ok()?))
-}
-
-fn last_level(levels: &LevelArena, len: usize) -> Option<Level> {
-    levels.get(LevelId(u32::try_from(len.checked_sub(1)?).ok()?))
-}
-
-fn mark_names(names: &NameTable) -> Mark<String> {
-    Mark {
-        len: names.len(),
-        last: last_name(names, names.len()).map(String::from),
-    }
-}
-
 pub struct Checker {
     core: Core,
-    names: Mark<String>,
-    levels: Mark<Level>,
-    terms: Option<u64>,
+    tables: u64,
     counts: EnvCounts,
     failed: bool,
 }
@@ -90,22 +68,20 @@ fn describe(names: &NameTable, fail: Fail) -> KernelError {
 
 impl Checker {
     pub fn new(
-        names: &mut NameTable,
+        tables: &mut Tables,
         policy: AxiomPolicy,
         limits: Limits,
         switches: Switches,
         v320: bool,
     ) -> Result<Self, KernelError> {
-        let mut core = match Core::new(names, policy, limits, switches) {
+        let mut core = match Core::new(&mut tables.names, policy, limits, switches) {
             Ok(core) => core,
-            Err(code) => return Err(describe(names, code.fail(0))),
+            Err(code) => return Err(describe(&tables.names, code.fail(0))),
         };
         core.v320 = v320;
         Ok(Self {
             core,
-            names: mark_names(names),
-            levels: Mark { len: 0, last: None },
-            terms: None,
+            tables: tables.key(),
             counts: EnvCounts::default(),
             failed: false,
         })
@@ -128,32 +104,18 @@ impl Checker {
 
     pub fn admit(
         &mut self,
-        names: &mut NameTable,
-        levels: &mut LevelArena,
-        terms: &mut Terms,
+        tables: &mut Tables,
         declarations: &[Declaration],
     ) -> Result<(), KernelError> {
-        if self.failed {
-            return Err(KernelError::InvalidExpr);
-        }
-        self.bind(names, levels, terms)?;
-        let result = self.borrowing(levels, terms, |own| own.admit_all(names, declarations));
-        self.names = mark_names(names);
-        result
+        self.borrowing(tables, |own, names| own.admit_all(names, declarations))
     }
 
     pub fn admit_entry(
         &mut self,
-        names: &NameTable,
-        levels: &mut LevelArena,
-        terms: &mut Terms,
+        tables: &mut Tables,
         entry: &Entry<'_>,
     ) -> Result<(), KernelError> {
-        if self.failed {
-            return Err(KernelError::InvalidExpr);
-        }
-        self.bind(names, levels, terms)?;
-        let result = self.borrowing(levels, terms, |own| {
+        self.borrowing(tables, |own, names| {
             own.note_copies(names)?;
             own.admit_known(names, entry)
                 .map_err(|code| describe(names, code.fail(own.core.fault)))?;
@@ -164,9 +126,7 @@ impl Checker {
             };
             *count = count.saturating_add(1);
             Ok(())
-        });
-        self.names = mark_names(names);
-        result
+        })
     }
 
     fn admit_known(&mut self, names: &NameTable, entry: &Entry<'_>) -> Res<()> {
@@ -190,58 +150,38 @@ impl Checker {
         admit(&mut self.core, &header, body)
     }
 
-    fn bind(
-        &mut self,
-        names: &NameTable,
-        levels: &LevelArena,
-        terms: &Terms,
-    ) -> Result<(), KernelError> {
-        let known = self.names.len <= names.len()
-            && last_name(names, self.names.len) == self.names.last.as_deref()
-            && self.levels.len <= levels.len()
-            && last_level(levels, self.levels.len) == self.levels.last
-            && self.terms.is_none_or(|own| own == terms.key());
-        if known {
-            return Ok(());
-        }
-        self.failed = true;
-        Err(KernelError::InvalidExpr)
-    }
-
     #[cfg(test)]
     pub(super) const fn core(&mut self) -> &mut Core {
         &mut self.core
     }
 
     #[cfg(test)]
-    pub(super) fn forget(
+    pub(super) fn inside(
         &mut self,
-        levels: &mut LevelArena,
-        terms: &mut Terms,
+        tables: &mut Tables,
+        work: impl FnOnce(&mut Core),
     ) -> Result<(), KernelError> {
-        self.borrowing(levels, terms, |own| {
-            own.core.reset();
+        self.borrowing(tables, |own, _| {
+            work(&mut own.core);
             Ok(())
         })
     }
 
     fn borrowing(
         &mut self,
-        levels: &mut LevelArena,
-        terms: &mut Terms,
-        work: impl FnOnce(&mut Self) -> Result<(), KernelError>,
+        tables: &mut Tables,
+        work: impl FnOnce(&mut Self, &mut NameTable) -> Result<(), KernelError>,
     ) -> Result<(), KernelError> {
-        core::mem::swap(levels, &mut self.core.levels);
-        core::mem::swap(terms, &mut self.core.heap.terms);
-        let result = work(self);
-        core::mem::swap(levels, &mut self.core.levels);
-        core::mem::swap(terms, &mut self.core.heap.terms);
+        if self.failed || self.tables != tables.key() {
+            self.failed = true;
+            return Err(KernelError::InvalidExpr);
+        }
+        core::mem::swap(&mut tables.levels, &mut self.core.levels);
+        core::mem::swap(&mut tables.terms, &mut self.core.heap.terms);
+        let result = work(self, &mut tables.names);
+        core::mem::swap(&mut tables.levels, &mut self.core.levels);
+        core::mem::swap(&mut tables.terms, &mut self.core.heap.terms);
         self.failed = result.is_err();
-        self.levels = Mark {
-            len: levels.len(),
-            last: last_level(levels, levels.len()),
-        };
-        self.terms = Some(terms.key());
         result
     }
 

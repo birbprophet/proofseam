@@ -10,10 +10,11 @@ use crate::env::{
 use crate::error::KernelError;
 use crate::expr::{ConstArgsId, ExportId, ExportNode, ExprArena, ExprId, LitId, Literal, Proof};
 use crate::inductive::check_and_insert_inductive;
-use crate::level::{LevelArena, LevelId, NameId, NameTable};
+use crate::level::{Level as Known, LevelArena, LevelId, NameId, NameTable};
 use crate::limits::Limits;
 use crate::nat::Nat;
-use crate::nbe::{Checker, Switches, Terms};
+use crate::nbe::state::Core;
+use crate::nbe::{Checker, Switches, Tables};
 use crate::policy::AxiomPolicy;
 
 pub type Made<T> = Result<T, String>;
@@ -497,36 +498,66 @@ impl From<&Result<(), KernelError>> for Verdict {
 }
 
 pub trait Store {
+    fn name(&mut self, name: &str) -> Option<NameId>;
+    fn level(&mut self, level: Known) -> Option<LevelId>;
     fn args(&mut self, levels: &[LevelId]) -> Option<ConstArgsId>;
     fn nat(&mut self, value: Nat) -> Option<Literal>;
     fn text(&mut self, text: &str) -> Option<LitId>;
-    fn push(&mut self, levels: &LevelArena, node: ExportNode) -> Option<ExportId>;
+    fn push(&mut self, node: ExportNode) -> Option<ExportId>;
     fn resolve(&mut self, id: ExportId) -> Option<ExprId>;
 }
 
-impl Store for ExprArena {
+struct Older {
+    names: NameTable,
+    levels: LevelArena,
+    exprs: ExprArena,
+}
+
+impl Store for Older {
+    fn name(&mut self, name: &str) -> Option<NameId> {
+        self.names.intern(name)
+    }
+
+    fn level(&mut self, level: Known) -> Option<LevelId> {
+        match level {
+            Known::Zero => Some(self.levels.zero()),
+            Known::Succ(inner) => self.levels.succ(inner),
+            Known::Max(a, b) => self.levels.max(a, b),
+            Known::IMax(a, b) => self.levels.imax(a, b),
+            Known::Param(name) => self.levels.param(name),
+        }
+    }
+
     fn args(&mut self, levels: &[LevelId]) -> Option<ConstArgsId> {
-        self.intern_levels(levels)
+        self.exprs.intern_levels(levels)
     }
 
     fn nat(&mut self, value: Nat) -> Option<Literal> {
-        self.intern_nat(value)
+        self.exprs.intern_nat(value)
     }
 
     fn text(&mut self, text: &str) -> Option<LitId> {
-        self.intern_text(text.into())
+        self.exprs.intern_text(text.into())
     }
 
-    fn push(&mut self, _: &LevelArena, node: ExportNode) -> Option<ExportId> {
-        self.push_export(node)
+    fn push(&mut self, node: ExportNode) -> Option<ExportId> {
+        self.exprs.push_export(node)
     }
 
     fn resolve(&mut self, id: ExportId) -> Option<ExprId> {
-        self.resolve_export(id)
+        self.exprs.resolve_export(id)
     }
 }
 
-impl Store for Terms {
+impl Store for Tables {
+    fn name(&mut self, name: &str) -> Option<NameId> {
+        self.intern_name(name.into())
+    }
+
+    fn level(&mut self, level: Known) -> Option<LevelId> {
+        self.push_level(level)
+    }
+
     fn args(&mut self, levels: &[LevelId]) -> Option<ConstArgsId> {
         self.intern_levels(levels)
     }
@@ -539,8 +570,8 @@ impl Store for Terms {
         self.intern_text(text)
     }
 
-    fn push(&mut self, levels: &LevelArena, node: ExportNode) -> Option<ExportId> {
-        self.push_export(levels, node)
+    fn push(&mut self, node: ExportNode) -> Option<ExportId> {
+        self.push_export(node)
     }
 
     fn resolve(&mut self, id: ExportId) -> Option<ExprId> {
@@ -549,26 +580,18 @@ impl Store for Terms {
 }
 
 pub struct Loaded<S> {
-    pub names: NameTable,
-    pub levels: LevelArena,
     pub store: S,
     universes: Vec<LevelId>,
     known: Vec<ExportId>,
 }
 
 impl<S: Store> Loaded<S> {
-    pub fn new(store: S) -> Self {
+    pub const fn new(store: S) -> Self {
         Self {
-            names: NameTable::new(),
-            levels: LevelArena::with_limits(LIMITS),
             store,
             universes: Vec::new(),
             known: Vec::new(),
         }
-    }
-
-    fn name(&mut self, name: &str) -> Option<NameId> {
-        self.names.intern(name)
     }
 
     fn universe(&self, at: usize) -> Option<LevelId> {
@@ -581,16 +604,14 @@ impl<S: Store> Loaded<S> {
 
     pub fn load(&mut self, script: &Script) -> Option<()> {
         for level in script.levels.iter().skip(self.universes.len()) {
-            let made = match level {
-                Level::Zero => self.levels.zero(),
-                Level::Succ(inner) => self.levels.succ(self.universe(*inner)?)?,
-                Level::Max(a, b) => self.levels.max(self.universe(*a)?, self.universe(*b)?)?,
-                Level::IMax(a, b) => self.levels.imax(self.universe(*a)?, self.universe(*b)?)?,
-                Level::Param(name) => {
-                    let name = self.name(name)?;
-                    self.levels.param(name)?
-                }
+            let level = match level {
+                Level::Zero => Known::Zero,
+                Level::Succ(inner) => Known::Succ(self.universe(*inner)?),
+                Level::Max(a, b) => Known::Max(self.universe(*a)?, self.universe(*b)?),
+                Level::IMax(a, b) => Known::IMax(self.universe(*a)?, self.universe(*b)?),
+                Level::Param(name) => Known::Param(self.store.name(name)?),
             };
+            let made = self.store.level(level)?;
             self.universes.push(made);
         }
         for shape in script.shapes.iter().skip(self.known.len()) {
@@ -600,7 +621,7 @@ impl<S: Store> Loaded<S> {
                 Shape::Const(name, levels) => {
                     let levels = levels.iter().map(|&level| self.universe(level));
                     let levels = levels.collect::<Option<Vec<_>>>()?;
-                    ExportNode::Const(self.name(name)?, self.store.args(&levels)?)
+                    ExportNode::Const(self.store.name(name)?, self.store.args(&levels)?)
                 }
                 Shape::App(a, b) => ExportNode::App(self.known(*a)?, self.known(*b)?),
                 Shape::Lam(a, b) => ExportNode::Lam(self.known(*a)?, self.known(*b)?),
@@ -612,10 +633,10 @@ impl<S: Store> Loaded<S> {
                 Shape::Str(text) => ExportNode::Lit(Literal::Str(self.store.text(text)?)),
                 Shape::Bytes(text) => ExportNode::Lit(Literal::Bytes(self.store.text(text)?)),
                 Shape::Proj(name, idx, value) => {
-                    ExportNode::Proj(self.name(name)?, *idx, self.known(*value)?)
+                    ExportNode::Proj(self.store.name(name)?, *idx, self.known(*value)?)
                 }
             };
-            let id = self.store.push(&self.levels, node)?;
+            let id = self.store.push(node)?;
             self.known.push(id);
         }
         Some(())
@@ -636,13 +657,21 @@ fn policy(script: &Script) -> AxiomPolicy {
 }
 
 pub fn current(script: &Script, v320: bool) -> Option<Verdict> {
-    let mut own = Loaded::new(ExprArena::with_max_nodes(LIMITS.max_nodes));
+    let mut own = Loaded::new(Older {
+        names: NameTable::new(),
+        levels: LevelArena::with_limits(LIMITS),
+        exprs: ExprArena::with_max_nodes(LIMITS.max_nodes),
+    });
     let mut env = Environment::with_limits(policy(script), LIMITS);
     env.set_v320(v320);
     own.load(script)?;
     for item in &script.items {
         let mut item = own.declarations(item)?;
-        let (names, levels, exprs) = (&mut own.names, &mut own.levels, &mut own.store);
+        let Older {
+            names,
+            levels,
+            exprs,
+        } = &mut own.store;
         let result = if matches!(item.first(), Some(Declaration::Inductive { .. })) {
             check_and_insert_inductive(&mut env, names, levels, exprs, item)
         } else {
@@ -673,17 +702,17 @@ impl Setup {
 }
 
 pub struct Session {
-    pub own: Loaded<Terms>,
+    pub own: Loaded<Tables>,
     pub checker: Checker,
     resets: bool,
 }
 
 impl Session {
     pub fn open(script: &Script, setup: Setup) -> Result<Self, KernelError> {
-        let mut own = Loaded::new(Terms::source(LIMITS.max_nodes, setup.limits.max_nodes));
-        own.load(script).ok_or(KernelError::InvalidExpr)?;
+        let mut own = Loaded::new(Tables::new(setup.limits, LIMITS.max_nodes));
+        own.load(script).ok_or(KernelError::ArenaExhausted)?;
         let checker = Checker::new(
-            &mut own.names,
+            &mut own.store,
             policy(script),
             setup.limits,
             setup.switches,
@@ -700,10 +729,9 @@ impl Session {
         let own = &mut self.own;
         let item = own.declarations(item).ok_or(KernelError::InvalidExpr)?;
         if self.resets {
-            self.checker.forget(&mut own.levels, &mut own.store)?;
+            self.checker.inside(&mut own.store, Core::reset)?;
         }
-        self.checker
-            .admit(&mut own.names, &mut own.levels, &mut own.store, &item)
+        self.checker.admit(&mut own.store, &item)
     }
 
     pub fn run(&mut self, script: &Script) -> Result<(), KernelError> {

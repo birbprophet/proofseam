@@ -288,6 +288,9 @@ impl Core {
         }
         let (params, list) = self.heap.root_parts(root).ok_or(Fail::Invalid)?;
         let names = self.param_names.get(index(params)).ok_or(Fail::Invalid)?;
+        let cost = u64::try_from(names.len()).unwrap_or(u64::MAX);
+        self.spend(cost)?;
+        let names = self.param_names.get(index(params)).ok_or(Fail::Invalid)?;
         let args = self.heap.terms.levels(list);
         let value = self
             .levels
@@ -328,6 +331,9 @@ impl Core {
         }
         let names = self.params(constant.params)?;
         if names.len() != levels.len() {
+            return Err(Fail::Invalid.into());
+        }
+        if levels.iter().any(|&level| self.levels.get(level).is_none()) {
             return Err(Fail::Invalid.into());
         }
         let identity = levels.iter().zip(names).all(|(&level, &name)| {

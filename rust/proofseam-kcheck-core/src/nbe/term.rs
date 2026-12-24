@@ -1,10 +1,10 @@
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use super::copies::Copies;
 use super::fail::{Code, Fail};
-use super::identity::Identity;
 use super::source::Binding;
 use super::table::{Interner, Memo, hash1, hash2, index, pair, split};
 use crate::level::{Level, LevelArena, LevelId, NameId};
@@ -147,7 +147,6 @@ impl Term {
 
 #[derive(Clone, Debug)]
 pub struct Terms {
-    identity: Identity,
     exports: Option<Vec<TermId>>,
     copies: Copies,
     base: Vec<Term>,
@@ -218,7 +217,6 @@ impl Terms {
         let mut known_sets = Interner::new();
         known_sets.add(hash_ids([]), 0);
         Self {
-            identity: Identity::fresh(),
             exports: None,
             copies: Copies::default(),
             base: Vec::new(),
@@ -312,7 +310,7 @@ impl Terms {
         Ok(())
     }
 
-    pub(super) fn clear_scratch(&mut self) {
+    pub fn clear_scratch(&mut self) {
         self.scratch.clear();
         self.known_scratch.clear();
         self.fresh_nats.clear();
@@ -324,10 +322,6 @@ impl Terms {
         self.base
             .get(index(id.0))
             .or_else(|| self.scratch.get(id.scratch_index()?))
-    }
-
-    pub(super) const fn key(&self) -> u64 {
-        self.identity.key()
     }
 
     pub(super) fn has_levels(&self, id: u32) -> bool {
@@ -376,7 +370,14 @@ impl Terms {
     pub fn params_declared(&self, id: TermId, declared: &[NameId]) -> bool {
         self.known(id)
             .and_then(|term| self.sets.get(index(term.params())))
-            .is_some_and(|set| set.iter().all(|name| declared.contains(name)))
+            .is_some_and(|set| {
+                let declared: BTreeSet<_> = if set.is_empty() {
+                    BTreeSet::new()
+                } else {
+                    declared.iter().collect()
+                };
+                set.iter().all(|name| declared.contains(name))
+            })
     }
 
     pub fn level_list(&mut self, levels: &[LevelId]) -> Result<u32, Code> {
@@ -443,13 +444,12 @@ impl Terms {
 
     fn level_params(&mut self, arena: &LevelArena, level: LevelId) -> Result<u32, Code> {
         let mut todo = vec![level];
-        let mut seen = Vec::new();
+        let mut seen = BTreeSet::new();
         let mut set = Vec::new();
         while let Some(at) = todo.pop() {
-            if seen.contains(&at) {
+            if !seen.insert(at) {
                 continue;
             }
-            seen.push(at);
             match arena.get(at).ok_or(Fail::Invalid)? {
                 Level::Zero => {}
                 Level::Succ(inner) => todo.push(inner),

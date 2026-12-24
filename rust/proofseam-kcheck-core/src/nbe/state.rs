@@ -97,6 +97,7 @@ pub(super) struct Inductive {
     pub(super) ctors: Vec<NameId>,
     pub(super) all: Vec<NameId>,
     pub(super) traits: Traits,
+    pub(super) v320: bool,
     pub(super) proof: Proof,
 }
 
@@ -424,7 +425,7 @@ macro_rules! known {
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub(super) enum Word { $($name),* }
 
-        const WORDS: &[&str] = &[$($text),*];
+        pub(super) const WORDS: &[&str] = &[$($text),*];
 
         impl Word {
             const fn at(self) -> u32 {
@@ -656,16 +657,15 @@ impl Core {
 
     #[inline]
     pub(super) const fn tick(&mut self) -> Res<()> {
-        self.steps = self.steps.saturating_add(1);
-        if self.steps <= self.ceiling {
-            return Ok(());
-        }
-        Err(self.spent())
+        self.spend(1)
     }
 
     #[inline]
     pub(super) const fn spend(&mut self, cost: u64) -> Res<()> {
-        self.steps = self.steps.saturating_add(cost);
+        let Some(steps) = self.steps.checked_add(cost) else {
+            return Err(Code::STEPS);
+        };
+        self.steps = steps;
         if self.steps <= self.ceiling {
             return Ok(());
         }

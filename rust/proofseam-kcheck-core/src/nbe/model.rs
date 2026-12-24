@@ -9,13 +9,16 @@ extern crate std;
 mod script;
 
 use super::fail::{Code, Fail};
-use super::state::{Core, Mode, Switches, Word};
+use super::state::{Core, Mode, Switches, WORDS, Word};
 use super::term::Node;
 use super::value::{Cell, Scope, Val};
+use super::{Checker, Tables};
 use crate::check::KernelError;
-use crate::env::{Declaration, InductiveFlags};
-use crate::level::{LevelId, NameTable};
+use crate::env::{Declaration, DeclarationHeader, InductiveFlags, ReducibilityHint, Safety};
+use crate::expr::ExportNode;
+use crate::level::{Level as Known, LevelId, NameId};
 use crate::limits::Limits;
+use crate::policy::AxiomPolicy;
 use script::{
     LIMITS, Level, Made, Random, Script, Session, Setup, Shape, Verdict, current, expand, renewed,
     roots,
@@ -1035,56 +1038,404 @@ fn chains_that_differ_in_ignored_arguments_are_compared_in_bounded_steps() -> Ma
     Ok(())
 }
 
+fn tables(names: &[usize], levels: &[Known]) -> Option<Tables> {
+    let mut made = Tables::new(LIMITS, LIMITS.max_nodes);
+    for name in names {
+        made.intern_name(format!("n{name}").into())?;
+    }
+    for &level in levels {
+        let len = u32::try_from(made.levels_len()).ok()?;
+        let near = |id: LevelId| Some(LevelId(id.0.checked_rem(len)?));
+        made.push_level(match level {
+            Known::Succ(inner) => Known::Succ(near(inner)?),
+            Known::Max(a, b) => Known::Max(near(a)?, near(b)?),
+            level => level,
+        })?;
+    }
+    Some(made)
+}
+
+fn entry(tables: &mut Tables, name: NameId, level: u32) -> Option<Vec<Declaration>> {
+    let inner = LevelId(level);
+    let outer = tables.push_level(Known::Succ(inner))?;
+    let [value, ty] = [inner, outer].map(|level| tables.push_export(ExportNode::Sort(level)));
+    let header = DeclarationHeader {
+        name: tables.name(name)?.into(),
+        level_params: Vec::new(),
+        ty: tables.resolve_export(ty?)?,
+    };
+    Some(Vec::from([Declaration::Definition {
+        header,
+        value: tables.resolve_export(value?)?,
+        hints: ReducibilityHint::Abbrev,
+        safety: Safety::Safe,
+        all: Vec::new(),
+    }]))
+}
+
 #[test]
-fn a_checker_refuses_tables_other_than_its_own() -> Made<()> {
-    let base = library(STYLES[0])?;
-    let mut longer = base.clone();
-    longer.read("(def t () (S 2) (S 1))")?;
-    let last = longer.items.last().cloned().ok_or("no item")?;
-    for change in 0..9 {
-        for resets in [false, true] {
-            let setup = Setup {
-                resets,
-                ..Setup::PLAIN
-            };
-            let mut session = Session::open(&longer, setup).map_err(|err| format!("{err:?}"))?;
-            session.run(&base).map_err(|err| format!("{err:?}"))?;
-            let item = session.own.declarations(&last).ok_or("no item")?;
-            let own = &mut session.own;
-            match change {
-                0 => {}
-                1 => own.names = own.names.clone(),
-                2 => own.levels = own.levels.clone(),
-                3 => own.store = own.store.clone(),
-                4 => own.levels.rollback(1).ok_or("no rollback")?,
-                5 => {
-                    let zero = own.levels.zero();
-                    own.levels.imax(zero, zero).ok_or("no level")?;
-                    let len = own.levels.len();
-                    own.levels.rollback(len).ok_or("no rollback")?;
-                }
-                6 => own.names = NameTable::new(),
-                7 => {
-                    let count = own.names.len();
-                    own.names = NameTable::new();
-                    for name in 0..count {
-                        own.names.intern(&format!("{name}")).ok_or("no name")?;
-                    }
-                }
-                _ => {
-                    let len = own.levels.len().saturating_sub(1);
-                    own.levels.rollback(len).ok_or("no rollback")?;
-                    let name = own.names.intern("other").ok_or("no name")?;
-                    own.levels.param(name).ok_or("no level")?;
+fn a_checker_refuses_tables_altered_anywhere_inside() -> Made<()> {
+    for seed in 0..400 {
+        let mut random = Random::new(seed);
+        let count = 3 + random.below(12);
+        let mut names: Vec<usize> = (0..count).collect();
+        let mut levels = Vec::from([Known::Zero]);
+        for at in 0..3 + random.below(12) {
+            let near = u32::try_from(random.below(at.saturating_add(1))).unwrap_or(0);
+            levels.push(match random.below(3) {
+                0 => Known::Succ(LevelId(near)),
+                1 => Known::Max(LevelId(near), LevelId(0)),
+                _ => Known::Param(NameId(near.saturating_add(1) % 3 + 1)),
+            });
+        }
+        let make = |names: &[usize], levels: &[Known]| tables(names, levels).ok_or("no tables");
+        let mut own = make(&names, &levels)?;
+        let opened = Checker::new(
+            &mut own,
+            AxiomPolicy::strict(),
+            LIMITS,
+            Switches::ALL,
+            false,
+        );
+        let mut checker = opened.map_err(|err| format!("{err:?}"))?;
+        let first = entry(&mut own, NameId(1), 0).ok_or("no entry")?;
+        assert_eq!(checker.admit(&mut own, &first), Ok(()));
+        let change = random.below(4);
+        match change {
+            0 => {}
+            1 => names.swap(0, 1 + random.below(count - 2)),
+            2 => {
+                let at = 1 + random.below(levels.len() - 2);
+                let fresh = Known::Param(NameId(3));
+                if let Some(level) = levels.get_mut(at) {
+                    *level = fresh;
                 }
             }
-            let kept = [0, 1, 2, 5].contains(&change);
-            let mut admit = |checker: &mut super::Checker| {
-                checker.admit(&mut own.names, &mut own.levels, &mut own.store, &item)
+            _ => {
+                names.truncate(1);
+                names.extend((1..count).rev());
+            }
+        }
+        let mut other = make(&names, &levels)?;
+        let second = entry(&mut other, NameId(2), 0).ok_or("no entry")?;
+        assert!(
+            checker.admit(&mut other, &second).is_err(),
+            "{seed} {change}"
+        );
+        assert!(checker.admit(&mut own, &first).is_err(), "{seed} {change}");
+    }
+    Ok(())
+}
+
+#[test]
+fn issued_names_and_levels_never_change_meaning() -> Made<()> {
+    for seed in 0..120 {
+        let mut random = Random::new(seed);
+        let mut session = Session::open(&Script::parse(FAMILIES)?, Setup::PLAIN)
+            .map_err(|err| format!("{err:?}"))?;
+        let script = Script::parse(FAMILIES)?;
+        let own = &mut session.own.store;
+        let mut names: Vec<(NameId, String)> = Vec::new();
+        let mut levels: Vec<(LevelId, Known)> = Vec::from([(LevelId(0), Known::Zero)]);
+        for at in 0..own.names_len() {
+            let id = NameId(u32::try_from(at).unwrap_or(u32::MAX));
+            names.push((id, own.name(id).ok_or("no name")?.into()));
+        }
+        for at in 0..own.levels_len() {
+            let id = LevelId(u32::try_from(at).unwrap_or(u32::MAX));
+            levels.push((id, own.level(id).ok_or("no level")?));
+        }
+        for item in &script.items {
+            for _ in 0..4 {
+                let own = &mut session.own.store;
+                let text = format!("n{}", random.below(40));
+                let id = own.intern_name(text.as_str().into()).ok_or("no name")?;
+                names.push((id, text));
+                let (a, b) = (random.pick(&levels)?.0, random.pick(&levels)?.0);
+                let level = match random.below(4) {
+                    0 => Known::Succ(a),
+                    1 => Known::Max(a, b),
+                    2 => Known::IMax(a, b),
+                    _ => Known::Param(id),
+                };
+                levels.push((own.push_level(level).ok_or("no level")?, level));
+            }
+            session.admit(item).map_err(|err| format!("{err:?}"))?;
+            let own = &session.own.store;
+            for (id, text) in &names {
+                assert_eq!(own.name(*id), Some(text.as_str()));
+            }
+            for &(id, level) in &levels {
+                assert_eq!(own.level(id), Some(level));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_level_number_means_what_its_own_tables_say() -> Made<()> {
+    let (mut plain, mut open) = (0, 0);
+    for seed in 0..300 {
+        let mut random = Random::new(seed);
+        let mut own = tables(&[1, 2, 3], &[]).ok_or("no tables")?;
+        let made = Checker::new(
+            &mut own,
+            AxiomPolicy::strict(),
+            LIMITS,
+            Switches::ALL,
+            false,
+        );
+        let mut checker = made.map_err(|err| format!("{err:?}"))?;
+        let mut closed = Vec::from([true]);
+        for _ in 0..=random.below(8) {
+            let at = random.below(closed.len());
+            let near = LevelId(u32::try_from(at).unwrap_or(u32::MAX));
+            let param = random.below(3) == 0;
+            let level = if param {
+                Known::Param(NameId(2))
+            } else {
+                Known::Succ(near)
             };
-            let found = admit(&mut session.checker);
-            assert_eq!(found.is_ok(), kept, "{change} {found:?}");
-            assert!(admit(&mut session.checker).is_err(), "{change}");
+            let before = own.levels_len();
+            own.push_level(level).ok_or("no level")?;
+            if own.levels_len() > before {
+                closed.push(!param && closed.get(at) == Some(&true));
+            }
+        }
+        for past in [0, 1, 1 << 20] {
+            let bad = u32::try_from(own.levels_len() + past).unwrap_or(u32::MAX);
+            for bad in [bad, u32::MAX - bad] {
+                assert!(own.push_level(Known::Succ(LevelId(bad))).is_none());
+                assert!(own.push_export(ExportNode::Sort(LevelId(bad))).is_none());
+                assert!(own.intern_levels(&[LevelId(0), LevelId(bad)]).is_none());
+                assert!(
+                    own.push_level(Known::Param(NameId(u32::MAX - (bad >> 1))))
+                        .is_none()
+                );
+            }
+        }
+        let at = random.below(closed.len());
+        let level = u32::try_from(at).unwrap_or(u32::MAX);
+        let item = entry(&mut own, NameId(1), level).ok_or("no entry")?;
+        let found = checker.admit(&mut own, &item);
+        let good = closed.get(at) == Some(&true);
+        count(if good { &mut plain } else { &mut open });
+        assert_eq!(found.is_ok(), good, "{seed} {found:?}");
+    }
+    assert!(plain > 60 && open > 60, "{plain} {open}");
+    Ok(())
+}
+
+#[test]
+fn constants_with_missing_levels_are_refused() -> Made<()> {
+    let mut session = opened(&Script::parse(FAMILIES)?)?;
+    session
+        .checker
+        .inside(&mut session.own.store, |core| {
+            for seed in 0..300 {
+                let mut random = Random::new(seed);
+                let (word, arity) = if random.below(2) == 0 {
+                    (Word::Eq, 1)
+                } else {
+                    (Word::QuotLift, 2)
+                };
+                let name = core.word(word);
+                let mut levels: Vec<LevelId> = (0..arity).map(|_| LevelId(0)).collect();
+                let known = u32::try_from(core.levels.len()).unwrap_or(u32::MAX);
+                let past = u32::try_from(random.below(1 << 20)).unwrap_or(0);
+                let at = random.below(arity);
+                let bad = seed % 3 != 0;
+                if bad && let Some(level) = levels.get_mut(at) {
+                    *level = LevelId(known.saturating_add(past));
+                }
+                let list = core.heap.terms.level_list(&levels);
+                let found = list.and_then(|list| core.const_root(name, list));
+                assert_eq!(found.is_err(), bad, "{seed} {found:?}");
+            }
+        })
+        .map_err(|err| format!("{err:?}"))
+}
+
+#[test]
+fn instances_of_a_known_name_stay_apart() -> Made<()> {
+    let setups = [
+        Setup::PLAIN,
+        Setup {
+            switches: Switches::NONE,
+            ..Setup::PLAIN
+        },
+    ];
+    let (mut same, mut apart) = (0, 0);
+    for (seed, word) in (0..).zip(WORDS.iter().flat_map(|word| [word; 6])) {
+        let mut random = Random::new(seed);
+        let (left, right) = (universe(&mut random, 2), universe(&mut random, 2));
+        let right = if random.below(3) == 0 {
+            left.clone()
+        } else {
+            right
+        };
+        let mut script = Script::parse(&format!(
+            "(opaque {word} (u) (S (s (s u))) (S (s u))) (axiom x (u v) (@ {word} {left}))"
+        ))?;
+        script.read(&format!("(def t (u v) (@ {word} {right}) (@ x u v))"))?;
+        let mut equal = true;
+        let last = sorts(&script, 2);
+        let first = sorts(&script, 1);
+        let (Some(&a), Some(&b)) = (first.first(), last.last()) else {
+            return Err("expected levels".into());
+        };
+        for (u, v) in (0..5).flat_map(|u| (0..5).map(move |v| (u, v))) {
+            equal &= at(&script, a, u, v)? == at(&script, b, u, v)?;
+        }
+        count(if equal { &mut same } else { &mut apart });
+        let wanted = if equal {
+            Verdict::Accept
+        } else {
+            Verdict::Reject
+        };
+        assert_eq!(
+            agreed(word, &script, &setups)?,
+            wanted,
+            "{word} {left} {right}"
+        );
+    }
+    assert!(same > 80 && apart > 100, "{same} {apart}");
+    Ok(())
+}
+
+#[test]
+fn families_keep_to_the_format_of_the_checker_and_of_their_members() -> Made<()> {
+    let older = Script::parse(FAMILIES)?;
+    let newer = renewed_format(&older);
+    let place = |name: &str| {
+        let named = |item: &Vec<Declaration>| item.first().is_some_and(|d| d.name() == name);
+        older.items.iter().position(named).ok_or("no family")
+    };
+    for (list, rose, v320) in (0..8_u32).map(|bits| (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0)) {
+        let mut script = older.clone();
+        script.items.clear();
+        for (name, new) in [("List", list), ("Rose", rose)] {
+            let from = if new { &newer } else { &older };
+            let item = from.items.get(place(name)?).ok_or("no item")?;
+            script.items.push(item.clone());
+        }
+        let setup = Setup {
+            v320,
+            ..Setup::PLAIN
+        };
+        let found = verdict(&script, setup);
+        let old = current(&script, v320);
+        let kept = list == v320 && rose == v320;
+        assert_eq!(found == Verdict::Accept, kept, "{list} {rose} {v320}");
+        assert!(!kept || old == Some(Verdict::Accept), "{old:?}");
+        if rose && !list {
+            assert_eq!(old, Some(Verdict::Reject));
+        }
+        let mut session = Session::open(&script, setup).map_err(|err| format!("{err:?}"))?;
+        let mut last = Ok(());
+        for (item, own) in script.items.iter().zip([list, rose]) {
+            assert_eq!(last, Ok(()));
+            session.checker.core().v320 = own;
+            last = session.admit(item);
+        }
+        assert_eq!(last.is_ok(), list == rose, "{list} {rose} {last:?}");
+    }
+    for (from, own) in [(&older, false), (&newer, true)] {
+        for item in &from.items {
+            if !matches!(item.first(), Some(Declaration::Inductive { .. })) {
+                continue;
+            }
+            let mut script = from.clone();
+            script.items.clear();
+            script.items.push(item.clone());
+            let setup = Setup {
+                v320: !own,
+                ..Setup::PLAIN
+            };
+            assert_eq!(verdict(&script, setup), Verdict::Reject);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn spending_agrees_with_wide_integers_up_to_the_last_step() -> Made<()> {
+    let mut session = opened(&Script::parse(FAMILIES)?)?;
+    let core = session.checker.core();
+    let (mut paid, mut refused) = (0, 0);
+    for seed in 0..4_000 {
+        let mut random = Random::new(seed);
+        let mut wide = || {
+            let value = u64::try_from(random.below(usize::MAX)).unwrap_or(0) >> random.below(63);
+            if random.below(2) == 0 {
+                value
+            } else {
+                u64::MAX - value
+            }
+        };
+        let (steps, limit) = (wide(), if seed % 2 == 0 { u64::MAX } else { wide() });
+        core.steps = steps;
+        core.limits.max_steps = limit;
+        core.ceiling = limit;
+        for cost in [wide(), 1, 0, wide()] {
+            let sum = u128::from(core.steps) + u128::from(cost);
+            let fits = sum <= u128::from(limit);
+            let found = if cost == 1 {
+                core.tick()
+            } else {
+                core.spend(cost)
+            };
+            assert_eq!(found, if fits { Ok(()) } else { Err(Code::STEPS) });
+            count(if fits { &mut paid } else { &mut refused });
+            if !fits {
+                break;
+            }
+            assert_eq!(u128::from(core.steps), sum);
+        }
+    }
+    assert!(paid > 1_000 && refused > 1_000, "{paid} {refused}");
+    Ok(())
+}
+
+#[test]
+fn parameter_lists_are_paid_for_before_they_are_compared() -> Made<()> {
+    let base = Script::parse("(def t () (S 2) (S 1))")?;
+    for (seed, size) in (0..).zip([0, 1, 2, 9, 200, 3_000, 65_536]) {
+        for repeated in [false, true] {
+            if repeated && size < 2 {
+                continue;
+            }
+            let mut random = Random::new(seed);
+            let mut script = base.clone();
+            let mut params: Vec<String> = (0..size).map(|at| format!("p{at}")).collect();
+            if repeated {
+                let from = random.below(size - 1);
+                let name = params.get(from).cloned().ok_or("no name")?;
+                *params.last_mut().ok_or("no name")? = name;
+            }
+            script.header().ok_or("no header")?.level_params = params;
+            for max_steps in [1, 50, u64::try_from(size).unwrap_or(0) * 8 + 200, u64::MAX] {
+                let limits = Limits {
+                    max_steps,
+                    ..LIMITS
+                };
+                let found = renewed(
+                    &script,
+                    Setup {
+                        limits,
+                        ..Setup::PLAIN
+                    },
+                );
+                let paid = u64::try_from(size).is_ok_and(|size| size <= max_steps);
+                if !paid {
+                    assert_eq!(found, Err(KernelError::StepLimitExceeded), "{size}");
+                } else if repeated {
+                    assert_eq!(Verdict::from(&found), Verdict::Reject, "{size} {found:?}");
+                } else if max_steps > 50 {
+                    assert_eq!(found, Ok(()), "{size} {max_steps}");
+                }
+            }
         }
     }
     Ok(())
@@ -1096,91 +1447,126 @@ fn opened(script: &Script) -> Made<Session> {
     Ok(session)
 }
 
-fn filled(core: &mut Core) -> Result<(), Code> {
+fn filled(core: &mut Core, random: &mut Random) -> Result<bool, Code> {
     let nat = core.named(Word::Nat)?;
-    let zero = core.levels.zero();
-    let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
     let name = core.word(Word::Eq);
     let mut found = Vec::new();
-    for level in [zero, one] {
+    let mut level = core.levels.zero();
+    let mut rooted = false;
+    for _ in 0..=random.below(5) {
+        for _ in 0..random.below(3) {
+            level = core.levels.succ(level).ok_or(Fail::Nodes)?;
+        }
         let levels = core.heap.terms.level_list(&[level])?;
         found.push(core.heap.make(Cell::Const { name, levels })?);
     }
     for &at in &found {
-        let ty = core.infer(at)?;
-        core.whnf(ty, Mode::Full)?;
-        core.infer(ty)?;
-        core.quote(ty)?;
+        for step in 0..random.below(5) {
+            let ty = core.infer(at)?;
+            rooted = true;
+            match step {
+                0 => core.whnf(ty, Mode::Full).map(|_| ())?,
+                1 => core.infer(ty).map(|_| ())?,
+                2 => core.quote(ty).map(|_| ())?,
+                _ => assert!(!core.conv(at, nat)?),
+            }
+        }
     }
-    assert_eq!(
-        found
-            .iter()
-            .map(|&at| core.conv(at, nat))
-            .find(|r| r != &Ok(false)),
-        None
-    );
-    Ok(())
+    Ok(rooted)
 }
 
 #[test]
-fn clearing_the_heap_empties_every_cache_keyed_by_what_it_held() -> Made<()> {
-    let base = library(STYLES[0])?;
-    let mut session = opened(&base)?;
-    let core = session.checker.core();
-    core::mem::swap(&mut session.own.levels, &mut core.levels);
-    core::mem::swap(&mut session.own.store, &mut core.heap.terms);
-    for pending in [false, true] {
-        for _ in 0..3 {
+fn clearing_the_heap_empties_every_cache_whatever_filled_it() -> Made<()> {
+    let mut session = opened(&library(STYLES[0])?)?;
+    let work = |core: &mut Core| {
+        let mut used = 0_usize;
+        for seed in 0..400 {
+            let mut random = Random::new(seed);
             core.steps = 0;
-            if pending {
-                filled(core).map_err(|code| format!("{code:?}"))?;
-                core.caches.begin_pending();
+            let mut rooted = false;
+            let pending = random.below(2) == 0;
+            for before in [true, false] {
+                if before || random.below(3) != 0 {
+                    let found = filled(core, &mut random);
+                    assert!(found.is_ok(), "{seed} {found:?}");
+                    rooted |= found == Ok(true);
+                }
+                if before && pending {
+                    core.caches.begin_pending();
+                }
             }
-            filled(core).map_err(|code| format!("{code:?}"))?;
-            assert!(core.caches.held().iter().sum::<usize>() > 6);
-            assert!(core.heap.root_parts(1).is_some());
+            let held: usize = core.caches.held().iter().sum();
+            assert_eq!(core.heap.root_parts(1).is_some(), rooted, "{seed}");
+            assert!(held > 0 || !rooted, "{seed}");
+            used += usize::from(rooted);
             core.reset();
-            assert_eq!(core.caches.held().iter().sum::<usize>(), 0);
-            assert_eq!(core.heap.root_parts(1), None);
-            if pending {
-                core.caches.end_pending();
-                assert_eq!(core.caches.held().iter().sum::<usize>(), 0);
+            for ended in [false, true] {
+                if ended && pending {
+                    core.caches.end_pending();
+                }
+                assert_eq!(core.caches.held().iter().sum::<usize>(), 0, "{seed}");
+                assert_eq!(core.heap.root_parts(1), None);
             }
         }
-    }
-    Ok(())
+        assert!(used > 200, "{used}");
+    };
+    let own = &mut session.own.store;
+    let result = session.checker.inside(own, work);
+    result.map_err(|err| format!("{err:?}"))
 }
 
 #[test]
-fn handles_outside_the_tables_are_refused_and_store_nothing() -> Made<()> {
-    let base = library(STYLES[0])?;
-    let mut session = opened(&base)?;
-    let core = session.checker.core();
-    core::mem::swap(&mut session.own.levels, &mut core.levels);
-    core::mem::swap(&mut session.own.store, &mut core.heap.terms);
-    let invalid = Code::from(Fail::Invalid);
-    let levels = u32::try_from(core.levels.len()).map_err(|_| "large")?;
-    let params = u32::try_from(core.param_names.len()).map_err(|_| "large")?;
-    let nat = core.named(Word::Nat).map_err(|code| format!("{code:?}"))?;
-    for past in [0, 1, 9, 1 << 20] {
-        let size = core.heap.size();
-        for bad in [levels + past, u32::MAX - past] {
-            assert_eq!(core.sort(LevelId(bad)), Err(invalid));
+fn handles_are_stored_exactly_when_their_table_has_them() -> Made<()> {
+    let mut session = opened(&library(STYLES[0])?)?;
+    let work = |core: &mut Core| {
+        let invalid = Code::from(Fail::Invalid);
+        let (mut kept, mut refused) = (0, 0);
+        for seed in 0..2_000 {
+            let mut random = Random::new(seed);
+            core.steps = 0;
+            let sizes = [
+                core.levels.len(),
+                core.param_names.len(),
+                core.heap.size(),
+                core.heap.size(),
+            ];
+            let kind = random.below(sizes.len());
+            let len = sizes.get(kind).copied().unwrap_or(0);
+            let past = random.below(3) != 0;
+            let id = match (past, random.below(2)) {
+                (false, _) => u32::try_from(random.below(len)).unwrap_or(0),
+                (true, 0) => u32::try_from(len + random.below(1 << 20)).unwrap_or(0),
+                _ => u32::MAX - u32::try_from(random.below(1 << 20)).unwrap_or(0),
+            };
+            let size = core.heap.size();
+            let cell = core.heap.cell(Val(id));
+            let (found, known) = match kind {
+                0 => (core.sort(LevelId(id)).map(|_| ()), !past),
+                1 => (core.root(id, 0).map(|_| ()), !past),
+                2 => {
+                    let term = core.make(Node::FVar { id, level: 1 });
+                    let found = term.and_then(|term| core.eval(term, &Scope::empty()));
+                    (found.map(|_| ()), matches!(cell, Cell::Local { .. }))
+                }
+                _ => {
+                    if cell != Cell::Void {
+                        continue;
+                    }
+                    assert_eq!(core.whnf(Val(id), Mode::Full), Err(invalid));
+                    (core.infer(Val(id)).map(|_| ()), false)
+                }
+            };
+            assert_eq!(found, if known { Ok(()) } else { Err(invalid) }, "{seed}");
+            if !known && kind < 2 {
+                assert_eq!(core.heap.size(), size, "{seed}");
+            }
+            count(if known { &mut kept } else { &mut refused });
         }
-        for bad in [params + past, u32::MAX - past] {
-            assert_eq!(core.root(bad, 0), Err(invalid));
-        }
-        assert_eq!(core.root(0, u32::MAX - past), Err(invalid));
-        assert_eq!(core.heap.size(), size);
-        for id in [nat.0, 0, u32::MAX - past] {
-            let term = core.make(Node::FVar { id, level: 1 });
-            let term = term.map_err(|code| format!("{code:?}"))?;
-            assert_eq!(core.eval(term, &Scope::empty()), Err(invalid));
-        }
-        assert_eq!(core.whnf(Val(u32::MAX - past), Mode::Full), Err(invalid));
-        assert_eq!(core.infer(Val(u32::MAX - past)), Err(invalid));
-    }
-    Ok(())
+        assert!(kept > 200 && refused > 800, "{kept} {refused}");
+    };
+    let own = &mut session.own.store;
+    let result = session.checker.inside(own, work);
+    result.map_err(|err| format!("{err:?}"))
 }
 
 #[test]

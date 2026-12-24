@@ -228,6 +228,7 @@ fn install(core: &mut Core, block: &Block, shape: Shape) -> Res<()> {
             ctors: decl.ctors.clone(),
             all: decl.all.clone(),
             traits: traits.with(Traits::GUARDED, !shape.v320 && proof != Proof::Never),
+            v320: shape.v320,
             proof,
         };
         let id = count(core.inductives.len())?;
@@ -780,8 +781,19 @@ impl Family<'_> {
         Ok(true)
     }
 
+    fn format(&self, core: &Core, first: &TypeDecl) -> Res<bool> {
+        let v320 = first.flags != InductiveFlags::V310;
+        require(v320 == core.v320, Reason::IncorrectFamilyFlagFormat)?;
+        for member in self.members.iter().skip(self.block.types.len()) {
+            let own = core.inductive(member.name).ok_or(Fail::Invalid)?;
+            require(own.v320 == v320, Reason::NestedMemberFlagFormat)?;
+        }
+        Ok(v320)
+    }
+
     fn shape(&self, core: &mut Core, recursive: bool) -> Res<Shape> {
         let first = self.block.types.first().ok_or(Fail::Invalid)?;
+        let v320 = self.format(core, first)?;
         let zero = core.level_zero(self.level)?;
         let nonzero = core.levels.is_nonzero(self.level);
         let predicative = self.predicative(core)?;
@@ -792,7 +804,7 @@ impl Family<'_> {
         let single = self.members.len() == 1;
         let member = self.members.first().ok_or(Fail::Invalid)?;
         let empty = matches!(member.cases.as_slice(), [case] if case.fields.is_empty());
-        if first.flags == InductiveFlags::V310 {
+        if !v320 {
             require(
                 nonzero || zero || self.singleton(),
                 Reason::UniverseMaySpecializeToProp,
@@ -1067,7 +1079,7 @@ impl Family<'_> {
                     && decl.k == shape.traits.has(Traits::K),
                 Reason::RecursorMetadataMismatch,
             )?;
-            check_params(&decl.header)?;
+            check_params(core, &decl.header)?;
             check_scope(core, &decl.header, decl.header.ty)?;
             let tail = Self::major_type(core, member, Some(motive), sort)?;
             let ty = core.bound(&prefix, tail, false)?;

@@ -1,3 +1,4 @@
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use super::fail::{Fail, Res};
@@ -25,15 +26,16 @@ pub(super) enum Body {
     Quot(QuotKind),
 }
 
-pub(super) fn check_params(header: &Header) -> Res<()> {
-    for (at, param) in header.params.iter().enumerate() {
-        if header
-            .params
-            .iter()
-            .skip(at.saturating_add(1))
-            .any(|p| p == param)
-        {
-            return Err(Fail::Duplicate(*param).into());
+fn charge_params(core: &mut Core, header: &Header) -> Res<()> {
+    core.spend(u64::try_from(header.params.len()).unwrap_or(u64::MAX))
+}
+
+pub(super) fn check_params(core: &mut Core, header: &Header) -> Res<()> {
+    charge_params(core, header)?;
+    let mut seen = BTreeSet::new();
+    for &param in &header.params {
+        if !seen.insert(param) {
+            return Err(Fail::Duplicate(param).into());
         }
     }
     Ok(())
@@ -63,12 +65,13 @@ pub(super) fn check_header(core: &mut Core, header: &Header) -> Res<LevelId> {
     if core.constant(header.name).is_some() {
         return Err(Fail::Duplicate(header.name).into());
     }
-    check_params(header)?;
+    check_params(core, header)?;
     check_scope(core, header, header.ty)?;
     core.sort_term(header.ty)
 }
 
-pub(super) fn check_scope(core: &Core, header: &Header, term: TermId) -> Res<()> {
+pub(super) fn check_scope(core: &mut Core, header: &Header, term: TermId) -> Res<()> {
+    charge_params(core, header)?;
     let info = core.heap.terms.get(term);
     if !info.closed() || info.has_local() {
         return Err(Fail::Loose.into());
