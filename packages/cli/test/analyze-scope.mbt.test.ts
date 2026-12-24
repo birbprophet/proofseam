@@ -317,6 +317,48 @@ it.live(
 );
 
 it.live(
+  "check repeats a refused glob or baseline path verbatim",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: {
+            verb: ["generated", "dir"] as const,
+            time: ["2s", "150ms", "1.5 s", "7 ms"] as const,
+            tail: ["/**", "/b in 3s.ts"] as const,
+            field: ["include", "baseline"] as const,
+          },
+          prop: ({ verb, time, tail, field }) =>
+            Effect.gen(function* () {
+              const named = `${verb} in ${time}${tail}`;
+              const cwd = plant(dir);
+              configure(cwd, {
+                [field]: field === "include" ? [named] : named,
+              });
+              const check = yield* runCli(["check", "--cwd", cwd]);
+              const tier = yield* Effect.fromOption(
+                Arr.findFirst(
+                  check.check?.tiers ?? [],
+                  (t) => t.tier === "witness"
+                )
+              );
+              assert.strictEqual(tier.exitCode, 1);
+              assert.isTrue(Str.endsWith(named)(tier.summary), tier.summary);
+              assert.include(check.output, tier.summary);
+              if (field === "baseline") return;
+              const direct = yield* Effect.flip(
+                W.runCli(["analyze", "--cwd", cwd, "--include", named])
+              );
+              assert.strictEqual(tier.summary, direct.message);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);
+
+it.live(
   "a scoped baseline update keeps out-of-scope entries and a refused scope writes nothing",
   () =>
     withConsumer((dir) =>

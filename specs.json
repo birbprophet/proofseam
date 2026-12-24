@@ -10803,13 +10803,28 @@
         },
         {
           "file": "packages/cli/src/cli-check.ts",
-          "find": "        report: v.analysis,\n",
-          "replace": ""
+          "find": "...out(\"witness\", v.exitCode === 0, v.exitCode, v.output, v.analysis)",
+          "replace": "...out(\"witness\", v.exitCode === 0, v.exitCode, v.output)"
         },
         {
           "file": "packages/cli/src/cli-check.ts",
-          "find": "summary: v.output,\n        report",
-          "replace": "summary: T.replace(TIMING, \"\")(v.output),\n        report"
+          "find": "v.exitCode, v.output, v.analysis)",
+          "replace": "v.exitCode, T.replace(TIMING, \"\")(v.output), v.analysis)"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "tier === \"witness\" ? summary : T.replace",
+          "replace": "T.replace"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "out(tier, false, failCode, Sh.errorMessage(ex.cause))",
+          "replace": "out(tier, false, failCode, T.replace(TIMING, \"\")(Sh.errorMessage(ex.cause)))"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "got ${b}`",
+          "replace": "got ${T.replace(TIMING, \"\")(b)}`"
         },
         {
           "file": "packages/cli/src/cli-check.ts",

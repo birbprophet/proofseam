@@ -93,7 +93,7 @@ const out = (
   tier,
   ok,
   exitCode,
-  summary: T.replace(TIMING, "")(summary),
+  summary: tier === "witness" ? summary : T.replace(TIMING, "")(summary),
   ...(report === undefined ? {} : { report }),
 });
 const capCon = (lines: Array<string>): Con.Console => {
@@ -158,11 +158,7 @@ const runWitness = (cwd: string, cfg: C.ProofseamConfig) => {
       const [note] =
         v.analysis === undefined ? [] : C.describeSourceScan(v.analysis);
       return {
-        tier: "witness" as const,
-        ok: v.exitCode === 0,
-        exitCode: v.exitCode,
-        summary: v.output,
-        report: v.analysis,
+        ...out("witness", v.exitCode === 0, v.exitCode, v.output, v.analysis),
         ...(note === undefined ? {} : { note }),
       };
     }
