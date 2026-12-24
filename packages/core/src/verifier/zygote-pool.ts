@@ -598,6 +598,9 @@ const retire = (slot: Slot) =>
   });
 const positive = (n: number) => Number.isSafeInteger(n) && n > 0;
 
+const millisSince = (start: bigint): Effect.Effect<number> =>
+  Effect.map(Clock.monotonicTimeNanos, (now) => Number(now - start) / 1e6);
+
 export const makeZygotePool = (config: ZygoteConfig = {}) =>
   Effect.gen(function* () {
     const {
@@ -656,7 +659,7 @@ export const makeZygotePool = (config: ZygoteConfig = {}) =>
           return yield* Effect.fail(crash());
         }
         if (scopeClosed()) return yield* Effect.fail(crash());
-        const start = performance.now();
+        const start = yield* Clock.monotonicTimeNanos;
         slot.scope = yield* Scope.fork(scope, "sequential");
         const worker = yield* Scope.provide(
           boot(
@@ -675,7 +678,7 @@ export const makeZygotePool = (config: ZygoteConfig = {}) =>
         if (slot.generation > 0) respawns += 1;
         slot.generation = yield* Ref.updateAndGet(serial, Num.increment);
         slot.worker = worker;
-        if (slot.generation === 1) coldBootMs = performance.now() - start;
+        if (slot.generation === 1) coldBootMs = yield* millisSince(start);
         return worker;
       });
     yield* Effect.forEach(
@@ -706,9 +709,9 @@ export const makeZygotePool = (config: ZygoteConfig = {}) =>
                   retireFailed = true;
                 });
                 generation = slot.generation;
-                const start = performance.now();
+                const start = yield* Clock.monotonicTimeNanos;
                 const result = yield* worker.send(job);
-                samples[warmJobs % 1024] = performance.now() - start;
+                samples[warmJobs % 1024] = yield* millisSince(start);
                 warmJobs += 1;
                 snapshotKeyDigest = worker.digest;
                 return { ...result, generation };

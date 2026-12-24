@@ -93,7 +93,7 @@ const out = (
   tier,
   ok,
   exitCode,
-  summary: T.replace(TIMING, "")(summary),
+  summary: tier === "witness" ? summary : T.replace(TIMING, "")(summary),
   ...(report === undefined ? {} : { report }),
 });
 const capCon = (lines: Array<string>): Con.Console => {
@@ -146,8 +146,22 @@ const runWitness = (cwd: string, cfg: C.ProofseamConfig) => {
     return E.succeed(
       out("witness", false, 1, `witness.baseline must be ${BASE}; got ${b}`)
     );
-  return runTier("witness", 1, W.runCli(["analyze", "--cwd", cwd]), (v) =>
-    out("witness", v.exitCode === 0, v.exitCode, v.output)
+  const scope = [
+    ...A.map(cfg.witness?.include ?? [], (glob) => `--include=${glob}`),
+    ...A.map(cfg.witness?.exclude ?? [], (glob) => `--exclude=${glob}`),
+  ];
+  return runTier(
+    "witness",
+    1,
+    W.runCli(["analyze", "--cwd", cwd, ...scope]),
+    (v) => {
+      const [note] =
+        v.analysis === undefined ? [] : C.describeSourceScan(v.analysis);
+      return {
+        ...out("witness", v.exitCode === 0, v.exitCode, v.output, v.analysis),
+        ...(note === undefined ? {} : { note }),
+      };
+    }
   );
 };
 type RealizeConfig = NonNullable<C.ProofseamConfig["realize"]>;
@@ -610,7 +624,7 @@ export const renderCheck = (r: CheckReport) =>
       ...A.map(r.verdicts ?? [], C.renderVerdict),
       ...A.map(r.tiers, (t) =>
         t.ok
-          ? `  ${t.tier}: PASS`
+          ? `  ${t.tier}: PASS${t.note === undefined ? "" : `\n    ${t.note}`}`
           : `  ${t.tier}: FAIL (exit ${t.exitCode})\n${A.join(
               A.map(
                 A.filter(T.split("\n")(t.summary), (l) => l !== ""),
