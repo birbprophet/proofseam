@@ -1427,6 +1427,201 @@
         }
       ]
     },
+    "packages/core/test/realize/select-shards-imports-mbt.test.ts": {
+      "covers": [".github/scripts/select-shards.ts"],
+      "breaks": [
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "for (const file of closure)\n",
+          "replace": "for (const file of [...closure])\n"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "    throw new Error(`unresolved local import ${specifier} in ${importer}`);",
+          "replace": "    return undefined;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "throw new Error(`missing source file: ${importer}`);",
+          "replace": "return [];"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "formal_scoped: scoped,",
+          "replace": "formal_scoped: !fullFormal,"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "const numbered = scoped ? affected : suites;",
+          "replace": "const numbered = affected;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "const aliased = resolveAlias(specifier, aliases);",
+          "replace": "const aliased: string | undefined = undefined;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "      !PRODUCTION_SOURCE.test(file) &&\n",
+          "replace": ""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (!PRODUCTION_SOURCE.test(target)) closure.add(target);",
+          "replace": "closure.add(target);"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "const masked = `${code.slice(0, index)}1 1${code.slice(end)}`;",
+          "replace": "const masked = code;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (parsed.error !== \"\") throw new Error(`${importer}: ${parsed.error}`);",
+          "replace": ""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "new Set(moduleRequests.map(({ specifier }) => specifier));",
+          "replace": "new Set(moduleRequests.slice(1).map(({ specifier }) => specifier));"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (!parsesAsModule(masked)) found.add(callSpecifier(code, open));",
+          "replace": "if (!parsesAsModule(masked) && !/\\/\\s*\\[/u.test(code.slice(0, index)))\n      found.add(callSpecifier(code, open));"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "literal === \"\" || !/[),]/u.test(next)",
+          "replace": "literal === \"\""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "  /\\/\\*[\\s\\S]*?\\*\\//uy,",
+          "replace": "  /\\/\\*[\\s\\S]*\\*\\//uy,"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "  return request.specifier;\n",
+          "replace": "  return quoted.slice(1, -1);\n"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (erased !== undefined) found.add(erased);",
+          "replace": "if (erased !== undefined) continue;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (token === \"\") throw new Error(`unsupported type import at ${start}`);",
+          "replace": "if (token === \"\") return undefined;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "/[{*]/u.test(source[skipGaps(source, at + type)] ?? \"\")",
+          "replace": "/[{]/u.test(source[skipGaps(source, at + type)] ?? \"\")"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "  return candidates;\n",
+          "replace": "  return candidates.filter((candidate) => files.has(candidate));\n"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "  if (files.has(`${base}/package.json`))",
+          "replace": "  if (false)"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "(tree.files.has(file) || suite.inputs.has(file))",
+          "replace": "tree.files.has(file)"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (word === \"require\" && code.startsWith(\"?.\", open))",
+          "replace": "if (word === \"require\" && code.startsWith(\"?.\", open)) continue;\n    if (false)"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "(candidate) => files.has(candidate) && !FOLLOWED_FILE.test(candidate)",
+          "replace": "(candidate) =>\n      files.has(candidate) && /\\.(?:txt|css)$/u.test(candidate)"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "      throw new Error(`unsupported escaped name at ${index}`);",
+          "replace": "      continue;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "  if (/[?#%\\\\]/u.test(specifier))",
+          "replace": "  if (false)"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "    PACKAGE_IMPORT.test(specifier) &&",
+          "replace": "    !specifier.startsWith(\"./\") &&\n    !specifier.startsWith(\"../\") &&"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "  for (const candidate of candidates) refuseSymlink(candidate, symlinks);\n",
+          "replace": ""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "    for (const input of suite.inputs) refuseSymlink(input, tree.symlinks);\n",
+          "replace": ""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "[\\w.+-]+)*$/u;",
+          "replace": "[^\\\\?#%]*)*$/u;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "part === \"\" || part === \".\" || part === \"..\"",
+          "replace": "part === \"..\""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "    throw new Error(`unsupported package path ${specifier} in ${importer}`);\n",
+          "replace": ""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "/^\\.{1,2}\\//u",
+          "replace": "/^\\.{1,2}(?:\\/|$)/u"
+        }
+      ]
+    },
+    "packages/core/test/realize/select-shards-git-mbt.test.ts": {
+      "covers": [".github/scripts/select-shards.ts"],
+      "breaks": [
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "triggers: closeTriggers({\n            triggers: loadSpecsTriggers(),\n            suites: closed,\n          }),",
+          "replace": "triggers: loadSpecsTriggers(),"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "        suites = closed;\n",
+          "replace": ""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "const partial = git([\"config\", \"--default\", \"\", \"--get\", PROMISOR_KEY]);",
+          "replace": "const partial = git([\"version\"]);"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "const code = TYPESCRIPT_FILE.test(file)\n    ? stripTypeScriptTypes(source)\n    : source;",
+          "replace": "const code = stripTypeScriptTypes(source);"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "    if (link !== undefined) symlinks.add(link);\n",
+          "replace": ""
+        }
+      ]
+    },
     "packages/core/test/realize/rust-guard-mbt.test.ts": {
       "covers": [
         "packages/core/src/realize/rust-syntax.ts",
