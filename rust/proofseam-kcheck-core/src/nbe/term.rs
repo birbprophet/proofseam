@@ -304,12 +304,18 @@ impl Terms {
 
     #[inline]
     pub(super) fn get(&self, id: TermId) -> &Term {
-        let found = if id.0 & SCRATCH == 0 {
-            self.base.get(index(id.0))
-        } else {
-            self.scratch.get(index(id.0 ^ SCRATCH))
-        };
-        found.unwrap_or(&INVALID)
+        if let Some(found) = self.base.get(index(id.0)) {
+            return found;
+        }
+        self.outside(id)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn outside(&self, id: TermId) -> &Term {
+        id.scratch_index()
+            .and_then(|at| self.scratch.get(at))
+            .unwrap_or(&INVALID)
     }
 
     #[inline]
