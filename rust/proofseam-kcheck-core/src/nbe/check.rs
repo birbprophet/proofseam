@@ -420,10 +420,8 @@ impl Core {
                     term = f;
                     actual = g;
                 }
-                (Node::Lam(..), Cell::Lam { term: own, env })
-                | (Node::Pi(..), Cell::Pi { term: own, env }) => {
-                    return Ok(own == self.heap.terms.first_copy(term)
-                        && self.heap.covers(term, scope, env));
+                (Node::Lam(..), Cell::Lam { .. }) | (Node::Pi(..), Cell::Pi { .. }) => {
+                    return Ok(self.heap.covers(term, scope, actual));
                 }
                 (Node::Const { name, .. }, Cell::Const { name: other, .. }) if name != other => {
                     return Ok(false);

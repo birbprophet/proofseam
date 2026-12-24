@@ -265,6 +265,9 @@ impl Terms {
     }
 
     pub(super) fn alias(&mut self, id: u32) -> Option<()> {
+        if self.exported_len() >= self.capacity() {
+            return None;
+        }
         let at = self.exported(id)?;
         if self.exports.is_none() {
             let len = u32::try_from(self.base.len()).ok()?;

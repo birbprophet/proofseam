@@ -9,6 +9,8 @@ mod import;
 mod inductive;
 mod infer;
 mod machine;
+#[cfg(test)]
+mod model;
 mod natural;
 mod primitive;
 mod quote;

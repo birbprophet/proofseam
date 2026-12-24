@@ -87,6 +87,7 @@ pub(super) struct Scope {
     pub(super) count: u32,
     pub(super) env: u32,
     pub(super) mask: u32,
+    pub(super) extent: u32,
     pub(super) root: u32,
     pub(super) context: u32,
     pub(super) chain: u32,
@@ -99,6 +100,7 @@ impl Scope {
             count: 0,
             env: 0,
             mask: 0,
+            extent: 0,
             root,
             context: 0,
             chain: 0,
@@ -297,8 +299,10 @@ impl Heap {
     }
 
     pub(super) fn make(&mut self, cell: Cell) -> Result<Val, Code> {
-        if let Cell::App(f, a) = cell {
-            return self.app(f, a);
+        match cell {
+            Cell::App(f, a) => return self.app(f, a),
+            Cell::Local { level, ty } => return self.local(level, ty),
+            _ => {}
         }
         let hash = hash_cell(cell);
         match self.seek_cell(hash, cell) {
@@ -415,6 +419,9 @@ impl Heap {
             return Ok(scope.context);
         }
         let mut at = scope.chain;
+        if at != 0 && info.range() > scope.count.saturating_add(scope.extent) {
+            return Err(Fail::Loose.into());
+        }
         let count = if at == 0 { info.range() } else { scope.count };
         for idx in (0..count).rev() {
             at = self.link(at, self.peek(scope, idx))?;
@@ -437,6 +444,7 @@ impl Heap {
             count: 0,
             env,
             mask: if deep { 0 } else { info.mask },
+            extent: info.range(),
             root: self.pool.get(index(env)).copied().unwrap_or(u32::MAX),
             context: UNKNOWN,
             chain: if deep {
@@ -474,6 +482,9 @@ impl Heap {
 
     fn peek_env(&self, scope: &Scope, idx: u32) -> Val {
         if scope.chain != 0 {
+            if idx >= scope.extent {
+                return Val::NONE;
+            }
             return self.peek_chain(scope.chain, idx);
         }
         let before = if idx < NEAR {
@@ -483,7 +494,7 @@ impl Heap {
             let below = 1_u32.wrapping_shl(idx).wrapping_sub(1);
             (scope.mask & below).count_ones()
         } else {
-            if scope.mask & FAR == 0 {
+            if idx >= scope.extent {
                 return Val::NONE;
             }
             (scope.mask & !FAR)
@@ -672,7 +683,7 @@ impl Heap {
         let (mut wanted, mut used) = (wanted, used);
         if scope.chain != 0 {
             while wanted != 0 {
-                let value = self.peek_chain(scope.chain, wanted.trailing_zeros());
+                let value = self.peek_env(scope, wanted.trailing_zeros());
                 *key.words.get_mut(used)? = value.0;
                 used = used.wrapping_add(1);
                 wanted &= wanted.wrapping_sub(1);
@@ -724,7 +735,14 @@ impl Heap {
         level
     }
 
-    pub(super) fn covers(&self, term: TermId, scope: &Scope, env: u32) -> bool {
+    pub(super) fn covers(&self, term: TermId, scope: &Scope, closure: Val) -> bool {
+        let (Cell::Lam { term: own, env } | Cell::Pi { term: own, env }) = self.cell(closure)
+        else {
+            return false;
+        };
+        if own != self.terms.first_copy(term) {
+            return false;
+        }
         let info = self.terms.get(term);
         if is_deep(info) {
             return false;
