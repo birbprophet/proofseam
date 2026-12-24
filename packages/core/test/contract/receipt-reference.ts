@@ -28,6 +28,32 @@ const vacuityPart = (v: C.TheoremVacuityOutcome) => [
   v.witnessTheorem ?? "",
 ];
 
+export const referencePremiseTag = (
+  premises: ReadonlyArray<C.SurvivingPremise>
+): string => {
+  const rows = Arr.map(premises, (p) => [p.binder, p.statement, p.digest]);
+  const body = JSON.stringify(["proofseam:surviving-premises/1", rows]);
+  const digest = createHash("sha256").update(body, "utf8").digest("hex");
+  return premises.length === 0
+    ? "premises=0"
+    : `premises=${String(premises.length)}(sha256:${digest})`;
+};
+
+const premiseParts = (claims: Receipt["claims"]) => {
+  const rows = Arr.flatMap(claims, ({ name, premises }) =>
+    premises === undefined
+      ? []
+      : [
+          [
+            name,
+            referencePremiseTag(premises),
+            Arr.map(premises, (p) => [p.binder, p.statement, p.digest]),
+          ],
+        ]
+  );
+  return rows.length === 0 ? [] : [["premises", rows]];
+};
+
 export const referenceDigest = (r: Receipt): string => {
   const body = JSON.stringify([
     "proofseam:verification-receipt/1",
@@ -42,6 +68,8 @@ export const referenceDigest = (r: Receipt): string => {
     ...present("rung", r.rung),
     ...present("mode", r.mode),
     ...present("vacuity", r.vacuity && Arr.map(r.vacuity, vacuityPart)),
+    ...premiseParts(r.claims),
+    ...present("forbiddenDecls", r.forbiddenDecls),
     ...(r.provenance ? [provenanceParts(r.provenance)] : []),
   ]);
   return `sha256:${createHash("sha256").update(body, "utf8").digest("hex")}`;

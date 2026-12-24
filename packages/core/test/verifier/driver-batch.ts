@@ -22,6 +22,7 @@ const CONCURRENCY = 3;
 export interface DriverCase {
   readonly text: string;
   readonly audit: boolean;
+  readonly forbid?: ReadonlyArray<string>;
 }
 
 export const runDriverBatch = (cases: ReadonlyArray<DriverCase>) =>
@@ -64,14 +65,18 @@ export const runDriverBatch = (cases: ReadonlyArray<DriverCase>) =>
       const driver = path.join(root, "driver");
       return yield* Effect.forEach(
         cases,
-        ({ text, audit }, i) => {
+        ({ text, audit, forbid }, i) => {
           const mod = `Case${String(i)}`;
           fs.writeFileSync(path.join(root, `${mod}.lean`), text);
           const built = run(driver, ["build", "n", mod]);
+          const args =
+            forbid === undefined
+              ? ["audit", "n", mod]
+              : ["forbid", "n", String(forbid.length), ...forbid, mod];
           return Effect.result(
             Effect.map(
-              audit
-                ? Effect.andThen(built, run(driver, ["audit", "n", mod]))
+              audit || forbid !== undefined
+                ? Effect.andThen(built, run(driver, args))
                 : built,
               ({ stdout }) => stdout
             )

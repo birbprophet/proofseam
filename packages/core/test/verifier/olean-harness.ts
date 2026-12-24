@@ -209,7 +209,7 @@ export const withFixture = <A, E, R>({
     })
   );
 
-const observed = (beforeSpawn: (args: ReadonlyArray<string>) => void) =>
+export const observed = (beforeSpawn: (args: ReadonlyArray<string>) => void) =>
   Layer.effect(
     CPS.ChildProcessSpawner,
     Effect.map(CPS.ChildProcessSpawner, (real) =>
@@ -227,7 +227,7 @@ export const auditOnce = (i: {
   readonly dir: string;
   readonly cache: V.LeanDriverCache;
   readonly specHash?: C.Sha256Digest;
-  readonly config?: V.LeanDependencyConfig;
+  readonly config?: V.LeanPolicyConfig;
   readonly sandboxMode?: V.SandboxMode;
   readonly beforeSpawn?: (args: ReadonlyArray<string>) => void;
 }) =>

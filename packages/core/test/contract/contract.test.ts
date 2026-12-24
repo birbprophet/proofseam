@@ -11,7 +11,11 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import { type Receipt, referenceDigest } from "./receipt-reference.ts";
+import {
+  type Receipt,
+  referenceDigest,
+  referencePremiseTag,
+} from "./receipt-reference.ts";
 
 const candidateId = S.decodeSync(C.CandidateId);
 
@@ -296,6 +300,11 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
               status: C.SurfaceStatus,
               evidence: string
             ): C.SurfaceClaim => ({ name, status, evidence });
+            const premises = Arr.makeBy(t.int(1, 3), (i) => ({
+              binder: `h${String(i)}`,
+              statement: `${id} < ${String(i)}`,
+              digest: hash(`premise-${String(i)}`),
+            }));
             const loose: Omit<Required<Receipt>, "rung"> = {
               moduleName: `Mod${id}`,
               specHash: hash("spec"),
@@ -305,7 +314,14 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
               deBruijnBudgetLoc: 2_200,
               theoremCount: 4,
               claims: [
-                claim("a", "assumed", id),
+                {
+                  ...claim(
+                    "a",
+                    "assumed",
+                    `${id}; ${referencePremiseTag(premises)}`
+                  ),
+                  premises,
+                },
                 claim("a", "proven", `1${id}`),
                 claim("a", "proven", `2${id}`),
                 claim("b", "proven", id),
@@ -321,6 +337,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                 },
                 { name: "c", hypothesisCount: 1, status: "unwitnessed" },
               ],
+              forbiddenDecls: [`Seam.a${id}`, `Seam.b${id}`],
               provenance,
             };
             const sealed: Required<Receipt> = {
@@ -371,10 +388,17 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                 assert.strictEqual(failureOf(verifyBoth(receipt, key)), reason);
 
               const { vcSetDigest, solverVersion, ...legacy } = provenance;
-              const { mode, vacuity, provenance: _, ...bare } = loose;
+              const {
+                mode,
+                vacuity,
+                forbiddenDecls,
+                provenance: _,
+                ...bare
+              } = loose;
               accepts(bare);
               accepts({ ...bare, mode });
               accepts({ ...bare, vacuity });
+              accepts({ ...bare, forbiddenDecls });
               for (const p of [
                 legacy,
                 { ...legacy, toolBinaryDigests: {} },
@@ -426,9 +450,15 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                       alter<C.SurfaceClaim>(first, {
                         name: ["z"],
                         status: ["proven"],
-                        evidence: ["other"],
+                        evidence: [`other; ${first.evidence}`],
+                        premises: [],
                       }),
-                      (c) => [c, ...claims]
+                      (c) => [
+                        c.premises?.length === 0
+                          ? { ...c, evidence: "other; premises=0" }
+                          : c,
+                        ...claims,
+                      ]
                     ),
                   ],
                   mode: [mode === "strict" ? "diagnostic" : "strict"],
@@ -448,9 +478,15 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                       (v) => [open, v, ...rest]
                     ),
                   ],
+                  forbiddenDecls: [[`Seam.a${id}`]],
                   provenance: provenanceCases,
                 }),
-                ...without(signedLoose, ["mode", "vacuity", "provenance"]),
+                ...without(signedLoose, [
+                  "mode",
+                  "vacuity",
+                  "forbiddenDecls",
+                  "provenance",
+                ]),
               ];
               for (const receipt of altered) refuses(receipt, "hmac-mismatch");
               const signedSealed = accepts(sealed);
