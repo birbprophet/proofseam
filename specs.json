@@ -1174,6 +1174,16 @@
           "file": ".github/scripts/select-shards.ts",
           "find": "/[{*]/u.test(source[skipGaps(source, at + type)] ?? \"\")",
           "replace": "/[{]/u.test(source[skipGaps(source, at + type)] ?? \"\")"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "  ].filter((candidate) => files.has(candidate));",
+          "replace": "  ]\n    .filter((candidate) => files.has(candidate))\n    .slice(0, 1);"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "  if (files.has(`${base}/package.json`))",
+          "replace": "  if (false)"
         }
       ]
     },

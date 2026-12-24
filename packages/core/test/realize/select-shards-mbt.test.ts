@@ -1429,12 +1429,43 @@ const GOOD_TARGETS = [
   ["effect/Array", []],
   ["node:fs", []],
 ] as const;
+const TWIN_ENDINGS = {
+  js: [".js", ".jsx", ".ts", ".tsx", ".d.ts"],
+  mjs: [".mjs", ".mts", ".d.mts"],
+  cjs: [".cjs", ".cts", ".d.cts"],
+} as const;
+const EVERY_ENDING = [...R.values(TWIN_ENDINGS).flat(), ".json"];
+const TWIN_IMPORTS: ReadonlyArray<
+  readonly [source: string, files: ReadonlyArray<string>]
+> = [
+  ...Arr.flatMap(R.toEntries(TWIN_ENDINGS), ([ending, twins]) =>
+    Arr.map(
+      [
+        `import { a } from "./twin.${ending}";`,
+        `import type { T } from "./tw\\u0069n.${ending}";`,
+        `export type * from "./twin.${ending}";`,
+        `const a = await import("@proofseam/core/helpers/twin.${ending}");`,
+      ],
+      (source) => [source, Arr.map(twins, (twin) => `twin${twin}`)] as const
+    )
+  ),
+  [
+    'import type { T } from "./twin";',
+    Arr.map(EVERY_ENDING, (ending) => `twin${ending}`),
+  ],
+  [
+    'import { a } from "./folder";',
+    Arr.map(EVERY_ENDING, (ending) => `folder/index${ending}`),
+  ],
+  ['import a from "./page.css";', ["page.css", "page.d.css.ts"]],
+];
 const FIXTURE_TSCONFIG = JSON.stringify({
   compilerOptions: {
     paths: {
       "@proofseam/core/*": ["./packages/core/absent/*.ts"],
       "@proofseam/core/witness": [`./${WITNESS}/nested/index.ts`],
       "@proofseam/core/witness/*": [`./${WITNESS}/*.ts`],
+      "@proofseam/core/helpers/*": [`./${WITNESS}/*`],
       "@proofseam/core/source/*": [`./${PRODUCTION}/*.ts`],
     },
   },
@@ -1812,6 +1843,70 @@ it.effect(
         "Passed",
         JSON.stringify(goodVerdict)
       );
+      const twinFiles = Arr.dedupe(
+        Arr.flatMap(TWIN_IMPORTS, ([, files]) => files)
+      );
+      const twinCases = Arr.flatMap(TWIN_IMPORTS, ([source, files]) =>
+        Arr.map([twinFiles, ...Arr.map(files, Arr.of)], (present) => ({
+          source,
+          present,
+          expected: Arr.map(
+            Arr.filter(present, (file) => Arr.contains(files, file)),
+            (file) => `${WITNESS}/${file}`
+          ).sort(),
+        }))
+      );
+      const twinTree = (source: string, present: ReadonlyArray<string>) => ({
+        ...caseOf(source),
+        tree: treeOf({
+          [suitePath]: source,
+          ...R.fromEntries(
+            Arr.map(
+              present,
+              (file) =>
+                [
+                  `${WITNESS}/${file}`,
+                  Str.endsWith("css")(file) ? "a {}" : "export {};",
+                ] as const
+            )
+          ),
+        }),
+      });
+      const twinClosers = closeAll(
+        Arr.map(twinCases, ({ source, present }) => twinTree(source, present))
+      );
+      const twinVerdict = yield* exhaustive({
+        axes: { index: Arr.range(0, twinCases.length - 1) },
+        prop: ({ index }) =>
+          Effect.sync(() => {
+            const { source, expected = [] } = twinCases[index] ?? {};
+            const closed = twinClosers[index]?.() ?? [];
+            assert.isAbove(expected.length, 0, source);
+            assert.deepStrictEqual(
+              Arr.filter(
+                [...(closed[0]?.closure ?? [])],
+                (file) => file !== suitePath
+              ).sort(),
+              expected,
+              source
+            );
+            for (const file of expected)
+              assert.deepStrictEqual(slotsOf(file, closed), [suitePath], file);
+          }),
+      });
+      assert.strictEqual(
+        twinVerdict._tag,
+        "Passed",
+        JSON.stringify(twinVerdict)
+      );
+      const [closePackage] = closeAll([
+        twinTree('import "./folder";', [
+          "folder/index.ts",
+          "folder/package.json",
+        ]),
+      ]);
+      assert.isDefined(closePackage);
+      assert.throws(closePackage, /unsupported package import/u);
       assert.throws(
         () =>
           closeFormalSuites({

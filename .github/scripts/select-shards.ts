@@ -369,6 +369,20 @@ export const loadFormalSuites = (
 const MAX_BUFFER = 256 * 1024 * 1024;
 const CODE_FILE = /\.[cm]?[jt]sx?$/u;
 const TYPESCRIPT_FILE = /\.(?:[cm]?ts|tsx)$/u;
+const SOURCE_ENDINGS: ReadonlyArray<string> = [
+  ".ts",
+  ".tsx",
+  ".d.ts",
+  ".js",
+  ".jsx",
+  ".mts",
+  ".d.mts",
+  ".mjs",
+  ".cts",
+  ".d.cts",
+  ".cjs",
+  ".json",
+];
 const PRODUCTION_SOURCE = /^packages\/[^/]+\/src\//u;
 const PARSE_MODULES = "--parse-modules";
 const GAPS: ReadonlyArray<RegExp> = [
@@ -584,12 +598,12 @@ const resolveAlias = (
   return best?.path;
 };
 
-const localTarget = (input: {
+const localTargets = (input: {
   readonly importer: string;
   readonly specifier: string;
   readonly aliases: ReadonlyArray<readonly [string, string]>;
   readonly files: ReadonlySet<string>;
-}): string | undefined => {
+}): ReadonlyArray<string> => {
   const { importer, specifier, aliases, files } = input;
   const bare = specifier.replace(/\?.*$/u, "");
   const aliased = resolveAlias(bare, aliases);
@@ -597,27 +611,32 @@ const localTarget = (input: {
     aliased === undefined &&
     !/^(?:\.{1,2}(?:\/|$)|[/#]|file:|@proofseam(?:\/|$))/u.test(bare)
   )
-    return undefined;
+    return [];
   const base =
     aliased ??
     (bare.startsWith(".")
       ? posix.join(posix.dirname(importer), bare).replace(/\/$/u, "")
       : bare);
-  const stem = base.replace(/\.([cm]?)jsx?$/u, ".$1ts");
-  const target = [
+  if (files.has(`${base}/package.json`))
+    throw new Error(`unsupported package import ${specifier} in ${importer}`);
+  const [, stem, flavor] = /^(.*)\.([cm]?)jsx?$/u.exec(base) ?? [];
+  const targets = [
     base,
-    stem,
-    stem.replace(/\.ts$/u, ".tsx"),
-    `${base}.ts`,
-    `${base}.tsx`,
-    `${base}.js`,
-    `${base}/index.ts`,
-    `${base}/index.tsx`,
-    `${base}/index.js`,
-  ].find((candidate) => files.has(candidate));
-  if (target === undefined)
+    base.replace(/\.([^./]+)$/u, ".d.$1.ts"),
+    ...(stem === undefined
+      ? []
+      : SOURCE_ENDINGS.filter((ending) => {
+          const [, kind] = /\.([cm]?)[jt]sx?$/u.exec(ending) ?? [];
+          return kind === flavor;
+        }).map((ending) => `${stem}${ending}`)),
+    ...SOURCE_ENDINGS.flatMap((ending) => [
+      `${base}${ending}`,
+      `${base}/index${ending}`,
+    ]),
+  ].filter((candidate) => files.has(candidate));
+  if (targets.length === 0)
     throw new Error(`unresolved local import ${specifier} in ${importer}`);
-  return target;
+  return targets;
 };
 
 export const closeFormalSuites = ({
@@ -638,9 +657,8 @@ export const closeFormalSuites = ({
     if (parsed === undefined)
       throw new Error(`missing source file: ${importer}`);
     if (parsed.error !== "") throw new Error(`${importer}: ${parsed.error}`);
-    const targets = parsed.specifiers.flatMap(
-      (specifier) =>
-        localTarget({ importer, specifier, aliases, files: tree.files }) ?? []
+    const targets = parsed.specifiers.flatMap((specifier) =>
+      localTargets({ importer, specifier, aliases, files: tree.files })
     );
     edges.set(importer, targets);
     return targets;
