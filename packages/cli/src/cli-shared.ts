@@ -281,13 +281,22 @@ export const regularFile = (i: {
 export const errorMessage = (c: Cause.Cause<unknown>) =>
   causeMsg(Cause.squash(c));
 const DRIVER_CACHE = V.makeLeanDriverCache();
+export const VerifyStepLimit = Ctx.Reference<number>(
+  "@proofseam/cli/VerifyStepLimit",
+  { defaultValue: () => 60_000 }
+);
 export const verifyModules = (i: {
   readonly config: V.Lean4VerifierConfig;
   readonly requests: ReadonlyArray<V.VerifyRequest>;
 }) =>
   E.gen(function* () {
+    const timeoutMs = yield* VerifyStepLimit;
     const svc = yield* Layer.build(
-      V.makeLean4VerifierLayer({ driverCache: DRIVER_CACHE, ...i.config })
+      V.makeLean4VerifierLayer({
+        driverCache: DRIVER_CACHE,
+        timeoutMs,
+        ...i.config,
+      })
     );
     const backend = Ctx.get(svc, V.VerifierBackend);
     return yield* E.forEach(i.requests, (r) => backend.verifyModule(r), {
@@ -350,16 +359,20 @@ export const auditModuleStrict = (i: {
   readonly config: V.Lean4VerifierConfig;
   readonly request: V.VerifyRequest;
 }) =>
-  V.runStrictLeanAudit({
-    config: { driverCache: DRIVER_CACHE, ...i.config },
-    request: i.request,
-  });
+  E.flatMap(VerifyStepLimit, (timeoutMs) =>
+    V.runStrictLeanAudit({
+      config: { driverCache: DRIVER_CACHE, timeoutMs, ...i.config },
+      request: i.request,
+    })
+  );
 
 export const verifyModuleWithAssay = (i: VG.VerifyModuleWithAssayGateInput) =>
-  VG.verifyModuleWithAssayGate({
-    ...i,
-    config: { driverCache: DRIVER_CACHE, ...i.config },
-  });
+  E.flatMap(VerifyStepLimit, (timeoutMs) =>
+    VG.verifyModuleWithAssayGate({
+      ...i,
+      config: { driverCache: DRIVER_CACHE, timeoutMs, ...i.config },
+    })
+  );
 
 export const formatAssaySummary = (
   reports: ReadonlyArray<V.AssayReport>

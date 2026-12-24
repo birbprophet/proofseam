@@ -1,0 +1,130 @@
+import { parse } from "@babel/parser";
+import * as Arr from "effect/Array";
+import * as Result from "effect/Result";
+
+import { scanLean } from "./scan.ts";
+
+export const DRIVER_PATH = "packages/core/src/verifier/lean-driver.ts";
+const DRIVER_EXPORTS = ["DRV_SRC", "OLEAN_INSPECTOR"] as const;
+
+const HOLE = "\u{E000}";
+
+interface Fragment {
+  readonly line: number;
+  readonly text: string;
+}
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null;
+
+const startLine = (node: Readonly<Record<string, unknown>>): number => {
+  const loc = node["loc"];
+  const start = isRecord(loc) ? loc["start"] : undefined;
+  const line = isRecord(start) ? start["line"] : undefined;
+  return typeof line === "number" ? line : 0;
+};
+
+const cookedText = (quasi: unknown): string | undefined => {
+  const value = isRecord(quasi) ? quasi["value"] : undefined;
+  const cooked = isRecord(value) ? value["cooked"] : undefined;
+  return typeof cooked === "string" ? cooked : undefined;
+};
+
+const templateText = (
+  node: Readonly<Record<string, unknown>>
+): string | undefined => {
+  const quasis = node["quasis"];
+  if (!Array.isArray(quasis)) return undefined;
+  const texts = Arr.map(quasis, cookedText);
+  return Arr.every(texts, (text) => text !== undefined)
+    ? Arr.join(texts, HOLE)
+    : undefined;
+};
+
+const collectFragments = (
+  root: unknown
+): Result.Result<ReadonlyArray<Fragment>, string> => {
+  const fragments: Array<Fragment> = [];
+  const todo: Array<unknown> = [root];
+  while (todo.length > 0) {
+    const node = todo.pop();
+    if (Array.isArray(node)) for (const child of node) todo.push(child);
+    else if (isRecord(node)) {
+      const type = node["type"];
+      if (type === "TemplateLiteral") {
+        const text = templateText(node);
+        if (text === undefined)
+          return Result.fail(
+            `line ${String(startLine(node))}: unreadable template`
+          );
+        fragments.push({ line: startLine(node), text });
+      }
+      for (const [key, child] of Object.entries(node))
+        if (key !== "loc") todo.push(child);
+    }
+  }
+  return Result.succeed(fragments);
+};
+
+const parseFragments = (
+  source: string
+): Result.Result<ReadonlyArray<Fragment>, string> =>
+  Result.flatMap(
+    Result.try({
+      try: () =>
+        parse(source, { sourceType: "module", plugins: ["typescript"] })
+          .program,
+      catch: (error) => `cannot parse the driver module: ${String(error)}`,
+    }),
+    collectFragments
+  );
+
+const scanFragment = (
+  label: string,
+  { line, text }: Fragment
+): ReadonlyArray<string> => {
+  const scanned = scanLean(text);
+  if (Result.isFailure(scanned))
+    return [`${label} from line ${String(line)}: ${scanned.failure}`];
+  return Arr.map(
+    scanned.success,
+    (finding) =>
+      `${label}:${String(line + finding.line - 1)} ${finding.declaration}: ${finding.reason}`
+  );
+};
+
+const isProgram = (text: unknown): boolean =>
+  typeof text === "string" && text.includes("\ndef main ");
+
+export const auditDriver = (input: {
+  readonly source: string;
+  readonly composed: Readonly<Record<string, unknown>>;
+}): ReadonlyArray<string> => {
+  const fragments = parseFragments(input.source);
+  return [
+    ...(Result.isFailure(fragments)
+      ? [fragments.failure]
+      : Arr.flatMap(fragments.success, (fragment) =>
+          scanFragment(DRIVER_PATH, fragment)
+        )),
+    ...Arr.flatMap(DRIVER_EXPORTS, (name) =>
+      isProgram(input.composed[name]) ? [] : [`${name} is not a Lean program`]
+    ),
+    ...Arr.flatMap(Object.entries(input.composed), ([name, text]) =>
+      typeof text === "string" ? scanFragment(name, { line: 1, text }) : []
+    ),
+  ];
+};
+
+export const guardVerdict = (
+  problems: ReadonlyArray<string>
+): { readonly exitCode: 0 | 1; readonly text: string } =>
+  problems.length === 0
+    ? {
+        exitCode: 0,
+        text: `driver catch guard: every handler in ${DRIVER_PATH} fails closed\n`,
+      }
+    : {
+        exitCode: 1,
+        text: `${DRIVER_PATH} can swallow a Lean exception:\n${Arr.join(problems, "\n")}\n`,
+      };

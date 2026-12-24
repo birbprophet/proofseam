@@ -10,6 +10,7 @@ import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 
 import { drawTapeRuns, replayTapeRuns, type Tape } from "../tape-replay.ts";
 
@@ -499,6 +500,20 @@ const KEYS = [
   "fieldlessField",
 ] as const satisfies ReadonlyArray<keyof typeof SHAPES>;
 
+const EXHAUSTED = `abbrev d0 (x : Nat) : Nat := x + 0
+${Arr.join(
+  Arr.makeBy(
+    10,
+    (k) =>
+      `abbrev d${String(k + 1)} (x : Nat) : Nat := d${String(k)} (d${String(k)} x)`
+  ),
+  "\n"
+)}
+inductive Claim (x : Nat) : Prop
+  | mk (i : Fin (d10 (x + 1))) (a : x < x) : Claim x
+theorem t (x : Nat) : ¬ Claim x := fun ⟨_, a⟩ => Nat.lt_irrefl x a
+`;
+
 interface Case {
   readonly key: (typeof KEYS)[number];
   readonly value: number;
@@ -546,6 +561,18 @@ it.live(
           specHash: "unpinned",
           sourcePath: "Sample.lean",
         });
+        fs.writeFileSync(path.join(dir, "Exhausted.lean"), EXHAUSTED);
+        const exhausted = yield* Effect.result(
+          backend.auditModule({
+            moduleName: "Exhausted",
+            specHash: "unpinned",
+            sourcePath: "Exhausted.lean",
+          })
+        );
+        assert.include(
+          Result.isFailure(exhausted) ? exhausted.failure.message : "accepted",
+          "maximum recursion depth"
+        );
         const got = new Map(
           Arr.map(report.vacuity, (v) => [v.name, v] as const)
         );

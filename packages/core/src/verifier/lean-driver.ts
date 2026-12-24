@@ -112,7 +112,7 @@ import Lean.Meta.CongrTheorems
 import Lean.Meta.Tactic.Ext
 import Lean.Elab.PreDefinition.WF.Eqns`;
 
-const OLEAN_CHECKS = `
+const OLEAN_CHECKS = `open Lean
 def allowedEntries : NameSet := NameSet.ofList
   (("${Arr.join(OLEAN_EXTENSIONS, " ")}".splitOn " ").map String.toName)
 
@@ -763,7 +763,6 @@ def checkDefinitions (ms : String) (data : ModuleData)
 export const OLEAN_INSPECTOR = `import Lean.Environment
 import Lean.Util.FoldConsts
 ${OLEAN_IMPORTS}
-open Lean
 ${OLEAN_CHECKS}
 def main : IO Unit := do
   initSearchPath (← findSysroot)
@@ -791,7 +790,7 @@ export const LEAN_FORBIDDEN_WORDS = Str.split(
 );
 export const LEAN_INPUT_POLICY = `def K := ("declaration namespace section end open variable universe attribute moduleDoc eoi set_option".splitOn " ", "inline reducible irreducible semireducible match_pattern".splitOn " ", "${Arr.join(DERIVED_CLASSES, " ")}".splitOn " ", "${LEAN_BAD_TOKENS}".splitOn " ", "${LEAN_BAD_IDENTS}".splitOn " ", "Lean.Parser.Term.quot Lean.Parser.Term.precheckedQuot Lean.Parser.Term.dynamicQuot Lean.Parser.Command.quot Lean.Parser.Tactic.quot Lean.Parser.Tactic.quotSeq Lean.Parser.Command.openScoped Lean.Parser.Term.openScoped Lean.Parser.Command.eraseAttr Lean.Parser.Tactic.config Lean.Parser.Tactic.valConfigItem".splitOn " ")
 def die (s : String) : IO α := throw <| IO.userError s
-def stdOk (m : Name) : Bool := (\`Init).isPrefixOf m || m == \`Std || (${DRV_STD} : List Name).any (·.isPrefixOf m)
+def stdOk (m : Name) : Bool := (\`Init).isPrefixOf m || m == \`Std || ([${Str.slice(1, -1)(DRV_STD)}] : List Name).any (·.isPrefixOf m)
 def stdTransOk (m : Name) : Bool := stdOk m || ((\`Std).isPrefixOf m && !((\`Std.Net).isPrefixOf m) && !((\`Std.Internal).isPrefixOf m))
 def guilCharOk (c : Char) : Bool := c.isAlphanum || c == '_' || c == '\\''
 def guilSegOk (s : String) : Bool := s.length >= 2 && s.front == '«' && s.back == '»' && let b := (s.drop 1).dropEnd 1; !b.isEmpty && b.all guilCharOk
@@ -837,11 +836,11 @@ import Lean.Meta.Tactic.Contradiction
 import Lean.Meta.Tactic.Delta
 import Lean.Meta.Tactic.Subst
 ${OLEAN_IMPORTS}
-open Lean Elab
 ${OLEAN_CHECKS}
-private local instance : MonadEnv (ReaderT Environment IO) := ⟨read, fun _ => pure ()⟩
 ${LEAN_INPUT_POLICY}
+open Lean Elab
 def metaRoots : List Name := []
+private local instance : MonadEnv (ReaderT Environment IO) := ⟨read, fun _ => pure ()⟩
 def isMetaModule (m : Name) : Bool := metaRoots.any (·.isPrefixOf m)
 def isToolchainModule (m : Name) : Bool := [\`Init, \`Std, \`Lean].any (·.isPrefixOf m)
 def metaImportOk (m : Name) : Bool := !metaRoots.isEmpty && isToolchainModule m
@@ -909,9 +908,8 @@ def isVacuityExempt (env : Environment) (c : Name) : Meta.MetaM Bool := do
   match c with
   | .str p _ => if isAuxRecursor env p || env.isProjectionFn p then return true
   | _ => pure ()
-  try
-    return (← Meta.isEqnThm? c).isSome
-  catch _ => return false
+  return (← Meta.isEqnThm? c).isSome
+def unresolved (what : String) : Meta.MetaM α := throw <| Exception.error .missing <| .tagged \`runtime.maxHeartbeats m!"{what} unresolved"
 def withHeartbeatCap (cap : Nat) (m : Meta.MetaM α) : Meta.MetaM α :=
   withCurrHeartbeats <|
     withTheReader Core.Context (fun c => { c with maxHeartbeats := cap }) m
@@ -947,7 +945,7 @@ def proofUsesOnlyStd (env : Environment) (cSet : Std.HashSet Name) (e : Expr) : 
   return true
 def isKnownInhabited (env : Environment) (cSet : Std.HashSet Name) (xt : Expr) (strict : Bool := false) : Meta.MetaM Bool := do
   let attempt (m : Meta.MetaM Bool) : Meta.MetaM Bool :=
-    if strict then m else try m catch _ => pure false
+    if strict then m else try m catch _ => unresolved "inhabitation instance search"
   let hasInstance (cls : Name) : Meta.MetaM Bool := do
     let .some prf ← Meta.trySynthInstance (← Meta.mkAppM cls #[xt]) | return false
     return proofUsesOnlyStd env cSet (← instantiateMVars prf)
@@ -959,7 +957,8 @@ def isKnownInhabited (env : Environment) (cSet : Std.HashSet Name) (xt : Expr) (
       if d.isImplementationDetail then acc
       else if d.type.isSort then acc.addDecl d
       else acc
-    Meta.withLCtx scope #[] do
+    let isScoped := strict || !xt.hasAnyFVar (!scope.contains ·)
+    Meta.withLCtx (if isScoped then scope else lctx) #[] do
       if ← attempt (hasInstance \`Inhabited) then return true
       if ← attempt (hasInstance \`Nonempty) then return true
       if let some indName := xt.getAppFn.constName? then
@@ -971,7 +970,7 @@ def isKnownInhabited (env : Environment) (cSet : Std.HashSet Name) (xt : Expr) (
               | _ => false
             if hasNullary then return true
       return false
-  if strict then check else tryCatchRuntimeEx check (fun _ => return false)
+  if strict then check else tryCatchRuntimeEx check (fun _ => unresolved "inhabitation check")
 partial def isStructOrEmpty (env : Environment) (cSet : Std.HashSet Name) (ty : Expr) : Meta.MetaM Bool := do
   if ← isKnownInhabited env cSet ty then return false
   let some indName := ty.getAppFn.constName? | return false
@@ -1023,7 +1022,8 @@ partial def splitAndRefute (env : Environment) (cSet : Std.HashSet Name) (budget
             let okD ← g.withContext do isKnownInhabited env cSet d
             if okD then
               let inhTy ← g.withContext do Meta.mkAppM \`Inhabited #[d]
-              if let .some inhInst ← g.withContext do Meta.trySynthInstance inhTy then
+              let synth : Meta.MetaM (LOption Expr) := try Meta.trySynthInstance inhTy catch _ => unresolved "default value instance search"
+              if let .some inhInst ← g.withContext synth then
                 let inhInst ← instantiateMVars inhInst
                 if proofUsesOnlyStd env cSet inhInst then
                   let dVal ← g.withContext do Meta.mkAppOptM \`Inhabited.default #[some d, some inhInst]
@@ -1076,7 +1076,6 @@ partial def splitAndRefute (env : Environment) (cSet : Std.HashSet Name) (budget
         savedE.restore
       catch _ => savedE.restore
   if (← budget.get) == 0 then return false
-  let saved5 ← saveState
   let mut changed := false
   let mut unfolded' := unfolded
   let mut g' := g
@@ -1087,12 +1086,14 @@ partial def splitAndRefute (env : Environment) (cSet : Std.HashSet Name) (budget
       if cSet.contains fn then
         if let some ty' ← g'.withContext do Meta.unfoldDefinition? ty then
           if ty' != ty then
+            let savedU ← saveState
             try
               g' ← g'.replaceLocalDeclDefEq decl.fvarId ty'
               unfolded' := unfolded'.insert decl.fvarId
               changed := true
-            catch _ => pure ()
+            catch _ => savedU.restore
   if changed then
+    let saved5 ← saveState
     try
       if ← splitAndRefute env cSet budget used unfolded' (depth - 1) g' then return true
       saved5.restore
@@ -1183,15 +1184,13 @@ partial def conclusionTypes (type : Expr) (branch : String := "") (xs : Array Ex
     return [(← Meta.mkForallFVars xs type, branch, places)]
 def isVacuous (env : Environment) (cSet : Std.HashSet Name) (goal : Expr) : Meta.MetaM Bool := do
   let budget ← IO.mkRef 32
-  tryCatchRuntimeEx
-    (withHeartbeatCap 50_000_000 <| Meta.withLCtx {} #[] do
-      let m ← Meta.mkFreshExprMVar goal
-      let (_, g) ← m.mvarId!.intros
-      let ok ← splitAndRefute env cSet budget {} {} 10 g
-      if !ok then return false
-      let prf ← instantiateMVars m
-      return !prf.hasSorry && !prf.hasExprMVar)
-    (fun _ => return false)
+  withHeartbeatCap 200_000_000 <| Meta.withLCtx {} #[] do
+    let m ← Meta.mkFreshExprMVar goal
+    let (_, g) ← m.mvarId!.intros
+    let ok ← splitAndRefute env cSet budget {} {} 10 g
+    if !ok then return false
+    let prf ← instantiateMVars m
+    return !prf.hasSorry && !prf.hasExprMVar
 def buildWitnessType (xs : Array Expr) (hypIdxs : Array Nat) : Meta.MetaM Expr := do
   let lastIdx := hypIdxs.back!
   let lastT ← Meta.inferType xs[lastIdx]!
