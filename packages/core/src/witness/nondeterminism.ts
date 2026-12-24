@@ -13,7 +13,14 @@ const NAMED_SOURCES: Chains = [
   ["crypto", "randomUUID"],
   ["crypto", "getRandomValues"],
 ];
-const TRACKED: Chains = [...NAMED_SOURCES, ["perf_hooks", "performance"]];
+const LOADER = "require";
+const TRACKED: Chains = [
+  ...NAMED_SOURCES,
+  ["perf_hooks", "performance"],
+  [LOADER],
+  ["module", "createRequire"],
+  ["process", "getBuiltinModule"],
+];
 const GLOBALS = new Set(["globalThis", "window", "self", "global"]);
 const MODULES = new Map([
   ["crypto", "crypto"],
@@ -22,6 +29,8 @@ const MODULES = new Map([
   ["node:perf_hooks", "perf_hooks"],
   ["process", "process"],
   ["node:process", "process"],
+  ["module", "module"],
+  ["node:module", "module"],
 ]);
 const WRAPPERS = new Set([
   "ParenthesizedExpression",
@@ -48,6 +57,8 @@ const sameChain = (a: Chain, b: Chain): boolean =>
 const distinct = (chains: Chains): Chains => A.dedupeWith(chains, sameChain);
 const isSource = (chain: Chain): boolean =>
   A.some(NAMED_SOURCES, (source) => sameChain(source, chain));
+const withoutSources = (chains: Chains): Chains =>
+  A.filter(chains, (chain) => !isSource(chain));
 const isTracked = (chain: Chain): boolean =>
   A.some(TRACKED, (source) => startsWith(source, chain));
 
@@ -56,11 +67,16 @@ const extend = (chain: Chain, key: string): Chains => {
   if (root === undefined && GLOBALS.has(key)) return [[]];
   if (
     chain.length === 1 &&
-    (key === "default" || (root === "crypto" && key === "webcrypto"))
+    (key === "default" ||
+      (root === "crypto" && key === "webcrypto") ||
+      (root === "module" && key === "Module"))
   )
     return [chain];
   const next =
-    root === "perf_hooks" && key === "performance" ? [key] : [...chain, key];
+    (root === "perf_hooks" && key === "performance") ||
+    (root === "module" && key === LOADER)
+      ? [key]
+      : [...chain, key];
   return isTracked(next) ? [next] : [];
 };
 
@@ -82,7 +98,10 @@ const moduleChains = (specifier: unknown): Chains => {
   return name === undefined ? [] : [[name]];
 };
 
-const collectNodes = (root: unknown): ReadonlyArray<Node> => {
+const collectNodes = (
+  root: unknown,
+  isClosed: (node: Node) => boolean = () => false
+): ReadonlyArray<Node> => {
   const out: Array<Node> = [];
   const walk = (v: unknown): void => {
     if (A.isArray(v)) {
@@ -91,13 +110,137 @@ const collectNodes = (root: unknown): ReadonlyArray<Node> => {
     }
     if (!isNode(v)) return;
     if (typeof v["type"] === "string") out.push(v);
+    if (isClosed(v)) return;
     for (const [, child] of Rec.toEntries(v)) walk(child);
   };
   walk(root);
   return out;
 };
 
-const makeResolver = (aliases: ReadonlyMap<string, Chains>) => {
+const targetsOf = (target: unknown): ReadonlyArray<Node> => {
+  if (!isNode(target)) return [];
+  const type = text(target, "type") ?? "";
+  if (WRAPPERS.has(type)) return targetsOf(target["expression"]);
+  if (type === "AssignmentPattern") return targetsOf(target["left"]);
+  if (type === "RestElement") return targetsOf(target["argument"]);
+  if (type === "TSParameterProperty") return targetsOf(target["parameter"]);
+  if (type === "ArrayPattern")
+    return A.flatMap(list(target["elements"]), targetsOf);
+  if (type === "ObjectPattern")
+    return A.flatMap(list(target["properties"]), (property) =>
+      targetsOf(
+        isNode(property) && property["type"] !== "RestElement"
+          ? property["value"]
+          : property
+      )
+    );
+  return [target];
+};
+
+const FUNCTIONS = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+]);
+const ownsVars = (node: Node): boolean => {
+  const type = text(node, "type") ?? "";
+  return (
+    FUNCTIONS.has(type) || type === "StaticBlock" || type === "TSModuleBlock"
+  );
+};
+const bindsLoader = (target: unknown): boolean =>
+  A.some(targetsOf(target), (leaf) => text(leaf, "name") === LOADER);
+const variablesBindLoader = (v: unknown, hoisted: boolean): boolean =>
+  isNode(v) &&
+  v["type"] === "VariableDeclaration" &&
+  v["declare"] !== true &&
+  (v["kind"] === "var") === hoisted &&
+  A.some(list(v["declarations"]), (d) => isNode(d) && bindsLoader(d["id"]));
+const statementBindsLoader = (v: unknown): boolean => {
+  if (!isNode(v) || v["declare"] === true) return false;
+  switch (v["type"]) {
+    case "ExportNamedDeclaration":
+    case "ExportDefaultDeclaration":
+      return statementBindsLoader(v["declaration"]);
+    case "FunctionDeclaration":
+    case "ClassDeclaration":
+      return bindsLoader(v["id"]);
+    case "TSImportEqualsDeclaration":
+      return v["importKind"] !== "type" && bindsLoader(v["id"]);
+    case "ImportDeclaration":
+      return (
+        v["importKind"] !== "type" &&
+        A.some(
+          list(v["specifiers"]),
+          (specifier) =>
+            isNode(specifier) &&
+            specifier["importKind"] !== "type" &&
+            bindsLoader(specifier["local"])
+        )
+      );
+    default:
+      return variablesBindLoader(v, false);
+  }
+};
+const bindsLoaderInScope = (node: Node): boolean => {
+  switch (node["type"]) {
+    case "Program":
+    case "BlockStatement":
+    case "StaticBlock":
+    case "TSModuleBlock":
+      return A.some(list(node["body"]), statementBindsLoader);
+    case "SwitchStatement":
+      return A.some(
+        A.flatMap(list(node["cases"]), (branch) =>
+          isNode(branch) ? list(branch["consequent"]) : []
+        ),
+        statementBindsLoader
+      );
+    case "FunctionExpression":
+      return (
+        bindsLoader(node["id"]) || A.some(list(node["params"]), bindsLoader)
+      );
+    case "FunctionDeclaration":
+    case "ArrowFunctionExpression":
+      return A.some(list(node["params"]), bindsLoader);
+    case "ClassExpression":
+      return bindsLoader(node["id"]);
+    case "CatchClause":
+      return bindsLoader(node["param"]);
+    case "ForStatement":
+      return variablesBindLoader(node["init"], false);
+    case "ForOfStatement":
+    case "ForInStatement":
+      return variablesBindLoader(node["left"], false);
+    default:
+      return false;
+  }
+};
+const shadowedRegions = (node: Node): ReadonlyArray<unknown> => {
+  const hoists =
+    ownsVars(node) &&
+    A.some(collectNodes(node["body"], ownsVars), (v) =>
+      variablesBindLoader(v, true)
+    );
+  return [
+    ...(hoists ? [node["body"]] : []),
+    ...(bindsLoaderInScope(node) ? [node["cases"] ?? node] : []),
+  ];
+};
+const shadowedLoaders = (nodes: ReadonlyArray<Node>): ReadonlySet<Node> =>
+  new Set(
+    A.filter(
+      A.flatMap(A.flatMap(nodes, shadowedRegions), (region) =>
+        collectNodes(region)
+      ),
+      (node) => node["type"] === "Identifier" && node["name"] === LOADER
+    )
+  );
+
+const makeResolver = (
+  aliases: ReadonlyMap<string, Chains>,
+  shadowed: ReadonlySet<Node>
+) => {
   const resolve = (v: unknown): Chains => distinct(alternatives(v));
   const alternatives = (v: unknown): Chains => {
     if (!isNode(v)) return [];
@@ -106,7 +249,10 @@ const makeResolver = (aliases: ReadonlyMap<string, Chains>) => {
     switch (type) {
       case "Identifier": {
         const name = text(v, "name") ?? "";
-        return [...extend([], name), ...(aliases.get(name) ?? [])];
+        return [
+          ...(shadowed.has(v) ? [] : extend([], name)),
+          ...(aliases.get(name) ?? []),
+        ];
       }
       case "MemberExpression": {
         const key = keyOf(v["property"], v["computed"] === true);
@@ -135,11 +281,11 @@ const makeResolver = (aliases: ReadonlyMap<string, Chains>) => {
       case "ImportExpression":
         return moduleChains(v["source"]);
       case "CallExpression": {
-        const callee = v["callee"];
-        return text(callee, "type") === "Import" ||
-          text(callee, "name") === "require"
-          ? moduleChains(list(v["arguments"])[0])
-          : [];
+        const loaded = moduleChains(list(v["arguments"])[0]);
+        return A.flatMap(resolve(v["callee"]), ([root, key]) => {
+          if (root === LOADER || key === "getBuiltinModule") return loaded;
+          return key === "createRequire" ? [[LOADER]] : [];
+        });
       }
       default:
         return [];
@@ -157,12 +303,13 @@ const bindingsOf = (
   node: Node,
   resolve: (v: unknown) => Chains
 ): ReadonlyArray<Binding> => {
+  const held = (v: unknown): Chains => withoutSources(resolve(v));
   switch (node["type"]) {
     case "VariableDeclarator":
-      return [{ pattern: node["id"], chains: resolve(node["init"]) }];
+      return [{ pattern: node["id"], chains: held(node["init"]) }];
     case "AssignmentExpression":
     case "AssignmentPattern":
-      return [{ pattern: node["left"], chains: resolve(node["right"]) }];
+      return [{ pattern: node["left"], chains: held(node["right"]) }];
     case "TSImportEqualsDeclaration":
       return [
         { pattern: node["id"], chains: resolve(node["moduleReference"]) },
@@ -197,7 +344,7 @@ const bindingsOf = (
           ? []
           : [
               {
-                pattern: { ...node, type: "ExportSpecifier" },
+                pattern: specifier,
                 chains: A.flatMap(chains, (chain) => extend(chain, local)),
               },
             ];
@@ -212,9 +359,10 @@ const spread = (
   binding: Binding,
   bind: (pattern: Node, chains: Chains) => void
 ): void => {
-  const { pattern, chains } = binding;
-  if (!isNode(pattern) || chains.length === 0) return;
-  bind(pattern, chains);
+  const { pattern } = binding;
+  if (!isNode(pattern) || binding.chains.length === 0) return;
+  bind(pattern, binding.chains);
+  const chains = withoutSources(binding.chains);
   const type = text(pattern, "type") ?? "";
   if (WRAPPERS.has(type))
     spread({ pattern: pattern["expression"], chains }, bind);
@@ -239,12 +387,12 @@ const spread = (
     }
 };
 
-export const collectAliases = (
-  program: unknown
+const aliasesOf = (
+  nodes: ReadonlyArray<Node>,
+  shadowed: ReadonlySet<Node>
 ): ReadonlyMap<string, Chains> => {
-  const nodes = collectNodes(program);
   const aliases = new Map<string, Chains>();
-  const resolve = makeResolver(aliases);
+  const resolve = makeResolver(aliases, shadowed);
   let grew = true;
   while (grew) {
     grew = false;
@@ -258,9 +406,8 @@ export const collectAliases = (
           if (name === undefined) return;
           const known = aliases.get(name) ?? [];
           const fresh = A.filter(
-            distinct(chains),
-            (chain) =>
-              !isSource(chain) && !A.some(known, (k) => sameChain(k, chain))
+            withoutSources(distinct(chains)),
+            (chain) => !A.some(known, (k) => sameChain(k, chain))
           );
           if (fresh.length === 0) return;
           aliases.set(name, [...known, ...fresh]);
@@ -268,6 +415,12 @@ export const collectAliases = (
         });
   }
   return aliases;
+};
+export const collectAliases = (
+  program: unknown
+): ReadonlyMap<string, Chains> => {
+  const nodes = collectNodes(program);
+  return aliasesOf(nodes, shadowedLoaders(nodes));
 };
 
 const readsWallClock = (
@@ -277,7 +430,7 @@ const readsWallClock = (
   const built = node["type"] === "NewExpression";
   if (!built && node["type"] !== "CallExpression") return false;
   return (
-    A.some(resolve(node["callee"]), (chain) => chain[0] === "Date") &&
+    A.some(resolve(node["callee"]), (chain) => sameChain(chain, ["Date"])) &&
     (!built ||
       A.every(
         list(node["arguments"]),
@@ -288,30 +441,14 @@ const readsWallClock = (
 
 const writtenMembers = (nodes: ReadonlyArray<Node>): ReadonlySet<Node> => {
   const written = new Set<Node>();
-  const write = (target: unknown): void => {
-    if (!isNode(target)) return;
-    const type = text(target, "type") ?? "";
-    if (type === "MemberExpression") written.add(target);
-    else if (WRAPPERS.has(type)) write(target["expression"]);
-    else if (type === "AssignmentPattern") write(target["left"]);
-    else if (type === "RestElement") write(target["argument"]);
-    else if (type === "ArrayPattern")
-      for (const element of list(target["elements"])) write(element);
-    else if (type === "ObjectPattern")
-      for (const property of list(target["properties"]))
-        write(
-          text(property, "type") === "RestElement" || !isNode(property)
-            ? property
-            : property["value"]
-        );
-  };
   for (const node of nodes)
     if (
       (node["type"] === "AssignmentExpression" && node["operator"] === "=") ||
       node["type"] === "ForOfStatement" ||
       node["type"] === "ForInStatement"
     )
-      write(node["left"]);
+      for (const target of targetsOf(node["left"]))
+        if (target["type"] === "MemberExpression") written.add(target);
   return written;
 };
 
@@ -322,7 +459,8 @@ export const nondeterminismOffsets = (
   program: unknown
 ): ReadonlyArray<number> => {
   const nodes = collectNodes(program);
-  const resolve = makeResolver(collectAliases(program));
+  const shadowed = shadowedLoaders(nodes);
+  const resolve = makeResolver(aliasesOf(nodes, shadowed), shadowed);
   const written = writtenMembers(nodes);
   const offsets: Array<number> = [];
   for (const node of nodes) {

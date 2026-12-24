@@ -9561,8 +9561,8 @@
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "(key === \"default\" || (root",
-          "replace": "(false || (root"
+          "find": "(key === \"default\" ||",
+          "replace": "(false ||"
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
@@ -9571,8 +9571,8 @@
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "root === \"perf_hooks\" && key === \"performance\" ? [key]",
-          "replace": "false ? [key]"
+          "find": "(root === \"perf_hooks\" && key === \"performance\") ||",
+          "replace": "false ||"
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
@@ -9596,8 +9596,8 @@
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "return [...extend([], name), ...(aliases.get(name) ?? [])];",
-          "replace": "return extend([], name);"
+          "find": "          ...(aliases.get(name) ?? []),\n",
+          "replace": ""
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
@@ -9651,8 +9651,8 @@
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "          text(callee, \"name\") === \"require\"\n",
-          "replace": "          false\n"
+          "find": "if (root === LOADER || key",
+          "replace": "if (key"
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
@@ -9786,33 +9786,308 @@
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "    else if (WRAPPERS.has(type)) write(target[\"expression\"]);\n",
+          "find": "  if (WRAPPERS.has(type)) return targetsOf(target[\"expression\"]);\n",
           "replace": ""
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "    else if (type === \"AssignmentPattern\") write(target[\"left\"]);\n",
+          "find": "  if (type === \"AssignmentPattern\") return targetsOf(target[\"left\"]);\n",
           "replace": ""
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "    else if (type === \"RestElement\") write(target[\"argument\"]);\n",
+          "find": "  if (type === \"RestElement\") return targetsOf(target[\"argument\"]);\n",
           "replace": ""
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "write(element);",
-          "replace": "continue;"
+          "find": "A.flatMap(list(target[\"elements\"]), targetsOf)",
+          "replace": "[]"
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "            : property[\"value\"]\n",
-          "replace": "            : undefined\n"
+          "find": "? property[\"value\"]\n",
+          "replace": "? undefined\n"
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
           "find": "if (A.some(chains, isSource)) offsets.push(offsetOf(pattern));",
           "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "chains: held(node[\"init\"])",
+          "replace": "chains: resolve(node[\"init\"])"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "chains: held(node[\"right\"])",
+          "replace": "chains: resolve(node[\"right\"])"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "const chains = withoutSources(binding.chains);",
+          "replace": "const { chains } = binding;"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "pattern: specifier,\n",
+          "replace": "pattern: { ...node, type: \"ExportSpecifier\" },\n"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(chain) => sameChain(chain, [\"Date\"])",
+          "replace": "([root]) => root === \"Date\""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [LOADER],\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"module\", \"createRequire\"],\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"process\", \"getBuiltinModule\"],\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"module\", \"module\"],\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"node:module\", \"module\"],\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(root === \"module\" && key === LOADER)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "root === LOADER || key === \"getBuiltinModule\"",
+          "replace": "root === LOADER"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "key === \"createRequire\" ? [[LOADER]] : []",
+          "replace": "[]"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "...(shadowed.has(v) ? [] : extend([], name))",
+          "replace": "...extend([], name)"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "...(shadowed.has(v) ? [] : extend([], name))",
+          "replace": "...(name === LOADER ? [] : extend([], name))"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (isClosed(v)) return;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (isClosed(v)) return;",
+          "replace": "if (v !== root && isClosed(v)) return;"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(root === \"module\" && key === \"Module\")",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  if (type === \"TSParameterProperty\") return targetsOf(target[\"parameter\"]);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  \"FunctionDeclaration\",\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  \"FunctionExpression\",\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  \"ArrowFunctionExpression\",\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"Program\":\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"BlockStatement\":\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"StaticBlock\":\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"CatchClause\":\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"ForStatement\":\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"ForOfStatement\":\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"ClassExpression\":\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"SwitchStatement\":\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"FunctionExpression\":\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"TSModuleBlock\":\n      return A.some(",
+          "replace": "      return A.some("
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"ForInStatement\":\n      return variables",
+          "replace": "      return variables"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"FunctionDeclaration\":\n    case \"ArrowFunctionExpression\":",
+          "replace": "    case \"ArrowFunctionExpression\":"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"FunctionDeclaration\":\n    case \"ArrowFunctionExpression\":",
+          "replace": "    case \"FunctionDeclaration\":"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "|| type === \"StaticBlock\" ||",
+          "replace": "||"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": " || type === \"TSModuleBlock\"\n",
+          "replace": "\n"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  v[\"declare\"] !== true &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  (v[\"kind\"] === \"var\") === hoisted &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (!isNode(v) || v[\"declare\"] === true) return false;",
+          "replace": "if (!isNode(v)) return false;"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"ExportNamedDeclaration\":\n    case \"ExportDefaultDeclaration\":",
+          "replace": "    case \"ExportDefaultDeclaration\":"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"ExportNamedDeclaration\":\n    case \"ExportDefaultDeclaration\":",
+          "replace": "    case \"ExportNamedDeclaration\":"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"FunctionDeclaration\":\n    case \"ClassDeclaration\":",
+          "replace": "    case \"ClassDeclaration\":"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"FunctionDeclaration\":\n    case \"ClassDeclaration\":",
+          "replace": "    case \"FunctionDeclaration\":"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return v[\"importKind\"] !== \"type\" && bindsLoader(v[\"id\"]);",
+          "replace": "return bindsLoader(v[\"id\"]);"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return v[\"importKind\"] !== \"type\" && bindsLoader(v[\"id\"]);",
+          "replace": "return false;"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "        v[\"importKind\"] !== \"type\" &&\n        A.some(",
+          "replace": "        A.some("
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "            specifier[\"importKind\"] !== \"type\" &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "            bindsLoader(specifier[\"local\"])",
+          "replace": "            false"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "hoists ? [node[\"body\"]] : []",
+          "replace": "hoists ? [node] : []"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "hoists ? [node[\"body\"]] : []",
+          "replace": "[]"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "bindsLoader(node[\"id\"]) || A.some(list(node[\"params\"]), bindsLoader)",
+          "replace": "bindsLoader(node[\"id\"])"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "bindsLoader(node[\"id\"]) || A.some(list(node[\"params\"]), bindsLoader)",
+          "replace": "A.some(list(node[\"params\"]), bindsLoader)"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "[node[\"cases\"] ?? node]",
+          "replace": "[node]"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "node[\"type\"] === \"Identifier\" && node[\"name\"] === LOADER",
+          "replace": "false"
         },
         {
           "file": "packages/core/src/witness/dx.ts",

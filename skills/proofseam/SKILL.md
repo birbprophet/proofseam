@@ -83,7 +83,7 @@ With `--known-violations`, `gate stateful-drift` exits `0` when every violation 
 
 ## `analyze` rules and scope
 
-In JavaScript and TypeScript, `PROOFSEAM_NONDETERMINISM` marks any use of `Date.now`, `Math.random`, `performance.now`, `process.hrtime`, `crypto.randomUUID`, or `crypto.getRandomValues`, including aliases, destructuring, and Node module imports, plus `new Date()` and `Date()`. `new Date(value)` is allowed. `randomBytes` and `randomInt` are not reported. The finding is on the line that obtains the function. Fix it by passing the value in or by using Effect `Clock` or `Random`.
+In JavaScript and TypeScript, `PROOFSEAM_NONDETERMINISM` marks any use of `Date.now`, `Math.random`, `performance.now`, `process.hrtime`, `crypto.randomUUID`, or `crypto.getRandomValues`, including aliases, destructuring, and Node modules loaded by `import`, `require`, or an alias of `require`, plus `new Date()` and `Date()`. `new Date(value)` is allowed. `randomBytes` and `randomInt` are not reported. The finding is on the line that obtains the function. Fix it by passing the value in or by using Effect `Clock` or `Random`.
 
 ```sh
 proofseam analyze --include 'src/**' --exclude 'src/ui/**'

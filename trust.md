@@ -200,19 +200,20 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 
 **Reported nondeterminism:**
 
-- `Date.now`, `Math.random`, `performance.now`, `process.hrtime` (including `process.hrtime.bigint`), `crypto.randomUUID`, and `crypto.getRandomValues`. Obtaining the function is enough: a call, a callback such as `xs.map(Math.random)`, an alias such as `const r = Math.random`, and a destructured binding such as `const { now: t } = performance` are all reported at the line that obtains it, not at later uses.
+- `Date.now`, `Math.random`, `performance.now`, `process.hrtime` (including `process.hrtime.bigint`), `crypto.randomUUID`, and `crypto.getRandomValues`. Obtaining the function is enough: a call, a callback such as `xs.map(Math.random)`, an alias such as `const r = Math.random`, and a destructured binding such as `const { now: t } = performance` are all reported at the line that obtains it, not at later uses. Each place that obtains a source is reported once, even when its declaration spans several lines: a member expression such as `Math.random` where it starts, and a destructured, imported, or re-exported name at that name.
 - `new Date()`, `new Date`, and `Date(...)` without `new`, which ignores its arguments. `new Date(...xs)` is reported when every argument is a spread, because the list may be empty.
 - Overwriting a source, as in `Math.random = () => 0`, is not reported. Compound assignments such as `+=` and `??=` read the old value and are reported.
 - `new Date(value)` with at least one ordinary argument is not reported. Neither are `Date.parse`, `Date.UTC`, and `instanceof Date`. An argument that itself reads a source, as in `new Date(Date.now())`, is reported for that read.
 
-These are recognized through `globalThis`, `window`, `self`, and `global`; optional chaining, parentheses, type assertions, and constant string keys such as `Math["random"]`; assignments, aliases, nested or rest destructuring, and parameter defaults within one file; and imports, `require`, or `import()` of `crypto`, `perf_hooks`, and `process`, with or without `node:`. Type-only imports are ignored.
+These are recognized through `globalThis`, `window`, `self`, and `global`; optional chaining, parentheses, type assertions, and constant string keys such as `Math["random"]`; assignments, aliases, nested or rest destructuring, and parameter defaults within one file; and imports, `require`, or `import()` of `crypto`, `perf_hooks`, and `process`, with or without `node:`. Type-only imports are ignored. A loader is followed through the same aliases as a source, so `const load = require` counts, and so do `module.require`, `createRequire(...)` from `node:module`, and `process.getBuiltinModule`.
 
-Names are matched without scope analysis, so a local variable named `Date`, `Math`, `performance`, `process`, or `crypto` is treated as the global. This can report too much, never too little.
+Names are matched without scope analysis, so a local variable named `Date`, `Math`, `performance`, `process`, `crypto`, or `module` is treated as the global. This can report too much, never too little. The exception is `require`: inside a scope that declares its own `require`, such as a parameter or `const require = stub`, that name is not the loader unless the file also assigns a loader to it. A bundler or AMD wrapper that passes the real loader in as a parameter named `require` is therefore missed.
 
 **Not reported:**
 
 - `randomBytes` and `randomInt` from `node:crypto`, and every other clock or random source, such as `performance.timeOrigin`, `process.uptime`, `Temporal.Now`, or a library. `gate boundary` has its own, stricter list.
 - A global object that reaches its use through a function argument, a container such as `[Math]` or `{ m: Math }`, a class field, a subclass of `Date`, `Reflect`, a key computed at run time, `export *`, or another file.
+- A module loaded through `require.call`, `require.bind`, `process.mainModule.require`, a loader that arrives as described in the previous item, or a module name that is not a constant string at the call.
 - Files that the parser cannot recover from produce no findings.
 
 **Scope:**
