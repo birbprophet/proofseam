@@ -369,6 +369,7 @@ export const loadFormalSuites = (
 
 const MAX_BUFFER = 256 * 1024 * 1024;
 const CODE_FILE = /\.[cm]?[jt]sx?$/u;
+const FOLLOWED_FILE = /\.(?:[cm]?[jt]sx?|json)$/u;
 const TYPESCRIPT_FILE = /\.(?:[cm]?ts|tsx)$/u;
 const SOURCE_ENDINGS: ReadonlyArray<string> = [
   ".ts",
@@ -421,6 +422,8 @@ const decodeQuoted = (quoted: string): string => {
 };
 
 const callSpecifier = (source: string, open: number): string => {
+  if (source[open] !== "(")
+    throw new Error(`unsupported module loader at ${open}`);
   const at = skipGaps(source, open + 1);
   const quoted = textAt(QUOTED, source, at);
   const literal = quoted || textAt(PLAIN_TEMPLATE, source, at);
@@ -469,18 +472,21 @@ const findSpecifiers = (file: string, source: string): ReadonlySet<string> => {
   const { moduleRequests } = new vm.SourceTextModule(code);
   const found = new Set(moduleRequests.map(({ specifier }) => specifier));
   for (const { 0: word, index } of source.matchAll(
-    /\b(?:import|export|require)\b/gu
+    /\b(?:import|export|require|createRequire)\b/gu
   )) {
     const end = index + word.length;
     if (!code.startsWith(word, index)) {
-      if (word === "require") continue;
+      if (word === "require" || word === "createRequire") continue;
       if (word === "export" && !isErasedExportList(source, end)) continue;
       const erased = erasedSpecifier(source, end);
       if (erased !== undefined) found.add(erased);
       continue;
     }
-    const open = skipGaps(code, end);
-    if (word === "export" || code[open] !== "(") continue;
+    let open = skipGaps(code, end);
+    if (word === "require" && code.startsWith("?.", open))
+      open = skipGaps(code, open + 2);
+    if (word === "export" || (word === "import" && code[open] !== "("))
+      continue;
     const masked = `${code.slice(0, index)}1 1${code.slice(end)}`;
     if (!parsesAsModule(masked)) found.add(callSpecifier(code, open));
   }
@@ -638,6 +644,11 @@ const candidateTargets = (input: {
   ];
   if (!candidates.some((candidate) => files.has(candidate)))
     throw new Error(`unresolved local import ${specifier} in ${importer}`);
+  const opaque = candidates.find(
+    (candidate) => files.has(candidate) && !FOLLOWED_FILE.test(candidate)
+  );
+  if (opaque !== undefined)
+    throw new Error(`unsupported file ${opaque} imported by ${importer}`);
   return candidates;
 };
 

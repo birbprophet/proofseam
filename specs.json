@@ -1549,6 +1549,16 @@
           "file": ".github/scripts/select-shards.ts",
           "find": "(tree.files.has(file) || suite.inputs.has(file))",
           "replace": "tree.files.has(file)"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (word === \"require\" && code.startsWith(\"?.\", open))",
+          "replace": "if (word === \"require\" && code.startsWith(\"?.\", open)) continue;\n    if (false)"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "(candidate) => files.has(candidate) && !FOLLOWED_FILE.test(candidate)",
+          "replace": "(candidate) =>\n      files.has(candidate) && /\\.(?:txt|css)$/u.test(candidate)"
         }
       ]
     },

@@ -1324,6 +1324,7 @@ const IMPORT_FORMS: ReadonlyArray<(specifier: string, id: number) => string> = [
   (s, id) => `const later${id} = () => import("${s}");`,
   (s, id) => `const later${id} = \`\${await import(\`${s}\`)}\`;`,
   (s, id) => `const later${id} = () => require("${s}");`,
+  (s, id) => `const later${id} = require /* ( */ ?. /* " */ ("${s}");`,
   ...Arr.map(HIDDEN_IMPORTS, (form) => (s: string) => `{ ${form(s)} }`),
 ];
 const DECOYS = [
@@ -1351,9 +1352,6 @@ const MALFORMED_SOURCES = [
 const UNLOADABLE_SOURCES = [
   "export const value = ;",
   'import { a b } from "./second.ts";',
-  'import "./second.ts" "./second.ts";',
-  "const a = 1 const b = 2;",
-  "export const value;",
 ] as const;
 const ERASED_IMPORTS: ReadonlyArray<string> = [
   'import type { T } from "./le\\u0061f.ts";',
@@ -1375,6 +1373,9 @@ const ERASED_IMPORTS: ReadonlyArray<string> = [
   'const later = import(/* a */ "./le\\u0061f.ts" /* b */);',
 ];
 const BAD_SOURCES = [
+  'import "./leaf.ts" "./leaf.ts";',
+  "const a = 1 const b = 2;",
+  "export const value;",
   ...MALFORMED_SOURCES,
   'import { a } from "./missing.ts";',
   'export * from "./missing.ts";',
@@ -1401,6 +1402,17 @@ const BAD_SOURCES = [
   'declare module "x" { import { T } from "./miss\\u0069ng.ts"; }',
   "const later = import(name);",
   "const later = require(name);",
+  "const later = require?.(name);",
+  'const later = require?.("./leaf.ts" + name);',
+  'const later = require?.call(null, "./leaf.ts");',
+  'const later = require.call(null, "./leaf.ts");',
+  'const later = (0, require)("./leaf.ts");',
+  'const load = require; load("./leaf.ts");',
+  'const later = require?.["call"](null, "./leaf.ts");',
+  'import { createRequire as make } from "node:module"; make(import.meta.url)("./leaf.ts");',
+  'const later = require("./opaque");',
+  'const later = require?.("./opaque.txt");',
+  'import a from "./opaque.css";',
   "const of = 1; const n = of / [await import(name)].length / 2;",
   'const later = import("./leaf.ts" + name);',
   "const later = import(`./${name}.ts`);",
@@ -1457,7 +1469,7 @@ const TWIN_IMPORTS: ReadonlyArray<
     'import { a } from "./folder";',
     Arr.map(EVERY_ENDING, (ending) => `folder/index${ending}`),
   ],
-  ['import a from "./page.css";', ["page.css", "page.d.css.ts"]],
+  ['import a from "./page.css";', ["page.d.css.ts"]],
 ];
 const FIXTURE_TSCONFIG = JSON.stringify({
   compilerOptions: {
@@ -1792,6 +1804,12 @@ it.effect(
           [`${WITNESS}/leaf.ts`]: "export {};",
           [`${PRODUCTION}/leaf.ts`]: 'export * from "./missing.ts";',
           [`${WITNESS}/data.json`]: "{ not code",
+          ...R.fromEntries(
+            Arr.map(["", ".txt", ".css"], (ending) => [
+              `${WITNESS}/opaque${ending}`,
+              'module.exports = require("./leaf.js");',
+            ])
+          ),
           [`${WITNESS}/nested/index.ts`]: "export {};",
         }),
       });
@@ -1870,11 +1888,7 @@ it.effect(
           ...R.fromEntries(
             Arr.map(
               present,
-              (file) =>
-                [
-                  `${WITNESS}/${file}`,
-                  Str.endsWith("css")(file) ? "a {}" : "export {};",
-                ] as const
+              (file) => [`${WITNESS}/${file}`, "export {};"] as const
             )
           ),
         }),
@@ -2063,6 +2077,7 @@ it.effect(
         [`${WITNESS}/plain.js`]: HIDDEN_IMPORTS[0]?.("./hidden.js") ?? "",
         [`${WITNESS}/hidden.js`]: "export {};",
         [`${WITNESS}/plain.ts`]: "export {};",
+        [`${WITNESS}/opaque`]: 'module.exports = require("./hidden.js");',
         [`${WITNESS}/aliased.ts`]: "export {};",
         "specs.json": JSON.stringify({
           mbt: {
@@ -2097,6 +2112,11 @@ it.effect(
         [`${WITNESS}/hidden.js`, " ", unscoped("2")],
         [`${WITNESS}/plain.js`, undefined, unscoped("2")],
         [`${WITNESS}/plain.ts`, undefined, unscoped("2")],
+        [
+          `${WITNESS}/plain.js`,
+          'const helper = require("./opaque");',
+          unscoped("1 2 3"),
+        ],
         [`${WITNESS}/hidden.js`, undefined, unscoped("1 2 3")],
         [
           `${WITNESS}/plain.js`,
