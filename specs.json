@@ -5484,8 +5484,18 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "for (const cell of st.heap.values()) expose(cell);",
+          "find": "exposeAll(st, new Set(st.heap.keys()));",
           "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "touched.add(v);\n      const cell = st.heap.get(v);\n      if (cell !== undefined) expose(cell);",
+          "replace": "const cell = st.heap.get(v);\n      if (cell !== undefined) expose(cell);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (stack.includes(fn.node)) return new Set(st.heap.keys());",
+          "replace": "if (stack.includes(fn.node)) {\n      ran.set(key, new Set());\n      return new Set();\n    }"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -5631,6 +5641,31 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (v.tag !== \"obj\" || !v.isArray) return undefined;",
           "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "dropFields(cell, (k) => isIndex(k) && Number(k) >= (size ?? 0));",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "Number(k) >= (size ?? 0)",
+          "replace": "Number(k) > (size ?? 0)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "cell.complete &&= size !== undefined;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (key === \"length\" && dropFields(cell, isIndex)) cell.complete = false;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (base.tag === \"obj\" && !base.isArray) {",
+          "replace": "if (false) {"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",

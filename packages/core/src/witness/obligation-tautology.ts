@@ -332,6 +332,14 @@ const evaluateProgram = (
     cell.fields.set(key, made);
     return made;
   };
+  const dropFields = (cell: Cell, test: (key: string) => boolean): boolean => {
+    let dropped = false;
+    for (const k of cell.fields.keys())
+      if (test(k)) dropped = cell.fields.delete(k);
+    return dropped;
+  };
+  const dropComputed = (cell: Cell) =>
+    dropFields(cell, (k) => Str.startsWith("@")(k));
   const forget = (cell: Cell, key: string | null) => {
     if (key === null || Str.startsWith("@")(key)) {
       cell.fields.clear();
@@ -339,8 +347,18 @@ const evaluateProgram = (
       return;
     }
     if (cell.fields.delete(key)) cell.complete = false;
-    for (const k of cell.fields.keys())
-      if (Str.startsWith("@")(k)) cell.fields.delete(k);
+    if (key === "length" && dropFields(cell, isIndex)) cell.complete = false;
+    dropComputed(cell);
+  };
+  const resize = (cell: Cell, length: Val) => {
+    const size =
+      length.tag === "lit" && typeof length.value === "number"
+        ? length.value
+        : undefined;
+    dropFields(cell, (k) => isIndex(k) && Number(k) >= (size ?? 0));
+    dropComputed(cell);
+    cell.fields.set("length", length);
+    cell.complete &&= size !== undefined;
   };
   const expose = (cell: Cell) => {
     cell.fields.clear();
@@ -359,6 +377,13 @@ const evaluateProgram = (
       escape(st, v);
       for (const [other, c] of st.heap)
         if (other !== base && c.escaped) forget(c, key);
+    }
+    if (key === "length") {
+      if (base.tag === "obj" && !base.isArray) {
+        dropComputed(cell);
+        cell.fields.set(key, v);
+      } else resize(cell, v);
+      return;
     }
     const complete = cell.complete && !(isIndex(key) && !cell.fields.has(key));
     forget(cell, key);
@@ -384,6 +409,7 @@ const evaluateProgram = (
   };
   const exposeAll = (st: State, vals: ReadonlySet<Val>) => {
     for (const v of vals) {
+      touched.add(v);
       const cell = st.heap.get(v);
       if (cell !== undefined) expose(cell);
     }
@@ -725,8 +751,7 @@ const evaluateProgram = (
     const key = `${String(fn.id)}:${String(active > 0)}:${String(quiet > 0)}`;
     const hit = ran.get(key);
     if (hit !== undefined) return hit;
-    ran.set(key, new Set());
-    if (stack.includes(fn.node)) return new Set();
+    if (stack.includes(fn.node)) return new Set(st.heap.keys());
     const [, mine] = scoped(() =>
       isolated(
         () => runFunction(deferredState(st, fn.node), fn, null, false),
@@ -762,7 +787,7 @@ const evaluateProgram = (
   ): Val => {
     const { node } = fn;
     if (stack.includes(node)) {
-      for (const cell of st.heap.values()) expose(cell);
+      exposeAll(st, new Set(st.heap.keys()));
       return unknownCall(st, args ?? []);
     }
     if (inlined >= (active > 0 ? MAX_INLINE : MAX_SETUP_INLINE))

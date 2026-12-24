@@ -61,6 +61,38 @@ Verify.model({ spec: {
 
 type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
+  [
+    UNRESOLVED,
+    () =>
+      "const p = [(x) => x > 0]; p.length = 0; p.length = 1;\n§fc.property(fc.integer(), ...p);",
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      "const p = [(x) => x === x]; const q = p; q.length--; q.length++;\n§fc.property(fc.integer(), ...p);",
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      "const p = [(x) => x > 0]; p.length = size(); p.length = 1;\n§fc.property(fc.integer(), ...p);",
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      "const p = [(x) => x > 0]; if (flag) p.length = 0; p.length = 1;\n§fc.property(fc.integer(), ...p);",
+  ],
+  [
+    CIRCULAR,
+    (d) =>
+      prop(`const xs = [target, other]; xs.length = 1;
+${chain(d, "xs[0]")}§assert(${last(d)} === target);`),
+  ],
+  [
+    CIRCULAR,
+    (d) =>
+      prop(`const o = { 0: target, length: 1 }; o.length = 0;
+${chain(d, "o[0]")}§assert(${last(d)} === target);`),
+  ],
   [VACUOUS, () => "¶fc.property(fc.integer(), (x) =>\n§x === x, ...imported);"],
   [
     UNRESOLVED,
@@ -525,6 +557,29 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
 
 const NEGATIVE: ReadonlyArray<Case> = [
   () =>
+    prop(`const m = { r: target };
+const f = (n) => { if (n === 0) { m.r = other; return; } run(f); assert(m.r === target); };
+f(target);`),
+  () =>
+    prop(`const m = { r: target };
+const a = () => { run(b); }; const b = () => { run(a); m.r = other; };
+run(a); assert(m.r === target);`),
+  () =>
+    prop(`const m = { r: target }; const n = { r: target };
+const a = () => { m.r = other; run(a); n.r = other; }; run(a);
+assert(n.r === target);`),
+  () =>
+    prop("const xs = [target]; xs.length = f(1); assert(xs[0] === undefined);"),
+  () => prop("const xs = [target]; xs.length = 0; assert(xs[0] === target);"),
+  () =>
+    prop("const xs = [target]; xs.length = f(1); assert(xs[0] === target);"),
+  () =>
+    prop(`const xs = [target]; for (const k of f(1)) xs.length = 0;
+assert(xs[0] === target);`),
+  () =>
+    prop(`const a = f(1); const b = f(2); a[0] = target; b.length = 0;
+assert(a[0] === target);`),
+  () =>
     "const parts = [fc.integer(), (x) => x === x]; parts.length = 1; fc.property(...parts, (x) => x > 0);",
   () => prop("for (const key in { length: 0 }) assert(f(key) === other);"),
   () => prop("assert.deepStrictEqual([], { length: 0 });"),
@@ -587,10 +642,10 @@ f(target);`),
   (d) =>
     prop(`const m = { r: target }; const f0 = () => { m.r = other; };
 ${Arr.join(
-  Arr.makeBy(d + 4, (i) => `const f${i + 1} = () => { f${i}(); };`),
+  Arr.makeBy(d + 13, (i) => `const f${i + 1} = () => { f${i}(); };`),
   "\n"
 )}
-f${d + 4}(); assert(m.r === target);`),
+f${d + 13}(); assert(m.r === target);`),
   () =>
     prop(
       "let a = target; let b = other; if (f(1)) { a = 1; b = 2; } assert(a === b);"
