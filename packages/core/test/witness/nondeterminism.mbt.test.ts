@@ -65,12 +65,23 @@ const WRAPS: ReadonlyArray<(base: string) => string> = [
   (b) => `(other ?? ${b})`,
   (b) => `(${b} || other)`,
   (b) => `(held = ${b})`,
+  (b) => `(o.held ??= ${b})`,
+  (b) => `(o.held ||= ${b})`,
+  (b) => `(o.held &&= ${b})`,
+  (b) => `(kept = ${b}, kept ??= stub)`,
+  (b) => `(kept = ${b}, kept ||= stub)`,
+  (b) => `(kept = ${b}, kept &&= stub)`,
+  (b) => `(kept = ${b}, o.held ??= (kept ||= stub))`,
 ];
 const CARRY: ReadonlyArray<(name: string, base: string) => string> = [
   (n, b) => `const ${n} = ${b};`,
   (n, b) => `let ${n} = stub; ${n} = ${b};`,
   (n, b) => `let ${n}; (${n} as any) = ${b};`,
   (n, b) => `const f${n} = (${n} = ${b}) => ${n};`,
+  (n, b) => `let s${n} = ${b}; const ${n} = (s${n} ??= stub);`,
+  (n, b) => `let s${n} = ${b}; const ${n} = (s${n} ||= stub);`,
+  (n, b) => `let s${n} = ${b}; const ${n} = (s${n} &&= stub);`,
+  (n, b) => `let s${n}; const ${n} = (s${n} ??= ${b});`,
 ];
 const HOPS = [...CARRY, (n: string, b: string) => `const { ...${n} } = ${b};`];
 const ACQUIRE: ReadonlyArray<(base: string, key: string) => string> = [
@@ -480,6 +491,7 @@ const QUIET = [
   "Math.max(1, 2);",
   "const { max, floor } = Math; max(1, floor(2));",
   "const { now } = clock; now();",
+  "const { random } = (Math = stub);",
   "const o = { now() { return 1; }, random: 2 }; o.now();",
   "performance.mark(name);",
   "process.argv.length;",

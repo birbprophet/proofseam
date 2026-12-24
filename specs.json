@@ -9917,8 +9917,33 @@
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "        return resolve(v[\"right\"]);\n",
-          "replace": "        return [];\n"
+          "find": "          ...resolve(v[\"right\"]),\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "            ? resolve(v[\"left\"])\n",
+          "replace": "            ? []\n"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "LOGICAL_ASSIGNMENTS.has(text(v, \"operator\") ?? \"\")",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "[\"??=\", \"||=\", \"&&=\"]",
+          "replace": "[\"||=\", \"&&=\"]"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "[\"??=\", \"||=\", \"&&=\"]",
+          "replace": "[\"??=\", \"&&=\"]"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "[\"??=\", \"||=\", \"&&=\"]",
+          "replace": "[\"??=\", \"||=\"]"
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",

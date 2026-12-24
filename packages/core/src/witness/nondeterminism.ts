@@ -42,6 +42,8 @@ const WRAPPERS = new Set([
   "TSInstantiationExpression",
 ]);
 
+const LOGICAL_ASSIGNMENTS = new Set(["??=", "||=", "&&="]);
+
 const isNode = (v: unknown): v is Node =>
   typeof v === "object" && v !== null && !A.isArray(v);
 const text = (v: unknown, key: string): string | undefined => {
@@ -273,7 +275,12 @@ const makeResolver = (
       case "LogicalExpression":
         return [...resolve(v["left"]), ...resolve(v["right"])];
       case "AssignmentExpression":
-        return resolve(v["right"]);
+        return [
+          ...(LOGICAL_ASSIGNMENTS.has(text(v, "operator") ?? "")
+            ? resolve(v["left"])
+            : []),
+          ...resolve(v["right"]),
+        ];
       case "AwaitExpression":
         return resolve(v["argument"]);
       case "TSExternalModuleReference":
