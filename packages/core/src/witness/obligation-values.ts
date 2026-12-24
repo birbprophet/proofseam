@@ -331,6 +331,10 @@ export const makeValues = (charge: (work: number) => void) => {
   };
   const optionsOf = (v: Val): ReadonlyArray<Val> =>
     v.tag === "choice" ? v.options : [v];
+  const sourcesOf = (v: Val): ReadonlyArray<Val> => {
+    if (v.tag === "choice") return v.options;
+    return v.tag === "term" && SELECTORS.has(v.op) ? v.args : [];
+  };
   const isTracked = (v: Val): boolean =>
     v.tag === "choice" ||
     v.tag === "obj" ||
@@ -563,6 +567,7 @@ export const makeValues = (charge: (work: number) => void) => {
     expectation,
     either,
     optionsOf,
+    sourcesOf,
     isBoolean,
     isTracked,
     keyOf,

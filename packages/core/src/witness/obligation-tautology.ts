@@ -920,18 +920,19 @@ const evaluateProgram = (
   ): boolean => {
     if (proven.has(v)) return true;
     charge(1);
-    if (v.tag === "choice")
-      return A.every(v.options, (o) => isInertValue(st, o, proven, depth));
-    if (v.tag !== "obj") return true;
+    if (v.tag === "opaque") return false;
     const cell = st.heap.get(v);
-    if (cell === undefined || !cell.complete || shaped.has(v) || depth > 8)
-      return false;
-    if (cell.fields.has("toString") || cell.fields.has("valueOf")) return false;
-    const inert =
-      !v.isArray ||
-      A.every([...cell.fields.values()], (x) =>
-        isInertValue(st, x, proven, depth + 1)
-      );
+    if (v.tag === "fn") return cell === undefined;
+    let parts = values.sourcesOf(v);
+    if (v.tag === "obj") {
+      if (cell === undefined || !cell.complete || shaped.has(v) || depth > 8)
+        return false;
+      if (cell.fields.has("toString") || cell.fields.has("valueOf"))
+        return false;
+      if (v.isArray && cell.fields.has("join")) return false;
+      parts = v.isArray ? [...cell.fields.values()] : [];
+    }
+    const inert = A.every(parts, (x) => isInertValue(st, x, proven, depth + 1));
     if (inert) proven.add(v);
     return inert;
   };

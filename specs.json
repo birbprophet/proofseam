@@ -9695,6 +9695,21 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (op === \"+\" || op === \"-\" || op === \"~\") convert(st, operand);",
           "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "convert(st, cur, operand);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "convert(st, key);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "convert(st, part);",
+          "replace": ""
         }
       ]
     },
@@ -9710,21 +9725,6 @@
         "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "convert(st, cur, operand);",
-          "replace": ""
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "convert(st, key);",
-          "replace": ""
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "convert(st, part);",
-          "replace": ""
-        },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "convert(st, ...vals);",
@@ -9747,12 +9747,12 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (cell.fields.has(\"toString\") || cell.fields.has(\"valueOf\")) return false;",
+          "find": "if (cell.fields.has(\"toString\") || cell.fields.has(\"valueOf\"))\n        return false;",
           "replace": ""
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (cell === undefined || !cell.complete || shaped.has(v) || depth > 8)\n      return false;",
+          "find": "if (cell === undefined || !cell.complete || shaped.has(v) || depth > 8)\n        return false;",
           "replace": "if (cell === undefined) return false;"
         },
         {
@@ -10059,21 +10059,7 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (v.tag !== \"obj\" || !v.isArray) return undefined;",
           "replace": ""
-        }
-      ]
-    },
-    "packages/core/test/witness/obligation-tautology-3.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/witness/obligation-tautology.ts",
-        "packages/core/src/witness/obligation-syntax.ts",
-        "packages/core/src/witness/obligation-values.ts",
-        "packages/core/src/witness/dx.ts",
-        "packages/core/src/witness/js-parse.ts",
-        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
-        "packages/core/test/witness/obligation-tautology-2.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "dropFields(cell, (k) => isIndex(k) && Number(k) >= (size ?? 0));",
@@ -10103,7 +10089,21 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (size.value > MAX_ELEMENTS) return undefined;",
           "replace": "if (size.value > MAX_ELEMENTS) return [];"
-        },
+        }
+      ]
+    },
+    "packages/core/test/witness/obligation-tautology-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-2.mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (a.isArray !== b.isArray) return false;",
@@ -10418,6 +10418,51 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (assertion === \"equal\" || assertion === \"unlike\")",
           "replace": "if (assertion === \"unlike\")"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (v.isArray && cell.fields.has(\"join\")) return false;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (v.isArray && cell.fields.has(\"join\")) return false;",
+          "replace": "if (cell.fields.has(\"join\")) return false;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (v.tag === \"opaque\") return false;\n    const cell",
+          "replace": "const cell"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (v.tag === \"fn\") return cell === undefined;",
+          "replace": "if (v.tag === \"fn\") return true;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (v.tag === \"fn\") return cell === undefined;",
+          "replace": "if (v.tag === \"fn\") return false;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "parts = v.isArray ? [...cell.fields.values()] : [];",
+          "replace": "parts = [];"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (v.tag === \"choice\") return v.options;\n    return v.tag",
+          "replace": "return v.tag"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return v.tag === \"term\" && SELECTORS.has(v.op) ? v.args : [];",
+          "replace": "return [];"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return v.tag === \"term\" && SELECTORS.has(v.op) ? v.args : [];",
+          "replace": "return v.tag === \"term\" ? v.args : [];"
         }
       ]
     },

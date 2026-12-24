@@ -62,6 +62,18 @@ Verify.model({ spec: {
 
 type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; f(m); const k = m.r;
+const o = () => 1; const s = o + 1; §assert(m.r === k);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const o = f(m) < 1; const k = m.r;
+const s = o + 1; §assert(m.r === k);`),
+  ],
   [VACUOUS, () => prop("const o = { v: target }; §assert(o != null);")],
   [VACUOUS, () => prop("§assert.equal(1 || target, true);")],
   [
@@ -1899,36 +1911,61 @@ const STRICT_CHECKS = {
 interface Cell {
   r: number;
 }
+const HOOK = "() => { m.r = other; return '1'; }";
+const HOOKED = `class C { constructor() { this.valueOf = ${HOOK}; } }`;
+const hook = (m: Cell) => () => {
+  m.r = 9;
+  return "1";
+};
 const COERCIBLES = {
-  "{ valueOf() { m.r = other; return 1; } }": (m: Cell) => ({
-    valueOf() {
-      m.r = 9;
-      return 1;
-    },
+  [`const o = { valueOf: ${HOOK} };`]: (m) => ({ valueOf: hook(m) }),
+  [`const o = { toString: ${HOOK} };`]: (m) => ({ toString: hook(m) }),
+  [`const o = { [Symbol.toPrimitive]: ${HOOK} };`]: (m) => ({
+    [Symbol.toPrimitive]: hook(m),
   }),
-  "{ toString() { m.r = other; return 'a'; } }": (m: Cell) => ({
-    toString() {
-      m.r = 9;
-      return "a";
-    },
+  [`const o = {}; o[Symbol.toPrimitive] = ${HOOK};`]: (m) => ({
+    [Symbol.toPrimitive]: hook(m),
   }),
-  "{ [Symbol.toPrimitive]() { m.r = other; return 1; } }": (m: Cell) => ({
-    [Symbol.toPrimitive]() {
-      m.r = 9;
-      return 1;
-    },
-  }),
-  "[{ toString() { m.r = other; return 'a'; } }]": (m: Cell) => [
-    {
-      toString() {
-        m.r = 9;
-        return "a";
-      },
-    },
+  [`const o = []; o.join = ${HOOK};`]: (m) =>
+    Object.assign([], { join: hook(m) }),
+  [`const o = Object.assign([], { join: ${HOOK} });`]: (m) =>
+    Object.assign([], { join: hook(m) }),
+  [`const o = []; o.toString = ${HOOK};`]: (m) =>
+    Object.assign([], { toString: hook(m) }),
+  [`const o = []; o.valueOf = ${HOOK};`]: (m) =>
+    Object.assign([], { valueOf: hook(m) }),
+  [`const o = []; o[Symbol.toPrimitive] = ${HOOK};`]: (m) =>
+    Object.assign([], { [Symbol.toPrimitive]: hook(m) }),
+  [`const p = []; const o = [[p]]; p.join = ${HOOK};`]: (m) => [
+    [Object.assign([], { join: hook(m) })],
   ],
-  "[1]": () => [1],
-  "{ v: 1 }": () => ({ v: 1 }),
-} as const;
+  [`const o = [{ toString: ${HOOK} }];`]: (m) => [{ toString: hook(m) }],
+  [`const o = [[{ toString: ${HOOK} }]];`]: (m) => [[{ toString: hook(m) }]],
+  [`const o = [{ [Symbol.toPrimitive]: ${HOOK} }];`]: (m) => [
+    { [Symbol.toPrimitive]: hook(m) },
+  ],
+  [`const p = []; p.join = ${HOOK}; const o = f(1) ? p : [];`]: (m) =>
+    Object.assign([], { join: hook(m) }),
+  [`const o = () => 1; o.toString = ${HOOK};`]: (m) =>
+    Object.assign(() => 1, { toString: hook(m) }),
+  [`const p = () => 1; p.toString = ${HOOK}; const o = [p];`]: (m) => [
+    Object.assign(() => 1, { toString: hook(m) }),
+  ],
+  [`${HOOKED} const o = new C();`]: (m) => ({ valueOf: hook(m) }),
+  [`${HOOKED} const c = new C(); const o = c ?? 1;`]: (m) => ({
+    valueOf: hook(m),
+  }),
+  [`const o = { join: ${HOOK} };`]: (m) => ({ join: hook(m) }),
+  "const o = [1, [2], null];": () => [1, [2], null],
+  "const o = [f(1) < 1 || f(2) < 1];": () => [true],
+  "const o = { v: 1 };": () => ({ v: 1 }),
+  "const o = () => 1;": () => () => 1,
+} satisfies Readonly<Record<string, (m: Cell) => unknown>>;
+const coerces = (make: (m: Cell) => unknown): boolean => {
+  const m: Cell = { r: 1 };
+  LOOSE_CHECKS["assert.equal(a, b);"](make(m), "none");
+  return m.r !== 1;
+};
 interface Surface {
   readonly source: (depth: number) => string;
   readonly codes: ReadonlyArray<Code>;
@@ -2891,13 +2928,15 @@ const b = ${showPrimitive(right)}; ${check}`)}`;
           axes: {
             made: R.keys(COERCIBLES),
             check: R.keys(checks),
-            right: [1, 2, "a", "b", true, null, "o"] as const,
+            right: [2, "1", "o"] as const,
             swap: [false, true],
+            captured: [false, true],
           },
-          prop: ({ made, check, right, swap }) =>
+          prop: ({ made, check, right, swap, captured }) =>
             Effect.sync(() => {
               const m: Cell = { r: 1 };
-              const o = COERCIBLES[made](m);
+              const make: (cell: Cell) => unknown = COERCIBLES[made];
+              const o = make(m);
               const other = right === "o" ? o : right;
               const reached = swap
                 ? checks[check](other, o)
@@ -2905,9 +2944,9 @@ const b = ${showPrimitive(right)}; ${check}`)}`;
               if (!reached) return;
               const shown = right === "o" ? "o" : JSON.stringify(right);
               const [a, b] = swap ? [shown, "o"] : ["o", shown];
-              const source = `${IMPORTS}${prop(`const m = { r: target }; const o = ${made};
-const a = ${a}; const b = ${b}; ${check}
-assert(m.r === target);`)}`;
+              const source = `${IMPORTS}${prop(`const m = { r: target }; ${made}
+const a = ${a}; const b = ${b}; const k = ${captured ? "m.r" : "target"}; ${check}
+assert(m.r === k);`)}`;
               const end = Str.split("\n")(source).length - 1;
               const found = Arr.map(
                 Arr.filter(scan(source), ({ line }) => line === end),
@@ -2916,9 +2955,7 @@ assert(m.r === target);`)}`;
               const changed = m.r !== 1;
               if (changed) assert.deepStrictEqual(found, [], source);
               const strict = Str.includes("trictEqual")(check);
-              const inert =
-                Str.includes("1]")(made) || Str.includes("v: 1")(made);
-              if (strict || inert)
+              if ((strict && captured) || !coerces(make))
                 assert.deepStrictEqual(found, [CIRCULAR], source);
               seen[changed ? "changed" : "kept"] += 1;
             }),
