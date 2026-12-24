@@ -52,6 +52,22 @@ Exit `0` is not a pass for `analyze --preview`, `witness` without `--gate`, or `
 
 With `--known-violations`, `gate stateful-drift` exits `0` when every violation is pinned and `2` for a new, changed, or stale entry; `trace-diff` exits `2` for an unmatched, changed, or stale entry.
 
+## `verify` against a base
+
+Run the first two commands on the base revision and the third on the head, with the same project, dependency, and policy flags, including `--forbid-decl`:
+
+```sh
+proofseam verify MODULE --json > receipt.json
+proofseam verify MODULE --show --json > statements.json
+proofseam verify MODULE --base-receipt receipt.json --base-statements statements.json
+```
+
+- Without `--base-statements`, any source change is refused. If the base receipt claims no theorem, any changed spec hash is refused even with `--base-statements`, and a person must approve a new base receipt. `--show` refuses a module when neither it nor its imports have a public theorem. The statements must come from the same module, because they also cover the theorems it imports.
+- `budget-raised`, `dependency-altered`, `premise-altered`, and `forbid-dropped` mean the head trusts or assumes more than the base. Report them. Never regenerate the base files to clear them.
+- `--show` accepts `--lean-dep` roots only with a digest.
+- `--forbid-decl NAME` refuses the run if any audited theorem depends on `NAME`. Use it for unproved helpers, axioms, and lowering seams. Naming a structure field also forbids the structure. A name that is not in the closure is refused, so fix the name instead of dropping the flag.
+- Each claim's `premises` lists what the theorem still assumes. A `proven` theorem holds only under those premises, so report them with it.
+
 ## `gate boundary` input
 
 ```json

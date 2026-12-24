@@ -27,7 +27,13 @@ export { KernelAxiom } from "./receipt.ts";
 export { NonVacuityMode, RealizationEvidenceBinding } from "./receipt.ts";
 export { RealizationKind, RealizedArtifact } from "./receipt.ts";
 export { ReceiptProvenance, STANDARD_KERNEL_AXIOMS } from "./receipt.ts";
-export { SurfaceClaim, SurfaceStatus, TheoremSignature } from "./receipt.ts";
+export {
+  premisesEvidence,
+  SurfaceClaim,
+  SurfaceStatus,
+  SurvivingPremise,
+  TheoremSignature,
+} from "./receipt.ts";
 export { TheoremVacuityOutcome, ToolBinaryDigests } from "./receipt.ts";
 export { VacuityReport, VacuityStatus } from "./receipt.ts";
 export { VerificationReceipt, WitnessEnvelope } from "./receipt.ts";
