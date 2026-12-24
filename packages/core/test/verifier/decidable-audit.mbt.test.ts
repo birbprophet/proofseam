@@ -1,0 +1,179 @@
+import * as path from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import { exhaustive } from "@milkenjoyer/formal/mbt";
+import * as C from "@proofseam/core/contract";
+import * as V from "@proofseam/core/verifier";
+import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+
+import { audit, project, TIMEOUT, withFixture } from "./olean-harness.ts";
+
+const constructors = (count: number) =>
+  Arr.join(
+    Arr.makeBy(
+      count,
+      (i) => `  | c${String(i)}${i % 2 === 0 ? "" : " (n : Nat) (b : Bool)"}`
+    ),
+    "\n"
+  );
+const SHAPE = (count: number) => `namespace Kit
+inductive Shape where
+${constructors(count)}
+deriving DecidableEq, BEq, Ord
+def Low (n : Nat) : Prop := n < 3
+set_option maxHeartbeats 1000000 in
+instance (n : Nat) : Decidable (Low n) := by unfold Low; infer_instance
+end Kit
+`;
+const MAIN = `import Kit.Shape
+set_option maxRecDepth 10000 in
+theorem Main.differ : Kit.Shape.c0 ≠ Kit.Shape.c1 0 true := by decide
+theorem Main.low : Kit.Low 2 := by decide
+`;
+const ORDER =
+  "structure Kit.Odd where\n  size : Nat\ninstance : LE Kit.Odd := ⟨fun _ y => y.size = 1⟩\n";
+const CASES = {
+  nine: { shape: SHAPE(9), main: MAIN },
+  ten: { shape: SHAPE(10), main: MAIN },
+  many: { shape: SHAPE(24), main: MAIN },
+  option: {
+    shape: SHAPE(10),
+    main: "import Kit.Shape\nset_option maxHeartbeats 0 in\ntheorem Main.ok : 1 = 1 := rfl\n",
+    code: "forbidden-syntax",
+    message: /^lean build failed in Main: forbidden option maxHeartbeats 0$/u,
+  },
+  elaboration: {
+    shape: SHAPE(10),
+    main: "import Kit.Shape\ntheorem Main.bad : 1 = 2 := rfl\n",
+    code: "process-failed",
+    message: /^lean build failed in Main: Main\.lean:2:\d+: error/u,
+  },
+  first: {
+    shape: "opaque Kit.sealed : Nat\n",
+    main: "import Kit.Shape\ntheorem Main.ok : 1 = 1 := rfl\n",
+    code: "opaque-declaration",
+    message: /^lean build failed in Kit\.Shape: forbidden token opaque$/u,
+  },
+  order: {
+    shape: ORDER,
+    main: "import Kit.Shape\ntheorem Main.ok : 1 = 1 := rfl\n",
+    code: "olean-extension",
+    message:
+      /^olean-extension Kit\.Shape: Lean\.Meta\.instanceExtension \(not a public derived or Decidable instance of this module: "instLEOdd"\)$/u,
+  },
+} as const;
+const KEYS = [
+  "nine",
+  "ten",
+  "many",
+  "option",
+  "elaboration",
+  "first",
+  "order",
+] as const satisfies ReadonlyArray<keyof typeof CASES>;
+
+it.live(
+  "wide derived equality and bounded options verify, and refusals name the module and cause",
+  () =>
+    withFixture({
+      deps: ["misordered"],
+      run: (root, cache) =>
+        Effect.gen(function* () {
+          const verdict = yield* exhaustive({
+            axes: { key: KEYS },
+            prop: ({ key }) =>
+              Effect.gen(function* () {
+                const item = CASES[key];
+                const dir = project({
+                  root,
+                  name: key,
+                  files: { "Kit.Shape": item.shape, Main: item.main },
+                });
+                const result = yield* audit({ dir, cache });
+                if (!("code" in item)) {
+                  assert.isTrue(
+                    Result.isSuccess(result),
+                    `${key} ${JSON.stringify(result)}`
+                  );
+                  if (Result.isFailure(result)) return;
+                  assert.includeMembers(
+                    Arr.map(result.success.claims, (c) =>
+                      c.status === "proven" ? c.name : ""
+                    ),
+                    ["Main.differ", "Main.low"]
+                  );
+                  return;
+                }
+                assert.isTrue(Result.isFailure(result), key);
+                if (Result.isSuccess(result)) return;
+                assert.match(result.failure.message, item.message, key);
+                assert.strictEqual(result.failure.code, item.code, key);
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+          const shown = yield* Effect.result(
+            V.inspectStatements({
+              config: {
+                projectDir: path.join(root, "projects", "option"),
+                workspaceDir: path.join(root, "projects", "option"),
+                driverCache: cache,
+              },
+              request: { moduleName: "Main", sourcePath: "Main.lean" },
+            })
+          );
+          assert.isTrue(Result.isFailure(shown));
+          if (Result.isFailure(shown))
+            assert.match(shown.failure.message, CASES.option.message);
+
+          const pinned = (sha256?: C.Sha256Digest) =>
+            audit({
+              dir: project({
+                root,
+                name: "pinned",
+                files: {
+                  Main: "import Dep\ntheorem Main.ok : 1 = 1 := rfl\n",
+                },
+              }),
+              cache,
+              config: {
+                leanPaths: [path.join(root, "deps", "misordered")],
+                leanDeps: [{ root: "Dep", ...(sha256 ? { sha256 } : {}) }],
+              },
+            });
+          const unpinned = yield* pinned();
+          const digest = Result.isFailure(unpinned)
+            ? /loaded (sha256:[0-9a-f]{64})/u.exec(
+                unpinned.failure.message
+              )?.[1]
+            : undefined;
+          const forged = yield* pinned(C.Sha256Digest.make(digest ?? ""));
+          assert.isTrue(Result.isFailure(forged));
+          if (Result.isFailure(forged)) {
+            assert.match(
+              forged.failure.message,
+              /^olean-extension Dep: Lean\.Meta\.instanceExtension entry for "Dep\.fact" differs/u
+            );
+            assert.strictEqual(forged.failure.code, "olean-extension");
+          }
+
+          const single = yield* Effect.result(
+            V.auditOlean({
+              path: path.join(root, "deps", "misordered", "Dep.olean"),
+            })
+          );
+          assert.isTrue(Result.isFailure(single));
+          if (Result.isFailure(single)) {
+            assert.match(
+              single.failure.message,
+              /^olean-extension input: Lean\.Meta\.instanceExtension entry for "Dep\.fact" differs/u
+            );
+            assert.strictEqual(single.failure.code, "olean-extension");
+          }
+        }).pipe(Effect.provide(NodeServices.layer)),
+    }),
+  TIMEOUT
+);
