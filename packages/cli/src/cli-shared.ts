@@ -23,7 +23,7 @@ import * as Stream from "effect/Stream";
 import * as T from "effect/String";
 
 export type CliServices = ChildProcessSpawner | FileSystem | Path;
-export const CLI_VERSION = "1.0.4";
+export const CLI_VERSION = "1.1.0";
 export const STRICT = { onExcessProperty: "error" } as const;
 export const UNPINNED = "unpinned";
 
