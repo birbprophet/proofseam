@@ -20,6 +20,7 @@ import * as Sh from "./cli-shared.ts";
 import * as Env from "./env.ts";
 import { runFormalCommand } from "./formal-runner.ts";
 import * as Kv from "./known-violations.ts";
+import * as Lk from "./lock-command.ts";
 import * as M from "./mcp.ts";
 import { runProfile } from "./profile.ts";
 import * as Tui from "./tui.ts";
@@ -95,6 +96,7 @@ export {
   GateError,
   GateName,
   GateReport,
+  LOCK_USAGE,
   MCP_USAGE,
   ProofseamCliError,
   Tier,
@@ -115,6 +117,18 @@ export {
   renderEnv,
   shellQuote,
 } from "./env.ts";
+export { LockReport } from "./lock-command.ts";
+export {
+  computeContractLockDigest,
+  ContractLockManifest,
+  ContractLockVerdict,
+  decodeContractLockManifestJson,
+  evaluateContractLock,
+  lockPackageScript,
+  lockWorkflow,
+  makeContractLockManifest,
+  pinWorkflow,
+} from "@proofseam/core/contract";
 export {
   callMcpTool,
   handleMcpLine,
@@ -157,6 +171,7 @@ Commands:
   verify MODULE [--project DIR] [--base-receipt PATH] ...  kernel-check a Lean module
   gate anti-theater|transcript|quorum|boundary|immutability|contract-lock ...  validate a contract/boundary gate
   gate stateful-drift [INPUT] [--known-violations FILE]  check persisted states or bounded event traces
+  lock [WORKFLOW]... [--check|--update] ...  write, update, or check a contract-lock manifest
   cache key|put|get|verify ...               Merkle content-hash receipt cache
   env [--cwd DIR] [--json]                   inspect pinned Lean/Cargo/kernel toolchain binaries
   mcp                                        run MCP JSON-RPC 2.0 diagnostics server on stdio
@@ -185,6 +200,7 @@ const SUB_USAGES = new Map([
   ["analyze", Sh.ANALYZE_USAGE],
   ["verify", `${Sh.VERIFY_USAGE}\n${VERIFY_DEPS_USAGE}`],
   ["gate", Sh.GATE_USAGE],
+  ["lock", Sh.LOCK_USAGE],
   ["cache", CACHE_USAGE],
   ["env", Env.ENV_USAGE],
   ["mcp", Sh.MCP_USAGE],
@@ -335,6 +351,23 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           json: boolF("json"),
         },
         (c) => Cmd.executeGate(c).pipe(E.tap(tap(st)))
+      ),
+      Command.make(
+        "lock",
+        {
+          workflows: Argument.String("workflow").pipe(Argument.variadic()),
+          check: boolF("check"),
+          update: boolF("update"),
+          manifest: optS("manifest"),
+          baseManifest: optS("base-manifest"),
+          observed: optS("observed"),
+          cwd: optS("cwd"),
+          script: Flag.String("script").pipe(Flag.atLeast(0)),
+          replace: Flag.String("replace").pipe(Flag.atLeast(0)),
+          allowContinueOnError: boolF("allow-continue-on-error"),
+          json: boolF("json"),
+        },
+        (c) => Lk.executeLock(c).pipe(E.tap(tap(st)))
       ),
       Command.make(
         "cache",

@@ -483,6 +483,12 @@ jobs:
               fs.writeFileSync(manifestFile, C.canonicalJson(manifest), "utf8");
               fs.writeFileSync(obsFile, C.canonicalJson(obs), "utf8");
               fs.writeFileSync(path.join(repo, wfRel), wfYaml, "utf8");
+              const source = path.join(
+                repo,
+                "packages/core/src/contract/strict-json.ts"
+              );
+              fs.mkdirSync(path.dirname(source), { recursive: true });
+              fs.writeFileSync(source, "export {};\n", "utf8");
 
               if (
                 kind === "contractLockForeignBaseReceipt" ||
@@ -566,7 +572,14 @@ jobs:
                     }),
                     "utf8"
                   );
-                  argv = ["gate", "contract-lock", envFile, "--json"];
+                  argv = [
+                    "gate",
+                    "contract-lock",
+                    envFile,
+                    "--cwd",
+                    repo,
+                    "--json",
+                  ];
                   expectedExit = 0;
                   break;
                 }

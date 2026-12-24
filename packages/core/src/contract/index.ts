@@ -166,3 +166,16 @@ export {
   MutationBreak,
   SymbolCoverage,
 } from "./coverage-drop.ts";
+export {
+  lockedScriptName,
+  lockNotes,
+  lockPackageScript,
+  lockWorkflow,
+  pinWorkflow,
+  type WorkflowSource,
+} from "./lock-author.ts";
+export {
+  type LocalUse,
+  walkLocalActions,
+  WorkflowPins,
+} from "./workflow-pins.ts";

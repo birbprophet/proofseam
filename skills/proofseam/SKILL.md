@@ -68,7 +68,7 @@ A `realize verify` request uses the same three keys in `crateManifest`. Its sign
 
 | Command | `0` | `1` | `2` | `3` |
 | --- | --- | --- | --- | --- |
-| `check`, `analyze`, `witness`, `verify`, `realize audit`, `realize verify`, other `gate` commands | Passed or completed | Usage, IO, or configuration error | Findings, rejection, or refusal |  |
+| `check`, `analyze`, `witness`, `verify`, `realize audit`, `realize verify`, `lock`, other `gate` commands | Passed or completed | Usage, IO, or configuration error | Findings, rejection, or refusal |  |
 | `gate stateful-drift` | `PASS_SEALED` | `INFRA_ERROR`; says nothing about the implementation | `IMPL_VIOLATION`, or `VACUOUS_CHECK` when the optional `negativeControl` input fails to diverge | `BOUNDARY_CHANGE` |
 | `formal` | Passed | Findings or execution error | Usage error |  |
 | `trace-diff`, `trace-audit` | Equivalent, or every seam passed | Any other verdict or error |  |  |
@@ -80,6 +80,16 @@ A `realize verify` request uses the same three keys in `crateManifest`. Its sign
 Exit `0` is not a pass for `analyze --preview`, `witness` without `--gate`, or `realize audit` and `realize verify` without `--gate` or gate configuration. These complete successfully even with findings, drift, or a failed verdict.
 
 With `--known-violations`, `gate stateful-drift` exits `0` when every violation is pinned and `2` for a new, changed, or stale entry; `trace-diff` exits `2` for an unmatched, changed, or stale entry.
+
+## `lock` and `gate contract-lock`
+
+A contract lock stops a pull request from disabling CI gates. `proofseam lock` writes `.github/contract-lock.json` for every workflow, or for the ones named; `--script NAME` also locks a `package.json` script.
+
+- `lock --check` verifies the lock and observes script entries itself. In CI, add `--base-manifest PATH` with the lock from the merge base; without it, a pull request can rewrite its own lock.
+- `lock --update` adds workflows, scripts, and missing pins. It changes an existing workflow or script entry only with `--replace ID`, never another invariant with the same id, and needs `--observed` when the lock has invariants other than scripts. Treat a needed `--replace` as a boundary change: stop and ask.
+- Locks from `1.1.0` and earlier have no pins. The gate now refuses their `if:`, `continue-on-error`, local actions, manual-only triggers, and neutralized commands. Run `lock --update` to pin what is intended; `continue-on-error` also needs `--allow-continue-on-error`. If that workflow has conditions, the pull request that adds its first pins cannot pass `--base-manifest` with the old lock, so a repository owner has to admit it.
+- Without pins, the gate reads each locked `run:` command conservatively instead of running it. `runIncludes` must start an executed command and end at a word end, such as `vp exec toolchain guard`. Only a leading path, control keywords, assignments, and the plain wrappers listed in `trust.md` (such as `sudo` or `timeout 5`) may come before it, so text after `npx`, `echo`, or `set --` does not count. The exception is text that starts with `-`: it must be whole argument words of some external command, not a redirection target, and the gate does not check which command that is. It can refuse a working script, and it misses a redefined command, a called function or sourced file that exits, a changed `PATH`, and a runtime condition that never holds. Only a pin fixes the exact command.
+- `gate contract-lock` needs `--observed` for every invariant, including script entries, and requires each `sourcePath` to exist under `--cwd`.
 
 ## `check` configuration
 
