@@ -66,6 +66,12 @@ const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
   [
     VACUOUS,
     () =>
+      prop(`const s = { a: 3, b: 2 }; const w = { a: 0, set b(v) { s.a = 9; } };
+Object.assign(w, s); §assert(w.a === 3);`),
+  ],
+  [
+    VACUOUS,
+    () =>
       prop(`const s = {}; if (f(1)) s.a = 1; s.a = 5;
 const w = Object.assign({ a: 7 }, s); §assert(w.a === 5);`),
   ],
@@ -1351,6 +1357,12 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
 ];
 
 const LOST: ReadonlyArray<string> = [
+  "const s = {}; if (f(1) === 'a') s.c = 1; s.b = 2; s.a = 3; const w = { a: 0, set b(v) { delete s.a; } }; Object.assign(w, s); if (w.a !== s.a) m.r = other;",
+  "const w = []; w[f(1)] = { valueOf() { m.r = other; return 1; } };",
+  "const w = Object.assign([], f(1) ? { length: { valueOf() { m.r = other; return 1; } } } : {});",
+  "const o = { length: { valueOf() { m.r = other; return 1; } } }; o[f(1)] = 0; const w = Object.assign([], o);",
+  "const s = { b: 2, a: 3 }; const w = { a: 0, set b(v) { delete s.a; } }; Object.assign(w, s); if (w.a !== s.a) m.r = other;",
+  "const w = { a: 0 }; const s = { get b() { w.a = 9; return 1; } }; if (f(1) === 'a') s.a = 1; s.c = 2; s.a = 3; Object.assign(w, s); if (w.a !== 3) m.r = other;",
   "const w = {}; Object.defineProperty(w, f(1), { set(z) {} }); w.length = 1; if (w.length !== 1) m.r = other;",
   "const w = {}; w.__defineGetter__('a', () => { m.r = other; return 1; }); m.r = target; const x = w.a;",
   "const at = f(1); const w = [{ r: 1 }]; if (f(2)) { w[0] = m; } else { const y = w[at]; } w[at].r = other;",
@@ -2428,7 +2440,41 @@ const COPIED = [
   "w.a === s.a",
   "w[0] === s[0]",
 ] as const;
+const INHERITED = [
+  "toString",
+  "valueOf",
+  "constructor",
+  "hasOwnProperty",
+  "__defineGetter__",
+  "push",
+  "length",
+  "z",
+] as const;
+const OWNERS = [
+  "const s = {};",
+  "const s = { b: 1 };",
+  "const s = [];",
+  "const s = Object.assign([7], {});",
+] as const;
+const MAYBE = [
+  `${IF} s.# = undefined;`,
+  `${IF} { s.b = 2; } else { s.# = undefined; }`,
+  `(() => { ${IF} return; s.# = undefined; })();`,
+  "const c = f(1) === 'a' ? s : {}; c.# = undefined;",
+  `const e = {}; ${IF} e.# = undefined; Object.assign(s, e);`,
+];
+const LOOKUPS = ["s.#", "Object.assign({}, s).#", "({ ...s }).#"] as const;
 const ARRANGED = [
+  `const s = {}; ${IF} s.a = 1; s.length = { valueOf() { s.a = 9; return 1; } }; s.a = 3;`,
+  "const s = { a: 3, b: 2 };",
+  "const s = { b: 2, a: 3 };",
+  `const s = {}; ${IF} s.a = 1; s.b = 2; s.a = 3;`,
+  `const s = {}; ${IF} s.a = 1; s.b = 2; s.a = 3; ${IF} s.c = 1;`,
+  `const s = {}; ${IF} { s.a = 3; s.b = 2; } else { s.b = 2; s.a = 3; }`,
+  `const s0 = {}; ${IF} s0.a = 1; s0.b = 2; s0.a = 3; const s = { ...s0 };`,
+  `const s0 = {}; ${IF} s0.a = 1; s0.b = 2; s0.a = 3; const { z, ...s } = s0;`,
+  `const s = { a: 1, b: 2 }; ${IF} delete s.a; s.a = 3;`,
+  `const s = {}; ${IF} s.length = 0; s.a = 3; s.length = { valueOf() { s.a = 9; return 1; } };`,
   "const s = { a: 1, b: 2 }; s.a = 3;",
   "const s = { a: 1, b: 2, a: 3 };",
   "const s = { a: 1, b: 2 }; delete s.a; s.a = 3;",
@@ -2436,6 +2482,12 @@ const ARRANGED = [
   `const s = {}; ${IF} { s.a = 1; s.b = 2; } else { s.b = 2; s.a = 1; }`,
 ] as const;
 const OBSERVED = [
+  "const w = { a: 0, set b(v) { s.a = 9; } }; Object.assign(w, s); const m = { r: w.a };",
+  "const w = { a: 0, set b(v) { delete s.a; } }; Object.assign(w, s); const m = { r: w.a };",
+  "const w = { a: 0, set b(v) { w.a = 9; } }; Object.assign(w, s); const m = { r: w.a };",
+  "const w = { a: 0, set b(v) { this.a = 9; } }; Object.assign(w, { ...s }); const m = { r: w.a };",
+  "const w = Object.assign([], s); const m = { r: w.a };",
+  "const w = Object.assign([], s); const m = { r: s.a };",
   "const m = { r: 0 }; const w = { set a(v) { m.r = 1; }, set b(v) { m.r = 2; } }; Object.assign(w, s);",
   "const xs = [0]; const m = { get r() { return xs[0]; } }; const w = { set a(v) { xs[0] = 1; }, set b(v) { xs[0] = 2; } }; Object.assign(w, s);",
   "const m = { r: Object.keys(s)[0] === 'a' ? 1 : 2 };",
@@ -3696,11 +3748,45 @@ const m = { r: ${read} }; const k = ${value};`;
   );
 
   it.effect(
+    "never reads an inherited property as undefined where a branch may leave it unset",
+    () =>
+      Effect.gen(function* () {
+        const seen = { claimed: 0, falsified: 0 };
+        const verdict = yield* exhaustive({
+          axes: {
+            owner: OWNERS,
+            maybe: MAYBE,
+            name: INHERITED,
+            lookup: LOOKUPS,
+          },
+          prop: ({ owner, maybe, name, lookup }) =>
+            Effect.sync(() => {
+              const named = Str.replaceAll("#", name);
+              const program = `${owner} ${named(maybe)}
+const m = { r: ${named(lookup)} }; const k = undefined;`;
+              const { source, claimed } = claimsEnd(program);
+              const wrong = falsified(program, claimed ? 24 : 4);
+              assert.isFalse(claimed && wrong, source);
+              if (claimed) seen.claimed += 1;
+              if (wrong) seen.falsified += 1;
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.isAtLeast(Math.min(seen.claimed, seen.falsified), 20);
+      }),
+    30_000
+  );
+
+  it.effect(
     "assumes no order of named keys that an overwrite, a deletion, or a branch may change",
     () =>
       Effect.gen(function* () {
         const verdict = yield* exhaustive({
-          axes: { made: ARRANGED, seen: OBSERVED, value: ["0", "1", "2"] },
+          axes: {
+            made: ARRANGED,
+            seen: OBSERVED,
+            value: ["0", "1", "2", "3", "9", "undefined"],
+          },
           prop: ({ made, seen, value }) =>
             Effect.sync(() => {
               const program = `${made} ${seen} const k = ${value};`;

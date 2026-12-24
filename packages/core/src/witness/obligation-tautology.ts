@@ -38,6 +38,7 @@ interface Cell {
   traps: ReadonlySet<Val>;
   readonly memos: Map<string, Val>;
   readonly unsure: Set<string>;
+  jumbled: boolean;
 }
 interface Effects {
   readonly cells: ReadonlyMap<Val, boolean>;
@@ -259,6 +260,19 @@ const ownEntries = (fields: ReadonlyMap<string, Val>): ReadonlyArray<Entry> => {
     ...A.filter(entries, ([k]) => !isIndex(k)),
   ];
 };
+const inherits = (key: string, isArray: boolean): boolean =>
+  PROTOTYPE_KEYS.has(key) || (isArray && !isIndex(key));
+const inOrder = (
+  all: ReadonlyMap<string, Val>,
+  some: ReadonlyMap<string, Val>
+): boolean => {
+  const at = new Map(A.map([...all.keys()], (k, i) => [k, i] as const));
+  const places = A.flatMap([...some.keys()], (k) => {
+    const place = at.get(k);
+    return place === undefined || isIndex(k) ? [] : [place];
+  });
+  return A.every(places, (x, i) => i === 0 || (places[i - 1] ?? 0) < x);
+};
 const makeFrame = (predicate: boolean): Frame => ({
   exits: [],
   created: [],
@@ -386,6 +400,7 @@ const evaluateProgram = (
       traps: NO_TRAPS,
       memos: new Map(),
       unsure: new Set(),
+      jumbled: false,
     };
     st.heap.set(base, made);
     return made;
@@ -408,6 +423,7 @@ const evaluateProgram = (
       traps: NO_TRAPS,
       memos: new Map(),
       unsure: new Set(),
+      jumbled: false,
     });
     return v;
   };
@@ -468,7 +484,7 @@ const evaluateProgram = (
     }
     if (hit !== undefined) return hit;
     if (cell.complete && !isComputed(key) && !PROTOTYPE_KEYS.has(key))
-      return base.tag === "obj" && base.isArray && !isIndex(key)
+      return base.tag === "obj" && inherits(key, base.isArray)
         ? fresh()
         : undef;
     const erased = base.tag === "opaque" ? base.was : undefined;
@@ -558,6 +574,9 @@ const evaluateProgram = (
   const dropComputed = (cell: Cell) => {
     cell.memos.clear();
     dropFields(cell, isComputed);
+  };
+  const settle = (cell: Cell, key: string) => {
+    if (cell.unsure.delete(key)) cell.jumbled = true;
   };
   const forget = (cell: Cell, key: string | null) => {
     if (key === null || isComputed(key)) {
@@ -668,7 +687,7 @@ const evaluateProgram = (
       if (base.tag === "obj" && !base.isArray) {
         dropComputed(cell);
         cell.fields.set(key, v);
-        cell.unsure.delete(key);
+        settle(cell, key);
       } else {
         convert(st, v);
         resize(cell, v, base.tag === "obj");
@@ -678,12 +697,14 @@ const evaluateProgram = (
     }
     const grows = isIndex(key) && !(base.tag === "obj" && !base.isArray);
     const complete = cell.complete && !(grows && !cell.fields.has(key));
-    if (key === null || isComputed(key)) forget(cell, key);
-    else dropComputed(cell);
+    if (key === null || isComputed(key)) {
+      if (base.tag === "obj" && base.isArray && mayAct(v)) convert(st, v);
+      forget(cell, key);
+    } else dropComputed(cell);
     if (key === null) return;
     if (!complete && grows) dropFields(cell, (k) => k === "length");
     cell.fields.set(key, v);
-    cell.unsure.delete(key);
+    settle(cell, key);
     if (!Str.startsWith("@")(key)) cell.complete = complete;
     if (!isShaped(base, cell, key)) return;
     recall(cell);
@@ -779,14 +800,20 @@ const evaluateProgram = (
       memo.set(key, made);
       return made;
     };
-    const mergeCells = (x: Cell, y: Cell, local = true): Cell => {
+    const mergeCells = (
+      x: Cell,
+      y: Cell,
+      isArray: boolean,
+      local = true
+    ): Cell => {
       const fields = new Map<string, Val>();
       const unsure = new Set([...x.unsure, ...y.unsure]);
       let dropped = false;
       let hides = x.hides || y.hides;
       for (const k of new Set([...x.fields.keys(), ...y.fields.keys()])) {
-        const v = x.fields.get(k) ?? (x.complete ? undef : undefined);
-        const w = y.fields.get(k) ?? (y.complete ? undef : undefined);
+        const lacking = inherits(k, isArray) ? fresh() : undef;
+        const v = x.fields.get(k) ?? (x.complete ? lacking : undefined);
+        const w = y.fields.get(k) ?? (y.complete ? lacking : undefined);
         if (v === undefined || w === undefined) {
           dropped = true;
           hides ||= mayAct(v) || mayAct(w);
@@ -803,6 +830,7 @@ const evaluateProgram = (
         hides,
         traps: new Set([...x.traps, ...y.traps]),
         unsure,
+        jumbled: x.jumbled || y.jumbled || !inOrder(fields, y.fields),
         memos: new Map(
           A.filter([...x.memos], ([k, v]) => y.memos.get(k) === v)
         ),
@@ -821,7 +849,11 @@ const evaluateProgram = (
     }
     for (const [k, c] of a.heap) {
       const d = b.heap.get(k);
-      if (d !== undefined) out.heap.set(k, mergeCells(c, d, isLocal(k)));
+      if (d !== undefined)
+        out.heap.set(
+          k,
+          mergeCells(c, d, k.tag === "obj" && k.isArray, isLocal(k))
+        );
       else if (k.tag === "obj") out.heap.set(k, c);
     }
     for (const [k, c] of b.heap)
@@ -830,7 +862,7 @@ const evaluateProgram = (
     const [ca, cb] = [out.heap.get(va), out.heap.get(vb)];
     if (deep && va !== vb && va.tag === "obj" && vb.tag === "obj" && ca && cb) {
       const v = values.object(va.isArray && vb.isArray);
-      out.heap.set(v, mergeCells(ca, cb));
+      out.heap.set(v, mergeCells(ca, cb, va.isArray || vb.isArray));
       return [out, v];
     }
     return [out, phi(va, vb)];
@@ -981,8 +1013,9 @@ const evaluateProgram = (
       A.map(kept, ([k]) => [k, read(st, v, k)] as const),
       cell.complete && !A.some([...taken], (k) => Str.startsWith("@")(k))
     );
-    for (const [k] of kept)
-      if (cell.unsure.has(k)) cellOf(st, rest).unsure.add(k);
+    const made = cellOf(st, rest);
+    made.jumbled = cell.jumbled;
+    for (const [k] of kept) if (cell.unsure.has(k)) made.unsure.add(k);
     return rest;
   };
   const bindPattern = (
@@ -2071,7 +2104,7 @@ const evaluateProgram = (
     }
     const cell = st.heap.get(from);
     if (from.tag !== "obj" || cell === undefined) {
-      write(st, into, null, fresh());
+      write(st, into, null, fresh(undefined, mayAct(from)));
       hide(cellOf(st, into), from);
       return;
     }
@@ -2087,13 +2120,21 @@ const evaluateProgram = (
       !cell.fields.has("length");
     const target = cellOf(st, into);
     if (!cell.complete) {
-      write(st, into, null, fresh());
+      write(st, into, null, fresh(undefined, cell.hides));
       target.roams = true;
       target.hides ||= cell.hides;
     }
+    const effects = () => {
+      if (!cell.jumbled && cell.complete) return;
+      access(st, into, cellOf(st, into).traps);
+      access(st, from, cell.traps);
+      if (into.tag === "obj" && into.isArray && cell.fields.has("length"))
+        convert(st, read(st, from, "length"));
+    };
+    effects();
     for (const [k] of entries) {
       const v = read(st, from, k);
-      if (!cell.unsure.has(k)) {
+      if (!cellOf(st, from).unsure.has(k)) {
         write(st, into, k, v);
         continue;
       }
@@ -2101,6 +2142,8 @@ const evaluateProgram = (
       write(st, into, k, v);
       adopt(st, joinStates(st, skipped)[0]);
     }
+    effects();
+    if (cell.jumbled) cellOf(st, into).jumbled = true;
     if (resizes) write(st, into, null, fresh());
   };
   const applyNamed = (
