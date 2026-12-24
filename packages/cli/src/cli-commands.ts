@@ -246,7 +246,11 @@ export const executeVerify = (cfg: {
       path.join(project, `${T.replaceAll(".", "/")(mod)}.lean`);
     const pin = g(cfg.specHash);
     const vf = (m: string): CliResult => ({
-      output: `verify: ${m}`,
+      output: Sh.renderVerifyRefusal({
+        json: cfg.json,
+        moduleName: mod,
+        message: m,
+      }),
       exitCode: 2,
     });
     const refusesEmpty = (audit: V.LeanAuditReport) =>
@@ -326,6 +330,17 @@ export const executeVerify = (cfg: {
         receipt: audit.receipt,
         targets,
         assay: assay?.reports ?? [],
+        ...(ok
+          ? {}
+          : {
+              error: {
+                code: "refused",
+                message: Sh.assayRefusalMessage({
+                  moduleName: mod,
+                  reports: assay?.reports ?? [],
+                }),
+              },
+            }),
       };
       return {
         output: yield* enc(encVerifyAssay(report), () =>

@@ -31,7 +31,8 @@ import {
   selectModuleEmitterTargets,
   VacuityVerdict,
 } from "./assay-gate.ts";
-import { DEFAULT_LEAN_DIR, stageAssayLibraries } from "./assay-libs.ts";
+import { DEFAULT_LEAN_DIR } from "./assay-libs.ts";
+import { stageAssayLibraries } from "./assay-provision.ts";
 import {
   type Lean4VerifierConfig,
   type LeanAuditReport,
