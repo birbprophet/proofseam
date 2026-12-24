@@ -7989,8 +7989,73 @@
         },
         {
           "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "return element.external && /\\s$/u.test(Str.slice(0, from)(run));",
-          "replace": "return true;"
+          "find": "while (COMPOUND.test(rest) || /^!(?:\\s|$)/u.test(rest)) {",
+          "replace": "while (COMPOUND.test(rest)) {"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "endsWord({ run, required, from, data }) &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "return data[end] !== true && ",
+          "replace": "return "
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "while (run[end] === \"\\\\\" && run[end + 1] === \"\\n\") end += 2;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (/\\\\\\s?$/u.test(required)) return false;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "return data[end - 1] === false;",
+          "replace": "return false;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "element.external &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "/(?:^|[^\\\\])\\s$/u.test(words) &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "/(?:^|[^\\\\])\\s$/u.test(words) &&",
+          "replace": "/\\s$/u.test(words) &&"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!/(?:[<>][|&]?|<<-)$/u.test(Str.trimEnd(words))",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!/(?:[<>][|&]?|<<-)$/u.test(Str.trimEnd(words))",
+          "replace": "!/[<>]$/u.test(Str.trimEnd(words))"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (redirect === undefined) {",
+          "replace": "if (true) {"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (kept !== \"\" && !operand) words.push(kept);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "operand = /[<>][|&]?$/u.test(redirect);",
+          "replace": ""
         },
         {
           "file": "packages/core/src/contract/shell-scan.ts",

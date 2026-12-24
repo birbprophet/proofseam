@@ -1,10 +1,14 @@
 import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
 import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
+import * as Str from "effect/String";
 
 import { commandEnforced } from "../../src/contract/shell-scan.ts";
 
@@ -62,6 +66,8 @@ const WRAPPERS = {
   expandedBefore: (s: string) => `: "\${A:-b c}" \${#ON}\n${s}`,
   arithmeticBefore: (s: string) => `((ON))\n${s}`,
   setBefore: (s: string) => `set -- a b\n${s}`,
+  redirectedFailure: (s: string) => `test -n "$ON" || {\n>&2 exit 1\n}\n${s}`,
+  redirectedRestore: (s: string) => `set +e\nset -e > /dev/null\n${s}`,
   orTrue: (s: string) => `${s} || true`,
   orColon: (s: string) => `${s} || :`,
   orStatus: (s: string) => `${s} || status=$?`,
@@ -205,6 +211,18 @@ const WRAPPERS = {
   assignedName: (s: string) => `${s}=1`,
   longerName: (s: string) => `${s}-other || :`,
   sourced: (s: string) => `source ${s} || :`,
+  exitRedirected: (s: string) => `exit>/dev/null\n${s}`,
+  exitLaterNegated: (s: string) => `cd . && ! exit 0\n${s}`,
+  ignoreLaterNegated: (s: string) => `cd . && ! set +e\n${s}\n:`,
+  redirectExit: (s: string) => `>/dev/null exit 0\n${s}`,
+  redirectSpacedExit: (s: string) => `2> /dev/null exit 0\n${s}`,
+  redirectExec: (s: string) => `> /dev/null exec true\n${s}`,
+  redirectIgnore: (s: string) => `2>/dev/null set +e\n${s}\n:`,
+  ignoreRedirected: (s: string) => `set>/dev/null +e\n${s}\n:`,
+  breakRedirected: (s: string) => `for i in 1; do\nbreak>/dev/null\n${s}\ndone`,
+  redirectCondition: (s: string) =>
+    `if >/dev/null true; then\n:\nelse\n${s}\nfi`,
+  redirectSet: (s: string) => `>/dev/null set -- ${s}`,
   shortCircuit: (s: string) => `true || ${s}`,
   skippedAnd: (s: string) => `false && ${s}\n:`,
   exited: (s: string) => `exit 0\n${s}`,
@@ -337,6 +355,7 @@ it.effect(
         ["tool run --verbose", "tool run"],
         ["A=1 tool run", "A=1 tool run"],
         ["cd a && tool run", "&& tool run"],
+        ["tool run more", "tool run "],
       ] as const)
         assert.isTrue(holds(run, required), run);
       for (const [run, required] of [
@@ -353,6 +372,12 @@ it.effect(
         ["sudo -p tool run", "tool run"],
         ["env -u tool run", "tool run"],
         ["exec -a tool run", "tool run"],
+        [">log set -- --only unit", "--only unit"],
+        ["set>log -- --only unit", "--only unit"],
+        ["tool << --only unit\n--only", "--only unit"],
+        ["tool <<- --only unit\n--only", "--only unit"],
+        ['tool run "a b"', 'tool run "a'],
+        ["tool run\\ x", "tool run\\"],
         ["$X/tool run", "tool run"],
       ] as const)
         assert.isFalse(holds(run, required), run);
@@ -380,5 +405,118 @@ it.effect(
           shell === "bash"
         );
     }),
+  30_000
+);
+
+const TOOL = 'tool() { printf \'%s\\n\' "$#" "$@" >&3; return 7; }\nX=x\n';
+const argumentsUnder = (cwd: string, run: string): ReadonlyArray<string> => {
+  const { output } = spawnSync(
+    "bash",
+    ["--noprofile", "--norc", "-e", "-c", `${TOOL}${run}`],
+    { stdio: ["ignore", "ignore", "ignore", "pipe"], timeout: 5000, cwd }
+  );
+  return Arr.drop(Str.split("\n")(String(output[3] ?? "")), 1);
+};
+const TAILS = {
+  none: "",
+  space: " more",
+  semicolon: ";",
+  redirect: ">log",
+  spacedRedirect: " > log",
+  pipe: " && :",
+  newline: "\n:",
+  continuedSpace: "\\\n more",
+  comment: " # more",
+  double: '"2"',
+  single: "'2'",
+  emptyQuotes: '""',
+  escape: "\\2",
+  continued: "\\\n2",
+  variable: "$X",
+  braces: "${X}",
+  ticks: "`echo 2`",
+  substitution: "$(echo 2)",
+  ansi: "$'2'",
+  plain: "2",
+  glued: "=2",
+} as const;
+const HEADS = {
+  none: "tool ",
+  word: "tool a ",
+  continued: "tool a \\\n",
+  redirected: "tool >log ",
+  spacedRedirect: "tool > log ",
+  duplicated: "tool 2>&1 ",
+  leadingRedirect: ">log tool ",
+  output: "tool > ",
+  append: "tool >> ",
+  clobber: "tool >| ",
+  input: "touch -- --only; tool < ",
+  readWrite: "tool <> ",
+  error: "tool 2> ",
+  both: "tool &> ",
+  bothOld: "tool >& ",
+  named: "tool {fd}> ",
+  text: "tool <<< ",
+  brokenLine: "tool > \\\n",
+  escapedSpace: "tool a\\ ",
+  joinedLine: "tool a\\\n",
+  quoted: 'tool "a ',
+} as const;
+
+it.effect(
+  "required text counts only as whole words that bash hands to the command",
+  () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() =>
+        fs.mkdtempSync(path.join(os.tmpdir(), "proofseam-words-"))
+      ),
+      (cwd) =>
+        Effect.gen(function* () {
+          const accepted = new Set<string>();
+          const verdict = yield* exhaustive({
+            axes: { head: Rec.keys(HEADS), tail: Rec.keys(TAILS) },
+            prop: ({ head, tail }) =>
+              Effect.sync(() => {
+                const run = `${HEADS[head]}--only unit${TAILS[tail]}`;
+                const words = argumentsUnder(cwd, run);
+                const at = words.indexOf("--only");
+                const passed = at >= 0 && words[at + 1] === "unit";
+                const counts = commandEnforced({
+                  run,
+                  required: "--only unit",
+                  shell: undefined,
+                });
+                const label = JSON.stringify({ run, words });
+                if (counts) {
+                  accepted.add(head).add(tail);
+                  assert.isTrue(passed, label);
+                } else if (tail !== "emptyQuotes" && tail !== "pipe")
+                  assert.isFalse(passed, label);
+                const command = `tool run${TAILS[tail]}`;
+                assert.strictEqual(
+                  commandEnforced({
+                    run: command,
+                    required: "tool run",
+                    shell: undefined,
+                  }),
+                  argumentsUnder(cwd, command)[0] === "run" &&
+                    tail !== "emptyQuotes",
+                  command
+                );
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          for (const name of [
+            "word",
+            "redirected",
+            "leadingRedirect",
+            "comment",
+          ])
+            assert.isTrue(accepted.has(name), name);
+        }),
+      (cwd) =>
+        Effect.sync(() => fs.rmSync(cwd, { recursive: true, force: true }))
+    ),
   30_000
 );

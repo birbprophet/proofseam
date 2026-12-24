@@ -349,10 +349,28 @@ const scan = (text: string) => {
 
 const unquoted = (word: string): string =>
   Str.replaceAll(/["'\\_]/gu, "")(word);
+const wordsOf = (command: string): ReadonlyArray<string> => {
+  const words: Array<string> = [];
+  let operand = false;
+  for (const word of Str.split(/\s+/u)(command)) {
+    if (word === "") continue;
+    const [, kept = "", redirect] =
+      /^(.*?)((?:(?<![^<>&])(?:\d+|\{\w+\})|&)?[<>].*)$/u.exec(word) ?? [];
+    if (redirect === undefined) {
+      if (!operand) words.push(word);
+      operand = false;
+      continue;
+    }
+    if (kept !== "" && !operand) words.push(kept);
+    operand = /[<>][|&]?$/u.test(redirect);
+  }
+  return words;
+};
+
 const replacesShell = (command: string): boolean =>
   Arr.some(
     Arr.takeWhile(
-      Arr.filter(Str.split(/\s+/u)(command), (word) => word !== ""),
+      wordsOf(command),
       (word) =>
         ASSIGNMENT.test(word) ||
         WRAPPERS.has(unquoted(word)) ||
@@ -362,7 +380,7 @@ const replacesShell = (command: string): boolean =>
   );
 
 const commandWords = (text: string): ReadonlyArray<string> => {
-  let words = Arr.filter(Str.split(/\s+/u)(text), (word) => word !== "");
+  let words = wordsOf(text);
   for (let wrapped = false; ; words = Arr.drop(words, 1)) {
     const word = words[0] ?? "";
     if (WRAPPERS.has(unquoted(word))) wrapped = true;
@@ -406,7 +424,7 @@ const conditionOutcome = (input: {
 
 const insideCompound = (command: string): string => {
   let rest = command;
-  while (COMPOUND.test(rest)) {
+  while (COMPOUND.test(rest) || /^!(?:\s|$)/u.test(rest)) {
     const [word] = Str.split(/\s+/u)(rest);
     if (HEADED.has(word)) return "";
     rest = Str.trim(Str.slice(word.length)(rest));
@@ -436,6 +454,20 @@ const swallows = (input: {
     return operator === "&" || !input.pipefail;
   });
 
+const endsWord = (input: {
+  readonly run: string;
+  readonly required: string;
+  readonly from: number;
+  readonly data: ReadonlyArray<boolean>;
+}): boolean => {
+  const { run, required, from, data } = input;
+  if (/\\\s?$/u.test(required)) return false;
+  let end = from + required.length;
+  if (/\s$/u.test(required)) return data[end - 1] === false;
+  while (run[end] === "\\" && run[end + 1] === "\n") end += 2;
+  return data[end] !== true && /[\s;&|()<>]/u.test(run[end] ?? " ");
+};
+
 const startsCommand = (input: {
   readonly run: string;
   readonly required: string;
@@ -443,10 +475,15 @@ const startsCommand = (input: {
   readonly element: Element;
 }): boolean => {
   const { run, required, from, element } = input;
-  const next = run[from + required.length] ?? " ";
-  if (!/[\s;&|()<>"'`]/u.test(next) && !/\s$/u.test(required)) return false;
-  if (Str.startsWith("-")(required))
-    return element.external && /\s$/u.test(Str.slice(0, from)(run));
+  if (Str.startsWith("-")(required)) {
+    const before = Str.slice(element.start, from)(run);
+    const words = Str.replaceAll(/\\\n/gu, "")(before);
+    return (
+      element.external &&
+      /(?:^|[^\\])\s$/u.test(words) &&
+      !/(?:[<>][|&]?|<<-)$/u.test(Str.trimEnd(words))
+    );
+  }
   const skipped = /^[\s;&|(){}!]*/u.exec(required)?.[0].length ?? 0;
   return PREFIX.test(
     Str.slice(element.start, Math.max(element.start, from + skipped))(run)
@@ -717,6 +754,7 @@ export const commandEnforced = (input: {
     if (
       element !== undefined &&
       data[from] === false &&
+      endsWord({ run, required, from, data }) &&
       startsCommand({ run, required, from, element }) &&
       Arr.every(touched, (e) => e.enforced)
     )
