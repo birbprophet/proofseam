@@ -8,5 +8,8 @@ publish = false
 [dependencies]
 proofseam-kcheck-core = { path = "../proofseam-kcheck-core" }
 
+[features]
+attribution = ["proofseam-kcheck-core/attribution"]
+
 [lints]
 workspace = true

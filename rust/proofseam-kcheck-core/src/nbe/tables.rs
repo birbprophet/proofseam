@@ -2,6 +2,7 @@ use alloc::borrow::Cow;
 
 use super::identity::Identity;
 use super::source::Records;
+use super::state::word_bytes;
 use super::term::Terms;
 use crate::expr::{ConstArgsId, ExportId, ExportNode, ExprId, LitId, Literal};
 use crate::level::{Level, LevelArena, LevelId, NameId, NameTable};
@@ -21,7 +22,9 @@ impl Tables {
     pub fn new(limits: Limits, max_export: u32) -> Self {
         Self {
             owner: None,
-            names: NameTable::with_max_bytes(payload_limit(limits.max_nodes)),
+            names: NameTable::with_max_bytes(
+                payload_limit(limits.max_nodes).saturating_add(word_bytes()),
+            ),
             levels: LevelArena::with_limits(limits),
             terms: Terms::source(max_export, limits.max_nodes),
         }

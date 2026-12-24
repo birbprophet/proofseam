@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::fmt;
+use std::num::NonZeroU64;
 
 const MAX_JSON_DEPTH: usize = 64;
 const ONES: u64 = 0x0101_0101_0101_0101;
@@ -180,9 +181,9 @@ const fn digit_ends(digits: u64) -> u64 {
 
 #[inline]
 const fn eight_digits(ones: u64) -> u64 {
-    let pairs = ones.wrapping_mul(10).wrapping_add(ones >> 8) & 0x00ff_00ff_00ff_00ff;
-    let quads = pairs.wrapping_mul(100).wrapping_add(pairs >> 16) & 0x0000_ffff_0000_ffff;
-    quads.wrapping_mul(10_000).wrapping_add(quads >> 32) & 0xffff_ffff
+    let pairs = ones.wrapping_mul(10 << 8 | 1).wrapping_shr(8) & 0x00ff_00ff_00ff_00ff;
+    let quads = pairs.wrapping_mul(100 << 16 | 1).wrapping_shr(16) & 0x0000_ffff_0000_ffff;
+    quads.wrapping_mul(10_000 << 32 | 1).wrapping_shr(32)
 }
 
 pub struct Cursor<'a>(pub &'a [u8]);
@@ -209,7 +210,7 @@ impl<'a> Cursor<'a> {
         let digits = u64::from_le_bytes(*self.0.first_chunk()?) ^ (ONES * 0x30);
         let marks = digit_ends(digits);
         if marks == 0 {
-            return self.long_index();
+            return self.long_index(digits);
         }
         let count = leading_bytes(marks);
         if count == 0 || digits.trailing_zeros() >= 8 && count != 1 {
@@ -220,56 +221,271 @@ impl<'a> Cursor<'a> {
         usize::try_from(eight_digits(digits.wrapping_shl(unused))).ok()
     }
 
-    #[inline(never)]
-    fn long_index(&mut self) -> Option<usize> {
-        let (value, end) = Parser::short_uint(self.0, 0)?;
-        self.0 = self.0.get(end..)?;
+    #[inline]
+    fn long_index(&mut self, digits: u64) -> Option<usize> {
+        if digits.trailing_zeros() >= 8 {
+            return None;
+        }
+        let mut value = eight_digits(digits);
+        let mut rest = self.0.get(8..)?;
+        while let [b @ b'0'..=b'9', tail @ ..] = rest {
+            value = value.checked_mul(10)?.checked_add(u64::from(b & 0xf))?;
+            rest = tail;
+        }
+        self.0 = rest;
         usize::try_from(value).ok()
     }
 }
 
-#[derive(Default)]
+const END: usize = 7;
+const KEY: usize = 24;
+const MIDDLE: usize = 4;
+const MAX_DECIMAL: usize = 10;
+
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Decimal {
-    text: u64,
-    bits: u32,
+    key: [u8; KEY],
+    len: usize,
+    first: u64,
+    middle: u64,
+    kept: u64,
+    last: u64,
+    left: u8,
 }
 
 impl Decimal {
     pub fn new(value: usize) -> Self {
-        let text = value.to_string();
-        let mut word = [0; 8];
-        let Some(digits) = word.get_mut(..text.len()) else {
+        let text = format!("}},\"ie\":{value}}}\n");
+        let digits = text.len().wrapping_sub(END).wrapping_sub(2);
+        let mut key = [0; KEY];
+        let (Some(slot), true) = (key.get_mut(..text.len()), digits <= MAX_DECIMAL) else {
             return Self::default();
         };
-        digits.copy_from_slice(text.as_bytes());
-        Self {
-            text: u64::from_le_bytes(word),
-            bits: u32::try_from(text.len()).unwrap_or(0).wrapping_shl(3),
-        }
+        slot.copy_from_slice(text.as_bytes());
+        let mut made = Self {
+            key,
+            len: text.len(),
+            ..Self::default()
+        };
+        made.settle();
+        made
     }
 
-    pub fn advance(&mut self, value: usize) {
-        let last = self.bits.wrapping_sub(8);
-        if self.bits != 0 && self.text.wrapping_shr(last) != u64::from(b'9') {
-            self.text = self.text.wrapping_add(1_u64.wrapping_shl(last));
+    fn word(&self, at: usize) -> u64 {
+        self.key
+            .get(at..)
+            .and_then(<[u8]>::first_chunk)
+            .map_or(0, |chunk| u64::from_le_bytes(*chunk))
+    }
+
+    fn settle(&mut self) {
+        let last = self.len.wrapping_sub(3);
+        let kept = u32::try_from(last.wrapping_sub(MIDDLE)).unwrap_or(8);
+        self.kept = 1_u64
+            .checked_shl(kept.wrapping_shl(3))
+            .unwrap_or(0)
+            .wrapping_sub(1);
+        self.first = self.word(0);
+        self.middle = self.word(MIDDLE) & self.kept;
+        self.last = self.word(self.len.wrapping_sub(8));
+        let digit = self.key.get(last).copied().unwrap_or(b'9');
+        self.left = if last == END {
+            0
         } else {
-            *self = Self::new(value);
-        }
+            b'9'.wrapping_sub(digit)
+        };
     }
 
     #[inline]
-    pub fn skip(&self, at: &mut Cursor<'_>, value: usize) -> Option<()> {
-        if self.bits == 0 {
-            return (at.long_index()? == value).then_some(());
+    pub fn advance(&mut self, value: usize) {
+        if self.left == 0 {
+            self.carry(value);
+        } else {
+            self.left = self.left.wrapping_sub(1);
+            self.last = self.last.wrapping_add(1 << 40);
         }
-        let found = u64::from_le_bytes(*at.0.first_chunk()?) ^ self.text;
-        if found.wrapping_shl(self.bits.wrapping_neg()) != 0 {
+    }
+
+    #[inline(never)]
+    fn carry(&mut self, value: usize) {
+        let digits = self.key.get_mut(END..self.len.wrapping_sub(2));
+        if let Some([digits @ .., last]) = digits
+            && !digits.is_empty()
+        {
+            *last = b'0';
+            for digit in digits.iter_mut().rev() {
+                if *digit != b'9' {
+                    *digit = digit.wrapping_add(1);
+                    self.settle();
+                    return;
+                }
+                *digit = b'0';
+            }
+        }
+        *self = Self::new(value);
+    }
+
+    #[inline]
+    fn ends<const N: usize>(&self, window: &[u8; N], at: usize) -> Option<usize> {
+        let first = word_in(window, at)?;
+        let middle = word_in(window, at.wrapping_add(MIDDLE))?;
+        let end = at.wrapping_add(self.len);
+        if first != self.first || (middle ^ self.middle) & self.kept != 0 {
             return None;
         }
-        at.0 =
-            at.0.get(usize::try_from(self.bits.wrapping_shr(3)).ok()?..)?;
+        (word_in(window, end.wrapping_sub(8))? == self.last).then_some(end)
+    }
+}
+
+const WINDOW: usize = 72;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Application {
+    pub arg: u32,
+    pub function: u32,
+    pub len: usize,
+}
+
+const fn packed(text: [u8; 8]) -> u64 {
+    u64::from_le_bytes(text)
+}
+
+#[inline]
+fn word_in<const N: usize>(window: &[u8; N], at: usize) -> Option<u64> {
+    let chunk = window.get(at..)?.first_chunk()?;
+    Some(u64::from_le_bytes(*chunk))
+}
+
+#[inline]
+fn number_in<const N: usize>(window: &[u8; N], at: usize) -> Option<(u32, usize)> {
+    let digits = word_in(window, at)? ^ (ONES * 0x30);
+    let [first, ..] = digits.to_le_bytes();
+    if first.wrapping_sub(1) > 8 {
+        return other_number(window, at);
+    }
+    let Some(marks) = NonZeroU64::new(digit_ends(digits)) else {
+        let value = low_half(eight_digits(digits));
+        let next = window.get(at.wrapping_add(8))? ^ 0x30;
+        return Some(if next > 9 {
+            (value, 8)
+        } else {
+            (value.wrapping_mul(10).wrapping_add(u32::from(next)), 9)
+        });
+    };
+    let end = marks.trailing_zeros();
+    let value = eight_digits(digits.wrapping_shl(71_u32.wrapping_sub(end)));
+    let width = usize::try_from(end.wrapping_shr(3)).ok()?;
+    Some((low_half(value), width))
+}
+
+#[inline]
+const fn low_half(value: u64) -> u32 {
+    let [a, b, c, d, ..] = value.to_le_bytes();
+    u32::from_le_bytes([a, b, c, d])
+}
+
+#[inline(never)]
+fn other_number(window: &[u8], at: usize) -> Option<(u32, usize)> {
+    let mut rest = Cursor(window.get(at..)?);
+    let value = rest.index_after(b"")?;
+    let len = window.len().checked_sub(at)?.checked_sub(rest.0.len())?;
+    (len <= 9).then_some((u32::try_from(value).ok()?, len))
+}
+
+#[inline]
+pub fn application(bytes: &[u8], expected: &Decimal) -> Option<Application> {
+    const FUNCTION: u64 = packed(*b"\0\0,\"fn\":");
+    let window = bytes.first_chunk::<WINDOW>()?;
+    if word_in(window, 0)? != packed(*b"{\"app\":{")
+        || word_in(window, 6)? != packed(*b":{\"arg\":")
+    {
+        return None;
+    }
+    let (arg, width) = number_in(window, 14)?;
+    let at = width.wrapping_add(14);
+    if word_in(window, at)?.wrapping_shl(16) != FUNCTION {
+        return None;
+    }
+    let at = at.wrapping_add(6);
+    let (function, width) = number_in(window, at)?;
+    let len = expected.ends(window, at.wrapping_add(width))?;
+    Some(Application { arg, function, len })
+}
+
+const BINDER_WINDOW: usize = 160;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Binder {
+    pub is_forall: bool,
+    pub body: u32,
+    pub name: u32,
+    pub ty: u32,
+    pub len: usize,
+}
+
+struct Scan<'a> {
+    window: &'a [u8; BINDER_WINDOW],
+    at: usize,
+}
+
+impl Scan<'_> {
+    #[inline]
+    fn text<const N: usize>(&mut self, expected: &[u8; N]) -> Option<()> {
+        let found = self.window.get(self.at..)?.first_chunk::<N>()?;
+        if found != expected {
+            return None;
+        }
+        self.at = self.at.wrapping_add(N);
         Some(())
     }
+
+    #[inline]
+    fn number(&mut self) -> Option<u32> {
+        let (value, width) = number_in(self.window, self.at)?;
+        self.at = self.at.wrapping_add(width);
+        Some(value)
+    }
+}
+
+#[inline]
+pub fn binder(bytes: &[u8], expected: &Decimal, value: usize) -> Option<Binder> {
+    let window = bytes.first_chunk::<BINDER_WINDOW>()?;
+    if expected.len == 0 {
+        return None;
+    }
+    let mut scan = Scan { window, at: 0 };
+    let is_forall = window.get(2) == Some(&b'f');
+    if is_forall {
+        scan.text(b"{\"forallE\":{\"binderInfo\":\"")?;
+    } else {
+        scan.text(b"{\"ie\":")?;
+        if usize::try_from(scan.number()?).ok()? != value {
+            return None;
+        }
+        scan.text(b",\"lam\":{\"binderInfo\":\"")?;
+    }
+    scan.text(b"default")
+        .or_else(|| scan.text(b"implicit"))
+        .or_else(|| scan.text(b"instImplicit"))
+        .or_else(|| scan.text(b"strictImplicit"))?;
+    scan.text(b"\",\"body\":")?;
+    let body = scan.number()?;
+    scan.text(b",\"name\":")?;
+    let name = scan.number()?;
+    scan.text(b",\"type\":")?;
+    let ty = scan.number()?;
+    if is_forall {
+        scan.at = expected.ends(window, scan.at)?;
+    } else {
+        scan.text(b"}}\n")?;
+    }
+    Some(Binder {
+        is_forall,
+        body,
+        name,
+        ty,
+        len: scan.at,
+    })
 }
 
 struct Parser<'a, 'b> {

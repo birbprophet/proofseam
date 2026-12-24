@@ -8,7 +8,7 @@ use std::io::{self, BufReader, Write};
 use std::process::ExitCode;
 use std::str::FromStr;
 
-use proofseam_kcheck_core::limits::Limits;
+use proofseam_kcheck_core::limits::{DEFAULT_MAX_EXPORT_NODES, Limits};
 use proofseam_kcheck_core::policy::{AxiomPolicy, STANDARD_AXIOMS};
 
 use crate::ndjson::{CheckError, CheckErrorKind, StreamSummary, check_ndjson_stream};
@@ -19,6 +19,7 @@ struct CliArgs {
     strict_axioms: bool,
     allowed_axioms: Vec<String>,
     limits: Limits,
+    max_export: u32,
     show_help: bool,
 }
 
@@ -37,11 +38,19 @@ fn parse_limit<T: FromStr + PartialOrd + From<u8>>(flag: &str, raw: &str) -> Res
         .ok_or_else(|| format!("{flag} requires a positive integer in range"))
 }
 
-fn set_limit(limits: &mut Limits, flag: &str, raw: &str) -> Result<(), String> {
+fn set_limit(
+    limits: &mut Limits,
+    max_export: &mut u32,
+    flag: &str,
+    raw: &str,
+) -> Result<(), String> {
     match flag {
         "--max-steps" => limits.max_steps = parse_limit(flag, raw)?,
         "--max-depth" => limits.max_depth = parse_limit(flag, raw)?,
-        _ => limits.max_nodes = parse_limit(flag, raw)?,
+        _ => {
+            limits.max_nodes = parse_limit(flag, raw)?;
+            *max_export = limits.max_nodes;
+        }
     }
     Ok(())
 }
@@ -55,6 +64,7 @@ where
     let mut strict_axioms = false;
     let mut allowed_axioms = Vec::new();
     let mut limits = LIMITS;
+    let mut max_export = DEFAULT_MAX_EXPORT_NODES;
     let mut show_help = false;
     let mut iter = args.into_iter();
     let _ = iter.next();
@@ -91,12 +101,12 @@ where
                 let value = iter
                     .next()
                     .ok_or_else(|| format!("{arg} requires a value"))?;
-                set_limit(&mut limits, &arg, &value)?;
+                set_limit(&mut limits, &mut max_export, &arg, &value)?;
             }
             _ if let Some((flag @ ("--max-steps" | "--max-depth" | "--max-nodes"), raw)) =
                 arg.split_once('=') =>
             {
-                set_limit(&mut limits, flag, raw)?;
+                set_limit(&mut limits, &mut max_export, flag, raw)?;
             }
             "-" => {
                 if input.is_some() {
@@ -122,6 +132,7 @@ where
             strict_axioms,
             allowed_axioms,
             limits,
+            max_export,
             show_help: true,
         });
     }
@@ -134,6 +145,7 @@ where
         strict_axioms,
         allowed_axioms,
         limits,
+        max_export,
         show_help: false,
     })
 }
@@ -193,6 +205,10 @@ fn main() -> ExitCode {
         .stack_size(stack)
         .spawn(move || check_input(&args))
         .map(std::thread::JoinHandle::join);
+    #[cfg(feature = "attribution")]
+    for (name, count) in proofseam_kcheck_core::nbe::tally::totals() {
+        write_line_stderr(&format!("{count:>14} {name}"));
+    }
     match outcome {
         Ok(Ok(result)) => report(result),
         Ok(Err(_)) => {
@@ -212,7 +228,13 @@ fn check_input(args: &CliArgs) -> Result<StreamSummary, CheckError> {
     let policy = build_policy(args.strict_axioms, &args.allowed_axioms);
     if args.input == "-" {
         let reader = BufReader::with_capacity(READ_BUFFER, io::stdin().lock());
-        return check_ndjson_stream(reader, policy, args.limits, args.parse_only);
+        return check_ndjson_stream(
+            reader,
+            policy,
+            args.limits,
+            args.max_export,
+            args.parse_only,
+        );
     }
     let file = File::open(&args.input).map_err(|err| CheckError {
         kind: CheckErrorKind::Io,
@@ -220,7 +242,13 @@ fn check_input(args: &CliArgs) -> Result<StreamSummary, CheckError> {
         message: format!("failed to open {}: {err}", args.input),
     })?;
     let reader = BufReader::with_capacity(READ_BUFFER, file);
-    check_ndjson_stream(reader, policy, args.limits, args.parse_only)
+    check_ndjson_stream(
+        reader,
+        policy,
+        args.limits,
+        args.max_export,
+        args.parse_only,
+    )
 }
 
 fn report(result: Result<StreamSummary, CheckError>) -> ExitCode {

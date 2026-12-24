@@ -1,3 +1,5 @@
+mod mirror;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::io::{ErrorKind, Write};
@@ -9,7 +11,7 @@ use proofseam_kcheck_core::check::{KernelError, TypeChecker};
 use proofseam_kcheck_core::env::{
     Declaration, DeclarationHeader, Environment, ReducibilityHint, Safety,
 };
-use proofseam_kcheck_core::expr::{BinderInfo, Expr, ExprArena, ExprId, FVarId};
+use proofseam_kcheck_core::expr::{BinderInfo, Expr, ExprArena, ExprId, FVarId, Proof};
 use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::policy::AxiomPolicy;
@@ -372,6 +374,7 @@ impl<'a> Tokens<'a> {
 }
 
 struct Session {
+    declared: Vec<(u32, BTreeSet<u32>, Declaration)>,
     names: NameTable,
     levels: LevelArena,
     exprs: ExprArena,
@@ -407,6 +410,7 @@ impl Session {
             }
         }
         let mut session = Self {
+            declared: Vec::new(),
             names: NameTable::new(),
             levels: LevelArena::new(),
             exprs: ExprArena::new(),
@@ -452,7 +456,14 @@ impl Session {
                     all: vec![name],
                 }
             };
-            session.env.insert(decl)?;
+            session.env.insert(decl.clone())?;
+            let mut uses = BTreeMap::new();
+            binding.value.collect_arities(&mut uses);
+            let uses = uses
+                .into_keys()
+                .filter(|id| session.bound.contains(id))
+                .collect();
+            session.declared.push((binding.id, uses, decl));
         }
         Ok(session)
     }
@@ -562,6 +573,94 @@ impl Session {
         Ok(tc)
     }
 
+    fn mirrored_equal(&mut self, lhs: ExprId, rhs: ExprId) -> Result<Option<bool>> {
+        let ty = {
+            let mut tc = self.checker()?;
+            match (tc.infer_type(lhs), tc.infer_type(rhs)) {
+                (Ok(ty), Ok(other)) if tc.is_def_eq(ty, other) == Ok(true) => ty,
+                _ => return Ok(None),
+            }
+        };
+        let mut locals = BTreeMap::new();
+        let mut accepted = Vec::new();
+        for (idx, &ty) in self.fvar_types.iter().enumerate() {
+            let id = u32::try_from(idx)?;
+            let name = format!("local_{id}");
+            let known = self
+                .names
+                .intern(&name)
+                .ok_or(KernelError::ArenaExhausted)?;
+            locals.insert(FVarId(id), known);
+            accepted.push(axiom(&name, ty));
+        }
+        let mut waiting = self.declared.clone();
+        let mut ready = BTreeSet::new();
+        while !waiting.is_empty() {
+            let Some(at) = waiting
+                .iter()
+                .position(|(_, uses, _)| uses.is_subset(&ready))
+            else {
+                return Ok(None);
+            };
+            let (id, _, decl) = waiting.remove(at);
+            ready.insert(id);
+            accepted.push(decl);
+        }
+        let prop = self
+            .exprs
+            .sort(self.levels.zero())
+            .ok_or(KernelError::ArenaExhausted)?;
+        let predicate = self
+            .exprs
+            .forall(NameId(0), ty, prop, BinderInfo::Default)
+            .ok_or(KernelError::ArenaExhausted)?;
+        let mut claim = |at| -> Result<ExprId> {
+            let var = self.exprs.bvar(0).ok_or(KernelError::ArenaExhausted)?;
+            let body = self.exprs.app(var, at).ok_or(KernelError::ArenaExhausted)?;
+            Ok(self
+                .exprs
+                .forall(NameId(0), predicate, body, BinderInfo::Default)
+                .ok_or(KernelError::ArenaExhausted)?)
+        };
+        let (given, wanted) = (claim(rhs)?, claim(lhs)?);
+        accepted.push(axiom("witness", given));
+        let witness = self
+            .names
+            .intern("witness")
+            .ok_or(KernelError::ArenaExhausted)?;
+        let value = self
+            .exprs
+            .const_expr(witness, &[])
+            .ok_or(KernelError::ArenaExhausted)?;
+        let candidate = Declaration::Theorem {
+            header: DeclarationHeader {
+                name: "probe".into(),
+                level_params: Vec::new(),
+                ty: wanted,
+            },
+            value: Proof::Term(value),
+            all: vec!["probe".into()],
+        };
+        let source = mirror::Source {
+            names: &self.names,
+            levels: &self.levels,
+            exprs: &self.exprs,
+            locals: &locals,
+        };
+        let policy = AxiomPolicy::custom(accepted.iter().map(|decl| String::from(decl.name())));
+        let verdict = match mirror::admit(&source, &accepted, &candidate, &policy, Limits::DEFAULT)
+        {
+            Ok(verdict) => verdict,
+            Err(KernelError::TypeMismatch { .. }) => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
+        assert!(
+            matches!(verdict, Ok(()) | Err(KernelError::TypeMismatch { .. })),
+            "unexpected mirrored verdict {verdict:?}"
+        );
+        Ok(Some(verdict.is_ok()))
+    }
+
     fn strip_spine_mdata(&mut self, expr: ExprId) -> Result<ExprId> {
         match self.exprs.get(expr).ok_or(KernelError::InvalidExpr)? {
             Expr::MData { expr: inner } => self.strip_spine_mdata(inner),
@@ -574,6 +673,17 @@ impl Session {
             }
             _ => Ok(expr),
         }
+    }
+}
+
+fn axiom(name: &str, ty: ExprId) -> Declaration {
+    Declaration::Axiom {
+        header: DeclarationHeader {
+            name: name.into(),
+            level_params: Vec::new(),
+            ty,
+        },
+        is_unsafe: false,
     }
 }
 
@@ -688,10 +798,11 @@ fn check_hint_pair(lhs: RawHint, rhs: RawHint, expected: bool) -> Result<()> {
     Ok(())
 }
 
-fn replay_whnf_row(verdict: &str, tag: &str, tokens: &mut Tokens<'_>) -> Result<()> {
+fn replay_whnf_row(verdict: &str, tag: &str, tokens: &mut Tokens<'_>) -> Result<Option<bool>> {
     let table = tokens.table()?;
     let fuel = tokens.number()?;
     let expr = tokens.expr()?;
+    let mut mirrored = None;
     match verdict {
         "ok" => {
             let expected = tokens.expr()?;
@@ -712,6 +823,8 @@ fn replay_whnf_row(verdict: &str, tag: &str, tokens: &mut Tokens<'_>) -> Result<
             if !expr.has_loose_bvar_ge(0) && !expected.has_loose_bvar_ge(0) {
                 assert!(session.checker()?.is_def_eq(e_id, exp_id)?);
                 assert!(session.checker()?.is_def_eq(exp_id, e_id)?);
+                mirrored = session.mirrored_equal(e_id, exp_id)?;
+                assert_ne!(mirrored, Some(false), "{tag}");
             }
         }
         "exhausted" => {
@@ -731,10 +844,10 @@ fn replay_whnf_row(verdict: &str, tag: &str, tokens: &mut Tokens<'_>) -> Result<
         }
         other => return Err(format!("unknown whnf verdict {other}").into()),
     }
-    Ok(())
+    Ok(mirrored)
 }
 
-fn replay_defeq_row(verdict: &str, tag: &str, tokens: &mut Tokens<'_>) -> Result<()> {
+fn replay_defeq_row(verdict: &str, tag: &str, tokens: &mut Tokens<'_>) -> Result<Option<bool>> {
     let expected = verdict.parse::<bool>()?;
     let table = tokens.table()?;
     let fuel = tokens.number()?;
@@ -748,6 +861,10 @@ fn replay_defeq_row(verdict: &str, tag: &str, tokens: &mut Tokens<'_>) -> Result
     let backward = session.checker()?.is_def_eq(r_id, l_id)?;
     assert_eq!(forward, expected, "defeq mismatch for {tag}");
     assert_eq!(backward, expected, "defeq asymmetry for {tag}");
+    let mirrored = session.mirrored_equal(l_id, r_id)?;
+    if let Some(mirrored) = mirrored {
+        assert_eq!(mirrored, expected, "mirrored defeq mismatch for {tag}");
+    }
     assert!(session.checker()?.is_def_eq(l_id, l_id)?);
     assert!(session.checker()?.is_def_eq(r_id, r_id)?);
     if lhs.strip_mdata() == rhs.strip_mdata() {
@@ -761,7 +878,7 @@ fn replay_defeq_row(verdict: &str, tag: &str, tokens: &mut Tokens<'_>) -> Result
         assert_eq!(zero_session.checker()?.is_def_eq(zl, zr), Ok(true));
         assert_eq!(zero_session.checker()?.is_def_eq(zr, zl), Ok(true));
     }
-    Ok(())
+    Ok(mirrored)
 }
 
 fn replay_exhaust_row(verdict: &str, tag: &str, tokens: &mut Tokens<'_>) -> Result<()> {
@@ -867,6 +984,7 @@ fn check_vectors(rows: &str) -> Result<()> {
     assert!(!rows.is_empty(), "empty vector fixture");
     let mut seen = BTreeSet::new();
     let mut counts: BTreeMap<(&str, &str), u32> = BTreeMap::new();
+    let mut mirrored = BTreeMap::new();
     for line in rows.lines() {
         let (domain, verdict, tag, payload) = parse_row(line)?;
         validate_tag(domain, verdict, tag)?;
@@ -876,8 +994,15 @@ fn check_vectors(rows: &str) -> Result<()> {
         );
         let mut tokens = Tokens(payload.split_ascii_whitespace());
         match domain {
-            "whnf" => replay_whnf_row(verdict, tag, &mut tokens)?,
-            "defeq" => replay_defeq_row(verdict, tag, &mut tokens)?,
+            "whnf" | "defeq" => {
+                let found = if domain == "whnf" {
+                    replay_whnf_row(verdict, tag, &mut tokens)?
+                } else {
+                    replay_defeq_row(verdict, tag, &mut tokens)?
+                };
+                let entry = mirrored.entry((domain, found)).or_insert(0_u32);
+                *entry = entry.saturating_add(1);
+            }
             "hint" => {
                 let expected = verdict.parse::<bool>()?;
                 let lhs = tokens.hint()?;
@@ -901,6 +1026,16 @@ fn check_vectors(rows: &str) -> Result<()> {
             (("hint", "true"), 18),
             (("whnf", "exhausted"), 6),
             (("whnf", "ok"), 173),
+        ])
+    );
+    assert_eq!(
+        mirrored,
+        BTreeMap::from([
+            (("defeq", None), 1),
+            (("defeq", Some(false)), 35),
+            (("defeq", Some(true)), 44),
+            (("whnf", None), 10),
+            (("whnf", Some(true)), 169),
         ])
     );
     Ok(())
@@ -1064,6 +1199,7 @@ fn check_differential_whnf(
     if !expr.has_loose_bvar_ge(0) && !expected.has_loose_bvar_ge(0) {
         assert!(session.checker()?.is_def_eq(e_id, exp_id)?);
         assert!(session.checker()?.is_def_eq(exp_id, e_id)?);
+        assert_ne!(session.mirrored_equal(e_id, exp_id)?, Some(false));
         cov.defeq_true = cov.defeq_true.saturating_add(1);
         cov.defeq_symm = cov.defeq_symm.saturating_add(1);
     }

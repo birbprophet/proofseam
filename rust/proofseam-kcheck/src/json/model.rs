@@ -1,7 +1,10 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-use super::{Cursor, Decimal, JsonBuffers, JsonError, JsonObject, JsonValue, parse_json};
+use super::{
+    Application, Binder, Decimal, JsonBuffers, JsonError, JsonObject, JsonValue, application,
+    binder, parse_json,
+};
 
 type Parsed<T> = Result<T, &'static str>;
 const ATOMS: &str = r#"0|7|01|-0|1.5|2e+7|3E-1|1234567|12345678|123456789|9999999999999999999
@@ -320,7 +323,7 @@ fn reader_agrees_with_the_reference_model() {
 #[test]
 fn expected_ids_match_their_exact_text() {
     let mut generator = Generator(73);
-    for power in 0..11_u32 {
+    for power in 0..17_u32 {
         let start = 10_usize.saturating_pow(power).saturating_sub(40);
         let mut expected = Decimal::new(start);
         for value in start..start.saturating_add(80) {
@@ -333,12 +336,137 @@ fn expected_ids_match_their_exact_text() {
                 format!("-{value}"),
             ];
             for text in texts {
-                let line = format!("{text}}}\n       ");
-                let mut at = Cursor(line.as_bytes());
-                let read = expected.skip(&mut at, value).and_then(|()| at.skip(b"}\n"));
-                assert_eq!(read.is_some(), text == value.to_string(), "{text}");
+                let line = format!(
+                    "{{\"app\":{{\"arg\":1,\"fn\":2}},\"ie\":{text}}}\n{:72}",
+                    ""
+                );
+                let found = application(line.as_bytes(), &expected);
+                let read = value < 10_000_000_000 && text == value.to_string();
+                assert_eq!(found.is_some(), read, "{text}");
             }
             expected.advance(value.saturating_add(1));
         }
     }
+}
+
+fn plain_application(line: &str, value: usize) -> Option<Application> {
+    let (record, _) = line.split_once('\n')?;
+    let parsed = parse_json(record, &mut JsonBuffers::default()).ok()?;
+    let outer = parsed.as_object()?;
+    let inner = outer.get("app")?.as_object()?;
+    let id = |object: &JsonObject<'_>, key: &str| object.get(key).and_then(JsonValue::as_u64);
+    let (arg, function) = (id(inner, "arg")?, id(inner, "fn")?);
+    let canonical = format!(r#"{{"app":{{"arg":{arg},"fn":{function}}},"ie":{value}}}"#);
+    (record == canonical).then_some(Application {
+        arg: u32::try_from(arg).ok()?,
+        function: u32::try_from(function).ok()?,
+        len: record.len().saturating_add(1),
+    })
+}
+
+#[test]
+fn fused_applications_agree_with_the_json_reader() {
+    let mut generator = Generator(79);
+    let (mut read, mut refused) = (0_usize, 0_usize);
+    for _ in 0..200_000_u32 {
+        let mut id = |most: usize| {
+            let digits = generator.below(most).saturating_add(1);
+            (1..digits).fold(generator.below(10), |id, _| {
+                id.saturating_mul(10).saturating_add(generator.below(10))
+            })
+        };
+        let (arg, function, value) = (id(11), id(11), id(9));
+        let line = format!(r#"{{"app":{{"arg":{arg},"fn":{function}}},"ie":{value}}}"#);
+        let line = match generator.below(4) {
+            0 => generator.mutate(line),
+            1 => line.replace(":0", ":00"),
+            _ => line,
+        };
+        let framed = format!("{line}\n{:72}", "");
+        let expected = Decimal::new(value);
+        let found = application(framed.as_bytes(), &expected);
+        let plain = plain_application(&framed, value);
+        let wide = plain.is_some_and(|plain| plain.arg.max(plain.function) >= 1_000_000_000);
+        assert!(
+            found == plain || wide && found.is_none(),
+            "{line}: {found:?}"
+        );
+        assert_eq!(application(line.as_bytes(), &expected), None, "{line}");
+        *if found.is_some() {
+            &mut read
+        } else {
+            &mut refused
+        } += 1;
+    }
+    assert!(read > 40_000 && refused > 40_000, "{read} {refused}");
+}
+
+fn plain_binder(line: &str, value: usize) -> Option<Binder> {
+    let (record, _) = line.split_once('\n')?;
+    let parsed = parse_json(record, &mut JsonBuffers::default()).ok()?;
+    let outer = parsed.as_object()?;
+    let is_forall = outer.contains_key("forallE");
+    let inner = outer
+        .get(if is_forall { "forallE" } else { "lam" })?
+        .as_object()?;
+    let id = |key: &str| inner.get(key).and_then(JsonValue::as_u64);
+    let (body, name, ty) = (id("body")?, id("name")?, id("type")?);
+    let info = inner.get("binderInfo")?.as_str()?;
+    let known = ["default", "implicit", "instImplicit", "strictImplicit"].contains(&info);
+    let fields = format!(r#"{{"binderInfo":"{info}","body":{body},"name":{name},"type":{ty}}}"#);
+    let canonical = if is_forall {
+        format!(r#"{{"forallE":{fields},"ie":{value}}}"#)
+    } else {
+        format!(r#"{{"ie":{value},"lam":{fields}}}"#)
+    };
+    (known && record == canonical).then_some(Binder {
+        is_forall,
+        body: u32::try_from(body).ok()?,
+        name: u32::try_from(name).ok()?,
+        ty: u32::try_from(ty).ok()?,
+        len: record.len().saturating_add(1),
+    })
+}
+
+#[test]
+fn fused_binders_agree_with_the_json_reader() {
+    let mut generator = Generator(83);
+    let (mut read, mut refused) = (0_usize, 0_usize);
+    for _ in 0..200_000_u32 {
+        let mut id = |most: usize| {
+            let digits = generator.below(most).saturating_add(1);
+            (1..digits).fold(generator.below(10), |id, _| {
+                id.saturating_mul(10).saturating_add(generator.below(10))
+            })
+        };
+        let (body, name, ty, value) = (id(10), id(8), id(10), id(9));
+        let info = generator.pick("default|default|implicit|instImplicit|strictImplicit|inst");
+        let fields =
+            format!(r#"{{"binderInfo":"{info}","body":{body},"name":{name},"type":{ty}}}"#);
+        let line = if generator.below(2) == 0 {
+            format!(r#"{{"forallE":{fields},"ie":{value}}}"#)
+        } else {
+            format!(r#"{{"ie":{value},"lam":{fields}}}"#)
+        };
+        let line = match generator.below(4) {
+            0 => generator.mutate(line),
+            1 => line.replace(":0", ":00"),
+            _ => line,
+        };
+        let framed = format!("{line}\n{:160}", "");
+        let found = binder(framed.as_bytes(), &Decimal::new(value), value);
+        let plain = plain_binder(&framed, value);
+        let wide =
+            plain.is_some_and(|plain| plain.body.max(plain.ty).max(plain.name) >= 1_000_000_000);
+        assert!(
+            found == plain || wide && found.is_none(),
+            "{line}: {found:?}"
+        );
+        *if found.is_some() {
+            &mut read
+        } else {
+            &mut refused
+        } += 1;
+    }
+    assert!(read > 40_000 && refused > 40_000, "{read} {refused}");
 }

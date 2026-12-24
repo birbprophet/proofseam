@@ -1,4 +1,6 @@
-use std::collections::BTreeSet;
+mod mirror;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::io::{ErrorKind, Write};
 use std::path::Path;
@@ -119,15 +121,26 @@ fn parse_row(line: &str) -> Result<SessionRow<'_>> {
 
 #[derive(Default)]
 struct State {
+    accepted: Vec<Declaration>,
     names: NameTable,
     levels: LevelArena,
     exprs: ExprArena,
     env: Environment,
 }
 
+const fn is_limit(verdict: &mirror::Verdict) -> bool {
+    matches!(
+        verdict,
+        Err(KernelError::StepLimitExceeded
+            | KernelError::DepthLimitExceeded
+            | KernelError::ArenaExhausted)
+    )
+}
+
 impl State {
     fn with_limits(limits: Limits) -> Self {
         Self {
+            accepted: Vec::new(),
             names: NameTable::new(),
             levels: LevelArena::new(),
             exprs: ExprArena::new(),
@@ -183,6 +196,19 @@ impl State {
     }
 
     fn check_insert(&mut self, decl: Declaration) -> std::result::Result<(), KernelError> {
+        let source = mirror::Source {
+            names: &self.names,
+            levels: &self.levels,
+            exprs: &self.exprs,
+            locals: &BTreeMap::new(),
+        };
+        let mirrored = mirror::admit(
+            &source,
+            &self.accepted,
+            &decl,
+            &AxiomPolicy::standard(),
+            Limits::DEFAULT,
+        )?;
         let before = self.snapshot();
         let label = String::from(decl.name());
         let verdict = check_and_insert_decl(
@@ -190,9 +216,18 @@ impl State {
             &mut self.names,
             &mut self.levels,
             &mut self.exprs,
-            decl,
+            decl.clone(),
         );
-        if verdict.is_err() {
+        if !is_limit(&verdict) {
+            assert_eq!(
+                verdict.is_ok(),
+                mirrored.is_ok(),
+                "{label}: {verdict:?} against {mirrored:?}"
+            );
+        }
+        if verdict.is_ok() {
+            self.accepted.push(decl);
+        } else {
             self.assert_unchanged(&before, &label);
         }
         verdict

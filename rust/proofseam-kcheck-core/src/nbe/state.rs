@@ -495,6 +495,10 @@ known! {
     DecidableRec = 56 "Decidable.rec",
 }
 
+pub(super) fn word_bytes() -> usize {
+    WORDS.iter().map(|word| word.len()).sum()
+}
+
 pub struct Core {
     pub(super) heap: Heap,
     pub(super) levels: LevelArena,

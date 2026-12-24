@@ -2,7 +2,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::decl::{Body, Header, admit};
-use super::fail::{Fail, Res};
+use super::fail::{Code, Fail, Res};
 use super::identity::Identity;
 use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl, admit_family};
 use super::state::{Core, Switches};
@@ -50,10 +50,10 @@ fn describe(names: &NameTable, fail: Fail) -> KernelError {
         Fail::Invalid => KernelError::InvalidExpr,
         Fail::Loose => KernelError::LooseBVar { idx: 0 },
         Fail::Unknown(name) => KernelError::UnknownConst { name: text(name) },
-        Fail::Arity(name) => KernelError::LevelParamCountMismatch {
+        Fail::Arity(name, got) => KernelError::LevelParamCountMismatch {
             name: text(name),
             expected: 0,
-            got: 0,
+            got: usize::try_from(got).unwrap_or(usize::MAX),
         },
         Fail::NotSort(at) => KernelError::ExpectedSort { expr: ExprId(at) },
         Fail::NotFunction(at) => KernelError::ExpectedFunction { expr: ExprId(at) },
@@ -69,6 +69,10 @@ fn describe(names: &NameTable, fail: Fail) -> KernelError {
         Fail::Duplicate(name) => {
             KernelError::Env(EnvError::DuplicateDeclaration { name: text(name) })
         }
+        Fail::Repeated(param, decl) => KernelError::Env(EnvError::DuplicateLevelParam {
+            decl: text(NameId(decl)),
+            param: text(param),
+        }),
         Fail::Undeclared(name) => KernelError::UndeclaredLevelParam { decl: text(name) },
         Fail::NotProp(name) => KernelError::TheoremNotProp { decl: text(name) },
         Fail::Quot(name) => KernelError::InvalidQuot { decl: text(name) },
@@ -136,7 +140,7 @@ impl Checker {
             own.within([entry.params.len()])?;
             own.note_copies(names)?;
             own.admit_known(names, entry)
-                .map_err(|code| describe(names, code.fail(own.core.fault)))?;
+                .map_err(|code| own.report(names, code))?;
             let count = if entry.hints.is_some() {
                 &mut own.counts.definitions
             } else {
@@ -203,6 +207,17 @@ impl Checker {
         result
     }
 
+    fn report(&self, names: &NameTable, code: Code) -> KernelError {
+        let fail = code.fail(self.core.fault);
+        let mut error = describe(names, fail);
+        if let (Fail::Arity(name, _), KernelError::LevelParamCountMismatch { expected, .. }) =
+            (fail, &mut error)
+        {
+            *expected = self.core.constant(name).map_or(0, |found| found.arity);
+        }
+        error
+    }
+
     fn within(&self, sizes: impl IntoIterator<Item = usize>) -> Result<(), KernelError> {
         let mut left = self.core.limits.max_steps;
         for size in sizes {
@@ -249,17 +264,15 @@ impl Checker {
             if let Some(body) = self.simple(names, decl)? {
                 let header = self
                     .header(names, decl.header())
-                    .map_err(|code| describe(names, code.fail(self.core.fault)))?;
-                admit(&mut self.core, &header, body)
-                    .map_err(|code| describe(names, code.fail(self.core.fault)))?;
+                    .map_err(|code| self.report(names, code))?;
+                admit(&mut self.core, &header, body).map_err(|code| self.report(names, code))?;
             } else {
                 self.family(names, decl, &mut block)
-                    .map_err(|code| describe(names, code.fail(self.core.fault)))?;
+                    .map_err(|code| self.report(names, code))?;
             }
         }
         if !block.types.is_empty() || !block.ctors.is_empty() || !block.recs.is_empty() {
-            admit_family(&mut self.core, names, &block)
-                .map_err(|code| describe(names, code.fail(self.core.fault)))?;
+            admit_family(&mut self.core, names, &block).map_err(|code| self.report(names, code))?;
         }
         for decl in declarations {
             self.count(decl);
@@ -306,10 +319,7 @@ impl Checker {
         let refuse = || KernelError::UnsafeDeclaration {
             decl: String::from(decl.name()),
         };
-        let term = |id| {
-            self.term(id)
-                .map_err(|code| describe(names, code.fail(self.core.fault)))
-        };
+        let term = |id| self.term(id).map_err(|code| self.report(names, code));
         Ok(Some(match decl {
             Declaration::Axiom { is_unsafe, .. } => {
                 if *is_unsafe {
