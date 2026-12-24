@@ -46,6 +46,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/cli/test/dogfood-lake-mbt.test.ts", 0.4],
   ["packages/cli/test/dogfood-seal-mbt.test.ts", 1.2],
   ["packages/cli/test/dogfood-statements-mbt.test.ts", 1.1],
+  ["packages/cli/test/base-statements.mbt.test.ts", 24],
   ["packages/cli/test/empty-check.mbt.test.ts", 10],
   ["packages/cli/test/empty-run.mbt.test.ts", 16],
   ["packages/cli/test/merge-base-mbt.test.ts", 2.2],
@@ -64,6 +65,8 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/test/verifier/closure-budget-show.mbt.test.ts", 31],
   ["packages/core/test/verifier/closure-budget.mbt.test.ts", 28],
   ["packages/core/test/verifier/driver-cache-mbt.test.ts", 5.5],
+  ["packages/core/test/verifier/forbidden-closure.mbt.test.ts", 9],
+  ["packages/core/test/verifier/forbidden-seam.mbt.test.ts", 30],
   ["packages/core/test/verifier/kcheck-arena-mutants.test.ts", 2],
   ["packages/core/test/verifier/kcheck-conformance-mutants.test.ts", 5],
   ["packages/core/test/verifier/kcheck-realize-mbt.test.ts", 5.5],
@@ -77,8 +80,11 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/test/verifier/olean-reuse.mbt.test.ts", 21],
   ["packages/core/test/verifier/olean-root-pins.mbt.test.ts", 20],
   ["packages/core/test/verifier/olean-roots.mbt.test.ts", 28],
+  ["packages/core/test/verifier/premise-enumeration.mbt.test.ts", 9.5],
   ["packages/core/test/verifier/simp-entry.mbt.test.ts", 11],
+  ["packages/core/test/verifier/statement-closure.mbt.test.ts", 20],
   ["packages/core/test/verifier/type-def-budget-mbt.test.ts", 13],
+  ["packages/core/test/verifier/vacuity-abort-mbt.test.ts", 11],
   ["packages/core/test/verifier/vacuity-premise-mbt.test.ts", 7.4],
 ]);
 

@@ -3,24 +3,23 @@ import {
   constants,
   existsSync,
   fstatSync,
+  lstatSync,
   openSync,
   readdirSync,
   readFileSync,
   realpathSync,
 } from "node:fs";
-import { dirname, join, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as Arr from "effect/Array";
-import * as Effect from "effect/Effect";
-import * as FS from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
-import type * as Scope from "effect/Scope";
 import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
-import { errStr, fail, toErr, type VerifierError } from "./types.ts";
+import { errStr, fail } from "./types.ts";
 
 const ASSAY_LIBRARIES = [
   { name: "assay", root: "Assay" },
@@ -53,7 +52,7 @@ const PLATFORM_PINS: ReadonlyMap<
   ],
 ]);
 
-type LibraryFile = readonly [path: string, bytes: Uint8Array];
+export type LibraryFile = readonly [path: string, bytes: Uint8Array];
 
 const RUNTIME_FILE_RE = /\.(?:olean(?:\.server|\.private)?|ir(?:\.sig)?)$/u;
 const READ_FLAGS =
@@ -68,7 +67,7 @@ const linkedRepoLeanDir = (): ReadonlyArray<string> => {
   return existsSync(nm) ? [join(dirname(realpathSync(nm)), "lean")] : [];
 };
 
-const verifierLeanDirs = (): ReadonlyArray<string> => [
+export const verifierLeanDirs = (): ReadonlyArray<string> => [
   DEFAULT_LEAN_DIR,
   ...linkedRepoLeanDir(),
 ];
@@ -76,12 +75,50 @@ const verifierLeanDirs = (): ReadonlyArray<string> => [
 const libraryDir = (leanDir: string, { name }: AssayLibrary): string =>
   join(leanDir, ".lake", "packages", name, ".lake", "build", "lib", "lean");
 
+export const linkedComponent = ({
+  base,
+  parts,
+}: {
+  readonly base: string;
+  readonly parts: ReadonlyArray<string>;
+}): string | undefined =>
+  Arr.findFirst(
+    Arr.map(
+      Arr.makeBy(parts.length + 1, (n) => Arr.take(parts, n)),
+      (head) => join(base, ...head)
+    ),
+    (path) =>
+      lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true
+  ).pipe(Option.getOrUndefined);
+
+export const linkedLibraryDirectory = (leanDir: string): string | undefined => {
+  for (const lib of ASSAY_LIBRARIES) {
+    const dir = libraryDir(leanDir, lib);
+    const outer = linkedComponent({
+      base: leanDir,
+      parts: Str.split(sep)(relative(leanDir, dir)),
+    });
+    if (outer !== undefined) return outer;
+    if (!existsSync(dir)) continue;
+    for (const entry of readdirSync(dir, {
+      recursive: true,
+      withFileTypes: true,
+    }))
+      if (entry.isSymbolicLink() && !RUNTIME_FILE_RE.test(entry.name))
+        return join(entry.parentPath, entry.name);
+  }
+  return undefined;
+};
+
+export const linkRefusal = (path: string): string =>
+  `Assay library path must not contain a symlink: ${path}`;
+
 const hasLibraries = (leanDir: string): boolean =>
   Arr.every(ASSAY_LIBRARIES, (lib) =>
     existsSync(join(libraryDir(leanDir, lib), `${lib.root}.olean`))
   );
 
-const readRegularFile = (path: string): Uint8Array => {
+export const readRegularFile = (path: string): Uint8Array => {
   const fd = openSync(path, READ_FLAGS);
   const read = Result.try(() => {
     if (!fstatSync(fd).isFile())
@@ -113,24 +150,28 @@ const libraryDigest = (files: ReadonlyArray<LibraryFile>): C.Sha256Digest =>
     )
   );
 
+export const assayPins = (platform: string) => PLATFORM_PINS.get(platform);
+
+export const unpinnedPlatform = (platform: string): string =>
+  `No pinned Assay and Plausible libraries for platform ${platform}`;
+
 export const readAssayLibrariesFor =
   (platform: string) =>
   (
     leanDirs: ReadonlyArray<string>
   ): Result.Result<ReadonlyArray<LibraryFile>, string> => {
     const pins = PLATFORM_PINS.get(platform);
-    if (pins === undefined)
-      return Result.fail(
-        `No pinned Assay and Plausible libraries for platform ${platform}`
-      );
+    if (pins === undefined) return Result.fail(unpinnedPlatform(platform));
     const leanDir = Arr.findFirst(leanDirs, hasLibraries);
     if (leanDir._tag === "None")
       return Result.fail(
         "Assay not built; run lake build --wfail Assay in the verifier's lean/"
       );
     return Result.try({
-      try: () =>
-        Arr.flatMap(ASSAY_LIBRARIES, (library) => {
+      try: () => {
+        const linked = linkedLibraryDirectory(leanDir.value);
+        if (linked !== undefined) fail({ msg: linkRefusal(linked) });
+        return Arr.flatMap(ASSAY_LIBRARIES, (library) => {
           const lib = { ...library, digest: pins[library.name] };
           const files = readLibrary(libraryDir(leanDir.value, lib));
           const measured = libraryDigest(files);
@@ -139,38 +180,15 @@ export const readAssayLibrariesFor =
               msg: `Unauthenticated ${lib.root} library: ${measured} != pinned ${lib.digest}`,
             });
           return files;
-        }),
+        });
+      },
       catch: errStr,
     });
   };
 
-export const readAssayLibraries = readAssayLibrariesFor(
-  `${process.platform}-${process.arch}`
-);
+export const HOST_PLATFORM = `${process.platform}-${process.arch}`;
 
-export const stageAssayLibraries = Effect.fn("stageAssayLibraries")(function* (
-  moduleName: string
-): Effect.fn.Return<string, VerifierError, FS.FileSystem | Scope.Scope> {
-  const files = yield* Effect.fromResult(
-    readAssayLibraries(verifierLeanDirs())
-  ).pipe(Effect.mapError(toErr(moduleName)));
-  const fs = yield* FS.FileSystem;
-  return yield* Effect.gen(function* () {
-    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "ps-assay-lib-" });
-    yield* Effect.forEach(
-      files,
-      ([path, bytes]) => {
-        const dest = join(dir, path);
-        return Effect.andThen(
-          fs.makeDirectory(dirname(dest), { recursive: true }),
-          fs.writeFile(dest, bytes, { flag: "wx", mode: 0o444 })
-        );
-      },
-      { concurrency: 1, discard: true }
-    );
-    return realpathSync(dir);
-  }).pipe(Effect.mapError(toErr(moduleName)));
-});
+export const readAssayLibraries = readAssayLibrariesFor(HOST_PLATFORM);
 
 export const shadowsAssayLibrary = (moduleName: string): boolean => {
   const root = Str.toLowerCase(Str.split(".")(moduleName)[0]);

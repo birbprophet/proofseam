@@ -741,38 +741,33 @@ def proofUsesOnlyStd (env : Environment) (cSet : Std.HashSet Name) (e : Expr) : 
       todo := refs.toList ++ todo
     | none => return false
   return true
-def isKnownInhabited (env : Environment) (cSet : Std.HashSet Name) (xt : Expr) : Meta.MetaM Bool := do
-  tryCatchRuntimeEx
-    (withHeartbeatCap 20_000_000 do
-      if (← Meta.whnf xt).isSort then return true
-      if (← Meta.isProp xt) then return false
-      let cleanLctx := (← getLCtx).foldl (init := ({} : LocalContext)) fun acc d =>
-        if d.isImplementationDetail then acc
-        else if d.type.isSort then acc.addDecl d
-        else acc
-      Meta.withLCtx cleanLctx #[] do
-        try
-          let inhTy ← Meta.mkAppM \`Inhabited #[xt]
-          if let .some prf ← Meta.trySynthInstance inhTy then
-            let prf ← instantiateMVars prf
-            if proofUsesOnlyStd env cSet prf then return true
-        catch _ => pure ()
-        try
-          let neTy ← Meta.mkAppM \`Nonempty #[xt]
-          if let .some prf ← Meta.trySynthInstance neTy then
-            let prf ← instantiateMVars prf
-            if proofUsesOnlyStd env cSet prf then return true
-        catch _ => pure ()
-        if let some indName := xt.getAppFn.constName? then
-          if let some (.inductInfo ind) := env.find? indName then
-            if xt.getAppArgs.size == ind.numParams then
-              let hasNullary := ind.ctors.any fun ctor =>
-                match env.find? ctor with
-                | some (.ctorInfo ci) => ci.numFields == 0
-                | _ => false
-              if hasNullary then return true
-        return false)
-    (fun _ => return false)
+def isKnownInhabited (env : Environment) (cSet : Std.HashSet Name) (xt : Expr) (strict : Bool := false) : Meta.MetaM Bool := do
+  let attempt (m : Meta.MetaM Bool) : Meta.MetaM Bool :=
+    if strict then m else try m catch _ => pure false
+  let hasInstance (cls : Name) : Meta.MetaM Bool := do
+    let .some prf ← Meta.trySynthInstance (← Meta.mkAppM cls #[xt]) | return false
+    return proofUsesOnlyStd env cSet (← instantiateMVars prf)
+  let check : Meta.MetaM Bool := withHeartbeatCap 20_000_000 do
+    if (← Meta.whnf xt).isSort then return true
+    if (← Meta.isProp xt) then return false
+    let lctx ← getLCtx
+    let scope := if strict then lctx else lctx.foldl (init := ({} : LocalContext)) fun acc d =>
+      if d.isImplementationDetail then acc
+      else if d.type.isSort then acc.addDecl d
+      else acc
+    Meta.withLCtx scope #[] do
+      if ← attempt (hasInstance \`Inhabited) then return true
+      if ← attempt (hasInstance \`Nonempty) then return true
+      if let some indName := xt.getAppFn.constName? then
+        if let some (.inductInfo ind) := env.find? indName then
+          if xt.getAppArgs.size == ind.numParams then
+            let hasNullary := ind.ctors.any fun ctor =>
+              match env.find? ctor with
+              | some (.ctorInfo ci) => ci.numFields == 0
+              | _ => false
+            if hasNullary then return true
+      return false
+  if strict then check else tryCatchRuntimeEx check (fun _ => return false)
 partial def isStructOrEmpty (env : Environment) (cSet : Std.HashSet Name) (ty : Expr) : Meta.MetaM Bool := do
   if ← isKnownInhabited env cSet ty then return false
   let some indName := ty.getAppFn.constName? | return false
@@ -917,11 +912,15 @@ partial def refutedPremises (todo : List Expr) (xs : Array Expr) (claims : Array
     let isFalse ← literalFalse q
     Meta.withLocalDeclD \`h q fun h =>
       refutedPremises rest (xs.push h) (if isFalse then claims else claims.push h.fvarId!) k
-partial def premiseTelescope (type : Expr) (k : Array Expr → Array FVarId → Meta.MetaM α) (xs : Array Expr := #[]) : Meta.MetaM α := do
-  let t ← Meta.whnfHeadPred type fun e => return !(e.isAppOfArity \`Not 1 || e.isAppOfArity \`Ne 3)
+def premiseHead (type : Expr) : Meta.MetaM Expr :=
+  Meta.whnfHeadPred type fun e => return !(e.isAppOfArity \`Not 1 || e.isAppOfArity \`Ne 3)
+partial def premiseTelescope (type : Expr) (k : Expr → Nat → Array Expr → Array FVarId → Meta.MetaM α) (xs : Array Expr := #[]) : Meta.MetaM α := do
+  let t ← premiseHead type
   match t with
   | .forallE n d b bi => Meta.withLocalDecl n bi d fun x => premiseTelescope (b.instantiate1 x) k (xs.push x)
-  | _ => if t.isAppOfArity \`Not 1 then refutedPremises [t.getArg! 0] xs #[] k else k xs #[]
+  | _ =>
+    let k := k t xs.size
+    if t.isAppOfArity \`Not 1 then refutedPremises [t.getArg! 0] xs #[] k else k xs #[]
 def withoutClaim (xs : Array Expr) (claim : FVarId) : Meta.MetaM (Array Expr) := do
   let mut dropped : Array FVarId := #[claim]
   let mut kept : Array Expr := #[]
@@ -932,6 +931,52 @@ def withoutClaim (xs : Array Expr) (claim : FVarId) : Meta.MetaM (Array Expr) :=
   return kept
 def premiseSets (xs : Array Expr) (claims : Array FVarId) : Meta.MetaM (List (Array Expr)) :=
   if claims.isEmpty then pure [xs] else claims.toList.mapM (withoutClaim xs)
+def soleConstructor? (ty : Expr) : Meta.MetaM (Option (Expr × Expr)) := do
+  let w ← Meta.whnf ty
+  let .const n us := w.getAppFn | return none
+  if n == \`Iff then return none
+  let some (.inductInfo ind) := (← getEnv).find? n | return none
+  let [ctorName] := ind.ctors | return none
+  if ind.isRec || ind.numNested != 0 then return none
+  let ctor ← getConstInfoCtor ctorName
+  let args := w.getAppArgs
+  if ctor.numFields == 0 || args.size != ind.numParams then return none
+  let fn := mkAppN (mkConst ctorName us) args
+  return some (fn, ← Meta.inferType fn)
+partial def fieldPremises (env : Environment) (cSet : Std.HashSet Name) (fields : Expr) (xs : Array Expr) (claims : Array FVarId) (k : Array Expr → Array FVarId → Meta.MetaM α) : Meta.MetaM α := do
+  let .forallE n d b _ := fields | k xs claims
+  let q := d.headBeta
+  let isClaim ← Meta.isProp q
+  let isIdle := !b.hasLooseBVars
+  let isOpen ← if isClaim then pure true else if isIdle then (! ·) <$> isKnownInhabited env cSet q (strict := true) else pure false
+  if isOpen then
+    if let some (fn, inner) ← soleConstructor? q then
+      let curried ← Meta.forallTelescope inner fun ys _ => Meta.mkForallFVars ys (b.instantiate1 (mkAppN fn ys))
+      return ← fieldPremises env cSet curried xs claims k
+  let absurd ← if isClaim then literalFalse q else pure false
+  Meta.withLocalDeclD n (if absurd then mkConst \`False else q) fun x =>
+    fieldPremises env cSet (b.instantiate1 x) (xs.push x) (if isOpen && !absurd then claims.push x.fvarId! else claims) k
+def withFieldSets (env : Environment) (cSet : Std.HashSet Name) (conclusion : Expr) (ambientCount : Nat) (all : Array Expr) (claims : Array FVarId) (k : List (Array Expr) → Meta.MetaM α) : Meta.MetaM α := do
+  let splits ← claims.anyM fun c => return (← soleConstructor? (← c.getType)).isSome
+  if !splits then return ← k []
+  let start := (all.findIdx? fun x => claims.contains x.fvarId!).getD all.size
+  let fields ← instantiateMVars (← Meta.mkForallFVars (all.extract start all.size) (mkConst \`False))
+  let mut needed := #[conclusion, fields]
+  let mut ambient : Array Expr := #[]
+  for (x, i) in (all.extract 0 start).zipIdx.reverse do
+    let xt ← instantiateMVars (← Meta.inferType x)
+    if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then
+      needed := needed.push xt
+      ambient := ambient.push x
+  fieldPremises env cSet fields ambient.reverse #[] fun xs claims => do k (← premiseSets xs claims)
+partial def conclusionTypes (type : Expr) (branch : String := "") (xs : Array Expr := #[]) (places : Array String := #[]) : Meta.MetaM (List (Expr × String × Array String)) := do
+  let t ← premiseHead type
+  match t with
+  | .forallE n d b bi => Meta.withLocalDecl n bi d fun x => conclusionTypes (b.instantiate1 x) branch (xs.push x) (places.push s!"{branch}{xs.size}")
+  | _ =>
+    if t.isAppOfArity \`And 2 then
+      return (← conclusionTypes (t.getArg! 0) s!"{branch}L" xs places) ++ (← conclusionTypes (t.getArg! 1) s!"{branch}R" xs places)
+    return [(← Meta.mkForallFVars xs type, branch, places)]
 def isVacuous (env : Environment) (cSet : Std.HashSet Name) (goal : Expr) : Meta.MetaM Bool := do
   let budget ← IO.mkRef 32
   tryCatchRuntimeEx
@@ -971,11 +1016,11 @@ def buildWitnessType (xs : Array Expr) (hypIdxs : Array Nat) : Meta.MetaM Expr :
       acc ← Meta.mkAppM \`Exists #[lam]
   return acc
 def checkVacuity (env : Environment) (cSet : Std.HashSet Name) (c : Name) (ci : ConstantInfo) : Meta.MetaM (Nat × String × String) := do
-  premiseTelescope ci.type fun all claims => do
+  premiseTelescope ci.type fun conclusion ambientCount all claims => withFieldSets env cSet conclusion ambientCount all claims fun fieldSets => do
     let mut hCount := 0
     let mut witnesses : List Expr := []
     let mut goals : List Expr := []
-    for xs in ← premiseSets all claims do
+    for xs in (← premiseSets all claims) ++ fieldSets do
       let mut hIdxs : Array Nat := #[]
       for i in [:xs.size] do
         let xt ← Meta.inferType xs[i]!
@@ -1035,6 +1080,27 @@ def isDerivedDecl (env : Environment) (cs : Array Name) (c : Name) : Bool :=
     | some (.inductInfo _), some q =>
       Position.lt q.range.pos r.range.pos && !Position.lt q.range.endPos r.range.endPos
     | _, _ => false
+def survivingPremises (env : Environment) (cSet : Std.HashSet Name) (type : Expr) : Meta.MetaM Json := do
+  let mut seen : Std.HashSet String := {}
+  let mut rows : Array Json := #[]
+  for (part, branch, places) in ← conclusionTypes type do
+    let found ← premiseTelescope part fun _ _ all claims => do
+      let mut found : Array (String × String × String) := #[]
+      for xs in ← premiseSets all claims do
+        for x in xs do
+          let xt ← instantiateMVars (← Meta.inferType x)
+          if ← isKnownInhabited env cSet xt then continue
+          let some i := all.findIdx? (· == x) | throwError "unplaced premise"
+          let closed ← Meta.mkForallFVars (all.extract 0 i) xt
+          if closed.hasFVar || closed.hasMVar then throwError "unresolved premise"
+          let binder := (← x.fvarId!.getUserName).eraseMacroScopes.toString
+          found := found.push (binder, (← Meta.ppExpr xt).pretty 100000, s!"{places.getD i s!"{branch}{i}"}:{normExpr .anonymous closed}")
+      return found
+    for (binder, text, raw) in found do
+      if seen.contains raw then continue
+      seen := seen.insert raw
+      rows := rows.push (.arr #[binder, text, raw])
+  return .arr rows
 def usesAnyFVar (s : Std.HashSet FVarId) (e : Expr) : Bool :=
   e.hasFVar && e.hasAnyFVar s.contains
 def withOpaqueProject (opaqueSet : Std.HashSet Name) (x : Meta.MetaM α) : Meta.MetaM α :=
@@ -1340,9 +1406,64 @@ partial def axiomsOf (env : Environment) (memo : IO.Ref AxiomMemo) (c : Name) : 
   let axs := found.toArray.qsort Name.lt
   memo.modify fun m => { done := (root :: members).foldl (fun d n => d.insert n axs) m.done, busy := m.busy.erase root }
   return axs
+def moduleConsts (env : Environment) (mods : List String) : IO (List (String × Array Name)) :=
+  mods.mapM fun ms => match env.getModuleIdx? ms.toName with
+    | some idx => pure (ms, env.header.moduleData[idx.toNat]!.constNames)
+    | none => die s!"missing {ms}"
+def isPublicDecl (env : Environment) (c : Name) : Bool :=
+  !c.isInternal && !isPrivateName c && !isIndAux env c
+def dependencyUsers (env : Environment) (starts : List Name) : IO (Std.HashMap Name (List Name)) := do
+  let mut users : Std.HashMap Name (List Name) := {}
+  let mut seen : Std.HashSet Name := {}
+  let mut todo := starts
+  while let c :: rest := todo do
+    todo := rest
+    if seen.contains c then continue
+    seen := seen.insert c
+    let (_, peers, exprs) ← axiomNode env c
+    for dep in exprs.foldl (fun deps e => e.getUsedConstants.toList ++ deps) peers do
+      users := users.insert dep (c :: users.getD dep [])
+      todo := dep :: todo
+  return users
+def dependentsOf (users : Std.HashMap Name (List Name)) (targets : List Name) : Std.HashSet Name := Id.run do
+  let mut reached : Std.HashSet Name := {}
+  let mut todo := targets
+  while let c :: rest := todo do
+    todo := rest
+    for user in users.getD c [] do
+      if reached.contains user then continue
+      reached := reached.insert user
+      todo := user :: todo
+  return reached
+def fieldOwner (env : Environment) : Name → List Name
+  | .str p s => match env.find? p with
+    | some (.inductInfo { ctors := [ctor], .. }) => match env.find? ctor with
+      | some ci => if ci.type.getForallBinderNames.any (·.toString == s) then [p] else []
+      | none => [p]
+    | _ => []
+  | _ => []
+def namedDecls (env : Environment) (declared : List Name) (s : String) : List Name :=
+  let exact := if env.contains s.toName then [s.toName] else []
+  let found := exact ++ declared.filter fun c => (privateToUserName c).toString == s
+  (found ++ found.flatMap (fieldOwner env)).eraseDups
 def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
   match args with
+  | "forbid" :: n :: count :: rest =>
+    let some k := count.toNat? | die "bad args"
+    let (names, mods) := (rest.take k, rest.drop k)
+    let env := (← importModules (mods.toArray.map fun m => { module := m.toName, importAll := true }) {} (loadExts := false)).setExporting false
+    let declared := (← moduleConsts env mods).flatMap fun (_, cs) => cs.toList
+    let theorems := declared.filter fun c => isPublicDecl env c && env.find? c matches some (.thmInfo _)
+    let users ← dependencyUsers env theorems
+    let seams := names.map fun s => (s, namedDecls env declared s)
+    IO.println s!"{n}:START:{Lean.versionString}"
+    for (s, found) in seams do IO.println s!"{n}:FORBID:{s}:{String.intercalate "," (found.map toString)}"
+    let dependents := seams.map fun (s, found) => (s, dependentsOf users found)
+    for c in theorems do
+      let hits := dependents.filterMap fun (s, reached) => if reached.contains c then some s else none
+      IO.println s!"{n}:SEAM:{c}:{String.intercalate "," hits}"
+    IO.println s!"{n}:END"
   | "audit" :: n :: mods =>
     let env := (← importModules (mods.toArray.map fun m => { module := m.toName, importAll := true }) {} (loadExts := false)).setExporting false
     let mut choosing : NameSet := {}
@@ -1356,7 +1477,7 @@ def main (args : List String) : IO Unit := do
     unsafe enableInitializersExecution
     let vacEnv := (← importModules (mods.toArray.map fun m => { module := m.toName, importAll := true }) {} (loadExts := true)).setExporting false
     for (ms, data) in inspected do checkSimpEntries ms data vacEnv
-    let modConsts ← mods.mapM fun ms => match env.getModuleIdx? ms.toName with | some idx => pure (ms, env.header.moduleData[idx.toNat]!.constNames) | none => die s!"missing {ms}"
+    let modConsts ← moduleConsts env mods
     for (ms, cs) in modConsts do
       for c in cs do unless isPlainName c do die s!"olean-extension {ms}: forbidden name {c.toString.quote}"
     let cSet : Std.HashSet Name := modConsts.foldl (fun s (_, cs) => cs.foldl (·.insert ·) s) {}
@@ -1390,7 +1511,7 @@ def main (args : List String) : IO Unit := do
         let isAuxThm := (declRangeExt.find? vacEnv c).isNone
         let isPub :=
           if isDefLike then !isPrivateName c && !isAuxDef
-          else !c.isInternal && !isPrivateName c && !isIndAux env c
+          else isPublicDecl env c
         let m1 ←
           if k == "axiom" then
             runMeta env (countAndsM ci.type)
@@ -1414,6 +1535,8 @@ def main (args : List String) : IO Unit := do
             if isAuxThm || (← isVacuityExempt vacEnv c) then pure (0, "unconditioned", "")
             else checkVacuity vacEnv cSet c ci
           let univ ← if isAuxThm then pure false else runMeta univEnv (hasGenuineUniversal univEnv cSet derivedSet opaqueVal opaqueAll ci.type)
+          let premises ← runMeta vacEnv (survivingPremises vacEnv cSet ci.type)
+          IO.println s!"{n}:PREM:{c}:{premises.compress}"
           IO.println s!"{n}:VAC:{c}:{hCount}:{vStatus}:{wName}:{if univ then "universal" else "groundRfl"}:{if isAuxThm then 1 else 0}:{if derivedSet.contains c then 1 else 0}"
         else if isDefLike then
           let isPropVal ← runMeta vacEnv (isPropDef ci.type)

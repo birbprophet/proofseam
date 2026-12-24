@@ -164,6 +164,7 @@ export const executeVerify = (cfg: {
   readonly show: boolean;
   readonly allowEmpty: boolean;
   readonly theorem: ReadonlyArray<string>;
+  readonly forbidDecl: ReadonlyArray<string>;
   readonly deps: VerifyDepInput;
   readonly assay: ReadonlyArray<string>;
   readonly checkEmitters: boolean;
@@ -186,6 +187,10 @@ export const executeVerify = (cfg: {
       return yield* cf("usage", "--allow-empty cannot be combined with --show");
     if (!cfg.show && cfg.theorem.length > 0)
       return yield* cf("usage", "--theorem requires --show");
+    const forbiddenDecls = yield* parseNameList({
+      flag: "--forbid-decl",
+      raw: cfg.forbidDecl,
+    });
     const assayTargets = yield* parseNameList({
       flag: "--assay",
       raw: cfg.assay,
@@ -241,7 +246,11 @@ export const executeVerify = (cfg: {
       path.join(project, `${T.replaceAll(".", "/")(mod)}.lean`);
     const pin = g(cfg.specHash);
     const vf = (m: string): CliResult => ({
-      output: `verify: ${m}`,
+      output: Sh.renderVerifyRefusal({
+        json: cfg.json,
+        moduleName: mod,
+        message: m,
+      }),
       exitCode: 2,
     });
     const refusesEmpty = (audit: V.LeanAuditReport) =>
@@ -254,6 +263,7 @@ export const executeVerify = (cfg: {
       workspaceDir: cwd,
       ...(sb === undefined ? {} : { sandboxMode: sb.success }),
       ...deps.success,
+      ...(forbiddenDecls.length === 0 ? {} : { forbiddenDecls }),
     };
     const enc = (ef: E.Effect<string, S.SchemaError>, raw: () => string) =>
       cfg.json
@@ -270,7 +280,9 @@ export const executeVerify = (cfg: {
           request: {
             moduleName: mod,
             sourcePath,
-            ...(theorems.length === 0 ? {} : { theorems }),
+            ...(theorems.length === 0
+              ? { includeImports: true }
+              : { theorems }),
             ...(pin === undefined ? {} : { specHash: pin }),
           },
         })
@@ -318,6 +330,17 @@ export const executeVerify = (cfg: {
         receipt: audit.receipt,
         targets,
         assay: assay?.reports ?? [],
+        ...(ok
+          ? {}
+          : {
+              error: {
+                code: "refused",
+                message: Sh.assayRefusalMessage({
+                  moduleName: mod,
+                  reports: assay?.reports ?? [],
+                }),
+              },
+            }),
       };
       return {
         output: yield* enc(encVerifyAssay(report), () =>
@@ -343,7 +366,12 @@ export const executeVerify = (cfg: {
         const stmtEx = yield* E.exit(
           V.inspectStatements({
             config: { ...config, zeroCache: true },
-            request: { moduleName: mod, sourcePath, specHash: rec.specHash },
+            request: {
+              moduleName: mod,
+              sourcePath,
+              specHash: rec.specHash,
+              includeImports: true,
+            },
           })
         );
         if (Exit.isFailure(stmtEx)) return vf(Sh.errorMessage(stmtEx.cause));

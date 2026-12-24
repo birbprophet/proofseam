@@ -41,9 +41,12 @@ Exit 0 on clean EOF, 1 on usage or transport error.`;
 export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--check-emitters] [--assay DEF]...
   [--assay-samples N] [--json] [--tui]
 Runs formal, witness, realize, and verifier tiers that are enabled for DIR.
+verifier.leanRoots in proofseam.json lists the Lake projects to verify (default ["lean"]).
+Assay flags apply to every listed project. A verifier block whose lakefile.toml is missing fails.
+realize.check "verify" adds a full crate realization of each crate's request to the static audit.
 --check-emitters and --assay DEF enforce sandboxed Assay definition-hole gates on the verifier tier.
 --check-emitters covers every library root and each local module it imports.
-Assay flags fail closed when DIR has no lean/lakefile.toml or when --assay-samples has no active Assay flag.
+Assay flags fail closed when a Lean root has no lakefile.toml or when --assay-samples has no active Assay flag.
 --tui opens the interactive terminal UI only when stdout is a TTY and --json is absent.
 Exit 0 when every enabled tier passes, 1 on usage or config error, 2 on a failed tier or when no tier ran.`;
 export const WATCH_USAGE = `proofseam watch [--cwd DIR] [--config PATH] [--cache-dir DIR] [--json]
@@ -52,18 +55,29 @@ In non-TTY or --json mode, runs a single check snapshot and exits fail-closed (0
 export const VERIFY_USAGE = `proofseam verify MODULE [--project DIR] [--source PATH] [--cwd DIR]
   [--sandbox strict|auto|off] [--spec-hash HASH] [--base-receipt PATH]
   [--base-statements PATH] [--closure-digest HASH] [--patch-digest HASH]
-  [--show] [--theorem NAME]...
+  [--forbid-decl NAME]... [--show] [--theorem NAME]...
   [--assay DEF]... [--check-emitters] [--assay-samples N] [--allow-empty]
   [--json]
 MODULE is a dotted Lean module name inside --project (default lean).
 --source defaults to PROJECT/MODULE.lean; --spec-hash pins the closure hash.
 --base-receipt diffs the verified head receipt against a base VerificationReceipt fail-closed.
+It refuses a raised closure LOC budget, a changed set of reused .olean files, a new premise,
+and a --forbid-decl name that the base receipt records but the head run omits.
+--base-statements takes the --show --json report of the base revision, which covers the
+theorems of every imported project module and reused dependency.
+--forbid-decl NAME refuses the run when any audited theorem depends on NAME through its
+statement, its proof, or anything they use. A name that is not in the closure is refused.
+With --show it only binds NAME into the spec hash, so that base statements match their receipt.
 --show bypasses all caches (cacheBypassed: true, cacheHits: 0) and prints the
-zero-cache kernel-elaborated transitive closure for every public theorem (or --theorem NAME).
+zero-cache kernel-elaborated transitive closure for every public theorem of MODULE and the
+modules it imports, or only for --theorem NAME in MODULE.
 --assay DEF and --check-emitters run sandboxed Assay definition-hole checks on executable Lean defs.
 --check-emitters discovers emitters in MODULE via Lean metadata; use proofseam check to cover imported modules.
 --assay-samples N requires --assay or --check-emitters.
 --base-receipt cannot be combined with --assay or --check-emitters; run them separately.
+The first Assay run from an npm install builds the pinned Assay libraries with lake and git,
+then caches them under XDG_CACHE_HOME (default ~/.cache) in proofseam/assay.
+--json prints refusals with exit 2 as JSON on stdout; usage errors stay text on stderr.
 A run that audits 0 theorems is refused unless --allow-empty is given; --show always refuses it.
 Exit 0 on a kernel-checked accepted result, 1 on usage error, 2 on rejection, an empty run, or Assay refusal.`;
 export const GATE_USAGE = `proofseam gate anti-theater|transcript|quorum|boundary [INPUT] [--input PATH] [--json]
@@ -261,6 +275,16 @@ export const verifyModules = (i: {
     });
   }).pipe(E.scoped);
 
+const VerifyRefusalError = S.Struct({
+  code: S.Literal("refused"),
+  message: S.NonEmptyString,
+});
+export const VerifyImmutabilityRefusal = S.Struct({
+  ...V.StatementImmutabilityVerdict.fields,
+  accepted: S.Literal(false),
+  ok: S.Literal(false),
+  error: VerifyRefusalError,
+});
 export const VerifyAssayReport = S.Struct({
   tool: S.Literal("proofseam"),
   command: S.Literal("verify"),
@@ -270,8 +294,37 @@ export const VerifyAssayReport = S.Struct({
   receipt: C.VerificationReceipt,
   targets: S.Array(C.WellFormedString),
   assay: S.Array(V.AssayReport),
-});
+  error: S.optionalKey(VerifyRefusalError),
+}).check(
+  S.makeFilter(
+    (r) => r.ok === (r.error === undefined) || "error is present iff not ok"
+  )
+);
 export type VerifyAssayReport = typeof VerifyAssayReport.Type;
+
+export const VerifyRefusal = S.Struct({
+  tool: S.Literal("proofseam"),
+  command: S.Literal("verify"),
+  ok: S.Literal(false),
+  moduleName: S.String,
+  error: VerifyRefusalError,
+});
+export type VerifyRefusal = typeof VerifyRefusal.Type;
+const encRefusal = S.encodeSync(S.fromJsonString(VerifyRefusal));
+export const renderVerifyRefusal = (i: {
+  readonly json: boolean;
+  readonly moduleName: string;
+  readonly message: string;
+}) =>
+  i.json
+    ? encRefusal({
+        tool: "proofseam",
+        command: "verify",
+        ok: false,
+        moduleName: i.moduleName,
+        error: { code: "refused", message: i.message },
+      })
+    : `verify: ${i.message}`;
 
 export const auditModuleStrict = (i: {
   readonly config: V.Lean4VerifierConfig;
@@ -302,10 +355,20 @@ export const formatAssaySummary = (
   );
 };
 
+export const assayRefusalMessage = (i: {
+  readonly moduleName: string;
+  readonly reports: ReadonlyArray<V.AssayReport>;
+}) =>
+  i.reports.length === 0
+    ? `${i.moduleName} has no eligible Assay emitters`
+    : `${i.moduleName} failed the Assay gate: ${formatAssaySummary(i.reports)}`;
+
 const VAL_FLAGS = ws(
   "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --manifest --base-manifest --observed"
 );
-const VERIFY_VAL_FLAGS = ws("--lean-path --lean-dep --olean-dir --max-tcb-loc");
+const VERIFY_VAL_FLAGS = ws(
+  "--lean-path --lean-dep --olean-dir --max-tcb-loc --forbid-decl"
+);
 for (const flag of VERIFY_VAL_FLAGS) VAL_FLAGS.add(flag);
 const BOOL_FLAGS = ws(
   "--json --preview --fix --dry-run --show --tui --reuse-oleans --check-emitters --allow-empty"
