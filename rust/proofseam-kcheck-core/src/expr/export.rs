@@ -7,7 +7,7 @@ const UNSEEN: u32 = u32::MAX;
 const SEEN: u32 = UNSEEN - 1;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ExportId(u32);
+pub struct ExportId(pub(crate) u32);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Proof {

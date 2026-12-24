@@ -5,6 +5,9 @@ edition.workspace = true
 license = "Apache-2.0"
 publish = false
 
+[features]
+attribution = []
+
 [lints.rust]
 unsafe_code = "forbid"
 rust_2018_idioms = { level = "deny", priority = -1 }

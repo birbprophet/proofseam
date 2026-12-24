@@ -1,0 +1,765 @@
+use alloc::vec::Vec;
+
+use super::fail::{Code, Fail};
+use super::recall::Key;
+use super::table::{Interner, hash1, hash2, index, pair};
+use super::tally::{Event, hit};
+use super::term::{Term, TermId, Terms};
+use crate::level::{LevelId, NameId};
+
+const ID_LIMIT: u32 = (1 << 31) - 1;
+const NEAR: u32 = 31;
+const UNKNOWN: u32 = u32::MAX;
+const FAR: u32 = 1 << NEAR;
+const DEEP: u32 = 128;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Val(pub u32);
+
+impl Val {
+    pub const NONE: Self = Self(0);
+
+    #[must_use]
+    pub const fn some(self) -> Option<Self> {
+        if self.0 == 0 { None } else { Some(self) }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Cell {
+    Void,
+    App(Val, Val),
+    Const { name: NameId, levels: u32 },
+    Sort(LevelId),
+    Local { level: u32, ty: Val },
+    Nat(u32),
+    Str(u32),
+    Bytes(u32),
+    Proj { name: NameId, idx: u32, value: Val },
+    Lam { term: TermId, env: u32 },
+    Pi { term: TermId, env: u32 },
+    PiOf(Val),
+    Thunk { term: TermId, env: u32 },
+}
+
+const _: () = assert!(core::mem::size_of::<Slot>() <= 24);
+
+#[derive(Clone, Copy, Debug)]
+pub struct Slot {
+    pub cell: Cell,
+    pub level: u32,
+    pub head: Val,
+}
+
+const VOID: Slot = Slot {
+    cell: Cell::Void,
+    level: u32::MAX,
+    head: Val::NONE,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Shape {
+    Lam,
+    Pi,
+    Thunk,
+}
+
+impl Shape {
+    const fn cell(self, term: TermId, env: u32) -> Cell {
+        match self {
+            Self::Lam => Cell::Lam { term, env },
+            Self::Pi => Cell::Pi { term, env },
+            Self::Thunk => Cell::Thunk { term, env },
+        }
+    }
+
+    const fn tag(self) -> u32 {
+        match self {
+            Self::Lam => 21,
+            Self::Pi => 22,
+            Self::Thunk => 23,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Scope {
+    pub top: usize,
+    pub count: u32,
+    pub env: u32,
+    pub mask: u32,
+    pub root: u32,
+    pub context: u32,
+    pub chain: u32,
+}
+
+impl Scope {
+    #[must_use]
+    pub const fn rooted(root: u32) -> Self {
+        Self {
+            top: 0,
+            count: 0,
+            env: 0,
+            mask: 0,
+            root,
+            context: 0,
+            chain: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Context {
+    parent: u32,
+    value: Val,
+    level: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Heap {
+    pub terms: Terms,
+    slots: Vec<Slot>,
+    known: Interner,
+    pool: Vec<u32>,
+    pub vars: Vec<Val>,
+    buffer: Vec<u32>,
+    roots: Vec<(u32, u32)>,
+    known_roots: Interner,
+    contexts: Vec<Context>,
+    known_contexts: Interner,
+    max_nodes: usize,
+    share_locals: bool,
+}
+
+fn hash_cell(cell: Cell) -> u32 {
+    let (tag, a, b, c) = match cell {
+        Cell::Void => (0, 0, 0, 0),
+        Cell::App(f, a) => return hash_app(f, a),
+        Cell::Const { name, levels } => (2, name.0, levels, 0),
+        Cell::Sort(level) => (3, level.0, 0, 0),
+        Cell::Local { level, ty } => (4, level, ty.0, 0),
+        Cell::Nat(id) => (5, id, 0, 0),
+        Cell::Str(id) => (6, id, 0, 0),
+        Cell::Bytes(id) => (7, id, 0, 0),
+        Cell::Proj { name, idx, value } => (8, name.0, value.0, idx),
+        Cell::PiOf(lam) => (9, lam.0, 0, 0),
+        Cell::Lam { term, env } | Cell::Pi { term, env } | Cell::Thunk { term, env } => {
+            (10, term.0, env, 0)
+        }
+    };
+    hash2(pair(a, b), pair(c, tag))
+}
+
+const fn is_deep(info: &Term) -> bool {
+    info.range() > DEEP
+}
+
+#[inline]
+fn step(state: u64, value: u32) -> u64 {
+    (state.rotate_left(29) ^ u64::from(value)).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+}
+
+#[inline]
+fn hash_app(f: Val, a: Val) -> u32 {
+    hash1(pair(f.0, a.0))
+}
+
+#[cold]
+#[inline(never)]
+const fn void() -> &'static Slot {
+    &VOID
+}
+
+impl Heap {
+    #[must_use]
+    pub fn new(max_nodes: u32, caches: bool, share_locals: bool) -> Self {
+        let mut heap = Self {
+            terms: Terms::new(max_nodes, max_nodes, caches),
+            slots: Vec::new(),
+            known: Interner::new(),
+            pool: Vec::new(),
+            vars: Vec::new(),
+            buffer: Vec::new(),
+            roots: Vec::new(),
+            known_roots: Interner::new(),
+            contexts: Vec::new(),
+            known_contexts: Interner::new(),
+            max_nodes: index(max_nodes.min(ID_LIMIT)),
+            share_locals,
+        };
+        heap.clear();
+        heap
+    }
+
+    pub fn clear(&mut self) {
+        self.terms.clear_scratch();
+        self.slots.clear();
+        self.known.clear();
+        self.pool.clear();
+        self.vars.clear();
+        self.roots.clear();
+        self.known_roots.clear();
+        self.slots.push(VOID);
+        self.pool.push(0);
+        self.roots.push((0, 0));
+        self.contexts.clear();
+        self.known_contexts.clear();
+        self.contexts.push(Context {
+            parent: 0,
+            value: Val::NONE,
+            level: 0,
+        });
+    }
+
+    #[must_use]
+    pub const fn size(&self) -> usize {
+        self.slots
+            .len()
+            .saturating_add(self.pool.len().wrapping_shr(2))
+            .saturating_add(self.terms.scratch_len())
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn slot(&self, at: Val) -> &Slot {
+        if let Some(slot) = self.slots.get(index(at.0)) {
+            return slot;
+        }
+        void()
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn cell(&self, at: Val) -> Cell {
+        self.slot(at).cell
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn level(&self, at: Val) -> u32 {
+        self.slot(at).level
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn head(&self, at: Val) -> Val {
+        self.slot(at).head
+    }
+
+    #[must_use]
+    pub fn root_parts(&self, root: u32) -> Option<(u32, u32)> {
+        self.roots.get(index(root)).copied()
+    }
+
+    pub fn root(&mut self, params: u32, levels: u32) -> Result<u32, Code> {
+        let hash = hash1(pair(params, levels));
+        let roots = &self.roots;
+        if let Some(id) = self
+            .known_roots
+            .find(hash, |id| roots.get(index(id)) == Some(&(params, levels)))
+        {
+            return Ok(id);
+        }
+        let id = u32::try_from(self.roots.len()).map_err(|_| Fail::Nodes)?;
+        self.roots.push((params, levels));
+        self.known_roots.add(hash, id);
+        Ok(id)
+    }
+
+    #[inline]
+    fn insert(
+        &mut self,
+        at: usize,
+        hash: u32,
+        cell: Cell,
+        level: u32,
+        head: Val,
+    ) -> Result<Val, Code> {
+        if self.slots.len() >= self.max_nodes || level >= ID_LIMIT {
+            return Err(Fail::Nodes.into());
+        }
+        let id = u32::try_from(self.slots.len()).map_err(|_| Fail::Nodes)?;
+        let head = if head == Val::NONE { Val(id) } else { head };
+        self.slots.push(Slot { cell, level, head });
+        self.known.put(at, hash, id);
+        Ok(Val(id))
+    }
+
+    #[inline]
+    pub fn app(&mut self, f: Val, a: Val) -> Result<Val, Code> {
+        hit(Event::AppProbe);
+        let hash = hash_app(f, a);
+        let slots = &self.slots;
+        match self.known.seek(hash, |id| {
+            slots
+                .get(index(id))
+                .is_some_and(|slot| matches!(slot.cell, Cell::App(g, b) if g == f && b == a))
+        }) {
+            Ok(id) => Ok(Val(id)),
+            Err(at) => {
+                hit(Event::AppNew);
+                let function = *self.slot(f);
+                let level = function.level.max(self.level(a));
+                self.insert(at, hash, Cell::App(f, a), level, function.head)
+            }
+        }
+    }
+
+    pub fn make(&mut self, cell: Cell) -> Result<Val, Code> {
+        if let Cell::App(f, a) = cell {
+            return self.app(f, a);
+        }
+        let hash = hash_cell(cell);
+        match self.seek_cell(hash, cell) {
+            Ok(id) => Ok(Val(id)),
+            Err(at) => {
+                let level = match cell {
+                    Cell::Proj { value, .. } | Cell::PiOf(value) => self.level(value),
+                    _ => 0,
+                };
+                self.insert(at, hash, cell, level, Val::NONE)
+            }
+        }
+    }
+
+    fn seek_cell(&self, hash: u32, cell: Cell) -> Result<u32, usize> {
+        self.known.seek(hash, |id| {
+            self.slots
+                .get(index(id))
+                .is_some_and(|slot| slot.cell == cell)
+        })
+    }
+
+    pub fn local(&mut self, level: u32, ty: Val) -> Result<Val, Code> {
+        let cell = Cell::Local { level, ty };
+        let hash = hash_cell(cell);
+        let at = match self.seek_cell(hash, cell) {
+            Ok(id) if self.share_locals => return Ok(Val(id)),
+            Err(at) if self.share_locals => at,
+            _ => self.known.free(hash),
+        };
+        let next = level.checked_add(1).ok_or(Fail::Nodes)?;
+        self.insert(at, hash, cell, next, Val::NONE)
+    }
+
+    #[must_use]
+    pub const fn vars_len(&self) -> usize {
+        self.vars.len()
+    }
+
+    #[inline]
+    pub fn bind(&mut self, scope: &Scope, value: Val) -> Result<Scope, Code> {
+        let mut top = self.vars.len();
+        if scope.top != top && scope.count != 0 {
+            let start = scope.top.wrapping_sub(index(scope.count));
+            if scope.top > top || start > scope.top {
+                return Err(Fail::Invalid.into());
+            }
+            self.vars.extend_from_within(start..scope.top);
+            top = self.vars.len();
+        }
+        self.vars.push(value);
+        Ok(Scope {
+            top: top.wrapping_add(1),
+            count: scope.count.checked_add(1).ok_or(Fail::Nodes)?,
+            context: UNKNOWN,
+            ..*scope
+        })
+    }
+
+    #[inline]
+    pub fn extend(&mut self, scope: &mut Scope, value: Val) -> Result<(), Code> {
+        if scope.top != self.vars.len() && scope.count != 0 {
+            *scope = self.bind(scope, value)?;
+            return Ok(());
+        }
+        self.vars.push(value);
+        scope.top = self.vars.len();
+        scope.count = scope.count.wrapping_add(1);
+        scope.context = UNKNOWN;
+        if scope.count == u32::MAX {
+            return Err(Fail::Nodes.into());
+        }
+        Ok(())
+    }
+
+    pub fn deepen(&mut self, scope: &Scope, value: Val) -> Result<Scope, Code> {
+        let inner = self.bind(scope, value)?;
+        let context = self.link(scope.context, value)?;
+        Ok(Scope { context, ..inner })
+    }
+
+    fn link(&mut self, parent: u32, value: Val) -> Result<u32, Code> {
+        let hash = hash1(pair(parent, value.0));
+        let contexts = &self.contexts;
+        match self.known_contexts.seek(hash, |id| {
+            contexts
+                .get(index(id))
+                .is_some_and(|context| context.parent == parent && context.value == value)
+        }) {
+            Ok(id) => Ok(id),
+            Err(at) => {
+                if self.contexts.len() >= self.max_nodes {
+                    return Err(Fail::Nodes.into());
+                }
+                let id = u32::try_from(self.contexts.len()).map_err(|_| Fail::Nodes)?;
+                let own = if value == Val::NONE {
+                    0
+                } else {
+                    self.level(value)
+                };
+                let level = self.context_level(parent).max(own);
+                self.contexts.push(Context {
+                    parent,
+                    value,
+                    level,
+                });
+                self.known_contexts.put(at, hash, id);
+                Ok(id)
+            }
+        }
+    }
+
+    fn chain(&mut self, info: &Term, scope: &Scope) -> Result<u32, Code> {
+        if scope.env == 0 && scope.context != UNKNOWN {
+            return Ok(scope.context);
+        }
+        let mut at = scope.chain;
+        let count = if at == 0 { info.range() } else { scope.count };
+        for idx in (0..count).rev() {
+            at = self.link(at, self.peek(scope, idx))?;
+        }
+        Ok(at)
+    }
+
+    fn context_level(&self, at: u32) -> u32 {
+        self.contexts
+            .get(index(at))
+            .map_or(u32::MAX, |context| context.level)
+    }
+
+    #[must_use]
+    pub fn opened(&self, term: TermId, env: u32) -> Scope {
+        let info = self.terms.get(term);
+        let deep = is_deep(info);
+        let first = index(env).wrapping_add(1);
+        Scope {
+            top: self.vars.len(),
+            count: 0,
+            env,
+            mask: if deep { 0 } else { info.mask },
+            root: self.pool.get(index(env)).copied().unwrap_or(u32::MAX),
+            context: UNKNOWN,
+            chain: if deep {
+                self.pool.get(first).copied().unwrap_or(0)
+            } else {
+                0
+            },
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn peek(&self, scope: &Scope, idx: u32) -> Val {
+        if idx < scope.count {
+            let at = scope.top.wrapping_sub(index(idx)).wrapping_sub(1);
+            return self.vars.get(at).copied().unwrap_or(Val::NONE);
+        }
+        self.peek_env(scope, idx.wrapping_sub(scope.count))
+    }
+
+    fn peek_chain(&self, chain: u32, idx: u32) -> Val {
+        let mut at = chain;
+        for _ in 0..idx {
+            at = self
+                .contexts
+                .get(index(at))
+                .map_or(0, |context| context.parent);
+        }
+        if at == 0 {
+            return Val::NONE;
+        }
+        self.contexts
+            .get(index(at))
+            .map_or(Val::NONE, |context| context.value)
+    }
+
+    fn peek_env(&self, scope: &Scope, idx: u32) -> Val {
+        if scope.chain != 0 {
+            return self.peek_chain(scope.chain, idx);
+        }
+        let before = if idx < NEAR {
+            if scope.mask.wrapping_shr(idx) & 1 == 0 {
+                return Val::NONE;
+            }
+            let below = 1_u32.wrapping_shl(idx).wrapping_sub(1);
+            (scope.mask & below).count_ones()
+        } else {
+            if scope.mask & FAR == 0 {
+                return Val::NONE;
+            }
+            (scope.mask & !FAR)
+                .count_ones()
+                .wrapping_add(idx.wrapping_sub(NEAR))
+        };
+        let at = index(scope.env).wrapping_add(index(before)).wrapping_add(1);
+        self.pool.get(at).copied().map_or(Val::NONE, Val)
+    }
+
+    #[inline]
+    pub fn lookup(&self, scope: &Scope, idx: u32) -> Result<Val, Code> {
+        self.peek(scope, idx)
+            .some()
+            .ok_or_else(|| Fail::Loose.into())
+    }
+
+    #[inline]
+    fn note(&mut self, used: usize, value: Val) {
+        if let Some(slot) = self.buffer.get_mut(used) {
+            *slot = value.0;
+        } else {
+            self.buffer.push(value.0);
+        }
+    }
+
+    fn gather(&mut self, info: &Term, scope: &Scope) -> (usize, u64) {
+        let root = if info.params() == 0 { 0 } else { scope.root };
+        self.note(0, Val(root));
+        let (mut used, mut state) = (1_usize, u64::from(root));
+        let mut mask = info.mask & !FAR;
+        let first = index(scope.env).wrapping_add(1);
+        let (mut near, mut skipped) = (scope.mask, 0_u32);
+        while mask != 0 {
+            let idx = mask.trailing_zeros();
+            let value = if idx < scope.count {
+                let at = scope.top.wrapping_sub(1).wrapping_sub(index(idx));
+                self.vars.get(at).copied().unwrap_or(Val::NONE)
+            } else if scope.chain != 0 {
+                self.peek(scope, idx)
+            } else {
+                let bit = 1_u32.wrapping_shl(idx.wrapping_sub(scope.count));
+                while near & bit.wrapping_sub(1) != 0 {
+                    near &= near.wrapping_sub(1);
+                    skipped = skipped.wrapping_add(1);
+                }
+                if near & bit == 0 {
+                    Val::NONE
+                } else {
+                    let at = first.wrapping_add(index(skipped));
+                    self.pool.get(at).copied().map_or(Val::NONE, Val)
+                }
+            };
+            self.note(used, value);
+            used = used.wrapping_add(1);
+            state = step(state, value.0);
+            mask &= mask.wrapping_sub(1);
+        }
+        if info.uses_far() {
+            for idx in NEAR..info.range() {
+                let value = self.peek(scope, idx);
+                self.note(used, value);
+                used = used.wrapping_add(1);
+                state = step(state, value.0);
+            }
+        }
+        (used, state)
+    }
+
+    pub fn close(&mut self, shape: Shape, term: TermId, scope: &Scope) -> Result<Val, Code> {
+        let info = *self.terms.get(term);
+        let term = self.terms.first_copy(term);
+        let (used, state) = if is_deep(&info) {
+            let chain = self.chain(&info, scope)?;
+            let root = if info.params() == 0 { 0 } else { scope.root };
+            self.note(0, Val(root));
+            self.note(1, Val(chain));
+            (2, pair(root, chain))
+        } else {
+            self.gather(&info, scope)
+        };
+        let hash = hash2(pair(shape.tag(), term.0), state);
+        let (slots, pool) = (&self.slots, &self.pool);
+        let wanted = self.buffer.get(..used).ok_or(Fail::Invalid)?;
+        let found = self.known.seek(hash, |id| {
+            let Some(slot) = slots.get(index(id)) else {
+                return false;
+            };
+            let env = match (slot.cell, shape) {
+                (Cell::Lam { term: own, env }, Shape::Lam)
+                | (Cell::Pi { term: own, env }, Shape::Pi)
+                | (Cell::Thunk { term: own, env }, Shape::Thunk)
+                    if own == term =>
+                {
+                    index(env)
+                }
+                _ => return false,
+            };
+            pool.get(env..env.wrapping_add(wanted.len()))
+                .is_some_and(|own| own.iter().zip(wanted).all(|(a, b)| a == b))
+        });
+        let at = match found {
+            Ok(id) => return Ok(Val(id)),
+            Err(at) => at,
+        };
+        let env = if let &[0] = wanted {
+            0
+        } else {
+            let env = u32::try_from(self.pool.len()).map_err(|_| Fail::Nodes)?;
+            if self.pool.len().saturating_add(wanted.len()) > self.max_nodes {
+                return Err(Fail::Nodes.into());
+            }
+            self.pool.extend_from_slice(wanted);
+            env
+        };
+        let mut level = info.level();
+        if is_deep(&info) {
+            level = level.max(wanted.get(1).map_or(u32::MAX, |&at| self.context_level(at)));
+        } else {
+            for &value in wanted.iter().skip(1) {
+                if value != 0 {
+                    level = level.max(self.level(Val(value)));
+                }
+            }
+        }
+        self.insert(at, hash, shape.cell(term, env), level, Val::NONE)
+    }
+
+    #[inline]
+    pub fn key(&mut self, term: TermId, scope: &Scope, key: &mut Key) -> Result<(), Code> {
+        if !self.fill(term, scope, key) {
+            key.used = 0;
+            key.cell = self.close(Shape::Thunk, term, scope)?;
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn fill(&self, term: TermId, scope: &Scope, key: &mut Key) -> bool {
+        let info = self.terms.get(term);
+        if info.mask & FAR != 0 {
+            return false;
+        }
+        let first = self.terms.first_copy(term);
+        let root = if info.params() == 0 { 0 } else { scope.root };
+        key.words[0] = first.0.wrapping_add(1);
+        key.words[1] = root;
+        let mut state = pair(first.0, root);
+        let mut used = 2_usize;
+        let bound = if scope.count >= NEAR {
+            u32::MAX
+        } else {
+            1_u32.wrapping_shl(scope.count).wrapping_sub(1)
+        };
+        let mut mask = info.mask & bound;
+        let top = scope.top.wrapping_sub(1);
+        while mask != 0 {
+            let at = top.wrapping_sub(index(mask.trailing_zeros()));
+            let (Some(&Val(value)), Some(word)) = (self.vars.get(at), key.words.get_mut(used))
+            else {
+                return false;
+            };
+            *word = value;
+            state = step(state, value);
+            used = used.wrapping_add(1);
+            mask &= mask.wrapping_sub(1);
+        }
+        let outer = info.mask & !bound;
+        if outer != 0 {
+            let Some(end) = self.fill_outer(outer.wrapping_shr(scope.count), scope, key, used)
+            else {
+                return false;
+            };
+            for &value in key.words.get(used..end).unwrap_or_default() {
+                state = step(state, value);
+            }
+            used = end;
+        }
+        key.used = used;
+        key.hash = hash1(state);
+        true
+    }
+
+    #[inline]
+    fn fill_outer(&self, wanted: u32, scope: &Scope, key: &mut Key, used: usize) -> Option<usize> {
+        let (mut wanted, mut used) = (wanted, used);
+        if scope.chain != 0 {
+            while wanted != 0 {
+                let value = self.peek_chain(scope.chain, wanted.trailing_zeros());
+                *key.words.get_mut(used)? = value.0;
+                used = used.wrapping_add(1);
+                wanted &= wanted.wrapping_sub(1);
+            }
+            return Some(used);
+        }
+        let mut at = index(scope.env).wrapping_add(1);
+        let mut near = scope.mask & !FAR;
+        while wanted != 0 {
+            let bit = wanted.isolate_lowest_one();
+            while near & bit.wrapping_sub(1) != 0 {
+                near &= near.wrapping_sub(1);
+                at = at.wrapping_add(1);
+            }
+            let value = if near & bit == 0 {
+                0
+            } else {
+                *self.pool.get(at)?
+            };
+            *key.words.get_mut(used)? = value;
+            used = used.wrapping_add(1);
+            wanted ^= bit;
+        }
+        Some(used)
+    }
+
+    #[must_use]
+    pub fn reach(&self, term: TermId, scope: &Scope) -> u32 {
+        let info = self.terms.get(term);
+        let mut level = info.level();
+        if is_deep(info) && scope.env == 0 && scope.context != UNKNOWN {
+            return level.max(self.context_level(scope.context));
+        }
+        let mut mask = info.mask & !FAR;
+        while mask != 0 {
+            let value = self.peek(scope, mask.trailing_zeros());
+            if value != Val::NONE {
+                level = level.max(self.level(value));
+            }
+            mask &= mask.wrapping_sub(1);
+        }
+        if info.uses_far() {
+            for idx in NEAR..info.range() {
+                let value = self.peek(scope, idx);
+                if value != Val::NONE {
+                    level = level.max(self.level(value));
+                }
+            }
+        }
+        level
+    }
+
+    #[must_use]
+    pub fn covers(&self, term: TermId, scope: &Scope, env: u32) -> bool {
+        let info = self.terms.get(term);
+        if is_deep(info) {
+            return false;
+        }
+        let mut at = index(env);
+        let root = if info.params() == 0 { 0 } else { scope.root };
+        if self.pool.get(at) != Some(&root) {
+            return false;
+        }
+        let mut mask = info.mask & !FAR;
+        while mask != 0 {
+            at = at.wrapping_add(1);
+            if self.pool.get(at) != Some(&self.peek(scope, mask.trailing_zeros()).0) {
+                return false;
+            }
+            mask &= mask.wrapping_sub(1);
+        }
+        !info.uses_far()
+            || (NEAR..info.range()).all(|idx| {
+                at = at.wrapping_add(1);
+                self.pool.get(at) == Some(&self.peek(scope, idx).0)
+            })
+    }
+}
