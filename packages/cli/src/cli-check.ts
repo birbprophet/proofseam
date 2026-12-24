@@ -158,7 +158,11 @@ const runWitness = (cwd: string, cfg: C.ProofseamConfig) => {
       const [note] =
         v.analysis === undefined ? [] : C.describeSourceScan(v.analysis);
       return {
-        ...out("witness", v.exitCode === 0, v.exitCode, v.output, v.analysis),
+        tier: "witness" as const,
+        ok: v.exitCode === 0,
+        exitCode: v.exitCode,
+        summary: v.output,
+        report: v.analysis,
         ...(note === undefined ? {} : { note }),
       };
     }

@@ -262,6 +262,61 @@ it.live(
 );
 
 it.live(
+  "check repeats globs and file names verbatim even when they read like timings",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: {
+            verb: ["generated", "dir"] as const,
+            time: ["2s", "150ms", "1.5 s", "7 ms"] as const,
+            field: ["include", "exclude"] as const,
+            loud: [false, true] as const,
+          },
+          prop: ({ verb, time, field, loud }) =>
+            Effect.gen(function* () {
+              const name = `${verb} in ${time}`;
+              const file = `${name}/a in ${time}.ts`;
+              const other = `kept in ${time}.ts`;
+              const content = loud ? LOUD : "export const calm = 1;\n";
+              const cwd = plant(dir, { [file]: content, [other]: content });
+              const scope = { [field]: [`${name}/**`] };
+              configure(cwd, scope);
+              const direct = yield* W.runCli([
+                "analyze",
+                "--cwd",
+                cwd,
+                `--${field}`,
+                `${name}/**`,
+              ]);
+              const check = yield* runCli(["check", "--cwd", cwd]);
+              const tier = yield* Effect.fromOption(
+                Arr.findFirst(
+                  check.check?.tiers ?? [],
+                  (t) => t.tier === "witness"
+                )
+              );
+              const shown = disclosure(scope, 1);
+              assert.strictEqual(tier.ok, !loud);
+              assert.strictEqual(tier.summary, direct.output);
+              assert.strictEqual(tier.note, shown[0]);
+              assert.deepStrictEqual(disclosed(check.output), shown);
+              assert.strictEqual(
+                Str.includes(` ${field === "include" ? file : other}:1:`)(
+                  check.output
+                ),
+                loud,
+                check.output
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);
+
+it.live(
   "a scoped baseline update keeps out-of-scope entries and a refused scope writes nothing",
   () =>
     withConsumer((dir) =>

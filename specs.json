@@ -10803,8 +10803,18 @@
         },
         {
           "file": "packages/cli/src/cli-check.ts",
-          "find": "...out(\"witness\", v.exitCode === 0, v.exitCode, v.output, v.analysis)",
-          "replace": "...out(\"witness\", v.exitCode === 0, v.exitCode, v.output)"
+          "find": "        report: v.analysis,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "summary: v.output,\n        report",
+          "replace": "summary: T.replace(TIMING, \"\")(v.output),\n        report"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "...(note === undefined ? {} : { note })",
+          "replace": "...(note === undefined ? {} : { note: T.replace(TIMING, \"\")(note) })"
         },
         {
           "file": "packages/cli/src/cli-check.ts",
