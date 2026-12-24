@@ -10,6 +10,7 @@ const TOKEN = /'\w+|r#\w+|\w+|::|[-=]>|[^\s\w]/gu;
 const IDENT = /^(?:r#)?[A-Za-z_]\w*$/u;
 const KEYWORD =
   /^(?:as|async|await|break|const|continue|dyn|else|enum|extern|false|fn|for|if|impl|in|let|loop|match|mod|move|mut|pub|ref|return|static|struct|trait|true|type|unsafe|use|where|while|yield)$/u;
+const SYSROOT = /^(?:std|alloc|test|proc_macro)$/u;
 const OPEN = /^[([{]$/u;
 const CLOSE = /^[)\]}]$/u;
 
@@ -41,10 +42,21 @@ export const refusedExternReference = (i: {
   readonly masked: string;
   readonly allowed: ReadonlySet<string>;
   readonly devOnly: ReadonlySet<string>;
-  readonly isLocalModule: (name: string) => boolean;
 }): string | undefined => {
   const ts = tokensOf(i.masked);
   const text = (k: number) => ts[k]?.text;
+  const modules = new Set(
+    A.filter(
+      A.map(
+        A.filter(
+          ts,
+          (_, k) => text(k - 1) === "mod" && /^[;{]$/u.test(text(k + 1) ?? "")
+        ),
+        (t) => bare(t.text)
+      ),
+      (name) => !SYSROOT.test(name)
+    )
+  );
   const from = (k: number) =>
     S.trim(
       /^[^{},;()[\]]*/u.exec(S.slice(ts[k]?.start ?? 0)(i.masked))?.[0] ?? ""
@@ -54,7 +66,7 @@ export const refusedExternReference = (i: {
     return (
       !IDENT.test(name) ||
       i.devOnly.has(name) ||
-      !(i.allowed.has(name) || (!global && i.isLocalModule(name)))
+      !(i.allowed.has(name) || (!global && modules.has(name)))
     );
   };
   const useTree = (

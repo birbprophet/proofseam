@@ -81,7 +81,7 @@ const MR = /^[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*$/u;
 const FR = /^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*){0,7}$/u;
 const SK = /\b(?:namespace|section|mutual|end)\b/u;
 const MD = new RegExp(
-  `(${String.raw`#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:#\s*\[[^[\]]*\]\s*)*`})?${String.raw`(?:\bpub(?:\s*\([^()]*\))?\s+)?\bmod\s+([A-Za-z_]\w*)\s*`};`,
+  `(${String.raw`#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:#\s*\[[^[\]]*\]\s*)*`})?${String.raw`(?:\bpub(?:\s*\([^()]*\))?\s+)?\bmod\s+(?:r#)?([A-Za-z_]\w*)\s*`};`,
   "gu"
 );
 const noK = (k: RegExp) => (x: string) => !k.test(x);
@@ -193,14 +193,10 @@ const valSrc = (
     ...A.filter(A.map(ext, normC), (c) => c !== "std"),
   ]);
   if (al0) okR.add("alloc");
-  const isMod = (n: string) =>
-    !/^(?:std|alloc|test|proc_macro)$/u.test(n) &&
-    new RegExp(`(?:^|[^\\w])mod\\s+${n}\\s*[;{]`, "u").test(s);
   return refusedExternReference({
     masked: s,
     allowed: okR,
     devOnly: new Set(A.map(devOnly, normC)),
-    isLocalModule: isMod,
   });
 };
 
@@ -329,7 +325,7 @@ const testSkips = (
       if (d !== 0) continue;
       const [a, b] = [j(dir, `${n}.rs`), j(dir, n, "mod.rs")];
       const cnt = [
-        ...S.matchAll(new RegExp(String.raw`\bmod\s+${n}\b`, "gu"))(s),
+        ...S.matchAll(new RegExp(String.raw`\bmod\s+(?:r#)?${n}\b`, "gu"))(s),
       ].length;
       if (cnt > 1 || (has.has(a) && has.has(b))) return n;
       if (mm[1] !== undefined) {

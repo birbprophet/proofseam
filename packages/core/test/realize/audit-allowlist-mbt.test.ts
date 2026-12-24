@@ -322,7 +322,14 @@ it.effect(
           lead: ["", "::"] as const,
           raw: ["", "r#"] as const,
           gap: ["", " ", "/* gap */"] as const,
-          module: ["", "mod libm {}\n", "mod a { mod libm {} }\n"] as const,
+          module: [
+            "",
+            "mod libm {}\n",
+            "mod r#libm {}\n",
+            "pub mod r#libm;\n",
+            "mod /* gap */ r#libm /* gap */ {}\n",
+            "mod a { mod libm {} }\n",
+          ] as const,
           listed: LISTED,
         },
         prop: ({ root, lead, raw, gap, module, listed }) =>
@@ -337,6 +344,52 @@ it.effect(
               JSON.stringify([code, listed])
             );
           }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  60_000
+);
+
+it.effect(
+  "checks a module file whenever production code declares it, with or without r#",
+  () =>
+    Effect.gen(function* () {
+      const names = ["part", "r#part"] as const;
+      const verdict = yield* exhaustive({
+        axes: {
+          production: ["", ...names] as const,
+          test: ["", ...names] as const,
+          layout: ["part.rs", "part/mod.rs"] as const,
+          safe: flag,
+        },
+        prop: ({ production, test, layout, safe }) => {
+          const use = `${production === "" ? "" : `#[cfg(not(test))]\npub mod ${production};\n`}${test === "" ? "" : `#[cfg(test)]\nmod ${test};\n`}`;
+          return withFixture({
+            files: {
+              ...files({ ...SHAPE, use }),
+              [`a/src/${layout}`]: safe
+                ? "pub fn h() {}\n"
+                : "pub fn h() { unsafe {} }\n",
+            },
+            use: (cwd) =>
+              Effect.gen(function* () {
+                const report = yield* auditRustCrate({
+                  cwd,
+                  crateDir: "a",
+                  trimWorkspace: true,
+                  excludeCfgTest: true,
+                  allowlist: FULL,
+                });
+                const clash = production !== "" && test !== "";
+                const testOnly = production === "" && test !== "";
+                assert.strictEqual(
+                  report.verdict,
+                  clash || !(safe || testOnly) ? "rejected" : "pass",
+                  JSON.stringify([use, layout, report.issues])
+                );
+              }),
+          });
+        },
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
