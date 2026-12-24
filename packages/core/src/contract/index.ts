@@ -1,4 +1,6 @@
 export { ASSURANCE_RUNGS, AuditSurfaceMetrics } from "./text.ts";
+export { AllowedCrateType, AllowedNoStdDep } from "./text.ts";
+export { ExactCrateVersion, RustCrateIdent } from "./text.ts";
 export { BaselineManifest, CompiledDefAuditEntry } from "./text.ts";
 export { CopyEnumStatus, DIAGNOSTIC_REGISTRY, DepNode } from "./text.ts";
 export { DepNodeId, DepNodeKind, DifferentialSummary } from "./text.ts";

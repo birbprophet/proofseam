@@ -686,6 +686,7 @@ const executeStaged = (
         stagedSourceHash: p.stagedSourceHash,
         workspaceSubset: p.req.crateManifest.workspaceSubset === true,
         excludeCfgTest: p.req.crateManifest.excludeCfgTest === true,
+        policy: p.req.crateManifest,
       });
       if (vecF) {
         const vr = yield* Fiber.join(vecF);

@@ -36,8 +36,18 @@ export type RustScalarType = typeof RustScalarType.Type;
 export type RustType =
   | { readonly kind: "scalar"; readonly scalar: RustScalarType }
   | { readonly kind: "tuple"; readonly elements: ReadonlyArray<RustType> }
+  | {
+      readonly kind: "array";
+      readonly element: RustType;
+      readonly length: number;
+    }
+  | { readonly kind: "slice"; readonly element: RustType }
   | { readonly kind: "option"; readonly inner: RustType }
   | { readonly kind: "result"; readonly ok: RustType; readonly err: RustType };
+export const MAX_RUST_SEQUENCE_LENGTH = 1024;
+const seqLength = S.Int.check(
+  S.isBetween({ minimum: 0, maximum: MAX_RUST_SEQUENCE_LENGTH })
+);
 const tupFilter = S.makeFilter(
   (xs: ReadonlyArray<RustType>) =>
     okArity(xs.length) || "tuple arity must be 2..12"
@@ -46,6 +56,8 @@ export const RustType: S.Codec<RustType> = S.suspend(() =>
   S.Union([
     St({ kind: Lit("scalar"), scalar: RustScalarType }),
     St({ kind: Lit("tuple"), elements: S.Array(RustType).check(tupFilter) }),
+    St({ kind: Lit("array"), element: RustType, length: seqLength }),
+    St({ kind: Lit("slice"), element: RustType }),
     St({ kind: Lit("option"), inner: RustType }),
     St({ kind: Lit("result"), ok: RustType, err: RustType }),
   ])
@@ -116,6 +128,10 @@ const parseIntLit = (t: RustIntType, raw: unknown, pw = 32): Res<bigint> => {
 const checkType = (t: RustType, p: string, d: number): string | undefined => {
   if (d > 8) return `${p}: type depth exceeds 8`;
   if (t.kind === "scalar") return undefined;
+  if (t.kind === "slice" && d > 0)
+    return `${p}: slice is only valid as a whole parameter type`;
+  if (t.kind === "array" || t.kind === "slice")
+    return checkType(t.element, `${p}.element`, d + 1);
   const c = (x: RustType, k: string) => checkType(x, `${p}${k}`, d + 1);
   if (t.kind === "option") return c(t.inner, ".inner");
   if (t.kind === "result") return c(t.ok, ".ok") ?? c(t.err, ".err");
@@ -162,6 +178,8 @@ const checkSig = (raw: unknown): Res<RustFunctionSignature> => {
     if (err !== undefined) return fail(err);
     pTypes.set(p.name, p.type);
   }
+  if (sig.returnType.kind === "slice")
+    return fail("returnType: slice is only valid as a whole parameter type");
   const retErr = checkType(sig.returnType, "returnType", 0);
   if (retErr !== undefined) return fail(retErr);
   const pw = sig.pointerWidth ?? 32;
@@ -185,6 +203,8 @@ export const validateRustFunctionSignature = checkSig;
 const rt = (t: RustType): string => {
   if (t.kind === "scalar") return t.scalar;
   if (t.kind === "tuple") return `(${Arr.join(Arr.map(t.elements, rt), ", ")})`;
+  if (t.kind === "array") return `[${rt(t.element)}; ${String(t.length)}]`;
+  if (t.kind === "slice") return `&[${rt(t.element)}]`;
   if (t.kind === "option") return `Option<${rt(t.inner)}>`;
   return `Result<${rt(t.ok)}, ${rt(t.err)}>`;
 };
@@ -198,6 +218,9 @@ const lt = (t: RustType): string => {
     return Arr.join(Arr.map(t.elements, f), " × ");
   }
   const a = (x: RustType) => (x.kind === "scalar" ? lt(x) : `(${lt(x)})`);
+  if (t.kind === "array")
+    return `${AE}.Array ${a(t.element)} (${AE}.Usize.ofNat ${String(t.length)})`;
+  if (t.kind === "slice") return `${AE}.Slice ${a(t.element)}`;
   return t.kind === "option"
     ? `Option ${a(t.inner)}`
     : `${AE}.core.result.Result ${a(t.ok)} ${a(t.err)}`;
@@ -227,6 +250,27 @@ const valAt = (t: RustType, v: unknown, p: string, pw = 32): Res<ValLit> => {
       rs.push(r.success.rust);
     }
     return ok({ json: js, rust: `(${Arr.join(rs, ", ")})` });
+  }
+  if (t.kind === "array" || t.kind === "slice") {
+    if (!Arr.isArray(v)) return fail(`${p}: expected ${t.kind} elements`);
+    if (t.kind === "array" && v.length !== t.length)
+      return fail(`${p}: expected array length ${String(t.length)}`);
+    if (v.length > MAX_RUST_SEQUENCE_LENGTH)
+      return fail(
+        `${p}: slice length exceeds ${String(MAX_RUST_SEQUENCE_LENGTH)}`
+      );
+    return R.map(
+      R.all(
+        Arr.map(v, (x, i) => valAt(t.element, x, `${p}[${String(i)}]`, pw))
+      ),
+      (items) => ({
+        json: Arr.map(items, (x) => x.json),
+        rust: `${t.kind === "slice" ? "&" : ""}[${Arr.join(
+          Arr.map(items, (x) => x.rust),
+          ", "
+        )}]`,
+      })
+    );
   }
   if (!isObj(v) || Rec.keys(v).length !== 1)
     return fail(`${p}: ${t.kind} needs one tag key`);

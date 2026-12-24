@@ -9,7 +9,13 @@ import * as T from "effect/Schema";
 import * as S from "effect/String";
 import * as Toml from "smol-toml";
 
-import { sha256Digest, WellFormedString as W } from "../contract/index.ts";
+import {
+  type AllowedCrateType,
+  type AllowedNoStdDep,
+  ExactCrateVersion,
+  RustCrateIdent,
+  sha256Digest,
+} from "../contract/index.ts";
 import { lst, OPEN_FLAGS, within } from "./proc.ts";
 import { codeDiag, type CrateDiagnostic } from "./rust-diagnostics.ts";
 import { resolveInsideWorkspace as inWs } from "./rust-guard.ts";
@@ -18,7 +24,11 @@ export type SArr = ReadonlyArray<string>;
 export type RecS = Record<string, string>;
 export type OptS = string | undefined;
 export type OptN = number | undefined;
-type PDep = { readonly name: string; readonly relPath: string };
+type PDep = {
+  readonly name: string;
+  readonly relPath: string;
+  readonly features: SArr;
+};
 type TomlRec = Record<string, unknown>;
 export type TT = {
   readonly s: Record<string, TomlRec>;
@@ -34,14 +44,8 @@ type TO = {
 const { fail: f, isFailure: bad, succeed: ok } = Res;
 const PK =
   /^(?:name|version|edition|publish|description|license|license-file|authors|rust-version|resolver|repository|homepage|documentation|readme|keywords|categories)$/u;
-export const CRE = /^[a-z][a-z0-9_-]{0,63}$/u;
-const PRE = /^=\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
-export const Id = W.check(T.isPattern(CRE));
-export const AllowedNoStdDep = T.Struct({
-  name: Id,
-  exactVersion: W.check(T.isPattern(PRE)),
-});
-export type AllowedNoStdDep = typeof AllowedNoStdDep.Type;
+const isCrateIdent = T.is(RustCrateIdent);
+const isExactVersion = T.is(ExactCrateVersion);
 
 export const noB = (v: string) => !S.includes("\\")(v) && !path.isAbsolute(v);
 export const noUp = (v: string) => noB(v) && !A.contains(S.split("/")(v), "..");
@@ -64,13 +68,19 @@ export const isStrArr = (v: unknown): v is SArr =>
 const isWsInh = (v: unknown) =>
   isTomlObj(v) && R.keys(v).length === 1 && v["workspace"] === true;
 
+const depFeatures = (t: RecS): SArr =>
+  A.filter(S.split(",")(t["features"] ?? ""), (x) => x !== "");
+
 const pDepObj = (v: unknown, ws: boolean): RecS | undefined => {
-  if (typeof v === "string") return PRE.test(v) ? { version: v } : undefined;
+  if (typeof v === "string")
+    return isExactVersion(v) ? { version: v } : undefined;
   if (!isTomlObj(v)) return undefined;
   const t: RecS = {};
   for (const [k, raw] of R.toEntries(v)) {
     if ((k === "version" || k === "path") && typeof raw === "string")
       t[k] = raw;
+    else if (k === "features" && isStrArr(raw) && A.every(raw, isCrateIdent))
+      t[k] = A.join(A.dedupe(raw), ",");
     else if (
       (k === "workspace" && raw === true) ||
       (k === "default-features" && raw === false)
@@ -200,7 +210,19 @@ interface CargoTomlRules {
   readonly allowedWorkspacePathDeps?: ReadonlyArray<PDep>;
   readonly allowedExternalDeps: ReadonlyArray<AllowedNoStdDep>;
   readonly allowedFeatures?: SArr | undefined;
+  readonly allowedCrateTypes?: ReadonlyArray<AllowedCrateType> | undefined;
 }
+
+const okCrateTypes = (
+  ct: SArr | undefined,
+  allowed: ReadonlyArray<AllowedCrateType>
+): boolean =>
+  ct !== undefined &&
+  A.some(ct, (x) => /^r?lib$/u.test(x)) &&
+  A.every(
+    ct,
+    (x) => /^r?lib$/u.test(x) || A.some(allowed, (allow) => allow === x)
+  );
 
 const validateParsedCargoToml = (
   c: TT,
@@ -227,9 +249,7 @@ const validateParsedCargoToml = (
   else if (isStrArr(rawCt)) ct = rawCt;
   if (
     lb &&
-    (!ct ||
-      ct.length === 0 ||
-      A.some(ct, (x) => !/^r?lib$/u.test(x)) ||
+    (!okCrateTypes(ct, i.allowedCrateTypes ?? []) ||
       A.some(R.keys(lb), (k) => !/^(?:name|crate-type|doctest|test)$/u.test(k)))
   )
     return f("Lib");
@@ -238,6 +258,8 @@ const validateParsedCargoToml = (
     const fw = raw["workspace"] === "true";
     const sp = fw ? w?.d[n] : raw;
     if (!sp || "" in sp || n === "std") return f(n);
+    const wanted = A.dedupe([...depFeatures(sp), ...depFeatures(raw)]);
+    if (wanted.length > 0 && !("path" in sp)) return f(n);
     if ("path" in sp) {
       const rp = sp["path"] ?? "";
       const ps = fw ? (i.allowedWorkspacePathDeps ?? []) : i.allowedPathDeps;
@@ -249,11 +271,18 @@ const validateParsedCargoToml = (
         !A.some(ps, (d) => d.name === n && normR(d.relPath) === nr)
       )
         return f(n);
+      const declared = A.flatMap(ps, (d) => (d.name === n ? d.features : []));
+      const refused = A.findFirst(
+        wanted,
+        (x) =>
+          !A.contains(i.allowedFeatures ?? [], x) || !A.contains(declared, x)
+      );
+      if (refused._tag === "Some") return f(`${n}/${refused.value}`);
     }
     if ("version" in sp || !("path" in sp)) {
       const v = sp["version"] ?? "";
       if (
-        !PRE.test(v) ||
+        !isExactVersion(v) ||
         !A.some(
           i.allowedExternalDeps,
           (d) => d.name === n && d.exactVersion === v
@@ -448,6 +477,14 @@ const cargoFailureDiag = (
       symbol: err,
       message: `Unlisted or invalid Cargo feature "${err}" in ${p}`,
     });
+  const [dep, feature] = S.split("/")(err);
+  if (feature !== undefined && R.has(parsed?.d ?? {}, dep))
+    return codeDiag({
+      code: "CRATE_FEATURE_REJECTED",
+      path: p,
+      symbol: err,
+      message: `Unlisted or undeclared Cargo feature "${feature}" on path dependency "${dep}" in ${p}`,
+    });
   return codeDiag({
     code: "CRATE_DEPENDENCY_REJECTED",
     path: p,
@@ -465,6 +502,21 @@ const cargoTomlString = (toml: string, section: string, key: string): OptS => {
     cur = cur[seg];
   }
   return isTomlObj(cur) && typeof cur[key] === "string" ? cur[key] : undefined;
+};
+
+export const linkableCrateToml = (toml: string): string => {
+  const parsed = Res.try(() => Toml.parse(toml));
+  if (bad(parsed)) return toml;
+  const lib = parsed.success["lib"];
+  const types = isTomlObj(lib) ? lib["crate-type"] : undefined;
+  if (!isTomlObj(lib) || !isStrArr(types)) return toml;
+  const linkable = A.filter(types, (x) => /^r?lib$/u.test(x));
+  return linkable.length === types.length
+    ? toml
+    : Toml.stringify({
+        ...parsed.success,
+        lib: { ...lib, "crate-type": [...linkable] },
+      });
 };
 
 export const tOps = {

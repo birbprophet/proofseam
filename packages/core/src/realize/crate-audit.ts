@@ -9,6 +9,12 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import {
+  AllowedCrateType,
+  AllowedNoStdDep,
+  digestOf,
+  RustCrateIdent,
+} from "../contract/index.ts";
+import {
   linkedComponent,
   lst,
   OPEN_FLAGS,
@@ -44,6 +50,75 @@ const SKIP = new Set([".git", "target", "node_modules"]);
 const LEAN_DIR = "proofseam_audit_lean";
 const NO_TARGET = "NO_TARGET_FUNCTION: no valid Rust target function";
 
+export const CrateAllowlist = S.Struct({
+  allowedNoStdDeps: S.Array(AllowedNoStdDep),
+  allowedFeatures: S.Array(RustCrateIdent),
+  allowedCrateTypes: S.Array(AllowedCrateType),
+});
+export type CrateAllowlist = typeof CrateAllowlist.Type;
+
+const isAllowedDep = S.is(AllowedNoStdDep);
+export const parseAllowedDepFlag = (
+  raw: string
+): Res.Result<AllowedNoStdDep, string> => {
+  const [name, exactVersion, ...rest] = Str.split("@")(raw);
+  const dep = { name, exactVersion };
+  return rest.length === 0 && isAllowedDep(dep)
+    ? Res.succeed(dep)
+    : Res.fail(`--allow-dep must look like NAME@=X.Y.Z: ${raw}`);
+};
+
+export const mergeCrateAllowlists = (
+  lists: ReadonlyArray<{
+    readonly [K in keyof CrateAllowlist]?: CrateAllowlist[K] | undefined;
+  }>
+): Res.Result<CrateAllowlist, string> => {
+  const pins = new Map<string, AllowedNoStdDep>();
+  for (const dep of A.flatMap(lists, (l) => l.allowedNoStdDeps ?? [])) {
+    const prior = pins.get(dep.name);
+    if (prior !== undefined && prior.exactVersion !== dep.exactVersion)
+      return Res.fail(
+        `Conflicting allowlist versions for ${dep.name}: ${prior.exactVersion} and ${dep.exactVersion}`
+      );
+    pins.set(dep.name, dep);
+  }
+  return Res.succeed({
+    allowedNoStdDeps: A.sort(
+      [...pins.values()],
+      Order.mapInput(Order.String, (d: AllowedNoStdDep) => d.name)
+    ),
+    allowedFeatures: sortedUnique(
+      A.flatMap(lists, (l) => l.allowedFeatures ?? [])
+    ),
+    allowedCrateTypes: A.dedupe(
+      A.flatMap(lists, (l) => l.allowedCrateTypes ?? [])
+    ),
+  });
+};
+
+export const crateAllowlistDigest = (l: CrateAllowlist): string =>
+  digestOf("crate-allowlist/1", [
+    A.map(l.allowedNoStdDeps, (d) => [d.name, d.exactVersion]),
+    l.allowedFeatures,
+    l.allowedCrateTypes,
+  ]);
+
+export const formatCrateAllowlist = (l: CrateAllowlist): string => {
+  const row = (label: string, xs: ReadonlyArray<string>) =>
+    xs.length === 0 ? [] : [`${label} ${A.join(xs, ", ")}`];
+  return A.join(
+    [
+      ...row(
+        "deps",
+        A.map(l.allowedNoStdDeps, (d) => `${d.name}@${d.exactVersion}`)
+      ),
+      ...row("features", l.allowedFeatures),
+      ...row("crate types", l.allowedCrateTypes),
+    ],
+    "; "
+  );
+};
+
 export const CrateAuditOptions = S.Struct({
   trimWorkspace: S.Boolean,
   excludeCfgTest: S.Boolean,
@@ -51,6 +126,7 @@ export const CrateAuditOptions = S.Struct({
   maxFiles: S.Int,
   maxTotalBytes: S.Int,
   maxDepth: S.Int,
+  allowlist: CrateAllowlist,
 });
 export type CrateAuditOptions = typeof CrateAuditOptions.Type;
 
@@ -65,6 +141,7 @@ export const CrateAuditReport = S.Struct({
   memberPaths: S.Array(S.String),
   fileCount: S.Int,
   crateSourceHash: S.NullOr(S.String),
+  allowlistDigest: S.String,
   functions: S.Array(S.String),
   targetFunctions: S.Array(S.String),
   excludedFunctions: S.Array(S.String),
@@ -83,6 +160,7 @@ export interface CrateAuditRequest {
   readonly maxTotalBytes?: number | undefined;
   readonly maxDepth?: number | undefined;
   readonly allowExternal?: boolean | undefined;
+  readonly allowlist?: CrateAllowlist | undefined;
 }
 
 export class CrateAuditError extends S.TaggedError<
@@ -296,6 +374,11 @@ const planAudit = (
     maxFiles: req.maxFiles ?? 2048,
     maxTotalBytes: req.maxTotalBytes ?? 33_554_432,
     maxDepth: req.maxDepth ?? 32,
+    allowlist: req.allowlist ?? {
+      allowedNoStdDeps: [],
+      allowedFeatures: [],
+      allowedCrateTypes: [],
+    },
   };
   const base: CrateAuditReport = {
     crate: label,
@@ -308,6 +391,7 @@ const planAudit = (
     memberPaths: [],
     fileCount: 0,
     crateSourceHash: null,
+    allowlistDigest: crateAllowlistDigest(options.allowlist),
     functions: [],
     targetFunctions: [],
     excludedFunctions: [],
@@ -520,6 +604,7 @@ const valStage = (p: Plan, root: string): CrateAuditReport => {
       crateName: p.crateName,
       edition: p.edition,
       targetFunctions: p.draftTargets,
+      ...o.allowlist,
       ...(o.excludeCfgTest ? { excludeCfgTest: true } : {}),
       ...(o.trimWorkspace ? { workspaceSubset: true } : {}),
       ...(p.maxFileBytes === undefined ? {} : { maxFileBytes: p.maxFileBytes }),

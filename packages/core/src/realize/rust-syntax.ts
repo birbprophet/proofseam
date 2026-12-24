@@ -58,12 +58,57 @@ parser.setLanguage(
   )
 );
 
+const parseRust = (src: string): Tree => {
+  const tree = parser.parse(src);
+  if (!tree) throw new Error("Failed to parse Rust source");
+  return tree;
+};
+const isTriv = (n: Node) =>
+  n.type === "line_comment" || n.type === "block_comment";
+const leavesOf = (n: Node, out: Array<Node>): Array<Node> => {
+  if (isTriv(n)) return out;
+  if (n.childCount === 0) {
+    if (!n.isMissing) out.push(n);
+  } else for (const c of n.children) leavesOf(c, out);
+  return out;
+};
+const rawIdentBorrows = (root: Node): ReadonlyArray<number> => {
+  const ls = leavesOf(root, []);
+  return A.flatMap(ls, (n, k) => {
+    const [amp, next] = [ls[k - 1], ls[k + 1]?.text];
+    return n.type === "raw" &&
+      amp?.type === "&" &&
+      next !== "const" &&
+      next !== "mut"
+      ? [amp.startIndex]
+      : [];
+  });
+};
+const parseRawIdents = (src: string): Tree => {
+  const tree = parseRust(src);
+  if (!tree.rootNode.hasError) return tree;
+  let cur = src;
+  let at = rawIdentBorrows(tree.rootNode);
+  while (at.length > 0) {
+    const out = S.split("")(cur);
+    for (const k of at) out[k] = "*";
+    cur = A.join(out, "");
+    const next = parseRust(cur);
+    if (!next.rootNode.hasError) {
+      tree.delete();
+      return next;
+    }
+    at = rawIdentBorrows(next.rootNode);
+    next.delete();
+  }
+  return tree;
+};
+
 export const withRustTree = <T>(i: {
   readonly src: string;
   readonly fn: (tree: Tree) => T;
 }): T => {
-  const tree = parser.parse(i.src);
-  if (!tree) throw new Error("Failed to parse Rust source");
+  const tree = parseRawIdents(i.src);
   try {
     return i.fn(tree);
   } finally {
@@ -107,8 +152,6 @@ const SKIP_FN = new Set([
   "attribute_item",
   "inner_attribute_item",
 ]);
-const isTriv = (n: Node) =>
-  n.type === "line_comment" || n.type === "block_comment";
 const kids = (n: Node) => A.filter(n.namedChildren, (c) => !isTriv(c));
 
 const blank = (src: string, spans: ReadonlyArray<Span>, keep = false) => {

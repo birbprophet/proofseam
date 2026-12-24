@@ -21,6 +21,7 @@ import {
   sha,
   topoLeanModuleOrder,
 } from "./rust-crate-lean.ts";
+import { linkableCrateToml } from "./rust-crate-toml.ts";
 import {
   type CrateFunctionPath,
   crateFunctionPaths,
@@ -185,6 +186,25 @@ const rjD = (
     },
   });
 
+type CrateManifestPolicy = Partial<
+  Pick<
+    RustCrateManifest,
+    "allowedNoStdDeps" | "allowedFeatures" | "allowedCrateTypes"
+  >
+>;
+const policyFields = (p: CrateManifestPolicy) => {
+  const [deps, features, types] = [
+    A.sort(p.allowedNoStdDeps ?? [], byKey("name")),
+    A.sort(p.allowedFeatures ?? [], Order.String),
+    A.sort(p.allowedCrateTypes ?? [], Order.String),
+  ];
+  return {
+    ...(deps.length === 0 ? {} : { allowedNoStdDeps: deps }),
+    ...(features.length === 0 ? {} : { allowedFeatures: features }),
+    ...(types.length === 0 ? {} : { allowedCrateTypes: types }),
+  };
+};
+
 export const computeCrateSpecHash = (i: {
   readonly crateSourceHash: string;
   readonly leanBundleHash: string;
@@ -197,8 +217,10 @@ export const computeCrateSpecHash = (i: {
   readonly stagedSourceHash?: string | undefined;
   readonly workspaceSubset?: boolean | undefined;
   readonly excludeCfgTest?: boolean | undefined;
+  readonly policy?: CrateManifestPolicy | undefined;
 }): C.Sha256Digest =>
   sha({
+    ...policyFields(i.policy ?? {}),
     aeneasModuleName: i.aeneasModuleName,
     allowedAxioms: A.sort([...i.allowedAxioms], Order.String),
     coveragePolicy: i.coveragePolicy,
@@ -421,10 +443,14 @@ export const prepareCrateRealization = (i: {
   const scope = sc.success;
   const dc = deadCode({ scope, targetFunctions: targets, excludeCfgTest: dev });
   const rsMap = new Map(A.map(scope.files, (f) => [f.path, f.code] as const));
-  const stagedText = (rel: string): string =>
+  const stagedSource = (rel: string): string =>
     rel === "Cargo.toml" && scope.workspaceToml !== undefined
       ? scope.workspaceToml
       : (rsMap.get(rel) ?? v.contents.get(rel) ?? "");
+  const stagedText = (rel: string): string =>
+    /(?:^|\/)Cargo\.toml$/u.test(rel)
+      ? linkableCrateToml(stagedSource(rel))
+      : stagedSource(rel);
   const stagedSourceHash = C.sha256Digest(
     A.join(
       A.map(

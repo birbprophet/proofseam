@@ -162,7 +162,8 @@ export const expectedScript = (i: {
   const defs = A.join(
     A.map(
       i.statements,
-      (s, idx) => `def psExp${i.nonce}x${String(idx)} : Prop := ${s}`
+      (s, idx) =>
+        `theorem psExp${i.nonce}x${String(idx)} (h : ${s}) : ${s} := h`
     ),
     "\n"
   );
@@ -173,7 +174,7 @@ export const expectedScript = (i: {
     ),
     ", "
   );
-  return `import Lean.CoreM\n${imp}\n${defs}\n${normEDef(fn)}\ndef psRunExp${i.nonce} : _root_.Lean.Core.CoreM _root_.Unit := do\n  let env ← _root_.Lean.MonadEnv.getEnv\n  for (nm, expNm) in ([${items}] : _root_.List (_root_.String × _root_.Lean.Name)) do\n    match _root_.Lean.Environment.find? env expNm with\n    | some (.defnInfo expDi) =>\n      _root_.IO.println s!"EXP:${i.nonce}:{nm}:{${fn} expDi.value}"\n    | _ => _root_.Lean.throwError s!"missing expected definition {nm}"\n  _root_.IO.println "EXP_DONE:${i.nonce}"\n#eval psRunExp${i.nonce}\n`;
+  return `import Lean.CoreM\n${imp}\n${defs}\n${normEDef(fn)}\ndef psRunExp${i.nonce} : _root_.Lean.Core.CoreM _root_.Unit := do\n  let env ← _root_.Lean.MonadEnv.getEnv\n  for (nm, expNm) in ([${items}] : _root_.List (_root_.String × _root_.Lean.Name)) do\n    match _root_.Lean.Environment.find? env expNm with\n    | some (.thmInfo expTi) =>\n      _root_.IO.println s!"EXP:${i.nonce}:{nm}:{${fn} (_root_.Lean.Expr.bindingDomain! expTi.type)}"\n    | _ => _root_.Lean.throwError s!"missing expected definition {nm}"\n  _root_.IO.println "EXP_DONE:${i.nonce}"\n#eval psRunExp${i.nonce}\n`;
 };
 
 export const parseExpNorms = (i: {

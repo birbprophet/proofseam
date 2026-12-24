@@ -9,15 +9,18 @@ import * as Res from "effect/Result";
 import * as T from "effect/Schema";
 import * as S from "effect/String";
 
-import { sha256Digest, WellFormedString as W } from "../contract/index.ts";
+import {
+  AllowedCrateType,
+  AllowedNoStdDep,
+  RustCrateIdent as Id,
+  sha256Digest,
+  WellFormedString as W,
+} from "../contract/index.ts";
 import { byKey, lst as ls } from "./proc.ts";
 import {
-  AllowedNoStdDep,
-  CRE,
   type CrateValidationFailure,
   dup,
   hashL,
-  Id,
   isStrArr,
   noB,
   normC,
@@ -106,6 +109,7 @@ export const RustCrateManifest = T.Struct({
   workspaceMemberPaths: T.optionalKey(T.Array(RP)),
   workspaceSubset: T.optionalKey(T.Boolean),
   allowedFeatures: T.optionalKey(T.Array(Id)),
+  allowedCrateTypes: T.optionalKey(T.Array(AllowedCrateType)),
   excludeCfgTest: T.optionalKey(T.Boolean),
   allowAlloc: T.optionalKey(T.Boolean),
   maxFileBytes: T.optionalKey(
@@ -390,6 +394,8 @@ const checkDups = (m: RustCrateManifest, aN: string) => {
     [
       [dup(m.targetFunctions), "targetFunctions"],
       [dup(A.map(m.allowedNoStdDeps ?? [], (d) => d.name)), "allowedNoStdDeps"],
+      [dup(m.allowedFeatures ?? []), "allowedFeatures"],
+      [dup(m.allowedCrateTypes ?? []), "allowedCrateTypes"],
       [dup(m.workspaceMemberPaths ?? []), "workspaceMemberPaths"],
       [
         dup([
@@ -457,7 +463,7 @@ const collectMembers = (
     if (cs.length === 0) nm = m.crateName;
     else if (typeof pt?.s["package"]?.["name"] === "string")
       nm = pt.s["package"]["name"];
-    if (!toml || !nm || !CRE.test(nm)) {
+    if (!toml || !nm || !T.is(Id)(nm)) {
       if (hasB)
         return fd(
           rel,
@@ -691,7 +697,11 @@ export const collectAndValidateRustCrateDetailed = (i: {
     const tr = rJ(cr, "Cargo.toml");
     const ot = A.filter(cs, ([od]) => od !== dir);
     const mkD = (base: string) =>
-      A.map(ot, ([od, on]) => ({ name: on, relPath: relP(base, od) }));
+      A.map(ot, ([od, on, , op]) => ({
+        name: on,
+        relPath: relP(base, od),
+        features: R.keys(op?.s["features"] ?? {}),
+      }));
     const pc = pre ?? pToml(toml, { mixed: mix && dir === root, dev });
     if (typeof pc === "string") return vf(pc, cDiag(pc, tr, undefined));
     const tc = valToml(pc, pw, {
@@ -701,6 +711,7 @@ export const collectAndValidateRustCrateDetailed = (i: {
       allowedWorkspacePathDeps: mkD(root),
       allowedExternalDeps: m.allowedNoStdDeps ?? [],
       allowedFeatures: m.allowedFeatures,
+      allowedCrateTypes: m.allowedCrateTypes,
     });
     if (bad(tc)) return vf(tc.failure, cDiag(tc.failure, tr, pc));
     const libRs = j(dir, "src", "lib.rs");

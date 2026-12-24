@@ -83,6 +83,24 @@ A time-of-check to time-of-use (TOCTOU) swap replaces an executable after it is 
 
 A digest pin fixes which bytes load. It does not make code in those bytes safe to run next to the audit, so no pin or flag relaxes this list. Meta-programming libraries, including the full Aeneas Lean library, therefore cannot be loaded.
 
+## Rust Crate Policy Boundary
+
+**Checked, failing closed:**
+
+- `realize audit` and `realize verify` refuse every external dependency, Cargo feature, and extra crate type that is not allowlisted. `realize audit` takes the allowlist from flags and from the crate's `realize.crates` entry in `proofseam.json`; `realize verify` takes it from the request manifest.
+- An allowlisted dependency needs an exact `=X.Y.Z` version. Two different versions for one crate, a malformed flag, or a malformed config entry stop the audit before it starts.
+- A feature on a path dependency must be allowlisted and declared by that dependency, whether the crate or `[workspace.dependencies]` requests it. Features on registry dependencies are always refused.
+- `cdylib` is the only crate type that can be allowlisted, and only next to `lib` or `rlib`. `dylib`, `staticlib`, `proc-macro`, and `bin` are always refused.
+- Each audit report, accepted or refused, records the merged allowlist and its digest. A nonempty allowlist also changes `crateSpecHash`.
+- The Rust parser reads `&raw` as a raw borrow. When a file does not parse, each `&raw` that is not followed by `const` or `mut` is read again as a borrow of a variable named `raw`. The result counts only if the whole file then parses. `&raw const` and `&raw mut` are still reported as raw pointers.
+- Conformance vectors accept `[T; N]` and `&[T]` with at most 1,024 elements. An array must have exactly `N` elements. A slice is accepted only as a whole parameter type.
+- Array lengths in a theorem statement must be written `(Aeneas.Std.Usize.ofNat N)`, because the Lean bundle policy refuses `#usize`.
+
+**Not established:**
+
+- An allowlist entry is a decision by its author. The source of an allowlisted registry crate is not audited, and may use `unsafe` or `std`.
+- `realize verify` builds a crate that allowlists `cdylib` as `rlib` only, and `stagedSourceHash` covers that rewritten manifest. The shared library itself is never built or checked.
+
 ## Lean Source Policy Boundary
 
 - **Options:** `set_option` is accepted as a command, term, or tactic only for `autoImplicit false`, `relaxedAutoImplicit false`, and `true` or `false` values of `linter.*`, `pp.*`, and `format.*`. Numeric and string values, escaped names, and every other option are refused, including `debug.*`, `compiler.*`, `warn.*`, `trace.*`, `maxHeartbeats`, and `maxRecDepth`. The Lean driver decides on parsed syntax, so comments and line breaks do not matter. The zygote pool still refuses `set_option` entirely.

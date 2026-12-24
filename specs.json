@@ -960,6 +960,208 @@
         }
       ]
     },
+    "packages/core/test/realize/raw-ident-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-syntax.ts",
+        "packages/core/test/realize/crate-fixture.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "next !== \"const\" &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "next !== \"mut\"",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "while (at.length > 0) {",
+          "replace": "while (false) {"
+        }
+      ]
+    },
+    "packages/core/test/realize/audit-allowlist-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/crate-audit.ts",
+        "packages/core/src/realize/cli.ts",
+        "packages/core/src/realize/rust-crate-toml.ts",
+        "packages/core/src/realize/rust-crate-collect.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/test/realize/crate-fixture.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "A.some(ct, (x) => /^r?lib$/u.test(x)) &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "A.some(allowed, (allow) => allow === x)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "!A.contains(i.allowedFeatures ?? [], x)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "!A.contains(declared, x)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "if (wanted.length > 0 && !(\"path\" in sp)) return f(n);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "A.dedupe([...depFeatures(sp), ...depFeatures(raw)])",
+          "replace": "depFeatures(sp)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "A.dedupe([...depFeatures(sp), ...depFeatures(raw)])",
+          "replace": "depFeatures(raw)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "if (feature !== undefined && R.has(parsed?.d ?? {}, dep))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/crate-audit.ts",
+          "find": "if (prior !== undefined && prior.exactVersion !== dep.exactVersion)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/crate-audit.ts",
+          "find": "    l.allowedFeatures,\n    l.allowedCrateTypes,\n  ]);",
+          "replace": "    l.allowedCrateTypes,\n  ]);"
+        },
+        {
+          "file": "packages/core/src/realize/crate-audit.ts",
+          "find": "      ...o.allowlist,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/crate-audit.ts",
+          "find": "rest.length === 0 && isAllowedDep(dep)",
+          "replace": "isAllowedDep(dep)"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "mergeCrateAllowlists([t.entry ?? {}, flagAllow])",
+          "replace": "mergeCrateAllowlists([flagAllow])"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "mergeCrateAllowlists([t.entry ?? {}, flagAllow])",
+          "replace": "mergeCrateAllowlists([t.entry ?? {}])"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "export const AllowedCrateType = Lit([\"cdylib\"]);",
+          "replace": "export const AllowedCrateType = Lit([\"cdylib\", \"staticlib\"]);"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "allowedFeatures: Opt(A(RustCrateIdent)),",
+          "replace": "allowedFeatures: Opt(A(NE)),"
+        }
+      ]
+    },
+    "packages/core/test/realize/sequence-vectors-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-ir.ts",
+        "packages/core/src/realize/rust-crate-prepare.ts",
+        "packages/core/src/realize/rust-crate-toml.ts",
+        "packages/core/test/realize/crate-fixture.ts",
+        "packages/core/test/realize/sequence-fixture.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "if (t.kind === \"slice\" && d > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "if (sig.returnType.kind === \"slice\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "if (t.kind === \"array\" && v.length !== t.length)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "if (v.length > MAX_RUST_SEQUENCE_LENGTH)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "t.kind === \"slice\" ? \"&\" : \"\"",
+          "replace": "\"\""
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "S.isBetween({ minimum: 0, maximum: MAX_RUST_SEQUENCE_LENGTH })",
+          "replace": "S.isBetween({ minimum: -1, maximum: MAX_RUST_SEQUENCE_LENGTH })"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "(${AE}.Usize.ofNat ${String(t.length)})",
+          "replace": "${String(t.length)}#usize"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "linkableCrateToml(stagedSource(rel))",
+          "replace": "stagedSource(rel)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "...(deps.length === 0 ? {} : { allowedNoStdDeps: deps }),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "...(features.length === 0 ? {} : { allowedFeatures: features }),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "...(types.length === 0 ? {} : { allowedCrateTypes: types }),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "A.sort(p.allowedFeatures ?? [], Order.String)",
+          "replace": "(p.allowedFeatures ?? [])"
+        }
+      ]
+    },
+    "packages/core/test/realize/rust-realize-sequences.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-crate-collect.ts",
+        "packages/core/src/realize/rust-crate-exec.ts",
+        "packages/core/src/realize/rust-crate-lean.ts",
+        "packages/core/test/realize/crate-fixture.ts",
+        "packages/core/test/realize/sequence-fixture.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-crate-collect.ts",
+          "find": "      allowedCrateTypes: m.allowedCrateTypes,\n",
+          "replace": ""
+        }
+      ]
+    },
     "packages/core/test/realize/sdf-equiv.test.ts": {
       "covers": ["rust/proofseam-core/src/sdf.rs"],
       "breaks": [
