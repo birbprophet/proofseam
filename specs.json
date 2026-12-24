@@ -9841,7 +9841,8 @@
         "packages/cli/src/mcp.ts",
         "packages/cli/src/cli-check.ts",
         "packages/cli/src/cli-shared.ts",
-        "packages/cli/src/analyze-fixes.ts"
+        "packages/cli/src/analyze-fixes.ts",
+        "packages/cli/test/consumer-harness.ts"
       ],
       "breaks": [
         {

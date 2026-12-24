@@ -192,7 +192,7 @@ const LOADS = {
     `import { default as K } from "${m}";\nK.${k}();`,
     2,
   ],
-  require: (m, k) => [`const K = require("${m}");\nK.${k}();`, 2],
+  commonjs: (m, k) => [`const K = require("${m}");\nK.${k}();`, 2],
   importEquals: (m, k) => [`import K = require("${m}");\nK.${k}();`, 2],
   qualified: (m, k) => [
     `import K = require("${m}");\nimport r = K.${k};\nr();`,
