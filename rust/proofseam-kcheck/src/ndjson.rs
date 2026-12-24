@@ -567,6 +567,19 @@ impl StreamState {
         if self.parse_only || self.checker.is_none() || self.format_version.is_none() {
             return None;
         }
+        let paid = self.payload.get();
+        let read = self.read_known(bytes, line_no);
+        if read.is_none() {
+            self.payload.set(paid);
+        }
+        read
+    }
+
+    fn read_known<'a>(
+        &mut self,
+        bytes: &'a [u8],
+        line_no: usize,
+    ) -> Option<Result<&'a [u8], CheckError>> {
         let window = bytes.get(..=MAX_LINE_BYTES).unwrap_or(bytes);
         let mut at = Cursor(window);
         let defines = at.skip(b"{\"thm\":{").is_none();
