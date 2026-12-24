@@ -3,6 +3,7 @@ import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as vm from "node:vm";
 
 export const ALL_SHARDS: ReadonlyArray<string> = Object.freeze([
   "formal",
@@ -363,157 +364,120 @@ const MAX_BUFFER = 256 * 1024 * 1024;
 const CODE_FILE = /\.[cm]?[jt]sx?$/u;
 const TYPESCRIPT_FILE = /\.(?:[cm]?ts|tsx)$/u;
 const PRODUCTION_SOURCE = /^packages\/[^/]+\/src\//u;
-const REGEX_PREFIX_WORDS = new Set<string>([
-  "await",
-  "case",
-  "delete",
-  "do",
-  "else",
-  "in",
-  "instanceof",
-  "new",
-  "of",
-  "return",
-  "throw",
-  "typeof",
-  "void",
-  "yield",
-]);
-const CLOSERS: ReadonlyMap<string, string> = new Map([
-  ["(", ")"],
-  ["[", "]"],
-  ["{", "}"],
-]);
-const WORD = /[\p{ID_Start}$_#\d][\p{ID_Continue}$\u200c\u200d]*/uy;
-const BLANK = /(?:\s|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?\*\/)+/uy;
-const QUOTED = /"(?:[^"\\\r\n]|\\[\s\S])*"|'(?:[^'\\\r\n]|\\[\s\S])*'/uy;
-const TEMPLATE_CHUNK = /(?:[^`\\$]|\\[\s\S]|\$(?!\{))*(`|\$\{)/uy;
-const REGEX_LITERAL =
-  /\/(?:[^/\\[\r\n]|\\[^\r\n]|\[(?:[^\]\\\r\n]|\\[^\r\n])*\])+\/[a-z]*/uy;
+const PARSE_MODULES = "--parse-modules";
+const GAP = String.raw`(?:\s|//[^\r\n\u2028\u2029]*|/\*[\s\S]*?\*/)*`;
+const LITERAL = String.raw`(?:"([^"\\\r\n]+)"|'([^'\\\r\n]+)'|${"`"}([^${"`"}\\$]+)${"`"})`;
+const CALL = new RegExp(`${GAP}\\(`, "uy");
+const LITERAL_CALL = new RegExp(`${GAP}\\(${GAP}${LITERAL}${GAP}[),]`, "uy");
+const TYPE_DECLARATION = new RegExp(
+  `${GAP}type(?:\\s|//[^\\r\\n]*|/\\*[\\s\\S]*?\\*/|[^"'\`;=/])*?from${GAP}${LITERAL}`,
+  "uy"
+);
 
-interface SourceToken {
-  readonly kind: "word" | "string" | "template" | "regex" | "punct";
-  readonly text: string;
+interface ModuleImports {
+  readonly error: string;
+  readonly specifiers: ReadonlyArray<string>;
 }
 
-const tokenizeSource = (source: string): ReadonlyArray<SourceToken> => {
-  const tokens: Array<SourceToken> = [];
-  const open: Array<string> = [];
-  let at = source.startsWith("#!") ? source.search(/$/mu) : 0;
-  const take = (pattern: RegExp): string | undefined => {
-    pattern.lastIndex = at;
-    const text = pattern.exec(source)?.[0];
-    if (text !== undefined) at += text.length;
-    return text;
-  };
-  const need = (pattern: RegExp, what: string): string => {
-    const start = at;
-    const text = take(pattern);
-    if (text === undefined)
-      throw new Error(`unterminated ${what} at offset ${start}`);
-    return text;
-  };
-  const takeTemplate = (): void => {
-    const text = need(TEMPLATE_CHUNK, "template");
-    tokens.push({ kind: "template", text });
-    if (text.endsWith("${")) open.push("`");
-  };
-  const regexAllowed = (): boolean => {
-    const last = tokens.at(-1);
-    if (last === undefined) return true;
-    if (last.kind === "word") return REGEX_PREFIX_WORDS.has(last.text);
-    return last.kind === "punct" && !/[)\]}]/u.test(last.text);
-  };
-  while (at < source.length) {
-    if (take(BLANK) !== undefined) continue;
-    const word = take(WORD);
-    if (word !== undefined) {
-      tokens.push({ kind: "word", text: word });
-      continue;
-    }
-    const ch = source[at] ?? "";
-    if (ch === '"' || ch === "'") {
-      const text = need(QUOTED, "string");
-      tokens.push({ kind: "string", text: text.slice(1, -1) });
-    } else if (ch === "/" && source[at + 1] === "*") {
-      throw new Error(`unterminated comment at offset ${at}`);
-    } else if (ch === "/" && regexAllowed()) {
-      tokens.push({ kind: "regex", text: need(REGEX_LITERAL, "regex") });
-    } else if (ch === "`") {
-      at += 1;
-      takeTemplate();
-    } else if (ch === "}" && open.at(-1) === "`") {
-      open.pop();
-      at += 1;
-      takeTemplate();
-    } else {
-      const closer = CLOSERS.get(ch);
-      if (closer !== undefined) open.push(closer);
-      else if (/[)\]}]/u.test(ch) && open.pop() !== ch)
-        throw new Error(`unbalanced '${ch}' at offset ${at}`);
-      tokens.push({ kind: "punct", text: ch });
-      at += 1;
-    }
-  }
-  if (open.length > 0) throw new Error("unbalanced source brackets");
-  return tokens;
+const matchAt = (
+  pattern: RegExp,
+  source: string,
+  at: number
+): RegExpExecArray | null => {
+  pattern.lastIndex = at;
+  return pattern.exec(source);
 };
 
-export const parseModuleSpecifiers = (source: string): ReadonlySet<string> => {
-  const tokens = tokenizeSource(source);
-  const found = new Set<string>();
-  const is = (index: number, text: string): boolean => {
-    const token = tokens[index];
-    return (
-      token !== undefined &&
-      (token.kind === "word" || token.kind === "punct") &&
-      token.text === text
-    );
-  };
-  const put = (index: number): void => {
-    const token = tokens[index];
-    const text =
-      token?.kind === "template" ? token.text.slice(0, -1) : token?.text;
-    if (
-      (token?.kind !== "string" && token?.kind !== "template") ||
-      text === undefined ||
-      text === "" ||
-      token.text.endsWith("${") ||
-      text.includes("\\")
-    )
-      throw new Error("unsupported module specifier");
-    found.add(text);
-  };
-  const putFrom = (start: number): void => {
-    for (let index = start; index < tokens.length; index += 1) {
-      const token = tokens[index];
-      if (is(index, "from") && tokens[index + 1]?.kind === "string") {
-        put(index + 1);
-        return;
-      }
-      if (token?.kind === "punct" && !/[{},*]/u.test(token.text)) break;
+const literalOf = (match: RegExpExecArray): string =>
+  match[1] ?? match[2] ?? match[3] ?? "";
+
+const parsesAsModule = (source: string): boolean => {
+  try {
+    return new vm.SourceTextModule(source).status === "unlinked";
+  } catch {
+    return false;
+  }
+};
+
+const findSpecifiers = (file: string, source: string): ReadonlySet<string> => {
+  const code = TYPESCRIPT_FILE.test(file)
+    ? stripTypeScriptTypes(source)
+    : source;
+  if (code.length !== source.length)
+    throw new Error("type stripping moved the source");
+  const { moduleRequests } = new vm.SourceTextModule(code);
+  const found = new Set(moduleRequests.map(({ specifier }) => specifier));
+  for (const { 0: word, index } of source.matchAll(
+    /\b(?:import|export|require)\b/gu
+  )) {
+    const end = index + word.length;
+    if (!code.startsWith(word, index)) {
+      const erased =
+        matchAt(LITERAL_CALL, source, end) ??
+        matchAt(TYPE_DECLARATION, source, end);
+      if (erased !== null) found.add(literalOf(erased));
+      continue;
     }
-    throw new Error("unsupported module declaration");
-  };
-  for (let index = 0; index < tokens.length; index += 1) {
-    if (is(index - 1, ".") && !is(index - 2, ".")) continue;
-    if (is(index, "import")) {
-      if (is(index + 1, "(")) {
-        if (!is(index + 3, ")") && !is(index + 3, ","))
-          throw new Error("unsupported dynamic import");
-        put(index + 2);
-      } else if (tokens[index + 1]?.kind === "string") put(index + 1);
-      else if (!is(index + 1, ".") && !is(index + 1, ":")) putFrom(index + 1);
-    } else if (is(index, "export")) {
-      const start = is(index + 1, "type") ? index + 2 : index + 1;
-      if (is(start, "*")) putFrom(start);
-      if (!is(start, "{")) continue;
-      let end = start;
-      while (!is(end, "}")) end += 1;
-      if (is(end + 1, "from")) put(end + 2);
-    }
+    if (word === "export" || matchAt(CALL, code, end) === null) continue;
+    const masked = `${code.slice(0, index)}1 1${code.slice(end)}`;
+    if (parsesAsModule(masked)) continue;
+    const call = matchAt(LITERAL_CALL, code, end);
+    if (call === null) throw new Error(`unsupported ${word} at ${index}`);
+    found.add(literalOf(call));
   }
   return found;
+};
+
+const parseTexts = (
+  input: string,
+  width: number
+): ReadonlyArray<ReadonlyArray<string>> => {
+  const rows = parseStrictJson(input);
+  if (!Array.isArray(rows)) throw new Error("expected module rows");
+  return rows.map((row: unknown) => {
+    const texts: ReadonlyArray<unknown> = Array.isArray(row) ? row : [];
+    const strings = texts.filter((text) => typeof text === "string");
+    if (strings.length < width || strings.length !== texts.length)
+      throw new Error("invalid module row");
+    return strings;
+  });
+};
+
+const parseModules = (input: string): string =>
+  JSON.stringify(
+    parseTexts(input, 2).map(([file = "", source = ""]) => {
+      try {
+        return [file, "", ...findSpecifiers(file, source)];
+      } catch (cause) {
+        return [file, String(cause)];
+      }
+    })
+  );
+
+export const readModules = (
+  sources: ReadonlyArray<readonly [file: string, source: string]>
+): ReadonlyMap<string, ModuleImports> => {
+  const output = execFileSync(
+    process.execPath,
+    [
+      "--no-warnings",
+      "--experimental-vm-modules",
+      fileURLToPath(import.meta.url),
+      PARSE_MODULES,
+    ],
+    {
+      encoding: "utf8",
+      input: JSON.stringify(sources),
+      maxBuffer: MAX_BUFFER,
+      stdio: ["pipe", "pipe", "pipe"],
+    }
+  );
+  return new Map(
+    parseTexts(output, 2).map(([file = "", error = "", ...specifiers]) => [
+      file,
+      { error, specifiers },
+    ])
+  );
 };
 
 export interface SourceTree {
@@ -521,10 +485,12 @@ export interface SourceTree {
   readonly read: (path: string) => string;
 }
 
-const readJavaScript = (tree: SourceTree, file: string): string => {
-  const source = tree.read(file);
-  return TYPESCRIPT_FILE.test(file) ? stripTypeScriptTypes(source) : source;
-};
+export const helperFiles = (
+  tree: SourceTree
+): ReadonlyArray<readonly [file: string, source: string]> =>
+  [...tree.files]
+    .filter((file) => CODE_FILE.test(file) && !PRODUCTION_SOURCE.test(file))
+    .map((file) => [file, tree.read(file)]);
 
 const readAliases = (
   tree: SourceTree
@@ -613,19 +579,22 @@ const localTarget = (input: {
 export const closeFormalSuites = ({
   suites,
   tree,
+  modules = readModules(helperFiles(tree)),
 }: {
   readonly suites: ReadonlyArray<FormalSuite>;
   readonly tree: SourceTree;
+  readonly modules?: ReadonlyMap<string, ModuleImports>;
 }): ReadonlyArray<FormalSuite> => {
   const aliases = readAliases(tree);
   const edges = new Map<string, ReadonlyArray<string>>();
   const importsOf = (importer: string): ReadonlyArray<string> => {
     const known = edges.get(importer);
     if (known !== undefined) return known;
-    if (!tree.files.has(importer))
+    const parsed = modules.get(importer);
+    if (parsed === undefined)
       throw new Error(`missing source file: ${importer}`);
-    readJavaScript(tree, importer);
-    const targets = [...parseModuleSpecifiers(tree.read(importer))].flatMap(
+    if (parsed.error !== "") throw new Error(`${importer}: ${parsed.error}`);
+    const targets = parsed.specifiers.flatMap(
       (specifier) =>
         localTarget({ importer, specifier, aliases, files: tree.files }) ?? []
     );
@@ -640,43 +609,6 @@ export const closeFormalSuites = ({
           if (!PRODUCTION_SOURCE.test(target)) closure.add(target);
     return { ...suite, closure };
   });
-};
-
-const PARSE_MODULES = `
-const { SourceTextModule } = require("node:vm");
-const sources = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-for (const [identifier, source] of sources)
-  new SourceTextModule(source, { identifier });
-`;
-
-const assertModulesParse = ({
-  suites,
-  tree,
-}: {
-  readonly suites: ReadonlyArray<FormalSuite>;
-  readonly tree: SourceTree;
-}): void => {
-  const files = new Set(
-    suites.flatMap(({ inputs, closure }) => [...(closure ?? inputs)])
-  );
-  const sources = [...files]
-    .filter((file) => CODE_FILE.test(file) && !PRODUCTION_SOURCE.test(file))
-    .map((file) => [file, readJavaScript(tree, file)]);
-  execFileSync(
-    process.execPath,
-    [
-      "--no-warnings",
-      "--experimental-vm-modules",
-      "--input-type=commonjs",
-      "--eval",
-      PARSE_MODULES,
-    ],
-    {
-      input: JSON.stringify(sources),
-      maxBuffer: MAX_BUFFER,
-      stdio: ["pipe", "pipe", "pipe"],
-    }
-  );
 };
 
 export const closeTriggers = ({
@@ -1045,7 +977,6 @@ export const runCli = (
           .filter((f) => f.length > 0);
         const tree = loadHeadTree();
         const closed = closeFormalSuites({ suites, tree });
-        assertModulesParse({ suites: closed, tree });
         plan = selectPlan({
           files: changed,
           triggers: closeTriggers({
@@ -1079,4 +1010,8 @@ const isMain = (): boolean => {
   }
 };
 
-if (isMain()) runCli();
+if (isMain()) {
+  if (process.argv[2] === PARSE_MODULES)
+    process.stdout.write(parseModules(readFileSync(0, "utf8")));
+  else runCli();
+}

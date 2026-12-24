@@ -26,13 +26,14 @@ import {
   buildSelectOutput,
   closeFormalSuites,
   closeTriggers,
+  helperFiles,
   formalSuiteSeconds,
   isUnsafePath,
   loadFormalSuites,
   loadSpecsTriggers,
   packFormalShards,
+  readModules,
   parseFormalSuites,
-  parseModuleSpecifiers,
   parseSpecsTriggers,
   selectPlan,
   selectShards,
@@ -1300,17 +1301,30 @@ it.effect(
 
 const WITNESS = "packages/core/test/witness";
 const PRODUCTION = "packages/core/src/witness";
-const IMPORT_FORMS: ReadonlyArray<(specifier: string) => string> = [
-  (s) => `import { a } from "${s}";`,
-  (s) => `import type {\n  A,\n  B,\n} from '${s}';`,
-  (s) => `import d, * as ns from "${s}";`,
+const HIDDEN_IMPORTS: ReadonlyArray<(specifier: string) => string> = [
+  (s) => `const of = 12; const n = of / [await import("${s}")].length / 2;`,
+  (s) =>
+    `const async = 1; const n = async / [await import("${s}")].length / 2;`,
+  (s) => `let get = 4; const n = get++ / [await import("${s}")].length / 2;`,
+  (s) => `const from = 2; const n = from / 2; const q = "/"; import("${s}");`,
+  (s) => `const o = {}; if (o) /"/u.test("a"); import("${s}"); const q = '"';`,
+  (s) => `const f = () => { return\n/'/u.test("'") || import("${s}"); };`,
+  (s) => `const f = async () => { await /* " */ import /* ( */ ("${s}"); };`,
+];
+const IMPORT_FORMS: ReadonlyArray<(specifier: string, id: number) => string> = [
+  (s, id) => `import { a as a${id} } from "${s}";`,
+  (s, id) => `import type {\n  A${id},\n  B${id},\n} from '${s}';`,
+  (s, id) => `import d${id}, * as ns${id} from "${s}";`,
   (s) => `import "${s}";`,
-  (s) => `export { a as b, type C } from "${s}";`,
-  (s) => `export type { A } from "${s}";`,
+  (s, id) => `export { a as b${id}, type C${id} } from "${s}";`,
+  (s, id) => `export type { A as E${id} } from "${s}";`,
   (s) => `export * from "${s}";`,
-  (s) => `export * as ns from "${s}";`,
-  (s) => `const later = () => import("${s}");`,
-  (s) => `const later = \`\${await import(\`${s}\`)}\`;`,
+  (s, id) => `export * as out${id} from "${s}";`,
+  (s, id) => `type T${id} = import("${s}").T;`,
+  (s, id) => `const later${id} = () => import("${s}");`,
+  (s, id) => `const later${id} = \`\${await import(\`${s}\`)}\`;`,
+  (s, id) => `const later${id} = () => require("${s}");`,
+  ...Arr.map(HIDDEN_IMPORTS, (form) => (s: string) => `{ ${form(s)} }`),
 ];
 const DECOYS = [
   '// import "./missing.ts";',
@@ -1319,7 +1333,9 @@ const DECOYS = [
   "const q = 'import \"./missing.ts\"';",
   'const r = /[/"`]import "\\.\\/missing\\.ts"/u;',
   'const o = { import: "./missing.ts" }; o.import;',
-  "export { local }; export const half = (4 / 2) / 1;",
+  'const u = "import(\'./missing.ts\')"; // import("./missing.ts")',
+  'const v = /import("\\.\\/missing\\.ts")/u;',
+  "const local = 1; export { local }; export const half = (4 / 2) / 1;",
 ] as const;
 const MALFORMED_SOURCES = [
   "export const value = ;",
@@ -1353,8 +1369,10 @@ const BAD_SOURCES = [
   'import a from "/packages/core/test/witness/leaf.ts";',
   'import a from "../../../../../leaf.ts";',
   'import a = require("./leaf.ts");',
-  'import "./le\\u0061f.ts";',
+  'const later = import("./le\\u0061f.ts");',
   "const later = import(name);",
+  "const later = require(name);",
+  "const of = 1; const n = of / [await import(name)].length / 2;",
   'const later = import("./leaf.ts" + name);',
   "const later = import(`./${name}.ts`);",
   "import { a } from",
@@ -1369,6 +1387,7 @@ const BAD_SOURCES = [
 ] as const;
 const GOOD_TARGETS = [
   ["./leaf.ts", [`${WITNESS}/leaf.ts`]],
+  ["./le\\u0061f.ts", [`${WITNESS}/leaf.ts`]],
   ["./leaf", [`${WITNESS}/leaf.ts`]],
   ["./leaf.js", [`${WITNESS}/leaf.ts`]],
   ["./leaf.ts?raw", [`${WITNESS}/leaf.ts`]],
@@ -1404,6 +1423,38 @@ const decodeMatrix = S.decodeUnknownSync(
     )
   )
 );
+
+const closeAll = (
+  cases: ReadonlyArray<{
+    readonly suites: ReadonlyArray<FormalSuite>;
+    readonly tree: SourceTree;
+  }>
+): ReadonlyArray<() => ReadonlyArray<FormalSuite>> => {
+  const modules = readModules(
+    Arr.flatMap(cases, ({ tree }, index) =>
+      Arr.map(
+        helperFiles(tree),
+        ([file, source]) => [`${index}/${file}`, source] as const
+      )
+    )
+  );
+  return Arr.map(
+    cases,
+    ({ suites, tree }, index) =>
+      () =>
+        closeFormalSuites({
+          suites,
+          tree,
+          modules: new Map(
+            Arr.flatMap([...modules], ([key, parsed]) =>
+              Str.startsWith(`${index}/`)(key)
+                ? [[Str.slice(`${index}/`.length)(key), parsed] as const]
+                : []
+            )
+          ),
+        })
+  );
+};
 
 const treeOf = (sources: Readonly<Record<string, string>>): SourceTree => {
   const all = new Map([
@@ -1511,163 +1562,212 @@ it.effect(
     Effect.gen(function* () {
       const suiteFile = (index: number): string =>
         `${WITNESS}/n${index}.mbt.test.ts`;
+      const plan = ({
+        size,
+        edges,
+        aliased,
+        decoy,
+        covered,
+        production,
+        broken,
+      }: {
+        readonly size: number;
+        readonly edges: ReadonlyArray<number>;
+        readonly aliased: boolean;
+        readonly decoy: number;
+        readonly covered: number;
+        readonly production: number;
+        readonly broken: number;
+      }) => {
+        const nodeFile = (index: number): string => {
+          if (index < 2) return suiteFile(index);
+          const dir = index === production ? PRODUCTION : WITNESS;
+          return `${dir}/n${index}.ts`;
+        };
+        const nodes = Arr.makeBy(size, (index) => index);
+        const specifierOf = (from: number, to: number): string => {
+          const file = nodeFile(to);
+          if (aliased) {
+            const scope = to === production ? "source" : "witness";
+            return `@proofseam/core/${scope}/${path.posix.basename(file, ".ts")}`;
+          }
+          const dir = path.posix.dirname(nodeFile(from));
+          const relative = path.posix.relative(dir, file);
+          return Str.startsWith(".")(relative) ? relative : `./${relative}`;
+        };
+        const sources = R.fromEntries(
+          Arr.map(nodes, (from) => [
+            nodeFile(from),
+            Arr.join(
+              [
+                DECOYS[(decoy + from) % DECOYS.length] ?? "",
+                ...Arr.map(nodes, (to) => {
+                  const form = IMPORT_FORMS[(edges[from * size + to] ?? 0) - 1];
+                  return form === undefined
+                    ? ""
+                    : form(specifierOf(from, to), to);
+                }),
+                from === broken ? 'export * from "./missing.ts";' : "",
+              ],
+              "\n"
+            ),
+          ])
+        );
+        const reach = (roots: ReadonlyArray<number>) => {
+          let seen = new Set(roots);
+          for (const _ of nodes)
+            seen = new Set([
+              ...seen,
+              ...Arr.filter(
+                nodes,
+                (to) =>
+                  to !== production &&
+                  Arr.some(
+                    nodes,
+                    (from) =>
+                      from !== production &&
+                      seen.has(from) &&
+                      (edges[from * size + to] ?? 0) > 0
+                  )
+              ),
+            ]);
+          return seen;
+        };
+        const reached: ReadonlyArray<ReadonlySet<number>> = [
+          reach([0, covered]),
+          reach([1]),
+        ];
+        const suites = parseFormalSuites({
+          mbt: {
+            [nodeFile(0)]: { covers: [nodeFile(covered)] },
+            [nodeFile(1)]: { covers: ["docs/a.md"], breaks: BREAKS },
+          },
+        });
+        return {
+          nodes,
+          nodeFile,
+          reached,
+          suites,
+          tree: treeOf(sources),
+          fails:
+            broken !== production &&
+            Arr.some(reached, (set) => set.has(broken)),
+        };
+      };
       const verdict = yield* checkTape({
         seed: 0x246_0002,
-        runs: 200,
-        gen: (t) => {
-          const size = t.int(3, 8);
-          return {
-            size,
-            edges: Arr.makeBy(size * size, () =>
-              t.int(0, 3) === 0 ? t.int(1, IMPORT_FORMS.length) : 0
-            ),
-            aliased: t.int(0, 1) === 1,
-            decoy: t.int(0, DECOYS.length - 1),
-            covered: t.int(2, size - 1),
-            production: t.int(0, 1) === 1 ? t.int(2, size - 1) : -1,
-            broken: t.int(0, 2) === 0 ? t.int(0, size - 1) : -1,
-          };
-        },
-        prop: ({ size, edges, aliased, decoy, covered, production, broken }) =>
+        runs: 10,
+        gen: (t) =>
+          Arr.makeBy(20, () => {
+            const size = t.int(3, 8);
+            return {
+              size,
+              edges: Arr.makeBy(size * size, () =>
+                t.int(0, 3) === 0 ? t.int(1, IMPORT_FORMS.length) : 0
+              ),
+              aliased: t.int(0, 1) === 1,
+              decoy: t.int(0, DECOYS.length - 1),
+              covered: t.int(2, size - 1),
+              production: t.int(0, 1) === 1 ? t.int(2, size - 1) : -1,
+              broken: t.int(0, 2) === 0 ? t.int(0, size - 1) : -1,
+            };
+          }),
+        prop: (graphs) =>
           Effect.sync(() => {
-            const nodeFile = (index: number): string => {
-              if (index < 2) return suiteFile(index);
-              const dir = index === production ? PRODUCTION : WITNESS;
-              return `${dir}/n${index}.ts`;
-            };
-            const nodes = Arr.makeBy(size, (index) => index);
-            const specifierOf = (from: number, to: number): string => {
-              const file = nodeFile(to);
-              if (aliased) {
-                const scope = to === production ? "source" : "witness";
-                return `@proofseam/core/${scope}/${path.posix.basename(file, ".ts")}`;
+            const plans = Arr.map(graphs, plan);
+            const closers = closeAll(plans);
+            for (const [
+              index,
+              { nodes, nodeFile, reached, fails },
+            ] of plans.entries()) {
+              const close = closers[index];
+              assert.isDefined(close);
+              if (fails) {
+                assert.throws(close, /unresolved local import/u);
+                continue;
               }
-              const dir = path.posix.dirname(nodeFile(from));
-              const relative = path.posix.relative(dir, file);
-              return Str.startsWith(".")(relative) ? relative : `./${relative}`;
-            };
-            const sources = R.fromEntries(
-              Arr.map(nodes, (from) => [
-                nodeFile(from),
-                Arr.join(
-                  [
-                    DECOYS[(decoy + from) % DECOYS.length] ?? "",
-                    ...Arr.map(nodes, (to) => {
-                      const form =
-                        IMPORT_FORMS[(edges[from * size + to] ?? 0) - 1];
-                      return form === undefined
-                        ? ""
-                        : form(specifierOf(from, to));
-                    }),
-                    from === broken ? 'export * from "./missing.ts";' : "",
-                  ],
-                  "\n"
-                ),
-              ])
-            );
-            const reach = (roots: ReadonlyArray<number>) => {
-              let seen = new Set(roots);
-              for (const _ of nodes)
-                seen = new Set([
-                  ...seen,
-                  ...Arr.filter(
-                    nodes,
-                    (to) =>
-                      to !== production &&
-                      Arr.some(
-                        nodes,
-                        (from) =>
-                          from !== production &&
-                          seen.has(from) &&
-                          (edges[from * size + to] ?? 0) > 0
-                      )
-                  ),
-                ]);
-              return seen;
-            };
-            const reached: ReadonlyArray<ReadonlySet<number>> = [
-              reach([0, covered]),
-              reach([1]),
-            ];
-            const suites = parseFormalSuites({
-              mbt: {
-                [nodeFile(0)]: { covers: [nodeFile(covered)] },
-                [nodeFile(1)]: { covers: ["docs/a.md"], breaks: BREAKS },
-              },
-            });
-            const close = () =>
-              closeFormalSuites({ suites, tree: treeOf(sources) });
-            if (
-              broken !== production &&
-              Arr.some(reached, (set) => set.has(broken))
-            ) {
-              assert.throws(close, /unresolved local import/u);
-              return;
-            }
-            const closed = close();
-            for (const node of nodes) {
-              const file = nodeFile(node);
-              const expected = Arr.filter(
-                [0, 1],
-                (suite) => reached[suite]?.has(node) === true
-              );
-              if (expected.length > 0)
-                assert.deepStrictEqual(
-                  slotsOf(file, closed),
-                  Arr.map(expected, nodeFile),
-                  file
+              const closed = close();
+              for (const node of nodes) {
+                const file = nodeFile(node);
+                const expected = Arr.filter(
+                  [0, 1],
+                  (suite) => reached[suite]?.has(node) === true
                 );
-              else
-                assert.isFalse(
-                  closeTriggers({
-                    triggers: EMPTY_TRIGGERS,
-                    suites: closed,
-                  }).has(file),
-                  file
-                );
+                if (expected.length > 0)
+                  assert.deepStrictEqual(
+                    slotsOf(file, closed),
+                    Arr.map(expected, nodeFile),
+                    file
+                  );
+                else
+                  assert.isFalse(
+                    closeTriggers({
+                      triggers: EMPTY_TRIGGERS,
+                      suites: closed,
+                    }).has(file),
+                    file
+                  );
+              }
             }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
 
       const suitePath = `${WITNESS}/root.mbt.test.ts`;
-      const closeSource = (source: string, hops = 0) =>
-        closeFormalSuites({
-          suites: parseFormalSuites({
-            mbt: { [suitePath]: { covers: [suitePath] } },
-          }),
-          tree: treeOf({
-            [suitePath]: hops === 0 ? source : 'import "./hop1.ts";',
-            [`${WITNESS}/hop1.ts`]:
-              hops === 1 ? source : 'export * from "./hop2.ts";',
-            [`${WITNESS}/hop2.ts`]: source,
-            [`${WITNESS}/leaf.ts`]: "export {};",
-            [`${PRODUCTION}/leaf.ts`]: 'export * from "./missing.ts";',
-            [`${WITNESS}/data.json`]: "{ not code",
-            [`${WITNESS}/nested/index.ts`]: "export {};",
-          }),
-        });
+      const caseOf = (source: string, hops = 0) => ({
+        suites: parseFormalSuites({
+          mbt: { [suitePath]: { covers: [suitePath] } },
+        }),
+        tree: treeOf({
+          [suitePath]: hops === 0 ? source : 'import "./hop1.ts";',
+          [`${WITNESS}/hop1.ts`]:
+            hops === 1 ? source : 'export * from "./hop2.ts";',
+          [`${WITNESS}/hop2.ts`]: source,
+          [`${WITNESS}/leaf.ts`]: "export {};",
+          [`${PRODUCTION}/leaf.ts`]: 'export * from "./missing.ts";',
+          [`${WITNESS}/data.json`]: "{ not code",
+          [`${WITNESS}/nested/index.ts`]: "export {};",
+        }),
+      });
+      const badCases = Arr.flatMap(BAD_SOURCES, (source) =>
+        Arr.map([0, 1, 2], (hops) => ({ source, hops }))
+      );
+      const badClosers = closeAll(
+        Arr.map(badCases, ({ source, hops }) => caseOf(source, hops))
+      );
       const badVerdict = yield* exhaustive({
-        axes: { source: BAD_SOURCES, hops: [0, 1, 2] },
-        prop: ({ source, hops }) =>
+        axes: { index: Arr.range(0, badCases.length - 1) },
+        prop: ({ index }) =>
           Effect.sync(() => {
-            assert.throws(
-              () => closeSource(source, hops),
-              undefined,
-              undefined,
-              source
-            );
+            const close = badClosers[index];
+            assert.isDefined(close);
+            assert.throws(close, undefined, undefined, badCases[index]?.source);
           }),
       });
       assert.strictEqual(badVerdict._tag, "Passed", JSON.stringify(badVerdict));
+      const goodCases = [
+        ...Arr.map(GOOD_TARGETS, ([specifier, files]) => ({
+          source: `import "${specifier}";`,
+          files: [...files],
+        })),
+        ...Arr.map(HIDDEN_IMPORTS, (form) => ({
+          source: form("./leaf.ts"),
+          files: [`${WITNESS}/leaf.ts`],
+        })),
+        ...Arr.map(DECOYS, (source) => ({ source, files: [] })),
+      ];
+      const goodClosers = closeAll(
+        Arr.map(goodCases, ({ source }) => caseOf(source))
+      );
       const goodVerdict = yield* exhaustive({
-        axes: { target: GOOD_TARGETS },
-        prop: ({ target: [specifier, files] }) =>
+        axes: { index: Arr.range(0, goodCases.length - 1) },
+        prop: ({ index }) =>
           Effect.sync(() => {
+            const { source, files } = goodCases[index] ?? {};
             assert.deepStrictEqual(
-              [...(closeSource(`import "${specifier}";`)[0]?.closure ?? [])],
-              [suitePath, ...files],
-              specifier
+              [...(goodClosers[index]?.()[0]?.closure ?? [])],
+              [suitePath, ...(files ?? [])],
+              source
             );
           }),
       });
@@ -1695,7 +1795,8 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const tree = repoTree();
-      const closed = closeFormalSuites({ suites: SUITES, tree });
+      const modules = readModules(helperFiles(tree));
+      const closed = closeFormalSuites({ suites: SUITES, tree, modules });
       assert.strictEqual(closed.length, SUITES.length);
       const reached = Arr.filter(
         [...closeTriggers({ triggers: EMPTY_TRIGGERS, suites: closed })],
@@ -1706,11 +1807,15 @@ it.effect(
         prop: ({ file }) =>
           Effect.sync(() => {
             const source = tree.read(file);
-            assert.deepStrictEqual(
-              [...parseModuleSpecifiers(source)].sort(),
-              babelSpecifiers(file, source),
-              file
-            );
+            const parsed = modules.get(file);
+            if (parsed !== undefined) {
+              assert.strictEqual(parsed.error, "", file);
+              assert.deepStrictEqual(
+                [...parsed.specifiers].sort(),
+                babelSpecifiers(file, source),
+                file
+              );
+            }
             const plan = selectPlan({
               files: [file],
               triggers: new Set([file]),
@@ -1765,13 +1870,34 @@ it.effect(
             ),
           })),
           tree,
+          modules,
         });
         const declared = Arr.map(
           Arr.filter(SUITES, ({ inputs }) => inputs.has(harness)),
           (suite) => suite.path
         ).sort();
         assert.isAbove(declared.length, 0, harness);
-        assert.deepStrictEqual(slotsOf(harness, undeclared), declared, harness);
+        assert.includeMembers(
+          Arr.map(
+            Arr.filter(
+              undeclared,
+              ({ closure }) => closure?.has(harness) === true
+            ),
+            (suite) => suite.path
+          ),
+          declared,
+          harness
+        );
+        const { fullFormal } = selectPlan({
+          files: [harness],
+          triggers: EMPTY_TRIGGERS,
+        });
+        if (!fullFormal)
+          assert.deepStrictEqual(
+            slotsOf(harness, undeclared),
+            declared,
+            harness
+          );
       }
     }),
   TEST_TIMEOUT_MS
@@ -1794,7 +1920,8 @@ it.effect(
         [`${WITNESS}/direct.ts`]: 'export * from "./second.ts";',
         [`${WITNESS}/second.ts`]: 'import "./cycle.ts"; export const a = 1;',
         [`${WITNESS}/cycle.ts`]: 'import "./second.ts"; import "./plain.js";',
-        [`${WITNESS}/plain.js`]: "export {};",
+        [`${WITNESS}/plain.js`]: HIDDEN_IMPORTS[0]?.("./hidden.js") ?? "",
+        [`${WITNESS}/hidden.js`]: "export {};",
         [`${WITNESS}/aliased.ts`]: "export {};",
         "specs.json": JSON.stringify({
           mbt: {
@@ -1826,6 +1953,7 @@ it.effect(
             [`${WITNESS}/cycle.ts`, source, unscoped("1 2 3")] as const
         ),
         [`${WITNESS}/plain.js`, " ", unscoped("2")],
+        [`${WITNESS}/hidden.js`, " ", unscoped("2")],
         [
           `${WITNESS}/plain.js`,
           "export interface Bad { value: number }",

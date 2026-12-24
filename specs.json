@@ -1072,16 +1072,6 @@
         },
         {
           "file": ".github/scripts/select-shards.ts",
-          "find": "if (is(end + 1, \"from\")) put(end + 2);",
-          "replace": "if (false) put(end + 2);"
-        },
-        {
-          "file": ".github/scripts/select-shards.ts",
-          "find": "if (is(start, \"*\")) putFrom(start);",
-          "replace": "if (false) putFrom(start);"
-        },
-        {
-          "file": ".github/scripts/select-shards.ts",
           "find": "    throw new Error(`unresolved local import ${specifier} in ${importer}`);",
           "replace": "    return undefined;"
         },
@@ -1122,11 +1112,6 @@
         },
         {
           "file": ".github/scripts/select-shards.ts",
-          "find": "if (take(BLANK) !== undefined) continue;",
-          "replace": "if (take(/\\s+/uy) !== undefined) continue;"
-        },
-        {
-          "file": ".github/scripts/select-shards.ts",
           "find": "if (CODE_FILE.test(file) && !PRODUCTION_SOURCE.test(file))",
           "replace": "if (CODE_FILE.test(file))"
         },
@@ -1137,18 +1122,38 @@
         },
         {
           "file": ".github/scripts/select-shards.ts",
-          "find": "    readJavaScript(tree, importer);\n",
+          "find": "if (parsesAsModule(masked)) continue;",
+          "replace": "if (parsesAsModule(masked) || /\\/\\s*\\[/u.test(code.slice(0, index)))\n      continue;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "const masked = `${code.slice(0, index)}1 1${code.slice(end)}`;",
+          "replace": "const masked = code;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (parsed.error !== \"\") throw new Error(`${importer}: ${parsed.error}`);",
           "replace": ""
         },
         {
           "file": ".github/scripts/select-shards.ts",
-          "find": "        assertModulesParse({ suites: closed, tree });\n",
+          "find": "new Set(moduleRequests.map(({ specifier }) => specifier));",
+          "replace": "new Set(moduleRequests.slice(1).map(({ specifier }) => specifier));"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (erased !== null) found.add(literalOf(erased));",
           "replace": ""
         },
         {
           "file": ".github/scripts/select-shards.ts",
-          "find": "return TYPESCRIPT_FILE.test(file) ? stripTypeScriptTypes(source) : source;",
-          "replace": "return stripTypeScriptTypes(source);"
+          "find": "if (call === null) throw new Error(`unsupported ${word} at ${index}`);",
+          "replace": "if (call === null) continue;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "const code = TYPESCRIPT_FILE.test(file)\n    ? stripTypeScriptTypes(source)\n    : source;",
+          "replace": "const code = stripTypeScriptTypes(source);"
         }
       ]
     },
