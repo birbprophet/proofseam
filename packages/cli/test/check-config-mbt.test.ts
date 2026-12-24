@@ -13,6 +13,8 @@ import { leanLibRoots, runCli } from "../src/index.ts";
 import { putFile, withConsumer } from "./consumer-harness.ts";
 
 const TIMEOUT = 60_000;
+const upTo = <A>(size: number, make: () => A): ReadonlyArray<A> =>
+  size === 0 ? [] : Arr.makeBy(size, make);
 const CLI_DIR = path.dirname(import.meta.dirname);
 
 it.live(
@@ -24,7 +26,7 @@ it.live(
           seed: 0x257_0003,
           runs: 40,
           gen: (t) => ({
-            roots: Arr.makeBy(
+            roots: upTo(
               t.int(0, 2),
               () => t.pick(["lean", "formal/lean", "a/b/", "./x"]) ?? "lean"
             ),
@@ -143,31 +145,62 @@ it.effect(
   "the config admits confined Lean roots and requests only in verify mode",
   () =>
     Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: {
-          check: [undefined, "audit", "verify"] as const,
-          request: [undefined, "r.json", "../r.json"] as const,
-          workspace: [undefined, "rust", "/rust"] as const,
-          leanRoots: [undefined, ["lean"], [], ["../lean"], ["/lean"]] as const,
-        },
+      const seen = new Set<string>();
+      const verdict = yield* checkTape({
+        seed: 0x257_0004,
+        runs: 600,
+        gen: (t) => ({
+          check: t.pick([undefined, "audit", "verify"] as const),
+          request: t.pick([undefined, "r.json", "r.json", "../r.json"]),
+          workspace: t.pick([undefined, "rust", "/rust"]),
+          leanRoots:
+            t.int(0, 3) === 0
+              ? undefined
+              : upTo(t.int(0, 3), () => ({
+                  absolute: t.int(0, 11) === 0,
+                  segments: upTo(t.int(0, 11) === 0 ? 0 : t.int(1, 3), () =>
+                    t.int(0, 11) === 0 ? ".." : `d-${String(t.int(0, 99))}`
+                  ),
+                })),
+        }),
         prop: ({ check, request, workspace, leanRoots }) =>
           Effect.sync(() => {
             const decoded = C.decodeProofseamConfig(
               JSON.stringify({
                 version: 1,
-                verifier: { leanRoots },
+                verifier: {
+                  leanRoots:
+                    leanRoots === undefined
+                      ? undefined
+                      : Arr.map(
+                          leanRoots,
+                          (r) =>
+                            `${r.absolute ? "/" : ""}${Arr.join(r.segments, "/")}`
+                        ),
+                },
                 realize: { check, crates: [{ path: "c", request, workspace }] },
               })
             );
             const verify = check === "verify";
-            assert.strictEqual(
-              Result.isSuccess(decoded),
+            const confined =
+              leanRoots === undefined ||
+              (leanRoots.length > 0 &&
+                Arr.every(
+                  leanRoots,
+                  (r) =>
+                    !r.absolute &&
+                    r.segments.length > 0 &&
+                    !Arr.contains(r.segments, "..")
+                ));
+            const admitted =
               request === (verify ? "r.json" : undefined) &&
-                (workspace === undefined || (verify && workspace === "rust")) &&
-                (leanRoots === undefined || leanRoots[0] === "lean")
-            );
+              (workspace === undefined || (verify && workspace === "rust")) &&
+              confined;
+            seen.add(`${String(verify)} ${String(admitted)}`);
+            assert.strictEqual(Result.isSuccess(decoded), admitted);
           }),
       });
+      assert.strictEqual(seen.size, 4);
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
   TIMEOUT
@@ -210,6 +243,13 @@ const MALFORMED_LIBS = [
   "[[lean_lib]]\nname = 3\n",
   '[[lean_lib]]\nname = ""\n',
   '[[lean_lib]]\nname = "Extra "\n',
+  '[[lean_lib]]\nname = "Bad..Root"\n',
+  '[[lean_lib]]\nname = "Bad..Root"\nroots = ["Extra"]\n',
+  '[[lean_lib]]\nname = "../Extra"\n',
+  '[[lean_lib]]\nname = "Lean.Extra"\n',
+  '[[lean_lib]]\nname = "Extra"\nroots = ["Extra", "Bad..Root"]\n',
+  '[[lean_lib]]\nname = "Extra"\nroots = ["Extra", "Init"]\n',
+  '[[lean_lib]]\nname = "Extra"\nroots = ["Extra", "Ex-tra"]\n',
   '[[lean_lib]]\nname = "Extra"\nroots = []\n',
   '[[lean_lib]]\nname = "Extra"\nroots = "Extra"\n',
   '[[lean_lib]]\nname = "Extra"\nroots = ["Extra", 3]\n',
@@ -221,6 +261,7 @@ const MALFORMED_FILES = [
   'lean_lib = ["Good"]\n',
   '[lean_lib]\nname = "Good"\n',
   '[[lean_lib]\nname = "Good"\n',
+  '[[lean_lib]]\nname = "Good"\nroots = ["Good", "Bad..Root"]\n',
 ] as const;
 const GOOD_LIB = '[[lean_lib]]\nname = "Good"\n';
 
@@ -229,7 +270,6 @@ it.live(
   () =>
     withConsumer((dir) =>
       Effect.gen(function* () {
-        putFile(dir)("lean/Good.lean", "theorem good : 1 = 1 := rfl\n");
         const lakefiles = [
           ...Arr.flatMap(MALFORMED_LIBS, (bad) => [
             `${GOOD_LIB}${bad}`,
@@ -238,15 +278,35 @@ it.live(
           ...MALFORMED_FILES,
         ];
         const verdict = yield* exhaustive({
-          axes: { lakefile: lakefiles },
-          prop: ({ lakefile }) =>
+          axes: {
+            lakefile: lakefiles,
+            layout: ["only", "second", "assay"] as const,
+          },
+          prop: ({ lakefile, layout }) =>
             Effect.gen(function* () {
               putFile(dir)("lean/lakefile.toml", lakefile);
+              putFile(dir)("formal/lean/lakefile.toml", GOOD_LIB);
+              putFile(dir)(
+                "proofseam.json",
+                JSON.stringify({
+                  version: 1,
+                  verifier: {
+                    leanRoots:
+                      layout === "second" ? ["formal/lean", "lean"] : ["lean"],
+                    checkEmitters: layout === "assay",
+                  },
+                })
+              );
               assert.deepStrictEqual(leanLibRoots(lakefile), [], lakefile);
               const result = yield* runCli(["check", "--cwd", dir]);
               assert.strictEqual(result.exitCode, 2, lakefile);
-              assert.include(result.output, "lean/lakefile.toml: ", lakefile);
-              assert.notInclude(result.output, "Good: 1 theorems", lakefile);
+              const [tier] = result.check?.tiers ?? [];
+              assert.strictEqual(tier?.exitCode, 1, lakefile);
+              assert.match(
+                tier?.summary ?? "",
+                /^lean\/lakefile\.toml: [^\n]+$/u,
+                lakefile
+              );
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

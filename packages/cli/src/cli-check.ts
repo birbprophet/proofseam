@@ -55,7 +55,7 @@ export const loadConfig = E.fnUntraced(function* (
   return { file, config: dec.success } satisfies LoadedConfig;
 });
 const isLibName = (v: unknown): v is string =>
-  typeof v === "string" && v !== "" && T.trim(v) === v;
+  typeof v === "string" && V.isAuditableModuleName(v);
 const declaredRoots = (
   lib: unknown
 ): R.Result<ReadonlyArray<string>, string> => {
@@ -228,9 +228,13 @@ const runRealize = (cwd: string, file: string, cfg: RealizeConfig) =>
       );
     }
   );
+interface LeanProject {
+  readonly root: string;
+  readonly modules: ReadonlyArray<string>;
+}
 const runLeanRoot = (
   cwd: string,
-  root: string,
+  { root, modules: roots }: LeanProject,
   cfg: C.ProofseamConfig | undefined,
   opts: {
     readonly checkEmitters?: boolean | undefined;
@@ -239,14 +243,6 @@ const runLeanRoot = (
   }
 ) => {
   const projectDir = path.join(cwd, root);
-  const parsed = parseLibRoots(
-    fs.readFileSync(path.join(projectDir, "lakefile.toml"), "utf8")
-  );
-  if (R.isFailure(parsed))
-    return E.succeed(
-      out("verifier", false, 1, `${lakefileOf(root)}: ${parsed.failure}`)
-    );
-  const roots = parsed.success;
   const requestFor = (m: string) => ({
     moduleName: m,
     specHash: Sh.UNPINNED,
@@ -429,14 +425,32 @@ const runVerifier = (
         )}`
       )
     );
-  const [only, ...more] = roots;
+  const parsed = A.map(roots, ({ root }) =>
+    R.mapBoth(
+      parseLibRoots(
+        fs.readFileSync(path.join(cwd, root, "lakefile.toml"), "utf8")
+      ),
+      {
+        onFailure: (e) => `${lakefileOf(root)}: ${e}`,
+        onSuccess: (modules): LeanProject => ({ root, modules }),
+      }
+    )
+  );
+  const malformed = A.getFailures(parsed);
+  if (malformed.length > 0)
+    return E.succeed(out("verifier", false, 1, A.join(malformed, "\n")));
+  const projects = A.getSuccesses(parsed);
+  const [only, ...more] = projects;
   if (only !== undefined && more.length === 0)
-    return runLeanRoot(cwd, only.root, cfg, opts);
+    return runLeanRoot(cwd, only, cfg, opts);
   return E.map(
     E.forEach(
-      roots,
-      ({ root }) =>
-        E.map(runLeanRoot(cwd, root, cfg, opts), (o) => ({ ...o, root })),
+      projects,
+      (project) =>
+        E.map(runLeanRoot(cwd, project, cfg, opts), (o) => ({
+          ...o,
+          root: project.root,
+        })),
       { concurrency: 1 }
     ),
     (results) =>

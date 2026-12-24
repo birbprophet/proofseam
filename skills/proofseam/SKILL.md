@@ -74,7 +74,7 @@ With `--known-violations`, `gate stateful-drift` exits `0` when every violation 
 }
 ```
 
-- `verifier.leanRoots` defaults to `["lean"]`. A listed project without `lakefile.toml` fails.
+- `verifier.leanRoots` defaults to `["lean"]`. A listed project without `lakefile.toml` fails, and so does one with a library name or root that is not a plain dotted module name such as `My.Module`.
 - `realize.check` defaults to `audit`. `verify` runs the audit and then `realize verify` for each crate. `request` is required, and its `crateManifest.crateRoot`, taken relative to `workspace` (default `.`), must be `path`.
 - From an npm install, the first Assay run builds pinned libraries. It needs `git`, network access, and the pinned Lean toolchain.
 

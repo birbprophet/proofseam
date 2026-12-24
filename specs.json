@@ -6374,6 +6374,7 @@
         "packages/cli/src/cli-check.ts",
         "packages/core/src/contract/text.ts",
         "packages/cli/vite.config.ts",
+        "packages/core/src/verifier/types.ts",
         "packages/cli/test/consumer-harness.ts"
       ],
       "breaks": [
@@ -6444,8 +6445,23 @@
         },
         {
           "file": "packages/cli/src/cli-check.ts",
-          "find": "if (R.isFailure(parsed))",
-          "replace": "if (false)"
+          "find": "if (malformed.length > 0)",
+          "replace": "if (malformed.length === parsed.length)"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "typeof v === \"string\" && V.isAuditableModuleName(v)",
+          "replace": "typeof v === \"string\" && v !== \"\" && T.trim(v) === v"
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "MOD_RE.test(name) && !RES_ROOTS.has(",
+          "replace": "!RES_ROOTS.has("
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "MOD_RE.test(name) && !RES_ROOTS.has(Str.split(\".\")(name)[0])",
+          "replace": "MOD_RE.test(name)"
         }
       ]
     }
