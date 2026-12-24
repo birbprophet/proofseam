@@ -338,6 +338,13 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                 { name: "c", hypothesisCount: 1, status: "unwitnessed" },
               ],
               forbiddenDecls: [`Seam.a${id}`, `Seam.b${id}`],
+              reusedOleans: {
+                modules: 2,
+                sha256: C.sha256Digest(`oleans-${id}`),
+                metaRoots: [
+                  { root: "Dep", sha256: C.sha256Digest(`dep-${id}`) },
+                ],
+              },
               provenance,
             };
             const sealed: Required<Receipt> = {
@@ -392,6 +399,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                 mode,
                 vacuity,
                 forbiddenDecls,
+                reusedOleans,
                 provenance: _,
                 ...bare
               } = loose;
@@ -399,6 +407,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
               accepts({ ...bare, mode });
               accepts({ ...bare, vacuity });
               accepts({ ...bare, forbiddenDecls });
+              accepts({ ...bare, reusedOleans });
               for (const p of [
                 legacy,
                 { ...legacy, toolBinaryDigests: {} },
@@ -479,12 +488,22 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                     ),
                   ],
                   forbiddenDecls: [[`Seam.a${id}`]],
+                  reusedOleans: [
+                    { ...reusedOleans, modules: 3 },
+                    { ...reusedOleans, sha256: other },
+                    { ...reusedOleans, metaRoots: [] },
+                    {
+                      ...reusedOleans,
+                      metaRoots: [{ root: "Dep", sha256: other }],
+                    },
+                  ],
                   provenance: provenanceCases,
                 }),
                 ...without(signedLoose, [
                   "mode",
                   "vacuity",
                   "forbiddenDecls",
+                  "reusedOleans",
                   "provenance",
                 ]),
               ];

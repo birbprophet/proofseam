@@ -70,6 +70,16 @@ export const referenceDigest = (r: Receipt): string => {
     ...present("vacuity", r.vacuity && Arr.map(r.vacuity, vacuityPart)),
     ...premiseParts(r.claims),
     ...present("forbiddenDecls", r.forbiddenDecls),
+    ...(r.reusedOleans
+      ? [
+          [
+            "reusedOleans",
+            r.reusedOleans.modules,
+            r.reusedOleans.sha256,
+            Arr.map(r.reusedOleans.metaRoots, (m) => [m.root, m.sha256]),
+          ],
+        ]
+      : []),
     ...(r.provenance ? [provenanceParts(r.provenance)] : []),
   ]);
   return `sha256:${createHash("sha256").update(body, "utf8").digest("hex")}`;

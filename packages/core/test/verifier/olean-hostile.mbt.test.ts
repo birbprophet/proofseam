@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
@@ -7,6 +8,7 @@ import type * as V from "@proofseam/core/verifier";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
+import { COMPANIONS } from "../../src/verifier/olean-deps.ts";
 import {
   audit,
   type Dep,
@@ -42,6 +44,8 @@ it.live(
       run: (root, cache) =>
         Effect.gen(function* () {
           const dir = project({ root, name: "hostile", files: { Main: MAIN } });
+          for (const suffix of COMPANIONS)
+            fs.rmSync(path.join(root, "deps", "moduleSystem", `Dep${suffix}`));
           const verdict = yield* exhaustive({
             axes: {
               dep: [
