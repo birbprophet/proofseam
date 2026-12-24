@@ -1,13 +1,11 @@
 import { existsSync } from "node:fs";
 import * as path from "node:path";
 
-import { NodeServices } from "@effect/platform-node";
 import { formal, parseCliArgs, runFormalCli } from "@milkenjoyer/formal/cli";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as E from "effect/Effect";
-import * as Exit from "effect/Exit";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Stream from "effect/Stream";
 import * as T from "effect/String";
@@ -61,20 +59,43 @@ const GPU_MODES = new Map<string, true | "auto" | undefined>([
   ["auto", "auto"],
 ]);
 
-export const runFormalCommand = async (
-  argv: ReadonlyArray<string>
-): Promise<void> => {
+const delegateFormalCli = (argv: ReadonlyArray<string>) =>
+  E.acquireUseRelease(
+    E.sync(() => {
+      const code = process.exitCode;
+      process.exitCode = 0;
+      return code;
+    }),
+    () =>
+      E.map(
+        E.promise(() => runFormalCli(argv)),
+        () => Number(process.exitCode)
+      ),
+    (code) =>
+      E.sync(() => {
+        process.exitCode = code;
+      })
+  );
+
+const refuse = (message: string) => Sh.fail({ code: "usage", message });
+
+export const runFormalCommand = ({
+  argv,
+  cwd,
+}: {
+  readonly argv: ReadonlyArray<string>;
+  readonly cwd: string;
+}): E.Effect<number, never, Sh.CliServices> => {
   const parsed = parseCliArgs(argv);
-  if (parsed._tag !== "Ok") return runFormalCli(argv);
-  const program = E.gen(function* () {
+  if (parsed._tag !== "Ok") return delegateFormalCli(argv);
+  return E.gen(function* () {
     const configured = yield* Config.String("FORMAL_SPOCK_GPU").pipe(
       Config.withDefault("")
     );
     if (parsed.gpu === undefined && !GPU_MODES.has(configured))
-      return yield* Sh.fail({
-        code: "usage",
-        message: `invalid FORMAL_SPOCK_GPU "${configured}"; expected true, false, 1, 0, or auto`,
-      });
+      return yield* refuse(
+        `invalid FORMAL_SPOCK_GPU "${configured}"; expected true, false, 1, 0, or auto`
+      );
     const gpu = parsed.gpu ?? GPU_MODES.get(configured);
     const targeted = parsed.specs.length + parsed.changed.length > 0;
     const fallback = yield* Config.String("FORMAL_SINCE").pipe(
@@ -82,19 +103,17 @@ export const runFormalCommand = async (
     );
     const since =
       parsed.since ?? (targeted || fallback === "" ? undefined : fallback);
-    const git = yield* ChildProcess.make("git", [
-      "rev-parse",
-      "--show-toplevel",
-    ]);
+    const git = yield* ChildProcess.make(
+      "git",
+      ["rev-parse", "--show-toplevel"],
+      { cwd }
+    );
     const [root, status] = yield* E.all(
       [git.stdout.pipe(Stream.decodeText, Stream.mkString), git.exitCode],
       { concurrency: "unbounded" }
     );
     if (status !== 0)
-      return yield* Sh.fail({
-        code: "usage",
-        message: "run formal inside a git repository",
-      });
+      return yield* refuse("run formal inside a git repository");
     return yield* formalWithProver(T.trim(root), {
       ...(gpu === undefined ? {} : { gpu }),
       ...(parsed.mutate === true ? { mutate: true } : {}),
@@ -103,20 +122,17 @@ export const runFormalCommand = async (
       specs: parsed.specs,
       changed: parsed.changed,
     });
-  });
-  const exit = await program.pipe(
+  }).pipe(
     E.scoped,
-    E.provide(NodeServices.layer),
-    E.runPromiseExit
+    E.catchCause((cause) =>
+      E.sync(() => {
+        const message = T.replace(
+          /\s+/gu,
+          " "
+        )(Sh.causeMsg(Cause.squash(cause)));
+        process.stderr.write(`formal: ${T.trim(message)}\n`);
+        return 1;
+      })
+    )
   );
-  if (Exit.isSuccess(exit)) {
-    process.exitCode = exit.value;
-    return;
-  }
-  const message = T.replace(
-    /\s+/gu,
-    " "
-  )(Sh.causeMsg(Cause.squash(exit.cause)));
-  process.stderr.write(`formal: ${T.trim(message)}\n`);
-  process.exitCode = 1;
 };

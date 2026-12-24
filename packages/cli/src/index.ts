@@ -463,24 +463,6 @@ const withKnown = async <
   }
   return emit(Exit.succeed(app.success), label);
 };
-const runFormal = (rest: ReadonlyArray<string>) =>
-  E.acquireUseRelease(
-    E.sync(() => {
-      const code = process.exitCode;
-      process.exitCode = 0;
-      return code;
-    }),
-    () =>
-      E.map(
-        E.promise(() => runFormalCommand(rest)),
-        () => Number(process.exitCode)
-      ),
-    (code) =>
-      E.sync(() => {
-        process.exitCode = code;
-      })
-  );
-
 const flagVal = (rest: ReadonlyArray<string>, name: string) => {
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i] ?? "";
@@ -510,7 +492,12 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
       cacheDir: flagVal(rest, "--cache-dir"),
     });
   }
-  if (cmd === "formal") return E.runPromise(runFormal(rest));
+  if (cmd === "formal")
+    return E.runPromise(
+      runFormalCommand({ argv: rest, cwd: "." }).pipe(
+        E.provide(NodeServices.layer)
+      )
+    );
   if (cmd === "realize") {
     const Rl = await import("@proofseam/core/realize/cli");
     return emit(await E.runPromiseExit(Rl.runCli(rest)), "realize");

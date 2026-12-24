@@ -5421,6 +5421,158 @@
           "replace": "if (vectors.length === 0 || R.isSuccess(digest)) return R.succeed(undefined);"
         }
       ]
+    },
+    "packages/core/test/verifier/assay-provision-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-provision.ts",
+        "packages/core/src/verifier/assay-libs.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "if (Result.isSuccess(cached)) return cached.success;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "Effect.fromResult(read([project]))",
+          "replace": "Effect.fromResult(read([input.bundleDir]))"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "if (existsSync(entry)) renameSync(entry, join(work, \"stale\"));",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "isAbsolute(xdg) ? xdg : join(homedir(), \".cache\")",
+          "replace": "xdg"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "{ ...picked, HOME: homedir() }",
+          "replace": "{ ...picked, ...(source as EnvMap), HOME: homedir() }"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "copyFileSync(join(input.bundleDir, name), join(project, name));",
+          "replace": "copyFileSync(join(input.bundleDir, \"lean-toolchain\"), join(project, name));"
+        }
+      ]
+    },
+    "packages/cli/test/formal-runner-mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/formal-runner.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/test/consumer-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "typeof arg === \"string\" ? resolveProverEntry(arg) : arg",
+          "replace": "arg"
+        },
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "return existsSync(source) ? source : entry;",
+          "replace": "return source;"
+        },
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": " || existsSync(entry))",
+          "replace": ")"
+        }
+      ]
+    },
+    "packages/cli/test/verify-refusal.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/test/consumer-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "  i.json\n    ? encRefusal(",
+          "replace": "  !i.json\n    ? encRefusal("
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "json: cfg.json,\n        moduleName: mod,",
+          "replace": "json: false,\n        moduleName: mod,"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "const projectDir = path.join(cwd, root);",
+          "replace": "const projectDir = path.join(cwd, \"lean\");"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "A.every(results, (r) => r.ok),\n        A.every(results, (r) => r.ok) ? 0 : 2,",
+          "replace": "true,\n        0,"
+        }
+      ]
+    },
+    "packages/cli/test/check-config-mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-check.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/cli/vite.config.ts",
+        "packages/cli/test/consumer-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "A.every(leanRoots, (r) => r.found) || cfg?.verifier !== undefined",
+          "replace": "A.every(leanRoots, (r) => r.found)"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "realize: cfg?.realize !== undefined,",
+          "replace": "realize: (cfg?.realize?.crates.length ?? 0) > 0,"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "(v.audit ?? v.verify)?.ok === true && v.exitCode === 0",
+          "replace": "v.exitCode === 0"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "repoDir(path.posix.join(workspace, root)) !== repoDir(crate.path)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "if (cfg.check !== \"verify\") return [audit];",
+          "replace": "if (cfg.check !== undefined) return [audit];"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "(request !== undefined) === (check === \"verify\") &&",
+          "replace": "(request === undefined || check === \"verify\") &&"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "(workspace === undefined || check === \"verify\")",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "leanRoots: Opt(S.NonEmptyArray(RepoPath)),",
+          "replace": "leanRoots: Opt(A(RepoPath)),"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "leanRoots: Opt(S.NonEmptyArray(RepoPath)),",
+          "replace": "leanRoots: Opt(S.NonEmptyArray(NE)),"
+        },
+        {
+          "file": "packages/cli/vite.config.ts",
+          "find": "{ from: \"../../lean/lean-toolchain\", to: \"dist/assay\" },",
+          "replace": ""
+        }
+      ]
     }
   }
 }

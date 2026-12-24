@@ -37,9 +37,7 @@ import {
   VerifierError,
 } from "./types.ts";
 
-export const ASSAY_BUNDLE_DIR = fileURLToPath(
-  new URL("./assay", import.meta.url)
-);
+const ASSAY_BUNDLE_DIR = fileURLToPath(new URL("./assay", import.meta.url));
 export const ASSAY_BUNDLE_FILES = [
   "lakefile.toml",
   "lake-manifest.json",
