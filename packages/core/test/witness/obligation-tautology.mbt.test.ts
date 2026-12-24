@@ -64,6 +64,13 @@ Verify.model({ spec: {
 type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
   [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target };
+const w = { get a() { return 1; }, get b() { m.r = other; return 1; } };
+const x = w.a; §assert(m.r === target);`),
+  ],
+  [
     VACUOUS,
     () =>
       prop(`const xs = [{ a: 1 }, { a: 2 }]; const at = f(1);
@@ -1287,6 +1294,14 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
 ];
 
 const LOST: ReadonlyArray<string> = [
+  "const w = {}; w.__defineGetter__('a', () => { m.r = other; return 1; }); m.r = target; const x = w.a;",
+  "const at = f(1); const w = [{ r: 1 }]; if (f(2)) { w[0] = m; } else { const y = w[at]; } w[at].r = other;",
+  "const at = f(1); const w = [{ r: 1 }]; const y = w[at]; w[f(2)] = m; w[at].r = other;",
+  "const at = f(1); const w = [{ r: 1 }]; if (f(2)) { const y = w[at]; w[0] = m; } w[at].r = other;",
+  "const at = f(1); const w = [{ r: 1 }]; const y = w[at]; w[0] = m; w[at].r = other;",
+  "const at = f(1); const w = [{ r: 1 }]; const y = w[at]; f(w); w[f(2)] = m; w[at].r = other;",
+  "const at = f(1); const w = [{ r: 1 }]; const y = w[at]; f(() => { w[0] = m; }); w[at].r = other;",
+  "const h = Object.assign({}, [m]); if (h.length !== 1) m.r = other;",
   "const w = {}; f(() => { w.a = m; }); const h = { w }; f(h);",
   "const w = { get [f(1)]() { m.r = other; return 1; } }; const x = w.a; m.r = target; const y = w.a;",
   "const w = { set a(z) { m.r = other; } }; w[f(1)] = 1;",
@@ -2231,6 +2246,9 @@ const VALUES = [
   "{ get a() { #a return #v; }, b: #e }",
   "{ set a(z) { #a }, r: #e }",
   "{ get [f(1)]() { #a return 1; } }",
+  "{ get [f(1)]() { #a return 1; }, set a(z) { #a } }",
+  "{ get a() { #a return 1; }, set [f(1)](z) { #a } }",
+  "{ ['@@a']: #e, ['@1']: #v }",
   "{ valueOf() { #a return 1; }, b: 0 }",
   "{ ...#v, a: #e }",
   "Object.assign(#v, #e)",
@@ -2271,7 +2289,7 @@ const fill = (t: Tape, template: string, depth: number): string => {
       case "v":
         return t.pick(["m", "p", "q", "w"]) ?? "m";
       case "k":
-        return t.pick([".r", ".a", ".length", "[0]"]) ?? ".r";
+        return t.pick([".r", ".a", ".length", "[0]", "['@@a']"]) ?? ".r";
       case "e":
         return nested(VALUES, "#v");
       case "s":
@@ -2288,7 +2306,35 @@ const fill = (t: Tape, template: string, depth: number): string => {
     ""
   );
 };
+const NAMES = [
+  "@@x",
+  "@@@1",
+  "@x",
+  "#x",
+  "\\\\@@x",
+  "x:lost",
+  "__proto__",
+  "constructor",
+  "toString",
+  "length",
+  ...Arr.makeBy(90, (i) => `@${i}`),
+  ...Arr.makeBy(90, (i) => `@@@${i}`),
+];
+const READS = [
+  "w.x",
+  "w[f(1)]",
+  "w['@' + '@x']",
+  "w['x']",
+  "w.length",
+] as const;
 const TRAPS = [
+  "const w = { get [f(1)]() { m.r = other; return 1; }, set a(z) {} };",
+  "const w = { set a(z) {}, get [f(1)]() { m.r = other; return 1; } };",
+  "const w = { get a() { return 1; }, set [f(1)](z) { m.r = other; } };",
+  "const w = { set [f(1)](z) { m.r = other; }, get a() { return 1; } };",
+  "const w = { get a() { return 1; } }; Object.defineProperty(w, f(1), { set(z) { m.r = other; } });",
+  "const w = { set a(z) {} }; w.__defineGetter__(f(1), () => { m.r = other; return 1; });",
+  "class C { set a(z) {} get [f(1)]() { m.r = other; return 1; } } const w = new C();",
   "const w = { get a() { m.r = other; return 1; }, set a(z) { m.r = other; } };",
   "const w = { b: 0, get [f(1)]() { m.r = other; return 1; }, set [f(1)](z) { m.r = other; } };",
   "const w = f(1) ? { get a() { m.r = other; return 1; }, set a(z) { m.r = other; } } : { a: 1 };",
@@ -3429,6 +3475,28 @@ ${body}\n${captured ? `const k = m.r; ${after}` : "const k = target;"}`;
   );
 
   it.effect(
+    "never mistakes a property name for the bookkeeping of another property",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: { name: NAMES, read: READS, split: [false, true] },
+          prop: ({ name, read, split }) =>
+            Effect.sync(() => {
+              const key = split
+                ? `"${Str.slice(0, 1)(name)}" + "${Str.slice(1)(name)}"`
+                : `"${name}"`;
+              const program = `const w = { [${key}]: target };
+const m = { r: ${read} }; const k = target;`;
+              const { source, claimed } = claimsEnd(program);
+              if (claimed) assert.isFalse(falsified(program, 6), source);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    30_000
+  );
+
+  it.effect(
     "runs a getter or setter that any read or write might reach",
     () =>
       Effect.gen(function* () {
@@ -3450,14 +3518,14 @@ const k = ${captured ? "m.r" : "target"}; ${use}`;
                   "expect(w).toEqual(1)",
                   "assert.deepStrictEqual(w, 1)"
                 )(program),
-                4
+                claimed ? 12 : 3
               );
               assert.isFalse(claimed && wrong, source);
               if (wrong) seen.falsified += 1;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.isAtLeast(seen.falsified, 400);
+        assert.isAtLeast(seen.falsified, 500);
       }),
     30_000
   );

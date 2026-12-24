@@ -114,18 +114,24 @@ export const childrenOf = (n: AstNode): ReadonlyArray<AstNode> =>
     if (A.isArray(v)) return A.filter(v, isNode);
     return isNode(v) ? [v] : [];
   });
+export const propertyName = (name: string): string =>
+  /^[@#\\]/u.test(name) ? `\\${name}` : name;
 export const staticKey = (member: AstNode): string | null => {
   const key = member["property"] ?? member["key"];
   if (member["computed"] === true) {
     const inner = unwrap(key);
     if (typeOf(inner) !== "Literal" || !isNode(inner)) return null;
     const v = inner["value"];
-    return typeof v === "string" || typeof v === "number" ? String(v) : null;
+    return typeof v === "string" || typeof v === "number"
+      ? propertyName(String(v))
+      : null;
   }
   if (typeOf(key) === "PrivateIdentifier") return `#${textOf(key, "name")}`;
   if (typeOf(key) === "Identifier") return textOf(key, "name");
   const v = isNode(key) ? key["value"] : undefined;
-  return typeof v === "string" || typeof v === "number" ? String(v) : null;
+  return typeof v === "string" || typeof v === "number"
+    ? propertyName(String(v))
+    : null;
 };
 const calleeName = (call: AstNode): string => {
   const callee = unwrap(call["callee"]);
