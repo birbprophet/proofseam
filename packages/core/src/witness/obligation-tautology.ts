@@ -131,30 +131,42 @@ const PROTOTYPE_KEYS = new Set([
   "toString",
   "valueOf",
 ]);
-type AssertKind = "truthy" | "falsy" | "same" | "deep" | "differ" | "undefined";
+type AssertKind =
+  | "truthy"
+  | "falsy"
+  | "true"
+  | "false"
+  | "same"
+  | "deep"
+  | "differ"
+  | "unlike"
+  | "undefined";
 const ASSERTIONS: ReadonlyMap<string, AssertKind> = new Map([
   ["assert", "truthy"],
   ["assert.ok", "truthy"],
   ["assert.isOk", "truthy"],
-  ["assert.isTrue", "truthy"],
-  ["assert.isFalse", "falsy"],
+  ["assert.isTrue", "true"],
+  ["assert.isFalse", "false"],
   ["assert.isNotOk", "falsy"],
   ["assert.notOk", "falsy"],
   ["assert.equal", "same"],
   ["assert.strictEqual", "same"],
   ["assert.deepEqual", "deep"],
   ["assert.deepStrictEqual", "deep"],
-  ["assert.notEqual", "differ"],
+  ["assert.notEqual", "unlike"],
   ["assert.notStrictEqual", "differ"],
   ["assert.isUndefined", "undefined"],
 ]);
 const ARITY: Readonly<Record<AssertKind, number>> = {
   truthy: 1,
   falsy: 1,
+  true: 1,
+  false: 1,
   undefined: 1,
   same: 2,
   deep: 2,
   differ: 2,
+  unlike: 2,
 };
 const MATCHERS: ReadonlyMap<string, AssertKind> = new Map([
   ["toBe", "same"],
@@ -459,14 +471,20 @@ const evaluateProgram = (
     if (key === "length" && dropFields(cell, isIndex)) cell.complete = false;
     dropComputed(cell);
   };
-  const resize = (cell: Cell, length: Val) => {
-    const size =
-      length.tag === "lit" && typeof length.value === "number"
-        ? length.value
-        : undefined;
+  const resize = (cell: Cell, length: Val, isArray: boolean) => {
+    const stored = (v: Val): number | undefined => {
+      const size = values.asLength(v);
+      const exact = v.tag === "lit" && Object.is(v.value, size);
+      return isArray || exact ? size : undefined;
+    };
+    const size = stored(length);
+    const former = values.isLost(length)
+      ? stored(values.restored(length))
+      : undefined;
     dropFields(cell, (k) => isIndex(k) && Number(k) >= (size ?? 0));
     dropComputed(cell);
-    cell.fields.set("length", length);
+    const lost = former === undefined ? undefined : lit(former);
+    cell.fields.set("length", size === undefined ? fresh(lost) : lit(size));
     cell.complete &&= size !== undefined;
   };
   const isLocal = (v: Val): boolean =>
@@ -530,7 +548,10 @@ const evaluateProgram = (
       if (base.tag === "obj" && !base.isArray) {
         dropComputed(cell);
         cell.fields.set(key, v);
-      } else resize(cell, v);
+      } else {
+        convert(st, v);
+        resize(cell, v, base.tag === "obj");
+      }
       return;
     }
     const complete = cell.complete && !(isIndex(key) && !cell.fields.has(key));
@@ -1330,6 +1351,7 @@ const evaluateProgram = (
   const checkConjuncts = (
     condition: unknown,
     wanted: boolean,
+    strict: boolean,
     bareLiteral: boolean,
     hopeful = false
   ): boolean => {
@@ -1341,13 +1363,19 @@ const evaluateProgram = (
       n["operator"] === (wanted ? "&&" : "||")
     )
       return A.some(
-        A.map([n["left"], n["right"]], (side) =>
-          checkConjuncts(side, wanted, false, hopeful)
+        A.map([n["left"], n["right"]], (side, i) =>
+          checkConjuncts(side, wanted, strict && i === 1, false, hopeful)
         ),
         (hit) => hit
       );
     if (type === "UnaryExpression" && n["operator"] === "!")
-      return checkConjuncts(n["argument"], !wanted, bareLiteral, hopeful);
+      return checkConjuncts(
+        n["argument"],
+        !wanted,
+        false,
+        bareLiteral,
+        hopeful
+      );
     if (hopeful && type === "ConditionalExpression") {
       const test = X.unwrap(n["test"]);
       const picked = X.isNode(test) ? outcomes.get(test) : undefined;
@@ -1359,14 +1387,15 @@ const evaluateProgram = (
     if (seen === undefined || (hopeful && !values.isLost(seen))) return false;
     const v = hopeful ? values.restored(seen) : seen;
     if (values.truth(v) !== wanted) return false;
+    if (strict && !values.isBoolean(v)) return false;
     if (!bareLiteral && !X.comparesValues(n) && !values.isCompared(seen))
       return false;
     record(hopeful ? "unresolved" : kindOf(n), n);
     return true;
   };
   const checkReturn = (argument: unknown) => {
-    if (!checkConjuncts(argument, true, false))
-      checkConjuncts(argument, true, false, true);
+    if (!checkConjuncts(argument, true, true, false))
+      checkConjuncts(argument, true, true, false, true);
   };
   const judge = (
     st: State,
@@ -1378,10 +1407,10 @@ const evaluateProgram = (
   ) => {
     const [na, nb] = nodes;
     const [a = undef, b = undef] = vals;
-    const asCondition = (wanted: boolean) => {
-      if (checkConjuncts(na, wanted, true)) return;
+    const asCondition = (wanted: boolean, strict: boolean) => {
+      if (checkConjuncts(na, wanted, strict, true)) return;
       live += 1;
-      checkConjuncts(na, wanted, true, true);
+      checkConjuncts(na, wanted, strict, true, true);
     };
     const holds = (hopeful: boolean): boolean => {
       const [x, y] = hopeful
@@ -1393,6 +1422,8 @@ const evaluateProgram = (
           return negated ? x.tag === "lit" && x !== undef : x === undef;
         case "differ":
           return equal === false;
+        case "unlike":
+          return values.truth(values.equal(x, y, false)) === false;
         case "same":
           return equal === !negated;
         case "deep":
@@ -1401,15 +1432,19 @@ const evaluateProgram = (
             : deepSame(st, a, b, hopeful);
         case "truthy":
         case "falsy":
+        case "true":
+        case "false":
           return false;
       }
     };
     const paired = kind === "same" || kind === "deep";
-    if (kind === "truthy") return asCondition(!negated);
-    if (kind === "falsy") return asCondition(negated);
+    if (kind === "truthy") return asCondition(!negated, false);
+    if (kind === "falsy") return asCondition(negated, false);
+    if (kind === "true" || kind === "false")
+      return asCondition(kind === "true", true);
     if (paired && b.tag === "lit" && typeof b.value === "boolean" && !negated)
       if (X.comparesValues(na) || values.isCompared(a))
-        return asCondition(b.value);
+        return asCondition(b.value, true);
     if (holds(false)) {
       record(pairKind(na, nb, a, b), call);
       return;
@@ -1452,7 +1487,10 @@ const evaluateProgram = (
       node["async"] !== true &&
       A.every(
         exits,
-        ({ value }) => value === undef || values.truth(value) === true
+        ({ value }) =>
+          value === undef ||
+          (values.truth(value) === true &&
+            (!predicate || values.isBoolean(value)))
       )
     )
       record("vacuous-property", node);
@@ -1646,7 +1684,7 @@ const evaluateProgram = (
         const key = X.staticKey(p);
         if (
           A.some(CHECK_KEYS, (k) => k === key) &&
-          checkConjuncts(p["value"], true, false)
+          checkConjuncts(p["value"], true, true, false)
         )
           hit = true;
         visit(p["value"]);
@@ -1899,7 +1937,9 @@ const evaluateProgram = (
     }
     if ((name === "Implies" || name === "implies") && pair[0] && pair[1]) {
       const v = values.logical("or", values.not(pair[0]), pair[1]);
-      return values.truth(v) === true ? lit(true) : undefined;
+      return values.truth(v) === true && values.isBoolean(v)
+        ? lit(true)
+        : undefined;
     }
     return undefined;
   };

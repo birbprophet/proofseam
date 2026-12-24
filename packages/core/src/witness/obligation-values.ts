@@ -444,7 +444,7 @@ export const makeValues = (charge: (work: number) => void) => {
         return order("<=", b, a);
       case "in":
       case "instanceof":
-        return fresh();
+        return success();
       default: {
         if (isMutable(a) || isMutable(b)) return fresh();
         if (a.tag === "lit" && b.tag === "lit") {
@@ -535,6 +535,11 @@ export const makeValues = (charge: (work: number) => void) => {
     if (v.tag !== "lit") return term("numeric", [v]);
     return typeof v.value === "bigint" ? v : lit(Number(v.value));
   };
+  const asLength = (v: Val): number | undefined => {
+    if (v.tag !== "lit" || typeof v.value === "bigint") return undefined;
+    const size = Number(v.value);
+    return size >>> 0 === size ? size >>> 0 : undefined;
+  };
   const lengthOf = (v: Val): Val | undefined =>
     v.tag === "lit" && typeof v.value === "string"
       ? lit(Str.length(v.value))
@@ -575,6 +580,7 @@ export const makeValues = (charge: (work: number) => void) => {
     template,
     coerce,
     numeric,
+    asLength,
     lengthOf,
     watermark: () => next,
   };

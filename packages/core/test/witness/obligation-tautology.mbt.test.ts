@@ -62,6 +62,14 @@ Verify.model({ spec: {
 
 type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
+  [VACUOUS, () => prop("assert.isTrue(§(target || true) && f(1) === other);")],
+  [VACUOUS, () => prop("assert.isTrue(f(1) && §(other === other));")],
+  [VACUOUS, () => prop("assert.isTrue(!§(target && false));")],
+  [
+    VACUOUS,
+    () =>
+      prop("const p = f(1) < 1; assert.isTrue(§Implies(other, p || true));"),
+  ],
   [
     UNRESOLVED,
     () =>
@@ -1156,6 +1164,26 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
 ];
 
 const NEGATIVE: ReadonlyArray<Case> = [
+  () => prop("assert.strictEqual(target || true, true);"),
+  () => prop("assert.isTrue(target || true);"),
+  () => prop("assert.isFalse(target && false);"),
+  () => prop("expect(target || true).toBe(true);"),
+  () => prop("assert.isTrue(other && (target || true));"),
+  () => prop("assert.isFalse(other || (target && false));"),
+  () => prop("assert.isTrue(!(target || false));"),
+  () => prop("return target || true;"),
+  () => prop("assert.isTrue(Implies(other, target || true));"),
+  () => prop("assert.isTrue({});"),
+  () =>
+    prop(
+      "const xs = [target]; const size = '1'; xs.length = size; assert(xs.length === size);"
+    ),
+  () =>
+    prop(
+      "const m = { r: target }; const xs = [1];\nxs.length = { valueOf() { m.r = other; return 1; } }; assert(m.r === target);"
+    ),
+  () =>
+    prop("const xs = f(1); xs.length = target; assert(xs.length === target);"),
   () =>
     prop("assert.deepStrictEqual([[target], [target]], [[target], [other]]);"),
   () =>
@@ -1679,6 +1707,133 @@ const commutesInJs = (op: keyof typeof OPERATORS): boolean =>
       Object.is(OPERATORS[op](a, b), OPERATORS[op](b, a))
     )
   );
+type Mixed =
+  | { readonly k: "value" | "flag"; readonly n: number }
+  | { readonly k: "lit"; readonly value: Operand }
+  | { readonly k: "not"; readonly a: Mixed }
+  | { readonly k: "and" | "or"; readonly a: Mixed; readonly b: Mixed };
+const FLAGS = ["(w0 < 1)", "(w1 instanceof f)", '("a" in w2)'] as const;
+const genMixed = (t: Tape, depth: number, plain: boolean): Mixed => {
+  const k = t.int(0, depth > 0 ? 9 : 3);
+  if (k === 0 || (k === 1 && !plain))
+    return { k: plain ? "flag" : "value", n: t.int(0, 1) };
+  if (k <= 2) return { k: "flag", n: t.int(0, FLAGS.length - 1) };
+  if (k === 3) return { k: "lit", value: t.int(0, 1) === 0 };
+  const a = genMixed(t, depth - 1, plain);
+  if (k === 4) return { k: "not", a };
+  const b: Mixed =
+    t.int(0, 2) === 0
+      ? { k: "lit", value: k < 7 }
+      : genMixed(t, depth - 1, plain);
+  return { k: k < 7 ? "or" : "and", a, b };
+};
+const showMixed = (e: Mixed): string => {
+  switch (e.k) {
+    case "value":
+      return `v${e.n}`;
+    case "flag":
+      return FLAGS[e.n] ?? FLAGS[0];
+    case "lit":
+      return JSON.stringify(e.value);
+    case "not":
+      return `!${showMixed(e.a)}`;
+    case "and":
+      return `(${showMixed(e.a)} && ${showMixed(e.b)})`;
+    case "or":
+      return `(${showMixed(e.a)} || ${showMixed(e.b)})`;
+  }
+};
+const mixedValue = (
+  e: Mixed,
+  row: ReadonlyArray<Operand>,
+  flags: number
+): Operand => {
+  const at = (x: Mixed) => mixedValue(x, row, flags);
+  switch (e.k) {
+    case "value":
+      return row[e.n] ?? false;
+    case "flag":
+      return ((flags >> e.n) & 1) === 1;
+    case "lit":
+      return e.value;
+    case "not":
+      return isFalsy(at(e.a));
+    case "and":
+      return OPERATORS["&&"](at(e.a), at(e.b));
+    case "or":
+      return OPERATORS["||"](at(e.a), at(e.b));
+  }
+};
+type Form = readonly [
+  source: (wanted: boolean) => string,
+  holds: (value: Operand, wanted: boolean) => boolean,
+];
+const same = (value: Operand, wanted: boolean) => value === wanted;
+const STRICT_FORMS: ReadonlyArray<Form> = [
+  [(w) => `assert.strictEqual(e, ${w});`, same],
+  [(w) => `assert.is${w ? "True" : "False"}(e);`, same],
+  [(w) => `assert(e === ${w});`, same],
+  [(w) => `assert(e !== ${!w});`, (value, w) => value !== !w],
+  [(w) => `expect(e).toBe(${w});`, same],
+  [(w) => `expect(e).toEqual(${w});`, same],
+];
+const LOOSE_FORMS: ReadonlyArray<Form> = [
+  [(w) => `return ${w ? "e" : "e === false"};`, same],
+  [(w) => `assert.equal(e, ${w});`, looselyEqual],
+  [
+    (w) => `assert.notEqual(e, ${Number(w)});`,
+    (value, w) => !looselyEqual(value, Number(w)),
+  ],
+  [
+    (w) => `assert.${w ? "isOk" : "isNotOk"}(e);`,
+    (value, w) => isFalsy(value) !== w,
+  ],
+];
+const LENGTHS = [
+  "1",
+  "2",
+  "01",
+  "",
+  "a",
+  true,
+  false,
+  null,
+  0,
+  -0,
+  1,
+  1.5,
+  -1,
+] as const;
+type Length = (typeof LENGTHS)[number];
+interface Holder {
+  length?: unknown;
+  readonly 1?: number;
+}
+const showLength = (v: Length) => (Object.is(v, -0) ? "-0" : JSON.stringify(v));
+const HOLDERS: Readonly<
+  Record<
+    "array" | "record" | "unknown",
+    { readonly source: string; readonly make: ReadonlyArray<() => Holder> }
+  >
+> = {
+  array: { source: "[target, 7]", make: [() => [5, 7]] },
+  record: { source: "{}", make: [() => ({})] },
+  unknown: { source: "f(1)", make: [() => [5, 7], () => ({})] },
+};
+type LengthCheck = (holder: Holder, assigned: Length) => boolean;
+const LENGTH_CHECKS = {
+  "xs.length === size": (xs, size) => xs.length === size,
+  "xs.length === 0": (xs) => xs.length === 0,
+  "xs.length === 1": (xs) => xs.length === 1,
+  "Object.is(xs.length, -0)": (xs) => Object.is(xs.length, -0),
+  "xs[1] === undefined": (xs) => xs[1] === undefined,
+} satisfies Record<string, LengthCheck>;
+const resized = (make: () => Holder, size: Length): Option.Option<Holder> =>
+  Option.liftThrowable(() => {
+    const holder = make();
+    holder.length = size;
+    return holder;
+  })();
 interface Surface {
   readonly source: (depth: number) => string;
   readonly codes: ReadonlyArray<Code>;
@@ -2489,6 +2644,114 @@ let y = x;\n${steps(rounds, GROWTH.tuple)}\nconst z = x + 1; assert(m.r === targ
                 starved.source
               );
               assert.strictEqual(starved.at, 0, starved.source);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "claims an assertion over operands of any type only when JavaScript makes it hold for every input",
+    () =>
+      Effect.gen(function* () {
+        const flags = Arr.makeBy(2 ** FLAGS.length, (row) => row);
+        const rows = Arr.flatMap(OPERANDS, (a) =>
+          Arr.map(OPERANDS, (b) => [a, b] as const)
+        );
+        const seen = { claimed: 0, truthyOnly: 0 };
+        const verdict = yield* checkTape({
+          seed: 0x0246_000b,
+          runs: 150,
+          gen: (t) => {
+            const plain = t.int(0, 2) === 0;
+            return {
+              plain,
+              e: genMixed(t, 3, plain),
+              wanted: t.int(0, 1) === 0,
+            };
+          },
+          prop: ({ plain, e, wanted }) =>
+            Effect.sync(() => {
+              const outcomes = Arr.flatMap(rows, (row) =>
+                Arr.map(flags, (bits) => mixedValue(e, row, bits))
+              );
+              const claims = (check: string) => {
+                const source = `${IMPORTS}${prop(`const v0 = f(0); const v1 = f(1);
+const w0 = f(2); const w1 = f(3); const w2 = f(4);
+const e = ${showMixed(e)};\n${check}`)}`;
+                return { source, claimed: scan(source).length > 0 };
+              };
+              const truthy = claims(wanted ? "assert(e);" : "assert(!e);");
+              const doubled = claims(`assert.strictEqual(!!e, ${wanted});`);
+              assert.strictEqual(
+                doubled.claimed,
+                truthy.claimed,
+                doubled.source
+              );
+              for (const [at, [form, holds]] of [
+                ...STRICT_FORMS,
+                ...LOOSE_FORMS,
+              ].entries()) {
+                const { source, claimed } = claims(form(wanted));
+                const constant = Arr.every(outcomes, (v) => holds(v, wanted));
+                assert.isFalse(claimed && !constant, source);
+                if (plain && at < STRICT_FORMS.length)
+                  assert.strictEqual(claimed, truthy.claimed, source);
+                if (claimed) seen.claimed += 1;
+                if (truthy.claimed && !constant) seen.truthyOnly += 1;
+              }
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.isAtLeast(Math.min(seen.claimed, seen.truthyOnly), 50);
+      }),
+    30_000
+  );
+
+  it.effect(
+    "follows JavaScript when an array, a record, or an unknown value has its length assigned",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: {
+            size: LENGTHS,
+            free: [false, true],
+            holder: R.keys(HOLDERS),
+            check: R.keys(LENGTH_CHECKS),
+            erased: [false, true],
+          },
+          prop: ({ size, free, holder, check, erased }) =>
+            Effect.sync(() => {
+              const { source: made, make } = HOLDERS[holder];
+              const holds: LengthCheck = LENGTH_CHECKS[check];
+              const outcomes = (sizes: ReadonlyArray<Length>) =>
+                Arr.flatMap(make, (one) =>
+                  Arr.flatMap(sizes, (v) =>
+                    Option.match(resized(one, v), {
+                      onNone: () => [],
+                      onSome: (xs) => [holds(xs, v)],
+                    })
+                  )
+                );
+              const every = Arr.every(outcomes(LENGTHS), (held) => held);
+              const reached = outcomes([size]);
+              const constant = free
+                ? every
+                : Arr.every(reached, (held) => held);
+              const source = `${IMPORTS}${prop(`const m = { r: ${free ? "f(2)" : showLength(size)} };
+${erased ? ERASERS[0] : ""}\nconst size = m.r; const xs = ${made}; xs.length = size;
+assert(${check});`)}`;
+              const found = Arr.map(scan(source), (f) => f.code);
+              if (reached.length === 0) return;
+              if (!constant) assert.deepStrictEqual(found, [], source);
+              const unproven = erased && !every;
+              if (unproven) assert.notInclude(found, CIRCULAR, source);
+              if (unproven) assert.notInclude(found, VACUOUS, source);
+              const dropped = unproven && check === "xs[1] === undefined";
+              if (free || holder === "unknown" || !constant || dropped) return;
+              assert.strictEqual(found.length, 1, source);
+              assert.strictEqual(found[0] === UNRESOLVED, unproven, source);
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
