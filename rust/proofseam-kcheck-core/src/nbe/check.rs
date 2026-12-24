@@ -179,7 +179,13 @@ impl Core {
             self.spine.push(x);
             head = f;
         }
-        let Typed { mut ty, mut value } = self.check(head, scope, want)?;
+        let node = self.node(head);
+        let (mut value, mut ty) = if let Some(known) = self.ready(node, head, scope) {
+            known
+        } else {
+            let found = self.check(head, scope, want)?;
+            (found.value, found.ty)
+        };
         while self.spine.len() > base {
             ty = self.as_pi(ty)?.ok_or(Fail::NotFunction(ty.0))?;
             let vars = self.heap.vars_len();
@@ -206,7 +212,7 @@ impl Core {
                 let found = if matches!(node, Node::Lam(..)) {
                     let expected = self.eval(domain, &frame)?;
                     self.check_goal(arg, scope, expected, used)?
-                } else if let Some((value, ty)) = self.variable(node, scope) {
+                } else if let Some((value, ty)) = self.ready(node, arg, scope) {
                     self.expect(ty, domain, &frame)?;
                     value
                 } else {
@@ -238,24 +244,45 @@ impl Core {
     }
 
     #[inline]
-    fn variable(&self, node: Node, scope: &Scope) -> Option<(Val, Val)> {
-        let Node::BVar(idx) = node else {
-            return None;
-        };
-        let value = self.heap.peek(scope, idx);
-        match self.heap.cell(value) {
-            Cell::Local { ty, .. } => Some((value, ty)),
+    fn ready(&self, node: Node, term: TermId, scope: &Scope) -> Option<(Val, Val)> {
+        match node {
+            Node::BVar(idx) => {
+                let value = self.heap.peek(scope, idx);
+                match self.heap.cell(value) {
+                    Cell::Local { ty, .. } => Some((value, ty)),
+                    _ => None,
+                }
+            }
+            Node::Const { .. } | Node::Sort(_) | Node::Nat(_) if scope.root == 0 => {
+                let value = self.fixed.get(term).some()?;
+                let ty = self.caches.get(Side::Type, value).some()?;
+                Some((value, ty))
+            }
             _ => None,
         }
     }
 
+    #[inline]
     fn expect(&mut self, actual: Val, wanted: TermId, scope: &Scope) -> Res<()> {
-        let mut fuel = FIT_FUEL;
         hit(Event::Expect);
-        if self.fits(wanted, scope, actual, &mut fuel)? {
+        let info = self.heap.terms.get(wanted);
+        let same = if let Node::BVar(idx) = info.node {
+            self.heap.peek(scope, idx) == actual
+        } else if info.closed() {
+            self.eval(wanted, scope)? == actual
+        } else {
+            let mut fuel = FIT_FUEL;
+            self.fits(wanted, scope, actual, &mut fuel)?
+        };
+        if same {
             hit(Event::ExpectFits);
             return Ok(());
         }
+        self.reconcile(actual, wanted, scope)
+    }
+
+    #[inline(never)]
+    fn reconcile(&mut self, actual: Val, wanted: TermId, scope: &Scope) -> Res<()> {
         let wanted = self.eval(wanted, scope)?;
         hit(if actual == wanted {
             Event::ExpectEvaluated
