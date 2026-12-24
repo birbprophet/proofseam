@@ -1,3 +1,11 @@
+export {
+  formatSourceScope,
+  isInSourceScope,
+  matchesSourceGlob,
+  SourceGlobs,
+  type SourceScope,
+  sourceScopeRefusal,
+} from "./source-glob.ts";
 export { ASSURANCE_RUNGS, AuditSurfaceMetrics } from "./text.ts";
 export { AllowedCrateFeature, AllowedCrateType } from "./text.ts";
 export { AllowedNoStdDep } from "./text.ts";

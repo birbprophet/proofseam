@@ -3,6 +3,7 @@ import * as path from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
 import * as A from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as E from "effect/Effect";
@@ -85,6 +86,7 @@ export const launchTui = async (input: LaunchTuiInput): Promise<number> => {
           const svcs = Context.pick(ChildProcessSpawner, FileSystem, Path)(ctx);
           return () =>
             E.gen(function* () {
+              const clock = yield* Clock.Clock;
               const started = new Map<Sh.Tier, number>();
               const durations = new Map<Sh.Tier, number>();
               const ex = yield* E.exit(
@@ -92,7 +94,7 @@ export const launchTui = async (input: LaunchTuiInput): Promise<number> => {
                   cwd,
                   config: input.config,
                   onTier: (ev) => {
-                    const now = performance.now();
+                    const now = Number(clock.monotonicTimeNanosUnsafe()) / 1e6;
                     let durationMs = 0;
                     if (ev.status === "running") {
                       started.set(ev.tier, now);

@@ -146,8 +146,15 @@ const runWitness = (cwd: string, cfg: C.ProofseamConfig) => {
     return E.succeed(
       out("witness", false, 1, `witness.baseline must be ${BASE}; got ${b}`)
     );
-  return runTier("witness", 1, W.runCli(["analyze", "--cwd", cwd]), (v) =>
-    out("witness", v.exitCode === 0, v.exitCode, v.output)
+  const scope = [
+    ...A.map(cfg.witness?.include ?? [], (glob) => `--include=${glob}`),
+    ...A.map(cfg.witness?.exclude ?? [], (glob) => `--exclude=${glob}`),
+  ];
+  return runTier(
+    "witness",
+    1,
+    W.runCli(["analyze", "--cwd", cwd, ...scope]),
+    (v) => out("witness", v.exitCode === 0, v.exitCode, v.output)
   );
 };
 type RealizeConfig = NonNullable<C.ProofseamConfig["realize"]>;

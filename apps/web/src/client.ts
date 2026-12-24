@@ -596,9 +596,10 @@ slider.oninput = () => {
 function sweep(end: number) {
   inspect();
   cancelAnimationFrame(anim);
-  const start = performance.now(),
-    from = 100 * ratio;
+  const from = 100 * ratio;
+  let start: number | undefined;
   function move(now: number) {
+    start ??= now;
     let j = paused ? 1 : min(1, (now - start) / 520);
     position(from + (end - from) * (1 - (1 - j) ** 3));
     if (j < 1) anim = requestAnimationFrame(move);

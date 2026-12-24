@@ -145,6 +145,52 @@ const findingOrder: Order.Order<StatementImmutabilityFinding> = Order.mapInput(
     [f.moduleName, f.theoremName ?? "", f.code, f.message] as const
 );
 
+const sameSubject = (
+  a: StatementImmutabilityFinding,
+  b: StatementImmutabilityFinding
+): boolean =>
+  a.code === b.code &&
+  a.moduleName === b.moduleName &&
+  a.theoremName === b.theoremName;
+
+const mergeFindings = (
+  sorted: ReadonlyArray<StatementImmutabilityFinding>
+): ReadonlyArray<StatementImmutabilityFinding> => {
+  const merged: Array<StatementImmutabilityFinding> = [];
+  for (const finding of sorted) {
+    const last = merged.at(-1);
+    if (
+      last === undefined ||
+      finding.theoremName === undefined ||
+      !sameSubject(last, finding)
+    )
+      merged.push(finding);
+    else
+      merged[merged.length - 1] = {
+        ...last,
+        message: `${last.message}; ${finding.message}`,
+      };
+  }
+  return merged;
+};
+
+const UNSCOPED_STATEMENTS = "<statements>";
+
+const refusedTheorems = (
+  violations: ReadonlyArray<StatementImmutabilityFinding>
+): ((qualifiedName: string) => boolean) => {
+  const named = new Set<string>();
+  const anywhere = new Set<string>();
+  for (const { moduleName, theoremName } of violations) {
+    if (theoremName === undefined) continue;
+    if (moduleName === UNSCOPED_STATEMENTS) anywhere.add(theoremName);
+    else named.add(`${moduleName}::${theoremName}`);
+  }
+  return (qualifiedName) =>
+    named.has(qualifiedName) ||
+    anywhere.has(Arr.join(Str.split("::")(qualifiedName).slice(1), "::"));
+};
+
 const buildVerdict = (input: {
   readonly modulesCompared: ReadonlyArray<string>;
   readonly preservedTheorems: ReadonlyArray<string>;
@@ -155,16 +201,22 @@ const buildVerdict = (input: {
   readonly headReceiptDigests: ReadonlyArray<C.Sha256Digest>;
 }): StatementImmutabilityVerdict => {
   const modulesCompared = sortUniqueStrings(input.modulesCompared);
-  const preservedTheorems = sortUniqueStrings(input.preservedTheorems);
+  const refused = refusedTheorems(input.violations);
+  const preservedTheorems = Arr.filter(
+    sortUniqueStrings(input.preservedTheorems),
+    (name) => !refused(name)
+  );
   const addedTheorems = sortUniqueStrings(input.addedTheorems);
-  const strengthenedTheorems = sortUniqueStrings(input.strengthenedTheorems);
-  const violations = Arr.dedupeWith(
-    Arr.sort(input.violations, findingOrder),
-    (a: StatementImmutabilityFinding, b: StatementImmutabilityFinding) =>
-      a.code === b.code &&
-      a.moduleName === b.moduleName &&
-      a.theoremName === b.theoremName &&
-      a.message === b.message
+  const strengthenedTheorems = Arr.filter(
+    sortUniqueStrings(input.strengthenedTheorems),
+    (name) => !refused(name)
+  );
+  const violations = mergeFindings(
+    Arr.dedupeWith(
+      Arr.sort(input.violations, findingOrder),
+      (a: StatementImmutabilityFinding, b: StatementImmutabilityFinding) =>
+        sameSubject(a, b) && a.message === b.message
+    )
   );
   const baseReceiptDigests = [...input.baseReceiptDigests];
   const headReceiptDigests = [...input.headReceiptDigests];
@@ -1441,6 +1493,13 @@ export const compareStatementImmutability = (
       }
 
       compareAxiomTypes({ base, head, baseReport, headReport, violations });
+      const refusedAxioms = new Set(
+        Arr.flatMap(violations, (v) =>
+          v.moduleName === base.moduleName && v.theoremName !== undefined
+            ? [v.theoremName]
+            : []
+        )
+      );
 
       for (const [name, baseClaim] of baseClaims) {
         const qualName = `${base.moduleName}::${name}`;
@@ -1788,14 +1847,27 @@ export const compareStatementImmutability = (
         }
 
         if (!statementVerified) {
-          violations.push({
-            code: "statement-altered",
-            moduleName: base.moduleName,
-            theoremName: name,
-            message: `specHash changed without verifiable elaborated statement signature for ${name}`,
-          });
+          const reported = Arr.some(
+            violations,
+            (v) =>
+              v.code === "statement-altered" &&
+              v.moduleName === base.moduleName &&
+              v.theoremName === name
+          );
+          if (!reported)
+            violations.push({
+              code: "statement-altered",
+              moduleName: base.moduleName,
+              theoremName: name,
+              message: `specHash changed without verifiable elaborated statement signature for ${name}`,
+            });
         }
 
+        const headAxioms = [
+          ...(Result.isSuccess(headEv) ? headEv.success.axioms : []),
+          ...(headReportThms.get(name)?.axioms ?? []),
+        ];
+        if (Arr.some(headAxioms, (ax) => refusedAxioms.has(ax))) continue;
         preservedTheorems.push(qualName);
         if (strengthened) strengthenedTheorems.push(qualName);
       }

@@ -1,0 +1,364 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import { exhaustive } from "@milkenjoyer/formal/mbt";
+import * as W from "@proofseam/core/witness";
+import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Rec from "effect/Record";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
+
+import { AnalyzeReport, runCli } from "../src/index.ts";
+import { callMcpTool } from "../src/mcp.ts";
+import { putFile, withConsumer } from "./consumer-harness.ts";
+
+const TIMEOUT = 60_000;
+const BASELINE = "proofseam-baseline.json";
+const CONFIG = "proofseam.json";
+const LOUD = "export const stamp = () => Date.now();\n";
+const FIXABLE = 'export const two = eval("1 + 1");\n';
+const TREE = {
+  "app/ui.ts": LOUD,
+  "lib/calc.ts": "export const one = 1;\n",
+  "lib/clock.ts": LOUD,
+  "lib/deep/id.ts": "export const id = () => crypto.randomUUID();\n",
+} as const;
+const SOURCES = Rec.keys(TREE);
+const LOUD_FILES = ["app/ui.ts", "lib/clock.ts", "lib/deep/id.ts"];
+
+const plant = (dir: string, tree: Readonly<Record<string, string>> = TREE) => {
+  const cwd = fs.mkdtempSync(path.join(dir, "case-"));
+  for (const [file, content] of Rec.toEntries(tree))
+    putFile(cwd)(file, content);
+  return cwd;
+};
+const configure = (cwd: string, witness: unknown) => {
+  putFile(cwd)(CONFIG, JSON.stringify({ version: 1, mode: "gate", witness }));
+};
+const flags = (name: string, globs: ReadonlyArray<string> | undefined) =>
+  Arr.flatMap(globs ?? [], (glob) => [`--${name}`, glob]);
+const decodeReport = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(AnalyzeReport)
+);
+const analyze = (cwd: string, args: ReadonlyArray<string>) =>
+  Effect.result(runCli(["analyze", "--cwd", cwd, "--json", ...args]));
+const reportOf = (ran: Effect.Success<ReturnType<typeof analyze>>) =>
+  Effect.fromResult(ran).pipe(Effect.flatMap((r) => decodeReport(r.output)));
+const sealedFiles = (cwd: string) =>
+  Arr.map(
+    Schema.decodeSync(
+      Schema.fromJsonString(
+        Schema.Struct({
+          entries: Schema.Array(Schema.Struct({ file: Schema.String })),
+        })
+      )
+    )(fs.readFileSync(path.join(cwd, BASELINE), "utf8")).entries,
+    (e) => e.file
+  );
+
+const INCLUDES = {
+  absent: { globs: undefined, files: SOURCES },
+  lib: {
+    globs: ["lib/**"],
+    files: ["lib/calc.ts", "lib/clock.ts", "lib/deep/id.ts"],
+  },
+  shallow: { globs: ["lib/*.ts"], files: ["lib/calc.ts", "lib/clock.ts"] },
+  union: {
+    globs: ["app/*", "lib/calc.ts"],
+    files: ["app/ui.ts", "lib/calc.ts"],
+  },
+  typo: { globs: ["lib/**", "lbi/**"], files: [] },
+} as const;
+const EXCLUDES = {
+  absent: { globs: undefined, files: [] },
+  app: { globs: ["app/**"], files: ["app/ui.ts"] },
+  loud: {
+    globs: ["**/clock.ts", "**/id.ts"],
+    files: ["lib/clock.ts", "lib/deep/id.ts"],
+  },
+  idle: { globs: ["none/**"], files: [] },
+  all: { globs: ["**"], files: SOURCES },
+} as const;
+const INCLUDE_KEYS = ["absent", "lib", "shallow", "union", "typo"] as const;
+const EXCLUDE_KEYS = ["absent", "app", "loud", "idle", "all"] as const;
+
+it.live(
+  "flags, config, check, MCP, and the witness command scan the same files and refuse an empty scope",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: {
+            include: INCLUDE_KEYS,
+            exclude: EXCLUDE_KEYS,
+            via: ["flags", "config", "override", "mcp", "witness"] as const,
+          },
+          prop: ({ include, exclude, via }) =>
+            Effect.gen(function* () {
+              const cwd = plant(dir);
+              const [inc, exc] = [INCLUDES[include], EXCLUDES[exclude]];
+              const scoped = inc.globs !== undefined || exc.globs !== undefined;
+              const files = Arr.filter(
+                Arr.fromIterable<string>(inc.files),
+                (f) => !Arr.some(exc.files, (x) => x === f)
+              );
+              const refused = include === "typo" || files.length === 0;
+              const loud = Arr.filter(files, (f) => LOUD_FILES.includes(f));
+              const scope = {
+                ...(inc.globs === undefined ? {} : { include: inc.globs }),
+                ...(exc.globs === undefined ? {} : { exclude: exc.globs }),
+              };
+              const args = [
+                ...flags("include", inc.globs),
+                ...flags("exclude", exc.globs),
+              ];
+              if (via === "mcp") {
+                const called = yield* Effect.fromResult(
+                  yield* callMcpTool("proofseam_analyze", { cwd, ...scope })
+                );
+                assert.strictEqual(called.isError, refused);
+                if (!refused)
+                  assert.strictEqual(
+                    called.structuredContent["scannedFiles"],
+                    files.length
+                  );
+                return;
+              }
+              if (via === "witness") {
+                const ran = yield* Effect.result(
+                  W.runCli(["analyze", "--cwd", cwd, ...args])
+                );
+                assert.strictEqual(Result.isFailure(ran), refused);
+                if (Result.isSuccess(ran)) {
+                  assert.strictEqual(
+                    ran.success.exitCode,
+                    loud.length === 0 ? 0 : 2
+                  );
+                  for (const file of SOURCES)
+                    assert.strictEqual(
+                      Str.includes(file)(ran.success.output),
+                      loud.includes(file),
+                      ran.success.output
+                    );
+                }
+                return;
+              }
+              if (via === "config") configure(cwd, scope);
+              if (via === "override")
+                configure(cwd, {
+                  ...(inc.globs === undefined ? {} : { include: ["none/**"] }),
+                  ...(exc.globs === undefined ? {} : { exclude: ["**"] }),
+                });
+              const ran = yield* analyze(cwd, via === "config" ? [] : args);
+              if (via === "config") {
+                const check = yield* runCli(["check", "--cwd", cwd]);
+                const tier = Arr.findFirst(
+                  check.check?.tiers ?? [],
+                  (t) => t.tier === "witness"
+                );
+                assert.strictEqual(
+                  tier._tag === "Some" ? tier.value.exitCode : -1,
+                  refused ? 1 : Math.min(loud.length, 1) * 2,
+                  check.output
+                );
+              }
+              if (refused) {
+                assert.isTrue(Result.isFailure(ran));
+                if (Result.isFailure(ran))
+                  assert.strictEqual(ran.failure.code, "usage");
+                return;
+              }
+              const report = yield* reportOf(ran);
+              assert.strictEqual(report.scannedFiles, files.length);
+              assert.deepStrictEqual(
+                Arr.map(report.findings, (f) => f.file),
+                loud
+              );
+              assert.strictEqual(report.ok, loud.length === 0);
+              assert.deepStrictEqual(
+                report.scope,
+                scoped
+                  ? {
+                      ...(inc.globs === undefined
+                        ? {}
+                        : { include: [...inc.globs] }),
+                      ...(exc.globs === undefined
+                        ? {}
+                        : { exclude: [...exc.globs] }),
+                    }
+                  : undefined
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);
+
+it.live(
+  "a scoped baseline update keeps out-of-scope entries and a refused scope writes nothing",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: {
+            tool: ["cli", "witness"] as const,
+            fixed: ["app/ui.ts", "lib/clock.ts"] as const,
+            scope: ["none", "lib", "app", "typo"] as const,
+            action: ["update", "check", "init", "fix"] as const,
+          },
+          prop: ({ tool, fixed, scope, action }) =>
+            Effect.gen(function* () {
+              if (tool === "witness" && action === "fix") return;
+              const cwd = plant(dir, {
+                ...TREE,
+                "lib/two.ts": FIXABLE,
+                "app/two.ts": FIXABLE,
+              });
+              const all = [...LOUD_FILES, "app/two.ts", "lib/two.ts"].sort();
+              const run = (args: ReadonlyArray<string>) =>
+                tool === "cli"
+                  ? Effect.option(runCli(["analyze", "--cwd", cwd, ...args]))
+                  : Effect.option(W.runCli(["analyze", "--cwd", cwd, ...args]));
+              if (action !== "init") {
+                yield* run(["--baseline", "init"]);
+                assert.deepStrictEqual(sealedFiles(cwd), all);
+                putFile(cwd)(fixed, "export const calm = 1;\n");
+              }
+              const inScope = (file: string) =>
+                scope === "none" || Str.startsWith(`${scope}/`)(file);
+              const ran = yield* run([
+                ...(action === "fix" ? ["--fix"] : []),
+                ...(action === "update" || action === "init"
+                  ? ["--baseline", action]
+                  : []),
+                ...(scope === "none" ? [] : ["--include", `${scope}/**`]),
+              ]);
+              const refused = scope === "typo";
+              assert.strictEqual(Option.isNone(ran), refused);
+              if (Option.isSome(ran))
+                assert.strictEqual(ran.value.exitCode, 0, ran.value.output);
+              for (const file of ["app/two.ts", "lib/two.ts"])
+                assert.strictEqual(
+                  fs.readFileSync(path.join(cwd, file), "utf8") === FIXABLE,
+                  action !== "fix" || !inScope(file)
+                );
+              if (action === "init") {
+                assert.strictEqual(
+                  fs.existsSync(path.join(cwd, BASELINE)),
+                  !refused
+                );
+                if (!refused)
+                  assert.deepStrictEqual(
+                    sealedFiles(cwd),
+                    Arr.filter(all, inScope)
+                  );
+                return;
+              }
+              assert.deepStrictEqual(
+                sealedFiles(cwd),
+                action === "update" && inScope(fixed)
+                  ? Arr.filter(all, (f) => f !== fixed)
+                  : all
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);
+
+it.live(
+  "invalid globs and an invalid config are refused, and an excluded path never hides its other name",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: {
+            glob: ["../x/**", "/etc/**", "a/../b", "{a,b}", "a//b"] as const,
+            field: ["include", "exclude"] as const,
+            via: ["flag", "config", "mcp", "witness"] as const,
+          },
+          prop: ({ glob, field, via }) =>
+            Effect.gen(function* () {
+              const cwd = plant(dir);
+              if (via === "mcp") {
+                for (const globs of [[glob], []]) {
+                  const called = yield* Effect.fromResult(
+                    yield* callMcpTool("proofseam_analyze", {
+                      cwd,
+                      [field]: globs,
+                    })
+                  );
+                  assert.isTrue(called.isError);
+                }
+                return;
+              }
+              if (via === "witness") {
+                const ran = yield* Effect.result(
+                  W.runCli(["analyze", "--cwd", cwd, `--${field}`, glob])
+                );
+                assert.isTrue(Result.isFailure(ran));
+                return;
+              }
+              if (via === "config") configure(cwd, { [field]: [glob] });
+              const ran = yield* analyze(
+                cwd,
+                via === "flag" ? [`--${field}`, glob] : ["--preview"]
+              );
+              assert.strictEqual(
+                Result.isFailure(ran) ? ran.failure.code : "accepted",
+                via === "flag" ? "usage" : "config"
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+        const stray = yield* Effect.result(
+          W.runCli(["a.lean", "b.lean", "--include", "src/**"])
+        );
+        assert.include(
+          Result.isFailure(stray) ? stray.failure.message : "",
+          "need analyze"
+        );
+
+        const linked = plant(dir, { "real/clock.ts": LOUD });
+        fs.mkdirSync(path.join(linked, "alias"));
+        fs.symlinkSync("../real/clock.ts", path.join(linked, "alias/clock.ts"));
+        for (const [name, shown] of [
+          ["real", "alias/clock.ts"],
+          ["alias", "real/clock.ts"],
+        ] as const) {
+          const report = yield* reportOf(
+            yield* analyze(linked, ["--exclude", `${name}/**`])
+          );
+          assert.deepStrictEqual(
+            Arr.map(report.findings, (f) => f.file),
+            [shown]
+          );
+        }
+
+        const shown = yield* runCli([
+          "analyze",
+          "--cwd",
+          plant(dir),
+          "--include",
+          "lib/calc.ts",
+          "--exclude",
+          "app/**",
+        ]);
+        assert.include(
+          shown.output,
+          "Scanned 1 file(s) in scope: include lib/calc.ts; exclude app/**"
+        );
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);

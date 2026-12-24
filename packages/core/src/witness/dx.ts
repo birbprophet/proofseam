@@ -14,6 +14,7 @@ import * as Str from "effect/String";
 import * as C from "../contract/index.ts";
 import { leanAdmitTacticLines } from "./admit-scan.ts";
 import { parseJsSync } from "./js-parse.ts";
+import { nondeterminismOffsets } from "./nondeterminism.ts";
 
 const SKIP = /(?:^|[\\/])(?:\.git|\.lake|node_modules|dist)(?:[\\/]|$)/;
 const SKIP_DIRS = new Set([".git", ".lake", "node_modules", "dist"]);
@@ -364,6 +365,8 @@ export const collectDiagnostics = (i: {
   if (JS_RE.test(i.filename)) {
     const parsed = parseJsSync({ filename: i.filename, source: i.source });
     const starts = lineOffsets(i.source);
+    for (const offset of nondeterminismOffsets(parsed.program))
+      record(lineForOffset(starts, offset), "PROOFSEAM_NONDETERMINISM");
     walkAst(parsed.program, (node) => {
       const start = typeof node["start"] === "number" ? node["start"] : 0;
       const type = node["type"];
@@ -372,9 +375,7 @@ export const collectDiagnostics = (i: {
         const chain = raw ? stripGlobal(raw) : null;
         if (!chain) return;
         const name = A.join(chain, ".");
-        if (name === "Date.now" || name === "Math.random")
-          record(lineForOffset(starts, start), "PROOFSEAM_NONDETERMINISM");
-        else if (name === "eval" || name === "Function")
+        if (name === "eval" || name === "Function")
           record(lineForOffset(starts, start), "PROOFSEAM_UNSAFE_CODE");
       } else if (type === "NewExpression") {
         const raw = memberChain(node["callee"]);
@@ -419,6 +420,7 @@ const AnalyzeErrorCode = S.Literals([
   "invalid-baseline-mode",
   "invalid-operation",
   "conflicting-operation",
+  "invalid-scope",
 ]);
 type AnalyzeErrorCode = typeof AnalyzeErrorCode.Type;
 export class AnalyzeError extends S.TaggedError<
@@ -426,7 +428,8 @@ export class AnalyzeError extends S.TaggedError<
   { readonly brand: unique symbol }
 >()("AnalyzeError", { code: AnalyzeErrorCode, message: S.String }) {}
 export type AnalyzeOperation = "preview" | "check" | "init" | "update";
-export type RunAnalyzeInput =
+export type RunAnalyzeInput = C.SourceScope & RunAnalyzeOperation;
+type RunAnalyzeOperation =
   | {
       readonly cwd: string;
       readonly operation: "preview";
@@ -501,10 +504,26 @@ export const resolveAnalyzeOperation = (o: {
     );
   return E.succeed(op ?? (preview ? "preview" : (write ?? "check")));
 };
+const SourceScopeInput = S.Struct({
+  include: S.optionalKey(C.SourceGlobs),
+  exclude: S.optionalKey(C.SourceGlobs),
+});
+const scopeError = (message: string) =>
+  AnalyzeError.make({ code: "invalid-scope", message });
+export const decodeSourceScope = ({ include, exclude }: C.SourceScope) =>
+  S.decodeUnknownEffect(SourceScopeInput)({
+    ...(include === undefined ? {} : { include }),
+    ...(exclude === undefined ? {} : { exclude }),
+  }).pipe(
+    E.mapError((e) =>
+      scopeError(`Invalid include or exclude glob: ${e.message}`)
+    )
+  );
 export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
   o: RunAnalyzeInput
 ) {
   const operation = yield* resolveAnalyzeOperation(o);
+  const scope = yield* decodeSourceScope(o);
   const root = p.resolve(o.cwd);
   const bf = p.resolve(root, "proofseam-baseline.json");
   const rootReal = fs.realpathSync.native(root);
@@ -557,7 +576,12 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
     }
   };
   walk(root, "", rootReal);
-  const fs0 = A.flatMap(A.sort(Order.String)(files), (file) =>
+  const refusal = C.sourceScopeRefusal({ scope, files: A.map(files, toDisp) });
+  if (refusal !== undefined) return yield* scopeError(refusal);
+  const scanned = A.filter(files, (file) =>
+    C.isInSourceScope({ scope, file: toDisp(file) })
+  );
+  const fs0 = A.flatMap(A.sort(Order.String)(scanned), (file) =>
     collectDiagnostics({
       source: fs.readFileSync(p.resolve(root, file), "utf8"),
       filename: file,
@@ -583,6 +607,7 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
     const r = C.ratchetBaseline({
       baseline: yield* decB(fs.readFileSync(bf, "utf8")),
       findings: fs0,
+      scope,
     });
     const nx = yield* E.fromResult(r.next);
     if (operation === "update" && r.ok) yield* wr(bf, `${yield* encB(nx)}\n`);

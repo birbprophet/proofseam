@@ -19,6 +19,7 @@ import {
   type TextEdit,
 } from "./analyze-fixes.ts";
 import * as B from "./boundary-gate.ts";
+import { loadConfig } from "./cli-check.ts";
 import { causeMsg, isDir } from "./cli-shared.ts";
 
 export { AnalyzeFix, applyTextEdits, planSourceFixes };
@@ -73,6 +74,10 @@ export const AnalyzeBaselineSummary = S.Struct({
   addedUnsealed: StrArr,
 });
 export type AnalyzeBaselineSummary = typeof AnalyzeBaselineSummary.Type;
+const AnalyzeScope = S.Struct({
+  include: S.optionalKey(StrArr),
+  exclude: S.optionalKey(StrArr),
+});
 export const AnalyzeReport = S.Struct({
   tool: S.Literal("proofseam"),
   command: S.Literal("analyze"),
@@ -82,6 +87,7 @@ export const AnalyzeReport = S.Struct({
   fix: S.Boolean,
   dryRun: S.Boolean,
   scannedFiles: S.Number,
+  scope: S.optionalKey(AnalyzeScope),
   findings: S.Array(AnalyzeFinding),
   groupedByCode: S.Array(AnalyzeCodeGroup),
   fixes: S.Array(AnalyzeFix),
@@ -103,6 +109,8 @@ export interface AnalyzeOptions {
   readonly fix?: boolean | undefined;
   readonly dryRun?: boolean | undefined;
   readonly baselineMode?: "init" | "update" | undefined;
+  readonly include?: ReadonlyArray<string> | undefined;
+  readonly exclude?: ReadonlyArray<string> | undefined;
 }
 
 const fail = (code: AnalyzeErrorKind, message: string) =>
@@ -155,12 +163,35 @@ const groupByCode = (fsList: ReadonlyArray<AnalyzeFinding>) => {
     };
   });
 };
-const collectFiles = E.fnUntraced(function* (root: string) {
+const resolveScope = E.fnUntraced(function* (
+  root: string,
+  opts: AnalyzeOptions
+) {
+  const flags = yield* W.decodeSourceScope(opts).pipe(
+    E.mapError((e) => fail("usage", e.message))
+  );
+  const loaded = yield* loadConfig(root, undefined).pipe(
+    E.mapError((e) => fail(e.code === "io" ? "io" : "config", e.message))
+  );
+  const { include, exclude } = loaded?.config.witness ?? {};
+  return {
+    ...(include === undefined ? {} : { include }),
+    ...(exclude === undefined ? {} : { exclude }),
+    ...flags,
+  };
+});
+const collectFiles = E.fnUntraced(function* (
+  root: string,
+  scope: C.SourceScope
+) {
   const pre = T.endsWith(path.sep)(root) ? root : `${root}${path.sep}`;
   const files: Array<{ readonly rel: string; readonly sym: boolean }> = [];
   const anc = new Set([root]);
   const seen = new Map<string, number>();
+  const candidates: Array<string> = [];
   const add = (rel: string, abs: string, sym: boolean) => {
+    candidates.push(toPosix(rel));
+    if (!C.isInSourceScope({ scope, file: toPosix(rel) })) return;
     const real = fs.realpathSync.native(abs);
     const i = seen.get(real);
     if (i !== undefined) {
@@ -206,6 +237,8 @@ const collectFiles = E.fnUntraced(function* (root: string) {
     }
   };
   yield* io(() => walk(root, "", false));
+  const refusal = C.sourceScopeRefusal({ scope, files: candidates });
+  if (refusal !== undefined) return yield* fail("usage", refusal);
   return A.sort(
     files,
     Ord.mapInput(Ord.String, (x: { readonly rel: string }) => x.rel)
@@ -242,6 +275,10 @@ const saveBase = (file: string, m: C.BaselineManifest) =>
 
 export const renderAnalyzeReport = (r: AnalyzeReport) => {
   const lines = [r.message];
+  if (r.scope !== undefined)
+    lines.push(
+      `Scanned ${r.scannedFiles} file(s) in scope: ${C.formatSourceScope(r.scope)}`
+    );
   if (r.fixes.length > 0) {
     lines.push(
       `${r.fix && !r.dryRun ? "Applied" : "Planned"} ${r.fixes.length} mechanical fix(es):`
@@ -319,7 +356,8 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
   if (!isDir(rawCwd)) return yield* fail("io", `Not a directory: ${rawCwd}`);
   const root = yield* io(() => fs.realpathSync.native(rawCwd));
   const basePath = path.resolve(root, BASE);
-  const files = yield* collectFiles(root);
+  const scope = yield* resolveScope(root, opts);
+  const files = yield* collectFiles(root, scope);
   const src = new Map<string, string>();
   yield* io(() => {
     for (const f of files)
@@ -388,6 +426,7 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
       fix,
       dryRun,
       scannedFiles: files.length,
+      ...(C.formatSourceScope(scope) === "" ? {} : { scope }),
       findings,
       groupedByCode: groupByCode(findings),
       fixes: A.map(planned, (e) => e.fix),
@@ -430,7 +469,7 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     const b = yield* decBase(rawBase).pipe(
       E.mapError((e) => fail("schema", `Invalid baseline: ${String(e)}`))
     );
-    const rat = C.ratchetBaseline({ baseline: b, findings: raw });
+    const rat = C.ratchetBaseline({ baseline: b, findings: raw, scope });
     const next = yield* E.fromResult(rat.next).pipe(E.mapError(schemaFail));
     const regs = A.map(rat.regressions, (f) => enrich(f, fxLines));
     const wrote = operation === "update" && rat.ok;
