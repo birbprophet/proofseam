@@ -253,6 +253,8 @@ interface ParsedClaimEvidence {
 
 const REUSED_RE = /^reused-oleans=[1-9]\d*\(sha256:[0-9a-f]{64}\)$/u;
 const REUSED_LOC = "reused-loc=unmeasured";
+const META_DEPS_RE =
+  /^meta-deps=[A-Za-z_][A-Za-z0-9_']*\(sha256:[0-9a-f]{64}\)(?:,[A-Za-z_][A-Za-z0-9_']*\(sha256:[0-9a-f]{64}\))*$/u;
 
 const KNOWN_KV_PREFIXES = [
   "mem=",
@@ -446,6 +448,11 @@ const parseClaimEvidence = (
           `Claim ${claim.name} has a malformed reused olean record`
         );
       reused = seg;
+      const next = segments[i + 1] ?? "";
+      if (META_DEPS_RE.test(next)) {
+        i += 1;
+        reused = `${seg}; ${next}`;
+      }
       continue;
     }
     if (
@@ -486,9 +493,12 @@ const reuseRecords = (
       parseClaimEvidence
     )
   );
-  const reused = sortUniqueStrings(
-    Arr.map(parsed, (e) => e.reused ?? NO_REUSE)
-  );
+  const reused = sortUniqueStrings([
+    ...Arr.map(parsed, (e) => e.reused ?? NO_REUSE),
+    ...(receipt.reusedOleans === undefined
+      ? []
+      : [C.reusedOleansEvidence(receipt.reusedOleans)]),
+  ]);
   return reused.length === 0 ? [NO_REUSE] : reused;
 };
 
