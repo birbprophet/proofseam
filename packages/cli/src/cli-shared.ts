@@ -267,6 +267,16 @@ export const verifyModules = (i: {
     });
   }).pipe(E.scoped);
 
+const VerifyRefusalError = S.Struct({
+  code: S.Literal("refused"),
+  message: S.NonEmptyString,
+});
+export const VerifyImmutabilityRefusal = S.Struct({
+  ...V.StatementImmutabilityVerdict.fields,
+  accepted: S.Literal(false),
+  ok: S.Literal(false),
+  error: VerifyRefusalError,
+});
 export const VerifyAssayReport = S.Struct({
   tool: S.Literal("proofseam"),
   command: S.Literal("verify"),
@@ -276,7 +286,12 @@ export const VerifyAssayReport = S.Struct({
   receipt: C.VerificationReceipt,
   targets: S.Array(C.WellFormedString),
   assay: S.Array(V.AssayReport),
-});
+  error: S.optionalKey(VerifyRefusalError),
+}).check(
+  S.makeFilter(
+    (r) => r.ok === (r.error === undefined) || "error is present iff not ok"
+  )
+);
 export type VerifyAssayReport = typeof VerifyAssayReport.Type;
 
 export const VerifyRefusal = S.Struct({
@@ -284,7 +299,7 @@ export const VerifyRefusal = S.Struct({
   command: S.Literal("verify"),
   ok: S.Literal(false),
   moduleName: S.String,
-  error: S.Struct({ code: S.Literal("refused"), message: S.String }),
+  error: VerifyRefusalError,
 });
 export type VerifyRefusal = typeof VerifyRefusal.Type;
 const encRefusal = S.encodeSync(S.fromJsonString(VerifyRefusal));
@@ -331,6 +346,14 @@ export const formatAssaySummary = (
     ", "
   );
 };
+
+export const assayRefusalMessage = (i: {
+  readonly moduleName: string;
+  readonly reports: ReadonlyArray<V.AssayReport>;
+}) =>
+  i.reports.length === 0
+    ? `${i.moduleName} has no eligible Assay emitters`
+    : `${i.moduleName} failed the Assay gate: ${formatAssaySummary(i.reports)}`;
 
 const VAL_FLAGS = ws(
   "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --manifest --base-manifest --observed"

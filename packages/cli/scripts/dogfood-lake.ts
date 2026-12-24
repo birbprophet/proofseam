@@ -6,7 +6,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
-import { VerifyRefusal } from "../src/cli-shared.ts";
+import { VerifyImmutabilityRefusal, VerifyRefusal } from "../src/cli-shared.ts";
 import { attributeReceipt } from "./dogfood-receipt.ts";
 
 export const LAKE_FIXTURE = "packages/cli/fixtures/lake";
@@ -87,6 +87,7 @@ export interface LakeOutcome {
 
 const Receipts = Schema.fromJsonString(Schema.Array(C.VerificationReceipt));
 const Refusal = Schema.fromJsonString(VerifyRefusal);
+const Drift = Schema.fromJsonString(VerifyImmutabilityRefusal);
 const Verdict = Schema.fromJsonString(V.StatementImmutabilityVerdict);
 
 const judgePinned = (output: string): Result.Result<void, string> => {
@@ -131,6 +132,25 @@ const judgeVerdict = (
     : Result.fail(`unexpected verdict ${JSON.stringify(got)}`);
 };
 
+const judgeDrift = (output: string): Result.Result<void, string> => {
+  const drift = Schema.decodeResult(Drift)(output);
+  if (Result.isFailure(drift)) return Result.fail(drift.failure.message);
+  const { message } = drift.success.error;
+  if (
+    !Arr.every(["[statement-altered]", "[theorem-deleted]"], (code) =>
+      Str.includes(code)(message)
+    )
+  )
+    return Result.fail(`unexpected refusal message: ${message}`);
+  return judgeVerdict(output, {
+    violations: [
+      "statement-altered Fixture.scale_exact",
+      "theorem-deleted Fixture.scale_mono",
+    ],
+    added: ["fixture.model::Fixture.scale_monotone"],
+  });
+};
+
 const EXPECTED_EXIT: Readonly<Record<LakeCase, number>> = {
   pinned: 0,
   unpinned: 2,
@@ -144,14 +164,7 @@ const judgeOutput = (
   output: string
 ): Result.Result<void, string> => {
   if (name === "pinned") return judgePinned(output);
-  if (name === "drifted")
-    return judgeVerdict(output, {
-      violations: [
-        "statement-altered Fixture.scale_exact",
-        "theorem-deleted Fixture.scale_mono",
-      ],
-      added: ["fixture.model::Fixture.scale_monotone"],
-    });
+  if (name === "drifted") return judgeDrift(output);
   if (name === "extended")
     return judgeVerdict(output, {
       violations: [],

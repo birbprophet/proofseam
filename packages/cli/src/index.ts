@@ -102,6 +102,7 @@ export {
   TIERS,
   VERIFY_USAGE,
   VerifyAssayReport,
+  VerifyImmutabilityRefusal,
   VerifyRefusal,
   WATCH_USAGE,
 } from "./cli-shared.ts";

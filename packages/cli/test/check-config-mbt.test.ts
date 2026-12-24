@@ -9,7 +9,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
-import { runCli } from "../src/index.ts";
+import { leanLibRoots, runCli } from "../src/index.ts";
 import { putFile, withConsumer } from "./consumer-harness.ts";
 
 const TIMEOUT = 60_000;
@@ -202,5 +202,61 @@ it.effect(
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
+  TIMEOUT
+);
+
+const MALFORMED_LIBS = [
+  '[[lean_lib]]\nroots = ["Extra"]\n',
+  "[[lean_lib]]\nname = 3\n",
+  '[[lean_lib]]\nname = ""\n',
+  '[[lean_lib]]\nname = "Extra "\n',
+  '[[lean_lib]]\nname = "Extra"\nroots = []\n',
+  '[[lean_lib]]\nname = "Extra"\nroots = "Extra"\n',
+  '[[lean_lib]]\nname = "Extra"\nroots = ["Extra", 3]\n',
+  '[[lean_lib]]\nname = "Extra"\nroots = ["Extra", ""]\n',
+] as const;
+const MALFORMED_FILES = [
+  "",
+  "lean_lib = 3\n",
+  'lean_lib = ["Good"]\n',
+  '[lean_lib]\nname = "Good"\n',
+  '[[lean_lib]\nname = "Good"\n',
+] as const;
+const GOOD_LIB = '[[lean_lib]]\nname = "Good"\n';
+
+it.live(
+  "one malformed library declaration refuses the whole Lean project",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        putFile(dir)("lean/Good.lean", "theorem good : 1 = 1 := rfl\n");
+        const lakefiles = [
+          ...Arr.flatMap(MALFORMED_LIBS, (bad) => [
+            `${GOOD_LIB}${bad}`,
+            `${bad}${GOOD_LIB}`,
+          ]),
+          ...MALFORMED_FILES,
+        ];
+        const verdict = yield* exhaustive({
+          axes: { lakefile: lakefiles },
+          prop: ({ lakefile }) =>
+            Effect.gen(function* () {
+              putFile(dir)("lean/lakefile.toml", lakefile);
+              assert.deepStrictEqual(leanLibRoots(lakefile), [], lakefile);
+              const result = yield* runCli(["check", "--cwd", dir]);
+              assert.strictEqual(result.exitCode, 2, lakefile);
+              assert.include(result.output, "lean/lakefile.toml: ", lakefile);
+              assert.notInclude(result.output, "Good: 1 theorems", lakefile);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.deepStrictEqual(
+          leanLibRoots(
+            `${GOOD_LIB}[[lean_lib]]\nname = "Extra"\nroots = ["A", "Good"]\n`
+          ),
+          ["Good", "A"]
+        );
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
   TIMEOUT
 );

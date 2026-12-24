@@ -54,17 +54,32 @@ export const loadConfig = E.fnUntraced(function* (
     );
   return { file, config: dec.success } satisfies LoadedConfig;
 });
-export const leanLibRoots = (lakefile: string): ReadonlyArray<string> => {
-  const p = W.parseToml(lakefile);
-  if (R.isFailure(p) || !A.isArray(p.success["lean_lib"])) return [];
-  const out: Array<string> = [];
-  for (const lib of p.success["lean_lib"]) {
-    if (!Sh.isRec(lib)) continue;
-    const xs = A.isArray(lib["roots"]) ? lib["roots"] : [lib["name"]];
-    for (const x of xs) if (typeof x === "string" && x !== "") out.push(x);
-  }
-  return A.dedupe(out);
+const isLibName = (v: unknown): v is string =>
+  typeof v === "string" && v !== "" && T.trim(v) === v;
+const declaredRoots = (
+  lib: unknown
+): R.Result<ReadonlyArray<string>, string> => {
+  if (!Sh.isRec(lib) || !isLibName(lib["name"]))
+    return R.fail("a [[lean_lib]] has no valid name");
+  const roots = lib["roots"] ?? [lib["name"]];
+  return A.isArray(roots) && roots.length > 0 && A.every(roots, isLibName)
+    ? R.succeed(roots)
+    : R.fail(`[[lean_lib]] ${lib["name"]} has invalid roots`);
 };
+const parseLibRoots = (
+  lakefile: string
+): R.Result<ReadonlyArray<string>, string> => {
+  const p = W.parseToml(lakefile);
+  if (R.isFailure(p)) return R.fail("is not valid TOML");
+  const libs = p.success["lean_lib"] ?? [];
+  if (!A.isArray(libs)) return R.fail("lean_lib is not an array of tables");
+  if (libs.length === 0) return R.fail("declares no [[lean_lib]] name");
+  return R.map(R.all(A.map(libs, declaredRoots)), (xs) =>
+    A.dedupe(A.flatten(xs))
+  );
+};
+export const leanLibRoots = (lakefile: string): ReadonlyArray<string> =>
+  R.getOrElse(parseLibRoots(lakefile), () => []);
 
 const TIMING = /\s+in\s+\d+(?:\.\d+)?\s*m?s\b/gu;
 const BASE = "proofseam-baseline.json";
@@ -224,18 +239,14 @@ const runLeanRoot = (
   }
 ) => {
   const projectDir = path.join(cwd, root);
-  const roots = leanLibRoots(
+  const parsed = parseLibRoots(
     fs.readFileSync(path.join(projectDir, "lakefile.toml"), "utf8")
   );
-  if (roots.length === 0)
+  if (R.isFailure(parsed))
     return E.succeed(
-      out(
-        "verifier",
-        false,
-        1,
-        `${lakefileOf(root)} declares no [[lean_lib]] name`
-      )
+      out("verifier", false, 1, `${lakefileOf(root)}: ${parsed.failure}`)
     );
+  const roots = parsed.success;
   const requestFor = (m: string) => ({
     moduleName: m,
     specHash: Sh.UNPINNED,

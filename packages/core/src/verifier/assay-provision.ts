@@ -22,6 +22,9 @@ import {
   assayPins,
   HOST_PLATFORM,
   type LibraryFile,
+  linkedComponent,
+  linkedLibraryDirectory,
+  linkRefusal,
   readAssayLibraries,
   readAssayLibrariesFor,
   readRegularFile,
@@ -59,13 +62,11 @@ const RUNS_FROM_SOURCE = Str.endsWith("/src/verifier/assay-provision.ts")(
   import.meta.url
 );
 
-export const assayCacheRoot = (env: NodeJS.ProcessEnv): string => {
+const CACHE_PARTS = ["proofseam", "assay"] as const;
+
+export const assayCacheHome = (env: NodeJS.ProcessEnv): string => {
   const xdg = env.XDG_CACHE_HOME ?? "";
-  return join(
-    isAbsolute(xdg) ? xdg : join(homedir(), ".cache"),
-    "proofseam",
-    "assay"
-  );
+  return isAbsolute(xdg) ? xdg : join(homedir(), ".cache");
 };
 
 export const buildEnv = (
@@ -122,7 +123,7 @@ const lakeBuildAssay = Effect.fn("lakeBuildAssay")(function* (dir: string) {
 export const provisionAssayLibraries = Effect.fn("provisionAssayLibraries")(
   function* <E, R>(input: {
     readonly bundleDir: string;
-    readonly cacheRoot: string;
+    readonly cacheHome: string;
     readonly platform: string;
     readonly build: (dir: string) => Effect.Effect<void, E, R>;
   }): Effect.fn.Return<
@@ -146,17 +147,26 @@ export const provisionAssayLibraries = Effect.fn("provisionAssayLibraries")(
       ":",
       "-"
     )(C.sha256Digest(C.canonicalJson([input.platform, pins, bundle])));
-    const entry = join(input.cacheRoot, key);
+    const cacheRoot = join(input.cacheHome, ...CACHE_PARTS);
+    const entry = join(cacheRoot, key);
+    const linked = yield* attempt(
+      () =>
+        linkedComponent({
+          base: join(input.cacheHome, CACHE_PARTS[0]),
+          parts: [CACHE_PARTS[1], key],
+        }) ?? linkedLibraryDirectory(entry)
+    );
+    if (linked !== undefined) return yield* toErr("")(linkRefusal(linked));
     const cached = read([entry]);
     if (Result.isSuccess(cached)) return cached.success;
     const fs = yield* FS.FileSystem;
     return yield* Effect.scoped(
       Effect.gen(function* () {
         yield* attempt(() =>
-          mkdirSync(input.cacheRoot, { recursive: true, mode: 0o700 })
+          mkdirSync(cacheRoot, { recursive: true, mode: 0o700 })
         );
         const work = yield* fs.makeTempDirectoryScoped({
-          directory: input.cacheRoot,
+          directory: cacheRoot,
           prefix: "build-",
         });
         const project = join(work, "project");
@@ -188,7 +198,7 @@ const loadAssayLibraries = RUNS_FROM_SOURCE
   : Effect.suspend(() =>
       provisionAssayLibraries({
         bundleDir: ASSAY_BUNDLE_DIR,
-        cacheRoot: assayCacheRoot(process.env),
+        cacheHome: assayCacheHome(process.env),
         platform: HOST_PLATFORM,
         build: lakeBuildAssay,
       })

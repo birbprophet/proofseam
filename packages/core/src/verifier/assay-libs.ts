@@ -3,15 +3,17 @@ import {
   constants,
   existsSync,
   fstatSync,
+  lstatSync,
   openSync,
   readdirSync,
   readFileSync,
   realpathSync,
 } from "node:fs";
-import { dirname, join, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
@@ -73,6 +75,44 @@ export const verifierLeanDirs = (): ReadonlyArray<string> => [
 const libraryDir = (leanDir: string, { name }: AssayLibrary): string =>
   join(leanDir, ".lake", "packages", name, ".lake", "build", "lib", "lean");
 
+export const linkedComponent = ({
+  base,
+  parts,
+}: {
+  readonly base: string;
+  readonly parts: ReadonlyArray<string>;
+}): string | undefined =>
+  Arr.findFirst(
+    Arr.map(
+      Arr.makeBy(parts.length + 1, (n) => Arr.take(parts, n)),
+      (head) => join(base, ...head)
+    ),
+    (path) =>
+      lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true
+  ).pipe(Option.getOrUndefined);
+
+export const linkedLibraryDirectory = (leanDir: string): string | undefined => {
+  for (const lib of ASSAY_LIBRARIES) {
+    const dir = libraryDir(leanDir, lib);
+    const outer = linkedComponent({
+      base: leanDir,
+      parts: Str.split(sep)(relative(leanDir, dir)),
+    });
+    if (outer !== undefined) return outer;
+    if (!existsSync(dir)) continue;
+    for (const entry of readdirSync(dir, {
+      recursive: true,
+      withFileTypes: true,
+    }))
+      if (entry.isSymbolicLink() && !RUNTIME_FILE_RE.test(entry.name))
+        return join(entry.parentPath, entry.name);
+  }
+  return undefined;
+};
+
+export const linkRefusal = (path: string): string =>
+  `Assay library path must not contain a symlink: ${path}`;
+
 const hasLibraries = (leanDir: string): boolean =>
   Arr.every(ASSAY_LIBRARIES, (lib) =>
     existsSync(join(libraryDir(leanDir, lib), `${lib.root}.olean`))
@@ -128,8 +168,10 @@ export const readAssayLibrariesFor =
         "Assay not built; run lake build --wfail Assay in the verifier's lean/"
       );
     return Result.try({
-      try: () =>
-        Arr.flatMap(ASSAY_LIBRARIES, (library) => {
+      try: () => {
+        const linked = linkedLibraryDirectory(leanDir.value);
+        if (linked !== undefined) fail({ msg: linkRefusal(linked) });
+        return Arr.flatMap(ASSAY_LIBRARIES, (library) => {
           const lib = { ...library, digest: pins[library.name] };
           const files = readLibrary(libraryDir(leanDir.value, lib));
           const measured = libraryDigest(files);
@@ -138,7 +180,8 @@ export const readAssayLibrariesFor =
               msg: `Unauthenticated ${lib.root} library: ${measured} != pinned ${lib.digest}`,
             });
           return files;
-        }),
+        });
+      },
       catch: errStr,
     });
   };

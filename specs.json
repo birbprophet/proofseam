@@ -4707,6 +4707,16 @@
           "file": "packages/cli/scripts/dogfood-lake.ts",
           "find": "return exitCode === EXPECTED_EXIT[name]",
           "replace": "return true"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "if (Result.isFailure(drift)) return Result.fail(drift.failure.message);\n  const { message } = drift.success.error;",
+          "replace": "const message = Result.isFailure(drift) ? \"[statement-altered] [theorem-deleted]\" : drift.success.error.message;"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "Str.includes(code)(message)",
+          "replace": "message !== code"
         }
       ]
     },
@@ -5742,6 +5752,31 @@
           "file": "packages/core/src/verifier/assay-provision.ts",
           "find": "copyFileSync(join(input.bundleDir, name), join(project, name));",
           "replace": "copyFileSync(join(input.bundleDir, \"lean-toolchain\"), join(project, name));"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "if (linked !== undefined) return yield* toErr(\"\")(linkRefusal(linked));",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "join(input.cacheHome, CACHE_PARTS[0])",
+          "replace": "join(input.cacheHome, ...CACHE_PARTS)"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "if (linked !== undefined) fail({ msg: linkRefusal(linked) });",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "if (outer !== undefined) return outer;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "entry.isSymbolicLink() && !RUNTIME_FILE_RE.test(entry.name)",
+          "replace": "false"
         }
       ]
     },
@@ -5781,6 +5816,21 @@
           "file": "packages/cli/src/cli-shared.ts",
           "find": "  i.json\n    ? encRefusal(",
           "replace": "  !i.json\n    ? encRefusal("
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": ": encImmutabilityRefusal({\n            ...verdict,",
+          "replace": ": encImmutability({\n            ...verdict,"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "...(ok\n          ? {}\n          : {",
+          "replace": "...(ok || assayTargets.length === 0\n          ? {}\n          : {"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "i.reports.length === 0\n    ? `${i.moduleName} has",
+          "replace": "i.reports.length < 0\n    ? `${i.moduleName} has"
         },
         {
           "file": "packages/cli/src/cli-commands.ts",
@@ -5856,6 +5906,26 @@
           "file": "packages/cli/vite.config.ts",
           "find": "{ from: \"../../lean/lean-toolchain\", to: \"dist/assay\" },",
           "replace": ""
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "!Sh.isRec(lib) || !isLibName(lib[\"name\"])",
+          "replace": "!Sh.isRec(lib)"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "A.every(roots, isLibName)",
+          "replace": "A.some(roots, isLibName)"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "const roots = lib[\"roots\"] ?? [lib[\"name\"]];",
+          "replace": "const roots = A.isArray(lib[\"roots\"]) ? lib[\"roots\"] : [lib[\"name\"]];"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "if (R.isFailure(parsed))",
+          "replace": "if (false)"
         }
       ]
     }

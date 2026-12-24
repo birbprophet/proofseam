@@ -46,7 +46,7 @@ Run the CLI as `proofseam`, or `npx -y @proofseam/cli` when it is not installed.
 | `env` | Required tools found | Usage or IO error | Required tool missing |  |
 | `cache` | Hit or valid operation | Usage, IO, schema, or DAG error | Miss or tampered entry |  |
 
-`verify` exits `2` when it audits no authored theorem, unless `--allow-empty` is given. `check` exits `2` when no tier runs, or when `proofseam.json` declares a Lean project or crate list that is missing. `verify --json` prints a refusal with exit `2` as one JSON object on stdout: `ok: false` with `error.message`.
+`verify` exits `2` when it audits no authored theorem, unless `--allow-empty` is given. `check` exits `2` when no tier runs, or when `proofseam.json` declares a Lean project or crate list that is missing. `verify --json` prints a refusal with exit `2` as one JSON object on stdout: `ok: false` with `error.message`, alongside the full immutability verdict or Assay report when there is one.
 
 Exit `0` is not a pass for `analyze --preview`, `witness` without `--gate`, or `realize audit` and `realize verify` without `--gate` or gate configuration. These complete successfully even with findings, drift, or a failed verdict.
 

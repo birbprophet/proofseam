@@ -4,7 +4,7 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { checkTape } from "@milkenjoyer/formal/mbt";
+import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -19,7 +19,7 @@ import {
 } from "../../src/verifier/assay-libs.ts";
 import {
   ASSAY_BUNDLE_FILES,
-  assayCacheRoot,
+  assayCacheHome,
   buildEnv,
   provisionAssayLibraries,
 } from "../../src/verifier/assay-provision.ts";
@@ -81,7 +81,9 @@ it.live(
           }),
           prop: ({ damage, builds, alien }) =>
             Effect.gen(function* () {
-              const cacheRoot = fs.mkdtempSync(path.join(dir, "cache-"));
+              const cacheHome = fs.mkdtempSync(path.join(dir, "cache-"));
+              const cacheRoot = path.join(cacheHome, "proofseam/assay");
+              fs.mkdirSync(cacheRoot, { recursive: true });
               const platform = alien ? "linux-riscv64" : HOST_PLATFORM;
               const entries = () =>
                 Arr.map(fs.readdirSync(cacheRoot), (e) =>
@@ -108,7 +110,7 @@ it.live(
                     let builtIn: string | undefined;
                     const result = yield* provisionAssayLibraries({
                       bundleDir: DEFAULT_LEAN_DIR,
-                      cacheRoot,
+                      cacheHome,
                       platform,
                       build: (project) =>
                         Effect.suspend(() => {
@@ -178,7 +180,7 @@ it.live(
                   }),
                 { concurrency: 1, discard: true }
               );
-              fs.rmSync(cacheRoot, { recursive: true, force: true });
+              fs.rmSync(cacheHome, { recursive: true, force: true });
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -224,7 +226,7 @@ it.live(
               let built = false;
               const result = yield* provisionAssayLibraries({
                 bundleDir,
-                cacheRoot: path.join(dir, "cache"),
+                cacheHome: path.join(dir, "cache"),
                 platform: HOST_PLATFORM,
                 build: () =>
                   Effect.sync(() => {
@@ -240,17 +242,91 @@ it.live(
               });
               assert.isUndefined(env[hostile]);
               assert.strictEqual(env["HTTPS_PROXY"], "http://proxy");
-              const root = assayCacheRoot({ XDG_CACHE_HOME: xdg });
+              const root = assayCacheHome({ XDG_CACHE_HOME: xdg });
               assert.isTrue(path.isAbsolute(root));
               assert.strictEqual(
                 root,
-                path.join(
-                  xdg === "/abs/cache"
-                    ? xdg
-                    : path.join(os.homedir(), ".cache"),
-                  "proofseam/assay"
-                )
+                xdg === "/abs/cache" ? xdg : path.join(os.homedir(), ".cache")
               );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);
+
+const LINKED_PARTS = [
+  "proofseam",
+  "proofseam/assay",
+  "ENTRY",
+  "ENTRY/.lake",
+  "ENTRY/.lake/packages",
+  "ENTRY/.lake/packages/assay",
+  "ENTRY/.lake/packages/plausible/.lake",
+  "ENTRY/.lake/packages/plausible/.lake/build",
+  "ENTRY/.lake/packages/assay/.lake/build/lib",
+  "ENTRY/.lake/packages/assay/.lake/build/lib/lean",
+  "ENTRY/.lake/packages/assay/.lake/build/lib/lean/Assay",
+] as const;
+
+it.live(
+  "refuses a symlink at every cache and library directory component",
+  () =>
+    withTemp((dir) =>
+      Effect.gen(function* () {
+        const source =
+          Arr.filter(verifierLeanDirs(), (d) =>
+            fs.existsSync(rootOlean(d))
+          )[0] ?? DEFAULT_LEAN_DIR;
+        const verdict = yield* exhaustive({
+          axes: {
+            part: LINKED_PARTS,
+            target: ["genuine", "dangling"] as const,
+          },
+          prop: ({ part, target }) =>
+            Effect.gen(function* () {
+              const cacheHome = fs.mkdtempSync(path.join(dir, "cache-"));
+              let builds = 0;
+              const provision = provisionAssayLibraries({
+                bundleDir: DEFAULT_LEAN_DIR,
+                cacheHome,
+                platform: HOST_PLATFORM,
+                build: (project) =>
+                  Effect.sync(() => {
+                    builds += 1;
+                    for (const name of NAMES)
+                      fs.cpSync(libDir(source, name), libDir(project, name), {
+                        recursive: true,
+                      });
+                  }),
+              }).pipe(Effect.result);
+              assert.isTrue(Result.isSuccess(yield* provision));
+              const root = path.join(cacheHome, "proofseam/assay");
+              const key = Arr.join(fs.readdirSync(root), " ");
+              assert.match(key, /^sha256-[0-9a-f]{64}$/u);
+              const at = path.join(
+                cacheHome,
+                Str.replace("ENTRY", `proofseam/assay/${key}`)(part)
+              );
+              const moved = path.join(cacheHome, "moved");
+              fs.renameSync(at, moved);
+              fs.symlinkSync(
+                target === "genuine" ? moved : path.join(cacheHome, "gone"),
+                at
+              );
+              const result = yield* provision;
+              assert.isTrue(Result.isFailure(result), part);
+              if (Result.isFailure(result))
+                assert.include(result.failure.message, `symlink: ${at}`);
+              assert.strictEqual(builds, 1, part);
+              assert.isTrue(fs.lstatSync(at).isSymbolicLink(), part);
+              if (Str.startsWith("ENTRY")(part) && target === "genuine")
+                assert.isTrue(
+                  Result.isFailure(readAssayLibraries([path.join(root, key)])),
+                  part
+                );
+              fs.rmSync(cacheHome, { recursive: true, force: true });
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

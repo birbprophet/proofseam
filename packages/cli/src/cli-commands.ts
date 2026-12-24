@@ -322,6 +322,17 @@ export const executeVerify = (cfg: {
         receipt: audit.receipt,
         targets,
         assay: assay?.reports ?? [],
+        ...(ok
+          ? {}
+          : {
+              error: {
+                code: "refused",
+                message: Sh.assayRefusalMessage({
+                  moduleName: mod,
+                  reports: assay?.reports ?? [],
+                }),
+              },
+            }),
       };
       return {
         output: yield* enc(encVerifyAssay(report), () =>
