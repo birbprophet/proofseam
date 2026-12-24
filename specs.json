@@ -964,6 +964,366 @@
         }
       ]
     },
+    "packages/core/test/realize/raw-ident-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-syntax.ts",
+        "packages/core/test/realize/crate-fixture.ts",
+        "packages/core/src/realize/rust-crate-collect.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "next !== \"const\" &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "next !== \"mut\"",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "while (at.length > 0) {",
+          "replace": "while (false) {"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-collect.ts",
+          "find": "/&\\s*raw\\s+(?:const|mut)\\b|",
+          "replace": "/"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-collect.ts",
+          "find": "/&\\s*raw\\s+(?:const|mut)\\b|",
+          "replace": "/&\\s*raw\\s+const\\b|"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-collect.ts",
+          "find": "/&\\s*raw\\s+(?:const|mut)\\b|",
+          "replace": "/&raw (?:const|mut)\\b|"
+        }
+      ]
+    },
+    "packages/core/test/realize/audit-allowlist-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/crate-audit.ts",
+        "packages/core/src/realize/cli.ts",
+        "packages/core/src/realize/rust-crate-toml.ts",
+        "packages/core/src/realize/rust-crate-collect.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/test/realize/crate-fixture.ts",
+        "packages/core/src/realize/rust-extern-refs.ts",
+        "packages/core/src/realize/rust-syntax.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "A.some(ct, (x) => /^r?lib$/u.test(x)) &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "A.some(allowed, (allow) => allow === x)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "!A.contains(i.allowedFeatures ?? [], x)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "!A.contains(declared, x)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "if (wanted.length > 0 && !(\"path\" in sp)) return f(n);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "A.dedupe([...depFeatures(sp), ...depFeatures(raw)])",
+          "replace": "depFeatures(sp)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "A.dedupe([...depFeatures(sp), ...depFeatures(raw)])",
+          "replace": "depFeatures(raw)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "feature !== undefined &&",
+          "replace": "false &&"
+        },
+        {
+          "file": "packages/core/src/realize/crate-audit.ts",
+          "find": "if (prior !== undefined && prior.exactVersion !== dep.exactVersion)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/crate-audit.ts",
+          "find": "    l.allowedFeatures,\n    l.allowedCrateTypes,\n  ]);",
+          "replace": "    l.allowedCrateTypes,\n  ]);"
+        },
+        {
+          "file": "packages/core/src/realize/crate-audit.ts",
+          "find": "      ...o.allowlist,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/crate-audit.ts",
+          "find": "rest.length === 0 && isAllowedDep(dep)",
+          "replace": "isAllowedDep(dep)"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "mergeCrateAllowlists([t.entry ?? {}, flagAllow])",
+          "replace": "mergeCrateAllowlists([flagAllow])"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "mergeCrateAllowlists([t.entry ?? {}, flagAllow])",
+          "replace": "mergeCrateAllowlists([t.entry ?? {}])"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "export const AllowedCrateType = Lit([\"cdylib\"]);",
+          "replace": "export const AllowedCrateType = Lit([\"cdylib\", \"staticlib\"]);"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "allowedFeatures: Opt(A(AllowedCrateFeature)),",
+          "replace": "allowedFeatures: Opt(A(NE)),"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "const e = ws ? undefined : collectDeps(v, false, false, dev);",
+          "replace": "const e = undefined;"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "(isDev ? dev : out).push(normC(n));",
+          "replace": "out.push(normC(n));"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "for (const [n, raw] of depEntries(pd)) {",
+          "replace": "for (const [n, raw] of R.toEntries(pd.d)) {"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "sp[\"default-features\"] !== \"false\" &&",
+          "replace": "false &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "sp[\"default-features\"] !== \"false\" &&",
+          "replace": "raw[\"default-features\"] !== \"false\" &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "!A.contains(i.allowedFeatures ?? [], `${n}/default`)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "(?:\\/default)?$/u",
+          "replace": "(?:\\/[a-z]+)?$/u"
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "      i.devOnly.has(name) ||\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "(!global &&",
+          "replace": "(true &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "levels[levels.length - 1] ?? [true, false]",
+          "replace": "[false, false]"
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "if (k < opaque && i.devOnly.has(name)) return from(k);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "if (i.devOnly.has(name)) return from(k);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "'\\w+|r#",
+          "replace": "r#"
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "|[-=]>|",
+          "replace": "|"
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "S.replace(/^r#/u, \"\")",
+          "replace": "S.trim"
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "t === \"use\" && text(k + 1) !== \"<\"",
+          "replace": "t === \"use\""
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-collect.ts",
+          "find": "tc.success.devOnly,",
+          "replace": "[],"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "name: unrawIdent(name.text),",
+          "replace": "name: name.text,"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "!A.some(tests, ([st, en]) => m.start >= st && m.start < en)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "if (isItemMacro(n)) {",
+          "replace": "if (n.type === \"macro_invocation\" || isItemMacro(n)) {"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "(isAttribute(n) && !isNameValue(n)) ||",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "out.add(unrawIdent(leaf.text))",
+          "replace": "out.add(leaf.text)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "i.localModules.has(name) &&",
+          "replace": "false &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-collect.ts",
+          "find": "(x) => x.name === n)",
+          "replace": "(x) => x.name === n && !x.inline)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-collect.ts",
+          "find": "if (m.cfgTest && at.macroModules.has(n)) return n;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "(isAttribute(n) && !isNameValue(n)) ||",
+          "replace": "isAttribute(n) ||"
+        }
+      ]
+    },
+    "packages/core/test/realize/sequence-vectors-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-ir.ts",
+        "packages/core/src/realize/rust-crate-prepare.ts",
+        "packages/core/src/realize/rust-crate-toml.ts",
+        "packages/core/test/realize/crate-fixture.ts",
+        "packages/core/test/realize/sequence-fixture.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "if (t.kind === \"slice\" && d > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "if (sig.returnType.kind === \"slice\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "if (t.kind === \"array\" && v.length !== t.length)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "if (v.length > MAX_RUST_SEQUENCE_LENGTH)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "t.kind === \"slice\" ? \"&\" : \"\"",
+          "replace": "\"\""
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "S.isBetween({ minimum: 0, maximum: MAX_RUST_SEQUENCE_LENGTH })",
+          "replace": "S.isBetween({ minimum: -1, maximum: MAX_RUST_SEQUENCE_LENGTH })"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "(${AE}.Usize.ofNat ${String(t.length)})",
+          "replace": "${String(t.length)}#usize"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "linkableCrateToml(stagedSource(rel))",
+          "replace": "stagedSource(rel)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "...(deps.length === 0 ? {} : { allowedNoStdDeps: deps }),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "...(features.length === 0 ? {} : { allowedFeatures: features }),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "...(types.length === 0 ? {} : { allowedCrateTypes: types }),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "A.sort(p.allowedFeatures ?? [], Order.String)",
+          "replace": "(p.allowedFeatures ?? [])"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "v.length > MAX_KERNEL_SEQUENCE_LENGTH ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "policy === \"kernel\" &&",
+          "replace": "true &&"
+        }
+      ]
+    },
+    "packages/core/test/realize/rust-realize-sequences.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-crate-collect.ts",
+        "packages/core/src/realize/rust-crate-exec.ts",
+        "packages/core/src/realize/rust-crate-lean.ts",
+        "packages/core/test/realize/crate-fixture.ts",
+        "packages/core/test/realize/sequence-fixture.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-crate-collect.ts",
+          "find": "      allowedCrateTypes: m.allowedCrateTypes,\n",
+          "replace": ""
+        }
+      ]
+    },
     "packages/core/test/realize/sdf-equiv.test.ts": {
       "covers": ["rust/proofseam-core/src/sdf.rs"],
       "breaks": [
@@ -5555,6 +5915,11 @@
           "file": "packages/core/src/realize/rust-crate-lean.ts",
           "find": "i.compiledDigest === undefined || i.compiledDigest !== i.checkedDigest",
           "replace": "i.compiledDigest !== i.checkedDigest"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": ".Slice.from ${list} (by scalar_tac))",
+          "replace": ".Array.from ${list} _root_.rfl)"
         }
       ]
     },
@@ -5643,6 +6008,51 @@
           "file": "packages/core/src/staged-exec.ts",
           "find": "(n + 1) * CHUNK_BYTES",
           "replace": "(n + 1) * CHUNK_BYTES - 1"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "Arr.join(Arr.map(tokens, Str.concat(\"\\0\")), \"\")",
+          "replace": "Arr.join(tokens, \"\\0\")"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "Arr.some([...inline, ...run], Str.includes(\"\\0\"))",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "Arr.some([...inline, ...run], Str.includes(\"\\0\"))",
+          "replace": "Arr.some(inline, Str.includes(\"\\0\"))"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "tokens.length <= ARG_LIMIT",
+          "replace": "tokens.length < ARG_LIMIT"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "1 + args.length + tokens.length",
+          "replace": "args.length + tokens.length"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "    \"--chmod\",\n    \"0500\",\n    FILL_DONE,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "    ...Arr.flatMap(parents, (dir) => [\"--dir\", dir]),\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "flag === \"--symlink\" && isBelow({ root: i.alias, path: source })",
+          "replace": "flag === \"--symlink\""
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "mkdirSync(`${i.root}${FILL_DONE}`);",
+          "replace": "mkdirSync(`${i.root}${FILL_DONE}`, { recursive: true });"
         }
       ]
     },
@@ -5754,6 +6164,61 @@
           "file": "packages/core/src/realize/rust-guard.ts",
           "find": "R.isSuccess(resolveStagedExec(resolve(p)))",
           "replace": "true"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "if (fits(inline))",
+          "replace": "if (true)"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "    \"0500\",\n    FILL_DONE,\n",
+          "replace": "    \"0500\",\n    FILL_DIR,\n"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "    ...seal.slice(at),\n",
+          "replace": "    ...seal.slice(at + 2),\n"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "Stream.fromEffectDrain(Def.await(filled))",
+          "replace": "Stream.empty"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "links: i.links })",
+          "replace": "links: [] })"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "    if (info === \"\") return yield* E.fail(LOST_VIEW.unreported);\n",
+          "replace": "    if (info === \"\") return;\n"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "    if (reached !== \"held\") return yield* E.fail(LOST_VIEW.gone);\n",
+          "replace": "    if (reached !== \"held\") return;\n"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "Def.succeed(printed, text)",
+          "replace": "Def.succeed(printed, \"\")"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "S.Int.check(S.isGreaterThanOrEqualTo(1))",
+          "replace": "S.Int"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "duration: i.limitMs ?? SETUP_LIMIT_MS,",
+          "replace": "duration: STAGE_LIMIT_MS,"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "orElse: () => E.fail(LOST_VIEW.late),",
+          "replace": "orElse: () => E.void,"
         }
       ]
     },
@@ -6580,6 +7045,206 @@
           "replace": "MOD_RE.test(name)"
         }
       ]
+    },
+    "packages/core/test/verifier/axiom-rows.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/contract/receipt.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "compareAxiomTypes({ base, head, baseReport, headReport, violations });",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "        expectedAxioms: report.expectedAxioms,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "checkAxiomRows({ report, side, seen: seenThms, violations });",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "const seen = new Set(input.seen);",
+          "replace": "const seen = new Set<string>();"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "      !seen.has(name) &&\n      Result.isSuccess(closure) &&",
+          "replace": "      Result.isSuccess(closure) &&"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "      C.canonicalJson(Arr.map(closure.success, (d) => d.name)) ===\n        C.canonicalJson([...axiom.closureNames]) &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "      axiom.statementHash ===\n        computeStatementHash({ name, levelParams, rawType }) &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "(evidence) => evidence.axioms\n",
+          "replace": "() => []\n"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "(name) => !KERNEL_AXIOMS.has(name)",
+          "replace": "() => true"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (!kept.has(name)) continue;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (base.specHash !== head.specHash) {\n        refuse(",
+          "replace": "if (false) {\n        refuse("
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (base.specHash !== head.specHash) {\n        refuse(",
+          "replace": "if (true) {\n        refuse("
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (before === undefined || after === undefined) {\n",
+          "replace": "if (before === undefined && after === undefined) {\n"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "before.row.statementHash !== after.row.statementHash ||\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "before.row.statementHash !== after.row.statementHash ||\n      before.row.elaboratedType !== after.row.elaboratedType",
+          "replace": "before.row.statementHash !== after.row.statementHash"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "      was.success !== now.success\n    ) {\n      refuse(",
+          "replace": "      false\n    ) {\n      refuse("
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "(axiom) => axiom.name === name",
+          "replace": "() => true"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "                t.module,\n                t.name,\n                t.statementHash,\n                t.transitiveClosureHash,\n",
+          "replace": "                t.name,\n                t.statementHash,\n                t.transitiveClosureHash,\n"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "                t.module,\n                t.name,\n                t.statementHash,\n                t.transitiveClosureHash,\n",
+          "replace": "                t.module,\n                t.name,\n                t.statementHash,\n"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "if (phase === \"axm\" || phase === \"def\")",
+          "replace": "if (phase === \"def\")"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "      if (phase === \"def\")\n        return Result.fail(parseErr(\"spoofing\", \"Out-of-order AXM line\"));\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "STD_AX.has(axiom.name) ||\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "!closureSet.has(axiom.module) ||\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": " ||\n        !axiom.axioms.includes(axiom.name)",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "seenThms.has(axiom.name) || seenAxioms.has(axiom.name)",
+          "replace": "seenThms.has(axiom.name)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "seenThms.has(axiom.name) || seenAxioms.has(axiom.name)",
+          "replace": "seenAxioms.has(axiom.name)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "checkAxioms(`Axiom ${axiom.name}`, axiom.axioms)",
+          "replace": "undefined"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "if (unstated.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "(ax) => !STD_AX.has(ax) && !seenAxioms.has(ax)",
+          "replace": "(ax) => !seenAxioms.has(ax)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "(t) => !seenAxioms.has(t.name)",
+          "replace": "() => true"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "...(expectedAxioms === undefined ? {} : { expectedAxioms }),\n",
+          "replace": ""
+        }
+      ]
+    },
+    "packages/core/test/verifier/axiom-types.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "        if requested.isEmpty || used.contains c then\n",
+          "replace": "        if !c.isInternal && !isIndAux env c then\n"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "        if requested.isEmpty || used.contains c then\n",
+          "replace": "        if requested.isEmpty then\n"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": " ++ axioms.map ((\"AXM\", ·))",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "  for ms in mods do\n    let some idx := env.getModuleIdx? (parseName ms) | dieCode \"spoofing\" s!\"missing module {ms}\"\n    for c in env",
+          "replace": "  for ms in [targetStr] do\n    let some idx := env.getModuleIdx? (parseName ms) | dieCode \"spoofing\" s!\"missing module {ms}\"\n    for c in env"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "axiomNames.has(thm.name) ? \"axiom\" : \"theorem\"",
+          "replace": "\"theorem\""
+        }
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/test/verifier/lean-options-2.mbt.test.ts": {
       "covers": [

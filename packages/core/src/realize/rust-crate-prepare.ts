@@ -22,6 +22,7 @@ import {
   sha,
   topoLeanModuleOrder,
 } from "./rust-crate-lean.ts";
+import { linkableCrateToml } from "./rust-crate-toml.ts";
 import {
   type CrateFunctionPath,
   crateFunctionPaths,
@@ -40,7 +41,9 @@ import {
 } from "./rust-diagnostics.ts";
 import { guardOps, type RustFunctionCoverage } from "./rust-guard.ts";
 import {
+  exceedsKernelSequence,
   LeanQualifiedIdent,
+  MAX_KERNEL_SEQUENCE_LENGTH,
   renderAeneasLeanLiteral,
   renderAeneasLeanType,
   renderRustLiteral,
@@ -197,6 +200,25 @@ const rjD = (
     },
   });
 
+type CrateManifestPolicy = Partial<
+  Pick<
+    RustCrateManifest,
+    "allowedNoStdDeps" | "allowedFeatures" | "allowedCrateTypes"
+  >
+>;
+const policyFields = (p: CrateManifestPolicy) => {
+  const [deps, features, types] = [
+    A.sort(p.allowedNoStdDeps ?? [], byKey("name")),
+    A.sort(p.allowedFeatures ?? [], Order.String),
+    A.sort(p.allowedCrateTypes ?? [], Order.String),
+  ];
+  return {
+    ...(deps.length === 0 ? {} : { allowedNoStdDeps: deps }),
+    ...(features.length === 0 ? {} : { allowedFeatures: features }),
+    ...(types.length === 0 ? {} : { allowedCrateTypes: types }),
+  };
+};
+
 export const computeCrateSpecHash = (i: {
   readonly crateSourceHash: string;
   readonly leanBundleHash: string;
@@ -209,9 +231,11 @@ export const computeCrateSpecHash = (i: {
   readonly stagedSourceHash?: string | undefined;
   readonly workspaceSubset?: boolean | undefined;
   readonly excludeCfgTest?: boolean | undefined;
+  readonly policy?: CrateManifestPolicy | undefined;
   readonly vectorPolicy?: ConformanceVectorPolicy | undefined;
 }): C.Sha256Digest =>
   sha({
+    ...policyFields(i.policy ?? {}),
     aeneasModuleName: i.aeneasModuleName,
     allowedAxioms: A.sort([...i.allowedAxioms], Order.String),
     coveragePolicy: i.coveragePolicy,
@@ -302,7 +326,8 @@ const checkVectorPolicy = (
 
 const validateVecs = (
   sigs: ReadonlyArray<RustFunctionSignature>,
-  vecs: ReadonlyArray<TypedConformanceVectorInput>
+  vecs: ReadonlyArray<TypedConformanceVectorInput>,
+  policy: ConformanceVectorPolicy
 ): R.Result<ReadonlyArray<ValVec>, Rej> => {
   const byFn = new Map(A.map(sigs, (s) => [s.rustPath, s] as const));
   const out: Array<ValVec> = [];
@@ -333,6 +358,14 @@ const validateVecs = (
       },
     });
     if (R.isFailure(vr)) return bad(v, vr.failure);
+    if (
+      policy === "kernel" &&
+      A.some([...v.args, v.expected], exceedsKernelSequence)
+    )
+      return bad(
+        v,
+        `${v.caseId}: vectorPolicy kernel supports at most ${String(MAX_KERNEL_SEQUENCE_LENGTH)} elements per sequence`
+      );
     const pw = sig.pointerWidth ?? 32;
     const args: Array<string> = [];
     const leanArgs: Array<string> = [];
@@ -450,7 +483,7 @@ export const prepareCrateRealization = (i: {
   const vectorPolicy = req.vectorPolicy ?? "required";
   const vd = checkVectorPolicy(vectorPolicy, req.vectors);
   if (R.isFailure(vd)) return vd.failure;
-  const vr = validateVecs(sigs, req.vectors);
+  const vr = validateVecs(sigs, req.vectors, vectorPolicy);
   if (R.isFailure(vr)) return vr.failure;
   const cr = collect({
     workspaceRoot: i.workspaceRoot,
@@ -488,10 +521,14 @@ export const prepareCrateRealization = (i: {
   const scope = sc.success;
   const dc = deadCode({ scope, targetFunctions: targets, excludeCfgTest: dev });
   const rsMap = new Map(A.map(scope.files, (f) => [f.path, f.code] as const));
-  const stagedText = (rel: string): string =>
+  const stagedSource = (rel: string): string =>
     rel === "Cargo.toml" && scope.workspaceToml !== undefined
       ? scope.workspaceToml
       : (rsMap.get(rel) ?? v.contents.get(rel) ?? "");
+  const stagedText = (rel: string): string =>
+    /(?:^|\/)Cargo\.toml$/u.test(rel)
+      ? linkableCrateToml(stagedSource(rel))
+      : stagedSource(rel);
   const stagedSourceHash = C.sha256Digest(
     A.join(
       A.map(
