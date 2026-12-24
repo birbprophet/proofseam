@@ -84,14 +84,14 @@ impl Shape {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Scope {
-    pub top: usize,
-    pub count: u32,
-    pub env: u32,
-    pub mask: u32,
-    pub extent: u32,
-    pub root: u32,
-    pub context: u32,
-    pub chain: u32,
+    pub(super) top: usize,
+    pub(super) count: u32,
+    pub(super) env: u32,
+    pub(super) mask: u32,
+    pub(super) extent: u32,
+    pub(super) root: u32,
+    pub(super) context: u32,
+    pub(super) chain: u32,
 }
 
 impl Scope {
@@ -119,11 +119,11 @@ struct Context {
 
 #[derive(Clone, Debug)]
 pub struct Heap {
-    pub terms: Terms,
+    pub(super) terms: Terms,
     slots: Vec<Slot>,
     known: Interner,
     pool: Vec<u32>,
-    pub vars: Vec<Val>,
+    pub(super) vars: Vec<Val>,
     buffer: Vec<u32>,
     roots: Vec<(u32, u32)>,
     known_roots: Interner,
@@ -444,12 +444,21 @@ impl Heap {
             .map_or(u32::MAX, |context| context.level)
     }
 
-    #[must_use]
-    pub fn opened(&self, term: TermId, env: u32) -> Scope {
+    fn closure(&self, at: Val) -> Option<(TermId, u32)> {
+        match self.cell(at) {
+            Cell::Lam { term, env } | Cell::Pi { term, env } | Cell::Thunk { term, env } => {
+                Some((term, env))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn opened(&self, closure: Val) -> Result<Scope, Code> {
+        let (term, env) = self.closure(closure).ok_or(Fail::Invalid)?;
         let info = self.terms.get(term);
         let deep = is_deep(info);
         let first = index(env).wrapping_add(1);
-        Scope {
+        Ok(Scope {
             top: self.vars.len(),
             count: 0,
             env,
@@ -462,7 +471,7 @@ impl Heap {
             } else {
                 0
             },
-        }
+        })
     }
 
     #[must_use]
@@ -749,10 +758,7 @@ impl Heap {
 
     #[must_use]
     pub fn covers(&self, term: TermId, scope: &Scope, closure: Val) -> bool {
-        let (Cell::Lam { term: own, env }
-        | Cell::Pi { term: own, env }
-        | Cell::Thunk { term: own, env }) = self.cell(closure)
-        else {
+        let Some((own, env)) = self.closure(closure) else {
             return false;
         };
         let info = self.terms.get(term);
@@ -822,12 +828,7 @@ mod tests {
     }
 
     fn check_reads(heap: &mut Heap, uses: &[u32], at: Val, values: &[Val]) -> Result<(), Code> {
-        let (Cell::Lam { term, env } | Cell::Pi { term, env } | Cell::Thunk { term, env }) =
-            heap.cell(at)
-        else {
-            return Err(Fail::Invalid.into());
-        };
-        let mut scope = heap.opened(term, env);
+        let mut scope = heap.opened(at)?;
         for bound in 0..3 {
             for (idx, &value) in (0..).zip(values) {
                 let wanted = if captured(uses, idx) && value != Val::NONE {
@@ -908,10 +909,7 @@ mod tests {
                             let term = applied(&mut heap, &levels, &uses)?;
                             let at = heap.close(Shape::Thunk, term, &scope)?;
                             check_reads(&mut heap, &uses, at, &view)?;
-                            let Cell::Thunk { term, env } = heap.cell(at) else {
-                                return Err(Fail::Invalid.into());
-                            };
-                            scope = heap.opened(term, env);
+                            scope = heap.opened(at)?;
                             for (idx, value) in (0..).zip(&mut view) {
                                 if !captured(&uses, idx) {
                                     *value = Val::NONE;
@@ -994,6 +992,52 @@ mod tests {
                 }
                 for &value in view {
                     assert!(!heap.covers(term, scope, value));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_closures_open_or_cover() -> Result<(), Code> {
+        let levels = LevelArena::new();
+        for uses in [&[0_u32][..], &[31], &[33], &[0, 40], &[128], &[]] {
+            let mut heap = Heap::new(NODES, true, true);
+            let (scope, values) = filled(&mut heap, 160, true)?;
+            let term = applied(&mut heap, &levels, uses)?;
+            let mut closed = Vec::new();
+            for shape in SHAPES {
+                let at = heap.close(shape, term, &scope)?;
+                closed.push(at);
+                check_reads(&mut heap, uses, at, &values)?;
+                assert_eq!(heap.covers(term, &scope, at), !uses.contains(&128));
+                for cell in [
+                    Cell::App(at, at),
+                    Cell::PiOf(at),
+                    Cell::Proj {
+                        name: NameId(0),
+                        idx: 0,
+                        value: at,
+                    },
+                    Cell::Local { level: 160, ty: at },
+                    Cell::Const {
+                        name: NameId(0),
+                        levels: 0,
+                    },
+                    Cell::Sort(LevelId(0)),
+                    Cell::Nat(0),
+                    Cell::Str(0),
+                    Cell::Bytes(0),
+                ] {
+                    heap.make(cell)?;
+                }
+            }
+            let slots = u32::try_from(heap.slots.len()).map_err(|_| Fail::Nodes)?;
+            for id in (0..slots + 8).chain([ID_LIMIT, u32::MAX]) {
+                let at = Val(id);
+                if !closed.contains(&at) {
+                    assert_eq!(heap.opened(at).err(), Some(Fail::Invalid.into()));
+                    assert!(!heap.covers(term, &scope, at));
                 }
             }
         }
