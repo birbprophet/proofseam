@@ -1299,7 +1299,8 @@ const evaluateProgram = (
       X.typeOf(n) === "BinaryExpression"
         ? [n["left"], n["right"]]
         : callPair(n);
-    return pairKind(a, b, pair[0], pair[1]);
+    const differs = values.truth(values.equal(pair[0], pair[1])) === false;
+    return differs ? "constant-obligation" : pairKind(a, b, pair[0], pair[1]);
   };
   const callPair = (call: AstNode): readonly [unknown, unknown] => {
     const args = X.nodesOf(call, "arguments");
@@ -1615,7 +1616,7 @@ const evaluateProgram = (
     for (const key of CHECK_KEYS) {
       const v = cellFields(st, arg).get(key) ?? undef;
       const falsifiable = stated || values.truth(v) !== true;
-      if (v !== undef && !(values.isCondition(v) && falsifiable)) check(v);
+      if (v !== undef && !(values.isBoolean(v) && falsifiable)) check(v);
     }
   };
   const literalChecks = (call: AstNode): boolean => {
@@ -1820,10 +1821,7 @@ const evaluateProgram = (
         : values.term(`call:${path}`, vals);
     if (path === "Object.is" && vals.length === 2) {
       operands.set(call, [first, second]);
-      if (first === second) return lit(true);
-      return values.restored(first) === values.restored(second)
-        ? fresh(lit(true))
-        : fresh();
+      return values.sameValue(first, second);
     }
     if (RESHAPERS.has(path)) {
       const targets = values.optionsOf(first);
@@ -1836,7 +1834,7 @@ const evaluateProgram = (
       const before = cloneState(st);
       unknownCall(st, [...vals.slice(1), ...held], true);
       for (const o of targets) reshape(st, before, o);
-      return first;
+      return Str.startsWith("Reflect.")(path) ? values.success() : first;
     }
     if (path === "Object.freeze") return first;
     if (path === "Object.assign" && first.tag === "obj") {
@@ -2044,7 +2042,15 @@ const evaluateProgram = (
       return v;
     }
     const [cur, place] = evalPlace(st, env, left);
-    if (op === "&&=" || op === "||=" || op === "??=")
+    const shorts = op === "&&=" || op === "||=" || op === "??=";
+    const settled = op === "??=" ? values.nullish(cur) : values.truth(cur);
+    if (shorts && settled !== undefined) {
+      if (settled === (op === "||=")) return cur;
+      const v = values.credit(evaluate(st, env, right), cur);
+      place(st, v);
+      return v;
+    }
+    if (shorts)
       return branch(
         st,
         () => cur,
@@ -2060,20 +2066,17 @@ const evaluateProgram = (
     place(st, v);
     return v;
   };
-  const nullish = (v: Val): boolean | undefined => {
-    if (v.tag === "lit") return v.value === null || v.value === undefined;
-    return v.tag === "obj" || v.tag === "fn" ? false : undefined;
-  };
   const evalLogical = (st: State, env: Env, node: AstNode): Val => {
     const op = X.textOf(node, "operator");
     const left = evaluate(st, env, node["left"]);
-    const known = op === "??" ? nullish(left) : values.truth(left);
+    const known = op === "??" ? values.nullish(left) : values.truth(left);
     const takesRight = op === "||" ? known === false : known === true;
     if (known !== undefined && !takesRight) {
       quietly(() => evaluate(cloneState(st), env, node["right"]));
       return left;
     }
-    if (known !== undefined) return evaluate(st, env, node["right"]);
+    if (known !== undefined)
+      return values.credit(evaluate(st, env, node["right"]), left);
     if (op === "&&") guardLoss(node["left"], left, node["right"], undefined);
     else if (op === "||")
       guardLoss(node["left"], left, undefined, node["right"]);
@@ -2094,13 +2097,23 @@ const evaluateProgram = (
     if (known !== undefined) {
       if (X.comparesValues(node["test"]) || values.isCompared(test))
         deadBranch(known ? node["alternate"] : node["consequent"]);
-      return evaluate(st, env, known ? node["consequent"] : node["alternate"]);
+      return values.credit(
+        evaluate(st, env, known ? node["consequent"] : node["alternate"]),
+        test
+      );
     }
-    return branch(
+    let [yes, no] = [undef, undef];
+    const joined = branch(
       st,
-      (s) => evaluate(s, env, node["consequent"]),
-      (s) => evaluate(s, env, node["alternate"])
+      (s) => (yes = evaluate(s, env, node["consequent"])),
+      (s) => (no = evaluate(s, env, node["alternate"]))
     );
+    const direct = values.chosenBy(test, yes, no);
+    if (direct !== undefined) return direct;
+    if (joined.tag !== "opaque" || !dependsOnErased(test)) return joined;
+    const erased = values.restored(test);
+    const picked = values.truth(erased) === true ? yes : no;
+    return fresh(values.credit(picked, erased), values.isRoaming(joined));
   };
   const evalUpdate = (st: State, env: Env, node: AstNode): Val => {
     const [cur, place] = evalPlace(st, env, node["argument"]);

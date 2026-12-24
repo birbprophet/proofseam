@@ -64,6 +64,103 @@ const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
   [
     UNRESOLVED,
     () =>
+      prop(`const m = { r: target };
+const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);
+const v = m.r === target ? 1 : 2; §assert(v === 1);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; let ok = true; ok ||= (m.r = other);
+§assert(m.r === target);`),
+  ],
+  [
+    VACUOUS,
+    () => prop("const a = {}; const b = {};\n§assert(!Object.is(a, b));"),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; assert(f2(target) === 1);
+const ok = m.r === target ? true : false; return §ok;`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; assert(f2(target) === 1);
+let ok = false; ok ||= m.r === target; return §ok;`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; assert(f2(target) === 1);
+let ok = m.r === target; ok &&= true; return §ok;`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; assert(f2(target) === 1);
+const ok = m.r === target && true; return §ok;`),
+  ],
+  [
+    VACUOUS,
+    () =>
+      prop(`const m = { r: target }; const s = Reflect.defineProperty(m, 'x', { value: 1 });
+§assert(s !== m);`),
+  ],
+  [
+    VACUOUS,
+    () =>
+      prop(`const m = { r: target }; const s = Reflect.setPrototypeOf(m, null);
+§assert(s !== m);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const s = Object.defineProperty(m, 'x', { value: 1 });
+§assert(s === m);`),
+  ],
+  [
+    VACUOUS,
+    () =>
+      prop(`const m = { r: target }; const s = Reflect.setPrototypeOf(m, null);
+§assert(typeof s === "boolean");`),
+  ],
+  [
+    VACUOUS,
+    () =>
+      prop(`const a = {}; const b = {}; const s = Reflect.setPrototypeOf(a, null);
+§assert(s !== (f2(1) ? a : b));`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; Reflect.defineProperty(m, 'x', { value: 1 });
+§assert(Object.is(m.r, target));`),
+  ],
+  [
+    VACUOUS,
+    () =>
+      prop(`const m = { r: target }; const ok = m.r === target;
+§assert(Object.is(ok, true));`),
+  ],
+  [VACUOUS, () => prop(`§assert(Object.is(NaN, NaN));`)],
+  [VACUOUS, () => prop(`§assert(!Object.is(0, -0));`)],
+  [
+    VACUOUS,
+    () =>
+      prop(`const x = f2(1);
+§assert(Object.is(x, 0) === Object.is(x, 0));`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const ok = m.r === target; const s = f2(1);
+§assert(s + ok === s + true);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
       prop(`const m = { p: target }; f(() => { Object.defineProperty(m, "p", { get: () => f(9) }); });
 const kept = m.p; §assert(kept === m.p);`),
   ],
@@ -988,6 +1085,40 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
 const NEGATIVE: ReadonlyArray<Case> = [
   () =>
     prop(
+      `const m = { r: target }; const s = Reflect.defineProperty(m, 'x', { value: 1 }); assert(s === m);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const s = Reflect.defineProperty(m, 'x', { value: 1 }); assert(s);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const s = Reflect.setPrototypeOf(m, null); assert(s === m);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const s = Reflect.setPrototypeOf(m, null); assert(s);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const s = Reflect.setPrototypeOf(m, null); assert(s === f(1));`
+    ),
+  () => prop(`const x = f(1); assert(Object.is(x, 0) === (x === 0));`),
+  () => prop(`assert(Object.is(0, -0));`),
+  () => prop(`const v = f(1) ? NaN : {}; assert(!Object.is(v, NaN));`),
+  () => prop(`const x = f(1); const ok = x ? true : false; assert(ok === x);`),
+  () =>
+    prop(
+      `const m = { r: target }; let ok = false; ok ||= (m.r = other); assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const ok = f(1) ? ((m.r = other), true) : false; assert(m.r === target);`
+    ),
+  () =>
+    prop(`assert(f(target) === 1); const done = true && true; return done;`),
+  () =>
+    prop(
       `const m = { r: target }; const o = { c: { valueOf() { m.r = other; return 0; } } }; o.c++; assert(m.r === target);`
     ),
   () =>
@@ -1288,6 +1419,101 @@ assert.strictEqual(state.n, before); })`
     }),
 ];
 
+type Logic =
+  | { readonly k: "same" | "differ" }
+  | { readonly k: "flag"; readonly value: boolean }
+  | { readonly k: "free"; readonly n: number }
+  | { readonly k: "not"; readonly a: Logic }
+  | {
+      readonly k: "and" | "or" | "is" | "eq" | "ne";
+      readonly a: Logic;
+      readonly b: Logic;
+    }
+  | {
+      readonly k: "pick";
+      readonly a: Logic;
+      readonly b: Logic;
+      readonly c: Logic;
+    };
+const FREE = 3;
+const genLogic = (t: Tape, depth: number): Logic => {
+  const k = t.int(0, depth > 0 ? 10 : 3);
+  if (k === 0) return { k: "same" };
+  if (k === 1) return { k: "differ" };
+  if (k === 2) return { k: "flag", value: t.int(0, 1) === 0 };
+  if (k === 3) return { k: "free", n: t.int(0, FREE - 1) };
+  const a = genLogic(t, depth - 1);
+  if (k === 4) return { k: "not", a };
+  const b = genLogic(t, depth - 1);
+  if (k === 5) return { k: "pick", a, b, c: genLogic(t, depth - 1) };
+  return { k: t.pick(["and", "or", "is", "eq", "ne"] as const) ?? "and", a, b };
+};
+const showLogic = (e: Logic): string => {
+  switch (e.k) {
+    case "same":
+      return "(m.r === target)";
+    case "differ":
+      return "(m.r !== target)";
+    case "flag":
+      return String(e.value);
+    case "free":
+      return `(u${e.n} < 1)`;
+    case "not":
+      return `!${showLogic(e.a)}`;
+    case "and":
+      return `(${showLogic(e.a)} && ${showLogic(e.b)})`;
+    case "or":
+      return `(${showLogic(e.a)} || ${showLogic(e.b)})`;
+    case "is":
+      return `Object.is(${showLogic(e.a)}, ${showLogic(e.b)})`;
+    case "eq":
+      return `(${showLogic(e.a)} === ${showLogic(e.b)})`;
+    case "ne":
+      return `(${showLogic(e.a)} !== ${showLogic(e.b)})`;
+    case "pick":
+      return `(${showLogic(e.a)} ? ${showLogic(e.b)} : ${showLogic(e.c)})`;
+  }
+};
+const truthOf = (e: Logic, row: number): boolean => {
+  const at = (x: Logic) => truthOf(x, row);
+  switch (e.k) {
+    case "same":
+      return true;
+    case "differ":
+      return false;
+    case "flag":
+      return e.value;
+    case "free":
+      return ((row >> e.n) & 1) === 1;
+    case "not":
+      return !at(e.a);
+    case "and":
+      return at(e.a) && at(e.b);
+    case "or":
+      return at(e.a) || at(e.b);
+    case "is":
+    case "eq":
+      return at(e.a) === at(e.b);
+    case "ne":
+      return at(e.a) !== at(e.b);
+    case "pick":
+      return at(e.a) ? at(e.b) : at(e.c);
+  }
+};
+const IDENTITIES: ReadonlyArray<(e: string) => string> = [
+  (e) => `(${e} && true)`,
+  (e) => `(true && ${e})`,
+  (e) => `(${e} || false)`,
+  (e) => `(false || ${e})`,
+  (e) => `(${e} ? true : false)`,
+  (e) => `!(${e} ? false : true)`,
+  (e) => `!!${e}`,
+  (e) => `Boolean(${e})`,
+  (e) => `(${e} ?? false)`,
+  (e) => `Object.is(${e}, true)`,
+  (e) => `(${e} === true)`,
+  (e) => `(${e} !== false)`,
+];
 interface Surface {
   readonly source: (depth: number) => string;
   readonly codes: ReadonlyArray<Code>;
@@ -1849,6 +2075,65 @@ describe("@proofseam/core/witness tautological-obligation detector", () => {
         assert.isAtLeast(seen.flagged, 20);
         assert.isAtLeast(seen.falsified, 200);
         assert.isAtLeast(seen.circular, 300);
+      }),
+    30_000
+  );
+
+  it.effect(
+    "claims a Boolean expression only when its truth table is constantly true, and keeps claims through identities",
+    () =>
+      Effect.gen(function* () {
+        const rows = Arr.makeBy(2 ** FREE, (row) => row);
+        const seen = { claimed: 0, falsifiable: 0 };
+        const verdict = yield* checkTape({
+          seed: 0x0246_0008,
+          runs: 400,
+          gen: (t) => ({
+            logic: genLogic(t, 3),
+            wraps: Arr.makeBy(
+              t.int(1, 5),
+              () => t.pick(IDENTITIES) ?? ((e: string) => e)
+            ),
+            returned: t.int(0, 1) === 0,
+          }),
+          prop: ({ logic, wraps, returned }) =>
+            Effect.sync(() => {
+              const held = "const m = { r: target };";
+              const erase =
+                "const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);";
+              const free = Arr.join(
+                Arr.makeBy(FREE, (n) => `const u${n} = ext(${n});`),
+                " "
+              );
+              const codes = (setup: string, e: string) => {
+                const last = returned
+                  ? `assert(ext(target) === 1); const ok = ${e}; return ok;`
+                  : `const ok = ${e}; assert(ok);`;
+                const source = `${IMPORTS}${prop(`${setup}\n${free}\n${last}`)}`;
+                return {
+                  source,
+                  found: Arr.map(scan(source), (f) => f.code),
+                };
+              };
+              const shown = codes(held, showLogic(logic));
+              const constant = Arr.every(rows, (row) => truthOf(logic, row));
+              const claimed = shown.found.length > 0;
+              assert.isFalse(claimed && !constant, shown.source);
+              if (claimed) seen.claimed += 1;
+              if (!constant) seen.falsifiable += 1;
+              const wrap = (e: string) =>
+                Arr.reduce(wraps, e, (inner, f) => f(inner));
+              const kept = codes(held, wrap("(m.r === target)"));
+              assert.strictEqual(kept.found.length, 1, kept.source);
+              assert.include([CIRCULAR, VACUOUS], kept.found[0], kept.source);
+              const lost = codes(`${held} ${erase}`, wrap("(m.r === target)"));
+              assert.deepStrictEqual(lost.found, [UNRESOLVED], lost.source);
+              const real = codes(held, wrap("(u0 === target)"));
+              assert.deepStrictEqual(real.found, [], real.source);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.isAtLeast(Math.min(seen.claimed, seen.falsifiable), 40);
       }),
     30_000
   );

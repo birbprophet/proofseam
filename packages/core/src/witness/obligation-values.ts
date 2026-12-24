@@ -35,6 +35,7 @@ export type Val =
       readonly id: number;
       readonly op: string;
       readonly lost: boolean;
+      readonly boolean: boolean;
       readonly args: ReadonlyArray<Val>;
     }
   | {
@@ -73,7 +74,7 @@ const MAX_TEXT = 4096;
 const MAX_SHIFT = 256;
 const MAX_LEAVES = 64;
 const COMPARISONS = new Set(["===", "!==", "==", "!=", "<", "<=", ">", ">="]);
-const BOOLEAN_OPS = new Set(["eq", "loose", "not", "<", "<="]);
+const BOOLEAN_OPS = new Set(["eq", "loose", "not", "<", "<=", "is", "success"]);
 const SELECTORS = new Set(["and", "or", "??"]);
 const ARITHMETIC = new Set(Str.split(" ")("+ - * / % & | ^ << >> >>> **"));
 const COMMUTATIVE = new Set(["*", "&", "|", "^"]);
@@ -176,6 +177,10 @@ const foldOrder = (
   return undefined;
 };
 
+const isBoolean = (v: Val): boolean =>
+  v.tag === "lit"
+    ? typeof v.value === "boolean"
+    : v.tag === "term" && v.boolean;
 const isLost = (v: Val): boolean => {
   if (v.tag === "opaque") return v.was !== undefined;
   if (v.tag === "term") return v.lost;
@@ -216,14 +221,28 @@ export const makeValues = () => {
     }));
   const api = (path: string): Val =>
     intern(`api:${path}`, () => ({ tag: "api", id: id(), path }));
-  const term = (op: string, args: ReadonlyArray<Val>): Val =>
-    intern(
+  const plain = (v: Val): Val =>
+    v.tag === "lit" && v.compared !== undefined ? lit(v.value) : v;
+  const term = (op: string, operands: ReadonlyArray<Val>): Val => {
+    const args = Arr.map(operands, plain);
+    return intern(
       `term:${op}:${Arr.join(
         Arr.map(args, (a) => String(a.id)),
         ","
       )}`,
-      () => ({ tag: "term", id: id(), op, args, lost: Arr.some(args, isLost) })
+      () => ({
+        tag: "term",
+        id: id(),
+        op,
+        args,
+        lost: Arr.some(args, isLost),
+        boolean:
+          BOOLEAN_OPS.has(op) ||
+          ((op === "and" || op === "or") && Arr.every(args, isBoolean)),
+      })
     );
+  };
+  const success = (): Val => term("success", [fresh()]);
   const fresh = (was?: Val, roams = false): Val => ({
     tag: "opaque",
     id: id(),
@@ -275,15 +294,6 @@ export const makeValues = () => {
     );
     return clash ? decisive : undefined;
   };
-  const isBoolean = (v: Val): boolean =>
-    v.tag === "lit"
-      ? typeof v.value === "boolean"
-      : v.tag === "term" && BOOLEAN_OPS.has(v.op);
-  const isCondition = (v: Val): boolean =>
-    isBoolean(v) ||
-    (v.tag === "term" &&
-      (v.op === "and" || v.op === "or") &&
-      Arr.every(leaves(v.op, v), isBoolean));
   const not = (v: Val): Val => {
     const known = truth(v);
     if (known !== undefined)
@@ -298,8 +308,23 @@ export const makeValues = () => {
   };
   const logical = (op: "and" | "or", a: Val, b: Val): Val => {
     const known = truth(a);
-    if (known !== undefined) return known === (op === "and") ? b : a;
+    if (known !== undefined) return known === (op === "and") ? credit(b, a) : a;
     return a === b ? a : term(op, [a, b]);
+  };
+  const credit = (v: Val, source: Val): Val =>
+    v.tag === "lit" &&
+    typeof v.value === "boolean" &&
+    v.compared === undefined &&
+    source.tag === "lit" &&
+    source.compared !== undefined
+      ? comparison(v.value, source.compared)
+      : v;
+  const chosenBy = (test: Val, yes: Val, no: Val): Val | undefined => {
+    if (yes.tag !== "lit" || no.tag !== "lit") return undefined;
+    if (typeof yes.value !== "boolean" || typeof no.value !== "boolean")
+      return undefined;
+    if (yes.value === no.value) return yes;
+    return yes.value ? not(not(test)) : not(test);
   };
   const optionsOf = (v: Val): ReadonlyArray<Val> =>
     v.tag === "choice" ? v.options : [v];
@@ -337,6 +362,33 @@ export const makeValues = () => {
   };
   const isIdentity = (v: Val): boolean => v.tag === "obj" || v.tag === "fn";
   const isMutable = (v: Val): boolean => v.tag === "choice" || isIdentity(v);
+  const nullish = (v: Val): boolean | undefined => {
+    if (v.tag === "lit") return v.value === null || v.value === undefined;
+    return isIdentity(v) || isBoolean(v) ? false : undefined;
+  };
+  const cannotEqual = (a: Val, b: Val): boolean => {
+    if (a.tag === "choice" || b.tag === "choice")
+      return Arr.every(optionsOf(a), (x) =>
+        Arr.every(optionsOf(b), (y) => cannotEqual(x, y))
+      );
+    if (a.tag === "lit" && b.tag === "lit")
+      return a.value !== b.value && !isSame(a, b);
+    if (a === b) return false;
+    const [x, y] = [isIdentity(a), isIdentity(b)];
+    return (
+      (x && (y || b.tag === "lit" || isBoolean(b))) ||
+      (y && (a.tag === "lit" || isBoolean(a))) ||
+      (isBoolean(a) && b.tag === "lit" && !isBoolean(b)) ||
+      (isBoolean(b) && a.tag === "lit" && !isBoolean(a))
+    );
+  };
+  const sameValue = (a: Val, b: Val): Val => {
+    if (isSame(a, b)) return lit(true);
+    if (a.tag === "lit" && b.tag === "lit") return lit(false);
+    if (cannotEqual(a, b)) return lit(false);
+    if (isBoolean(a) && isBoolean(b)) return equal(a, b);
+    return term("is", a.id < b.id ? [a, b] : [b, a]);
+  };
   const equal = (a: Val, b: Val, strict = true): Val => {
     if (a.tag === "lit" && b.tag === "lit") {
       const known = strict ? a.value === b.value : looseEqual(a.value, b.value);
@@ -344,8 +396,7 @@ export const makeValues = () => {
     }
     if (a === b) return lit(true);
     if (isIdentity(a) && isIdentity(b)) return lit(false);
-    if (strict && isIdentity(a) && b.tag === "lit") return lit(false);
-    if (strict && isIdentity(b) && a.tag === "lit") return lit(false);
+    if (strict && cannotEqual(a, b)) return lit(false);
     const [x, y] = a.id < b.id ? [a, b] : [b, a];
     for (const [flag, other] of [
       [a, b],
@@ -398,6 +449,7 @@ export const makeValues = () => {
     if (op === "!") return not(v);
     if (op === "void") return lit(undefined);
     if (isMutable(v)) return fresh();
+    if (op === "typeof" && isBoolean(v)) return lit("boolean");
     if (v.tag === "lit") {
       const { value } = v;
       if (op === "typeof") return lit(value === null ? "object" : typeof value);
@@ -415,7 +467,10 @@ export const makeValues = () => {
     if (op === "not") return not(a);
     if (Str.startsWith("unary:")(op)) return unary(Str.slice(6)(op), a);
     if (b === undefined) return term(op, args);
+    if (op === "??" && nullish(a) !== undefined)
+      return nullish(a) === true ? b : a;
     if (op === "eq") return equal(a, b);
+    if (op === "is") return sameValue(a, b);
     if (op === "loose") return equal(a, b, false);
     if (op === "and" || op === "or") return logical(op, a, b);
     return op === "<" || op === "<=" || ARITHMETIC.has(op)
@@ -480,8 +535,13 @@ export const makeValues = () => {
     expectation,
     either,
     optionsOf,
-    isCondition,
+    isBoolean,
     isTracked,
+    sameValue,
+    nullish,
+    success,
+    credit,
+    chosenBy,
     isSame,
     isCompared,
     comparison,
