@@ -359,6 +359,7 @@ export const loadFormalSuites = (
 ): ReadonlyArray<FormalSuite> => parseFormalSuites(readSpecs(filePath));
 
 const CODE_FILE = /\.[cm]?[jt]sx?$/u;
+const PRODUCTION_SOURCE = /^packages\/[^/]+\/src\//u;
 const REGEX_PREFIX_WORDS = new Set<string>([
   "await",
   "case",
@@ -625,8 +626,9 @@ export const closeFormalSuites = ({
   return suites.map((suite) => {
     const closure = new Set(suite.inputs);
     for (const file of closure)
-      if (CODE_FILE.test(file))
-        for (const target of importsOf(file)) closure.add(target);
+      if (CODE_FILE.test(file) && !PRODUCTION_SOURCE.test(file))
+        for (const target of importsOf(file))
+          if (!PRODUCTION_SOURCE.test(target)) closure.add(target);
     return { ...suite, closure };
   });
 };

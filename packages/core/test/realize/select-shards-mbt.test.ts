@@ -1299,6 +1299,7 @@ it.effect(
 );
 
 const WITNESS = "packages/core/test/witness";
+const PRODUCTION = "packages/core/src/witness";
 const IMPORT_FORMS: ReadonlyArray<(specifier: string) => string> = [
   (s) => `import { a } from "${s}";`,
   (s) => `import type {\n  A,\n  B,\n} from '${s}';`,
@@ -1328,6 +1329,8 @@ const BAD_SOURCES = [
   'const later = import("./missing.ts");',
   'import a from "@proofseam/unknown";',
   'import a from "#internal";',
+  'import a from "@proofseam/core/source/missing";',
+  'export * from "../../src/witness/missing.ts";',
   'import a from "/packages/core/test/witness/leaf.ts";',
   'import a from "../../../../../leaf.ts";',
   'import a = require("./leaf.ts");',
@@ -1354,6 +1357,8 @@ const GOOD_TARGETS = [
   ["../witness/data.json", [`${WITNESS}/data.json`]],
   ["@proofseam/core/witness", [`${WITNESS}/nested/index.ts`]],
   ["@proofseam/core/witness/leaf", [`${WITNESS}/leaf.ts`]],
+  ["@proofseam/core/source/leaf", []],
+  ["../../src/witness/leaf.ts", []],
   ["effect/Array", []],
   ["node:fs", []],
 ] as const;
@@ -1363,6 +1368,7 @@ const FIXTURE_TSCONFIG = JSON.stringify({
       "@proofseam/core/*": ["./packages/core/absent/*.ts"],
       "@proofseam/core/witness": [`./${WITNESS}/nested/index.ts`],
       "@proofseam/core/witness/*": [`./${WITNESS}/*.ts`],
+      "@proofseam/core/source/*": [`./${PRODUCTION}/*.ts`],
     },
   },
 });
@@ -1484,8 +1490,8 @@ it.effect(
   "selects a suite for exactly the files its generated import graph reaches",
   () =>
     Effect.gen(function* () {
-      const nodeFile = (index: number): string =>
-        `${WITNESS}/n${index}${index < 2 ? ".mbt.test" : ""}.ts`;
+      const suiteFile = (index: number): string =>
+        `${WITNESS}/n${index}.mbt.test.ts`;
       const verdict = yield* checkTape({
         seed: 0x246_0002,
         runs: 200,
@@ -1499,17 +1505,27 @@ it.effect(
             aliased: t.int(0, 1) === 1,
             decoy: t.int(0, DECOYS.length - 1),
             covered: t.int(2, size - 1),
+            production: t.int(0, 1) === 1 ? t.int(2, size - 1) : -1,
             broken: t.int(0, 2) === 0 ? t.int(0, size - 1) : -1,
           };
         },
-        prop: ({ size, edges, aliased, decoy, covered, broken }) =>
+        prop: ({ size, edges, aliased, decoy, covered, production, broken }) =>
           Effect.sync(() => {
+            const nodeFile = (index: number): string => {
+              if (index < 2) return suiteFile(index);
+              const dir = index === production ? PRODUCTION : WITNESS;
+              return `${dir}/n${index}.ts`;
+            };
             const nodes = Arr.makeBy(size, (index) => index);
-            const specifierOf = (target: number): string => {
-              const name = path.posix.basename(nodeFile(target), ".ts");
-              return aliased
-                ? `@proofseam/core/witness/${name}`
-                : `./${name}.ts`;
+            const specifierOf = (from: number, to: number): string => {
+              const file = nodeFile(to);
+              if (aliased) {
+                const scope = to === production ? "source" : "witness";
+                return `@proofseam/core/${scope}/${path.posix.basename(file, ".ts")}`;
+              }
+              const dir = path.posix.dirname(nodeFile(from));
+              const relative = path.posix.relative(dir, file);
+              return Str.startsWith(".")(relative) ? relative : `./${relative}`;
             };
             const sources = R.fromEntries(
               Arr.map(nodes, (from) => [
@@ -1520,7 +1536,9 @@ it.effect(
                     ...Arr.map(nodes, (to) => {
                       const form =
                         IMPORT_FORMS[(edges[from * size + to] ?? 0) - 1];
-                      return form === undefined ? "" : form(specifierOf(to));
+                      return form === undefined
+                        ? ""
+                        : form(specifierOf(from, to));
                     }),
                     from === broken ? 'export * from "./missing.ts";' : "",
                   ],
@@ -1533,12 +1551,17 @@ it.effect(
               for (const _ of nodes)
                 seen = new Set([
                   ...seen,
-                  ...Arr.filter(nodes, (to) =>
-                    Arr.some(
-                      nodes,
-                      (from) =>
-                        seen.has(from) && (edges[from * size + to] ?? 0) > 0
-                    )
+                  ...Arr.filter(
+                    nodes,
+                    (to) =>
+                      to !== production &&
+                      Arr.some(
+                        nodes,
+                        (from) =>
+                          from !== production &&
+                          seen.has(from) &&
+                          (edges[from * size + to] ?? 0) > 0
+                      )
                   ),
                 ]);
               return seen;
@@ -1555,7 +1578,10 @@ it.effect(
             });
             const close = () =>
               closeFormalSuites({ suites, tree: treeOf(sources) });
-            if (Arr.some(reached, (set) => set.has(broken))) {
+            if (
+              broken !== production &&
+              Arr.some(reached, (set) => set.has(broken))
+            ) {
               assert.throws(close, /unresolved local import/u);
               return;
             }
@@ -1594,6 +1620,7 @@ it.effect(
           tree: treeOf({
             [suitePath]: source,
             [`${WITNESS}/leaf.ts`]: "export {};",
+            [`${PRODUCTION}/leaf.ts`]: 'export * from "./missing.ts";',
             [`${WITNESS}/data.json`]: "{ not code",
             [`${WITNESS}/nested/index.ts`]: "export {};",
           }),
@@ -1681,6 +1708,27 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+      const isProduction = (file: string): boolean =>
+        /^packages\/[^/]+\/src\//u.test(file);
+      for (const { path: suite, inputs, closure = inputs } of closed)
+        assert.deepStrictEqual(
+          Arr.filter([...closure], isProduction),
+          Arr.filter([...inputs], isProduction),
+          suite
+        );
+      for (const file of [
+        "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/index.ts",
+      ]) {
+        const declared = Arr.map(
+          Arr.filter(SUITES, ({ inputs }) => inputs.has(file)),
+          (suite) => suite.path
+        ).sort();
+        assert.isAbove(declared.length, 0, file);
+        assert.isBelow(declared.length, SUITES.length / 4, file);
+        assert.deepStrictEqual(slotsOf(file, closed), declared, file);
+      }
 
       const harnesses = Arr.filter(reached, (file) =>
         /^packages\/[^/]+\/test\/.*-harness\.ts$/u.test(file)

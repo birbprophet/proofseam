@@ -1120,6 +1120,16 @@
           "file": ".github/scripts/select-shards.ts",
           "find": "if (take(BLANK) !== undefined) continue;",
           "replace": "if (take(/\\s+/uy) !== undefined) continue;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (CODE_FILE.test(file) && !PRODUCTION_SOURCE.test(file))",
+          "replace": "if (CODE_FILE.test(file))"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "if (!PRODUCTION_SOURCE.test(target)) closure.add(target);",
+          "replace": "closure.add(target);"
         }
       ]
     },
