@@ -264,10 +264,29 @@ const RepoPath = NE.check(
 ).pipe(S.brand("RepoRelativePath"));
 export const ProofseamMode = Lit(["advisory", "gate"]);
 export type ProofseamMode = typeof ProofseamMode.Type;
+export const RustCrateIdent = WellFormedString.check(
+  S.isPattern(/^[a-z][a-z0-9_-]{0,63}$/u)
+);
+export const ExactCrateVersion = WellFormedString.check(
+  S.isPattern(/^=\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u)
+);
+export const AllowedNoStdDep = St({
+  name: RustCrateIdent,
+  exactVersion: ExactCrateVersion,
+});
+export type AllowedNoStdDep = typeof AllowedNoStdDep.Type;
+export const AllowedCrateFeature = WellFormedString.check(
+  S.isPattern(/^[a-z][a-z0-9_-]{0,63}(?:\/default)?$/u)
+);
+export const AllowedCrateType = Lit(["cdylib"]);
+export type AllowedCrateType = typeof AllowedCrateType.Type;
 const Crate = St({
   path: RepoPath,
   trimWorkspace: Opt(B),
   excludeCfgTest: Opt(B),
+  allowedNoStdDeps: Opt(A(AllowedNoStdDep)),
+  allowedFeatures: Opt(A(AllowedCrateFeature)),
+  allowedCrateTypes: Opt(A(AllowedCrateType)),
   maxFileBytes: Opt(
     S.Int.check(S.isBetween({ minimum: 1, maximum: MAX_CRATE_FILE_BYTES }))
   ),

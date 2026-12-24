@@ -19,11 +19,16 @@ export {
 } from "./counterexample-replay.ts";
 export {
   auditRustCrate,
+  CrateAllowlist,
+  crateAllowlistDigest,
   CrateAuditError,
   CrateAuditOptions,
   CrateAuditReport,
   type CrateAuditRequest,
   DEFAULT_CRATE_AUDIT_MAX_FILE_BYTES,
+  formatCrateAllowlist,
+  mergeCrateAllowlists,
+  parseAllowedDepFlag,
 } from "./crate-audit.ts";
 export {
   charonIncludeArgs,
@@ -88,7 +93,6 @@ export {
 } from "./rust-crate-prepare.ts";
 export type { CrateRustRealizationOutcome } from "./rust-crate-prepare.ts";
 export {
-  AllowedNoStdDep,
   type CrateValidationFailure,
   validateCrateCargoToml,
 } from "./rust-crate-toml.ts";
@@ -136,6 +140,8 @@ export {
 } from "./rust-toolchain.ts";
 export {
   LeanQualifiedIdent,
+  MAX_KERNEL_SEQUENCE_LENGTH,
+  MAX_RUST_SEQUENCE_LENGTH,
   renderAeneasLeanLiteral,
   renderAeneasLeanType,
   renderLeanPreconditionProp,

@@ -3,11 +3,13 @@ import {
   constants,
   fstatSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
+  symlinkSync,
 } from "node:fs";
 import * as P from "node:path";
 
@@ -30,6 +32,8 @@ export class StagedExecError extends Schema.TaggedError<
     "changed",
     "unverified",
     "exposed",
+    "oversized",
+    "malformed",
   ]),
   path: Schema.String,
   message: Schema.String,
@@ -56,6 +60,8 @@ const REASONS = {
   changed: "Executable changed after verification",
   unverified: "Executable has no verified private identity",
   exposed: "Executable is inside the writable stage",
+  oversized: "Executable needs more sandbox arguments than bwrap accepts",
+  malformed: "Executable has a sandbox argument that contains NUL",
 } as const;
 export const refuseExec = (i: {
   readonly code: keyof typeof REASONS;
@@ -212,3 +218,83 @@ export const stageInput = (bytes: Uint8Array) => ({
     )
   ),
 });
+
+const ARG_LIMIT = 9000;
+const FILL_DIR = "/.proofseam-fill";
+const FILL_DONE = `${FILL_DIR}/done`;
+
+type Tokens = ReadonlyArray<string>;
+export interface StagePlan {
+  readonly setup: Tokens;
+  readonly links: ReadonlyArray<Tokens>;
+  readonly seal: Tokens;
+  readonly run: Tokens;
+}
+export interface PackedStage {
+  readonly args: Tokens;
+  readonly data: Uint8Array;
+  readonly links: ReadonlyArray<Tokens>;
+}
+
+const frameArgs = (tokens: Tokens): Uint8Array =>
+  new TextEncoder().encode(Arr.join(Arr.map(tokens, Str.concat("\0")), ""));
+
+export const splitAliased = (i: {
+  readonly host: Tokens;
+  readonly alias: string;
+}) => {
+  const ops = Arr.chunksOf(i.host, 3);
+  const aliased = ([flag, source = ""]: Tokens) =>
+    flag === "--symlink" && isBelow({ root: i.alias, path: source });
+  return {
+    kept: Arr.filter(ops, (op) => !aliased(op)),
+    links: Arr.filter(ops, aliased),
+  };
+};
+
+export const packStage = (i: {
+  readonly plan: StagePlan;
+  readonly path: string;
+  readonly argsFd: number;
+  readonly infoFd: number;
+}): Staged<PackedStage> => {
+  const { setup, links, seal, run } = i.plan;
+  const args = ["--args", String(i.argsFd), "--", ...run];
+  const inline = [...setup, ...Arr.flatten(links), ...seal];
+  if (Arr.some([...inline, ...run], Str.includes("\0")))
+    return Result.fail(refuseExec({ code: "malformed", path: i.path }));
+  const fits = (tokens: Tokens) => 1 + args.length + tokens.length <= ARG_LIMIT;
+  if (fits(inline))
+    return Result.succeed({ args, data: frameArgs(inline), links: [] });
+  const parents = Arr.dedupe(Arr.map(links, (op) => P.dirname(op[2] ?? "")));
+  const at = seal.indexOf("--remount-ro");
+  const filled = [
+    "--info-fd",
+    String(i.infoFd),
+    ...setup,
+    ...Arr.flatMap(parents, (dir) => ["--dir", dir]),
+    "--dir",
+    FILL_DIR,
+    ...seal.slice(0, at),
+    "--chmod",
+    "0500",
+    FILL_DONE,
+    ...seal.slice(at),
+  ];
+  return links.length > 0 && fits(filled)
+    ? Result.succeed({ args, data: frameArgs(filled), links })
+    : Result.fail(refuseExec({ code: "oversized", path: i.path }));
+};
+
+export const isFillable = (root: string) =>
+  lstatSync(`${root}${FILL_DIR}`, { throwIfNoEntry: false })?.isDirectory() ===
+  true;
+
+export const fillStage = (i: {
+  readonly root: string;
+  readonly links: ReadonlyArray<Tokens>;
+}) => {
+  for (const [, source = "", dest = ""] of i.links)
+    symlinkSync(source, `${i.root}${dest}`);
+  mkdirSync(`${i.root}${FILL_DONE}`);
+};

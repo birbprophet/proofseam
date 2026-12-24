@@ -29,6 +29,7 @@ import type * as PE from "effect/PlatformError";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Rec from "effect/Record";
 import * as R from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as S from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -36,7 +37,10 @@ import * as Str from "effect/String";
 
 import {
   bindAround,
+  fillStage,
   isBelow,
+  isFillable,
+  packStage,
   pinnedIdentity,
   readStagedExec,
   resolveStagedExec,
@@ -44,6 +48,8 @@ import {
   type StagedExec,
   type StagedExecError,
   stageInput,
+  type StagePlan,
+  splitAliased,
 } from "../staged-exec.ts";
 
 export const isRec = (v: unknown): v is Record<string, unknown> =>
@@ -275,7 +281,12 @@ const procEnv = (mode?: ProcEnvMode, env?: Record<string, string>) => {
 
 const BWRAP = "/usr/bin/bwrap";
 const EXEC_FD = 3;
+const ARGS_FD = 4;
+const INFO_FD = 5;
+const FILL_POLL_MS = 2;
+const DIAGNOSTIC_LIMIT_MS = 1000;
 const STAGE_LIMIT_MS = 30_000;
+const SETUP_LIMIT_MS = STAGE_LIMIT_MS / 3;
 const CROWD_LIMIT = 256;
 const HOST_ALIAS = "/.proofseam-host";
 const SYSTEM_ROOTS = ["/usr", "/lib", "/lib64", "/bin", "/sbin"];
@@ -319,7 +330,7 @@ export const stagePlan = ({
 }: StageRequest & {
   readonly path: string;
   readonly target: string;
-}): ReadonlyArray<string> => {
+}): StagePlan => {
   const cwd = resolve(input.cwd);
   const mentions = A.join(
     [cwd, input.cwd, ...input.args, ...A.filter(Rec.values(env), isStr)],
@@ -342,29 +353,99 @@ export const stagePlan = ({
     bind: bindHost,
     crowded: { limit: CROWD_LIMIT, alias: HOST_ALIAS, mentions },
   });
-  return [
-    "--die-with-parent",
-    ...(inTmp ? ["--perms", "1777", "--tmpfs", "/tmp"] : []),
-    ...(sealed === undefined ? [] : ["--tmpfs", sealed]),
-    ...host,
-    ...(system ? [bindHost(top), top, top] : []),
-    ...stageArgs({ fd: EXEC_FD, target }),
-    ...(sealed === undefined ? [] : ["--remount-ro", sealed]),
-    "--chdir",
-    cwd,
-    ...(path === target ? [] : ["--argv0", input.cmd]),
-    "--",
-    target,
-    ...input.args,
-  ];
+  const { kept, links } = splitAliased({ host, alias: HOST_ALIAS });
+  return {
+    setup: [
+      "--die-with-parent",
+      ...(inTmp ? ["--perms", "1777", "--tmpfs", "/tmp"] : []),
+      ...(sealed === undefined ? [] : ["--tmpfs", sealed]),
+      ...A.flatten(kept),
+      ...(system ? [bindHost(top), top, top] : []),
+    ],
+    links,
+    seal: [
+      ...stageArgs({ fd: EXEC_FD, target }),
+      ...(sealed === undefined ? [] : ["--remount-ro", sealed]),
+      "--chdir",
+      cwd,
+      ...(path === target ? [] : ["--argv0", input.cmd]),
+    ],
+    run: [target, ...input.args],
+  };
 };
 export const stageProc = ({ input, env }: StageRequest) => {
   const path = locateCommand(input, env);
-  return R.map(readCommand(input, path), ({ path: target, bytes }) => ({
-    args: stagePlan({ input, env, path, target }),
-    bytes,
-  }));
+  return R.flatMap(readCommand(input, path), ({ path: target, bytes }) =>
+    R.map(
+      packStage({
+        plan: stagePlan({ input, env, path, target }),
+        path: target,
+        argsFd: ARGS_FD,
+        infoFd: INFO_FD,
+      }),
+      (packed) => ({ ...packed, bytes })
+    )
+  );
 };
+
+const ChildInfo = S.fromJsonString(
+  S.Struct({ "child-pid": S.Int.check(S.isGreaterThanOrEqualTo(1)) })
+);
+const fillError = (cmd: string) => (cause: unknown) =>
+  ProcExecError.make({
+    message: `Command failed to spawn: ${cmd}: cannot fill its staged view: ${errMsg(cause)}`,
+    cause,
+  });
+const LOST_VIEW = {
+  unreported: "bwrap did not report its process",
+  gone: "bwrap stopped before its view was ready",
+  late: "bwrap did not make its view ready in time",
+} as const;
+export const fillView = (i: {
+  readonly cmd: string;
+  readonly h: ChildProcessSpawner.ChildProcessHandle;
+  readonly links: StagePlan["links"];
+  readonly limitMs?: number;
+}) =>
+  E.gen(function* () {
+    const info = yield* i.h
+      .getOutputFd(INFO_FD)
+      .pipe(Stream.decodeText(), Stream.mkString);
+    if (info === "") return yield* E.fail(LOST_VIEW.unreported);
+    const { "child-pid": pid } = yield* S.decodeEffect(ChildInfo)(info);
+    const view = `/proc/${String(pid)}/root/newroot`;
+    const state = E.gen(function* () {
+      if (
+        R.getOrElse(
+          R.try(() => isFillable(view)),
+          () => false
+        )
+      )
+        return "held" as const;
+      return (yield* i.h.isRunning) ? ("waiting" as const) : ("gone" as const);
+    });
+    const reached = yield* state.pipe(
+      E.repeat({
+        until: (now) => now !== "waiting",
+        schedule: Schedule.spaced(FILL_POLL_MS),
+      })
+    );
+    if (reached !== "held") return yield* E.fail(LOST_VIEW.gone);
+    yield* E.acquireUseRelease(
+      E.try(() => fs.openSync(view, OPEN_FLAGS)),
+      (fd) =>
+        E.try(() =>
+          fillStage({ root: `/proc/self/fd/${String(fd)}`, links: i.links })
+        ),
+      (fd) => E.sync(() => fs.closeSync(fd))
+    );
+  }).pipe(
+    E.timeoutOrElse({
+      duration: i.limitMs ?? SETUP_LIMIT_MS,
+      orElse: () => E.fail(LOST_VIEW.late),
+    }),
+    E.mapError(fillError(i.cmd))
+  );
 
 const fmtStage = (cmd: string, err: PE.PlatformError): string =>
   `Command failed to spawn: ${cmd}: cannot start ${BWRAP} to stage it: ${err.cause instanceof Error ? err.cause.message : err.reason._tag}`;
@@ -402,6 +483,9 @@ const spawnProc = (i: ProcInput, staged: Def.Deferred<void>) =>
     const [file, args] =
       call === undefined ? [i.cmd, i.args] : [BWRAP, call.args];
     const input = call === undefined ? undefined : stageInput(call.bytes);
+    const links = call?.links ?? [];
+    const filled = Def.makeUnsafe<void>();
+    if (links.length === 0) yield* Def.succeed(filled, undefined);
     const cmd = ChildProcess.make(file, [...args], {
       cwd: i.cwd,
       env,
@@ -413,25 +497,55 @@ const spawnProc = (i: ProcInput, staged: Def.Deferred<void>) =>
       stdin,
       stdout: "pipe",
       stderr: "pipe",
-      ...(input === undefined
+      ...(call === undefined || input === undefined
         ? {}
         : {
             additionalFds: {
               [`fd${EXEC_FD}`]: {
                 ...input,
-                stream: input.stream.pipe(Stream.onEnd(ready)),
+                stream: Stream.fromEffectDrain(Def.await(filled)).pipe(
+                  Stream.concat(input.stream),
+                  Stream.onEnd(ready)
+                ),
               },
+              [`fd${ARGS_FD}`]: stageInput(call.data),
+              ...(links.length === 0
+                ? {}
+                : { [`fd${INFO_FD}`]: { type: "output" as const } }),
             },
           }),
     });
     const h = yield* sp.spawn(cmd).pipe(mapErr);
+    const printed = Def.makeUnsafe<string>();
+    const fill =
+      links.length === 0
+        ? E.void
+        : fillView({ cmd: i.cmd, h, links }).pipe(
+            E.andThen(Def.succeed(filled, undefined)),
+            E.catch((e) =>
+              Def.await(printed).pipe(
+                E.timeoutOption(DIAGNOSTIC_LIMIT_MS),
+                E.flatMap((text) =>
+                  E.fail(
+                    ProcExecError.make({
+                      message: `${e.message}: ${Str.trim(Option.getOrElse(text, () => ""))}`,
+                      cause: e,
+                    })
+                  )
+                )
+              )
+            )
+          );
     const [stdout, stderr, status] = yield* E.all(
       [
         readStream(h.stdout, "stdout", i.cmd),
-        readStream(h.stderr, "stderr", i.cmd),
+        readStream(h.stderr, "stderr", i.cmd).pipe(
+          E.tap((text) => Def.succeed(printed, text))
+        ),
         h.exitStatus.pipe(mapErr),
+        fill,
       ],
-      { concurrency: 3 }
+      { concurrency: 4 }
     );
     if (status._tag === "Signaled")
       return yield* ProcExecError.make({
