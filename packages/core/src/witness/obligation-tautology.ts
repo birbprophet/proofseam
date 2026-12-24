@@ -1045,7 +1045,7 @@ const evaluateProgram = (
     const cell = st.heap.get(v);
     if (cell === undefined) return;
     const inner = [...cell.fields.values()];
-    expose(cell);
+    expose(cell, false, isLocal(v));
     for (const x of inner) exposeDeep(st, x, seen);
   };
   const deferredState = (

@@ -9996,6 +9996,11 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "convert(st, part);",
           "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "convert(st, ...vals);",
+          "replace": "live += 0;"
         }
       ]
     },
@@ -10011,11 +10016,6 @@
         "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "convert(st, ...vals);",
-          "replace": "live += 0;"
-        },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (values.isTracked(v) && elementsOf(st, v) === undefined)",
@@ -10375,6 +10375,16 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (size.value > MAX_ELEMENTS) return undefined;",
           "replace": "if (size.value > MAX_ELEMENTS) return [];"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (a.isArray !== b.isArray) return false;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "over.isArray &&",
+          "replace": ""
         }
       ]
     },
@@ -10390,16 +10400,6 @@
         "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (a.isArray !== b.isArray) return false;",
-          "replace": ""
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "over.isArray &&",
-          "replace": ""
-        },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (A.some(variant, (item) => item.open)) record(\"unresolved\", call);",
@@ -10749,6 +10749,16 @@
           "file": "packages/core/src/witness/obligation-values.ts",
           "find": "return v.tag === \"term\" && SELECTORS.has(v.op) ? v.args : [];",
           "replace": "return v.tag === \"term\" ? v.args : [];"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-syntax.ts",
+          "find": "case \"NewExpression\":\n      return true;",
+          "replace": "case \"NewExpression\":\n    case \"CallExpression\":\n      return true;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "expose(cell, false, isLocal(v));",
+          "replace": "expose(cell);"
         }
       ]
     },

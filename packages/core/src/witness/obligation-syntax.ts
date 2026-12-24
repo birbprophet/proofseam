@@ -267,8 +267,6 @@ const isDetached = (n: unknown): boolean => {
       return true;
     case "Identifier":
       return textOf(x, "name") === "undefined";
-    case "CallExpression":
-      return typeOf(unwrap(x["callee"])) === "MemberExpression";
     case "ConditionalExpression":
       return isDetached(x["consequent"]) && isDetached(x["alternate"]);
     case "LogicalExpression":

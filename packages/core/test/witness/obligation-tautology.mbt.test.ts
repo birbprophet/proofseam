@@ -63,6 +63,19 @@ Verify.model({ spec: {
 type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
   [
+    UNRESOLVED,
+    () =>
+      prop(`const o = () => 0; o.valueOf = () => { m.r = other; return 1; };
+const m = Object.assign({}, { r: target });
+assert.equal(o, 1);\n§assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const w = { get: () => m };
+f2(() => { w.get().r = other; }); §assert(m.r === target);`),
+  ],
+  [
     CIRCULAR,
     () =>
       prop(`const m = { r: target }; f(m); const k = m.r;
@@ -1948,6 +1961,10 @@ const COERCIBLES = {
     Object.assign([], { join: hook(m) }),
   [`const o = () => 1; o.toString = ${HOOK};`]: (m) =>
     Object.assign(() => 1, { toString: hook(m) }),
+  [`const o = () => 1; o.valueOf = ${HOOK};`]: (m) =>
+    Object.assign(() => 1, { valueOf: hook(m) }),
+  [`const o = () => 1; o[Symbol.toPrimitive] = ${HOOK};`]: (m) =>
+    Object.assign(() => 1, { [Symbol.toPrimitive]: hook(m) }),
   [`const p = () => 1; p.toString = ${HOOK}; const o = [p];`]: (m) => [
     Object.assign(() => 1, { toString: hook(m) }),
   ],
@@ -1961,6 +1978,12 @@ const COERCIBLES = {
   "const o = { v: 1 };": () => ({ v: 1 }),
   "const o = () => 1;": () => () => 1,
 } satisfies Readonly<Record<string, (m: Cell) => unknown>>;
+const LATE = {
+  literal: "HOOK const m = { r: target };",
+  copied: "HOOK const m = Object.assign({}, { r: target });",
+  made: "const h = { make: () => ({ r: target }) }; HOOK const m = h.make();",
+  assigned: "let m; HOOK m = Object.assign({}, { r: target });",
+} as const;
 const coerces = (make: (m: Cell) => unknown): boolean => {
   const m: Cell = { r: 1 };
   LOOSE_CHECKS["assert.equal(a, b);"](make(m), "none");
@@ -2956,6 +2979,51 @@ assert(m.r === k);`)}`;
               if (changed) assert.deepStrictEqual(found, [], source);
               const strict = Str.includes("trictEqual")(check);
               if ((strict && captured) || !coerces(make))
+                assert.deepStrictEqual(found, [CIRCULAR], source);
+              seen[changed ? "changed" : "kept"] += 1;
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.isAtLeast(Math.min(seen.changed, seen.kept), 40);
+      }),
+    30_000
+  );
+
+  it.effect(
+    "drops an alias claim that a coercion can change however late the captured object is created",
+    () =>
+      Effect.gen(function* () {
+        const seen = { changed: 0, kept: 0 };
+        const verdict = yield* exhaustive({
+          axes: {
+            made: R.keys(COERCIBLES),
+            late: R.keys(LATE),
+            check: R.keys(LOOSE_CHECKS),
+            swap: [false, true],
+          },
+          prop: ({ made, late, check, swap }) =>
+            Effect.sync(() => {
+              const m: Cell = { r: 1 };
+              const make: (cell: Cell) => unknown = COERCIBLES[made];
+              const o = make(m);
+              const holds = LOOSE_CHECKS[check];
+              const right = Arr.findFirst(["1", "none"], (x) =>
+                swap ? holds(x, o) : holds(o, x)
+              );
+              if (Option.isNone(right)) return;
+              const shown = JSON.stringify(right.value);
+              const [a, b] = swap ? [shown, "o"] : ["o", shown];
+              const source = `${IMPORTS}${prop(`${Str.replace("HOOK", made)(LATE[late])}
+const a = ${a}; const b = ${b}; ${check}\nassert(m.r === target);`)}`;
+              const end = Str.split("\n")(source).length - 1;
+              const found = Arr.map(
+                Arr.filter(scan(source), ({ line }) => line === end),
+                ({ code }) => code
+              );
+              const changed = m.r !== 1;
+              if (changed) assert.notInclude(found, CIRCULAR, source);
+              if (changed) assert.notInclude(found, VACUOUS, source);
+              if (!coerces(make))
                 assert.deepStrictEqual(found, [CIRCULAR], source);
               seen[changed ? "changed" : "kept"] += 1;
             }),
