@@ -2,7 +2,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::copies::Copies;
+use super::copies::{Copies, Pair};
 use super::fail::{Code, Fail};
 use super::source::Binding;
 use super::table::{Interner, Memo, hash1, hash2, index, pair, split};
@@ -141,6 +141,7 @@ impl Term {
 pub struct Terms {
     exports: Option<Vec<TermId>>,
     copies: Copies,
+    follow: bool,
     base: Vec<Term>,
     scratch: Vec<Term>,
     known_scratch: Interner,
@@ -210,6 +211,7 @@ impl Terms {
         Self {
             exports: None,
             copies: Copies::default(),
+            follow: false,
             base: Vec::new(),
             scratch: Vec::new(),
             known_scratch: Interner::new(),
@@ -242,6 +244,18 @@ impl Terms {
     #[inline]
     pub(super) fn first_copy(&self, term: TermId) -> TermId {
         self.copies.first(term)
+    }
+
+    pub(super) const fn follows_copies(&self) -> bool {
+        self.follow
+    }
+
+    pub const fn follow_copies(&mut self, follow: bool) {
+        self.follow = follow;
+    }
+
+    pub(super) fn follow_to(&mut self, base: &mut [Term]) -> Option<()> {
+        self.copies.note(base)
     }
 
     pub(super) fn note_copies(&mut self) -> Result<(), Code> {
@@ -579,13 +593,19 @@ impl Terms {
     }
 
     #[inline]
-    pub(super) fn applied(&mut self, base: &mut [Term], f: u32, x: u32) -> Option<Term> {
+    pub(super) fn applied<const FOLLOW: bool>(
+        &mut self,
+        base: &mut [Term],
+        f: u32,
+        x: u32,
+    ) -> Option<Term> {
         let function = base.get_mut(index(f))?;
         function.refer();
-        let (mask, range, shape) = (function.mask, function.range, function.shape);
+        let (own, range, shape) = (function.mask, function.range, function.shape);
         let arg = base.get_mut(index(x))?;
         arg.refer();
-        let (mask, range) = (mask | arg.mask, range.max(arg.range));
+        let other = arg.mask;
+        let (mask, range) = (own | arg.mask, range.max(arg.range));
         let shape = if (shape ^ arg.shape) <= SIZE_MAX || arg.params() == 0 {
             grown(shape, arg.size())
         } else {
@@ -595,17 +615,26 @@ impl Terms {
                 arg.size(),
             )
         };
-        Some(Term {
+        let mut term = Term {
             node: Node::App(TermId(f), TermId(x)),
             mask,
             range,
             shape,
             depth: 0,
-        })
+        };
+        if FOLLOW {
+            self.copies
+                .join(base, &mut term, Pair::app(f, x, own, other))?;
+        }
+        Some(term)
     }
 
     #[inline(never)]
-    pub(super) fn bound_term(&mut self, base: &mut [Term], found: Binding) -> Option<Term> {
+    pub(super) fn bound_term<const FOLLOW: bool>(
+        &mut self,
+        base: &mut [Term],
+        found: Binding,
+    ) -> Option<Term> {
         let domain = base.get_mut(index(found.ty))?;
         domain.refer();
         let domain = *domain;
@@ -615,7 +644,7 @@ impl Terms {
         let range = domain.range.max(inner.range.saturating_sub(1));
         let mask = domain.mask | inner.mask.wrapping_shr(1) | (inner.mask & FAR);
         let (ty, body) = (TermId(found.ty), TermId(found.body));
-        Some(Term {
+        let mut term = Term {
             node: if found.is_forall {
                 Node::Pi(ty, body)
             } else {
@@ -625,7 +654,12 @@ impl Terms {
             range,
             shape: self.joined(&domain, &inner).ok()?,
             depth: 0,
-        })
+        };
+        if FOLLOW {
+            let pair = Pair::binder(&found, domain.mask, inner.mask);
+            self.copies.join(base, &mut term, pair)?;
+        }
+        Some(term)
     }
 
     #[inline]

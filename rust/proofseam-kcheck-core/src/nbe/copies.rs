@@ -1,6 +1,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::source::Binding;
 use super::table::{hash2, index, pair, split};
 use super::term::{Node, Term, TermId};
 
@@ -11,6 +12,34 @@ const LAMBDA: u64 = 1 << 63;
 const PI: u64 = 1 << 31;
 const NONE: u32 = u32::MAX;
 const PROJECTIONS: u32 = 1 << 30;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Pair {
+    left: u32,
+    right: u32,
+    masks: (u32, u32),
+    tag: u64,
+}
+
+impl Pair {
+    pub(super) const fn app(left: u32, right: u32, first: u32, second: u32) -> Self {
+        Self {
+            left,
+            right,
+            masks: (first, second),
+            tag: 0,
+        }
+    }
+
+    pub(super) const fn binder(found: &Binding, first: u32, second: u32) -> Self {
+        Self {
+            left: found.ty,
+            right: found.body,
+            masks: (first, second.wrapping_shr(1)),
+            tag: if found.is_forall { PI } else { LAMBDA },
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(super) struct Copies {
@@ -114,6 +143,33 @@ impl Copies {
         let Some(outline) = self.outline(terms, term) else {
             return Some(id);
         };
+        self.settle(terms, id, outline)
+    }
+
+    #[inline]
+    pub(super) fn join(&mut self, terms: &mut [Term], term: &mut Term, pair: Pair) -> Option<()> {
+        let id = u32::try_from(self.first.len()).ok()?;
+        if term.closed() || term.mask & FAR != 0 {
+            self.first.push(id);
+            return Some(());
+        }
+        if self.first.len() >= self.slots.len() && self.slots.len() < MOST {
+            self.grow();
+        }
+        let first = |at: u32| self.first.get(index(at)).copied();
+        let firsts = super::table::pair(first(pair.left)?, first(pair.right)?);
+        let marks = ranks(term.mask, pair.masks.0, pair.masks.1);
+        let first = self.settle(terms, id, (firsts, marks | pair.tag))?;
+        if first != id {
+            terms.get_mut(index(first))?.share();
+            term.share();
+        }
+        self.first.push(first);
+        Some(())
+    }
+
+    #[inline]
+    fn settle(&mut self, terms: &[Term], id: u32, outline: (u64, u64)) -> Option<u32> {
         let hash = hash2(outline.0, outline.1);
         let slot = index(hash) & self.slots.len().wrapping_sub(1);
         let (tag, known) = split(*self.slots.get(slot)?);

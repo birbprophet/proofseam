@@ -288,6 +288,9 @@ impl StreamState {
                 format_version == "3.2.0",
             )
             .map_err(|err| map_kernel_err(line_no, err))?;
+            if let Store::Shared(terms) = &mut self.exprs {
+                terms.follow_copies(checker.follows_copies() && !self.parse_only);
+            }
             self.checker = Some(checker);
         }
         self.format_version = Some(format_version);

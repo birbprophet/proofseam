@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use super::table::index;
 use super::term::{Node, Term, TermId, Terms};
 use crate::expr::{ConstArgsId, ExportId, ExportNode, ExprId, LitId, Literal};
@@ -85,25 +87,35 @@ impl Terms {
             return self.append_mapped(most, records);
         }
         let mut base = self.lend_base();
-        let mut count = 0_usize;
-        let mut whole = true;
-        while count < most {
-            let term = if let Some((f, x)) = records.application(base.len()) {
-                self.applied(&mut base, f, x)
-            } else if let Some(binding) = records.binding(base.len()) {
-                self.bound_term(&mut base, binding)
-            } else {
-                break;
-            };
-            let Some(term) = term else {
-                whole = false;
-                break;
-            };
-            base.push(term);
-            count = count.wrapping_add(1);
-        }
+        let count = if self.follows_copies() {
+            self.append_base::<true>(&mut base, most, records)
+        } else {
+            self.append_base::<false>(&mut base, most, records)
+        };
         self.return_base(base);
-        whole.then_some(count)
+        count
+    }
+
+    fn append_base<const FOLLOW: bool>(
+        &mut self,
+        base: &mut Vec<Term>,
+        most: usize,
+        records: &mut impl Records,
+    ) -> Option<usize> {
+        if FOLLOW {
+            self.follow_to(base)?;
+        }
+        for count in 0..most {
+            let term = if let Some((f, x)) = records.application(base.len()) {
+                self.applied::<FOLLOW>(base, f, x)
+            } else if let Some(binding) = records.binding(base.len()) {
+                self.bound_term::<FOLLOW>(base, binding)
+            } else {
+                return Some(count);
+            };
+            base.push(term?);
+        }
+        Some(most)
     }
 
     #[inline(never)]

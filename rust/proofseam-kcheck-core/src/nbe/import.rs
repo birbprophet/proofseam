@@ -85,6 +85,11 @@ impl Checker {
     }
 
     #[must_use]
+    pub const fn follows_copies(&self) -> bool {
+        self.core.caches.enabled(10)
+    }
+
+    #[must_use]
     pub const fn counts(&self) -> EnvCounts {
         self.counts
     }

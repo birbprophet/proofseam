@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 
 use super::fail::{Fail, Res};
+use super::source::{Binding, Records};
 use super::term::{Node, TermId, Terms};
 use super::value::{Cell, Heap, Scope, Shape, Val};
 use crate::expr::{ExportId, ExportNode};
@@ -319,5 +320,84 @@ fn handles_without_a_term_are_never_closed() -> Res<()> {
             assert_eq!(heap.close(shape, at, &scope).is_ok(), exists, "{at:?}");
         }
     }
+    Ok(())
+}
+
+struct Planned {
+    steps: Vec<(Option<bool>, u32, u32)>,
+    next: usize,
+}
+
+impl Records for Planned {
+    fn application(&mut self, _: usize) -> Option<(u32, u32)> {
+        let &(None, first, second) = self.steps.get(self.next)? else {
+            return None;
+        };
+        self.next = self.next.saturating_add(1);
+        Some((first, second))
+    }
+
+    fn binding(&mut self, _: usize) -> Option<Binding> {
+        let &(Some(is_forall), ty, body) = self.steps.get(self.next)? else {
+            return None;
+        };
+        self.next = self.next.saturating_add(1);
+        Some(Binding {
+            is_forall,
+            ty,
+            body,
+        })
+    }
+}
+
+fn planned(steps: &[(Option<bool>, u32, u32)], split: usize, follow: bool) -> Option<Terms> {
+    let levels = LevelArena::new();
+    let mut terms = Terms::source(NODES, NODES);
+    terms.follow_copies(follow);
+    for idx in 0..34 {
+        terms.push_export(&levels, ExportNode::BVar(idx))?;
+    }
+    for part in steps.chunks(split) {
+        let mut records = Planned {
+            steps: part.to_vec(),
+            next: 0,
+        };
+        assert_eq!(terms.append_run(usize::MAX, &mut records), Some(part.len()));
+        terms.push_export(&levels, ExportNode::BVar(1))?;
+        if follow {
+            terms.note_copies().ok()?;
+        }
+    }
+    terms.note_copies().ok()?;
+    Some(terms)
+}
+
+#[test]
+fn copies_found_while_reading_are_the_ones_found_afterwards() -> Res<()> {
+    let mut random = Random(0x589f_eb2c_ee7c_ed4f);
+    let mut copied = 0_usize;
+    for _ in 0..300_u32 {
+        let mut steps = Vec::new();
+        for at in 0..400_u32 {
+            let split = u32::from(at >= 200);
+            let known = at.saturating_add(34).saturating_add(split);
+            let near = pick(&mut random, &[6, 34, known])?;
+            let kind = pick(&mut random, &[None, None, None, Some(true), Some(false)])?;
+            steps.push((kind, random.below(near), random.below(near)));
+        }
+        let during = planned(&steps, 200, true).ok_or(Fail::Nodes)?;
+        let after = planned(&steps, 200, false).ok_or(Fail::Nodes)?;
+        assert_eq!(during.base_len(), after.base_len());
+        for at in 0..436_u32 {
+            let at = TermId(at);
+            assert_eq!(during.first_copy(at), after.first_copy(at), "{at:?}");
+            assert_eq!(during.get(at).shared(), after.get(at).shared(), "{at:?}");
+            assert_eq!(during.node(at), after.node(at), "{at:?}");
+            if during.first_copy(at) != at {
+                count(&mut copied);
+            }
+        }
+    }
+    assert!(copied > 10_000, "{copied}");
     Ok(())
 }
