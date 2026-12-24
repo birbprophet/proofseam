@@ -83,6 +83,9 @@ impl Copies {
 
     pub(super) fn note(&mut self, terms: &mut [Term]) -> Option<()> {
         self.first.reserve(terms.len().saturating_sub(self.len()));
+        while self.slots.len() < MOST && terms.len() >= self.slots.len() {
+            self.grow();
+        }
         for at in self.first.len()..terms.len() {
             let id = u32::try_from(at).ok()?;
             let term = terms.get(at)?;
@@ -111,9 +114,6 @@ impl Copies {
         let Some(outline) = self.outline(terms, term) else {
             return Some(id);
         };
-        if self.first.len() >= self.slots.len() && self.slots.len() < MOST {
-            self.grow();
-        }
         let hash = hash2(outline.0, outline.1);
         let slot = index(hash) & self.slots.len().wrapping_sub(1);
         let (tag, known) = split(*self.slots.get(slot)?);
