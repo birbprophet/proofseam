@@ -62,7 +62,7 @@ proofseam verify MODULE --show --json > statements.json
 proofseam verify MODULE --base-receipt receipt.json --base-statements statements.json
 ```
 
-- Without `--base-statements`, any source change is refused. The statements must come from the same module, because they also cover the theorems it imports.
+- Without `--base-statements`, any source change is refused, including one that adds the first theorem to an empty module. `--show` cannot write statements for an empty module, so that change needs an approved new base receipt. The statements must come from the same module, because they also cover the theorems it imports.
 - `budget-raised`, `dependency-altered`, `premise-altered`, and `forbid-dropped` mean the head trusts or assumes more than the base. Report them. Never regenerate the base files to clear them.
 - `--show` accepts `--lean-dep` roots only with a digest.
 - `--forbid-decl NAME` refuses the run if any audited theorem depends on `NAME`. Use it for unproved helpers, axioms, and lowering seams. Naming a structure field also forbids the structure. A name that is not in the closure is refused, so fix the name instead of dropping the flag.

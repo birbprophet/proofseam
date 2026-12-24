@@ -1288,6 +1288,17 @@ export const compareStatementImmutability = (
       );
 
       const specChanged = base.specHash !== head.specHash;
+      const unclaimed = Arr.every(base.claims, (claim) =>
+        isPublicExpectedAxiomClaim(claim)
+      );
+      const reported = baseReport !== undefined && headReport !== undefined;
+      if (specChanged && unclaimed && !reported) {
+        violations.push({
+          code: "statement-altered",
+          moduleName: base.moduleName,
+          message: `specHash changed without statement reports for ${base.moduleName}, whose base receipt claims no theorem`,
+        });
+      }
 
       for (const [name, baseClaim] of baseClaims) {
         const qualName = `${base.moduleName}::${name}`;

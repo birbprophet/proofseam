@@ -158,6 +158,27 @@ const reportOf = (label: string, side: Side): V.StatementInspectReport => {
   };
 };
 
+const blankReport = (label: string): V.StatementInspectReport => {
+  const body = {
+    moduleName: "Main",
+    specHash: C.sha256Digest(label),
+    toolchain: TOOLCHAIN,
+    theorems: [],
+    closure: [],
+  };
+  return {
+    ...body,
+    schemaVersion: V.STATEMENT_INSPECT_SCHEMA_VERSION,
+    backend: "lean4",
+    zeroCache: true,
+    cacheBypassed: true,
+    cacheHits: 0,
+    sandbox: "bwrap",
+    memGuard: "systemd",
+    reportDigest: V.computeStatementReportDigest(body),
+  };
+};
+
 const expectedCodes = (base: Side, head: Side) => {
   const codes: Array<V.StatementImmutabilityViolationCode> = [];
   if (head.budget > base.budget) codes.push("budget-raised");
@@ -310,7 +331,7 @@ it.effect(
 );
 
 it.effect(
-  "lets a base without theorems gain its first theorem, but not reused oleans, budget, or freedom from its forbidden names",
+  "lets a base without theorems gain its first theorem only under the same spec hash or matching statement reports, and never more trust",
   () =>
     Effect.gen(function* () {
       const gift: C.SurfaceClaim = {
@@ -325,8 +346,10 @@ it.effect(
           budget: BUDGETS,
           before: [0, 1, 2, 3] as const,
           after: [0, 1, 2, 3] as const,
+          changed: [false, true] as const,
+          reports: ["none", "matching", "staleBase", "staleHead"] as const,
         },
-        prop: ({ axiom, reuse, budget, before, after }) =>
+        prop: ({ axiom, reuse, budget, before, after, changed, reports }) =>
           Effect.sync(() => {
             const assumed = axiom ? [gift] : [];
             const side = {
@@ -337,7 +360,20 @@ it.effect(
               premises: 2,
               imports: "full",
             } as const;
-            const head = receiptOf("head", side);
+            const headLabel = changed ? "head" : "base";
+            const head = receiptOf(headLabel, side);
+            const statements =
+              reports === "none"
+                ? {}
+                : {
+                    baseStatements: blankReport(
+                      reports === "staleBase" ? "stale" : "base"
+                    ),
+                    headStatements: reportOf(
+                      reports === "staleHead" ? "stale" : headLabel,
+                      side
+                    ),
+                  };
             const result = V.compareStatementImmutability({
               baseReceipt: {
                 ...receiptOf("base", { ...side, budget, forbid: before }),
@@ -345,6 +381,7 @@ it.effect(
                 claims: assumed,
               },
               headReceipt: { ...head, claims: [...assumed, ...head.claims] },
+              ...statements,
             });
             assert.deepStrictEqual(
               codesOf(result),
@@ -356,6 +393,10 @@ it.effect(
                 )
                   ? []
                   : ["forbid-dropped"]),
+                ...(changed && reports === "none" ? ["statement-altered"] : []),
+                ...(reports === "staleBase" || reports === "staleHead"
+                  ? ["unmatched-receipt"]
+                  : []),
               ]),
               JSON.stringify(result)
             );

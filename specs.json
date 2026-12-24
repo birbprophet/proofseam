@@ -5174,6 +5174,26 @@
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (specChanged && unclaimed && !reported) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (specChanged && unclaimed && !reported) {",
+          "replace": "if (unclaimed && !reported) {"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (specChanged && unclaimed && !reported) {",
+          "replace": "if (specChanged && unclaimed) {"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "const unclaimed = Arr.every(base.claims, (claim) =>\n        isPublicExpectedAxiomClaim(claim)\n      );",
+          "replace": "const unclaimed = base.claims.length === 0;"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (!stillForbidden.has(name)) {",
           "replace": "if (false) {"
         },

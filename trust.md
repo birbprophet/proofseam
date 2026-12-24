@@ -99,6 +99,7 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 
 - Updating a pinned dependency, importing another module of it, or raising the budget always needs a new base receipt that a person has approved.
 - Setting `--forbid-decl` or `--max-tcb-loc` changes the spec hash, so comparing with a base that used other settings needs `--base-statements`.
+- A base receipt that claims no theorem has no statement to compare, so a changed spec hash is refused unless statement reports for both sides match their receipts. `--show` refuses a module without theorems, so on the command line adding the first theorem needs a new base receipt that a person has approved.
 - `--show` keeps its limit of 4,096 constants for all listed statements together, so a module with many imports can be refused.
 
 **Not established:**
