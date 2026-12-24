@@ -121,6 +121,9 @@ impl Core {
     }
 
     pub(super) fn as_sort(&mut self, ty: Val) -> Res<Option<LevelId>> {
+        if let Cell::Sort(level) = self.heap.cell(ty) {
+            return Ok(Some(level));
+        }
         let ty = self.whnf(ty, Mode::Full)?;
         Ok(match self.heap.cell(ty) {
             Cell::Sort(level) => Some(level),
