@@ -549,6 +549,13 @@ const normalizeStatements = (
       }
       const seenThms = new Set<string>();
       const theorems = [...report.theorems, ...(report.importedTheorems ?? [])];
+      if (theorems.length === 0) {
+        violations.push({
+          code: "invalid-receipt",
+          moduleName: report.moduleName,
+          message: `${side} StatementInspectReport for ${report.moduleName} states no theorem`,
+        });
+      }
       for (const thm of theorems) {
         if (seenThms.has(thm.name)) {
           violations.push({
@@ -1291,12 +1298,11 @@ export const compareStatementImmutability = (
       const unclaimed = Arr.every(base.claims, (claim) =>
         isPublicExpectedAxiomClaim(claim)
       );
-      const reported = baseReport !== undefined && headReport !== undefined;
-      if (specChanged && unclaimed && !reported) {
+      if (specChanged && unclaimed) {
         violations.push({
           code: "statement-altered",
           moduleName: base.moduleName,
-          message: `specHash changed without statement reports for ${base.moduleName}, whose base receipt claims no theorem`,
+          message: `specHash changed for ${base.moduleName}, whose base receipt claims no theorem to compare; a new base receipt must be approved`,
         });
       }
 

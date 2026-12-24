@@ -5845,18 +5845,23 @@
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "if (specChanged && unclaimed && !reported) {",
+          "find": "if (specChanged && unclaimed) {",
           "replace": "if (false) {"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "if (specChanged && unclaimed && !reported) {",
-          "replace": "if (unclaimed && !reported) {"
+          "find": "if (specChanged && unclaimed) {",
+          "replace": "if (unclaimed) {"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "if (specChanged && unclaimed && !reported) {",
-          "replace": "if (specChanged && unclaimed) {"
+          "find": "if (specChanged && unclaimed) {",
+          "replace": "if (specChanged && unclaimed && (baseReport === undefined || headReport === undefined)) {"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (theorems.length === 0) {",
+          "replace": "if (false) {"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
