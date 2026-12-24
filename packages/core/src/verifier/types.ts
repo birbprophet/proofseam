@@ -47,6 +47,7 @@ export const VerifierDiagnosticCode = Schema.Literals([
   "internal-axiom",
   "budget-exceeded",
   "vacuous-theorem",
+  "forbidden-dependency",
   "timeout",
   "invalid-input",
   "process-failed",
@@ -157,7 +158,11 @@ export interface LeanDependencyConfig {
   readonly maxTcbLoc?: number | undefined;
 }
 
-export interface Lean4VerifierConfig extends LeanDependencyConfig {
+export interface LeanPolicyConfig extends LeanDependencyConfig {
+  readonly forbiddenDecls?: ReadonlyArray<string> | undefined;
+}
+
+export interface Lean4VerifierConfig extends LeanPolicyConfig {
   readonly projectDir: string;
   readonly workspaceDir: string;
   readonly lakeCommand?: string | undefined;
@@ -172,7 +177,7 @@ export interface Lean4VerifierConfig extends LeanDependencyConfig {
   readonly driverCache?: LeanDriverCache | undefined;
 }
 
-export interface StatementInspectConfig {
+export interface StatementInspectConfig extends LeanPolicyConfig {
   readonly projectDir: string;
   readonly workspaceDir: string;
   readonly lakeCommand?: string | undefined;
@@ -182,7 +187,6 @@ export interface StatementInspectConfig {
   readonly timeoutMs?: number | undefined;
   readonly memoryMaxMiB?: number | undefined;
   readonly zeroCache?: boolean | undefined;
-  readonly maxTcbLoc?: number | undefined;
   readonly driverCache?: LeanDriverCache | undefined;
 }
 

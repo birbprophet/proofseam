@@ -34,6 +34,10 @@ export const StatementImmutabilityViolationCode = Lit([
   "axiom-added",
   "forbidden-gap",
   "unverified-digest-pin",
+  "budget-raised",
+  "dependency-altered",
+  "premise-altered",
+  "forbid-dropped",
 ]);
 export type StatementImmutabilityViolationCode =
   typeof StatementImmutabilityViolationCode.Type;
@@ -242,7 +246,11 @@ interface ParsedClaimEvidence {
   readonly statementSignature: string | undefined;
   readonly closureDigest: string | undefined;
   readonly nonVacuity: C.VacuityStatus | undefined;
+  readonly reused: string | undefined;
 }
+
+const REUSED_RE = /^reused-oleans=[1-9]\d*\(sha256:[0-9a-f]{64}\)$/u;
+const REUSED_LOC = "reused-loc=unmeasured";
 
 const KNOWN_KV_PREFIXES = [
   "mem=",
@@ -299,6 +307,7 @@ const parseClaimEvidence = (
       statementSignature: `hash:${parsed.success.theoremDigest}`,
       closureDigest: undefined,
       nonVacuity: undefined,
+      reused: undefined,
     });
   }
   const segments = Arr.map(Str.split(";")(raw), Str.trim);
@@ -324,6 +333,7 @@ const parseClaimEvidence = (
       statementSignature: `expected-axiom:${claim.name}`,
       closureDigest: undefined,
       nonVacuity: undefined,
+      reused: undefined,
     });
   }
   let expectAxioms = false;
@@ -341,6 +351,7 @@ const parseClaimEvidence = (
   let statementSignature: string | undefined;
   let closureDigest: string | undefined;
   let nonVacuity: C.VacuityStatus | undefined;
+  let reused: string | undefined;
 
   for (let i = 1; i < segments.length; i += 1) {
     const seg = segments[i] ?? "";
@@ -426,6 +437,20 @@ const parseClaimEvidence = (
       nonVacuity = val;
       continue;
     }
+    if (REUSED_RE.test(seg)) {
+      i += 1;
+      if (reused !== undefined || segments[i] !== REUSED_LOC)
+        return Result.fail(
+          `Claim ${claim.name} has a malformed reused olean record`
+        );
+      reused = seg;
+      continue;
+    }
+    if (
+      claim.premises !== undefined &&
+      seg === C.premisesEvidence(claim.premises)
+    )
+      continue;
     if (Arr.some(KNOWN_KV_PREFIXES, (p) => Str.startsWith(p)(seg))) continue;
     return Result.fail(
       `Claim ${claim.name} has unrecognized evidence segment: ${seg}`
@@ -444,7 +469,25 @@ const parseClaimEvidence = (
     statementSignature,
     closureDigest,
     nonVacuity,
+    reused,
   });
+};
+
+const NO_REUSE = "no reused oleans";
+
+const reuseRecords = (
+  receipt: C.VerificationReceipt
+): ReadonlyArray<string> => {
+  const parsed = Arr.getSuccesses(
+    Arr.map(
+      Arr.filter(receipt.claims, (claim) => !isPublicExpectedAxiomClaim(claim)),
+      parseClaimEvidence
+    )
+  );
+  const reused = sortUniqueStrings(
+    Arr.map(parsed, (e) => e.reused ?? NO_REUSE)
+  );
+  return reused.length === 0 ? [NO_REUSE] : reused;
 };
 
 type NormalizedStatements =
@@ -494,6 +537,7 @@ const normalizeStatements = (
         specHash: report.specHash,
         toolchain: report.toolchain,
         theorems: report.theorems,
+        importedTheorems: report.importedTheorems,
         closure: report.closure,
       });
       if (report.reportDigest !== expectedReportDigest) {
@@ -504,7 +548,8 @@ const normalizeStatements = (
         });
       }
       const seenThms = new Set<string>();
-      for (const thm of report.theorems) {
+      const theorems = [...report.theorems, ...(report.importedTheorems ?? [])];
+      for (const thm of theorems) {
         if (seenThms.has(thm.name)) {
           violations.push({
             code: "invalid-receipt",
@@ -528,7 +573,7 @@ const normalizeStatements = (
           });
         }
       }
-      byModule.set(report.moduleName, report);
+      byModule.set(report.moduleName, { ...report, theorems });
     }
     return { kind: "reports", byModule, list: items };
   }
@@ -1128,6 +1173,37 @@ export const compareStatementImmutability = (
         }
       }
 
+      if (head.deBruijnBudgetLoc > base.deBruijnBudgetLoc) {
+        violations.push({
+          code: "budget-raised",
+          moduleName: base.moduleName,
+          message: `Closure LOC budget raised from ${String(base.deBruijnBudgetLoc)} to ${String(head.deBruijnBudgetLoc)}`,
+        });
+      }
+
+      const headRecords = reuseRecords(head);
+      const [baseReuse, headReuse] = [
+        Arr.join(reuseRecords(base), " and "),
+        Arr.join(headRecords, " and "),
+      ];
+      if (baseReuse !== headReuse || headRecords.length > 1) {
+        violations.push({
+          code: "dependency-altered",
+          moduleName: base.moduleName,
+          message: `Reused olean set altered or inconsistent: ${baseReuse} -> ${headReuse}`,
+        });
+      }
+      const stillForbidden = new Set(head.forbiddenDecls ?? []);
+      for (const name of base.forbiddenDecls ?? []) {
+        if (!stillForbidden.has(name)) {
+          violations.push({
+            code: "forbid-dropped",
+            moduleName: base.moduleName,
+            message: `Head receipt no longer forbids dependencies on ${name}`,
+          });
+        }
+      }
+
       const baseVacMap = new Map(
         Arr.map(base.vacuity ?? [], (v) => [v.name, v] as const)
       );
@@ -1265,6 +1341,28 @@ export const compareStatementImmutability = (
             theoremName: name,
             message: `Head ${headEv.failure}`,
           });
+        }
+
+        if (baseClaim.premises !== undefined) {
+          const known = new Set(Arr.map(baseClaim.premises, (p) => p.digest));
+          if (headClaim.premises === undefined) {
+            violations.push({
+              code: "premise-altered",
+              moduleName: base.moduleName,
+              theoremName: name,
+              message: `Head claim ${name} dropped its premise enumeration`,
+            });
+          }
+          for (const premise of headClaim.premises ?? []) {
+            if (!known.has(premise.digest)) {
+              violations.push({
+                code: "premise-altered",
+                moduleName: base.moduleName,
+                theoremName: name,
+                message: `Claim ${name} gained premise ${premise.binder} : ${premise.statement}`,
+              });
+            }
+          }
         }
 
         let statementVerified = !specChanged;
@@ -1623,9 +1721,34 @@ export const compareStatementImmutability = (
       }
     }
 
+    const largestBudget = Arr.reduce(baseReceipts, 0, (n, r) =>
+      Math.max(n, r.deBruijnBudgetLoc)
+    );
+    const baseReused = new Set([
+      NO_REUSE,
+      ...Arr.flatMap(baseReceipts, reuseRecords),
+    ]);
     for (const head of headReceipts) {
       if (baseByMod.has(head.moduleName)) continue;
       modulesCompared.push(head.moduleName);
+      if (head.deBruijnBudgetLoc > largestBudget) {
+        violations.push({
+          code: "budget-raised",
+          moduleName: head.moduleName,
+          message: `Additive module closure LOC budget ${String(head.deBruijnBudgetLoc)} exceeds the largest base budget ${String(largestBudget)}`,
+        });
+      }
+      const reused = reuseRecords(head);
+      if (
+        reused.length > 1 ||
+        !Arr.every(reused, (record) => baseReused.has(record))
+      ) {
+        violations.push({
+          code: "dependency-altered",
+          moduleName: head.moduleName,
+          message: `Additive module reuses oleans that no base receipt records: ${Arr.join(reused, " and ")}`,
+        });
+      }
       if (pin?.toolchain !== undefined && head.toolchain !== pin.toolchain) {
         violations.push({
           code: "unmatched-receipt",

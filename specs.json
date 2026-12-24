@@ -2913,7 +2913,8 @@
     "packages/cli/test/verify-deps.mbt.test.ts": {
       "covers": [
         "packages/cli/src/verify-deps.ts",
-        "packages/cli/src/cli-commands.ts"
+        "packages/cli/src/cli-commands.ts",
+        "packages/core/src/verifier/lean-audit.ts"
       ],
       "breaks": [
         {
@@ -2964,6 +2965,26 @@
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "      ...deps.success,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "(dep) => !T.includes(\"=\")(dep)",
+          "replace": "() => true"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "const forbiddenDecls = yield* parseNameList({",
+          "replace": "if (cfg.show && cfg.forbidDecl.length > 0) return yield* cf(\"usage\", \"refused\");\n    const forbiddenDecls = yield* parseNameList({"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "const policy = yield* sync(() => resolveDepPolicy(c));",
+          "replace": "const policy = yield* sync(() => resolveDepPolicy({ ...c, forbiddenDecls: [] }));"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "...(forbiddenDecls.length === 0 ? {} : { forbiddenDecls }),",
           "replace": ""
         }
       ]
@@ -5035,6 +5056,479 @@
           "replace": "before !== C.canonicalJson({ ...entry, description: Arr.findFirst(input.manifest.invariants, (i) => i.id === entry.id).pipe((f) => f._tag === \"Some\" ? f.value.description : entry.description) }) &&"
         }
       ]
+    },
+    "packages/core/test/contract/receipt-premises.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/receipt.ts",
+        "packages/core/test/contract/receipt-reference.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "if (premises === undefined) return tags.length === 0;",
+          "replace": "if (premises === undefined) return true;"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "uniqueBy(premises, (p) => p.digest) &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "tags.length === 1 &&\n    tags[0] === premisesEvidence(premises)",
+          "replace": "tags[0] === premisesEvidence(premises)"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "tags.length === 1 &&\n    tags[0] === premisesEvidence(premises)",
+          "replace": "tags.length === 1"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "if (!Arr.every(r.claims, premisesBound))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "...premisesPart(r.claims),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "[[\"forbiddenDecls\", r.forbiddenDecls]]",
+          "replace": "[]"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "names.length > 0 && strictlySortedStrings(names)",
+          "replace": "names.length > 0"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "names.length > 0 && strictlySortedStrings(names)",
+          "replace": "strictlySortedStrings(names)"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "[p.binder, p.statement, p.digest] as const",
+          "replace": "[p.binder, \"\", p.digest] as const"
+        }
+      ]
+    },
+    "packages/core/test/verifier/immutability-scope.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/contract/receipt.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (head.deBruijnBudgetLoc > base.deBruijnBudgetLoc) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (head.deBruijnBudgetLoc > largestBudget) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "Math.max(n, r.deBruijnBudgetLoc)",
+          "replace": "n + r.deBruijnBudgetLoc"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (baseReuse !== headReuse || headRecords.length > 1) {",
+          "replace": "if (headRecords.length > 1) {"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (baseReuse !== headReuse || headRecords.length > 1) {",
+          "replace": "if (baseReuse !== headReuse) {"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "!Arr.every(reused, (record) => baseReused.has(record))",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "reused.length > 1 ||\n        !Arr.every",
+          "replace": "!Arr.every"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "e.reused ?? NO_REUSE",
+          "replace": "NO_REUSE"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "reused.length === 0 ? [NO_REUSE] : reused",
+          "replace": "reused"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "      def.rawValue,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (!stillForbidden.has(name)) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "for (const name of base.forbiddenDecls ?? []) {",
+          "replace": "for (const name of base.theoremCount === 0 ? [] : (base.forbiddenDecls ?? [])) {"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (headClaim.premises === undefined) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (!known.has(premise.digest)) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (reused !== undefined || segments[i] !== REUSED_LOC)",
+          "replace": "if (reused !== undefined)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (reused !== undefined || segments[i] !== REUSED_LOC)",
+          "replace": "if (segments[i] !== REUSED_LOC)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "(sha256:[0-9a-f]{64}\\)$/u;",
+          "replace": "(sha256:[0-9a-f]{64}\\)/u;"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "reused-oleans=[1-9]\\d*",
+          "replace": "reused-oleans=\\d*"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "...(report.importedTheorems ?? [])",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "importedTheorems: report.importedTheorems,",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "byModule.set(report.moduleName, { ...report, theorems });",
+          "replace": "byModule.set(report.moduleName, report);"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "module: t.module,\n                name: t.name,",
+          "replace": "name: t.name,"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "(t) => t.module !== input.moduleName",
+          "replace": "() => false"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "input.includeImports === true && closureSet.has(thm.module)",
+          "replace": "input.includeImports === true"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "input.includeImports === true && closureSet.has(thm.module)",
+          "replace": "closureSet.has(thm.module)"
+        }
+      ]
+    },
+    "packages/core/test/verifier/audit-rows.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/forbidden-decls.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/verdict-axioms.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "lines[0] !== `${nonce}:${KERNEL_PIN.startMarker}` ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "lines[lines.length - 2] !== `${nonce}:END` ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "m === null || m[1] !== (i < names.length ? \"FORBID\" : \"SEAM\")",
+          "replace": "m === null"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "      Arr.map(asked, (r) => r.name),\n      names\n    ) ||",
+          "replace": "      names,\n      names\n    ) ||"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "      Arr.map(checked, (r) => r.name),\n      theorems\n    ) ||",
+          "replace": "      theorems,\n      theorems\n    ) ||"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "!Arr.every(checked, (r) => Arr.every(r.found, (f) => names.includes(f)))",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "if (missing.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "if (hits.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "if (!CONST_RE.test(name))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "if (badAx(name))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "return Arr.dedupe(sortStr(raw));",
+          "replace": "return Arr.dedupe(raw);"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "return Arr.dedupe(sortStr(raw));",
+          "replace": "return sortStr(raw);"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "...forbiddenDigests(policy?.forbidden ?? []),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "if (pm === null || pm[1] !== name)",
+          "replace": "if (pm === null)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "if (Result.isFailure(rows)) spf(\"Premise provenance spoofing\");",
+          "replace": "if (Result.isFailure(rows)) return [];"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "...(forbidden.length === 0 ? {} : { forbiddenDecls: [...forbidden] }),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "digest: C.sha256Digest(exact),",
+          "replace": "digest: C.sha256Digest(statement),"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "forbidden: resolveForbiddenDecls(c.forbiddenDecls ?? []),",
+          "replace": "forbidden: [],"
+        }
+      ]
+    },
+    "packages/core/test/verifier/forbidden-closure.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/driver-batch.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "for dep in exprs.foldl (fun deps e => e.getUsedConstants.toList ++ deps) peers do",
+          "replace": "for dep in exprs.foldl (fun deps e => e.getUsedConstants.toList ++ deps) [] do"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "for dep in exprs.foldl (fun deps e => e.getUsedConstants.toList ++ deps) peers do",
+          "replace": "for dep in (exprs.take 1).foldl (fun deps e => e.getUsedConstants.toList ++ deps) peers do"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "      todo := dep :: todo\n  return users",
+          "replace": "  return users"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "      reached := reached.insert user\n      todo := user :: todo",
+          "replace": "      reached := reached.insert user"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "exact ++ declared.filter fun c => (privateToUserName c).toString == s",
+          "replace": "exact"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(found ++ found.flatMap (fieldOwner env)).eraseDups",
+          "replace": "found.eraseDups"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let exact := if env.contains s.toName then [s.toName] else []",
+          "replace": "let exact := if env.contains s.toName then [s.toName] else [s.toName]"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if reached.contains c then some s else none",
+          "replace": "if false then some s else none"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/premise-enumeration.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/driver-batch.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if t.isAppOfArity \\`And 2 then\n      return (← conclusionTypes",
+          "replace": "if false then\n      return (← conclusionTypes"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "++ (← conclusionTypes (t.getArg! 1) s!\"{branch}R\" xs places)",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if ← isKnownInhabited env cSet xt then continue\n          let some i",
+          "replace": "let some i"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if ← isKnownInhabited env cSet xt then continue\n          let some i",
+          "replace": "if !(← Meta.isProp xt) then continue\n          let some i"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "Meta.mkForallFVars (all.extract 0 i) xt",
+          "replace": "Meta.mkForallFVars (all.extract 0 i) xt (usedOnly := true)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "s!\"{places.getD i s!\"{branch}{i}\"}:{normExpr .anonymous closed}\"",
+          "replace": "normExpr .anonymous closed"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "s!\"{places.getD i s!\"{branch}{i}\"}:{normExpr .anonymous closed}\"",
+          "replace": "normExpr .anonymous xt"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "      for xs in ← premiseSets all claims do\n        for x in xs do",
+          "replace": "      for xs in [all] do\n        for x in xs do"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "      if seen.contains raw then continue\n",
+          "replace": ""
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/forbidden-seam.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/forbidden-decls.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "if (forbidden.length > 0)\n        yield* sync",
+          "replace": "if (false)\n        yield* sync"
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "              ...forbidden,\n              ...sc.closure,",
+          "replace": "              ...forbidden,\n              ...local.closure,"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/statement-closure.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "      checkRootPins({ roots: policy.roots, oleans });\n      checkSpecPin(sc.specHash);",
+          "replace": "      checkSpecPin(sc.specHash);"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "      checkRootPins({ roots: policy.roots, oleans });\n      checkSpecPin(sc.specHash);",
+          "replace": "      checkRootPins({ roots: policy.roots, oleans });"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "yield* sync(() => recheckStagedOleans({ stageDir: depDir, oleans }));",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "(mods.filter (· != targetStr)).mapM",
+          "replace": "(mods.take 0).mapM"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/test/base-statements.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/index.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-immutability.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "              ? { includeImports: true }\n",
+          "replace": "              ? {}\n"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "              includeImports: true,\n            },",
+          "replace": "            },"
+        }
+      ],
+      "timeoutSeconds": 120
     }
   }
 }

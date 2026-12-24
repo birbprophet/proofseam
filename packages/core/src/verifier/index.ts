@@ -24,6 +24,7 @@ import {
   probeMemGuard,
   spawnOk,
 } from "../mem.ts";
+import { checkForbiddenDecls } from "./forbidden-decls.ts";
 import {
   createIndependentKernelVerifierLayer,
   type IndependentKernelChecker as IndependentKernelCheckerBase,
@@ -39,21 +40,17 @@ import {
 import {
   bindSpecHash,
   checkRootPins,
-  collectOleans,
   type DepPolicy,
-  oleanImportInspector,
-  parseOleanImports,
   recheckStagedOleans,
   resolveDepPolicy,
   resolveSearchDirs,
 } from "./olean-deps.ts";
+import { makeOleanStage, stageExternalOleans } from "./olean-stage.ts";
 import {
   buildSandboxInvocation,
-  compileCachedLeanBin,
   DRIVER_CACHES,
   execP,
   execRaw,
-  getProcessBinCache,
   makeGetDrv,
   mkSbEnv,
   pickEnv,
@@ -235,6 +232,7 @@ export type {
   LeanDependency,
   LeanDependencyConfig,
   LeanDriverCache,
+  LeanPolicyConfig,
   ModuleDeclaration,
   OleanArtifact,
   ProofZoneViolation,
@@ -338,8 +336,8 @@ const makeLeanAudit = (
         sandbox: s0,
       });
       const [rS, rT] = [realpathSync(stg), realpathSync(tmpDir)];
-      const depRaw = yield* fs.makeTempDirectoryScoped({ prefix: "ps-dep-" });
-      const depDir = realpathSync(depRaw);
+      const oleanStage = yield* makeOleanStage({ fs, prefix: "ps-dep-" });
+      const { depDir } = oleanStage;
       const extraLeanPaths = external ? [depDir] : [];
       const sEnv = mkSbEnv({ e: e1, s: rS, t: rT, extraLeanPaths });
       const run = (lbl: string, command: string, args: Args, o?: StepO) => {
@@ -371,46 +369,23 @@ const makeLeanAudit = (
         );
       };
       const rnd = () => randomBytes(8).toString("hex");
-      const collect = Effect.gen(function* () {
-        const [iDir, iBin] = yield* compileCachedLeanBin({
-          cache: getProcessBinCache(),
-          sandboxBin: s0[1] ?? "",
-          s: spawner,
-          fs,
-          lean,
-          env: e1,
-          name: "imports",
-          src: yield* sync(oleanImportInspector),
-          timeoutMs: ms,
-          opts: { guard: mg },
-        });
-        const pre = iBin
-          ? []
-          : [...leanJ, "--run", P.join(iDir, "imports.lean")];
-        return yield* collectOleans({
-          put: (rel, bytes) => {
-            const dest = P.join(depDir, rel);
-            const mk = fs.makeDirectory(P.dirname(dest), { recursive: true });
-            const opts = { flag: "wx", mode: 0o444 } as const;
-            return Effect.andThen(mk, fs.writeFile(dest, bytes, opts));
-          },
-          dirs: searchDirs,
-          projectDir: realpathSync(projDir),
-          roots: policy.roots,
-          seeds: local.externals,
-          inspect: (modules) => {
-            const nonce = rnd();
-            const args = [...pre, nonce, depDir, ...modules];
-            return Effect.flatMap(
-              run("audit", iBin || lean, args, { drv: iDir }),
-              ({ out }) =>
-                sync(() => parseOleanImports({ out, nonce, modules }))
-            );
-          },
-        });
-      });
       const oleans: ReadonlyArray<OleanArtifact> = external
-        ? yield* collect
+        ? yield* stageExternalOleans({
+            spawner,
+            fs,
+            lean,
+            env: e1,
+            sandboxBin: s0[1] ?? "",
+            guard: mg,
+            timeoutMs: ms,
+            nonce: rnd,
+            run,
+            stage: oleanStage,
+            projectDir: realpathSync(projDir),
+            dirs: searchDirs,
+            roots: policy.roots,
+            seeds: local.externals,
+          })
         : [];
       const sc = external
         ? {
@@ -462,6 +437,16 @@ const makeLeanAudit = (
           concurrency: 2,
         }
       );
+      const { forbidden } = policy;
+      const fn = rnd();
+      const fOut =
+        forbidden.length === 0
+          ? ""
+          : yield* runD("forbidden declaration check", "forbid", fn, [
+              String(forbidden.length),
+              ...forbidden,
+              ...sc.closure,
+            ]);
       yield* sync(() => recheckStagedOleans({ stageDir: depDir, oleans }));
       const tag = s0[0] ? SB_TAG[s0[2]] : "none";
       const tags = [rOut, n, tag, mg.kind] as const;
@@ -475,8 +460,18 @@ const makeLeanAudit = (
           tags,
           budgetLoc: policy.budgetLoc,
           oleans,
+          forbidden,
         })
       );
+      if (forbidden.length > 0)
+        yield* sync(() =>
+          checkForbiddenDecls({
+            out: fOut,
+            nonce: fn,
+            names: forbidden,
+            theorems: Arr.map(report.elaboratedTheorems ?? [], (t) => t.name),
+          })
+        );
       if (onStage === undefined) return report;
       return yield* onStage({
         report,
