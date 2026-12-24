@@ -1,5 +1,4 @@
 import { NodeServices } from "@effect/platform-node";
-import { runFormalCli } from "@milkenjoyer/formal/cli";
 import * as W from "@proofseam/core/witness";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
@@ -19,6 +18,7 @@ import * as Ch from "./cli-check.ts";
 import * as Cmd from "./cli-commands.ts";
 import * as Sh from "./cli-shared.ts";
 import * as Env from "./env.ts";
+import { runFormalCommand } from "./formal-runner.ts";
 import * as Kv from "./known-violations.ts";
 import * as M from "./mcp.ts";
 import { runProfile } from "./profile.ts";
@@ -102,6 +102,7 @@ export {
   TIERS,
   VERIFY_USAGE,
   VerifyAssayReport,
+  VerifyRefusal,
   WATCH_USAGE,
 } from "./cli-shared.ts";
 export {
@@ -163,6 +164,7 @@ Commands:
 check reads proofseam.json when present. Without it, formal runs when
 formal/specs.json or specs.json exists and verifier runs when
 lean/lakefile.toml exists; realize and witness run only when declared.
+verifier.leanRoots names Lake projects at other paths, such as formal/lean.
 Exit 0 on success, 1 on usage, IO, or config error, 2 on a failed tier.
 trace-diff and trace-audit exit 1 on a non-equivalent verdict or refused seam.`;
 
@@ -470,7 +472,7 @@ const runFormal = (rest: ReadonlyArray<string>) =>
     }),
     () =>
       E.map(
-        E.promise(() => runFormalCli(rest)),
+        E.promise(() => runFormalCommand(rest)),
         () => Number(process.exitCode)
       ),
     (code) =>

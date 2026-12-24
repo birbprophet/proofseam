@@ -1,7 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { formal } from "@milkenjoyer/formal/cli";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as W from "@proofseam/core/witness";
@@ -15,6 +14,7 @@ import * as S from "effect/Schema";
 import * as T from "effect/String";
 
 import * as Sh from "./cli-shared.ts";
+import { formalWithProver } from "./formal-runner.ts";
 import { outsideVerdict, scanProfile } from "./profile.ts";
 
 const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
@@ -118,7 +118,10 @@ const runFormal = (cwd: string, hasRoot: boolean) => {
   return runTier(
     "formal",
     1,
-    formal(cwd).pipe(E.scoped, E.provideService(Con.Console, capCon(lines))),
+    formalWithProver(cwd).pipe(
+      E.scoped,
+      E.provideService(Con.Console, capCon(lines))
+    ),
     (c) => out("formal", c === 0, c, A.join(lines, "\n"))
   );
 };
@@ -132,27 +135,87 @@ const runWitness = (cwd: string, cfg: C.ProofseamConfig) => {
     out("witness", v.exitCode === 0, v.exitCode, v.output)
   );
 };
-const runRealize = (cwd: string, file: string) =>
+type RealizeConfig = NonNullable<C.ProofseamConfig["realize"]>;
+const repoDir = (p: string) =>
+  T.replace(/(?<=.)\/+$/u, "")(path.posix.normalize(p));
+const requestedCrateRoot = (raw: string): string | undefined => {
+  const request = Sh.decJson(raw);
+  const manifest =
+    R.isSuccess(request) && Sh.isRec(request.success)
+      ? request.success["crateManifest"]
+      : undefined;
+  return Sh.propS({ v: manifest, k: "crateRoot" }) ?? undefined;
+};
+const verifyArgs = E.fnUntraced(function* (
+  cwd: string,
+  crate: RealizeConfig["crates"][number]
+) {
+  const rel = path.normalize(crate.request ?? "");
+  if (!(yield* Sh.regularFile({ cwd, rel })))
+    return yield* cf("config", `Realize request not found: ${rel}`);
+  const workspace = repoDir(crate.workspace ?? ".");
+  const raw = yield* E.try({
+    try: () => fs.readFileSync(path.join(cwd, rel), "utf8"),
+    catch: () => cf("io", `Realize request unreadable: ${rel}`),
+  });
+  const root = requestedCrateRoot(raw);
+  if (
+    root === undefined ||
+    repoDir(path.posix.join(workspace, root)) !== repoDir(crate.path)
+  )
+    return yield* cf(
+      "config",
+      `Realize request ${rel} does not name crate ${crate.path}`
+    );
+  return [
+    "verify",
+    workspace,
+    "--request",
+    rel,
+    ...(crate.trimWorkspace === true ? ["--trim-workspace"] : []),
+    ...(crate.excludeCfgTest === true ? ["--exclude-cfg-test"] : []),
+  ];
+});
+const runRealize = (cwd: string, file: string, cfg: RealizeConfig) =>
   runTier(
     "realize",
     1,
-    E.flatMap(
-      E.promise(() => import("@proofseam/core/realize/cli")),
-      (Rl) => Rl.runCli(["audit", "--cwd", cwd, "--config", file])
-    ),
-    (v) => {
-      const ok = v.audit?.ok === true && v.exitCode === 0;
+    E.gen(function* () {
+      const Rl = yield* E.promise(() => import("@proofseam/core/realize/cli"));
+      const common = ["--cwd", cwd, "--config", file];
+      const audit = yield* Rl.runCli(["audit", ...common]);
+      if (cfg.check !== "verify") return [audit];
+      const verified = yield* E.forEach(
+        cfg.crates,
+        (crate) =>
+          E.flatMap(verifyArgs(cwd, crate), (args) =>
+            Rl.runCli([...args, ...common])
+          ),
+        { concurrency: 1 }
+      );
+      return [audit, ...verified];
+    }),
+    (runs) => {
+      const ok = A.every(
+        runs,
+        (v) => (v.audit ?? v.verify)?.ok === true && v.exitCode === 0
+      );
+      const reports = A.map(runs, (v) => v.audit ?? v.verify);
       return out(
         "realize",
         ok,
-        ok ? 0 : Math.max(v.exitCode, 1),
-        v.output,
-        v.audit
+        ok ? 0 : Math.max(1, ...A.map(runs, (v) => v.exitCode)),
+        A.join(
+          A.map(runs, (v) => v.output),
+          "\n"
+        ),
+        reports.length === 1 ? reports[0] : reports
       );
     }
   );
-const runVerifier = (
+const runLeanRoot = (
   cwd: string,
+  root: string,
   cfg: C.ProofseamConfig | undefined,
   opts: {
     readonly checkEmitters?: boolean | undefined;
@@ -160,7 +223,7 @@ const runVerifier = (
     readonly samples?: number | undefined;
   }
 ) => {
-  const projectDir = path.join(cwd, "lean");
+  const projectDir = path.join(cwd, root);
   const roots = leanLibRoots(
     fs.readFileSync(path.join(projectDir, "lakefile.toml"), "utf8")
   );
@@ -170,13 +233,13 @@ const runVerifier = (
         "verifier",
         false,
         1,
-        "lean/lakefile.toml declares no [[lean_lib]] name"
+        `${lakefileOf(root)} declares no [[lean_lib]] name`
       )
     );
   const requestFor = (m: string) => ({
     moduleName: m,
     specHash: Sh.UNPINNED,
-    sourcePath: path.join("lean", `${T.replaceAll(".", "/")(m)}.lean`),
+    sourcePath: path.join(root, `${T.replaceAll(".", "/")(m)}.lean`),
   });
   const requests = A.map(roots, requestFor);
   const assayTargets = A.dedupe([
@@ -335,6 +398,55 @@ const runVerifier = (
   );
 };
 
+const lakefileOf = (root: string) => path.posix.join(root, "lakefile.toml");
+const runVerifier = (
+  cwd: string,
+  cfg: C.ProofseamConfig | undefined,
+  roots: ReadonlyArray<{ readonly root: string; readonly found: boolean }>,
+  opts: Parameters<typeof runLeanRoot>[3]
+) => {
+  const missing = A.filter(roots, (r) => !r.found);
+  if (missing.length > 0)
+    return E.succeed(
+      out(
+        "verifier",
+        false,
+        1,
+        `Missing Lean project: ${A.join(
+          A.map(missing, (r) => lakefileOf(r.root)),
+          ", "
+        )}`
+      )
+    );
+  const [only, ...more] = roots;
+  if (only !== undefined && more.length === 0)
+    return runLeanRoot(cwd, only.root, cfg, opts);
+  return E.map(
+    E.forEach(
+      roots,
+      ({ root }) =>
+        E.map(runLeanRoot(cwd, root, cfg, opts), (o) => ({ ...o, root })),
+      { concurrency: 1 }
+    ),
+    (results) =>
+      out(
+        "verifier",
+        A.every(results, (r) => r.ok),
+        A.every(results, (r) => r.ok) ? 0 : 2,
+        A.join(
+          A.map(results, (r) => `[${r.root}]\n${r.summary}`),
+          "\n"
+        ),
+        A.map(results, ({ root, ok, exitCode, report }) => ({
+          root,
+          ok,
+          exitCode,
+          report,
+        }))
+      )
+  );
+};
+
 export interface TierProgressEvent {
   readonly tier: Sh.Tier;
   readonly status: "running" | "done";
@@ -376,15 +488,20 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
     cwd,
     rel: path.join("formal", "specs.json"),
   });
-  const lakefile = yield* Sh.regularFile({
-    cwd,
-    rel: path.join("lean", "lakefile.toml"),
-  });
+  const leanRoots = yield* E.forEach(
+    A.dedupe(A.map(cfg?.verifier?.leanRoots ?? ["lean"], repoDir)),
+    (root) =>
+      E.map(
+        Sh.regularFile({ cwd, rel: path.join(root, "lakefile.toml") }),
+        (found) => ({ root, found })
+      ),
+    { concurrency: 1 }
+  );
   const plan: Record<Sh.Tier, boolean> = {
     formal: rootSpecs || formalSpecs,
     witness: cfg?.witness !== undefined,
-    realize: (cfg?.realize?.crates.length ?? 0) > 0,
-    verifier: lakefile,
+    realize: cfg?.realize !== undefined,
+    verifier: A.every(leanRoots, (r) => r.found) || cfg?.verifier !== undefined,
   };
   const assayRequested =
     input.checkEmitters === true ||
@@ -398,7 +515,10 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
       "--assay-samples requires --assay or --check-emitters"
     );
   if (assayRequested && !plan.verifier)
-    return yield* cf("config", "Assay gates require lean/lakefile.toml");
+    return yield* cf(
+      "config",
+      "Assay gates require lean/lakefile.toml or verifier.leanRoots"
+    );
   const tiers: Array<Sh.TierOutcome> = [];
   const verdicts: Array<C.ObligationVerdict> = [];
   const execTier = (
@@ -425,12 +545,15 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
   if (plan.formal) yield* execTier("formal", runFormal(cwd, rootSpecs));
   if (plan.witness && cfg !== undefined)
     yield* execTier("witness", runWitness(cwd, cfg));
-  if (plan.realize && loaded !== undefined)
-    yield* execTier("realize", runRealize(cwd, loaded.file));
+  if (loaded?.config.realize !== undefined)
+    yield* execTier(
+      "realize",
+      runRealize(cwd, loaded.file, loaded.config.realize)
+    );
   if (plan.verifier)
     yield* execTier(
       "verifier",
-      runVerifier(cwd, cfg, {
+      runVerifier(cwd, cfg, leanRoots, {
         checkEmitters: input.checkEmitters,
         assayTargets: input.assayTargets,
         samples: input.samples,
