@@ -515,7 +515,7 @@ fn direct_entries_agree_with_the_json_reader() {
             let mut state = fresh_checker();
             let head = before.join("\n") + "\n";
             assert_eq!(read_stream(&mut head.as_bytes(), &mut state), Ok(()));
-            let rest = after.join("\n") + "\n";
+            let rest = after.join("\n") + "\n        ";
             let read = state
                 .read_entry(rest.as_bytes(), 0)
                 .map(|read| read.map(<[u8]>::len));
