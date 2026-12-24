@@ -1,0 +1,588 @@
+import * as A from "effect/Array";
+import { dual } from "effect/Function";
+import * as Rec from "effect/Record";
+import * as Str from "effect/String";
+
+import {
+  type AstNode,
+  type Binding,
+  isComparison,
+} from "./obligation-values.ts";
+
+interface Site {
+  readonly pos: number;
+  readonly fnNode: AstNode | null;
+  readonly loops: ReadonlyArray<AstNode>;
+}
+interface MemberWrite extends Site {
+  readonly key: string | null;
+}
+interface Source {
+  readonly pos: number;
+  readonly detached: boolean;
+}
+interface MutationIndex {
+  readonly sources: ReadonlyMap<string, ReadonlyArray<Source>>;
+  readonly accessors: ReadonlySet<string | null>;
+  readonly held: ReadonlySet<string | null>;
+  readonly writes: ReadonlyMap<string, ReadonlyArray<Site>>;
+  readonly bare: ReadonlyMap<string, ReadonlyArray<Site>>;
+  readonly members: ReadonlyArray<MemberWrite>;
+  readonly fnLoops: ReadonlyMap<AstNode, ReadonlyArray<AstNode>>;
+  readonly fnParents: ReadonlyMap<AstNode, AstNode | null>;
+}
+
+const TRANSPARENT = new Set([
+  "ParenthesizedExpression",
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "TSNonNullExpression",
+  "TSTypeAssertion",
+  "TSInstantiationExpression",
+  "ChainExpression",
+]);
+const LOOPS = new Set([
+  "ForStatement",
+  "ForInStatement",
+  "ForOfStatement",
+  "WhileStatement",
+  "DoWhileStatement",
+]);
+const FAILURES = new Set([
+  "fail",
+  "die",
+  "failSync",
+  "dieMessage",
+  "failCause",
+]);
+const EQUALITIES = new Set(["eq", "Eq", "equals", "is"]);
+const CONTEXT_CALLS = new Set([
+  "checkTape",
+  "checkTapeProof",
+  "exploreModel",
+  "asyncProperty",
+]);
+const TYPE_KEYS = new Set([
+  "typeAnnotation",
+  "returnType",
+  "typeParameters",
+  "typeArguments",
+  "implements",
+  "loc",
+]);
+
+export const isNode = (v: unknown): v is AstNode =>
+  typeof v === "object" && v !== null && !A.isArray(v);
+export const typeOf = (n: unknown): string =>
+  isNode(n) && typeof n["type"] === "string" ? n["type"] : "";
+export const textOf: {
+  (key: string): (n: unknown) => string;
+  (n: unknown, key: string): string;
+} = dual(2, (n: unknown, key: string): string => {
+  const v = isNode(n) ? n[key] : undefined;
+  return typeof v === "string" ? v : "";
+});
+export const nodesOf: {
+  (key: string): (n: unknown) => ReadonlyArray<unknown>;
+  (n: unknown, key: string): ReadonlyArray<unknown>;
+} = dual(2, (n: unknown, key: string): ReadonlyArray<unknown> => {
+  const v = isNode(n) ? n[key] : undefined;
+  return A.isArray(v) ? v : [];
+});
+export const startOf = (n: unknown): number =>
+  isNode(n) && typeof n["start"] === "number" ? n["start"] : 0;
+const endOf = (n: unknown): number =>
+  isNode(n) && typeof n["end"] === "number"
+    ? n["end"]
+    : Number.POSITIVE_INFINITY;
+export const isFunction = (n: unknown): n is AstNode => {
+  const type = typeOf(n);
+  return (
+    type === "FunctionDeclaration" ||
+    type === "FunctionExpression" ||
+    type === "ArrowFunctionExpression"
+  );
+};
+export const unwrap = (n: unknown): unknown => {
+  let cur = n;
+  while (isNode(cur) && TRANSPARENT.has(typeOf(cur))) cur = cur["expression"];
+  return cur;
+};
+export const childrenOf = (n: AstNode): ReadonlyArray<AstNode> =>
+  A.flatMap(Rec.toEntries(n), ([key, v]) => {
+    if (TYPE_KEYS.has(key)) return [];
+    if (A.isArray(v)) return A.filter(v, isNode);
+    return isNode(v) ? [v] : [];
+  });
+export const propertyName = (name: string): string =>
+  /^[@#\\]/u.test(name) ? `\\${name}` : name;
+export const staticKey = (member: AstNode): string | null => {
+  const key = member["property"] ?? member["key"];
+  if (member["computed"] === true) {
+    const inner = unwrap(key);
+    if (typeOf(inner) !== "Literal" || !isNode(inner)) return null;
+    const v = inner["value"];
+    return typeof v === "string" || typeof v === "number"
+      ? propertyName(String(v))
+      : null;
+  }
+  if (typeOf(key) === "PrivateIdentifier") return `#${textOf(key, "name")}`;
+  if (typeOf(key) === "Identifier") return textOf(key, "name");
+  const v = isNode(key) ? key["value"] : undefined;
+  return typeof v === "string" || typeof v === "number"
+    ? propertyName(String(v))
+    : null;
+};
+const calleeName = (call: AstNode): string => {
+  const callee = unwrap(call["callee"]);
+  if (typeOf(callee) === "Identifier") return textOf(callee, "name");
+  return isNode(callee) && typeOf(callee) === "MemberExpression"
+    ? (staticKey(callee) ?? "")
+    : "";
+};
+const rootName = (n: unknown): string => {
+  let cur = unwrap(n);
+  while (isNode(cur)) {
+    const type = typeOf(cur);
+    if (type === "Identifier") return textOf(cur, "name");
+    if (type === "MemberExpression") cur = unwrap(cur["object"]);
+    else if (type === "CallExpression") cur = unwrap(cur["callee"]);
+    else return "";
+  }
+  return "";
+};
+const isTapeSpec = (spec: AstNode): boolean => {
+  if (typeOf(spec) !== "ObjectExpression") return false;
+  const keys = A.map(nodesOf(spec, "properties"), (p) =>
+    isNode(p) && typeOf(p) === "Property" ? staticKey(p) : null
+  );
+  return keys.includes("gen") && keys.includes("prop");
+};
+const isContextCall = (call: AstNode): boolean => {
+  const name = calleeName(call);
+  if (CONTEXT_CALLS.has(name)) return true;
+  const root = rootName(call["callee"]);
+  return (
+    (root === "Verify" && name === "model") ||
+    ((root === "fc" || root === "FastCheck") && name === "assert")
+  );
+};
+const someNode = (
+  n: AstNode,
+  test: (x: AstNode) => boolean,
+  descend: (x: AstNode) => boolean = () => true
+): boolean =>
+  test(n) ||
+  (descend(n) && A.some(childrenOf(n), (c) => someNode(c, test, descend)));
+export const hasContextCall = (n: AstNode): boolean =>
+  someNode(
+    n,
+    (x) => isTapeSpec(x) || (typeOf(x) === "CallExpression" && isContextCall(x))
+  );
+export const hasObligation = (n: AstNode): boolean =>
+  someNode(n, (x) => {
+    const type = typeOf(x);
+    if (type === "ThrowStatement" || isTapeSpec(x)) return true;
+    if (type === "ReturnStatement") {
+      const arg = unwrap(x["argument"]);
+      return isNode(arg) && arg["value"] === false;
+    }
+    if (type !== "CallExpression") return false;
+    const root = rootName(x["callee"]);
+    return (
+      root === "assert" ||
+      root === "expect" ||
+      FAILURES.has(calleeName(x)) ||
+      isContextCall(x)
+    );
+  });
+export const comparesValues = (n: unknown): boolean => {
+  const root = unwrap(n);
+  return (
+    isNode(root) &&
+    someNode(
+      root,
+      (x) =>
+        (typeOf(x) === "BinaryExpression" && isComparison(x["operator"])) ||
+        (typeOf(x) === "LogicalExpression" && x["operator"] === "||") ||
+        (typeOf(x) === "CallExpression" && EQUALITIES.has(calleeName(x))),
+      (x) => !isFunction(x)
+    )
+  );
+};
+export const breaksOut = (n: AstNode): boolean =>
+  someNode(
+    n,
+    (x) => typeOf(x) === "BreakStatement",
+    (x) => !isFunction(x) && !LOOPS.has(typeOf(x))
+  );
+export const suspends = (n: AstNode): boolean =>
+  someNode(
+    n,
+    (x) =>
+      typeOf(x) === "CallExpression" ||
+      typeOf(x) === "NewExpression" ||
+      typeOf(x) === "TaggedTemplateExpression" ||
+      typeOf(x) === "YieldExpression" ||
+      typeOf(x) === "AwaitExpression"
+  );
+export const leaves = (n: unknown): boolean =>
+  isNode(n) &&
+  someNode(
+    n,
+    (x) =>
+      typeOf(x) === "ReturnStatement" ||
+      typeOf(x) === "ThrowStatement" ||
+      typeOf(x) === "BreakStatement" ||
+      typeOf(x) === "ContinueStatement",
+    (x) => !isFunction(x)
+  );
+export const usesReceiver = (n: AstNode): boolean =>
+  someNode(
+    n,
+    (x) =>
+      typeOf(x) === "ThisExpression" ||
+      (typeOf(x) === "Identifier" && textOf(x, "name") === "arguments"),
+    (x) => x === n || typeOf(x) !== "FunctionExpression"
+  );
+export const isOptional = (n: unknown): boolean => {
+  let cur = n;
+  while (isNode(cur)) {
+    if (cur["optional"] === true) return true;
+    const type = typeOf(cur);
+    if (type === "MemberExpression") cur = cur["object"];
+    else if (type === "CallExpression") cur = cur["callee"];
+    else if (type === "TSNonNullExpression") cur = cur["expression"];
+    else return false;
+  }
+  return false;
+};
+const isDetached = (n: unknown): boolean => {
+  const x = unwrap(n);
+  if (!isNode(x)) return true;
+  switch (typeOf(x)) {
+    case "Literal":
+      return x["regex"] === undefined;
+    case "TemplateLiteral":
+    case "BinaryExpression":
+    case "UpdateExpression":
+    case "UnaryExpression":
+    case "AwaitExpression":
+    case "YieldExpression":
+    case "NewExpression":
+      return true;
+    case "Identifier":
+      return textOf(x, "name") === "undefined";
+    case "ConditionalExpression":
+      return isDetached(x["consequent"]) && isDetached(x["alternate"]);
+    case "LogicalExpression":
+      return isDetached(x["left"]) && isDetached(x["right"]);
+    default:
+      return false;
+  }
+};
+export const IMPURE = new Set([
+  "NewExpression",
+  "TaggedTemplateExpression",
+  "YieldExpression",
+  "AwaitExpression",
+  "ImportExpression",
+  "ForOfStatement",
+  "SpreadElement",
+  "ClassExpression",
+  "ClassDeclaration",
+]);
+export const localNames = (fn: AstNode): ReadonlySet<string> => {
+  const out = new Set<string>();
+  const visit = (n: AstNode): void => {
+    const type = typeOf(n);
+    const declares =
+      type === "VariableDeclarator" || type === "FunctionDeclaration";
+    if (declares) for (const name of patternNames(n["id"])) out.add(name);
+    if (type === "CatchClause")
+      for (const name of patternNames(n["param"])) out.add(name);
+    if (isFunction(n))
+      for (const p of nodesOf(n, "params"))
+        for (const name of patternNames(p)) out.add(name);
+    for (const c of childrenOf(n)) visit(c);
+  };
+  for (const c of childrenOf(fn)) visit(c);
+  for (const p of nodesOf(fn, "params"))
+    for (const name of patternNames(p)) out.add(name);
+  return out;
+};
+export const mentions = (input: {
+  readonly program: AstNode;
+  readonly names: ReadonlySet<string>;
+}): boolean =>
+  someNode(input.program, (x) => {
+    const type = typeOf(x);
+    if (type === "Identifier") return input.names.has(textOf(x, "name"));
+    return type === "Literal" && input.names.has(textOf(x, "value"));
+  });
+
+export const statesTape = (program: AstNode): boolean =>
+  mentions({ program, names: new Set(["gen"]) }) &&
+  mentions({ program, names: new Set(["prop"]) });
+
+export const patternNames = (pattern: unknown): ReadonlyArray<string> => {
+  const p = unwrap(pattern);
+  if (!isNode(p)) return [];
+  switch (typeOf(p)) {
+    case "Identifier":
+      return [textOf(p, "name")];
+    case "ObjectPattern":
+      return A.flatMap(nodesOf(p, "properties"), (x) =>
+        patternNames(typeOf(x) === "Property" && isNode(x) ? x["value"] : x)
+      );
+    case "ArrayPattern":
+      return A.flatMap(nodesOf(p, "elements"), patternNames);
+    case "AssignmentPattern":
+      return patternNames(p["left"]);
+    case "RestElement":
+      return patternNames(p["argument"]);
+    case "TSParameterProperty":
+      return patternNames(p["parameter"]);
+    default:
+      return [];
+  }
+};
+export const patternMembers = (pattern: unknown): ReadonlyArray<AstNode> => {
+  const p = unwrap(pattern);
+  if (!isNode(p)) return [];
+  switch (typeOf(p)) {
+    case "MemberExpression":
+      return [p];
+    case "ObjectPattern":
+      return A.flatMap(nodesOf(p, "properties"), (x) =>
+        patternMembers(typeOf(x) === "Property" && isNode(x) ? x["value"] : x)
+      );
+    case "ArrayPattern":
+      return A.flatMap(nodesOf(p, "elements"), patternMembers);
+    case "AssignmentPattern":
+      return patternMembers(p["left"]);
+    case "RestElement":
+      return patternMembers(p["argument"]);
+    default:
+      return [];
+  }
+};
+const bareNames = (n: unknown): ReadonlyArray<string> => {
+  const x = unwrap(n);
+  if (!isNode(x) || isFunction(x)) return [];
+  const type = typeOf(x);
+  if (type === "Identifier") return [textOf(x, "name")];
+  if (type === "MemberExpression" || type === "CallExpression") return [];
+  return A.flatMap(childrenOf(x), bareNames);
+};
+
+const collectMutations = (program: AstNode): MutationIndex => {
+  const writes = new Map<string, Array<Site>>();
+  const bare = new Map<string, Array<Site>>();
+  const members: Array<MemberWrite> = [];
+  const sources = new Map<string, Array<Source>>();
+  const accessors = new Set<string | null>();
+  const held = new Set<string | null>();
+  const supply = (pattern: unknown, value: unknown, pos: number) => {
+    const detached =
+      typeOf(unwrap(pattern)) === "Identifier" && isDetached(value);
+    for (const name of patternNames(pattern))
+      sources.set(name, [...(sources.get(name) ?? []), { pos, detached }]);
+  };
+  const fnLoops = new Map<AstNode, ReadonlyArray<AstNode>>();
+  const fnParents = new Map<AstNode, AstNode | null>();
+  const put = (
+    into: Map<string, Array<Site>>,
+    names: ReadonlyArray<string>,
+    site: Site
+  ) => {
+    for (const name of names) {
+      const list = into.get(name);
+      if (list === undefined) into.set(name, [site]);
+      else list.push(site);
+    }
+  };
+  const visit = (
+    n: AstNode,
+    fnNode: AstNode | null,
+    loops: ReadonlyArray<AstNode>
+  ): void => {
+    const site: Site = { pos: startOf(n), fnNode, loops };
+    const target = (pattern: unknown) => {
+      put(writes, patternNames(pattern), site);
+      for (const m of patternMembers(pattern))
+        members.push({ ...site, key: staticKey(m) });
+    };
+    const type = typeOf(n);
+    if (isFunction(n))
+      for (const p of nodesOf(n, "params")) supply(p, n, startOf(p));
+    if (type === "ImportDeclaration")
+      for (const x of nodesOf(n, "specifiers"))
+        if (isNode(x)) supply(x["local"], undefined, site.pos);
+    if (type === "VariableDeclarator") supply(n["id"], n["init"], site.pos);
+    if (type === "AssignmentExpression") {
+      const op = textOf(n, "operator");
+      const copies = op === "=" || op === "||=" || op === "&&=" || op === "??=";
+      supply(n["left"], copies ? n["right"] : undefined, site.pos);
+    }
+    if (type === "Property" || type === "PropertyDefinition")
+      held.add(staticKey(n));
+    if (type === "ClassDeclaration") supply(n["id"], undefined, site.pos);
+    if (n["kind"] === "get" || n["kind"] === "set") accessors.add(staticKey(n));
+    if (type === "AssignmentExpression") target(n["left"]);
+    else if (
+      type === "UpdateExpression" ||
+      (type === "UnaryExpression" && n["operator"] === "delete")
+    )
+      target(n["argument"]);
+    else if (type === "ForInStatement" || type === "ForOfStatement") {
+      if (typeOf(n["left"]) !== "VariableDeclaration") target(n["left"]);
+    } else if (type === "VariableDeclaration" && n["kind"] === "var") {
+      for (const d of nodesOf(n, "declarations"))
+        if (isNode(d) && isNode(d["init"]))
+          put(writes, patternNames(d["id"]), site);
+    } else if (type === "CallExpression" || type === "NewExpression") {
+      put(bare, A.flatMap(nodesOf(n, "arguments"), bareNames), site);
+      const callee = unwrap(n["callee"]);
+      if (isNode(callee) && typeOf(callee) === "MemberExpression")
+        put(bare, bareNames(callee["object"]), site);
+    }
+    if (isFunction(n)) {
+      fnLoops.set(n, loops);
+      fnParents.set(n, fnNode);
+    }
+    const nextFn = isFunction(n) ? n : fnNode;
+    const nextLoops = LOOPS.has(type) ? [...loops, n] : loops;
+    for (const c of childrenOf(n)) visit(c, nextFn, nextLoops);
+  };
+  visit(program, null, []);
+  return {
+    writes,
+    bare,
+    members,
+    fnLoops,
+    fnParents,
+    sources,
+    accessors,
+    held,
+  };
+};
+
+const encloses = (
+  index: MutationIndex,
+  outer: AstNode | null,
+  inner: AstNode
+): boolean => {
+  if (outer === null) return true;
+  let cur: AstNode | null | undefined = inner;
+  while (cur !== null && cur !== undefined) {
+    if (cur === outer) return true;
+    cur = index.fnParents.get(cur);
+  }
+  return false;
+};
+const mayRunLater = (
+  index: MutationIndex,
+  site: Site,
+  fnNode: AstNode
+): boolean => {
+  if (site.pos >= startOf(fnNode)) return true;
+  if (!encloses(index, site.fnNode, fnNode)) return true;
+  const loops = index.fnLoops.get(fnNode) ?? [];
+  return A.some(site.loops, (l) => loops.includes(l));
+};
+const inside = (n: AstNode, site: Site): boolean =>
+  site.pos >= startOf(n) && site.pos < endOf(n);
+export const indexMutations = (program: AstNode) => {
+  const index = collectMutations(program);
+  const later = (
+    sites: ReadonlyMap<string, ReadonlyArray<Site>>,
+    b: Binding,
+    fnNode: AstNode
+  ): boolean =>
+    A.some(
+      sites.get(b.name) ?? [],
+      (w) => inside(b.scopeNode, w) && mayRunLater(index, w, fnNode)
+    );
+  const keysOf = (sites: ReadonlyArray<MemberWrite>) =>
+    new Set(A.map(sites, (w) => w.key));
+  const holders = new Set([
+    ...index.held,
+    ...A.map(index.members, (w) => w.key),
+  ]);
+  return {
+    mayHold: (key: string): boolean => holders.has(key) || holders.has(null),
+    hasAccessor: (key: string | null): boolean =>
+      index.accessors.size > 0 &&
+      (key === null || index.accessors.has(null) || index.accessors.has(key)),
+    mayAlias: (b: Binding): boolean => {
+      const known = A.filter(index.sources.get(b.name) ?? [], ({ pos }) =>
+        inside(b.scopeNode, { pos, fnNode: null, loops: [] })
+      );
+      return known.length === 0 || A.some(known, (x) => !x.detached);
+    },
+    isWritten: (b: Binding): boolean =>
+      A.some(index.writes.get(b.name) ?? [], (w) => inside(b.scopeNode, w)),
+    writtenInClosure: (b: Binding): boolean =>
+      A.some(
+        index.writes.get(b.name) ?? [],
+        (w) => inside(b.scopeNode, w) && w.fnNode !== b.fnNode
+      ),
+    writtenLater: (b: Binding, fnNode: AstNode): boolean =>
+      later(index.writes, b, fnNode),
+    sharedLater: (b: Binding, fnNode: AstNode): boolean =>
+      later(index.bare, b, fnNode),
+    membersWrittenLater: (fnNode: AstNode): ReadonlySet<string | null> =>
+      keysOf(A.filter(index.members, (w) => mayRunLater(index, w, fnNode))),
+    mutatedWithin: (n: AstNode) => ({
+      names: new Set(
+        A.flatMap([...index.writes], ([name, sites]) =>
+          A.some(sites, (w) => inside(n, w)) ? [name] : []
+        )
+      ),
+      keys: keysOf(A.filter(index.members, (w) => inside(n, w))),
+    }),
+  };
+};
+
+export const hoistedVars = (body: AstNode): ReadonlyArray<string> => {
+  const out: Array<string> = [];
+  const visit = (n: AstNode): void => {
+    if (typeOf(n) === "VariableDeclaration" && n["kind"] === "var")
+      for (const d of nodesOf(n, "declarations"))
+        if (isNode(d)) out.push(...patternNames(d["id"]));
+    if (!isFunction(n)) for (const c of childrenOf(n)) visit(c);
+  };
+  for (const c of childrenOf(body)) visit(c);
+  return out;
+};
+export const declaredNames = (
+  statements: ReadonlyArray<unknown>
+): ReadonlyArray<string> =>
+  A.flatMap(statements, (raw): ReadonlyArray<string> => {
+    if (!isNode(raw)) return [];
+    const type = typeOf(raw);
+    const n =
+      Str.startsWith("Export")(type) && isNode(raw["declaration"])
+        ? raw["declaration"]
+        : raw;
+    switch (typeOf(n)) {
+      case "VariableDeclaration":
+        return n["kind"] === "var"
+          ? []
+          : A.flatMap(nodesOf(n, "declarations"), (d) =>
+              isNode(d) ? patternNames(d["id"]) : []
+            );
+      case "FunctionDeclaration":
+      case "ClassDeclaration":
+      case "TSEnumDeclaration":
+      case "TSModuleDeclaration":
+        return patternNames(n["id"]);
+      case "ImportDeclaration":
+        return A.flatMap(nodesOf(n, "specifiers"), (s) =>
+          isNode(s) ? patternNames(s["local"]) : []
+        );
+      default:
+        return [];
+    }
+  });
