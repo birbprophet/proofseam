@@ -366,7 +366,7 @@ const makeLeanAudit = (
           g: mg,
         }).pipe(
           Effect.timeout(Duration.millis(ms)),
-          Effect.mapError(wrapErr({ mod, lbl, ms }))
+          Effect.mapError(wrapErr({ mod, lbl, ms, closure: local.closure }))
         );
       };
       const rnd = () => randomBytes(8).toString("hex");
