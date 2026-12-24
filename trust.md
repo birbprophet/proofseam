@@ -63,7 +63,7 @@ A time-of-check to time-of-use (TOCTOU) swap replaces an executable after it is 
 
 ## External Olean Boundary
 
-`proofseam verify` always rebuilds modules that have source in `--project`. Only modules under a root declared with `--lean-dep` may instead load as prebuilt `.olean` files from `--lean-path`, or from `--olean-dir` with `--reuse-oleans`.
+`proofseam verify` always rebuilds modules that have source in `--project`. Only modules under a root declared with `--lean-dep`, or with `--lean-meta-dep` for a [meta-programming library](#meta-programming-library-boundary), may instead load as prebuilt `.olean` files from `--lean-path`, or from `--olean-dir` with `--reuse-oleans`.
 
 **Checked, failing closed:**
 
@@ -71,7 +71,7 @@ A time-of-check to time-of-use (TOCTOU) swap replaces an executable after it is 
 - Project source takes precedence: a root that is also defined in the project is refused, whether the project imports it directly or another `.olean` imports it.
 - Each `.olean` is opened with `O_NOFOLLOW`, copied from one read into a private directory, and hashed from those same bytes. Links below the directory are refused. The sandbox mounts only the private copies, read-only; the supplied directories are never mounted. The copies are hashed again after checking, before a receipt is issued.
 - The extension inspector runs on every copied file before any of them can run code in the build. The import closure is followed from the copied bytes; an import outside the allowed roots and the audited `Init` and `Std` modules is refused. Files that no import reaches are never copied.
-- Every reused module goes through `leanchecker`, the axiom closure audit, the opaque-declaration check, and the vacuity gate, exactly like a rebuilt one.
+- Every reused module goes through a kernel replay, the axiom closure audit, the opaque-declaration check, and the vacuity gate, exactly like a rebuilt one. See [Worker Memory Boundary](#worker-memory-boundary) for the replay.
 - Every loaded root, direct or transitive, needs its own digest pin (`--lean-dep ROOT=sha256:HEX`). No root is admitted by default, `Aeneas` included, and a pinned `--spec-hash` does not replace a root pin. The spec hash covers each reused module name and digest, and claim evidence records `reused-oleans=N(sha256:...)`.
 - The spec hash, which is also the receipt cache key's closure hash, covers the effective closure budget and the declared root pins, so different settings never share one. With the default budget and no declared roots it keeps its earlier value.
 - Reuse requires an active OS sandbox.
@@ -85,14 +85,52 @@ A time-of-check to time-of-use (TOCTOU) swap replaces an executable after it is 
 
 **Admitted from a pinned dependency:** definitions, theorems, `@[simp]` lemmas proved in the same module, `Decidable` instances, and `noncomputable` specifications, under exactly the rules that apply to project modules.
 
-**Refused even when pinned:**
+**Refused under `--lean-dep`, even when pinned:**
 
 - Modules that define tactics, notation, macros, elaborators, simprocs, or initializers. Lean runs their code when it imports them, inside the build driver and inside the audit driver that prints the rows a receipt is built from. That code could forge the audit, and `leanchecker` would not notice, because it re-checks proofs but not axioms, extension entries, or rows.
 - Modules that import `Lean`, directly or transitively. With `Lean.Elab.Term` in the closure, project source could use `by_elab` to run arbitrary elaborator code. Keeping `Lean` out of the closure is part of the source policy.
 - `extern`, `export`, `implemented_by`, `csimp`, `@[simp]` definitions, `sorryAx`, custom axioms that are not expected, and every extension the inspector does not model.
-- `.olean` files built with the Lean module system, because their `.ir` companions are not inspected.
+- `.olean` files built with the Lean module system, because their `.ir` companions are not inspected. A module that has an `.olean.server`, `.olean.private`, `.ir.sig`, or `.ir` file next to it is refused before anything is staged, even if its header does not use the module system.
+- Modules that import a [meta root](#meta-programming-library-boundary), directly or through other plain roots. Otherwise a plain library could reach `Lean` and library code through a root that was opted in separately.
 
-A digest pin fixes which bytes load. It does not make code in those bytes safe to run next to the audit, so no pin or flag relaxes this list. Meta-programming libraries, including the full Aeneas Lean library, therefore cannot be loaded.
+A digest pin fixes which bytes load. It does not make code in those bytes safe to run next to the audit, so a `--lean-dep` pin never relaxes this list. The next section describes the separate opt-in for such libraries.
+
+## Meta-Programming Library Boundary
+
+`--lean-meta-dep ROOT=sha256:HEX` (`leanDeps: [{ root, sha256, meta: true }]`) admits one pinned root that may define tactics, notation, macros, elaborators, or initializers, import `Lean`, or use the Lean module system. It is off by default and applies only to the named root.
+
+**What opting in means:** the library's compiler and elaborator code runs while project modules are elaborated. The kernel still checks every proof term that comes out, and the library's own proofs. You trust the pinned library to turn project source into the statements that the source appears to make.
+
+**Checked, failing closed:**
+
+- Everything in [External Olean Boundary](#external-olean-boundary) about directories, links, staging, pins, hashes, and the sandbox. Without a digest the run is refused, and the digest printed, before any library code runs.
+- For a library that uses the module system, `.olean.server`, `.olean.private`, `.ir.sig`, and `.ir` must all be present for each module. They are copied, hashed into the root digest, and hashed again after checking. A missing, linked, or changed file is refused, and so are companion files next to an `.olean` that does not use the module system.
+- Library code never runs in the process that prints the audit. The audit imports the library without its initializers, parsers, macros, elaborators, or compiled code, whether that code is stored in the `.olean` or in `.ir` files. Only declaration data and instances are kept. The kernel replay, the `--forbid-decl` check, and `--show` load no extensions at all.
+- Each project module is elaborated by a build worker, where library code does run. After each worker exits, and before the next one starts, the build directory must hold exactly the staged sources and the output files recorded so far. A file that was added, removed, or touched since it was recorded, by inode, size, or change time, is refused, even if its contents were put back. That covers a forged toolchain module. The audit then reads the directory read-only.
+- Project modules keep every source, axiom, opaque-declaration, vacuity, and `.olean` extension rule. They still cannot import `Lean`, and `by_elab` is a forbidden token. A root under `--lean-dep` cannot import `Lean` or any module of a meta root, directly or through other roots. A meta root may import a plain root, which keeps every plain rule.
+- Every library module is replayed by the kernel, and the axioms of all its safe declarations are audited. `sorryAx`, compiler axioms, and axioms that are not expected are refused, even if the project does not use them. Unsafe and partial declarations are skipped, because the kernel does not let a safe declaration use them.
+- Each theorem claim records `meta-deps=ROOT(sha256:...)` for every meta root that was loaded. The receipt also records the count and digest of all reused `.olean` files and the digest of each meta root in `reusedOleans`, whether or not it claims a theorem. The receipt digest and its HMAC cover that field. The spec hash covers which roots are meta roots. Adding, changing, or renaming a meta root, or turning a plain root into a meta root with the same bytes, is `dependency-altered` and needs a new base receipt that a person has approved.
+
+**Not established:**
+
+- That a project statement means what its source seems to say. Library notation, macros, and elaborators decide how source is read. Review the elaborated statements from `--show`, not only the source.
+- That the build worker told the truth. Library code shares its process, so hostile code could misreport LOC, declaration kinds, or the source policy result, or write a different `.olean` for a project module. Such a module must still pass the kernel, the axiom audit, the extension check, and the vacuity gate, but it might not match its source.
+- Anything about theorems of the library. They are not claimed, are not listed by `--show`, and do not pass the opaque-declaration check, the vacuity gate, or the extension inspector. The pinned digest stands for them.
+- That the bytes are well-formed. As for any reused `.olean`, a malformed file could corrupt the process that reads it, so pin only bytes you built or trust.
+
+## Worker Memory Boundary
+
+**Checked, failing closed:**
+
+- Each project module is elaborated in its own process, one at a time. Importing modules again in one process copies them to the heap and never frees them, about 400 MiB per module with `Init` alone and 2 GiB with `Lean`, so a shared process would grow with the size of the graph.
+- Each worker resumes from the module list and LOC total that the verifier recorded, not from what an earlier worker reported about later modules. The closure LOC budget applies to the sum.
+- `leanchecker NAME` also replays every submodule of `NAME` in parallel in one process. A module that has submodules in the closure is therefore replayed by the driver instead: alone, in its own process, with the same `Lean.Environment.replay` function. A replay counts only if it ends with a marker that carries a fresh nonce. All other modules use `leanchecker`.
+- At most three workers run at once: two replays, and the audit or statement inspection. Each has its own memory cap (`memoryMaxMiB`, 4,096 MiB by default). A worker that exceeds its cap fails the run with `budget-exceeded`.
+
+**Not established:**
+
+- A bound independent of the largest single import closure. Every worker loads the closure of its module, and the audit loads the closure of the whole run, so the cap must fit that.
+- A bound for the second replay behind anti-theater mints, which still runs `leanchecker` on every module.
 
 ## Rust Crate Policy Boundary
 
@@ -130,9 +168,9 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 - `--show` lists every axiom declared in a project module or reused dependency in `expectedAxioms`, with its elaborated type and all definitions that the type uses, hashed like a theorem statement. This includes axioms that no receipt claims because their names look internal or generated. An axiom that is not expected is refused even if no theorem uses it. With a `--theorem` filter only the axioms that those theorems use are listed and checked.
 - When the spec hash changes, every axiom other than `propext`, `Classical.choice`, and `Quot.sound` that both receipts still claim or depend on must keep its type (`statement-altered`) and every definition behind it (`closure-altered`). Allowlisting an axiom does not lift this. If either side has no recorded type, the change is refused as `statement-altered`. That covers comparisons without `--base-statements`, comparisons by theorem signature, and base reports written before `expectedAxioms` existed, which must be regenerated on the base revision. With an unchanged spec hash, older reports are still accepted.
 - An `expectedAxioms` entry that repeats a name, contradicts its own hashes, or does not match the report digest makes the report invalid.
-- Statement inspection loads external `.olean` files through the same staging, inspection, kernel check, digest pin, and second hash as the audit. `--show` refuses a `--lean-dep` root without a digest.
+- Statement inspection loads external `.olean` files through the same staging, inspection, kernel check, digest pin, and second hash as the audit. `--show` refuses a `--lean-dep` or `--lean-meta-dep` root without a digest.
 - The closure LOC budget may not rise (`budget-raised`). An added module may not exceed the largest budget in the base receipts.
-- The set of reused `.olean` files, recorded by count and digest, may not change (`dependency-altered`). An added module may only reuse a set that some base receipt records.
+- The set of reused `.olean` files, recorded by count and digest together with the meta roots among them, may not change (`dependency-altered`). An added module may only reuse a set that some base receipt records. The set is read from the `reusedOleans` field and from every theorem claim, and all of them must agree, so a module with only definitions or expected axioms is compared too. A receipt written before that field existed is read from its claims alone.
 - A theorem may not gain a premise or lose its premise list (`premise-altered`), and a name forbidden for the base must still be forbidden for the head (`forbid-dropped`).
 
 **Reporting:**
@@ -152,7 +190,7 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 
 - An expected axiom's type is compared, not justified. Nothing shows that the axiom is true, or that it is consistent with the other axioms.
 - Base receipts and base statements are inputs. Their digests show that they are consistent, not who produced them.
-- A base receipt without theorems records no `.olean` set, so a head that reuses any is refused.
+- A base receipt without theorems that was written before the `reusedOleans` field existed records no `.olean` set, so a head that reuses any is refused.
 - A base receipt without premise lists places no limit on head premises, and an added module does not have to repeat the base's forbidden names.
 
 ## Source Scan Boundary
@@ -376,6 +414,8 @@ Total runtime-adjacent source at `cd7c445` is `26,487` lines (`25,700` non-blank
 - **Axiom attribution (`@proofseam/core/verifier`):** the driver computes each declaration's axioms with its own memoized dependency walk, which is part of the TCB. It shares results per inductive block and fails closed on cycles or unknown constants; unsafe and partial constants use `Lean.collectAxioms`. Checked by `axiom-closure-mbt.test.ts`.
 - **Measured budget accounting (`@proofseam/core/verifier`):** independent-kernel receipts report only driver-measured `tcbLoc` against `deBruijnBudgetLoc`, and oversized measured TCB fails closed; caller-declared checker `nominalLoc` cannot relax or inflate the budget.
 - **External olean reuse (`@proofseam/core/verifier`):** prebuilt dependencies load only from declared roots, as private hashed copies that are inspected, kernel-checked, and pinned. See [External Olean Boundary](#external-olean-boundary). Checked by `olean-deps.mbt.test.ts`, `olean-reuse.mbt.test.ts`, `olean-roots.mbt.test.ts`, and `olean-hostile.mbt.test.ts`; the configurable budget is checked by `closure-budget.mbt.test.ts` and `closure-budget-show.mbt.test.ts`.
+- **Meta-programming libraries (`@proofseam/core/verifier`, `@proofseam/cli`):** a library that runs code loads only from a pinned root declared with `--lean-meta-dep`. Its code runs during elaboration but not in the audit, every claim names it, and the kernel checks every proof. See [Meta-Programming Library Boundary](#meta-programming-library-boundary). Checked by `meta-policy.mbt.test.ts`, `meta-inert.mbt.test.ts`, `meta-deps.mbt.test.ts`, `meta-source.mbt.test.ts`, `meta-compare.mbt.test.ts`, `meta-provenance.mbt.test.ts`, and `receipt-reuse.mbt.test.ts`.
+- **Bounded workers (`@proofseam/core/verifier`):** each module is elaborated in its own process, and a module with submodules is replayed alone. See [Worker Memory Boundary](#worker-memory-boundary). Checked by `module-workers.mbt.test.ts` and `module-graph.mbt.test.ts`.
 - **Minted anti-theater receipts (`@proofseam/core/verifier/anti-theater-mint`):** an `AntiTheaterReceipt` counts as minted only when the verifier derived it from its own sandboxed strict audit, hashed `leanchecker` replay, Assay run, and emitter run. See [Anti-Theater Mint Boundary](#anti-theater-mint-boundary). Checked by `anti-theater-evidence-mbt.test.ts`, `anti-theater-mint-mbt.test.ts`, and `dogfood-mint-mbt.test.ts`.
 - **Workflow contract lock (`.github/contract-lock.json`):** `vp exec toolchain guard` and dogfood run `proofseam gate contract-lock` on `.github/workflows/ready.yml`, with the merge-base lock as the base manifest. The lock requires pinned actions, read-only permissions on every job, and the four jobs. It fixes the exact definition of each job, gate step, `lint` and `guard` check, gate script, and gate task. A job's definition includes its exact sequence of steps. The lock also requires that background checks start before they are collected, that no job repeats a step name, that `ready` needs every job and reads its result, that nothing uses `continue-on-error`, and that every checkout uses the head commit. See [Self-Check Boundary](#self-check-boundary). Checked by `contract-lock-self-mbt.test.ts` and `merge-base-mbt.test.ts`.
 - **Lean statement immutability (`lean/statement-baseline.json`):** the baseline records a digest of every theorem in `lean/proofseam` that covers its statement and the definitions it depends on. Dogfood requires it to match the verified receipts, their sources, and the pinned toolchain through `proofseam gate immutability`, and to keep every statement recorded at the merge base. Modules whose entry differs from the merge base are elaborated again, so an edited entry must match what Lean reports. See [Self-Check Boundary](#self-check-boundary). Checked by `dogfood-statements-mbt.test.ts` and `merge-base-mbt.test.ts`.
