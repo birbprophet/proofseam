@@ -5788,6 +5788,21 @@
           "file": "packages/core/src/realize/proc.ts",
           "find": "links: i.links })",
           "replace": "links: [] })"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "    if (info === \"\") return yield* E.fail(LOST_VIEW.unreported);\n",
+          "replace": "    if (info === \"\") return;\n"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "    if (reached !== \"held\") return yield* E.fail(LOST_VIEW.gone);\n",
+          "replace": "    if (reached !== \"held\") return;\n"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "Def.succeed(printed, text)",
+          "replace": "Def.succeed(printed, \"\")"
         }
       ]
     },

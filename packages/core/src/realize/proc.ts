@@ -284,6 +284,7 @@ const EXEC_FD = 3;
 const ARGS_FD = 4;
 const INFO_FD = 5;
 const FILL_POLL_MS = 2;
+const DIAGNOSTIC_LIMIT_MS = 1000;
 const STAGE_LIMIT_MS = 30_000;
 const CROWD_LIMIT = 256;
 const HOST_ALIAS = "/.proofseam-host";
@@ -392,7 +393,11 @@ const fillError = (cmd: string) => (cause: unknown) =>
     message: `Command failed to spawn: ${cmd}: cannot fill its staged view: ${errMsg(cause)}`,
     cause,
   });
-const fillView = (i: {
+const LOST_VIEW = {
+  unreported: "bwrap did not report its process",
+  gone: "bwrap stopped before its view was ready",
+} as const;
+export const fillView = (i: {
   readonly cmd: string;
   readonly h: ChildProcessSpawner.ChildProcessHandle;
   readonly links: StagePlan["links"];
@@ -401,7 +406,7 @@ const fillView = (i: {
     const info = yield* i.h
       .getOutputFd(INFO_FD)
       .pipe(Stream.decodeText(), Stream.mkString);
-    if (info === "") return false;
+    if (info === "") return yield* E.fail(LOST_VIEW.unreported);
     const { "child-pid": pid } = yield* S.decodeEffect(ChildInfo)(info);
     const view = `/proc/${String(pid)}/root/newroot`;
     const state = E.gen(function* () {
@@ -420,7 +425,7 @@ const fillView = (i: {
         schedule: Schedule.spaced(FILL_POLL_MS),
       })
     );
-    if (reached !== "held") return false;
+    if (reached !== "held") return yield* E.fail(LOST_VIEW.gone);
     yield* E.acquireUseRelease(
       E.try(() => fs.openSync(view, OPEN_FLAGS)),
       (fd) =>
@@ -429,7 +434,6 @@ const fillView = (i: {
         ),
       (fd) => E.sync(() => fs.closeSync(fd))
     );
-    return true;
   }).pipe(E.mapError(fillError(i.cmd)));
 
 const fmtStage = (cmd: string, err: PE.PlatformError): string =>
@@ -501,18 +505,32 @@ const spawnProc = (i: ProcInput, staged: Def.Deferred<void>) =>
           }),
     });
     const h = yield* sp.spawn(cmd).pipe(mapErr);
+    const printed = Def.makeUnsafe<string>();
     const fill =
       links.length === 0
         ? E.void
         : fillView({ cmd: i.cmd, h, links }).pipe(
-            E.flatMap((done) =>
-              done ? Def.succeed(filled, undefined) : E.void
+            E.andThen(Def.succeed(filled, undefined)),
+            E.catch((e) =>
+              Def.await(printed).pipe(
+                E.timeoutOption(DIAGNOSTIC_LIMIT_MS),
+                E.flatMap((text) =>
+                  E.fail(
+                    ProcExecError.make({
+                      message: `${e.message}: ${Str.trim(Option.getOrElse(text, () => ""))}`,
+                      cause: e,
+                    })
+                  )
+                )
+              )
             )
           );
     const [stdout, stderr, status] = yield* E.all(
       [
         readStream(h.stdout, "stdout", i.cmd),
-        readStream(h.stderr, "stderr", i.cmd),
+        readStream(h.stderr, "stderr", i.cmd).pipe(
+          E.tap((text) => Def.succeed(printed, text))
+        ),
         h.exitStatus.pipe(mapErr),
         fill,
       ],

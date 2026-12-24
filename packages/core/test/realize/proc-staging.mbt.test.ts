@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
@@ -9,10 +10,13 @@ import * as R from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { ChildProcess } from "effect/process";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import {
+  fillView,
+  ProcExecError,
   type ProcInput,
   runProcAsync,
   runProcSafe,
@@ -675,7 +679,7 @@ it.live(
         axes: { sent: ["nothing", "everything"] as const },
         prop: ({ sent }) =>
           withRoot((root) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               crowd(root, 3500);
               const tool = path.join(root, "bin", "tool");
               const cwd = path.join(root, "work");
@@ -685,30 +689,155 @@ it.live(
                 stageProc({ input: { cmd: tool, args: [], cwd }, env: {} })
               );
               assert.isAbove(stage.links.length, 3000);
-              const [bytes, data, info] = Arr.map(
-                [sent === "nothing" ? "" : stage.bytes, stage.data, ""],
-                (content, n) => {
+              const contents = [
+                sent === "nothing" ? "" : stage.bytes,
+                stage.data,
+                "",
+              ];
+              const fds: Array<number> = [];
+              const out = yield* Effect.sync(() => {
+                for (const [n, content] of contents.entries()) {
                   const file = path.join(root, `fd-${String(n)}`);
                   fs.writeFileSync(file, content);
-                  return fs.openSync(file, n === 2 ? "w" : "r");
+                  fds.push(fs.openSync(file, n === 2 ? "w" : "r"));
                 }
+                return spawnSync("/usr/bin/bwrap", [...stage.args], {
+                  cwd,
+                  encoding: "utf8",
+                  timeout: 20_000,
+                  stdio: ["ignore", "pipe", "pipe", ...fds],
+                });
+              }).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    for (const fd of fds) fs.closeSync(fd);
+                  })
+                )
               );
-              const out = spawnSync("/usr/bin/bwrap", [...stage.args], {
-                cwd,
-                encoding: "utf8",
-                timeout: 20_000,
-                stdio: ["ignore", "pipe", "pipe", bytes, data, info],
-              });
-              for (const fd of [bytes, data, info])
-                if (fd !== undefined) fs.closeSync(fd);
-              assert.notStrictEqual(out.status, 0);
-              if (out.error === undefined)
+              if (process.platform === "linux") {
+                assert.isUndefined(out.error, String(out.error));
+                assert.isNull(out.signal);
+                assert.strictEqual(out.status, 1, out.stderr);
                 assert.match(out.stderr, /\/\.proofseam-fill\/done/u);
+              } else assert.match(String(out.error), /ENOENT/u);
               assert.isFalse(fs.existsSync(path.join(cwd, "ran")));
             })
           ),
       });
       assert.strictEqual(verdict.runs, 2);
+    }),
+  60_000
+);
+
+const BROKEN = {
+  silent: { script: "exec 5>&-; sleep 30", reason: /did not report/u },
+  exited: { script: "exit 0", reason: /did not report/u },
+  garbled: { script: "echo nonsense >&5; exec 5>&-; sleep 30", reason: /./u },
+  vanished: {
+    script: `echo "{\\"child-pid\\": $$}" >&5; exec 5>&-; sleep 0.1; exit 7`,
+    reason: /stopped before its view was ready/u,
+  },
+} as const;
+
+it.live(
+  "reports a setup that ends without a usable view as a staging error",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { broken: ["silent", "exited", "garbled", "vanished"] as const },
+        prop: ({ broken }) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const { script, reason } = BROKEN[broken];
+              const h = yield* ChildProcess.make("/bin/sh", ["-c", script], {
+                stdin: "ignore",
+                forceKillAfter: "150 millis",
+                additionalFds: { fd5: { type: "output" } },
+              });
+              const out = yield* Effect.result(
+                fillView({ cmd: "tool", h, links: [] }).pipe(
+                  Effect.timeout(10_000)
+                )
+              );
+              assert.isTrue(Result.isFailure(out), broken);
+              if (Result.isSuccess(out)) return;
+              assert.instanceOf(out.failure, ProcExecError);
+              assert.match(
+                out.failure.message,
+                /^Command failed to spawn: tool: cannot fill its staged view: /u
+              );
+              assert.match(out.failure.message, reason);
+            })
+          ),
+      });
+      assert.strictEqual(verdict.runs, 4);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000
+);
+
+const PATH_LIMIT = 4095;
+const deepSibling = (root: string) => {
+  let dir = root;
+  while (PATH_LIMIT - dir.length > 280) {
+    dir = path.join(dir, Str.repeat(200)("d"));
+    fs.mkdirSync(dir);
+  }
+  const room = PATH_LIMIT - 1 - dir.length;
+  const pad = path.join(dir, Str.repeat(room - 40)("p"));
+  fs.mkdirSync(pad);
+  fs.writeFileSync(path.join(pad, Str.repeat(36)("s")), "");
+  return path.join(pad, "tool");
+};
+
+it.live(
+  "separates a failed oversized setup from a command that exits with the same code",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          setup: ["complete", "broken"] as const,
+          code: [1, 7] as const,
+          leg: LEGS,
+        },
+        prop: ({ setup, code, leg }) =>
+          withRoot((root) =>
+            withLeg(
+              leg,
+              Effect.gen(function* () {
+                crowd(root, 3500);
+                const broken = setup === "broken" && leg === "staged";
+                const cwd = path.join(root, "work");
+                fs.mkdirSync(cwd);
+                const cmd = broken
+                  ? deepSibling(root)
+                  : path.join(root, "bin", "tool");
+                write(cmd, `#!/bin/sh\n: > ran\nexit ${String(code)}\n`);
+                const out = yield* Effect.result(
+                  runProcAsync({ cmd, args: [], cwd, timeoutMs: 20_000 })
+                );
+                const ran = !broken && leg !== "refused";
+                assert.strictEqual(fs.existsSync(path.join(cwd, "ran")), ran);
+                if (ran) {
+                  assert.deepStrictEqual(
+                    out,
+                    Result.succeed({ code, stdout: "", stderr: "" })
+                  );
+                  return;
+                }
+                assert.isTrue(Result.isFailure(out));
+                if (Result.isSuccess(out)) return;
+                assert.instanceOf(out.failure, ProcExecError);
+                assert.match(
+                  out.failure.message,
+                  broken
+                    ? /cannot fill its staged view: .*stopped before.*: bwrap: /u
+                    : /failed to spawn: .*bwrap/u
+                );
+              })
+            )
+          ),
+      });
+      assert.strictEqual(verdict.runs, 4 * LEGS.length);
     }),
   60_000
 );
