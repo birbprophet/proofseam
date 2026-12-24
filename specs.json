@@ -9982,8 +9982,8 @@
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "if (node[\"importKind\"] === \"type\") return [];",
-          "replace": ""
+          "find": "      if (node[\"importKind\"] === \"type\") return [];\n      return A.flatMap(",
+          "replace": "      return A.flatMap("
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
@@ -10312,8 +10312,13 @@
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "  v[\"declare\"] !== true &&\n",
-          "replace": ""
+          "find": "if (!isNode(v) || v[\"declare\"] === true) return;",
+          "replace": "if (!isNode(v)) return;"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "      if (node[\"importKind\"] === \"type\") return [];\n      return [\n",
+          "replace": "      return [\n"
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",

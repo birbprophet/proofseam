@@ -279,6 +279,53 @@ it.effect(
   TIMEOUT
 );
 
+const ERASABLE: ReadonlyArray<readonly [string, (mark: string) => string]> = [
+  ["type ", (t) => `import ${t}K = require("node:perf_hooks");`],
+  ["type ", (t) => `export import ${t}K = require("node:perf_hooks");`],
+  ["type ", (t) => `import ${t}K = globalThis;`],
+  ["type ", (t) => `import ${t}K from "node:perf_hooks";`],
+  ["type ", (t) => `import ${t}* as K from "node:perf_hooks";`],
+  ["type ", (t) => `import ${t}{ default as K } from "node:perf_hooks";`],
+  ["type ", (t) => `import { ${t}default as K } from "node:perf_hooks";`],
+  ["declare ", (t) => `${t}module N { import K = require("perf_hooks"); }`],
+  ["declare ", (t) => `export ${t}namespace N { import K = globalThis; }`],
+  ["declare ", (t) => `${t}namespace N { const K = globalThis; }`],
+];
+const UNRELATED: ReadonlyArray<string> = [
+  "function read(K: Clock) { return K.performance.now(); }",
+  "const read = ({ K }: Clock) => K.performance.now();",
+  "{ const K = stub; K.performance.now(); }",
+  "for (const K of stubs) K.performance.now();",
+  "class C { read(K = stub) { return K.performance.now(); } }",
+];
+
+it.effect(
+  "ignores a type-only or ambient import and follows the same import at run time",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          form: Arr.range(0, ERASABLE.length - 1),
+          unrelated: Arr.range(0, UNRELATED.length - 1),
+          erased: [false, true] as const,
+          broken: [false, true] as const,
+        },
+        prop: ({ form, unrelated, erased, broken }) =>
+          Effect.sync(() => {
+            const [mark, write] = ERASABLE[form] ?? ["", () => ""];
+            const use = erased
+              ? (UNRELATED[unrelated] ?? "")
+              : "@K.performance.now();";
+            assertMarked(
+              `${write(erased ? mark : "")}\n${breakLines(use, [broken])}`
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
 const LOADERS = [
   ["", "require"],
   ["", "module.require"],

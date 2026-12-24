@@ -110,7 +110,7 @@ const collectNodes = (
       for (const child of v) walk(child);
       return;
     }
-    if (!isNode(v)) return;
+    if (!isNode(v) || v["declare"] === true) return;
     if (typeof v["type"] === "string") out.push(v);
     if (isClosed(v)) return;
     for (const [, child] of Rec.toEntries(v)) walk(child);
@@ -155,7 +155,6 @@ const bindsLoader = (target: unknown): boolean =>
 const variablesBindLoader = (v: unknown, hoisted: boolean): boolean =>
   isNode(v) &&
   v["type"] === "VariableDeclaration" &&
-  v["declare"] !== true &&
   (v["kind"] === "var") === hoisted &&
   A.some(list(v["declarations"]), (d) => isNode(d) && bindsLoader(d["id"]));
 const statementBindsLoader = (v: unknown): boolean => {
@@ -318,6 +317,7 @@ const bindingsOf = (
     case "AssignmentPattern":
       return [{ pattern: node["left"], chains: held(node["right"]) }];
     case "TSImportEqualsDeclaration":
+      if (node["importKind"] === "type") return [];
       return [
         { pattern: node["id"], chains: resolve(node["moduleReference"]) },
       ];
