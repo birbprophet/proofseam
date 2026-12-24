@@ -49,6 +49,29 @@ const analyze = (cwd: string, args: ReadonlyArray<string>) =>
   Effect.result(runCli(["analyze", "--cwd", cwd, "--json", ...args]));
 const reportOf = (ran: Effect.Success<ReturnType<typeof analyze>>) =>
   Effect.fromResult(ran).pipe(Effect.flatMap((r) => decodeReport(r.output)));
+const decodeAnalysis = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(W.AnalysisReport)
+);
+const disclosure = (
+  scope: {
+    readonly include?: ReadonlyArray<string>;
+    readonly exclude?: ReadonlyArray<string>;
+  },
+  count: number
+) => {
+  const parts = Arr.flatMap(["include", "exclude"] as const, (key) => {
+    const globs = scope[key];
+    return globs === undefined ? [] : [`${key} ${Arr.join(globs, ", ")}`];
+  });
+  return parts.length === 0
+    ? []
+    : [`Scanned ${count} file(s) in scope: ${Arr.join(parts, "; ")}`];
+};
+const disclosed = (output: string) =>
+  Arr.filter(
+    Arr.map(Str.split("\n")(output), Str.trim),
+    Str.startsWith("Scanned ")
+  );
 const sealedFiles = (cwd: string) =>
   Arr.map(
     Schema.decodeSync(
@@ -139,12 +162,37 @@ it.live(
                     ran.success.exitCode,
                     loud.length === 0 ? 0 : 2
                   );
+                  const shown = disclosure(scope, files.length);
+                  assert.deepStrictEqual(disclosed(ran.success.output), shown);
                   for (const file of SOURCES)
                     assert.strictEqual(
-                      Str.includes(file)(ran.success.output),
+                      Str.includes(` ${file}:`)(ran.success.output),
                       loud.includes(file),
                       ran.success.output
                     );
+                  const json = yield* W.runCli([
+                    "analyze",
+                    "--json",
+                    "--cwd",
+                    cwd,
+                    ...args,
+                  ]);
+                  assert.strictEqual(json.exitCode, ran.success.exitCode);
+                  const analysis = yield* decodeAnalysis(json.output);
+                  assert.strictEqual(analysis.ok, loud.length === 0);
+                  assert.strictEqual(analysis.scannedFiles, files.length);
+                  assert.deepStrictEqual(
+                    analysis.scope,
+                    scoped ? scope : undefined
+                  );
+                  assert.deepStrictEqual(
+                    Arr.map(analysis.findings, (f) => f.file),
+                    loud
+                  );
+                  assert.strictEqual(
+                    Arr.join([analysis.message, ...shown], "\n"),
+                    ran.success.output
+                  );
                 }
                 return;
               }
@@ -166,6 +214,18 @@ it.live(
                   refused ? 1 : Math.min(loud.length, 1) * 2,
                   check.output
                 );
+                if (!refused && tier._tag === "Some") {
+                  const shown = disclosure(scope, files.length);
+                  assert.deepStrictEqual(disclosed(check.output), shown);
+                  assert.strictEqual(tier.value.note, shown[0]);
+                  const analysis = yield* Schema.decodeUnknownEffect(
+                    W.AnalysisReport
+                  )(tier.value.report);
+                  assert.strictEqual(analysis.scannedFiles, files.length);
+                  assert.strictEqual(analysis.scope === undefined, !scoped);
+                  const json = yield* runCli(["check", "--json", "--cwd", cwd]);
+                  for (const line of shown) assert.include(json.output, line);
+                }
               }
               if (refused) {
                 assert.isTrue(Result.isFailure(ran));
@@ -242,8 +302,14 @@ it.live(
               ]);
               const refused = scope === "typo";
               assert.strictEqual(Option.isNone(ran), refused);
-              if (Option.isSome(ran))
+              if (Option.isSome(ran)) {
                 assert.strictEqual(ran.value.exitCode, 0, ran.value.output);
+                assert.strictEqual(
+                  disclosed(ran.value.output).length,
+                  scope === "none" ? 0 : 1,
+                  ran.value.output
+                );
+              }
               for (const file of ["app/two.ts", "lib/two.ts"])
                 assert.strictEqual(
                   fs.readFileSync(path.join(cwd, file), "utf8") === FIXABLE,

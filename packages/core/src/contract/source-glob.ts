@@ -96,6 +96,16 @@ export const isInSourceScope = (input: {
   );
 };
 
+export const describeSourceScan = (input: {
+  readonly scope?: SourceScope | undefined;
+  readonly scannedFiles: number;
+}): ReadonlyArray<string> => {
+  const shown = formatSourceScope(input.scope ?? {});
+  return shown === ""
+    ? []
+    : [`Scanned ${String(input.scannedFiles)} file(s) in scope: ${shown}`];
+};
+
 export const sourceScopeRefusal = (input: {
   readonly scope: SourceScope;
   readonly files: ReadonlyArray<string>;

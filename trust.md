@@ -207,7 +207,7 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 
 These are recognized through `globalThis`, `window`, `self`, and `global`; optional chaining, parentheses, type assertions, and constant string keys such as `Math["random"]`; assignments (either side of `??=`, `||=`, and `&&=`), aliases, nested or rest destructuring, and parameter defaults within one file; and imports, `require`, or `import()` of `crypto`, `perf_hooks`, and `process`, with or without `node:`. Type-only imports, including `import type K = require(...)`, and anything inside a `declare` declaration are ignored. A loader is followed through the same aliases as a source, so `const load = require` counts, and so do `module.require`, `createRequire(...)` from `node:module`, and `process.getBuiltinModule`.
 
-Names are matched without scope analysis, so a local variable named `Date`, `Math`, `performance`, `process`, `crypto`, or `module` is treated as the global. This can report too much, never too little. The exception is `require`: inside a scope that declares its own `require`, such as a parameter or `const require = stub`, that name is not the loader unless the file also assigns a loader to it. A bundler or AMD wrapper that passes the real loader in as a parameter named `require` is therefore missed.
+Names are matched without scope analysis, so a local variable named `Date`, `Math`, `performance`, `process`, `crypto`, or `module` is treated as the global. This can report too much, never too little. The exception is `require`: inside a scope that declares its own `require`, such as a parameter or `const require = stub`, that name is not the loader unless the file also assigns a loader to it. A top-level `var require` shares its name with the parameter Node passes in, so it replaces the loader only below an unconditional declaration whose initializer does not mention `require`. A function declared below that line but called above it is missed. A bundler or AMD wrapper that passes the real loader in as a parameter named `require` is therefore missed.
 
 **Not reported:**
 
@@ -222,7 +222,7 @@ Names are matched without scope analysis, so a local variable named `Date`, `Mat
 - Globs are relative to `--cwd` and match the whole path, including dotfiles. `*` and `?` stay within a path segment and `**` spans any number of segments. Absolute paths, `..`, backslashes, empty or `.` segments, brackets, braces, negation, and `**` inside a segment are refused.
 - An include glob that matches no source file is refused, and so is a combination that leaves no file to scan. Both exit `1` before any fix or baseline is written, and there is no option to allow them.
 - Findings, globs, and baseline entries all use `/`, on Windows too. On Windows, a stored baseline entry with backslashes counts as the same file, and the next update rewrites it with `/`. Elsewhere a backslash is part of the file name and stays as it is.
-- A scoped run neither resolves nor removes baseline entries outside its scope. JSON and text output both state the scope.
+- A scoped run neither resolves nor removes baseline entries outside its scope. JSON and text output both state the scope and how many files it covered, with or without findings, in `analyze`, `witness analyze`, and the witness tier of `check`.
 - A `proofseam.json` that does not decode fails `analyze` with exit `1`.
 - Narrowing the scope hides findings, so review a change to these lists like a change to the baseline. This repository's own seam scan ignores them.
 

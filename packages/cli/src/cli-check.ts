@@ -154,7 +154,14 @@ const runWitness = (cwd: string, cfg: C.ProofseamConfig) => {
     "witness",
     1,
     W.runCli(["analyze", "--cwd", cwd, ...scope]),
-    (v) => out("witness", v.exitCode === 0, v.exitCode, v.output)
+    (v) => {
+      const [note] =
+        v.analysis === undefined ? [] : C.describeSourceScan(v.analysis);
+      return {
+        ...out("witness", v.exitCode === 0, v.exitCode, v.output, v.analysis),
+        ...(note === undefined ? {} : { note }),
+      };
+    }
   );
 };
 type RealizeConfig = NonNullable<C.ProofseamConfig["realize"]>;
@@ -617,7 +624,7 @@ export const renderCheck = (r: CheckReport) =>
       ...A.map(r.verdicts ?? [], C.renderVerdict),
       ...A.map(r.tiers, (t) =>
         t.ok
-          ? `  ${t.tier}: PASS`
+          ? `  ${t.tier}: PASS${t.note === undefined ? "" : `\n    ${t.note}`}`
           : `  ${t.tier}: FAIL (exit ${t.exitCode})\n${A.join(
               A.map(
                 A.filter(T.split("\n")(t.summary), (l) => l !== ""),

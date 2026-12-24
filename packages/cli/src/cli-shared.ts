@@ -142,6 +142,7 @@ export const TierOutcome = S.Struct({
   ok: S.Boolean,
   exitCode: S.Number,
   summary: S.String,
+  note: S.optionalKey(S.String),
   report: S.optionalKey(S.Unknown),
 });
 export type TierOutcome = typeof TierOutcome.Type;

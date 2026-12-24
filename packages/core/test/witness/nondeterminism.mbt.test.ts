@@ -460,27 +460,50 @@ const OPEN: ReadonlyArray<(use: string) => string> = [
   (u) => `namespace N {\ndeclare var require: any;\n${u}\n}`,
   (u) => `switch ((() => {\n${u}\n})()) { case 1: let require = 1; default: }`,
 ];
-const HEADS_HIDING = [
-  'import require from "./x.ts";',
-  'import { load as require } from "./x.ts";',
-  "import require = stub.load;",
-  "export const require = stub;",
-  "export default function require() {}",
-  "class require {}",
-] as const;
-const HEADS_OPEN = [
-  "",
-  "var require;",
-  "for (var require = 0; flag; ) use();",
-  "for (var require of stubs) use();",
-  "declare const require: any;",
-  "declare class require {}",
-  "declare function require(id: string): any;",
-  'import type require from "./x.ts";',
-  'import { type require } from "./x.ts";',
-  "import type require = stub.load;",
-] as const;
-const USE = 'require("node:crypto").randomUUID();';
+const HEADS = {
+  open: [
+    "",
+    "var require;",
+    "var other = stub, require;",
+    "if (flag) { var require = stub; }",
+    "var require = patch(require);",
+    "for (var require = 0; flag; ) use();",
+    "for (var require of stubs) use();",
+    "declare const require: any;",
+    "declare class require {}",
+    "declare function require(id: string): any;",
+    'import type require from "./x.ts";',
+    'import { type require } from "./x.ts";',
+    "import type require = stub.load;",
+  ],
+  replaced: [
+    "var require = stub;",
+    "var require = (id) => stub(id);",
+    "var { require } = stub;",
+    "var [require] = [stub], last = 1;",
+    "var other = @LOAD, require = stub;",
+    "var require = stub, other = LOAD;",
+    "export var require = stub;",
+  ],
+  hidden: [
+    'import require from "./x.ts";',
+    'import { load as require } from "./x.ts";',
+    "import require = stub.load;",
+    "export const require = stub;",
+    "export default function require() {}",
+    "class require {}",
+  ],
+  loader: [
+    "var require = globalThis.require;",
+    "var require = module.createRequire(url);",
+    "var require = require || stub;",
+    "var require = flag ? stub : module.require;",
+    "var { require } = module;",
+  ],
+} as const;
+const HEAD_KINDS = ["open", "open", "replaced", "hidden", "loader"] as const;
+const LOAD = 'require("node:crypto").randomUUID()';
+const USE = `${LOAD};`;
 
 it.effect(
   "ignores a local function that only shares the loader's name",
@@ -488,37 +511,46 @@ it.effect(
     Effect.gen(function* () {
       const verdict = yield* checkTape({
         seed: 0x259_0009,
-        runs: 4_000,
-        gen: (t) => ({
-          headHides: t.int(0, 4) === 0,
-          head: t.int(0, HEADS_HIDING.length * HEADS_OPEN.length - 1),
-          layers: Arr.makeBy(t.int(0, 3), () => {
-            const hides = t.int(0, 3) === 0;
-            return {
-              hides,
-              form: t.int(0, (hides ? HIDING : OPEN).length - 1),
-            };
-          }),
-          rebound: t.int(0, 4) === 0,
-        }),
-        prop: ({ headHides, head, layers, rebound }) =>
+        runs: 6_000,
+        gen: (t) => {
+          const kind = t.pick(HEAD_KINDS) ?? "open";
+          return {
+            kind,
+            head: t.pick(Arr.fromIterable<string>(HEADS[kind])) ?? "",
+            layers: Arr.makeBy(t.int(0, 3), () => {
+              const hides = t.int(0, 3) === 0;
+              return {
+                hides,
+                form: t.int(0, (hides ? HIDING : OPEN).length - 1),
+              };
+            }),
+            rebound: t.int(0, 4) === 0,
+          };
+        },
+        prop: ({ kind, head, layers, rebound }) =>
           Effect.sync(() => {
-            const heads = headHides ? HEADS_HIDING : HEADS_OPEN;
+            const tracked = rebound || kind === "loader";
             const uses = (visible: boolean) =>
-              visible || rebound ? `@${USE}` : USE;
+              visible || tracked ? `@${USE}` : USE;
+            const after = kind === "open" || kind === "loader";
             const layered = Arr.reduce(
               layers,
-              uses(!headHides && !Arr.some(layers, (layer) => layer.hides)),
+              uses(after && !Arr.some(layers, (layer) => layer.hides)),
               (inner, { hides, form }) =>
                 (hides ? HIDING : OPEN)[form]?.(inner) ?? inner
             );
+            const declared = Str.replace(
+              / LOAD/u,
+              tracked ? ` @${LOAD}` : ` ${LOAD}`
+            )(Str.replace("@LOAD", `@${LOAD}`)(head));
             assertMarked(
               Arr.join(
                 [
-                  heads[head % heads.length] ?? "",
-                  uses(!headHides),
+                  uses(kind !== "hidden"),
+                  declared,
+                  uses(after),
                   layered,
-                  uses(!headHides),
+                  uses(after),
                   rebound
                     ? "{ const require = module.createRequire(url); }"
                     : "",

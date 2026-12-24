@@ -275,10 +275,7 @@ const saveBase = (file: string, m: C.BaselineManifest) =>
 
 export const renderAnalyzeReport = (r: AnalyzeReport) => {
   const lines = [r.message];
-  if (r.scope !== undefined)
-    lines.push(
-      `Scanned ${r.scannedFiles} file(s) in scope: ${C.formatSourceScope(r.scope)}`
-    );
+  lines.push(...C.describeSourceScan(r));
   if (r.fixes.length > 0) {
     lines.push(
       `${r.fix && !r.dryRun ? "Applied" : "Planned"} ${r.fixes.length} mechanical fix(es):`

@@ -150,6 +150,8 @@ const ownsVars = (node: Node): boolean => {
     FUNCTIONS.has(type) || type === "StaticBlock" || type === "TSModuleBlock"
   );
 };
+const isLoaderName = (node: Node): boolean =>
+  node["type"] === "Identifier" && node["name"] === LOADER;
 const bindsLoader = (target: unknown): boolean =>
   A.some(targetsOf(target), (leaf) => text(leaf, "name") === LOADER);
 const variablesBindLoader = (v: unknown, hoisted: boolean): boolean =>
@@ -217,6 +219,23 @@ const bindsLoaderInScope = (node: Node): boolean => {
       return false;
   }
 };
+const replacedLoaderRegions = (program: Node): ReadonlyArray<unknown> => {
+  const body = list(program["body"]);
+  return A.flatMap(body, (statement, i) => {
+    const exported = isNode(statement) ? statement["declaration"] : undefined;
+    const declaration = isNode(exported) ? exported : statement;
+    if (!isNode(declaration)) return [];
+    const declared = list(declaration["declarations"]);
+    return A.flatMap(declared, (d, j) =>
+      isNode(d) &&
+      isNode(d["init"]) &&
+      bindsLoader(d["id"]) &&
+      !A.some(collectNodes(d["init"]), isLoaderName)
+        ? [[...declared.slice(j + 1), ...body.slice(i + 1)]]
+        : []
+    );
+  });
+};
 const shadowedRegions = (node: Node): ReadonlyArray<unknown> => {
   const hoists =
     ownsVars(node) &&
@@ -224,6 +243,7 @@ const shadowedRegions = (node: Node): ReadonlyArray<unknown> => {
       variablesBindLoader(v, true)
     );
   return [
+    ...(node["type"] === "Program" ? replacedLoaderRegions(node) : []),
     ...(hoists ? [node["body"]] : []),
     ...(bindsLoaderInScope(node) ? [node["cases"] ?? node] : []),
   ];
@@ -234,7 +254,7 @@ const shadowedLoaders = (nodes: ReadonlyArray<Node>): ReadonlySet<Node> =>
       A.flatMap(A.flatMap(nodes, shadowedRegions), (region) =>
         collectNodes(region)
       ),
-      (node) => node["type"] === "Identifier" && node["name"] === LOADER
+      isLoaderName
     )
   );
 

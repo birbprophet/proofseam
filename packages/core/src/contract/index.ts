@@ -1,4 +1,5 @@
 export {
+  describeSourceScan,
   formatSourceScope,
   isInSourceScope,
   matchesSourceGlob,

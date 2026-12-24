@@ -45,7 +45,12 @@ import {
   WitnessError,
   WitnessReport,
 } from "./core.ts";
-import { invalidSpecRoot, resolveAnalyzeOperation, runAnalyze } from "./dx.ts";
+import {
+  AnalysisReport,
+  invalidSpecRoot,
+  resolveAnalyzeOperation,
+  runAnalyze,
+} from "./dx.ts";
 import {
   type AmbPlan,
   buildPlan,
@@ -314,6 +319,7 @@ export type {
   SurfaceBVacuityReproInput,
 } from "./repro.ts";
 export {
+  AnalysisReport,
   AnalyzeError,
   collectDiagnostics,
   computeDagWaves,
@@ -428,7 +434,7 @@ export const evaluateSeamDependencies = (input: SeamDepsInput) => {
 
 const HELP = `proofseam-witness BASE HEAD [--project DIR] [--lean-path PATH] [--spec-root PREFIX] [--timeout MS] [--json] [--gate]
   [--pr-title TEXT] [--pr-body TEXT] or --immutability [--theorem NAME]
-proofseam-witness analyze [--cwd DIR] [--preview | --baseline init|update] [--include GLOB]... [--exclude GLOB]...
+proofseam-witness analyze [--cwd DIR] [--preview | --baseline init|update] [--include GLOB]... [--exclude GLOB]... [--json]
 proofseam-witness explain CODE
 
 Use --base PATH and --head PATH in place of positional paths.
@@ -449,6 +455,7 @@ const FREE_FLAGS = new Set(["--pr-title", "--pr-body"]);
 const fail = (message: string) => WitnessError.make({ message });
 const encW = S.encodeEffect(S.fromJsonString(WitnessReport));
 const encI = S.encodeEffect(S.fromJsonString(StatementImmutabilityReport));
+const encA = S.encodeEffect(S.fromJsonString(AnalysisReport));
 const toJ = <X>(f: (x: X) => E.Effect<string, S.SchemaError>, r: X) =>
   f(r).pipe(E.mapError((e) => fail(String(e))));
 const fmtI = (r: StatementImmutabilityReport) => {
@@ -465,6 +472,7 @@ export interface CliResult {
   readonly exitCode: number;
   readonly report?: WitnessReport | undefined;
   readonly immutReport?: StatementImmutabilityReport | undefined;
+  readonly analysis?: AnalysisReport | undefined;
 }
 
 const parseTimeout = (raw?: string): number | string | undefined => {
@@ -608,12 +616,15 @@ export const runCli = E.fn("Witness.runCli")(function* (
         preview: f.preview,
         baselineMode: bm,
       }).pipe(E.mapError((e) => fail(e.message)));
-      state.result = yield* runAnalyze({
+      const ran = yield* runAnalyze({
         cwd: Option.getOrUndefined(f.cwd) ?? ".",
         operation,
         ...(f.include.length > 0 ? { include: f.include } : {}),
         ...(f.exclude.length > 0 ? { exclude: f.exclude } : {}),
       }).pipe(E.mapError((e) => fail(String(e))));
+      state.result = f.json
+        ? { ...ran, output: yield* toJ(encA, ran.analysis) }
+        : ran;
     })
   );
 

@@ -10157,6 +10157,51 @@
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "node[\"type\"] === \"Program\" ? replacedLoaderRegions(node) : []",
+          "replace": "[]"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "isNode(exported) ? exported : statement",
+          "replace": "statement"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "      isNode(d[\"init\"]) &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "      bindsLoader(d[\"id\"]) &&\n      !A.some(",
+          "replace": "      !A.some("
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": " &&\n      !A.some(collectNodes(d[\"init\"]), isLoaderName)",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "...declared.slice(j + 1), ...body.slice(i + 1)",
+          "replace": "...body.slice(i + 1)"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "...declared.slice(j + 1), ...body.slice(i + 1)",
+          "replace": "...declared.slice(j + 1)"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "...declared.slice(j + 1), ...body.slice(i + 1)",
+          "replace": "...declared, ...body.slice(i + 1)"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "...declared.slice(j + 1), ...body.slice(i + 1)",
+          "replace": "...declared.slice(j + 1), ...body"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
           "find": "  [\"module\", \"createRequire\"],\n",
           "replace": ""
         },
@@ -10402,8 +10447,8 @@
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "node[\"type\"] === \"Identifier\" && node[\"name\"] === LOADER",
-          "replace": "false"
+          "find": "      isLoaderName\n    )\n  );\n\nconst makeResolver",
+          "replace": "      () => false\n    )\n  );\n\nconst makeResolver"
         },
         {
           "file": "packages/core/src/witness/dx.ts",
@@ -10718,8 +10763,63 @@
         },
         {
           "file": "packages/cli/src/analyze.ts",
-          "find": "  if (r.scope !== undefined)\n",
-          "replace": "  if (false)\n"
+          "find": "  lines.push(...C.describeSourceScan(r));\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "A.join([message, ...C.describeSourceScan(analysis)], \"\\n\")",
+          "replace": "message"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "      ...(C.formatSourceScope(scope) === \"\" ? {} : { scope }),\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "C.formatSourceScope(scope) === \"\" ? {} : { scope }",
+          "replace": "{ scope }"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "scannedFiles: scanned.length",
+          "replace": "scannedFiles: files.length"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "      findings: fs0,\n    };",
+          "replace": "      findings: [],\n    };"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "return done(`Wrote ${bf} (${String(m.entries.length)}).`, 0);",
+          "replace": "return { ...done(\"\", 0), output: `Wrote ${bf} (${String(m.entries.length)}).` };"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "state.result = f.json\n        ?",
+          "replace": "state.result = false\n        ?"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "...out(\"witness\", v.exitCode === 0, v.exitCode, v.output, v.analysis)",
+          "replace": "...out(\"witness\", v.exitCode === 0, v.exitCode, v.output)"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "        ...(note === undefined ? {} : { note }),\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "t.note === undefined ? \"\" : `\\n    ${t.note}`",
+          "replace": "\"\""
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "shown === \"\"\n    ? []",
+          "replace": "false\n    ? []"
         },
         {
           "file": "packages/core/src/contract/source-glob.ts",
