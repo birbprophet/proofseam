@@ -2239,6 +2239,21 @@
         }
       ]
     },
+    "packages/core/test/verifier/vacuity-abort-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if strict then m else try m",
+          "replace": "if false then m else try m"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "  if strict then check else",
+          "replace": "  if false then check else"
+        }
+      ]
+    },
     "packages/core/test/verifier/vacuity-premise-mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
@@ -2246,6 +2261,56 @@
         "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if needed.any (·.containsFVar x.fvarId!) then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "#[conclusion, fields]",
+          "replace": "#[fields]"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let scope := if strict then lctx else",
+          "replace": "let scope := if false then lctx else"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "  if isOpen then\n    if let",
+          "replace": "  if isClaim then\n    if let"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "isKnownInhabited env cSet q (strict := true)",
+          "replace": "isKnownInhabited env cSet q"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(← premiseSets all claims) ++ fieldSets do",
+          "replace": "(← premiseSets all claims) do"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "  if n == \\`Iff then return none\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if !(← Meta.isProp xt) || needed.any (·.containsFVar x.fvarId!) then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if isIdle then (! ·) <$> isKnownInhabited env cSet q (strict := true) else",
+          "replace": "if isIdle then pure false else"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(! ·) <$> isKnownInhabited env cSet q (strict := true) else",
+          "replace": "pure true else"
+        },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "return !(e.isAppOfArity \\`Not 1 || e.isAppOfArity \\`Ne 3)",
@@ -2270,6 +2335,31 @@
         "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if i ≥ ambientCount then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "ctor.numFields == 0 || args.size",
+          "replace": "args.size"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": " || args.size != ind.numParams then",
+          "replace": " then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(if absurd then mkConst \\`False else q)",
+          "replace": "q"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(← premiseSets all claims) ++ fieldSets do",
+          "replace": "(← premiseSets all claims).take (if fieldSets.isEmpty then all.size + 1 else 0) ++ fieldSets do"
+        },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "while let some next ← Meta.delta? cur do",
