@@ -96,6 +96,24 @@ const linkDep = (
     });
   });
 
+const ACTION_FILE = ".github/actions/setup/action.yml";
+const LOCKED_REPO = {
+  ".github/workflows/ci.yml":
+    "on: pull_request\npermissions: { contents: read }\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/setup\n      - run: npm test\n",
+  [ACTION_FILE]:
+    "name: setup\nruns:\n  using: composite\n  steps:\n    - run: npm ci\n      shell: bash\n",
+};
+const LOCK_CONSUMER = `import { lockWorkflow, makeContractLockManifest } from "@proofseam/cli";
+import * as Result from "effect/Result";
+const yaml = "on: push\\npermissions: {}\\njobs: { a: { runs-on: x, steps: [{ run: npm test }] } }\\n";
+const rule = lockWorkflow({ id: "ci", path: "ci.yml", yaml });
+if (Result.isFailure(rule)) throw new Error(rule.failure);
+const manifest = makeContractLockManifest({ workflows: [rule.success] });
+if (Result.isFailure(manifest)) throw manifest.failure;
+const ids: ReadonlyArray<string> = manifest.success.workflows.map((w) => w.id);
+console.log(ids.join());
+`;
+
 const CONSUMER_FILES = {
   ".gitignore": "node_modules\nlean\n.lake\nxdg\n",
   "proofseam.json": JSON.stringify({
@@ -277,9 +295,61 @@ const program = Effect.gen(function* () {
     !parsed.ok && parsed.verdict.verdict === "IMPL_VIOLATION",
     `Unexpected drift output: ${driftBad.stdout}`
   );
+  const repo = join(work, "repo");
+  for (const [file, text] of Record.toEntries(LOCKED_REPO)) {
+    mkdirSync(dirname(join(repo, file)), { recursive: true });
+    yield* fs.writeFileString(join(repo, file), text);
+  }
+  const lockFile = join(repo, ".github/contract-lock.json");
+  const lockRuns: ReadonlyArray<readonly [ReadonlyArray<string>, number]> = [
+    [["lock", "--cwd", repo], 0],
+    [["lock", "--check", "--cwd", repo], 0],
+    [["gate", "contract-lock", "--manifest", lockFile, "--cwd", repo], 0],
+  ];
+  const expectExit = (args: ReadonlyArray<string>, status: number) => {
+    const ran = spawnSync("node", [cliBin, ...args], {
+      cwd: consumerDir,
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    return ensure(
+      ran.status === status,
+      `Expected exit ${String(status)} from ${Arr.join(args, " ")}, got ${String(ran.status)}: ${ran.stdout}${ran.stderr}`
+    );
+  };
+  for (const [args, status] of lockRuns) yield* expectExit(args, status);
+  yield* fs.writeFileString(join(repo, ACTION_FILE), "name: setup\nruns: {}\n");
+  for (const [args] of Arr.drop(lockRuns, 1)) yield* expectExit(args, 2);
+  yield* fs.writeFileString(join(consumerDir, "consumer.mts"), LOCK_CONSUMER);
+  const typed = spawnSync(
+    join(ROOT, "node_modules/.bin/tsc"),
+    [
+      "--noEmit",
+      "--strict",
+      "--skipLibCheck",
+      "--target",
+      "esnext",
+      "--module",
+      "nodenext",
+      "--types",
+      "",
+      "consumer.mts",
+    ],
+    { cwd: consumerDir, encoding: "utf8", timeout: 60_000 }
+  );
+  yield* ensure(typed.status === 0, `Consumer types failed: ${typed.stdout}`);
+  const imported = spawnSync("node", ["consumer.mts"], {
+    cwd: consumerDir,
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  yield* ensure(
+    imported.status === 0 && Str.trim(imported.stdout) === "ci",
+    `Consumer import failed: ${imported.stdout}${imported.stderr}`
+  );
   yield* smokeConsumer(consumerDir, cliBin);
   process.stdout.write(
-    "smoke-pack-cli: ok (fail-closed exit 2, Node formal, Lean roots, JSON refusal, Assay)\n"
+    "smoke-pack-cli: ok (fail-closed exit 2, Node formal, Lean roots, JSON refusal, Assay, contract lock)\n"
   );
 }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 

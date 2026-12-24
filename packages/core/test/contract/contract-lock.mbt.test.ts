@@ -1189,9 +1189,13 @@ it.effect(
         path.join(repoRoot, stitchPath),
         "utf8"
       );
+      const pinned = (yaml: string, rule: C.WorkflowContractRule) =>
+        Effect.fromResult(
+          C.pinWorkflow({ source: { path: rule.path, yaml }, rule })
+        );
       const manifestRes = C.makeContractLockManifest({
         workflows: [
-          {
+          yield* pinned(readyYaml, {
             id: "repo-ready",
             path: readyPath,
             maxPermissions: { contents: "read" },
@@ -1203,8 +1207,8 @@ it.effect(
             ],
             requirePinnedActionShas: true,
             requiredJobs: ["select", "static", "shards", "ready"],
-          },
-          {
+          }),
+          yield* pinned(stitchYaml, {
             id: "repo-stitch-guard",
             path: stitchPath,
             maxPermissions: { contents: "read" },
@@ -1214,7 +1218,7 @@ it.effect(
             requireCancelInProgress: true,
             requirePinnedActionShas: true,
             requiredJobs: ["stitch-guard"],
-          },
+          }),
         ],
         invariants: [],
       });

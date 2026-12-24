@@ -8159,6 +8159,985 @@
         }
       ],
       "timeoutSeconds": 120
+    },
+    "packages/core/test/contract/shell-scan.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/shell-scan.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (operator === \"||\") return !FAILS.test(input.texts[at + 1] ?? \"\");",
+          "replace": "if (operator === \"||\") return false;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (operator === \"&&\") return !input.last;",
+          "replace": "if (operator === \"&&\") return false;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "return operator === \"&\" || !input.pipefail;",
+          "replace": "return operator === \"&\";"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "return operator === \"&\" || !input.pipefail;",
+          "replace": "return !input.pipefail && operator !== \"&\";"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "swallows(flow) || !(errexit || last)",
+          "replace": "swallows(flow)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!INERT.has(nameOf(name))",
+          "replace": "!INERT.has(name)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!INERT.has(nameOf(name))",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!(at === 0 && negated) &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "COLLECTS.test(after)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (lost || top().condition) member.enforced = false;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "top().condition = true;",
+          "replace": "top().condition = false;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "frame.dead = frame.settled;",
+          "replace": "frame.dead = false;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "outcome === enters || outcome === \"fixed\"",
+          "replace": "outcome === \"fixed\""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "outcome === enters || outcome === \"fixed\"",
+          "replace": "outcome === enters"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (outcome !== enters) frame.dead = true;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "const outcome = frame.tested ? \"fixed\" : given;",
+          "replace": "const outcome = given;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "const enters = frame.kind === \"until\" ? \"never\" : \"always\";",
+          "replace": "const enters = \"always\";"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (top().condition) settle(top(), \"fixed\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "(only === \"always\") === negated",
+          "replace": "only !== \"always\""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (SUCCEEDS.has(name)) return \"always\";",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "TESTS.has(name) && !RUNTIME_TEST.test(command)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (word === \"case\" && fixed) settle(top(), \"fixed\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (list === \"\") top().dead = true;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "settled: kind === \"{\",",
+          "replace": "settled: false,"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (builtin === \"break\" || builtin === \"continue\")",
+          "replace": "if (builtin === \"break\")"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (builtin === \"break\" || builtin === \"continue\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (builtin === \"break\" || builtin === \"continue\")",
+          "replace": "if (name === \"break\" || name === \"continue\")"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "const builtin = unquoted(name);",
+          "replace": "const builtin = name;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (WRAPPERS.has(unquoted(word))) wrapped = true;",
+          "replace": "if (WRAPPERS.has(word)) wrapped = true;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!(wrapped && Str.startsWith(\"-\")(word))",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "unquoted(word) === \"exec\"",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "(builtin === \"eval\" && CONTROL.test(unquoted(inner)))",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "CONTROL.test(unquoted(inner))",
+          "replace": "CONTROL.test(inner)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (builtin === \"set\")",
+          "replace": "if (name === \"set\")"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (builtin === \"trap\" &&",
+          "replace": "if (name === \"trap\" &&"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "leave(\"loop\", 0, loopLevels(args[0]));",
+          "replace": "leave(\"loop\");"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "Number.POSITIVE_INFINITY;",
+          "replace": "1;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (how === \"loop\" && loops === levels) return;",
+          "replace": "if (how === \"loop\") return;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (how === \"loop\" && loops === levels) return;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "reachable() && !skipped && !lost && !succeeds",
+          "replace": "reachable() && !lost && !succeeds"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "(leaves || outcome === \"never\" || outcome === \"fixed\")",
+          "replace": "leaves"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "(leaves || outcome === \"never\" || outcome === \"fixed\")",
+          "replace": "(outcome === \"never\" || outcome === \"fixed\")"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "negated: at === 0 && negated,",
+          "replace": "negated: false,"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "at > 0 ? insideCompound(command) : command",
+          "replace": "command"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (frame.total && !frame.falls) leave(\"succeed\", 1);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "leave(succeeds ? \"succeed\" : \"fail\");",
+          "replace": "top().dead = true;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (frame.kind === \"(\" || frame.defines) return;",
+          "replace": "if (frame.kind === \"(\" || frame.lost) return;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (!balanced || frames.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "open(\"(\", negated || operators.length > 0)",
+          "replace": "open(\"(\", negated)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "open(\"(\", negated || operators.length > 0)",
+          "replace": "open(\"(\", operators.length > 0)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "frameOf(kind, lost || inFunction, inFunction)",
+          "replace": "frameOf(kind, lost)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (on && (ended || frames.length > 0 || operators.length > 0))",
+          "replace": "if (on && ended)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "root.dead ||= /exit(?:_|$)/u.test(command);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "startsCommand({ run, required, from, element }) &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "while (COMPOUND.test(rest) || /^!(?:\\s|$)/u.test(rest)) {",
+          "replace": "while (COMPOUND.test(rest)) {"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "endsWord({ run, required, from, data }) &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "return data[end] !== true && ",
+          "replace": "return "
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "while (run[end] === \"\\\\\" && run[end + 1] === \"\\n\") end += 2;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (/\\\\\\s?$/u.test(required)) return false;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "return data[end - 1] === false;",
+          "replace": "return false;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "element.external &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "/(?:^|[^\\\\])\\s$/u.test(words) &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "/(?:^|[^\\\\])\\s$/u.test(words) &&",
+          "replace": "/\\s$/u.test(words) &&"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!/(?:[<>][|&]?|<<-)$/u.test(Str.trimEnd(words))",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!/(?:[<>][|&]?|<<-)$/u.test(Str.trimEnd(words))",
+          "replace": "!/[<>]$/u.test(Str.trimEnd(words))"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (redirect === undefined) {",
+          "replace": "if (true) {"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (kept !== \"\" && !operand) words.push(kept);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "operand = /[<>][|&]?$/u.test(redirect);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!SETUP.has(nameOf(name)) &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!TESTS.has(nameOf(name)) &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!BUILTINS.has(nameOf(name)),",
+          "replace": "true,"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "(e.enforced && !e.setup)",
+          "replace": "e.enforced"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "for (const element of previous) element.enforced = false;",
+          "replace": "for (const element of previous) void element;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (ch === \"(\" && (!starts || next === \"(\")) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "ansi = ch === \"'\" && Str.endsWith(\"$\")(source);",
+          "replace": "ansi = false;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (quote !== \"'\" && ch === \"{\" && before === \"$\") {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "hide(backtickEnd(text, at));",
+          "replace": "hide(Math.max(at + 1, indexFrom(text, \"`\", at + 1) + 1));"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "tabs: heredoc[1] === \"-\",",
+          "replace": "tabs: true,"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (arg === \"--\" || arg === \"-\") ended = true;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (on && (ended || frames.length > 0 || operators.length > 0))",
+          "replace": "if (on && (frames.length > 0 || operators.length > 0))"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!LOOKUP.test(command) &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!VARIABLE.test(name) &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "else source += /[A-Za-z0-9]/u.test(next) ? next : \"_\";",
+          "replace": "else source += \"_\";"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "hide(afterHeredoc(text, at, delimiter));",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "Arr.some(elements, (e) => (e.enforced && !e.setup) || e.writes)",
+          "replace": "true"
+        }
+      ]
+    },
+    "packages/core/test/contract/condition-expression.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/condition-expression.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (nestsTooDeeply(inner)) return true;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "endNegations();\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "(ch === \"!\" && text[at + 1] !== \"=\")",
+          "replace": "ch === \"!\""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "(ch === \"!\" && text[at + 1] !== \"=\")",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (open.length > MAX_DEPTH) return true;",
+          "replace": "if (open.length >= MAX_DEPTH) return true;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (Str.trim(inner) === \"\") return true;",
+          "replace": "if (Str.trim(inner) === \"\") return false;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (at < tokens.length) fail();",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "return state.valid ? value : undefined;",
+          "replace": "return value;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "return truth === undefined ? BOOLEAN : literal(!truth);",
+          "replace": "return literal(truth === false);"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "return truth === undefined ? BOOLEAN : literal(!truth);",
+          "replace": "return truth === undefined ? UNKNOWN : literal(!truth);"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (left.kind !== \"one-of\" || right.kind !== \"one-of\") return BOOLEAN;",
+          "replace": "if (left.kind !== \"one-of\" || right.kind !== \"one-of\") return literal(false);"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (left.kind !== \"one-of\" || right.kind !== \"one-of\") return BOOLEAN;",
+          "replace": "if (left.kind !== \"one-of\" || right.kind !== \"one-of\") return UNKNOWN;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (empty && STATUS.has(called)) value = BOOLEAN;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (kept.length <= MAX_VALUES)",
+          "replace": "if (true)"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "return Arr.every(kept, holds) ? { kind: \"truthy\" } : UNKNOWN;",
+          "replace": "return UNKNOWN;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (empty && STATUS.has(called)) value = BOOLEAN;",
+          "replace": "if (STATUS.has(called)) value = BOOLEAN;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "const FALSY: ReadonlyArray<Literal> = [false, 0, \"\", null, Number.NaN];",
+          "replace": "const FALSY: ReadonlyArray<Literal> = [false, 0, \"\", null];"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (right.kind === \"one-of\") return oneOf([...stopped, ...right.values]);",
+          "replace": "if (right.kind === \"one-of\") return right;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (right.kind === \"one-of\") return oneOf([...stopped, ...right.values]);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "Str.toUpperCase(String(value))",
+          "replace": "String(value)"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (operator === \"!=\") return [a !== b];",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (!isPortable(left) || !isPortable(right)) return [true, false];",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (!isPortable(left) || !isPortable(right)) return [true, false];",
+          "replace": "if (!isPortable(left)) return [true, false];"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "/^[\\0-\\x7f]*$/u.test(value)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "Str.toUpperCase(String(value))",
+          "replace": "Str.toLowerCase(String(value))"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "0x[0-9a-fA-F]{1,7}",
+          "replace": "0x[0-9a-fA-F]+"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "0o[0-7]{1,10}",
+          "replace": "0o[0-7]+"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (operator === \"<\") return [a < b];",
+          "replace": "if (operator === \"<\") return [a <= b];"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "operator === \">\" ? a > b : a >= b",
+          "replace": "a > b"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (first !== undefined) return first === stops ? left : right;",
+          "replace": "if (first !== undefined) return left;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "return truthOf(right) === true ? { kind: \"truthy\" } : UNKNOWN;",
+          "replace": "return UNKNOWN;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (empty && called === \"always\") value = literal(true);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (empty && called === \"always\") value = literal(true);",
+          "replace": "if (called === \"always\") value = literal(true);"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (empty && called === \"never\") value = literal(false);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "  [\"==\", \"!=\"],\n  [\"<\", \"<=\", \">\", \">=\"],\n",
+          "replace": "  [\"==\", \"!=\", \"<\", \"<=\", \">\", \">=\"],\n"
+        }
+      ]
+    },
+    "packages/core/test/contract/workflow-pins.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/workflow-pins.ts",
+        "packages/core/src/contract/lock-author.ts",
+        "packages/core/src/contract/contract-lock.ts",
+        "packages/core/src/contract/condition-expression.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "actual.continueOnError !== pin?.continueOnError",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "(actual.if !== pin?.if && !input.delegated)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "(conditionRefused(actual.if) ||",
+          "replace": "(false ||"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "ignored === undefined || ignored === false",
+          "replace": "ignored !== true"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "input.lockedJobs.length > 0 &&",
+          "replace": "false &&"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (digestTriggers(doc) !== pins.triggersDigest)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (digestContext(doc) !== pins.contextDigest)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "digestJob(job) === pin.digest",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "digestStep(step) !== pin.digest",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "queue.push(need);",
+          "replace": "continue;"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (shell !== undefined && !known)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "byDefault(job) ?? byDefault(doc)",
+          "replace": "byDefault(doc)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "byDefault(job) ?? byDefault(doc)",
+          "replace": "byDefault(job)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "else if (expected !== digest)",
+          "replace": "else if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (expected === undefined)\n",
+          "replace": "if (false)\n"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "for (const { path } of local.missing)",
+          "replace": "for (const { path } of [] as ReadonlyArray<LocalUse>)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "for (const ref of local.refused)",
+          "replace": "for (const ref of [] as ReadonlyArray<string>)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (!Arr.some(local.actions, (action) => action.path === path))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "input.isPinnedRemote?.(uses) === false",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "queue.push({ doc: parsed.success, from: definition });",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "Arr.filter(Rec.keys(files), Str.startsWith(`${use.path}/`))",
+          "replace": "[definition]"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (head === undefined) return [\"pins\"];",
+          "replace": "if (head === undefined) return [];"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "base.triggersDigest === head.triggersDigest",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "base.contextDigest === head.contextDigest",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "...same(base.jobs, head.jobs),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "...same(base.steps, head.steps),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "...added(base.steps, head.steps, stepPinKey),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "same(base.localActions, head.localActions)",
+          "replace": "same(base.localActions, base.localActions)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (!keysSorted(p.jobs, (j) => j.job))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (!keysSorted(p.steps, stepPinKey))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (!keysSorted(p.localActions, (l) => l.path))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "\"workflow step pin requires stepName, runIncludes, or usesPrefix\"",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "...(w.pins === undefined ? [] : [canonicalPins(w.pins)]),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "sourcePath !== undefined && !present.has(sourcePath)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "[...manifest.invariants, ...observed]",
+          "replace": "[...observed]"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "[...manifest.invariants, ...observed]",
+          "replace": "[...manifest.invariants]"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (rule.pins === undefined) unpinnedBase.set(rule.id, rule);",
+          "replace": "continue;"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "i.category === \"workflow\" && i.sourcePath === rule.path",
+          "replace": "i.sourcePath === rule.path"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "i.category === \"workflow\" && i.sourcePath === rule.path",
+          "replace": "i.category === \"workflow\""
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (delegatedBefore.has(id) || !Arr.contains(lockedBefore, job)) continue;",
+          "replace": "continue;"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "ignored.length > 0 && source.allowContinueOnError !== true",
+          "replace": "false"
+        }
+      ]
+    },
+    "packages/cli/test/lock-command.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/lock-command.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/core/src/contract/lock-author.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/index.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (!cfg.update && exists)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (rule.pins !== undefined && !replaced) {",
+          "replace": "if (!replaced) {"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (rule.pins !== undefined && !replaced) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (refusals.length === 0)\n",
+          "replace": "if (true)\n"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "const refusals = describe(violations);",
+          "replace": "const refusals = describe(Arr.filter(violations, (v) => v.code !== \"locked-invariant-missing\"));"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "const refusals = describe(violations);",
+          "replace": "const refusals: ReadonlyArray<string> = [];"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (unknown.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (cfg.check && cfg.update)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (O.isSome(cfg.baseManifest))\n",
+          "replace": "if (false)\n"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "const exitCode = report.ok ? 0 : 2;",
+          "replace": "const exitCode = 0;"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "Arr.filter(given, (o) => !own.has(o.id))",
+          "replace": "[]"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "return R.isSuccess(locked) ? [locked.success.observed] : [];",
+          "replace": "return [];"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "? { baseManifest: base.value.success }",
+          "replace": "? {}"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "C.lockedScriptName(i) === undefined || !Arr.contains(cfg.replace, i.id)",
+          "replace": "!Arr.contains(cfg.replace, i.id)"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "C.lockedScriptName(i) === undefined || !Arr.contains(cfg.replace, i.id)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (ambiguous.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (taken.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "localFiles: loadLocalFiles({ cwd, workflows: [...workflows.values()] }),",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "sourcePaths: Arr.filter(named, (file) =>\n      R.isSuccess(readConfinedBytes(cwd, file))\n    ),",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "if (entry.isDirectory()) queue.push(file);",
+          "replace": "if (entry.isDirectory()) continue;"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "else return [];",
+          "replace": "else continue;"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "invariant.category === \"workflow\" &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "invariant.sourcePath === \"package.json\" &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "invariant.minAssertions === 1 &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "invariant.description === scriptDescription(name)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "requirePinnedActionShas: false }",
+          "replace": "requirePinnedActionShas: true }"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "violations.length > 0 || locked === undefined",
+          "replace": "locked === undefined"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "DISCLOSED.has(v.code)",
+          "replace": "false"
+        }
+      ]
     }
   }
 }

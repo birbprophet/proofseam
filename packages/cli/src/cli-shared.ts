@@ -90,6 +90,20 @@ INPUT is a JSON input file. Use - or omit INPUT to read stdin.
 Gate verdicts and IO/schema errors are structured JSON; usage errors are text on stderr. Exit 0 on acceptance, 1 on usage, IO, or schema error, 2 on gate refusal.
 Trace seam receipts are gated by proofseam trace-audit --manifest PATH [RECEIPT...].`;
 
+export const LOCK_USAGE = `proofseam lock [WORKFLOW]... [--script NAME]... [--manifest PATH] [--cwd DIR] [--allow-continue-on-error] [--json]
+proofseam lock --update [WORKFLOW]... [--script NAME]... [--replace ID]... [--observed PATH] [--manifest PATH] [--cwd DIR] [--allow-continue-on-error] [--json]
+proofseam lock --check [--base-manifest PATH] [--observed PATH] [--manifest PATH] [--cwd DIR] [--json]
+Writes, updates, or checks a contract-lock manifest (default DIR/.github/contract-lock.json).
+Without WORKFLOW, a new manifest locks every file in DIR/.github/workflows. Paths are relative to DIR.
+Each lock pins the triggers, env, defaults, jobs, conditions, and local actions of the workflow.
+--script NAME also locks a package.json script. --check and --update observe script locks themselves.
+--observed PATH supplies observations for other invariants, as in proofseam gate contract-lock.
+--update adds entries and pins; it changes an existing workflow or script entry only when --replace
+names its id, and never another invariant with that id.
+--allow-continue-on-error pins continue-on-error where a workflow uses it; otherwise it is refused.
+A workflow is refused when the finished lock would not accept it, for example a job without permissions.
+Exit 0 when the lock is written or holds, 1 on usage or IO error, 2 on refusal.`;
+
 export class ProofseamCliError extends S.TaggedError<
   ProofseamCliError,
   { readonly brand: unique symbol }
@@ -364,14 +378,14 @@ export const assayRefusalMessage = (i: {
     : `${i.moduleName} failed the Assay gate: ${formatAssaySummary(i.reports)}`;
 
 const VAL_FLAGS = ws(
-  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --manifest --base-manifest --observed"
+  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --manifest --base-manifest --observed --script --replace"
 );
 const VERIFY_VAL_FLAGS = ws(
   "--lean-path --lean-dep --lean-meta-dep --olean-dir --max-tcb-loc --forbid-decl"
 );
 for (const flag of VERIFY_VAL_FLAGS) VAL_FLAGS.add(flag);
 const BOOL_FLAGS = ws(
-  "--json --preview --fix --dry-run --show --tui --reuse-oleans --check-emitters --allow-empty"
+  "--json --preview --fix --dry-run --show --tui --reuse-oleans --check-emitters --allow-empty --check --update --allow-continue-on-error"
 );
 export const validateCliTokens = (av: ReadonlyArray<string>) => {
   const out: Array<string> = [];

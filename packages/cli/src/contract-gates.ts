@@ -23,7 +23,9 @@ const encImmutabilityRefusal = S.encodeEffect(
   S.fromJsonString(Sh.VerifyImmutabilityRefusal)
 );
 
-const readRegularFile = (filePath: string): R.Result<string, string> => {
+const ObservedList = S.Array(C.ObservedInvariant);
+
+export const readRegularFile = (filePath: string): R.Result<string, string> => {
   const abs = path.resolve(filePath);
   const stRes = R.try({
     try: () => fs.lstatSync(abs, { throwIfNoEntry: false }),
@@ -39,10 +41,10 @@ const readRegularFile = (filePath: string): R.Result<string, string> => {
   });
 };
 
-const readConfinedFile = (
+const readConfinedBytes = (
   cwd: string,
   relPath: string
-): R.Result<string, string> => {
+): R.Result<Buffer, string> => {
   const abs = path.resolve(cwd, relPath);
   const rel = Sh.insideCwd({ cwd, file: abs });
   if (rel === undefined) return R.fail(`Workflow path escapes cwd: ${relPath}`);
@@ -65,9 +67,141 @@ const readConfinedFile = (
       return R.fail(`Workflow parent is not a directory: ${relPath}`);
   }
   return R.try({
-    try: () => fs.readFileSync(abs, "utf8"),
+    try: () => fs.readFileSync(abs),
     catch: () => `Unable to read workflow file: ${relPath}`,
   });
+};
+
+export const readConfinedFile = ({
+  cwd,
+  file,
+}: {
+  readonly cwd: string;
+  readonly file: string;
+}): R.Result<string, string> =>
+  R.map(readConfinedBytes(cwd, file), (bytes) => bytes.toString("utf8"));
+
+const MAX_ACTION_FILES = 5000;
+const listActionFiles = (cwd: string, dir: string): ReadonlyArray<string> => {
+  const found: Array<string> = [];
+  const queue = [dir];
+  for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
+    const current = next;
+    const entries = R.try(() =>
+      fs.readdirSync(path.join(cwd, current), { withFileTypes: true })
+    );
+    if (R.isFailure(entries)) return [];
+    for (const entry of entries.success) {
+      const file = `${current}/${entry.name}`;
+      if (entry.isDirectory()) queue.push(file);
+      else if (entry.isFile() && found.length < MAX_ACTION_FILES)
+        found.push(file);
+      else return [];
+    }
+  }
+  return found;
+};
+
+const faithfulText = (bytes: Buffer): string => {
+  const text = bytes.toString("utf8");
+  return !Str.startsWith("\0")(text) && Buffer.from(text, "utf8").equals(bytes)
+    ? text
+    : `\0base64:${bytes.toString("base64")}`;
+};
+
+const namesOf = (cwd: string, use: C.LocalUse): ReadonlyArray<string> => {
+  if (use.kind === "workflow") return [use.path];
+  return use.path === "."
+    ? ["action.yml", "action.yaml"]
+    : listActionFiles(cwd, use.path);
+};
+
+export const loadLocalFiles = ({
+  cwd,
+  workflows,
+}: {
+  readonly cwd: string;
+  readonly workflows: ReadonlyArray<string>;
+}): Readonly<Record<string, string>> => {
+  const files = new Map<string, string>();
+  const tried = new Set<string>();
+  const docs = Arr.flatMap(workflows, (yaml) => {
+    const parsed = C.parseWorkflowYaml(yaml);
+    return R.isSuccess(parsed) ? [parsed.success] : [];
+  });
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const doc of docs) {
+      const known = Rec.fromEntries(files);
+      for (const use of C.walkLocalActions({ doc, files: known }).missing) {
+        const { kind, path: at } = use;
+        if (tried.has(`${kind}:${at}`)) continue;
+        tried.add(`${kind}:${at}`);
+        const names = namesOf(cwd, use);
+        const loaded = Arr.map(
+          names,
+          (name) => [name, readConfinedBytes(cwd, name)] as const
+        );
+        if (at !== "." && Arr.some(loaded, ([, r]) => R.isFailure(r))) continue;
+        for (const [name, bytes] of loaded)
+          if (R.isSuccess(bytes)) {
+            files.set(name, faithfulText(bytes.success));
+            grew = true;
+          }
+      }
+    }
+  }
+  return Rec.fromEntries(files);
+};
+
+export const evaluateLockOnDisk = ({
+  cwd,
+  input,
+}: {
+  readonly cwd: string;
+  readonly input: C.ContractLockGateInput;
+}): C.ContractLockVerdict => {
+  const workflows = new Map(Rec.toEntries(input.workflows ?? {}));
+  for (const rule of input.manifest.workflows) {
+    if (workflows.has(rule.path)) continue;
+    const content = readConfinedFile({ cwd, file: rule.path });
+    if (R.isSuccess(content)) workflows.set(rule.path, content.success);
+  }
+  const named = Arr.dedupe(
+    Arr.flatMap(
+      [...input.manifest.invariants, ...(input.observedInvariants ?? [])],
+      ({ sourcePath }) => (sourcePath === undefined ? [] : [sourcePath])
+    )
+  );
+  return C.evaluateContractLock({
+    ...input,
+    workflows: Rec.fromEntries(workflows),
+    localFiles: loadLocalFiles({ cwd, workflows: [...workflows.values()] }),
+    sourcePaths: Arr.filter(named, (file) =>
+      R.isSuccess(readConfinedBytes(cwd, file))
+    ),
+  });
+};
+
+export const readObserved = (
+  file: string
+): R.Result<
+  ReadonlyArray<C.ObservedInvariant>,
+  readonly [C.ContractLockViolationCode, string]
+> => {
+  const raw = readRegularFile(file);
+  if (R.isFailure(raw))
+    return R.fail(["locked-invariant-missing", raw.failure]);
+  const json = C.parseStrictJson(raw.success);
+  if (R.isFailure(json))
+    return R.fail(["invalid-manifest", json.failure.message]);
+  const decoded = S.decodeUnknownResult(ObservedList)(json.success, Sh.STRICT);
+  return R.isFailure(decoded)
+    ? R.fail([
+        "invalid-manifest",
+        `Invalid observed invariants: ${decoded.failure.message}`,
+      ])
+    : R.succeed(decoded.success);
 };
 
 const finishStructuredGate = (
@@ -424,8 +558,6 @@ export interface ContractLockGateCliInput {
   readonly cwd: O.Option<string>;
 }
 
-const ObservedList = S.Array(C.ObservedInvariant);
-
 export const executeContractLockGate = (cfg: ContractLockGateCliInput) =>
   E.gen(function* () {
     const g = O.getOrUndefined;
@@ -463,14 +595,6 @@ export const executeContractLockGate = (cfg: ContractLockGateCliInput) =>
         );
         return yield* finishStructuredGate("contract-lock", false, verdict);
       }
-      if (cwdRaw === undefined) {
-        const verdict = C.evaluateContractLockJson(raw.success);
-        return yield* finishStructuredGate(
-          "contract-lock",
-          verdict.accepted,
-          verdict
-        );
-      }
       const parsed = C.parseStrictJson(raw.success);
       if (R.isFailure(parsed)) {
         const verdict = makeContractFailVerdict(
@@ -492,21 +616,9 @@ export const executeContractLockGate = (cfg: ContractLockGateCliInput) =>
         );
         return yield* finishStructuredGate("contract-lock", false, verdict);
       }
-      const cwd = path.resolve(cwdRaw);
-      const loadedWorkflows = new Map<string, string>(
-        decoded.success.workflows === undefined
-          ? []
-          : Rec.toEntries(decoded.success.workflows)
-      );
-      for (const rule of decoded.success.manifest.workflows) {
-        if (loadedWorkflows.has(rule.path)) continue;
-        const content = readConfinedFile(cwd, rule.path);
-        if (R.isSuccess(content))
-          loadedWorkflows.set(rule.path, content.success);
-      }
-      const verdict = C.evaluateContractLock({
-        ...decoded.success,
-        workflows: Rec.fromEntries(loadedWorkflows),
+      const verdict = evaluateLockOnDisk({
+        cwd: path.resolve(cwdRaw ?? "."),
+        input: decoded.success,
       });
       return yield* finishStructuredGate(
         "contract-lock",
@@ -568,51 +680,22 @@ export const executeContractLockGate = (cfg: ContractLockGateCliInput) =>
 
     let observedInvariants: ReadonlyArray<C.ObservedInvariant> | undefined;
     if (observedPath !== undefined) {
-      const oRaw = readRegularFile(observedPath);
-      if (R.isFailure(oRaw)) {
-        const verdict = makeContractFailVerdict(
-          "locked-invariant-missing",
-          "<observed>",
-          oRaw.failure
-        );
+      const observed = readObserved(observedPath);
+      if (R.isFailure(observed)) {
+        const [code, message] = observed.failure;
+        const verdict = makeContractFailVerdict(code, "<observed>", message);
         return yield* finishStructuredGate("contract-lock", false, verdict);
       }
-      const oJson = C.parseStrictJson(oRaw.success);
-      if (R.isFailure(oJson)) {
-        const verdict = makeContractFailVerdict(
-          "invalid-manifest",
-          "<observed>",
-          oJson.failure.message
-        );
-        return yield* finishStructuredGate("contract-lock", false, verdict);
-      }
-      const oDec = S.decodeUnknownResult(ObservedList)(
-        oJson.success,
-        Sh.STRICT
-      );
-      if (R.isFailure(oDec)) {
-        const verdict = makeContractFailVerdict(
-          "invalid-manifest",
-          "<observed>",
-          `Invalid observed invariants: ${oDec.failure.message}`
-        );
-        return yield* finishStructuredGate("contract-lock", false, verdict);
-      }
-      observedInvariants = oDec.success;
+      observedInvariants = observed.success;
     }
 
-    const cwd = path.resolve(cwdRaw ?? ".");
-    const loadedWorkflows = new Map<string, string>();
-    for (const rule of manifestDec.success.workflows) {
-      const content = readConfinedFile(cwd, rule.path);
-      if (R.isSuccess(content)) loadedWorkflows.set(rule.path, content.success);
-    }
-
-    const verdict = C.evaluateContractLock({
-      manifest: manifestDec.success,
-      ...(baseManifest === undefined ? {} : { baseManifest }),
-      workflows: Rec.fromEntries(loadedWorkflows),
-      ...(observedInvariants === undefined ? {} : { observedInvariants }),
+    const verdict = evaluateLockOnDisk({
+      cwd: path.resolve(cwdRaw ?? "."),
+      input: {
+        manifest: manifestDec.success,
+        ...(baseManifest === undefined ? {} : { baseManifest }),
+        ...(observedInvariants === undefined ? {} : { observedInvariants }),
+      },
     });
     return yield* finishStructuredGate(
       "contract-lock",
