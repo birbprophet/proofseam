@@ -332,6 +332,9 @@ export const ProofseamDiagnosticCode = Lit([
   "PROOFSEAM_NONDETERMINISM",
   "PROOFSEAM_UNSAFE_CODE",
   "PROOFSEAM_BASELINE_REGRESSION",
+  "PROOFSEAM_CIRCULAR_OBLIGATION",
+  "PROOFSEAM_VACUOUS_OBLIGATION",
+  "PROOFSEAM_UNRESOLVED_OBLIGATION",
 ]);
 export type ProofseamDiagnosticCode = typeof ProofseamDiagnosticCode.Type;
 export const RepairRecipe = St({
@@ -390,6 +393,32 @@ const RECIPES: ReadonlyArray<RepairRecipe> = [
     summary: "Fix finding; baselines never regress.",
     before: "New finding in sealed file",
     after: "Resolve finding in sealed file",
+  },
+  {
+    code: "PROOFSEAM_CIRCULAR_OBLIGATION",
+    category: "verifier",
+    title: "Circular proof obligation",
+    summary: "Derive the compared value independently of its expected value.",
+    before: "const installed = target; assert(installed === target)",
+    after: "const installed = install(request); assert(installed === target)",
+  },
+  {
+    code: "PROOFSEAM_VACUOUS_OBLIGATION",
+    category: "verifier",
+    title: "Vacuous proof obligation",
+    summary:
+      "State a condition that some input or reachable state can falsify.",
+    before: "assert(fee === fee)",
+    after: "assert(fee === mulDivBps(amount, 5n, 10_000n))",
+  },
+  {
+    code: "PROOFSEAM_UNRESOLVED_OBLIGATION",
+    category: "verifier",
+    title: "Unresolved proof obligation",
+    summary:
+      "Fix the syntax error or split the file so its obligations resolve.",
+    before: "checkTape({ gen, prop: (x) => { assert(x === f(x) })",
+    after: "checkTape({ gen, prop: (x) => { assert(x === f(x)); } })",
   },
 ];
 export const DIAGNOSTIC_REGISTRY: ReadonlyMap<

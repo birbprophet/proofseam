@@ -13,7 +13,11 @@ import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
 import { leanAdmitTacticLines } from "./admit-scan.ts";
-import { parseJsSync } from "./js-parse.ts";
+import { parseSourceSync } from "./js-parse.ts";
+import {
+  analyzeObligations,
+  type ObligationFindingKind,
+} from "./obligation-tautology.ts";
 
 const SKIP = /(?:^|[\\/])(?:\.git|\.lake|node_modules|dist)(?:[\\/]|$)/;
 const SKIP_DIRS = new Set([".git", ".lake", "node_modules", "dist"]);
@@ -335,6 +339,16 @@ const makeFinding = (
   message: C.DIAGNOSTIC_REGISTRY.get(code)?.title ?? code,
 });
 
+const OBLIGATION_CODES: Readonly<
+  Record<ObligationFindingKind, C.ProofseamDiagnosticCode>
+> = {
+  "circular-alias": "PROOFSEAM_CIRCULAR_OBLIGATION",
+  "constant-obligation": "PROOFSEAM_VACUOUS_OBLIGATION",
+  "vacuous-guard": "PROOFSEAM_VACUOUS_OBLIGATION",
+  "vacuous-property": "PROOFSEAM_VACUOUS_OBLIGATION",
+  unresolved: "PROOFSEAM_UNRESOLVED_OBLIGATION",
+};
+
 export const collectDiagnostics = (i: {
   readonly source: string;
   readonly filename: string;
@@ -362,7 +376,7 @@ export const collectDiagnostics = (i: {
     return out;
   }
   if (JS_RE.test(i.filename)) {
-    const parsed = parseJsSync({ filename: i.filename, source: i.source });
+    const parsed = parseSourceSync({ filename: i.filename, source: i.source });
     const starts = lineOffsets(i.source);
     walkAst(parsed.program, (node) => {
       const start = typeof node["start"] === "number" ? node["start"] : 0;
@@ -383,6 +397,11 @@ export const collectDiagnostics = (i: {
           record(lineForOffset(starts, start), "PROOFSEAM_UNSAFE_CODE");
       }
     });
+    for (const { kind, offset } of analyzeObligations({
+      parsed,
+      source: i.source,
+    }))
+      record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);
     return A.sort(
       Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
     )(out);

@@ -1,0 +1,919 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import { assert, describe, it } from "@effect/vitest";
+import { checkTape, exploreModel } from "@milkenjoyer/formal/mbt";
+import type * as C from "@proofseam/core/contract";
+import * as W from "@proofseam/core/witness";
+import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as S from "effect/Schema";
+import * as Str from "effect/String";
+
+import { checkTapeRuns, type Tape } from "../tape-replay.ts";
+
+const IMPORTS = `import { Verify, checkTape } from "@milkenjoyer/formal/mbt";
+import * as fc from "fast-check";
+import { assert, expect } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+`;
+const MARK = "§";
+type Code = C.ProofseamDiagnosticCode;
+const CIRCULAR = "PROOFSEAM_CIRCULAR_OBLIGATION";
+const VACUOUS = "PROOFSEAM_VACUOUS_OBLIGATION";
+const UNRESOLVED = "PROOFSEAM_UNRESOLVED_OBLIGATION";
+
+const prop = (body: string) =>
+  `fc.assert(fc.property(fc.integer(), fc.integer(), (target, other) => {\n${body}\n}));`;
+const tape = (gen: string, body: string) =>
+  `checkTape({ gen: (t) => { ${gen} }, prop: (${body} });`;
+const chain = (depth: number, from: string) =>
+  Arr.join(
+    Arr.makeBy(
+      depth,
+      (i) => `const c${i} = ${i === 0 ? from : `c${i - 1}`};\n`
+    ),
+    ""
+  );
+const last = (depth: number) => `c${depth - 1}`;
+const model = (o: {
+  readonly init: string;
+  readonly step: string;
+  readonly check: string;
+}) => `const picked = pick();
+Verify.model({ spec: {
+  init: () => (${o.init}),
+  clone: (dst, src) => { dst.installed = src.installed; dst.target = src.target; },
+  actions: (state, out) => { out.push(1); },
+  step: (state, action, out) => { ${o.step} return true; },
+  key: (state) => String(state.target),
+  properties: [{ name: "installed", check: (state) => ${o.check} }],
+} });`;
+
+type Case = (depth: number) => string;
+const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
+  [
+    VACUOUS,
+    () => "fc.assert(fc.property(...[fc.integer()], (x) => §x === x));",
+  ],
+  [
+    VACUOUS,
+    () =>
+      "const parts = [fc.integer(), (x) =>\n§x === x]; fc.assert(fc.property(...parts));",
+  ],
+  [
+    VACUOUS,
+    () =>
+      "const parts = [fc.integer()];\nfc.property(...[...parts, (x) => §x === x]);",
+  ],
+  [VACUOUS, () => "fc.assert(fc.property(...arbitraries(), (x) => §x === x));"],
+  [
+    CIRCULAR,
+    (d) =>
+      prop(
+        `${chain(d, "target")}§assert.strictEqual(...[${last(d)}, target]);`
+      ),
+  ],
+  [
+    VACUOUS,
+    () => prop("const facts = [target === target];\n§assert(...facts);"),
+  ],
+  [
+    VACUOUS,
+    () =>
+      "runs(...[{ gen: (t) => t.int(0, 9), prop: (x) => {\n§assert(x === x); } }]);",
+  ],
+  [
+    VACUOUS,
+    () =>
+      "runs(...[...extra(), { gen: (t) => 1, prop: (x) => {\n§assert(x === x); } }]);",
+  ],
+  [
+    VACUOUS,
+    () =>
+      "const spec = { gen: (t) => t.int(0, 9), prop: (x) => {\n§assert(x === x); } };\ncheckTape(spec);",
+  ],
+  [UNRESOLVED, () => "fc.assert(§fc.property(fc.integer(), ...rest()));"],
+  [
+    UNRESOLVED,
+    () =>
+      "const parts = [fc.integer()]; parts.push((x) => x === x);\n§fc.property(...parts);",
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      "const parts = [fc.integer()]; parts[1] = (x) => x === x;\n§fc.property(...parts);",
+  ],
+  [UNRESOLVED, () => "§checkTape(...specs());"],
+  [UNRESOLVED, () => "§Verify.model(...specs());"],
+  [
+    UNRESOLVED,
+    () => prop("§fc.pre(...facts(target)); assert(f(target) === 1);"),
+  ],
+  [UNRESOLVED, () => prop("§assert.strictEqual(...pair(target));")],
+  [UNRESOLVED, () => prop("§expect(...pair(target)).toBe(1);")],
+  [UNRESOLVED, () => prop("§expect(f(target)).toBe(...pair(target));")],
+  [
+    CIRCULAR,
+    (d) => prop(`${chain(d, "target")}§assert(${last(d)} === target);`),
+  ],
+  [
+    CIRCULAR,
+    (d) =>
+      prop(`const m = { installedRefusal: target };
+${chain(d, "m")}§assert.strictEqual(${last(d)}.installedRefusal, target);`),
+  ],
+  [
+    CIRCULAR,
+    (d) =>
+      prop(
+        `const m = {}; m.r = target;\n${chain(d, "m")}return §c0.r === target;`
+      ),
+  ],
+  [
+    CIRCULAR,
+    (d) => prop(`${chain(d, "target")}§expect(${last(d)}).toBe(target);`),
+  ],
+  [
+    VACUOUS,
+    (d) =>
+      prop(`let late;\nlate = target;\n${chain(d, "late")}
+if (${last(d)} !== target) §throw new TypeError("drift");`),
+  ],
+  [
+    CIRCULAR,
+    (d) => prop(`${chain(d, "target + 1")}§assert(${last(d)} === target + 1);`),
+  ],
+  [
+    CIRCULAR,
+    (d) => prop(`${chain(d, "target")}return §${last(d)}.eq(target);`),
+  ],
+  [
+    CIRCULAR,
+    (d) =>
+      prop(`const same = (p, q) => assert.strictEqual(p, q);
+${chain(d, "target")}§same(${last(d)}, target);`),
+  ],
+  [
+    CIRCULAR,
+    (d) =>
+      tape(
+        `const target = t.int(0, 9); ${chain(d, "target")} return { target, installed: ${last(d)} };`,
+        `{ target, installed }) => Effect.sync(() => {\n§assert.strictEqual(installed, target); })`
+      ),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      tape(
+        "return { target: t.int(0, 9), installed: 0 };",
+        `state) => Effect.gen(function* () { state.installed = state.target;
+§assert.strictEqual(state.installed, state.target); })`
+      ),
+  ],
+  [
+    CIRCULAR,
+    (d) =>
+      `checkTape({ gen: (t) => { const a = t.int(0, 9); ${chain(d, "a")} return { a, b: ${last(d)} }; },
+prop: Effect.fnUntraced(function* ({ a, b }) {\n§assert.strictEqual(a, b); }) });`,
+  ],
+  [
+    CIRCULAR,
+    () =>
+      model({
+        init: "{ installed: picked, target: picked }",
+        step: "out.target = pick(action); out.installed = out.target;",
+        check: "\n§state.installed === state.target",
+      }),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      model({
+        init: "{ installed: picked, target: 0 }",
+        step: "out.target = state.target + 1; out.installed = picked;",
+        check: "\n§state.installed === picked",
+      }),
+  ],
+  [
+    CIRCULAR,
+    () => `const targetAction = pick();
+Verify.model({ state: { installedRefusal: targetAction },
+assert: (state) => §state.installedRefusal === targetAction });`,
+  ],
+  [
+    CIRCULAR,
+    (d) => `const target = pick();\n${chain(d, "target")}
+Verify.model({ assert: §${last(d)} === target });`,
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`let a = target; let b = target; if (f(1)) { a = other; b = other; }
+§assert(a === b);`),
+  ],
+  [VACUOUS, () => prop("§assert(0n === 0n);")],
+  [
+    VACUOUS,
+    () => `const ON = 1; if (ON === 2) §{
+runs({ gen: (t) => t.int(0, 9), prop: (x) => { assert(f(x) === 1); } }); }`,
+  ],
+  [
+    CIRCULAR,
+    (d) =>
+      `import { checkTapeRuns } from "../tape-replay.ts";
+checkTapeRuns({ seed: 1, runs: 2, gen: (t, run) => t.int(0, 9), prop: (x, run) => {
+${chain(d, "x")}§assert(${last(d)} === x); } });`,
+  ],
+  [VACUOUS, () => prop("return §target === target;")],
+  [VACUOUS, () => prop("return §z.Implies(1 > 2, other === 3);")],
+  [VACUOUS, () => prop("return §target <= target;")],
+  [VACUOUS, () => prop("§assert.isTrue(true === true);")],
+  [VACUOUS, () => prop("return §target === target && other > 3;")],
+  [VACUOUS, () => prop("return §!(1 > 2 && other > 3) || other === 4;")],
+  [VACUOUS, () => prop("const p = target > 1; return §!p || p;")],
+  [
+    VACUOUS,
+    () => prop("§assert.deepStrictEqual({ a: target }, { a: target });"),
+  ],
+  [VACUOUS, () => prop("§assert.isFalse(target !== target);")],
+  [VACUOUS, () => prop("if (2 < 1) §{ assert(other === 1); }")],
+  [VACUOUS, () => prop("while (1n > 2n) §assert(other === 1);")],
+  [VACUOUS, () => prop("for (const x of []) §assert(other === x);")],
+  [VACUOUS, () => prop("§fc.pre(false); assert(other === 1);")],
+  [
+    VACUOUS,
+    () =>
+      "fc.assert(fc.property(fc.integer(),\n§(target) => { const kept = target; }));",
+  ],
+  [
+    VACUOUS,
+    () =>
+      `import { checkTape as run } from "@milkenjoyer/formal/mbt";
+const go = run; go({ gen: (t) => t.int(0, 9), prop: (x) => {\n§assert(x === x); } });`,
+  ],
+  [
+    VACUOUS,
+    () => `const { model } = Verify;
+model({ spec: { init: () => ({ x: 1 }), clone: (d, s) => { Object.assign(d, s); },
+actions() {}, step: () => true, properties: [{ name: "one", check: (s) =>
+§s.x === 1 }] } });`,
+  ],
+  [
+    VACUOUS,
+    () =>
+      `const ON = 1; if (ON === 2) §{ ${prop("assert(target === other);")} }`,
+  ],
+  [
+    VACUOUS,
+    (d) =>
+      `checkTape({ gen: (t) => t.int(0, 9), prop: (x) => { ${chain(d, "x")}
+return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
+  ],
+];
+
+const NEGATIVE: ReadonlyArray<Case> = [
+  () =>
+    prop(
+      "const xs = []; xs[0] = target; if (xs.length === 1) { assert(f(target) === 1); }"
+    ),
+  () => "fc.assert(fc.property(...arbitraries(), (x) => x === f(x)));",
+  () => "fc.assert(fc.property(...[fc.integer(), (x) => x === f(x)]));",
+  () => prop("assert.strictEqual(...[f(target), target]);"),
+  () => prop("assert(f(target) === other, ...notes());"),
+  () =>
+    prop(
+      "const xs = []; xs[0] = target; for (const x of xs) assert(f(x) === 1);"
+    ),
+  () =>
+    `checkTape({ gen: (t) => t.int(0, 9), prop: (x, t) => {
+if (t === undefined) throw new TypeError("tape"); assert(f(x) === t.int(0, 3)); } });`,
+  () =>
+    prop(`const seen = []; visit({ each: () => run(() => { seen.push(target); }) });
+expect(seen).toStrictEqual([]);`),
+  () =>
+    prop(`const seen = [];
+const make = () => ({ build: () => { const go = () => { seen.push(1); }; return go; } });
+visit(make()); visit(make()); expect(seen).toStrictEqual([]);`),
+  () => `const make = (o) => ({ gen: (t) => t.int(0, 9), prop: (x) => {
+if (o.strict === true) { assert(f(x) === 1); } assert(f(x) < 9); } });
+checkTape(make({ strict: false })); checkTape(make({ strict: true }));`,
+  () =>
+    prop(`const m = { r: target };
+const f = (n) => { if (n > 0) { f(n - 1); assert(m.r === target); } m.r = other; };
+f(target);`),
+  (d) =>
+    prop(`const m = { r: target }; const f0 = () => { m.r = other; };
+${Arr.join(
+  Arr.makeBy(d + 4, (i) => `const f${i + 1} = () => { f${i}(); };`),
+  "\n"
+)}
+f${d + 4}(); assert(m.r === target);`),
+  () =>
+    prop(
+      "let a = target; let b = other; if (f(1)) { a = 1; b = 2; } assert(a === b);"
+    ),
+  () => prop("assert(target < target);"),
+  () => prop("return z.Implies(target > 2, other === 3);"),
+  () =>
+    prop(
+      "const m = { r: target }; run(() => { m.r = other; }); return m.r === target;"
+    ),
+  () =>
+    prop(
+      "const a = get(); const b = get(); a.r = 1; b.r = 2; assert(a.r === 1);"
+    ),
+  () =>
+    prop(`let x = target; try { x = other; risky(); } catch { return x === target; }
+return f(target) === other;`),
+  () => prop("assert.strictEqual(f(target), other);"),
+  (d) =>
+    prop(
+      `${chain(d, "f(target)")}assert.deepStrictEqual(${last(d)}, f(target));`
+    ),
+  (d) =>
+    prop(
+      `let x = target; ${chain(d, "other")}x = ${last(d)}; assert(x === target);`
+    ),
+  () => prop("let x = target; if (other > 1) x = other; assert(x === target);"),
+  () =>
+    prop("const m = { r: target }; bump(m); assert.strictEqual(m.r, target);"),
+  () =>
+    prop("let x = target; run(() => { x = other; }); assert(x === target);"),
+  (d) =>
+    prop(
+      `const m = { r: target }; ${chain(d, "m")}${last(d)}.r = other; assert(m.r === target);`
+    ),
+  () =>
+    prop("const x = target; { const target = other; assert(x === target); }"),
+  () => prop("const m = { get r() { return next(); } }; assert(m.r === m.r);"),
+  () =>
+    prop("let x = target; try { x = risky(); } catch {} assert(x === target);"),
+  () => prop("if (target === 0) return true; return f(target) === other;"),
+  () => prop("if (1 > 2) log(target); return f(target) === other;"),
+  () =>
+    prop(
+      "let [a, b] = [target, other]; [a, b] = [b, a]; assert(a === target);"
+    ),
+  () => prop("return draw() === draw();"),
+  () =>
+    "assert(1 === 1); const x = pick(); if (x !== x) throw new TypeError();",
+  () => `let x = 0; const target = pick(); x = target;
+const later = checkTape({ gen: (t) => 1, prop: () => { assert(x === target); } });
+x = 5; run(later);`,
+  () => `const m = { r: 1 };
+const later = checkTape({ gen: (t) => 1, prop: () => { assert(m.r === 1); } });
+m.r = 5; run(later);`,
+  () =>
+    tape(
+      "return { n: t.int(0, 9) };",
+      `state) => Effect.gen(function* () { const before = state.n; yield* bump(state);
+assert.strictEqual(state.n, before); })`
+    ),
+  () =>
+    model({
+      init: "{ installed: picked, target: picked }",
+      step: "out.target = pick(action); out.installed = install(state, action);",
+      check: "state.installed === state.target",
+    }),
+  () =>
+    model({
+      init: "{ installed: 0, target: 0 }",
+      step: "if (action === 1) out.target = state.target + 1; else out.installed = state.target;",
+      check: "state.installed <= state.target",
+    }),
+  () =>
+    model({
+      init: "{ installed: 0, target: 0 }",
+      step: "out.target = state.target + 1;",
+      check: "state.installed === state.target",
+    }),
+];
+
+const caseAt = <T>(cases: ReadonlyArray<T>, run: number): T =>
+  Arr.getUnsafe(cases, run % cases.length);
+const scan = (source: string) =>
+  Arr.map(
+    W.collectDiagnostics({ source, filename: "suite.mbt.test.ts" }),
+    ({ code, line }) => ({ code, line })
+  );
+const lineOf = (source: string, offset: number) =>
+  Str.split("\n")(Str.slice(0, offset)(source)).length;
+
+type Expr =
+  | { readonly k: "var"; readonly n: number }
+  | { readonly k: "num"; readonly n: number }
+  | { readonly k: "call"; readonly n: number }
+  | { readonly k: "field"; readonly o: number; readonly f: "p" | "q" }
+  | { readonly k: "add"; readonly a: Expr; readonly b: Expr }
+  | { readonly k: "mul"; readonly a: Expr; readonly b: Expr };
+type Stmt =
+  | { readonly k: "set"; readonly v: number; readonly e: Expr }
+  | {
+      readonly k: "put";
+      readonly o: number;
+      readonly f: "p" | "q";
+      readonly e: Expr;
+    }
+  | { readonly k: "alias" | "leak"; readonly o: number }
+  | {
+      readonly k: "closure";
+      readonly v: number;
+      readonly f: "p" | "q" | null;
+      readonly e: Expr;
+      readonly direct: boolean;
+    }
+  | {
+      readonly k: "if";
+      readonly a: Expr;
+      readonly b: Expr;
+      readonly yes: ReadonlyArray<Stmt>;
+      readonly no: ReadonlyArray<Stmt>;
+    }
+  | { readonly k: "loop" | "try"; readonly body: ReadonlyArray<Stmt> };
+
+const genExpr = (t: Tape, depth: number): Expr => {
+  const k = t.int(0, depth > 0 ? 6 : 3);
+  if (k <= 1) return { k: "var", n: t.int(0, 3) };
+  if (k === 2)
+    return { k: "field", o: t.int(0, 1), f: t.int(0, 1) === 0 ? "p" : "q" };
+  if (k === 3) return { k: "num", n: t.int(0, 2) };
+  if (k === 4) return { k: "call", n: t.int(0, 2) };
+  return {
+    k: k === 5 ? "add" : "mul",
+    a: genExpr(t, depth - 1),
+    b: genExpr(t, depth - 1),
+  };
+};
+const genBody = (t: Tape, depth: number): ReadonlyArray<Stmt> =>
+  Arr.makeBy(t.int(1, 4), (): Stmt => {
+    const k = t.int(0, depth > 0 ? 9 : 6);
+    const e = genExpr(t, 1);
+    const o = t.int(0, 1);
+    if (k <= 2) return { k: "set", v: t.int(0, 3), e };
+    if (k === 3) return { k: "put", o, f: t.int(0, 1) === 0 ? "p" : "q", e };
+    if (k === 4) return { k: "alias", o };
+    if (k === 5) return { k: "leak", o };
+    if (k === 6)
+      return {
+        k: "closure",
+        v: t.int(0, 3),
+        f: t.pick(["p", "q", null]) ?? null,
+        e,
+        direct: t.int(0, 1) === 0,
+      };
+    if (k === 7)
+      return {
+        k: "if",
+        a: e,
+        b: genExpr(t, 0),
+        yes: genBody(t, depth - 1),
+        no: genBody(t, depth - 1),
+      };
+    return { k: k === 8 ? "loop" : "try", body: genBody(t, depth - 1) };
+  });
+const showExpr = (e: Expr): string => {
+  if (e.k === "var") return `v${e.n}`;
+  if (e.k === "num") return `${e.n}n`;
+  if (e.k === "call") return `ext(v${e.n})`;
+  if (e.k === "field") return `m${e.o}.${e.f}`;
+  return `(${showExpr(e.a)} ${e.k === "add" ? "+" : "*"} ${showExpr(e.b)})`;
+};
+const showBody = (body: ReadonlyArray<Stmt>): string =>
+  Arr.join(Arr.map(body, showStmt), "\n");
+const showStmt = (s: Stmt): string => {
+  switch (s.k) {
+    case "set":
+      return `v${s.v} = ${showExpr(s.e)};`;
+    case "put":
+      return `m${s.o}.${s.f} = ${showExpr(s.e)};`;
+    case "alias":
+      return `m${1 - s.o} = m${s.o};`;
+    case "leak":
+      return `mutate(m${s.o});`;
+    case "closure": {
+      const into = s.f === null ? `v${s.v}` : `m${s.v % 2}.${s.f}`;
+      const g = `() => { ${into} = ${showExpr(s.e)}; }`;
+      return s.direct ? `{ const g = ${g}; g(); }` : `run(${g});`;
+    }
+    case "if":
+      return `if (${showExpr(s.a)} < ${showExpr(s.b)}) {\n${showBody(s.yes)}\n} else {\n${showBody(s.no)}\n}`;
+    case "loop":
+      return `for (const item of items) {\n${showBody(s.body)}\n}`;
+    case "try":
+      return `try {\n${showBody(s.body)}\n} catch {}`;
+  }
+};
+const PRELUDE =
+  "let v0 = target; let v1 = other; let v2 = 0n; let v3 = v0; let m0 = { p: v0, q: v1 }; let m1 = { p: v2, q: v0 };";
+
+class Interrupted extends S.TaggedError<
+  Interrupted,
+  { readonly brand: unique symbol }
+>()("Interrupted", {}) {}
+interface Box {
+  p: bigint;
+  q: bigint;
+}
+const interpret = (
+  body: ReadonlyArray<Stmt>,
+  finals: readonly [Expr, Expr],
+  seed: number
+): readonly [bigint, bigint] => {
+  let word = seed;
+  const draw = (n: number) => {
+    word = (Math.imul(word ^ (word >>> 15), 0x2c1b_3c6d) + 0x6d2b_79f5) >>> 0;
+    return word % n;
+  };
+  const wide = () => BigInt(draw(1_000_003));
+  const vars = [wide(), wide(), 0n, 0n];
+  vars[3] = vars[0] ?? 0n;
+  const boxes: Array<Box> = [
+    { p: vars[0] ?? 0n, q: vars[1] ?? 0n },
+    { p: 0n, q: vars[0] ?? 0n },
+  ];
+  const leaked = new Set<Box>();
+  const closures: Array<() => void> = [];
+  let guarded = 0;
+  const box = (o: number): Box => boxes[o] ?? { p: 0n, q: 0n };
+  const outside = () => {
+    for (const b of leaked) if (draw(2) === 0) b.p = wide();
+    for (const b of leaked) if (draw(2) === 0) b.q = wide();
+    for (const g of closures) if (draw(3) === 0) g();
+    if (guarded > 0 && draw(3) === 0) throw Interrupted.make({});
+  };
+  const value = (e: Expr): bigint => {
+    if (e.k === "var") return vars[e.n] ?? 0n;
+    if (e.k === "num") return BigInt(e.n);
+    if (e.k === "field") return box(e.o)[e.f];
+    if (e.k === "call") {
+      outside();
+      return wide();
+    }
+    const [a, b] = [value(e.a), value(e.b)];
+    return (e.k === "add" ? a + b : a * b) % (1n << 512n);
+  };
+  const run = (stmts: ReadonlyArray<Stmt>): void => {
+    for (const s of stmts) step(s);
+  };
+  const step = (s: Stmt): void => {
+    switch (s.k) {
+      case "set":
+        vars[s.v] = value(s.e);
+        return;
+      case "put": {
+        const into = box(s.o);
+        into[s.f] = value(s.e);
+        return;
+      }
+      case "alias":
+        boxes[1 - s.o] = box(s.o);
+        return;
+      case "leak":
+        leaked.add(box(s.o));
+        outside();
+        return;
+      case "closure": {
+        const g = () => {
+          const into = box(s.v % 2);
+          const next = value(s.e);
+          if (s.f === null) vars[s.v] = next;
+          else into[s.f] = next;
+        };
+        if (s.direct) g();
+        else {
+          closures.push(g);
+          for (let i = draw(3); i > 0; i -= 1) g();
+          outside();
+        }
+        return;
+      }
+      case "if":
+        run(value(s.a) < value(s.b) ? s.yes : s.no);
+        return;
+      case "loop":
+        for (let i = draw(3); i > 0; i -= 1) run(s.body);
+        return;
+      case "try":
+        guarded += 1;
+        try {
+          run(s.body);
+        } catch (error) {
+          if (!S.is(Interrupted)(error)) throw error;
+        }
+        guarded -= 1;
+    }
+  };
+  run(body);
+  return [value(finals[0]), value(finals[1])];
+};
+
+const FIELDS = ["x", "y", "z"] as const;
+type Field = (typeof FIELDS)[number];
+type World = Record<Field, number>;
+interface Move {
+  readonly to: Field;
+  readonly from:
+    | { readonly k: "state" | "out"; readonly f: Field }
+    | { readonly k: "num"; readonly n: number }
+    | { readonly k: "action" | "opaque" };
+  readonly when: number | null;
+}
+const showMove = (m: Move): string => {
+  const { from } = m;
+  let rhs = "action";
+  if (from.k === "state" || from.k === "out") rhs = `${from.k}.${from.f}`;
+  else if (from.k === "num") rhs = String(from.n);
+  else if (from.k === "opaque") rhs = "ext(action)";
+  const put = `out.${m.to} = ${rhs};`;
+  return m.when === null ? put : `if (action === ${m.when}) { ${put} }`;
+};
+const applyMove = (m: Move, state: World, action: number, out: World) => {
+  if (m.when !== null && m.when !== action) return;
+  const { from } = m;
+  if (from.k === "state") out[m.to] = state[from.f];
+  else if (from.k === "out") out[m.to] = out[from.f];
+  else if (from.k === "num") out[m.to] = from.n;
+  else out[m.to] = from.k === "action" ? action : 3 - action;
+};
+
+describe("@proofseam/core/witness tautological-obligation detector", () => {
+  it.effect(
+    "flags every circular and vacuous obligation form at its exact line through random alias depths",
+    () =>
+      checkTapeRuns({
+        seed: 0x0246_0001,
+        runs: POSITIVE.length * 2,
+        concurrency: 1,
+        gen: (t, run) => ({
+          entry: caseAt(POSITIVE, run),
+          depth: t.int(1, 6),
+          pad: t.int(0, 5),
+        }),
+        prop: ({ entry, depth, pad }) =>
+          Effect.sync(() => {
+            const [code, make] = entry;
+            const marked = `${IMPORTS}${Str.repeat(pad)("\n")}${make(depth)}`;
+            const at = Str.indexOf(MARK)(marked);
+            assert.strictEqual(at._tag, "Some", marked);
+            if (at._tag === "None") return;
+            const source = Str.replace(MARK, "")(marked);
+            assert.deepStrictEqual(
+              scan(source),
+              [{ code, line: lineOf(source, at.value) }],
+              source
+            );
+          }),
+      }),
+    30_000
+  );
+
+  it.effect(
+    "accepts falsifiable obligations that share the syntax of a tautology",
+    () =>
+      checkTapeRuns({
+        seed: 0x0246_0002,
+        runs: NEGATIVE.length * 2,
+        concurrency: 1,
+        gen: (t, run) => ({
+          make: caseAt(NEGATIVE, run),
+          depth: t.int(1, 6),
+        }),
+        prop: ({ make, depth }) =>
+          Effect.sync(() => {
+            const source = `${IMPORTS}${make(depth)}`;
+            assert.deepStrictEqual(scan(source), [], source);
+          }),
+      }),
+    30_000
+  );
+
+  it.effect(
+    "never flags an equality that an independent interpreter can falsify, and always flags its alias chain",
+    () =>
+      Effect.gen(function* () {
+        const seen = { flagged: 0, falsified: 0, circular: 0 };
+        const verdict = yield* checkTape({
+          seed: 0x0246_0003,
+          runs: 500,
+          gen: (t) => ({
+            body: genBody(t, 2),
+            left: genExpr(t, 1),
+            right: genExpr(t, 1),
+            depth: t.int(1, 4),
+            seed: t.next(),
+            viaTape: t.int(0, 1) === 0,
+          }),
+          prop: ({ body, left, right, depth, seed, viaTape }) =>
+            Effect.sync(() => {
+              const wrap = (tail: string) => {
+                const inner = `${PRELUDE}\n${showBody(body)}\n${tail}`;
+                return `${IMPORTS}${
+                  viaTape
+                    ? tape(
+                        "return { target: t.big(), other: t.big() };",
+                        `{ target, other }) => Effect.sync(() => {\n${inner}\n})`
+                      )
+                    : prop(inner)
+                }`;
+              };
+              const direct = `assert.strictEqual(${showExpr(left)}, ${showExpr(right)});`;
+              const source = wrap(direct);
+              const flagged = scan(source).length > 0;
+              const outcomes = Arr.makeBy(16, (i) => {
+                const [a, b] = interpret(body, [left, right], seed + i * 7919);
+                return a === b;
+              });
+              const falsified = Arr.some(outcomes, (same) => !same);
+              assert.isFalse(flagged && falsified, source);
+              if (flagged) seen.flagged += 1;
+              if (falsified) seen.falsified += 1;
+              const subject = left.k === "field" ? showExpr(left) : "v1";
+              const chained = wrap(
+                `${chain(depth, subject)}assert.strictEqual(${last(depth)}, ${subject});`
+              );
+              const codes = Arr.map(scan(chained), (f) => f.code);
+              assert.strictEqual(codes.length, 1, chained);
+              assert.include([CIRCULAR, VACUOUS], codes[0], chained);
+              if (codes[0] === CIRCULAR) seen.circular += 1;
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.isAtLeast(seen.flagged, 20);
+        assert.isAtLeast(seen.falsified, 200);
+        assert.isAtLeast(seen.circular, 300);
+      }),
+    30_000
+  );
+
+  it.effect(
+    "never flags a state-model property that bounded exploration violates",
+    () =>
+      Effect.gen(function* () {
+        const seen = { flagged: 0, violated: 0 };
+        const verdict = yield* checkTape({
+          seed: 0x0246_0004,
+          runs: 300,
+          gen: (t) => {
+            const field = (): Field => t.pick(FIELDS) ?? "x";
+            const move = (): Move => {
+              const k = t.int(0, 5);
+              let from: Move["from"] = { k: "action" };
+              if (k <= 1) from = { k: "state", f: field() };
+              else if (k <= 3) from = { k: "out", f: field() };
+              else if (k === 4) from = { k: "num", n: t.int(0, 1) };
+              else if (t.int(0, 1) === 0) from = { k: "opaque" };
+              return {
+                to: field(),
+                from,
+                when: t.int(0, 2) === 0 ? t.int(1, 2) : null,
+              };
+            };
+            return {
+              init: { x: t.int(0, 1), y: t.int(0, 1), z: t.int(0, 1) },
+              moves: Arr.makeBy(t.int(1, 4), move),
+              left: field(),
+              right: field(),
+            };
+          },
+          prop: ({ init, moves, left, right }) =>
+            Effect.sync(() => {
+              const source = `${IMPORTS}Verify.model({ spec: {
+init: () => ({ x: ${init.x}, y: ${init.y}, z: ${init.z} }),
+clone: (dst, src) => { dst.x = src.x; dst.y = src.y; dst.z = src.z; },
+actions: (state, out) => { out.push(1, 2); },
+step: (state, action, out) => { ${Arr.join(Arr.map(moves, showMove), " ")} return true; },
+key: (state) => JSON.stringify(state),
+properties: [{ name: "same", check: (state) => state.${left} === state.${right} }],
+} });`;
+              const flagged = scan(source).length > 0;
+              const explored = exploreModel<World, number>({
+                spec: {
+                  init: () => ({ ...init }),
+                  clone: (dst, src) => {
+                    dst.x = src.x;
+                    dst.y = src.y;
+                    dst.z = src.z;
+                  },
+                  actions: (_, out) => {
+                    out.push(1, 2);
+                  },
+                  step: (state, action, out) => {
+                    for (const m of moves) applyMove(m, state, action, out);
+                    return true;
+                  },
+                  key: (s) => `${s.x}:${s.y}:${s.z}`,
+                  properties: [
+                    { name: "same", check: (s) => s[left] === s[right] },
+                  ],
+                },
+              });
+              const violated = explored._tag === "Violated";
+              assert.isFalse(flagged && violated, source);
+              if (left === right) assert.isTrue(flagged, source);
+              if (flagged && left !== right) seen.flagged += 1;
+              if (violated) seen.violated += 1;
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.isAtLeast(seen.flagged, 5);
+        assert.isAtLeast(seen.violated, 50);
+      }),
+    30_000
+  );
+
+  it.effect(
+    "fails closed on unparsable and over-budget obligation files and gates analyze runs",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* checkTape({
+          seed: 0x0246_0005,
+          runs: 24,
+          gen: (t) => ({
+            cut: t.pick(["{", "(", "const = 1;", "`"]) ?? "{",
+            head:
+              t.pick([
+                IMPORTS,
+                "const plain = 1;\n",
+                'import { runs } from "./helper.ts";\nruns({ gen: (t) => t.int(0, 9), prop: (x) => { ',
+                'runs({ "g\\x65n": (t) => 1, ["prop"]: (x) => { ',
+              ]) ?? IMPORTS,
+          }),
+          prop: ({ cut, head }) =>
+            Effect.sync(() => {
+              const source = `${head}${cut}`;
+              assert.deepStrictEqual(
+                scan(source),
+                [{ code: UNRESOLVED, line: 1 }],
+                source
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        const calls = Arr.makeBy(
+          4,
+          (i) => `const f${i} = (x) => { f${i + 1}(x); f${i + 1}(x); };`
+        );
+        const deep = `${IMPORTS}const f4 = (x) => x;\n${Arr.join(Arr.reverse(calls), "\n")}\n${prop("f0(target);")}`;
+        const limited = (workLimit: number) =>
+          W.detectTautologicalObligations({
+            filename: "suite.mbt.test.ts",
+            source: deep,
+            workLimit,
+          });
+        assert.deepStrictEqual(limited(1000), [
+          { kind: "unresolved", offset: 0 },
+        ]);
+        assert.deepStrictEqual(
+          Arr.map(limited(2_000_000), (f) => f.kind),
+          ["vacuous-property"]
+        );
+
+        const markup = "const view = <p>{Date.now()}</p>;";
+        assert.deepStrictEqual(
+          Arr.map(
+            W.collectDiagnostics({ source: markup, filename: "view.js" }),
+            (f) => f.code
+          ),
+          ["PROOFSEAM_NONDETERMINISM"]
+        );
+        const wrapperOnly = (body: string) =>
+          scan(`import { runs } from "./helper.ts";
+runs({ gen: (t) => t.int(0, 9), prop: (x) => { ${body} } });`);
+        assert.deepStrictEqual(wrapperOnly("const y = x; assert(x === y);"), [
+          { code: CIRCULAR, line: 2 },
+        ]);
+        assert.deepStrictEqual(wrapperOnly("assert(f(x) === x);"), []);
+        assert.deepStrictEqual(
+          scan(`import { runs } from "./helper.ts";
+const spec = { gen: (t) => 1, prop: (x) => { assert(x === x); } }; runs(spec);`),
+          [{ code: VACUOUS, line: 2 }]
+        );
+
+        const dir = fs.realpathSync(
+          fs.mkdtempSync(path.join(os.tmpdir(), "proofseam-obligation-"))
+        );
+        yield* Effect.gen(function* () {
+          const file = path.join(dir, "suite.test.ts");
+          for (const [body, exitCode] of [
+            ["const kept = target; assert(kept === target);", 2],
+            ["assert(f(target) === other);", 0],
+          ] as const) {
+            fs.writeFileSync(file, `${IMPORTS}${prop(body)}`);
+            const run = yield* W.runAnalyze({ cwd: dir, operation: "check" });
+            assert.strictEqual(run.exitCode, exitCode, run.output);
+            assert.strictEqual(
+              Str.includes(CIRCULAR)(run.output),
+              exitCode === 2
+            );
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
+          )
+        );
+      }),
+    30_000
+  );
+});

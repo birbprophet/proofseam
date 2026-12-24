@@ -134,3 +134,18 @@ export {
   WorkflowContractRule,
   WorkflowGateStepRule,
 } from "./contract-lock.ts";
+export {
+  COVERAGE_DROP_SCHEMA_VERSION,
+  CoverageDisclosure,
+  CoverageDropFinding,
+  CoverageDropGateInput,
+  CoverageDropVerdict,
+  CoverageDropViolationCode,
+  CoverageFile,
+  CoverageFileSide,
+  CoverageManifest,
+  evaluateCoverageDrop,
+  evaluateCoverageDropJson,
+  MutationBreak,
+  SymbolCoverage,
+} from "./coverage-drop.ts";

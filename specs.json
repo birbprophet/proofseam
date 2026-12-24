@@ -4963,6 +4963,361 @@
           "replace": "before !== C.canonicalJson({ ...entry, description: Arr.findFirst(input.manifest.invariants, (i) => i.id === entry.id).pipe((f) => f._tag === \"Some\" ? f.value.description : entry.description) }) &&"
         }
       ]
+    },
+    "packages/core/test/witness/obligation-tautology.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (a === b) return lit(true);",
+          "replace": "if (a === b) return fresh();"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (known !== undefined) return known === (op === \"and\") ? b : a;",
+          "replace": "if (known !== undefined) return b;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return clash ? decisive : undefined;",
+          "replace": "return undefined;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return a === b ? lit(op === \"<=\") : term(op, [a, b]);",
+          "replace": "return a === b ? lit(true) : term(op, [a, b]);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-syntax.ts",
+          "find": "if (site.pos >= startOf(fnNode)) return true;",
+          "replace": "if (site.pos >= startOf(fnNode)) return false;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-syntax.ts",
+          "find": "(w) => inside(b.scopeNode, w) && w.fnNode !== b.fnNode",
+          "replace": "() => false"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "hit.tag === \"volatile\" ? fresh() : hit;",
+          "replace": "hit;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (nested) st.vars.delete(b);",
+          "replace": "if (nested) continue;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (index.writtenLater(b, fnNode)) out.vars.delete(b);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "exposeAll(st, runDeferred(st, v));",
+          "replace": "runDeferred(st, v);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "for (const cell of st.heap.values()) expose(cell);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "return unknownCall(st, [fn, ...(args ?? [])]);",
+          "replace": "return unknownCall(st, args ?? []);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "[arg, fresh(), fresh()]",
+          "replace": "[arg]"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "touched.add(v);\n    if (cell.escaped && v.tag === \"obj\") return;",
+          "replace": "if (cell.escaped && v.tag === \"obj\") return;\n    touched.add(v);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (special) specialized.add(v);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (spec._tag === \"Some\") within(() => runTape(st, spec.value));",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "A.findFirst(spread ? vals : vals.slice(0, 1), (v) =>",
+          "replace": "A.findFirst(vals.slice(0, 1), (v) =>"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-syntax.ts",
+          "find": "return keys.includes(\"gen\") && keys.includes(\"prop\");",
+          "replace": "return false;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-syntax.ts",
+          "find": "mentions({ program, names: new Set([\"gen\"]) }) &&",
+          "replace": "false &&"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "return known === undefined",
+          "replace": "return true"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "A.every(items.slice(0, count), (item) => !item.open);",
+          "replace": "true;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (items.at(-1)?.open === true) return unresolved(st, call, vals);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "within(() => record(\"unresolved\", call));",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (!complete && isIndex(key)) cell.fields.delete(\"length\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/js-parse.ts",
+          "find": "return asJsx.errors.length === 0 ? asJsx : parsed;",
+          "replace": "return parsed;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (other !== base && c.escaped) forget(c, key);",
+          "replace": "if (other !== base && c.escaped) continue;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "havoc(st, n, mine);\n    once(cloneState(st));",
+          "replace": "once(cloneState(st));"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (X.isNode(body)) havoc(before, body, mine);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (parsed.errors.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "} catch {\n    return [{ kind: \"unresolved\", offset: 0 }];",
+          "replace": "} catch {\n    return [];"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (steps > workLimit)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (values.truth(e.value) !== false)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (!hidden) return;",
+          "replace": "if (hidden) return;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (values.truth(first) === false) record(\"vacuous-guard\", call);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "record(\"vacuous-property\", node);",
+          "replace": "live += 0;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "arg = out.value;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "v.forwards ? args : null",
+          "replace": "null"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (v === w && stable(v)) return [name, v] as const;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "const key = `${String(x.id)}:${String(y.id)}`;\n      const hit",
+          "replace": "const key = \"\";\n      const hit"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "\"circular-alias\": \"PROOFSEAM_CIRCULAR_OBLIGATION\"",
+          "replace": "\"circular-alias\": \"PROOFSEAM_VACUOUS_OBLIGATION\""
+        }
+      ]
+    },
+    "packages/core/test/contract/coverage-drop.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/coverage-drop.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "b.find !== b.replace || \"mutation break changes nothing\"",
+          "replace": "true || \"mutation break changes nothing\""
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "kit.uniqueBy(i.files, (f) => f.path) || \"coverage files must be unique\"",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "!GLOB.test(p) &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (!isLive(suite)) continue;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "canonicalJson([b.find, b.replace, b.expectCompileError ?? null]);",
+          "replace": "canonicalJson([b.find, b.replace]);"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (headFiles.size === 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "pool.splice(i.value, 1);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (baseCoverage.size === 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (!files.has(path))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (files.get(path)?.head === null)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (claim !== undefined)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "(b) => !recorded.has(editKey(b))",
+          "replace": "() => false"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (head === null || isTouched(path)) {",
+          "replace": "if (true) {"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "      if (head === null) continue;\n",
+          "replace": "      if (true) continue;\n"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (kept !== undefined && kept.digest !== symbol.digest) continue;",
+          "replace": "if (kept !== undefined) continue;"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (kept === undefined && isTouched(path)) continue;",
+          "replace": "if (kept === undefined) continue;"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (emptied && base.exports.length === 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (was.suites.size > 0 && now.suites.size === 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (was.models.size > 0 && now.models.size === 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (was.breaks.length > 0 && now.breaks.length === 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (identities(base.exports) !== identities(head.exports))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (symbol.suites.length > 0 && (kept?.suites.length ?? 0) === 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (symbol.breaks.length > 0 && (kept?.breaks.length ?? 0) === 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (disclosed) continue;",
+          "replace": "continue;"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (kept.has(test)) continue;",
+          "replace": "continue;"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "for (const d of disclosures)",
+          "replace": "for (const d of [] as typeof disclosures)"
+        }
+      ]
     }
   }
 }

@@ -1,0 +1,381 @@
+import * as Arr from "effect/Array";
+import * as Str from "effect/String";
+
+export type AstNode = Readonly<Record<string, unknown>>;
+type Primitive = string | number | bigint | boolean | null | undefined;
+
+export type Val =
+  | { readonly tag: "lit"; readonly id: number; readonly value: Primitive }
+  | { readonly tag: "opaque"; readonly id: number }
+  | { readonly tag: "volatile"; readonly id: number }
+  | { readonly tag: "obj"; readonly id: number }
+  | { readonly tag: "api"; readonly id: number; readonly path: string }
+  | {
+      readonly tag: "term";
+      readonly id: number;
+      readonly op: string;
+      readonly args: ReadonlyArray<Val>;
+    }
+  | {
+      readonly tag: "fn";
+      readonly id: number;
+      readonly node: AstNode;
+      readonly scope: Scope;
+    }
+  | {
+      readonly tag: "wrapped";
+      readonly id: number;
+      readonly fns: ReadonlyArray<Val>;
+      readonly forwards: boolean;
+    }
+  | {
+      readonly tag: "expect";
+      readonly id: number;
+      readonly node: AstNode | undefined;
+      readonly subject: Val;
+      readonly negated: boolean;
+    };
+export type FnVal = Extract<Val, { readonly tag: "fn" }>;
+
+export interface Binding {
+  readonly name: string;
+  readonly scopeNode: AstNode;
+  readonly fnNode: AstNode | null;
+}
+export interface Scope {
+  readonly parent: Scope | null;
+  readonly names: Map<string, Binding>;
+  readonly node: AstNode;
+  readonly fnNode: AstNode | null;
+}
+
+const MAX_TEXT = 4096;
+const MAX_SHIFT = 256;
+const MAX_LEAVES = 64;
+const COMPARISONS = new Set(["===", "!==", "==", "!=", "<", "<=", ">", ">="]);
+const BOOLEAN_OPS = new Set(["eq", "loose", "not", "<", "<="]);
+const COMMUTATIVE = new Set(["*", "&", "|", "^"]);
+
+export const isComparison = (op: unknown): boolean =>
+  typeof op === "string" && COMPARISONS.has(op);
+
+const primitiveKey = (v: Primitive): string => {
+  if (typeof v === "number" && Object.is(v, -0)) return "number:-0";
+  return `${v === null ? "null" : typeof v}:${String(v)}`;
+};
+
+const looseEqual = (a: Primitive, b: Primitive): boolean | undefined => {
+  const nullish = (v: Primitive) => v === null || v === undefined;
+  if (nullish(a) || nullish(b)) return nullish(a) && nullish(b);
+  return typeof a === typeof b ? a === b : undefined;
+};
+const bigintOp = (op: string, a: bigint, b: bigint): Primitive => {
+  switch (op) {
+    case "+":
+      return a + b;
+    case "-":
+      return a - b;
+    case "*":
+      return a * b;
+    case "/":
+      return b === 0n ? undefined : a / b;
+    case "%":
+      return b === 0n ? undefined : a % b;
+    case "&":
+      return a & b;
+    case "|":
+      return a | b;
+    case "^":
+      return a ^ b;
+    case "<<":
+      return b >= 0n && b <= BigInt(MAX_SHIFT) ? a << b : undefined;
+    case ">>":
+      return b >= 0n && b <= BigInt(MAX_SHIFT) ? a >> b : undefined;
+    case "**":
+      return b >= 0n && b <= BigInt(MAX_SHIFT) ? a ** b : undefined;
+    default:
+      return undefined;
+  }
+};
+const numberOp = (op: string, a: number, b: number): Primitive => {
+  switch (op) {
+    case "+":
+      return a + b;
+    case "-":
+      return a - b;
+    case "*":
+      return a * b;
+    case "/":
+      return a / b;
+    case "%":
+      return a % b;
+    case "&":
+      return a & b;
+    case "|":
+      return a | b;
+    case "^":
+      return a ^ b;
+    case "<<":
+      return a << b;
+    case ">>":
+      return a >> b;
+    case ">>>":
+      return a >>> b;
+    case "**":
+      return a ** b;
+    default:
+      return undefined;
+  }
+};
+const foldArithmetic = (op: string, a: Primitive, b: Primitive): Primitive => {
+  if (typeof a === "number" && typeof b === "number") return numberOp(op, a, b);
+  if (typeof a === "bigint" && typeof b === "bigint") {
+    const out = bigintOp(op, a, b);
+    return typeof out === "bigint" && out.toString(16).length > MAX_TEXT
+      ? undefined
+      : out;
+  }
+  if (op === "+" && typeof a === "string" && typeof b === "string")
+    return a.length + b.length <= MAX_TEXT ? a + b : undefined;
+  return undefined;
+};
+const foldOrder = (
+  op: "<" | "<=",
+  a: Primitive,
+  b: Primitive
+): boolean | undefined => {
+  if (
+    (typeof a === "number" || typeof a === "bigint") &&
+    (typeof b === "number" || typeof b === "bigint")
+  )
+    return op === "<" ? a < b : a <= b;
+  if (typeof a === "string" && typeof b === "string")
+    return op === "<" ? a < b : a <= b;
+  return undefined;
+};
+
+export const makeValues = () => {
+  let next = 0;
+  const interned = new Map<string, Val>();
+  const id = () => {
+    next += 1;
+    return next;
+  };
+  const intern = (key: string, make: () => Val): Val => {
+    const hit = interned.get(key);
+    if (hit !== undefined) return hit;
+    const made = make();
+    interned.set(key, made);
+    return made;
+  };
+  const lit = (value: Primitive): Val =>
+    intern(`lit:${primitiveKey(value)}`, () => ({
+      tag: "lit",
+      id: id(),
+      value,
+    }));
+  const api = (path: string): Val =>
+    intern(`api:${path}`, () => ({ tag: "api", id: id(), path }));
+  const term = (op: string, args: ReadonlyArray<Val>): Val =>
+    intern(
+      `term:${op}:${Arr.join(
+        Arr.map(args, (a) => String(a.id)),
+        ","
+      )}`,
+      () => ({ tag: "term", id: id(), op, args })
+    );
+  const fresh = (): Val => ({ tag: "opaque", id: id() });
+  const object = (): Val => ({ tag: "obj", id: id() });
+  const volatile = (): Val => ({ tag: "volatile", id: id() });
+  const closure = (node: AstNode, scope: Scope): FnVal => ({
+    tag: "fn",
+    id: id(),
+    node,
+    scope,
+  });
+  const wrapped = (fns: ReadonlyArray<Val>, forwards: boolean): Val => ({
+    tag: "wrapped",
+    id: id(),
+    fns,
+    forwards,
+  });
+  const expectation = (
+    subject: Val,
+    node: AstNode | undefined,
+    negated: boolean
+  ): Val => ({ tag: "expect", id: id(), node, subject, negated });
+
+  const leaves = (op: "and" | "or", root: Val): ReadonlyArray<Val> => {
+    const out: Array<Val> = [];
+    const queue = [root];
+    for (let i = 0; i < queue.length && i < MAX_LEAVES; i += 1) {
+      const v = queue[i];
+      if (v?.tag === "term" && v.op === op) queue.push(...v.args);
+      else if (v !== undefined) out.push(v);
+    }
+    return out;
+  };
+  const truth = (v: Val): boolean | undefined => {
+    if (v.tag === "lit") return Boolean(v.value);
+    if (v.tag === "obj" || v.tag === "fn") return true;
+    if (v.tag !== "term") return undefined;
+    if (v.op !== "and" && v.op !== "or") return undefined;
+    const parts = leaves(v.op, v);
+    const decisive = v.op === "or";
+    if (Arr.some(parts, (p) => truth(p) === decisive)) return decisive;
+    if (Arr.every(parts, (p) => truth(p) === !decisive)) return !decisive;
+    const ids = new Set(Arr.map(parts, (p) => p.id));
+    const clash = Arr.some(
+      parts,
+      (p) => p.tag === "term" && p.op === "not" && ids.has(p.args[0]?.id ?? -1)
+    );
+    return clash ? decisive : undefined;
+  };
+  const isBoolean = (v: Val): boolean =>
+    v.tag === "lit"
+      ? typeof v.value === "boolean"
+      : v.tag === "term" && BOOLEAN_OPS.has(v.op);
+  const not = (v: Val): Val => {
+    const known = truth(v);
+    if (known !== undefined) return lit(!known);
+    if (v.tag === "term" && v.op === "not") {
+      const inner = v.args[0];
+      if (inner !== undefined && isBoolean(inner)) return inner;
+    }
+    return term("not", [v]);
+  };
+  const logical = (op: "and" | "or", a: Val, b: Val): Val => {
+    const known = truth(a);
+    if (known !== undefined) return known === (op === "and") ? b : a;
+    return a === b ? a : term(op, [a, b]);
+  };
+  const isIdentity = (v: Val): boolean => v.tag === "obj" || v.tag === "fn";
+  const equal = (a: Val, b: Val, strict = true): Val => {
+    if (a.tag === "lit" && b.tag === "lit") {
+      const known = strict ? a.value === b.value : looseEqual(a.value, b.value);
+      if (known !== undefined) return lit(known);
+    }
+    if (a === b) return lit(true);
+    if (isIdentity(a) && isIdentity(b)) return lit(false);
+    if (strict && isIdentity(a) && b.tag === "lit") return lit(false);
+    if (strict && isIdentity(b) && a.tag === "lit") return lit(false);
+    const [x, y] = a.id < b.id ? [a, b] : [b, a];
+    for (const [flag, other] of [
+      [a, b],
+      [b, a],
+    ] as const)
+      if (flag.tag === "lit" && typeof flag.value === "boolean" && strict)
+        if (isBoolean(other)) return flag.value ? other : not(other);
+    return term(strict ? "eq" : "loose", [x, y]);
+  };
+  const order = (op: "<" | "<=", a: Val, b: Val): Val => {
+    if (a.tag === "lit" && b.tag === "lit") {
+      const out = foldOrder(op, a.value, b.value);
+      if (out !== undefined) return lit(out);
+    }
+    return a === b ? lit(op === "<=") : term(op, [a, b]);
+  };
+  const binary = (op: string, a: Val, b: Val): Val => {
+    switch (op) {
+      case "===":
+        return equal(a, b);
+      case "!==":
+        return not(equal(a, b));
+      case "==":
+        return equal(a, b, false);
+      case "!=":
+        return not(equal(a, b, false));
+      case "<":
+      case "<=":
+        return order(op, a, b);
+      case ">":
+        return order("<", b, a);
+      case ">=":
+        return order("<=", b, a);
+      case "in":
+      case "instanceof":
+        return fresh();
+      default: {
+        if (isIdentity(a) || isIdentity(b)) return fresh();
+        if (a.tag === "lit" && b.tag === "lit") {
+          const out = foldArithmetic(op, a.value, b.value);
+          if (out !== undefined) return lit(out);
+        }
+        return COMMUTATIVE.has(op) && b.id < a.id
+          ? term(op, [b, a])
+          : term(op, [a, b]);
+      }
+    }
+  };
+  const unary = (op: string, v: Val): Val => {
+    if (op === "!") return not(v);
+    if (op === "void") return lit(undefined);
+    if (isIdentity(v)) return fresh();
+    if (v.tag === "lit") {
+      const { value } = v;
+      if (op === "typeof") return lit(value === null ? "object" : typeof value);
+      if (op === "-" && typeof value === "bigint") return lit(-value);
+      if (op === "-" && typeof value === "number") return lit(-value);
+      if (op === "+" && typeof value === "number") return v;
+      if (op === "~" && typeof value === "number") return lit(~value);
+      if (op === "~" && typeof value === "bigint") return lit(~value);
+    }
+    return term(`unary:${op}`, [v]);
+  };
+  const template = (
+    texts: ReadonlyArray<string>,
+    parts: ReadonlyArray<Val>
+  ): Val => {
+    if (Arr.some(parts, isIdentity)) return fresh();
+    let text = texts[0] ?? "";
+    let folded = true;
+    for (const [i, part] of parts.entries()) {
+      if (part.tag !== "lit") folded = false;
+      else text += String(part.value) + (texts[i + 1] ?? "");
+    }
+    return folded && text.length <= MAX_TEXT
+      ? lit(text)
+      : term("template", [...Arr.map(texts, lit), ...parts]);
+  };
+  const coerce = (name: string, v: Val): Val => {
+    if (isIdentity(v)) return fresh();
+    if (name === "Boolean") {
+      const known = truth(v);
+      return known === undefined ? not(not(v)) : lit(known);
+    }
+    if (v.tag === "lit") {
+      const { value } = v;
+      if (name === "String") return lit(String(value));
+      if (name === "Number") return lit(Number(value));
+      if (typeof value === "bigint") return v;
+      if (typeof value === "number" && Number.isSafeInteger(value))
+        return lit(BigInt(value));
+    }
+    return term(`call:${name}`, [v]);
+  };
+  const lengthOf = (v: Val): Val | undefined =>
+    v.tag === "lit" && typeof v.value === "string"
+      ? lit(Str.length(v.value))
+      : undefined;
+  return {
+    lit,
+    api,
+    term,
+    fresh,
+    object,
+    volatile,
+    closure,
+    wrapped,
+    expectation,
+    truth,
+    not,
+    logical,
+    equal,
+    binary,
+    unary,
+    template,
+    coerce,
+    lengthOf,
+    watermark: () => next,
+  };
+};

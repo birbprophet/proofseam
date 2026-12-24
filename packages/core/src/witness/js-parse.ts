@@ -176,6 +176,17 @@ export const parseJsSync = (input: {
   }
 };
 
+export const parseSourceSync = (input: {
+  readonly filename: string;
+  readonly source: string;
+}): JsParseResult => {
+  const parsed = parseJsSync(input);
+  if (parsed.errors.length === 0 || !/\.js$/iu.test(input.filename))
+    return parsed;
+  const asJsx = parseJsSync({ ...input, filename: `${input.filename}x` });
+  return asJsx.errors.length === 0 ? asJsx : parsed;
+};
+
 const builtinRows = new Map([
   ["eval", "typescript.code"],
   ["Function", "typescript.code"],
