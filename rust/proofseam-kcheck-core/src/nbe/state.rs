@@ -494,6 +494,7 @@ pub struct Core {
     pub(super) fresh_level: u32,
     pub(super) declared: usize,
     pub(super) persist: bool,
+    pub(super) list_buffer: Vec<LevelId>,
 }
 
 impl Core {
@@ -536,6 +537,7 @@ impl Core {
             fresh_level: 0,
             declared: usize::MAX,
             persist: on.has(9),
+            list_buffer: Vec::new(),
         })
     }
 

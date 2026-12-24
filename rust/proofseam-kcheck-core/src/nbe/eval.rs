@@ -299,12 +299,14 @@ impl Core {
         if let Some(known) = self.caches.lists.get(key) {
             return Ok(split(known).1);
         }
-        let mut levels = alloc::vec::Vec::new();
+        let mut levels = core::mem::take(&mut self.list_buffer);
+        levels.clear();
         for at in 0..self.heap.terms.levels(list).len() {
             let level = *self.heap.terms.levels(list).get(at).ok_or(Fail::Invalid)?;
             levels.push(self.level_at(level, root)?);
         }
         let value = self.heap.terms.level_list(&levels)?;
+        self.list_buffer = levels;
         self.caches.lists.set(key, pair(0, value));
         Ok(value)
     }
