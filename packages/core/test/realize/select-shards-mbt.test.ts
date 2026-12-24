@@ -1516,6 +1516,12 @@ const closeAll = (
   );
 };
 
+const presentIn = (
+  suites: ReadonlyArray<FormalSuite> | undefined,
+  tree: SourceTree
+): ReadonlyArray<string> =>
+  Arr.filter([...(suites?.[0]?.closure ?? [])], (file) => tree.files.has(file));
+
 const treeOf = (sources: Readonly<Record<string, string>>): SourceTree => {
   const all = new Map([
     ["tsconfig.json", FIXTURE_TSCONFIG],
@@ -1832,7 +1838,7 @@ it.effect(
           Effect.sync(() => {
             const { source, files } = goodCases[index] ?? {};
             assert.deepStrictEqual(
-              [...(goodClosers[index]?.()[0]?.closure ?? [])],
+              presentIn(goodClosers[index]?.(), caseOf(source ?? "").tree),
               [suitePath, ...(files ?? [])],
               source
             );
@@ -1850,6 +1856,7 @@ it.effect(
         Arr.map([twinFiles, ...Arr.map(files, Arr.of)], (present) => ({
           source,
           present,
+          watched: Arr.map(files, (file) => `${WITNESS}/${file}`),
           expected: Arr.map(
             Arr.filter(present, (file) => Arr.contains(files, file)),
             (file) => `${WITNESS}/${file}`
@@ -1879,18 +1886,20 @@ it.effect(
         axes: { index: Arr.range(0, twinCases.length - 1) },
         prop: ({ index }) =>
           Effect.sync(() => {
-            const { source, expected = [] } = twinCases[index] ?? {};
+            const twin = twinCases[index];
+            assert.isDefined(twin);
+            const { source, present, watched, expected } = twin;
             const closed = twinClosers[index]?.() ?? [];
             assert.isAbove(expected.length, 0, source);
             assert.deepStrictEqual(
               Arr.filter(
-                [...(closed[0]?.closure ?? [])],
+                presentIn(closed, twinTree(source, present).tree),
                 (file) => file !== suitePath
               ).sort(),
               expected,
               source
             );
-            for (const file of expected)
+            for (const file of watched)
               assert.deepStrictEqual(slotsOf(file, closed), [suitePath], file);
           }),
       });
@@ -1931,7 +1940,7 @@ it.effect(
       assert.strictEqual(closed.length, SUITES.length);
       const reached = Arr.filter(
         [...closeTriggers({ triggers: EMPTY_TRIGGERS, suites: closed })],
-        (file) => /\.[cm]?[jt]sx?$/u.test(file)
+        (file) => /\.[cm]?[jt]sx?$/u.test(file) && tree.files.has(file)
       );
       const verdict = yield* exhaustive({
         axes: { file: reached },
@@ -2053,6 +2062,7 @@ it.effect(
         [`${WITNESS}/cycle.ts`]: 'import "./second.ts"; import "./plain.js";',
         [`${WITNESS}/plain.js`]: HIDDEN_IMPORTS[0]?.("./hidden.js") ?? "",
         [`${WITNESS}/hidden.js`]: "export {};",
+        [`${WITNESS}/plain.ts`]: "export {};",
         [`${WITNESS}/aliased.ts`]: "export {};",
         "specs.json": JSON.stringify({
           mbt: {
@@ -2085,6 +2095,9 @@ it.effect(
         ),
         [`${WITNESS}/plain.js`, " ", unscoped("2")],
         [`${WITNESS}/hidden.js`, " ", unscoped("2")],
+        [`${WITNESS}/plain.js`, undefined, unscoped("2")],
+        [`${WITNESS}/plain.ts`, undefined, unscoped("2")],
+        [`${WITNESS}/hidden.js`, undefined, unscoped("1 2 3")],
         [
           `${WITNESS}/plain.js`,
           "export interface Bad { value: number }",
@@ -2169,7 +2182,8 @@ it.effect(
               for (const [index, [file, extra, formal]] of cases.entries()) {
                 if (blobless && index !== 1 && index !== 5) continue;
                 git(origin, "reset", "-q", "--hard", base);
-                fs.appendFileSync(path.join(origin, file), `\n${extra}\n`);
+                if (extra === undefined) fs.rmSync(path.join(origin, file));
+                else fs.appendFileSync(path.join(origin, file), `\n${extra}\n`);
                 git(origin, "commit", "-q", "-a", "-m", "edit");
                 const clone = path.join(root, `clone-${index}`);
                 if (blobless) {
@@ -2197,7 +2211,7 @@ it.effect(
                 }
                 assert.deepStrictEqual(
                   select(blobless ? clone : origin, file),
-                  { fallback: extra !== " ", formal },
+                  { fallback: formal?.slots === "1 2 3", formal },
                   file
                 );
               }

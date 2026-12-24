@@ -1427,8 +1427,8 @@
         },
         {
           "file": ".github/scripts/select-shards.ts",
-          "find": "for (const file of closure)\n      if (CODE_FILE",
-          "replace": "for (const file of [...closure])\n      if (CODE_FILE"
+          "find": "for (const file of closure)\n",
+          "replace": "for (const file of [...closure])\n"
         },
         {
           "file": ".github/scripts/select-shards.ts",
@@ -1472,8 +1472,8 @@
         },
         {
           "file": ".github/scripts/select-shards.ts",
-          "find": "if (CODE_FILE.test(file) && !PRODUCTION_SOURCE.test(file))",
-          "replace": "if (CODE_FILE.test(file))"
+          "find": "      !PRODUCTION_SOURCE.test(file) &&\n",
+          "replace": ""
         },
         {
           "file": ".github/scripts/select-shards.ts",
@@ -1537,13 +1537,18 @@
         },
         {
           "file": ".github/scripts/select-shards.ts",
-          "find": "  ].filter((candidate) => files.has(candidate));",
-          "replace": "  ]\n    .filter((candidate) => files.has(candidate))\n    .slice(0, 1);"
+          "find": "  return candidates;\n",
+          "replace": "  return candidates.filter((candidate) => files.has(candidate));\n"
         },
         {
           "file": ".github/scripts/select-shards.ts",
           "find": "  if (files.has(`${base}/package.json`))",
           "replace": "  if (false)"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "(tree.files.has(file) || suite.inputs.has(file))",
+          "replace": "tree.files.has(file)"
         }
       ]
     },

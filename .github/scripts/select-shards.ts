@@ -53,7 +53,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/cli/test/verify-assay-check-integration-mbt.test.ts", 25],
   ["packages/cli/test/verify-assay-integration-mbt.test.ts", 28],
   ["packages/core/test/realize/sdf-equiv.test.ts", 1.3],
-  ["packages/core/test/realize/select-shards-mbt.test.ts", 2.5],
+  ["packages/core/test/realize/select-shards-mbt.test.ts", 2.8],
   ["packages/core/test/verifier/anti-theater-mint-mbt.test.ts", 18],
   ["packages/core/test/verifier/assay-discovery-mbt.test.ts", 12],
   ["packages/core/test/verifier/assay-emitter-integration-mbt.test.ts", 32],
@@ -599,7 +599,7 @@ const resolveAlias = (
   return best?.path;
 };
 
-const localTargets = (input: {
+const candidateTargets = (input: {
   readonly importer: string;
   readonly specifier: string;
   readonly aliases: ReadonlyArray<readonly [string, string]>;
@@ -621,8 +621,9 @@ const localTargets = (input: {
   if (files.has(`${base}/package.json`))
     throw new Error(`unsupported package import ${specifier} in ${importer}`);
   const [, stem, flavor] = /^(.*)\.([cm]?)jsx?$/u.exec(base) ?? [];
-  const targets = [
+  const candidates = [
     base,
+    `${base}/package.json`,
     base.replace(/\.([^./]+)$/u, ".d.$1.ts"),
     ...(stem === undefined
       ? []
@@ -634,10 +635,10 @@ const localTargets = (input: {
       `${base}${ending}`,
       `${base}/index${ending}`,
     ]),
-  ].filter((candidate) => files.has(candidate));
-  if (targets.length === 0)
+  ];
+  if (!candidates.some((candidate) => files.has(candidate)))
     throw new Error(`unresolved local import ${specifier} in ${importer}`);
-  return targets;
+  return candidates;
 };
 
 export const closeFormalSuites = ({
@@ -659,15 +660,19 @@ export const closeFormalSuites = ({
       throw new Error(`missing source file: ${importer}`);
     if (parsed.error !== "") throw new Error(`${importer}: ${parsed.error}`);
     const targets = parsed.specifiers.flatMap((specifier) =>
-      localTargets({ importer, specifier, aliases, files: tree.files })
+      candidateTargets({ importer, specifier, aliases, files: tree.files })
     );
     edges.set(importer, targets);
     return targets;
   };
   return suites.map((suite) => {
     const closure = new Set(suite.inputs);
+    const readable = (file: string): boolean =>
+      CODE_FILE.test(file) &&
+      !PRODUCTION_SOURCE.test(file) &&
+      (tree.files.has(file) || suite.inputs.has(file));
     for (const file of closure)
-      if (CODE_FILE.test(file) && !PRODUCTION_SOURCE.test(file))
+      if (readable(file))
         for (const target of importsOf(file))
           if (!PRODUCTION_SOURCE.test(target)) closure.add(target);
     return { ...suite, closure };
