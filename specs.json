@@ -5102,7 +5102,7 @@
         },
         {
           "file": "packages/core/src/realize/proc.ts",
-          "find": "...(path === exe.path ? [] : [\"--argv0\", i.cmd]),",
+          "find": "    ...(path === target ? [] : [\"--argv0\", input.cmd]),\n",
           "replace": ""
         },
         {
@@ -5112,7 +5112,7 @@
         },
         {
           "file": "packages/core/src/realize/proc.ts",
-          "find": "command: system ? top : exe.path,",
+          "find": "command: system ? top : target,",
           "replace": "command: top,"
         },
         {
@@ -5191,8 +5191,8 @@
         },
         {
           "file": "packages/core/src/witness/runtime.ts",
-          "find": "        command: cmd,\n",
-          "replace": "        command: x,\n"
+          "find": "command: i.command,",
+          "replace": "command: root,"
         }
       ]
     },

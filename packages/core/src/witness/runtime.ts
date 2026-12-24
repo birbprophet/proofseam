@@ -356,6 +356,18 @@ const BW_RO = words(
   `/lib /lib64 /bin /sbin /etc/ld.so.cache /etc/ld.so.conf\n  /etc/ld.so.conf.d /etc/localtime /etc/alternatives /sys/devices/system/cpu`
 );
 
+export const bindReadable = (i: {
+  readonly roots: SArr;
+  readonly command: string;
+}) =>
+  A.flatMap(i.roots, (root) =>
+    bindAround({
+      root,
+      target: root,
+      command: i.command,
+      bind: () => "--ro-bind",
+    })
+  );
 interface SbCall {
   readonly call: Call;
   readonly stage: string;
@@ -408,14 +420,7 @@ ${gs.length > 0 ? `(deny file-read* ${sb(gs)} ${sb(gs, "literal")})` : ""}
       (x) => !A.some(bwRo0, (anc) => anc !== x && inPath({ root: anc, x }))
     );
     const bwGs = dedupeP(A.flatMap(bwRo0, (x) => [j(x, ".git")]));
-    const m = A.flatMap(bwRo, (x) =>
-      bindAround({
-        root: x,
-        target: x,
-        command: cmd,
-        bind: () => "--ro-bind",
-      })
-    );
+    const m = bindReadable({ roots: bwRo, command: cmd });
     const gm = A.flatMap(bwGs, (g) => {
       if (!ex(g)) return [];
       const d = fs.statSync(g).isDirectory();

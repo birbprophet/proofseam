@@ -15,6 +15,8 @@ import {
   type ProcInput,
   runProcAsync,
   runProcSafe,
+  stagePlan,
+  stageProc,
 } from "../../src/realize/proc.ts";
 import { resolveExecutable } from "../../src/realize/rust-guard.ts";
 import { resolveStagedExec } from "../../src/staged-exec.ts";
@@ -22,6 +24,7 @@ import {
   FAULT_KEYS,
   FAULTS,
   hostOps,
+  LEGS,
   ORIGINAL,
   reentrant,
   REFUSALS,
@@ -31,7 +34,7 @@ import {
   withRoot,
 } from "../staged-harness.ts";
 
-const { swapOnceStarted, write } = hostOps;
+const { write, swapOnceStarted, assertDetached, withLeg } = hostOps;
 
 const marker = (tag: string) => `#!/bin/sh\n: > ran\necho ${tag}\n`;
 
@@ -61,39 +64,49 @@ it.live(
           fault: FAULT_KEYS,
           identity: ["default", "pinned", "fresh"] as const,
           primed: ["resolved", "launched"] as const,
+          leg: LEGS,
         },
-        prop: ({ fault, identity, primed }) =>
+        prop: ({ fault, identity, primed, leg }) =>
           withRoot((root) =>
-            Effect.gen(function* () {
-              const label = `${fault} ${identity} ${primed}`;
-              const tool = path.join(root, "bin", "tool");
-              const cwd = path.join(root, "work");
-              fs.mkdirSync(cwd);
-              write(tool, marker(ORIGINAL));
-              const base = { cmd: tool, args: [], cwd };
-              if (primed === "resolved") resolveStagedExec(tool);
-              else yield* runProcAsync(base);
-              fs.rmSync(path.join(cwd, "ran"), { force: true });
-              FAULTS[fault].apply(tool);
-              const out = yield* runProcSafe({
-                ...base,
-                ...(identity === "default" ? {} : { identity }),
-              });
-              const expected = (identity === "fresh" ? FRESH : PINNED)[fault];
-              assert.strictEqual(
-                fs.existsSync(path.join(cwd, "ran")),
-                expected !== undefined,
-                label
-              );
-              assert.strictEqual(out.code, expected === undefined ? 1 : 0);
-              assert.strictEqual(Str.trim(out.stdout), expected ?? "", label);
-              const { code } = FAULTS[fault];
-              if (expected === undefined && code !== undefined)
-                assert.match(out.stderr, REFUSALS[code], label);
-            })
+            withLeg(
+              leg,
+              Effect.gen(function* () {
+                const label = `${fault} ${identity} ${primed} ${leg}`;
+                const tool = path.join(root, "bin", "tool");
+                const cwd = path.join(root, "work");
+                fs.mkdirSync(cwd);
+                write(tool, marker(ORIGINAL));
+                const base = { cmd: tool, args: [], cwd };
+                if (primed === "resolved") resolveStagedExec(tool);
+                else yield* runProcSafe(base);
+                fs.rmSync(path.join(cwd, "ran"), { force: true });
+                FAULTS[fault].apply(tool);
+                const out = yield* runProcSafe({
+                  ...base,
+                  ...(identity === "default" ? {} : { identity }),
+                });
+                const admitted = (
+                  identity === "fresh" || leg === "direct" ? FRESH : PINNED
+                )[fault];
+                const expected = leg === "refused" ? undefined : admitted;
+                assert.strictEqual(
+                  fs.existsSync(path.join(cwd, "ran")),
+                  expected !== undefined,
+                  label
+                );
+                assert.strictEqual(out.code, expected === undefined ? 1 : 0);
+                assert.strictEqual(Str.trim(out.stdout), expected ?? "", label);
+                const { code } = FAULTS[fault];
+                if (leg === "direct") return;
+                if (admitted === undefined && code !== undefined)
+                  assert.match(out.stderr, REFUSALS[code], label);
+                else if (expected === undefined)
+                  assert.match(out.stderr, /failed to spawn: .*bwrap/u, label);
+              })
+            )
           ),
       });
-      assert.strictEqual(verdict.runs, FAULT_KEYS.length * 6);
+      assert.strictEqual(verdict.runs, FAULT_KEYS.length * 6 * LEGS.length);
     }),
   60_000
 );
@@ -116,38 +129,48 @@ it.live(
         axes: {
           swap: SWAP_KEYS,
           lookup: ["absolute", "relative", "searched", "linked"] as const,
+          leg: LEGS,
         },
-        prop: ({ swap, lookup }) =>
+        prop: ({ swap, lookup, leg }) =>
           withRoot((root) =>
-            Effect.gen(function* () {
-              const tool = path.join(root, "bin", "tool");
-              const cwd = path.join(root, "work");
-              fs.mkdirSync(cwd);
-              write(tool, reentrant(ORIGINAL));
-              write(path.join(root, "decoy", "tool"), "decoy", 0o644);
-              fs.symlinkSync("bin/tool", path.join(root, "alias"));
-              const swapping = yield* Effect.forkChild(
-                swapOnceStarted(cwd, () =>
-                  SWAPS[swap](tool, `#!/bin/sh\necho ${TAMPERED}\n`)
-                )
-              );
-              const out = yield* runProcAsync({
-                ...LOOKUPS[lookup](root),
-                args: [cwd],
-                cwd,
-                timeoutMs: 20_000,
-              });
-              yield* Fiber.join(swapping);
-              assert.strictEqual(
-                Str.trim(out.stdout),
-                ORIGINAL,
-                `${swap} ${lookup}`
-              );
-              assert.strictEqual(out.code, 0);
-            })
+            withLeg(
+              leg,
+              Effect.gen(function* () {
+                const tool = path.join(root, "bin", "tool");
+                const cwd = path.join(root, "work");
+                fs.mkdirSync(cwd);
+                write(tool, reentrant(ORIGINAL));
+                write(path.join(root, "decoy", "tool"), "decoy", 0o644);
+                fs.symlinkSync("bin/tool", path.join(root, "alias"));
+                const input = {
+                  ...LOOKUPS[lookup](root),
+                  args: [cwd],
+                  cwd,
+                  timeoutMs: 20_000,
+                };
+                if (leg === "refused") {
+                  assert.strictEqual((yield* runProcSafe(input)).code, 1);
+                  assert.isFalse(fs.existsSync(path.join(cwd, "started")));
+                  return;
+                }
+                const swapping = yield* Effect.forkChild(
+                  swapOnceStarted(cwd, () =>
+                    SWAPS[swap](tool, `#!/bin/sh\necho ${TAMPERED}\n`)
+                  )
+                );
+                const out = yield* runProcAsync(input);
+                yield* Fiber.join(swapping);
+                assert.strictEqual(
+                  Str.trim(out.stdout),
+                  leg === "staged" ? ORIGINAL : TAMPERED,
+                  `${swap} ${lookup} ${leg}`
+                );
+                assert.strictEqual(out.code, 0);
+              })
+            )
           ),
       });
-      assert.strictEqual(verdict.runs, SWAP_KEYS.length * 4);
+      assert.strictEqual(verdict.runs, SWAP_KEYS.length * 4 * LEGS.length);
     }),
   60_000
 );
@@ -168,66 +191,76 @@ it.live(
         axes: {
           siblings: [2, 300] as const,
           linked: [false, true] as const,
+          leg: LEGS,
         },
-        prop: ({ siblings, linked }) =>
+        prop: ({ siblings, linked, leg }) =>
           withRoot((root) =>
-            Effect.gen(function* () {
-              const shell = path.join(root, "shell");
-              const alias = path.join(root, "alias");
-              const cwd = path.join(root, "work");
-              fs.copyFileSync("/usr/bin/bash", shell);
-              fs.chmodSync(shell, 0o755);
-              fs.symlinkSync(shell, alias);
-              fs.mkdirSync(cwd);
-              for (const n of Arr.range(1, siblings))
-                write(path.join(root, `cold-${String(n)}`, "data"), "cold\n");
-              const cmd = linked ? alias : shell;
-              const out = yield* runProcAsync({
-                cmd,
-                args: ["-c", REPORT],
-                cwd,
-              });
-              assert.deepStrictEqual(Str.split("\n")(out.stdout), [
-                cmd,
-                cwd,
-                "cold",
-                "sealed",
-                "dev",
-                "",
-              ]);
-              assert.strictEqual(out.code, 7);
-              assert.strictEqual(
-                fs.readFileSync(path.join(cwd, "made"), "utf8"),
-                "made\n"
-              );
-              assert.isFalse(fs.existsSync(path.join(root, "fresh")));
-              const echoed = yield* runProcAsync({
-                cmd,
-                args: ["-c", "cat; echo err >&2"],
-                cwd,
-                input: "typed",
-              });
-              assert.deepStrictEqual(echoed, {
-                code: 0,
-                stdout: "typed",
-                stderr: "err\n",
-              });
-              const late: ProcInput = {
-                cmd,
-                args: ["-c", "sleep 30; : > late"],
-                cwd,
-                timeoutMs: 300,
-              };
-              const attempt = runProcSafe(late);
-              for (const slow of [yield* attempt, yield* attempt]) {
-                assert.isTrue(slow.timedOut);
-                assert.match(slow.stderr, /timed out after 300ms/u);
-              }
-              assert.isFalse(fs.existsSync(path.join(cwd, "late")));
-            })
+            withLeg(
+              leg,
+              Effect.gen(function* () {
+                const shell = path.join(root, "shell");
+                const alias = path.join(root, "alias");
+                const cwd = path.join(root, "work");
+                if (leg === "staged") fs.copyFileSync("/bin/bash", shell);
+                else write(shell, '#!/bin/sh\nshift\neval "$1"\n');
+                fs.chmodSync(shell, 0o755);
+                fs.symlinkSync(shell, alias);
+                fs.mkdirSync(cwd);
+                for (const n of Arr.range(1, siblings))
+                  write(path.join(root, `cold-${String(n)}`, "data"), "cold\n");
+                const cmd = linked ? alias : shell;
+                const report = { cmd, args: ["-c", REPORT], cwd };
+                if (leg === "refused") {
+                  assert.strictEqual((yield* runProcSafe(report)).code, 1);
+                  assert.isFalse(fs.existsSync(path.join(cwd, "made")));
+                  return;
+                }
+                const out = yield* runProcAsync(report);
+                assert.deepStrictEqual(Str.split("\n")(out.stdout), [
+                  cmd,
+                  cwd,
+                  "cold",
+                  leg === "staged" ? "sealed" : "open",
+                  "dev",
+                  "",
+                ]);
+                assert.strictEqual(out.code, 7);
+                assert.strictEqual(
+                  fs.readFileSync(path.join(cwd, "made"), "utf8"),
+                  "made\n"
+                );
+                assert.strictEqual(
+                  fs.existsSync(path.join(root, "fresh")),
+                  leg === "direct"
+                );
+                const echoed = yield* runProcAsync({
+                  cmd,
+                  args: ["-c", "cat; echo err >&2"],
+                  cwd,
+                  input: "typed",
+                });
+                assert.deepStrictEqual(echoed, {
+                  code: 0,
+                  stdout: "typed",
+                  stderr: "err\n",
+                });
+                const late: ProcInput = {
+                  cmd,
+                  args: ["-c", "sleep 30; : > late"],
+                  cwd,
+                  timeoutMs: 300,
+                };
+                const attempt = runProcSafe(late);
+                for (const slow of [yield* attempt, yield* attempt]) {
+                  assert.isTrue(slow.timedOut);
+                  assert.match(slow.stderr, /timed out after 300ms/u);
+                }
+                assert.isFalse(fs.existsSync(path.join(cwd, "late")));
+              })
+            )
           ),
       });
-      assert.strictEqual(verdict.runs, 4);
+      assert.strictEqual(verdict.runs, 4 * LEGS.length);
     }),
   60_000
 );
@@ -240,63 +273,210 @@ it.live(
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: { order: [0, 1, 2] as const, start: [0, 1, 2] as const },
-        prop: ({ order, start }) =>
+        axes: {
+          order: [0, 1, 2] as const,
+          start: [0, 1, 2] as const,
+          leg: LEGS,
+        },
+        prop: ({ order, start, leg }) =>
           withRoot((root) =>
-            Effect.gen(function* () {
-              const entry = path.join(root, "bin", "impl");
-              const witness = settled(
-                C.makeWitnessEnvelope({
-                  kind: "counterexample",
-                  seamId: "seam",
-                  property: "p",
-                  input: 0,
-                  expected: 1,
-                })
-              );
-              for (const step of Arr.range(0, 2)) {
-                const value = (start + step * order) % 3;
-                write(entry, `#!/bin/sh\necho ${String(value)}\n`);
-                const replay = yield* R.replayCounterexample({
-                  witness,
-                  realization: { kind: "rust", entry: "bin/impl", cwd: root },
-                });
-                assert.strictEqual(
-                  replay._tag,
-                  value === 1 ? "translation_mismatch" : "confirmed_refutation"
+            withLeg(
+              leg,
+              Effect.gen(function* () {
+                const entry = path.join(root, "bin", "impl");
+                const witness = settled(
+                  C.makeWitnessEnvelope({
+                    kind: "counterexample",
+                    seamId: "seam",
+                    property: "p",
+                    input: 0,
+                    expected: 1,
+                  })
                 );
-                write(
-                  entry,
-                  `#!/bin/sh\necho '{"tick":${String(value)},"state":{}}'\n`
-                );
-                const side = { command: entry };
-                const trace = yield* R.runTraceDiffCommands({
-                  seamId: "seam",
-                  cwd: root,
-                  reference: side,
-                  port: side,
+                for (const step of Arr.range(0, 2)) {
+                  const value = (start + step * order) % 3;
+                  write(entry, `#!/bin/sh\necho ${String(value)}\n`);
+                  const replay = yield* R.replayCounterexample({
+                    witness,
+                    realization: { kind: "rust", entry: "bin/impl", cwd: root },
+                  });
+                  const refuted =
+                    value === 1
+                      ? "translation_mismatch"
+                      : "confirmed_refutation";
+                  assert.strictEqual(
+                    replay._tag,
+                    leg === "refused" ? "replay_error" : refuted
+                  );
+                  if (replay._tag === "replay_error")
+                    assert.match(
+                      replay.diagnostic.message,
+                      /failed to spawn: .*bwrap/u
+                    );
+                  write(
+                    entry,
+                    `#!/bin/sh\necho '{"tick":${String(value)},"state":{}}'\n`
+                  );
+                  const side = { command: entry };
+                  const trace = yield* Effect.result(
+                    R.runTraceDiffCommands({
+                      seamId: "seam",
+                      cwd: root,
+                      reference: side,
+                      port: side,
+                    })
+                  );
+                  if (leg === "refused") {
+                    assert.isTrue(Result.isFailure(trace));
+                    if (Result.isFailure(trace))
+                      assert.match(
+                        trace.failure.message,
+                        /failed to spawn: .*bwrap/u
+                      );
+                  } else
+                    assert.strictEqual(settled(trace).receipt.ticksChecked, 1);
+                }
+              })
+            )
+          ),
+      });
+      assert.strictEqual(verdict.runs, 9 * LEGS.length);
+    }),
+  60_000
+);
+
+const HEADER = new Uint8Array([0x7f, 0x45, 0x4c, 0x46]);
+
+it.live(
+  "pins the tool that toolchain resolution returned until it is resolved again",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { revisions: [1, 2, 3] as const, again: [false, true] as const },
+        prop: ({ revisions, again }) =>
+          withRoot((root) =>
+            Effect.sync(() => {
+              const native = path.join(root, "native");
+              const install = (n: number) => {
+                fs.writeFileSync(native, Buffer.concat([HEADER, Buffer.of(n)]));
+                fs.chmodSync(native, 0o755);
+              };
+              const plan = () =>
+                stageProc({
+                  input: { cmd: native, args: [], cwd: root },
+                  env: {},
                 });
-                assert.strictEqual(trace.receipt.ticksChecked, 1);
+              install(0);
+              assert.strictEqual(resolveExecutable(native), native);
+              assert.strictEqual(settled(plan()).bytes[4], 0);
+              install(revisions);
+              if (again) {
+                assert.strictEqual(resolveExecutable(native), native);
+                assert.strictEqual(settled(plan()).bytes[4], revisions);
+                return;
               }
-              const native = path.join(root, "bin", "native");
-              fs.copyFileSync("/usr/bin/true", native);
-              assert.strictEqual(resolveExecutable(native), native);
-              const run = { cmd: native, args: [], cwd: root };
-              assert.strictEqual((yield* runProcSafe(run)).code, 0);
-              fs.copyFileSync("/usr/bin/false", native);
-              const refused = yield* runProcSafe(run);
-              assert.match(refused.stderr, REFUSALS.changed);
-              assert.strictEqual(resolveExecutable(native), native);
-              const rebuilt = yield* runProcSafe(run);
-              assert.deepStrictEqual(rebuilt, {
-                code: 1,
-                stdout: "",
-                stderr: "",
-              });
+              const refused = plan();
+              assert.isTrue(Result.isFailure(refused));
+              if (Result.isFailure(refused))
+                assert.strictEqual(refused.failure.code, "changed");
             })
           ),
       });
-      assert.strictEqual(verdict.runs, 9);
+      assert.strictEqual(verdict.runs, 6);
+    }),
+  60_000
+);
+
+const TARGETS = {
+  "/usr/bin/tool": { open: "--bind /usr /usr", scratch: [], sealed: [] },
+  "/tmp/tool": { open: undefined, scratch: ["/tmp"], sealed: ["/"] },
+  "/tmp/work/bin/tool": {
+    open: undefined,
+    scratch: ["/tmp", "/tmp/work"],
+    sealed: ["/", "/tmp/work"],
+  },
+  "/absent/bin/tool": { open: undefined, scratch: [], sealed: ["/"] },
+} as const;
+const after = (args: ReadonlyArray<string>, flag: string) =>
+  Arr.flatMap(Arr.fromIterable(args.entries()), ([at, arg]) =>
+    arg === flag ? [args[at + 1] ?? ""] : []
+  );
+
+it.live(
+  "plans the same private view on every host without starting a process",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          target: [
+            "/usr/bin/tool",
+            "/tmp/tool",
+            "/tmp/work/bin/tool",
+            "/absent/bin/tool",
+          ] as const,
+          linked: [false, true] as const,
+        },
+        prop: ({ target, linked }) =>
+          Effect.sync(() => {
+            const cmd = linked ? "./alias" : target;
+            const args = stagePlan({
+              input: { cmd, args: ["-x", "--", "y"], cwd: "/absent/cwd" },
+              env: {},
+              path: linked ? "/absent/cwd/alias" : target,
+              target,
+            });
+            const { open, scratch, sealed } = TARGETS[target];
+            assert.deepStrictEqual(after(args, "--tmpfs"), [...scratch]);
+            assert.deepStrictEqual(
+              after(args, "--remount-ro"),
+              open === undefined ? [...sealed] : ["/"]
+            );
+            const text = Arr.join(args, " ");
+            if (open === undefined) assertDetached(args, { target, fd: 3 });
+            else assert.include(text, ` ${open} --perms 0555 `);
+            assert.include(text, " --dev-bind-try /dev /dev ");
+            assert.deepStrictEqual(args.slice(args.indexOf("--chdir")), [
+              "--chdir",
+              "/absent/cwd",
+              ...(linked ? ["--argv0", cmd] : []),
+              "--",
+              target,
+              "-x",
+              "--",
+              "y",
+            ]);
+          }),
+      });
+      assert.strictEqual(verdict.runs, 8);
+      yield* withRoot((root) =>
+        Effect.sync(() => {
+          for (const n of Arr.range(1, 300))
+            write(path.join(root, `cold-${String(n)}`, "data"), "cold\n");
+          const cwd = path.join(root, "work");
+          fs.mkdirSync(cwd);
+          write(path.join(root, "bin", "tool"), ORIGINAL);
+          write(path.join(root, "decoy", "tool"), "decoy", 0o644);
+          const { args } = settled(
+            stageProc({
+              input: { cmd: "tool", args: [`--in=${root}/cold-7/data`], cwd },
+              env: { PATH: `${root}/none:${root}/decoy:../bin` },
+            })
+          );
+          const target = path.join(root, "bin", "tool");
+          assertDetached(args, { target, fd: 3 });
+          const below = (flag: string) =>
+            Arr.filter(after(args, flag), Str.startsWith(`${root}/`));
+          assert.sameMembers(below("--bind-try"), [
+            cwd,
+            `${root}/cold-7`,
+            `${root}/decoy`,
+          ]);
+          assert.lengthOf(
+            Arr.filter(after(args, "--symlink"), Str.endsWith("/cold-9")),
+            1
+          );
+        })
+      );
     }),
   60_000
 );

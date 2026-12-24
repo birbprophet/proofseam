@@ -307,66 +307,80 @@ const readCommand = (
         known === undefined ? resolveStagedExec(path) : readStagedExec(known)
       );
 
-interface StagedCall {
-  readonly args: ReadonlyArray<string>;
-  readonly bytes: Uint8Array;
+interface StageRequest {
+  readonly input: ProcInput;
+  readonly env: NodeJS.ProcessEnv;
 }
-const stageProc = (
-  i: ProcInput,
-  env: NodeJS.ProcessEnv
-): R.Result<StagedCall, StagedExecError> => {
-  const path = locateCommand(i, env);
-  const cwd = resolve(i.cwd);
+export const stagePlan = ({
+  input,
+  env,
+  path,
+  target,
+}: StageRequest & {
+  readonly path: string;
+  readonly target: string;
+}): ReadonlyArray<string> => {
+  const cwd = resolve(input.cwd);
   const mentions = A.join(
-    [cwd, i.cwd, ...i.args, ...A.filter(Rec.values(env), isStr)],
+    [cwd, input.cwd, ...input.args, ...A.filter(Rec.values(env), isStr)],
     "\n"
   );
-  return R.map(readCommand(i, path), (exe) => {
-    const system = A.some(SYSTEM_ROOTS, (root) =>
-      isBelow({ root, path: exe.path })
-    );
-    const top = `/${Str.split("/")(exe.path)[1] ?? ""}`;
-    const inTmp = isBelow({ root: "/tmp", path: exe.path });
-    const above = dirname(exe.path);
-    const sealed =
-      inTmp && above !== "/tmp"
-        ? A.join(A.take(Str.split("/")(above), 3), "/")
-        : undefined;
-    const host = bindAround({
-      root: "/",
-      target: "/",
-      command: system ? top : exe.path,
-      bind: bindHost,
-      crowded: { limit: CROWD_LIMIT, alias: HOST_ALIAS, mentions },
-    });
-    const args = [
-      "--die-with-parent",
-      ...(inTmp ? ["--perms", "1777", "--tmpfs", "/tmp"] : []),
-      ...(sealed === undefined ? [] : ["--tmpfs", sealed]),
-      ...host,
-      ...(system ? [bindHost(top), top, top] : []),
-      ...stageArgs({ fd: EXEC_FD, target: exe.path }),
-      ...(sealed === undefined ? [] : ["--remount-ro", sealed]),
-      "--chdir",
-      cwd,
-      ...(path === exe.path ? [] : ["--argv0", i.cmd]),
-      "--",
-      exe.path,
-      ...i.args,
-    ];
-    return { args, bytes: exe.bytes };
+  const system = A.some(SYSTEM_ROOTS, (root) =>
+    isBelow({ root, path: target })
+  );
+  const top = `/${Str.split("/")(target)[1] ?? ""}`;
+  const inTmp = isBelow({ root: "/tmp", path: target });
+  const above = dirname(target);
+  const sealed =
+    inTmp && above !== "/tmp"
+      ? A.join(A.take(Str.split("/")(above), 3), "/")
+      : undefined;
+  const host = bindAround({
+    root: "/",
+    target: "/",
+    command: system ? top : target,
+    bind: bindHost,
+    crowded: { limit: CROWD_LIMIT, alias: HOST_ALIAS, mentions },
   });
+  return [
+    "--die-with-parent",
+    ...(inTmp ? ["--perms", "1777", "--tmpfs", "/tmp"] : []),
+    ...(sealed === undefined ? [] : ["--tmpfs", sealed]),
+    ...host,
+    ...(system ? [bindHost(top), top, top] : []),
+    ...stageArgs({ fd: EXEC_FD, target }),
+    ...(sealed === undefined ? [] : ["--remount-ro", sealed]),
+    "--chdir",
+    cwd,
+    ...(path === target ? [] : ["--argv0", input.cmd]),
+    "--",
+    target,
+    ...input.args,
+  ];
 };
+export const stageProc = ({ input, env }: StageRequest) => {
+  const path = locateCommand(input, env);
+  return R.map(readCommand(input, path), ({ path: target, bytes }) => ({
+    args: stagePlan({ input, env, path, target }),
+    bytes,
+  }));
+};
+
+const fmtStage = (cmd: string, err: PE.PlatformError): string =>
+  `Command failed to spawn: ${cmd}: cannot start ${BWRAP} to stage it: ${err.cause instanceof Error ? err.cause.message : err.reason._tag}`;
 
 const spawnProc = (i: ProcInput, staged: Def.Deferred<void>) =>
   E.gen(function* () {
     const env = procEnv(i.envMode, i.env);
     const mapErr = E.mapError((e: PE.PlatformError) =>
-      ProcExecError.make({ message: fmtSpawn(i.cmd, e), cause: e })
+      ProcExecError.make({
+        message: (process.platform === "linux" ? fmtStage : fmtSpawn)(i.cmd, e),
+        cause: e,
+      })
     );
     const call =
       process.platform === "linux"
-        ? yield* E.fromResult(stageProc(i, env)).pipe(
+        ? yield* E.fromResult(stageProc({ input: i, env })).pipe(
             E.mapError((e) =>
               ProcExecError.make({
                 message: `Command failed to spawn: ${i.cmd}: ${e.message}`,

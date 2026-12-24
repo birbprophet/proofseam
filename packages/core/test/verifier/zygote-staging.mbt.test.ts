@@ -8,13 +8,18 @@ import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import { ChildProcess } from "effect/process";
 import * as CPS from "effect/process/ChildProcessSpawner";
+import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
 
 import { makeZygotePool } from "../../src/verifier/zygote-pool.ts";
 import {
   FAULT_KEYS,
   FAULTS,
   hostOps,
+  type Leg,
+  LEGS,
   ORIGINAL,
   SWAP_KEYS,
   SWAPS,
@@ -22,7 +27,7 @@ import {
   withRoot,
 } from "../staged-harness.ts";
 
-const { assertDetached, write } = hostOps;
+const { write, assertDetached, withLeg } = hostOps;
 
 const BWRAP = "/usr/bin/bwrap";
 const fakeLean = (tag: string) => `#!/usr/bin/sh
@@ -66,73 +71,112 @@ const withElanHome = <A, E, R>(home: string, use: Effect.Effect<A, E, R>) =>
       })
   );
 
+interface Boot {
+  readonly args: ReadonlyArray<string>;
+  readonly sent: Effect.Effect<string, unknown>;
+}
+const absent = ChildProcess.make("/absent/bwrap", []);
 const spying = <A, E, R>(
-  onBoot: (args: ReadonlyArray<string>) => void,
+  i: {
+    readonly leg: Leg;
+    readonly lean: string;
+    readonly onBoot: (boot: Boot) => void;
+  },
   use: Effect.Effect<A, E, R>
 ) =>
   Effect.gen(function* () {
     const real = yield* CPS.ChildProcessSpawner;
     const spy = CPS.make((command) =>
       Effect.suspend(() => {
-        if (command._tag === "StandardCommand") {
-          const words = [command.command, ...command.args];
-          if (Arr.contains(words, BWRAP) && Arr.contains(words, "--info-fd"))
-            onBoot(Arr.filter(command.args, Predicate.isString));
-        }
-        return real.spawn(command);
+        if (command._tag !== "StandardCommand") return real.spawn(command);
+        const args = Arr.filter(command.args, Predicate.isString);
+        assert.notInclude([command.command, ...args], i.lean);
+        if (command.command !== BWRAP && !Arr.contains(args, BWRAP))
+          return real.spawn(command);
+        const input = command.options.additionalFds?.["fd5"];
+        const sent =
+          typeof input === "object" && input.type === "input"
+            ? input.stream
+            : undefined;
+        assert.isDefined(sent);
+        i.onBoot({ args, sent: Stream.mkString(Stream.decodeText(sent)) });
+        return real.spawn(i.leg === "staged" ? command : absent);
       })
     );
     return yield* use.pipe(Effect.provideService(CPS.ChildProcessSpawner, spy));
   });
+
+const refusesUnsandboxed = <A, R>(pool: Effect.Effect<A, unknown, R>) =>
+  Effect.map(Effect.result(pool), (made) =>
+    assert.deepStrictEqual(made, Result.fail("crashed"))
+  );
 
 it.live(
   "respawns a worker only from the identity captured when the pool was created",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: { fault: FAULT_KEYS },
-        prop: ({ fault }) =>
+        axes: { fault: FAULT_KEYS, leg: LEGS },
+        prop: ({ fault, leg }) =>
           withRoot((home) =>
             withElanHome(
               home,
-              Effect.scoped(
-                Effect.gen(function* () {
-                  const lean = install(home);
-                  let boots = 0;
-                  yield* spying(
-                    (args) => {
-                      boots += 1;
-                      assertDetached(args, { target: "/lean/bin/lean", fd: 5 });
-                    },
-                    Effect.gen(function* () {
-                      const pool = yield* makeZygotePool();
-                      const first = yield* pool.run({ code: "first" });
-                      assert.deepStrictEqual(first, {
-                        status: "ok",
-                        output: REPLY,
-                        generation: 1,
-                      });
-                      const dead = yield* pool.run({ code: "poison" });
-                      assert.strictEqual(dead.status, "crashed");
-                      const { apply, code } = FAULTS[fault];
-                      apply(lean);
-                      const next = yield* pool.run({ code: "next" });
-                      const admitted = code === undefined;
-                      assert.strictEqual(boots, admitted ? 2 : 1, fault);
-                      assert.strictEqual(
-                        next.status,
-                        admitted ? "ok" : "crashed",
-                        fault
-                      );
-                      assert.strictEqual(next.output, admitted ? REPLY : "");
-                    })
-                  );
-                })
+              withLeg(
+                leg,
+                Effect.scoped(
+                  Effect.gen(function* () {
+                    const lean = install(home);
+                    let boots = 0;
+                    const { apply, code } = FAULTS[fault];
+                    const admitted = code === undefined;
+                    yield* spying(
+                      {
+                        leg,
+                        lean,
+                        onBoot: ({ args }) => {
+                          boots += 1;
+                          assertDetached(args, {
+                            target: "/lean/bin/lean",
+                            fd: 5,
+                          });
+                          if (leg !== "staged" && boots === 1) apply(lean);
+                        },
+                      },
+                      Effect.gen(function* () {
+                        if (leg !== "staged") {
+                          yield* refusesUnsandboxed(
+                            makeZygotePool({ maxWorkers: 2 })
+                          );
+                          assert.strictEqual(boots, admitted ? 2 : 1, fault);
+                          return;
+                        }
+                        const pool = yield* makeZygotePool();
+                        const first = yield* pool.run({ code: "first" });
+                        assert.deepStrictEqual(first, {
+                          status: "ok",
+                          output: REPLY,
+                          generation: 1,
+                        });
+                        const dead = yield* pool.run({ code: "poison" });
+                        assert.strictEqual(dead.status, "crashed");
+                        apply(lean);
+                        const next = yield* pool.run({ code: "next" });
+                        assert.strictEqual(boots, admitted ? 2 : 1, fault);
+                        assert.strictEqual(
+                          next.status,
+                          admitted ? "ok" : "crashed",
+                          fault
+                        );
+                        assert.strictEqual(next.output, admitted ? REPLY : "");
+                      })
+                    );
+                  })
+                )
               )
             )
           ),
       });
-      assert.strictEqual(verdict.runs, FAULT_KEYS.length);
+      assert.strictEqual(verdict.runs, FAULT_KEYS.length * LEGS.length);
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000
 );
@@ -142,38 +186,63 @@ it.live(
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: { swap: SWAP_KEYS, when: ["spawn", "serving"] as const },
-        prop: ({ swap, when }) =>
+        axes: {
+          swap: SWAP_KEYS,
+          when: ["spawn", "serving"] as const,
+          leg: LEGS,
+        },
+        prop: ({ swap, when, leg }) =>
           withRoot((home) =>
             withElanHome(
               home,
-              Effect.scoped(
-                Effect.gen(function* () {
-                  const lean = install(home);
-                  const tamper = () => {
-                    SWAPS[swap](lean, fakeLean(TAMPERED));
-                    if (swap === "parent")
-                      write(path.join(path.dirname(lean), "near"), "far\n");
-                  };
-                  yield* spying(
-                    () => {
-                      if (when === "spawn" && swap !== "parent") tamper();
-                    },
-                    Effect.gen(function* () {
-                      const pool = yield* makeZygotePool();
-                      if (when === "serving" || swap === "parent") tamper();
-                      const job = yield* pool.run({ code: "job" });
-                      assert.strictEqual(job.status, "ok");
-                      assert.strictEqual(job.output, REPLY, `${swap} ${when}`);
-                    })
-                  );
-                  assert.include(fs.readFileSync(lean, "utf8"), TAMPERED);
-                })
+              withLeg(
+                leg,
+                Effect.scoped(
+                  Effect.gen(function* () {
+                    const lean = install(home);
+                    const tamper = () => {
+                      SWAPS[swap](lean, fakeLean(TAMPERED));
+                      if (swap === "parent")
+                        write(path.join(path.dirname(lean), "near"), "far\n");
+                    };
+                    const boots: Array<Boot> = [];
+                    yield* spying(
+                      {
+                        leg,
+                        lean,
+                        onBoot: (boot) => {
+                          boots.push(boot);
+                          if (when === "spawn" && swap !== "parent") tamper();
+                        },
+                      },
+                      Effect.gen(function* () {
+                        if (leg !== "staged") {
+                          yield* refusesUnsandboxed(makeZygotePool());
+                          if (when === "serving" || swap === "parent") tamper();
+                          assert.lengthOf(boots, 1);
+                          for (const { sent } of boots)
+                            assert.strictEqual(yield* sent, fakeLean(ORIGINAL));
+                          return;
+                        }
+                        const pool = yield* makeZygotePool();
+                        if (when === "serving" || swap === "parent") tamper();
+                        const job = yield* pool.run({ code: "job" });
+                        assert.strictEqual(job.status, "ok");
+                        assert.strictEqual(
+                          job.output,
+                          REPLY,
+                          `${swap} ${when}`
+                        );
+                      })
+                    );
+                    assert.include(fs.readFileSync(lean, "utf8"), TAMPERED);
+                  })
+                )
               )
             )
           ),
       });
-      assert.strictEqual(verdict.runs, SWAP_KEYS.length * 2);
+      assert.strictEqual(verdict.runs, SWAP_KEYS.length * 2 * LEGS.length);
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000
 );
@@ -198,15 +267,15 @@ it.live(
   () =>
     Effect.gen(function* () {
       const all = yield* exhaustive({
-        axes: { layout: LAYOUT_KEYS },
-        prop: ({ layout }) => poolFor(layout),
+        axes: { layout: LAYOUT_KEYS, leg: LEGS },
+        prop: ({ layout, leg }) => withLeg(leg, poolFor(layout, leg)),
       });
-      assert.strictEqual(all.runs, LAYOUT_KEYS.length);
+      assert.strictEqual(all.runs, LAYOUT_KEYS.length * LEGS.length);
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000
 );
 
-const poolFor = (layout: (typeof LAYOUT_KEYS)[number]) =>
+const poolFor = (layout: (typeof LAYOUT_KEYS)[number], leg: Leg) =>
   withRoot((root) => {
     const home = path.join(root, "elan");
     const lean = install(home);
@@ -228,8 +297,12 @@ const poolFor = (layout: (typeof LAYOUT_KEYS)[number]) =>
     return withElanHome(
       home,
       spying(
-        () => {
-          boots += 1;
+        {
+          leg,
+          lean,
+          onBoot: () => {
+            boots += 1;
+          },
         },
         Effect.scoped(
           Effect.gen(function* () {
@@ -242,11 +315,12 @@ const poolFor = (layout: (typeof LAYOUT_KEYS)[number]) =>
       Effect.match({
         onFailure: (fault) => {
           assert.strictEqual(fault, "crashed", layout);
-          assert.isFalse(LAYOUTS[layout], layout);
-          assert.strictEqual(boots, 0, layout);
+          const attempted = leg !== "staged" && LAYOUTS[layout];
+          assert.strictEqual(boots, attempted ? 1 : 0, layout);
+          assert.isTrue(attempted || !LAYOUTS[layout], layout);
         },
         onSuccess: (job) => {
-          assert.isTrue(LAYOUTS[layout], layout);
+          assert.isTrue(leg === "staged" && LAYOUTS[layout], layout);
           assert.strictEqual(job.output, REPLY, layout);
           assert.strictEqual(boots, 1, layout);
         },

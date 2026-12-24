@@ -8,6 +8,24 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Str from "effect/String";
 
+export type Leg = "staged" | "direct" | "refused";
+export const LEGS: ReadonlyArray<Leg> =
+  process.platform === "linux" ? ["staged", "direct"] : ["direct", "refused"];
+const withLeg = <A, E, R>(leg: Leg, use: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const previous = process.platform;
+      const value = leg === "direct" ? "darwin" : "linux";
+      Object.defineProperty(process, "platform", { value });
+      return previous;
+    }),
+    () => use,
+    (value) =>
+      Effect.sync(() => {
+        Object.defineProperty(process, "platform", { value });
+      })
+  );
+
 export const ORIGINAL = "ORIGINAL";
 export const TAMPERED = "TAMPERED";
 
@@ -94,10 +112,12 @@ export const REFUSALS = {
 } as const;
 
 export const reentrant = (tag: string) => `#!/bin/sh
+{
 if [ "$1" = again ]; then echo ${tag}; exit 0; fi
 : > "$1/started"
 while [ ! -e "$1/swapped" ]; do sleep 0.02; done
 exec "$0" again
+}
 `;
 
 const swapOnceStarted = (dir: string, swap: () => void) =>
@@ -147,4 +167,4 @@ const assertDetached = (
   ]);
 };
 
-export const hostOps = { write, swapOnceStarted, assertDetached };
+export const hostOps = { write, swapOnceStarted, assertDetached, withLeg };
