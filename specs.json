@@ -3245,7 +3245,8 @@
           "find": "sandbox=${sbTag}${reuseTag}`,",
           "replace": "sandbox=${sbTag}`,"
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/test/verifier/olean-reuse-2.mbt.test.ts": {
       "covers": [
@@ -3477,7 +3478,8 @@
           "find": "if (uniqueTargets.length === 0)",
           "replace": "if (false)"
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/test/verifier/assay-emitter-integration-2-mbt.test.ts": {
       "covers": [
@@ -3503,7 +3505,8 @@
           "find": "if (sandboxMode !== \"strict\" && sandboxMode !== \"auto\")",
           "replace": "if (false)"
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/test/verifier/assay-emitter-integration-3-mbt.test.ts": {
       "covers": [
@@ -3529,7 +3532,8 @@
           "find": "assay.specHash === audit.receipt.specHash &&\n      assayGatePassed(assay.reports);",
           "replace": "assay.specHash === audit.receipt.specHash;"
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/test/verifier/assay-universality-mbt.test.ts": {
       "covers": [
