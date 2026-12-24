@@ -717,6 +717,9 @@ impl Core {
     }
 
     pub(super) fn level_zero(&mut self, level: LevelId) -> Res<bool> {
+        if self.levels.is_nonzero(level) {
+            return Ok(false);
+        }
         self.levels_equal(level, self.levels.zero())
     }
 
