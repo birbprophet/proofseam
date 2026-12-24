@@ -51,7 +51,7 @@ export const buildLeancheckerReplayArgs = (i: {
   readonly moduleName: string;
   readonly fresh: boolean;
 }): ReadonlyArray<string> =>
-  i.fresh ? ["--fresh", i.moduleName] : [i.moduleName];
+  i.fresh ? ["-v", "--fresh", i.moduleName] : ["-v", i.moduleName];
 
 export const summarizeReplayReport = (i: {
   readonly fresh: boolean;
@@ -174,6 +174,122 @@ export const expectedScript = (i: {
     ", "
   );
   return `import Lean.CoreM\n${imp}\n${defs}\n${normEDef(fn)}\ndef psRunExp${i.nonce} : _root_.Lean.Core.CoreM _root_.Unit := do\n  let env ← _root_.Lean.MonadEnv.getEnv\n  for (nm, expNm) in ([${items}] : _root_.List (_root_.String × _root_.Lean.Name)) do\n    match _root_.Lean.Environment.find? env expNm with\n    | some (.defnInfo expDi) =>\n      _root_.IO.println s!"EXP:${i.nonce}:{nm}:{${fn} expDi.value}"\n    | _ => _root_.Lean.throwError s!"missing expected definition {nm}"\n  _root_.IO.println "EXP_DONE:${i.nonce}"\n#eval psRunExp${i.nonce}\n`;
+};
+
+export interface KernelVector {
+  readonly leanName: string;
+  readonly renderedArgs: ReadonlyArray<string>;
+  readonly renderedExpected: string;
+  readonly returnType: string;
+}
+
+export const KERNEL_VECTOR_MODULE = "KernelVectorRun";
+
+const kernelVectorStatement = (v: KernelVector): string =>
+  `(${A.join([`_root_.${v.leanName}`, ...v.renderedArgs], " ")} : ${v.returnType}) = (${v.renderedExpected} : ${v.returnType})`;
+
+export const kernelVectorModule = (i: {
+  readonly imports: ReadonlyArray<string>;
+  readonly vectors: ReadonlyArray<KernelVector>;
+}): string =>
+  `${A.join(
+    [
+      ...A.map(i.imports, (m) => `import ${m}`),
+      ...A.map(
+        i.vectors,
+        (v, idx) =>
+          `theorem psVec${String(idx)} : ${kernelVectorStatement(v)} := _root_.rfl`
+      ),
+    ],
+    "\n"
+  )}\n`;
+
+export const kernelVectorAuditScript = (i: {
+  readonly nonce: string;
+  readonly imports: ReadonlyArray<string>;
+  readonly vectors: ReadonlyArray<KernelVector>;
+  readonly allowedAxioms: ReadonlyArray<string>;
+}): string => {
+  const { nonce } = i;
+  const count = String(i.vectors.length);
+  const names = (xs: ReadonlyArray<string>) =>
+    A.join(
+      A.map(xs, (x) => `\`${x}`),
+      ", "
+    );
+  const rows = A.join(
+    A.map(
+      i.vectors,
+      (_, k) =>
+        `(\`psVec${String(k)}, \`psWant${nonce}x${String(k)}, \`psCheck${nonce}x${String(k)})`
+    ),
+    ", "
+  );
+  return `${A.join(
+    [
+      "import Lean.AddDecl",
+      "import Lean.Util.CollectAxioms",
+      ...A.map(i.imports, (m) => `import ${m}`),
+      `import ${KERNEL_VECTOR_MODULE}`,
+      ...A.map(
+        i.vectors,
+        (v, k) =>
+          `def psWant${nonce}x${String(k)} : Prop := ${kernelVectorStatement(v)}`
+      ),
+      `def psRunVec${nonce} : _root_.Lean.Core.CoreM _root_.Unit := do`,
+      "  let env ← _root_.Lean.MonadEnv.getEnv",
+      `  let some modIdx := _root_.Lean.Environment.getModuleIdx? env \`${KERNEL_VECTOR_MODULE} | _root_.Lean.throwError "missing vector module"`,
+      '  let some modData := env.header.moduleData[modIdx.toNat]? | _root_.Lean.throwError "missing vector module data"',
+      "  let isThm := fun (n : _root_.Lean.Name) => match _root_.Lean.Environment.find? env n with | some (.thmInfo _) => !n.isInternal | _ => false",
+      `  if (modData.constNames.filter isThm).size != ${count} then _root_.Lean.throwError "unexpected vector theorem count"`,
+      `  let allowed : _root_.List _root_.Lean.Name := [${names(i.allowedAxioms)}]`,
+      `  for (nm, want, chk) in ([${rows}] : _root_.List (_root_.Lean.Name × _root_.Lean.Name × _root_.Lean.Name)) do`,
+      '    if _root_.Lean.Environment.getModuleIdxFor? env nm != _root_.Option.some modIdx then _root_.Lean.throwError s!"vector theorem not in vector module: {nm}"',
+      '    let some (.thmInfo ti) := _root_.Lean.Environment.find? env nm | _root_.Lean.throwError s!"missing vector theorem {nm}"',
+      "    for ax in ← _root_.Lean.collectAxioms nm do",
+      '      if !(_root_.List.contains allowed ax) then _root_.Lean.throwError s!"unexpected axiom {ax}"',
+      "    let decl := _root_.Lean.Declaration.thmDecl ⟨⟨chk, [], .const want []⟩, ti.value, [chk]⟩",
+      "    match _root_.Lean.Kernel.Environment.addDecl (_root_.Lean.Environment.toKernelEnv env) {} decl with",
+      `    | .ok _ => _root_.IO.println s!"VEC:${nonce}:{nm}"`,
+      '    | .error _ => _root_.Lean.throwError s!"kernel rejected vector theorem {nm}"',
+      `  _root_.IO.println "VEC_DONE:${nonce}:${count}"`,
+      `#eval psRunVec${nonce}`,
+    ],
+    "\n"
+  )}\n`;
+};
+
+export const kernelVectorFailure = (i: {
+  readonly nonce: string;
+  readonly vectors: ReadonlyArray<KernelVector>;
+  readonly audited: ProcResult;
+  readonly replayed: ReplayRunResult;
+  readonly compiledDigest: string | undefined;
+  readonly checkedDigest: string | undefined;
+}): string | undefined => {
+  const count = i.vectors.length;
+  const output = (r: ProcResult) => Str.trim(`${r.stderr}\n${r.stdout}`);
+  if (!i.replayed.report.passed)
+    return `Kernel vector replay failed: ${output(i.replayed.chk)}`;
+  if (i.audited.code !== 0 || i.audited.timedOut === true)
+    return `Kernel vector audit failed: ${output(i.audited)}`;
+  if (i.compiledDigest === undefined || i.compiledDigest !== i.checkedDigest)
+    return "Kernel vector module changed between compilation, replay, and audit";
+  const markers = A.filter(
+    Str.split("\n")(i.audited.stdout),
+    (line) =>
+      Str.startsWith(`VEC:${i.nonce}:`)(line) ||
+      Str.startsWith(`VEC_DONE:${i.nonce}:`)(line)
+  );
+  const wanted = [
+    ...A.map(i.vectors, (_, k) => `VEC:${i.nonce}:psVec${String(k)}`),
+    `VEC_DONE:${i.nonce}:${String(count)}`,
+  ];
+  return count > 0 &&
+    markers.length === wanted.length &&
+    A.every(wanted, (line, k) => line === markers[k])
+    ? undefined
+    : `Kernel vector audit is incomplete: expected ${String(count)} checked theorems`;
 };
 
 export const parseExpNorms = (i: {
@@ -312,6 +428,28 @@ export const runLeanAsync = (i: {
     ...(i.timeoutMs === undefined ? {} : { timeoutMs: i.timeoutMs }),
   });
 
+export const judgeReplay = (i: {
+  readonly moduleName: string;
+  readonly fresh: boolean;
+  readonly boundMs: number;
+  readonly durationMs: number;
+  readonly chk: ProcResult;
+}): LeancheckerReplayModuleReport => {
+  const timedOut = i.chk.timedOut === true || i.durationMs > i.boundMs;
+  const marker = `replaying ${i.moduleName}${i.fresh ? " with --fresh" : ""}`;
+  const named = A.filter(
+    Str.split("\n")(i.chk.stdout),
+    (line) => Str.trim(line) === marker
+  ).length;
+  return {
+    moduleName: i.moduleName,
+    fresh: i.fresh,
+    passed: i.chk.code === 0 && !timedOut && named === 1,
+    durationMs: i.durationMs,
+    timedOut,
+  };
+};
+
 export const runReplayAsync = (i: {
   readonly checker: string;
   readonly moduleName: string;
@@ -336,16 +474,15 @@ export const runReplayAsync = (i: {
       0,
       Math.round((yield* Clock.currentTimeMillis) - startMs)
     );
-    const timedOut = chk.timedOut === true || durationMs > i.boundMs;
     return {
       chk,
-      report: {
+      report: judgeReplay({
         moduleName: i.moduleName,
         fresh: i.fresh,
-        passed: chk.code === 0 && !timedOut,
+        boundMs: i.boundMs,
         durationMs,
-        timedOut,
-      },
+        chk,
+      }),
     };
   });
 

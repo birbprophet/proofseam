@@ -41,7 +41,7 @@ Proofseam exits `2` with `SILENT_WEAKENING` (`direction: "weaker"`, `detail: "he
 | --- | --- | --- |
 | Lean 4 | `witness`, `verify`, `analyze` | Compares theorem statements and definitions (`witness`), kernel-checks modules and rejects forbidden syntax such as `unsafe` or `implemented_by` (`verify` / `lean-audit`), and flags `sorry`, tactic `admit`, `debug.skipKernelTC`, and unclosed syntax (`analyze`). |
 | TypeScript & JavaScript | `analyze`, `gate boundary`, `gate stateful-drift` | Flags `Date.now`, `Math.random`, `eval`, and `Function`, plus circular or vacuous assertions in `Verify.model`, `fc.property`, and `checkTape` specs (`analyze`), walks transitive module imports at a boundary (`gate boundary`), and checks JSON-described schema migrations and bounded state-machine invariants (`gate stateful-drift`). |
-| Rust | `realize audit`, `realize verify` | Audits `#![no_std]` and `#![forbid(unsafe_code)]` crates (`realize audit`), and executes conformance vectors natively while an optional `wasm32` check verifies `cargo check --lib --target wasm32-unknown-unknown` compilation (`realize verify`). |
+| Rust | `realize audit`, `realize verify` | Audits `#![no_std]` and `#![forbid(unsafe_code)]` crates (`realize audit`), and executes conformance vectors natively (at least one is required unless the request sets `vectorPolicy: "none"`) while an optional `wasm32` check verifies `cargo check --lib --target wasm32-unknown-unknown` compilation (`realize verify`). |
 | Other languages | `trace-diff`, `trace-audit` | Compares black-box reference and candidate executables over JSONL traces (`trace-diff`) and gates trace seam receipts (`trace-audit`). |
 
 ## Common commands

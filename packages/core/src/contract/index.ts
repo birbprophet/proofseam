@@ -133,6 +133,8 @@ export {
   PermissionMap,
   WorkflowContractRule,
   WorkflowGateStepRule,
+  WorkflowStepOrderRule,
+  WorkflowStepSelector,
 } from "./contract-lock.ts";
 export {
   COVERAGE_DROP_SCHEMA_VERSION,
