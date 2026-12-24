@@ -7,6 +7,7 @@ import * as C from "@proofseam/core/contract";
 import type * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
@@ -18,6 +19,10 @@ import {
   LAKE_FIXTURE,
   LAKE_VARIANT_NAMES,
   LAKE_VARIANTS,
+  mintThenLake,
+  PATTERNS,
+  PATTERNS_FILE,
+  requirePatterns,
   type LakeCase,
   type LakeEdit,
   type LakeOutcome,
@@ -27,6 +32,14 @@ const TIMEOUT = 60_000;
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 const DIGEST = C.sha256Digest("other");
 const THEOREMS = [
+  "Fixture.rank_twice",
+  "Fixture.rank_queued_pos",
+  "Fixture.rank_queued",
+  "Fixture.rank_idle",
+  "Fixture.phases_differ",
+  "Fixture.ready_bound",
+  "Fixture.idle_ready",
+  "Fixture.chosen_le",
   "Fixture.twice_bound",
   "Fixture.scale_twice",
   "Fixture.scale_mono",
@@ -92,6 +105,8 @@ const finding = (
 ) => ({ code, moduleName: "fixture.model", theoremName, message: code });
 const ALTERED = finding("statement-altered", "Fixture.scale_exact");
 const DELETED = finding("theorem-deleted", "Fixture.scale_mono");
+const WEAKENED = finding("statement-altered", "Fixture.chosen_le");
+const DROPPED = finding("theorem-deleted", "Fixture.idle_ready");
 const RENAMED = ["fixture.model::Fixture.scale_monotone"];
 const ZERO = ["fixture.model::Fixture.scale_zero"];
 const refusal = (message: string) =>
@@ -104,6 +119,14 @@ const refusal = (message: string) =>
   });
 const unpinned = (digest: string) =>
   refusal(`Unpinned external root upstream: loaded ${digest}`);
+const UNCODED = {
+  ok: false,
+  error: { code: "refused", message: "refused" },
+};
+const unbounded = (module: string, value: string) =>
+  refusal(
+    `lean build failed in ${module}: forbidden option maxHeartbeats ${value}`
+  );
 const swapped = (actual: string, pin: string) =>
   refusal(`External root upstream digest ${actual} != pinned ${pin}`);
 
@@ -113,6 +136,9 @@ const GOOD: Readonly<Record<LakeCase, LakeOutcome>> = {
   swapped: { exitCode: 2, output: swapped(DIGEST, UPSTREAM_PIN) },
   drifted: { exitCode: 2, output: driftOf([ALTERED, DELETED], RENAMED) },
   extended: { exitCode: 0, output: verdictOf([], ZERO) },
+  weakened: { exitCode: 2, output: driftOf([WEAKENED], []) },
+  dropped: { exitCode: 2, output: driftOf([DROPPED], []) },
+  unbounded: { exitCode: 2, output: unbounded("fixture.patterns", "0") },
 };
 const BAD: Readonly<Record<LakeCase, ReadonlyArray<string>>> = {
   pinned: [
@@ -156,6 +182,30 @@ const BAD: Readonly<Record<LakeCase, ReadonlyArray<string>>> = {
     verdictOf([], []),
     verdictOf([ALTERED], ZERO),
     verdictOf([], RENAMED),
+  ],
+  weakened: [
+    driftOf([DROPPED], []),
+    driftOf([ALTERED], []),
+    driftOf([finding("theorem-deleted", "Fixture.chosen_le")], []),
+    driftOf([WEAKENED], ZERO),
+    verdictOf([WEAKENED], []),
+    driftOf([WEAKENED], [], UNCODED),
+    driftOf([], []),
+  ],
+  dropped: [
+    driftOf([WEAKENED], []),
+    driftOf([DELETED], []),
+    driftOf([finding("statement-altered", "Fixture.idle_ready")], []),
+    driftOf([DROPPED], ZERO),
+    verdictOf([DROPPED], []),
+    driftOf([DROPPED], [], UNCODED),
+    driftOf([], []),
+  ],
+  unbounded: [
+    unbounded("fixture.patterns", "1000001"),
+    unbounded("fixture.model", "0"),
+    unpinned(UPSTREAM_PIN),
+    driftOf([WEAKENED], []),
   ],
 };
 
@@ -242,6 +292,125 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const PATTERN_CUTS = {
+  options: ["set_option autoImplicit false", "set_option autoImplicit true"],
+  heartbeats: ["maxHeartbeats 400000", "maxHeartbeats 0"],
+  recursion: ["maxRecDepth 2000", "maxRecDepth 0"],
+  simp: ["@[simp] theorem", "theorem"],
+  simpUse: ["  simp\n", "  exact Nat.succ_pos ticket\n"],
+  equality: ["deriving DecidableEq", "deriving BEq"],
+  decidable: ["Decidable (Ready phase)", "Inhabited (Ready phase)"],
+  choice: ["Classical.choice ", "id "],
+  hygiene: ["rename_i ready", "skip"],
+} as const satisfies Record<
+  Exclude<keyof typeof PATTERNS, "constructors">,
+  readonly [string, string]
+>;
+const PATTERN_KEYS = [
+  "options",
+  "heartbeats",
+  "recursion",
+  "simp",
+  "simpUse",
+  "equality",
+  "constructors",
+  "decidable",
+  "choice",
+  "hygiene",
+] as const satisfies ReadonlyArray<keyof typeof PATTERNS>;
+const cutPattern = (source: string, key: (typeof PATTERN_KEYS)[number]) => {
+  if (key === "constructors")
+    return Arr.reduce(["leased", "paused", "flushed"], source, (text, name) =>
+      Str.replace(`  | ${name}\n`, "")(text)
+    );
+  const [find, replace] = PATTERN_CUTS[key];
+  return Str.replaceAll(find, replace)(source);
+};
+
+it.effect(
+  "keeps every real-world Lean pattern in the fixture and names a missing one",
+  () =>
+    Effect.gen(function* () {
+      const source = fs.readFileSync(
+        path.join(ROOT, LAKE_FIXTURE, PATTERNS_FILE),
+        "utf8"
+      );
+      assert.isTrue(Result.isSuccess(requirePatterns(source)));
+      assert.sameMembers(Record.keys(PATTERNS), [...PATTERN_KEYS]);
+      const verdict = yield* exhaustive({
+        axes: { key: PATTERN_KEYS },
+        prop: ({ key }) =>
+          Effect.sync(() => {
+            const cut = cutPattern(source, key);
+            assert.notStrictEqual(cut, source, key);
+            const result = requirePatterns(cut);
+            assert.isTrue(Result.isFailure(result), key);
+            if (Result.isFailure(result))
+              assert.include(Str.split(/: missing |, /u)(result.failure), key);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+it.effect(
+  "starts the Lake stage only after minting succeeds and keeps both failures",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          mint: ["ok", "fail"] as const,
+          lake: ["ok", "fail"] as const,
+          yields: [0, 1, 5] as const,
+        },
+        prop: ({ mint, lake, yields }) =>
+          Effect.gen(function* () {
+            const events: Array<string> = [];
+            const stage = (name: string, outcome: "ok" | "fail") =>
+              Effect.gen(function* () {
+                events.push(`${name} start`);
+                for (let i = 0; i < yields; i += 1) yield* Effect.yieldNow;
+                events.push(`${name} end`);
+                if (outcome === "fail") return yield* Effect.fail(name);
+                return [name];
+              });
+            const result = yield* Effect.result(
+              mintThenLake({
+                mint: stage("mint", mint),
+                lake: Effect.asVoid(stage("lake", lake)),
+              })
+            );
+            assert.deepStrictEqual(events, [
+              "mint start",
+              "mint end",
+              ...(mint === "ok" ? ["lake start", "lake end"] : []),
+            ]);
+            if (mint === "ok" && lake === "ok") {
+              assert.deepStrictEqual(result, Result.succeed(["mint"]));
+              return;
+            }
+            assert.deepStrictEqual(
+              result,
+              Result.fail(mint === "fail" ? "mint" : "lake")
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      const program = fs.readFileSync(
+        path.join(ROOT, "packages/cli/scripts/dogfood-self.ts"),
+        "utf8"
+      );
+      assert.match(
+        program,
+        /const mints = yield\* Lake\.mintThenLake\(\{\s+mint: mintStage\(receipts\),\s+lake: lakeStage,\s+\}\);/u
+      );
+      assert.lengthOf(Str.split("lakeStage")(program), 3);
+      assert.lengthOf(Str.split("mintStage")(program), 3);
     }),
   TIMEOUT
 );
