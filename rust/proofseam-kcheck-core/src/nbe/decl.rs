@@ -35,7 +35,8 @@ pub(super) fn check_params(core: &mut Core, header: &Header) -> Res<()> {
     let mut seen = BTreeSet::new();
     for &param in &header.params {
         if !seen.insert(param) {
-            return Err(Fail::Duplicate(param).into());
+            core.fault = header.name.0;
+            return Err(Fail::Repeated(param, core.fault).into());
         }
     }
     Ok(())

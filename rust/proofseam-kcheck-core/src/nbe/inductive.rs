@@ -552,11 +552,12 @@ impl Family<'_> {
             Reason::NestedFamilyCountMismatch,
         )?;
         for decl in &self.block.types {
-            require(decl.recursive == recursive, Reason::IncorrectRecursiveFlag)?;
-            require(
-                decl.flags != InductiveFlags::V310 || decl.reflexive == reflexive,
-                Reason::IncorrectReflexiveFlag,
-            )?;
+            let (agrees, reason) = if decl.flags == InductiveFlags::V310 {
+                (decl.reflexive == reflexive, Reason::IncorrectRecursionFlags)
+            } else {
+                (true, Reason::IncorrectRecursiveFlag)
+            };
+            require(decl.recursive == recursive && agrees, reason)?;
         }
         Ok(recursive)
     }
@@ -901,9 +902,6 @@ impl Family<'_> {
             if !nat && !core.is(member.name, Word::Bool) {
                 continue;
             }
-            let [first, second] = member.cases.as_slice() else {
-                return Err(Fail::Inductive(Reason::InvalidPrimitiveConstructors).into());
-            };
             let plain = self.members.len() == 1
                 && self.params.is_empty()
                 && member.indices.is_empty()
@@ -912,8 +910,11 @@ impl Family<'_> {
                     .types
                     .first()
                     .is_some_and(|t| t.header.params.is_empty())
-                && core.levels_equal(self.level, one)?
-                && first.fields.is_empty();
+                && core.levels_equal(self.level, one)?;
+            require(plain, Reason::InvalidPrimitiveFamily)?;
+            let [first, second] = member.cases.as_slice() else {
+                return Err(Fail::Inductive(Reason::InvalidPrimitiveConstructors).into());
+            };
             let shaped = if nat {
                 core.is(first.name, Word::Zero)
                     && core.is(second.name, Word::Succ)
@@ -923,7 +924,10 @@ impl Family<'_> {
                     && core.is(second.name, Word::True)
                     && second.fields.is_empty()
             };
-            require(plain && shaped, Reason::InvalidPrimitiveFamily)?;
+            require(
+                first.fields.is_empty() && shaped,
+                Reason::InvalidPrimitiveConstructors,
+            )?;
             return Ok(Some(if nat { Word::Nat } else { Word::Bool }));
         }
         let [member] = self.members.as_slice() else {
@@ -1090,7 +1094,7 @@ impl Family<'_> {
                 .ok_or(Fail::Invalid)?;
             rest = others;
             let ruled = if shape.ruled() { member.cases.len() } else { 0 };
-            require(decl.rules.len() == ruled, Reason::RecursorRuleCountMismatch)?;
+            require(decl.rules.len() == ruled, Reason::RecursorMetadataMismatch)?;
             for ((rule, case), &minor) in decl.rules.iter().zip(&member.cases).zip(own) {
                 check_scope(core, &decl.header, rule.rhs)?;
                 case.check_rule(core, rule, minor, &prefix, &functions)?;

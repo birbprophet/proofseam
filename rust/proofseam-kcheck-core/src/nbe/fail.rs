@@ -37,7 +37,7 @@ reasons! {
     MissingParameters = "missing parameters",
     NestedFamilyCountMismatch = "nested family count mismatch",
     IncorrectRecursiveFlag = "incorrect recursive flag",
-    IncorrectReflexiveFlag = "incorrect reflexive flag",
+    IncorrectRecursionFlags = "incorrect recursion flags",
     ConstructorMissingParameter = "constructor missing parameter",
     ConstructorParameterTypeMismatch = "constructor parameter type mismatch",
     WrongConstructorResultOrNonuniformParameters = "wrong constructor result or nonuniform parameters",
@@ -72,7 +72,6 @@ reasons! {
     IncorrectRecursorName = "incorrect recursor name",
     RecursorMetadataMismatch = "recursor metadata mismatch",
     RecursorSignatureMismatch = "recursor signature mismatch",
-    RecursorRuleCountMismatch = "recursor rule count mismatch",
     RuleConstructorOrArityMismatch = "rule constructor or arity mismatch",
     RecursorRuleMismatch = "recursor rule mismatch",
 }
@@ -87,13 +86,14 @@ pub enum Fail {
     Invalid,
     Loose,
     Unknown(NameId),
-    Arity(NameId),
+    Arity(NameId, u32),
     NotSort(u32),
     NotFunction(u32),
     Mismatch(u32),
     Projection(NameId, u32),
     Inductive(Reason),
     Duplicate(NameId),
+    Repeated(NameId, u32),
     Undeclared(NameId),
     NotProp(NameId),
     Quot(NameId),
@@ -130,7 +130,7 @@ impl Code {
             4 => Fail::NatSize,
             6 => Fail::Loose,
             7 => Fail::Unknown(name),
-            8 => Fail::Arity(name),
+            8 => Fail::Arity(name, idx),
             9 => Fail::NotSort(data),
             10 => Fail::NotFunction(data),
             11 => Fail::Mismatch(data),
@@ -143,6 +143,7 @@ impl Code {
             16 => Fail::NotProp(name),
             17 => Fail::Quot(name),
             18 => Fail::Standard(name),
+            19 => Fail::Repeated(name, idx),
             _ => Fail::Invalid,
         }
     }
@@ -160,7 +161,7 @@ impl From<Fail> for Code {
             Fail::Invalid => Self::of(5, 0),
             Fail::Loose => Self::of(6, 0),
             Fail::Unknown(name) => Self::of(7, name.0),
-            Fail::Arity(name) => Self::of(8, name.0),
+            Fail::Arity(name, _) => Self::of(8, name.0),
             Fail::NotSort(at) => Self::of(9, at),
             Fail::NotFunction(at) => Self::of(10, at),
             Fail::Mismatch(at) => Self::of(11, at),
@@ -171,6 +172,7 @@ impl From<Fail> for Code {
             Fail::NotProp(name) => Self::of(16, name.0),
             Fail::Quot(name) => Self::of(17, name.0),
             Fail::Standard(name) => Self::of(18, name.0),
+            Fail::Repeated(name, _) => Self::of(19, name.0),
         }
     }
 }

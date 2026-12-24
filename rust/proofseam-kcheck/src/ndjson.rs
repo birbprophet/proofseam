@@ -3,21 +3,26 @@ use std::cell::Cell;
 use std::fmt;
 use std::io::BufRead;
 
-use proofseam_kcheck_core::check::{KernelError, check_and_insert_decl};
+use proofseam_kcheck_core::check::KernelError;
 use proofseam_kcheck_core::env::{
     Declaration, DeclarationHeader, EnvCounts, EnvError, Environment, InductiveFlags, QuotKind,
     RecursorRule, ReducibilityHint, Safety,
 };
-use proofseam_kcheck_core::expr::{
-    ExportId, ExportNode, ExprArena, ExprId, Literal, Proof, is_byte_hex,
-};
-use proofseam_kcheck_core::inductive::check_and_insert_inductive;
-use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
+use proofseam_kcheck_core::expr::{ExportId, ExportNode, ExprId, Literal, Proof, is_byte_hex};
+use proofseam_kcheck_core::level::{Level, LevelId, NameId};
 use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
 use proofseam_kcheck_core::nat::{Nat, decimal_parse_cost};
+use proofseam_kcheck_core::nbe::tally::{Event, hit, hit_many};
+use proofseam_kcheck_core::nbe::{Binding, Entry, Records, Switches};
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
-use crate::json::{Cursor, Decimal, JsonBuffers, JsonObject, JsonValue, parse_json};
+use crate::json::{
+    Cursor, Decimal, JsonBuffers, JsonObject, JsonValue, application, binder, parse_json,
+};
+
+mod store;
+
+use store::{Shared, Store};
 
 const MAX_LINE_BYTES: usize = 32 << 20;
 const MAX_PLAIN_NAME: usize = 1 << 16;
@@ -26,6 +31,8 @@ const _: () = assert!(MAX_NAT_DIGITS * 4 <= MAX_NAT_BITS);
 const EXPR_LIMIT: &str = "expression limit exceeded";
 const LEVEL_LIMIT: &str = "universe level limit exceeded";
 const ID_LIMIT: &str = "external id limit exceeded";
+const DECL_LIMIT: &str = "declaration limit exceeded";
+const NAME_BYTES: usize = 24;
 const LITERAL_STEP_LIMIT: &str = "natural literal conversion step limit exceeded";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -107,17 +114,59 @@ pub struct StreamSummary {
     pub counts: EnvCounts,
 }
 
-struct StreamState {
+struct Lines<'a> {
+    rest: &'a [u8],
+    next: Decimal,
+    names: usize,
+}
+
+impl Lines<'_> {
+    #[inline]
+    fn pass(&mut self, len: usize, at: usize) -> Option<()> {
+        self.rest = self.rest.get(len..)?;
+        self.next.advance(at.wrapping_add(1));
+        Some(())
+    }
+}
+
+impl Records for Lines<'_> {
+    #[inline]
+    fn application(&mut self, at: usize) -> Option<(u32, u32)> {
+        let found = application(self.rest, &self.next)?;
+        if usize::try_from(found.function.max(found.arg)).ok()? >= at {
+            return None;
+        }
+        self.pass(found.len, at)?;
+        Some((found.function, found.arg))
+    }
+
+    #[inline(never)]
+    fn binding(&mut self, at: usize) -> Option<Binding> {
+        let found = binder(self.rest, &self.next, at)?;
+        let known = usize::try_from(found.name).ok()? < self.names
+            && usize::try_from(found.ty.max(found.body)).ok()? < at;
+        if !known {
+            return None;
+        }
+        self.pass(found.len, at)?;
+        Some(Binding {
+            is_forall: found.is_forall,
+            ty: found.ty,
+            body: found.body,
+        })
+    }
+}
+
+struct StreamState<S> {
+    store: S,
+    env: Environment,
     name_ids: Vec<NameId>,
-    names: NameTable,
     level_ids: Vec<LevelId>,
     level_args: Vec<LevelId>,
+    entry_names: Vec<NameId>,
     next_expr: Decimal,
     free_ids: u32,
     literal_steps: u64,
-    levels: LevelArena,
-    exprs: ExprArena,
-    env: Environment,
     parse_only: bool,
     payload: Cell<usize>,
     max_payload: usize,
@@ -125,26 +174,29 @@ struct StreamState {
     lean_version: Option<String>,
 }
 
-impl StreamState {
-    fn new(policy: AxiomPolicy, limits: Limits, parse_only: bool) -> Self {
-        let levels = LevelArena::with_limits(limits);
-        let zero = levels.zero();
+impl<S: Store> StreamState<S> {
+    fn new(
+        mut store: S,
+        policy: AxiomPolicy,
+        limits: Limits,
+        max_export: u32,
+        parse_only: bool,
+    ) -> Self {
         Self {
-            name_ids: vec![NameId(0)],
-            names: NameTable::with_max_bytes(payload_limit(limits.max_nodes)),
-            level_ids: vec![zero],
-            level_args: Vec::new(),
-            next_expr: Decimal::new(0),
-            free_ids: limits.max_nodes,
-            literal_steps: limits.max_steps,
-            levels,
-            exprs: ExprArena::with_max_nodes(limits.max_nodes),
             env: Environment::with_limits(policy, limits),
+            name_ids: vec![NameId(0)],
+            level_ids: store.push_level(Level::Zero).into_iter().collect(),
+            level_args: Vec::new(),
+            entry_names: Vec::new(),
+            next_expr: Decimal::new(0),
+            free_ids: max_export,
+            literal_steps: limits.max_steps,
             parse_only,
             payload: Cell::new(0),
             max_payload: payload_limit(limits.max_nodes),
             format_version: None,
             lean_version: None,
+            store,
         }
     }
 
@@ -164,9 +216,7 @@ impl StreamState {
         if obj.contains_key("ie") {
             return self.handle_expr(line_no, obj);
         }
-        self.handle_decl(line_no, obj)?;
-        self.exprs.settle_exports();
-        Ok(())
+        self.handle_decl(line_no, obj)
     }
 
     fn admit_id(&mut self, line_no: usize) -> Result<(), CheckError> {
@@ -213,7 +263,13 @@ impl StreamState {
         expect_fields(lean, 2, "lean", line_no)?;
         let lean_version = req_str(lean, "version", line_no)?;
         let _ = req_str(lean, "githash", line_no)?;
-        self.env.set_v320(format_version == "3.2.0");
+        let v320 = format_version == "3.2.0";
+        self.env.set_v320(v320);
+        if !self.parse_only {
+            self.store
+                .begin(self.env.policy().clone(), v320)
+                .map_err(|err| map_kernel_err(line_no, err))?;
+        }
         self.format_version = Some(format_version);
         self.lean_version = Some(lean_version.to_string());
         Ok(())
@@ -255,7 +311,7 @@ impl StreamState {
             ));
         };
         let interned = self
-            .names
+            .store
             .intern_name(full)
             .ok_or_else(|| CheckError::parse(line_no, "name limit exceeded"))?;
         self.admit_id(line_no)?;
@@ -274,29 +330,23 @@ impl StreamState {
                 format!("expected level id {}, got {id}", self.level_ids.len()),
             ));
         }
-        let level_id = if let Some(v) = obj.get("succ") {
-            let inner = self.resolve_level_val(v, line_no)?;
-            self.levels
-                .succ(inner)
-                .ok_or_else(|| CheckError::parse(line_no, LEVEL_LIMIT))?
+        let level = if let Some(v) = obj.get("succ") {
+            Level::Succ(self.resolve_level_val(v, line_no)?)
         } else if let Some(v) = obj.get("param") {
-            let name_id = self.resolve_name_id_val(v, line_no)?;
-            self.levels
-                .param(name_id)
-                .ok_or_else(|| CheckError::parse(line_no, LEVEL_LIMIT))?
+            Level::Param(self.resolve_name_id_val(v, line_no)?)
         } else if let Some(v) = obj.get("max") {
             let (a, b) = self.resolve_level_pair(v, line_no)?;
-            self.levels
-                .max(a, b)
-                .ok_or_else(|| CheckError::parse(line_no, LEVEL_LIMIT))?
+            Level::Max(a, b)
         } else if let Some(v) = obj.get("imax") {
             let (a, b) = self.resolve_level_pair(v, line_no)?;
-            self.levels
-                .imax(a, b)
-                .ok_or_else(|| CheckError::parse(line_no, LEVEL_LIMIT))?
+            Level::IMax(a, b)
         } else {
             return Err(CheckError::parse(line_no, "unknown level record variant"));
         };
+        let level_id = self
+            .store
+            .push_level(level)
+            .ok_or_else(|| CheckError::parse(line_no, LEVEL_LIMIT))?;
         self.admit_id(line_no)?;
         self.level_ids.push(level_id);
         Ok(())
@@ -307,18 +357,18 @@ impl StreamState {
             return Err(CheckError::parse(line_no, "invalid expr record fields"));
         }
         let id = req_usize(obj, "ie", line_no)?;
-        if id != self.exprs.export_len() {
+        if id != self.store.export_len() {
             return Err(CheckError::parse(
                 line_no,
-                format!("expected expr id {}, got {id}", self.exprs.export_len()),
+                format!("expected expr id {}, got {id}", self.store.export_len()),
             ));
         }
         let node = self.decode_expr_variant(line_no, obj)?;
         self.admit_id(line_no)?;
-        self.exprs
+        self.store
             .push_export(node)
             .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT))?;
-        self.next_expr.advance(self.exprs.export_len());
+        self.next_expr.advance(self.store.export_len());
         Ok(())
     }
 
@@ -328,7 +378,7 @@ impl StreamState {
         at: &mut Cursor<'_>,
         prefix: &[u8; N],
     ) -> Option<ExportId> {
-        self.exprs.export_id(at.index_after(prefix)?)
+        self.store.export_id(at.index_after(prefix)?)
     }
 
     #[inline]
@@ -339,14 +389,15 @@ impl StreamState {
 
     #[inline]
     fn end_after<const N: usize>(&self, at: &mut Cursor<'_>, prefix: &[u8; N]) -> Option<()> {
-        self.next_id_after(at, prefix)?;
+        at.skip(prefix)?;
+        (at.index_after(b"")? == self.store.export_len()).then_some(())?;
         at.skip(b"}\n")
     }
 
     #[inline]
     fn next_id_after<const N: usize>(&self, at: &mut Cursor<'_>, prefix: &[u8; N]) -> Option<()> {
         at.skip(prefix)?;
-        self.next_expr.skip(at, self.exprs.export_len())
+        (at.index_after(b"")? == self.store.export_len()).then_some(())
     }
 
     #[inline]
@@ -354,7 +405,7 @@ impl StreamState {
         let arg = self.expr_after(at, b"{\"app\":{\"arg\":")?;
         let function = self.expr_after(at, b",\"fn\":")?;
         self.end_after(at, b"},\"ie\":")?;
-        self.exprs.push_app(function, arg)
+        self.store.push_app(function, arg)
     }
 
     #[inline]
@@ -362,7 +413,7 @@ impl StreamState {
         at.skip(b"{\"forallE\":{")?;
         let (ty, body) = self.read_binder(at)?;
         self.end_after(at, b"},\"ie\":")?;
-        self.exprs.push_forall(ty, body)
+        self.store.push_export(ExportNode::Forall(ty, body))
     }
 
     #[inline]
@@ -392,8 +443,8 @@ impl StreamState {
             }
         }
         self.end_after(at, b"},\"ie\":")?;
-        let levels = self.exprs.intern_levels(&self.level_args)?;
-        self.exprs.push_export(ExportNode::Const(name, levels))
+        let levels = self.store.intern_levels(&self.level_args)?;
+        self.store.push_export(ExportNode::Const(name, levels))
     }
 
     #[inline]
@@ -402,7 +453,7 @@ impl StreamState {
         if at.skip(b",\"lam\":{").is_some() {
             let (ty, body) = self.read_binder(at)?;
             at.skip(b"}}\n")?;
-            return self.exprs.push_lam(ty, body);
+            return self.store.push_export(ExportNode::Lam(ty, body));
         }
         if at.skip(b",\"letE\":{").is_some() {
             let body = self.expr_after(at, b"\"body\":")?;
@@ -412,14 +463,14 @@ impl StreamState {
             let ty = self.expr_after(at, b",\"type\":")?;
             let value = self.expr_after(at, b",\"value\":")?;
             at.skip(b"}}\n")?;
-            return self.exprs.push_export(ExportNode::Let(ty, value, body));
+            return self.store.push_export(ExportNode::Let(ty, value, body));
         }
         let idx = at.index_after(b",\"proj\":{\"idx\":")?;
         let inner = self.expr_after(at, b",\"struct\":")?;
         let type_name = self.name_after(at, b",\"typeName\":")?;
         at.skip(b"}}\n")?;
         let node = ExportNode::Proj(type_name, u32::try_from(idx).ok()?, inner);
-        self.exprs.push_export(node)
+        self.store.push_export(node)
     }
 
     fn read_name(&mut self, at: &mut Cursor<'_>) -> Option<()> {
@@ -439,9 +490,36 @@ impl StreamState {
             number_name(prefix, u64::try_from(part).ok()?)
         };
         at.skip(b"}}\n")?;
-        let interned = self.names.intern_name(full)?;
+        let interned = self.store.intern_name(full)?;
         self.name_ids.push(interned);
         Some(())
+    }
+
+    fn read_run<'a>(
+        &mut self,
+        bytes: &'a [u8],
+        line_no: usize,
+    ) -> Result<(&'a [u8], usize), CheckError> {
+        if self.format_version.is_none() {
+            return Ok((bytes, 0));
+        }
+        let free = usize::try_from(self.free_ids).unwrap_or(0);
+        let start = self.store.export_len();
+        let mut records = Lines {
+            rest: bytes,
+            next: self.next_expr,
+            names: self.name_ids.len(),
+        };
+        let count = self.store.append_run(free, &mut records).ok_or_else(|| {
+            let kept = self.store.export_len().saturating_sub(start);
+            CheckError::parse(line_no.saturating_add(kept), EXPR_LIMIT)
+        })?;
+        self.next_expr = records.next;
+        self.free_ids = u32::try_from(count)
+            .ok()
+            .and_then(|count| self.free_ids.checked_sub(count))
+            .ok_or_else(|| CheckError::parse(line_no, ID_LIMIT))?;
+        Ok((records.rest, count))
     }
 
     #[inline]
@@ -451,6 +529,96 @@ impl StreamState {
         };
         let left = self.read_direct(window)?.len();
         bytes.get(window.len().saturating_sub(left)..)
+    }
+
+    fn read_entry<'a>(
+        &mut self,
+        bytes: &'a [u8],
+        line_no: usize,
+    ) -> Option<Result<&'a [u8], CheckError>> {
+        if self.parse_only || self.format_version.is_none() {
+            return None;
+        }
+        let paid = self.payload.get();
+        let read = self.read_known(bytes, line_no);
+        if read.is_none() {
+            self.payload.set(paid);
+        }
+        read
+    }
+
+    fn read_known<'a>(
+        &mut self,
+        bytes: &'a [u8],
+        line_no: usize,
+    ) -> Option<Result<&'a [u8], CheckError>> {
+        let window = bytes.get(..=MAX_LINE_BYTES).unwrap_or(bytes);
+        let mut at = Cursor(window);
+        let defines = at.skip(b"{\"thm\":{").is_none();
+        if defines {
+            at.skip(b"{\"def\":{")?;
+        }
+        self.entry_names.clear();
+        at.skip(b"\"all\":")?;
+        self.read_names(&mut at)?;
+        self.entry_names.clear();
+        let hints = if defines {
+            at.skip(b",\"hints\":")?;
+            Some(read_hints(&mut at)?)
+        } else {
+            None
+        };
+        at.skip(b",\"levelParams\":")?;
+        self.read_names(&mut at)?;
+        let name = self.name_after(&mut at, b",\"name\":")?;
+        self.charge_name(name)?;
+        if defines {
+            at.skip(b",\"safety\":\"safe\"")?;
+        }
+        let ty = self.closed_after(&mut at, b",\"type\":")?;
+        let value = self.closed_after(&mut at, b",\"value\":")?;
+        at.skip(b"}}\n")?;
+        let read = window.len().checked_sub(at.0.len())?;
+        let rest = bytes.get(read..)?;
+        let entry = Entry {
+            name,
+            params: &self.entry_names,
+            ty,
+            value,
+            hints,
+        };
+        Some(match self.store.admit_entry(&entry)? {
+            Ok(()) => Ok(rest),
+            Err(err) => Err(map_kernel_err(line_no, err)),
+        })
+    }
+
+    fn read_names(&mut self, at: &mut Cursor<'_>) -> Option<()> {
+        if at.skip(b"[]").is_some() {
+            return Some(());
+        }
+        let mut name = self.name_after(at, b"[")?;
+        loop {
+            self.charge_name(name)?;
+            self.entry_names.push(name);
+            if at.skip(b"]").is_some() {
+                return Some(());
+            }
+            name = self.name_after(at, b",")?;
+        }
+    }
+
+    fn charge_name(&self, name: NameId) -> Option<()> {
+        self.charge(self.store.name(name)?.len(), 0).ok()
+    }
+
+    fn closed_after<const N: usize>(
+        &self,
+        at: &mut Cursor<'_>,
+        prefix: &[u8; N],
+    ) -> Option<ExportId> {
+        self.expr_after(at, prefix)
+            .filter(|&id| self.store.export_is_closed(id))
     }
 
     fn read_direct<'a>(&mut self, bytes: &'a [u8]) -> Option<&'a [u8]> {
@@ -467,7 +635,7 @@ impl StreamState {
                 b'c' => self.read_const(&mut at),
                 _ => None,
             }?;
-            self.next_expr.advance(self.exprs.export_len());
+            self.next_expr.advance(self.store.export_len());
         }
         self.free_ids = free_ids;
         Some(at.0)
@@ -495,7 +663,7 @@ impl StreamState {
                 self.level_args.push(self.resolve_level_val(item, line_no)?);
             }
             return self
-                .exprs
+                .store
                 .intern_levels(&self.level_args)
                 .map(|levels| ExportNode::Const(name_id, levels))
                 .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
@@ -542,7 +710,7 @@ impl StreamState {
             let nat = Nat::parse_decimal_canonical(raw)
                 .map_err(|err| CheckError::parse(line_no, err.to_string()))?;
             return self
-                .exprs
+                .store
                 .intern_nat(nat)
                 .map(ExportNode::Lit)
                 .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
@@ -552,8 +720,8 @@ impl StreamState {
                 .as_str()
                 .ok_or_else(|| CheckError::parse(line_no, "expected string for 'strVal'"))?;
             return self
-                .exprs
-                .intern_text(Cow::Borrowed(raw))
+                .store
+                .intern_text(raw)
                 .map(|text| ExportNode::Lit(Literal::Str(text)))
                 .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT));
         }
@@ -578,8 +746,8 @@ impl StreamState {
         let raw = val.as_str().filter(|raw| is_byte_hex(raw)).ok_or_else(|| {
             CheckError::parse(line_no, "expected lowercase hex bytes for 'byteArrayVal'")
         })?;
-        self.exprs
-            .intern_text(Cow::Borrowed(raw))
+        self.store
+            .intern_text(raw)
             .map(|text| ExportNode::Lit(Literal::Bytes(text)))
             .ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT))
     }
@@ -696,6 +864,8 @@ impl StreamState {
             .format_version
             .ok_or_else(|| CheckError::parse(line_no, "missing meta header"))?;
         let v320 = format == "3.2.0";
+        let count = types.len().saturating_add(ctors.len());
+        self.afford(count.saturating_add(recs.len()), line_no)?;
         let mut block = Vec::new();
         for entry in types {
             let fields = if v320 { 15 } else { 11 };
@@ -708,8 +878,8 @@ impl StreamState {
             let num_params = req_u32(obj, "numParams", line_no)?;
             let num_indices = req_u32(obj, "numIndices", line_no)?;
             let num_nested = req_u32(obj, "numNested", line_no)?;
-            let all = self.parse_name_list(obj, "all", line_no)?;
-            let ctor_names = self.parse_name_list(obj, "ctors", line_no)?;
+            let all = self.parse_counted_names(obj, "all", line_no)?;
+            let ctor_names = self.parse_counted_names(obj, "ctors", line_no)?;
             let is_rec = req_bool(obj, "isRec", line_no)?;
             let is_reflexive = if v320 {
                 false
@@ -763,20 +933,7 @@ impl StreamState {
         for entry in recs {
             block.push(self.parse_recursor(entry, line_no)?);
         }
-        if !self.parse_only {
-            return check_and_insert_inductive(
-                &mut self.env,
-                &mut self.names,
-                &mut self.levels,
-                &mut self.exprs,
-                block,
-            )
-            .map_err(|err| map_kernel_err(line_no, err));
-        }
-        for decl in block {
-            self.insert_decl(line_no, decl)?;
-        }
-        Ok(())
+        self.insert(line_no, block)
     }
 
     fn parse_recursor(
@@ -790,13 +947,15 @@ impl StreamState {
         if is_unsafe {
             return Err(CheckError::parse(line_no, "unsafe recursor rejected"));
         }
-        let all = self.parse_name_list(obj, "all", line_no)?;
+        let all = self.parse_counted_names(obj, "all", line_no)?;
         let num_params = req_u32(obj, "numParams", line_no)?;
         let num_indices = req_u32(obj, "numIndices", line_no)?;
         let num_motives = req_u32(obj, "numMotives", line_no)?;
         let num_minors = req_u32(obj, "numMinors", line_no)?;
         let k = req_bool(obj, "k", line_no)?;
         let rules_arr = req_arr(obj, "rules", line_no)?;
+        self.afford(rules_arr.len(), line_no)?;
+        self.reserve(rules_arr.len(), line_no)?;
         let mut rules = Vec::with_capacity(rules_arr.len());
         for rule_val in rules_arr {
             let r_obj = record(rule_val, 3, "recursor.rule", line_no)?;
@@ -818,25 +977,27 @@ impl StreamState {
         })
     }
 
-    fn insert_decl(&mut self, line_no: usize, decl: Declaration) -> Result<(), CheckError> {
-        if self.parse_only {
+    fn insert(&mut self, line_no: usize, block: Vec<Declaration>) -> Result<(), CheckError> {
+        if !self.parse_only {
             return self
-                .env
-                .insert(decl)
-                .map_err(|err| map_env_err(line_no, err));
+                .store
+                .admit(block)
+                .map_err(|err| map_kernel_err(line_no, err));
         }
-        check_and_insert_decl(
-            &mut self.env,
-            &mut self.names,
-            &mut self.levels,
-            &mut self.exprs,
-            decl,
-        )
-        .map_err(|err| map_kernel_err(line_no, err))
+        for decl in block {
+            self.env
+                .insert(decl)
+                .map_err(|err| map_env_err(line_no, err))?;
+        }
+        Ok(())
+    }
+
+    fn insert_decl(&mut self, line_no: usize, decl: Declaration) -> Result<(), CheckError> {
+        self.insert(line_no, vec![decl])
     }
 
     fn name_text(&self, index: usize) -> Option<&str> {
-        self.names.get(*self.name_ids.get(index)?)
+        self.store.name(*self.name_ids.get(index)?)
     }
 
     fn resolve_name_str_by_idx(&self, idx: usize, line_no: usize) -> Result<&str, CheckError> {
@@ -844,8 +1005,8 @@ impl StreamState {
             .name_ids
             .get(idx)
             .ok_or_else(|| CheckError::parse(line_no, "name prefix id out of bounds"))?;
-        self.names
-            .get(id)
+        self.store
+            .name(id)
             .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))
     }
 
@@ -891,13 +1052,39 @@ impl StreamState {
         line_no: usize,
     ) -> Result<DeclarationHeader, CheckError> {
         let name = self.resolve_name_key(obj, "name", line_no)?;
-        let level_params = self.parse_name_list(obj, "levelParams", line_no)?;
+        let level_params = self.parse_counted_names(obj, "levelParams", line_no)?;
         let ty = self.resolve_closed_expr_key(obj, "type", line_no)?;
         Ok(DeclarationHeader {
             name,
             level_params,
             ty,
         })
+    }
+
+    fn afford(&self, count: usize, line_no: usize) -> Result<(), CheckError> {
+        let steps = u64::try_from(count).unwrap_or(u64::MAX);
+        if self.parse_only || steps <= self.env.limits().max_steps {
+            return Ok(());
+        }
+        Err(map_kernel_err(line_no, KernelError::StepLimitExceeded))
+    }
+
+    fn reserve(&self, count: usize, line_no: usize) -> Result<(), CheckError> {
+        let bytes = count.saturating_mul(NAME_BYTES);
+        if self.payload.get().saturating_add(bytes) > self.max_payload {
+            return Err(CheckError::parse(line_no, DECL_LIMIT));
+        }
+        Ok(())
+    }
+
+    fn parse_counted_names(
+        &self,
+        obj: &JsonObject<'_>,
+        key: &str,
+        line_no: usize,
+    ) -> Result<Vec<String>, CheckError> {
+        self.afford(req_arr(obj, key, line_no)?.len(), line_no)?;
+        self.parse_name_list(obj, key, line_no)
     }
 
     fn parse_name_list(
@@ -907,12 +1094,13 @@ impl StreamState {
         line_no: usize,
     ) -> Result<Vec<String>, CheckError> {
         let items = req_arr(obj, key, line_no)?;
+        self.reserve(items.len(), line_no)?;
         let mut out = Vec::with_capacity(items.len());
         for item in items {
             let name_id = self.resolve_name_id_val(item, line_no)?;
             let name = self
-                .names
-                .get(name_id)
+                .store
+                .name(name_id)
                 .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))?;
             self.charge(name.len(), line_no)?;
             out.push(name.to_string());
@@ -928,17 +1116,18 @@ impl StreamState {
     ) -> Result<String, CheckError> {
         let name_id = self.resolve_name_id_key(obj, key, line_no)?;
         let name = self
-            .names
-            .get(name_id)
+            .store
+            .name(name_id)
             .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))?;
         self.charge(name.len(), line_no)?;
         Ok(name.to_string())
     }
 
     fn charge(&self, bytes: usize, line_no: usize) -> Result<(), CheckError> {
-        let used = self.payload.get().saturating_add(bytes).saturating_add(24);
+        let used = self.payload.get().saturating_add(bytes);
+        let used = used.saturating_add(NAME_BYTES);
         if used > self.max_payload {
-            return Err(CheckError::parse(line_no, "declaration limit exceeded"));
+            return Err(CheckError::parse(line_no, DECL_LIMIT));
         }
         self.payload.set(used);
         Ok(())
@@ -983,7 +1172,7 @@ impl StreamState {
             .get(key)
             .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
         let idx = as_usize(val, line_no, key)?;
-        self.exprs
+        self.store
             .export_id(idx)
             .ok_or_else(|| CheckError::parse(line_no, "expr id out of bounds"))
     }
@@ -996,9 +1185,9 @@ impl StreamState {
     ) -> Result<ExprId, CheckError> {
         let id = self.closed_export_key(obj, key, line_no)?;
         let term = if key == "type" {
-            self.exprs.resolve_export(id)
+            self.store.resolve_type(id)
         } else {
-            self.exprs.resolve_body(id)
+            self.store.resolve_body(id)
         };
         term.ok_or_else(|| CheckError::parse(line_no, EXPR_LIMIT))
     }
@@ -1010,7 +1199,7 @@ impl StreamState {
         line_no: usize,
     ) -> Result<ExportId, CheckError> {
         let id = self.resolve_expr_key(obj, key, line_no)?;
-        if !self.exprs.export_is_closed(id) {
+        if !self.store.export_is_closed(id) {
             return Err(CheckError::parse(
                 line_no,
                 format!("expression '{key}' contains loose bound variables"),
@@ -1026,16 +1215,33 @@ impl StreamState {
         let lean_version = self
             .lean_version
             .ok_or_else(|| CheckError::parse(0, "empty NDJSON stream: missing lean version"))?;
+        let counts = if self.parse_only {
+            self.env.counts()
+        } else {
+            self.store.counts()
+        };
         Ok(StreamSummary {
             format_version: format_version.to_string(),
             lean_version,
             names_count: self.name_ids.len().saturating_sub(1),
             levels_count: self.level_ids.len().saturating_sub(1),
-            exprs_count: self.exprs.export_len(),
-            total_decls: self.env.len(),
-            counts: self.env.counts(),
+            exprs_count: self.store.export_len(),
+            total_decls: total(counts),
+            counts,
         })
     }
+}
+
+const fn total(counts: EnvCounts) -> usize {
+    counts
+        .axioms
+        .saturating_add(counts.definitions)
+        .saturating_add(counts.theorems)
+        .saturating_add(counts.opaques)
+        .saturating_add(counts.quots)
+        .saturating_add(counts.inductives)
+        .saturating_add(counts.constructors)
+        .saturating_add(counts.recursors)
 }
 
 fn extend_name<'a>(prefix: &str, part: &'a str) -> Option<Cow<'a, str>> {
@@ -1106,14 +1312,19 @@ pub fn check_ndjson_stream<R: BufRead>(
     mut reader: R,
     policy: AxiomPolicy,
     limits: Limits,
+    max_export: u32,
     parse_only: bool,
 ) -> Result<StreamSummary, CheckError> {
-    let mut state = StreamState::new(policy, limits, parse_only);
+    let store = Shared::new(limits, max_export, Switches::ALL);
+    let mut state = StreamState::new(store, policy, limits, max_export, parse_only);
     read_stream(&mut reader, &mut state)?;
     state.finish()
 }
 
-fn read_stream<R: BufRead>(reader: &mut R, state: &mut StreamState) -> Result<(), CheckError> {
+fn read_stream<R: BufRead>(
+    reader: &mut R,
+    state: &mut StreamState<impl Store>,
+) -> Result<(), CheckError> {
     let mut spill = Vec::with_capacity(256);
     let mut line_no = 1_usize;
     loop {
@@ -1132,10 +1343,25 @@ fn read_stream<R: BufRead>(reader: &mut R, state: &mut StreamState) -> Result<()
         let mut buffers = JsonBuffers::default();
         let mut rest = buf;
         loop {
+            if spill.is_empty() {
+                let count;
+                (rest, count) = state.read_run(rest, line_no)?;
+                line_no = line_no.saturating_add(count);
+                hit_many(Event::ReadRun, count);
+            }
             if spill.is_empty()
                 && let Some(next) = state.read_record(rest)
             {
+                hit(Event::ReadDirect);
                 rest = next;
+                line_no = line_no.saturating_add(1);
+                continue;
+            }
+            if spill.is_empty()
+                && let Some(next) = state.read_entry(rest, line_no)
+            {
+                hit(Event::ReadDirect);
+                rest = next?;
                 line_no = line_no.saturating_add(1);
                 continue;
             }
@@ -1165,7 +1391,7 @@ fn read_stream<R: BufRead>(reader: &mut R, state: &mut StreamState) -> Result<()
 }
 
 fn handle_bytes<'a>(
-    state: &mut StreamState,
+    state: &mut StreamState<impl Store>,
     line_no: usize,
     bytes: &'a [u8],
     buffers: &mut JsonBuffers<'a>,
@@ -1176,6 +1402,7 @@ fn handle_bytes<'a>(
     if line.is_empty() {
         return Ok(());
     }
+    hit(Event::ReadGeneric);
     let value = parse_json(line, buffers).map_err(|err| CheckError::parse(line_no, err.message))?;
     state.handle_line(line_no, &value)?;
     buffers.recycle(value);
@@ -1212,6 +1439,18 @@ fn parse_quot_kind(raw: &str, line_no: usize) -> Result<QuotKind, CheckError> {
             format!("invalid quot kind: {raw}"),
         )),
     }
+}
+
+fn read_hints(at: &mut Cursor<'_>) -> Option<ReducibilityHint> {
+    if at.skip(b"\"abbrev\"").is_some() {
+        return Some(ReducibilityHint::Abbrev);
+    }
+    if at.skip(b"\"opaque\"").is_some() {
+        return Some(ReducibilityHint::Opaque);
+    }
+    let height = at.index_after(b"{\"regular\":")?;
+    at.skip(b"}")?;
+    u32::try_from(height).ok().map(ReducibilityHint::Regular)
 }
 
 fn parse_hints(val: &JsonValue<'_>, line_no: usize) -> Result<ReducibilityHint, CheckError> {
@@ -1351,7 +1590,13 @@ fn req_usize(obj: &JsonObject<'_>, key: &str, line_no: usize) -> Result<usize, C
 }
 
 #[cfg(test)]
+mod differential;
+
+#[cfg(test)]
 mod model;
+
+#[cfg(test)]
+mod tree;
 
 #[cfg(test)]
 mod tests {
@@ -1359,6 +1604,7 @@ mod tests {
 
     use super::{AxiomPolicy, CheckError, CheckErrorKind, Limits, check_ndjson_stream};
 
+    pub const NODES: u32 = Limits::DEFAULT.max_nodes;
     pub const META: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"version":"4","githash":"0"}}}"#;
 
     #[test]
@@ -1375,7 +1621,7 @@ mod tests {
         for size in 1..=records.len() {
             let reader = BufReader::with_capacity(size, records.as_bytes());
             let summary =
-                check_ndjson_stream(reader, AxiomPolicy::strict(), Limits::DEFAULT, false)?;
+                check_ndjson_stream(reader, AxiomPolicy::strict(), Limits::DEFAULT, NODES, false)?;
             assert_eq!(summary.names_count, 1);
             assert_eq!(summary.exprs_count, 3);
         }
@@ -1395,6 +1641,7 @@ mod tests {
                 input.as_bytes(),
                 AxiomPolicy::strict(),
                 Limits::DEFAULT,
+                NODES,
                 false,
             );
             assert!(
@@ -1406,6 +1653,7 @@ mod tests {
             input.as_slice(),
             AxiomPolicy::strict(),
             Limits::DEFAULT,
+            NODES,
             false,
         );
         assert!(matches!(

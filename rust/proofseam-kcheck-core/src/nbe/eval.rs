@@ -324,7 +324,8 @@ impl Core {
         let constant = *self.constant(name).ok_or(Fail::Unknown(name))?;
         let levels = self.heap.terms.levels(list);
         if levels.len() != constant.arity {
-            return Err(Fail::Arity(name).into());
+            self.fault = u32::try_from(levels.len()).unwrap_or(u32::MAX);
+            return Err(Fail::Arity(name, self.fault).into());
         }
         if list == 0 {
             return Ok(0);
