@@ -215,6 +215,53 @@ export const isTestAttribute = (n: Node): boolean => {
   );
 };
 
+export interface RustModuleDecl {
+  readonly name: string;
+  readonly start: number;
+  readonly inline: boolean;
+  readonly topLevel: boolean;
+  readonly cfgTest: boolean;
+}
+const hasCfgTest = (n: Node): boolean => {
+  for (let p = n.previousNamedSibling; p; p = p.previousNamedSibling) {
+    if (isCfgTest(p)) return true;
+    if (p.type !== "attribute_item" && !isTriv(p)) return false;
+  }
+  return false;
+};
+const moduleDecls = (
+  n: Node,
+  out: Array<RustModuleDecl>
+): ReadonlyArray<RustModuleDecl> => {
+  const name = n.type === "mod_item" ? n.childForFieldName("name") : null;
+  if (name)
+    out.push({
+      name: unrawIdent(name.text),
+      start: n.startIndex,
+      inline: n.childForFieldName("body") !== null,
+      topLevel: n.parent?.type === "source_file",
+      cfgTest: hasCfgTest(n),
+    });
+  for (const c of n.namedChildren) moduleDecls(c, out);
+  return out;
+};
+const isItemMacro = (n: Node): boolean =>
+  n.type === "attribute_item" ||
+  n.type === "inner_attribute_item" ||
+  ((n.parent?.type === "source_file" ||
+    n.parent?.type === "declaration_list") &&
+    (n.type === "macro_invocation" ||
+      (n.type === "expression_statement" &&
+        n.namedChildren[0]?.type === "macro_invocation")));
+const macroModuleNames = (n: Node, out: Set<string>): ReadonlySet<string> => {
+  if (isItemMacro(n)) {
+    const ls = leavesOf(n, []);
+    for (const [k, leaf] of ls.entries())
+      if (ls[k - 1]?.text === "mod") out.add(unrawIdent(leaf.text));
+  } else for (const c of n.namedChildren) macroModuleNames(c, out);
+  return out;
+};
+
 const cfgSpans = (n: Node, sp: Array<Span>, cont: boolean): boolean => {
   if (n.type === "macro_invocation" || n.type === "macro_definition")
     return true;
@@ -359,15 +406,39 @@ export const analyzeRustAst = (i: {
       const mSp: Array<Span> = [];
       masked(t.rootNode, mSp);
       const mask = blank(i.src, mSp);
+      const modules = moduleDecls(t.rootNode, []);
+      const macroModules = macroModuleNames(t.rootNode, new Set());
+      const localModules = (tests: ReadonlyArray<Span>) =>
+        new Set(
+          A.map(
+            A.filter(
+              modules,
+              (m) => !A.some(tests, ([st, en]) => m.start >= st && m.start < en)
+            ),
+            (m) => m.name
+          )
+        );
+      const base = { mask, modules, macroModules };
       if (!i.excludeCfgTest)
-        return { mask, strippedSrc: i.src, strippedMask: mask };
+        return {
+          ...base,
+          strippedSrc: i.src,
+          strippedMask: mask,
+          localModules: localModules([]),
+        };
       const tSp: Array<Span> = [];
       if (t.rootNode.hasError || !cfgSpans(t.rootNode, tSp, true))
-        return { mask, strippedSrc: undefined, strippedMask: undefined };
+        return {
+          ...base,
+          strippedSrc: undefined,
+          strippedMask: undefined,
+          localModules: new Set<string>(),
+        };
       return {
-        mask,
+        ...base,
         strippedSrc: blank(i.src, tSp),
         strippedMask: blank(mask, tSp),
+        localModules: localModules(tSp),
       };
     },
   });

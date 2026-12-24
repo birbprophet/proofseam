@@ -78,6 +78,7 @@ import {
   LIST_SRC,
   mkErr,
   mkSet,
+  isAuditableModuleName,
   MOD_RE,
   MOD_TOK,
   modFile,
@@ -170,8 +171,7 @@ export const scanClosure = ({
   const impErr = (msg: string): never =>
     fail({ msg, code: "unaudited-import" });
   const mod = req.moduleName;
-  if (!MOD_RE.test(mod) || RES_ROOTS.has(Str.split(".")(mod)[0]))
-    fail({ msg: `Invalid module: ${mod}` });
+  if (!isAuditableModuleName(mod)) fail({ msg: `Invalid module: ${mod}` });
   for (const a of c.expectedAxioms ?? [])
     if (!CONST_RE.test(a) || badAx(a) || /^_private(?:\.|$)/.test(a))
       fail({ msg: `Invalid axiom: ${a}` });

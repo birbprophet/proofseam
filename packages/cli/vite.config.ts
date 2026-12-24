@@ -5,7 +5,12 @@ export default defineConfig({
   pack: {
     dts: true,
     entry: ["src/index.ts", "src/cli.ts", "src/witness-cli.ts"],
-    copy: [{ from: "../core/src/witness/driver.lean", to: "dist" }],
+    copy: [
+      { from: "../core/src/witness/driver.lean", to: "dist" },
+      { from: "../../lean/lakefile.toml", to: "dist/assay" },
+      { from: "../../lean/lake-manifest.json", to: "dist/assay" },
+      { from: "../../lean/lean-toolchain", to: "dist/assay" },
+    ],
     deps: {
       alwaysBundle: [/^@proofseam\/core(?:\/|$)/],
       onlyBundle: false,

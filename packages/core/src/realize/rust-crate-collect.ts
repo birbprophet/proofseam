@@ -80,10 +80,6 @@ const TR =
 const MR = /^[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*$/u;
 const FR = /^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*){0,7}$/u;
 const SK = /\b(?:namespace|section|mutual|end)\b/u;
-const MD = new RegExp(
-  `(${String.raw`#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:#\s*\[[^[\]]*\]\s*)*`})?${String.raw`(?:\bpub(?:\s*\([^()]*\))?\s+)?\bmod\s+(?:r#)?([A-Za-z_]\w*)\s*`};`,
-  "gu"
-);
 const noK = (k: RegExp) => (x: string) => !k.test(x);
 const mk = (fn: (v: string) => boolean) => W.check(T.makeFilter(fn));
 const RP = mk(noUp);
@@ -197,6 +193,7 @@ const valSrc = (
     masked: s,
     allowed: okR,
     devOnly: new Set(A.map(devOnly, normC)),
+    localModules: an.localModules,
   });
 };
 
@@ -311,24 +308,20 @@ const testSkips = (
   const skF: Array<string> = [];
   const skD: Array<string> = [];
   for (let fl = q.shift(); fl !== undefined; fl = q.shift()) {
-    const s = an(fl)?.mask;
-    if (s === undefined) return fl;
+    const at = an(fl);
+    if (at === undefined) return fl;
     const dir =
       fl === lib || path.basename(fl) === "mod.rs"
         ? path.dirname(fl)
         : S.slice(0, -3)(fl);
-    let [d, at] = [0, 0];
-    for (const mm of S.matchAll(MD)(s)) {
-      const [ix, n] = [mm.index ?? 0, mm[2] ?? ""];
-      for (; at < ix; at += 1)
-        d += (s[at] === "{" ? 1 : 0) - (s[at] === "}" ? 1 : 0);
-      if (d !== 0) continue;
+    for (const m of at.modules) {
+      if (!m.topLevel || m.inline) continue;
+      const n = m.name;
       const [a, b] = [j(dir, `${n}.rs`), j(dir, n, "mod.rs")];
-      const cnt = [
-        ...S.matchAll(new RegExp(String.raw`\bmod\s+(?:r#)?${n}\b`, "gu"))(s),
-      ].length;
+      const cnt = A.filter(at.modules, (x) => x.name === n).length;
+      if (m.cfgTest && at.macroModules.has(n)) return n;
       if (cnt > 1 || (has.has(a) && has.has(b))) return n;
-      if (mm[1] !== undefined) {
+      if (m.cfgTest) {
         skF.push(a);
         skD.push(j(dir, n));
       } else

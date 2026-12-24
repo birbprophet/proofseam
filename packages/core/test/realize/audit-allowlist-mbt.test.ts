@@ -312,6 +312,29 @@ const ROOTS = [
   "#[x(@::a)]\nfn g() {}",
 ] as const;
 
+const MODULES = [
+  { text: "", declares: false },
+  { text: "mod libm {}\n", declares: true },
+  { text: "mod r#libm {}\n", declares: true },
+  { text: "pub mod r#libm;\n", declares: true },
+  { text: "mod /* gap */ r#libm /* gap */ {}\n", declares: true },
+  { text: "mod a { mod libm {} }\n", declares: true },
+  { text: "#[cfg(test)]\nmod libm {}\n", declares: false },
+  { text: "const _: &str = stringify!(mod r#libm {});\n", declares: false },
+  { text: "core::m! { mod libm {} }\n", declares: false },
+  { text: "#[x(mod libm {})]\nfn h() {}\n", declares: false },
+  { text: '#[doc = "mod libm {}"]\nfn h() {}\n', declares: false },
+] as const;
+const DECOYS = [
+  { text: "", expands: false },
+  { text: "const _: &str = stringify!(mod r#part;);\n", expands: false },
+  { text: "fn d() { core::m!(mod part;); }\n", expands: false },
+  { text: '#[doc = "mod r#part;"]\nfn d() {}\n', expands: false },
+  { text: "core::m! { mod r#part; }\n", expands: true },
+  { text: "core::m!(pub mod part;);\n", expands: true },
+  { text: "#[x(mod r#part;)]\nfn d() {}\n", expands: true },
+] as const;
+
 it.effect(
   "refuses every spelling of a path into a crate that production code does not depend on",
   () =>
@@ -322,21 +345,14 @@ it.effect(
           lead: ["", "::"] as const,
           raw: ["", "r#"] as const,
           gap: ["", " ", "/* gap */"] as const,
-          module: [
-            "",
-            "mod libm {}\n",
-            "mod r#libm {}\n",
-            "pub mod r#libm;\n",
-            "mod /* gap */ r#libm /* gap */ {}\n",
-            "mod a { mod libm {} }\n",
-          ] as const,
+          module: MODULES,
           listed: LISTED,
         },
         prop: ({ root, lead, raw, gap, module, listed }) =>
           Effect.sync(() => {
             const path = `${gap}${lead}${gap}${raw}libm${gap}`;
-            const code = `${module}${Str.replaceAll("@", path)(root)}`;
-            const imported = Str.includes("use")(root) && module === "";
+            const code = `${module.text}${Str.replaceAll("@", path)(root)}`;
+            const imported = Str.includes("use")(root) && !module.declares;
             assert.strictEqual(
               refuses(code, listed),
               listed === "dev" ||
@@ -361,9 +377,10 @@ it.effect(
           test: ["", ...names] as const,
           layout: ["part.rs", "part/mod.rs", "part/inner.rs"] as const,
           safe: flag,
+          decoy: DECOYS,
         },
-        prop: ({ production, test, layout, safe }) => {
-          const use = `${production === "" ? "" : `#[cfg(not(test))]\npub mod ${production}${layout === "part/inner.rs" ? " { pub mod inner; }" : ";"}\n`}${test === "" ? "" : `#[cfg(test)]\nmod ${test};\n`}`;
+        prop: ({ production, test, layout, safe, decoy }) => {
+          const use = `${decoy.text}${production === "" ? "" : `#[cfg(not(test))]\npub mod ${production}${layout === "part/inner.rs" ? " { pub mod inner; }" : ";"}\n`}${test === "" ? "" : `#[cfg(test)]\nmod ${test};\n`}`;
           return withFixture({
             files: {
               ...files({ ...SHAPE, use }),
@@ -380,7 +397,8 @@ it.effect(
                   excludeCfgTest: true,
                   allowlist: FULL,
                 });
-                const clash = production !== "" && test !== "";
+                const clash =
+                  test !== "" && (production !== "" || decoy.expands);
                 const testOnly = production === "" && test !== "";
                 assert.strictEqual(
                   report.verdict,
