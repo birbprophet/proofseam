@@ -17,6 +17,15 @@ import {
   strict,
   strictlySortedStrings,
 } from "./text.ts";
+import {
+  canonicalPins,
+  checkWorkflowPins,
+  loosenedPins,
+  type LockedStep,
+  PIN_VIOLATION_CODES,
+  type StepSelector,
+  WorkflowPins,
+} from "./workflow-pins.ts";
 import { parseWorkflowYaml } from "./workflow-yaml.ts";
 
 export const CONTRACT_LOCK_SCHEMA_VERSION = "contract-lock/1" as const;
@@ -146,6 +155,7 @@ export const WorkflowContractRule = St({
   requiredJobs: A(NE),
   requiredGateSteps: Opt(A(WorkflowGateStepRule)),
   requiredStepOrder: Opt(S.NonEmptyArray(WorkflowStepOrderRule)),
+  pins: Opt(WorkflowPins),
 }).check(
   S.makeFilter((w) => {
     if (!strictlySortedStrings(w.requiredJobs))
@@ -166,6 +176,46 @@ export const LockedInvariantEntry = St({
   description: NE,
 });
 export type LockedInvariantEntry = typeof LockedInvariantEntry.Type;
+
+export const lockedStepsOf = (
+  w: WorkflowContractRule
+): ReadonlyArray<LockedStep> => [
+  ...(w.requiredGateSteps ?? []),
+  ...Arr.flatMap(w.requiredStepOrder ?? [], ({ job, sequence }) =>
+    Arr.map(sequence, (selector) => ({ job, ...selector }))
+  ),
+];
+
+export const lockedJobsOf = (w: WorkflowContractRule): ReadonlyArray<string> =>
+  Arr.dedupe([
+    ...w.requiredJobs,
+    ...Arr.map(lockedStepsOf(w), (step) => step.job),
+    ...Arr.map(w.pins?.jobs ?? [], (pin) => pin.job),
+    ...Arr.map(w.pins?.steps ?? [], (pin) => pin.job),
+  ]);
+
+const delegatedConditions = (
+  rule: WorkflowContractRule,
+  invariants: ReadonlyArray<LockedInvariantEntry>
+): ReadonlySet<string> => {
+  const jobs = lockedJobsOf(rule);
+  return new Set(
+    Arr.filter(
+      Arr.map(
+        Arr.filter(
+          invariants,
+          (i) => i.category === "workflow" && i.sourcePath === rule.path
+        ),
+        (i) => i.id
+      ),
+      (id) =>
+        Arr.some(
+          jobs,
+          (job) => id === `job:${job}` || Str.startsWith(`step:${job}/`)(id)
+        )
+    )
+  );
+};
 
 const byEntryKey = Order.mapInput(
   Order.String,
@@ -215,6 +265,7 @@ const canonicalWorkflowRule = (
   ...(w.requiredStepOrder === undefined
     ? []
     : [Arr.map(sortBy(w.requiredStepOrder, stepOrderKey), canonicalStepOrder)]),
+  ...(w.pins === undefined ? [] : [canonicalPins(w.pins)]),
 ];
 
 export const computeContractLockDigest = (input: {
@@ -339,6 +390,7 @@ export const ContractLockViolationCode = Lit([
   "workflow-lock-weakened",
   "invariant-lock-deleted",
   "invariant-lock-weakened",
+  ...PIN_VIOLATION_CODES,
 ]);
 export type ContractLockViolationCode = typeof ContractLockViolationCode.Type;
 
@@ -373,6 +425,8 @@ export const ContractLockGateInput = St({
   manifest: ContractLockManifest,
   baseManifest: Opt(ContractLockManifest),
   workflows: Opt(R(ContractRepoPath, S.String)),
+  localFiles: Opt(R(ContractRepoPath, S.String)),
+  sourcePaths: Opt(A(ContractRepoPath)),
   observedInvariants: Opt(A(ObservedInvariant)),
 });
 export type ContractLockGateInput = typeof ContractLockGateInput.Type;
@@ -584,7 +638,7 @@ const checkPermissionsObject = (input: {
   }
 };
 
-const matchesStep = (step: unknown, sel: WorkflowStepSelector): boolean => {
+const matchesStep = (step: unknown, sel: StepSelector): boolean => {
   if (!isJsonObj(step)) return false;
   if (sel.stepName !== undefined && step["name"] !== sel.stepName) return false;
   if (sel.runIncludes !== undefined) {
@@ -599,6 +653,11 @@ const matchesStep = (step: unknown, sel: WorkflowStepSelector): boolean => {
   }
   return true;
 };
+
+export const stepMatches = (input: {
+  readonly step: unknown;
+  readonly selector: StepSelector;
+}): boolean => matchesStep(input.step, input.selector);
 
 const describeSelector = (s: WorkflowStepSelector): string =>
   Arr.join(
@@ -662,6 +721,8 @@ const checkStepOrder = (input: {
 const evaluateWorkflowRule = (input: {
   readonly rule: WorkflowContractRule;
   readonly rawYaml: string | undefined;
+  readonly localFiles: Rec.ReadonlyRecord<string, string>;
+  readonly delegated: ReadonlySet<string>;
   readonly violations: Array<ContractLockFinding>;
 }): void => {
   const { rule, rawYaml, violations } = input;
@@ -862,6 +923,28 @@ const evaluateWorkflowRule = (input: {
 
   for (const order of rule.requiredStepOrder ?? [])
     checkStepOrder({ order, jobs, target, path: rule.path, violations });
+
+  const findings = checkWorkflowPins({
+    doc,
+    jobs,
+    pins: rule.pins,
+    lockedJobs: lockedJobsOf(rule),
+    lockedSteps: lockedStepsOf(rule),
+    files: input.localFiles,
+    checkLocal: allowLocal || !rule.requirePinnedActionShas,
+    isPinnedRemote: rule.requirePinnedActionShas
+      ? (uses) => typeof uses === "string" && isPinnedUsesRef(uses, allowLocal)
+      : undefined,
+    delegated: (id) => input.delegated.has(id),
+    matches: stepMatches,
+  });
+  for (const { code, detail, message } of findings)
+    violations.push({
+      code,
+      target,
+      detail,
+      message: `Workflow ${rule.path}: ${message}`,
+    });
 };
 
 const preservesStepOrder = (
@@ -1067,6 +1150,30 @@ export const diffContractLockManifests = (input: {
         });
       }
     }
+    const loosened = loosenedPins({
+      base: bw.pins,
+      head: hw.pins,
+      lockedJobs: lockedJobsOf(bw),
+    });
+    for (const detail of loosened)
+      violations.push({
+        code: "workflow-lock-weakened",
+        target: bw.id,
+        detail,
+        message: `Pinned ${detail} dropped or changed in ${bw.id}`,
+      });
+    const delegatedBefore = delegatedConditions(bw, base.invariants);
+    const lockedBefore = lockedJobsOf(bw);
+    for (const id of delegatedConditions(hw, head.invariants)) {
+      const [, job = ""] = /^(?:job|step):([^/]+)/u.exec(id) ?? [];
+      if (delegatedBefore.has(id) || !Arr.contains(lockedBefore, job)) continue;
+      violations.push({
+        code: "workflow-lock-weakened",
+        target: bw.id,
+        detail: id,
+        message: `New invariant ${id} would let ${bw.id} accept a condition that the base lock refuses`,
+      });
+    }
   }
 
   const headInvs = new Map(Arr.map(head.invariants, (i) => [i.id, i] as const));
@@ -1142,6 +1249,7 @@ export const evaluateContractLock = (
   const manifest = manifestDec.success;
   const violations: Array<ContractLockFinding> = [];
   let baseManifestDigest: H | undefined;
+  const unpinnedBase = new Map<string, WorkflowContractRule>();
 
   if (input.baseManifest !== undefined) {
     const diff = diffContractLockManifests({
@@ -1150,6 +1258,9 @@ export const evaluateContractLock = (
     });
     baseManifestDigest = diff.baseManifestDigest;
     violations.push(...diff.violations);
+    if (baseManifestDigest !== undefined)
+      for (const rule of input.baseManifest.workflows)
+        if (rule.pins === undefined) unpinnedBase.set(rule.id, rule);
   }
 
   const workflowMap: Rec.ReadonlyRecord<string, string> = input.workflows ?? {};
@@ -1157,7 +1268,29 @@ export const evaluateContractLock = (
     const rawYaml = Rec.has(workflowMap, rule.path)
       ? workflowMap[rule.path]
       : undefined;
-    evaluateWorkflowRule({ rule, rawYaml, violations });
+    evaluateWorkflowRule({
+      rule,
+      rawYaml,
+      localFiles: input.localFiles ?? {},
+      delegated: delegatedConditions(rule, manifest.invariants),
+      violations,
+    });
+    const before = unpinnedBase.get(rule.id);
+    if (rule.pins === undefined || before === undefined) continue;
+    const refused: Array<ContractLockFinding> = [];
+    evaluateWorkflowRule({
+      rule: { ...before, path: rule.path },
+      rawYaml,
+      localFiles: input.localFiles ?? {},
+      delegated: delegatedConditions(
+        before,
+        input.baseManifest?.invariants ?? []
+      ),
+      violations: refused,
+    });
+    violations.push(
+      ...Arr.filter(refused, (v) => v.code !== "unpinned-local-action")
+    );
   }
 
   const observed = input.observedInvariants ?? [];
@@ -1175,6 +1308,17 @@ export const evaluateContractLock = (
     }
   }
   const obsById = new Map(Arr.map(observed, (o) => [o.id, o] as const));
+  if (input.sourcePaths !== undefined) {
+    const present = new Set(input.sourcePaths);
+    for (const { id, sourcePath } of [...manifest.invariants, ...observed])
+      if (sourcePath !== undefined && !present.has(sourcePath))
+        violations.push({
+          code: "locked-source-missing",
+          target: id,
+          detail: sourcePath,
+          message: `Invariant ${id} names a source file that does not exist: ${sourcePath}`,
+        });
+  }
 
   for (const locked of manifest.invariants) {
     const obs = obsById.get(locked.id);
