@@ -1034,8 +1034,8 @@ fn check_vectors(rows: &str) -> Result<()> {
             (("defeq", None), 1),
             (("defeq", Some(false)), 35),
             (("defeq", Some(true)), 44),
-            (("whnf", None), 9),
-            (("whnf", Some(true)), 147),
+            (("whnf", None), 10),
+            (("whnf", Some(true)), 169),
         ])
     );
     Ok(())
