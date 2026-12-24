@@ -34,9 +34,14 @@ const mkErr = (code: WorkflowYamlErrorCode, message: string, line: number) =>
 const fail = (code: WorkflowYamlErrorCode, message: string, line: number) =>
   Result.fail(mkErr(code, message, line));
 
-const BLOCK_SCALAR_RE = /^([|>])([+-]?)([1-9]?)(?:\s+#.*)?$/u;
-const BLOCK_SCALAR_ALT_RE = /^([|>])([1-9])([+-]?)(?:\s+#.*)?$/u;
+const BLOCK_SCALAR_RE = /^([|>])([+-]?)([1-9]?)(?:[ \t]+#.*)?$/u;
+const BLOCK_SCALAR_ALT_RE = /^([|>])([1-9])([+-]?)(?:[ \t]+#.*)?$/u;
 const NUMBER_RE = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/u;
+const CORE_NUMBER_RE =
+  /^(?:[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/u;
+const CORE_NAMED_RE = /^(?:null|Null|NULL|true|True|TRUE|false|False|FALSE)$/u;
+const DOCUMENT_MARKER_RE = /^(?:---|\.\.\.)(?:[ \t]|$)/u;
+const MAX_IMPLICIT_KEY_LENGTH = 1024;
 const ANCHOR_ALIAS_RE = /^[&*][^\s,[\]{}]+/u;
 const PLAIN_KEY_RE = /^(?:<<|[A-Za-z0-9_](?:[A-Za-z0-9_./+@$-]| (?! ))*)$/u;
 const AMBIGUOUS_PLAIN_RE =
@@ -44,8 +49,11 @@ const AMBIGUOUS_PLAIN_RE =
 const FLOW_UNSAFE_PLAIN_RE = /["'#[{]/u;
 const FLOW_KEY_END_RE = /^[ \t,}]/u;
 const FOREIGN_LINE_BREAK_RE = /\r(?!\n)|[\u0085\u2028\u2029]/u;
-const UNSAFE_CONTROL_RE = /(?![\t\n\r])\p{Cc}|\ufeff/u;
+const UNSAFE_CONTROL_RE = /(?![\t\n\r])\p{Cc}|[\ufeff\ufffe\uffff]/u;
 const UNSUPPORTED_UNICODE_RE = /^(?:0000|[dD][89a-fA-F])/u;
+
+const isTypedPlainKey = (key: string): boolean =>
+  CORE_NAMED_RE.test(key) || CORE_NUMBER_RE.test(key);
 
 const trimBlank = (text: string): string =>
   Str.replace(/^[ \t]+|[ \t]+$/gu, "")(text);
@@ -86,6 +94,26 @@ const stripInlineComment = (raw: string): string => {
     }
   }
   return trimBlankEnd(raw);
+};
+
+const foldLines = (lines: ReadonlyArray<string>): string => {
+  let out = "";
+  let breaks = 0;
+  let previous: string | undefined;
+  for (const current of lines) {
+    if (current === "") {
+      breaks += 1;
+      continue;
+    }
+    if (previous === undefined) out += Str.repeat(breaks)("\n");
+    else if (/^[ \t]/u.test(previous) || /^[ \t]/u.test(current))
+      out += Str.repeat(breaks + 1)("\n");
+    else out += breaks === 0 ? " " : Str.repeat(breaks)("\n");
+    out += current;
+    previous = current;
+    breaks = 0;
+  }
+  return out;
 };
 
 const parseQuotedScalar = (
@@ -191,6 +219,8 @@ const parsePlainScalar = (
     const n = Number(trimmed);
     if (Number.isFinite(n)) return Result.succeed(n);
   }
+  if (CORE_NUMBER_RE.test(trimmed))
+    return fail("invalid-yaml", "Unsupported plain number form", line);
   return Result.succeed(trimmed);
 };
 
@@ -307,6 +337,8 @@ const parseFlowValue = (
         key = trimBlank(Str.slice(start, pos)(raw));
         if (key !== "" && !PLAIN_KEY_RE.test(key))
           return fail("invalid-yaml", "Unsupported plain key in flow", line);
+        if (isTypedPlainKey(key))
+          return fail("invalid-yaml", "Non-string plain key in flow", line);
         if (raw[pos] === ":" && !FLOW_KEY_END_RE.test(raw[pos + 1] ?? ""))
           return fail("invalid-yaml", "Expected space after flow key", line);
       }
@@ -386,6 +418,8 @@ const splitMappingEntry = (
       after[0] === ":" &&
       (after.length === 1 || after[1] === " " || after[1] === "\t")
     ) {
+      if (content.length - after.length > MAX_IMPLICIT_KEY_LENGTH)
+        return fail("invalid-yaml", "Quoted mapping key is too long", line);
       return Result.succeed({
         key: q.success.value,
         rest: trimBlankStart(Str.slice(1)(after)),
@@ -419,6 +453,10 @@ const splitMappingEntry = (
       if (key === "") return fail("invalid-yaml", "Empty mapping key", line);
       if (!PLAIN_KEY_RE.test(key))
         return fail("invalid-yaml", "Unsupported plain mapping key", line);
+      if (isTypedPlainKey(key))
+        return fail("invalid-yaml", "Non-string plain mapping key", line);
+      if (i > MAX_IMPLICIT_KEY_LENGTH)
+        return fail("invalid-yaml", "Plain mapping key is too long", line);
       return Result.succeed({
         key,
         rest: trimBlankStart(Str.slice(i + 1)(content)),
@@ -537,31 +575,59 @@ export const parseWorkflowYaml = (
         `Invalid block scalar header: ${header}`,
         headerLine
       );
+    if (explicitDigit !== "" && parentIndent < 0)
+      return fail(
+        "invalid-yaml",
+        "Indentation indicator on a root block scalar is ambiguous",
+        headerLine
+      );
     let blockIndent =
       explicitDigit === "" ? -1 : parentIndent + Number(explicitDigit);
     const collected: Array<string> = [];
+    const unterminated = (ln: YamlLine) =>
+      chomp !== "-" && ln.raw !== "" && idx === lines.length - 1
+        ? mkErr(
+            "invalid-yaml",
+            "Block scalar must end with a line break",
+            ln.lineNo
+          )
+        : undefined;
+    let deepestBlank = 0;
     while (idx < lines.length) {
       const ln = lines[idx];
       if (ln === undefined) break;
-      const isBlank = trimBlank(ln.raw) === "";
-      if (isBlank) {
-        if (blockIndent !== -1 && ln.raw.length > blockIndent) {
-          collected.push(Str.slice(blockIndent)(ln.raw));
-        } else {
-          collected.push("");
-        }
+      if (ln.content === "") {
+        if (idx === lines.length - 1 && ln.raw === "") break;
+        const blankErr = unterminated(ln);
+        if (blankErr !== undefined) return Result.fail(blankErr);
+        if (blockIndent === -1)
+          deepestBlank = Math.max(deepestBlank, ln.indent);
+        collected.push(
+          blockIndent === -1 ? "" : Str.slice(blockIndent)(ln.raw)
+        );
         idx += 1;
         continue;
       }
-      let leadSpaces = 0;
-      while (leadSpaces < ln.raw.length && ln.raw[leadSpaces] === " ")
-        leadSpaces += 1;
-      if (blockIndent === -1) {
-        if (leadSpaces <= parentIndent) break;
-        blockIndent = leadSpaces;
-      } else if (leadSpaces < blockIndent) {
+      if (ln.indent <= parentIndent || ln.indent < blockIndent) {
         break;
       }
+      if (blockIndent === -1) {
+        blockIndent = ln.indent;
+        if (deepestBlank > blockIndent)
+          return fail(
+            "invalid-yaml",
+            "Leading blank line is indented deeper than the block scalar",
+            ln.lineNo
+          );
+      }
+      if (DOCUMENT_MARKER_RE.test(ln.raw))
+        return fail(
+          "multi-document-unsupported",
+          "Document marker inside a block scalar",
+          ln.lineNo
+        );
+      const endErr = unterminated(ln);
+      if (endErr !== undefined) return Result.fail(endErr);
       collected.push(Str.slice(blockIndent)(ln.raw));
       idx += 1;
     }
@@ -570,25 +636,14 @@ export const parseWorkflowYaml = (
       collected.pop();
       trailingBlanks += 1;
     }
-    let body: string;
-    if (style === "|") {
-      body = Arr.join(collected, "\n");
-    } else {
-      const parts: Array<string> = [];
-      for (let i = 0; i < collected.length; i += 1) {
-        const cur = collected[i] ?? "";
-        if (i === 0) {
-          parts.push(cur);
-        } else if (cur === "") {
-          parts.push("\n");
-        } else if ((collected[i - 1] ?? "") === "") {
-          parts.push(cur);
-        } else {
-          parts.push(` ${cur}`);
-        }
-      }
-      body = Arr.join(parts, "");
-    }
+    if (explicitDigit !== "" && /^ +$/u.test(collected.at(-1) ?? ""))
+      return fail(
+        "invalid-yaml",
+        "Block scalar with an indentation indicator ends in an indented blank line",
+        headerLine
+      );
+    const body =
+      style === "|" ? Arr.join(collected, "\n") : foldLines(collected);
     if (chomp === "-") return Result.succeed(body);
     if (chomp === "+")
       return Result.succeed(
@@ -699,6 +754,12 @@ export const parseWorkflowYaml = (
         extraSpaces += 1;
       const itemContent = Str.slice(extraSpaces)(afterDash);
       const itemIndent = seqIndent + 1 + extraSpaces;
+      if (extraSpaces > 0 && Str.startsWith("\t")(itemContent))
+        return fail(
+          "tab-indentation-forbidden",
+          "Tab before sequence item content is forbidden",
+          ln.lineNo
+        );
       idx += 1;
 
       if (itemContent === "" || Str.startsWith("#")(itemContent)) {
