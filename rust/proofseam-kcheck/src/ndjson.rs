@@ -14,7 +14,7 @@ use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
 use proofseam_kcheck_core::nat::{Nat, decimal_parse_cost};
 use proofseam_kcheck_core::nbe::tally::{Event, hit, hit_many};
-use proofseam_kcheck_core::nbe::{Checker, Switches};
+use proofseam_kcheck_core::nbe::{Binding, Checker, Records, Switches};
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use crate::json::{
@@ -118,6 +118,49 @@ pub enum Engine {
 mod store;
 
 use store::Store;
+
+struct Lines<'a> {
+    rest: &'a [u8],
+    next: Decimal,
+    names: usize,
+}
+
+impl Lines<'_> {
+    #[inline]
+    fn pass(&mut self, len: usize, at: usize) -> Option<()> {
+        self.rest = self.rest.get(len..)?;
+        self.next.advance(at.wrapping_add(1));
+        Some(())
+    }
+}
+
+impl Records for Lines<'_> {
+    #[inline]
+    fn application(&mut self, at: usize) -> Option<(u32, u32)> {
+        let found = application(self.rest, &self.next)?;
+        if usize::try_from(found.function.max(found.arg)).ok()? >= at {
+            return None;
+        }
+        self.pass(found.len, at)?;
+        Some((found.function, found.arg))
+    }
+
+    #[inline(never)]
+    fn binding(&mut self, at: usize) -> Option<Binding> {
+        let found = binder(self.rest, &self.next, at)?;
+        let known = usize::try_from(found.name).ok()? < self.names
+            && usize::try_from(found.ty.max(found.body)).ok()? < at;
+        if !known {
+            return None;
+        }
+        self.pass(found.len, at)?;
+        Some(Binding {
+            is_forall: found.is_forall,
+            ty: found.ty,
+            body: found.body,
+        })
+    }
+}
 
 struct StreamState {
     engine: Engine,
@@ -371,13 +414,14 @@ impl StreamState {
     #[inline]
     fn end_after<const N: usize>(&self, at: &mut Cursor<'_>, prefix: &[u8; N]) -> Option<()> {
         at.skip(prefix)?;
-        self.next_expr.finish(at, self.exprs.export_len())
+        (at.index_after(b"")? == self.exprs.export_len()).then_some(())?;
+        at.skip(b"}\n")
     }
 
     #[inline]
     fn next_id_after<const N: usize>(&self, at: &mut Cursor<'_>, prefix: &[u8; N]) -> Option<()> {
         at.skip(prefix)?;
-        self.next_expr.skip(at, self.exprs.export_len())
+        (at.index_after(b"")? == self.exprs.export_len()).then_some(())
     }
 
     #[inline]
@@ -486,30 +530,18 @@ impl StreamState {
             return (bytes, 0);
         }
         let free = usize::try_from(self.free_ids).unwrap_or(0);
-        let (mut rest, mut count) = (bytes, 0_usize);
-        while count < free {
-            let len = if let Some(found) = application(rest, &self.next_expr) {
-                if terms.push_application(found.function, found.arg).is_none() {
-                    break;
-                }
-                found.len
-            } else if let Some(found) = binder(rest, &self.next_expr) {
-                let named = usize::try_from(found.name).is_ok_and(|at| at < self.name_ids.len());
-                if !named
-                    || terms
-                        .push_binder(found.is_forall, found.ty, found.body)
-                        .is_none()
-                {
-                    break;
-                }
-                found.len
-            } else {
-                break;
-            };
-            rest = rest.get(len..).unwrap_or_default();
-            count = count.wrapping_add(1);
-            self.next_expr.advance(terms.export_len());
-        }
+        let mut records = Lines {
+            rest: bytes,
+            next: self.next_expr,
+            names: self.name_ids.len(),
+        };
+        let count = terms.append_run(free, &mut records);
+        let rest = records.rest;
+        self.next_expr = records.next;
+        let Some(count) = count else {
+            self.free_ids = 0;
+            return (rest, 0);
+        };
         self.free_ids = self
             .free_ids
             .saturating_sub(u32::try_from(count).unwrap_or(u32::MAX));

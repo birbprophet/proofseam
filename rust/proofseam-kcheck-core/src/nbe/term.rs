@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 
 use super::copies::Copies;
 use super::fail::{Code, Fail};
+use super::source::Binding;
 use super::table::{Interner, Memo, hash1, hash2, index, pair, split};
 use crate::level::{Level, LevelArena, LevelId, NameId};
 use crate::limits::payload_limit;
@@ -558,23 +559,57 @@ impl Terms {
         Ok(TermId(id))
     }
 
+    pub(super) const fn has_exports(&self) -> bool {
+        self.exports.is_some()
+    }
+
+    pub(super) fn lend_base(&mut self) -> Vec<Term> {
+        core::mem::take(&mut self.base)
+    }
+
+    pub(super) fn return_base(&mut self, base: Vec<Term>) {
+        self.base = base;
+    }
+
     #[inline]
-    pub(super) fn binder_term(
-        &mut self,
-        is_forall: bool,
-        ty: TermId,
-        body: TermId,
-    ) -> Option<Term> {
-        let domain = self.base.get_mut(index(ty.0))?;
+    pub(super) fn applied(&mut self, base: &mut [Term], f: u32, x: u32) -> Option<Term> {
+        let function = base.get_mut(index(f))?;
+        function.refer();
+        let (mask, range, shape) = (function.mask, function.range, function.shape);
+        let arg = base.get_mut(index(x))?;
+        arg.refer();
+        let (mask, range) = (mask | arg.mask, range.max(arg.range));
+        let shape = if (shape ^ arg.shape) <= SIZE_MAX || arg.params() == 0 {
+            grown(shape, arg.size())
+        } else {
+            let params = self.union(shape.wrapping_shr(SIZE_BITS), arg.params());
+            grown(
+                params.ok()?.wrapping_shl(SIZE_BITS) | shape & SIZE_MAX,
+                arg.size(),
+            )
+        };
+        Some(Term {
+            node: Node::App(TermId(f), TermId(x)),
+            mask,
+            range,
+            shape,
+            depth: 0,
+        })
+    }
+
+    #[inline(never)]
+    pub(super) fn bound_term(&mut self, base: &mut [Term], found: Binding) -> Option<Term> {
+        let domain = base.get_mut(index(found.ty))?;
         domain.refer();
         let domain = *domain;
-        let inner = self.base.get_mut(index(body.0))?;
+        let inner = base.get_mut(index(found.body))?;
         inner.refer();
         let inner = *inner;
         let range = domain.range.max(inner.range.saturating_sub(1));
         let mask = domain.mask | inner.mask.wrapping_shr(1) | (inner.mask & FAR);
+        let (ty, body) = (TermId(found.ty), TermId(found.body));
         Some(Term {
-            node: if is_forall {
+            node: if found.is_forall {
                 Node::Pi(ty, body)
             } else {
                 Node::Lam(ty, body)
@@ -582,33 +617,6 @@ impl Terms {
             mask: if range <= 31 { mask & !FAR } else { mask },
             range,
             shape: self.joined(&domain, &inner).ok()?,
-            depth: 0,
-        })
-    }
-
-    #[inline]
-    pub(super) fn app_term(&mut self, f: TermId, x: TermId) -> Option<Term> {
-        let function = self.base.get_mut(index(f.0))?;
-        function.refer();
-        let (mask, range, shape) = (function.mask, function.range, function.shape);
-        let arg = self.base.get_mut(index(x.0))?;
-        arg.refer();
-        let size = (shape & SIZE_MAX)
-            .wrapping_add(arg.size())
-            .wrapping_add(1)
-            .min(SIZE_MAX);
-        let (mask, range) = (mask | arg.mask, range.max(arg.range));
-        let (own, other) = (shape.wrapping_shr(SIZE_BITS), arg.params());
-        let params = if own == other || other == 0 {
-            own
-        } else {
-            self.union(own, other).ok()?
-        };
-        Some(Term {
-            node: Node::App(f, x),
-            mask,
-            range,
-            shape: params.wrapping_shl(SIZE_BITS) | size,
             depth: 0,
         })
     }
@@ -709,6 +717,16 @@ impl Terms {
         self.strings.push(String::from(value));
         self.known_strings.add(hash, id);
         Ok(id)
+    }
+}
+
+#[inline]
+const fn grown(shape: u32, more: u32) -> u32 {
+    let next = shape.wrapping_add(more).wrapping_add(1);
+    if (next ^ shape) <= SIZE_MAX {
+        next
+    } else {
+        shape | SIZE_MAX
     }
 }
 

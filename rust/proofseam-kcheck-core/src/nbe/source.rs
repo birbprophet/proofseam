@@ -4,6 +4,18 @@ use crate::expr::{ConstArgsId, ExportId, ExportNode, ExprId, LitId, Literal};
 use crate::level::{LevelArena, LevelId};
 use crate::nat::Nat;
 
+#[derive(Clone, Copy, Debug)]
+pub struct Binding {
+    pub is_forall: bool,
+    pub ty: u32,
+    pub body: u32,
+}
+
+pub trait Records {
+    fn application(&mut self, at: usize) -> Option<(u32, u32)>;
+    fn binding(&mut self, at: usize) -> Option<Binding>;
+}
+
 impl Terms {
     #[must_use]
     pub fn source(max_export: u32, max_scratch: u32) -> Self {
@@ -62,29 +74,56 @@ impl Terms {
 
     #[inline]
     pub fn push_app(&mut self, function: ExportId, arg: ExportId) -> Option<ExportId> {
-        let (f, x) = (self.exported(function.0)?, self.exported(arg.0)?);
-        let term = self.app_term(f, x)?;
-        self.export(term)
+        self.keep(Node::App(self.exported(function.0)?, self.exported(arg.0)?))
     }
 
     #[inline]
-    pub fn push_application(&mut self, function: u32, arg: u32) -> Option<()> {
-        if self.export_len() >= self.capacity() {
-            return None;
+    pub fn append_run(&mut self, most: usize, records: &mut impl Records) -> Option<usize> {
+        let room = self.capacity().saturating_sub(self.export_len());
+        let most = most.min(room);
+        if self.has_exports() {
+            return self.append_mapped(most, records);
         }
-        let (f, x) = (self.exported(function)?, self.exported(arg)?);
-        let term = self.app_term(f, x)?;
-        self.append(term).ok().map(|_| ())
+        let mut base = self.lend_base();
+        let mut count = 0_usize;
+        let mut whole = true;
+        while count < most {
+            let term = if let Some((f, x)) = records.application(base.len()) {
+                self.applied(&mut base, f, x)
+            } else if let Some(binding) = records.binding(base.len()) {
+                self.bound_term(&mut base, binding)
+            } else {
+                break;
+            };
+            let Some(term) = term else {
+                whole = false;
+                break;
+            };
+            base.push(term);
+            count = count.wrapping_add(1);
+        }
+        self.return_base(base);
+        whole.then_some(count)
     }
 
-    #[inline]
-    pub fn push_binder(&mut self, is_forall: bool, ty: u32, body: u32) -> Option<()> {
-        if self.export_len() >= self.capacity() {
-            return None;
+    #[inline(never)]
+    fn append_mapped(&mut self, most: usize, records: &mut impl Records) -> Option<usize> {
+        for count in 0..most {
+            let at = self.export_len();
+            if let Some((f, x)) = records.application(at) {
+                self.push_app(ExportId(f), ExportId(x))?;
+            } else if let Some(found) = records.binding(at) {
+                let (ty, body) = (ExportId(found.ty), ExportId(found.body));
+                if found.is_forall {
+                    self.push_forall(ty, body)?;
+                } else {
+                    self.push_lam(ty, body)?;
+                }
+            } else {
+                return Some(count);
+            }
         }
-        let (ty, body) = (self.exported(ty)?, self.exported(body)?);
-        let term = self.binder_term(is_forall, ty, body)?;
-        self.append(term).ok().map(|_| ())
+        Some(most)
     }
 
     pub fn push_lam(&mut self, ty: ExportId, body: ExportId) -> Option<ExportId> {

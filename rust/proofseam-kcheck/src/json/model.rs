@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use super::{
-    Application, Binder, Cursor, Decimal, JsonBuffers, JsonError, JsonObject, JsonValue,
-    application, binder, parse_json,
+    Application, Binder, Decimal, JsonBuffers, JsonError, JsonObject, JsonValue, application,
+    binder, parse_json,
 };
 
 type Parsed<T> = Result<T, &'static str>;
@@ -336,14 +336,13 @@ fn expected_ids_match_their_exact_text() {
                 format!("-{value}"),
             ];
             for text in texts {
-                let line = format!("{text}}}\n{:16}", "");
-                let mut at = Cursor(line.as_bytes());
-                let read = expected.skip(&mut at, value).and_then(|()| at.skip(b"}\n"));
-                assert_eq!(read.is_some(), text == value.to_string(), "{text}");
-                let mut whole = Cursor(line.as_bytes());
-                let ended = expected.finish(&mut whole, value);
-                assert_eq!(read, ended, "{text}");
-                assert!(ended.is_none() || whole.0 == at.0, "{text}");
+                let line = format!(
+                    "{{\"app\":{{\"arg\":1,\"fn\":2}},\"ie\":{text}}}\n{:72}",
+                    ""
+                );
+                let found = application(line.as_bytes(), &expected);
+                let read = value < 10_000_000_000 && text == value.to_string();
+                assert_eq!(found.is_some(), read, "{text}");
             }
             expected.advance(value.saturating_add(1));
         }
@@ -455,7 +454,7 @@ fn fused_binders_agree_with_the_json_reader() {
             _ => line,
         };
         let framed = format!("{line}\n{:160}", "");
-        let found = binder(framed.as_bytes(), &Decimal::new(value));
+        let found = binder(framed.as_bytes(), &Decimal::new(value), value);
         let plain = plain_binder(&framed, value);
         let wide =
             plain.is_some_and(|plain| plain.body.max(plain.ty).max(plain.name) >= 1_000_000_000);

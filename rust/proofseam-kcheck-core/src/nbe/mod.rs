@@ -21,5 +21,6 @@ mod term;
 mod value;
 
 pub use import::Checker;
+pub use source::{Binding, Records};
 pub use state::Switches;
 pub use term::Terms;
