@@ -319,6 +319,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           show: boolF("show"),
           allowEmpty: boolF("allow-empty"),
           theorem: Flag.String("theorem").pipe(Flag.atLeast(0)),
+          forbidDecl: Flag.String("forbid-decl").pipe(Flag.atLeast(0)),
           deps: verifyDepFlags,
           assay: Flag.String("assay").pipe(Flag.atLeast(0)),
           checkEmitters: boolF("check-emitters"),

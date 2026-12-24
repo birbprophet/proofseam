@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
+import { resolveForbiddenDecls } from "./forbidden-decls.ts";
 import { DRV_SRC, OLEAN_INSPECTOR } from "./lean-driver.ts";
 import {
   AENEAS_ROOTS,
@@ -26,7 +27,7 @@ import {
   fail,
   hexHash,
   KERNEL_VERSION,
-  type LeanDependencyConfig,
+  type LeanPolicyConfig,
   MOD_RE,
   type OleanArtifact,
   RES_ROOTS,
@@ -42,6 +43,7 @@ export interface DepPolicy {
   readonly searchDirs: Args;
   readonly roots: ReadonlyMap<string, C.Sha256Digest | undefined>;
   readonly drvSrc: string;
+  readonly forbidden: Args;
 }
 
 const ROOT_RE = /^[A-Za-z_][A-Za-z0-9_']*$/;
@@ -91,7 +93,7 @@ const driverSource = (budgetLoc: number, extraRoots: Args) => {
       });
 };
 
-export const resolveDepPolicy = (c: LeanDependencyConfig): DepPolicy => {
+export const resolveDepPolicy = (c: LeanPolicyConfig): DepPolicy => {
   const budgetLoc = c.maxTcbLoc ?? C.DEFAULT_DE_BRUIJN_BUDGET_LOC;
   if (!Number.isSafeInteger(budgetLoc) || budgetLoc <= 0)
     fail({ msg: "Invalid maxTcbLoc" });
@@ -122,6 +124,7 @@ export const resolveDepPolicy = (c: LeanDependencyConfig): DepPolicy => {
     searchDirs,
     roots: declared,
     drvSrc: driverSource(budgetLoc, extra),
+    forbidden: resolveForbiddenDecls(c.forbiddenDecls ?? []),
   };
 };
 

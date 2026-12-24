@@ -57,9 +57,25 @@ With `--known-violations`, `gate stateful-drift` exits `0` when every violation 
 A contract lock stops a pull request from disabling CI gates. `proofseam lock` writes `.github/contract-lock.json` for every workflow, or for the ones named; `--script NAME` also locks a `package.json` script.
 
 - `lock --check` verifies the lock and observes script entries itself. In CI, add `--base-manifest PATH` with the lock from the merge base; without it, a pull request can rewrite its own lock.
-- `lock --update` adds workflows, scripts, and missing pins. It changes an existing entry only with `--replace ID`. Treat a needed `--replace` as a boundary change: stop and ask.
+- `lock --update` adds workflows, scripts, and missing pins. It changes an existing entry only with `--replace ID`, and needs `--observed` when the lock has invariants other than scripts. Treat a needed `--replace` as a boundary change: stop and ask.
 - Locks from `1.1.0` and earlier have no pins. The gate now refuses their `if:`, `continue-on-error`, local actions, manual-only triggers, and neutralized commands. Run `lock --update` to pin what is intended; `continue-on-error` also needs `--allow-continue-on-error`. If that workflow has conditions, the pull request that adds its first pins cannot pass `--base-manifest` with the old lock, so a repository owner has to admit it.
 - `gate contract-lock` needs `--observed` for every invariant, including script entries, and requires each `sourcePath` to exist under `--cwd`.
+
+## `verify` against a base
+
+Run the first two commands on the base revision and the third on the head, with the same project, dependency, and policy flags, including `--forbid-decl`:
+
+```sh
+proofseam verify MODULE --json > receipt.json
+proofseam verify MODULE --show --json > statements.json
+proofseam verify MODULE --base-receipt receipt.json --base-statements statements.json
+```
+
+- Without `--base-statements`, any source change is refused. If the base receipt claims no theorem, any changed spec hash is refused even with `--base-statements`, and a person must approve a new base receipt. `--show` refuses a module when neither it nor its imports have a public theorem. The statements must come from the same module, because they also cover the theorems it imports.
+- `budget-raised`, `dependency-altered`, `premise-altered`, and `forbid-dropped` mean the head trusts or assumes more than the base. Report them. Never regenerate the base files to clear them.
+- `--show` accepts `--lean-dep` roots only with a digest.
+- `--forbid-decl NAME` refuses the run if any audited theorem depends on `NAME`. Use it for unproved helpers, axioms, and lowering seams. Naming a structure field also forbids the structure. A name that is not in the closure is refused, so fix the name instead of dropping the flag.
+- Each claim's `premises` lists what the theorem still assumes. A `proven` theorem holds only under those premises, so report them with it.
 
 ## `gate boundary` input
 

@@ -75,6 +75,9 @@ export const StatementInspectReport = Schema.Struct({
   sandbox: StatementSandboxTag,
   memGuard: Schema.String,
   theorems: Schema.Array(InspectedTheoremStatement),
+  importedTheorems: Schema.optionalKey(
+    Schema.NonEmptyArray(InspectedTheoremStatement)
+  ),
   closure: Schema.Array(StatementClosureEntry),
   reportDigest: C.Sha256Digest,
 });
@@ -85,6 +88,7 @@ export const StatementInspectRequest = Schema.Struct({
   sourcePath: C.WellFormedString,
   theorems: Schema.optionalKey(Schema.Array(C.WellFormedString)),
   specHash: Schema.optionalKey(C.WellFormedString),
+  includeImports: Schema.optionalKey(Schema.Boolean),
 });
 export type StatementInspectRequest = typeof StatementInspectRequest.Type;
 
@@ -456,6 +460,9 @@ export const computeStatementReportDigest = (input: {
   readonly specHash: C.Sha256Digest;
   readonly toolchain: string;
   readonly theorems: ReadonlyArray<InspectedTheoremStatement>;
+  readonly importedTheorems?:
+    | ReadonlyArray<InspectedTheoremStatement>
+    | undefined;
   readonly closure: ReadonlyArray<StatementClosureEntry>;
 }): C.Sha256Digest =>
   C.sha256Digest(
@@ -472,6 +479,19 @@ export const computeStatementReportDigest = (input: {
           transitiveClosureHash: t.transitiveClosureHash,
         })
       ),
+      ...(input.importedTheorems === undefined
+        ? {}
+        : {
+            importedTheorems: Arr.map(
+              Arr.sortWith(input.importedTheorems, (t) => t.name, Order.String),
+              (t) => ({
+                module: t.module,
+                name: t.name,
+                statementHash: t.statementHash,
+                transitiveClosureHash: t.transitiveClosureHash,
+              })
+            ),
+          }),
       closureCount: input.closure.length,
     })
   );
@@ -594,7 +614,8 @@ def main (args : List String) : IO Unit := do
   if rest.length < modCount then
     dieCode "invalid-input" "truncated module list"
   let mods := rest.take modCount
-  let requested := rest.drop modCount
+  let withImports := rest.drop modCount == ["--imports"]
+  let requested := if withImports then [] else rest.drop modCount
   let targetMod := parseName targetStr
   let env := (← importModules (mods.toArray.map fun m => { module := parseName m, importAll := true }) {} (loadExts := false)).setExporting false
   let modSet : NameSet := mods.foldl (fun s m => s.insert (parseName m)) {}
@@ -615,15 +636,23 @@ def main (args : List String) : IO Unit := do
     | dieCode "spoofing" s!"missing target module {targetStr}"
   let targetConsts := env.header.moduleData[targetIdx.toNat]!.constNames
   let targetConstSet : NameSet := targetConsts.foldl (·.insert ·) {}
+  let publicTheorems := fun (cs : Array Name) => cs.toList.filter fun c =>
+    match env.find? c with
+    | some (.thmInfo _) => !c.isInternal && !isPrivateName c && !isIndAux env c
+    | _ => false
+  let imported : List Name ←
+    if withImports then
+      let others ← (mods.filter (· != targetStr)).mapM fun ms => do
+        let some idx := env.getModuleIdx? (parseName ms) | dieCode "spoofing" s!"missing module {ms}"
+        pure (publicTheorems env.header.moduleData[idx.toNat]!.constNames)
+      pure others.flatten
+    else pure []
   let targets : List Name ←
     if requested.isEmpty then
-      let auto := targetConsts.toList.filter fun c =>
-        match env.find? c with
-        | some (.thmInfo _) => !c.isInternal && !isPrivateName c && !isIndAux env c
-        | _ => false
-      if auto.isEmpty then
+      let auto := publicTheorems targetConsts
+      if auto.isEmpty && imported.isEmpty then
         dieCode "missing-theorem" s!"no public theorems found in {targetStr}"
-      pure (auto.mergeSort fun a b => a.toString <= b.toString)
+      pure (auto ++ imported)
     else
       requested.mapM fun r => do
         let tn := parseName r
@@ -650,7 +679,7 @@ def main (args : List String) : IO Unit := do
     let pp ← ppExprFull env ti.type
     let j := Json.mkObj [
       ("name", Json.str t.toString),
-      ("module", Json.str targetStr),
+      ("module", Json.str (modOf env targetMod t)),
       ("levelParams", toJsonArr (ti.levelParams.map toString)),
       ("elaboratedType", Json.str pp),
       ("rawType", Json.str raw),
@@ -759,6 +788,7 @@ export interface ParseStatementInspectorInput {
   readonly stdAllowedPrefixes: ReadonlyArray<string>;
   readonly expectedAxioms?: ReadonlyArray<string> | undefined;
   readonly requestedTheorems?: ReadonlyArray<string> | undefined;
+  readonly includeImports?: boolean | undefined;
   readonly sandbox: StatementSandboxTag;
   readonly memGuard: string;
 }
@@ -834,7 +864,9 @@ export const parseStatementInspectorOutput = (
           )
         );
       const thm = parsed.success;
-      if (thm.module !== input.moduleName)
+      const isImported =
+        input.includeImports === true && closureSet.has(thm.module);
+      if (thm.module !== input.moduleName && !isImported)
         return Result.fail(
           parseErr("spoofing", `Theorem module mismatch: ${thm.module}`)
         );
@@ -948,6 +980,9 @@ export const parseStatementInspectorOutput = (
       closureNames: Arr.map(closureDefs, (d) => d.name),
     });
   }
+  const own = Arr.filter(theorems, (t) => t.module === input.moduleName);
+  const imported = Arr.filter(theorems, (t) => t.module !== input.moduleName);
+  const importedTheorems = Arr.isArrayNonEmpty(imported) ? imported : undefined;
   const closure = Arr.sortWith([...defs.values()], (d) => d.name, Order.String);
   return Result.succeed({
     schemaVersion: STATEMENT_INSPECT_SCHEMA_VERSION,
@@ -960,13 +995,15 @@ export const parseStatementInspectorOutput = (
     cacheHits: 0,
     sandbox: input.sandbox,
     memGuard: input.memGuard,
-    theorems,
+    theorems: own,
+    ...(importedTheorems === undefined ? {} : { importedTheorems }),
     closure,
     reportDigest: computeStatementReportDigest({
       moduleName: input.moduleName,
       specHash: input.specHash,
       toolchain: input.toolchain,
-      theorems,
+      theorems: own,
+      importedTheorems,
       closure,
     }),
   });
@@ -975,17 +1012,20 @@ export const parseStatementInspectorOutput = (
 export const formatStatementInspectReport = (
   report: StatementInspectReport
 ): string => {
+  const imported = report.importedTheorems ?? [];
+  const importedCount =
+    imported.length === 0 ? "" : `${String(imported.length)} imported, `;
   const lines: Array<string> = [
-    `verify --show: ${report.moduleName} (${String(report.theorems.length)} theorem${report.theorems.length === 1 ? "" : "s"}, ${String(report.closure.length)} closure defs)`,
+    `verify --show: ${report.moduleName} (${String(report.theorems.length)} theorem${report.theorems.length === 1 ? "" : "s"}, ${importedCount}${String(report.closure.length)} closure defs)`,
     `  toolchain: ${report.toolchain} | sandbox: ${report.sandbox} | mem: ${report.memGuard}`,
     `  cacheBypassed: true | cacheHits: 0 | zeroCache: true`,
     `  specHash: ${report.specHash}`,
     `  reportDigest: ${report.reportDigest}`,
   ];
-  for (const thm of report.theorems) {
+  for (const thm of [...report.theorems, ...imported]) {
     lines.push(
       ``,
-      `theorem ${thm.name}`,
+      `theorem ${thm.name}${thm.module === report.moduleName ? "" : ` (${thm.module})`}`,
       `  statementHash: ${thm.statementHash}`,
       `  transitiveClosureHash: ${thm.transitiveClosureHash}`,
       `  axioms: ${thm.axioms.length === 0 ? "none" : joinCsv(thm.axioms)}`,

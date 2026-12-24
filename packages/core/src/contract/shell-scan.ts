@@ -18,6 +18,11 @@ interface Frame {
   readonly kind: string;
   readonly members: Array<Element>;
   readonly lost: boolean;
+  readonly defines: boolean;
+  tested: boolean;
+  settled: boolean;
+  total: boolean;
+  falls: boolean;
   condition: boolean;
   dead: boolean;
 }
@@ -70,8 +75,9 @@ const CONTINUES = new Map<string, ReadonlyArray<string>>([
   ["esac", ["case"]],
   ["}", ["{"]],
 ]);
-const NEVER = /^(?:false|!\s*(?:true|:))$/u;
-const ALWAYS = /^(?:true|:|!\s*false)$/u;
+const TESTS = new Set(["[", "[[", "test", "let"]);
+const SUCCEEDS = new Set([":", "true", "echo", "printf"]);
+const RUNTIME_TEST = /\$|(?:^|\s)-[b-mp-yA-Z]\s/u;
 
 const indexFrom = (text: string, needle: string, from: number): number =>
   Option.match(Str.indexOf(needle)(Str.slice(from)(text)), {
@@ -161,7 +167,7 @@ const scan = (text: string) => {
     }
     if (quote !== "'" && ch === "`") {
       const end = indexFrom(text, "`", at + 1);
-      source += "_";
+      source += "$_";
       hide(end < 0 ? text.length : end + 1);
       continue;
     }
@@ -228,6 +234,38 @@ const commandWords = (text: string): ReadonlyArray<string> => {
   return words;
 };
 
+type Outcome = "always" | "never" | "fixed" | "runtime";
+const outcomeOf = (command: string): Outcome => {
+  const [word] = commandWords(command);
+  if (word === undefined)
+    return Str.includes("$")(command) ? "runtime" : "always";
+  const name = nameOf(word);
+  if (name === "false") return "never";
+  if (SUCCEEDS.has(name)) return "always";
+  return TESTS.has(name) && !RUNTIME_TEST.test(command) ? "fixed" : "runtime";
+};
+const conditionOutcome = (input: {
+  readonly texts: ReadonlyArray<string>;
+  readonly operators: ReadonlyArray<string>;
+  readonly negated: boolean;
+}): Outcome => {
+  const { texts, operators, negated } = input;
+  const outcomes = Arr.map(
+    Arr.filter(
+      texts,
+      (text, at) =>
+        (text !== "" && !Str.startsWith("|")(operators[at] ?? "")) ||
+        operators[at] === "||"
+    ),
+    outcomeOf
+  );
+  if (Arr.every(outcomes, (outcome) => outcome === "runtime")) return "runtime";
+  const [only] = outcomes;
+  if (outcomes.length > 1 || only === undefined || only === "fixed")
+    return "fixed";
+  return (only === "always") === negated ? "never" : "always";
+};
+
 const swallows = (input: {
   readonly texts: ReadonlyArray<string>;
   readonly operators: ReadonlyArray<string>;
@@ -244,10 +282,15 @@ const collect = (text: string, shell: string | undefined) => {
   const { data, statements, closed: terminated } = scan(text);
   const elements: Array<Element> = [];
   const frames: Array<Frame> = [];
-  const frameOf = (kind: string, lost: boolean): Frame => ({
+  const frameOf = (kind: string, lost: boolean, defines = false): Frame => ({
     kind,
+    defines,
     members: [],
     lost,
+    tested: false,
+    settled: kind === "{",
+    total: false,
+    falls: false,
     condition: false,
     dead: false,
   });
@@ -257,8 +300,35 @@ const collect = (text: string, shell: string | undefined) => {
   let inFunction = false;
   let balanced = terminated;
   const top = () => frames[frames.length - 1] ?? root;
+  const settle = (frame: Frame, given: Outcome) => {
+    if (given === "runtime" && !frame.tested) return;
+    const outcome = frame.tested ? "fixed" : given;
+    frame.tested = true;
+    const enters = frame.kind === "until" ? "never" : "always";
+    if (outcome !== enters) frame.dead = true;
+    if (outcome === enters || outcome === "fixed") frame.settled = true;
+  };
+  const leave = (how: "succeed" | "fail" | "loop", outer = 0) => {
+    for (let at = frames.length - 1 - outer; at >= 0; at -= 1) {
+      const frame = frames[at];
+      if (frame === undefined) return;
+      frame.dead = true;
+      if (frame.kind === "(" || frame.defines) return;
+      if (frame.lost && how === "fail") return;
+      if (how === "loop" && Arr.contains(LOOPS, frame.kind)) return;
+      if (!frame.condition && !frame.settled) return;
+    }
+    root.dead = true;
+  };
+  const nextBranch = () => {
+    const frame = top();
+    if (!frame.dead) frame.falls = true;
+    frame.dead = frame.settled;
+    frame.tested = false;
+  };
   const open = (kind: string, lost: boolean) => {
-    frames.push(frameOf(kind, lost || inFunction));
+    if (top().condition) settle(top(), "fixed");
+    frames.push(frameOf(kind, lost || inFunction, inFunction));
     inFunction = false;
   };
   const lastBusy = Option.getOrElse(
@@ -274,7 +344,11 @@ const collect = (text: string, shell: string | undefined) => {
     let head = texts[0] ?? "";
     let closed: Frame | undefined;
     let negated = false;
+    let inlinePattern = "";
     const close = () => {
+      const frame = top();
+      if (!frame.dead) frame.falls = true;
+      if (frame.total && !frame.falls) leave("succeed", 1);
       closed = frames.pop();
     };
     if (statement.closes) {
@@ -288,20 +362,30 @@ const collect = (text: string, shell: string | undefined) => {
       if (within !== undefined && !Arr.contains(within, top().kind))
         balanced = false;
       if (CONDITIONS.has(word)) {
-        if (word !== "elif") open(word, negated);
+        if (word === "elif") nextBranch();
+        else open(word, negated);
         top().condition = true;
-        const never = word === "until" ? ALWAYS : NEVER;
-        top().dead ||= operators.length === 0 && never.test(rest);
+        negated = false;
         head = rest;
       } else if (word === "then" || word === "do") {
         top().condition = false;
         head = rest;
       } else if (word === "else") {
+        nextBranch();
         top().condition = false;
-        top().dead = false;
+        top().total = true;
         head = rest;
       } else if (HEADED.has(word)) {
-        open(word, negated);
+        open(word, negated || word === "select");
+        const fixed = !/[$*?~]/u.test(Str.replace(/\sin(?:\s.*)?$/u, "")(rest));
+        if (word === "case")
+          inlinePattern = Str.trim(Str.replace(/^.*?\sin(?=\s|$)/u, "")(rest));
+        if (word === "case" && fixed) settle(top(), "fixed");
+        if (word === "for") {
+          const [, list = ""] = Str.split(/\sin(?:\s+|$)/u)(rest);
+          if (list === "") top().dead = true;
+          top().settled = !/[$*?]/u.test(list);
+        }
         head = "";
       } else if (word === "function") {
         inFunction = true;
@@ -319,6 +403,16 @@ const collect = (text: string, shell: string | undefined) => {
     }
     const live = [head, ...Arr.drop(texts, 1)];
     const flow = { texts: live, operators, last, pipefail };
+    if (top().condition && Arr.some(live, (command) => command !== ""))
+      settle(top(), conditionOutcome({ texts: live, operators, negated }));
+    const pattern = top().kind === "(" ? frames[frames.length - 2] : top();
+    if (
+      pattern?.kind === "case" &&
+      Arr.some([...live, inlinePattern], (part) => /^\*+$/u.test(part))
+    ) {
+      pattern.total = true;
+      pattern.settled = true;
+    }
     if (closed !== undefined) {
       const after = Str.slice(statement.parts[0]?.end ?? 0)(text);
       const ends =
@@ -369,6 +463,7 @@ const collect = (text: string, shell: string | undefined) => {
           if (word === "!") continue;
           if (!COMPOUND.test(word)) break;
           open(word, true);
+          top().settled = true;
           if (HEADED.has(word)) break;
         }
       }
@@ -383,10 +478,12 @@ const collect = (text: string, shell: string | undefined) => {
         }
       if (name === "trap" && !/exit_[1-9]/u.test(command))
         root.dead ||= /exit(?:_|$)/u.test(command);
-      if (leaves && (operators.length === 0 || succeeds)) top().dead = true;
+      if (leaves && (operators.length === 0 || succeeds))
+        leave(succeeds ? "succeed" : "fail");
+      if (name === "break" || name === "continue") leave("loop");
     }
     if (statement.opens) open("(", negated || operators.length > 0);
-    if (statement.caseEnd) top().dead = false;
+    if (statement.caseEnd) nextBranch();
   }
   if (!balanced || frames.length > 0)
     for (const element of elements) element.enforced = false;

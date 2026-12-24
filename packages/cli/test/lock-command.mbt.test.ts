@@ -342,7 +342,10 @@ it.effect(
                 ...observed,
               ];
               const before = lockText(root);
-              const expected = script !== "absent" && foreign !== "fails";
+              const expected =
+                script !== "absent" &&
+                foreign !== "fails" &&
+                foreign !== "unseen";
               if (text) {
                 const plain = yield* runCli(["lock", ...args, "--cwd", root]);
                 assert.strictEqual(plain.exitCode, expected ? 0 : 2, label);
@@ -354,8 +357,11 @@ it.effect(
                 const report = yield* lock(root, ...args);
                 assert.strictEqual(report.ok, expected, label);
                 assert.strictEqual(
-                  Arr.some(report.notes, Str.includes("without checking")),
-                  foreign === "unseen" && expected,
+                  Arr.some(
+                    report.refusals,
+                    Str.includes("[locked-invariant-missing]")
+                  ),
+                  foreign === "unseen" && script !== "absent",
                   label
                 );
               }
@@ -377,7 +383,7 @@ it.effect(
                 ]
               );
               const checked = yield* lock(root, "--check", ...observed);
-              assert.strictEqual(checked.ok, foreign !== "unseen", label);
+              assert.isTrue(checked.ok, label);
             })
           ),
       });

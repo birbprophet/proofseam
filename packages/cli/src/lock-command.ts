@@ -356,11 +356,6 @@ export const executeLock = (cfg: LockCliInput) =>
       );
     const { manifest, notes } = built.success;
     const observedInvariants = observeAll(cwd, manifest, given);
-    const seen = new Set(Arr.map(observedInvariants, (o) => o.id));
-    const unseen = Arr.filter(
-      manifest.invariants,
-      (i) => !seen.has(i.id) && scriptName(i) === undefined
-    );
     const { violations } = evaluateLockOnDisk({
       cwd,
       input: {
@@ -368,31 +363,11 @@ export const executeLock = (cfg: LockCliInput) =>
         observedInvariants,
       },
     });
-    const refusals = describe(
-      Arr.filter(
-        violations,
-        (v) =>
-          v.code !== "locked-invariant-missing" ||
-          !Arr.some(unseen, (i) => i.id === v.target)
-      )
-    );
+    const refusals = describe(violations);
     if (refusals.length === 0)
       yield* orFail("io")(writeManifest(file, `${encLock(manifest)}\n`));
     return yield* finish(
       cfg,
-      reportOf(
-        action,
-        file,
-        manifest,
-        [
-          ...notes,
-          ...(unseen.length === 0
-            ? []
-            : [
-                `${String(unseen.length)} existing invariants kept without checking them; pass --observed to check them`,
-              ]),
-        ],
-        refusals
-      )
+      reportOf(action, file, manifest, notes, refusals)
     );
   });
