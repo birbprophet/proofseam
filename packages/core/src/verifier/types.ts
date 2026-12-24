@@ -79,9 +79,14 @@ export type ProofZoneViolation = DeclRecord<
   Exclude<ProofZoneDeclKind, "theorem" | "lemma">
 >;
 
+interface OleanCompanion {
+  readonly suffix: string;
+  readonly sha256: C.Sha256Digest;
+}
 export interface OleanArtifact {
   readonly moduleName: string;
   readonly sha256: C.Sha256Digest;
+  readonly companions?: ReadonlyArray<OleanCompanion> | undefined;
 }
 
 export interface ElaboratedDefInfo {
@@ -148,6 +153,7 @@ export interface LeanDriverCache {
 export interface LeanDependency {
   readonly root: string;
   readonly sha256?: C.Sha256Digest | undefined;
+  readonly meta?: boolean | undefined;
 }
 
 export interface LeanDependencyConfig {
@@ -291,6 +297,7 @@ export const addSet = ({
 export const STD_AX = new Set<string>(C.STANDARD_KERNEL_AXIOMS);
 export const RES_ROOTS = w("Init Lean Std Lake");
 const STD_OK = sp("Std.Data Std.Do Std.WP Std.Tactic.Do Std.Internal.ForIn");
+const LIBRARY_TOOLCHAIN = sp("Init Std Lean");
 export const AENEAS_ROOTS = sp("Aeneas AeneasMeta");
 const STD_BLOCKED = sp("Std.Net Std.Internal");
 export const STD_ALLOWED = [...STD_OK, "Std", ...AENEAS_ROOTS];
@@ -321,6 +328,8 @@ export const auditedToolchainImport = (m: string) => {
   const root = Str.split(".")(m)[0];
   return root === "Init" || (!AENEAS_ROOTS.includes(root) && stdOk(m));
 };
+export const isLibraryToolchain = (m: string) =>
+  Arr.some(LIBRARY_TOOLCHAIN, (r) => under({ r, t: m, sep: "." }));
 export const DRV_STD = `[${Arr.join(
   Arr.map([...STD_OK, ...AENEAS_ROOTS], (p) => `\`${p}`),
   ", "

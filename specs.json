@@ -3625,6 +3625,16 @@
           "file": "packages/cli/src/cli-commands.ts",
           "find": "...(forbiddenDecls.length === 0 ? {} : { forbiddenDecls }),",
           "replace": ""
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "({ ...dep, meta: true })",
+          "replace": "dep"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "[...leanDep, ...leanMetaDep],",
+          "replace": "leanDep,"
         }
       ]
     },
@@ -7898,6 +7908,438 @@
           "replace": "return #[priv]"
         }
       ]
+    },
+    "packages/core/test/verifier/meta-policy.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/types.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/contract/receipt.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (meta === true) metaRoots.add(root);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "...sortStr(Arr.map([...metaRoots], (root) => `meta:${root}`)),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (found.length !== 0 && found.length !== files.length)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (file !== realpathSync(file))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (underMeta(metaRoots, importer) && isLibraryToolchain(imp))",
+          "replace": "if (isLibraryToolchain(imp))"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (underMeta(metaRoots, importer) && isLibraryToolchain(imp))",
+          "replace": "if (underMeta(metaRoots, importer))"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "spf(`External companion changed during verification: ${moduleName}`);",
+          "replace": "void moduleName;"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "`companion:${moduleName}\\0${c.suffix}\\0${c.sha256}`",
+          "replace": "`companion:${moduleName}\\0${c.suffix}`"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "return own.length === 0 ? [] :",
+          "replace": "return false ? [] :"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "? readCompanions({ dir, moduleName })",
+          "replace": "? []"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "  metaRoots.size === 0\n    ? source",
+          "replace": "  true\n    ? source"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "if (!metaDeps.modules.includes(ms) || audited.has(ms))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "if (audited.size !== metaDeps.modules.length)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "if (badAx(ax)) axErr(`Library module",
+          "replace": "if (false) axErr(`Library module"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "if (metaDeps.record !== \"\" && !closureSet.has(m) && isLibraryToolchain(m))",
+          "replace": "if (!closureSet.has(m) && isLibraryToolchain(m))"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "reused-loc=unmeasured${metaDeps.record}",
+          "replace": "reused-loc=unmeasured"
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "const LIBRARY_TOOLCHAIN = sp(\"Init Std Lean\");",
+          "replace": "const LIBRARY_TOOLCHAIN = sp(\"Init Std Lean Lake\");"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "reused = `${seg}; ${next}`;",
+          "replace": "reused = seg;"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (META_DEPS_RE.test(next))",
+          "replace": "if (Str.startsWith(\"meta-deps=\")(next))"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": ": refuseCompanions({ dir, moduleName }),",
+          "replace": ": [],"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (present(P.join(dir, companionRel(moduleName, suffix))))",
+          "replace": "if (suffix !== \".ir\" && present(P.join(dir, companionRel(moduleName, suffix))))"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (underMeta(metaRoots, imp) && !underMeta(metaRoots, importer))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (underMeta(metaRoots, imp) && !underMeta(metaRoots, importer))",
+          "replace": "if (underMeta(metaRoots, imp))"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": ": [C.reusedOleansEvidence(receipt.reusedOleans)]),",
+          "replace": ": []),"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "metaRoots: metaDeps.roots,",
+          "replace": "metaRoots: [],"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "r.metaRoots.length === 0 ? \"\" :",
+          "replace": "true ? \"\" :"
+        }
+      ]
+    },
+    "packages/core/test/verifier/module-workers.mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/module-workers.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (stamps.get(rel) !== stampOf(P.join(stageDir, rel)))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (found.length !== stamps.size)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "        checkStamps({ stageDir, stamps });\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (lstatSync(file, { throwIfNoEntry: false })?.isFile() !== true)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (built.tcbLoc !== tcbLoc + row[0])",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "      String(tcbLoc),\n",
+          "replace": "      \"0\",\n"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "i.stdRoot ? \"std\" : \"partial\"",
+          "replace": "\"partial\""
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "[`${relOf(moduleName)}.olean`, ...companions],",
+          "replace": "[`${relOf(moduleName)}.olean`],"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (!parents.has(moduleName)) return i.checker(moduleName);",
+          "replace": "if (true) return i.checker(moduleName);"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "Arr.join(Arr.take(parts, n), \".\")",
+          "replace": "Arr.join(Arr.take(parts, n + 1), \".\")"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (out !== `${nonce}:REPLAYED:${moduleName}\\n`)",
+          "replace": "if (false)"
+        }
+      ]
+    },
+    "packages/core/test/verifier/module-graph.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "discard <| env.toKernelEnv.replay added",
+          "replace": "let _ := (env, added)"
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "driver: (nonce, m) => runD(\"kernel replay\", \"replay\", nonce, [m]),",
+          "replace": "driver: (nonce, m) => Effect.succeed(`${nonce}:REPLAYED:${m}\\n`),"
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "Effect.mapError(afterModules(args)),",
+          "replace": ""
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/meta-deps.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/test/verifier/meta-deps-2.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(if isMetaModule name then inert else parts)",
+          "replace": "parts"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(if isMetaModule name then inert else parts) #[] (",
+          "replace": "(if isMetaModule name then inert else parts) ((import_state% Lean.ImportedModule.irParts) m) ("
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let imported := withoutLibraryCode loaded",
+          "replace": "let imported := loaded"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "for ax in ← axiomsOf env memo c do found := found.insert ax",
+          "replace": "for ax in ([] : List Name) do found := found.insert ax"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/meta-deps-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/test/verifier/meta-deps.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "spf(`Unexpected or changed build output: ${rel}`);",
+          "replace": "void rel;"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "unless split == base.isModule do",
+          "replace": "unless split || true do"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-stage.ts",
+          "find": "metaRoots: i.metaRoots,\n      seeds",
+          "replace": "seeds"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/meta-inert.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "allowedEntries.contains entry.1 && !(\\`Lean.IR).isPrefixOf entry.1 &&",
+          "replace": "allowedEntries.contains entry.1 &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "{ d with entries := d.entries.filter inertEntry }",
+          "replace": "d"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/meta-source.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "unreachable! by_elab scoped",
+          "replace": "unreachable! scoped"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "!metaRoots.isEmpty && isToolchainModule m",
+          "replace": "false && isToolchainModule m"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let cSet := nameSet allConsts",
+          "replace": "let cSet := nameSet modConsts"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/meta-compare.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(mods.filter fun ms => !isMetaModule ms.toName)",
+          "replace": "mods"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "if isMetaModule (parseName ms) then return []",
+          "replace": "if false then return []"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "if isMetaModule mn then continue",
+          "replace": "if false then continue"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "input.metaRoots?.has(Str.split(\".\")(def.module)[0]) !== true",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "policy.metaRoots.size === 0 ? STD_ALLOWED : [...STD_ALLOWED, \"Lean\"]",
+          "replace": "STD_ALLOWED"
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "metaDeps: metaDepRecord({ metaRoots: policy.metaRoots, oleans }),",
+          "replace": ""
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/contract/receipt-reuse.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/receipt.ts",
+        "packages/core/test/contract/receipt-reference.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "strictlySortedStrings(Arr.map(r.metaRoots, (m) => m.root)) ||",
+          "replace": "true ||"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "root: NE.check(S.isPattern(/^[A-Za-z_][A-Za-z0-9_']*$/)),",
+          "replace": "root: NE,"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "modules: Pos,\n  sha256: H,",
+          "replace": "modules: Nat,\n  sha256: H,"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "            r.reusedOleans.modules,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "Arr.map(r.reusedOleans.metaRoots, (m) => [m.root, m.sha256]),",
+          "replace": "Arr.map(r.reusedOleans.metaRoots, (m) => [m.root]),"
+        }
+      ]
+    },
+    "packages/core/test/verifier/meta-provenance.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "...(oleans.length === 0\n        ? {}\n        : {\n            reusedOleans: {",
+          "replace": "...(oleans.length === 0 || theoremCount === 0\n        ? {}\n        : {\n            reusedOleans: {"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "denyImport(`Plain external module ${importer} imports ${imp}`);",
+          "replace": "void importer;"
+        }
+      ],
+      "timeoutSeconds": 120
     }
   }
 }

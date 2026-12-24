@@ -23,15 +23,24 @@ import {
 import { forbiddenDigests } from "./forbidden-decls.ts";
 import { OLEAN_INSPECTOR } from "./lean-driver.ts";
 import {
+  afterModules,
+  buildModules,
+  exactReplay,
+  type WorkerBuild,
+} from "./module-workers.ts";
+import {
   bindSpecHash,
   checkRootPins,
   type DepPolicy,
+  type MetaDeps,
+  NO_META_DEPS,
   policyDigests,
   recheckStagedOleans,
   refuseProjectShadow,
   resolveDepPolicy,
   resolveSearchDirs,
   reusedOleanDigest,
+  withMetaRoots,
 } from "./olean-deps.ts";
 import { makeOleanStage, stageExternalOleans } from "./olean-stage.ts";
 import {
@@ -81,6 +90,7 @@ import {
   mkErr,
   mkSet,
   isAuditableModuleName,
+  isLibraryToolchain,
   MOD_RE,
   MOD_TOK,
   modFile,
@@ -360,16 +370,18 @@ export const auditReceipt = ({
   tags: [out, n, sbTag, memTag],
   budgetLoc,
   oleans,
+  metaDeps = NO_META_DEPS,
   forbidden = [],
 }: {
   readonly req: VerifyRequest;
   readonly sc: ReturnType<typeof scanClosure>;
-  readonly build: ReturnType<typeof parseBuildOutput>;
+  readonly build: WorkerBuild;
   readonly cfg: Cfg;
   readonly strictInternal: boolean;
   readonly tags: readonly [string, string, string, string];
   readonly budgetLoc: number;
   readonly oleans: ReadonlyArray<OleanArtifact>;
+  readonly metaDeps?: MetaDeps | undefined;
   readonly forbidden?: Args | undefined;
 }): LeanAuditReport => {
   const lines = splitLines(out);
@@ -382,6 +394,7 @@ export const auditReceipt = ({
   const rowRe = re({
     s: `^${n}:ROW:(${MOD_TOK}):(theorem|axiom|opaque|def|abbrev|instance|inductive|other):(0|1):(\\d+):'(${CONST_SRC})':'(${CONST_SRC})':(${LIST_SRC}):(${LIST_SRC}):(${LIST_SRC}):([^\\n]*)$`,
   });
+  const metaRe = re({ s: `^${n}:META:(${MOD_TOK}):(${LIST_SRC})$` });
   const premRe = re({ s: `^${n}:PREM:(${CONST_SRC}):(\\[.*\\])$` });
   const vacRe = re({
     s: `^${n}:VAC:(${CONST_SRC}):(\\d+):(unconditioned|witnessed|unwitnessed|vacuous):(${CONST_SRC}|):(universal|groundRfl):(0|1):(0|1)$`,
@@ -405,6 +418,8 @@ export const auditReceipt = ({
     const external = AENEAS_ROOTS.includes(Str.split(".")(m)[0]);
     if (!closureSet.has(m) && !external && stdTransOk({ m, full: sc.stdRoot }))
       continue;
+    if (metaDeps.record !== "" && !closureSet.has(m) && isLibraryToolchain(m))
+      continue;
     if (!MOD_RE.test(m) || !closureSet.has(m))
       fail({ msg: `Unaudited olean: ${m}`, code: "unaudited-import" });
     seenMods.add(m);
@@ -413,7 +428,7 @@ export const auditReceipt = ({
   const reuseTag =
     oleans.length === 0
       ? ""
-      : `; reused-oleans=${String(oleans.length)}(${reusedOleanDigest(oleans)}); reused-loc=unmeasured`;
+      : `; reused-oleans=${String(oleans.length)}(${reusedOleanDigest(oleans)}); reused-loc=unmeasured${metaDeps.record}`;
   const claims: Array<C.SurfaceClaim> = [];
   const decls: Array<ModuleDeclaration> = [];
   const rawDefs: Array<RawDef> = [];
@@ -424,6 +439,21 @@ export const auditReceipt = ({
   const [comparedBy, supportBy]: [SetMap, SetMap] = [new Map(), new Map()];
   const [laundered, intAx]: [Array<string>, Array<string>] = [[], []];
   let [theoremCount, atomicAssumptionCount] = [0, 0];
+  const audited = mkSet();
+  for (; i < lines.length; i += 1) {
+    const mm = metaRe.exec(lines[i] ?? "");
+    if (mm === null) break;
+    const [, ms = "", axStr = ""] = mm;
+    if (!metaDeps.modules.includes(ms) || audited.has(ms))
+      spf("Library provenance spoofing");
+    audited.add(ms);
+    for (const ax of splitCsv(axStr)) {
+      if (badAx(ax)) axErr(`Library module ${ms} depends on ${ax}`);
+      if (!STD_AX.has(ax) && !extra.has(ax)) bad.add(ax);
+    }
+  }
+  if (audited.size !== metaDeps.modules.length)
+    spf("Library provenance spoofing");
   for (; i < lines.length; i += 1) {
     const rm = rowRe.exec(lines[i] ?? "");
     if (rm === null) spf("Axiom provenance spoofing");
@@ -606,6 +636,15 @@ export const auditReceipt = ({
       mode: strictInternal ? "strict" : "diagnostic",
       vacuity: sortedVacuity,
       ...(forbidden.length === 0 ? {} : { forbiddenDecls: [...forbidden] }),
+      ...(oleans.length === 0
+        ? {}
+        : {
+            reusedOleans: {
+              modules: oleans.length,
+              sha256: reusedOleanDigest(oleans),
+              metaRoots: metaDeps.roots,
+            },
+          }),
     },
     metrics: {
       customDefCount,
@@ -829,6 +868,8 @@ export const inspectStatements = ({
     const { depDir } = oleanStage;
     const extraLeanPaths = external ? [depDir] : [];
     const sEnv = mkSbEnv({ e: e1, s: rS, t: rT, extraLeanPaths });
+    const stdAllowedPrefixes =
+      policy.metaRoots.size === 0 ? STD_ALLOWED : [...STD_ALLOWED, "Lean"];
     const sharedDrv =
       c.driverCache !== undefined
         ? (DRIVER_CACHES.get(c.driverCache) ?? getProcessBinCache())
@@ -856,7 +897,10 @@ export const inspectStatements = ({
             lean,
             env: e1,
             name: "inspect",
-            src: buildStatementInspectorSource(STD_ALLOWED),
+            src: withMetaRoots({
+              source: buildStatementInspectorSource(stdAllowedPrefixes),
+              metaRoots: policy.metaRoots,
+            }),
             timeoutMs: ms,
             opts: { guard: mg },
           }),
@@ -885,6 +929,7 @@ export const inspectStatements = ({
         g: mg,
       }).pipe(
         Effect.timeout(Duration.millis(ms)),
+        Effect.mapError(afterModules(args)),
         Effect.mapError(
           wrapInspectErr({ mod, lbl, ms, closure: local.closure })
         )
@@ -906,6 +951,7 @@ export const inspectStatements = ({
           projectDir: realpathSync(P.resolve(c.projectDir)),
           dirs: searchDirs,
           roots: policy.roots,
+          metaRoots: policy.metaRoots,
           seeds: local.externals,
         })
       : [];
@@ -919,41 +965,53 @@ export const inspectStatements = ({
       checkRootPins({ roots: policy.roots, oleans });
       checkSpecPin(sc.specHash);
     });
-    const dn = rnd();
     const dPre =
       drvBin === ""
         ? [...leanJ, "--run", P.join(drvDirResolved, "d.lean")]
         : [];
-    const { out: dOut, err: dErr } = yield* run(
-      "lean build",
-      drvBin || lean,
-      [...dPre, "build", dn, ...local.closure],
-      { rw: true, drv: drvDirResolved }
-    );
-    if (Str.trim(dErr) !== "")
-      return yield* mkErr({
-        m: mod,
-        msg: `Stderr: ${dErr}`,
-        code: "process-failed",
-      });
-    yield* sync(() =>
+    const runWorker = (command: string, workerNonce: string, args: Args) =>
+      Effect.flatMap(
+        run(
+          command === "build" ? "lean build" : "kernel replay",
+          drvBin || lean,
+          [...dPre, command, workerNonce, ...args],
+          { rw: command === "build", drv: drvDirResolved }
+        ),
+        ({ out, err }) =>
+          Str.trim(err) !== ""
+            ? mkErr({ m: mod, msg: `Stderr: ${err}`, code: "process-failed" })
+            : Effect.succeed(out)
+      );
+    const parse = (out: string, workerNonce: string) =>
       parseBuildOutput({
-        out: dOut,
-        nonce: dn,
-        expectedMods: local.closure.length,
+        out,
+        nonce: workerNonce,
+        expectedMods: 1,
         budgetLoc: policy.budgetLoc,
-      })
-    );
+      });
+    yield* buildModules({
+      closure: local.closure,
+      files: local.files,
+      stageDir: rS,
+      stdRoot: local.stdRoot,
+      nonce: rnd,
+      run: (workerNonce, args) => runWorker("build", workerNonce, args),
+      parse,
+    });
     const nonce = rnd();
     const pre =
       inspectBin === ""
         ? [...leanJ, "--run", P.join(inspectDirResolved, "inspect.lean")]
         : [];
+    const replay = exactReplay({
+      closure: sc.closure,
+      nonce: rnd,
+      checker: (m) => run("leanchecker", checker, [m]),
+      driver: (replayNonce, m) => runWorker("replay", replayNonce, [m]),
+    });
     const [, { out, err }] = yield* Effect.all(
       [
-        Effect.forEach(sc.closure, (m) => run("leanchecker", checker, [m]), {
-          concurrency: 2,
-        }),
+        Effect.forEach(sc.closure, replay, { concurrency: 2 }),
         run(
           "statement-inspect",
           inspectBin || lean,
@@ -986,7 +1044,8 @@ export const inspectStatements = ({
       moduleName: req.moduleName,
       specHash: sc.specHash,
       closureModules: sc.closure,
-      stdAllowedPrefixes: STD_ALLOWED,
+      stdAllowedPrefixes,
+      metaRoots: policy.metaRoots,
       expectedAxioms: c.expectedAxioms,
       requestedTheorems,
       includeImports: req.includeImports,

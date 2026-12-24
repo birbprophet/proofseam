@@ -537,6 +537,9 @@ private local instance : MonadEnv (ReaderT Environment IO) := ⟨read, fun _ => 
 def stdOk (m : Name) : Bool :=
   (\`Init).isPrefixOf m || ([${stdList}] : List Name).any (·.isPrefixOf m)
 
+def metaRoots : List Name := []
+def isMetaModule (m : Name) : Bool := metaRoots.any (·.isPrefixOf m)
+
 def isForbiddenAx (n : Name) : Bool :=
   let s := n.toString
   s == "sorryAx" || s == "Lean.ofReduceBool" || s == "Lean.ofReduceNat" ||
@@ -649,6 +652,7 @@ def main (args : List String) : IO Unit := do
       dieCode "unaudited-import" s!"unaudited module {m}"
   for ms in mods do
     let mn := parseName ms
+    if isMetaModule mn then continue
     let some idx := env.getModuleIdx? mn | dieCode "spoofing" s!"missing module {ms}"
     for c in env.header.moduleData[idx.toNat]!.constNames do
       let some ci := env.find? c | dieCode "unresolved-dependency" s!"missing local constant {c}"
@@ -669,6 +673,7 @@ def main (args : List String) : IO Unit := do
     if withImports then
       let others ← (mods.filter (· != targetStr)).mapM fun ms => do
         let some idx := env.getModuleIdx? (parseName ms) | dieCode "spoofing" s!"missing module {ms}"
+        if isMetaModule (parseName ms) then return []
         pure (publicTheorems env.header.moduleData[idx.toNat]!.constNames)
       pure others.flatten
     else pure []
@@ -823,6 +828,7 @@ export interface ParseStatementInspectorInput {
   readonly specHash: C.Sha256Digest;
   readonly closureModules: ReadonlyArray<string>;
   readonly stdAllowedPrefixes: ReadonlyArray<string>;
+  readonly metaRoots?: ReadonlySet<string> | undefined;
   readonly expectedAxioms?: ReadonlyArray<string> | undefined;
   readonly requestedTheorems?: ReadonlyArray<string> | undefined;
   readonly includeImports?: boolean | undefined;
@@ -974,7 +980,11 @@ export const parseStatementInspectorOutput = (
         return Result.fail(
           parseErr("spoofing", `Duplicate closure entry: ${def.name}`)
         );
-      if (def.kind === "opaque" && closureSet.has(def.module))
+      if (
+        def.kind === "opaque" &&
+        closureSet.has(def.module) &&
+        input.metaRoots?.has(Str.split(".")(def.module)[0]) !== true
+      )
         return Result.fail(
           parseErr(
             "opaque-declaration",

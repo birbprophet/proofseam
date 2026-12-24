@@ -619,7 +619,7 @@ export const resolveBins = ({
 };
 
 const PROTOCOL_LINE_RE =
-  /[0-9a-f]{16}:(?:START|MOD|MODLOC|OLEAN|ROW|PREM|VAC|DEFMETA|FORBID|SEAM|THM|DEF):[^\n]*(?:\n|$)/uy;
+  /[0-9a-f]{16}:(?:META|(?:START|MOD|MODLOC|OLEAN|ROW|PREM|VAC|DEFMETA|FORBID|SEAM|THM|DEF)):[^\n]*(?:\n|$)/uy;
 const MODLOC_RE = /^[0-9a-f]{16}:MODLOC:([^:\n]+):/u;
 const UNCAUGHT = "uncaught exception: ";
 
