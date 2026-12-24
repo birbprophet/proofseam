@@ -674,7 +674,7 @@ impl Core {
 
     #[inline]
     pub(super) const fn leave(&mut self) {
-        self.depth = self.depth.saturating_sub(1);
+        self.depth = self.depth.wrapping_sub(1);
     }
 
     #[inline]

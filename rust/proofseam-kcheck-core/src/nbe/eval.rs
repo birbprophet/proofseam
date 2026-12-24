@@ -157,9 +157,14 @@ impl Core {
             value = self.eval_branch(head, scope)?;
         }
         loop {
-            let mut arg = self.leaf(last, scope);
+            let own = self.heap.terms.get(last);
+            let mut arg = self.leaf_of(own, last, scope);
             if arg == Val::NONE {
-                arg = self.eval_branch(last, scope)?;
+                arg = if own.closed() {
+                    self.eval_closed(last, scope)?
+                } else {
+                    self.eval_node(last, scope)?
+                };
             }
             if redex && matches!(self.heap.cell(value), Cell::Lam { .. }) {
                 let args = self.args.len();
