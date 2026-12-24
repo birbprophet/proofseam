@@ -50,6 +50,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/cli/test/empty-check.mbt.test.ts", 10],
   ["packages/cli/test/empty-run.mbt.test.ts", 16],
   ["packages/cli/test/merge-base-mbt.test.ts", 2.2],
+  ["packages/cli/test/step-limit.mbt.test.ts", 14],
   ["packages/cli/test/verify-assay-check-integration-mbt.test.ts", 25],
   ["packages/cli/test/verify-assay-integration-mbt.test.ts", 28],
   ["packages/core/test/realize/sdf-equiv.test.ts", 1.3],
@@ -69,6 +70,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/test/verifier/closure-budget.mbt.test.ts", 28],
   ["packages/core/test/verifier/decidable-audit.mbt.test.ts", 11],
   ["packages/core/test/verifier/driver-cache-mbt.test.ts", 5.5],
+  ["packages/core/test/verifier/driver-keywords.mbt.test.ts", 4],
   ["packages/core/test/verifier/forbidden-closure.mbt.test.ts", 9],
   ["packages/core/test/verifier/forbidden-seam.mbt.test.ts", 30],
   ["packages/core/test/verifier/generated-entry.mbt.test.ts", 8],
@@ -97,6 +99,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/test/verifier/statement-closure.mbt.test.ts", 20],
   ["packages/core/test/verifier/type-def-budget-mbt.test.ts", 13],
   ["packages/core/test/verifier/vacuity-abort-mbt.test.ts", 11],
+  ["packages/core/test/verifier/vacuity-exhaustion.mbt.test.ts", 11],
   ["packages/core/test/verifier/vacuity-premise-mbt.test.ts", 7.4],
   ["packages/core/test/witness/obligation-tautology.mbt.test.ts", 1.1],
 ]);

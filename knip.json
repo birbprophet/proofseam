@@ -11,9 +11,11 @@
     },
     "packages/core": {
       "entry": [
+        "scripts/driver-catch-guard.ts",
         "scripts/smoke-kernel-quorum.ts",
         "src/verifier/zygote-pool.ts"
       ],
+      "ignoreBinaries": ["lean"],
       "project": ["src/**/*.ts!", "test/**/*.ts", "scripts/**/*.ts"],
       "ignoreDependencies": ["tree-sitter-rust"]
     },

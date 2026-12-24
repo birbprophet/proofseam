@@ -12685,6 +12685,551 @@
           "replace": "    ...headFiles.keys(),\n  ]))\n    if (files.get"
         }
       ]
+    },
+    "packages/core/test/verifier/driver-catch-guard.mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/driver-catch-guard/scan.ts",
+        "packages/core/scripts/driver-catch-guard/source.ts",
+        "packages/core/scripts/driver-catch-guard.ts",
+        "toolchain.manifest.json",
+        "packages/core/src/verifier/lean-driver.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "head === \"throw\" && binder !== \"_\" && next?.text === binder",
+          "replace": "head === \"throw\""
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "[\".\", \"bad\"]) ? 3 : 0",
+          "replace": "[\".\", \"bad\"]) ? 3 : 2"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "    declaration === STATE_SEARCH &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "next.column < body.column",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "next.text !== \"matches\" &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "opened.depth !== expected.length",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "for (const { at } of tries) report(at, \"try without a catch\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "else if (!isCatchClosed(tokens, at, opened.at, declaration))",
+          "replace": "else if (false)"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "return isRuntimeCatchClosed(tokens, at)",
+          "replace": "return true"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "return isResultChecked(tokens, at)",
+          "replace": "return true"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "return isLookupFallback(tokens, at)",
+          "replace": "return true"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "(CATCHING.test(name) || SWALLOWERS.has(name))",
+          "replace": "CATCHING.test(name)"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "(CATCHING.test(name) || SWALLOWERS.has(name))",
+          "replace": "SWALLOWERS.has(name)"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/source.ts",
+          "find": "Arr.every(texts, (text) => text !== undefined)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/source.ts",
+          "find": "? [fragments.failure]",
+          "replace": "? []"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/source.ts",
+          "find": "isProgram(input.composed[name]) ? []",
+          "replace": "true ? []"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/source.ts",
+          "find": "scanFragment(DRIVER_PATH, fragment)",
+          "replace": "[]"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/source.ts",
+          "find": "scanFragment(name, { line: 1, text })",
+          "replace": "[]"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/source.ts",
+          "find": "return [`${label} from line ${String(line)}: ${scanned.failure}`];",
+          "replace": "return [];"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/source.ts",
+          "find": "exitCode: 1,\n",
+          "replace": "exitCode: 0,\n"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard.ts",
+          "find": "composed: driver",
+          "replace": "composed: {}"
+        },
+        {
+          "file": "toolchain.manifest.json",
+          "find": "\"args\": [\"run\", \"packages/core/scripts/driver-catch-guard.ts\"]",
+          "replace": "\"args\": [\"--version\"]"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "catch _ => savedU.restore",
+          "replace": "catch _ => pure ()"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(fun _ => unresolved \"inhabitation check\")",
+          "replace": "(fun _ => return true)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "try m catch _ => unresolved \"inhabitation instance search\"",
+          "replace": "try m catch _ => pure true"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (isRebound(tokens, at, sites)) return `${name} is redefined`;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (abort === undefined) return sites.has(at);",
+          "replace": "if (abort === undefined) return false;"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (ends !== undefined) mark(at + 1, zoneEnd(tokens, at + 1, ends));",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (text === \"|\") mark(at + 1, patternEnd(tokens, at + 1));",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (mayBind(text) && definesArguments(tokens, at + 1))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (!nest(expected, token.text)) report(at, \"mismatched delimiter\");",
+          "replace": "nest(expected, token.text);"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "return !CLOSE.has(text) || expected.pop() === text;",
+          "replace": "return !CLOSE.has(text) || expected.pop() !== undefined;"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "return !CLOSE.has(text) || expected.pop() === text;",
+          "replace": "expected.pop();\n  return true;"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (expected.length > 0) report(tokens.length - 1, \"unclosed delimiter\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (!nest(expected, source[index] ?? \"\")) return -1;",
+          "replace": "nest(expected, source[index] ?? \"\");"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (text === \"in\") mark(generatorStart(tokens, at), at);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "[\"catch\", new Set([\"=>\"])],",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (text === \"in\") mark(",
+          "replace": "if (text === \"in\" && Arr.filter(tokens.slice(0, at), (t) => t.text === \"in\").length !== 3) mark("
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (text === \"in\") mark(",
+          "replace": "if (text === \"in\" && Arr.filter(tokens.slice(0, at), (t) => t.text === \"in\").length !== 4) mark("
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (text === \"in\") mark(",
+          "replace": "if (text === \"in\" && Arr.filter(tokens.slice(0, at), (t) => t.text === \"in\").length !== 5) mark("
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "scanTokens(hole, declaration)",
+          "replace": "[]"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "CATCHING.test(token.literal)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "CATCHING.test(token.literal)",
+          "replace": "CATCHING.test(token.text)"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "INTERPOLATES.test(source.slice(Math.max(0, start - 3), start)) ||",
+          "replace": "true ||"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "INTERPOLATES.test(source.slice(Math.max(0, start - 3), start)) ||",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "(?:^|[^\\p{L}\\p{N}_'!?.»])[fms]!$/u",
+          "replace": "[fms]!$/u"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (end < 0) return Result.fail(`line ${String(line)}: unreadable token`);",
+          "replace": "if (end < 0) return Result.succeed(tokens);"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (UNSUPPORTED.has(token.text) || /[λΠΣ]/u.test(token.text))",
+          "replace": "if (/[λΠΣ]/u.test(token.text))"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (UNSUPPORTED.has(token.text) || /[λΠΣ]/u.test(token.text))",
+          "replace": "if (UNSUPPORTED.has(token.text))"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": " by by? ",
+          "replace": " "
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "DECIMAL.test(number) ? index + number.length : -1",
+          "replace": "index + number.length"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (token.text === \"@\" && tokens[at + 1]?.text === \"[\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (AUDITED.has(token.text) && !isAuditedForm(tokens, at))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "end === \"def\"",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "end === \"def\"",
+          "replace": "!PROTECTED.has(end)"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "matchesAt(tokens, at - lead, form) &&",
+          "replace": "matchesAt(tokens, at - lead, form.slice(0, 3)) &&"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "matchesAt(tokens, at - lead, form) &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "lead >= 0 &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "end === \"def\"",
+          "replace": "(end === \"def\" || end === PLACEHOLDER)"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "token.text.includes(PLACEHOLDER) && sites.has(at)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "PROTECTED.has(lastName(text)) || text.includes(PLACEHOLDER);",
+          "replace": "PROTECTED.has(lastName(text));"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "PROTECTED.has(lastName(text)) || text.includes(PLACEHOLDER);",
+          "replace": "text.includes(PLACEHOLDER);"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "token.text.includes(PLACEHOLDER) && sites.has(at)",
+          "replace": "token.text === PLACEHOLDER && sites.has(at)"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "token.text === \"where\" && !types.has(at)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "token.text === \"rec\" && hasSibling(tokens, at)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "token.text === \"|\" && expected.at(-1) === \"}\"",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "!isPlainTarget(tokens, at, sites)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (!isFirstOnLine(tokens, start)) return false;",
+          "replace": "if (!isFirstOnLine(tokens, start)) return true;"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (text === \":\") return isName(start - 1);",
+          "replace": "if (text === \":\") return true;"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "|:=|::|←",
+          "replace": "|:=|←"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "OPEN.has(text)) return at;\n    at = groupStart(tokens, at - 1);",
+          "replace": "OPEN.has(text)) return at;\n    at -= 1;"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "(isLed || startsLine(tokens, start)) && !isInsideType(tokens, start, sites)",
+          "replace": "isLed || startsLine(tokens, start)"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "(isLed || startsLine(tokens, start)) && !isInsideType(tokens, start, sites)",
+          "replace": "isLed || (startsLine(tokens, start) && !isInsideType(tokens, start, sites))"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": " && !isClosedType(tokens, at, start))",
+          "replace": ")"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "!sites.has(at) && !isClosedType(tokens, at, start)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "lead === \"where\" || lead === \"with\" || OPEN.has(lead)",
+          "replace": "lead === \"where\" || OPEN.has(lead)"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (STATEMENTS.has(text) || TYPE_STOPS.has(text)) return false;\n    at = groupEnd",
+          "replace": "at = groupEnd"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (!Arr.every(listed, isPlain)) return false;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (!Arr.every(listed, isPlain)) return false;",
+          "replace": "if (!BLOCK_LEADS.has(lead) && !Arr.every(listed, isPlain)) return false;"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (tokens[at]?.text === \",\") listed.push(next);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "? Arr.every(lines, isPlain)",
+          "replace": "? true"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "lines.push(at);\n    first = at;",
+          "replace": "first = at;"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "Array.from(source.slice(lineStart, index)).length",
+          "replace": "index - lineStart"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (REFUSED.test(rest)) return { kind: \"symbol\", end: -1 };",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "/^(?:--|\\/-|\\s)/u",
+          "replace": "/^(?:\\/-|\\s)/u"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "/^(?:--|\\/-|\\s)/u",
+          "replace": "/^(?:--|\\/-)/u"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "/^(?:--|\\/-|\\s)/u",
+          "replace": "/^(?:--|\\s)/u"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "if (tokens[at]?.text.includes(PLACEHOLDER) === true) return false;",
+          "replace": ""
+        }
+      ]
+    },
+    "packages/core/test/verifier/vacuity-exhaustion.mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(fun _ => unresolved \"inhabitation check\")",
+          "replace": "(fun _ => return false)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "try m catch _ => unresolved \"inhabitation instance search\"",
+          "replace": "try m catch _ => pure false"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "goals.anyM (isVacuous env cSet)",
+          "replace": "goals.anyM fun g => tryCatchRuntimeEx (isVacuous env cSet g) (fun _ => return false)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": ".tagged \\`runtime.maxHeartbeats m!\"{what} unresolved\"",
+          "replace": "m!\"{what} unresolved\""
+        }
+      ]
+    },
+    "packages/cli/test/step-limit.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/scripts/dogfood-self.ts",
+        "packages/cli/test/consumer-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "{ defaultValue: () => 60_000 }",
+          "replace": "{ defaultValue: () => 600_000 }"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "        driverCache: DRIVER_CACHE,\n        timeoutMs,\n",
+          "replace": "        driverCache: DRIVER_CACHE,\n"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "    V.runStrictLeanAudit({\n      config: { driverCache: DRIVER_CACHE, timeoutMs,",
+          "replace": "    V.runStrictLeanAudit({\n      config: { driverCache: DRIVER_CACHE,"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "      ...i,\n      config: { driverCache: DRIVER_CACHE, timeoutMs,",
+          "replace": "      ...i,\n      config: { driverCache: DRIVER_CACHE,"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-self.ts",
+          "find": "Effect.provideService(VerifyStepLimit, KERNEL_STEP_LIMIT_MS)",
+          "replace": "Effect.withSpan(\"verify\")"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-self.ts",
+          "find": "KERNEL_STEP_LIMIT_MS = 180_000;",
+          "replace": "KERNEL_STEP_LIMIT_MS = 60_000;"
+        }
+      ]
+    },
+    "packages/core/test/verifier/driver-keywords.mbt.test.ts": {
+      "covers": ["packages/core/scripts/driver-catch-guard/scan.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": " suffices ",
+          "replace": " "
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": " macro ",
+          "replace": " "
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "UNSUPPORTED.has(token.text) ||",
+          "replace": "(UNSUPPORTED.has(token.text) && token.text.length < 9) ||"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "WORD.exec(text)?.[0] === text;",
+          "replace": "/^[\\p{L}_]+[!?]?$/u.test(text);"
+        },
+        {
+          "file": "packages/core/scripts/driver-catch-guard/scan.ts",
+          "find": "WORD.exec(text)?.[0] === text;",
+          "replace": "WORD.test(text);"
+        }
+      ]
     }
   }
 }

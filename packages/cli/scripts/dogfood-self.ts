@@ -18,6 +18,7 @@ import { mintAntiTheaterReceipt } from "@proofseam/core/verifier/anti-theater-mi
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -27,6 +28,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import { loadConfig } from "../src/cli-check.ts";
+import { VerifyStepLimit } from "../src/cli-shared.ts";
 import { runCli } from "../src/index.ts";
 import * as Lake from "./dogfood-lake.ts";
 import { attributeMint, MINT_BINDINGS } from "./dogfood-mint.ts";
@@ -85,6 +87,7 @@ const KERNEL_CLEAN = [
   "proofseam.witnesssound",
   "proofseam.zygotepool",
 ] as const;
+const KERNEL_STEP_LIMIT_MS = 180_000;
 const KERNEL_GAPS: ReadonlyMap<string, string> = new Map();
 
 class DogfoodError extends Schema.TaggedError<
@@ -232,7 +235,13 @@ const kernelStage = (
       (moduleName) =>
         Effect.gen(function* () {
           const cliFlags = ["verify", moduleName, "--json"];
-          const r = yield* cli(cliFlags);
+          const [elapsed, r] = yield* cli(cliFlags).pipe(
+            Effect.provideService(VerifyStepLimit, KERNEL_STEP_LIMIT_MS),
+            Effect.timed
+          );
+          process.stderr.write(
+            `dogfood: verified ${moduleName} in ${Duration.toSeconds(elapsed).toFixed(1)}s with exit ${String(r.exitCode)}\n`
+          );
           yield* ensure(r.exitCode === 0, `${moduleName}: ${r.output}`);
           const decoded = yield* Schema.decodeEffect(
             Schema.fromJsonString(Receipts)
