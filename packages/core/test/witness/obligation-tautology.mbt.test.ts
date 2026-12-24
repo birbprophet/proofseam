@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as vm from "node:vm";
 
 import { assert, describe, it } from "@effect/vitest";
 import { checkTape, exploreModel, exhaustive } from "@milkenjoyer/formal/mbt";
@@ -63,6 +64,18 @@ Verify.model({ spec: {
 type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
   [
+    VACUOUS,
+    () =>
+      prop(`const xs = [{ a: 1 }, { a: 2 }]; const at = f(1);
+§assert(xs[at] === xs[at]);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const go = () => go;
+f(go); §assert(m.r === target);`),
+  ],
+  [
     CIRCULAR,
     () =>
       prop(`const m = { r: target }; const w = { a: m }; w[f(1)] = 0;
@@ -124,6 +137,46 @@ f2(() => { w.get().r = other; }); §assert(m.r === target);`),
 const s = o + 1; §assert(m.r === k);`),
   ],
   [VACUOUS, () => prop("const o = { v: target }; §assert(o != null);")],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const w = { get a() { m.r = other; return 1; }, b: 1 };
+const x = w.b; w.c = 2; §assert(m.r === target);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const w = { length: 2 }; w[0] = 1;
+§assert(m.r === target);`),
+  ],
+  [
+    VACUOUS,
+    () => prop("const w = { length: 2 }; w[0] = 1; §assert(w.length === 2);"),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const xs = [{ a: 1 }]; const y = xs[f(1)];
+xs[0] = 1; f(xs); §assert(m.r === target);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const xs = [{ a: 1 }, { a: 2 }];
+xs[f(1)].a = 3; f(xs[f(2)]); §assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const w = { n: 0 }; const go = () => { w.n = 1; return go; };
+f(go); §assert(m.r === target);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const w = {}; for (const u of f(1)) w.n = u;
+§assert(m.r === target);`),
+  ],
   [VACUOUS, () => prop("§assert.equal(1 || target, true);")],
   [
     VACUOUS,
@@ -1234,6 +1287,25 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
 ];
 
 const LOST: ReadonlyArray<string> = [
+  "const w = {}; f(() => { w.a = m; }); const h = { w }; f(h);",
+  "const w = { get [f(1)]() { m.r = other; return 1; } }; const x = w.a; m.r = target; const y = w.a;",
+  "const w = { set a(z) { m.r = other; } }; w[f(1)] = 1;",
+  "class w { static get a() { m.r = other; return 1; } } m.r = target; const { z, ...o } = w;",
+  "const w = { get a() { m.r = other; return 1; } }; eq(w, w);",
+  "const w = { n: { get a() { m.r = other; return 1; } } }; w[f(1)] = 0; try { assert.deepStrictEqual(w, {}); } catch {}",
+  "const w = { n: { get a() { m.r = other; return 1; } } }; try { assert.deepStrictEqual(w, {}); } catch {}",
+  "const w = { a: target, get [f(1)]() { return other; } }; m.r = w.a;",
+  "const at = f(1); const w = [{ r: 1 }]; if (f(2)) { const y = w[at]; } else { w[0] = m; } w[at].r = other;",
+  "const w = {}; const c = { a: w }; c[f(1)] = 0; c.a.v = 1; if (w.v) m.r = other;",
+  "const w = { length: m }; w[0] = 0; w.length.r = other;",
+  "const w = f(1); w.length = m; w[0] = 0; w.length.r = other;",
+  "const w = {}; w[f(1)] = m; w[f(2)].r = other;",
+  "const w = {}; w[f(1)] = m; w.a.r = other;",
+  "const w = [m, 1]; w[f(1)].r = other;",
+  "const w = Object.assign({}, f(1) ? { a: m } : {}); f(w);",
+  "const w = {}; for (const u of f(1)) { if (w.n === 1) m.r = other; w.n = 1; }",
+  "const w = {}; for (const u of f(1)) w[f(2)] = Object.assign(m, w);",
+  "let w = 0; switch (f(1)) { case 1: w = m; break; default: w = {}; } const y = w.r; m.r = 5; f(y);",
   "const w = [m]; f(() => { w.push(1); }); f(w);",
   "const w = { v: () => { m.r = other; return 1; } }; f(() => { f(w); });",
   "const w = { a: m }; const c = { a: {} }; c[f(1)] = 0; c.a.a = 1; f(w);",
@@ -1252,6 +1324,13 @@ const LOST: ReadonlyArray<string> = [
   "const w = { a: m }; const v = Object.assign(w, f(1)); f(v);",
 ];
 const NEGATIVE: ReadonlyArray<Case> = [
+  () =>
+    prop(`const p = {}; const w = {};
+for (const u of f(1)) { assert(p.n === undefined); if (w.n === 1) p.n = 1; w.n = 1; }`),
+  () =>
+    prop(`let m = { r: target }; const q = { a: 1 }; try { m = q; } catch {}
+const k = m.r; q.r = 5; assert(m.r === k);`),
+  () => prop("const xs = [target]; assert(xs.concat === undefined);"),
   () =>
     prop(`const m = { r: target };
 const o = { valueOf() { m.r = other; return 1; } };
@@ -2069,6 +2148,177 @@ const COERCIBLES = {
   "const o = { v: 1 };": () => ({ v: 1 }),
   "const o = () => 1;": () => () => 1,
 } satisfies Readonly<Record<string, (m: Cell) => unknown>>;
+const KEYS = ["a", "r", "length", "0", "1", "valueOf", "join", "z"] as const;
+type Callable = (...args: ReadonlyArray<unknown>) => unknown;
+const isCallable = (x: unknown): x is Callable => typeof x === "function";
+const isRecord = (x: unknown): x is Record<string, unknown> =>
+  (typeof x === "object" && x !== null) || isCallable(x);
+const probe = (x: unknown, seen: Set<unknown>): void => {
+  if (!isRecord(x) || seen.has(x) || seen.size > 12) return;
+  seen.add(x);
+  const visit = (y: unknown) => {
+    probe(y, seen);
+  };
+  if (isCallable(x)) {
+    if (Str.includes("[native code]")(Function.prototype.toString.call(x)))
+      return;
+    passes(() => {
+      visit(x({}));
+    });
+  }
+  for (const key of R.keys(x))
+    passes(() => {
+      visit(x[key]);
+    });
+  passes(() => {
+    x["r"] = 99;
+  });
+  passes(() => {
+    Number(x);
+  });
+};
+const LIGHT = {
+  deepStrictEqual: (a: unknown, b: unknown) => {
+    for (const x of [a, b]) if (isRecord(x)) R.values(x);
+  },
+  notEqual: (a: unknown, b: unknown) => a === b || Number(a) === Number(b),
+};
+const falsified = (body: string, trials: number): boolean => {
+  const program: unknown = vm.compileFunction(
+    `"use strict"; ${body}\nreturn m.r === k || Object.is(m.r, k);`,
+    ["target", "other", "f", "assert"]
+  );
+  if (!isCallable(program)) return false;
+  return Arr.some(
+    Arr.makeBy(trials, (trial) => trial),
+    (trial) => {
+      const held: Array<unknown> = [];
+      let calls = 0;
+      const outside = (x: unknown) => {
+        calls += 1;
+        const roll = Math.imul(trial * 31 + calls * 17 + 7, 0x9e_37_79_b1);
+        const n = (roll >>> 16) % 64;
+        if (typeof x !== "number") held.push(x);
+        if (typeof x !== "number" || n < 12)
+          for (const y of held.slice(-4)) probe(y, new Set());
+        if (typeof x === "number" && n < 56) return KEYS[n % KEYS.length];
+        return n % 2 === 0 ? undefined : { r: 5 };
+      };
+      const out = Option.liftThrowable(() => program(7, 9, outside, LIGHT))();
+      return Option.isSome(out) && out.value === false;
+    }
+  );
+};
+const claimsEnd = (body: string) => {
+  const source = `${IMPORTS}${prop(`${body}\nassert(m.r === k);`)}`;
+  const end = Str.split("\n")(source).length - 1;
+  const found = Arr.filter(scan(source), ({ line }) => line === end);
+  return {
+    source,
+    claimed: Arr.some(found, ({ code }) => code !== UNRESOLVED),
+  };
+};
+const VALUES = [
+  "#v",
+  "1",
+  "target",
+  "#v#k",
+  "#v[f(2)]",
+  "f(3)",
+  "[#e, #v]",
+  "{ a: #e, r: #e }",
+  "{ [f(1)]: #e, length: #v }",
+  "{ get a() { #a return #v; }, b: #e }",
+  "{ set a(z) { #a }, r: #e }",
+  "{ get [f(1)]() { #a return 1; } }",
+  "{ valueOf() { #a return 1; }, b: 0 }",
+  "{ ...#v, a: #e }",
+  "Object.assign(#v, #e)",
+  "Object.freeze({ a: #v })",
+  "(f(1) ? #v : #v)",
+  "((z) => { #a return z; })(#v)",
+] as const;
+const STATEMENTS = [
+  "#v = #e;",
+  "#v = #e;",
+  "#v#k = #e;",
+  "#v[f(1)] = #e;",
+  "{ const y = #v#k; y.r = other; }",
+  "{ const y = #v[f(2)]; y.r = other; }",
+  "{ const { a: y, ...o } = #v; f(o); y.r = other; }",
+  "f(#v);",
+  "f(() => { #s });",
+  "(() => { #s })();",
+  "{ const s = #v + 1; }",
+  "delete #v#k;",
+  "if (f(1)) { #s }",
+  "for (const u of [1, 2]) { #s }",
+  "for (const y of [#v, #v]) { y.a = #v; }",
+  "try { #s } catch {}",
+  "switch (f(1)) { case 1: #s break; default: #a }",
+  "try { assert.deepStrictEqual(#v, #e); } catch {}",
+  "try { assert.notEqual(#v, 1); } catch {}",
+  "#v.length = #e;",
+  "#v.push(#v);",
+  "#v.a ??= #e;",
+] as const;
+const fill = (t: Tape, template: string, depth: number): string => {
+  const [head, ...parts] = Str.split("#")(template);
+  const nested = (from: ReadonlyArray<string>, bare: string) =>
+    fill(t, depth > 0 ? (t.pick(from) ?? bare) : bare, depth - 1);
+  const hole = (kind: string): string => {
+    switch (kind) {
+      case "v":
+        return t.pick(["m", "p", "q", "w"]) ?? "m";
+      case "k":
+        return t.pick([".r", ".a", ".length", "[0]"]) ?? ".r";
+      case "e":
+        return nested(VALUES, "#v");
+      case "s":
+        return nested(STATEMENTS, "#v.r = other;");
+      default:
+        return fill(t, t.pick(["", "m.r = other;", "#v.r = other;"]) ?? "", 0);
+    }
+  };
+  return Arr.join(
+    [
+      head,
+      ...Arr.map(parts, (x) => `${hole(Str.slice(0, 1)(x))}${Str.slice(1)(x)}`),
+    ],
+    ""
+  );
+};
+const TRAPS = [
+  "const w = { get a() { m.r = other; return 1; }, set a(z) { m.r = other; } };",
+  "const w = { b: 0, get [f(1)]() { m.r = other; return 1; }, set [f(1)](z) { m.r = other; } };",
+  "const w = f(1) ? { get a() { m.r = other; return 1; }, set a(z) { m.r = other; } } : { a: 1 };",
+  "const w = {}; Object.defineProperty(w, 'a', { get() { m.r = other; return 1; }, set(z) { m.r = other; } });",
+  "class C { get a() { m.r = other; return 1; } set a(z) { m.r = other; } } const w = new C();",
+  "const h = { n: { get a() { m.r = other; return 1; }, set a(z) { m.r = other; } } }; h[f(1)] = 0; const w = h.n;",
+] as const;
+const LOSSES = [
+  "",
+  "w[f(1)] = 0;",
+  "f(w);",
+  "f(() => { w.q = 1; });",
+  "if (f(1)) w[f(1)] = 0;",
+  "delete w[f(1)];",
+] as const;
+const USES = [
+  "const x = w.a;",
+  "const x = w[f(1)];",
+  "const { a } = w;",
+  "const { z, ...o } = w;",
+  "const o = { ...w };",
+  "Object.values(w);",
+  "try { assert.deepStrictEqual({ w }, { w: 1 }); } catch {}",
+  "try { expect(w).toEqual(1); } catch {}",
+  "w.a = 1;",
+  "w[f(1)] = 1;",
+  "w.a++;",
+  "Object.assign(w, { a: 1 });",
+  "[w.a] = [1];",
+] as const;
 const LATE = {
   literal: "HOOK const m = { r: target };",
   copied: "HOOK const m = Object.assign({}, { r: target });",
@@ -3141,6 +3391,73 @@ const k = ${captured ? "m.r" : "target"}; ${lost}\nassert(m.r === k);`)}`;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "never claims an equality that running a random program with a hostile caller falsifies",
+    () =>
+      Effect.gen(function* () {
+        const seen = { claimed: 0, falsified: 0 };
+        const verdict = yield* checkTape({
+          seed: 0x0246_000c,
+          runs: 700,
+          gen: (t) => ({
+            body: Arr.join(
+              Arr.makeBy(t.int(1, 5), () => fill(t, "#s", 2)),
+              "\n"
+            ),
+            captured: t.int(0, 2) === 0,
+            after: fill(t, "#s", 1),
+          }),
+          prop: ({ body, captured, after }) =>
+            Effect.sync(() => {
+              const program = `let m = { r: target }; let p = {}, q = { a: 1 }, w = [];
+${body}\n${captured ? `const k = m.r; ${after}` : "const k = target;"}`;
+              const { source, claimed } = claimsEnd(program);
+              const wrong = falsified(program, claimed ? 16 : 2);
+              assert.isFalse(claimed && wrong, source);
+              if (claimed) seen.claimed += 1;
+              if (wrong) seen.falsified += 1;
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.isAtLeast(Math.min(seen.claimed, seen.falsified), 60);
+      }),
+    30_000
+  );
+
+  it.effect(
+    "runs a getter or setter that any read or write might reach",
+    () =>
+      Effect.gen(function* () {
+        const seen = { falsified: 0 };
+        const verdict = yield* exhaustive({
+          axes: {
+            trap: TRAPS,
+            loss: LOSSES,
+            use: USES,
+            captured: [false, true],
+          },
+          prop: ({ trap, loss, use, captured }) =>
+            Effect.sync(() => {
+              const program = `const m = { r: target }; ${trap} ${loss}
+const k = ${captured ? "m.r" : "target"}; ${use}`;
+              const { source, claimed } = claimsEnd(program);
+              const wrong = falsified(
+                Str.replace(
+                  "expect(w).toEqual(1)",
+                  "assert.deepStrictEqual(w, 1)"
+                )(program),
+                4
+              );
+              assert.isFalse(claimed && wrong, source);
+              if (wrong) seen.falsified += 1;
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.isAtLeast(seen.falsified, 400);
       }),
     30_000
   );

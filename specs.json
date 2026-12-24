@@ -9934,8 +9934,8 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "return index.hasAccessor(key);\n  };\n  const cellOf",
-          "replace": "return false;\n  };\n  const cellOf"
+          "find": "return index.hasAccessor(isComputed(key) ? null : key);",
+          "replace": "return false;"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -9944,8 +9944,8 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "      invalidate(st, true);\n    }\n    const made",
-          "replace": "    }\n    const made"
+          "find": "      disturb(st, base);\n    }\n    const kept",
+          "replace": "    }\n    const kept"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -10026,21 +10026,7 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (cell === undefined || !cell.complete || shaped.has(v) || depth > 8)\n        return false;",
           "replace": "if (cell === undefined) return false;"
-        }
-      ]
-    },
-    "packages/core/test/witness/obligation-tautology-2.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/witness/obligation-tautology.ts",
-        "packages/core/src/witness/obligation-syntax.ts",
-        "packages/core/src/witness/obligation-values.ts",
-        "packages/core/src/witness/dx.ts",
-        "packages/core/src/witness/js-parse.ts",
-        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
-        "packages/core/test/witness/obligation-tautology-3.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "return cannotMutate(st, fn)\n        ? NOTHING",
@@ -10090,7 +10076,21 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "checkConjuncts(argument, true, true, false, true);",
           "replace": "live += 0;"
-        },
+        }
+      ]
+    },
+    "packages/core/test/witness/obligation-tautology-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-3.mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "guardLoss(test, outcome, consequent, alternate);",
@@ -10148,12 +10148,12 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (held?.tag === \"volatile\") {\n      escape(st, v);\n      access(st, base, held);\n      return;\n    }",
-          "replace": ""
+          "find": "escape(st, v);\n      access(st, base, new Set(held.bodies));\n      return;",
+          "replace": "return;"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "access(st, base, hit);",
+          "find": "access(st, base, new Set(hit.bodies));",
           "replace": ""
         },
         {
@@ -10435,21 +10435,7 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (v !== undef && !(values.isBoolean(v) && falsifiable)) check(v);",
           "replace": "if (values.isTracked(v)) check(v);"
-        }
-      ]
-    },
-    "packages/core/test/witness/obligation-tautology-3.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/witness/obligation-tautology.ts",
-        "packages/core/src/witness/obligation-syntax.ts",
-        "packages/core/src/witness/obligation-values.ts",
-        "packages/core/src/witness/dx.ts",
-        "packages/core/src/witness/js-parse.ts",
-        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
-        "packages/core/test/witness/obligation-tautology-2.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "const falsifiable = stated || values.truth(v) !== true;",
@@ -10467,7 +10453,7 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (!complete && isIndex(key)) cell.fields.delete(\"length\");",
+          "find": "if (!complete && isIndex(key) && !(base.tag === \"obj\" && !base.isArray))\n      dropFields(cell, (k) => k === \"length\");",
           "replace": ""
         },
         {
@@ -10477,13 +10463,13 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (other !== base && c.escaped) forget(c, key);",
-          "replace": "if (other !== base && c.escaped) continue;"
+          "find": "if (other !== base && c.escaped && (cell.escaped || c.roams))\n        forget(c, key);",
+          "replace": ""
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "havoc(st, n, mine);\n    once(cloneState(st));",
-          "replace": "once(cloneState(st));"
+          "find": "      havoc(st, n, mine);\n      if (round",
+          "replace": "      if (round"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -10549,7 +10535,21 @@
           "file": "packages/core/src/witness/dx.ts",
           "find": "record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);",
           "replace": ""
-        },
+        }
+      ]
+    },
+    "packages/core/test/witness/obligation-tautology-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-2.mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/dx.ts",
           "find": "\"circular-alias\": \"PROOFSEAM_CIRCULAR_OBLIGATION\"",
@@ -10832,8 +10832,163 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "hides: false,\n    });",
-          "replace": "hides: true,\n    });"
+          "find": "hides: false,\n      traps: NO_TRAPS,\n    });",
+          "replace": "hides: true,\n      traps: NO_TRAPS,\n    });"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "index.hasAccessor(isComputed(key) ? null : key)",
+          "replace": "index.hasAccessor(key)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "access(st, base, cell.traps);\n    const made",
+          "replace": "const made"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "const kept = !remade && cell.traps.size === 0;",
+          "replace": "const kept = !remade;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (held === undefined && !known && cell.traps.size > 0) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "const known = cell.complete && key !== null && !isComputed(key);",
+          "replace": "const known = false;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "const known = cell.complete && key !== null && !isComputed(key);",
+          "replace": "const known = cell.complete;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (values.isRoaming(base)) exposeEverything(st);\n    invalidate",
+          "replace": "invalidate"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "observe(st, from, false);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "observe(st, v, false);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (assertion === \"deep\") for (const v of vals) observe(st, v, true);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (matcher === \"deep\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "for (const v of [a, b]) observe(st, v, true);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (isShaped(v, cell, null)) disturb(st, v);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (cell.hides) exposeEverything(st);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "access(st, v, cell.traps);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (deep) for (const x of inner) observe(st, x, deep, seen);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "for (const o of v.options) observe(st, o, deep, seen);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "cell.traps = new Set([...cell.traps, v]);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (isComputed(key)) forget(cell, key);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "isIndex(key) && !(base.tag === \"obj\" && !base.isArray)",
+          "replace": "isIndex(key)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "rivals.length === 0 ? made : values.either([...rivals, made])",
+          "replace": "made"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "cell.fields.get(key) ?? cell.fields.get(memo)",
+          "replace": "cell.fields.get(key)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (!isMemo(k)) hide(cell, v);",
+          "replace": "hide(cell, v);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (isMemo(k) && x.fields.get(k) !== y.fields.get(k)) continue;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "hide(cellOf(st, into), from);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "forget(cell, key);\n    cell.complete = false;",
+          "replace": "forget(cell, key);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (round === MAX_ROUNDS || covers(st, mine, next)) break;",
+          "replace": "break;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "undo();",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "stack.push(fn.node);\n        for (const e of exits)",
+          "replace": "stack.push({});\n        for (const e of exits)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "(cell.escaped || c.roams)",
+          "replace": "cell.escaped"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "return base.tag === \"obj\" && base.isArray && !isIndex(key)",
+          "replace": "return false"
         }
       ]
     },
