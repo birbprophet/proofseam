@@ -51,7 +51,7 @@ export const buildLeancheckerReplayArgs = (i: {
   readonly moduleName: string;
   readonly fresh: boolean;
 }): ReadonlyArray<string> =>
-  i.fresh ? ["--fresh", i.moduleName] : [i.moduleName];
+  i.fresh ? ["-v", "--fresh", i.moduleName] : ["-v", i.moduleName];
 
 export const summarizeReplayReport = (i: {
   readonly fresh: boolean;
@@ -264,6 +264,8 @@ export const kernelVectorFailure = (i: {
   readonly vectors: ReadonlyArray<KernelVector>;
   readonly audited: ProcResult;
   readonly replayed: ReplayRunResult;
+  readonly compiledDigest: string | undefined;
+  readonly checkedDigest: string | undefined;
 }): string | undefined => {
   const count = i.vectors.length;
   const output = (r: ProcResult) => Str.trim(`${r.stderr}\n${r.stdout}`);
@@ -271,6 +273,8 @@ export const kernelVectorFailure = (i: {
     return `Kernel vector replay failed: ${output(i.replayed.chk)}`;
   if (i.audited.code !== 0 || i.audited.timedOut === true)
     return `Kernel vector audit failed: ${output(i.audited)}`;
+  if (i.compiledDigest === undefined || i.compiledDigest !== i.checkedDigest)
+    return "Kernel vector module changed between compilation, replay, and audit";
   const markers = A.filter(
     Str.split("\n")(i.audited.stdout),
     (line) =>
@@ -424,6 +428,28 @@ export const runLeanAsync = (i: {
     ...(i.timeoutMs === undefined ? {} : { timeoutMs: i.timeoutMs }),
   });
 
+export const judgeReplay = (i: {
+  readonly moduleName: string;
+  readonly fresh: boolean;
+  readonly boundMs: number;
+  readonly durationMs: number;
+  readonly chk: ProcResult;
+}): LeancheckerReplayModuleReport => {
+  const timedOut = i.chk.timedOut === true || i.durationMs > i.boundMs;
+  const marker = `replaying ${i.moduleName}${i.fresh ? " with --fresh" : ""}`;
+  const named = A.filter(
+    Str.split("\n")(i.chk.stdout),
+    (line) => Str.trim(line) === marker
+  ).length;
+  return {
+    moduleName: i.moduleName,
+    fresh: i.fresh,
+    passed: i.chk.code === 0 && !timedOut && named === 1,
+    durationMs: i.durationMs,
+    timedOut,
+  };
+};
+
 export const runReplayAsync = (i: {
   readonly checker: string;
   readonly moduleName: string;
@@ -448,16 +474,15 @@ export const runReplayAsync = (i: {
       0,
       Math.round((yield* Clock.currentTimeMillis) - startMs)
     );
-    const timedOut = chk.timedOut === true || durationMs > i.boundMs;
     return {
       chk,
-      report: {
+      report: judgeReplay({
         moduleName: i.moduleName,
         fresh: i.fresh,
-        passed: chk.code === 0 && !timedOut,
+        boundMs: i.boundMs,
         durationMs,
-        timedOut,
-      },
+        chk,
+      }),
     };
   });
 

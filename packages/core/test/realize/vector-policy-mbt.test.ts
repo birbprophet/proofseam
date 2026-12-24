@@ -2,7 +2,9 @@ import { assert, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import { CaseId } from "@proofseam/core/contract";
 import {
+  buildLeancheckerReplayArgs,
   computeCrateSpecHash,
+  judgeReplay,
   kernelVectorAuditScript,
   kernelVectorFailure,
   kernelVectorModule,
@@ -391,8 +393,13 @@ const AUDIT_KINDS = [
   "auditExit",
   "auditTimeout",
   "replayRefused",
+  "replaySilent",
+  "oleanChanged",
+  "oleanUnread",
 ] as const;
 type AuditKind = (typeof AUDIT_KINDS)[number];
+
+const CHECKED_DIGEST = new Map<AuditKind, string>([["oleanChanged", "b"]]);
 
 const auditLines = (
   kind: AuditKind,
@@ -433,6 +440,9 @@ const auditLines = (
     case "auditExit":
     case "auditTimeout":
     case "replayRefused":
+    case "replaySilent":
+    case "oleanChanged":
+    case "oleanUnread":
       return full;
   }
 };
@@ -475,14 +485,26 @@ it.effect(
               },
               replayed: {
                 chk: clean,
-                report: {
+                report: judgeReplay({
                   moduleName: "KernelVectorRun",
                   fresh: false,
-                  passed: kind !== "replayRefused",
+                  boundMs: 10,
                   durationMs: 1,
-                  timedOut: false,
-                },
+                  chk: {
+                    ...clean,
+                    code: kind === "replayRefused" ? 1 : 0,
+                    stdout:
+                      kind === "replaySilent"
+                        ? ""
+                        : "replaying KernelVectorRun\n",
+                  },
+                }),
               },
+              compiledDigest: kind === "oleanUnread" ? undefined : "a",
+              checkedDigest:
+                kind === "oleanUnread"
+                  ? undefined
+                  : (CHECKED_DIGEST.get(kind) ?? "a"),
             });
             assert.strictEqual(
               got === undefined,
@@ -555,6 +577,87 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);
+
+const REPLAY_KINDS = [
+  "complete",
+  "extraOutput",
+  "silent",
+  "stderrOnly",
+  "otherModule",
+  "prefixModule",
+  "otherMode",
+  "repeated",
+  "exitCode",
+  "killed",
+  "overBound",
+] as const;
+
+it.effect(
+  "leanchecker replay passes only when the process names the module it replayed",
+  () =>
+    Effect.gen(function* () {
+      const seen = new Set<string>();
+      const verdict = yield* checkTape({
+        seed: 0xec70_4e91,
+        runs: 400,
+        gen: (t) => ({
+          kind: t.pick(REPLAY_KINDS) ?? "complete",
+          fresh: t.int(0, 1) === 1,
+          moduleName: `Mod${String(t.int(0, 99))}.Leaf`,
+          boundMs: t.int(1000, 5000),
+          at: t.int(0, 1000),
+        }),
+        prop: ({ kind, fresh, moduleName, boundMs, at }) =>
+          Effect.sync(() => {
+            seen.add(kind);
+            const line = (name: string, isFresh: boolean) =>
+              `replaying ${name}${isFresh ? " with --fresh" : ""}`;
+            const good = line(moduleName, fresh);
+            const stdout = {
+              complete: `${good}\n`,
+              extraOutput: `note\n${good}\nreplaying Other\n`,
+              silent: "",
+              stderrOnly: "",
+              otherModule: line("Other", fresh),
+              prefixModule: line(`${moduleName}.Sub`, fresh),
+              otherMode: line(moduleName, !fresh),
+              repeated: `${good}\n${good}`,
+              exitCode: good,
+              killed: good,
+              overBound: good,
+            }[kind];
+            const report = judgeReplay({
+              moduleName,
+              fresh,
+              boundMs,
+              durationMs: kind === "overBound" ? boundMs + 1 + at : at,
+              chk: {
+                code: kind === "exitCode" ? 1 : 0,
+                stdout,
+                stderr: kind === "stderrOnly" ? good : "",
+                ...(kind === "killed" ? { timedOut: true } : {}),
+              },
+            });
+            assert.strictEqual(
+              report.passed,
+              kind === "complete" || kind === "extraOutput",
+              JSON.stringify({ kind, report })
+            );
+            assert.strictEqual(
+              report.timedOut,
+              kind === "killed" || kind === "overBound"
+            );
+            assert.deepStrictEqual(
+              buildLeancheckerReplayArgs({ moduleName, fresh }),
+              fresh ? ["-v", "--fresh", moduleName] : ["-v", moduleName]
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers([...seen], [...REPLAY_KINDS]);
     }),
   30_000
 );

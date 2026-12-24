@@ -3,22 +3,26 @@ import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
+import { sha256Digest } from "@proofseam/core/contract";
 import {
   matchesFullCommitPin,
   parseCharonVersion,
   runCrateRustRealization,
+  ToolchainProvenance,
   verifyToolchainProvenance,
 } from "@proofseam/core/realize";
 import { resolveExpectedPins, runCli } from "@proofseam/core/realize/cli";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import type { Tape } from "../tape-replay.ts";
 import { tinyWorkspace } from "./tiny-crate.ts";
 
 const HEX = Arr.fromIterable("0123456789abcdef");
+const FORGED_DIGEST = sha256Digest("forged");
 const AENEAS = "nightly-2026.11.26-69280e0";
 
 const drawSha = (t: Tape) =>
@@ -144,6 +148,29 @@ it.effect(
               Arr.contains(ACCEPTED, kind),
               label
             );
+            assert.strictEqual(
+              "digest" in provenance,
+              Arr.contains(ACCEPTED, kind),
+              label
+            );
+            assert.isTrue(Schema.is(ToolchainProvenance)(provenance), label);
+            const sealed = {
+              ...provenance,
+              coherent: true,
+              issues: [],
+              digest: FORGED_DIGEST,
+            };
+            assert.strictEqual(
+              Schema.is(ToolchainProvenance)(sealed),
+              canonical,
+              label
+            );
+            for (const forged of [
+              { ...sealed, coherent: false, issues: ["drift"] },
+              { ...sealed, issues: ["drift"] },
+              { ...provenance, coherent: !provenance.coherent },
+            ])
+              assert.isFalse(Schema.is(ToolchainProvenance)(forged), label);
             assert.strictEqual(
               reports("Invalid Charon commit pin"),
               !canonical,

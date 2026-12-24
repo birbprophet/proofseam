@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -361,6 +361,11 @@ const stageVec = (
   );
 };
 
+const fileDigest = (file: string): string | undefined =>
+  R.getOrUndefined(
+    R.try(() => createHash("sha256").update(readFileSync(file)).digest("hex"))
+  );
+
 const checkKernelVectors = (
   p: PreparedCrateRealization,
   t: ProbedToolchain,
@@ -402,6 +407,7 @@ const checkKernelVectors = (
     });
     if (compiled.code !== 0)
       return `Kernel vector check failed: ${trimOut(compiled)}`;
+    const compiledDigest = fileDigest(olean(src));
     const [replayed, audited] = yield* E.all(
       [
         replay,
@@ -414,6 +420,8 @@ const checkKernelVectors = (
       vectors,
       audited,
       replayed,
+      compiledDigest,
+      checkedDigest: fileDigest(olean(src)),
     });
   });
 
@@ -718,9 +726,9 @@ const executeStaged = (
           return (f ? Fiber.join(f) : replay(m, leanOut, fLp)).pipe(
             E.map((res) => {
               repMods.push(res.report);
-              return res.chk.code !== 0 || res.report.timedOut
-                ? { moduleName: m, chk: res.chk }
-                : undefined;
+              return res.report.passed
+                ? undefined
+                : { moduleName: m, chk: res.chk };
             })
           );
         }

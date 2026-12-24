@@ -31,6 +31,7 @@ export const ProvisionStamp = S.Struct({
   platform: WF,
 });
 export type ProvisionStamp = typeof ProvisionStamp.Type;
+const isFullSha = (p: string) => /^[0-9a-f]{40}$/u.test(p);
 export const ToolchainProvenance = S.Struct({
   leanToolchain: WF,
   leanCommit: WF,
@@ -41,8 +42,18 @@ export const ToolchainProvenance = S.Struct({
   aeneasVersion: WF,
   coherent: S.Boolean,
   issues: S.Array(WF),
-  digest: C.Sha256Digest,
-});
+  digest: S.optionalKey(C.Sha256Digest),
+}).check(
+  S.makeFilter((p) => {
+    if (p.coherent !== (p.issues.length === 0))
+      return "coherent iff zero provenance issues";
+    if (p.coherent !== (p.digest !== undefined))
+      return "provenance digest iff coherent";
+    return !p.coherent || isFullSha(p.charonCommit)
+      ? undefined
+      : "coherent provenance requires a full Charon commit";
+  })
+);
 export type ToolchainProvenance = typeof ToolchainProvenance.Type;
 export interface ExpectedToolchainPins {
   readonly leanCommit?: string | undefined;
@@ -70,7 +81,6 @@ const EXP_LEAN = Str.replace(/^leanprover\/lean4:v/u, "")(LEAN_TC);
 const encJ = S.encodeSync(S.fromJsonString(S.Json));
 const decStamp = S.decodeUnknownResult(S.fromJsonString(ProvisionStamp));
 const isPin = (p: string) => /^[0-9a-f]{7,40}$/u.test(p);
-const isFullSha = (p: string) => /^[0-9a-f]{40}$/u.test(p);
 const pinOk = (got: string, exp: string) =>
   isPin(exp) && (Str.startsWith(exp)(got) || Str.startsWith(got)(exp));
 export const matchesFullCommitPin: {
@@ -192,18 +202,20 @@ export const verifyToolchainProvenance = (i: {
       `Aeneas version drift: got ${i.aeneasVersion}, expected ${ex.aeneasVersion}`
     );
   const issues = A.sort(A.dedupe(iss), Order.String);
-  const digest = C.sha256Digest(
-    encJ([
-      "proofseam:toolchain-provenance/1",
-      LEAN_TC,
-      i.leanCommit,
-      i.kernelVersion,
-      i.cargoVersion,
-      i.charonVersion,
-      i.charonCommit,
-      i.aeneasVersion,
-    ])
-  );
+  const coherent = issues.length === 0;
+  const digest = () =>
+    C.sha256Digest(
+      encJ([
+        "proofseam:toolchain-provenance/1",
+        LEAN_TC,
+        i.leanCommit,
+        i.kernelVersion,
+        i.cargoVersion,
+        i.charonVersion,
+        i.charonCommit,
+        i.aeneasVersion,
+      ])
+    );
   return Object.freeze({
     leanToolchain: LEAN_TC,
     leanCommit: i.leanCommit,
@@ -212,9 +224,9 @@ export const verifyToolchainProvenance = (i: {
     charonVersion: i.charonVersion,
     charonCommit: i.charonCommit,
     aeneasVersion: i.aeneasVersion,
-    coherent: issues.length === 0,
+    coherent,
     issues: Object.freeze(issues),
-    digest,
+    ...(coherent ? { digest: digest() } : {}),
   });
 };
 

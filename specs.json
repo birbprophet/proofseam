@@ -5141,6 +5141,26 @@
           "file": "packages/core/src/realize/cli.ts",
           "find": "clash(config?.charonCommit, flags.charonCommit)",
           "replace": "clash(config?.charonCommit?.toLowerCase(), flags.charonCommit?.toLowerCase())"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "...(coherent ? { digest: digest() } : {}),",
+          "replace": "digest: digest(),"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "if (p.coherent !== (p.digest !== undefined))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "if (p.coherent !== (p.issues.length === 0))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "!p.coherent || isFullSha(p.charonCommit)",
+          "replace": "true"
         }
       ]
     },
@@ -5232,6 +5252,41 @@
           "file": "packages/core/src/realize/rust-crate-lean.ts",
           "find": "if (modData.constNames.filter isThm).size != ${count} then",
           "replace": "if false then"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "passed: i.chk.code === 0 && !timedOut && named === 1,",
+          "replace": "passed: i.chk.code === 0 && !timedOut,"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "passed: i.chk.code === 0 && !timedOut && named === 1,",
+          "replace": "passed: i.chk.code === 0 && !timedOut && named > 0,"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "passed: i.chk.code === 0 && !timedOut && named === 1,",
+          "replace": "passed: !timedOut && named === 1,"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "(line) => Str.trim(line) === marker",
+          "replace": "(line) => Str.startsWith(marker)(line)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "[\"-v\", i.moduleName]",
+          "replace": "[i.moduleName]"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "i.compiledDigest === undefined || i.compiledDigest !== i.checkedDigest",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "i.compiledDigest === undefined || i.compiledDigest !== i.checkedDigest",
+          "replace": "i.compiledDigest !== i.checkedDigest"
         }
       ]
     },

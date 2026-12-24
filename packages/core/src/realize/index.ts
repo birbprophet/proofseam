@@ -63,6 +63,7 @@ export {
   buildLeancheckerReplayArgs,
   DEFAULT_MAX_REPLAY_MS,
   expectedStatement,
+  judgeReplay,
   type KernelVector,
   kernelVectorAuditScript,
   kernelVectorFailure,
