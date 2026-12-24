@@ -124,12 +124,14 @@ fn nested(shape: usize, depth: usize) -> String {
 fn nesting_of_thirty_thousand_levels_never_crashes() -> Result<()> {
     let shape = |shape: usize| -> Result<()> {
         let deep = nested(shape, 30_000);
+        let parse_only = check(&deep, &["--parse-only"])?;
         let narrow = check(&deep, &["--max-depth", "2000"])?;
         let shallow = check(&nested(shape, 20), &["--max-depth", "2000"])?;
         let default = check(&deep, &[])?;
         let fits = matches!(shape, 0..=2 | 4);
         let limited = |found: &std::result::Result<(), String>| matches!(found, Err(message) if message.contains(DEPTH_LIMIT));
-        if shallow.is_err()
+        if parse_only.is_err()
+            || shallow.is_err()
             || !limited(&narrow)
             || !(if fits {
                 default.is_ok()
@@ -137,7 +139,9 @@ fn nesting_of_thirty_thousand_levels_never_crashes() -> Result<()> {
                 limited(&default)
             })
         {
-            return Err(format!("shape {shape}: {shallow:?} {narrow:?} {default:?}"));
+            return Err(format!(
+                "shape {shape}: {parse_only:?} {shallow:?} {narrow:?} {default:?}"
+            ));
         }
         Ok(())
     };

@@ -166,16 +166,24 @@ impl InternTable {
         key: &Q,
         hash: u64,
     ) -> Option<Entry> {
+        self.entry_by(items.len(), hash, |id| {
+            usize::try_from(id)
+                .ok()
+                .and_then(|i| items.get(i))
+                .is_some_and(|v| v.borrow() == key)
+        })
+    }
+
+    pub(crate) fn entry_by(
+        &mut self,
+        len: usize,
+        hash: u64,
+        matches: impl Fn(u32) -> bool,
+    ) -> Option<Entry> {
         let tag = tag_of(hash);
         if !self.slots.is_empty() {
-            let entry = Self::probe(&self.slots, tag, |id| {
-                usize::try_from(id)
-                    .ok()
-                    .and_then(|i| items.get(i))
-                    .is_some_and(|v| v.borrow() == key)
-            })?;
-            if matches!(entry, Entry::Occupied(_)) || items.len() < self.slots.len().wrapping_shr(1)
-            {
+            let entry = Self::probe(&self.slots, tag, matches)?;
+            if matches!(entry, Entry::Occupied(_)) || len < self.slots.len().wrapping_shr(1) {
                 return Some(entry);
             }
         }

@@ -1,12 +1,14 @@
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use super::fail::Res;
 use super::primitive::{nat_equal, proof_argument};
 use super::state::{Core, Word};
+use super::table::{Memo, pair, split};
 use super::term::{Node, TermId};
 
-struct Loop {
+const FUEL_MEMO_LIMIT: usize = 1 << 17;
+
+pub(super) struct Loop {
     head: TermId,
     fixed: Vec<TermId>,
     pair: TermId,
@@ -41,7 +43,7 @@ pub(super) fn fuel_equations(core: &mut Core, word: Word, value: TermId) -> Res<
     bit_step(core, word, &found, step, k, sx, sy)
 }
 
-fn bit_step(
+pub(super) fn bit_step(
     core: &mut Core,
     word: Word,
     found: &Loop,
@@ -55,40 +57,34 @@ fn bit_step(
     let one = core.word_app(Word::Succ, &[zero])?;
     let two = core.word_app(Word::Succ, &[one])?;
     let (p, q) = (core.var(nat)?, core.var(nat)?);
-    let mut open = core.reduce(step)?;
-    for (number, var) in [(sx, p), (sy, q)] {
-        let target = core.word_app(Word::Mod, &[number, two])?;
-        open = replace(core, open, &mut BTreeMap::new(), &mut |core, term| {
-            let (_, args) = core.unwind(term);
-            if args.len() < 2 || args.get(args.len().wrapping_sub(2)) != Some(&number) {
-                return Ok(None);
-            }
-            Ok(core.equal(term, target)?.then_some(var))
-        })?;
-    }
-    let mut inner = None;
-    let enters = |core: &Core, term: TermId| {
-        let (head, args) = core.unwind(term);
-        head == found.head && args.len() == 6 && args.get(3) == Some(&k)
-    };
-    replace(core, open, &mut BTreeMap::new(), &mut |core, term| {
-        if inner.is_some() {
+    let open = core.reduce(step)?;
+    let target_x = core.word_app(Word::Mod, &[sx, two])?;
+    let target_y = core.word_app(Word::Mod, &[sy, two])?;
+    let min_level = core
+        .heap
+        .terms
+        .get(sx)
+        .level()
+        .min(core.heap.terms.get(sy).level());
+    let mut memo = Memo::new(FUEL_MEMO_LIMIT, true);
+    let open = replace(core, open, min_level, &mut memo, &mut |core, term| {
+        let Node::App(prev, _) = core.node(term) else {
             return Ok(None);
-        }
-        if enters(core, term) {
-            inner = Some((term, term));
+        };
+        let Node::App(_, arg) = core.node(prev) else {
             return Ok(None);
+        };
+        if arg == sx {
+            return Ok(core.equal(term, target_x)?.then_some(p));
         }
-        let (head, args) = core.unwind(term);
-        if args.len() == 2 && matches!(core.node(head), Node::Lam(..)) {
-            let reduced = core.reduce(term)?;
-            if enters(core, reduced) {
-                inner = Some((term, reduced));
-            }
+        if arg == sy {
+            return Ok(core.equal(term, target_y)?.then_some(q));
         }
         Ok(None)
     })?;
-    let Some((inner, reduced)) = inner else {
+    let k_level = core.heap.terms.get(k).level();
+    memo.clear();
+    let Some((inner, reduced)) = find_inner(core, open, found.head, k, k_level, &mut memo)? else {
         return Ok(false);
     };
     let left = core.word_app(Word::Div, &[sx, two])?;
@@ -116,7 +112,94 @@ fn bit_step(
     Ok(true)
 }
 
-fn find_loop(
+fn is_loop_entry(core: &Core, term: TermId, expected_head: TermId, expected_k: TermId) -> bool {
+    let Node::App(f5, _) = core.node(term) else {
+        return false;
+    };
+    let Node::App(f4, _) = core.node(f5) else {
+        return false;
+    };
+    let Node::App(f3, arg3) = core.node(f4) else {
+        return false;
+    };
+    if arg3 != expected_k {
+        return false;
+    }
+    let Node::App(f2, _) = core.node(f3) else {
+        return false;
+    };
+    let Node::App(f1, _) = core.node(f2) else {
+        return false;
+    };
+    let Node::App(head, _) = core.node(f1) else {
+        return false;
+    };
+    head == expected_head
+}
+
+fn is_binary_lam_app(core: &Core, term: TermId) -> bool {
+    matches!(
+        core.node(term),
+        Node::App(f1, _)
+            if matches!(core.node(f1), Node::App(head, _) if matches!(core.node(head), Node::Lam(..)))
+    )
+}
+
+fn find_inner(
+    core: &mut Core,
+    term: TermId,
+    head: TermId,
+    k: TermId,
+    min_level: u32,
+    seen: &mut Memo,
+) -> Res<Option<(TermId, TermId)>> {
+    let key = pair(1, term.0);
+    if seen.get(key).is_some() {
+        return Ok(None);
+    }
+    core.tick()?;
+    core.enter()?;
+    seen.set(key, 1);
+    let info = *core.heap.terms.get(term);
+    if info.level() < min_level {
+        core.leave();
+        return Ok(None);
+    }
+    if info.closed() {
+        if is_loop_entry(core, term, head, k) {
+            core.leave();
+            return Ok(Some((term, term)));
+        }
+        if is_binary_lam_app(core, term) {
+            let reduced = core.reduce(term)?;
+            if is_loop_entry(core, reduced, head, k) {
+                core.leave();
+                return Ok(Some((term, reduced)));
+            }
+        }
+    }
+    let found = match info.node {
+        Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+            match find_inner(core, a, head, k, min_level, seen)? {
+                Some(hit) => Some(hit),
+                None => find_inner(core, b, head, k, min_level, seen)?,
+            }
+        }
+        Node::Let(a, b, c) => match find_inner(core, a, head, k, min_level, seen)? {
+            Some(hit) => Some(hit),
+            None => match find_inner(core, b, head, k, min_level, seen)? {
+                Some(hit) => Some(hit),
+                None => find_inner(core, c, head, k, min_level, seen)?,
+            },
+        },
+        Node::Proj { value, .. } => find_inner(core, value, head, k, min_level, seen)?,
+        _ => None,
+    };
+    core.leave();
+    Ok(found)
+}
+
+pub(super) fn find_loop(
     core: &mut Core,
     value: TermId,
     x: TermId,
@@ -164,7 +247,9 @@ fn supplies(core: &mut Core, fuel: TermId, wanted: TermId) -> Res<bool> {
     let gated = core.app(gate, n)?;
     let gated = core.reduce(gated)?;
     let test = core.word_app(Word::Beq, &[n, n])?;
-    let open = replace(core, gated, &mut BTreeMap::new(), &mut |_, term| {
+    let min_level = core.heap.terms.get(test).level();
+    let mut memo = Memo::new(FUEL_MEMO_LIMIT, true);
+    let open = replace(core, gated, min_level, &mut memo, &mut |_, term| {
         Ok((term == test).then_some(z))
     })?;
     let open = core.bound(&[z], open, true)?;
@@ -173,7 +258,13 @@ fn supplies(core: &mut Core, fuel: TermId, wanted: TermId) -> Res<bool> {
     nat_equal(core, passed, n)
 }
 
-fn enter_loop(core: &mut Core, found: &Loop, fuel: TermId, a: TermId, b: TermId) -> Res<TermId> {
+pub(super) fn enter_loop(
+    core: &mut Core,
+    found: &Loop,
+    fuel: TermId,
+    a: TermId,
+    b: TermId,
+) -> Res<TermId> {
     let partial = core.apps(found.head, &found.fixed)?;
     let pair = core.apps(found.pair, &[a, b])?;
     let partial = core.apps(partial, &[fuel, pair])?;
@@ -207,27 +298,93 @@ fn continues(
     Ok(core.equal(ty, other)? && core.equal(*pair, expected)?)
 }
 
-fn depends(core: &mut Core, term: TermId, vars: &[TermId]) -> Res<bool> {
-    let mut found = false;
-    replace(core, term, &mut BTreeMap::new(), &mut |_, at| {
-        found |= vars.contains(&at);
-        Ok(None)
-    })?;
+pub(super) fn depends(core: &mut Core, term: TermId, vars: &[TermId]) -> Res<bool> {
+    let Some(min_level) = vars
+        .iter()
+        .map(|&var| core.heap.terms.get(var).level())
+        .min()
+    else {
+        core.tick()?;
+        core.enter()?;
+        core.leave();
+        return Ok(false);
+    };
+    if core.heap.terms.get(term).level() < min_level {
+        core.tick()?;
+        core.enter()?;
+        core.leave();
+        return Ok(false);
+    }
+    depends_at(
+        core,
+        term,
+        vars,
+        min_level,
+        &mut Memo::new(FUEL_MEMO_LIMIT, true),
+    )
+}
+
+fn depends_at(
+    core: &mut Core,
+    term: TermId,
+    vars: &[TermId],
+    min_level: u32,
+    seen: &mut Memo,
+) -> Res<bool> {
+    let key = pair(1, term.0);
+    if seen.get(key).is_some() {
+        return Ok(false);
+    }
+    core.tick()?;
+    core.enter()?;
+    let info = *core.heap.terms.get(term);
+    if info.level() < min_level {
+        core.leave();
+        seen.set(key, 1);
+        return Ok(false);
+    }
+    if vars.contains(&term) {
+        core.leave();
+        return Ok(true);
+    }
+    seen.set(key, 1);
+    let found = match info.node {
+        Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+            depends_at(core, a, vars, min_level, seen)?
+                || depends_at(core, b, vars, min_level, seen)?
+        }
+        Node::Let(a, b, c) => {
+            depends_at(core, a, vars, min_level, seen)?
+                || depends_at(core, b, vars, min_level, seen)?
+                || depends_at(core, c, vars, min_level, seen)?
+        }
+        Node::Proj { value, .. } => depends_at(core, value, vars, min_level, seen)?,
+        _ => false,
+    };
+    core.leave();
     Ok(found)
 }
 
 fn replace(
     core: &mut Core,
     term: TermId,
-    memo: &mut BTreeMap<TermId, TermId>,
+    min_level: u32,
+    memo: &mut Memo,
     test: &mut dyn FnMut(&mut Core, TermId) -> Res<Option<TermId>>,
 ) -> Res<TermId> {
-    if let Some(&known) = memo.get(&term) {
-        return Ok(known);
+    let key = pair(1, term.0);
+    if let Some(known) = memo.get(key) {
+        return Ok(TermId(split(known).1));
     }
     core.tick()?;
     core.enter()?;
-    let replaced = if core.heap.terms.get(term).closed() {
+    let info = *core.heap.terms.get(term);
+    if info.level() < min_level {
+        core.leave();
+        memo.set(key, pair(0, term.0));
+        return Ok(term);
+    }
+    let replaced = if info.closed() {
         test(core, term)?
     } else {
         None
@@ -235,31 +392,66 @@ fn replace(
     let result = if let Some(result) = replaced {
         result
     } else {
-        let node = match core.node(term) {
+        match info.node {
             Node::App(a, b) => {
-                Node::App(replace(core, a, memo, test)?, replace(core, b, memo, test)?)
+                let a2 = replace(core, a, min_level, memo, test)?;
+                let b2 = replace(core, b, min_level, memo, test)?;
+                if !term.is_base() && a2 == a && b2 == b {
+                    term
+                } else {
+                    core.heap.terms.app(a2, b2)?
+                }
             }
             Node::Lam(a, b) => {
-                Node::Lam(replace(core, a, memo, test)?, replace(core, b, memo, test)?)
+                let a2 = replace(core, a, min_level, memo, test)?;
+                let b2 = replace(core, b, min_level, memo, test)?;
+                if !term.is_base() && a2 == a && b2 == b {
+                    term
+                } else {
+                    core.make(Node::Lam(a2, b2))?
+                }
             }
             Node::Pi(a, b) => {
-                Node::Pi(replace(core, a, memo, test)?, replace(core, b, memo, test)?)
+                let a2 = replace(core, a, min_level, memo, test)?;
+                let b2 = replace(core, b, min_level, memo, test)?;
+                if !term.is_base() && a2 == a && b2 == b {
+                    term
+                } else {
+                    core.make(Node::Pi(a2, b2))?
+                }
             }
-            Node::Let(a, b, c) => Node::Let(
-                replace(core, a, memo, test)?,
-                replace(core, b, memo, test)?,
-                replace(core, c, memo, test)?,
-            ),
-            Node::Proj { name, idx, value } => Node::Proj {
-                name,
-                idx,
-                value: replace(core, value, memo, test)?,
-            },
-            node => node,
-        };
-        core.make(node)?
+            Node::Let(a, b, c) => {
+                let a2 = replace(core, a, min_level, memo, test)?;
+                let b2 = replace(core, b, min_level, memo, test)?;
+                let c2 = replace(core, c, min_level, memo, test)?;
+                if !term.is_base() && a2 == a && b2 == b && c2 == c {
+                    term
+                } else {
+                    core.make(Node::Let(a2, b2, c2))?
+                }
+            }
+            Node::Proj { name, idx, value } => {
+                let next_val = replace(core, value, min_level, memo, test)?;
+                if !term.is_base() && next_val == value {
+                    term
+                } else {
+                    core.make(Node::Proj {
+                        name,
+                        idx,
+                        value: next_val,
+                    })?
+                }
+            }
+            node => {
+                if term.is_base() {
+                    core.make(node)?
+                } else {
+                    term
+                }
+            }
+        }
     };
     core.leave();
-    memo.insert(term, result);
+    memo.set(key, pair(0, result.0));
     Ok(result)
 }

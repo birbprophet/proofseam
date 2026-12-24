@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use proofseam_kcheck_core::check::KernelError;
 use proofseam_kcheck_core::env::{Declaration, EnvCounts};
 use proofseam_kcheck_core::expr::{ConstArgsId, ExportId, ExportNode, ExprId, LitId, Literal};
@@ -12,7 +10,7 @@ use proofseam_kcheck_core::policy::AxiomPolicy;
 pub trait Store {
     fn begin(&mut self, policy: AxiomPolicy, v320: bool) -> Result<(), KernelError>;
     fn counts(&self) -> EnvCounts;
-    fn intern_name(&mut self, name: Cow<'_, str>) -> Option<NameId>;
+    fn intern_name(&mut self, name: &str) -> Option<NameId>;
     fn name(&self, id: NameId) -> Option<&str>;
     fn push_level(&mut self, level: Level) -> Option<LevelId>;
     fn intern_levels(&mut self, levels: &[LevelId]) -> Option<ConstArgsId>;
@@ -66,7 +64,7 @@ impl Store for Shared {
         self.checker.as_ref().map_or_default(Checker::counts)
     }
 
-    fn intern_name(&mut self, name: Cow<'_, str>) -> Option<NameId> {
+    fn intern_name(&mut self, name: &str) -> Option<NameId> {
         self.tables.intern_name(name)
     }
 

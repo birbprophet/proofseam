@@ -39,6 +39,7 @@ pub const NOTHING: Found = Found {
 
 #[derive(Clone, Copy, Debug)]
 struct Entry<const N: usize> {
+    stamp: u32,
     key: [u32; N],
     found: Found,
 }
@@ -49,10 +50,12 @@ struct Table<const N: usize> {
     hashes: Vec<u32>,
     stored: usize,
     noted: Vec<u32>,
+    epoch: u32,
 }
 
 impl<const N: usize> Table<N> {
     const EMPTY: Entry<N> = Entry {
+        stamp: 0,
         key: [0; N],
         found: NOTHING,
     };
@@ -63,6 +66,7 @@ impl<const N: usize> Table<N> {
             hashes: Vec::new(),
             stored: 0,
             noted: Vec::new(),
+            epoch: 1,
         }
     }
 
@@ -70,7 +74,9 @@ impl<const N: usize> Table<N> {
     fn find(&self, key: &Key) -> Found {
         let slot = index(key.hash) & self.entries.len().wrapping_sub(1);
         match (self.entries.get(slot), key.words.first_chunk::<N>()) {
-            (Some(entry), Some(words)) if entry.key == *words => entry.found,
+            (Some(entry), Some(words)) if entry.stamp == self.epoch && entry.key == *words => {
+                entry.found
+            }
             _ => NOTHING,
         }
     }
@@ -85,7 +91,7 @@ impl<const N: usize> Table<N> {
         else {
             return;
         };
-        if entry.key == *words {
+        if entry.stamp == self.epoch && entry.key == *words {
             if found.value != Val::NONE {
                 entry.found.value = found.value;
             }
@@ -93,11 +99,15 @@ impl<const N: usize> Table<N> {
                 entry.found.ty = found.ty;
             }
         } else {
-            *entry = Entry { key: *words, found };
+            *entry = Entry {
+                stamp: self.epoch,
+                key: *words,
+                found,
+            };
             if let Some(hash) = self.hashes.get_mut(slot) {
                 *hash = key.hash;
             }
-            self.stored = self.stored.wrapping_add(1);
+            self.stored = self.stored.saturating_add(1);
         }
         if pending && let Ok(slot) = u32::try_from(slot) {
             self.noted.push(slot);
@@ -111,6 +121,9 @@ impl<const N: usize> Table<N> {
         let entries = core::mem::replace(&mut self.entries, vec![Self::EMPTY; size]);
         let hashes = core::mem::replace(&mut self.hashes, vec![0; size]);
         for (entry, hash) in entries.into_iter().zip(hashes) {
+            if entry.stamp != self.epoch {
+                continue;
+            }
             let slot = index(hash) & size.wrapping_sub(1);
             if let (Some(own), Some(known)) =
                 (self.entries.get_mut(slot), self.hashes.get_mut(slot))
@@ -123,15 +136,23 @@ impl<const N: usize> Table<N> {
     fn forget_noted(&mut self) {
         for slot in self.noted.drain(..) {
             if let Some(entry) = self.entries.get_mut(index(slot)) {
-                *entry = Self::EMPTY;
+                entry.stamp = 0;
             }
         }
     }
 
     fn clear(&mut self) {
-        self.entries.fill(Self::EMPTY);
         self.noted.clear();
+        if self.stored == 0 {
+            return;
+        }
         self.stored = 0;
+        if let Some(next) = self.epoch.checked_add(1) {
+            self.epoch = next;
+        } else {
+            self.entries.fill(Self::EMPTY);
+            self.epoch = 1;
+        }
     }
 }
 
@@ -206,8 +227,16 @@ impl Recall {
 
     #[cfg(test)]
     pub fn held(&self) -> usize {
-        let near = self.near.entries.iter().filter(|own| own.key != [0; NEAR]);
-        let wide = self.wide.entries.iter().filter(|own| own.key != [0; WIDE]);
+        let near = self
+            .near
+            .entries
+            .iter()
+            .filter(|own| own.stamp == self.near.epoch);
+        let wide = self
+            .wide
+            .entries
+            .iter()
+            .filter(|own| own.stamp == self.wide.epoch);
         let tables = near.count().saturating_add(wide.count());
         tables.saturating_add(self.cells.held())
     }
@@ -225,5 +254,170 @@ impl Recall {
         self.wide.clear();
         self.cells.clear();
         self.noted.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::collections::BTreeMap;
+    use alloc::vec::Vec;
+
+    use super::{Found, Key, NEAR, NOTHING, Recall, WIDE};
+    use crate::nbe::table::{hash1, pair};
+    use crate::nbe::value::Val;
+
+    fn make_key(used: usize, id: u32, seed: u32) -> Key {
+        let mut words = [0_u32; WIDE];
+        for (at, word) in words.iter_mut().take(used).enumerate() {
+            let offset = u32::try_from(at).unwrap_or(0);
+            *word = id.wrapping_mul(31).wrapping_add(offset).wrapping_add(1);
+        }
+        let hash = hash1(pair(id.wrapping_add(1), seed.wrapping_add(1)));
+        Key {
+            words,
+            hash,
+            used,
+            cell: Val(id.wrapping_add(1)),
+        }
+    }
+
+    fn assert_all_absent(recall: &Recall, keys: &[(usize, u32, Key)], round: u32) {
+        assert_eq!(recall.held(), 0, "round {round}");
+        for (_, _, key) in keys {
+            let got = recall.find(key);
+            assert_eq!((got.value, got.ty), (NOTHING.value, NOTHING.ty));
+        }
+    }
+
+    fn verify_model(
+        recall: &Recall,
+        model: &BTreeMap<(usize, u32), Found>,
+        keys: &[(usize, u32, Key)],
+        round: u32,
+    ) {
+        for &(used, id, ref key) in keys {
+            let got = recall.find(key);
+            match model.get(&(used, id)) {
+                Some(expected) => {
+                    if got.value != Val::NONE {
+                        assert_eq!(
+                            got.value, expected.value,
+                            "round {round} used {used} id {id}"
+                        );
+                    }
+                    if got.ty != Val::NONE {
+                        assert_eq!(got.ty, expected.ty, "round {round} used {used} id {id}");
+                    }
+                }
+                None => {
+                    assert_eq!(
+                        (got.value, got.ty),
+                        (NOTHING.value, NOTHING.ty),
+                        "stale leak round {round} used {used} id {id}"
+                    );
+                }
+            }
+        }
+    }
+
+    fn run_round(
+        recall: &mut Recall,
+        model: &mut BTreeMap<(usize, u32), Found>,
+        state: &mut u64,
+        round: u32,
+        count: u32,
+    ) {
+        let mut next = || -> u32 {
+            *state ^= *state << 13;
+            *state ^= *state >> 7;
+            *state ^= *state << 17;
+            u32::try_from(*state & u64::from(u32::MAX)).unwrap_or(0)
+        };
+        for step in 0..count {
+            let used = match next() & 3 {
+                0 => 0,
+                1 => 2,
+                2 => NEAR,
+                _ => WIDE,
+            };
+            let id = next() & 0x3ff;
+            let key = make_key(used, id, 0);
+            let pending = next().trailing_zeros() >= 3;
+            let val = if next().trailing_zeros() >= 2 {
+                Val::NONE
+            } else {
+                Val(round
+                    .saturating_mul(10_000)
+                    .saturating_add(step)
+                    .saturating_add(1))
+            };
+            let ty = if (next() & 3) == 1 {
+                Val::NONE
+            } else {
+                Val(round
+                    .saturating_mul(10_000)
+                    .saturating_add(step)
+                    .saturating_add(500_000))
+            };
+            let entry = Found { value: val, ty };
+            recall.store(&key, entry, pending);
+            if !pending {
+                let prev = model.get(&(used, id)).copied().unwrap_or(NOTHING);
+                let merged = Found {
+                    value: entry.value.some().unwrap_or(prev.value),
+                    ty: entry.ty.some().unwrap_or(prev.ty),
+                };
+                model.insert((used, id), merged);
+            }
+            if pending && (next() & 1) == 0 {
+                recall.forget_noted();
+                model.remove(&(used, id));
+            }
+        }
+        recall.forget_noted();
+    }
+
+    #[test]
+    fn recall_epoch_wraparound_and_resets_never_leak_stale_entries() {
+        let mut recall = Recall::new();
+        let mut model: BTreeMap<(usize, u32), Found> = BTreeMap::new();
+        let mut all_keys: Vec<(usize, u32, Key)> = Vec::new();
+        let mut state = 0x517c_c1b7_2722_0a95_u64;
+
+        for used in [0_usize, 3, NEAR, NEAR.saturating_add(1), WIDE] {
+            for id in 0..64_u32 {
+                let key = make_key(used, id, 0);
+                let found = Found {
+                    value: Val(id.saturating_add(10)),
+                    ty: Val(id.saturating_add(1000)),
+                };
+                recall.store(&key, found, false);
+                all_keys.push((used, id, key));
+            }
+        }
+        assert!(recall.held() > 0);
+        recall.clear();
+        assert_all_absent(&recall, &all_keys, 0);
+
+        recall.near.epoch = u32::MAX.wrapping_sub(2);
+        recall.wide.epoch = u32::MAX.wrapping_sub(2);
+
+        for round in 0..10_u32 {
+            let empty_round = round == 4 || round == 7;
+            if !empty_round {
+                let count = if round == 2 || round == 5 {
+                    1_200_u32
+                } else {
+                    120_u32
+                };
+                run_round(&mut recall, &mut model, &mut state, round, count);
+                verify_model(&recall, &model, &all_keys, round);
+            }
+            recall.clear();
+            model.clear();
+            assert_all_absent(&recall, &all_keys, round);
+        }
+        assert!(recall.near.epoch >= 1 && recall.near.epoch < 16);
+        assert!(recall.wide.epoch >= 1 && recall.wide.epoch < 16);
     }
 }

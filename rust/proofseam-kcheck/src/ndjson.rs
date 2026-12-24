@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::cell::Cell;
 use std::fmt;
 use std::io::BufRead;
@@ -164,6 +163,7 @@ struct StreamState<S> {
     level_ids: Vec<LevelId>,
     level_args: Vec<LevelId>,
     entry_names: Vec<NameId>,
+    name_buf: String,
     next_expr: Decimal,
     free_ids: u32,
     literal_steps: u64,
@@ -188,6 +188,7 @@ impl<S: Store> StreamState<S> {
             level_ids: store.push_level(Level::Zero).into_iter().collect(),
             level_args: Vec::new(),
             entry_names: Vec::new(),
+            name_buf: String::new(),
             next_expr: Decimal::new(0),
             free_ids: max_export,
             literal_steps: limits.max_steps,
@@ -286,16 +287,26 @@ impl<S: Store> StreamState<S> {
                 format!("expected name id {}, got {id}", self.name_ids.len()),
             ));
         }
-        let full = if let Some(str_val) = obj.get("str") {
+        let interned = if let Some(str_val) = obj.get("str") {
             let s_obj = str_val
                 .as_object()
                 .ok_or_else(|| CheckError::parse(line_no, "expected object for 'str'"))?;
             expect_fields(s_obj, 2, "str", line_no)?;
             let pre_idx = req_usize(s_obj, "pre", line_no)?;
             let part = req_str(s_obj, "str", line_no)?;
-            let prefix = self.resolve_name_str_by_idx(pre_idx, line_no)?;
-            extend_name(prefix, part)
-                .ok_or_else(|| CheckError::parse(line_no, "empty name component"))?
+            let &pre_id = self
+                .name_ids
+                .get(pre_idx)
+                .ok_or_else(|| CheckError::parse(line_no, "name prefix id out of bounds"))?;
+            let prefix = self
+                .store
+                .name(pre_id)
+                .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))?;
+            let full = extend_name_into(&mut self.name_buf, prefix, part)
+                .ok_or_else(|| CheckError::parse(line_no, "empty name component"))?;
+            self.store
+                .intern_name(full)
+                .ok_or_else(|| CheckError::parse(line_no, "name limit exceeded"))?
         } else if let Some(num_val) = obj.get("num") {
             let n_obj = num_val
                 .as_object()
@@ -303,17 +314,24 @@ impl<S: Store> StreamState<S> {
             expect_fields(n_obj, 2, "num", line_no)?;
             let pre_idx = req_usize(n_obj, "pre", line_no)?;
             let num = req_u64(n_obj, "i", line_no)?;
-            number_name(self.resolve_name_str_by_idx(pre_idx, line_no)?, num)
+            let &pre_id = self
+                .name_ids
+                .get(pre_idx)
+                .ok_or_else(|| CheckError::parse(line_no, "name prefix id out of bounds"))?;
+            let prefix = self
+                .store
+                .name(pre_id)
+                .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))?;
+            let full = number_name_into(&mut self.name_buf, prefix, num);
+            self.store
+                .intern_name(full)
+                .ok_or_else(|| CheckError::parse(line_no, "name limit exceeded"))?
         } else {
             return Err(CheckError::parse(
                 line_no,
                 "name record requires 'str' or 'num'",
             ));
         };
-        let interned = self
-            .store
-            .intern_name(full)
-            .ok_or_else(|| CheckError::parse(line_no, "name limit exceeded"))?;
         self.admit_id(line_no)?;
         self.name_ids.push(interned);
         Ok(())
@@ -477,20 +495,26 @@ impl<S: Store> StreamState<S> {
         if at.index_after(b"{\"in\":")? != self.name_ids.len() {
             return None;
         }
-        let full = if at.skip(b",\"str\":{\"pre\":").is_some() {
-            let prefix = self.name_text(at.index_after(b"")?)?;
+        let interned = if at.skip(b",\"str\":{\"pre\":").is_some() {
+            let pre_idx = at.index_after(b"")?;
             at.skip(b",\"str\":")?;
             let part = at
                 .plain_string()
                 .filter(|part| part.len() <= MAX_PLAIN_NAME)?;
-            extend_name(prefix, part)?
+            at.skip(b"}}\n")?;
+            let &pre_id = self.name_ids.get(pre_idx)?;
+            let prefix = self.store.name(pre_id)?;
+            let full = extend_name_into(&mut self.name_buf, prefix, part)?;
+            self.store.intern_name(full)?
         } else {
             let part = at.index_after(b",\"num\":{\"i\":")?;
-            let prefix = self.name_text(at.index_after(b",\"pre\":")?)?;
-            number_name(prefix, u64::try_from(part).ok()?)
+            let pre_idx = at.index_after(b",\"pre\":")?;
+            at.skip(b"}}\n")?;
+            let &pre_id = self.name_ids.get(pre_idx)?;
+            let prefix = self.store.name(pre_id)?;
+            let full = number_name_into(&mut self.name_buf, prefix, u64::try_from(part).ok()?);
+            self.store.intern_name(full)?
         };
-        at.skip(b"}}\n")?;
-        let interned = self.store.intern_name(full)?;
         self.name_ids.push(interned);
         Some(())
     }
@@ -996,18 +1020,9 @@ impl<S: Store> StreamState<S> {
         self.insert(line_no, vec![decl])
     }
 
+    #[cfg(test)]
     fn name_text(&self, index: usize) -> Option<&str> {
         self.store.name(*self.name_ids.get(index)?)
-    }
-
-    fn resolve_name_str_by_idx(&self, idx: usize, line_no: usize) -> Result<&str, CheckError> {
-        let &id = self
-            .name_ids
-            .get(idx)
-            .ok_or_else(|| CheckError::parse(line_no, "name prefix id out of bounds"))?;
-        self.store
-            .name(id)
-            .ok_or_else(|| CheckError::parse(line_no, "name id out of bounds"))
     }
 
     fn resolve_name_id_val(
@@ -1244,7 +1259,7 @@ const fn total(counts: EnvCounts) -> usize {
         .saturating_add(counts.recursors)
 }
 
-fn extend_name<'a>(prefix: &str, part: &'a str) -> Option<Cow<'a, str>> {
+fn extend_name_into<'a>(buf: &'a mut String, prefix: &str, part: &'a str) -> Option<&'a str> {
     if part.is_empty() {
         return None;
     }
@@ -1255,35 +1270,53 @@ fn extend_name<'a>(prefix: &str, part: &'a str) -> Option<Cow<'a, str>> {
         escaped |= matches!(b, b'.' | b'\\');
     }
     if prefix.is_empty() && !numeric && !escaped {
-        return Some(Cow::Borrowed(part));
+        return Some(part);
     }
-    let mut full = String::with_capacity(prefix.len().saturating_add(part.len()).saturating_add(2));
+    buf.clear();
     if !prefix.is_empty() {
-        full.push_str(prefix);
-        full.push('.');
+        buf.push_str(prefix);
+        buf.push('.');
     }
     if numeric {
-        full.push('\\');
+        buf.push('\\');
     }
     if escaped {
         for c in part.chars() {
             if matches!(c, '.' | '\\') {
-                full.push('\\');
+                buf.push('\\');
             }
-            full.push(c);
+            buf.push(c);
         }
     } else {
-        full.push_str(part);
+        buf.push_str(part);
     }
-    Some(Cow::Owned(full))
+    Some(buf.as_str())
 }
 
-fn number_name(prefix: &str, part: u64) -> Cow<'static, str> {
-    Cow::Owned(if prefix.is_empty() {
-        part.to_string()
-    } else {
-        format!("{prefix}.{part}")
-    })
+fn number_name_into<'a>(buf: &'a mut String, prefix: &str, mut part: u64) -> &'a str {
+    buf.clear();
+    if !prefix.is_empty() {
+        buf.push_str(prefix);
+        buf.push('.');
+    }
+    let mut digits = [0_u8; 20];
+    let mut start = digits.len();
+    while let (Some(next), Some(digit)) = (part.checked_div(10), part.checked_rem(10)) {
+        start = start.wrapping_sub(1);
+        if let Some(slot) = digits.get_mut(start) {
+            *slot = b'0'.wrapping_add(u8::try_from(digit).unwrap_or(0));
+        }
+        part = next;
+        if part == 0 {
+            break;
+        }
+    }
+    if let Some(written) = digits.get(start..)
+        && let Ok(text) = core::str::from_utf8(written)
+    {
+        buf.push_str(text);
+    }
+    buf.as_str()
 }
 
 fn map_kernel_err(line_no: usize, err: KernelError) -> CheckError {

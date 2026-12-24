@@ -709,3 +709,63 @@ fn line_limit_is_the_same_for_every_buffer_shape() {
         assert_eq!(contiguous, expected, "{length}");
     }
 }
+
+#[test]
+fn numeric_and_escaped_names_agree_across_direct_and_json_lanes() {
+    let mut stream = format!("{META}\n");
+    let mut expected = vec![String::new()];
+    let mut next_id = 1_usize;
+    for (pre, part, want) in [
+        (0_usize, "Foo", "Foo"),
+        (1, "0", "Foo.\\0"),
+        (0, "42", "\\42"),
+        (1, "a.b\\c", "Foo.a\\.b\\\\c"),
+        (0, "αβ😀", "αβ😀"),
+    ] {
+        let escaped = part.replace('\\', "\\\\");
+        let _ = writeln!(
+            stream,
+            r#"{{"in":{next_id},"str":{{"pre":{pre},"str":"{escaped}"}}}}"#
+        );
+        expected.push(String::from(want));
+        next_id = next_id.saturating_add(1);
+    }
+    let nums = [
+        0_u64,
+        1,
+        9,
+        10,
+        99,
+        100,
+        999_999_999,
+        1_000_000_000,
+        u64::from(u32::MAX),
+        u64::MAX.saturating_sub(1),
+        u64::MAX,
+    ];
+    for &num in &nums {
+        for pre in [0_usize, 1, 5] {
+            let _ = writeln!(
+                stream,
+                r#"{{"in":{next_id},"num":{{"i":{num},"pre":{pre}}}}}"#
+            );
+            let want = match expected.get(pre).map_or("", String::as_str) {
+                "" => num.to_string(),
+                prefix => format!("{prefix}.{num}"),
+            };
+            expected.push(want);
+            next_id = next_id.saturating_add(1);
+        }
+    }
+    let spaced = stream.replace('\n', "\n ");
+    let fast = reading(&stream, Limits::DEFAULT);
+    let slow = reading(&spaced, Limits::DEFAULT);
+    assert_eq!(fast.0, Ok(()));
+    assert_eq!(fast, slow);
+    assert_eq!(fast.3, expected);
+    let shared_fast = shared_reading(&stream, Limits::DEFAULT, 1 << 16);
+    let shared_slow = shared_reading(&spaced, Limits::DEFAULT, 1 << 16);
+    assert_eq!(shared_fast, shared_slow);
+    assert_eq!(shared_fast.0, Ok(()));
+    assert_eq!(shared_fast.1, fast.1);
+}

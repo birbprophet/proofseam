@@ -347,6 +347,39 @@ fn expected_ids_match_their_exact_text() {
             expected.advance(value.saturating_add(1));
         }
     }
+    let edges = [
+        0_usize,
+        1,
+        9,
+        10,
+        99,
+        100,
+        999_999_999,
+        1_000_000_000,
+        9_999_999_999_u64.try_into().unwrap_or(usize::MAX),
+        10_000_000_000_u64.try_into().unwrap_or(usize::MAX),
+        usize::try_from(u64::MAX).unwrap_or(usize::MAX),
+        usize::MAX,
+    ];
+    for value in edges {
+        let mut expected = Decimal::new(value);
+        let line = format!(
+            "{{\"app\":{{\"arg\":1,\"fn\":2}},\"ie\":{value}}}\n{:72}",
+            ""
+        );
+        let found = application(line.as_bytes(), &expected);
+        let read = u64::try_from(value).is_ok_and(|n| n < 10_000_000_000);
+        assert_eq!(found.is_some(), read, "{value}");
+        let next = value.saturating_add(1);
+        expected.advance(next);
+        let next_line = format!(
+            "{{\"app\":{{\"arg\":1,\"fn\":2}},\"ie\":{next}}}\n{:72}",
+            ""
+        );
+        let next_found = application(next_line.as_bytes(), &expected);
+        let next_read = u64::try_from(next).is_ok_and(|n| n < 10_000_000_000);
+        assert_eq!(next_found.is_some(), next_read, "{value}->{next}");
+    }
 }
 
 fn plain_application(line: &str, value: usize) -> Option<Application> {
@@ -469,4 +502,58 @@ fn fused_binders_agree_with_the_json_reader() {
         } += 1;
     }
     assert!(read > 40_000 && refused > 40_000, "{read} {refused}");
+}
+
+#[test]
+fn pooled_nested_objects_and_arrays_never_leak_across_errors_or_reuse() {
+    let mut generator = Generator(101);
+    let lines: Vec<String> = (0..8_000_usize)
+        .map(|round| match round % 6 {
+            0 => generator.value(6),
+            1 => {
+                let valid = generator.value(5);
+                let cut = valid.floor_char_boundary(valid.len().wrapping_shr(1));
+                format!("{}\"bad", valid.get(..cut).unwrap_or(""))
+            }
+            2 => {
+                let inner = generator.value(4);
+                format!(
+                    r#"{{"a":1,"b":{inner},"c":[{inner},{{{inner_dup}}}],"d":2}}"#,
+                    inner_dup = r#""k":1,"k":2"#
+                )
+            }
+            3 => {
+                let inner = generator.value(4);
+                format!(r#"{{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":{inner},"a":9}}"#)
+            }
+            4 => format!("{} trailing", generator.value(5)),
+            _ => {
+                let depth = 62_usize.saturating_add(generator.below(5));
+                let open = if round % 12 == 5 { "{\"k\":" } else { "[" };
+                let close = if round % 12 == 5 { "}" } else { "]" };
+                format!("{}0{}", open.repeat(depth), close.repeat(depth))
+            }
+        })
+        .collect();
+    let mut buffers = JsonBuffers::default();
+    let (mut accepted, mut rejected) = (0_usize, 0_usize);
+    for (round, line) in lines.iter().enumerate() {
+        let expected = model(line).map_err(JsonError::new);
+        let actual = parse_json(line, &mut buffers);
+        assert_eq!(actual, expected, "round {round}: {line}");
+        if let Ok(value) = actual {
+            accepted = accepted.saturating_add(1);
+            buffers.recycle(value);
+        } else {
+            rejected = rejected.saturating_add(1);
+        }
+        assert!(buffers.objects.iter().all(|obj| obj.0.is_empty()));
+        assert!(buffers.arrays.iter().all(Vec::is_empty));
+        assert_eq!(buffers.outer.len(), 0);
+        assert_eq!(buffers.inner.len(), 0);
+    }
+    assert!(
+        accepted > 1_000 && rejected > 4_000,
+        "{accepted} {rejected}"
+    );
 }

@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use proofseam_kcheck_core::check::KernelError;
@@ -30,7 +29,7 @@ impl Translation<'_> {
     fn name(&mut self, id: NameId) -> Result<NameId, KernelError> {
         let text = self.source.names.get(id).ok_or(KernelError::InvalidExpr)?;
         self.tables
-            .intern_name(Cow::Borrowed(text))
+            .intern_name(text)
             .ok_or(KernelError::ArenaExhausted)
     }
 

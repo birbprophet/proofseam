@@ -551,7 +551,7 @@ impl Store for Older {
 
 impl Store for Tables {
     fn name(&mut self, name: &str) -> Option<NameId> {
-        self.intern_name(name.into())
+        self.intern_name(name)
     }
 
     fn level(&mut self, level: Known) -> Option<LevelId> {

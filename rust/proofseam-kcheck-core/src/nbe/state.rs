@@ -8,13 +8,15 @@ use crate::nat::Nat;
 use crate::policy::AxiomPolicy;
 
 use super::fail::{Code, Fail, Res};
+use super::quote::QuoteMap;
 use super::recall::{Found, Key, Recall};
 use super::table::{Memo, index};
 use super::term::{Node, TermId};
 use super::value::{Cell, Heap, Val};
 
-pub(super) const EPOCH: usize = 1 << 21;
-const MEMO_LIMIT: usize = 1 << 20;
+pub(super) const EPOCH: usize = 1 << 17;
+const MEMO_LIMIT: usize = 1 << 17;
+const SIDE_CAP: usize = EPOCH << 1;
 const RECENT: usize = 16;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -327,6 +329,9 @@ impl Caches {
         for side in Side::ALL {
             if let Some(list) = self.sides.get_mut(side.at()) {
                 list.clear();
+                if list.capacity() > SIDE_CAP {
+                    list.shrink_to(SIDE_CAP);
+                }
             }
         }
         self.forget_numbers();
@@ -528,6 +533,8 @@ pub struct Core {
     pub(super) declared: usize,
     pub(super) persist: bool,
     pub(super) list_buffer: Vec<LevelId>,
+    pub(super) quote_map: QuoteMap,
+    pub(super) import_cache: QuoteMap,
 }
 
 impl Core {
@@ -572,6 +579,8 @@ impl Core {
             declared: usize::MAX,
             persist: on.has(9),
             list_buffer: Vec::new(),
+            quote_map: QuoteMap::new(MEMO_LIMIT),
+            import_cache: QuoteMap::new(MEMO_LIMIT),
         })
     }
 
@@ -734,6 +743,8 @@ impl Core {
     pub(super) fn reset(&mut self) {
         self.caches.clear();
         self.fixed.clear();
+        self.quote_map.clear();
+        self.import_cache.clear();
         self.heap.clear();
         self.args.clear();
         self.spine.clear();

@@ -22,7 +22,7 @@ impl<'a> JsonObject<'a> {
         self.0.iter().find_map(|(k, v)| (k == key).then_some(v))
     }
 
-    fn finish(mut self) -> Result<JsonValue<'a>, JsonError> {
+    fn check_duplicates(&mut self) -> Result<(), JsonError> {
         if self.len() > 8 {
             self.0.sort_unstable_by(|a, b| a.0.cmp(&b.0));
             if self
@@ -33,26 +33,75 @@ impl<'a> JsonObject<'a> {
                 return Err(JsonError::new("duplicate key in JSON object"));
             }
         }
-        Ok(JsonValue::Object(self))
+        Ok(())
     }
 }
+
+const MAX_POOLED_OBJECTS: usize = 64;
+const MAX_POOLED_ARRAYS: usize = 64;
+const MAX_POOLED_CAP: usize = 1024;
 
 #[derive(Default)]
 pub struct JsonBuffers<'a> {
     outer: JsonObject<'a>,
     inner: JsonObject<'a>,
+    objects: Vec<JsonObject<'a>>,
+    arrays: Vec<Vec<JsonValue<'a>>>,
 }
 
 impl<'a> JsonBuffers<'a> {
+    fn take_object(&mut self, depth: usize) -> JsonObject<'a> {
+        let mut obj = match depth {
+            1 if self.outer.0.capacity() > 0 => std::mem::take(&mut self.outer),
+            2 if self.inner.0.capacity() > 0 => std::mem::take(&mut self.inner),
+            _ => self.objects.pop().unwrap_or_default(),
+        };
+        obj.0.clear();
+        obj
+    }
+
+    fn take_array(&mut self) -> Vec<JsonValue<'a>> {
+        let mut items = self.arrays.pop().unwrap_or_default();
+        items.clear();
+        items
+    }
+
     pub fn recycle(&mut self, value: JsonValue<'a>) {
-        if let JsonValue::Object(mut obj) = value {
-            while let Some((_, field)) = obj.0.pop() {
-                if let JsonValue::Object(mut child) = field {
-                    child.0.clear();
-                    self.inner = child;
+        self.recycle_at(value, 0);
+    }
+
+    fn recycle_at(&mut self, value: JsonValue<'a>, depth: usize) {
+        if depth > MAX_JSON_DEPTH {
+            return;
+        }
+        let next = depth.saturating_add(1);
+        match value {
+            JsonValue::Object(mut obj) => {
+                while let Some((_, field)) = obj.0.pop() {
+                    self.recycle_at(field, next);
+                }
+                let cap = obj.0.capacity();
+                if cap == 0 || cap > MAX_POOLED_CAP {
+                    return;
+                }
+                if depth == 0 && self.outer.0.capacity() == 0 {
+                    self.outer = obj;
+                } else if depth == 1 && self.inner.0.capacity() == 0 {
+                    self.inner = obj;
+                } else if self.objects.len() < MAX_POOLED_OBJECTS {
+                    self.objects.push(obj);
                 }
             }
-            self.outer = obj;
+            JsonValue::Array(mut items) => {
+                while let Some(item) = items.pop() {
+                    self.recycle_at(item, next);
+                }
+                let cap = items.capacity();
+                if cap > 0 && cap <= MAX_POOLED_CAP && self.arrays.len() < MAX_POOLED_ARRAYS {
+                    self.arrays.push(items);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -134,6 +183,7 @@ pub fn parse_json<'a>(
     let value = parser.parse_value(0)?;
     parser.skip_ws();
     if parser.pos != parser.input.len() {
+        parser.buffers.recycle(value);
         return Err(JsonError::new("trailing characters after JSON value"));
     }
     Ok(value)
@@ -255,16 +305,48 @@ pub struct Decimal {
 
 impl Decimal {
     pub fn new(value: usize) -> Self {
-        let text = format!("}},\"ie\":{value}}}\n");
-        let digits = text.len().wrapping_sub(END).wrapping_sub(2);
-        let mut key = [0; KEY];
-        let (Some(slot), true) = (key.get_mut(..text.len()), digits <= MAX_DECIMAL) else {
+        let Ok(mut current) = u64::try_from(value) else {
             return Self::default();
         };
-        slot.copy_from_slice(text.as_bytes());
+        if current >= 10_000_000_000 {
+            return Self::default();
+        }
+        let mut digits = [0_u8; MAX_DECIMAL];
+        let mut start = MAX_DECIMAL;
+        loop {
+            let (Some(next), Some(digit)) = (current.checked_div(10), current.checked_rem(10))
+            else {
+                return Self::default();
+            };
+            start = start.wrapping_sub(1);
+            if let Some(slot) = digits.get_mut(start) {
+                *slot = b'0'.wrapping_add(u8::try_from(digit).unwrap_or(0));
+            }
+            current = next;
+            if current == 0 {
+                break;
+            }
+        }
+        let Some(written) = digits.get(start..) else {
+            return Self::default();
+        };
+        let len = END.wrapping_add(written.len()).wrapping_add(2);
+        let mut key = [0_u8; KEY];
+        let Some((prefix, rest)) = key.split_at_mut_checked(END) else {
+            return Self::default();
+        };
+        let Some((middle, rest)) = rest.split_at_mut_checked(written.len()) else {
+            return Self::default();
+        };
+        let Some((suffix, _)) = rest.split_at_mut_checked(2) else {
+            return Self::default();
+        };
+        prefix.copy_from_slice(b"},\"ie\":");
+        middle.copy_from_slice(written);
+        suffix.copy_from_slice(b"}\n");
         let mut made = Self {
             key,
-            len: text.len(),
+            len,
             ..Self::default()
         };
         made.settle();
@@ -611,14 +693,24 @@ impl<'a> Parser<'a, '_> {
     fn parse_object(&mut self, depth: usize) -> Result<JsonValue<'a>, JsonError> {
         let _ = self.next_byte();
         self.skip_ws();
-        let mut map = match depth {
-            1 => std::mem::take(&mut self.buffers.outer),
-            2 => std::mem::take(&mut self.buffers.inner),
-            _ => JsonObject::default(),
-        };
+        let mut map = self.buffers.take_object(depth);
+        match self.parse_object_fields(depth, &mut map) {
+            Ok(()) => Ok(JsonValue::Object(map)),
+            Err(err) => {
+                self.buffers.recycle(JsonValue::Object(map));
+                Err(err)
+            }
+        }
+    }
+
+    fn parse_object_fields(
+        &mut self,
+        depth: usize,
+        map: &mut JsonObject<'a>,
+    ) -> Result<(), JsonError> {
         if self.peek() == Some(b'}') {
             let _ = self.next_byte();
-            return Ok(JsonValue::Object(map));
+            return Ok(());
         }
         loop {
             let key = match self.parse_plain_key() {
@@ -640,7 +732,7 @@ impl<'a> Parser<'a, '_> {
             }
             match self.next_token() {
                 Some(b',') => {}
-                Some(b'}') => return map.finish(),
+                Some(b'}') => return map.check_duplicates(),
                 _ => return Err(JsonError::new("expected ',' or '}' in JSON object")),
             }
         }
@@ -649,16 +741,30 @@ impl<'a> Parser<'a, '_> {
     fn parse_array(&mut self, depth: usize) -> Result<JsonValue<'a>, JsonError> {
         let _ = self.next_byte();
         self.skip_ws();
-        let mut items = Vec::new();
+        let mut items = self.buffers.take_array();
+        match self.parse_array_items(depth, &mut items) {
+            Ok(()) => Ok(JsonValue::Array(items)),
+            Err(err) => {
+                self.buffers.recycle(JsonValue::Array(items));
+                Err(err)
+            }
+        }
+    }
+
+    fn parse_array_items(
+        &mut self,
+        depth: usize,
+        items: &mut Vec<JsonValue<'a>>,
+    ) -> Result<(), JsonError> {
         if self.peek() == Some(b']') {
             let _ = self.next_byte();
-            return Ok(JsonValue::Array(items));
+            return Ok(());
         }
         loop {
             items.push(self.parse_value(depth)?);
             match self.next_token() {
                 Some(b',') => {}
-                Some(b']') => return Ok(JsonValue::Array(items)),
+                Some(b']') => return Ok(()),
                 _ => return Err(JsonError::new("expected ',' or ']' in JSON array")),
             }
         }

@@ -1043,7 +1043,7 @@ fn chains_that_differ_in_ignored_arguments_are_compared_in_bounded_steps() -> Ma
 fn tables(names: &[usize], levels: &[Known]) -> Option<Tables> {
     let mut made = Tables::new(LIMITS, LIMITS.max_nodes);
     for name in names {
-        made.intern_name(format!("n{name}").into())?;
+        made.intern_name(&format!("n{name}"))?;
     }
     for &level in levels {
         let len = u32::try_from(made.levels_len()).ok()?;
@@ -1198,7 +1198,7 @@ fn issued_names_and_levels_never_change_meaning() -> Made<()> {
             for _ in 0..4 {
                 let own = &mut session.own.store;
                 let text = format!("n{}", random.below(40));
-                let id = own.intern_name(text.as_str().into()).ok_or("no name")?;
+                let id = own.intern_name(&text).ok_or("no name")?;
                 names.push((id, text));
                 let (a, b) = (random.pick(&levels)?.0, random.pick(&levels)?.0);
                 let level = match random.below(4) {
@@ -1600,6 +1600,11 @@ fn filled(core: &mut Core, random: &mut Random) -> Result<bool, Code> {
                 0 => core.whnf(ty, Mode::Full).map(|_| ())?,
                 1 => core.infer(ty).map(|_| ())?,
                 2 => core.quote(ty).map(|_| ())?,
+                3 => {
+                    if let Some(constant) = core.constant(name) {
+                        core.imported(constant.ty).map(|_| ())?;
+                    }
+                }
                 _ => assert!(!core.conv(at, nat)?),
             }
         }
@@ -1637,6 +1642,8 @@ fn clearing_the_heap_empties_every_cache_whatever_filled_it() -> Made<()> {
                     core.caches.end_pending();
                 }
                 assert_eq!(core.caches.held().iter().sum::<usize>(), 0, "{seed}");
+                assert_eq!(core.quote_map.held(), 0, "{seed}");
+                assert_eq!(core.import_cache.held(), 0, "{seed}");
                 assert_eq!(core.heap.root_parts(1), None);
             }
         }
@@ -1712,6 +1719,664 @@ fn a_failed_checker_stays_failed() -> Made<()> {
         let twice = [next.as_slice(), &next].concat();
         assert!(session.admit(&twice).is_err());
         assert_eq!(session.admit(&next), Err(KernelError::InvalidExpr));
+    }
+    Ok(())
+}
+
+#[test]
+fn deep_lambdas_in_empty_and_nested_scopes_agree_with_the_tree_checker() -> Made<()> {
+    let all = setups();
+    for depth in [130_usize, 160] {
+        for nested in [false, true] {
+            for broken in [false, true] {
+                let mut ty = format!("#{depth}");
+                let mut body = if broken {
+                    format!("#{depth}")
+                } else {
+                    String::from("#0")
+                };
+                for idx in (0..depth).rev() {
+                    ty = format!("(! (_ #{idx}) {ty})");
+                    body = format!("(\\ (_ #{idx}) {body})");
+                }
+                ty = format!("(! (_ Prop) {ty})");
+                body = format!("(\\ (_ Prop) {body})");
+                let text = if nested {
+                    format!(
+                        "(def deepTy () Prop {ty})\n(def deep () (! (_ Prop) (_ Prop) (_ Prop) (_ Prop) deepTy) (\\ (_ Prop) (_ Prop) (_ Prop) (_ Prop) {body}))\n"
+                    )
+                } else {
+                    format!("(def deep () {ty} {body})\n")
+                };
+                let script = Script::parse(&text)?;
+                let found = agreed("deep_lambda", &script, &all)?;
+                let expected = if broken {
+                    Verdict::Reject
+                } else {
+                    Verdict::Accept
+                };
+                assert_eq!(
+                    found, expected,
+                    "depth={depth} nested={nested} broken={broken}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn batched_binder_quoting_and_min_level_pruning_preserve_open_and_shadowed_binders() -> Made<()> {
+    let mut text = String::from(FAMILIES);
+    text.push_str(
+        "(def mixed () (! (n Nat) (_ (Vec n)) (_ Nat) (_ Nat) (-> Nat (Vec n))) (\\ (n Nat) (v (Vec n)) (_ Nat) (_ Nat) (_ Nat) v))\n",
+    );
+    text.push_str(
+        "(def shadow () (! (_ Nat) (_ Nat) (_ Nat) (_ Nat) Nat) (\\ (_ Nat) (_ Nat) (_ Nat) (w Nat) w))\n",
+    );
+    text.push_str(
+        "(def shadow_outer () (! (n Nat) (_ (Vec n)) (_ Nat) (_ Nat) Nat) (\\ (n Nat) (_ (Vec n)) (_ Nat) (_ Nat) n))\n",
+    );
+    let script = Script::parse(&text)?;
+    let all = setups();
+    assert_eq!(agreed("batched_quote", &script, &all)?, Verdict::Accept);
+
+    let broken = Script::parse(&format!(
+        "{text}(def bad () (! (_ Nat) (_ Nat) (n Nat) (_ (Vec n)) (Vec n)) (\\ (a Nat) (_ Nat) (n Nat) (v (Vec n)) (Vec.cons a n v)))\n"
+    ))?;
+    assert_eq!(agreed("batched_quote_bad", &broken, &all)?, Verdict::Reject);
+
+    for switches in [Switches::ALL, without(7), without(8), Switches::NONE] {
+        let setup = Setup {
+            switches,
+            ..Setup::PLAIN
+        };
+        let mut session = Session::open(&script, setup).map_err(|err| format!("{err:?}"))?;
+        session.run(&script).map_err(|err| format!("{err:?}"))?;
+        let own = &mut session.own.store;
+        session
+            .checker
+            .inside(own, |core| {
+                let defs: Vec<_> = core.constants.iter().rev().take(3).copied().collect();
+                for constant in defs {
+                    let imported_a = core.imported(constant.ty);
+                    let imported_b = core.imported(constant.ty);
+                    assert_eq!(imported_a, imported_b, "{switches:?}");
+                    let ty_term = imported_a.unwrap_or(constant.ty);
+                    if let Ok(val) = core.open_term(ty_term)
+                        && let Ok(quoted_term) = core.quote(val)
+                    {
+                        assert_eq!(core.equal(ty_term, quoted_term), Ok(true), "{switches:?}");
+                    }
+                    if let super::state::Kind::Definition { value, .. } = constant.kind {
+                        let val_term = core.imported(value).unwrap_or(value);
+                        if let Ok(val) = core.open_term(val_term) {
+                            let quoted_val = core.quote(val);
+                            assert!(quoted_val.is_ok(), "{switches:?}");
+                            if let Ok(quoted_val) = quoted_val {
+                                assert_eq!(
+                                    core.equal(val_term, quoted_val),
+                                    Ok(true),
+                                    "{switches:?}"
+                                );
+                            }
+                            if let Ok(domain) = core.domain(val)
+                                && let Ok(outer) = core.open_with(&[val], domain)
+                                && let Ok(partial) = core.codomain(val, outer)
+                                && let Ok(quoted_open) = core.quote(partial)
+                                && let Ok(reopened) = core.open_term(quoted_open)
+                            {
+                                assert_eq!(core.conv(partial, reopened), Ok(true), "{switches:?}");
+                                let closed = core.abstracted(quoted_open, &[outer.0]);
+                                assert!(closed.is_ok(), "{switches:?}");
+                            }
+                        }
+                    }
+                    core.reset();
+                    assert_eq!(core.quote_map.held(), 0);
+                    assert_eq!(core.import_cache.held(), 0);
+                }
+            })
+            .map_err(|err| format!("{err:?}"))?;
+    }
+    Ok(())
+}
+
+fn assert_depends_ceilings(core: &mut Core, switches: Switches) -> Made<()> {
+    let nat = core
+        .word_app(Word::Nat, &[])
+        .map_err(|e| format!("{e:?}"))?;
+    let zero = core
+        .word_app(Word::Zero, &[])
+        .map_err(|e| format!("{e:?}"))?;
+    let x = core.var(nat).map_err(|e| format!("{e:?}"))?;
+    let y = core.var(nat).map_err(|e| format!("{e:?}"))?;
+    let closed_app = core
+        .word_app(Word::Succ, &[zero])
+        .map_err(|e| format!("{e:?}"))?;
+    let open_hit = core
+        .word_app(Word::Add, &[x, nat])
+        .map_err(|e| format!("{e:?}"))?;
+    let open_miss = core
+        .word_app(Word::Add, &[y, nat])
+        .map_err(|e| format!("{e:?}"))?;
+    let dag_closed = core
+        .word_app(Word::Add, &[nat, nat])
+        .map_err(|e| format!("{e:?}"))?;
+    let single_x = [x];
+    let single_y = [y];
+    let empty: [super::term::TermId; 0] = [];
+    let cases: [(
+        &str,
+        super::term::TermId,
+        &[super::term::TermId],
+        bool,
+        bool,
+    ); 8] = [
+        ("closed_nat", nat, &single_x, false, true),
+        ("direct_var_hit", x, &single_x, true, true),
+        ("direct_var_below_min", x, &single_y, false, true),
+        ("empty_vars", nat, &empty, false, true),
+        ("closed_app", closed_app, &single_x, false, true),
+        ("open_hit", open_hit, &single_x, true, false),
+        ("open_miss", open_miss, &single_x, false, false),
+        ("dag_closed", dag_closed, &single_x, false, true),
+    ];
+    let saved_max = core.limits.max_steps;
+    let saved_ceiling = core.ceiling;
+    for (label, term, vars, expected, exact_one) in cases {
+        core.limits.max_steps = core.steps.saturating_add(10_000);
+        core.ceiling = core.steps;
+        assert_eq!(
+            super::fuel::depends(core, term, vars),
+            Err(Code::BUDGET),
+            "{label} {switches:?} budget=0"
+        );
+        core.limits.max_steps = core.steps;
+        core.ceiling = core.steps;
+        assert_eq!(
+            super::fuel::depends(core, term, vars),
+            Err(Code::STEPS),
+            "{label} {switches:?} max_steps=0"
+        );
+        core.limits.max_steps = core.steps.saturating_add(10_000);
+        core.ceiling = core.limits.max_steps;
+        let start = core.steps;
+        let found = super::fuel::depends(core, term, vars);
+        let needed = core.steps.saturating_sub(start);
+        assert_eq!(found, Ok(expected), "{label} {switches:?}");
+        assert!(needed >= 1, "{label} {switches:?} charged {needed}");
+        if exact_one {
+            assert_eq!(needed, 1, "{label} {switches:?}");
+        }
+        for budget in 0..needed {
+            core.limits.max_steps = core.steps.saturating_add(10_000);
+            core.ceiling = core.steps.saturating_add(budget);
+            assert_eq!(
+                super::fuel::depends(core, term, vars),
+                Err(Code::BUDGET),
+                "{label} {switches:?} budget={budget}/{needed}"
+            );
+        }
+        core.limits.max_steps = core.steps.saturating_add(10_000);
+        core.ceiling = core.steps.saturating_add(needed);
+        assert_eq!(
+            super::fuel::depends(core, term, vars),
+            Ok(expected),
+            "{label} {switches:?} exact budget={needed}"
+        );
+    }
+    core.limits.max_steps = saved_max;
+    core.ceiling = saved_ceiling;
+    Ok(())
+}
+
+fn assert_closed_bit_step(
+    core: &mut Core,
+    switches: Switches,
+    word: Word,
+    found_loop: &super::fuel::Loop,
+    closed_step: super::term::TermId,
+    vars: [super::term::TermId; 3],
+) {
+    let [k, sx, sy] = vars;
+    let before_max = core.limits.max_steps;
+    let before_ceiling = core.ceiling;
+    core.limits.max_steps = core.steps.saturating_add(10_000);
+    core.ceiling = core.steps;
+    assert_eq!(
+        super::fuel::bit_step(core, word, found_loop, closed_step, k, sx, sy),
+        Err(Code::BUDGET),
+        "closed bit_step {word:?} {switches:?} budget=0"
+    );
+    core.limits.max_steps = core.steps;
+    core.ceiling = core.steps;
+    assert_eq!(
+        super::fuel::bit_step(core, word, found_loop, closed_step, k, sx, sy),
+        Err(Code::STEPS),
+        "closed bit_step {word:?} {switches:?} max_steps=0"
+    );
+    core.limits.max_steps = core.steps.saturating_add(10_000);
+    core.ceiling = core.steps.saturating_add(1);
+    assert_eq!(
+        super::fuel::bit_step(core, word, found_loop, closed_step, k, sx, sy),
+        Err(Code::BUDGET),
+        "closed bit_step {word:?} {switches:?} budget=1"
+    );
+    core.limits.max_steps = core.steps.saturating_add(10_000);
+    core.ceiling = core.limits.max_steps;
+    let start = core.steps;
+    assert_eq!(
+        super::fuel::bit_step(core, word, found_loop, closed_step, k, sx, sy),
+        Ok(false),
+        "closed bit_step {word:?} {switches:?}"
+    );
+    assert!(
+        core.steps.saturating_sub(start) >= 2,
+        "closed bit_step {word:?} {switches:?} undercharged"
+    );
+    core.limits.max_steps = before_max;
+    core.ceiling = before_ceiling;
+}
+
+fn assert_real_bit_step(
+    core: &mut Core,
+    switches: Switches,
+    word: Word,
+    found_loop: &super::fuel::Loop,
+    step: super::term::TermId,
+    vars: [super::term::TermId; 3],
+) {
+    let [k, sx, sy] = vars;
+    let before_max = core.limits.max_steps;
+    let before_ceiling = core.ceiling;
+    core.limits.max_steps = core.steps.saturating_add(500_000);
+    core.ceiling = core.steps;
+    assert_eq!(
+        super::fuel::bit_step(core, word, found_loop, step, k, sx, sy),
+        Err(Code::BUDGET),
+        "real bit_step {word:?} {switches:?} budget=0"
+    );
+    core.limits.max_steps = core.steps;
+    core.ceiling = core.steps;
+    assert_eq!(
+        super::fuel::bit_step(core, word, found_loop, step, k, sx, sy),
+        Err(Code::STEPS),
+        "real bit_step {word:?} {switches:?} max_steps=0"
+    );
+    core.limits.max_steps = core.steps.saturating_add(500_000);
+    core.ceiling = core.limits.max_steps;
+    let start = core.steps;
+    assert_eq!(
+        super::fuel::bit_step(core, word, found_loop, step, k, sx, sy),
+        Ok(true),
+        "real bit_step {word:?} {switches:?}"
+    );
+    let needed = core.steps.saturating_sub(start);
+    assert!(needed > 0, "real bit_step {word:?} charged 0");
+    if switches == Switches::NONE {
+        let probes = [
+            0_u64,
+            1,
+            2,
+            3,
+            7,
+            15,
+            needed.wrapping_shr(1),
+            needed.saturating_sub(1),
+        ];
+        for budget in probes {
+            if budget >= needed {
+                continue;
+            }
+            core.limits.max_steps = core.steps.saturating_add(500_000);
+            core.ceiling = core.steps.saturating_add(budget);
+            assert_eq!(
+                super::fuel::bit_step(core, word, found_loop, step, k, sx, sy),
+                Err(Code::BUDGET),
+                "real bit_step {word:?} budget={budget}/{needed}"
+            );
+        }
+        core.limits.max_steps = core.steps.saturating_add(500_000);
+        core.ceiling = core.steps.saturating_add(needed);
+        assert_eq!(
+            super::fuel::bit_step(core, word, found_loop, step, k, sx, sy),
+            Ok(true),
+            "real bit_step {word:?} exact budget={needed}"
+        );
+    }
+    core.limits.max_steps = before_max;
+    core.ceiling = before_ceiling;
+}
+
+fn assert_bit_step_ceilings(core: &mut Core, switches: Switches) -> Made<()> {
+    let nat = core
+        .word_app(Word::Nat, &[])
+        .map_err(|e| format!("{e:?}"))?;
+    let zero = core
+        .word_app(Word::Zero, &[])
+        .map_err(|e| format!("{e:?}"))?;
+    let x = core.var(nat).map_err(|e| format!("{e:?}"))?;
+    let y = core.var(nat).map_err(|e| format!("{e:?}"))?;
+    let k = core.var(nat).map_err(|e| format!("{e:?}"))?;
+    let sx = core
+        .word_app(Word::Succ, &[x])
+        .map_err(|e| format!("{e:?}"))?;
+    let sy = core
+        .word_app(Word::Succ, &[y])
+        .map_err(|e| format!("{e:?}"))?;
+    let sk = core
+        .word_app(Word::Succ, &[k])
+        .map_err(|e| format!("{e:?}"))?;
+    let closed_lam = core
+        .make(Node::Lam(nat, zero))
+        .map_err(|e| format!("{e:?}"))?;
+    core.open_term(nat).map_err(|e| format!("{e:?}"))?;
+    core.reduce(zero).map_err(|e| format!("{e:?}"))?;
+
+    for word in [Word::Land, Word::Lor, Word::Xor] {
+        let constant = core
+            .constant(core.word(word))
+            .ok_or_else(|| format!("missing {word:?}"))?;
+        let super::state::Kind::Definition { value, .. } = constant.kind else {
+            return Err(format!("not def {word:?}"));
+        };
+        let imported = core.imported(value).map_err(|e| format!("{e:?}"))?;
+        let found_loop = super::fuel::find_loop(core, imported, x, y, sx)
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or_else(|| format!("missing loop {word:?}"))?;
+        let step =
+            super::fuel::enter_loop(core, &found_loop, sk, sx, sy).map_err(|e| format!("{e:?}"))?;
+        for closed_step in [zero, closed_lam] {
+            assert_closed_bit_step(core, switches, word, &found_loop, closed_step, [k, sx, sy]);
+        }
+        assert_real_bit_step(core, switches, word, &found_loop, step, [k, sx, sy]);
+    }
+    Ok(())
+}
+
+#[test]
+fn fuel_depends_and_bit_step_fail_closed_at_exhausted_step_ceilings() -> Made<()> {
+    let script = library(STYLES.first().copied().ok_or("missing style")?)?;
+    for switches in [Switches::ALL, Switches::NONE] {
+        let setup = Setup {
+            switches,
+            ..Setup::PLAIN
+        };
+        let mut session = Session::open(&script, setup).map_err(|err| format!("{err:?}"))?;
+        session.run(&script).map_err(|err| format!("{err:?}"))?;
+        let own = &mut session.own.store;
+        let mut outcome: Made<()> = Ok(());
+        session
+            .checker
+            .inside(own, |core| {
+                outcome = assert_depends_ceilings(core, switches)
+                    .and_then(|()| assert_bit_step_ceilings(core, switches));
+            })
+            .map_err(|err| format!("{err:?}"))?;
+        outcome?;
+    }
+    Ok(())
+}
+
+fn single_binder_quote(core: &mut Core, at: Val) -> super::fail::Res<super::term::TermId> {
+    match core.heap.cell(at) {
+        cell @ (Cell::Lam { .. } | Cell::Pi { .. } | Cell::PiOf(_)) => {
+            let domain = core.domain(at)?;
+            let local = core.open_with(&[at], domain)?;
+            let body = core.codomain(at, local)?;
+            let body = single_binder_quote(core, body)?;
+            let body = core.abstracted(body, &[local.0])?;
+            let ty = single_binder_quote(core, domain)?;
+            if matches!(cell, Cell::Lam { .. }) {
+                core.make(Node::Lam(ty, body))
+            } else {
+                core.make(Node::Pi(ty, body))
+            }
+        }
+        _ => core.quote(at),
+    }
+}
+
+fn assert_random_telescope_equivalence(
+    core: &mut Core,
+    vec_name: NameId,
+    switches: Switches,
+) -> Made<()> {
+    let mut random = Random::new(0x282b_2000_u64.wrapping_add(u64::from(switches.0)));
+    for len in [1_usize, 2, 15, 16, 17, 18, 32, 48] {
+        core.reset();
+        let nat = core
+            .word_app(Word::Nat, &[])
+            .map_err(|e| format!("{e:?}"))?;
+        let vec_const = core.con(vec_name, &[]).map_err(|e| format!("{e:?}"))?;
+        let outer_n = core.var(nat).map_err(|e| format!("{e:?}"))?;
+        let outer_vec = core.app(vec_const, outer_n).map_err(|e| format!("{e:?}"))?;
+        let mut kinds = Vec::with_capacity(len);
+        let mut nat_positions = Vec::new();
+        let mut domains = Vec::with_capacity(len);
+        for idx in 0..len {
+            let is_lam = random.below(2) == 0;
+            kinds.push(is_lam);
+            let choice = random.below(3);
+            let domain = if choice == 0 || nat_positions.is_empty() {
+                if random.below(2) == 0 {
+                    nat_positions.push(idx);
+                    nat
+                } else {
+                    outer_vec
+                }
+            } else if choice == 1 {
+                outer_vec
+            } else {
+                let target = nat_positions
+                    .get(random.below(nat_positions.len()))
+                    .copied()
+                    .unwrap_or(0);
+                let dist = u32::try_from(idx.saturating_sub(target).saturating_sub(1)).unwrap_or(0);
+                let bvar = core.make(Node::BVar(dist)).map_err(|e| format!("{e:?}"))?;
+                core.app(vec_const, bvar).map_err(|e| format!("{e:?}"))?
+            };
+            domains.push(domain);
+        }
+        let mut term = if let Some(&target) = nat_positions.first() {
+            let dist = u32::try_from(len.saturating_sub(target).saturating_sub(1)).unwrap_or(0);
+            let bvar = core.make(Node::BVar(dist)).map_err(|e| format!("{e:?}"))?;
+            core.app(vec_const, bvar).map_err(|e| format!("{e:?}"))?
+        } else {
+            outer_vec
+        };
+        for (&is_lam, &domain) in kinds.iter().zip(domains.iter()).rev() {
+            term = core
+                .make(if is_lam {
+                    Node::Lam(domain, term)
+                } else {
+                    Node::Pi(domain, term)
+                })
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        let val = core.open_term(term).map_err(|e| format!("{e:?}"))?;
+        let batched = core.quote(val);
+        let reference = single_binder_quote(core, val);
+        assert_eq!(batched, Ok(term), "len={len} {switches:?}");
+        assert_eq!(
+            batched, reference,
+            "single vs batched len={len} {switches:?}"
+        );
+    }
+    Ok(())
+}
+
+fn assert_deep_closed_and_outer_telescopes(
+    core: &mut Core,
+    vec_name: NameId,
+    switches: Switches,
+    depth: usize,
+) -> Made<()> {
+    core.reset();
+    let nat = core
+        .word_app(Word::Nat, &[])
+        .map_err(|e| format!("{e:?}"))?;
+    let mut closed_term = nat;
+    for _ in 0..depth {
+        closed_term = core
+            .make(Node::Pi(nat, closed_term))
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    let closed_val = core.open_term(closed_term).map_err(|e| format!("{e:?}"))?;
+    let start = core.steps;
+    let closed_quoted = core.quote(closed_val);
+    let closed_steps = core.steps.saturating_sub(start);
+    assert_eq!(closed_quoted, Ok(closed_term), "30k closed {switches:?}");
+    assert!(
+        closed_steps <= 600_000,
+        "30k closed steps={closed_steps} {switches:?}"
+    );
+
+    core.reset();
+    let nat = core
+        .word_app(Word::Nat, &[])
+        .map_err(|e| format!("{e:?}"))?;
+    let vec_const = core.con(vec_name, &[]).map_err(|e| format!("{e:?}"))?;
+    let outer_n = core.var(nat).map_err(|e| format!("{e:?}"))?;
+    let outer_vec = core.app(vec_const, outer_n).map_err(|e| format!("{e:?}"))?;
+    let mut open_outer_term = outer_vec;
+    for _ in 0..depth {
+        open_outer_term = core
+            .make(Node::Pi(outer_vec, open_outer_term))
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    let open_outer_val = core
+        .open_term(open_outer_term)
+        .map_err(|e| format!("{e:?}"))?;
+    let start = core.steps;
+    let open_outer_quoted = core.quote(open_outer_val);
+    let open_outer_steps = core.steps.saturating_sub(start);
+    assert_eq!(
+        open_outer_quoted,
+        Ok(open_outer_term),
+        "30k open-outer {switches:?}"
+    );
+    assert!(
+        open_outer_steps <= 600_000,
+        "30k open-outer steps={open_outer_steps} {switches:?}"
+    );
+    Ok(())
+}
+
+fn assert_deep_inner_telescope(
+    core: &mut Core,
+    vec_name: NameId,
+    switches: Switches,
+    depth: usize,
+) -> Made<()> {
+    core.reset();
+    let nat = core
+        .word_app(Word::Nat, &[])
+        .map_err(|e| format!("{e:?}"))?;
+    let vec_const = core.con(vec_name, &[]).map_err(|e| format!("{e:?}"))?;
+    let last_dist = u32::try_from(depth.saturating_sub(1)).unwrap_or(0);
+    let body_bvar = core
+        .make(Node::BVar(last_dist))
+        .map_err(|e| format!("{e:?}"))?;
+    let mut open_inner_term = core
+        .app(vec_const, body_bvar)
+        .map_err(|e| format!("{e:?}"))?;
+    for idx in (1..depth).rev() {
+        let dist = u32::try_from(idx.saturating_sub(1)).unwrap_or(0);
+        let bvar = core.make(Node::BVar(dist)).map_err(|e| format!("{e:?}"))?;
+        let domain = core.app(vec_const, bvar).map_err(|e| format!("{e:?}"))?;
+        open_inner_term = core
+            .make(Node::Pi(domain, open_inner_term))
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    open_inner_term = core
+        .make(Node::Pi(nat, open_inner_term))
+        .map_err(|e| format!("{e:?}"))?;
+    let open_inner_val = core
+        .open_term(open_inner_term)
+        .map_err(|e| format!("{e:?}"))?;
+    let start = core.steps;
+    let open_inner_quoted = core.quote(open_inner_val);
+    let open_inner_steps = core.steps.saturating_sub(start);
+    assert_eq!(
+        open_inner_quoted,
+        Ok(open_inner_term),
+        "30k open-inner {switches:?}"
+    );
+    assert!(
+        open_inner_steps <= 1_200_000,
+        "30k open-inner steps={open_inner_steps} {switches:?}"
+    );
+    Ok(())
+}
+
+fn assert_bound_matches_single(core: &mut Core, vec_name: NameId, switches: Switches) -> Made<()> {
+    core.reset();
+    let nat = core
+        .word_app(Word::Nat, &[])
+        .map_err(|e| format!("{e:?}"))?;
+    let vec_const = core.con(vec_name, &[]).map_err(|e| format!("{e:?}"))?;
+    let bound_depth = 512_usize;
+    let mut vars = Vec::with_capacity(bound_depth);
+    let first = core.var(nat).map_err(|e| format!("{e:?}"))?;
+    vars.push(first);
+    let dep_dom = core.app(vec_const, first).map_err(|e| format!("{e:?}"))?;
+    for idx in 1..bound_depth {
+        let ty = if idx & 1 == 0 { nat } else { dep_dom };
+        let next = core.var(ty).map_err(|e| format!("{e:?}"))?;
+        vars.push(next);
+    }
+    let bound_batched = core.bound(&vars, dep_dom, false);
+    let mut bound_single = dep_dom;
+    for &var in vars.iter().rev() {
+        let Node::FVar { id, .. } = core.node(var) else {
+            return Err(String::from("expected fvar"));
+        };
+        let abstracted_body = core
+            .abstracted(bound_single, &[id])
+            .map_err(|e| format!("{e:?}"))?;
+        let ty = core.var_type(var).map_err(|e| format!("{e:?}"))?;
+        bound_single = core
+            .make(Node::Pi(ty, abstracted_body))
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    assert_eq!(bound_batched, Ok(bound_single), "bound 512 {switches:?}");
+    Ok(())
+}
+
+#[test]
+fn deep_telescope_quoting_is_linear_and_matches_single_binder_abstraction() -> Made<()> {
+    let script = Script::parse(FAMILIES)?;
+    let limits = Limits {
+        max_steps: 20_000_000,
+        max_depth: 40_000,
+        max_nodes: 1 << 22,
+    };
+
+    for switches in [Switches::ALL, without(8)] {
+        let setup = Setup {
+            switches,
+            limits,
+            ..Setup::PLAIN
+        };
+        let mut session = Session::open(&script, setup).map_err(|err| format!("{err:?}"))?;
+        session.run(&script).map_err(|err| format!("{err:?}"))?;
+        let vec_name = session.own.store.intern_name("Vec").ok_or("missing Vec")?;
+        let own = &mut session.own.store;
+        let mut outcome: Made<()> = Ok(());
+        session
+            .checker
+            .inside(own, |core| {
+                outcome = assert_random_telescope_equivalence(core, vec_name, switches)
+                    .and_then(|()| {
+                        assert_deep_closed_and_outer_telescopes(core, vec_name, switches, 30_000)
+                    })
+                    .and_then(|()| assert_deep_inner_telescope(core, vec_name, switches, 30_000))
+                    .and_then(|()| assert_bound_matches_single(core, vec_name, switches));
+            })
+            .map_err(|err| format!("{err:?}"))?;
+        outcome?;
     }
     Ok(())
 }
