@@ -1574,6 +1574,26 @@
           "file": ".github/scripts/select-shards.ts",
           "find": "  if (/[?#%\\\\]/u.test(specifier))",
           "replace": "  if (false)"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "    PACKAGE_IMPORT.test(specifier) &&",
+          "replace": "    !specifier.startsWith(\"./\") &&\n    !specifier.startsWith(\"../\") &&"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "  for (const candidate of candidates) refuseSymlink(candidate, symlinks);\n",
+          "replace": ""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "    for (const input of suite.inputs) refuseSymlink(input, tree.symlinks);\n",
+          "replace": ""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "    if (link !== undefined) symlinks.add(link);\n",
+          "replace": ""
         }
       ]
     },

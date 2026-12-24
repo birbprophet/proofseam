@@ -389,6 +389,8 @@ const SOURCE_ENDINGS: ReadonlyArray<string> = [
   ".cjs",
   ".json",
 ];
+const PACKAGE_IMPORT =
+  /^(?:(?:node|bun):)?(?:@[\w.~-]+\/)?[\w~-][\w.~-]*(?:\/[^\\?#%]*)?$/u;
 const PRODUCTION_SOURCE = /^packages\/[^/]+\/src\//u;
 const PARSE_MODULES = "--parse-modules";
 const GAPS: ReadonlyArray<RegExp> = [
@@ -559,8 +561,17 @@ export const readModules = (
 
 export interface SourceTree {
   readonly files: ReadonlySet<string>;
+  readonly symlinks: ReadonlySet<string>;
   readonly read: (path: string) => string;
 }
+
+const refuseSymlink = (path: string, symlinks: ReadonlySet<string>): void => {
+  const segments = path.split("/");
+  const linked = segments.some((_, index) =>
+    symlinks.has(segments.slice(0, index + 1).join("/"))
+  );
+  if (linked) throw new Error(`unsupported symbolic link: ${path}`);
+};
 
 export const helperFiles = (
   tree: SourceTree
@@ -621,13 +632,15 @@ const candidateTargets = (input: {
   readonly importer: string;
   readonly specifier: string;
   readonly aliases: ReadonlyArray<readonly [string, string]>;
-  readonly files: ReadonlySet<string>;
+  readonly tree: SourceTree;
 }): ReadonlyArray<string> => {
-  const { importer, specifier, aliases, files } = input;
+  const { importer, specifier, aliases, tree } = input;
+  const { files, symlinks } = tree;
   const aliased = resolveAlias(specifier, aliases);
   if (
     aliased === undefined &&
-    !/^(?:\.{1,2}(?:\/|$)|[/#]|file:|@proofseam(?:\/|$))/u.test(specifier)
+    PACKAGE_IMPORT.test(specifier) &&
+    !/(?:^@proofseam|\/\.\.?)(?:\/|$)/u.test(specifier)
   )
     return [];
   if (/[?#%\\]/u.test(specifier))
@@ -655,6 +668,7 @@ const candidateTargets = (input: {
       `${base}/index${ending}`,
     ]),
   ];
+  for (const candidate of candidates) refuseSymlink(candidate, symlinks);
   if (!candidates.some((candidate) => files.has(candidate)))
     throw new Error(`unresolved local import ${specifier} in ${importer}`);
   const opaque = candidates.find(
@@ -684,12 +698,13 @@ export const closeFormalSuites = ({
       throw new Error(`missing source file: ${importer}`);
     if (parsed.error !== "") throw new Error(`${importer}: ${parsed.error}`);
     const targets = parsed.specifiers.flatMap((specifier) =>
-      candidateTargets({ importer, specifier, aliases, files: tree.files })
+      candidateTargets({ importer, specifier, aliases, tree })
     );
     edges.set(importer, targets);
     return targets;
   };
   return suites.map((suite) => {
+    for (const input of suite.inputs) refuseSymlink(input, tree.symlinks);
     const closure = new Set(suite.inputs);
     const readable = (file: string): boolean =>
       CODE_FILE.test(file) &&
@@ -978,11 +993,14 @@ const loadHeadTree = (): SourceTree => {
       stdio: ["pipe", "pipe", "pipe"],
     });
   const blobs = new Map<string, string>();
+  const symlinks = new Set<string>();
   for (const entry of git(["ls-tree", "-r", "-z", "HEAD"])
     .toString("utf8")
     .split("\0")) {
     const match = /^100\d{3} blob ([0-9a-f]+)\t([\s\S]+)$/u.exec(entry);
     if (match !== null) blobs.set(match[2] ?? "", match[1] ?? "");
+    const link = /^120000 blob [0-9a-f]+\t([\s\S]+)$/u.exec(entry)?.[1];
+    if (link !== undefined) symlinks.add(link);
   }
   const paths = [...blobs.keys()].filter(
     (path) => path === "tsconfig.json" || CODE_FILE.test(path)
@@ -1019,6 +1037,7 @@ const loadHeadTree = (): SourceTree => {
   }
   return {
     files: new Set(blobs.keys()),
+    symlinks,
     read: (path) => {
       const source = sources.get(path);
       if (source === undefined) throw new Error(`unreadable source: ${path}`);

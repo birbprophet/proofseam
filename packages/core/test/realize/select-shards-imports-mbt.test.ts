@@ -164,6 +164,14 @@ const BAD_SOURCES = [
   'import { createRequire as make } from "node:module"; make(import.meta.url)("./leaf.ts");',
   'const later = require("./opaque");',
   'import "./le%61f.ts";',
+  'import "./linked.js";',
+  'import "./linked";',
+  'require(".\\\\leaf.js");',
+  'require("..\\\\witness\\\\leaf.js");',
+  'import type { T } from ".\\\\leaf.js";',
+  'import "FILE:///leaf.js";',
+  'import " ./leaf.js";',
+  'require("effect/../../leaf.js");',
   'requ\\u0069re("./leaf.ts");',
   'const load = requ\\u0069re; load("./leaf.ts");',
   'const load = \\u{72}equire; load("./leaf.ts");',
@@ -295,13 +303,17 @@ const presentIn = (
 ): ReadonlyArray<string> =>
   Arr.filter([...(suites?.[0]?.closure ?? [])], (file) => tree.files.has(file));
 
-const treeOf = (sources: Readonly<Record<string, string>>): SourceTree => {
+const treeOf = (
+  sources: Readonly<Record<string, string>>,
+  symlinks: ReadonlyArray<string> = []
+): SourceTree => {
   const all = new Map([
     ["tsconfig.json", FIXTURE_TSCONFIG],
     ...R.toEntries(sources),
   ]);
   return {
     files: new Set(all.keys()),
+    symlinks: new Set(symlinks),
     read: (file) => {
       const source = all.get(file);
       assert.isDefined(source, file);
@@ -330,6 +342,7 @@ const repoTree = (): SourceTree => {
   for (const dir of [".github", "apps", "packages"]) visit(dir);
   return {
     files,
+    symlinks: new Set(),
     read: (file) => fs.readFileSync(path.join(REPO_ROOT, file), "utf8"),
   };
 };
@@ -557,23 +570,27 @@ it.effect(
         suites: parseFormalSuites({
           mbt: { [suitePath]: { covers: [suitePath] } },
         }),
-        tree: treeOf({
-          [suitePath]: hops === 0 ? source : 'import "./hop1.ts";',
-          [`${WITNESS}/hop1.ts`]:
-            hops === 1 ? source : 'export * from "./hop2.ts";',
-          [`${WITNESS}/hop2.ts`]: source,
-          [`${WITNESS}/leaf.ts`]: "export {};",
-          [`${PRODUCTION}/leaf.ts`]: 'export * from "./missing.ts";',
-          [`${WITNESS}/data.json`]: "{ not code",
-          [`${WITNESS}/le%61f.ts`]: "export {};",
-          ...R.fromEntries(
-            Arr.map(["", ".txt", ".css"], (ending) => [
-              `${WITNESS}/opaque${ending}`,
-              'module.exports = require("./leaf.js");',
-            ])
-          ),
-          [`${WITNESS}/nested/index.ts`]: "export {};",
-        }),
+        tree: treeOf(
+          {
+            [suitePath]: hops === 0 ? source : 'import "./hop1.ts";',
+            [`${WITNESS}/hop1.ts`]:
+              hops === 1 ? source : 'export * from "./hop2.ts";',
+            [`${WITNESS}/hop2.ts`]: source,
+            [`${WITNESS}/leaf.ts`]: "export {};",
+            [`${PRODUCTION}/leaf.ts`]: 'export * from "./missing.ts";',
+            [`${WITNESS}/data.json`]: "{ not code",
+            [`${WITNESS}/le%61f.ts`]: "export {};",
+            [`${WITNESS}/linked.ts`]: "export {};",
+            ...R.fromEntries(
+              Arr.map(["", ".txt", ".css"], (ending) => [
+                `${WITNESS}/opaque${ending}`,
+                'module.exports = require("./leaf.js");',
+              ])
+            ),
+            [`${WITNESS}/nested/index.ts`]: "export {};",
+          },
+          [`${WITNESS}/linked.js`, "docs"]
+        ),
       });
       const badCases = Arr.flatMap(BAD_SOURCES, (source) =>
         Arr.map([0, 1, 2], (hops) => ({ source, hops }))
@@ -702,6 +719,17 @@ it.effect(
           }),
         /missing source file/u
       );
+      for (const covered of ["docs/a.md", `${WITNESS}/linked.js`])
+        assert.throws(
+          () =>
+            closeFormalSuites({
+              ...caseOf("export {};"),
+              suites: parseFormalSuites({
+                mbt: { [suitePath]: { covers: [covered] } },
+              }),
+            }),
+          /unsupported symbolic link/u
+        );
     }),
   TEST_TIMEOUT_MS
 );
@@ -841,6 +869,9 @@ it.effect(
         [`${WITNESS}/plain.ts`]: "export {};",
         [`${WITNESS}/plain.js?raw`]: 'module.exports = require("./far.js");',
         [`${WITNESS}/far.js`]: "export {};",
+        [`${WITNESS}/deep.js`]: "export {};",
+        [`${WITNESS}/actual.js`]: 'require("./deep.js");',
+        [`${WITNESS}/linked.ts`]: "export {};",
         [`${WITNESS}/opaque`]: 'module.exports = require("./hidden.js");',
         [`${WITNESS}/aliased.ts`]: "export {};",
         "specs.json": JSON.stringify({
@@ -886,6 +917,12 @@ it.effect(
           " ",
           unscoped("1 2 3"),
           'require("./plain.js?raw");',
+        ],
+        [
+          `${WITNESS}/deep.js`,
+          " ",
+          unscoped("1 2 3"),
+          'require("./linked.js");',
         ],
         [`${WITNESS}/hidden.js`, undefined, unscoped("1 2 3")],
         [
@@ -933,6 +970,10 @@ it.effect(
                 });
                 fs.writeFileSync(path.join(origin, file), source);
               }
+              fs.symlinkSync(
+                "actual.js",
+                path.join(origin, `${WITNESS}/linked.js`)
+              );
               git(origin, "add", "-A");
               git(origin, "commit", "-q", "-m", "base");
               const base = git(origin, "rev-parse", "HEAD");
