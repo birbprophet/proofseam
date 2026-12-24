@@ -19,6 +19,9 @@ const encStatements = S.encodeSync(S.fromJsonString(V.StatementInspectReport));
 const encImmutability = S.encodeEffect(
   S.fromJsonString(V.StatementImmutabilityVerdict)
 );
+const encImmutabilityRefusal = S.encodeEffect(
+  S.fromJsonString(Sh.VerifyImmutabilityRefusal)
+);
 
 const ObservedList = S.Array(C.ObservedInvariant);
 
@@ -516,8 +519,20 @@ export const verifyAgainstBaseReceipt = (input: {
         }
       }
     }
+    const summary = `immutability violation: ${Arr.join(
+      Arr.map(verdict.violations, (v) => `[${v.code}] ${v.message}`),
+      "; "
+    )}`;
     if (input.json) {
-      const output = yield* encImmutability(verdict).pipe(
+      const encoded = verdict.accepted
+        ? encImmutability(verdict)
+        : encImmutabilityRefusal({
+            ...verdict,
+            accepted: false,
+            ok: false,
+            error: { code: "refused", message: summary },
+          });
+      const output = yield* encoded.pipe(
         E.mapError((e) => Sh.fail({ code: "encode", message: String(e) }))
       );
       return { output, exitCode: verdict.accepted ? 0 : 2 };
@@ -528,12 +543,8 @@ export const verifyAgainstBaseReceipt = (input: {
         exitCode: 0,
       };
     }
-    const summary = Arr.join(
-      Arr.map(verdict.violations, (v) => `[${v.code}] ${v.message}`),
-      "; "
-    );
     return {
-      output: `verify: immutability violation: ${summary}`,
+      output: `verify: ${summary}`,
       exitCode: 2,
     };
   });

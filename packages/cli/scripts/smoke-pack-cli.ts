@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
+import { writeFileAtomic } from "@milkenjoyer/lint/fs-atomic";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FS from "effect/FileSystem";
@@ -102,7 +103,7 @@ const LOCKED_REPO = {
   [ACTION_FILE]:
     "name: setup\nruns:\n  using: composite\n  steps:\n    - run: npm ci\n      shell: bash\n",
 };
-const CONSUMER = `import { lockWorkflow, makeContractLockManifest } from "@proofseam/cli";
+const LOCK_CONSUMER = `import { lockWorkflow, makeContractLockManifest } from "@proofseam/cli";
 import * as Result from "effect/Result";
 const yaml = "on: push\\npermissions: {}\\njobs: { a: { runs-on: x, steps: [{ run: npm test }] } }\\n";
 const rule = lockWorkflow({ id: "ci", path: "ci.yml", yaml });
@@ -112,6 +113,83 @@ if (Result.isFailure(manifest)) throw manifest.failure;
 const ids: ReadonlyArray<string> = manifest.success.workflows.map((w) => w.id);
 console.log(ids.join());
 `;
+
+const CONSUMER_FILES = {
+  ".gitignore": "node_modules\nlean\n.lake\nxdg\n",
+  "proofseam.json": JSON.stringify({
+    version: 1,
+    mode: "gate",
+    verifier: { leanRoots: ["formal/lean"] },
+  }),
+  "formal/lean/lakefile.toml": 'name = "demo"\n\n[[lean_lib]]\nname = "Demo"\n',
+  "formal/lean/Demo.lean":
+    "def emit (x : Nat) : Nat := x + 3\n\ntheorem emit_spec (x : Nat) : emit x = x + 3 := rfl\n",
+  "src/double.ts":
+    'import * as S from "effect/Schema";\nexport const Small = S.Int.check(S.isBetween({ minimum: 0, maximum: 9 }));\nexport const double = (n: number) => n + n;\n',
+  "src/double.proof.ts":
+    'import { every } from "@milkenjoyer/formal/arithmetic";\nimport { double, Small } from "./double.ts";\nexport default every({ inputs: { n: Small }, holds: ({ n }) => double(n) === 2 * n });\n',
+  "specs.json": JSON.stringify({
+    proofs: {
+      "src/double.proof.ts": {
+        kind: "every",
+        covers: ["src/double.ts"],
+        timeoutSeconds: 20,
+        breaks: [{ file: "src/double.ts", find: "n + n", replace: "n + 1" }],
+      },
+    },
+  }),
+  "lean/.lake/packages/assay/.lake/build/lib/lean/Assay.olean": "forged",
+  "lean/.lake/packages/plausible/.lake/build/lib/lean/Plausible.olean":
+    "forged",
+};
+
+const smokeConsumer = (consumerDir: string, cliBin: string) =>
+  Effect.gen(function* () {
+    for (const [file, text] of Record.toEntries(CONSUMER_FILES)) {
+      mkdirSync(dirname(join(consumerDir, file)), { recursive: true });
+      yield* writeFileAtomic(join(consumerDir, file), text);
+    }
+    for (const args of [
+      ["init", "-q"],
+      ["add", "-A"],
+    ])
+      yield* ensure(
+        spawnSync("git", args, { cwd: consumerDir }).status === 0,
+        `git ${Arr.join(args, " ")} failed`
+      );
+    const verify = ["verify", "--project", "formal/lean", "--json"];
+    const cases = [
+      { args: ["formal"], exit: 0, says: "break 1 Counterexample" },
+      {
+        args: ["check", "--json"],
+        exit: 0,
+        says: '"ran":["formal","verifier"]',
+      },
+      { args: [...verify, "Nope"], exit: 2, says: '"code":"refused"' },
+      {
+        args: [...verify, "Demo", "--check-emitters", "--assay-samples", "40"],
+        exit: 0,
+        says: '"verdict":"sound"',
+      },
+    ];
+    yield* Effect.forEach(
+      cases,
+      ({ args, exit, says }) =>
+        Effect.gen(function* () {
+          const ran = spawnSync("node", [cliBin, ...args], {
+            cwd: consumerDir,
+            encoding: "utf8",
+            timeout: 600_000,
+            env: { ...process.env, XDG_CACHE_HOME: join(consumerDir, "xdg") },
+          });
+          yield* ensure(
+            ran.status === exit && Str.includes(says)(ran.stdout),
+            `${Arr.join(args, " ")}: exit ${String(ran.status)}: ${ran.stdout}${ran.stderr}`
+          );
+        }),
+      { concurrency: 1, discard: true }
+    );
+  });
 
 const program = Effect.gen(function* () {
   const fs = yield* FS.FileSystem;
@@ -167,6 +245,12 @@ const program = Effect.gen(function* () {
     existsSync(join(unpacked, "dist/driver.lean")),
     "Missing dist/driver.lean"
   );
+  for (const file of ["lakefile.toml", "lake-manifest.json", "lean-toolchain"])
+    yield* ensure(
+      readFileSync(join(unpacked, "dist/assay", file), "utf8") ===
+        readFileSync(join(ROOT, "lean", file), "utf8"),
+      `Packed Assay project differs from lean/${file}`
+    );
   const leakedCore = findCoreImports(join(unpacked, "dist"));
   yield* ensure(
     leakedCore.length === 0,
@@ -236,7 +320,7 @@ const program = Effect.gen(function* () {
   for (const [args, status] of lockRuns) yield* expectExit(args, status);
   yield* fs.writeFileString(join(repo, ACTION_FILE), "name: setup\nruns: {}\n");
   for (const [args] of Arr.drop(lockRuns, 1)) yield* expectExit(args, 2);
-  yield* fs.writeFileString(join(consumerDir, "consumer.mts"), CONSUMER);
+  yield* fs.writeFileString(join(consumerDir, "consumer.mts"), LOCK_CONSUMER);
   const typed = spawnSync(
     join(ROOT, "node_modules/.bin/tsc"),
     [
@@ -263,8 +347,9 @@ const program = Effect.gen(function* () {
     imported.status === 0 && Str.trim(imported.stdout) === "ci",
     `Consumer import failed: ${imported.stdout}${imported.stderr}`
   );
+  yield* smokeConsumer(consumerDir, cliBin);
   process.stdout.write(
-    "smoke-pack-cli: ok (packed bin fails closed, writes and checks a lock, and exports its helpers)\n"
+    "smoke-pack-cli: ok (fail-closed exit 2, Node formal, Lean roots, JSON refusal, Assay, contract lock)\n"
   );
 }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 

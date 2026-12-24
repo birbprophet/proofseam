@@ -5,6 +5,7 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import { conditionNeverHolds } from "./condition-expression.ts";
 import { canonicalJson } from "./receipt.ts";
 import { commandEnforced } from "./shell-scan.ts";
 import {
@@ -207,15 +208,6 @@ const allowanceOf = (
   };
 };
 
-const NEVER = new Set(["", "null", "false", "0", "''", "!true", "!always()"]);
-const neverRuns = (condition: string): boolean =>
-  NEVER.has(
-    Str.replaceAll(
-      /\s+/gu,
-      ""
-    )(Str.replace(/^\$\{\{([\s\S]*)\}\}$/u, "$1")(condition))
-  );
-
 const AUTOMATIC = [
   "pull_request",
   "pull_request_target",
@@ -411,12 +403,13 @@ const checkAllowance = (input: {
   const findings: Array<PinFinding> = [];
   if (
     actual.if !== undefined &&
-    (neverRuns(actual.if) || (actual.if !== pin?.if && !input.delegated))
+    (conditionNeverHolds(actual.if) ||
+      (actual.if !== pin?.if && !input.delegated))
   )
     findings.push({
       code: "unpinned-condition",
       detail: where,
-      message: neverRuns(actual.if)
+      message: conditionNeverHolds(actual.if)
         ? `${where} never runs: if '${actual.if}'`
         : `${where} has a condition that the lock does not pin: '${actual.if}'`,
     });

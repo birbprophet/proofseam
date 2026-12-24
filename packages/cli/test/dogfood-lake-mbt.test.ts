@@ -71,6 +71,21 @@ const verdictOf = (
   };
   return JSON.stringify(verdict);
 };
+const driftOf = (
+  violations: V.StatementImmutabilityVerdict["violations"],
+  added: ReadonlyArray<string>,
+  refusal: Readonly<Record<string, unknown>> = {
+    ok: false,
+    error: {
+      code: "refused",
+      message: Arr.join(
+        Arr.map(violations, (v) => `[${v.code}] ${v.message}`),
+        "; "
+      ),
+    },
+  }
+) =>
+  `${Str.slice(0, -1)(verdictOf(violations, added))},${Str.slice(1)(JSON.stringify(refusal))}`;
 const finding = (
   code: V.StatementImmutabilityViolationCode,
   theoremName: string
@@ -79,16 +94,24 @@ const ALTERED = finding("statement-altered", "Fixture.scale_exact");
 const DELETED = finding("theorem-deleted", "Fixture.scale_mono");
 const RENAMED = ["fixture.model::Fixture.scale_monotone"];
 const ZERO = ["fixture.model::Fixture.scale_zero"];
+const refusal = (message: string) =>
+  JSON.stringify({
+    tool: "proofseam",
+    command: "verify",
+    ok: false,
+    moduleName: "fixture",
+    error: { code: "refused", message },
+  });
 const unpinned = (digest: string) =>
-  `verify: Unpinned external root upstream: loaded ${digest}`;
+  refusal(`Unpinned external root upstream: loaded ${digest}`);
 const swapped = (actual: string, pin: string) =>
-  `verify: External root upstream digest ${actual} != pinned ${pin}`;
+  refusal(`External root upstream digest ${actual} != pinned ${pin}`);
 
 const GOOD: Readonly<Record<LakeCase, LakeOutcome>> = {
   pinned: { exitCode: 0, output: receipts(THEOREMS, "propext") },
   unpinned: { exitCode: 2, output: unpinned(UPSTREAM_PIN) },
   swapped: { exitCode: 2, output: swapped(DIGEST, UPSTREAM_PIN) },
-  drifted: { exitCode: 2, output: verdictOf([ALTERED, DELETED], RENAMED) },
+  drifted: { exitCode: 2, output: driftOf([ALTERED, DELETED], RENAMED) },
   extended: { exitCode: 0, output: verdictOf([], ZERO) },
 };
 const BAD: Readonly<Record<LakeCase, ReadonlyArray<string>>> = {
@@ -98,7 +121,11 @@ const BAD: Readonly<Record<LakeCase, ReadonlyArray<string>>> = {
     receipts(THEOREMS, "custom"),
     "[]",
   ],
-  unpinned: [unpinned(DIGEST), swapped(DIGEST, UPSTREAM_PIN)],
+  unpinned: [
+    unpinned(DIGEST),
+    swapped(DIGEST, UPSTREAM_PIN),
+    `verify: Unpinned external root upstream: loaded ${UPSTREAM_PIN}`,
+  ],
   swapped: [
     swapped(UPSTREAM_PIN, UPSTREAM_PIN),
     swapped(DIGEST, DIGEST),
@@ -106,11 +133,24 @@ const BAD: Readonly<Record<LakeCase, ReadonlyArray<string>>> = {
     unpinned(DIGEST),
   ],
   drifted: [
-    verdictOf([ALTERED], RENAMED),
-    verdictOf([DELETED], RENAMED),
-    verdictOf([ALTERED, DELETED], []),
-    verdictOf([ALTERED, finding("theorem-deleted", "Other.t")], RENAMED),
-    verdictOf([], RENAMED),
+    driftOf([ALTERED], RENAMED),
+    driftOf([DELETED], RENAMED),
+    driftOf([ALTERED, DELETED], []),
+    driftOf([ALTERED, finding("theorem-deleted", "Other.t")], RENAMED),
+    driftOf([], RENAMED),
+    verdictOf([ALTERED, DELETED], RENAMED),
+    driftOf([ALTERED, DELETED], RENAMED, {
+      ok: true,
+      error: {
+        code: "refused",
+        message: "[statement-altered] a; [theorem-deleted] b",
+      },
+    }),
+    driftOf([ALTERED, DELETED], RENAMED, { ok: false }),
+    driftOf([ALTERED, DELETED], RENAMED, {
+      ok: false,
+      error: { code: "refused", message: "[statement-altered] a" },
+    }),
   ],
   extended: [
     verdictOf([], []),
@@ -126,12 +166,12 @@ it.effect(
       const seen = new Set<string>();
       const verdict = yield* checkTape({
         seed: 0x232_0005,
-        runs: 400,
+        runs: 800,
         gen: (t) => ({
           name: t.pick(LAKE_CASES) ?? "pinned",
           fault: t.pick(["none", "exit", "reason", "text"] as const) ?? "none",
           exit: t.int(0, 3),
-          pick: t.int(0, 4),
+          pick: t.int(0, 8),
         }),
         prop: ({ name, fault, exit, pick }) =>
           Effect.sync(() => {

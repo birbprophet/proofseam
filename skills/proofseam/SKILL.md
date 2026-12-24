@@ -46,7 +46,7 @@ Run the CLI as `proofseam`, or `npx -y @proofseam/cli` when it is not installed.
 | `env` | Required tools found | Usage or IO error | Required tool missing |  |
 | `cache` | Hit or valid operation | Usage, IO, schema, or DAG error | Miss or tampered entry |  |
 
-`verify` exits `2` when it audits no authored theorem, unless `--allow-empty` is given. `check` exits `2` when no tier runs.
+`verify` exits `2` when it audits no authored theorem, unless `--allow-empty` is given. `check` exits `2` when no tier runs, or when `proofseam.json` declares a Lean project or crate list that is missing. `verify --json` prints a refusal with exit `2` as one JSON object on stdout: `ok: false` with `error.message`, alongside the full immutability verdict or Assay report when there is one.
 
 Exit `0` is not a pass for `analyze --preview`, `witness` without `--gate`, or `realize audit` and `realize verify` without `--gate` or gate configuration. These complete successfully even with findings, drift, or a failed verdict.
 
@@ -57,9 +57,36 @@ With `--known-violations`, `gate stateful-drift` exits `0` when every violation 
 A contract lock stops a pull request from disabling CI gates. `proofseam lock` writes `.github/contract-lock.json` for every workflow, or for the ones named; `--script NAME` also locks a `package.json` script.
 
 - `lock --check` verifies the lock and observes script entries itself. In CI, add `--base-manifest PATH` with the lock from the merge base; without it, a pull request can rewrite its own lock.
-- `lock --update` adds workflows, scripts, and missing pins. It changes an existing entry only with `--replace ID`, and needs `--observed` when the lock has invariants other than scripts. Treat a needed `--replace` as a boundary change: stop and ask.
+- `lock --update` adds workflows, scripts, and missing pins. It changes an existing workflow or script entry only with `--replace ID`, never another invariant with the same id, and needs `--observed` when the lock has invariants other than scripts. Treat a needed `--replace` as a boundary change: stop and ask.
 - Locks from `1.1.0` and earlier have no pins. The gate now refuses their `if:`, `continue-on-error`, local actions, manual-only triggers, and neutralized commands. Run `lock --update` to pin what is intended; `continue-on-error` also needs `--allow-continue-on-error`. If that workflow has conditions, the pull request that adds its first pins cannot pass `--base-manifest` with the old lock, so a repository owner has to admit it.
+- Without pins, the gate reads each locked `run:` command conservatively instead of running it. It can refuse a working script, and it misses a redefined command, a called function that exits, a changed `PATH`, and a runtime condition that never holds. Only a pin fixes the exact command.
 - `gate contract-lock` needs `--observed` for every invariant, including script entries, and requires each `sourcePath` to exist under `--cwd`.
+
+## `check` configuration
+
+`proofseam.json` selects what `check` runs. List Lake projects outside `lean/`, and ask for full crate realization, explicitly:
+
+```json
+{
+  "version": 1,
+  "mode": "gate",
+  "verifier": { "leanRoots": ["formal/lean"], "checkEmitters": true },
+  "realize": {
+    "check": "verify",
+    "crates": [
+      {
+        "path": "rust/seam",
+        "workspace": "rust",
+        "request": "formal/seam.request.json"
+      }
+    ]
+  }
+}
+```
+
+- `verifier.leanRoots` defaults to `["lean"]`. A listed project without `lakefile.toml` fails, and so does one with a library name or root that is not a plain dotted module name such as `My.Module`.
+- `realize.check` defaults to `audit`. `verify` runs the audit and then `realize verify` for each crate. `request` is required, and its `crateManifest.crateRoot`, taken relative to `workspace` (default `.`), must be `path`.
+- From an npm install, the first Assay run builds pinned libraries. It needs `git`, network access, and the pinned Lean toolchain.
 
 ## `verify` against a base
 

@@ -266,6 +266,23 @@ const conditionOutcome = (input: {
   return (only === "always") === negated ? "never" : "always";
 };
 
+const insideCompound = (command: string): string => {
+  let rest = command;
+  while (COMPOUND.test(rest)) {
+    const [word] = Str.split(/\s+/u)(rest);
+    if (HEADED.has(word)) return "";
+    rest = Str.trim(Str.slice(word.length)(rest));
+  }
+  return rest;
+};
+
+const loopLevels = (count: string | undefined): number => {
+  const digits = Str.replaceAll(/["'_]/gu, "")(count ?? "1");
+  return /^[1-9][0-9]*$/u.test(digits)
+    ? Number(digits)
+    : Number.POSITIVE_INFINITY;
+};
+
 const swallows = (input: {
   readonly texts: ReadonlyArray<string>;
   readonly operators: ReadonlyArray<string>;
@@ -308,14 +325,16 @@ const collect = (text: string, shell: string | undefined) => {
     if (outcome !== enters) frame.dead = true;
     if (outcome === enters || outcome === "fixed") frame.settled = true;
   };
-  const leave = (how: "succeed" | "fail" | "loop", outer = 0) => {
+  const leave = (how: "succeed" | "fail" | "loop", outer = 0, levels = 1) => {
+    let loops = 0;
     for (let at = frames.length - 1 - outer; at >= 0; at -= 1) {
       const frame = frames[at];
       if (frame === undefined) return;
       frame.dead = true;
       if (frame.kind === "(" || frame.defines) return;
       if (frame.lost && how === "fail") return;
-      if (how === "loop" && Arr.contains(LOOPS, frame.kind)) return;
+      if (Arr.contains(LOOPS, frame.kind)) loops += 1;
+      if (how === "loop" && loops === levels) return;
       if (!frame.condition && !frame.settled) return;
     }
     root.dead = true;
@@ -427,17 +446,19 @@ const collect = (text: string, shell: string | undefined) => {
         top().members.push(member);
       }
     }
-    const reachable =
+    const reachable = () =>
       !root.dead && !Arr.some(frames, (f) => f.lost || f.dead || f.condition);
+    let skipped = false;
     const lost = swallows(flow) || !(errexit || last);
     for (const [at, part] of statement.parts.entries()) {
       const command = live[at] ?? "";
-      const [name = "", ...args] = commandWords(command);
+      const inner = at > 0 ? insideCompound(command) : command;
+      const [name = "", ...args] = commandWords(inner);
       if (command === "" || (closed !== undefined && at === 0)) continue;
       const leaves =
-        name === "exit" || name === "return" || /^exec\s/u.test(command);
-      const succeeds = leaves && !FAILS.test(command);
-      const runs = reachable && !lost && !succeeds;
+        name === "exit" || name === "return" || /^exec\s/u.test(inner);
+      const succeeds = leaves && !FAILS.test(inner);
+      const runs = reachable() && !skipped && !lost && !succeeds;
       const element: Element = {
         start: part.start,
         end: part.end,
@@ -452,7 +473,7 @@ const collect = (text: string, shell: string | undefined) => {
           !INERT.has(nameOf(name)),
       };
       elements.push(element);
-      if (at > 0 && name === "function") {
+      if (at > 0 && Str.startsWith("function ")(command)) {
         element.enforced = false;
         if (Str.endsWith("{")(command)) open("{", true);
         else inFunction = true;
@@ -480,7 +501,16 @@ const collect = (text: string, shell: string | undefined) => {
         root.dead ||= /exit(?:_|$)/u.test(command);
       if (leaves && (operators.length === 0 || succeeds))
         leave(succeeds ? "succeed" : "fail");
-      if (name === "break" || name === "continue") leave("loop");
+      if (name === "break" || name === "continue")
+        leave("loop", 0, loopLevels(args[0]));
+      const outcome = conditionOutcome({
+        texts: [command],
+        operators: [],
+        negated: at === 0 && negated,
+      });
+      skipped ||=
+        operators[at] === "&&" &&
+        (leaves || outcome === "never" || outcome === "fixed");
     }
     if (statement.opens) open("(", negated || operators.length > 0);
     if (statement.caseEnd) nextBranch();

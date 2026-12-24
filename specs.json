@@ -2239,6 +2239,21 @@
         }
       ]
     },
+    "packages/core/test/verifier/vacuity-abort-mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if strict then m else try m",
+          "replace": "if false then m else try m"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "  if strict then check else",
+          "replace": "  if false then check else"
+        }
+      ]
+    },
     "packages/core/test/verifier/vacuity-premise-mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
@@ -2246,6 +2261,56 @@
         "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if needed.any (·.containsFVar x.fvarId!) then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "#[conclusion, fields]",
+          "replace": "#[fields]"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let scope := if strict then lctx else",
+          "replace": "let scope := if false then lctx else"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "  if isOpen then\n    if let",
+          "replace": "  if isClaim then\n    if let"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "isKnownInhabited env cSet q (strict := true)",
+          "replace": "isKnownInhabited env cSet q"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(← premiseSets all claims) ++ fieldSets do",
+          "replace": "(← premiseSets all claims) do"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "  if n == \\`Iff then return none\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if !(← Meta.isProp xt) || needed.any (·.containsFVar x.fvarId!) then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if isIdle then (! ·) <$> isKnownInhabited env cSet q (strict := true) else",
+          "replace": "if isIdle then pure false else"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(! ·) <$> isKnownInhabited env cSet q (strict := true) else",
+          "replace": "pure true else"
+        },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "return !(e.isAppOfArity \\`Not 1 || e.isAppOfArity \\`Ne 3)",
@@ -2270,6 +2335,31 @@
         "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if i ≥ ambientCount then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "ctor.numFields == 0 || args.size",
+          "replace": "args.size"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": " || args.size != ind.numParams then",
+          "replace": " then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(if absurd then mkConst \\`False else q)",
+          "replace": "q"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(← premiseSets all claims) ++ fieldSets do",
+          "replace": "(← premiseSets all claims).take (if fieldSets.isEmpty then all.size + 1 else 0) ++ fieldSets do"
+        },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "while let some next ← Meta.delta? cur do",
@@ -4728,6 +4818,16 @@
           "file": "packages/cli/scripts/dogfood-lake.ts",
           "find": "return exitCode === EXPECTED_EXIT[name]",
           "replace": "return true"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "if (Result.isFailure(drift)) return Result.fail(drift.failure.message);\n  const { message } = drift.success.error;",
+          "replace": "const message = Result.isFailure(drift) ? \"[statement-altered] [theorem-deleted]\" : drift.success.error.message;"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "Str.includes(code)(message)",
+          "replace": "message !== code"
         }
       ]
     },
@@ -6226,6 +6326,235 @@
       ],
       "timeoutSeconds": 120
     },
+    "packages/core/test/verifier/assay-provision-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-provision.ts",
+        "packages/core/src/verifier/assay-libs.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "if (Result.isSuccess(cached)) return cached.success;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "Effect.fromResult(read([project]))",
+          "replace": "Effect.fromResult(read([input.bundleDir]))"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "if (existsSync(entry)) renameSync(entry, join(work, \"stale\"));",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "isAbsolute(xdg) ? xdg : join(homedir(), \".cache\")",
+          "replace": "xdg"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "{ ...picked, HOME: homedir() }",
+          "replace": "{ ...picked, ...(source as EnvMap), HOME: homedir() }"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "copyFileSync(join(input.bundleDir, name), join(project, name));",
+          "replace": "copyFileSync(join(input.bundleDir, \"lean-toolchain\"), join(project, name));"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "if (linked !== undefined) return yield* toErr(\"\")(linkRefusal(linked));",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "join(input.cacheHome, CACHE_PARTS[0])",
+          "replace": "join(input.cacheHome, ...CACHE_PARTS)"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "if (linked !== undefined) fail({ msg: linkRefusal(linked) });",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "if (outer !== undefined) return outer;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "entry.isSymbolicLink() && !RUNTIME_FILE_RE.test(entry.name)",
+          "replace": "false"
+        }
+      ]
+    },
+    "packages/cli/test/formal-runner-mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/formal-runner.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/test/consumer-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "typeof arg === \"string\" ? resolveProverEntry(arg) : arg",
+          "replace": "arg"
+        },
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "return existsSync(source) ? source : entry;",
+          "replace": "return source;"
+        },
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": " || existsSync(entry))",
+          "replace": ")"
+        }
+      ]
+    },
+    "packages/cli/test/verify-refusal.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/test/consumer-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "  i.json\n    ? encRefusal(",
+          "replace": "  !i.json\n    ? encRefusal("
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": ": encImmutabilityRefusal({\n            ...verdict,",
+          "replace": ": encImmutability({\n            ...verdict,"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "...(ok\n          ? {}\n          : {",
+          "replace": "...(ok || assayTargets.length === 0\n          ? {}\n          : {"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "i.reports.length === 0\n    ? `${i.moduleName} has",
+          "replace": "i.reports.length < 0\n    ? `${i.moduleName} has"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "json: cfg.json,\n        moduleName: mod,",
+          "replace": "json: false,\n        moduleName: mod,"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "const projectDir = path.join(cwd, root);",
+          "replace": "const projectDir = path.join(cwd, \"lean\");"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "A.every(results, (r) => r.ok),\n        A.every(results, (r) => r.ok) ? 0 : 2,",
+          "replace": "true,\n        0,"
+        }
+      ]
+    },
+    "packages/cli/test/check-config-mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-check.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/cli/vite.config.ts",
+        "packages/core/src/verifier/types.ts",
+        "packages/cli/test/consumer-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "A.every(leanRoots, (r) => r.found) || cfg?.verifier !== undefined",
+          "replace": "A.every(leanRoots, (r) => r.found)"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "realize: cfg?.realize !== undefined,",
+          "replace": "realize: (cfg?.realize?.crates.length ?? 0) > 0,"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "(v.audit ?? v.verify)?.ok === true && v.exitCode === 0",
+          "replace": "v.exitCode === 0"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "repoDir(path.posix.join(workspace, root)) !== repoDir(crate.path)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "if (cfg.check !== \"verify\") return [audit];",
+          "replace": "if (cfg.check !== undefined) return [audit];"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "(request !== undefined) === (check === \"verify\") &&",
+          "replace": "(request === undefined || check === \"verify\") &&"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "(workspace === undefined || check === \"verify\")",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "leanRoots: Opt(S.NonEmptyArray(RepoPath)),",
+          "replace": "leanRoots: Opt(A(RepoPath)),"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "leanRoots: Opt(S.NonEmptyArray(RepoPath)),",
+          "replace": "leanRoots: Opt(S.NonEmptyArray(NE)),"
+        },
+        {
+          "file": "packages/cli/vite.config.ts",
+          "find": "{ from: \"../../lean/lean-toolchain\", to: \"dist/assay\" },",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "!Sh.isRec(lib) || !isLibName(lib[\"name\"])",
+          "replace": "!Sh.isRec(lib)"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "A.every(roots, isLibName)",
+          "replace": "A.some(roots, isLibName)"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "const roots = lib[\"roots\"] ?? [lib[\"name\"]];",
+          "replace": "const roots = A.isArray(lib[\"roots\"]) ? lib[\"roots\"] : [lib[\"name\"]];"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "if (malformed.length > 0)",
+          "replace": "if (malformed.length === parsed.length)"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "typeof v === \"string\" && V.isAuditableModuleName(v)",
+          "replace": "typeof v === \"string\" && v !== \"\" && T.trim(v) === v"
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "MOD_RE.test(name) && !RES_ROOTS.has(",
+          "replace": "!RES_ROOTS.has("
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "MOD_RE.test(name) && !RES_ROOTS.has(Str.split(\".\")(name)[0])",
+          "replace": "MOD_RE.test(name)"
+        }
+      ]
+    },
     "packages/core/test/contract/shell-scan.mbt.test.ts": {
       "covers": ["packages/core/src/contract/shell-scan.ts"],
       "breaks": [
@@ -6351,8 +6680,58 @@
         },
         {
           "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "if (name === \"break\" || name === \"continue\") leave(\"loop\");",
+          "find": "if (name === \"break\" || name === \"continue\")",
+          "replace": "if (name === \"break\")"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (name === \"break\" || name === \"continue\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "leave(\"loop\", 0, loopLevels(args[0]));",
+          "replace": "leave(\"loop\");"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "Number.POSITIVE_INFINITY;",
+          "replace": "1;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (how === \"loop\" && loops === levels) return;",
+          "replace": "if (how === \"loop\") return;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (how === \"loop\" && loops === levels) return;",
           "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "reachable() && !skipped && !lost && !succeeds",
+          "replace": "reachable() && !lost && !succeeds"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "(leaves || outcome === \"never\" || outcome === \"fixed\")",
+          "replace": "leaves"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "(leaves || outcome === \"never\" || outcome === \"fixed\")",
+          "replace": "(outcome === \"never\" || outcome === \"fixed\")"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "negated: at === 0 && negated,",
+          "replace": "negated: false,"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "at > 0 ? insideCompound(command) : command",
+          "replace": "command"
         },
         {
           "file": "packages/core/src/contract/shell-scan.ts",
@@ -6436,11 +6815,110 @@
         }
       ]
     },
+    "packages/core/test/contract/condition-expression.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/condition-expression.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (value === \"too-deep\") return true;",
+          "replace": "if (value === \"too-deep\") return false;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (Str.trim(inner) === \"\") return true;",
+          "replace": "if (Str.trim(inner) === \"\") return false;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (at < tokens.length) fail(\"invalid\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "return fault ?? value;",
+          "replace": "return value;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "return truth === undefined ? UNKNOWN : literal(!truth);",
+          "replace": "return literal(truth === false);"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (left.kind !== \"literal\" || right.kind !== \"literal\") return UNKNOWN;",
+          "replace": "if (left.kind !== \"literal\" || right.kind !== \"literal\") return literal(false);"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "Str.toUpperCase(String(value))",
+          "replace": "String(value)"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (operator === \"!=\") return literal(a !== b);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (operator === \"<\") return literal(a < b);",
+          "replace": "if (operator === \"<\") return literal(a <= b);"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "operator === \">\" ? a > b : a >= b",
+          "replace": "a > b"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (first !== undefined) return first === stops ? left : right;",
+          "replace": "if (first !== undefined) return left;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "return truthOf(right) === stops",
+          "replace": "return false"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "kind: stops ? \"truthy\" : \"falsy\"",
+          "replace": "kind: \"falsy\""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (empty && called === \"always\") value = literal(true);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (empty && called === \"always\") value = literal(true);",
+          "replace": "if (called === \"always\") value = literal(true);"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (empty && called === \"never\") value = literal(false);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "  [\"==\", \"!=\"],\n  [\"<\", \"<=\", \">\", \">=\"],\n",
+          "replace": "  [\"==\", \"!=\", \"<\", \"<=\", \">\", \">=\"],\n"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "Number.isNaN(value.value) ||",
+          "replace": ""
+        }
+      ]
+    },
     "packages/core/test/contract/workflow-pins.mbt.test.ts": {
       "covers": [
         "packages/core/src/contract/workflow-pins.ts",
         "packages/core/src/contract/lock-author.ts",
-        "packages/core/src/contract/contract-lock.ts"
+        "packages/core/src/contract/contract-lock.ts",
+        "packages/core/src/contract/condition-expression.ts"
       ],
       "breaks": [
         {
@@ -6455,8 +6933,8 @@
         },
         {
           "file": "packages/core/src/contract/workflow-pins.ts",
-          "find": "(neverRuns(actual.if) || (",
-          "replace": "(false || ("
+          "find": "(conditionNeverHolds(actual.if) ||",
+          "replace": "(false ||"
         },
         {
           "file": "packages/core/src/contract/workflow-pins.ts",
@@ -6726,8 +7204,18 @@
         },
         {
           "file": "packages/cli/src/lock-command.ts",
-          "find": "(i) => !Arr.contains(cfg.replace, i.id)\n",
-          "replace": "() => true\n"
+          "find": "scriptName(i) === undefined || !Arr.contains(cfg.replace, i.id)",
+          "replace": "!Arr.contains(cfg.replace, i.id)"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "scriptName(i) === undefined || !Arr.contains(cfg.replace, i.id)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (ambiguous.length > 0)",
+          "replace": "if (false)"
         },
         {
           "file": "packages/cli/src/contract-gates.ts",

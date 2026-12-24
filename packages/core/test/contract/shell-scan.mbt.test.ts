@@ -43,6 +43,11 @@ const WRAPPERS = {
   leftSubshell: (s: string) => `(exit 0)\n${s}`,
   failingBlock: (s: string) => `test -n "$ON" || { echo no; exit 1; }\n${s}`,
   leftLoop: (s: string) => `for i in 1; do\nbreak\ndone\n${s}`,
+  chained: (s: string) => `cd . && ${s}`,
+  innerBreak: (s: string) =>
+    `for i in 1; do\nfor j in 1; do\nbreak\ndone\n${s}\ndone`,
+  countedBreak: (s: string) =>
+    `for h in 1; do\nfor i in 1; do\nfor j in 1; do\nbreak 2\ndone\ndone\n${s}\ndone`,
   orTrue: (s: string) => `${s} || true`,
   orColon: (s: string) => `${s} || :`,
   orStatus: (s: string) => `${s} || status=$?`,
@@ -112,9 +117,27 @@ const WRAPPERS = {
   shadowedInline: (s: string) => `case "$ON" in *) : ;; 1) ${s}\n;;\nesac`,
   shadowedParen: (s: string) => `case "$ON" in\n(*) :\n;;\n1) ${s}\n;;\nesac`,
   exitNegated: (s: string) => `! {\nexit 0\n}\n${s}`,
+  exitInlineGroup: (s: string) => `cd . && { exit 0; }\n${s}`,
+  exitInlineCondition: (s: string) => `cd . && if exit 0; then\n:\nfi\n${s}`,
+  breakInlineGroup: (s: string) =>
+    `for i in 1; do\ncd . && { break; }\n${s}\ndone`,
+  ignoredInlineGroup: (s: string) => `cd . && { set +e; }\n${s}\n:`,
   exitAfterAnd: (s: string) => `true && {\nexit 0\n}\n${s}`,
   exitIfAfterAnd: (s: string) => `true && if true; then\nexit 0\nfi\n${s}`,
   exitCase: (s: string) => `case "$ON" in\n*) exit 0 ;;\nesac\n${s}`,
+  exitThen: (s: string) => `exit 0 && ${s}`,
+  exitSame: (s: string) => `exit 0; ${s}`,
+  exitLater: (s: string) => `cd . && exit 0 && ${s}`,
+  unequalThen: (s: string) => `[ 1 = 2 ] && ${s}\n:`,
+  exitEqual: (s: string) => `if [ 1 = 1 ]; then exit 0; fi\n${s}`,
+  breakTwo: (s: string) =>
+    `for i in 1; do\nfor j in 1; do\nbreak 2\ndone\n${s}\ndone`,
+  continueTwo: (s: string) =>
+    `for i in 1; do\nfor j in 1; do\ncontinue 2\ndone\n${s}\ndone`,
+  breakVariable: (s: string) =>
+    `N=2\nfor i in 1; do\nfor j in 1; do\nbreak "$N"\ndone\n${s}\ndone`,
+  breakThree: (s: string) =>
+    `for h in 1; do\nfor i in 1; do\nfor j in 1; do\nbreak 3\ndone\ndone\n${s}\ndone`,
   shortCircuit: (s: string) => `true || ${s}`,
   skippedAnd: (s: string) => `false && ${s}\n:`,
   exited: (s: string) => `exit 0\n${s}`,
@@ -216,6 +239,9 @@ it.effect(
         `${GATE} "`,
         `${GATE})`,
         `(\n${GATE}\n) &`,
+        `false && ${GATE}`,
+        `! true && ${GATE}`,
+        `exit 1 && ${GATE}`,
         `set +e\n(\nset -e\n:\n)\n${GATE}\n:`,
       ])
         assert.isFalse(

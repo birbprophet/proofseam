@@ -279,7 +279,7 @@ const buildLock = (
     }
     const invariants = Arr.filter(
       before?.invariants ?? [],
-      (i) => !Arr.contains(cfg.replace, i.id)
+      (i) => scriptName(i) === undefined || !Arr.contains(cfg.replace, i.id)
     );
     const kept = new Set(Arr.map(invariants, (i) => i.id));
     const scripts = Arr.filter(
@@ -327,12 +327,19 @@ export const executeLock = (cfg: LockCliInput) =>
     const before = cfg.update
       ? yield* orFail("io")(readManifest(file))
       : undefined;
-    const ids = new Set([
-      ...Arr.map(before?.workflows ?? [], (w) => w.id),
-      ...Arr.flatMap(before?.invariants ?? [], (i) =>
-        scriptName(i) === undefined ? [] : [i.id]
-      ),
-    ]);
+    const workflowIds = Arr.map(before?.workflows ?? [], (w) => w.id);
+    const scriptIds = Arr.flatMap(before?.invariants ?? [], (i) =>
+      scriptName(i) === undefined ? [] : [i.id]
+    );
+    const ids = new Set([...workflowIds, ...scriptIds]);
+    const ambiguous = Arr.intersection(
+      cfg.replace,
+      Arr.intersection(workflowIds, scriptIds)
+    );
+    if (ambiguous.length > 0)
+      return yield* usage(
+        `--replace names both a workflow and a script: ${Arr.join(ambiguous, ", ")}`
+      );
     const unknown = Arr.filter(cfg.replace, (id) => !ids.has(id));
     if (unknown.length > 0)
       return yield* usage(

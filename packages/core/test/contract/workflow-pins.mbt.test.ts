@@ -128,6 +128,20 @@ const EDITS = {
     MISMATCH,
     ...CONDITION,
   ]),
+  stepNeverByExpression: edit(
+    "workflow",
+    TEST,
+    step("if: ${{ 1 == 2 }}"),
+    CONDITION,
+    [MISMATCH, ...CONDITION]
+  ),
+  jobNeverByExpression: edit(
+    "workflow",
+    GATE_JOB,
+    `${GATE_JOB}    if: github.ref == 'x' && 'a' == 'b'\n`,
+    CONDITION,
+    [MISMATCH, ...CONDITION]
+  ),
   stepConditional: edit(
     "workflow",
     TEST,
@@ -501,6 +515,8 @@ it.effect(
         "stepConditional",
         "jobConditional",
         "stepNever",
+        "stepNeverByExpression",
+        "jobNeverByExpression",
         "jobNever",
         "neededJobNever",
       ] as const;
@@ -511,7 +527,7 @@ it.effect(
             const files = applied(FILES, name);
             const locked = C.lockWorkflow(sourceOf(files, allow));
             const ignores = Str.includes("Ignored")(name);
-            const never = Str.endsWith("Never")(name);
+            const never = Str.includes("Never")(name);
             assert.strictEqual(
               Result.isSuccess(locked),
               never ? false : allow || !ignores,

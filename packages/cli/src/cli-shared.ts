@@ -41,9 +41,12 @@ Exit 0 on clean EOF, 1 on usage or transport error.`;
 export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--check-emitters] [--assay DEF]...
   [--assay-samples N] [--json] [--tui]
 Runs formal, witness, realize, and verifier tiers that are enabled for DIR.
+verifier.leanRoots in proofseam.json lists the Lake projects to verify (default ["lean"]).
+Assay flags apply to every listed project. A verifier block whose lakefile.toml is missing fails.
+realize.check "verify" adds a full crate realization of each crate's request to the static audit.
 --check-emitters and --assay DEF enforce sandboxed Assay definition-hole gates on the verifier tier.
 --check-emitters covers every library root and each local module it imports.
-Assay flags fail closed when DIR has no lean/lakefile.toml or when --assay-samples has no active Assay flag.
+Assay flags fail closed when a Lean root has no lakefile.toml or when --assay-samples has no active Assay flag.
 --tui opens the interactive terminal UI only when stdout is a TTY and --json is absent.
 Exit 0 when every enabled tier passes, 1 on usage or config error, 2 on a failed tier or when no tier ran.`;
 export const WATCH_USAGE = `proofseam watch [--cwd DIR] [--config PATH] [--cache-dir DIR] [--json]
@@ -72,6 +75,9 @@ modules it imports, or only for --theorem NAME in MODULE.
 --check-emitters discovers emitters in MODULE via Lean metadata; use proofseam check to cover imported modules.
 --assay-samples N requires --assay or --check-emitters.
 --base-receipt cannot be combined with --assay or --check-emitters; run them separately.
+The first Assay run from an npm install builds the pinned Assay libraries with lake and git,
+then caches them under XDG_CACHE_HOME (default ~/.cache) in proofseam/assay.
+--json prints refusals with exit 2 as JSON on stdout; usage errors stay text on stderr.
 A run that audits 0 theorems is refused unless --allow-empty is given; --show always refuses it.
 Exit 0 on a kernel-checked accepted result, 1 on usage error, 2 on rejection, an empty run, or Assay refusal.`;
 export const GATE_USAGE = `proofseam gate anti-theater|transcript|quorum|boundary [INPUT] [--input PATH] [--json]
@@ -92,7 +98,8 @@ Without WORKFLOW, a new manifest locks every file in DIR/.github/workflows. Path
 Each lock pins the triggers, env, defaults, jobs, conditions, and local actions of the workflow.
 --script NAME also locks a package.json script. --check and --update observe script locks themselves.
 --observed PATH supplies observations for other invariants, as in proofseam gate contract-lock.
---update adds entries and pins; it changes an existing entry only when --replace names its id.
+--update adds entries and pins; it changes an existing workflow or script entry only when --replace
+names its id, and never another invariant with that id.
 --allow-continue-on-error pins continue-on-error where a workflow uses it; otherwise it is refused.
 A workflow is refused when the finished lock would not accept it, for example a job without permissions.
 Exit 0 when the lock is written or holds, 1 on usage or IO error, 2 on refusal.`;
@@ -282,6 +289,16 @@ export const verifyModules = (i: {
     });
   }).pipe(E.scoped);
 
+const VerifyRefusalError = S.Struct({
+  code: S.Literal("refused"),
+  message: S.NonEmptyString,
+});
+export const VerifyImmutabilityRefusal = S.Struct({
+  ...V.StatementImmutabilityVerdict.fields,
+  accepted: S.Literal(false),
+  ok: S.Literal(false),
+  error: VerifyRefusalError,
+});
 export const VerifyAssayReport = S.Struct({
   tool: S.Literal("proofseam"),
   command: S.Literal("verify"),
@@ -291,8 +308,37 @@ export const VerifyAssayReport = S.Struct({
   receipt: C.VerificationReceipt,
   targets: S.Array(C.WellFormedString),
   assay: S.Array(V.AssayReport),
-});
+  error: S.optionalKey(VerifyRefusalError),
+}).check(
+  S.makeFilter(
+    (r) => r.ok === (r.error === undefined) || "error is present iff not ok"
+  )
+);
 export type VerifyAssayReport = typeof VerifyAssayReport.Type;
+
+export const VerifyRefusal = S.Struct({
+  tool: S.Literal("proofseam"),
+  command: S.Literal("verify"),
+  ok: S.Literal(false),
+  moduleName: S.String,
+  error: VerifyRefusalError,
+});
+export type VerifyRefusal = typeof VerifyRefusal.Type;
+const encRefusal = S.encodeSync(S.fromJsonString(VerifyRefusal));
+export const renderVerifyRefusal = (i: {
+  readonly json: boolean;
+  readonly moduleName: string;
+  readonly message: string;
+}) =>
+  i.json
+    ? encRefusal({
+        tool: "proofseam",
+        command: "verify",
+        ok: false,
+        moduleName: i.moduleName,
+        error: { code: "refused", message: i.message },
+      })
+    : `verify: ${i.message}`;
 
 export const auditModuleStrict = (i: {
   readonly config: V.Lean4VerifierConfig;
@@ -322,6 +368,14 @@ export const formatAssaySummary = (
     ", "
   );
 };
+
+export const assayRefusalMessage = (i: {
+  readonly moduleName: string;
+  readonly reports: ReadonlyArray<V.AssayReport>;
+}) =>
+  i.reports.length === 0
+    ? `${i.moduleName} has no eligible Assay emitters`
+    : `${i.moduleName} failed the Assay gate: ${formatAssaySummary(i.reports)}`;
 
 const VAL_FLAGS = ws(
   "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --manifest --base-manifest --observed --script --replace"

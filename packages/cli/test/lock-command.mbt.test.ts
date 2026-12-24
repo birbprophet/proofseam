@@ -393,6 +393,109 @@ it.effect(
 );
 
 it.effect(
+  "replacing a workflow or script keeps every other invariant, even one with the same id",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          id: ["ci", "other"] as const,
+          replace: ["ci", "script:test"] as const,
+          observed: ["absent", "holds", "fails"] as const,
+          changed: [true, false],
+        },
+        prop: ({ id, replace, observed, changed }) =>
+          inRepo((root) =>
+            Effect.gen(function* () {
+              const label = JSON.stringify({ id, replace, observed, changed });
+              assert.isTrue((yield* lock(root, "--script", "test")).ok);
+              const created = lockOf(root);
+              const entry = {
+                id,
+                category: "security",
+                oracleDigest: created.manifestDigest,
+                sourcePath: "package.json",
+                minAssertions: 1,
+                description: "Custom.",
+              } as const;
+              const collided = makeContractLockManifest({
+                workflows: created.workflows,
+                invariants: [...created.invariants, entry],
+              });
+              assert.isTrue(Result.isSuccess(collided));
+              if (Result.isFailure(collided)) return;
+              put(root, LOCK, JSON.stringify(collided.success));
+              const before = lockText(root);
+              const seen = path.join(root, "observed.json");
+              fs.writeFileSync(
+                seen,
+                JSON.stringify([
+                  {
+                    id,
+                    oracleDigest: entry.oracleDigest,
+                    assertions: 1,
+                    passed: observed === "holds",
+                  },
+                ])
+              );
+              if (changed)
+                tamper(root, replace === "ci" ? "condition" : "script");
+              const report = yield* lock(
+                root,
+                "--update",
+                "--replace",
+                replace,
+                ...(observed === "absent" ? [] : ["--observed", seen])
+              );
+              assert.strictEqual(report.ok, observed === "holds", label);
+              if (!report.ok) {
+                assert.strictEqual(lockText(root), before, label);
+                return;
+              }
+              const after = lockOf(root);
+              assert.deepStrictEqual(
+                Arr.filter(after.invariants, (i) => i.id === id),
+                [entry],
+                label
+              );
+              assert.strictEqual(
+                after.manifestDigest === collided.success.manifestDigest,
+                !changed,
+                label
+              );
+            })
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      yield* inRepo((root) =>
+        Effect.gen(function* () {
+          assert.isTrue((yield* lock(root, "--script", "test")).ok);
+          const { workflows, invariants } = lockOf(root);
+          const clash = makeContractLockManifest({
+            workflows: Arr.map(workflows, (w) => ({ ...w, id: "script:test" })),
+            invariants,
+          });
+          assert.isTrue(Result.isSuccess(clash));
+          if (Result.isFailure(clash)) return;
+          put(root, LOCK, JSON.stringify(clash.success));
+          const before = lockText(root);
+          assert.strictEqual(
+            yield* usageError([
+              "--update",
+              "--replace",
+              "script:test",
+              "--cwd",
+              root,
+            ]),
+            "usage"
+          );
+          assert.strictEqual(lockText(root), before);
+        })
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000
+);
+
+it.effect(
   "lock never overwrites a lock by accident and rejects misused options",
   () =>
     inRepo((root) =>
