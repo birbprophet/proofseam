@@ -136,6 +136,11 @@ elab "finish" : tactic => do evalTactic (← \`(tactic| first | rfl | omega))
 theorem Dep.fine : 1 = 1 := rfl
 `,
   },
+  layered: {
+    Dep: "import Lean\ntheorem Dep.fine : 1 = 1 := rfl\n",
+    Plain: "import Dep\ntheorem Plain.fine : 1 = 1 := rfl\n",
+    Upper: "import Plain\ntheorem Upper.fine : 1 = 1 := rfl\n",
+  },
   tampering: {
     Dep: `import Lean
 initialize do

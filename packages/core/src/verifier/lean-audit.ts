@@ -633,6 +633,15 @@ export const auditReceipt = ({
       mode: strictInternal ? "strict" : "diagnostic",
       vacuity: sortedVacuity,
       ...(forbidden.length === 0 ? {} : { forbiddenDecls: [...forbidden] }),
+      ...(oleans.length === 0
+        ? {}
+        : {
+            reusedOleans: {
+              modules: oleans.length,
+              sha256: reusedOleanDigest(oleans),
+              metaRoots: metaDeps.roots,
+            },
+          }),
     },
     metrics: {
       customDefCount,

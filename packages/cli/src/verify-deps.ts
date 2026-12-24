@@ -16,7 +16,8 @@ export const VERIFY_DEPS_USAGE = `  [--lean-path DIR]... [--lean-dep ROOT[=sha25
 from them, and every loaded root needs its own digest; an unpinned run prints it.
 Reused .olean files are copied, hashed, inspected, and kernel-checked; modules with
 source in --project are always rebuilt. Reuse needs an OS sandbox.
---lean-dep refuses a library that defines tactics or notation, imports Lean, or has .ir files.
+--lean-dep refuses a library that defines tactics or notation, has .ir or other companion files,
+or imports Lean or a --lean-meta-dep root, even through another library.
 --lean-meta-dep admits one such root. Its code runs while the project is elaborated, but never
 in the audit. The kernel still checks every proof, and project modules keep every source rule.
 Its digest also covers the .olean.server, .olean.private, .ir.sig, and .ir files.

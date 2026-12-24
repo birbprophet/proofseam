@@ -75,6 +75,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/test/verifier/meta-compare.mbt.test.ts", 10],
   ["packages/core/test/verifier/meta-deps.mbt.test.ts", 20],
   ["packages/core/test/verifier/meta-inert.mbt.test.ts", 4],
+  ["packages/core/test/verifier/meta-provenance.mbt.test.ts", 20],
   ["packages/core/test/verifier/meta-source.mbt.test.ts", 18],
   ["packages/core/test/verifier/module-graph.mbt.test.ts", 18],
   ["packages/core/test/verifier/olean-boundary.mbt.test.ts", 18],

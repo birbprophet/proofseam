@@ -7235,7 +7235,8 @@
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/types.ts",
-        "packages/core/src/verifier/statement-immutability.ts"
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/contract/receipt.ts"
       ],
       "breaks": [
         {
@@ -7332,6 +7333,41 @@
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (META_DEPS_RE.test(next))",
           "replace": "if (Str.startsWith(\"meta-deps=\")(next))"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": ": refuseCompanions({ dir, moduleName }),",
+          "replace": ": [],"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (present(P.join(dir, companionRel(moduleName, suffix))))",
+          "replace": "if (suffix !== \".ir\" && present(P.join(dir, companionRel(moduleName, suffix))))"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (underMeta(metaRoots, imp) && !underMeta(metaRoots, importer))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (underMeta(metaRoots, imp) && !underMeta(metaRoots, importer))",
+          "replace": "if (underMeta(metaRoots, imp))"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": ": [C.reusedOleansEvidence(receipt.reusedOleans)]),",
+          "replace": ": []),"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "metaRoots: metaDeps.roots,",
+          "replace": "metaRoots: [],"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "r.metaRoots.length === 0 ? \"\" :",
+          "replace": "true ? \"\" :"
         }
       ]
     },
@@ -7563,6 +7599,60 @@
           "file": "packages/core/src/verifier/index.ts",
           "find": "metaDeps: metaDepRecord({ metaRoots: policy.metaRoots, oleans }),",
           "replace": ""
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/contract/receipt-reuse.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/receipt.ts",
+        "packages/core/test/contract/receipt-reference.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "strictlySortedStrings(Arr.map(r.metaRoots, (m) => m.root)) ||",
+          "replace": "true ||"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "root: NE.check(S.isPattern(/^[A-Za-z_][A-Za-z0-9_']*$/)),",
+          "replace": "root: NE,"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "modules: Pos,\n  sha256: H,",
+          "replace": "modules: Nat,\n  sha256: H,"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "            r.reusedOleans.modules,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "Arr.map(r.reusedOleans.metaRoots, (m) => [m.root, m.sha256]),",
+          "replace": "Arr.map(r.reusedOleans.metaRoots, (m) => [m.root]),"
+        }
+      ]
+    },
+    "packages/core/test/verifier/meta-provenance.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "...(oleans.length === 0\n        ? {}\n        : {\n            reusedOleans: {",
+          "replace": "...(oleans.length === 0 || theoremCount === 0\n        ? {}\n        : {\n            reusedOleans: {"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "denyImport(`Plain external module ${importer} imports ${imp}`);",
+          "replace": "void importer;"
         }
       ],
       "timeoutSeconds": 120

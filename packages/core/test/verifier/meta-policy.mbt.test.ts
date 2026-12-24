@@ -220,11 +220,11 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: { suffix: COMPANIONS, fault: FAULTS, meta: [true, false] },
-        prop: ({ suffix, fault, meta }) =>
+        axes: { suffix: COMPANIONS, fault: FAULTS },
+        prop: ({ suffix, fault }) =>
           withRoot((root) =>
             Effect.gen(function* () {
-              const label = `${suffix} ${fault} ${String(meta)}`;
+              const label = `${suffix} ${fault}`;
               const [dir, stage] = [
                 path.join(root, "ext"),
                 path.join(root, "stage"),
@@ -245,7 +245,7 @@ it.effect(
                     dirs: [dir],
                     projectDir: root,
                     roots: new Map([["Dep", undefined]]),
-                    metaRoots: new Set(meta ? ["Dep"] : []),
+                    metaRoots: new Set(["Dep"]),
                     seeds: ["Dep.A"],
                     inspect: (modules) =>
                       Effect.succeed(Arr.map(modules, () => [])),
@@ -263,19 +263,6 @@ it.effect(
               const result = yield* collect(stage);
               assert.isTrue(Result.isSuccess(honest), label);
               if (Result.isFailure(honest)) return;
-              if (!meta) {
-                assert.deepStrictEqual(
-                  fs.readdirSync(path.join(stage, "Dep")),
-                  ["A.olean"],
-                  label
-                );
-                assert.strictEqual(
-                  reusedOleanDigest(honest.success),
-                  sha(`olean:Dep.A\0${sha(".olean")}`),
-                  label
-                );
-                return;
-              }
               if (["missing", "symlink", "directory"].includes(fault)) {
                 refused(
                   result,
@@ -320,6 +307,153 @@ it.effect(
           ),
       });
       passed(verdict);
+    }),
+  TIMEOUT
+);
+
+const FORMS = ["file", "empty", "directory", "dangling"] as const;
+const PLACES = ["seed", "imported"] as const;
+
+it.effect(
+  "refuses a plain module beside any companion file before staging it",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { suffix: COMPANIONS, form: FORMS, place: PLACES },
+        prop: ({ suffix, form, place }) =>
+          withRoot((root) =>
+            Effect.gen(function* () {
+              const label = `${suffix} ${form} ${place}`;
+              const dir = path.join(root, "ext");
+              for (const m of ["A", "B"])
+                write(path.join(dir, `Dep/${m}.olean`), m);
+              const staged: Array<string> = [];
+              const collect = Effect.suspend(() => {
+                staged.length = 0;
+                return Effect.result(
+                  collectOleans({
+                    put: (rel) => Effect.sync(() => staged.push(rel)),
+                    dirs: [dir],
+                    projectDir: root,
+                    roots: new Map([["Dep", undefined]]),
+                    metaRoots: new Set(["Other"]),
+                    seeds: ["Dep.A"],
+                    inspect: (modules) =>
+                      Effect.succeed(
+                        Arr.map(modules, (m) =>
+                          m === "Dep.A" ? ["Dep.B"] : []
+                        )
+                      ),
+                  })
+                );
+              });
+              const clean = yield* collect;
+              assert.isTrue(Result.isSuccess(clean), label);
+              if (Result.isSuccess(clean))
+                assert.strictEqual(
+                  reusedOleanDigest(clean.success),
+                  sha(`olean:Dep.A\0${sha("A")}\nolean:Dep.B\0${sha("B")}`),
+                  label
+                );
+              const file = path.join(
+                dir,
+                `Dep/${place === "seed" ? "A" : "B"}${suffix}`
+              );
+              if (form === "directory") fs.mkdirSync(file);
+              else if (form === "dangling") fs.symlinkSync("absent", file);
+              else write(file, form === "file" ? "data" : "");
+              refused(
+                yield* collect,
+                "unaudited-import",
+                /Unexpected .* companion file of plain external olean/,
+                label
+              );
+              assert.deepStrictEqual(
+                staged,
+                place === "seed" ? [] : ["Dep/A.olean"],
+                label
+              );
+            })
+          ),
+      });
+      passed(verdict);
+    }),
+  TIMEOUT
+);
+
+const ROOT_KINDS = ["plain", "meta"] as const;
+
+it.effect(
+  "refuses every import path that leads from a plain root to a meta root or to Lean",
+  () =>
+    Effect.gen(function* () {
+      const seen = new Set<boolean>();
+      const verdict = yield* exhaustive({
+        axes: {
+          first: ROOT_KINDS,
+          second: ROOT_KINDS,
+          third: ROOT_KINDS,
+          end: ["Init", "Lean"] as const,
+          direct: [false, true],
+        },
+        prop: ({ first, second, third, end, direct }) =>
+          withRoot((root) =>
+            Effect.gen(function* () {
+              const label = JSON.stringify({
+                first,
+                second,
+                third,
+                end,
+                direct,
+              });
+              const kinds = { A: first, B: second, C: third };
+              const graph = new Map<string, ReadonlyArray<string>>([
+                ["A", direct ? ["B", "C"] : ["B"]],
+                ["B", ["C"]],
+                ["C", [end]],
+              ]);
+              const dir = path.join(root, "ext");
+              for (const m of ["A", "B", "C"])
+                write(path.join(dir, `${m}.olean`), m);
+              const { roots, metaRoots } = resolveDepPolicy({
+                leanPaths: [dir],
+                leanDeps: Arr.map(["A", "B", "C"] as const, (name) => ({
+                  root: name,
+                  meta: kinds[name] === "meta",
+                })),
+              });
+              const result = yield* Effect.result(
+                collectOleans({
+                  put: () => Effect.void,
+                  dirs: [dir],
+                  projectDir: root,
+                  roots,
+                  metaRoots,
+                  seeds: ["A"],
+                  inspect: (modules) =>
+                    Effect.succeed(Arr.map(modules, (m) => graph.get(m) ?? [])),
+                })
+              );
+              const plainThenMeta =
+                (first === "plain" && second === "meta") ||
+                (second === "plain" && third === "meta") ||
+                (direct && first === "plain" && third === "meta");
+              const allowed =
+                !plainThenMeta && (end === "Init" || third === "meta");
+              seen.add(allowed);
+              if (allowed) assert.isTrue(Result.isSuccess(result), label);
+              else
+                refused(
+                  result,
+                  "unaudited-import",
+                  /Plain external module|Unaudited external import: Lean/,
+                  label
+                );
+            })
+          ),
+      });
+      passed(verdict);
+      assert.strictEqual(seen.size, 2);
     }),
   TIMEOUT
 );
@@ -439,6 +573,15 @@ it.effect(
               ),
               label
             );
+            assert.deepStrictEqual(
+              result.success.receipt.reusedOleans,
+              {
+                modules: 3,
+                sha256: reusedOleanDigest(OLEANS),
+                metaRoots: [{ root: "Dep", sha256: own }],
+              },
+              label
+            );
             const extracted = V.extractAssumptionsFromAuditReport({
               report: result.success,
             });
@@ -552,6 +695,95 @@ it.effect(
           }),
       });
       passed(malformed);
+    }),
+  TIMEOUT
+);
+
+const REUSES = {
+  none: undefined,
+  plain: { modules: 1, sha256: sha("a"), metaRoots: [] },
+  meta: {
+    modules: 1,
+    sha256: sha("a"),
+    metaRoots: [{ root: "Dep", sha256: sha("a") }],
+  },
+  changed: {
+    modules: 1,
+    sha256: sha("b"),
+    metaRoots: [{ root: "Dep", sha256: sha("b") }],
+  },
+} as const satisfies Record<string, C.ReusedOleans | undefined>;
+const REUSE_KEYS = [
+  "none",
+  "plain",
+  "meta",
+  "changed",
+] as const satisfies ReadonlyArray<keyof typeof REUSES>;
+const SHAPES = ["definitions", "axiom", "theorem", "legacy"] as const;
+
+it.effect(
+  "compares the reused oleans of a receipt whatever it claims",
+  () =>
+    Effect.gen(function* () {
+      const shaped = (
+        shape: (typeof SHAPES)[number],
+        reuse: (typeof REUSE_KEYS)[number]
+      ): C.VerificationReceipt => {
+        const base = receiptOf("same", RECORDS[reuse]);
+        const reusedOleans = REUSES[reuse];
+        const carried =
+          reusedOleans === undefined || shape === "legacy"
+            ? base
+            : { ...base, reusedOleans };
+        if (shape === "theorem" || shape === "legacy") return carried;
+        return {
+          ...carried,
+          theoremCount: 0,
+          claims:
+            shape === "axiom"
+              ? [
+                  {
+                    name: "Main.gift",
+                    status: "assumed",
+                    evidence: "expected axiom",
+                  },
+                ]
+              : [],
+        };
+      };
+      const verdict = yield* exhaustive({
+        axes: { shape: SHAPES, base: REUSE_KEYS, head: REUSE_KEYS },
+        prop: ({ shape, base, head }) =>
+          Effect.sync(() => {
+            const label = `${shape} ${base} -> ${head}`;
+            const result = V.compareStatementImmutability({
+              baseReceipt: shaped(shape, base),
+              headReceipt: shaped(shape === "legacy" ? "theorem" : shape, head),
+            });
+            assert.strictEqual(
+              codes(result).includes("dependency-altered"),
+              base !== head,
+              `${label} ${JSON.stringify(result)}`
+            );
+            const lying = {
+              ...shaped("theorem", base),
+              ...(REUSES[head] === undefined
+                ? {}
+                : { reusedOleans: REUSES[head] }),
+            };
+            assert.strictEqual(
+              codes(
+                V.compareStatementImmutability({
+                  baseReceipt: lying,
+                  headReceipt: lying,
+                })
+              ).includes("dependency-altered"),
+              base !== head && head !== "none",
+              `lying ${label}`
+            );
+          }),
+      });
+      passed(verdict);
     }),
   TIMEOUT
 );

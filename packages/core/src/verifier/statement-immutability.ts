@@ -493,9 +493,12 @@ const reuseRecords = (
       parseClaimEvidence
     )
   );
-  const reused = sortUniqueStrings(
-    Arr.map(parsed, (e) => e.reused ?? NO_REUSE)
-  );
+  const reused = sortUniqueStrings([
+    ...Arr.map(parsed, (e) => e.reused ?? NO_REUSE),
+    ...(receipt.reusedOleans === undefined
+      ? []
+      : [C.reusedOleansEvidence(receipt.reusedOleans)]),
+  ]);
   return reused.length === 0 ? [NO_REUSE] : reused;
 };
 

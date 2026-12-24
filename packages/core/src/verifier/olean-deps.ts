@@ -267,6 +267,21 @@ export const readExternalOlean = ({
   return readOlean(file);
 };
 
+const refuseCompanions = ({
+  dir,
+  moduleName,
+}: {
+  readonly dir: string;
+  readonly moduleName: string;
+}) => {
+  for (const suffix of COMPANIONS)
+    if (present(P.join(dir, companionRel(moduleName, suffix))))
+      denyImport(
+        `Unexpected ${suffix} companion file of plain external olean: ${moduleName}`
+      );
+  return [];
+};
+
 const readCompanions = ({
   dir,
   moduleName,
@@ -360,8 +375,13 @@ export const checkRootPins = ({
 export interface MetaDeps {
   readonly record: string;
   readonly modules: Args;
+  readonly roots: ReadonlyArray<C.MetaRoot>;
 }
-export const NO_META_DEPS: MetaDeps = { record: "", modules: [] };
+export const NO_META_DEPS: MetaDeps = {
+  record: "",
+  modules: [],
+  roots: [],
+};
 export const metaDepRecord = ({
   metaRoots,
   oleans,
@@ -369,14 +389,15 @@ export const metaDepRecord = ({
   readonly metaRoots: ReadonlySet<string>;
   readonly oleans: ReadonlyArray<OleanArtifact>;
 }): MetaDeps => {
-  const records = Arr.flatMap(sortStr([...metaRoots]), (root) => {
+  const found = Arr.flatMap(sortStr([...metaRoots]), (root) => {
     const own = Arr.filter(oleans, (o) => rootOf(o.moduleName) === root);
-    return own.length === 0 ? [] : [`${root}(${reusedOleanDigest(own)})`];
+    return own.length === 0 ? [] : [{ root, sha256: reusedOleanDigest(own) }];
   });
-  return records.length === 0
+  return found.length === 0
     ? NO_META_DEPS
     : {
-        record: `; meta-deps=${Arr.join(records, ",")}`,
+        roots: found,
+        record: `; ${C.metaDepsEvidence(found)}`,
         modules: Arr.filter(
           Arr.map(oleans, (o) => o.moduleName),
           (m) => underMeta(metaRoots, m)
@@ -484,7 +505,7 @@ export const collectOleans = ({
             bytes: readExternalOlean({ dir, moduleName }),
             extra: underMeta(metaRoots, moduleName)
               ? readCompanions({ dir, moduleName })
-              : [],
+              : refuseCompanions({ dir, moduleName }),
           };
         },
         catch: toErr(""),
@@ -510,6 +531,8 @@ export const collectOleans = ({
     for (const [importer, imported] of Arr.zip(wave, imports))
       for (const imp of imported) {
         const root = rootOf(imp);
+        if (underMeta(metaRoots, imp) && !underMeta(metaRoots, importer))
+          denyImport(`Plain external module ${importer} imports ${imp}`);
         if (!roots.has(root)) {
           if (underMeta(metaRoots, importer) && isLibraryToolchain(imp))
             continue;

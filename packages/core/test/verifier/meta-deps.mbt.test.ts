@@ -33,7 +33,7 @@ type Refusal = readonly [V.VerifierDiagnosticCode, RegExp];
 const PLAIN = {
   honest: undefined,
   tactics: ["olean-extension", /olean-extension Dep\.Syntax/],
-  modular: ["olean-extension", /module-system companion files/],
+  modular: ["unaudited-import", /Unexpected .* companion file of plain/],
   metaprogram: ["unaudited-import", /Unaudited external import: Lean/],
   tampering: ["olean-extension", /Lean\.regularInitAttr/],
   gifted: ["unaudited-import", /Unaudited external import: Lean/],
