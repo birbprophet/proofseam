@@ -640,19 +640,19 @@ const candidateTargets = (input: {
   const { importer, specifier, aliases, tree } = input;
   const { files, symlinks } = tree;
   const aliased = resolveAlias(specifier, aliases);
-  if (
-    aliased === undefined &&
-    PACKAGE_IMPORT.test(specifier) &&
-    !/^@proofseam(?:\/|$)/u.test(specifier)
-  )
-    return [];
+  if (aliased === undefined && !/^\.{1,2}(?:\/|$)/u.test(specifier)) {
+    if (
+      PACKAGE_IMPORT.test(specifier) &&
+      !/^@proofseam(?:\/|$)/u.test(specifier)
+    )
+      return [];
+    throw new Error(`unsupported package path ${specifier} in ${importer}`);
+  }
   if (/[?#%\\]/u.test(specifier))
     throw new Error(`unsupported import path ${specifier} in ${importer}`);
   const base =
     aliased ??
-    (specifier.startsWith(".")
-      ? posix.join(posix.dirname(importer), specifier).replace(/\/$/u, "")
-      : specifier);
+    posix.join(posix.dirname(importer), specifier).replace(/\/$/u, "");
   if (files.has(`${base}/package.json`))
     throw new Error(`unsupported package import ${specifier} in ${importer}`);
   const [, stem, flavor] = /^(.*)\.([cm]?)jsx?$/u.exec(base) ?? [];

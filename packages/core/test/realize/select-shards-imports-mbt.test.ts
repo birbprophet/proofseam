@@ -106,7 +106,15 @@ const ERASED_IMPORTS: ReadonlyArray<string> = [
   'type A = 1; export type { A }\nimport type { T } from "./leaf.ts";',
   'const later = import(/* a */ "./le\\u0061f.ts" /* b */);',
 ];
+const ROOT_DECOYS = [
+  "effect/invalid name",
+  "@proofseam/unknown",
+  "#internal",
+  ".hidden",
+  "caf\u00e9/leaf",
+] as const;
 const BAD_SOURCES = [
+  ...Arr.map(ROOT_DECOYS, (specifier) => `import "${specifier}";`),
   'import "./leaf.ts" "./leaf.ts";',
   "const a = 1 const b = 2;",
   "export const value;",
@@ -566,6 +574,12 @@ it.effect(
             [`${WITNESS}/data.json`]: "{ not code",
             [`${WITNESS}/le%61f.ts`]: "export {};",
             [`${WITNESS}/linked.ts`]: "export {};",
+            ...R.fromEntries(
+              Arr.map(ROOT_DECOYS, (specifier) => [
+                `${specifier}.ts`,
+                "export {};",
+              ])
+            ),
             ...R.fromEntries(
               Arr.map(["", ".txt", ".css"], (ending) => [
                 `${WITNESS}/opaque${ending}`,
