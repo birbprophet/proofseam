@@ -67,6 +67,21 @@ const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
     CIRCULAR,
     () =>
       prop(`const m = { r: target };
+const w = { set 5(v) { m.r = other; } }; Object.assign(w, "xy", "", 5, null);
+§assert(m.r === target);`),
+  ],
+  [
+    VACUOUS,
+    () => prop(`const w = Object.assign({}, "xy"); §assert(w[1] === "y");`),
+  ],
+  [
+    VACUOUS,
+    () => prop("const w = { a: 1 }; w[0] = 1; §assert(w.b === undefined);"),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target };
 const w = { get a() { return 1; }, get b() { m.r = other; return 1; } };
 const x = w.a; §assert(m.r === target);`),
   ],
@@ -2252,6 +2267,8 @@ const VALUES = [
   "{ valueOf() { #a return 1; }, b: 0 }",
   "{ ...#v, a: #e }",
   "Object.assign(#v, #e)",
+  "Object.assign(#v, `ab`, #e)",
+  "{ set 0(z) { #a }, ...String(#e) }",
   "Object.freeze({ a: #v })",
   "(f(1) ? #v : #v)",
   "((z) => { #a return z; })(#v)",
@@ -2279,6 +2296,7 @@ const STATEMENTS = [
   "#v.length = #e;",
   "#v.push(#v);",
   "#v.a ??= #e;",
+  "Object.assign(#v, `${#v.a}`, 'x');",
 ] as const;
 const fill = (t: Tape, template: string, depth: number): string => {
   const [head, ...parts] = Str.split("#")(template);
@@ -2326,6 +2344,40 @@ const READS = [
   "w['@' + '@x']",
   "w['x']",
   "w.length",
+] as const;
+const SOURCES = [
+  "'x'",
+  "'xy'",
+  "''",
+  "`${target}`",
+  "String(target)",
+  "new String('x')",
+  "Object('x')",
+  "f(1)",
+  "(f(1) ? 'x' : '')",
+  "['x']",
+  "[...'x']",
+  "{ ...'x' }",
+  "{ ...`${target}` }",
+  "5",
+] as const;
+const COPIES = [
+  "Object.assign(w, #);",
+  "Object.assign(w, {}, null, #);",
+  "Object.assign(w, #, 'xy');",
+  "Object.assign(...[w, #]);",
+  "const copy = Object.assign; copy(w, #);",
+  "f(() => { Object.assign(w, #); });",
+  "for (const i in #) w[i] = 1;",
+  "const o = { ...#, z: 1 }; Object.assign(w, o);",
+] as const;
+const SETTERS = [
+  "const w = { set 0(v) { m.r = other; } };",
+  "const w = { set 1(v) { m.r = other; } };",
+  "const w = { get [target]() { return 1; }, set 0(v) { m.r = other; } };",
+  "const w = { set [f(1)](v) { m.r = other; } };",
+  "const w = {}; Object.defineProperty(w, '0', { set(v) { m.r = other; } });",
+  "const w = f(1) ? { set 0(v) { m.r = other; } } : {};",
 ] as const;
 const TRAPS = [
   "const w = { get [f(1)]() { m.r = other; return 1; }, set a(z) {} };",
@@ -3492,6 +3544,35 @@ const m = { r: ${read} }; const k = target;`;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "copies the characters of a string source through every setter they reach",
+    () =>
+      Effect.gen(function* () {
+        const seen = { claimed: 0, falsified: 0 };
+        const verdict = yield* exhaustive({
+          axes: {
+            setter: SETTERS,
+            source: SOURCES,
+            copy: COPIES,
+            captured: [false, true],
+          },
+          prop: ({ setter, source: from, copy, captured }) =>
+            Effect.sync(() => {
+              const program = `const m = { r: target }; ${setter}
+const k = ${captured ? "m.r" : "target"}; ${Str.replace("#", from)(copy)}`;
+              const { source, claimed } = claimsEnd(program);
+              const wrong = falsified(program, claimed ? 12 : 3);
+              assert.isFalse(claimed && wrong, source);
+              if (claimed) seen.claimed += 1;
+              if (wrong) seen.falsified += 1;
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.isAtLeast(Math.min(seen.claimed, seen.falsified), 60);
       }),
     30_000
   );

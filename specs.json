@@ -9977,6 +9977,16 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "([k]) => !(from.isArray && k === \"length\")",
           "replace": "() => true"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "write(st, into, String(i), lit(Str.slice(i, i + 1)(text)));",
+          "replace": "{}"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "write(st, into, null, fresh());\n      target.roams",
+          "replace": "target.roams"
         }
       ]
     },
@@ -10195,7 +10205,7 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (!complete && isIndex(key) && !(base.tag === \"obj\" && !base.isArray))\n      dropFields(cell, (k) => k === \"length\");",
+          "find": "if (!complete && grows) dropFields(cell, (k) => k === \"length\");",
           "replace": ""
         },
         {
@@ -10285,8 +10295,8 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "dropFields(target, (k) => !known.has(k));",
-          "replace": "for (const k of target.fields.keys())\n        if (!known.has(k)) target.fields.delete(k);"
+          "find": "write(st, into, null, fresh());\n      target.roams",
+          "replace": "target.fields.clear();\n      target.complete = false;\n      target.roams"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -10337,6 +10347,11 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "cell.memos.clear();\n    dropFields(cell, isComputed);",
           "replace": "dropFields(cell, isComputed);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "for (let i = 0; i < text.length; i += 1)",
+          "replace": "for (let i = 0; i < 1; i += 1)"
         }
       ]
     },
@@ -10697,6 +10712,11 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "cell.memos.clear();\n      cell.complete = false;",
           "replace": "cell.complete = false;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "lit(Str.slice(i, i + 1)(text))",
+          "replace": "lit(text)"
         }
       ]
     },
@@ -11057,6 +11077,11 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "memos: new Map(c.memos)",
           "replace": "memos: c.memos"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "write(st, into, null, fresh());\n      hide(",
+          "replace": "hide("
         }
       ]
     },

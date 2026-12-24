@@ -651,11 +651,11 @@ const evaluateProgram = (
       }
       return;
     }
-    const complete = cell.complete && !(isIndex(key) && !cell.fields.has(key));
+    const grows = isIndex(key) && !(base.tag === "obj" && !base.isArray);
+    const complete = cell.complete && !(grows && !cell.fields.has(key));
     forget(cell, key);
     if (key === null) return;
-    if (!complete && isIndex(key) && !(base.tag === "obj" && !base.isArray))
-      dropFields(cell, (k) => k === "length");
+    if (!complete && grows) dropFields(cell, (k) => k === "length");
     cell.fields.set(key, v);
     if (!Str.startsWith("@")(key)) cell.complete = complete;
     if (!isShaped(base, cell, key)) return;
@@ -2024,9 +2024,16 @@ const evaluateProgram = (
   };
   const copyFields = (st: State, env: Env, into: Val, from: Val) => {
     observe(st, from, false);
+    if (from.tag === "lit") {
+      const text = typeof from.value === "string" ? from.value : "";
+      charge(text.length);
+      for (let i = 0; i < text.length; i += 1)
+        write(st, into, String(i), lit(Str.slice(i, i + 1)(text)));
+      return;
+    }
     const cell = st.heap.get(from);
     if (from.tag !== "obj" || cell === undefined) {
-      if (from.tag !== "lit") write(st, into, null, fresh());
+      write(st, into, null, fresh());
       hide(cellOf(st, into), from);
       return;
     }
@@ -2036,12 +2043,9 @@ const evaluateProgram = (
     );
     const target = cellOf(st, into);
     if (!cell.complete) {
-      const known = new Set(A.map(entries, ([k]) => k));
-      dropFields(target, (k) => !known.has(k));
-      target.complete = false;
+      write(st, into, null, fresh());
       target.roams = true;
       target.hides ||= cell.hides;
-      touch(into);
     }
     for (const [k] of entries) write(st, into, k, read(st, from, k));
   };
