@@ -115,6 +115,7 @@ export const replayCounterexample = (
     const result = yield* runProcAsync({
       ...command,
       cwd,
+      identity: "fresh",
       input: `${C.canonicalJson(witness.input)}\n`,
       timeoutMs: realization.timeoutMs ?? 5_000,
     });

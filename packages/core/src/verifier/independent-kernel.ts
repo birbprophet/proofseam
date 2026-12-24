@@ -83,6 +83,7 @@ export interface IndependentKernelOptions<Req, Err> {
   readonly deBruijnBudgetLoc?: number | undefined;
   readonly checkerTimeoutMs?: number | undefined;
   readonly requireCompare?: boolean | undefined;
+  readonly receiptHmacKey?: string | Uint8Array | undefined;
 }
 export type QuorumProcResult =
   | {
@@ -135,7 +136,7 @@ export interface QuorumHost<
   readonly defaultThreads: number;
   readonly makeError: (m: string, code: QuorumErrorCode, msg: string) => Err;
   readonly retagError: (err: Err) => Err;
-  readonly withReceipt: (report: Rep, receipt: R) => Rep;
+  readonly withReceipt: (report: Rep, receipt: C.VerificationReceipt) => Rep;
   readonly makeService: (
     audit: (req: Req) => Effect.Effect<Rep, Err>,
     verify: (req: Req) => Effect.Effect<R, Err>
@@ -216,6 +217,8 @@ export const checkCfg = <Req, Err>(
     return badCfg("Invalid budget or checkerTimeoutMs");
   if (Arr.some(c.expectedAxioms ?? [], (a) => !STD_AX.has(a)))
     return badCfg("Forbidden expected axiom", "unexpected-axiom");
+  if (c.receiptHmacKey !== undefined && !C.isUsableHmacKey(c.receiptHmacKey))
+    return badCfg("Receipt HMAC key is blank or malformed");
   if (c.checkers.length < 2) return badCfg("At least two checkers required");
   if (c.leanExportCommand && !P.isAbsolute(c.leanExportCommand))
     return badCfg("leanExportCommand must be absolute");
@@ -746,17 +749,27 @@ export const createIndependentKernelVerifierLayer =
                       Arr.map(reqSpecs, (k) => k.kernelId),
                       ","
                     )}); families=${Arr.join(Arr.dedupe(Arr.map(reqSpecs, (k) => k.kernelFamily)), ",")}; export=${art.expectedDigest}; compare=${cmpTag}; tcbLoc=${String(measuredLoc)}/${String(vc.budget)}; checkerNominalLoc=${checkerLocTag}${pfTag}`;
-                    return host.withReceipt(stage.report, {
-                      ...stage.report.receipt,
-                      backend: BACKEND,
-                      tcbLoc: measuredLoc,
-                      deBruijnBudgetLoc: vc.budget,
-                      claims: Arr.map(stage.report.receipt.claims, (c) => ({
-                        ...c,
-                        evidence: `${c.evidence}${suffix}`,
-                      })),
-                      mode: strictMode ? "strict" : "diagnostic",
+                    const secret = cfg.receiptHmacKey;
+                    const derived = C.deriveReceipt({
+                      parent: stage.report.receipt,
+                      patch: {
+                        backend: BACKEND,
+                        tcbLoc: measuredLoc,
+                        deBruijnBudgetLoc: vc.budget,
+                        claims: Arr.map(stage.report.receipt.claims, (c) => ({
+                          ...c,
+                          evidence: `${c.evidence}${suffix}`,
+                        })),
+                        mode: strictMode ? "strict" : "diagnostic",
+                      },
+                      ...(secret === undefined ? {} : { secret }),
                     });
+                    if (Result.isFailure(derived))
+                      return yield* fail(
+                        "spoofing",
+                        `Parent receipt rejected: ${derived.failure}`
+                      );
+                    return host.withReceipt(stage.report, derived.success);
                   })
                 ).pipe(
                   Effect.catchTag("PlatformError", (e) =>
