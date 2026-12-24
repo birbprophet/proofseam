@@ -16,6 +16,7 @@ export const VERIFY_DEPS_USAGE = `  [--lean-path DIR]... [--lean-dep ROOT[=sha25
 from them, and every loaded root needs its own digest; an unpinned run prints it.
 Reused .olean files are copied, hashed, inspected, and kernel-checked; modules with
 source in --project are always rebuilt. Reuse needs an OS sandbox.
+--show accepts them only when every --lean-dep root is pinned.
 The spec hash covers --max-tcb-loc and every --lean-dep declaration.
 --max-tcb-loc sets the closure LOC budget for rebuilt sources (default ${String(C.DEFAULT_DE_BRUIJN_BUDGET_LOC)}).`;
 
@@ -59,13 +60,11 @@ export const parseVerifyDeps = (i: {
   readonly show: boolean;
 }): R.Result<V.LeanDependencyConfig, string> => {
   const { leanPath, leanDep, oleanDir, reuseOleans, maxTcbLoc } = i.input;
-  const external =
-    leanPath.length > 0 ||
-    leanDep.length > 0 ||
-    reuseOleans ||
-    O.isSome(oleanDir);
+  const external = A.some(leanDep, (dep) => !T.includes("=")(dep));
   if (i.show && external)
-    return R.fail("--show does not support external .olean dependencies");
+    return R.fail(
+      "--show does not support unpinned external .olean dependencies"
+    );
   if (reuseOleans !== O.isSome(oleanDir))
     return R.fail("--reuse-oleans and --olean-dir must be used together");
   const deps = A.map(leanDep, parseDep);

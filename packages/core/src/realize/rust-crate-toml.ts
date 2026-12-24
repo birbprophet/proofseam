@@ -212,6 +212,11 @@ const pkgEd = (p: TomlRec, wp: TomlRec | undefined): OptS => {
   return typeof val === "string" ? val : undefined;
 };
 
+interface ProductionDeps {
+  readonly deps: SArr;
+  readonly devOnly: SArr;
+}
+
 interface CargoTomlRules {
   readonly expectedCrateName: string;
   readonly expectedEdition: "2021" | "2024";
@@ -237,7 +242,7 @@ const validateParsedCargoToml = (
   c: TT,
   w: TT | null,
   i: CargoTomlRules
-): Res.Result<{ readonly deps: SArr }, string> => {
+): Res.Result<ProductionDeps, string> => {
   const [p, lb, ft] = [c.s["package"], c.s["lib"], c.s["features"] ?? {}];
   if (
     !p ||
@@ -263,6 +268,7 @@ const validateParsedCargoToml = (
   )
     return f("Lib");
   const out: Array<string> = [];
+  const dev: Array<string> = [];
   for (const [n, raw, isDev] of depEntries(c)) {
     const fw = raw["workspace"] === "true";
     const sp = fw ? w?.d[n] : raw;
@@ -305,9 +311,12 @@ const validateParsedCargoToml = (
       !A.contains(i.allowedFeatures ?? [], `${n}/default`)
     )
       return f(`${n}/default`);
-    if (!isDev) out.push(normC(n));
+    (isDev ? dev : out).push(normC(n));
   }
-  return ok({ deps: A.sort(A.dedupe(out), Order.String) });
+  return ok({
+    deps: A.sort(A.dedupe(out), Order.String),
+    devOnly: A.filter(A.dedupe(dev), (n) => !A.contains(out, n)),
+  });
 };
 
 export const validateCrateCargoToml = (
@@ -319,7 +328,7 @@ export const validateCrateCargoToml = (
     readonly allowDevSections?: boolean | undefined;
     readonly lazyWorkspace?: boolean | undefined;
   }
-): Res.Result<{ readonly deps: SArr }, string> => {
+): Res.Result<ProductionDeps, string> => {
   const c = pToml(i.toml, { mixed: i.mixedCrate, dev: i.allowDevSections });
   const w =
     i.workspaceToml === undefined

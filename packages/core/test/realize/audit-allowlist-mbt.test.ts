@@ -9,6 +9,7 @@ import {
   type CrateAllowlist,
   mergeCrateAllowlists,
   parseAllowedDepFlag,
+  validateCrateRustSource,
 } from "@proofseam/core/realize";
 import { runCli } from "@proofseam/core/realize/cli";
 import * as Arbitrary from "effect/Arbitrary";
@@ -17,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
 
 import { HEADER, packageToml, withFixture } from "./crate-fixture.ts";
 
@@ -222,8 +224,29 @@ const SHAPES: ReadonlyArray<Partial<Shape> & { readonly pass: boolean }> = [
   { deps: "", dev: 'b = { path = "../b", features = ["bar"] }', pass: true },
   { deps: "", dev: 'b = { path = "../b", features = ["baz"] }', pass: false },
   { deps: "", dev: 'b = { path = "../missing" }', pass: false },
-  { deps: PINNED_LIBM, use: "use libm::sqrt;\n", pass: true },
+  { deps: PINNED_LIBM, use: "use{libm::sqrt};\n", pass: true },
   { deps: "", dev: PINNED_LIBM, use: "use libm::sqrt;\n", pass: false },
+  { deps: "", dev: PINNED_LIBM, use: "use{libm::sqrt};\n", pass: false },
+  { deps: "", dev: PINNED_LIBM, use: "use::libm::sqrt;\n", pass: false },
+  {
+    deps: "",
+    dev: PINNED_LIBM,
+    use: "mod a { mod libm {} }\nuse libm::sqrt;\n",
+    pass: false,
+  },
+  {
+    deps: "",
+    dev: PINNED_LIBM,
+    use: "pub fn g(x: f64) { libm::sqrt(x); }\n",
+    pass: false,
+  },
+  {
+    deps: "",
+    dev: PINNED_LIBM,
+    use: "pub fn g(a: u8) { a > ::libm::X; }\n",
+    pass: false,
+  },
+  { deps: "", dev: PINNED_LIBM, use: "extern crate libm;\n", pass: false },
 ];
 
 it.effect(
@@ -255,6 +278,108 @@ it.effect(
                   JSON.stringify([shape, excludeCfgTest, report.issues])
                 );
               }),
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  60_000
+);
+
+const LISTED = ["production", "dev", "both", "none"] as const;
+const refuses = (code: string, listed: (typeof LISTED)[number]) =>
+  validateCrateRustSource({
+    src: `${HEADER}${code}\n`,
+    isCrateRoot: true,
+    allowedExternCrates:
+      listed === "production" || listed === "both" ? ["libm"] : [],
+    devOnlyCrates: listed === "dev" ? ["libm"] : [],
+    excludeCfgTest: true,
+  }) !== undefined;
+const ROOTS = [
+  "use @::sqrt;",
+  "use{@::sqrt};",
+  "use {{@::sqrt}};",
+  "use {core::fmt, {@::sqrt}};",
+  "use @ as m;",
+  "pub use @::*;",
+  "fn g() { @::sqrt(1.0); }",
+  "fn g() { return @::sqrt(1.0); }",
+  "fn g() ->@::F { loop {} }",
+  "fn g<'a>(x: &'a @::F) {}",
+  "fn g(x: Option<@::F>) {}",
+  "fn g() { <u8 as @::F>::f(); }",
+  "fn g() { m!(@::sqrt(1.0)); }",
+  "#[x(@::a)]\nfn g() {}",
+] as const;
+
+it.effect(
+  "refuses every spelling of a path into a crate that production code does not depend on",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          root: ROOTS,
+          lead: ["", "::"] as const,
+          raw: ["", "r#"] as const,
+          gap: ["", " ", "/* gap */"] as const,
+          module: ["", "mod libm {}\n", "mod a { mod libm {} }\n"] as const,
+          listed: LISTED,
+        },
+        prop: ({ root, lead, raw, gap, module, listed }) =>
+          Effect.sync(() => {
+            const path = `${gap}${lead}${gap}${raw}libm${gap}`;
+            const code = `${module}${Str.replaceAll("@", path)(root)}`;
+            const imported = Str.includes("use")(root) && module === "";
+            assert.strictEqual(
+              refuses(code, listed),
+              listed === "dev" ||
+                (listed === "none" && (lead === "::" || imported)),
+              JSON.stringify([code, listed])
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  60_000
+);
+
+const SHELLS = [
+  { shell: "fn g() { @; }", opaque: false },
+  { shell: "fn g() { if !(@) {} }", opaque: false },
+  { shell: "#[cfg(test)]\nmod tests { fn g() { @; } }", opaque: false },
+  { shell: 'fn g() { let s = "@"; }', opaque: false },
+  { shell: "fn g() {} /* @ */", opaque: false },
+  { shell: "fn g() { m!(@); }", opaque: true },
+  { shell: "fn g() { core::m![1, { @ }]; }", opaque: true },
+  { shell: "#[x(@)]\nfn g() {}", opaque: true },
+] as const;
+const MENTIONS = [
+  "libm",
+  "crate::libm::f()",
+  "self::a::libm::f()",
+  "x.libm::<u8>()",
+  "libm::<u8>()",
+] as const;
+
+it.effect(
+  "accepts names that only look like a dev crate, except where macros could turn them into paths",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          at: SHELLS,
+          mention: MENTIONS,
+          bound: ["", "fn h() -> impl X + use<> {}\n"] as const,
+          listed: LISTED,
+        },
+        prop: ({ at, mention, bound, listed }) =>
+          Effect.sync(() => {
+            const code = `${bound}${Str.replaceAll("@", mention)(at.shell)}`;
+            assert.strictEqual(
+              refuses(code, listed),
+              at.opaque && listed === "dev",
+              JSON.stringify([code, listed])
+            );
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

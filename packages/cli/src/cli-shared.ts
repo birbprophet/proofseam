@@ -52,14 +52,22 @@ In non-TTY or --json mode, runs a single check snapshot and exits fail-closed (0
 export const VERIFY_USAGE = `proofseam verify MODULE [--project DIR] [--source PATH] [--cwd DIR]
   [--sandbox strict|auto|off] [--spec-hash HASH] [--base-receipt PATH]
   [--base-statements PATH] [--closure-digest HASH] [--patch-digest HASH]
-  [--show] [--theorem NAME]...
+  [--forbid-decl NAME]... [--show] [--theorem NAME]...
   [--assay DEF]... [--check-emitters] [--assay-samples N] [--allow-empty]
   [--json]
 MODULE is a dotted Lean module name inside --project (default lean).
 --source defaults to PROJECT/MODULE.lean; --spec-hash pins the closure hash.
 --base-receipt diffs the verified head receipt against a base VerificationReceipt fail-closed.
+It refuses a raised closure LOC budget, a changed set of reused .olean files, a new premise,
+and a --forbid-decl name that the base receipt records but the head run omits.
+--base-statements takes the --show --json report of the base revision, which covers the
+theorems of every imported project module and reused dependency.
+--forbid-decl NAME refuses the run when any audited theorem depends on NAME through its
+statement, its proof, or anything they use. A name that is not in the closure is refused.
+With --show it only binds NAME into the spec hash, so that base statements match their receipt.
 --show bypasses all caches (cacheBypassed: true, cacheHits: 0) and prints the
-zero-cache kernel-elaborated transitive closure for every public theorem (or --theorem NAME).
+zero-cache kernel-elaborated transitive closure for every public theorem of MODULE and the
+modules it imports, or only for --theorem NAME in MODULE.
 --assay DEF and --check-emitters run sandboxed Assay definition-hole checks on executable Lean defs.
 --check-emitters discovers emitters in MODULE via Lean metadata; use proofseam check to cover imported modules.
 --assay-samples N requires --assay or --check-emitters.
@@ -305,7 +313,9 @@ export const formatAssaySummary = (
 const VAL_FLAGS = ws(
   "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --manifest --base-manifest --observed"
 );
-const VERIFY_VAL_FLAGS = ws("--lean-path --lean-dep --olean-dir --max-tcb-loc");
+const VERIFY_VAL_FLAGS = ws(
+  "--lean-path --lean-dep --olean-dir --max-tcb-loc --forbid-decl"
+);
 for (const flag of VERIFY_VAL_FLAGS) VAL_FLAGS.add(flag);
 const BOOL_FLAGS = ws(
   "--json --preview --fix --dry-run --show --tui --reuse-oleans --check-emitters --allow-empty"

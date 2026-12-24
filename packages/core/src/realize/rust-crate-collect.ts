@@ -40,6 +40,7 @@ import {
   type CrateDiagnosticCode as Code,
   schemaErrorDiagnostic,
 } from "./rust-diagnostics.ts";
+import { refusedExternReference } from "./rust-extern-refs.ts";
 import {
   guardOps,
   inspectRustCrateScope,
@@ -164,6 +165,7 @@ const valSrc = (
   an: RA | undefined,
   isRoot: boolean,
   ext: SArr,
+  devOnly: SArr,
   dev: boolean,
   al0: boolean
 ): OptS => {
@@ -194,27 +196,19 @@ const valSrc = (
   const isMod = (n: string) =>
     !/^(?:std|alloc|test|proc_macro)$/u.test(n) &&
     new RegExp(`(?:^|[^\\w])mod\\s+${n}\\s*[;{]`, "u").test(s);
-  for (const m of S.matchAll(/\buse\s+([^;]+);/gu)(s)) {
-    const raw = S.trim(m[1] ?? "");
-    const lead = S.startsWith("::")(raw);
-    let u = lead ? S.trim(S.slice(2)(raw)) : raw;
-    if (S.startsWith("{")(u) && S.endsWith("}")(u)) u = S.slice(1, -1)(u);
-    while (/\{[^{}]*\}/u.test(u)) u = S.replace(/\{[^{}]*\}/gu, "")(u);
-    for (const it of S.split(",")(u)) {
-      const ti = S.trim(it);
-      const t = S.replace(/^::\s*/u, "")(ti);
-      const n = /^([A-Za-z_]\w*)/u.exec(t)?.[1] ?? "";
-      if (t && !okR.has(n) && !(isMod(n) && !(lead || S.startsWith("::")(ti))))
-        return t;
-    }
-  }
-  return undefined;
+  return refusedExternReference({
+    masked: s,
+    allowed: okR,
+    devOnly: new Set(A.map(devOnly, normC)),
+    isLocalModule: isMod,
+  });
 };
 
 export const validateCrateRustSource = (i: {
   readonly src: string;
   readonly isCrateRoot: boolean;
   readonly allowedExternCrates: SArr;
+  readonly devOnlyCrates?: SArr | undefined;
   readonly excludeCfgTest?: boolean | undefined;
   readonly allowAlloc?: boolean | undefined;
 }): OptS => {
@@ -226,6 +220,7 @@ export const validateCrateRustSource = (i: {
     an,
     i.isCrateRoot,
     i.allowedExternCrates,
+    i.devOnlyCrates ?? [],
     dev,
     i.allowAlloc === true
   );
@@ -381,7 +376,7 @@ const srcDiag = (se: string, fp: string, root: boolean): CD => {
     );
   return cd(
     "CRATE_DISALLOWED_USE",
-    `Disallowed use import "${se}" in ${fp}`,
+    `Disallowed crate reference "${se}" in ${fp}`,
     fp,
     se
   );
@@ -781,6 +776,7 @@ export const collectAndValidateRustCrateDetailed = (i: {
         an,
         x === libRs,
         tc.success.deps,
+        tc.success.devOnly,
         dev,
         m.allowAlloc === true
       );
