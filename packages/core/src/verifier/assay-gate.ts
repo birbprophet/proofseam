@@ -13,7 +13,8 @@ import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
 import { nodeProbeHost, probeMemGuard, spawnOk } from "../mem.ts";
-import { shadowsAssayLibrary, stageAssayLibraries } from "./assay-libs.ts";
+import { shadowsAssayLibrary } from "./assay-libs.ts";
+import { stageAssayLibraries } from "./assay-provision.ts";
 import { prepareLeanEnv, scanClosure } from "./lean-audit.ts";
 import { resolveDepPolicy } from "./olean-deps.ts";
 import {

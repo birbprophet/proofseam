@@ -271,7 +271,25 @@ const Crate = St({
   maxFileBytes: Opt(
     S.Int.check(S.isBetween({ minimum: 1, maximum: MAX_CRATE_FILE_BYTES }))
   ),
+  workspace: Opt(RepoPath),
+  request: Opt(RepoPath),
 });
+const Realize = St({
+  check: Opt(Lit(["audit", "verify"])),
+  crates: A(Crate),
+  toolchainPins: Opt(St({ charonCommit: Opt(NE), aeneasVersion: Opt(NE) })),
+}).check(
+  F(
+    ({ check, crates }) =>
+      Arr.every(
+        crates,
+        ({ request, workspace }) =>
+          (request !== undefined) === (check === "verify") &&
+          (workspace === undefined || check === "verify")
+      ) ||
+      'realize.check "verify" needs a request for every crate; request and workspace need realize.check "verify"'
+  )
+);
 const AssayTargetName = NE.check(
   F((s: string) => Str.trim(s) === s || "whitespace in Assay target")
 );
@@ -288,14 +306,10 @@ export const ProofseamConfig = St({
       theorems: Opt(A(NE)),
     })
   ),
-  realize: Opt(
-    St({
-      crates: A(Crate),
-      toolchainPins: Opt(St({ charonCommit: Opt(NE), aeneasVersion: Opt(NE) })),
-    })
-  ),
+  realize: Opt(Realize),
   verifier: Opt(
     St({
+      leanRoots: Opt(S.NonEmptyArray(RepoPath)),
       checkEmitters: Opt(B),
       assayTargets: Opt(S.NonEmptyArray(AssayTargetName)),
       assaySamples: Opt(
