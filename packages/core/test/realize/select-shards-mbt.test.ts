@@ -77,6 +77,7 @@ const SPLIT_SUITES = {
     suites: 3,
     breaks: 17,
   },
+  "packages/core/test/verifier/meta-deps.mbt.test.ts": { suites: 2, breaks: 7 },
   "packages/core/test/verifier/olean-extension-mbt.test.ts": {
     suites: 4,
     breaks: 29,

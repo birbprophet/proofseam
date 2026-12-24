@@ -50,15 +50,18 @@ it.effect(
         gen: (t) => ({
           budget: t.int(0, BUDGETS.length - 1),
           deps: Arr.makeBy(t.int(0, 2), () => t.int(0, DEPS.length - 1)),
+          metas: Arr.makeBy(t.int(0, 1), () => t.int(0, DEPS.length - 1)),
           paths: Arr.makeBy(t.int(0, 2), (i) => `ext${String(i)}`),
           oleanDir: t.int(0, 1) === 1,
           reuseOleans: t.int(0, 1) === 1,
           show: t.int(0, 3) === 0,
         }),
-        prop: ({ budget, deps, paths, oleanDir, reuseOleans, show }) =>
+        prop: ({ budget, deps, metas, paths, oleanDir, reuseOleans, show }) =>
           Effect.sync(() => {
             const [raw, value] = BUDGETS[budget] ?? BUDGETS[0];
-            const specs = Arr.map(deps, (d) => DEPS[d] ?? DEPS[0]);
+            const plain = Arr.map(deps, (d) => DEPS[d] ?? DEPS[0]);
+            const meta = Arr.map(metas, (d) => DEPS[d] ?? DEPS[0]);
+            const specs = [...plain, ...meta];
             const unpinned = Arr.some(
               specs,
               ([, want]) => want !== null && !("sha256" in want)
@@ -76,10 +79,12 @@ it.effect(
             seen.add(active.length === 0 ? "valid" : Arr.join(active, " "));
             if (show && active.length === 0 && specs.length > 0)
               seen.add("shown");
+            if (meta.length > 0 && active.length === 0) seen.add("meta");
             const result = parseVerifyDeps({
               input: {
                 leanPath: paths,
-                leanDep: Arr.map(specs, ([text]) => text),
+                leanDep: Arr.map(plain, ([text]) => text),
+                leanMetaDep: Arr.map(meta, ([text]) => text),
                 oleanDir: oleanDir ? Option.some("out") : Option.none(),
                 reuseOleans,
                 maxTcbLoc: Option.fromUndefinedOr(raw),
@@ -105,9 +110,14 @@ it.effect(
                 ...(specs.length === 0
                   ? {}
                   : {
-                      leanDeps: Arr.flatMap(specs, ([, want]) =>
-                        want === null ? [] : [want]
-                      ),
+                      leanDeps: [
+                        ...Arr.flatMap(plain, ([, want]) =>
+                          want === null ? [] : [want]
+                        ),
+                        ...Arr.flatMap(meta, ([, want]) =>
+                          want === null ? [] : [{ ...want, meta: true }]
+                        ),
+                      ],
                     }),
                 ...(oleanDir
                   ? { reuseOleans: true, oleanDir: "/work/out" }
@@ -119,7 +129,15 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      for (const kind of ["valid", "shown", "show", "pair", "dep", "budget"])
+      for (const kind of [
+        "valid",
+        "shown",
+        "meta",
+        "show",
+        "pair",
+        "dep",
+        "budget",
+      ])
         assert.isTrue(seen.has(kind), kind);
     }),
   TIMEOUT
@@ -131,6 +149,15 @@ const COMMANDS = {
   budgetMissing: [["--max-tcb-loc"], /Missing value: --max-tcb-loc/],
   pathMissing: [["--lean-path"], /Missing value: --lean-path/],
   digest: [["--lean-path", "x", "--lean-dep", "Dep=zz"], /Invalid --lean-dep/],
+  metaDigest: [
+    ["--lean-path", "x", "--lean-meta-dep", "Dep=zz"],
+    /Invalid --lean-meta-dep digest/,
+  ],
+  metaMissing: [["--lean-meta-dep"], /Missing value: --lean-meta-dep/],
+  metaShow: [
+    ["--show", "--lean-path", "x", "--lean-meta-dep", "Dep"],
+    /--show does not support unpinned/,
+  ],
   reuseAlone: [["--reuse-oleans"], /must be used together/],
   dirAlone: [["--olean-dir", "x"], /must be used together/],
   show: [
@@ -153,6 +180,9 @@ it.effect(
             "budgetMissing",
             "pathMissing",
             "digest",
+            "metaDigest",
+            "metaMissing",
+            "metaShow",
             "reuseAlone",
             "dirAlone",
             "show",
@@ -220,6 +250,7 @@ it.effect(
       for (const flag of [
         "--lean-path",
         "--lean-dep",
+        "--lean-meta-dep",
         "--olean-dir",
         "--reuse-oleans",
         "--max-tcb-loc",

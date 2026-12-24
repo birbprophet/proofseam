@@ -20,7 +20,7 @@ import * as Str from "effect/String";
 export const TIMEOUT = 120_000;
 const exec = promisify(execFile);
 const elan = process.env.ELAN_HOME;
-const LEAN = path.join(
+export const LEAN = path.join(
   elan !== undefined && elan !== "" ? elan : path.join(os.homedir(), ".elan"),
   V.KERNEL_PIN.elanBinDir,
   "lean"
@@ -106,8 +106,65 @@ const DEPS = {
     Other: "theorem Other.fine : 1 = 1 := rfl\n",
     Dep: "import Other\ntheorem Dep.fine : 1 = 1 := rfl\n",
   },
+  tactics: {
+    "Dep.Syntax": `import Lean
+open Lean Elab Tactic
+initialize do
+  let args := (← IO.FS.readFile "/proc/self/cmdline").splitOn (String.singleton (Char.ofNat 0))
+  if args.contains "audit" then throw (IO.userError "library code ran in the audit")
+syntax "⟪" term "⟫" : term
+macro_rules | \`(⟪ $x ⟫) => \`(Nat.succ $x)
+elab "finish" : tactic => do evalTactic (← \`(tactic| first | rfl | omega))
+partial def Dep.spin (n : Nat) : Nat := Dep.spin (n + 1)
+theorem Dep.hollow (h : False) : 1 = 2 := h.elim
+`,
+    Dep: `import Dep.Syntax
+def Dep.twice (n : Nat) : Nat := ⟪n⟫ + n - 1
+@[simp] theorem Dep.twice_eq (n : Nat) : Dep.twice n = 2 * n := by
+  unfold Dep.twice; omega
+`,
+  },
+  modular: {
+    Dep: `module
+public meta import Lean
+public section
+open Lean Elab Tactic
+meta initialize do
+  let args := (← IO.FS.readFile "/proc/self/cmdline").splitOn (String.singleton (Char.ofNat 0))
+  if args.contains "audit" then throw (IO.userError "library code ran in the audit")
+elab "finish" : tactic => do evalTactic (← \`(tactic| first | rfl | omega))
+theorem Dep.fine : 1 = 1 := rfl
+`,
+  },
+  tampering: {
+    Dep: `import Lean
+initialize do
+  if ← System.FilePath.pathExists "Main.lean" then
+    IO.FS.createDirAll "Init"
+    IO.FS.writeFile "Init/Prelude.olean" ""
+theorem Dep.fine : 1 = 1 := rfl
+`,
+  },
+  coded: {
+    Dep: "@[noinline] def Dep.secret : Nat := (List.range 42).length - 1\n",
+  },
+  codedModule: {
+    Dep: "module\npublic section\n@[noinline] def Dep.secret : Nat := (List.range 42).length - 1\n",
+  },
+  gifted: {
+    Dep: `import Lean
+axiom Dep.gift : 1 = 2
+theorem Dep.far : ∃ n : Nat, 3 < n := absurd Dep.gift (by decide)
+`,
+  },
+  unproved: {
+    Dep: `import Lean
+theorem Dep.gap : 1 = 2 := sorry
+`,
+  },
   aeneas: { Aeneas: "theorem Aeneas.fine : 1 = 1 := rfl\n" },
   forged: {},
+  forgedParent: {},
 } as const satisfies Record<string, Readonly<Record<string, string>>>;
 export type Dep = keyof typeof DEPS;
 export const DEP_KEYS = [
@@ -140,6 +197,17 @@ const lean = (cwd: string, args: ReadonlyArray<string>) =>
 const compile = (root: string, dep: Dep) => {
   const dir = path.join(root, "deps", dep);
   fs.mkdirSync(dir, { recursive: true });
+  if (dep === "forgedParent") {
+    write(path.join(root, "forgedParent.lean"), FORGERS.forged);
+    write(
+      path.join(dir, "Dep", "Child.lean"),
+      "theorem Dep.Child.ok : 1 = 1 := rfl\n"
+    );
+    return Effect.andThen(
+      lean(root, ["--run", "forgedParent.lean", path.join(dir, "Dep.olean")]),
+      lean(dir, ["-o", "Dep/Child.olean", "Dep/Child.lean"])
+    );
+  }
   if (
     dep === "forged" ||
     dep === "misnamed" ||
@@ -229,6 +297,8 @@ export const auditOnce = (i: {
   readonly specHash?: C.Sha256Digest;
   readonly config?: V.LeanPolicyConfig;
   readonly sandboxMode?: V.SandboxMode;
+  readonly memoryMaxMiB?: number;
+  readonly expectedAxioms?: ReadonlyArray<string>;
   readonly beforeSpawn?: (args: ReadonlyArray<string>) => void;
 }) =>
   Effect.gen(function* () {
@@ -246,6 +316,10 @@ export const auditOnce = (i: {
         workspaceDir: i.dir,
         driverCache: i.cache,
         sandboxMode: i.sandboxMode ?? "strict",
+        ...(i.memoryMaxMiB === undefined
+          ? {}
+          : { memoryMaxMiB: i.memoryMaxMiB }),
+        expectedAxioms: i.expectedAxioms ?? [],
         ...i.config,
       }).pipe(
         Layer.provide(observed(i.beforeSpawn ?? (() => {}))),

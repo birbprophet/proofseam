@@ -37,10 +37,12 @@ import {
   prepareLeanEnv,
   scanClosure,
 } from "./lean-audit.ts";
+import { buildModules, exactReplay } from "./module-workers.ts";
 import {
   bindSpecHash,
   checkRootPins,
   type DepPolicy,
+  metaDepRecord,
   recheckStagedOleans,
   resolveDepPolicy,
   resolveSearchDirs,
@@ -385,6 +387,7 @@ const makeLeanAudit = (
             projectDir: realpathSync(projDir),
             dirs: searchDirs,
             roots: policy.roots,
+            metaRoots: policy.metaRoots,
             seeds: local.externals,
           })
         : [];
@@ -419,18 +422,30 @@ const makeLeanAudit = (
             : Effect.succeed(out)
         );
       };
-      const [dn, n] = [rnd(), rnd()];
-      const dOut = yield* runD("lean build", "build", dn, local.closure, true);
-      const nMods = local.closure.length;
-      const buildInfo = yield* sync(() =>
+      const n = rnd();
+      const nMods = 1;
+      const parse = (out: string, nonce: string) =>
         parseBuildOutput({
-          out: dOut,
-          nonce: dn,
+          out,
+          nonce,
           expectedMods: nMods,
           budgetLoc: policy.budgetLoc,
-        })
-      );
-      const lc = (m: string) => run("leanchecker", checker, [m]);
+        });
+      const buildInfo = yield* buildModules({
+        closure: local.closure,
+        files: local.files,
+        stageDir: rS,
+        stdRoot: local.stdRoot,
+        nonce: rnd,
+        run: (nonce, args) => runD("lean build", "build", nonce, args, true),
+        parse,
+      });
+      const lc = exactReplay({
+        closure: sc.closure,
+        nonce: rnd,
+        checker: (m) => run("leanchecker", checker, [m]),
+        driver: (nonce, m) => runD("kernel replay", "replay", nonce, [m]),
+      });
       const chk = Effect.forEach(sc.closure, lc, { concurrency: 2 });
       const [, rOut] = yield* Effect.all(
         [chk, runD("audit", "audit", n, sc.closure)],
@@ -461,6 +476,7 @@ const makeLeanAudit = (
           tags,
           budgetLoc: policy.budgetLoc,
           oleans,
+          metaDeps: metaDepRecord({ metaRoots: policy.metaRoots, oleans }),
           forbidden,
         })
       );

@@ -367,7 +367,7 @@ const VAL_FLAGS = ws(
   "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --manifest --base-manifest --observed"
 );
 const VERIFY_VAL_FLAGS = ws(
-  "--lean-path --lean-dep --olean-dir --max-tcb-loc --forbid-decl"
+  "--lean-path --lean-dep --lean-meta-dep --olean-dir --max-tcb-loc --forbid-decl"
 );
 for (const flag of VERIFY_VAL_FLAGS) VAL_FLAGS.add(flag);
 const BOOL_FLAGS = ws(
