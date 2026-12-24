@@ -83,6 +83,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/test/verifier/simp-entry.mbt.test.ts", 11],
   ["packages/core/test/verifier/statement-closure.mbt.test.ts", 20],
   ["packages/core/test/verifier/type-def-budget-mbt.test.ts", 13],
+  ["packages/core/test/verifier/vacuity-abort-mbt.test.ts", 11],
   ["packages/core/test/verifier/vacuity-premise-mbt.test.ts", 7.4],
 ]);
 
