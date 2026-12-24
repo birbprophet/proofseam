@@ -138,7 +138,7 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 **Reporting:**
 
 - A theorem is listed in at most one of `preservedTheorems`, `strengthenedTheorems`, and `addedTheorems`. One whose status improved or that dropped a non-standard axiom is listed only as strengthened.
-- A theorem named in any violation, or depending on an axiom that was refused, is in none of them. If a module's receipt or statement report is invalid, duplicated, missing, or does not match, none of its theorems is listed. If the inputs as a whole are unusable, no theorem is.
+- A theorem named in any violation, or depending on an axiom that was refused in any compared module, is in none of them. That includes theorems of an added module. If a module's receipt or statement report is invalid, duplicated, missing, or does not match, none of its theorems is listed. If the inputs as a whole are unusable, no theorem is.
 - Each theorem has at most one violation per code. Distinct causes with the same code, such as two added axioms, are joined with `; ` in one message. Findings about a whole module are not joined.
 
 **Consequences:**

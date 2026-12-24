@@ -179,10 +179,13 @@ const UNSCOPED_STATEMENTS = "<statements>";
 const UNREADABLE_INPUT: ReadonlySet<StatementImmutabilityViolationCode> =
   new Set(["invalid-receipt", "missing-receipt", "unmatched-receipt"]);
 
-const refusedTheorems = (
-  violations: ReadonlyArray<StatementImmutabilityFinding>
-): ((qualifiedName: string) => boolean) => {
+const refusedTheorems = (input: {
+  readonly violations: ReadonlyArray<StatementImmutabilityFinding>;
+  readonly axiomsOf: ReadonlyMap<string, ReadonlyArray<string>>;
+}): ((qualifiedName: string) => boolean) => {
+  const { violations, axiomsOf } = input;
   const named = new Set<string>();
+  const subjects = new Set<string>();
   const anywhere = new Set<string>();
   const modules = new Set<string>();
   for (const { code, moduleName, theoremName } of violations) {
@@ -190,6 +193,7 @@ const refusedTheorems = (
       if (UNREADABLE_INPUT.has(code)) modules.add(moduleName);
       continue;
     }
+    subjects.add(theoremName);
     if (moduleName === UNSCOPED_STATEMENTS) anywhere.add(theoremName);
     else named.add(`${moduleName}::${theoremName}`);
   }
@@ -200,7 +204,10 @@ const refusedTheorems = (
       unscoped ||
       modules.has(moduleName) ||
       named.has(qualifiedName) ||
-      anywhere.has(Arr.join(theorem, "::"))
+      anywhere.has(Arr.join(theorem, "::")) ||
+      Arr.some(axiomsOf.get(qualifiedName) ?? [], (axiom) =>
+        subjects.has(axiom)
+      )
     );
   };
 };
@@ -211,11 +218,12 @@ const buildVerdict = (input: {
   readonly addedTheorems: ReadonlyArray<string>;
   readonly strengthenedTheorems: ReadonlyArray<string>;
   readonly violations: ReadonlyArray<StatementImmutabilityFinding>;
+  readonly axiomsOf: ReadonlyMap<string, ReadonlyArray<string>>;
   readonly baseReceiptDigests: ReadonlyArray<C.Sha256Digest>;
   readonly headReceiptDigests: ReadonlyArray<C.Sha256Digest>;
 }): StatementImmutabilityVerdict => {
   const modulesCompared = sortUniqueStrings(input.modulesCompared);
-  const refused = refusedTheorems(input.violations);
+  const refused = refusedTheorems(input);
   const vouched = (names: ReadonlyArray<string>) =>
     Arr.filter(sortUniqueStrings(names), (name) => !refused(name));
   const preservedTheorems = vouched(input.preservedTheorems);
@@ -280,6 +288,7 @@ const failSingle = (
         message,
       },
     ],
+    axiomsOf: new Map(),
     baseReceiptDigests: [],
     headReceiptDigests: [],
   });
@@ -1503,24 +1512,6 @@ export const compareStatementImmutability = (
       }
 
       compareAxiomTypes({ base, head, baseReport, headReport, violations });
-      const refusedAxioms = new Set(
-        Arr.flatMap(violations, (v) =>
-          v.moduleName === base.moduleName && v.theoremName !== undefined
-            ? [v.theoremName]
-            : []
-        )
-      );
-      const restsOnRefusedAxiom = (
-        name: string,
-        evidence: Result.Result<ParsedClaimEvidence, string>
-      ): boolean =>
-        Arr.some(
-          [
-            ...(Result.isSuccess(evidence) ? evidence.success.axioms : []),
-            ...(headReportThms.get(name)?.axioms ?? []),
-          ],
-          (axiom) => refusedAxioms.has(axiom)
-        );
 
       for (const [name, baseClaim] of baseClaims) {
         const qualName = `${base.moduleName}::${name}`;
@@ -1884,7 +1875,6 @@ export const compareStatementImmutability = (
             });
         }
 
-        if (restsOnRefusedAxiom(name, headEv)) continue;
         (strengthened ? strengthenedTheorems : preservedTheorems).push(
           qualName
         );
@@ -1935,7 +1925,7 @@ export const compareStatementImmutability = (
           allowedStd,
           violations,
         });
-        if (!restsOnRefusedAxiom(name, headEv)) addedTheorems.push(qualName);
+        addedTheorems.push(qualName);
       }
 
       if (baseReport !== undefined) {
@@ -2157,7 +2147,20 @@ export const compareStatementImmutability = (
     }
   }
 
+  const axiomsOf = new Map(
+    Arr.flatMap(headReceipts, ({ moduleName, claims }) =>
+      Arr.map(claims, (claim) => {
+        const evidence = parseClaimEvidence(claim);
+        return [
+          `${moduleName}::${claim.name}`,
+          Result.isSuccess(evidence) ? evidence.success.axioms : [],
+        ] as const;
+      })
+    )
+  );
+
   return buildVerdict({
+    axiomsOf,
     modulesCompared,
     preservedTheorems,
     addedTheorems,

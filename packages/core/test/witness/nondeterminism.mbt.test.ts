@@ -6,6 +6,9 @@ import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 
+import { parseJsSync } from "../../src/witness/js-parse.ts";
+import { collectAliases } from "../../src/witness/nondeterminism.ts";
+
 const TIMEOUT = 60_000;
 const linesOf = (source: string, filename = "src/app.ts") =>
   Arr.flatMap(collectDiagnostics({ source, filename }), (f) =>
@@ -373,6 +376,65 @@ it.effect(
               Arr.flatMap(rows, (r, i) => (r.read ? [i + 1] : [])),
               code
             );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const ALTERNATIVES: ReadonlyArray<(a: string, b: string) => string> = [
+  (a, b) => `c ? ${a} : ${b}`,
+  (a, b) => `${a} ?? ${b}`,
+  (a, b) => `${a} || ${b}`,
+  (a, b) => `${a} && ${b}`,
+  (a, b) => `c ? (${a} ?? ${b}) : (${b} || ${a})`,
+];
+const HELD = ["stub", "Math", "Date", "crypto"] as const;
+const DEPTHS = [1, 2, 4, 40];
+
+it.effect(
+  "holds each reachable global once however many equivalent alternatives lead to it",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          form: [0, 1, 2, 3, 4],
+          left: HELD,
+          right: HELD,
+          reassigned: [false, true] as const,
+          reversed: [false, true] as const,
+        },
+        prop: ({ form, left, right, reassigned, reversed }) =>
+          Effect.sync(() => {
+            const roots = Arr.filter(
+              Arr.dedupe([left, right]),
+              (root) => root !== "stub"
+            );
+            for (const depth of DEPTHS) {
+              const steps = Arr.makeBy(depth, (i) => {
+                if (i === 0 && reassigned)
+                  return `var a1 = ${left}; a1 = ${right};`;
+                const [a, b] = i === 0 ? [left, right] : [`a${i}`, `a${i}`];
+                return `var a${i + 1} = ${ALTERNATIVES[form]?.(a, b) ?? ""};`;
+              });
+              const lines = reversed ? Arr.reverse(steps) : steps;
+              const source = Arr.join(lines, "\n");
+              const aliases = collectAliases(
+                parseJsSync({ filename: "a.ts", source }).program
+              );
+              for (const name of Arr.makeBy(depth, (i) => `a${i + 1}`))
+                assert.sameDeepMembers(
+                  [...(aliases.get(name) ?? [])],
+                  Arr.map(roots, (root) => [root]),
+                  `${name} at depth ${depth}`
+                );
+              const used = `${source}\na${depth}.random();\nnew a${depth}();`;
+              assert.deepStrictEqual(linesOf(used), [
+                ...(Arr.contains(roots, "Math") ? [depth + 1] : []),
+                ...(Arr.contains(roots, "Date") ? [depth + 2] : []),
+              ]);
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

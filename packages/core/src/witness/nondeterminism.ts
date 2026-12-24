@@ -43,11 +43,11 @@ const list = (v: unknown): ReadonlyArray<unknown> => (A.isArray(v) ? v : []);
 const startsWith = (chain: Chain, prefix: Chain): boolean =>
   prefix.length <= chain.length &&
   A.every(prefix, (part, i) => chain[i] === part);
+const sameChain = (a: Chain, b: Chain): boolean =>
+  a.length === b.length && startsWith(a, b);
+const distinct = (chains: Chains): Chains => A.dedupeWith(chains, sameChain);
 const isSource = (chain: Chain): boolean =>
-  A.some(
-    NAMED_SOURCES,
-    (source) => source.length === chain.length && startsWith(source, chain)
-  );
+  A.some(NAMED_SOURCES, (source) => sameChain(source, chain));
 const isTracked = (chain: Chain): boolean =>
   A.some(TRACKED, (source) => startsWith(source, chain));
 
@@ -98,7 +98,8 @@ const collectNodes = (root: unknown): ReadonlyArray<Node> => {
 };
 
 const makeResolver = (aliases: ReadonlyMap<string, Chains>) => {
-  const resolve = (v: unknown): Chains => {
+  const resolve = (v: unknown): Chains => distinct(alternatives(v));
+  const alternatives = (v: unknown): Chains => {
     if (!isNode(v)) return [];
     const type = text(v, "type") ?? "";
     if (WRAPPERS.has(type)) return resolve(v["expression"]);
@@ -238,9 +239,10 @@ const spread = (
     }
 };
 
-const collectAliases = (
-  nodes: ReadonlyArray<Node>
+export const collectAliases = (
+  program: unknown
 ): ReadonlyMap<string, Chains> => {
+  const nodes = collectNodes(program);
   const aliases = new Map<string, Chains>();
   const resolve = makeResolver(aliases);
   let grew = true;
@@ -256,13 +258,9 @@ const collectAliases = (
           if (name === undefined) return;
           const known = aliases.get(name) ?? [];
           const fresh = A.filter(
-            chains,
+            distinct(chains),
             (chain) =>
-              !isSource(chain) &&
-              !A.some(
-                known,
-                (k) => k.length === chain.length && startsWith(k, chain)
-              )
+              !isSource(chain) && !A.some(known, (k) => sameChain(k, chain))
           );
           if (fresh.length === 0) return;
           aliases.set(name, [...known, ...fresh]);
@@ -324,7 +322,7 @@ export const nondeterminismOffsets = (
   program: unknown
 ): ReadonlyArray<number> => {
   const nodes = collectNodes(program);
-  const resolve = makeResolver(collectAliases(nodes));
+  const resolve = makeResolver(collectAliases(program));
   const written = writtenMembers(nodes);
   const offsets: Array<number> = [];
   for (const node of nodes) {

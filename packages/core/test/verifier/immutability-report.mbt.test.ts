@@ -609,3 +609,119 @@ it.effect(
     }),
   TIMEOUT
 );
+
+it.effect(
+  "drops a theorem that rests on an axiom refused in another module, whatever the module order",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          refused: [false, true] as const,
+          axiom: [GIFT, "propext"] as const,
+          bucket: ["added", "preserved", "strengthened"] as const,
+          stated: [false, true] as const,
+          newFirst: [false, true] as const,
+          baseFirst: [false, true] as const,
+        },
+        prop: ({ refused, axiom, bucket, stated, newFirst, baseFirst }) =>
+          Effect.sync(() => {
+            const main = (head: boolean) =>
+              sideOf({
+                moduleName: "Main",
+                change: "retyped",
+                mode: "reports",
+                head: head && refused,
+              });
+            const thm = rowOf({
+              name: "leaf",
+              rawType: "C(True,[])",
+              axioms: [axiom],
+              definitions: [],
+            });
+            const steady = main(false);
+            const leafOf = (status: "assumed" | "proven") => {
+              const receipt: C.VerificationReceipt = {
+                ...steady.receipt,
+                moduleName: "Main.New",
+                theoremCount: 1,
+                claims: [
+                  {
+                    name: "leaf",
+                    status,
+                    evidence: `lean4 kernel proof; axioms: ${axiom}; stmt=${thm.statementHash}; mem=systemd; sandbox=bwrap`,
+                  },
+                ],
+              };
+              const {
+                expectedAxioms: _axioms,
+                reportDigest: _digest,
+                ...rest
+              } = steady.report;
+              const body = {
+                ...rest,
+                moduleName: "Main.New",
+                theorems: [thm],
+                closure: [],
+              };
+              return {
+                receipt,
+                report: {
+                  ...body,
+                  reportDigest: V.computeStatementReportDigest(body),
+                },
+              };
+            };
+            const order = <T>(items: ReadonlyArray<T>, flip: boolean) =>
+              flip ? Arr.reverse(items) : items;
+            const was = order(
+              bucket === "added"
+                ? [main(false)]
+                : [
+                    main(false),
+                    leafOf(bucket === "strengthened" ? "assumed" : "proven"),
+                  ],
+              baseFirst
+            );
+            const now = order([main(true), leafOf("proven")], newFirst);
+            const result = V.compareStatementImmutability({
+              baseReceipt: Arr.map(was, (s) => s.receipt),
+              headReceipt: Arr.map(now, (s) => s.receipt),
+              ...(stated
+                ? {
+                    baseStatements: Arr.map(was, (s) => s.report),
+                    headStatements: Arr.map(now, (s) => s.report),
+                  }
+                : {}),
+              allowedStandardAxioms: [...C.STANDARD_KERNEL_AXIOMS, GIFT],
+            });
+            coherent(result);
+            const detail = JSON.stringify({ bucket, result });
+            assert.strictEqual(result.accepted, !refused, detail);
+            const leaf = refused && axiom === GIFT ? [] : ["Main.New::leaf"];
+            const inBucket = (name: typeof bucket) =>
+              bucket === name ? leaf : [];
+            assert.deepStrictEqual(
+              [...result.addedTheorems],
+              inBucket("added"),
+              detail
+            );
+            assert.deepStrictEqual(
+              [...result.strengthenedTheorems],
+              inBucket("strengthened"),
+              detail
+            );
+            assert.deepStrictEqual(
+              [...result.preservedTheorems],
+              [
+                ...inBucket("preserved"),
+                "Main::other",
+                ...(refused ? [] : ["Main::target"]),
+              ],
+              detail
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);

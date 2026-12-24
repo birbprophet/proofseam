@@ -7767,8 +7767,13 @@
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "if (!restsOnRefusedAxiom(name, headEv)) addedTheorems.push(qualName);",
-          "replace": "addedTheorems.push(qualName);"
+          "find": "    subjects.add(theoremName);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "subjects.has(axiom)",
+          "replace": "named.has(`Main::${axiom}`) && qualifiedName.startsWith(\"Main::\")"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
@@ -7819,11 +7824,6 @@
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "          if (!reported)\n",
           "replace": "          if (true)\n"
-        },
-        {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "if (restsOnRefusedAxiom(name, headEv)) continue;",
-          "replace": ""
         }
       ]
     },
@@ -8098,6 +8098,16 @@
           "file": "packages/core/src/witness/nondeterminism.ts",
           "find": "          grew = true;\n",
           "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "A.dedupeWith(chains, sameChain)",
+          "replace": "chains"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (fresh.length === 0) return;",
+          "replace": "if (fresh.length === 0 || known.length > 0) return;"
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
