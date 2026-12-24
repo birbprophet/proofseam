@@ -360,8 +360,17 @@ fn word_in<const N: usize>(window: &[u8; N], at: usize) -> Option<u64> {
 fn number_in<const N: usize>(window: &[u8; N], at: usize) -> Option<(u32, usize)> {
     let digits = word_in(window, at)? ^ (ONES * 0x30);
     let [first, ..] = digits.to_le_bytes();
-    let (Some(marks), 0..=8) = (NonZeroU64::new(digit_ends(digits)), first.wrapping_sub(1)) else {
+    if first.wrapping_sub(1) > 8 {
         return other_number(window, at);
+    }
+    let Some(marks) = NonZeroU64::new(digit_ends(digits)) else {
+        let value = low_half(eight_digits(digits));
+        let next = window.get(at.wrapping_add(8))? ^ 0x30;
+        return Some(if next > 9 {
+            (value, 8)
+        } else {
+            (value.wrapping_mul(10).wrapping_add(u32::from(next)), 9)
+        });
     };
     let end = marks.trailing_zeros();
     let value = eight_digits(digits.wrapping_shl(71_u32.wrapping_sub(end)));
