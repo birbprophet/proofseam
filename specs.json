@@ -13566,6 +13566,56 @@
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "  if (isPlainRecord(left) && isPlainRecord(right)) {\n    if (leftSeen.has(left) || rightSeen.has(right))\n      return {",
           "replace": "  if (isPlainRecord(left) && isPlainRecord(right)) {\n    if (leftSeen.has(left) || rightSeen.has(right)) return undefined;\n    if (false)\n      return {"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (typeof bits !== \"string\" || !F64_HEX_RE.test(bits))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (typeof bits !== \"string\" || !F32_HEX_RE.test(bits))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "return `[\"ieee754\",\"${decoded.success.kind}\",\"${decoded.success.bits}\"]`;",
+          "replace": "return `[\"ieee754\",\"${decoded.success.kind}\",\"${decoded.success.bits}\",\"${decoded.success.display ?? \"\"}\"]`;"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (baseRes.success.mode !== \"exact\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (!isExactFieldKey(fieldKey))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (reason === undefined)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field ulp tolerance`",
+          "replace": "if (false)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field ulp tolerance`"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (reason === undefined)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field abs tolerance`",
+          "replace": "if (false)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field abs tolerance`"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (bitsNanPolicy === \"forbid\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (bitsNanPolicy === \"bit-identical\") {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (bitsSignedZeroPolicy === \"distinct\")",
+          "replace": "if (false)"
         }
       ]
     },
@@ -13614,6 +13664,100 @@
         {
           "file": "packages/core/src/contract/seek-equivalence.ts",
           "find": "input.shrinkWitness !== false",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (typeof engine.attemptFailedLoad !== \"function\") {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (!rejected) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (isFailedLoad && run.faultRejected !== true) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "code: sawFailedLoad ? \"post-failed-load-contamination\" : diff.code,",
+          "replace": "code: diff.code,"
+        }
+      ]
+    },
+    "packages/core/test/contract/two-phase-oracle.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/two-phase-oracle.ts",
+        "packages/core/src/contract/seam-value.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (declared.size < 2) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (!declared.has(args.referenceTarget)) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (rawDigests.length === 0) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (expectedTicks !== undefined && rawDigests.length < expectedTicks) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (tickVal <= prevTick) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (peerDigests.length !== refDigests.length) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "} else if (peerEntry.digest !== refEntry.digest) {",
+          "replace": "} else if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (p1TickRaw !== undefined && p1TickRaw !== meta.tick) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (refEntities.size === 0) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (entityMap.has(entName)) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (refFields !== undefined && peerFields === undefined) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (\n    p1TickRaw !== undefined &&\n    violations.length === 0 &&\n    toleratedDeviations.length === 0\n  ) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "p1.ticksScanned < refLen",
           "replace": "false"
         }
       ]

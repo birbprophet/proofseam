@@ -536,4 +536,398 @@ describe("universal seek / state-reset equivalence law MBT", () => {
           }),
       })
   );
+
+  it.effect(
+    "enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs",
+    () =>
+      checkTapeRuns({
+        seed: 0x2843_0004,
+        runs: 60,
+        concurrency: 4,
+        gen: (t, run) => ({
+          mode: run % 7,
+          triggerTick: t.int(2, 8),
+          postSeekTick: t.int(0, 5),
+          postSteps: t.int(1, 4),
+          seedVal: t.int(1, 500_000),
+        }),
+        prop: ({ mode, triggerTick, postSeekTick, postSteps, seedVal }) =>
+          Effect.sync(() => {
+            const caseId = `case/failed-load/${String(seedVal)}`;
+            const makeFaultableEngine = (opts: {
+              readonly swallowFault?: boolean;
+              readonly leakStateAfterFault?: boolean;
+              readonly leakEventAfterFault?: boolean;
+              readonly omitHandler?: boolean;
+            }): C.SeekableEngine => {
+              let tick = 0;
+              let pos = 0;
+              let lastEmittedTick = -1;
+              let leakedBias = 0;
+              let leakedGhostEvent = false;
+
+              const computeAt = (t: number) => {
+                const nextPos = t * 3 + leakedBias;
+                const emitted: Array<{
+                  readonly kind: string;
+                  readonly tick: number;
+                }> = [];
+                if (t >= triggerTick && lastEmittedTick < triggerTick) {
+                  emitted.push({ kind: "milestone", tick: triggerTick });
+                  lastEmittedTick = t;
+                }
+                if (leakedGhostEvent) {
+                  emitted.push({ kind: "stale-fault-residue", tick: t });
+                }
+                return { nextPos, emitted };
+              };
+
+              let lastEvents: ReadonlyArray<unknown> = [];
+
+              const makeObs = (): C.SeekObservation => ({
+                tick,
+                state: {
+                  pos: C.encodeIeee754F64(
+                    pos,
+                    leakedBias === 0 ? "clean" : "contaminated"
+                  ),
+                  tick,
+                },
+                events: lastEvents,
+              });
+
+              const advanceTo = (target: number): C.SeekObservation => {
+                tick = 0;
+                pos = 0;
+                lastEmittedTick = -1;
+                lastEvents = [];
+                if (target === 0) {
+                  const r = computeAt(0);
+                  pos = r.nextPos;
+                  lastEvents = r.emitted;
+                  return makeObs();
+                }
+                for (let t = 1; t <= target; t += 1) {
+                  tick = t;
+                  const r = computeAt(t);
+                  pos = r.nextPos;
+                  lastEvents = r.emitted;
+                }
+                return makeObs();
+              };
+
+              const base: C.SeekableEngine = {
+                observe: () => {
+                  const r =
+                    tick === 0
+                      ? computeAt(0)
+                      : { nextPos: pos, emitted: lastEvents };
+                  pos = r.nextPos;
+                  lastEvents = r.emitted;
+                  return makeObs();
+                },
+                step: () => {
+                  tick += 1;
+                  const r = computeAt(tick);
+                  pos = r.nextPos;
+                  lastEvents = r.emitted;
+                  return makeObs();
+                },
+                seek: (targetTick: number) => advanceTo(targetTick),
+              };
+
+              if (opts.omitHandler) return base;
+              return {
+                ...base,
+                attemptFailedLoad: () => {
+                  if (opts.leakStateAfterFault) leakedBias = 0.5;
+                  if (opts.leakEventAfterFault) leakedGhostEvent = true;
+                  if (opts.swallowFault) return Result.succeed(undefined);
+                  return Result.fail("corrupt-snapshot-header");
+                },
+              };
+            };
+
+            const schedule: ReadonlyArray<C.SeekScheduleStep> = [
+              { targetTick: 2, stepsAfterSeek: 1 },
+              {
+                kind: "failed-load",
+                targetTick: 0,
+                stepsAfterSeek: 0,
+                faultId: "corrupt-scene-v1",
+                reason: "truncated header",
+                payload: { bytes: 12 },
+              },
+              { targetTick: postSeekTick, stepsAfterSeek: postSteps },
+            ];
+
+            if (mode === 0) {
+              const v = C.verifySeekEquivalence({
+                seamId: "timeline/failed-load-clean",
+                target: "wasm",
+                seed: seedVal,
+                caseId,
+                createEngine: () => makeFaultableEngine({}),
+                schedule,
+              });
+              assertValidVerdict(v);
+              assert.isTrue(v.accepted);
+              assert.strictEqual(v.directions.failedLoad, 1);
+              return;
+            }
+
+            if (mode === 1) {
+              const v = C.verifySeekEquivalence({
+                seamId: "timeline/failed-load-state-leak",
+                target: "wasm",
+                seed: seedVal,
+                caseId,
+                createEngine: () =>
+                  makeFaultableEngine({ leakStateAfterFault: true }),
+                schedule,
+              });
+              assertValidVerdict(v);
+              assert.isFalse(v.accepted);
+              assert.include(codesOf(v), "post-failed-load-contamination");
+              assert.isNotNull(v.failureWitness);
+              assert.strictEqual(v.failureWitness.phase, "post-failed-load");
+              assert.strictEqual(v.failureWitness.target, "wasm");
+              assert.strictEqual(v.failureWitness.seed, seedVal);
+              assert.strictEqual(v.failureWitness.caseId, caseId);
+              assert.strictEqual(v.failureWitness.field, "pos");
+              assert.isNotEmpty(v.failureWitness.expected);
+              assert.isNotEmpty(v.failureWitness.actual);
+              return;
+            }
+
+            if (mode === 2) {
+              const v = C.verifySeekEquivalence({
+                seamId: "timeline/failed-load-event-leak",
+                target: "native-rust",
+                seed: seedVal,
+                caseId,
+                createEngine: () =>
+                  makeFaultableEngine({ leakEventAfterFault: true }),
+                schedule,
+              });
+              assertValidVerdict(v);
+              assert.isFalse(v.accepted);
+              assert.include(codesOf(v), "post-failed-load-contamination");
+              assert.strictEqual(v.failureWitness?.phase, "post-failed-load");
+              assert.strictEqual(v.failureWitness?.target, "native-rust");
+              assert.strictEqual(v.failureWitness?.seed, seedVal);
+              assert.strictEqual(v.failureWitness?.caseId, caseId);
+              return;
+            }
+
+            if (mode === 3) {
+              const v = C.verifySeekEquivalence({
+                seamId: "timeline/failed-load-swallowed",
+                target: "wasm",
+                seed: seedVal,
+                caseId,
+                createEngine: () => makeFaultableEngine({ swallowFault: true }),
+                schedule,
+              });
+              assertValidVerdict(v);
+              assert.isFalse(v.accepted);
+              assert.include(codesOf(v), "failed-load-not-rejected");
+              assert.strictEqual(v.failureWitness?.phase, "failed-load");
+              assert.strictEqual(v.failureWitness?.actual, '["accepted"]');
+              assert.strictEqual(v.failureWitness?.target, "wasm");
+              assert.strictEqual(v.failureWitness?.seed, seedVal);
+              assert.strictEqual(v.failureWitness?.caseId, caseId);
+              return;
+            }
+
+            if (mode === 4) {
+              const v = C.verifySeekEquivalence({
+                seamId: "timeline/failed-load-no-handler",
+                target: "wasm",
+                seed: seedVal,
+                caseId,
+                createEngine: () => makeFaultableEngine({ omitHandler: true }),
+                schedule,
+              });
+              assertValidVerdict(v);
+              assert.isFalse(v.accepted);
+              assert.include(codesOf(v), "failed-load-not-rejected");
+              assert.strictEqual(v.failureWitness?.phase, "failed-load");
+              assert.strictEqual(
+                v.failureWitness?.actual,
+                '["missing-handler"]'
+              );
+              return;
+            }
+
+            if (mode === 5) {
+              const refObs0: C.SeekObservation = {
+                tick: 0,
+                state: { x: C.encodeIeee754F64(0, "0.0") },
+                events: [],
+              };
+              const refObs1: C.SeekObservation = {
+                tick: 1,
+                state: { x: C.encodeIeee754F64(1, "1.0") },
+                events: [],
+              };
+              const vNotRejected = C.evaluateSeekEquivalence({
+                schemaVersion: C.SEEK_EQUIVALENCE_SCHEMA_VERSION,
+                seamId: "timeline/declarative-failed-load",
+                target: "wgsl",
+                seed: seedVal,
+                caseId,
+                referenceTrace: [refObs0, refObs1],
+                schedule: [
+                  {
+                    kind: "failed-load",
+                    targetTick: 0,
+                    stepsAfterSeek: 0,
+                    faultId: "bad-shader",
+                  },
+                  { targetTick: 0, stepsAfterSeek: 1 },
+                ],
+                seekRuns: [
+                  {
+                    scheduleIndex: 0,
+                    targetTick: 0,
+                    faultRejected: false,
+                    observations: [refObs0],
+                  },
+                  {
+                    scheduleIndex: 1,
+                    targetTick: 0,
+                    observations: [refObs0, refObs1],
+                  },
+                ],
+              });
+              assertValidVerdict(vNotRejected);
+              assert.isFalse(vNotRejected.accepted);
+              assert.include(codesOf(vNotRejected), "failed-load-not-rejected");
+
+              const vClean = C.evaluateSeekEquivalenceJson(
+                JSON.stringify({
+                  schemaVersion: C.SEEK_EQUIVALENCE_SCHEMA_VERSION,
+                  seamId: "timeline/declarative-failed-load",
+                  target: "wgsl",
+                  seed: seedVal,
+                  caseId,
+                  referenceTrace: [refObs0, refObs1],
+                  schedule: [
+                    {
+                      kind: "failed-load",
+                      targetTick: 0,
+                      stepsAfterSeek: 0,
+                      faultId: "bad-shader",
+                    },
+                    { targetTick: 0, stepsAfterSeek: 1 },
+                  ],
+                  seekRuns: [
+                    {
+                      scheduleIndex: 0,
+                      targetTick: 0,
+                      faultRejected: true,
+                      observations: [
+                        {
+                          tick: 0,
+                          state: {
+                            x: C.encodeIeee754F64(0, "ignored-display"),
+                          },
+                          events: [],
+                        },
+                      ],
+                    },
+                    {
+                      scheduleIndex: 1,
+                      targetTick: 0,
+                      observations: [
+                        {
+                          tick: 0,
+                          state: {
+                            x: C.encodeIeee754F64(0, "ignored-display"),
+                          },
+                          events: [],
+                        },
+                        {
+                          tick: 1,
+                          state: {
+                            x: C.encodeIeee754F64(1, "ignored-display"),
+                          },
+                          events: [],
+                        },
+                      ],
+                    },
+                  ],
+                })
+              );
+              assertValidVerdict(vClean);
+              assert.isTrue(vClean.accepted);
+              assert.strictEqual(vClean.directions.failedLoad, 1);
+              return;
+            }
+
+            const vPostContam = C.evaluateSeekEquivalence({
+              schemaVersion: C.SEEK_EQUIVALENCE_SCHEMA_VERSION,
+              seamId: "timeline/declarative-post-fault-contam",
+              target: "wgsl",
+              seed: seedVal,
+              caseId,
+              referenceTrace: [
+                { tick: 0, state: { x: C.encodeIeee754F64(0) }, events: [] },
+                { tick: 1, state: { x: C.encodeIeee754F64(1) }, events: [] },
+              ],
+              schedule: [
+                {
+                  kind: "failed-load",
+                  targetTick: 0,
+                  stepsAfterSeek: 0,
+                  faultId: "bad-scene",
+                },
+                { targetTick: 0, stepsAfterSeek: 1 },
+              ],
+              seekRuns: [
+                {
+                  scheduleIndex: 0,
+                  targetTick: 0,
+                  faultRejected: true,
+                  observations: [
+                    {
+                      tick: 0,
+                      state: { x: C.encodeIeee754F64(0) },
+                      events: [],
+                    },
+                  ],
+                },
+                {
+                  scheduleIndex: 1,
+                  targetTick: 0,
+                  observations: [
+                    {
+                      tick: 0,
+                      state: { x: C.encodeIeee754F64(0) },
+                      events: [],
+                    },
+                    {
+                      tick: 1,
+                      state: { x: C.encodeIeee754F64(-0) },
+                      events: [],
+                    },
+                  ],
+                },
+              ],
+            });
+            assertValidVerdict(vPostContam);
+            assert.isFalse(vPostContam.accepted);
+            assert.include(
+              codesOf(vPostContam),
+              "post-failed-load-contamination"
+            );
+            assert.strictEqual(vPostContam.failureWitness?.target, "wgsl");
+            assert.strictEqual(vPostContam.failureWitness?.tick, 1);
+            assert.strictEqual(vPostContam.failureWitness?.field, "x");
+            assert.strictEqual(vPostContam.failureWitness?.seed, seedVal);
+            assert.strictEqual(vPostContam.failureWitness?.caseId, caseId);
+          }),
+      })
+  );
 });

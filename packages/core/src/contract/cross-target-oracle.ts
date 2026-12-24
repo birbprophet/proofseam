@@ -12,14 +12,18 @@ import {
   digestSeamValue,
   encodeSeamValue,
   EXACT_SEAM_FLOAT_POLICY,
+  extractEntityAndField,
   isNonBlankWellFormed,
   isPlainRecord,
   isSafeNat,
   isSafePos,
+  isSafeSeed,
   NonBlankWellFormedString as NB,
   ownKeysSorted,
   safeErrorText,
+  SeamDistance,
   SeamFloatPolicy,
+  SeamSeed,
   validateSeamFloatPolicy,
 } from "./seam-value.ts";
 import { parseStrictJson } from "./strict-json.ts";
@@ -90,6 +94,8 @@ export type CrossTargetBoundaryCheck = typeof CrossTargetBoundaryCheck.Type;
 export const CrossTargetOracleInput = St({
   schemaVersion: L(CROSS_TARGET_ORACLE_SCHEMA_VERSION),
   seamId: NB,
+  seed: Opt(SeamSeed),
+  caseId: Opt(NB),
   declaredTargets: A(NB),
   referenceTarget: Opt(NB),
   minSteps: Opt(Pos),
@@ -131,14 +137,22 @@ export const CrossTargetMismatchPhase = Lit([
 export type CrossTargetMismatchPhase = typeof CrossTargetMismatchPhase.Type;
 
 export const CrossTargetMismatchWitness = St({
+  target: NB,
   leftTarget: NB,
   rightTarget: NB,
   stepIndex: StrictNat,
   tick: StrictNat,
+  entity: NB,
+  field: NB,
   phase: CrossTargetMismatchPhase,
   fieldPath: NB,
+  expected: S.String,
+  actual: S.String,
   leftValue: S.String,
   rightValue: S.String,
+  seed: SeamSeed,
+  caseId: NB,
+  distance: Opt(SeamDistance),
   ulpDelta: Opt(S.Finite),
   absDelta: Opt(S.Finite),
   message: NB,
@@ -241,6 +255,8 @@ const refuseInput = (
 const ALLOWED_TOP_KEYS = new Set<string>([
   "schemaVersion",
   "seamId",
+  "seed",
+  "caseId",
   "declaredTargets",
   "referenceTarget",
   "minSteps",
@@ -697,10 +713,56 @@ const validateSteps = (
   return valid ? steps : undefined;
 };
 
+const makeWitness = (args: {
+  readonly leftTarget: string;
+  readonly rightTarget: string;
+  readonly stepIndex: number;
+  readonly tick: number;
+  readonly phase: CrossTargetMismatchPhase;
+  readonly fieldPath: string;
+  readonly leftValue: string;
+  readonly rightValue: string;
+  readonly seed: SeamSeed;
+  readonly caseId: string;
+  readonly ulpDelta?: number;
+  readonly absDelta?: number;
+  readonly distance?: SeamDistance;
+  readonly message: string;
+}): CrossTargetMismatchWitness => {
+  const { entity, field } = extractEntityAndField(args.fieldPath);
+  return {
+    target: args.rightTarget,
+    leftTarget: args.leftTarget,
+    rightTarget: args.rightTarget,
+    stepIndex: args.stepIndex,
+    tick: args.tick,
+    entity,
+    field,
+    phase: args.phase,
+    fieldPath: args.fieldPath,
+    expected: args.leftValue,
+    actual: args.rightValue,
+    leftValue: args.leftValue,
+    rightValue: args.rightValue,
+    seed: args.seed,
+    caseId: args.caseId,
+    ...(args.distance === undefined ? {} : { distance: args.distance }),
+    ...(args.ulpDelta !== undefined && Number.isFinite(args.ulpDelta)
+      ? { ulpDelta: args.ulpDelta }
+      : {}),
+    ...(args.absDelta !== undefined && Number.isFinite(args.absDelta)
+      ? { absDelta: args.absDelta }
+      : {}),
+    message: args.message,
+  };
+};
+
 const compareStepPair = (
   left: ValidatedTrace,
   right: ValidatedTrace,
   policy: SeamFloatPolicy,
+  seed: SeamSeed,
+  caseId: string,
   violations: Array<CrossTargetOracleFinding>
 ): CrossTargetMismatchWitness | null => {
   if (left.steps.length !== right.steps.length) {
@@ -718,7 +780,7 @@ const compareStepPair = (
       fieldPath: "steps.length",
       message,
     });
-    return {
+    return makeWitness({
       leftTarget: left.target,
       rightTarget: right.target,
       stepIndex: minLen,
@@ -727,8 +789,10 @@ const compareStepPair = (
       fieldPath: "steps.length",
       leftValue: encodeSeamValue(left.steps.length),
       rightValue: encodeSeamValue(right.steps.length),
+      seed,
+      caseId,
       message,
-    };
+    });
   }
   for (let i = 0; i < left.steps.length; i += 1) {
     const ls = left.steps[i];
@@ -743,7 +807,7 @@ const compareStepPair = (
         fieldPath: "tick",
         message,
       });
-      return {
+      return makeWitness({
         leftTarget: left.target,
         rightTarget: right.target,
         stepIndex: i,
@@ -752,8 +816,10 @@ const compareStepPair = (
         fieldPath: "tick",
         leftValue: encodeSeamValue(ls.tick),
         rightValue: encodeSeamValue(rs.tick),
+        seed,
+        caseId,
         message,
-      };
+      });
     }
     if (ls.hasActions !== rs.hasActions) {
       const message = `actions presence mismatch at step ${String(i)} between ${left.target} and ${right.target}`;
@@ -764,7 +830,7 @@ const compareStepPair = (
         fieldPath: "actions",
         message,
       });
-      return {
+      return makeWitness({
         leftTarget: left.target,
         rightTarget: right.target,
         stepIndex: i,
@@ -773,8 +839,10 @@ const compareStepPair = (
         fieldPath: "actions",
         leftValue: ls.hasActions ? encodeSeamValue(ls.actions) : '["missing"]',
         rightValue: rs.hasActions ? encodeSeamValue(rs.actions) : '["missing"]',
+        seed,
+        caseId,
         message,
-      };
+      });
     }
     if (ls.hasActions && rs.hasActions) {
       const actDiff = compareSeamValues({
@@ -791,7 +859,7 @@ const compareStepPair = (
           fieldPath: actDiff.path,
           message: actDiff.message,
         });
-        return {
+        return makeWitness({
           leftTarget: left.target,
           rightTarget: right.target,
           stepIndex: i,
@@ -800,16 +868,19 @@ const compareStepPair = (
           fieldPath: actDiff.path,
           leftValue: actDiff.leftEncoded,
           rightValue: actDiff.rightEncoded,
-          ...(actDiff.ulpDelta !== undefined &&
-          Number.isFinite(actDiff.ulpDelta)
-            ? { ulpDelta: actDiff.ulpDelta }
-            : {}),
-          ...(actDiff.absDelta !== undefined &&
-          Number.isFinite(actDiff.absDelta)
-            ? { absDelta: actDiff.absDelta }
-            : {}),
+          seed,
+          caseId,
+          ...(actDiff.distance === undefined
+            ? {}
+            : { distance: actDiff.distance }),
+          ...(actDiff.ulpDelta === undefined
+            ? {}
+            : { ulpDelta: actDiff.ulpDelta }),
+          ...(actDiff.absDelta === undefined
+            ? {}
+            : { absDelta: actDiff.absDelta }),
           message: actDiff.message,
-        };
+        });
       }
     }
     const stateDiff = compareSeamValues({
@@ -826,7 +897,7 @@ const compareStepPair = (
         fieldPath: stateDiff.path,
         message: stateDiff.message,
       });
-      return {
+      return makeWitness({
         leftTarget: left.target,
         rightTarget: right.target,
         stepIndex: i,
@@ -835,16 +906,19 @@ const compareStepPair = (
         fieldPath: stateDiff.path,
         leftValue: stateDiff.leftEncoded,
         rightValue: stateDiff.rightEncoded,
-        ...(stateDiff.ulpDelta !== undefined &&
-        Number.isFinite(stateDiff.ulpDelta)
-          ? { ulpDelta: stateDiff.ulpDelta }
-          : {}),
-        ...(stateDiff.absDelta !== undefined &&
-        Number.isFinite(stateDiff.absDelta)
-          ? { absDelta: stateDiff.absDelta }
-          : {}),
+        seed,
+        caseId,
+        ...(stateDiff.distance === undefined
+          ? {}
+          : { distance: stateDiff.distance }),
+        ...(stateDiff.ulpDelta === undefined
+          ? {}
+          : { ulpDelta: stateDiff.ulpDelta }),
+        ...(stateDiff.absDelta === undefined
+          ? {}
+          : { absDelta: stateDiff.absDelta }),
         message: stateDiff.message,
-      };
+      });
     }
     if (ls.events.length !== rs.events.length) {
       const message = `event count mismatch at step ${String(i)}: ${left.target}=${String(ls.events.length)} vs ${right.target}=${String(rs.events.length)}`;
@@ -855,7 +929,7 @@ const compareStepPair = (
         fieldPath: "events.length",
         message,
       });
-      return {
+      return makeWitness({
         leftTarget: left.target,
         rightTarget: right.target,
         stepIndex: i,
@@ -864,8 +938,10 @@ const compareStepPair = (
         fieldPath: "events.length",
         leftValue: encodeSeamValue(ls.events.length),
         rightValue: encodeSeamValue(rs.events.length),
+        seed,
+        caseId,
         message,
-      };
+      });
     }
     const eventsDiff = compareSeamValues({
       left: ls.events,
@@ -881,7 +957,7 @@ const compareStepPair = (
         fieldPath: eventsDiff.path,
         message: eventsDiff.message,
       });
-      return {
+      return makeWitness({
         leftTarget: left.target,
         rightTarget: right.target,
         stepIndex: i,
@@ -890,16 +966,19 @@ const compareStepPair = (
         fieldPath: eventsDiff.path,
         leftValue: eventsDiff.leftEncoded,
         rightValue: eventsDiff.rightEncoded,
-        ...(eventsDiff.ulpDelta !== undefined &&
-        Number.isFinite(eventsDiff.ulpDelta)
-          ? { ulpDelta: eventsDiff.ulpDelta }
-          : {}),
-        ...(eventsDiff.absDelta !== undefined &&
-        Number.isFinite(eventsDiff.absDelta)
-          ? { absDelta: eventsDiff.absDelta }
-          : {}),
+        seed,
+        caseId,
+        ...(eventsDiff.distance === undefined
+          ? {}
+          : { distance: eventsDiff.distance }),
+        ...(eventsDiff.ulpDelta === undefined
+          ? {}
+          : { ulpDelta: eventsDiff.ulpDelta }),
+        ...(eventsDiff.absDelta === undefined
+          ? {}
+          : { absDelta: eventsDiff.absDelta }),
         message: eventsDiff.message,
-      };
+      });
     }
   }
   return null;
@@ -929,6 +1008,19 @@ export const evaluateCrossTargetOracle = (
     );
   if (!isNonBlankWellFormed(seamIdRaw))
     return refuseInput(seamId, "seamId must be a non-blank well-formed string");
+
+  const seedRaw = Rec.has(raw, "seed") ? raw["seed"] : undefined;
+  if (seedRaw !== undefined && !isSafeSeed(seedRaw))
+    return refuseInput(
+      seamId,
+      "seed must be a safe integer (not -0) or non-blank string"
+    );
+  const seed: SeamSeed = isSafeSeed(seedRaw) ? seedRaw : 0;
+
+  const caseIdRaw = Rec.has(raw, "caseId") ? raw["caseId"] : undefined;
+  if (caseIdRaw !== undefined && !isNonBlankWellFormed(caseIdRaw))
+    return refuseInput(seamId, "caseId must be a non-blank well-formed string");
+  const caseId = isNonBlankWellFormed(caseIdRaw) ? caseIdRaw : seamId;
 
   const rawDeclared = Rec.has(raw, "declaredTargets")
     ? raw["declaredTargets"]
@@ -1185,7 +1277,14 @@ export const evaluateCrossTargetOracle = (
     const left = tracesByTarget.get(pair.left);
     const right = tracesByTarget.get(pair.right);
     if (left === undefined || right === undefined) continue;
-    const mismatch = compareStepPair(left, right, policy, violations);
+    const mismatch = compareStepPair(
+      left,
+      right,
+      policy,
+      seed,
+      caseId,
+      violations
+    );
     if (mismatch !== null) {
       firstMismatch ??= mismatch;
     }
@@ -1233,6 +1332,8 @@ export interface CrossTargetRunner {
 
 export interface RunCrossTargetOracleInput {
   readonly seamId: string;
+  readonly seed?: SeamSeed;
+  readonly caseId?: string;
   readonly declaredTargets: ReadonlyArray<string>;
   readonly referenceTarget?: string;
   readonly minSteps?: number;
@@ -1286,6 +1387,8 @@ export const runCrossTargetOracle = (
   return evaluateCrossTargetOracle({
     schemaVersion: CROSS_TARGET_ORACLE_SCHEMA_VERSION,
     seamId: input.seamId,
+    ...(input.seed === undefined ? {} : { seed: input.seed }),
+    ...(input.caseId === undefined ? {} : { caseId: input.caseId }),
     declaredTargets: input.declaredTargets,
     ...(input.referenceTarget === undefined
       ? {}

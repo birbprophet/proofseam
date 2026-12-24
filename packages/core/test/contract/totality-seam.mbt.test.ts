@@ -497,12 +497,37 @@ describe("totality seam contract MBT", () => {
 
             const emptyAdapter = C.verifyTotalityAdapter({
               seamId: "edge/empty-adapter",
+              target: "native-rust",
+              tick: 7,
+              seed: 9001,
+              caseId: "case/empty-adapter",
               items: [],
               run: () => ({ _tag: "ok", items: [] }),
             });
             assertValidVerdict(emptyAdapter);
             assert.isFalse(emptyAdapter.accepted);
             assert.include(codesOf(emptyAdapter), "empty-input");
+            const finding = emptyAdapter.violations[0];
+            assert.isDefined(finding);
+            assert.strictEqual(finding.target, "native-rust");
+            assert.strictEqual(finding.tick, 7);
+            assert.strictEqual(finding.seed, 9001);
+            assert.strictEqual(finding.caseId, "case/empty-adapter");
+            assert.isNotEmpty(finding.entity);
+            assert.isNotEmpty(finding.field);
+            assert.isNotEmpty(finding.expected);
+            assert.isNotEmpty(finding.actual);
+
+            const badSeed = C.evaluateTotalitySeam({
+              schemaVersion: C.TOTALITY_SEAM_SCHEMA_VERSION,
+              seamId: "edge/bad-seed",
+              seed: -0,
+              inputCount: 2,
+              outcome: { _tag: "mapped", outputCount: 2 },
+            });
+            assertValidVerdict(badSeed);
+            assert.isFalse(badSeed.accepted);
+            assert.include(codesOf(badSeed), "invalid-input");
           }),
       })
   );

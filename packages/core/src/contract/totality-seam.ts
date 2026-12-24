@@ -9,8 +9,10 @@ import {
   isNonBlankWellFormed,
   isPlainRecord,
   isSafeNat,
+  isSafeSeed,
   NonBlankWellFormedString as NB,
   safeErrorText,
+  SeamSeed,
 } from "./seam-value.ts";
 import { parseStrictJson } from "./strict-json.ts";
 import { decodeStrict, kit, Nat, Sha256Digest as H } from "./text.ts";
@@ -51,6 +53,10 @@ export type TotalitySeamOutcome = typeof TotalitySeamOutcome.Type;
 export const TotalitySeamInput = St({
   schemaVersion: L(TOTALITY_SEAM_SCHEMA_VERSION),
   seamId: NB,
+  target: Opt(NB),
+  tick: Opt(StrictNat),
+  seed: Opt(SeamSeed),
+  caseId: Opt(NB),
   inputCount: StrictNat,
   allowEmptyInput: Opt(S.Boolean),
   outcome: TotalitySeamOutcome,
@@ -77,10 +83,26 @@ export type TotalitySeamViolationCode = typeof TotalitySeamViolationCode.Type;
 export const TotalitySeamFinding = St({
   code: TotalitySeamViolationCode,
   target: NB,
+  tick: StrictNat,
+  entity: NB,
+  field: NB,
+  expected: S.String,
+  actual: S.String,
+  seed: SeamSeed,
+  caseId: NB,
   index: Opt(StrictNat),
   message: NB,
 });
 export type TotalitySeamFinding = typeof TotalitySeamFinding.Type;
+
+interface RawFinding {
+  readonly code: TotalitySeamViolationCode;
+  readonly target: string;
+  readonly index?: number;
+  readonly expected?: string;
+  readonly actual?: string;
+  readonly message: string;
+}
 
 export const TotalitySeamMode = Lit([
   "cardinality-preserved",
@@ -111,23 +133,26 @@ export const TotalitySeamVerdict = St({
 );
 export type TotalitySeamVerdict = typeof TotalitySeamVerdict.Type;
 
+interface WitnessMeta {
+  readonly target: string;
+  readonly tick: number;
+  readonly seed: SeamSeed;
+  readonly caseId: string;
+}
+
 const findingSortKey = (f: TotalitySeamFinding): string =>
-  canonicalJson([f.code, f.target, f.index ?? -1, f.message]);
+  canonicalJson([f.code, f.target, f.field, f.index ?? -1, f.message]);
 
 const buildVerdict = (input: {
   readonly seamId: string;
+  readonly meta?: WitnessMeta;
   readonly candidateMode: TotalitySeamMode;
   readonly inputCount: number;
   readonly outputCount: number;
   readonly rejectedCount: number;
   readonly silentDropCount: number;
-  readonly violations: ReadonlyArray<TotalitySeamFinding>;
+  readonly violations: ReadonlyArray<RawFinding>;
 }): TotalitySeamVerdict => {
-  const violations = kit.sortBy(input.violations, findingSortKey);
-  const accepted = violations.length === 0;
-  const mode: TotalitySeamMode = accepted
-    ? input.candidateMode
-    : "rejected-invalid";
   const seamId = isNonBlankWellFormed(input.seamId) ? input.seamId : "<input>";
   const inputCount = isSafeNat(input.inputCount) ? input.inputCount : 0;
   const outputCount = isSafeNat(input.outputCount) ? input.outputCount : 0;
@@ -137,6 +162,50 @@ const buildVerdict = (input: {
   const silentDropCount = isSafeNat(input.silentDropCount)
     ? input.silentDropCount
     : 0;
+  const metaTarget =
+    input.meta !== undefined && isNonBlankWellFormed(input.meta.target)
+      ? input.meta.target
+      : seamId;
+  const metaTick =
+    input.meta !== undefined && isSafeNat(input.meta.tick)
+      ? input.meta.tick
+      : 0;
+  const metaSeed: SeamSeed =
+    input.meta !== undefined && isSafeSeed(input.meta.seed)
+      ? input.meta.seed
+      : 0;
+  const metaCaseId =
+    input.meta !== undefined && isNonBlankWellFormed(input.meta.caseId)
+      ? input.meta.caseId
+      : seamId;
+  const normalized: ReadonlyArray<TotalitySeamFinding> = Arr.map(
+    input.violations,
+    (f): TotalitySeamFinding => {
+      const field = isNonBlankWellFormed(f.target) ? f.target : "<input>";
+      const entity =
+        f.index !== undefined ? `item[${String(f.index)}]` : "<batch>";
+      return {
+        code: f.code,
+        target: metaTarget,
+        tick: metaTick,
+        entity,
+        field,
+        expected: f.expected ?? `inputCount=${String(inputCount)}`,
+        actual:
+          f.actual ??
+          `outputCount=${String(outputCount)},rejectedCount=${String(rejectedCount)}`,
+        seed: metaSeed,
+        caseId: metaCaseId,
+        ...(f.index === undefined ? {} : { index: f.index }),
+        message: f.message,
+      };
+    }
+  );
+  const violations = kit.sortBy(normalized, findingSortKey);
+  const accepted = violations.length === 0;
+  const mode: TotalitySeamMode = accepted
+    ? input.candidateMode
+    : "rejected-invalid";
   return {
     schemaVersion: TOTALITY_SEAM_SCHEMA_VERSION,
     seamId,
@@ -164,10 +233,12 @@ const buildVerdict = (input: {
 const refuseInput = (
   seamId: string,
   message: string,
-  code: TotalitySeamViolationCode = "invalid-input"
+  code: TotalitySeamViolationCode = "invalid-input",
+  meta?: WitnessMeta
 ): TotalitySeamVerdict =>
   buildVerdict({
     seamId,
+    ...(meta === undefined ? {} : { meta }),
     candidateMode: "rejected-invalid",
     inputCount: 0,
     outputCount: 0,
@@ -179,6 +250,10 @@ const refuseInput = (
 const ALLOWED_TOP_KEYS = new Set<string>([
   "schemaVersion",
   "seamId",
+  "target",
+  "tick",
+  "seed",
+  "caseId",
   "inputCount",
   "allowEmptyInput",
   "outcome",
@@ -204,7 +279,7 @@ const ALLOWED_REJECTION_KEYS = new Set<string>([
 const checkRejections = (
   rawRejections: unknown,
   inputCount: number,
-  violations: Array<TotalitySeamFinding>
+  violations: Array<RawFinding>
 ): { readonly validUniqueIndices: Set<number>; readonly rawCount: number } => {
   const validUniqueIndices = new Set<number>();
   if (!Arr.isArray(rawRejections)) {
@@ -281,7 +356,7 @@ const checkMappings = (
   inputCount: number,
   outputCount: number,
   rejectedInputs: ReadonlySet<number>,
-  violations: Array<TotalitySeamFinding>
+  violations: Array<RawFinding>
 ): {
   readonly mappedInputs: Set<number>;
   readonly mappedOutputs: Set<number>;
@@ -370,9 +445,24 @@ export const evaluateTotalitySeam = (raw: unknown): TotalitySeamVerdict => {
     return refuseInput("<input>", "totality seam input must be a plain object");
   const seamIdRaw = Rec.has(raw, "seamId") ? raw["seamId"] : undefined;
   const seamId = isNonBlankWellFormed(seamIdRaw) ? seamIdRaw : "<input>";
+  const targetRaw = Rec.has(raw, "target") ? raw["target"] : undefined;
+  const tickRaw = Rec.has(raw, "tick") ? raw["tick"] : undefined;
+  const seedRaw = Rec.has(raw, "seed") ? raw["seed"] : undefined;
+  const caseIdRaw = Rec.has(raw, "caseId") ? raw["caseId"] : undefined;
+  const meta: WitnessMeta = {
+    target: isNonBlankWellFormed(targetRaw) ? targetRaw : seamId,
+    tick: isSafeNat(tickRaw) ? tickRaw : 0,
+    seed: isSafeSeed(seedRaw) ? seedRaw : 0,
+    caseId: isNonBlankWellFormed(caseIdRaw) ? caseIdRaw : seamId,
+  };
   for (const k of Rec.keys(raw)) {
     if (!ALLOWED_TOP_KEYS.has(k))
-      return refuseInput(seamId, `unknown property ${k} on totality input`);
+      return refuseInput(
+        seamId,
+        `unknown property ${k} on totality input`,
+        "invalid-input",
+        meta
+      );
   }
   if (
     !Rec.has(raw, "schemaVersion") ||
@@ -380,27 +470,74 @@ export const evaluateTotalitySeam = (raw: unknown): TotalitySeamVerdict => {
   )
     return refuseInput(
       seamId,
-      `schemaVersion must equal ${TOTALITY_SEAM_SCHEMA_VERSION}`
+      `schemaVersion must equal ${TOTALITY_SEAM_SCHEMA_VERSION}`,
+      "invalid-input",
+      meta
     );
   if (!isNonBlankWellFormed(seamIdRaw))
-    return refuseInput(seamId, "seamId must be a non-blank well-formed string");
+    return refuseInput(
+      seamId,
+      "seamId must be a non-blank well-formed string",
+      "invalid-input",
+      meta
+    );
+  if (targetRaw !== undefined && !isNonBlankWellFormed(targetRaw))
+    return refuseInput(
+      seamId,
+      "target must be a non-blank well-formed string",
+      "invalid-input",
+      meta
+    );
+  if (tickRaw !== undefined && !isSafeNat(tickRaw))
+    return refuseInput(
+      seamId,
+      "tick must be a non-negative safe integer",
+      "invalid-input",
+      meta
+    );
+  if (seedRaw !== undefined && !isSafeSeed(seedRaw))
+    return refuseInput(
+      seamId,
+      "seed must be a safe integer (not -0) or non-blank string",
+      "invalid-input",
+      meta
+    );
+  if (caseIdRaw !== undefined && !isNonBlankWellFormed(caseIdRaw))
+    return refuseInput(
+      seamId,
+      "caseId must be a non-blank well-formed string",
+      "invalid-input",
+      meta
+    );
   const inputCount = Rec.has(raw, "inputCount") ? raw["inputCount"] : undefined;
   if (!isSafeNat(inputCount))
     return refuseInput(
       seamId,
-      "inputCount must be a non-negative safe integer (not NaN, Infinity, -0, or fractional)"
+      "inputCount must be a non-negative safe integer (not NaN, Infinity, -0, or fractional)",
+      "invalid-input",
+      meta
     );
   const allowEmptyRaw = Rec.has(raw, "allowEmptyInput")
     ? raw["allowEmptyInput"]
     : undefined;
   if (allowEmptyRaw !== undefined && typeof allowEmptyRaw !== "boolean")
-    return refuseInput(seamId, "allowEmptyInput must be a boolean");
+    return refuseInput(
+      seamId,
+      "allowEmptyInput must be a boolean",
+      "invalid-input",
+      meta
+    );
   const allowEmptyInput = allowEmptyRaw === true;
   const outcome = Rec.has(raw, "outcome") ? raw["outcome"] : undefined;
   if (!isPlainRecord(outcome))
-    return refuseInput(seamId, "outcome must be a plain object");
+    return refuseInput(
+      seamId,
+      "outcome must be a plain object",
+      "invalid-input",
+      meta
+    );
 
-  const violations: Array<TotalitySeamFinding> = [];
+  const violations: Array<RawFinding> = [];
   if (inputCount === 0 && !allowEmptyInput) {
     violations.push({
       code: "empty-input",
@@ -438,6 +575,7 @@ export const evaluateTotalitySeam = (raw: unknown): TotalitySeamVerdict => {
     }
     return buildVerdict({
       seamId,
+      meta,
       candidateMode: "explicit-rejection",
       inputCount,
       outputCount: 0,
@@ -448,7 +586,12 @@ export const evaluateTotalitySeam = (raw: unknown): TotalitySeamVerdict => {
   }
 
   if (tag !== "mapped") {
-    return refuseInput(seamId, 'outcome._tag must be "mapped" or "rejected"');
+    return refuseInput(
+      seamId,
+      'outcome._tag must be "mapped" or "rejected"',
+      "invalid-input",
+      meta
+    );
   }
 
   for (const k of Rec.keys(outcome)) {
@@ -466,7 +609,9 @@ export const evaluateTotalitySeam = (raw: unknown): TotalitySeamVerdict => {
   if (!isSafeNat(outputCount)) {
     return refuseInput(
       seamId,
-      "outcome.outputCount must be a non-negative safe integer (not NaN, Infinity, -0, or fractional)"
+      "outcome.outputCount must be a non-negative safe integer (not NaN, Infinity, -0, or fractional)",
+      "invalid-input",
+      meta
     );
   }
 
@@ -543,6 +688,7 @@ export const evaluateTotalitySeam = (raw: unknown): TotalitySeamVerdict => {
 
   return buildVerdict({
     seamId,
+    meta,
     candidateMode,
     inputCount,
     outputCount,
@@ -578,6 +724,10 @@ export type TotalityAdapterResult<O> =
 
 export interface VerifyTotalityAdapterInput<I, O> {
   readonly seamId: string;
+  readonly target?: string;
+  readonly tick?: number;
+  readonly seed?: SeamSeed;
+  readonly caseId?: string;
   readonly items: ReadonlyArray<I>;
   readonly allowEmptyInput?: boolean;
   readonly run: (items: ReadonlyArray<I>) => TotalityAdapterResult<O>;
@@ -592,13 +742,20 @@ export const verifyTotalityAdapter = <I, O>(
       "adapter verification input must be an object"
     );
   const seamId = isNonBlankWellFormed(input.seamId) ? input.seamId : "<input>";
+  const meta: WitnessMeta = {
+    target: isNonBlankWellFormed(input.target) ? input.target : seamId,
+    tick: isSafeNat(input.tick) ? input.tick : 0,
+    seed: isSafeSeed(input.seed) ? input.seed : 0,
+    caseId: isNonBlankWellFormed(input.caseId) ? input.caseId : seamId,
+  };
   if (!Arr.isArray(input.items))
-    return refuseInput(seamId, "items must be an array");
+    return refuseInput(seamId, "items must be an array", "invalid-input", meta);
   if (typeof input.run !== "function")
-    return refuseInput(seamId, "run must be a function");
+    return refuseInput(seamId, "run must be a function", "invalid-input", meta);
   if (input.items.length === 0 && input.allowEmptyInput !== true) {
     return buildVerdict({
       seamId,
+      meta,
       candidateMode: "rejected-invalid",
       inputCount: 0,
       outputCount: 0,
@@ -621,6 +778,7 @@ export const verifyTotalityAdapter = <I, O>(
   if (Result.isFailure(executed)) {
     return buildVerdict({
       seamId,
+      meta,
       candidateMode: "rejected-invalid",
       inputCount: input.items.length,
       outputCount: 0,
@@ -637,18 +795,28 @@ export const verifyTotalityAdapter = <I, O>(
   }
   const res: unknown = executed.success;
   if (!isPlainRecord(res))
-    return refuseInput(seamId, "adapter result must be a plain object");
+    return refuseInput(
+      seamId,
+      "adapter result must be a plain object",
+      "invalid-input",
+      meta
+    );
   const tag = Rec.has(res, "_tag") ? res["_tag"] : undefined;
-  const allowEmptyField =
-    input.allowEmptyInput === undefined
+  const metaFields = {
+    ...(input.target === undefined ? {} : { target: input.target }),
+    ...(input.tick === undefined ? {} : { tick: input.tick }),
+    ...(input.seed === undefined ? {} : { seed: input.seed }),
+    ...(input.caseId === undefined ? {} : { caseId: input.caseId }),
+    ...(input.allowEmptyInput === undefined
       ? {}
-      : { allowEmptyInput: input.allowEmptyInput };
+      : { allowEmptyInput: input.allowEmptyInput }),
+  };
   if (tag === "rejected") {
     return evaluateTotalitySeam({
       schemaVersion: TOTALITY_SEAM_SCHEMA_VERSION,
       seamId: input.seamId,
       inputCount: input.items.length,
-      ...allowEmptyField,
+      ...metaFields,
       outcome: {
         _tag: "rejected",
         rejections: Rec.has(res, "rejections") ? res["rejections"] : undefined,
@@ -658,13 +826,18 @@ export const verifyTotalityAdapter = <I, O>(
   if (tag === "ok") {
     const outItems = Rec.has(res, "items") ? res["items"] : undefined;
     if (!Arr.isArray(outItems))
-      return refuseInput(seamId, "ok adapter result items must be an array");
+      return refuseInput(
+        seamId,
+        "ok adapter result items must be an array",
+        "invalid-input",
+        meta
+      );
     const mappings = Rec.has(res, "mappings") ? res["mappings"] : undefined;
     return evaluateTotalitySeam({
       schemaVersion: TOTALITY_SEAM_SCHEMA_VERSION,
       seamId: input.seamId,
       inputCount: input.items.length,
-      ...allowEmptyField,
+      ...metaFields,
       outcome: {
         _tag: "mapped",
         outputCount: outItems.length,
@@ -677,13 +850,15 @@ export const verifyTotalityAdapter = <I, O>(
     if (!Arr.isArray(outItems))
       return refuseInput(
         seamId,
-        "partial adapter result items must be an array"
+        "partial adapter result items must be an array",
+        "invalid-input",
+        meta
       );
     return evaluateTotalitySeam({
       schemaVersion: TOTALITY_SEAM_SCHEMA_VERSION,
       seamId: input.seamId,
       inputCount: input.items.length,
-      ...allowEmptyField,
+      ...metaFields,
       outcome: {
         _tag: "mapped",
         outputCount: outItems.length,
@@ -694,6 +869,8 @@ export const verifyTotalityAdapter = <I, O>(
   }
   return refuseInput(
     seamId,
-    'adapter result _tag must be "ok", "partial", or "rejected"'
+    'adapter result _tag must be "ok", "partial", or "rejected"',
+    "invalid-input",
+    meta
   );
 };

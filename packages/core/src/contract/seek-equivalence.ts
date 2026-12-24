@@ -9,12 +9,16 @@ import {
   compareSeamValues,
   digestSeamValue,
   encodeSeamValue,
+  extractEntityAndField,
   isNonBlankWellFormed,
   isPlainRecord,
   isSafeNat,
+  isSafeSeed,
   NonBlankWellFormedString as NB,
   safeErrorText,
+  SeamDistance,
   SeamFloatPolicy,
+  SeamSeed,
   validateSeamFloatPolicy,
 } from "./seam-value.ts";
 import { parseStrictJson } from "./strict-json.ts";
@@ -29,7 +33,14 @@ const StrictNat = Nat.check(
   S.makeFilter((n: number) => !Object.is(n, -0) || "value cannot be -0")
 );
 
+export const SeekStepKind = Lit(["seek", "failed-load"]);
+export type SeekStepKind = typeof SeekStepKind.Type;
+
 export const SeekScheduleStep = St({
+  kind: Opt(SeekStepKind),
+  faultId: Opt(NB),
+  reason: Opt(NB),
+  payload: Opt(S.Unknown),
   targetTick: StrictNat,
   stepsAfterSeek: StrictNat,
 });
@@ -45,6 +56,7 @@ export type SeekObservation = typeof SeekObservation.Type;
 export const SeekRunTrace = St({
   scheduleIndex: StrictNat,
   targetTick: StrictNat,
+  faultRejected: Opt(S.Boolean),
   observations: A(SeekObservation),
 });
 export type SeekRunTrace = typeof SeekRunTrace.Type;
@@ -52,6 +64,9 @@ export type SeekRunTrace = typeof SeekRunTrace.Type;
 export const SeekEquivalenceTraceInput = St({
   schemaVersion: L(SEEK_EQUIVALENCE_SCHEMA_VERSION),
   seamId: NB,
+  target: Opt(NB),
+  seed: Opt(SeamSeed),
+  caseId: Opt(NB),
   maxTick: Opt(StrictNat),
   tolerance: Opt(SeamFloatPolicy),
   referenceTrace: A(SeekObservation),
@@ -66,6 +81,7 @@ export const SeekDirectionSummary = St({
   backward: StrictNat,
   repeated: StrictNat,
   zero: StrictNat,
+  failedLoad: StrictNat,
 });
 export type SeekDirectionSummary = typeof SeekDirectionSummary.Type;
 
@@ -81,14 +97,31 @@ export const SeekViolationCode = Lit([
   "event-count-mismatch",
   "event-divergence",
   "missing-seek-run",
+  "failed-load-not-rejected",
+  "post-failed-load-contamination",
   "runtime-error",
 ]);
 export type SeekViolationCode = typeof SeekViolationCode.Type;
 
-export const SeekFailurePhase = Lit(["determinism", "seek", "post-step"]);
+export const SeekFailurePhase = Lit([
+  "determinism",
+  "seek",
+  "post-step",
+  "failed-load",
+  "post-failed-load",
+]);
 export type SeekFailurePhase = typeof SeekFailurePhase.Type;
 
 export const SeekFailureWitness = St({
+  target: NB,
+  tick: StrictNat,
+  entity: NB,
+  field: NB,
+  expected: S.String,
+  actual: S.String,
+  seed: SeamSeed,
+  caseId: NB,
+  distance: Opt(SeamDistance),
   phase: SeekFailurePhase,
   scheduleIndex: StrictNat,
   stepOffset: StrictNat,
@@ -138,10 +171,17 @@ export interface SeekableEngine {
   readonly observe: () => SeekObservation;
   readonly step: () => SeekObservation;
   readonly seek: (targetTick: number) => SeekObservation;
+  readonly attemptFailedLoad?: (
+    faultId: string,
+    payload?: unknown
+  ) => Result.Result<void, string> | void;
 }
 
 export interface VerifySeekEquivalenceInput {
   readonly seamId: string;
+  readonly target?: string;
+  readonly seed?: SeamSeed;
+  readonly caseId?: string;
   readonly createEngine: () => SeekableEngine;
   readonly schedule: ReadonlyArray<SeekScheduleStep>;
   readonly maxTick?: number;
@@ -155,6 +195,7 @@ const EMPTY_DIRECTIONS: SeekDirectionSummary = {
   backward: 0,
   repeated: 0,
   zero: 0,
+  failedLoad: 0,
 };
 
 const findingSortKey = (f: SeekEquivalenceFinding): string =>
@@ -223,13 +264,23 @@ const refuseInput = (
     violations: [{ code, message }],
   });
 
-const ALLOWED_SCHEDULE_KEYS = new Set<string>(["targetTick", "stepsAfterSeek"]);
+const ALLOWED_SCHEDULE_KEYS = new Set<string>([
+  "kind",
+  "faultId",
+  "reason",
+  "payload",
+  "targetTick",
+  "stepsAfterSeek",
+]);
 
 const ALLOWED_OBS_KEYS = new Set<string>(["tick", "state", "events"]);
 
 const ALLOWED_TRACE_INPUT_KEYS = new Set<string>([
   "schemaVersion",
   "seamId",
+  "target",
+  "seed",
+  "caseId",
   "maxTick",
   "tolerance",
   "referenceTrace",
@@ -241,6 +292,7 @@ const ALLOWED_TRACE_INPUT_KEYS = new Set<string>([
 const ALLOWED_SEEK_RUN_KEYS = new Set<string>([
   "scheduleIndex",
   "targetTick",
+  "faultRejected",
   "observations",
 ]);
 
@@ -274,6 +326,7 @@ const validateSchedule = (
   let backward = 0;
   let repeated = 0;
   let zero = 0;
+  let failedLoad = 0;
   let ok = true;
 
   for (let i = 0; i < rawSchedule.length; i += 1) {
@@ -295,6 +348,59 @@ const validateSchedule = (
           message: `unknown property ${k} on schedule entry`,
         });
         ok = false;
+      }
+    }
+    const kindRaw = Rec.has(rawOp, "kind") ? rawOp["kind"] : undefined;
+    if (
+      kindRaw !== undefined &&
+      kindRaw !== "seek" &&
+      kindRaw !== "failed-load"
+    ) {
+      violations.push({
+        code: "invalid-input",
+        scheduleIndex: i,
+        fieldPath: "kind",
+        message: 'schedule step kind must be "seek" or "failed-load"',
+      });
+      ok = false;
+      continue;
+    }
+    const kind: SeekStepKind = kindRaw ?? "seek";
+    const faultIdRaw = Rec.has(rawOp, "faultId") ? rawOp["faultId"] : undefined;
+    const reasonRaw = Rec.has(rawOp, "reason") ? rawOp["reason"] : undefined;
+    const hasPayload =
+      Rec.has(rawOp, "payload") && rawOp["payload"] !== undefined;
+    if (kind === "seek") {
+      if (faultIdRaw !== undefined || reasonRaw !== undefined || hasPayload) {
+        violations.push({
+          code: "invalid-input",
+          scheduleIndex: i,
+          message:
+            "faultId, reason, and payload are only valid on failed-load steps",
+        });
+        ok = false;
+        continue;
+      }
+    } else {
+      if (faultIdRaw !== undefined && !isNonBlankWellFormed(faultIdRaw)) {
+        violations.push({
+          code: "invalid-input",
+          scheduleIndex: i,
+          fieldPath: "faultId",
+          message: "failed-load faultId must be a non-blank well-formed string",
+        });
+        ok = false;
+        continue;
+      }
+      if (reasonRaw !== undefined && !isNonBlankWellFormed(reasonRaw)) {
+        violations.push({
+          code: "invalid-input",
+          scheduleIndex: i,
+          fieldPath: "reason",
+          message: "failed-load reason must be a non-blank well-formed string",
+        });
+        ok = false;
+        continue;
       }
     }
     const targetTick = Rec.has(rawOp, "targetTick")
@@ -344,17 +450,36 @@ const validateSchedule = (
       ok = false;
       continue;
     }
-    if (targetTick === 0) zero += 1;
-    if (targetTick > currentTick) forward += 1;
-    else if (targetTick < currentTick) backward += 1;
-    else repeated += 1;
+    if (kind === "failed-load") {
+      failedLoad += 1;
+    } else {
+      if (targetTick === 0) zero += 1;
+      if (targetTick > currentTick) forward += 1;
+      else if (targetTick < currentTick) backward += 1;
+      else repeated += 1;
+    }
     currentTick = endTick;
     if (endTick > horizon) horizon = endTick;
-    steps.push({ targetTick, stepsAfterSeek: stepsRaw });
+    steps.push({
+      ...(kind === "failed-load" ? { kind: "failed-load" as const } : {}),
+      ...(faultIdRaw !== undefined && isNonBlankWellFormed(faultIdRaw)
+        ? { faultId: faultIdRaw }
+        : {}),
+      ...(reasonRaw !== undefined && isNonBlankWellFormed(reasonRaw)
+        ? { reason: reasonRaw }
+        : {}),
+      ...(hasPayload ? { payload: rawOp["payload"] } : {}),
+      targetTick,
+      stepsAfterSeek: stepsRaw,
+    });
   }
 
   return ok
-    ? { steps, horizon, directions: { forward, backward, repeated, zero } }
+    ? {
+        steps,
+        horizon,
+        directions: { forward, backward, repeated, zero, failedLoad },
+      }
     : null;
 };
 
@@ -390,6 +515,7 @@ interface ObservationMismatch {
   readonly observedValue: string;
   readonly ulpDelta?: number;
   readonly absDelta?: number;
+  readonly distance?: SeamDistance;
   readonly message: string;
 }
 
@@ -424,6 +550,9 @@ const compareObservations = (
       fieldPath: stateDiff.path,
       expectedValue: stateDiff.leftEncoded,
       observedValue: stateDiff.rightEncoded,
+      ...(stateDiff.distance === undefined
+        ? {}
+        : { distance: stateDiff.distance }),
       ...(stateDiff.ulpDelta !== undefined &&
       Number.isFinite(stateDiff.ulpDelta)
         ? { ulpDelta: stateDiff.ulpDelta }
@@ -460,6 +589,9 @@ const compareObservations = (
       fieldPath: eventsDiff.path,
       expectedValue: eventsDiff.leftEncoded,
       observedValue: eventsDiff.rightEncoded,
+      ...(eventsDiff.distance === undefined
+        ? {}
+        : { distance: eventsDiff.distance }),
       ...(eventsDiff.ulpDelta !== undefined &&
       Number.isFinite(eventsDiff.ulpDelta)
         ? { ulpDelta: eventsDiff.ulpDelta }
@@ -577,8 +709,68 @@ interface ScheduleExecutionFailure {
   readonly observedValue: string;
   readonly ulpDelta?: number;
   readonly absDelta?: number;
+  readonly distance?: SeamDistance;
   readonly message: string;
 }
+
+const makeSeekWitness = (args: {
+  readonly target: string;
+  readonly seed: SeamSeed;
+  readonly caseId: string;
+  readonly phase: SeekFailurePhase;
+  readonly scheduleIndex: number;
+  readonly stepOffset: number;
+  readonly expectedTick: number;
+  readonly observedTick: number;
+  readonly fieldPath: string;
+  readonly expectedValue: string;
+  readonly observedValue: string;
+  readonly ulpDelta?: number;
+  readonly absDelta?: number;
+  readonly distance?: SeamDistance;
+  readonly minimalFailingSchedule: ReadonlyArray<SeekScheduleStep>;
+  readonly message: string;
+}): SeekFailureWitness => {
+  const { entity, field } = extractEntityAndField(args.fieldPath);
+  return {
+    target: args.target,
+    tick: args.expectedTick,
+    entity,
+    field,
+    expected: args.expectedValue,
+    actual: args.observedValue,
+    seed: args.seed,
+    caseId: args.caseId,
+    ...(args.distance === undefined ? {} : { distance: args.distance }),
+    phase: args.phase,
+    scheduleIndex: args.scheduleIndex,
+    stepOffset: args.stepOffset,
+    expectedTick: args.expectedTick,
+    observedTick: args.observedTick,
+    fieldPath: args.fieldPath,
+    expectedValue: args.expectedValue,
+    observedValue: args.observedValue,
+    ...(args.ulpDelta !== undefined && Number.isFinite(args.ulpDelta)
+      ? { ulpDelta: args.ulpDelta }
+      : {}),
+    ...(args.absDelta !== undefined && Number.isFinite(args.absDelta)
+      ? { absDelta: args.absDelta }
+      : {}),
+    minimalFailingSchedule: [...args.minimalFailingSchedule],
+    message: args.message,
+  };
+};
+
+const isResultFailure = (value: unknown): boolean =>
+  Result.isResult(value) && Result.isFailure(value);
+
+const withSteps = (
+  op: SeekScheduleStep,
+  stepsAfterSeek: number
+): SeekScheduleStep => ({
+  ...op,
+  stepsAfterSeek,
+});
 
 const executeSchedule = (
   createEngine: () => SeekableEngine,
@@ -675,9 +867,54 @@ const executeSchedule = (
   }
 
   let stepsChecked = 0;
+  let sawFailedLoad = false;
   for (let i = 0; i < schedule.length; i += 1) {
     const op = schedule[i];
     if (op === undefined) continue;
+    if (op.kind === "failed-load") {
+      sawFailedLoad = true;
+      const faultId = op.faultId ?? "failed-load";
+      if (typeof engine.attemptFailedLoad !== "function") {
+        return {
+          ok: false,
+          failure: {
+            code: "failed-load-not-rejected",
+            phase: "failed-load",
+            scheduleIndex: i,
+            stepOffset: 0,
+            expectedTick: op.targetTick,
+            observedTick: op.targetTick,
+            fieldPath: "attemptFailedLoad",
+            expectedValue: '["rejected"]',
+            observedValue: '["missing-handler"]',
+            message: `schedule contains failed-load step (${faultId}) but engine lacks attemptFailedLoad()`,
+          },
+        };
+      }
+      const attempt = Result.try({
+        try: () => engine.attemptFailedLoad?.(faultId, op.payload),
+        catch: safeErrorText,
+      });
+      const rejected =
+        Result.isFailure(attempt) || isResultFailure(attempt.success);
+      if (!rejected) {
+        return {
+          ok: false,
+          failure: {
+            code: "failed-load-not-rejected",
+            phase: "failed-load",
+            scheduleIndex: i,
+            stepOffset: 0,
+            expectedTick: op.targetTick,
+            observedTick: op.targetTick,
+            fieldPath: "attemptFailedLoad",
+            expectedValue: '["rejected"]',
+            observedValue: '["accepted"]',
+            message: `failed-load step (${faultId}) was not rejected by engine`,
+          },
+        };
+      }
+    }
     const seekRaw = Result.try({
       try: () => engine.seek(op.targetTick),
       catch: safeErrorText,
@@ -687,7 +924,7 @@ const executeSchedule = (
         ok: false,
         failure: {
           code: "runtime-error",
-          phase: "seek",
+          phase: sawFailedLoad ? "post-failed-load" : "seek",
           scheduleIndex: i,
           stepOffset: 0,
           expectedTick: op.targetTick,
@@ -705,7 +942,7 @@ const executeSchedule = (
         ok: false,
         failure: {
           code: "invalid-observation",
-          phase: "seek",
+          phase: sawFailedLoad ? "post-failed-load" : "seek",
           scheduleIndex: i,
           stepOffset: 0,
           expectedTick: op.targetTick,
@@ -729,8 +966,8 @@ const executeSchedule = (
         return {
           ok: false,
           failure: {
-            code: diff.code,
-            phase: "seek",
+            code: sawFailedLoad ? "post-failed-load-contamination" : diff.code,
+            phase: sawFailedLoad ? "post-failed-load" : "seek",
             scheduleIndex: i,
             stepOffset: 0,
             expectedTick: diff.expectedTick,
@@ -738,6 +975,7 @@ const executeSchedule = (
             fieldPath: diff.fieldPath,
             expectedValue: diff.expectedValue,
             observedValue: diff.observedValue,
+            ...(diff.distance === undefined ? {} : { distance: diff.distance }),
             ...(diff.ulpDelta === undefined ? {} : { ulpDelta: diff.ulpDelta }),
             ...(diff.absDelta === undefined ? {} : { absDelta: diff.absDelta }),
             message: diff.message,
@@ -758,7 +996,7 @@ const executeSchedule = (
           ok: false,
           failure: {
             code: "runtime-error",
-            phase: "post-step",
+            phase: sawFailedLoad ? "post-failed-load" : "post-step",
             scheduleIndex: i,
             stepOffset: k,
             expectedTick,
@@ -779,7 +1017,7 @@ const executeSchedule = (
           ok: false,
           failure: {
             code: "invalid-observation",
-            phase: "post-step",
+            phase: sawFailedLoad ? "post-failed-load" : "post-step",
             scheduleIndex: i,
             stepOffset: k,
             expectedTick,
@@ -803,8 +1041,10 @@ const executeSchedule = (
           return {
             ok: false,
             failure: {
-              code: diff.code,
-              phase: "post-step",
+              code: sawFailedLoad
+                ? "post-failed-load-contamination"
+                : diff.code,
+              phase: sawFailedLoad ? "post-failed-load" : "post-step",
               scheduleIndex: i,
               stepOffset: k,
               expectedTick: diff.expectedTick,
@@ -812,6 +1052,9 @@ const executeSchedule = (
               fieldPath: diff.fieldPath,
               expectedValue: diff.expectedValue,
               observedValue: diff.observedValue,
+              ...(diff.distance === undefined
+                ? {}
+                : { distance: diff.distance }),
               ...(diff.ulpDelta === undefined
                 ? {}
                 : { ulpDelta: diff.ulpDelta }),
@@ -845,10 +1088,7 @@ const shrinkFailingSchedule = (
   }
   let best: Array<SeekScheduleStep> = [
     ...schedule.slice(0, initialFailure.scheduleIndex),
-    {
-      targetTick: failingOp.targetTick,
-      stepsAfterSeek: initialFailure.stepOffset,
-    },
+    withSteps(failingOp, initialFailure.stepOffset),
   ];
   let bestFailure = initialFailure;
 
@@ -887,7 +1127,7 @@ const shrinkFailingSchedule = (
     const op = best[i];
     if (op === undefined || op.stepsAfterSeek === 0) continue;
     const tryZero = Arr.map(best, (item, j) =>
-      j === i ? { targetTick: item.targetTick, stepsAfterSeek: 0 } : item
+      j === i ? withSteps(item, 0) : item
     );
     const attemptZero = executeSchedule(
       createEngine,
@@ -905,7 +1145,7 @@ const shrinkFailingSchedule = (
     while (lo < hi) {
       const mid = Math.floor((lo + hi) / 2);
       const tryMid = Arr.map(best, (item, j) =>
-        j === i ? { targetTick: item.targetTick, stepsAfterSeek: mid } : item
+        j === i ? withSteps(item, mid) : item
       );
       const attemptMid = executeSchedule(
         createEngine,
@@ -937,6 +1177,18 @@ export const verifySeekEquivalence = (
   const seamId = isNonBlankWellFormed(input.seamId) ? input.seamId : "<input>";
   if (!isNonBlankWellFormed(input.seamId))
     return refuseInput(seamId, "seamId must be a non-blank well-formed string");
+  if (input.target !== undefined && !isNonBlankWellFormed(input.target))
+    return refuseInput(seamId, "target must be a non-blank well-formed string");
+  if (input.seed !== undefined && !isSafeSeed(input.seed))
+    return refuseInput(
+      seamId,
+      "seed must be a safe integer (not -0) or non-blank string"
+    );
+  if (input.caseId !== undefined && !isNonBlankWellFormed(input.caseId))
+    return refuseInput(seamId, "caseId must be a non-blank well-formed string");
+  const target = isNonBlankWellFormed(input.target) ? input.target : seamId;
+  const seed: SeamSeed = isSafeSeed(input.seed) ? input.seed : 0;
+  const caseId = isNonBlankWellFormed(input.caseId) ? input.caseId : seamId;
   if (typeof input.createEngine !== "function")
     return refuseInput(seamId, "createEngine must be a function");
   if (input.maxTick !== undefined && !isSafeNat(input.maxTick))
@@ -1031,7 +1283,10 @@ export const verifySeekEquivalence = (
           operationsChecked: 0,
           stepsChecked: t,
           directions,
-          failureWitness: {
+          failureWitness: makeSeekWitness({
+            target,
+            seed,
+            caseId,
             phase: "determinism",
             scheduleIndex: 0,
             stepOffset: t,
@@ -1040,15 +1295,12 @@ export const verifySeekEquivalence = (
             fieldPath: diff.fieldPath,
             expectedValue: diff.expectedValue,
             observedValue: diff.observedValue,
-            ...(diff.ulpDelta !== undefined && Number.isFinite(diff.ulpDelta)
-              ? { ulpDelta: diff.ulpDelta }
-              : {}),
-            ...(diff.absDelta !== undefined && Number.isFinite(diff.absDelta)
-              ? { absDelta: diff.absDelta }
-              : {}),
+            ...(diff.distance === undefined ? {} : { distance: diff.distance }),
+            ...(diff.ulpDelta === undefined ? {} : { ulpDelta: diff.ulpDelta }),
+            ...(diff.absDelta === undefined ? {} : { absDelta: diff.absDelta }),
             minimalFailingSchedule: [{ targetTick: 0, stepsAfterSeek: t }],
             message,
-          },
+          }),
           violations: [
             {
               code: "non-deterministic-replay",
@@ -1103,7 +1355,10 @@ export const verifySeekEquivalence = (
     operationsChecked: runResult.failure.scheduleIndex + 1,
     stepsChecked: runResult.failure.stepOffset,
     directions,
-    failureWitness: {
+    failureWitness: makeSeekWitness({
+      target,
+      seed,
+      caseId,
       phase: f.phase,
       scheduleIndex: f.scheduleIndex,
       stepOffset: f.stepOffset,
@@ -1112,15 +1367,12 @@ export const verifySeekEquivalence = (
       fieldPath: f.fieldPath,
       expectedValue: f.expectedValue,
       observedValue: f.observedValue,
-      ...(f.ulpDelta !== undefined && Number.isFinite(f.ulpDelta)
-        ? { ulpDelta: f.ulpDelta }
-        : {}),
-      ...(f.absDelta !== undefined && Number.isFinite(f.absDelta)
-        ? { absDelta: f.absDelta }
-        : {}),
+      ...(f.distance === undefined ? {} : { distance: f.distance }),
+      ...(f.ulpDelta === undefined ? {} : { ulpDelta: f.ulpDelta }),
+      ...(f.absDelta === undefined ? {} : { absDelta: f.absDelta }),
       minimalFailingSchedule: [...shrunk.minimalSchedule],
       message: f.message,
-    },
+    }),
     violations: [
       {
         code: f.code,
@@ -1157,6 +1409,21 @@ export const evaluateSeekEquivalence = (
     );
   if (!isNonBlankWellFormed(seamIdRaw))
     return refuseInput(seamId, "seamId must be a non-blank well-formed string");
+  const targetRaw = Rec.has(raw, "target") ? raw["target"] : undefined;
+  if (targetRaw !== undefined && !isNonBlankWellFormed(targetRaw))
+    return refuseInput(seamId, "target must be a non-blank well-formed string");
+  const seedRaw = Rec.has(raw, "seed") ? raw["seed"] : undefined;
+  if (seedRaw !== undefined && !isSafeSeed(seedRaw))
+    return refuseInput(
+      seamId,
+      "seed must be a safe integer (not -0) or non-blank string"
+    );
+  const caseIdRaw = Rec.has(raw, "caseId") ? raw["caseId"] : undefined;
+  if (caseIdRaw !== undefined && !isNonBlankWellFormed(caseIdRaw))
+    return refuseInput(seamId, "caseId must be a non-blank well-formed string");
+  const target = isNonBlankWellFormed(targetRaw) ? targetRaw : seamId;
+  const seed: SeamSeed = isSafeSeed(seedRaw) ? seedRaw : 0;
+  const caseId = isNonBlankWellFormed(caseIdRaw) ? caseIdRaw : seamId;
   const maxTickRaw = Rec.has(raw, "maxTick") ? raw["maxTick"] : undefined;
   if (maxTickRaw !== undefined && !isSafeNat(maxTickRaw))
     return refuseInput(
@@ -1298,7 +1565,10 @@ export const evaluateSeekEquivalence = (
           operationsChecked: 0,
           stepsChecked: t,
           directions,
-          failureWitness: {
+          failureWitness: makeSeekWitness({
+            target,
+            seed,
+            caseId,
             phase: "determinism",
             scheduleIndex: 0,
             stepOffset: t,
@@ -1307,15 +1577,12 @@ export const evaluateSeekEquivalence = (
             fieldPath: diff.fieldPath,
             expectedValue: diff.expectedValue,
             observedValue: diff.observedValue,
-            ...(diff.ulpDelta !== undefined && Number.isFinite(diff.ulpDelta)
-              ? { ulpDelta: diff.ulpDelta }
-              : {}),
-            ...(diff.absDelta !== undefined && Number.isFinite(diff.absDelta)
-              ? { absDelta: diff.absDelta }
-              : {}),
+            ...(diff.distance === undefined ? {} : { distance: diff.distance }),
+            ...(diff.ulpDelta === undefined ? {} : { ulpDelta: diff.ulpDelta }),
+            ...(diff.absDelta === undefined ? {} : { absDelta: diff.absDelta }),
             minimalFailingSchedule: [{ targetTick: 0, stepsAfterSeek: t }],
             message,
-          },
+          }),
           violations: [
             {
               code: "non-deterministic-replay",
@@ -1348,6 +1615,7 @@ export const evaluateSeekEquivalence = (
     number,
     {
       readonly targetTick: number;
+      readonly faultRejected?: boolean;
       readonly observations: ReadonlyArray<SeekObservation>;
     }
   >();
@@ -1376,6 +1644,9 @@ export const evaluateSeekEquivalence = (
     const targetTick = Rec.has(rawRun, "targetTick")
       ? rawRun["targetTick"]
       : undefined;
+    const faultRejectedRaw = Rec.has(rawRun, "faultRejected")
+      ? rawRun["faultRejected"]
+      : undefined;
     const rawObsList = Rec.has(rawRun, "observations")
       ? rawRun["observations"]
       : undefined;
@@ -1399,6 +1670,17 @@ export const evaluateSeekEquivalence = (
         code: "invalid-tick",
         scheduleIndex: schedIdx,
         message: "seekRun targetTick must be a non-negative safe integer",
+      });
+      continue;
+    }
+    if (
+      faultRejectedRaw !== undefined &&
+      typeof faultRejectedRaw !== "boolean"
+    ) {
+      violations.push({
+        code: "invalid-input",
+        scheduleIndex: schedIdx,
+        message: "seekRun faultRejected must be a boolean",
       });
       continue;
     }
@@ -1429,15 +1711,24 @@ export const evaluateSeekEquivalence = (
       obsList.push(obsRes.success);
     }
     if (validObs) {
-      runsByIndex.set(schedIdx, { targetTick, observations: obsList });
+      runsByIndex.set(schedIdx, {
+        targetTick,
+        ...(faultRejectedRaw === undefined
+          ? {}
+          : { faultRejected: faultRejectedRaw }),
+        observations: obsList,
+      });
     }
   }
 
   let stepsChecked = 0;
+  let sawFailedLoad = false;
   let failureWitness: SeekFailureWitness | null = null;
   for (let i = 0; i < schedule.length; i += 1) {
     const op = schedule[i];
     if (op === undefined) continue;
+    const isFailedLoad = op.kind === "failed-load";
+    if (isFailedLoad) sawFailedLoad = true;
     const run = runsByIndex.get(i);
     if (run === undefined) {
       violations.push({
@@ -1445,6 +1736,33 @@ export const evaluateSeekEquivalence = (
         scheduleIndex: i,
         tick: op.targetTick,
         message: `missing seekRun for scheduleIndex ${String(i)}`,
+      });
+      continue;
+    }
+    if (isFailedLoad && run.faultRejected !== true) {
+      const faultId = op.faultId ?? "failed-load";
+      const message = `failed-load step (${faultId}) must report faultRejected: true`;
+      violations.push({
+        code: "failed-load-not-rejected",
+        scheduleIndex: i,
+        tick: op.targetTick,
+        fieldPath: "faultRejected",
+        message,
+      });
+      failureWitness ??= makeSeekWitness({
+        target,
+        seed,
+        caseId,
+        phase: "failed-load",
+        scheduleIndex: i,
+        stepOffset: 0,
+        expectedTick: op.targetTick,
+        observedTick: op.targetTick,
+        fieldPath: "faultRejected",
+        expectedValue: '["b",true]',
+        observedValue: encodeSeamValue(run.faultRejected),
+        minimalFailingSchedule: [...schedule.slice(0, i), withSteps(op, 0)],
+        message,
       });
       continue;
     }
@@ -1480,15 +1798,23 @@ export const evaluateSeekEquivalence = (
         policy
       );
       if (diff !== undefined) {
+        const code: SeekViolationCode = sawFailedLoad
+          ? "post-failed-load-contamination"
+          : diff.code;
+        let phase: SeekFailurePhase = k === 0 ? "seek" : "post-step";
+        if (sawFailedLoad) phase = "post-failed-load";
         violations.push({
-          code: diff.code,
+          code,
           scheduleIndex: i,
           tick: expectedTick,
           fieldPath: diff.fieldPath,
           message: diff.message,
         });
-        failureWitness ??= {
-          phase: k === 0 ? "seek" : "post-step",
+        failureWitness ??= makeSeekWitness({
+          target,
+          seed,
+          caseId,
+          phase,
           scheduleIndex: i,
           stepOffset: k,
           expectedTick,
@@ -1496,18 +1822,12 @@ export const evaluateSeekEquivalence = (
           fieldPath: diff.fieldPath,
           expectedValue: diff.expectedValue,
           observedValue: diff.observedValue,
-          ...(diff.ulpDelta !== undefined && Number.isFinite(diff.ulpDelta)
-            ? { ulpDelta: diff.ulpDelta }
-            : {}),
-          ...(diff.absDelta !== undefined && Number.isFinite(diff.absDelta)
-            ? { absDelta: diff.absDelta }
-            : {}),
-          minimalFailingSchedule: [
-            ...schedule.slice(0, i),
-            { targetTick: op.targetTick, stepsAfterSeek: k },
-          ],
+          ...(diff.distance === undefined ? {} : { distance: diff.distance }),
+          ...(diff.ulpDelta === undefined ? {} : { ulpDelta: diff.ulpDelta }),
+          ...(diff.absDelta === undefined ? {} : { absDelta: diff.absDelta }),
+          minimalFailingSchedule: [...schedule.slice(0, i), withSteps(op, k)],
           message: diff.message,
-        };
+        });
         break;
       }
       stepsChecked += 1;
