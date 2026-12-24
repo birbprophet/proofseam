@@ -460,6 +460,29 @@ impl Heap {
         Ok(Scope { context, ..inner })
     }
 
+    pub fn deepen_pair(
+        &mut self,
+        scope: &Scope,
+        frame: &mut Scope,
+        value: Val,
+    ) -> Result<Scope, Code> {
+        self.live(frame)?;
+        let frame_count = frame.count.checked_add(1).ok_or(Fail::Nodes)?;
+        let same = frame.context == scope.context;
+        let next = self.deepen(scope, value)?;
+        let context = if same {
+            next.context
+        } else if frame.context == UNKNOWN {
+            UNKNOWN
+        } else {
+            self.link(frame.context, value)?
+        };
+        frame.top = next.top;
+        frame.count = frame_count;
+        frame.context = context;
+        Ok(next)
+    }
+
     fn link(&mut self, parent: u32, value: Val) -> Result<u32, Code> {
         let hash = hash1(pair(parent, value.0));
         let contexts = &self.contexts;
@@ -534,7 +557,7 @@ impl Heap {
             mask: if deep { 0 } else { info.mask },
             extent: info.range(),
             root: self.pool.get(index(env)).copied().unwrap_or(u32::MAX),
-            context: UNKNOWN,
+            context: if env == 0 { 0 } else { UNKNOWN },
             chain: if deep {
                 self.pool.get(first).copied().unwrap_or(0)
             } else {
@@ -1556,6 +1579,114 @@ mod tests {
                 assert_eq!(heap.make(cell), Err(Fail::Invalid.into()));
             }
             assert_eq!(heap.size(), size);
+        }
+        Ok(())
+    }
+
+    fn max_used_level(heap: &Heap, view: &[Val], uses: &[u32]) -> u32 {
+        uses.iter()
+            .filter_map(|&idx| {
+                view.get(usize::try_from(idx).unwrap_or(usize::MAX))
+                    .copied()
+            })
+            .filter(|&v| v != Val::NONE)
+            .map(|v| heap.level(v))
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn paired_deepening_bounds_reach_and_preserves_frame_isolation() -> Result<(), Code> {
+        let levels = LevelArena::new();
+        for outer_count in [0_u32, 1, 7, 35, 135] {
+            for outer_way in [0_u32, 1] {
+                for closed_env in [true, false] {
+                    let mut heap = Heap::new(NODES, true, true);
+                    let (mut scope, mut scope_view) = filled(&mut heap, outer_count, outer_way)?;
+                    let outer_last = outer_count.saturating_sub(1);
+                    let seed_uses: &[u32] = if closed_env || outer_count == 0 {
+                        &[]
+                    } else {
+                        &[outer_last]
+                    };
+                    let seed_term = applied(&mut heap, &levels, seed_uses)?;
+                    let closure = heap.close(Shape::Pi, seed_term, &scope)?;
+                    let mut frame = heap.opened(closure)?;
+                    let mut frame_view: Vec<Val> = if closed_env || outer_count == 0 {
+                        Vec::new()
+                    } else {
+                        (0..outer_count)
+                            .map(|idx| {
+                                if captured(&[outer_last], idx) {
+                                    scope_view
+                                        .get(usize::try_from(idx).unwrap_or(0))
+                                        .copied()
+                                        .unwrap_or(Val::NONE)
+                                } else {
+                                    Val::NONE
+                                }
+                            })
+                            .collect()
+                    };
+                    for step in 0..145_u32 {
+                        let value = if step & 7 == 3 {
+                            Val::NONE
+                        } else {
+                            let lvl = if step & 1 == 0 {
+                                step.saturating_mul(3)
+                            } else {
+                                500_u32.saturating_sub(step)
+                            };
+                            heap.local(lvl, Val::NONE)?
+                        };
+                        scope = heap.deepen_pair(&scope, &mut frame, value)?;
+                        scope_view.insert(0, value);
+                        frame_view.insert(0, value);
+                        if matches!(step, 0 | 30 | 31 | 32 | 127 | 128 | 129 | 144) {
+                            let uses = [0_u32, step];
+                            let term = applied(&mut heap, &levels, &uses)?;
+                            assert!(
+                                heap.reach(term, &frame)?
+                                    >= max_used_level(&heap, &frame_view, &uses)
+                            );
+                            assert!(
+                                heap.reach(term, &scope)?
+                                    >= max_used_level(&heap, &scope_view, &uses)
+                            );
+                            if step >= DEEP && closed_env {
+                                let all_frame = frame_view
+                                    .iter()
+                                    .filter(|&&v| v != Val::NONE)
+                                    .map(|&v| heap.level(v))
+                                    .max()
+                                    .unwrap_or(0);
+                                assert_eq!(heap.reach(term, &frame)?, all_frame);
+                            }
+                            let closed_frame = heap.close(Shape::Thunk, term, &frame)?;
+                            check_reads(&mut heap, &uses, closed_frame, &frame_view)?;
+                            if closed_env && outer_count > 0 {
+                                let opened_again = heap.opened(closed_frame)?;
+                                assert_eq!(
+                                    heap.lookup(&opened_again, step.saturating_add(1)),
+                                    Err(Fail::Loose.into())
+                                );
+                            }
+                        }
+                    }
+                    let stale = Scope {
+                        epoch: UNOPENED,
+                        count: 1,
+                        ..frame
+                    };
+                    let before = sizes(&heap);
+                    assert_eq!(
+                        heap.deepen_pair(&scope, &mut stale.clone(), Val::NONE)
+                            .err(),
+                        Some(Fail::Invalid.into())
+                    );
+                    assert_eq!(sizes(&heap), before);
+                }
+            }
         }
         Ok(())
     }

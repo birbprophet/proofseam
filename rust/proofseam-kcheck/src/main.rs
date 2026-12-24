@@ -197,31 +197,36 @@ fn main() -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
-    let stack = usize::try_from(args.limits.max_depth)
-        .unwrap_or(usize::MAX)
-        .saturating_mul(STACK_PER_DEPTH)
-        .saturating_add(STACK_BASE);
-    let outcome = std::thread::Builder::new()
-        .stack_size(stack)
-        .spawn(move || check_input(&args))
-        .map(std::thread::JoinHandle::join);
+    let result = if args.parse_only {
+        Some(check_input(&args))
+    } else {
+        let stack = usize::try_from(args.limits.max_depth)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(STACK_PER_DEPTH)
+            .saturating_add(STACK_BASE);
+        match std::thread::Builder::new()
+            .stack_size(stack)
+            .spawn(move || check_input(&args))
+            .map(std::thread::JoinHandle::join)
+        {
+            Ok(Ok(result)) => Some(result),
+            Ok(Err(_)) => {
+                write_line_stderr("error: checker thread failed");
+                None
+            }
+            Err(err) => {
+                write_line_stderr(&format!(
+                    "error: failed to reserve {stack} stack bytes: {err}"
+                ));
+                None
+            }
+        }
+    };
     #[cfg(feature = "attribution")]
     for (name, count) in proofseam_kcheck_core::nbe::tally::totals() {
         write_line_stderr(&format!("{count:>14} {name}"));
     }
-    match outcome {
-        Ok(Ok(result)) => report(result),
-        Ok(Err(_)) => {
-            write_line_stderr("error: checker thread failed");
-            ExitCode::from(2)
-        }
-        Err(err) => {
-            write_line_stderr(&format!(
-                "error: failed to reserve {stack} stack bytes: {err}"
-            ));
-            ExitCode::from(2)
-        }
-    }
+    result.map_or_else(|| ExitCode::from(2), report)
 }
 
 fn check_input(args: &CliArgs) -> Result<StreamSummary, CheckError> {

@@ -13,8 +13,9 @@ use super::table::{Memo, index};
 use super::term::{Node, TermId};
 use super::value::{Cell, Heap, Val};
 
-pub(super) const EPOCH: usize = 1 << 21;
-const MEMO_LIMIT: usize = 1 << 20;
+pub(super) const EPOCH: usize = 1 << 17;
+const MEMO_LIMIT: usize = 1 << 17;
+const SIDE_CAP: usize = EPOCH << 1;
 const RECENT: usize = 16;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -327,6 +328,9 @@ impl Caches {
         for side in Side::ALL {
             if let Some(list) = self.sides.get_mut(side.at()) {
                 list.clear();
+                if list.capacity() > SIDE_CAP {
+                    list.shrink_to(SIDE_CAP);
+                }
             }
         }
         self.forget_numbers();

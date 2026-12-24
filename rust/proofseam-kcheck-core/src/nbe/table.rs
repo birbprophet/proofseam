@@ -88,7 +88,7 @@ impl Interner {
 
     #[inline]
     pub fn put(&mut self, at: usize, hash: u32, id: u32) {
-        self.len = self.len.wrapping_add(1);
+        self.len = self.len.saturating_add(1);
         if self.len <= self.room() {
             if let Some(slot) = self.slots.get_mut(at) {
                 *slot = pair(hash, id.wrapping_add(1));
@@ -107,7 +107,7 @@ impl Interner {
     fn grow(&mut self, hash: u32, id: u32) {
         self.rebuild(self.slots.len().wrapping_mul(2).max(START));
         self.place(pair(hash, id.wrapping_add(1)));
-        self.len = self.len.wrapping_add(1);
+        self.len = self.len.saturating_add(1);
     }
 
     const fn room(&self) -> usize {
@@ -125,7 +125,7 @@ impl Interner {
         for slot in old {
             if slot != EMPTY {
                 self.place(slot);
-                self.len = self.len.wrapping_add(1);
+                self.len = self.len.saturating_add(1);
             }
         }
     }
@@ -144,8 +144,10 @@ impl Interner {
     }
 
     pub fn clear(&mut self) {
-        self.slots.fill(EMPTY);
-        self.len = 0;
+        if self.len != 0 {
+            self.slots.fill(EMPTY);
+            self.len = 0;
+        }
     }
 }
 
@@ -198,7 +200,7 @@ impl Memo {
             self.grow();
         }
         if place(&mut self.slots, key, value) {
-            self.len = self.len.wrapping_add(1);
+            self.len = self.len.saturating_add(1);
         }
     }
 
@@ -217,8 +219,10 @@ impl Memo {
     }
 
     pub fn clear(&mut self) {
-        self.slots.fill((EMPTY, 0));
-        self.len = 0;
+        if self.len != 0 {
+            self.slots.fill((EMPTY, 0));
+            self.len = 0;
+        }
     }
 
     pub fn empty(&mut self) {

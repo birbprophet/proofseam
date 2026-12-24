@@ -347,6 +347,39 @@ fn expected_ids_match_their_exact_text() {
             expected.advance(value.saturating_add(1));
         }
     }
+    let edges = [
+        0_usize,
+        1,
+        9,
+        10,
+        99,
+        100,
+        999_999_999,
+        1_000_000_000,
+        9_999_999_999_u64.try_into().unwrap_or(usize::MAX),
+        10_000_000_000_u64.try_into().unwrap_or(usize::MAX),
+        usize::try_from(u64::MAX).unwrap_or(usize::MAX),
+        usize::MAX,
+    ];
+    for value in edges {
+        let mut expected = Decimal::new(value);
+        let line = format!(
+            "{{\"app\":{{\"arg\":1,\"fn\":2}},\"ie\":{value}}}\n{:72}",
+            ""
+        );
+        let found = application(line.as_bytes(), &expected);
+        let read = u64::try_from(value).is_ok_and(|n| n < 10_000_000_000);
+        assert_eq!(found.is_some(), read, "{value}");
+        let next = value.saturating_add(1);
+        expected.advance(next);
+        let next_line = format!(
+            "{{\"app\":{{\"arg\":1,\"fn\":2}},\"ie\":{next}}}\n{:72}",
+            ""
+        );
+        let next_found = application(next_line.as_bytes(), &expected);
+        let next_read = u64::try_from(next).is_ok_and(|n| n < 10_000_000_000);
+        assert_eq!(next_found.is_some(), next_read, "{value}->{next}");
+    }
 }
 
 fn plain_application(line: &str, value: usize) -> Option<Application> {

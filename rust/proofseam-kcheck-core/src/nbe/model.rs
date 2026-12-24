@@ -1715,3 +1715,45 @@ fn a_failed_checker_stays_failed() -> Made<()> {
     }
     Ok(())
 }
+
+#[test]
+fn deep_lambdas_in_empty_and_nested_scopes_agree_with_the_tree_checker() -> Made<()> {
+    let all = setups();
+    for depth in [130_usize, 160] {
+        for nested in [false, true] {
+            for broken in [false, true] {
+                let mut ty = format!("#{depth}");
+                let mut body = if broken {
+                    format!("#{depth}")
+                } else {
+                    String::from("#0")
+                };
+                for idx in (0..depth).rev() {
+                    ty = format!("(! (_ #{idx}) {ty})");
+                    body = format!("(\\ (_ #{idx}) {body})");
+                }
+                ty = format!("(! (_ Prop) {ty})");
+                body = format!("(\\ (_ Prop) {body})");
+                let text = if nested {
+                    format!(
+                        "(def deepTy () Prop {ty})\n(def deep () (! (_ Prop) (_ Prop) (_ Prop) (_ Prop) deepTy) (\\ (_ Prop) (_ Prop) (_ Prop) (_ Prop) {body}))\n"
+                    )
+                } else {
+                    format!("(def deep () {ty} {body})\n")
+                };
+                let script = Script::parse(&text)?;
+                let found = agreed("deep_lambda", &script, &all)?;
+                let expected = if broken {
+                    Verdict::Reject
+                } else {
+                    Verdict::Accept
+                };
+                assert_eq!(
+                    found, expected,
+                    "depth={depth} nested={nested} broken={broken}"
+                );
+            }
+        }
+    }
+    Ok(())
+}

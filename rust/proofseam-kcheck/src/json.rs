@@ -255,16 +255,48 @@ pub struct Decimal {
 
 impl Decimal {
     pub fn new(value: usize) -> Self {
-        let text = format!("}},\"ie\":{value}}}\n");
-        let digits = text.len().wrapping_sub(END).wrapping_sub(2);
-        let mut key = [0; KEY];
-        let (Some(slot), true) = (key.get_mut(..text.len()), digits <= MAX_DECIMAL) else {
+        let Ok(mut current) = u64::try_from(value) else {
             return Self::default();
         };
-        slot.copy_from_slice(text.as_bytes());
+        if current >= 10_000_000_000 {
+            return Self::default();
+        }
+        let mut digits = [0_u8; MAX_DECIMAL];
+        let mut start = MAX_DECIMAL;
+        loop {
+            let (Some(next), Some(digit)) = (current.checked_div(10), current.checked_rem(10))
+            else {
+                return Self::default();
+            };
+            start = start.wrapping_sub(1);
+            if let Some(slot) = digits.get_mut(start) {
+                *slot = b'0'.wrapping_add(u8::try_from(digit).unwrap_or(0));
+            }
+            current = next;
+            if current == 0 {
+                break;
+            }
+        }
+        let Some(written) = digits.get(start..) else {
+            return Self::default();
+        };
+        let len = END.wrapping_add(written.len()).wrapping_add(2);
+        let mut key = [0_u8; KEY];
+        let Some((prefix, rest)) = key.split_at_mut_checked(END) else {
+            return Self::default();
+        };
+        let Some((middle, rest)) = rest.split_at_mut_checked(written.len()) else {
+            return Self::default();
+        };
+        let Some((suffix, _)) = rest.split_at_mut_checked(2) else {
+            return Self::default();
+        };
+        prefix.copy_from_slice(b"},\"ie\":");
+        middle.copy_from_slice(written);
+        suffix.copy_from_slice(b"}\n");
         let mut made = Self {
             key,
-            len: text.len(),
+            len,
             ..Self::default()
         };
         made.settle();
