@@ -1,13 +1,32 @@
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use super::fail::{Fail, Res};
 use super::state::{Core, Mode, Side, Word};
+use super::table::{Memo, pair, split};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Val};
 use crate::level::{LevelId, NameId};
 
-type Map = BTreeMap<(TermId, u32), TermId>;
+const MAP_LIMIT: usize = 1 << 20;
+
+struct Map(Memo);
+
+impl Map {
+    const fn new() -> Self {
+        Self(Memo::new(MAP_LIMIT, true))
+    }
+
+    #[inline]
+    fn find(&self, term: TermId, place: u32) -> Option<TermId> {
+        let known = self.0.get(pair(place, term.0))?;
+        Some(TermId(split(known).1))
+    }
+
+    #[inline]
+    fn note(&mut self, term: TermId, place: u32, result: TermId) {
+        self.0.set(pair(place, term.0), pair(0, result.0));
+    }
+}
 
 const TOP: Scope = Scope::rooted(0);
 
@@ -82,12 +101,12 @@ impl Core {
         if !self.heap.terms.get(term).has_local() {
             return Ok(term);
         }
-        if let Some(&known) = memo.get(&(term, depth)) {
+        let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
+        if let Some(known) = memo.find(term, next) {
             return Ok(known);
         }
         self.tick()?;
         self.enter()?;
-        let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
         let node = match self.node(term) {
             Node::FVar { id, .. } => match locals.iter().rev().position(|&l| l == id) {
                 Some(at) => {
@@ -122,7 +141,7 @@ impl Core {
         };
         self.leave();
         let result = self.make(node)?;
-        memo.insert((term, depth), result);
+        memo.note(term, next, result);
         Ok(result)
     }
 
@@ -155,7 +174,7 @@ impl Core {
         if !term.is_base() {
             return Ok(term);
         }
-        if let Some(&known) = memo.get(&(term, 0)) {
+        if let Some(known) = memo.find(term, 1) {
             return Ok(known);
         }
         self.tick()?;
@@ -178,7 +197,7 @@ impl Core {
         };
         self.leave();
         let result = self.make(node)?;
-        memo.insert((term, 0), result);
+        memo.note(term, 1, result);
         Ok(result)
     }
 
@@ -230,12 +249,12 @@ impl Core {
         if (value.is_none() || info.range() <= depth) && (root == 0 || info.params() == 0) {
             return Ok(term);
         }
-        if let Some(&known) = memo.get(&(term, depth)) {
+        let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
+        if let Some(known) = memo.find(term, next) {
             return Ok(known);
         }
         self.tick()?;
         self.enter()?;
-        let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
         let mut at =
             |core: &mut Self, term, depth| core.instantiate_at(term, value, root, depth, memo);
         let node = match info.node {
@@ -267,7 +286,7 @@ impl Core {
         };
         self.leave();
         let result = self.make(node)?;
-        memo.insert((term, depth), result);
+        memo.note(term, next, result);
         Ok(result)
     }
 
