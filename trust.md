@@ -29,10 +29,13 @@ A time-of-check to time-of-use (TOCTOU) swap replaces an executable after it is 
 
 **Closed on Linux under `bwrap`**, for the main executable of every command built by `buildSandboxInvocation`, every zygote worker, every command the witness runs in its sandbox, and every command the realize runner starts:
 
-- Immediately before spawning, the runner reopens the executable with `O_NOFOLLOW`, reads it once into memory, and compares the digest of that buffer to the pin.
-- `bwrap` receives that same buffer through an inherited descriptor (`--ro-bind-data`) and mounts it read-only at the original path. The host file is not read again.
+- Immediately before spawning, the runner reopens the executable with `O_NOFOLLOW`, reads it once into memory, and compares the digest of that buffer to the pin. When the realize runner resolves a command at launch, that same read sets the pin, so there is no earlier digest to compare.
+- `bwrap` receives that same buffer through an inherited descriptor (`--ro-bind-data`) and mounts it read-only at the resolved path, or at the matching path under `/lean` for a zygote worker. The host file is not read again.
 - Directories between a bound root and the executable are rebuilt on the sandbox's private root, which is then remounted read-only, or on its private `/tmp`. Neither is reachable through host paths. Replacing the host file or a parent directory after sandbox entry therefore cannot detach the staged copy.
-- An executable that is missing, unreadable, symlinked, not a regular file, not executable, changed, never resolved, or located in the shared stage directory is refused before anything is spawned. An invocation started without its descriptor fails, and a `bwrap` that cannot stage executables fails the `strict` preflight.
+- An executable that is missing, unreadable, not a regular file, not executable, or different from its pin is refused before anything is spawned.
+- Symbolic links: `buildSandboxInvocation` commands must already name the resolved path, and a link there is refused. The witness and realize runners accept a link, follow it to its target, and stage the target. In every runner, a pinned path that is later replaced by a link is refused, even if the link leads to identical bytes, unless the command is resolved again. So is a link that was itself resolved and now leads elsewhere.
+- Commands that were never resolved: `buildSandboxInvocation` and the witness refuse them, and also refuse an executable inside their shared stage directory. The realize runner instead resolves such a command at first use and holds later launches to that identity; it has no stage directory check.
+- An invocation started without its descriptor fails, and a `bwrap` that cannot stage executables fails the `strict` preflight.
 - Compiled Lean drivers are pinned when they are built, so a cached driver that is swapped later is refused.
 - A zygote pool resolves `lean` once, when it is created. Every worker, including a respawned one, must match that identity.
 - The witness re-resolves `lean` and `lake` for each run, and refuses a changed `lake` instead of continuing with fallback dependencies.
