@@ -1,5 +1,4 @@
 import { NodeServices } from "@effect/platform-node";
-import { runFormalCli } from "@milkenjoyer/formal/cli";
 import * as W from "@proofseam/core/witness";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
@@ -19,6 +18,7 @@ import * as Ch from "./cli-check.ts";
 import * as Cmd from "./cli-commands.ts";
 import * as Sh from "./cli-shared.ts";
 import * as Env from "./env.ts";
+import { runFormalCommand } from "./formal-runner.ts";
 import * as Kv from "./known-violations.ts";
 import * as M from "./mcp.ts";
 import { runProfile } from "./profile.ts";
@@ -102,6 +102,8 @@ export {
   TIERS,
   VERIFY_USAGE,
   VerifyAssayReport,
+  VerifyImmutabilityRefusal,
+  VerifyRefusal,
   WATCH_USAGE,
 } from "./cli-shared.ts";
 export {
@@ -163,6 +165,7 @@ Commands:
 check reads proofseam.json when present. Without it, formal runs when
 formal/specs.json or specs.json exists and verifier runs when
 lean/lakefile.toml exists; realize and witness run only when declared.
+verifier.leanRoots names Lake projects at other paths, such as formal/lean.
 Exit 0 on success, 1 on usage, IO, or config error, 2 on a failed tier.
 trace-diff and trace-audit exit 1 on a non-equivalent verdict or refused seam.`;
 
@@ -462,24 +465,6 @@ const withKnown = async <
   }
   return emit(Exit.succeed(app.success), label);
 };
-const runFormal = (rest: ReadonlyArray<string>) =>
-  E.acquireUseRelease(
-    E.sync(() => {
-      const code = process.exitCode;
-      process.exitCode = 0;
-      return code;
-    }),
-    () =>
-      E.map(
-        E.promise(() => runFormalCli(rest)),
-        () => Number(process.exitCode)
-      ),
-    (code) =>
-      E.sync(() => {
-        process.exitCode = code;
-      })
-  );
-
 const flagVal = (rest: ReadonlyArray<string>, name: string) => {
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i] ?? "";
@@ -509,7 +494,12 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
       cacheDir: flagVal(rest, "--cache-dir"),
     });
   }
-  if (cmd === "formal") return E.runPromise(runFormal(rest));
+  if (cmd === "formal")
+    return E.runPromise(
+      runFormalCommand({ argv: rest, cwd: "." }).pipe(
+        E.provide(NodeServices.layer)
+      )
+    );
   if (cmd === "realize") {
     const Rl = await import("@proofseam/core/realize/cli");
     return emit(await E.runPromiseExit(Rl.runCli(rest)), "realize");

@@ -46,11 +46,37 @@ Run the CLI as `proofseam`, or `npx -y @proofseam/cli` when it is not installed.
 | `env` | Required tools found | Usage or IO error | Required tool missing |  |
 | `cache` | Hit or valid operation | Usage, IO, schema, or DAG error | Miss or tampered entry |  |
 
-`verify` exits `2` when it audits no authored theorem, unless `--allow-empty` is given. `check` exits `2` when no tier runs.
+`verify` exits `2` when it audits no authored theorem, unless `--allow-empty` is given. `check` exits `2` when no tier runs, or when `proofseam.json` declares a Lean project or crate list that is missing. `verify --json` prints a refusal with exit `2` as one JSON object on stdout: `ok: false` with `error.message`, alongside the full immutability verdict or Assay report when there is one.
 
 Exit `0` is not a pass for `analyze --preview`, `witness` without `--gate`, or `realize audit` and `realize verify` without `--gate` or gate configuration. These complete successfully even with findings, drift, or a failed verdict.
 
 With `--known-violations`, `gate stateful-drift` exits `0` when every violation is pinned and `2` for a new, changed, or stale entry; `trace-diff` exits `2` for an unmatched, changed, or stale entry.
+
+## `check` configuration
+
+`proofseam.json` selects what `check` runs. List Lake projects outside `lean/`, and ask for full crate realization, explicitly:
+
+```json
+{
+  "version": 1,
+  "mode": "gate",
+  "verifier": { "leanRoots": ["formal/lean"], "checkEmitters": true },
+  "realize": {
+    "check": "verify",
+    "crates": [
+      {
+        "path": "rust/seam",
+        "workspace": "rust",
+        "request": "formal/seam.request.json"
+      }
+    ]
+  }
+}
+```
+
+- `verifier.leanRoots` defaults to `["lean"]`. A listed project without `lakefile.toml` fails, and so does one with a library name or root that is not a plain dotted module name such as `My.Module`.
+- `realize.check` defaults to `audit`. `verify` runs the audit and then `realize verify` for each crate. `request` is required, and its `crateManifest.crateRoot`, taken relative to `workspace` (default `.`), must be `path`.
+- From an npm install, the first Assay run builds pinned libraries. It needs `git`, network access, and the pinned Lean toolchain.
 
 ## `verify` against a base
 

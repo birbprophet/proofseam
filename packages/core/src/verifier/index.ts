@@ -201,6 +201,7 @@ export type { ExecutableIdentity } from "./sandbox.ts";
 export {
   DEFAULT_MEMORY_MAX_MIB,
   deriveKernelPin,
+  isAuditableModuleName,
   KERNEL_PIN,
   KERNEL_VERSION,
   LEAN_THREADS,
