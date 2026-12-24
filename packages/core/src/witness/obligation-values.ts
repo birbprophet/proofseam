@@ -242,6 +242,9 @@ export const makeValues = () => {
       })
     );
   };
+  const keyOf = (v: Val): number => plain(v).id;
+  const ordered = (a: Val, b: Val): readonly [Val, Val] =>
+    keyOf(a) < keyOf(b) ? [a, b] : [b, a];
   const success = (): Val => term("success", [fresh()]);
   const fresh = (was?: Val, roams = false): Val => ({
     tag: "opaque",
@@ -349,7 +352,7 @@ export const makeValues = () => {
     );
   };
   const either = (vals: ReadonlyArray<Val>): Val => {
-    const options = Arr.dedupe(Arr.flatMap(vals, optionsOf));
+    const options = Arr.dedupeWith(Arr.flatMap(vals, optionsOf), isSame);
     const [only] = options;
     if (only !== undefined && options.length === 1) return only;
     if (Arr.some(options, isTracked))
@@ -387,7 +390,7 @@ export const makeValues = () => {
     if (a.tag === "lit" && b.tag === "lit") return lit(false);
     if (cannotEqual(a, b)) return lit(false);
     if (isBoolean(a) && isBoolean(b)) return equal(a, b);
-    return term("is", a.id < b.id ? [a, b] : [b, a]);
+    return term("is", ordered(a, b));
   };
   const equal = (a: Val, b: Val, strict = true): Val => {
     if (a.tag === "lit" && b.tag === "lit") {
@@ -397,14 +400,13 @@ export const makeValues = () => {
     if (a === b) return lit(true);
     if (isIdentity(a) && isIdentity(b)) return lit(false);
     if (strict && cannotEqual(a, b)) return lit(false);
-    const [x, y] = a.id < b.id ? [a, b] : [b, a];
     for (const [flag, other] of [
       [a, b],
       [b, a],
     ] as const)
       if (flag.tag === "lit" && typeof flag.value === "boolean" && strict)
         if (isBoolean(other)) return flag.value ? other : not(other);
-    return term(strict ? "eq" : "loose", [x, y]);
+    return term(strict ? "eq" : "loose", ordered(a, b));
   };
   const order = (op: "<" | "<=", a: Val, b: Val): Val => {
     if (a.tag === "lit" && b.tag === "lit") {
@@ -439,9 +441,7 @@ export const makeValues = () => {
           const out = foldArithmetic(op, a.value, b.value);
           if (out !== undefined) return lit(out);
         }
-        return COMMUTATIVE.has(op) && b.id < a.id
-          ? term(op, [b, a])
-          : term(op, [a, b]);
+        return term(op, COMMUTATIVE.has(op) ? ordered(a, b) : [a, b]);
       }
     }
   };
@@ -537,6 +537,7 @@ export const makeValues = () => {
     optionsOf,
     isBoolean,
     isTracked,
+    keyOf,
     sameValue,
     nullish,
     success,

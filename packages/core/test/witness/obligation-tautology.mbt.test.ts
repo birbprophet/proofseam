@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
-import { checkTape, exploreModel } from "@milkenjoyer/formal/mbt";
+import { checkTape, exploreModel, exhaustive } from "@milkenjoyer/formal/mbt";
 import type * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
@@ -61,6 +61,36 @@ Verify.model({ spec: {
 
 type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; Reflect.defineProperty(m, "extra", { value: 1 });
+let ok = m.r === target; ok ||= false; §assert(ok);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const flag = true; const x = f2(1); const m = { r: target };
+const ok = m.r === target;\n§assert(Object.is(x, ok) === Object.is(x, flag));`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; let a = m.r === target; let b = true;
+const x = f2(1); if (f2(2)) { a = x; b = x; } §assert(a === b);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const p = { v: m.r === target };
+const o = f2(2) ? p : { v: f2(1) }; const k = o.v; p.v = true; §assert(o.v === k);`),
+  ],
+  [
+    VACUOUS,
+    () =>
+      prop(`const m = { r: target }; const p = { v: m.r === target };
+const o = f2(2) ? p : { v: true };\n§assert(o.v === true);`),
+  ],
   [
     UNRESOLVED,
     () =>
@@ -1084,6 +1114,14 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
 
 const NEGATIVE: ReadonlyArray<Case> = [
   () =>
+    prop(`const m = { r: target }; Reflect.defineProperty(m, "extra", { value: 1 });
+let ok = m.r === target; ok &&= f(1) === 2; assert(ok);`),
+  () =>
+    prop(
+      "const m = { r: target }; let o = f(1); o ||= m; o.r = other; assert(m.r === target);"
+    ),
+  () => prop("let ok = f(1) === 2; ok ||= false; assert(ok);"),
+  () =>
     prop(
       `const m = { r: target }; const s = Reflect.defineProperty(m, 'x', { value: 1 }); assert(s === m);`
     ),
@@ -1513,6 +1551,48 @@ const IDENTITIES: ReadonlyArray<(e: string) => string> = [
   (e) => `Object.is(${e}, true)`,
   (e) => `(${e} === true)`,
   (e) => `(${e} !== false)`,
+];
+const STEADY = [
+  "ok ||= false;",
+  "ok &&= true;",
+  "ok ??= false;",
+  "ok ??= true;",
+] as const;
+const ERASERS = [
+  "const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);",
+  'Reflect.defineProperty(m, "extra", { value: 1 });',
+  "Object.setPrototypeOf(m, null);",
+] as const;
+const DECLARED = {
+  flag: "const flag = true;",
+  x: "const x = ext(1);",
+  ok: "const ok = m.r === target;",
+} as const;
+const ORDERS = [
+  ["flag", "x", "ok"],
+  ["ok", "x", "flag"],
+  ["x", "flag", "ok"],
+  ["x", "ok", "flag"],
+  ["flag", "ok", "x"],
+  ["ok", "flag", "x"],
+] as const;
+const PAIRED: ReadonlyArray<
+  readonly [boolean, (a: string, b: string) => string]
+> = [
+  [true, (a, b) => `Object.is(${a}, ${b})`],
+  [true, (a, b) => `(${a} === ${b})`],
+  [true, (a, b) => `(${a} !== ${b})`],
+  [true, (a, b) => `(${a} == ${b})`],
+  [true, (a, b) => `(${a} != ${b})`],
+  [true, (a, b) => `(${a} * ${b})`],
+  [true, (a, b) => `(${a} & ${b})`],
+  [true, (a, b) => `(${a} | ${b})`],
+  [true, (a, b) => `(${a} ^ ${b})`],
+  [false, (a, b) => `(${a} + ${b})`],
+  [false, (a, b) => `(${a} - ${b})`],
+  [false, (a, b) => `(${a} < ${b})`],
+  [false, (a, b) => `(${a} && ${b})`],
+  [false, (a, b) => `(${a} || ${b})`],
 ];
 interface Surface {
   readonly source: (depth: number) => string;
@@ -2094,21 +2174,22 @@ describe("@proofseam/core/witness tautological-obligation detector", () => {
               t.int(1, 5),
               () => t.pick(IDENTITIES) ?? ((e: string) => e)
             ),
+            steps: Arr.makeBy(t.int(0, 4), () => t.pick(STEADY) ?? STEADY[0]),
+            erase: t.pick(ERASERS) ?? ERASERS[0],
             returned: t.int(0, 1) === 0,
           }),
-          prop: ({ logic, wraps, returned }) =>
+          prop: ({ logic, wraps, steps, erase, returned }) =>
             Effect.sync(() => {
               const held = "const m = { r: target };";
-              const erase =
-                "const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);";
               const free = Arr.join(
                 Arr.makeBy(FREE, (n) => `const u${n} = ext(${n});`),
                 " "
               );
               const codes = (setup: string, e: string) => {
+                const kept = `let ok = ${e}; ${Arr.join(steps, " ")}`;
                 const last = returned
-                  ? `assert(ext(target) === 1); const ok = ${e}; return ok;`
-                  : `const ok = ${e}; assert(ok);`;
+                  ? `assert(ext(target) === 1); ${kept} return ok;`
+                  : `${kept} assert(ok);`;
                 const source = `${IMPORTS}${prop(`${setup}\n${free}\n${last}`)}`;
                 return {
                   source,
@@ -2134,6 +2215,41 @@ describe("@proofseam/core/witness tautological-obligation detector", () => {
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.isAtLeast(Math.min(seen.claimed, seen.falsifiable), 40);
+      }),
+    30_000
+  );
+
+  it.effect(
+    "treats a proven comparison and a plain literal alike under every operator and allocation order",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: {
+            order: ORDERS,
+            pair: PAIRED,
+            swapLeft: [false, true],
+            swapRight: [false, true],
+          },
+          prop: ({ order, pair: [commutes, show], swapLeft, swapRight }) =>
+            Effect.sync(() => {
+              const side = (name: string, swap: boolean) =>
+                swap ? show(name, "x") : show("x", name);
+              const source = `${IMPORTS}${prop(
+                `const m = { r: target };\n${Arr.join(
+                  Arr.map(order, (name) => DECLARED[name]),
+                  "\n"
+                )}\nassert(${side("ok", swapLeft)} === ${side("flag", swapRight)});`
+              )}`;
+              const found = Arr.map(scan(source), (f) => f.code);
+              if (!commutes && swapLeft !== swapRight) {
+                assert.deepStrictEqual(found, [], source);
+                return;
+              }
+              assert.strictEqual(found.length, 1, source);
+              assert.include([CIRCULAR, VACUOUS], found[0], source);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       }),
     30_000
   );

@@ -370,7 +370,7 @@ const evaluateProgram = (
     make: () => Val
   ): Val => {
     const at = `${String(base.id)}:${key}:${A.join(
-      A.map(parts, (p) => String(p.id)),
+      A.map(parts, (p) => String(values.keyOf(p))),
       ","
     )}`;
     const known = chosen.get(at) ?? make();
@@ -618,7 +618,7 @@ const evaluateProgram = (
     };
     const phi = (x: Val, y: Val): Val => {
       if (values.isSame(x, y)) return x;
-      const key = `${String(x.id)}:${String(y.id)}`;
+      const key = `${String(values.keyOf(x))}:${String(values.keyOf(y))}`;
       const hit = memo.get(key);
       if (hit !== undefined) return hit;
       const made = values.either([x, y]);
@@ -1491,7 +1491,7 @@ const evaluateProgram = (
         if (w === undefined || w.tag === "volatile")
           return [name, fresh()] as const;
         if (values.isSame(v, w) && stable(v)) return [name, v] as const;
-        const key = `${String(v.id)}:${String(w.id)}`;
+        const key = `${String(values.keyOf(v))}:${String(values.keyOf(w))}`;
         const hit =
           memo.get(key) ??
           fresh(values.isLost(w) ? values.restored(w) : undefined);
@@ -2042,41 +2042,30 @@ const evaluateProgram = (
       return v;
     }
     const [cur, place] = evalPlace(st, env, left);
-    const shorts = op === "&&=" || op === "||=" || op === "??=";
-    const settled = op === "??=" ? values.nullish(cur) : values.truth(cur);
-    if (shorts && settled !== undefined) {
-      if (settled === (op === "||=")) return cur;
-      const v = values.credit(evaluate(st, env, right), cur);
+    if (op === "&&=" || op === "||=" || op === "??=") {
+      const v = shortCircuit(st, env, Str.slice(0, -1)(op), cur, node);
+      if (v === undefined) return cur;
       place(st, v);
       return v;
     }
-    if (shorts)
-      return branch(
-        st,
-        () => cur,
-        (s) => {
-          const v = evaluate(s, env, right);
-          place(s, v);
-          return v;
-        }
-      );
     const operand = evaluate(st, env, right);
     convert(st, cur, operand);
     const v = values.binary(Str.slice(0, -1)(op), cur, operand);
     place(st, v);
     return v;
   };
-  const evalLogical = (st: State, env: Env, node: AstNode): Val => {
-    const op = X.textOf(node, "operator");
-    const left = evaluate(st, env, node["left"]);
+  const shortCircuit = (
+    st: State,
+    env: Env,
+    op: string,
+    left: Val,
+    node: AstNode
+  ): Val | undefined => {
     const known = op === "??" ? values.nullish(left) : values.truth(left);
-    const takesRight = op === "||" ? known === false : known === true;
-    if (known !== undefined && !takesRight) {
-      quietly(() => evaluate(cloneState(st), env, node["right"]));
-      return left;
-    }
-    if (known !== undefined)
+    if (known !== undefined) {
+      if (known === (op === "||")) return undefined;
       return values.credit(evaluate(st, env, node["right"]), left);
+    }
     if (op === "&&") guardLoss(node["left"], left, node["right"], undefined);
     else if (op === "||")
       guardLoss(node["left"], left, undefined, node["right"]);
@@ -2088,6 +2077,13 @@ const evaluateProgram = (
       return values.either([left, right]);
     if (op === "??") return values.term("??", [left, right]);
     return values.logical(op === "&&" ? "and" : "or", left, right);
+  };
+  const evalLogical = (st: State, env: Env, node: AstNode): Val => {
+    const left = evaluate(st, env, node["left"]);
+    const v = shortCircuit(st, env, X.textOf(node, "operator"), left, node);
+    if (v !== undefined) return v;
+    quietly(() => evaluate(cloneState(st), env, node["right"]));
+    return left;
   };
   const evalConditional = (st: State, env: Env, node: AstNode): Val => {
     const test = evaluate(st, env, node["test"]);

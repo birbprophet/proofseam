@@ -7268,6 +7268,56 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (v === undefined) return cur;\n      place(st, v);",
+          "replace": "if (v === undefined) return cur;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (known === (op === \"||\")) return undefined;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "String(values.keyOf(p))",
+          "replace": "String(p.id)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "`${String(values.keyOf(x))}:${String(values.keyOf(y))}`",
+          "replace": "`${String(x.id)}:${String(y.id)}`"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "keyOf(a) < keyOf(b) ? [a, b] : [b, a]",
+          "replace": "a.id < b.id ? [a, b] : [b, a]"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return term(\"is\", ordered(a, b));",
+          "replace": "return term(\"is\", [a, b]);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return term(strict ? \"eq\" : \"loose\", ordered(a, b));",
+          "replace": "return term(strict ? \"eq\" : \"loose\", [a, b]);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "COMMUTATIVE.has(op) ? ordered(a, b) : [a, b]",
+          "replace": "ordered(a, b)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "COMMUTATIVE.has(op) ? ordered(a, b) : [a, b]",
+          "replace": "[a, b]"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "Arr.dedupeWith(Arr.flatMap(vals, optionsOf), isSame)",
+          "replace": "Arr.dedupe(Arr.flatMap(vals, optionsOf))"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "return values.credit(evaluate(st, env, node[\"right\"]), left);",
           "replace": "return evaluate(st, env, node[\"right\"]);"
         },
@@ -7295,11 +7345,6 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "return differs ? \"constant-obligation\" :",
           "replace": "return false ? \"constant-obligation\" :"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (settled === (op === \"||=\")) return cur;",
-          "replace": ""
         },
         {
           "file": "packages/core/src/witness/obligation-values.ts",
@@ -7600,7 +7645,20 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (base.tag === \"opaque\" && base.roams) wander(st, key);",
           "replace": ""
-        },
+        }
+      ]
+    },
+    "packages/core/test/witness/obligation-tautology-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (effects.roams) exposeEverything(st);",
@@ -7625,20 +7683,7 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "cell.fields.size === 1 &&",
           "replace": ""
-        }
-      ]
-    },
-    "packages/core/test/witness/obligation-tautology-2.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/witness/obligation-tautology.ts",
-        "packages/core/src/witness/obligation-syntax.ts",
-        "packages/core/src/witness/obligation-values.ts",
-        "packages/core/src/witness/dx.ts",
-        "packages/core/src/witness/js-parse.ts",
-        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
-      ],
-      "breaks": [
+        },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (held?.tag === \"volatile\") {\n      escape(st, v);\n      access(st, base, held);\n      return;\n    }",
@@ -7786,7 +7831,7 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "A.map(parts, (p) => String(p.id)),",
+          "find": "A.map(parts, (p) => String(values.keyOf(p))),",
           "replace": "[] as Array<string>,"
         },
         {
@@ -8021,7 +8066,7 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "const key = `${String(x.id)}:${String(y.id)}`;\n      const hit",
+          "find": "const key = `${String(values.keyOf(x))}:${String(values.keyOf(y))}`;\n      const hit",
           "replace": "const key = \"\";\n      const hit"
         },
         {
