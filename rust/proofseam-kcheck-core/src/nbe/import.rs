@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 
 use super::decl::{Body, Header, admit};
 use super::fail::{Fail, Res};
+use super::identity::Identity;
 use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl, admit_family};
 use super::state::{Core, Switches};
 use super::tables::Tables;
@@ -25,9 +26,18 @@ pub struct Entry<'a> {
 
 pub struct Checker {
     core: Core,
-    tables: u64,
+    identity: Identity,
     counts: EnvCounts,
     failed: bool,
+}
+
+const fn lists(decl: &Declaration) -> [usize; 3] {
+    let params = decl.header().level_params.len();
+    match decl {
+        Declaration::Inductive { all, ctors, .. } => [params, all.len(), ctors.len()],
+        Declaration::Recursor { all, rules, .. } => [params, all.len(), rules.len()],
+        _ => [params, 0, 0],
+    }
 }
 
 fn describe(names: &NameTable, fail: Fail) -> KernelError {
@@ -74,6 +84,10 @@ impl Checker {
         switches: Switches,
         v320: bool,
     ) -> Result<Self, KernelError> {
+        let identity = Identity::fresh();
+        if !tables.claim(&identity) {
+            return Err(KernelError::InvalidExpr);
+        }
         let mut core = match Core::new(&mut tables.names, policy, limits, switches) {
             Ok(core) => core,
             Err(code) => return Err(describe(&tables.names, code.fail(0))),
@@ -81,7 +95,7 @@ impl Checker {
         core.v320 = v320;
         Ok(Self {
             core,
-            tables: tables.key(),
+            identity,
             counts: EnvCounts::default(),
             failed: false,
         })
@@ -107,7 +121,10 @@ impl Checker {
         tables: &mut Tables,
         declarations: &[Declaration],
     ) -> Result<(), KernelError> {
-        self.borrowing(tables, |own, names| own.admit_all(names, declarations))
+        self.borrowing(tables, |own, names| {
+            own.afford(declarations)?;
+            own.admit_all(names, declarations)
+        })
     }
 
     pub fn admit_entry(
@@ -116,6 +133,7 @@ impl Checker {
         entry: &Entry<'_>,
     ) -> Result<(), KernelError> {
         self.borrowing(tables, |own, names| {
+            own.within([entry.params.len()])?;
             own.note_copies(names)?;
             own.admit_known(names, entry)
                 .map_err(|code| describe(names, code.fail(own.core.fault)))?;
@@ -172,7 +190,7 @@ impl Checker {
         tables: &mut Tables,
         work: impl FnOnce(&mut Self, &mut NameTable) -> Result<(), KernelError>,
     ) -> Result<(), KernelError> {
-        if self.failed || self.tables != tables.key() {
+        if self.failed || !tables.belongs_to(&self.identity) {
             self.failed = true;
             return Err(KernelError::InvalidExpr);
         }
@@ -183,6 +201,33 @@ impl Checker {
         core::mem::swap(&mut tables.terms, &mut self.core.heap.terms);
         self.failed = result.is_err();
         result
+    }
+
+    fn within(&self, sizes: impl IntoIterator<Item = usize>) -> Result<(), KernelError> {
+        let mut left = self.core.limits.max_steps;
+        for size in sizes {
+            left = u64::try_from(size)
+                .ok()
+                .and_then(|size| left.checked_sub(size))
+                .ok_or(KernelError::StepLimitExceeded)?;
+        }
+        Ok(())
+    }
+
+    fn afford(&self, declarations: &[Declaration]) -> Result<(), KernelError> {
+        self.within([declarations.len()])?;
+        for decl in declarations {
+            self.within(lists(decl))?;
+        }
+        let family = declarations.iter().filter(|decl| {
+            matches!(
+                decl,
+                Declaration::Inductive { .. }
+                    | Declaration::Constructor { .. }
+                    | Declaration::Recursor { .. }
+            )
+        });
+        self.within(family.flat_map(lists))
     }
 
     fn note_copies(&mut self, names: &NameTable) -> Result<(), KernelError> {

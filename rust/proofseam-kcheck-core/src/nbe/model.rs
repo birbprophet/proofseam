@@ -12,16 +12,18 @@ use super::fail::{Code, Fail};
 use super::state::{Core, Mode, Switches, WORDS, Word};
 use super::term::Node;
 use super::value::{Cell, Scope, Val};
-use super::{Checker, Tables};
+use super::{Checker, Entry, Tables};
 use crate::check::KernelError;
-use crate::env::{Declaration, DeclarationHeader, InductiveFlags, ReducibilityHint, Safety};
-use crate::expr::ExportNode;
+use crate::env::{
+    Declaration, DeclarationHeader, InductiveFlags, RecursorRule, ReducibilityHint, Safety,
+};
+use crate::expr::{ExportNode, ExprId};
 use crate::level::{Level as Known, LevelId, NameId};
 use crate::limits::Limits;
 use crate::policy::AxiomPolicy;
 use script::{
-    LIMITS, Level, Made, Random, Script, Session, Setup, Shape, Verdict, current, expand, renewed,
-    roots,
+    LIMITS, Level, Made, Random, Script, Session, Setup, Shape, Verdict, current, expand, header,
+    renewed, roots,
 };
 
 const FAMILIES: &str = include_str!("model/families.txt");
@@ -1128,6 +1130,53 @@ fn a_checker_refuses_tables_altered_anywhere_inside() -> Made<()> {
 }
 
 #[test]
+fn tables_serve_only_the_first_checker_opened_on_them() -> Made<()> {
+    let mut script = library(STYLES[0])?;
+    script.read(
+        "(thm t () ((@ Eq 1) Nat (Nat.mul 123456789 987654321) 121932631112635269) ((@ Eq.refl 1) Nat 121932631112635269))",
+    )?;
+    for seed in 0..60 {
+        let mut random = Random::new(seed);
+        let mut drawn = || Switches(u32::try_from(random.below(1 << 11)).unwrap_or(0));
+        let [first, second] = if seed == 0 {
+            [Switches::ALL, Switches::NONE]
+        } else {
+            [drawn(), drawn()]
+        };
+        let setup = Setup {
+            switches: first,
+            ..Setup::PLAIN
+        };
+        let mut session = Session::open(&script, setup).map_err(|err| format!("{err:?}"))?;
+        let mut others = Vec::new();
+        for item in &script.items {
+            if random.below(4) == 0 {
+                let own = &mut session.own.store;
+                let sizes = [own.names_len(), own.levels_len(), own.export_len()];
+                let policy = if random.below(2) == 0 {
+                    AxiomPolicy::strict()
+                } else {
+                    AxiomPolicy::standard()
+                };
+                let other = Checker::new(own, policy, LIMITS, second, random.below(2) == 0);
+                assert_eq!(other.err(), Some(KernelError::InvalidExpr), "{seed}");
+                assert_eq!(sizes, [own.names_len(), own.levels_len(), own.export_len()]);
+                let mut apart = Tables::new(LIMITS, LIMITS.max_nodes);
+                let other = Checker::new(&mut apart, AxiomPolicy::strict(), LIMITS, second, false);
+                others.push(other.map_err(|err| format!("{err:?}"))?);
+            }
+            let known = session.own.declarations(item).ok_or("no item")?;
+            for other in &mut others {
+                let found = other.admit(&mut session.own.store, &known);
+                assert_eq!(found, Err(KernelError::InvalidExpr));
+            }
+            assert_eq!(session.admit(item), Ok(()), "{seed}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn issued_names_and_levels_never_change_meaning() -> Made<()> {
     for seed in 0..120 {
         let mut random = Random::new(seed);
@@ -1398,6 +1447,87 @@ fn spending_agrees_with_wide_integers_up_to_the_last_step() -> Made<()> {
     Ok(())
 }
 
+fn oversized(random: &mut Random, size: usize) -> Made<Vec<Declaration>> {
+    let kind = random.below(6);
+    let mut item = if kind == 5 {
+        Script::parse("(def t () (S 2) (S 1))")?.items.concat()
+    } else {
+        random.pick(&Script::parse(FAMILIES)?.items)?
+    };
+    let long: Vec<String> = (0..size).map(|at| format!("long{at}")).collect();
+    let count = item.len();
+    let decl = item.get_mut(random.below(count)).ok_or("no declaration")?;
+    match decl {
+        decl if kind == 4 => return Ok(alloc::vec![decl.clone(); size]),
+        Declaration::Inductive { all, .. } | Declaration::Recursor { all, .. } if kind == 1 => {
+            *all = long;
+        }
+        Declaration::Inductive { ctors, .. } if kind == 2 => *ctors = long,
+        Declaration::Recursor { rules, .. } if kind == 2 => {
+            let rule = |ctor| RecursorRule {
+                ctor,
+                nfields: 0,
+                rhs: ExprId(0),
+            };
+            *rules = long.into_iter().map(rule).collect();
+        }
+        _ if kind == 3 => {
+            for (at, decl) in item.iter_mut().enumerate() {
+                header(decl).level_params = long.iter().skip(at).step_by(count).cloned().collect();
+            }
+        }
+        decl => header(decl).level_params = long,
+    }
+    Ok(item)
+}
+
+#[test]
+fn long_lists_are_refused_before_any_name_is_read() -> Made<()> {
+    for seed in 0..400 {
+        let mut random = Random::new(seed);
+        let size = if seed % 40 == 0 {
+            65_536
+        } else {
+            2 + random.below(300)
+        };
+        let most = if seed % 2 == 0 {
+            1
+        } else {
+            1 + random.below(size - 1)
+        };
+        let limits = Limits {
+            max_steps: u64::try_from(most).unwrap_or(1),
+            ..LIMITS
+        };
+        let setup = Setup {
+            limits,
+            ..Setup::PLAIN
+        };
+        let mut session =
+            Session::open(&Script::default(), setup).map_err(|err| format!("{err:?}"))?;
+        let own = &mut session.own.store;
+        let before = own.names_len();
+        let found = if random.below(3) == 0 {
+            let id = own.push_export(ExportNode::BVar(0)).ok_or("no term")?;
+            let missing = NameId(u32::MAX);
+            let entry = Entry {
+                name: missing,
+                params: &alloc::vec![missing; size],
+                ty: id,
+                value: id,
+                hints: None,
+            };
+            session.checker.admit_entry(own, &entry)
+        } else {
+            let item = oversized(&mut random, size)?;
+            session.checker.admit(own, &item)
+        };
+        assert_eq!(found, Err(KernelError::StepLimitExceeded), "{seed} {size}");
+        assert_eq!(own.names_len(), before, "{seed} {size}");
+    }
+    Ok(())
+}
+
 #[test]
 fn parameter_lists_are_paid_for_before_they_are_compared() -> Made<()> {
     let base = Script::parse("(def t () (S 2) (S 1))")?;
@@ -1420,13 +1550,14 @@ fn parameter_lists_are_paid_for_before_they_are_compared() -> Made<()> {
                     max_steps,
                     ..LIMITS
                 };
-                let found = renewed(
-                    &script,
-                    Setup {
-                        limits,
-                        ..Setup::PLAIN
-                    },
-                );
+                let setup = Setup {
+                    limits,
+                    ..Setup::PLAIN
+                };
+                let opened = Session::open(&script, setup);
+                let mut session = opened.map_err(|err| format!("{err:?}"))?;
+                let found = session.run(&script);
+                let spent = session.checker.core().steps;
                 let paid = u64::try_from(size).is_ok_and(|size| size <= max_steps);
                 if !paid {
                     assert_eq!(found, Err(KernelError::StepLimitExceeded), "{size}");
@@ -1434,6 +1565,7 @@ fn parameter_lists_are_paid_for_before_they_are_compared() -> Made<()> {
                     assert_eq!(Verdict::from(&found), Verdict::Reject, "{size} {found:?}");
                 } else if max_steps > 50 {
                     assert_eq!(found, Ok(()), "{size} {max_steps}");
+                    assert!(usize::try_from(spent).is_ok_and(|spent| spent >= size));
                 }
             }
         }

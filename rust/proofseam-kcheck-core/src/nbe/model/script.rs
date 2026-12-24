@@ -433,7 +433,7 @@ impl Script {
     }
 }
 
-const fn header(decl: &mut Declaration) -> &mut DeclarationHeader {
+pub const fn header(decl: &mut Declaration) -> &mut DeclarationHeader {
     match decl {
         Declaration::Axiom { header, .. }
         | Declaration::Definition { header, .. }

@@ -10,7 +10,7 @@ use crate::nat::Nat;
 
 #[derive(Debug)]
 pub struct Tables {
-    identity: Identity,
+    owner: Option<u64>,
     pub(super) names: NameTable,
     pub(super) levels: LevelArena,
     pub(super) terms: Terms,
@@ -20,15 +20,23 @@ impl Tables {
     #[must_use]
     pub fn new(limits: Limits, max_export: u32) -> Self {
         Self {
-            identity: Identity::fresh(),
+            owner: None,
             names: NameTable::with_max_bytes(payload_limit(limits.max_nodes)),
             levels: LevelArena::with_limits(limits),
             terms: Terms::source(max_export, limits.max_nodes),
         }
     }
 
-    pub(super) const fn key(&self) -> u64 {
-        self.identity.key()
+    pub(super) const fn claim(&mut self, owner: &Identity) -> bool {
+        let free = self.owner.is_none();
+        if free {
+            self.owner = Some(owner.key());
+        }
+        free
+    }
+
+    pub(super) fn belongs_to(&self, owner: &Identity) -> bool {
+        self.owner == Some(owner.key())
     }
 
     pub fn intern_name(&mut self, name: Cow<'_, str>) -> Option<NameId> {
