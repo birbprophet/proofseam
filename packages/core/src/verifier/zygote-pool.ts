@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
@@ -34,6 +34,16 @@ import {
   spawnOk,
   watchTree,
 } from "../mem.ts";
+import {
+  bindAround,
+  isBelow,
+  readStagedExec,
+  resolveStagedExec,
+  stageArgs,
+  type StagedExec,
+  type StagedIdentity,
+  stageInput,
+} from "../staged-exec.ts";
 import {
   KERNEL_PIN,
   LEAN_FORBIDDEN_WORDS,
@@ -216,8 +226,28 @@ type Spawner = CPS.ChildProcessSpawner["Service"];
 
 const elanHome = (e: NodeJS.ProcessEnv) =>
   e["ELAN_HOME"] ?? join(homedir(), ".elan");
-const command = (guard: MemGuard, threads: number, key: Key) => {
-  const root = join(elanHome(process.env), dirname(KERNEL_PIN.elanBinDir));
+const LEAN_FD = 5;
+interface LeanTool {
+  readonly root: string;
+  readonly identity: StagedIdentity;
+}
+const resolveLean = (): Result.Result<LeanTool, Fault> => {
+  const home = join(elanHome(process.env), dirname(KERNEL_PIN.elanBinDir));
+  const root = Result.try(() => realpathSync(home));
+  if (Result.isFailure(root)) return Result.fail(crash());
+  const lean = resolveStagedExec(join(root.success, "bin", "lean"));
+  if (
+    Result.isFailure(lean) ||
+    !isBelow({ root: root.success, path: lean.success.path })
+  )
+    return Result.fail(crash());
+  const { path, sha256 } = lean.success;
+  return Result.succeed({ root: root.success, identity: { path, sha256 } });
+};
+const command = (rt: Runtime, key: Key, lean: StagedExec) => {
+  const { guard, threads } = rt;
+  const { root } = rt.lean;
+  const target = join("/lean", relative(root, lean.path));
   const flags =
     "--unshare-all --unshare-user --disable-userns --cap-drop ALL --die-with-parent --new-session --as-pid-1 --info-fd 4 --proc /proc --dev /dev --tmpfs /tmp --ro-bind /usr /usr --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64";
   const [cmd, args, env] = guardCommand({
@@ -226,9 +256,12 @@ const command = (guard: MemGuard, threads: number, key: Key) => {
     env: { PATH: "/usr/bin:/bin" },
     args: [
       ...Str.split(flags, " "),
-      "--ro-bind",
-      root,
-      "/lean",
+      ...bindAround({
+        root,
+        target: "/lean",
+        command: lean.path,
+        bind: () => "--ro-bind",
+      }),
       "--file",
       "3",
       "/worker.lean",
@@ -238,8 +271,9 @@ const command = (guard: MemGuard, threads: number, key: Key) => {
       "--setenv",
       "LEAN_SYSROOT",
       "/lean",
+      ...stageArgs({ fd: LEAN_FD, target }),
       "--",
-      "/lean/bin/lean",
+      target,
       "-j",
       String(threads),
       "--run",
@@ -254,6 +288,7 @@ const command = (guard: MemGuard, threads: number, key: Key) => {
     stderr: "ignore",
     stdin: { stream: "pipe", endOnDone: false },
     additionalFds: {
+      [`fd${LEAN_FD}`]: stageInput(lean.bytes),
       fd4: { type: "output" },
       fd3: { type: "input", stream: Stream.make(Buffer.from(zygoteDriver)) },
     },
@@ -352,6 +387,7 @@ const listen = (
   });
 
 interface Runtime {
+  readonly lean: LeanTool;
   readonly guard: MemGuard;
   readonly threads: number;
   readonly spawner: Spawner;
@@ -477,8 +513,11 @@ const boot = (
   onUnreaped?: (target: UnreapedWorker) => void
 ) =>
   Effect.gen(function* () {
+    const lean = yield* Effect.fromResult(
+      readStagedExec(rt.lean.identity)
+    ).pipe(Effect.mapError(crash));
     const h = yield* rt.spawner
-      .spawn(command(rt.guard, rt.threads, key))
+      .spawn(command(rt, key, lean))
       .pipe(Effect.mapError(crash));
     const info = yield* h
       .getOutputFd(4)
@@ -575,6 +614,7 @@ export const makeZygotePool = (config: ZygoteConfig = {}) =>
       maxWorkers > 64
     )
       return yield* Effect.fail(crash());
+    const lean = yield* Effect.fromResult(resolveLean());
     const scope = yield* Effect.scope;
     const spawner = yield* CPS.ChildProcessSpawner;
     const webCrypto = yield* WebCrypto.WebCrypto;
@@ -619,9 +659,13 @@ export const makeZygotePool = (config: ZygoteConfig = {}) =>
         const start = performance.now();
         slot.scope = yield* Scope.fork(scope, "sequential");
         const worker = yield* Scope.provide(
-          boot({ guard, threads, spawner, secureRandom }, key, (target) => {
-            slot.unreaped = target;
-          }),
+          boot(
+            { lean, guard, threads, spawner, secureRandom },
+            key,
+            (target) => {
+              slot.unreaped = target;
+            }
+          ),
           slot.scope
         );
         if (scopeClosed()) {
