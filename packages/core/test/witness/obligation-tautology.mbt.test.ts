@@ -62,6 +62,260 @@ Verify.model({ spec: {
 type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
   [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { p: target }; f(() => { Object.defineProperty(m, "p", { get: () => f(9) }); });
+const kept = m.p; §assert(kept === m.p);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = f(3); if (f(1)) Object.defineProperty(m, "p", { get: () => f(9) });
+const kept = m.p; §assert(kept === m.p);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const a = f(3); const b = f(4); Object.defineProperty(a, "p", { get: () => f(9) });
+const kept = b.p; §assert(kept === b.p);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`let b = f(3); const h = () => { b = f(4); Object.defineProperty(b, "p", { get: () => f(9) }); };
+h(); const kept = b.p; §assert(kept === b.p);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`class K { get p() { return f(9); } } const k = new K();
+const kept = k.p; §assert(kept === k.p);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const k = new Proxy({}, { get: () => f(9) });
+const kept = k.p; §assert(kept === k.p);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      "const t = pick(); const spec = { assert: t === t };\n§Verify.model(spec);",
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`let a = { p: target }; let b = { p: other }; a = b;
+if (f(1)) {
+  const h = () => {
+    try {} finally { b = a; Object.defineProperty(b, "x", { value: f(2) }); }
+  };
+  h();
+}
+const kept = b.p; §assert(kept === b.p);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; assert(f2(target) === 1);
+const ok = m.r === target; const bad = !ok; return !§bad;`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const n = { r: target }; const m = { n };
+Object.defineProperty(m, "x", { value: 1 }); f2(m); §assert(n.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () => `const p = [(x) => x > 0]; let c = { valueOf() { p.length = 0; return 0; } };
+c++; p.length = 1;
+§fc.property(fc.integer(), ...p);`,
+  ],
+  [
+    UNRESOLVED,
+    () => `const p = [(x) => x > 0]; const xs = [{ toString() { p.length = 0; return '1'; } }];
+--xs[0]; p.length = 1;
+§fc.property(fc.integer(), ...p);`,
+  ],
+  [VACUOUS, () => prop(`let v = '5'; v++; §assert(v === 6);`)],
+  [
+    VACUOUS,
+    () =>
+      prop(`let i = 0; const o = { tag() {} }; (i++, o).tag\`hello\`;
+§assert(i === 1);`),
+  ],
+  [
+    VACUOUS,
+    () =>
+      prop(`let i = 0; const o = { a() {} }; o[(i++, 'a')]\`hello\`;
+§assert(i === 1);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(
+        `const t = (s, v) => v; const k = t\`a\${target}\`; §assert(k === target);`
+      ),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);
+const ok = m.r === target; return §ok;`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);
+const bad = m.r !== target; return !§bad;`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);
+const ok = m.r === target; return §ok && f2(target) === 1;`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);
+const ok = m.r === target; return §ok || f2(target) === 1;`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);
+const a = m.r === target; const b = a; return §b;`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);
+const o = { ok: m.r === target }; return §o.ok;`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);
+const ok = Boolean(m.r === target); return §ok;`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);
+const ok = m.r === target; if (§!ok) throw new TypeError("drift");`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);
+const ok = m.r === target; if (§ok) return; assert(f2(target) === 1);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);
+const ok = m.r === target; return §ok ? true : f2(1);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);
+const ok = f2(1) ? m.r === target : m.r === target; return §ok;`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);
+const ok = m.r === target; §fc.pre(ok); assert(f2(target) === 1);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);
+const bad = m.r !== target; §fc.pre(bad); assert(f2(target) === 1);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1);
+const ok = m.r === target; §expect(ok).toBe(true);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; assert(f2(target) === 1);
+const ok = m.r === target; return §ok;`),
+  ],
+  [
+    VACUOUS,
+    () =>
+      prop(`const m = { r: target }; const bad = m.r !== target;
+§fc.pre(bad); assert(f2(target) === 1);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; Object.defineProperty(m, 'extra', { value: 1 });
+§assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; Object.setPrototypeOf(m, null);
+§assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; Object.defineProperties(m, { extra: { value: 1 } });
+§assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; Reflect.defineProperty(m, 'extra', { value: 1 });
+§assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; Reflect.setPrototypeOf(m, null);
+§assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; Object.defineProperty(m, 'extra', { value: 1 }); f2(1);
+§assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; Object.defineProperty(f2(1) ? m : {}, 'extra', { value: 1 });
+§assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = f2(1); Object.defineProperty(m, 'x', { value: 1 });
+const k = m.r; §assert(k === m.r);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const n = { r: target }; const m = {};
+Object.defineProperty(m, 'g', { get: () => { n.r = other; } });
+n.r = target; const k = m.g; §assert(n.r === target);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const n = { q: 1 }; Object.defineProperty(n, 'extra', { value: 1 });
+§assert(m.r === target);`),
+  ],
+  [
     CIRCULAR,
     () =>
       prop(`const m = { r: target }; const xs = []; run(() => { xs.push(1); });
@@ -486,7 +740,7 @@ runs(...(flag ? [tapeOf((x) => { assert(f(x) === x); })] : [tapeOf((x) => {
   [UNRESOLVED, () => "§Verify.model({ check: given ?? imported });"],
   [UNRESOLVED, () => "§Verify.model({ check: given || imported });"],
   [
-    UNRESOLVED,
+    VACUOUS,
     () =>
       "const t = pick(); const held = t === t;\n§Verify.model({ assert: held });",
   ],
@@ -732,6 +986,40 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
 ];
 
 const NEGATIVE: ReadonlyArray<Case> = [
+  () =>
+    prop(
+      `const m = { r: target }; const o = { c: { valueOf() { m.r = other; return 0; } } }; o.c++; assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const o = { get c() { m.r = other; return 1; }, set c(v) {} }; o.c++; assert(m.r === target);`
+    ),
+  () => prop(`const v0 = f(1); let v = v0; const w = v++; assert(w === v0);`),
+  () =>
+    prop(
+      `const m = { r: target, tag() { this.r = other; } }; m.tag\`x\`; assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const t = () => { m.r = other; }; t\`x\`; assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const t = (s, o) => { o.r = other; }; t\`x\${m}\`; assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `if (target === 0) return true; const ok = f(target) === 1; return ok;`
+    ),
+  () => prop(`assert(f(target) === 1); const done = true; return done;`),
+  () =>
+    prop(
+      `const m = { r: target }; Object.defineProperty(m, 'extra', { value: 1 }); assert(m.r === f(1));`
+    ),
+  () =>
+    prop(
+      `const n = { r: target }; const m = {}; Object.defineProperty(m, 'x', { value: 1 }); m.n = n; f(m); assert(n.r === target);`
+    ),
   () =>
     prop(`const m = { r: target };
 const o = { [Symbol.toPrimitive]() { m.r = other; return 1; } }; const s = o + 1;
@@ -1000,6 +1288,55 @@ assert.strictEqual(state.n, before); })`
     }),
 ];
 
+interface Surface {
+  readonly source: (depth: number) => string;
+  readonly codes: ReadonlyArray<Code>;
+  readonly filename?: string;
+  readonly limits?: ReadonlyArray<
+    readonly [number, ReadonlyArray<W.ObligationFindingKind>]
+  >;
+}
+const imported = (body: string) => `import { runs } from "./helper.ts";
+runs({ gen: (t) => t.int(0, 9), prop: (x) => { ${body} } });`;
+const SURFACES: ReadonlyArray<Surface> = [
+  {
+    source: (depth) =>
+      `${IMPORTS}const f${depth} = (x) => x;\n${Arr.join(
+        Arr.reverse(
+          Arr.makeBy(
+            depth,
+            (i) => `const f${i} = (x) => { f${i + 1}(x); f${i + 1}(x); };`
+          )
+        ),
+        "\n"
+      )}\n${prop("f0(target);")}`,
+    codes: [VACUOUS],
+    limits: [
+      [300, ["unresolved"]],
+      [2_000_000, ["vacuous-property"]],
+    ],
+  },
+  {
+    source: (depth) => `${chain(depth, "1")}const view = <p>{Date.now()}</p>;`,
+    codes: ["PROOFSEAM_NONDETERMINISM"],
+    filename: "view.js",
+  },
+  {
+    source: (depth) =>
+      imported(`${chain(depth, "x")}assert(${last(depth)} === x);`),
+    codes: [CIRCULAR],
+  },
+  {
+    source: (depth) =>
+      imported(`${chain(depth, "f(x)")}assert(${last(depth)} === x);`),
+    codes: [],
+  },
+  {
+    source: () => `import { runs } from "./helper.ts";
+const spec = { gen: (t) => 1, prop: (x) => { assert(x === x); } }; runs(spec);`,
+    codes: [VACUOUS],
+  },
+];
 const caseAt = <T>(cases: ReadonlyArray<T>, run: number): T =>
   Arr.getUnsafe(cases, run % cases.length);
 const scan = (source: string) =>
@@ -1047,7 +1384,16 @@ type Stmt =
       readonly after: ReadonlyArray<Stmt>;
     }
   | {
-      readonly k: "swap" | "method" | "getter" | "rest" | "optional";
+      readonly k:
+        | "swap"
+        | "method"
+        | "getter"
+        | "rest"
+        | "optional"
+        | "coerce"
+        | "tagged"
+        | "reshape"
+        | "install";
       readonly o: number;
       readonly f: "p" | "q";
       readonly e: Expr;
@@ -1086,8 +1432,17 @@ const genBody = (t: Tape, depth: number): ReadonlyArray<Stmt> =>
     if (k === 7)
       return {
         k:
-          t.pick(["swap", "method", "getter", "rest", "optional"] as const) ??
-          "method",
+          t.pick([
+            "swap",
+            "method",
+            "getter",
+            "rest",
+            "optional",
+            "coerce",
+            "tagged",
+            "reshape",
+            "install",
+          ] as const) ?? "method",
         o,
         f: t.int(0, 1) === 0 ? "p" : "q",
         e,
@@ -1153,6 +1508,14 @@ const showStmt = (s: Stmt): string => {
       return `{ const h = { get g() { m${s.o}.${s.f} = ${showExpr(s.e)}; return 0n; } }; const u = h.g; }`;
     case "rest":
       return `{ const h = (...r) => { r[0].${s.f} = ${showExpr(s.e)}; }; h(m${s.o}); }`;
+    case "coerce":
+      return `{ let c = { valueOf() { m${s.o}.${s.f} = ${showExpr(s.e)}; return 0; } }; c++; }`;
+    case "tagged":
+      return `{ const h = { o: m${s.o}, t(x, y) { this.o.${s.f} = y; } }; h.t\`a\${${showExpr(s.e)}}\`; }`;
+    case "reshape":
+      return `Object.defineProperty(m${s.o}, "extra", { value: ${showExpr(s.e)}, configurable: true });`;
+    case "install":
+      return `Object.defineProperty(m${s.o}, "${s.f}", { get: () => ext(v0), set() {}, configurable: true });`;
     case "optional":
       return `hook?.(m${s.o}.${s.f} = ${showExpr(s.e)});`;
   }
@@ -1243,7 +1606,26 @@ const interpret = (
       case "method":
       case "getter":
       case "rest":
+      case "coerce":
         assign(box(s.o), s.f, s.e);
+        return;
+      case "tagged": {
+        const into = box(s.o);
+        assign(into, s.f, s.e);
+        return;
+      }
+      case "reshape":
+        value(s.e);
+        return;
+      case "install":
+        Object.defineProperty(box(s.o), s.f, {
+          get: () => {
+            outside();
+            return wide();
+          },
+          set: () => {},
+          configurable: true,
+        });
         return;
       case "optional":
         if (draw(2) === 0) return;
@@ -1452,7 +1834,14 @@ describe("@proofseam/core/witness tautological-obligation detector", () => {
               );
               const codes = Arr.map(scan(chained), (f) => f.code);
               assert.strictEqual(codes.length, 1, chained);
-              assert.include([CIRCULAR, VACUOUS], codes[0], chained);
+              const reshaped = Str.includes("defineProperty")(chained);
+              assert.include(
+                reshaped
+                  ? [CIRCULAR, VACUOUS, UNRESOLVED]
+                  : [CIRCULAR, VACUOUS],
+                codes[0],
+                chained
+              );
               if (codes[0] === CIRCULAR) seen.circular += 1;
             }),
         });
@@ -1568,68 +1957,77 @@ properties: [{ name: "same", check: (state) => state.${left} === state.${right} 
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        const calls = Arr.makeBy(
-          4,
-          (i) => `const f${i} = (x) => { f${i + 1}(x); f${i + 1}(x); };`
-        );
-        const deep = `${IMPORTS}const f4 = (x) => x;\n${Arr.join(Arr.reverse(calls), "\n")}\n${prop("f0(target);")}`;
-        const limited = (workLimit: number) =>
-          W.detectTautologicalObligations({
-            filename: "suite.mbt.test.ts",
-            source: deep,
-            workLimit,
-          });
-        assert.deepStrictEqual(limited(1000), [
-          { kind: "unresolved", offset: 0 },
-        ]);
-        assert.deepStrictEqual(
-          Arr.map(limited(2_000_000), (f) => f.kind),
-          ["vacuous-property"]
-        );
+      }),
+    30_000
+  );
 
-        const markup = "const view = <p>{Date.now()}</p>;";
-        assert.deepStrictEqual(
-          Arr.map(
-            W.collectDiagnostics({ source: markup, filename: "view.js" }),
-            (f) => f.code
-          ),
-          ["PROOFSEAM_NONDETERMINISM"]
-        );
-        const wrapperOnly = (body: string) =>
-          scan(`import { runs } from "./helper.ts";
-runs({ gen: (t) => t.int(0, 9), prop: (x) => { ${body} } });`);
-        assert.deepStrictEqual(wrapperOnly("const y = x; assert(x === y);"), [
-          { code: CIRCULAR, line: 2 },
-        ]);
-        assert.deepStrictEqual(wrapperOnly("assert(f(x) === x);"), []);
-        assert.deepStrictEqual(
-          scan(`import { runs } from "./helper.ts";
-const spec = { gen: (t) => 1, prop: (x) => { assert(x === x); } }; runs(spec);`),
-          [{ code: VACUOUS, line: 2 }]
-        );
+  it.effect(
+    "honours the work limit, script flavours, and imported tape wrappers at every nesting depth",
+    () =>
+      checkTapeRuns({
+        seed: 0x0246_0006,
+        runs: SURFACES.length * 4,
+        concurrency: 1,
+        gen: (t, run) => ({
+          surface: caseAt(SURFACES, run),
+          depth: t.int(3, 5),
+        }),
+        prop: ({ surface, depth }) =>
+          Effect.sync(() => {
+            const { filename = "suite.mbt.test.ts", ...rest } = surface;
+            const source = rest.source(depth);
+            assert.deepStrictEqual(
+              Arr.map(
+                W.collectDiagnostics({ source, filename }),
+                (f) => f.code
+              ),
+              rest.codes,
+              source
+            );
+            for (const [workLimit, kinds] of rest.limits ?? [])
+              assert.deepStrictEqual(
+                Arr.map(
+                  W.detectTautologicalObligations({
+                    filename,
+                    source,
+                    workLimit,
+                  }),
+                  (f) => f.kind
+                ),
+                kinds
+              );
+          }),
+      }),
+    30_000
+  );
 
+  it.effect(
+    "gates analyze runs on exactly the obligations whose alias chain is circular",
+    () =>
+      Effect.gen(function* () {
         const dir = fs.realpathSync(
           fs.mkdtempSync(path.join(os.tmpdir(), "proofseam-obligation-"))
         );
-        yield* Effect.gen(function* () {
-          const file = path.join(dir, "suite.test.ts");
-          for (const [body, exitCode] of [
-            ["const kept = target; assert(kept === target);", 2],
-            ["assert(f(target) === other);", 0],
-          ] as const) {
-            fs.writeFileSync(file, `${IMPORTS}${prop(body)}`);
-            const run = yield* W.runAnalyze({ cwd: dir, operation: "check" });
-            assert.strictEqual(run.exitCode, exitCode, run.output);
-            assert.strictEqual(
-              Str.includes(CIRCULAR)(run.output),
-              exitCode === 2
-            );
-          }
+        const file = path.join(dir, "suite.test.ts");
+        const verdict = yield* checkTape({
+          seed: 0x0246_0007,
+          runs: 12,
+          gen: (t) => ({ circular: t.int(0, 1) === 0, depth: t.int(1, 5) }),
+          prop: ({ circular, depth }) =>
+            Effect.gen(function* () {
+              const from = circular ? "target" : "f(target)";
+              const body = `${chain(depth, from)}assert(${last(depth)} === target);`;
+              fs.writeFileSync(file, `${IMPORTS}${prop(body)}`);
+              const run = yield* W.runAnalyze({ cwd: dir, operation: "check" });
+              assert.strictEqual(run.exitCode, circular ? 2 : 0, run.output);
+              assert.strictEqual(Str.includes(CIRCULAR)(run.output), circular);
+            }),
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
           )
         );
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       }),
     30_000
   );

@@ -4,8 +4,14 @@ import * as Str from "effect/String";
 export type AstNode = Readonly<Record<string, unknown>>;
 type Primitive = string | number | bigint | boolean | null | undefined;
 
+export type ComparisonKind = "circular-alias" | "constant-obligation";
 export type Val =
-  | { readonly tag: "lit"; readonly id: number; readonly value: Primitive }
+  | {
+      readonly tag: "lit";
+      readonly id: number;
+      readonly value: Primitive;
+      readonly compared: ComparisonKind | undefined;
+    }
   | {
       readonly tag: "opaque";
       readonly id: number;
@@ -199,6 +205,14 @@ export const makeValues = () => {
       tag: "lit",
       id: id(),
       value,
+      compared: undefined,
+    }));
+  const comparison = (value: boolean, compared: ComparisonKind): Val =>
+    intern(`${compared}:${String(value)}`, () => ({
+      tag: "lit",
+      id: id(),
+      value,
+      compared,
     }));
   const api = (path: string): Val =>
     intern(`api:${path}`, () => ({ tag: "api", id: id(), path }));
@@ -272,7 +286,10 @@ export const makeValues = () => {
       Arr.every(leaves(v.op, v), isBoolean));
   const not = (v: Val): Val => {
     const known = truth(v);
-    if (known !== undefined) return lit(!known);
+    if (known !== undefined)
+      return v.tag === "lit" && v.compared !== undefined
+        ? comparison(!known, v.compared)
+        : lit(!known);
     if (v.tag === "term" && v.op === "not") {
       const inner = v.args[0];
       if (inner !== undefined && isBoolean(inner)) return inner;
@@ -292,13 +309,31 @@ export const makeValues = () => {
     v.tag === "fn" ||
     v.tag === "wrapped" ||
     v.tag === "api";
+  const isSame = (a: Val, b: Val): boolean =>
+    a === b ||
+    (a.tag === "lit" && b.tag === "lit" && Object.is(a.value, b.value));
+  const isCompared = (v: Val): boolean => {
+    if (v.tag === "lit") return v.compared !== undefined;
+    if (v.tag === "opaque") return v.was !== undefined && isCompared(v.was);
+    if (v.tag === "choice") return Arr.some(v.options, isCompared);
+    return (
+      v.tag === "term" &&
+      (v.op === "and" ||
+        v.op === "or" ||
+        (v.op === "not" ? Arr.some(v.args, isCompared) : BOOLEAN_OPS.has(v.op)))
+    );
+  };
   const either = (vals: ReadonlyArray<Val>): Val => {
     const options = Arr.dedupe(Arr.flatMap(vals, optionsOf));
     const [only] = options;
     if (only !== undefined && options.length === 1) return only;
-    return Arr.some(options, isTracked)
-      ? { tag: "choice", id: id(), options }
-      : fresh(undefined, Arr.some(options, isRoaming));
+    if (Arr.some(options, isTracked))
+      return { tag: "choice", id: id(), options };
+    const lost = Arr.findFirst(options, isLost);
+    const agreed =
+      lost._tag === "Some" &&
+      Arr.every(options, (o) => isSame(restored(o), restored(lost.value)));
+    return fresh(agreed ? lost.value : undefined, Arr.some(options, isRoaming));
   };
   const isIdentity = (v: Val): boolean => v.tag === "obj" || v.tag === "fn";
   const isMutable = (v: Val): boolean => v.tag === "choice" || isIdentity(v);
@@ -411,7 +446,8 @@ export const makeValues = () => {
     if (isMutable(v)) return fresh();
     if (name === "Boolean") {
       const known = truth(v);
-      return known === undefined ? not(not(v)) : lit(known);
+      if (known === undefined) return not(not(v));
+      return v.tag === "lit" && v.compared !== undefined ? v : lit(known);
     }
     if (v.tag === "lit") {
       const { value } = v;
@@ -422,6 +458,11 @@ export const makeValues = () => {
         return lit(BigInt(value));
     }
     return term(`call:${name}`, [v]);
+  };
+  const numeric = (v: Val): Val => {
+    if (isMutable(v)) return fresh();
+    if (v.tag !== "lit") return term("numeric", [v]);
+    return typeof v.value === "bigint" ? v : lit(Number(v.value));
   };
   const lengthOf = (v: Val): Val | undefined =>
     v.tag === "lit" && typeof v.value === "string"
@@ -441,6 +482,9 @@ export const makeValues = () => {
     optionsOf,
     isCondition,
     isTracked,
+    isSame,
+    isCompared,
+    comparison,
     isLost,
     isRoaming,
     restored,
@@ -452,6 +496,7 @@ export const makeValues = () => {
     unary,
     template,
     coerce,
+    numeric,
     lengthOf,
     watermark: () => next,
   };

@@ -8,6 +8,7 @@ import * as X from "./obligation-syntax.ts";
 import {
   type AstNode,
   type Binding,
+  type ComparisonKind,
   type FnVal,
   isComparison,
   makeValues,
@@ -33,7 +34,6 @@ interface Cell {
   former: ReadonlyMap<string, Val>;
   wasComplete: boolean;
   roams: boolean;
-  dynamic: boolean;
 }
 interface Effects {
   readonly cells: ReadonlyMap<Val, boolean>;
@@ -246,6 +246,8 @@ const evaluateProgram = (
   const globals = new Map<string, Val>();
   const chosen = new Map<string, Val>();
   const operands = new Map<AstNode, readonly [Val, Val]>();
+  const shaped = new Set<Val>();
+  let strange = false;
   const nestedWrites = new Map<Binding, boolean>();
   const laterMembers = new Map<AstNode, ReadonlySet<string | null>>();
   const ran = new Map<string, Effects>();
@@ -283,12 +285,7 @@ const evaluateProgram = (
     Str.slice(X.startOf(n), Number(n["end"]))(source);
   const sameText = (a: unknown, b: unknown) =>
     X.isNode(a) && X.isNode(b) && textAt(a) === textAt(b);
-  const pairKind = (
-    a: unknown,
-    b: unknown,
-    va: Val,
-    vb: Val
-  ): ObligationFindingKind =>
+  const pairKind = (a: unknown, b: unknown, va: Val, vb: Val): ComparisonKind =>
     va.tag === "lit" || vb.tag === "lit" || sameText(X.unwrap(a), X.unwrap(b))
       ? "constant-obligation"
       : "circular-alias";
@@ -315,6 +312,16 @@ const evaluateProgram = (
     return out;
   };
 
+  const markShaped = (st: State, v: Val) => {
+    shaped.add(v);
+    strange ||= v.tag !== "obj" || cellOf(st, v).escaped;
+  };
+  const isShaped = (base: Val, cell: Cell, key: string | null): boolean => {
+    if (shaped.has(base)) return true;
+    if (base.tag !== "opaque") return strange && cell.escaped;
+    if (strange || (base.roams && shaped.size > 0)) return true;
+    return index.hasAccessor(key);
+  };
   const cellOf = (st: State, base: Val): Cell => {
     const hit = st.heap.get(base);
     if (hit !== undefined) return hit;
@@ -325,7 +332,6 @@ const evaluateProgram = (
       former: NO_FIELDS,
       wasComplete: false,
       roams: base.tag === "opaque" && base.roams,
-      dynamic: false,
     };
     st.heap.set(base, made);
     return made;
@@ -344,7 +350,6 @@ const evaluateProgram = (
       former: NO_FIELDS,
       wasComplete: false,
       roams: !complete,
-      dynamic: false,
     });
     return v;
   };
@@ -358,16 +363,30 @@ const evaluateProgram = (
       true,
       true
     );
+  const pick = (
+    base: Val,
+    key: string,
+    parts: ReadonlyArray<Val>,
+    make: () => Val
+  ): Val => {
+    const at = `${String(base.id)}:${key}:${A.join(
+      A.map(parts, (p) => String(p.id)),
+      ","
+    )}`;
+    const known = chosen.get(at) ?? make();
+    chosen.set(at, known);
+    return known;
+  };
   const read = (st: State, base: Val, key: string): Val => {
     if (base.tag === "choice") {
       const parts = A.map(base.options, (o) => read(st, o, key));
-      const at = `${String(base.id)}:${key}:${A.join(
-        A.map(parts, (p) => String(p.id)),
-        ","
-      )}`;
-      const known = chosen.get(at) ?? values.either(parts);
-      chosen.set(at, known);
-      return known;
+      const seen = pick(base, key, parts, () => values.either(parts));
+      if (values.isTracked(seen) || !A.some(parts, values.isLost)) return seen;
+      const former = A.map(parts, values.restored);
+      const was = pick(base, key, former, () => values.either(former));
+      return pick(base, `${key}:lost`, parts, () =>
+        fresh(was, A.some(parts, values.isRoaming))
+      );
     }
     if (base.tag === "api") {
       if (base.path === "ns") {
@@ -390,12 +409,24 @@ const evaluateProgram = (
     if (hit !== undefined) return hit;
     if (cell.complete && !Str.startsWith("@")(key) && !PROTOTYPE_KEYS.has(key))
       return undef;
+    const erased = base.tag === "opaque" ? base.was : undefined;
+    const inherited =
+      erased === undefined || cell.former.has(key)
+        ? cell.former.get(key)
+        : read(st, values.restored(erased), key);
+    const remade = isShaped(base, cell, key);
+    const was = inherited ?? (remade ? fresh() : undefined);
+    if (remade) {
+      if (was !== undefined)
+        cell.former = new Map([...cell.former, [key, was]]);
+      invalidate(st, true);
+    }
     const made = fresh(
-      cell.former.get(key),
+      was,
       cell.roams &&
         (isIndex(key) || Str.startsWith("@")(key) || index.mayHold(key))
     );
-    if (!cell.dynamic) cell.fields.set(key, made);
+    if (!remade) cell.fields.set(key, made);
     return made;
   };
   const access = (
@@ -482,8 +513,12 @@ const evaluateProgram = (
     if (key === "__proto__") {
       escape(st, v);
       recall(cell);
-      cell.dynamic = true;
+      markShaped(st, base);
       cell.complete = false;
+    }
+    if (isShaped(base, cell, key)) {
+      escape(st, v);
+      invalidate(st, true);
     }
     if (cell.escaped) {
       escape(st, v);
@@ -503,7 +538,7 @@ const evaluateProgram = (
     if (!complete && isIndex(key)) cell.fields.delete("length");
     cell.fields.set(key, v);
     if (!Str.startsWith("@")(key)) cell.complete = complete;
-    if (!cell.dynamic) return;
+    if (!isShaped(base, cell, key)) return;
     recall(cell);
     cell.fields.delete(key);
   };
@@ -582,7 +617,7 @@ const evaluateProgram = (
       roaming: a.roaming || b.roaming,
     };
     const phi = (x: Val, y: Val): Val => {
-      if (x === y) return x;
+      if (values.isSame(x, y)) return x;
       const key = `${String(x.id)}:${String(y.id)}`;
       const hit = memo.get(key);
       if (hit !== undefined) return hit;
@@ -606,7 +641,6 @@ const evaluateProgram = (
         former: new Map([...x.former, ...y.former]),
         wasComplete: x.wasComplete || y.wasComplete,
         roams: x.roams || y.roams || (dropped && local),
-        dynamic: x.dynamic || y.dynamic,
       };
     };
     const mergeFields = (v: Val, w: Val): Val =>
@@ -698,22 +732,22 @@ const evaluateProgram = (
     active -= 1;
   };
 
+  const dependsOnErased = (v: Val): boolean =>
+    values.isLost(v) && values.truth(values.restored(v)) !== undefined;
   const guardLoss = (
     test: unknown,
     v: Val,
     consequent: unknown,
     alternate: unknown
   ) => {
-    if (!values.isLost(v) || !X.comparesValues(test)) return;
-    const known = values.truth(values.restored(v));
-    if (known === undefined) return;
-    const [taken, dead] = known
-      ? [consequent, alternate]
-      : [alternate, consequent];
     const n = X.unwrap(test);
-    if (!X.isNode(n)) return;
-    if ((X.isNode(dead) && X.hasObligation(dead)) || X.leaves(taken))
-      record("unresolved", n);
+    if (!X.isNode(n) || !dependsOnErased(v)) return;
+    if (!X.comparesValues(n) && !values.isCompared(v)) return;
+    const decides = A.some(
+      [consequent, alternate],
+      (x) => X.leaves(x) || (X.isNode(x) && X.hasObligation(x))
+    );
+    if (decides) record("unresolved", n);
   };
 
   const placeOf = (
@@ -859,7 +893,7 @@ const evaluateProgram = (
       return A.every(v.options, (o) => isInertValue(st, o, depth));
     if (v.tag !== "obj") return true;
     const cell = st.heap.get(v);
-    if (cell === undefined || !cell.complete || cell.dynamic || depth > 8)
+    if (cell === undefined || !cell.complete || shaped.has(v) || depth > 8)
       return false;
     if (cell.fields.has("toString") || cell.fields.has("valueOf")) return false;
     return (
@@ -1125,13 +1159,17 @@ const evaluateProgram = (
     lost = false
   ): Val => {
     live += 1;
-    if (lost) {
-      const [, mine] = scoped(() => {
-        for (const v of parts) escape(st, v);
-      });
-      applyEffects(st, mine, true);
-    } else for (const v of parts) escape(st, v);
-    invalidate(st, lost);
+    const entry = lost ? cloneState(st) : undefined;
+    const [, mine] = scoped(() => {
+      for (const v of parts) escape(st, v);
+      invalidate(st, lost);
+    });
+    if (entry === undefined) return fresh();
+    for (const v of mine.cells.keys()) touch(v, true);
+    recallEntry(entry, st, {
+      cells: new Map(A.map([...mine.cells.keys()], (v) => [v, true])),
+      roams: mine.roams,
+    });
     return fresh();
   };
   const recallEntry = (entry: State, after: State, mine: Effects) => {
@@ -1243,9 +1281,15 @@ const evaluateProgram = (
       );
     });
   };
-  const kindOf = (condition: unknown): ObligationFindingKind => {
+  const kindOf = (condition: unknown): ComparisonKind => {
     const n = X.unwrap(condition);
     if (!X.isNode(n)) return "constant-obligation";
+    const seen = outcomes.get(n);
+    return seen?.tag === "lit" && seen.compared !== undefined
+      ? seen.compared
+      : comparedBy(n);
+  };
+  const comparedBy = (n: AstNode): ComparisonKind => {
     const pair = operands.get(n);
     if (pair === undefined) {
       const inner = X.typeOf(n) === "LogicalExpression" ? n["left"] : undefined;
@@ -1286,11 +1330,19 @@ const evaluateProgram = (
       );
     if (type === "UnaryExpression" && n["operator"] === "!")
       return checkConjuncts(n["argument"], !wanted, bareLiteral, hopeful);
+    if (hopeful && type === "ConditionalExpression") {
+      const test = X.unwrap(n["test"]);
+      const picked = X.isNode(test) ? outcomes.get(test) : undefined;
+      if (picked === undefined || !dependsOnErased(picked)) return false;
+      record("unresolved", n);
+      return true;
+    }
     const seen = outcomes.get(n);
     if (seen === undefined || (hopeful && !values.isLost(seen))) return false;
     const v = hopeful ? values.restored(seen) : seen;
     if (values.truth(v) !== wanted) return false;
-    if (!bareLiteral && !X.comparesValues(n)) return false;
+    if (!bareLiteral && !X.comparesValues(n) && !values.isCompared(seen))
+      return false;
     record(hopeful ? "unresolved" : kindOf(n), n);
     return true;
   };
@@ -1338,7 +1390,8 @@ const evaluateProgram = (
     if (kind === "truthy") return asCondition(!negated);
     if (kind === "falsy") return asCondition(negated);
     if (paired && b.tag === "lit" && typeof b.value === "boolean" && !negated)
-      if (X.comparesValues(na)) return asCondition(b.value);
+      if (X.comparesValues(na) || values.isCompared(a))
+        return asCondition(b.value);
     if (holds(false)) {
       record(pairKind(na, nb, a, b), call);
       return;
@@ -1436,7 +1489,7 @@ const evaluateProgram = (
         const w = next.get(name);
         if (w === undefined || w.tag === "volatile")
           return [name, fresh()] as const;
-        if (v === w && stable(v)) return [name, v] as const;
+        if (values.isSame(v, w) && stable(v)) return [name, v] as const;
         const key = `${String(v.id)}:${String(w.id)}`;
         const hit =
           memo.get(key) ??
@@ -1701,6 +1754,18 @@ const evaluateProgram = (
       for (const spec of specs) runTape(st, spec.value, call);
     }
   };
+  const reshape = (st: State, before: State, target: Val) => {
+    const [cell, old] = [cellOf(st, target), before.heap.get(target)];
+    if (old !== undefined) {
+      cell.former = new Map([...old.former, ...old.fields]);
+      cell.wasComplete = old.complete || old.wasComplete;
+    }
+    cell.fields.clear();
+    cell.complete = false;
+    markShaped(st, target);
+    cell.roams = isLocal(target);
+    touch(target, true);
+  };
   const applyApi = (
     st: State,
     env: Env,
@@ -1734,6 +1799,7 @@ const evaluateProgram = (
     }
     if (path === "fc.pre") {
       if (values.truth(first) === false) record("vacuous-guard", call);
+      else if (dependsOnErased(first)) record("unresolved", call);
       return undef;
     }
     if (EFFECT_FUNCTIONS.has(path)) {
@@ -1760,12 +1826,16 @@ const evaluateProgram = (
         : fresh();
     }
     if (RESHAPERS.has(path)) {
-      unknownCall(st, vals);
-      for (const o of values.optionsOf(first)) {
+      const targets = values.optionsOf(first);
+      const held = A.flatMap(targets, (o) => {
         const cell = cellOf(st, o);
-        cell.dynamic = true;
-        touch(o, true);
-      }
+        return o.tag === "obj" && !cell.escaped
+          ? [...cell.fields.values()]
+          : [o];
+      });
+      const before = cloneState(st);
+      unknownCall(st, [...vals.slice(1), ...held], true);
+      for (const o of targets) reshape(st, before, o);
       return first;
     }
     if (path === "Object.freeze") return first;
@@ -1842,19 +1912,38 @@ const evaluateProgram = (
     adopt(st, joined);
     return out;
   };
-  const evalCall = (st: State, env: Env, call: AstNode): Val => {
-    const callee = X.unwrap(call["callee"]);
-    let base: Val | undefined;
-    let key = "";
-    let target: Val;
+  const evalCallee = (
+    st: State,
+    env: Env,
+    raw: unknown
+  ): { readonly base?: Val; readonly key: string; readonly target: Val } => {
+    const callee = X.unwrap(raw);
     if (X.isNode(callee) && X.typeOf(callee) === "MemberExpression") {
-      base = evaluate(st, env, callee["object"]);
-      key = memberKey(st, env, callee);
-      target = read(st, base, key);
-    } else {
-      target = evaluate(st, env, callee);
-      if (X.typeOf(callee) === "Identifier") key = X.textOf(callee, "name");
+      const base = evaluate(st, env, callee["object"]);
+      const key = memberKey(st, env, callee);
+      return { base, key, target: read(st, base, key) };
     }
+    const target = evaluate(st, env, callee);
+    const named = X.typeOf(callee) === "Identifier";
+    return { key: named ? X.textOf(callee, "name") : "", target };
+  };
+  const callOpaque = (
+    st: State,
+    target: Val,
+    base: Val | undefined,
+    vals: ReadonlyArray<Val>
+  ): Val =>
+    unknownCall(st, [target, ...(base === undefined ? [] : [base]), ...vals]);
+  const evalTagged = (st: State, env: Env, n: AstNode): Val => {
+    const { base, target } = evalCallee(st, env, n["tag"]);
+    const parts = X.nodesOf(n["quasi"], "expressions");
+    const vals = [fresh(), ...A.map(parts, (e) => evaluate(st, env, e))];
+    if (st.dead) return undef;
+    if (target.tag === "fn") return inline(st, env, target, vals, n, base);
+    return callOpaque(st, target, base, vals);
+  };
+  const evalCall = (st: State, env: Env, call: AstNode): Val => {
+    const { base, key, target } = evalCallee(st, env, call["callee"]);
     const items = evalItems(st, env, X.nodesOf(call, "arguments"));
     const vals = A.map(items, (item) => item.value);
     const spread = A.some(items, (item) => item.open);
@@ -1889,11 +1978,7 @@ const evaluateProgram = (
     within(() => runWrapper(st, call, items));
     if (target.tag === "choice" && A.some(target.options, mayObligate))
       within(() => record("unresolved", call));
-    return unknownCall(st, [
-      target,
-      ...(base === undefined ? [] : [base]),
-      ...vals,
-    ]);
+    return callOpaque(st, target, base, vals);
   };
 
   const evalObject = (st: State, env: Env, node: AstNode): Val => {
@@ -2007,7 +2092,7 @@ const evaluateProgram = (
     if (known === undefined)
       guardLoss(node["test"], test, node["consequent"], node["alternate"]);
     if (known !== undefined) {
-      if (X.comparesValues(node["test"]))
+      if (X.comparesValues(node["test"]) || values.isCompared(test))
         deadBranch(known ? node["alternate"] : node["consequent"]);
       return evaluate(st, env, known ? node["consequent"] : node["alternate"]);
     }
@@ -2019,13 +2104,15 @@ const evaluateProgram = (
   };
   const evalUpdate = (st: State, env: Env, node: AstNode): Val => {
     const [cur, place] = evalPlace(st, env, node["argument"]);
+    convert(st, cur);
+    const old = values.numeric(cur);
     const op = X.textOf(node, "operator") === "++" ? "+" : "-";
     const one =
-      cur.tag === "lit" && typeof cur.value === "bigint" ? lit(1n) : lit(1);
+      old.tag === "lit" && typeof old.value === "bigint" ? lit(1n) : lit(1);
     const next =
-      cur.tag === "lit" ? values.binary(op, cur, one) : values.term(op, [cur]);
+      old.tag === "lit" ? values.binary(op, old, one) : values.term(op, [old]);
     place(st, next);
-    return node["prefix"] === true ? next : cur;
+    return node["prefix"] === true ? next : old;
   };
   const evalClass = (st: State, env: Env, node: AstNode): void => {
     const scope = makeScope(env.scope, node);
@@ -2052,10 +2139,13 @@ const evaluateProgram = (
     havoc(st, node, mine);
     invalidate(st);
   };
-  const evaluate = (st: State, env: Env, raw: unknown): Val => {
-    const n = X.unwrap(raw);
+  const evaluate = (st: State, env: Env, expression: unknown): Val => {
+    const n = X.unwrap(expression);
     if (!X.isNode(n)) return undef;
-    const v = evaluateNode(st, env, n);
+    const raw = evaluateNode(st, env, n);
+    const folded =
+      operands.has(n) && raw.tag === "lit" && typeof raw.value === "boolean";
+    const v = folded ? values.comparison(raw.value, comparedBy(n)) : raw;
     outcomes.set(n, v);
     return v;
   };
@@ -2096,19 +2186,8 @@ const evaluateProgram = (
           parts
         );
       }
-      case "TaggedTemplateExpression": {
-        const tag = X.unwrap(n["tag"]);
-        const receiver =
-          X.isNode(tag) && X.typeOf(tag) === "MemberExpression"
-            ? [evaluate(st, env, tag["object"])]
-            : [];
-        const parts = X.nodesOf(n["quasi"], "expressions");
-        return unknownCall(st, [
-          ...receiver,
-          evaluate(st, env, tag),
-          ...A.map(parts, (e) => evaluate(st, env, e)),
-        ]);
-      }
+      case "TaggedTemplateExpression":
+        return evalTagged(st, env, n);
       case "FunctionExpression":
       case "ArrowFunctionExpression":
         return closure(env, n);
@@ -2128,7 +2207,9 @@ const evaluateProgram = (
           evalItems(st, env, X.nodesOf(n, "arguments")),
           (item) => item.value
         );
-        return unknownCall(st, [target, ...vals]);
+        const made = unknownCall(st, [target, ...vals]);
+        if (target === globals.get("Proxy")) markShaped(st, made);
+        return made;
       }
       case "BinaryExpression": {
         const a = evaluate(st, env, n["left"]);
