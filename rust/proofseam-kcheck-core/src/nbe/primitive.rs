@@ -179,22 +179,99 @@ fn branches(
     }
     let reduced = core.reduce(body)?;
     let (head, args) = core.unwind(reduced);
-    let [_, no, yes, test, _] = args.as_slice() else {
+    let expected = core.word_app(Word::Ble, &[x, y])?;
+    let (refuted, shown) = if is_head(core, head, Word::DecidableRec) {
+        let [.., decision] = args.as_slice() else {
+            return Err(Fail::Invalid.into());
+        };
+        let no = settled(core, *decision, expected, false)?;
+        let yes = settled(core, *decision, expected, true)?;
+        if !decided(core, no, Word::IsFalse) || !decided(core, yes, Word::IsTrue) {
+            return Err(Fail::Invalid.into());
+        }
+        (
+            chosen(core, reduced, Word::IsFalse)?,
+            chosen(core, reduced, Word::IsTrue)?,
+        )
+    } else {
+        let [_, no, yes, test, _] = args.as_slice() else {
+            return Err(Fail::Invalid.into());
+        };
+        let one = core.levels.succ(core.levels.zero()).ok_or(Fail::Nodes)?;
+        let rec = core.con(core.word(Word::BoolRec), &[one])?;
+        if head != rec || !core.equal(*test, expected)? {
+            return Err(Fail::Invalid.into());
+        }
+        let refuted = proof_argument(core, *no)?;
+        let shown = proof_argument(core, *yes)?;
+        (
+            (refuted, core.app(*no, refuted)?),
+            (shown, core.app(*yes, shown)?),
+        )
+    };
+    if !nat_equal(core, refuted.1, otherwise)? {
+        return Err(Fail::Invalid.into());
+    }
+    Ok(shown)
+}
+
+fn is_head(core: &Core, head: TermId, word: Word) -> bool {
+    matches!(core.node(head), Node::Const { name, .. } if core.is(name, word))
+}
+
+fn decided(core: &Core, term: TermId, word: Word) -> bool {
+    is_head(core, core.unwind(term).0, word)
+}
+
+fn chosen(core: &mut Core, stuck: TermId, word: Word) -> Res<(TermId, TermId)> {
+    let (head, args) = core.unwind(stuck);
+    let &[claim, motive, no, yes, _] = args.as_slice() else {
         return Err(Fail::Invalid.into());
     };
-    let expected = core.word_app(Word::Ble, &[x, y])?;
-    let one = core.levels.succ(core.levels.zero()).ok_or(Fail::Nodes)?;
-    let rec = core.con(core.word(Word::BoolRec), &[one])?;
-    if head != rec || !core.equal(*test, expected)? {
-        return Err(Fail::Invalid.into());
+    let made = core.word_app(word, &[claim])?;
+    let proof = proof_argument(core, made)?;
+    let decision = core.app(made, proof)?;
+    let value = core.apps(head, &[claim, motive, no, yes, decision])?;
+    Ok((proof, value))
+}
+
+fn settled(core: &mut Core, term: TermId, test: TermId, holds: bool) -> Res<TermId> {
+    let mut term = term;
+    loop {
+        core.tick()?;
+        term = core.reduce(term)?;
+        let (head, args) = core.unwind(term);
+        if is_head(core, head, Word::BoolRec) {
+            let [_, no, yes, own, rest @ ..] = args.as_slice() else {
+                return Ok(term);
+            };
+            if !core.equal(*own, test)? {
+                return Ok(term);
+            }
+            term = if holds { *yes } else { *no };
+            for _ in rest {
+                let proof = proof_argument(core, term)?;
+                term = core.app(term, proof)?;
+            }
+        } else if is_head(core, head, Word::DecidableRec) {
+            let Some(&inner) = args.get(4) else {
+                return Ok(term);
+            };
+            core.enter()?;
+            let inner = settled(core, inner, test, holds)?;
+            core.leave();
+            let word = if decided(core, inner, Word::IsTrue) {
+                Word::IsTrue
+            } else if decided(core, inner, Word::IsFalse) {
+                Word::IsFalse
+            } else {
+                return Ok(term);
+            };
+            (_, term) = chosen(core, term, word)?;
+        } else {
+            return Ok(term);
+        }
     }
-    let refuted = proof_argument(core, *no)?;
-    let fallback = core.app(*no, refuted)?;
-    if !nat_equal(core, fallback, otherwise)? {
-        return Err(Fail::Invalid.into());
-    }
-    let shown = proof_argument(core, *yes)?;
-    Ok((shown, core.app(*yes, shown)?))
 }
 
 fn division(

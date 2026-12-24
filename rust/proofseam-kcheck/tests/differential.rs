@@ -720,26 +720,56 @@ impl Lines {
     }
 }
 
-const BITWISE: &str = include_str!("bitwise320.ndjson");
-const BITWISE_EXPRS: usize = 11_468;
-const BITWISE_NAMES: usize = 2208;
+struct Prelude {
+    text: &'static str,
+    exprs: usize,
+    names: usize,
+    nat: usize,
+    eq: usize,
+    one: &'static str,
+}
+
+const BITWISE: Prelude = Prelude {
+    text: include_str!("bitwise320.ndjson"),
+    exprs: 11_468,
+    names: 2208,
+    nat: 7,
+    eq: 170,
+    one: "4",
+};
+const DIVISION: Prelude = Prelude {
+    text: include_str!("division310.ndjson"),
+    exprs: 11_726,
+    names: 2258,
+    nat: 18,
+    eq: 58,
+    one: "2",
+};
 
 fn equation(sides: impl FnOnce(&mut Lines) -> (usize, usize), local: bool) -> String {
+    equation_after(&BITWISE, sides, local)
+}
+
+fn equation_after(
+    prelude: &Prelude,
+    sides: impl FnOnce(&mut Lines) -> (usize, usize),
+    local: bool,
+) -> String {
     let mut lines = Lines {
-        text: String::from(BITWISE),
-        next: BITWISE_EXPRS,
+        text: String::from(prelude.text),
+        next: prelude.exprs,
     };
-    let nat = lines.constant(7, "");
+    let nat = lines.constant(prelude.nat, "");
     let (left, right) = sides(&mut lines);
-    let eq = lines.constant(170, "4");
-    let refl = lines.constant(171, "4");
+    let eq = lines.constant(prelude.eq, prelude.one);
+    let refl = lines.constant(prelude.eq.saturating_add(1), prelude.one);
     let mut ty = lines.apply(eq, &[nat, left, right]);
     let mut value = lines.apply(refl, &[nat, right]);
     if local {
         ty = lines.bind("forallE", nat, ty);
         value = lines.bind("lam", nat, value);
     }
-    let name = BITWISE_NAMES;
+    let name = prelude.names;
     let _ = writeln!(
         lines.text,
         "{{\"in\":{name},\"str\":{{\"pre\":0,\"str\":\"probe\"}}}}\n{{\"thm\":{{\"name\":{name},\"levelParams\":[],\"type\":{ty},\"value\":{value},\"all\":[{name}]}}}}"
@@ -797,6 +827,52 @@ fn bitwise_operations_on_long_numbers_are_computed_whole() -> Result<()> {
             &format!("bitwise {seed}"),
             &stream(&value),
             &stream(&value.succ()),
+        )
+    })?;
+    Ok(())
+}
+
+#[test]
+fn division_is_computed_whole_for_the_older_decidable_order() -> Result<()> {
+    sweep(48, |seed| {
+        let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut word = |bits: usize| {
+            let _ = random.below(2);
+            random
+                .0
+                .checked_shr(64_u32.saturating_sub(u32::try_from(bits).unwrap_or(64)))
+                .unwrap_or(0)
+        };
+        let (a, b) = match seed.checked_rem(4) {
+            Some(0) => (word(63), word(9)),
+            Some(1) => (word(62), word(40)),
+            Some(2) => (word(20), word(60)),
+            _ => (word(50), 0),
+        };
+        let remainder = seed.is_multiple_of(8) || seed.checked_rem(8).is_some_and(|rest| rest < 4);
+        let (name, value) = if remainder {
+            (1581, a.checked_rem(b).unwrap_or(a))
+        } else {
+            (1357, a.checked_div(b).unwrap_or(0))
+        };
+        let stream = |value: u64| {
+            equation_after(
+                &DIVISION,
+                |lines| {
+                    let head = lines.constant(name, "");
+                    let args = [a, b].map(|side| lines.number(&Nat::from_u64(side)));
+                    (
+                        lines.apply(head, &args),
+                        lines.number(&Nat::from_u64(value)),
+                    )
+                },
+                false,
+            )
+        };
+        sides_agree(
+            &format!("division {seed}"),
+            &stream(value),
+            &stream(value.saturating_add(1)),
         )
     })?;
     Ok(())

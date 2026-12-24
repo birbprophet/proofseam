@@ -465,6 +465,9 @@ known! {
     ArrayMk = 51 "Array.mk",
     Byte = 52 "UInt8",
     ByteOf = 53 "UInt8.ofNat",
+    IsTrue = 54 "Decidable.isTrue",
+    IsFalse = 55 "Decidable.isFalse",
+    DecidableRec = 56 "Decidable.rec",
 }
 
 pub struct Core {
