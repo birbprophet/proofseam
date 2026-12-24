@@ -9,15 +9,19 @@ import * as Res from "effect/Result";
 import * as T from "effect/Schema";
 import * as S from "effect/String";
 
-import { sha256Digest, WellFormedString as W } from "../contract/index.ts";
+import {
+  AllowedCrateType,
+  AllowedNoStdDep,
+  AllowedCrateFeature,
+  RustCrateIdent as Id,
+  sha256Digest,
+  WellFormedString as W,
+} from "../contract/index.ts";
 import { byKey, lst as ls } from "./proc.ts";
 import {
-  AllowedNoStdDep,
-  CRE,
   type CrateValidationFailure,
   dup,
   hashL,
-  Id,
   isStrArr,
   noB,
   normC,
@@ -36,6 +40,7 @@ import {
   type CrateDiagnosticCode as Code,
   schemaErrorDiagnostic,
 } from "./rust-diagnostics.ts";
+import { refusedExternReference } from "./rust-extern-refs.ts";
 import {
   guardOps,
   inspectRustCrateScope,
@@ -63,7 +68,7 @@ const RK =
 const LK =
   /^(?:import|prelude|module|public|meta|namespace|end|section|open|variable|universe|def|theorem|lemma|axiom|opaque|structure|class|inductive|instance|where|with|let|in|fun|match|if|then|else|do|by|have|show|from|sorry|admit|unsafe|partial|private|protected|noncomputable|mutual|macro|syntax|elab|notation|infix|infixl|infixr|prefix|postfix|set_option|export|local|scoped|attribute|deriving)$/u;
 const BB =
-  /\b(?:unsafe|extern|macro_rules)\b|(?:\b|::\s*)std\s*::|\b(?:include|include_str|include_bytes|env|option_env|asm|global_asm)\s*!/u;
+  /&\s*raw\s+(?:const|mut)\b|\b(?:unsafe|extern|macro_rules)\b|(?:\b|::\s*)std\s*::|\b(?:include|include_str|include_bytes|env|option_env|asm|global_asm)\s*!/u;
 const B =
   /\b(?:path|link|link_name|link_section|export_name|no_mangle|proc_macro|proc_macro_derive|proc_macro_attribute|global_asm|expect|cfg_attr)\b/u;
 const BL =
@@ -75,10 +80,6 @@ const TR =
 const MR = /^[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*$/u;
 const FR = /^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*){0,7}$/u;
 const SK = /\b(?:namespace|section|mutual|end)\b/u;
-const MD = new RegExp(
-  `(${String.raw`#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:#\s*\[[^[\]]*\]\s*)*`})?${String.raw`(?:\bpub(?:\s*\([^()]*\))?\s+)?\bmod\s+([A-Za-z_]\w*)\s*`};`,
-  "gu"
-);
 const noK = (k: RegExp) => (x: string) => !k.test(x);
 const mk = (fn: (v: string) => boolean) => W.check(T.makeFilter(fn));
 const RP = mk(noUp);
@@ -105,7 +106,8 @@ export const RustCrateManifest = T.Struct({
   allowedNoStdDeps: T.optionalKey(T.Array(AllowedNoStdDep)),
   workspaceMemberPaths: T.optionalKey(T.Array(RP)),
   workspaceSubset: T.optionalKey(T.Boolean),
-  allowedFeatures: T.optionalKey(T.Array(Id)),
+  allowedFeatures: T.optionalKey(T.Array(AllowedCrateFeature)),
+  allowedCrateTypes: T.optionalKey(T.Array(AllowedCrateType)),
   excludeCfgTest: T.optionalKey(T.Boolean),
   allowAlloc: T.optionalKey(T.Boolean),
   maxFileBytes: T.optionalKey(
@@ -159,6 +161,7 @@ const valSrc = (
   an: RA | undefined,
   isRoot: boolean,
   ext: SArr,
+  devOnly: SArr,
   dev: boolean,
   al0: boolean
 ): OptS => {
@@ -186,30 +189,19 @@ const valSrc = (
     ...A.filter(A.map(ext, normC), (c) => c !== "std"),
   ]);
   if (al0) okR.add("alloc");
-  const isMod = (n: string) =>
-    !/^(?:std|alloc|test|proc_macro)$/u.test(n) &&
-    new RegExp(`(?:^|[^\\w])mod\\s+${n}\\s*[;{]`, "u").test(s);
-  for (const m of S.matchAll(/\buse\s+([^;]+);/gu)(s)) {
-    const raw = S.trim(m[1] ?? "");
-    const lead = S.startsWith("::")(raw);
-    let u = lead ? S.trim(S.slice(2)(raw)) : raw;
-    if (S.startsWith("{")(u) && S.endsWith("}")(u)) u = S.slice(1, -1)(u);
-    while (/\{[^{}]*\}/u.test(u)) u = S.replace(/\{[^{}]*\}/gu, "")(u);
-    for (const it of S.split(",")(u)) {
-      const ti = S.trim(it);
-      const t = S.replace(/^::\s*/u, "")(ti);
-      const n = /^([A-Za-z_]\w*)/u.exec(t)?.[1] ?? "";
-      if (t && !okR.has(n) && !(isMod(n) && !(lead || S.startsWith("::")(ti))))
-        return t;
-    }
-  }
-  return undefined;
+  return refusedExternReference({
+    masked: s,
+    allowed: okR,
+    devOnly: new Set(A.map(devOnly, normC)),
+    localModules: an.localModules,
+  });
 };
 
 export const validateCrateRustSource = (i: {
   readonly src: string;
   readonly isCrateRoot: boolean;
   readonly allowedExternCrates: SArr;
+  readonly devOnlyCrates?: SArr | undefined;
   readonly excludeCfgTest?: boolean | undefined;
   readonly allowAlloc?: boolean | undefined;
 }): OptS => {
@@ -221,6 +213,7 @@ export const validateCrateRustSource = (i: {
     an,
     i.isCrateRoot,
     i.allowedExternCrates,
+    i.devOnlyCrates ?? [],
     dev,
     i.allowAlloc === true
   );
@@ -315,24 +308,20 @@ const testSkips = (
   const skF: Array<string> = [];
   const skD: Array<string> = [];
   for (let fl = q.shift(); fl !== undefined; fl = q.shift()) {
-    const s = an(fl)?.mask;
-    if (s === undefined) return fl;
+    const at = an(fl);
+    if (at === undefined) return fl;
     const dir =
       fl === lib || path.basename(fl) === "mod.rs"
         ? path.dirname(fl)
         : S.slice(0, -3)(fl);
-    let [d, at] = [0, 0];
-    for (const mm of S.matchAll(MD)(s)) {
-      const [ix, n] = [mm.index ?? 0, mm[2] ?? ""];
-      for (; at < ix; at += 1)
-        d += (s[at] === "{" ? 1 : 0) - (s[at] === "}" ? 1 : 0);
-      if (d !== 0) continue;
+    for (const m of at.modules) {
+      if (!m.topLevel || m.inline) continue;
+      const n = m.name;
       const [a, b] = [j(dir, `${n}.rs`), j(dir, n, "mod.rs")];
-      const cnt = [
-        ...S.matchAll(new RegExp(String.raw`\bmod\s+${n}\b`, "gu"))(s),
-      ].length;
+      const cnt = A.filter(at.modules, (x) => x.name === n).length;
+      if (m.cfgTest && at.macroModules.has(n)) return n;
       if (cnt > 1 || (has.has(a) && has.has(b))) return n;
-      if (mm[1] !== undefined) {
+      if (m.cfgTest) {
         skF.push(a);
         skD.push(j(dir, n));
       } else
@@ -363,8 +352,8 @@ const srcDiag = (se: string, fp: string, root: boolean): CD => {
     );
   if (se === "Forbidden Rust") {
     const msg = root
-      ? `Crate root ${fp} violates #![no_std], #![forbid(unsafe_code)], or forbidden Rust rules`
-      : `Forbidden unsafe, extern, std::, macro_rules, or environment macro in ${fp}`;
+      ? `Crate root ${fp} violates #![no_std], #![forbid(unsafe_code)], or forbidden Rust rules, including raw-pointer borrows`
+      : `Forbidden unsafe, extern, std::, macro_rules, raw-pointer borrow, or environment macro in ${fp}`;
     return cd("CRATE_FORBIDDEN_RUST", msg, fp);
   }
   if (B.test(se) || /\ballow\s*\(/u.test(se))
@@ -376,7 +365,7 @@ const srcDiag = (se: string, fp: string, root: boolean): CD => {
     );
   return cd(
     "CRATE_DISALLOWED_USE",
-    `Disallowed use import "${se}" in ${fp}`,
+    `Disallowed crate reference "${se}" in ${fp}`,
     fp,
     se
   );
@@ -390,6 +379,8 @@ const checkDups = (m: RustCrateManifest, aN: string) => {
     [
       [dup(m.targetFunctions), "targetFunctions"],
       [dup(A.map(m.allowedNoStdDeps ?? [], (d) => d.name)), "allowedNoStdDeps"],
+      [dup(m.allowedFeatures ?? []), "allowedFeatures"],
+      [dup(m.allowedCrateTypes ?? []), "allowedCrateTypes"],
       [dup(m.workspaceMemberPaths ?? []), "workspaceMemberPaths"],
       [
         dup([
@@ -457,7 +448,7 @@ const collectMembers = (
     if (cs.length === 0) nm = m.crateName;
     else if (typeof pt?.s["package"]?.["name"] === "string")
       nm = pt.s["package"]["name"];
-    if (!toml || !nm || !CRE.test(nm)) {
+    if (!toml || !nm || !T.is(Id)(nm)) {
       if (hasB)
         return fd(
           rel,
@@ -691,7 +682,11 @@ export const collectAndValidateRustCrateDetailed = (i: {
     const tr = rJ(cr, "Cargo.toml");
     const ot = A.filter(cs, ([od]) => od !== dir);
     const mkD = (base: string) =>
-      A.map(ot, ([od, on]) => ({ name: on, relPath: relP(base, od) }));
+      A.map(ot, ([od, on, , op]) => ({
+        name: on,
+        relPath: relP(base, od),
+        features: R.keys(op?.s["features"] ?? {}),
+      }));
     const pc = pre ?? pToml(toml, { mixed: mix && dir === root, dev });
     if (typeof pc === "string") return vf(pc, cDiag(pc, tr, undefined));
     const tc = valToml(pc, pw, {
@@ -701,6 +696,7 @@ export const collectAndValidateRustCrateDetailed = (i: {
       allowedWorkspacePathDeps: mkD(root),
       allowedExternalDeps: m.allowedNoStdDeps ?? [],
       allowedFeatures: m.allowedFeatures,
+      allowedCrateTypes: m.allowedCrateTypes,
     });
     if (bad(tc)) return vf(tc.failure, cDiag(tc.failure, tr, pc));
     const libRs = j(dir, "src", "lib.rs");
@@ -769,6 +765,7 @@ export const collectAndValidateRustCrateDetailed = (i: {
         an,
         x === libRs,
         tc.success.deps,
+        tc.success.devOnly,
         dev,
         m.allowAlloc === true
       );

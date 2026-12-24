@@ -773,6 +773,7 @@ const executeStaged = (
         stagedSourceHash: p.stagedSourceHash,
         workspaceSubset: p.req.crateManifest.workspaceSubset === true,
         excludeCfgTest: p.req.crateManifest.excludeCfgTest === true,
+        policy: p.req.crateManifest,
         vectorPolicy: p.vectorPolicy,
       });
       if (kernelVecF) {

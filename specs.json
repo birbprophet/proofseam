@@ -964,6 +964,366 @@
         }
       ]
     },
+    "packages/core/test/realize/raw-ident-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-syntax.ts",
+        "packages/core/test/realize/crate-fixture.ts",
+        "packages/core/src/realize/rust-crate-collect.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "next !== \"const\" &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "next !== \"mut\"",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "while (at.length > 0) {",
+          "replace": "while (false) {"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-collect.ts",
+          "find": "/&\\s*raw\\s+(?:const|mut)\\b|",
+          "replace": "/"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-collect.ts",
+          "find": "/&\\s*raw\\s+(?:const|mut)\\b|",
+          "replace": "/&\\s*raw\\s+const\\b|"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-collect.ts",
+          "find": "/&\\s*raw\\s+(?:const|mut)\\b|",
+          "replace": "/&raw (?:const|mut)\\b|"
+        }
+      ]
+    },
+    "packages/core/test/realize/audit-allowlist-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/crate-audit.ts",
+        "packages/core/src/realize/cli.ts",
+        "packages/core/src/realize/rust-crate-toml.ts",
+        "packages/core/src/realize/rust-crate-collect.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/test/realize/crate-fixture.ts",
+        "packages/core/src/realize/rust-extern-refs.ts",
+        "packages/core/src/realize/rust-syntax.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "A.some(ct, (x) => /^r?lib$/u.test(x)) &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "A.some(allowed, (allow) => allow === x)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "!A.contains(i.allowedFeatures ?? [], x)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "!A.contains(declared, x)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "if (wanted.length > 0 && !(\"path\" in sp)) return f(n);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "A.dedupe([...depFeatures(sp), ...depFeatures(raw)])",
+          "replace": "depFeatures(sp)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "A.dedupe([...depFeatures(sp), ...depFeatures(raw)])",
+          "replace": "depFeatures(raw)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "feature !== undefined &&",
+          "replace": "false &&"
+        },
+        {
+          "file": "packages/core/src/realize/crate-audit.ts",
+          "find": "if (prior !== undefined && prior.exactVersion !== dep.exactVersion)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/crate-audit.ts",
+          "find": "    l.allowedFeatures,\n    l.allowedCrateTypes,\n  ]);",
+          "replace": "    l.allowedCrateTypes,\n  ]);"
+        },
+        {
+          "file": "packages/core/src/realize/crate-audit.ts",
+          "find": "      ...o.allowlist,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/crate-audit.ts",
+          "find": "rest.length === 0 && isAllowedDep(dep)",
+          "replace": "isAllowedDep(dep)"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "mergeCrateAllowlists([t.entry ?? {}, flagAllow])",
+          "replace": "mergeCrateAllowlists([flagAllow])"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "mergeCrateAllowlists([t.entry ?? {}, flagAllow])",
+          "replace": "mergeCrateAllowlists([t.entry ?? {}])"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "export const AllowedCrateType = Lit([\"cdylib\"]);",
+          "replace": "export const AllowedCrateType = Lit([\"cdylib\", \"staticlib\"]);"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "allowedFeatures: Opt(A(AllowedCrateFeature)),",
+          "replace": "allowedFeatures: Opt(A(NE)),"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "const e = ws ? undefined : collectDeps(v, false, false, dev);",
+          "replace": "const e = undefined;"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "(isDev ? dev : out).push(normC(n));",
+          "replace": "out.push(normC(n));"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "for (const [n, raw] of depEntries(pd)) {",
+          "replace": "for (const [n, raw] of R.toEntries(pd.d)) {"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "sp[\"default-features\"] !== \"false\" &&",
+          "replace": "false &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "sp[\"default-features\"] !== \"false\" &&",
+          "replace": "raw[\"default-features\"] !== \"false\" &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-toml.ts",
+          "find": "!A.contains(i.allowedFeatures ?? [], `${n}/default`)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "(?:\\/default)?$/u",
+          "replace": "(?:\\/[a-z]+)?$/u"
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "      i.devOnly.has(name) ||\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "(!global &&",
+          "replace": "(true &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "levels[levels.length - 1] ?? [true, false]",
+          "replace": "[false, false]"
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "if (k < opaque && i.devOnly.has(name)) return from(k);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "if (i.devOnly.has(name)) return from(k);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "'\\w+|r#",
+          "replace": "r#"
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "|[-=]>|",
+          "replace": "|"
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "S.replace(/^r#/u, \"\")",
+          "replace": "S.trim"
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "t === \"use\" && text(k + 1) !== \"<\"",
+          "replace": "t === \"use\""
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-collect.ts",
+          "find": "tc.success.devOnly,",
+          "replace": "[],"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "name: unrawIdent(name.text),",
+          "replace": "name: name.text,"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "!A.some(tests, ([st, en]) => m.start >= st && m.start < en)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "if (isItemMacro(n)) {",
+          "replace": "if (n.type === \"macro_invocation\" || isItemMacro(n)) {"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "(isAttribute(n) && !isNameValue(n)) ||",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "out.add(unrawIdent(leaf.text))",
+          "replace": "out.add(leaf.text)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-extern-refs.ts",
+          "find": "i.localModules.has(name) &&",
+          "replace": "false &&"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-collect.ts",
+          "find": "(x) => x.name === n)",
+          "replace": "(x) => x.name === n && !x.inline)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-collect.ts",
+          "find": "if (m.cfgTest && at.macroModules.has(n)) return n;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "(isAttribute(n) && !isNameValue(n)) ||",
+          "replace": "isAttribute(n) ||"
+        }
+      ]
+    },
+    "packages/core/test/realize/sequence-vectors-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-ir.ts",
+        "packages/core/src/realize/rust-crate-prepare.ts",
+        "packages/core/src/realize/rust-crate-toml.ts",
+        "packages/core/test/realize/crate-fixture.ts",
+        "packages/core/test/realize/sequence-fixture.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "if (t.kind === \"slice\" && d > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "if (sig.returnType.kind === \"slice\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "if (t.kind === \"array\" && v.length !== t.length)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "if (v.length > MAX_RUST_SEQUENCE_LENGTH)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "t.kind === \"slice\" ? \"&\" : \"\"",
+          "replace": "\"\""
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "S.isBetween({ minimum: 0, maximum: MAX_RUST_SEQUENCE_LENGTH })",
+          "replace": "S.isBetween({ minimum: -1, maximum: MAX_RUST_SEQUENCE_LENGTH })"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "(${AE}.Usize.ofNat ${String(t.length)})",
+          "replace": "${String(t.length)}#usize"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "linkableCrateToml(stagedSource(rel))",
+          "replace": "stagedSource(rel)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "...(deps.length === 0 ? {} : { allowedNoStdDeps: deps }),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "...(features.length === 0 ? {} : { allowedFeatures: features }),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "...(types.length === 0 ? {} : { allowedCrateTypes: types }),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "A.sort(p.allowedFeatures ?? [], Order.String)",
+          "replace": "(p.allowedFeatures ?? [])"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "v.length > MAX_KERNEL_SEQUENCE_LENGTH ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "policy === \"kernel\" &&",
+          "replace": "true &&"
+        }
+      ]
+    },
+    "packages/core/test/realize/rust-realize-sequences.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-crate-collect.ts",
+        "packages/core/src/realize/rust-crate-exec.ts",
+        "packages/core/src/realize/rust-crate-lean.ts",
+        "packages/core/test/realize/crate-fixture.ts",
+        "packages/core/test/realize/sequence-fixture.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-crate-collect.ts",
+          "find": "      allowedCrateTypes: m.allowedCrateTypes,\n",
+          "replace": ""
+        }
+      ]
+    },
     "packages/core/test/realize/sdf-equiv.test.ts": {
       "covers": ["rust/proofseam-core/src/sdf.rs"],
       "breaks": [
@@ -5529,6 +5889,11 @@
           "file": "packages/core/src/realize/rust-crate-lean.ts",
           "find": "i.compiledDigest === undefined || i.compiledDigest !== i.checkedDigest",
           "replace": "i.compiledDigest !== i.checkedDigest"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": ".Slice.from ${list} (by scalar_tac))",
+          "replace": ".Array.from ${list} _root_.rfl)"
         }
       ]
     },
@@ -6880,13 +7245,58 @@
         },
         {
           "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "if (name === \"break\" || name === \"continue\")",
-          "replace": "if (name === \"break\")"
+          "find": "if (builtin === \"break\" || builtin === \"continue\")",
+          "replace": "if (builtin === \"break\")"
         },
         {
           "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "if (name === \"break\" || name === \"continue\")",
+          "find": "if (builtin === \"break\" || builtin === \"continue\")",
           "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (builtin === \"break\" || builtin === \"continue\")",
+          "replace": "if (name === \"break\" || name === \"continue\")"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "const builtin = unquoted(name);",
+          "replace": "const builtin = name;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (WRAPPERS.has(unquoted(word))) wrapped = true;",
+          "replace": "if (WRAPPERS.has(word)) wrapped = true;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!(wrapped && Str.startsWith(\"-\")(word))",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "unquoted(word) === \"exec\"",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "(builtin === \"eval\" && CONTROL.test(unquoted(inner)))",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "CONTROL.test(unquoted(inner))",
+          "replace": "CONTROL.test(inner)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (builtin === \"set\")",
+          "replace": "if (name === \"set\")"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (builtin === \"trap\" &&",
+          "replace": "if (name === \"trap\" &&"
         },
         {
           "file": "packages/core/src/contract/shell-scan.ts",
@@ -7043,13 +7453,58 @@
         },
         {
           "file": "packages/core/src/contract/condition-expression.ts",
-          "find": "return truth === undefined ? UNKNOWN : literal(!truth);",
+          "find": "return truth === undefined ? BOOLEAN : literal(!truth);",
           "replace": "return literal(truth === false);"
         },
         {
           "file": "packages/core/src/contract/condition-expression.ts",
-          "find": "if (left.kind !== \"literal\" || right.kind !== \"literal\") return UNKNOWN;",
-          "replace": "if (left.kind !== \"literal\" || right.kind !== \"literal\") return literal(false);"
+          "find": "return truth === undefined ? BOOLEAN : literal(!truth);",
+          "replace": "return truth === undefined ? UNKNOWN : literal(!truth);"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (left.kind !== \"one-of\" || right.kind !== \"one-of\") return BOOLEAN;",
+          "replace": "if (left.kind !== \"one-of\" || right.kind !== \"one-of\") return literal(false);"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (left.kind !== \"one-of\" || right.kind !== \"one-of\") return BOOLEAN;",
+          "replace": "if (left.kind !== \"one-of\" || right.kind !== \"one-of\") return UNKNOWN;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (empty && STATUS.has(called)) value = BOOLEAN;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (kept.length <= MAX_VALUES)",
+          "replace": "if (true)"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "return Arr.every(kept, holds) ? { kind: \"truthy\" } : UNKNOWN;",
+          "replace": "return UNKNOWN;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (empty && STATUS.has(called)) value = BOOLEAN;",
+          "replace": "if (STATUS.has(called)) value = BOOLEAN;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "const FALSY: ReadonlyArray<Literal> = [false, 0, \"\", null, Number.NaN];",
+          "replace": "const FALSY: ReadonlyArray<Literal> = [false, 0, \"\", null];"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (right.kind === \"one-of\") return oneOf([...stopped, ...right.values]);",
+          "replace": "if (right.kind === \"one-of\") return right;"
+        },
+        {
+          "file": "packages/core/src/contract/condition-expression.ts",
+          "find": "if (right.kind === \"one-of\") return oneOf([...stopped, ...right.values]);",
+          "replace": ""
         },
         {
           "file": "packages/core/src/contract/condition-expression.ts",
@@ -7058,13 +7513,13 @@
         },
         {
           "file": "packages/core/src/contract/condition-expression.ts",
-          "find": "if (operator === \"!=\") return literal(a !== b);",
+          "find": "if (operator === \"!=\") return a !== b;",
           "replace": ""
         },
         {
           "file": "packages/core/src/contract/condition-expression.ts",
-          "find": "if (operator === \"<\") return literal(a < b);",
-          "replace": "if (operator === \"<\") return literal(a <= b);"
+          "find": "if (operator === \"<\") return a < b;",
+          "replace": "if (operator === \"<\") return a <= b;"
         },
         {
           "file": "packages/core/src/contract/condition-expression.ts",
@@ -7078,13 +7533,8 @@
         },
         {
           "file": "packages/core/src/contract/condition-expression.ts",
-          "find": "return truthOf(right) === stops",
-          "replace": "return false"
-        },
-        {
-          "file": "packages/core/src/contract/condition-expression.ts",
-          "find": "kind: stops ? \"truthy\" : \"falsy\"",
-          "replace": "kind: \"falsy\""
+          "find": "return truthOf(right) === true ? { kind: \"truthy\" } : UNKNOWN;",
+          "replace": "return UNKNOWN;"
         },
         {
           "file": "packages/core/src/contract/condition-expression.ts",
@@ -7105,11 +7555,6 @@
           "file": "packages/core/src/contract/condition-expression.ts",
           "find": "  [\"==\", \"!=\"],\n  [\"<\", \"<=\", \">\", \">=\"],\n",
           "replace": "  [\"==\", \"!=\", \"<\", \"<=\", \">\", \">=\"],\n"
-        },
-        {
-          "file": "packages/core/src/contract/condition-expression.ts",
-          "find": "Number.isNaN(value.value) ||",
-          "replace": ""
         }
       ]
     },
@@ -7404,17 +7849,22 @@
         },
         {
           "file": "packages/cli/src/lock-command.ts",
-          "find": "scriptName(i) === undefined || !Arr.contains(cfg.replace, i.id)",
+          "find": "C.lockedScriptName(i) === undefined || !Arr.contains(cfg.replace, i.id)",
           "replace": "!Arr.contains(cfg.replace, i.id)"
         },
         {
           "file": "packages/cli/src/lock-command.ts",
-          "find": "scriptName(i) === undefined || !Arr.contains(cfg.replace, i.id)",
+          "find": "C.lockedScriptName(i) === undefined || !Arr.contains(cfg.replace, i.id)",
           "replace": "true"
         },
         {
           "file": "packages/cli/src/lock-command.ts",
           "find": "if (ambiguous.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (taken.length > 0)",
           "replace": "if (false)"
         },
         {
@@ -7436,6 +7886,26 @@
           "file": "packages/cli/src/contract-gates.ts",
           "find": "else return [];",
           "replace": "else continue;"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "invariant.category === \"workflow\" &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "invariant.sourcePath === \"package.json\" &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "invariant.minAssertions === 1 &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "invariant.description === scriptDescription(name)",
+          "replace": "true"
         },
         {
           "file": "packages/core/src/contract/lock-author.ts",

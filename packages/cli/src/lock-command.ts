@@ -107,12 +107,6 @@ const writeManifest = (file: string, text: string): R.Result<void, string> => {
   });
 };
 
-const scriptName = (invariant: C.LockedInvariantEntry): string | undefined =>
-  invariant.sourcePath === "package.json" &&
-  Str.startsWith("script:")(invariant.id)
-    ? Str.slice("script:".length)(invariant.id)
-    : undefined;
-
 const observeAll = (
   cwd: string,
   manifest: C.ContractLockManifest,
@@ -123,14 +117,14 @@ const observeAll = (
     () => ""
   );
   const observed = Arr.flatMap(manifest.invariants, (invariant) => {
-    const name = scriptName(invariant);
+    const name = C.lockedScriptName(invariant);
     if (name === undefined) return [];
     const locked = C.lockPackageScript({ name, packageJson });
     return R.isSuccess(locked) ? [locked.success.observed] : [];
   });
   const own = new Set(
     Arr.flatMap(manifest.invariants, (i) =>
-      scriptName(i) === undefined ? [] : [i.id]
+      C.lockedScriptName(i) === undefined ? [] : [i.id]
     )
   );
   return [...observed, ...Arr.filter(given, (o) => !own.has(o.id))];
@@ -279,13 +273,24 @@ const buildLock = (
     }
     const invariants = Arr.filter(
       before?.invariants ?? [],
-      (i) => scriptName(i) === undefined || !Arr.contains(cfg.replace, i.id)
+      (i) =>
+        C.lockedScriptName(i) === undefined || !Arr.contains(cfg.replace, i.id)
     );
     const kept = new Set(Arr.map(invariants, (i) => i.id));
+    const taken = Arr.filter(cfg.script, (name) =>
+      Arr.some(
+        invariants,
+        (i) => i.id === `script:${name}` && C.lockedScriptName(i) === undefined
+      )
+    );
+    if (taken.length > 0)
+      return yield* R.fail(
+        `another invariant already uses the id of script ${Arr.join(taken, ", ")}`
+      );
     const scripts = Arr.filter(
       Arr.dedupe([
         ...Arr.flatMap(before?.invariants ?? [], (i) => {
-          const name = scriptName(i);
+          const name = C.lockedScriptName(i);
           return name === undefined ? [] : [name];
         }),
         ...cfg.script,
@@ -329,7 +334,7 @@ export const executeLock = (cfg: LockCliInput) =>
       : undefined;
     const workflowIds = Arr.map(before?.workflows ?? [], (w) => w.id);
     const scriptIds = Arr.flatMap(before?.invariants ?? [], (i) =>
-      scriptName(i) === undefined ? [] : [i.id]
+      C.lockedScriptName(i) === undefined ? [] : [i.id]
     );
     const ids = new Set([...workflowIds, ...scriptIds]);
     const ambiguous = Arr.intersection(

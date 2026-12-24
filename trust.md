@@ -92,6 +92,32 @@ A time-of-check to time-of-use (TOCTOU) swap replaces an executable after it is 
 
 A digest pin fixes which bytes load. It does not make code in those bytes safe to run next to the audit, so no pin or flag relaxes this list. Meta-programming libraries, including the full Aeneas Lean library, therefore cannot be loaded.
 
+## Rust Crate Policy Boundary
+
+**Checked, failing closed:**
+
+- `realize audit` and `realize verify` refuse every external dependency, Cargo feature, and extra crate type that is not allowlisted, in every crate they retain. `realize audit` takes the allowlist from flags and from the crate's `realize.crates` entry in `proofseam.json`; `realize verify` takes it from the request manifest. `[dev-dependencies]` follow the same rules when `excludeCfgTest` is set and are refused otherwise; production code cannot refer to them.
+- Source is checked by tokens after comments, strings, and excluded test items are removed. Every root of a `use` tree must be `core`, `crate`, `self`, `super`, an allowed dependency, or a module declared in the same file, with or without `r#`, and `::name::` paths must start at an allowed crate. A crate declared only in `[dev-dependencies]` is refused as the first segment of any path, even if a local module shares its name, and as any identifier inside macro arguments or attributes. Write `crate::name` for the local module. A module counts as declared only if the parsed source declares it; text inside macro arguments and attributes does not count.
+- With `excludeCfgTest`, the files of a `#[cfg(test)] mod name;` are skipped. That is refused when the same file also declares `name` in production, or names it after `mod` inside a macro or attribute that could expand to a module. Macros used as expressions, such as `stringify!`, and `#[name = value]` attributes, such as `#[doc = stringify!(mod name;)]`, cannot.
+- `extern crate` is refused, except `alloc` when allowed.
+- An allowlisted dependency needs an exact `=X.Y.Z` version. Two different versions for one crate, a malformed flag, or a malformed config entry stop the audit before it starts.
+- A feature on a path dependency must be allowlisted and declared by that dependency, whether the crate or `[workspace.dependencies]` requests it. Features requested on registry dependencies are always refused.
+- A registry dependency must set `default-features = false`, so shorthand such as `libm = "=0.2.16"` is refused. Allowlisting the feature `libm/default` accepts its default features. An inherited dependency is judged by its `[workspace.dependencies]` entry, because Cargo ignores a member that turns defaults off there.
+- `cdylib` is the only crate type that can be allowlisted, and only next to `lib` or `rlib`. `dylib`, `staticlib`, `proc-macro`, and `bin` are always refused.
+- Each audit report, accepted or refused, records the merged allowlist and its digest. A nonempty allowlist also changes `crateSpecHash`.
+- The Rust parser reads `&raw` as a raw borrow. When a file does not parse, each `&raw` that is not followed by `const` or `mut` is read again as a borrow of a variable named `raw`. The result counts only if the whole file then parses. `&raw const` and `&raw mut` borrows are refused, also inside macro arguments. With `excludeCfgTest`, `#[cfg(test)]` items are not checked.
+- Conformance vectors accept `[T; N]` and `&[T]` with at most 1,024 elements. An array must have exactly `N` elements. A slice is accepted only as a whole parameter type.
+- Under `vectorPolicy: "kernel"`, arrays and slices are also written as Lean literals and checked by the kernel, with at most 64 elements per sequence. Longer ones are refused before any tool runs, because Lean reaches its recursion limit. Large nested sequences can still reach it, which fails the check. Slice literals use `scalar_tac`, whose proof needs the standard axioms.
+- Array lengths in a theorem statement must be written `(Aeneas.Std.Usize.ofNat N)`, because the Lean bundle policy refuses `#usize`.
+
+**Not established:**
+
+- Raw pointer types such as `*const T` and `core::ptr::addr_of!` are not refused. Dereferencing one needs `unsafe`, which is.
+- Workspace members that are not retained, including a root package, are not checked. Without `--trim-workspace`, only the audited crate is retained.
+- A macro from an allowed dependency can create a module without naming it after `mod` in its own arguments, for example from the item it is attached to. The audit cannot see that module, or tell that it uses a file skipped as test-only.
+- An allowlist entry is a decision by its author. The source of an allowlisted registry crate is not audited, and may use `unsafe` or `std`.
+- `realize verify` builds a crate that allowlists `cdylib` as `rlib` only, and `stagedSourceHash` covers that rewritten manifest. The shared library itself is never built or checked.
+
 ## Base Comparison Boundary
 
 `proofseam verify --base-receipt` compares the head receipt with a receipt of the base revision. With `--base-statements` it also compares elaborated statements, which is what allows a proof or an import to change.
@@ -215,7 +241,7 @@ A `contract-lock` workflow rule may carry `pins`: digests of the triggers, of th
 **Checked for every rule, failing closed:**
 
 - An `if:` on a locked step, a locked job, or a job it needs directly or indirectly is refused unless a pin states the same text. A condition that is provably false is refused even when pinned, as described below. A `workflow` invariant named `job:JOB` or `step:JOB/NAME`, with the workflow as its source, stands in for the pin.
-- A condition counts as provably false when it is empty, nests deeper than 50 levels, or evaluates to a falsy value with every unknown left open. The evaluator covers one expression, with or without `${{ }}`: `true`, `false`, `null`, numbers, quoted strings, parentheses, `!`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, and `||`, with GitHub's precedence, type coercion, and case-insensitive string comparison. `always()` is true and `never()`, which GitHub does not define, is false. Contexts, `success()`, `failure()`, `cancelled()`, and every other function call are unknown, even with constant arguments.
+- A condition counts as provably false when it is empty, nests deeper than 50 levels, or evaluates to a falsy value for every value the evaluator considers possible. The evaluator covers one expression, with or without `${{ }}`: `true`, `false`, `null`, numbers, quoted strings, parentheses, `!`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, and `||`, with GitHub's precedence, type coercion, and case-insensitive string comparison. `always()` is true and `never()`, which GitHub does not define, is false. `success()`, `failure()`, `cancelled()`, a comparison with an unknown side, and `!` of an unknown are either true or false. Contexts and every other function call are unknown, even with constant arguments. `x && y` with `x` unknown and `y` limited to known values can be any falsy value or a value of `y`, so `(github.ref && false) == true` is false.
 - `continue-on-error` on a locked step or job is refused unless a pin states the same value. No invariant stands in for it.
 - A local action or local reusable workflow used by a locked job, directly or through another one, is refused unless it is pinned, readable, and parsable. If the rule requires pinned actions, that also applies to the actions used inside it.
 - With `--cwd`, or in the current directory without it, `proofseam gate contract-lock` requires the `sourcePath` of every locked and observed invariant to be a regular file reached without symlinks. It reads these paths and local actions from disk and ignores what an input envelope says about them.
@@ -232,8 +258,8 @@ A `contract-lock` workflow rule may carry `pins`: digests of the triggers, of th
 
 **Not established:**
 
-- The command check is a conservative reading of POSIX shell, not an interpreter. It refuses some working scripts, and a redefined command, a called function that exits, a changed `PATH`, or a runtime condition can still defeat it. Only a pin fixes the exact command.
-- A condition outside the expression rules above can still never hold, such as `github.ref != github.ref`, `failure() && success()`, `contains('a', 'b')`, or text the evaluator cannot parse. It has to be pinned, but is not recognized as false.
+- The command check is a conservative reading of POSIX shell, not an interpreter. It refuses some working scripts, and a redefined command, a called function that exits, sourced files, `eval` of text built at run time, a changed `PATH`, or a runtime condition can still defeat it. Only a pin fixes the exact command.
+- The expression rules above are sound but not complete. Each use of a context, status function, or subexpression is treated as independent, a comparison with a side that can be any truthy value is left open, and more than 16 possible values are widened to any truthy value or to unknown. A condition can therefore still never hold, such as `github.ref != github.ref`, `failure() && success()`, `(github.ref || 'a') == ''`, `contains('a', 'b')`, or text the evaluator cannot parse. It has to be pinned, but is not recognized as false.
 - Without pins, filtered triggers, a dropped `pull_request` or `push` when another automatic trigger remains, extra arguments, changed `env`, and changes to other steps are not detected.
 - Workflow text supplied in an input envelope is trusted, also with `--cwd`. Only `--manifest` shows that the workflow on disk passes.
 - Scripts and binaries outside an action's directory that a workflow or action runs are not covered. For an action at the repository root, only its definition file is covered.

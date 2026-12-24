@@ -43,6 +43,7 @@ const OPEN = [
   "fromJSON('[1]')[0]",
   "always().x",
 ] as const;
+const BOOLEANS = new Set<string>(["success()", "failure()", "cancelled()"]);
 const VALUES: ReadonlyArray<Scalar> = [true, false, "", "a", 0, 1, null];
 const BINARY = ["||", "&&", "==", "!=", "<", "<=", ">", ">="] as const;
 type Operator = (typeof BINARY)[number];
@@ -161,7 +162,9 @@ it.effect(
         gen: (t) => ({
           tree: draw(t, 3, true),
           worlds: Arr.makeBy(20, () =>
-            Arr.map(OPEN, () => t.pick(VALUES) ?? null)
+            Arr.map(OPEN, (name) =>
+              BOOLEANS.has(name) ? t.int(0, 1) === 1 : (t.pick(VALUES) ?? null)
+            )
           ),
         }),
         prop: ({ tree, worlds }) =>
@@ -182,6 +185,11 @@ it.effect(
 
 const nest = (depth: number, inner: string) =>
   `${Str.repeat(depth)("(")}${inner}${Str.repeat(depth)(")")}`;
+const choices = (count: number, last: string) =>
+  `(${Arr.join(
+    [...Arr.makeBy(count, (k) => `success() && 'v${String(k)}'`), last],
+    " || "
+  )})`;
 const EXAMPLES = {
   refused: [
     "",
@@ -198,6 +206,20 @@ const EXAMPLES = {
     "false && github.ref",
     "!(github.ref || true)",
     "(github.ref && 0) || ''",
+    "(github.ref && false) == true",
+    "(github.ref && false) > 0",
+    "(github.ref && 'a') == 'b'",
+    "(github.ref && null) != 0 && (github.ref && '') == 1",
+    "!github.ref == 2",
+    "(github.ref == 'x') == 'y'",
+    "success() == 2",
+    "failure() == 'a'",
+    "Cancelled() > 1",
+    `${choices(15, "false")} == 'x'`,
+    `!${choices(15, "(success() && 'a' || 'b')")}`,
+    "(success() || 0) == 2",
+    "(success() && 3) == 4",
+    "!(success() || 1)",
     nest(50, "false"),
     nest(51, "true"),
   ],
@@ -220,6 +242,20 @@ const EXAMPLES = {
     "${{ false }} x",
     "x[false",
     "f(false",
+    "(github.ref && false) == false",
+    "(github.ref && false) != false",
+    "(github.ref || true) == false",
+    "(github.ref || 'a') == ''",
+    "(success() || github.ref) == 2",
+    "(success() && github.ref) == 2",
+    "(success() && 3) == 3",
+    "(success() || 3) == 3",
+    "success(1) == 2",
+    `${choices(16, "false")} == 'x'`,
+    choices(16, "false"),
+    "github.ref != github.ref",
+    "failure() && success()",
+    "contains('a', 'b')",
     nest(50, "true"),
   ],
 } as const;

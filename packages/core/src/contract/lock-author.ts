@@ -183,6 +183,22 @@ export const lockWorkflow = (
     });
   });
 
+const SCRIPT_ID = "script:";
+const scriptDescription = (name: string): string =>
+  `Package script ${name} keeps its exact command.`;
+export const lockedScriptName = (
+  invariant: LockedInvariantEntry
+): string | undefined => {
+  const name = Str.slice(SCRIPT_ID.length)(invariant.id);
+  return Str.startsWith(SCRIPT_ID)(invariant.id) &&
+    invariant.category === "workflow" &&
+    invariant.sourcePath === "package.json" &&
+    invariant.minAssertions === 1 &&
+    invariant.description === scriptDescription(name)
+    ? name
+    : undefined;
+};
+
 export const lockPackageScript = (input: {
   readonly name: string;
   readonly packageJson: string;
@@ -205,7 +221,7 @@ export const lockPackageScript = (input: {
       : undefined;
   if (typeof command !== "string")
     return Result.fail(`package.json has no script '${input.name}'`);
-  const id = `script:${input.name}`;
+  const id = `${SCRIPT_ID}${input.name}`;
   const category = "workflow";
   const oracleDigest = computeInvariantOracleDigest({
     id,
@@ -218,7 +234,7 @@ export const lockPackageScript = (input: {
       ...shared,
       category,
       minAssertions: 1,
-      description: `Package script ${input.name} keeps its exact command.`,
+      description: scriptDescription(input.name),
     },
     observed: { ...shared, category, assertions: 1, passed: true },
   });

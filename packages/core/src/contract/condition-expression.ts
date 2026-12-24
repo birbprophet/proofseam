@@ -3,12 +3,29 @@ import * as Str from "effect/String";
 
 type Literal = string | number | boolean | null;
 type Value =
-  | { readonly kind: "literal"; readonly value: Literal }
-  | { readonly kind: "truthy" | "falsy" | "unknown" };
+  | { readonly kind: "one-of"; readonly values: ReadonlyArray<Literal> }
+  | { readonly kind: "truthy" | "unknown" };
 
 const MAX_DEPTH = 50;
+const MAX_VALUES = 16;
+const FALSY: ReadonlyArray<Literal> = [false, 0, "", null, Number.NaN];
 const UNKNOWN: Value = { kind: "unknown" };
-const literal = (value: Literal): Value => ({ kind: "literal", value });
+const BOOLEAN: Value = { kind: "one-of", values: [true, false] };
+const literal = (value: Literal): Value => ({
+  kind: "one-of",
+  values: [value],
+});
+const holds = (value: Literal): boolean =>
+  !Arr.some(FALSY, (falsy) => Object.is(falsy, value) || falsy === value);
+const oneOf = (values: ReadonlyArray<Literal>): Value => {
+  const kept = [
+    ...new Map(
+      Arr.map(values, (v) => [`${typeof v}:${String(v)}`, v] as const)
+    ).values(),
+  ];
+  if (kept.length <= MAX_VALUES) return { kind: "one-of", values: kept };
+  return Arr.every(kept, holds) ? { kind: "truthy" } : UNKNOWN;
+};
 const NUMBER =
   /^(?:0x[0-9a-fA-F]+|0o[0-7]+|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)$/u;
 const TOKEN =
@@ -20,6 +37,7 @@ const KEYWORDS = new Map<string, Literal>([
   ["NaN", Number.NaN],
   ["Infinity", Number.POSITIVE_INFINITY],
 ]);
+const STATUS = new Set(["success", "failure", "cancelled"]);
 const LEVELS: ReadonlyArray<ReadonlyArray<string>> = [
   ["||"],
   ["&&"],
@@ -28,15 +46,10 @@ const LEVELS: ReadonlyArray<ReadonlyArray<string>> = [
 ];
 
 const truthOf = (value: Value): boolean | undefined => {
-  if (value.kind === "literal")
-    return !(
-      value.value === false ||
-      value.value === 0 ||
-      Number.isNaN(value.value) ||
-      value.value === "" ||
-      value.value === null
-    );
-  return value.kind === "unknown" ? undefined : value.kind === "truthy";
+  if (value.kind !== "one-of")
+    return value.kind === "truthy" ? true : undefined;
+  if (Arr.every(value.values, holds)) return true;
+  return Arr.some(value.values, holds) ? undefined : false;
 };
 const numberOf = (value: Literal): number => {
   if (typeof value !== "string") return Number(value);
@@ -45,18 +58,24 @@ const numberOf = (value: Literal): number => {
     ? Number(text)
     : Number.NaN;
 };
-const compare = (operator: string, left: Value, right: Value): Value => {
-  if (left.kind !== "literal" || right.kind !== "literal") return UNKNOWN;
-  const texts =
-    typeof left.value === "string" && typeof right.value === "string";
+const relate = (operator: string, left: Literal, right: Literal): boolean => {
+  const texts = typeof left === "string" && typeof right === "string";
   const fold = (value: Literal): string | number =>
     texts ? Str.toUpperCase(String(value)) : numberOf(value);
-  const [a, b] = [fold(left.value), fold(right.value)];
-  if (operator === "==") return literal(a === b);
-  if (operator === "!=") return literal(a !== b);
-  if (operator === "<") return literal(a < b);
-  if (operator === "<=") return literal(a <= b);
-  return literal(operator === ">" ? a > b : a >= b);
+  const [a, b] = [fold(left), fold(right)];
+  if (operator === "==") return a === b;
+  if (operator === "!=") return a !== b;
+  if (operator === "<") return a < b;
+  if (operator === "<=") return a <= b;
+  return operator === ">" ? a > b : a >= b;
+};
+const compare = (operator: string, left: Value, right: Value): Value => {
+  if (left.kind !== "one-of" || right.kind !== "one-of") return BOOLEAN;
+  return oneOf(
+    Arr.flatMap(left.values, (a) =>
+      Arr.map(right.values, (b) => relate(operator, a, b))
+    )
+  );
 };
 const combine = (operator: string, left: Value, right: Value): Value => {
   if (operator !== "&&" && operator !== "||")
@@ -64,9 +83,14 @@ const combine = (operator: string, left: Value, right: Value): Value => {
   const stops = operator === "||";
   const first = truthOf(left);
   if (first !== undefined) return first === stops ? left : right;
-  return truthOf(right) === stops
-    ? { kind: stops ? "truthy" : "falsy" }
-    : UNKNOWN;
+  if (stops && left.kind !== "one-of")
+    return truthOf(right) === true ? { kind: "truthy" } : UNKNOWN;
+  const stopped =
+    left.kind === "one-of"
+      ? Arr.filter(left.values, (value) => holds(value) === stops)
+      : FALSY;
+  if (right.kind === "one-of") return oneOf([...stopped, ...right.values]);
+  return stops && right.kind === "truthy" ? right : UNKNOWN;
 };
 
 const tokensOf = (text: string): ReadonlyArray<string> | undefined => {
@@ -110,7 +134,7 @@ const evaluate = (
     if (token === "!")
       return nested(() => {
         const truth = truthOf(operand());
-        return truth === undefined ? UNKNOWN : literal(!truth);
+        return truth === undefined ? BOOLEAN : literal(!truth);
       });
     if (token === "(") {
       const value = nested(() => binary(0));
@@ -139,6 +163,7 @@ const evaluate = (
       const called = Str.toLowerCase(name);
       if (empty && called === "always") value = literal(true);
       if (empty && called === "never") value = literal(false);
+      if (empty && STATUS.has(called)) value = BOOLEAN;
     }
     while (tokens[at] === "." || tokens[at] === "[") {
       value = UNKNOWN;

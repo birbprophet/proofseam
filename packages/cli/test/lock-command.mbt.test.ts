@@ -495,6 +495,101 @@ it.effect(
   60_000
 );
 
+const GENUINE = {
+  category: "workflow",
+  sourcePath: "package.json",
+  minAssertions: 1,
+  description: "Package script test keeps its exact command.",
+} as const;
+const CUSTOM = {
+  none: {},
+  category: { category: "security" },
+  description: { description: "Custom." },
+  minAssertions: { minAssertions: 2 },
+  sourcePath: { sourcePath: CI },
+} as const;
+
+it.effect(
+  "only an entry shaped like a generated script lock is observed or replaced as one",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          custom: Rec.keys(CUSTOM),
+          action: ["update", "replace", "relock", "check"] as const,
+          observed: [true, false],
+        },
+        prop: ({ custom, action, observed }) =>
+          inRepo((root) =>
+            Effect.gen(function* () {
+              const label = JSON.stringify({ custom, action, observed });
+              assert.isTrue((yield* lock(root)).ok, label);
+              const { workflows, manifestDigest } = lockOf(root);
+              const entry = {
+                id: "script:test",
+                oracleDigest: manifestDigest,
+                ...GENUINE,
+                ...CUSTOM[custom],
+              };
+              const made = makeContractLockManifest({
+                workflows,
+                invariants: [entry],
+              });
+              assert.isTrue(Result.isSuccess(made), label);
+              if (Result.isFailure(made)) return;
+              put(root, LOCK, JSON.stringify(made.success));
+              const before = lockText(root);
+              const seen = path.join(root, "observed.json");
+              fs.writeFileSync(
+                seen,
+                JSON.stringify([
+                  {
+                    id: entry.id,
+                    oracleDigest: entry.oracleDigest,
+                    assertions: 2,
+                    passed: true,
+                  },
+                ])
+              );
+              const genuine = custom === "none";
+              const args = [
+                action === "check" ? "--check" : "--update",
+                ...(action === "replace" ? ["--replace", entry.id] : []),
+                ...(action === "relock" ? ["--script", "test"] : []),
+                ...(observed ? ["--observed", seen] : []),
+              ];
+              if (action === "replace" && !genuine) {
+                assert.strictEqual(
+                  yield* usageError([...args, "--cwd", root]),
+                  "usage",
+                  label
+                );
+                assert.strictEqual(lockText(root), before, label);
+                return;
+              }
+              const report = yield* lock(root, ...args);
+              assert.strictEqual(
+                report.ok,
+                genuine
+                  ? action === "replace"
+                  : observed && action !== "relock",
+                label
+              );
+              if (genuine && report.ok) {
+                const [after] = lockOf(root).invariants;
+                assert.notStrictEqual(after?.oracleDigest, entry.oracleDigest);
+                assert.isTrue((yield* lock(root, "--check")).ok, label);
+              } else
+                assert.deepStrictEqual(lockOf(root).invariants, [entry], label);
+              if (!report.ok) assert.strictEqual(lockText(root), before, label);
+            })
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000
+);
+
 it.effect(
   "lock never overwrites a lock by accident and rejects misused options",
   () =>

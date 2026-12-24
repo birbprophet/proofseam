@@ -58,6 +58,7 @@ const HEADED = new Set(["for", "select", "case"]);
 const CLOSERS = new Set(["fi", "done", "esac", "}"]);
 const COMPOUND = /^(?:!\s*)*(?:if|while|until|for|select|case|\{)(?:\s|$)/u;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/u;
+const CONTROL = /exit|return|exec|break|continue|set|trap/u;
 const VARIABLE = /^_?\$[^/]*$/u;
 const LOOKUP = /(?:^|\s)command\s+-[vV]/u;
 const FUNCTION = /(^|\s)([\w-]+)\s*$/u;
@@ -227,10 +228,28 @@ const scan = (text: string) => {
   return { data, statements, closed: quote === "" };
 };
 
+const unquoted = (word: string): string =>
+  Str.replaceAll(/["'\\_]/gu, "")(word);
+const replacesShell = (command: string): boolean =>
+  Arr.some(
+    Arr.takeWhile(
+      Arr.filter(Str.split(/\s+/u)(command), (word) => word !== ""),
+      (word) =>
+        ASSIGNMENT.test(word) ||
+        WRAPPERS.has(unquoted(word)) ||
+        Str.startsWith("-")(word)
+    ),
+    (word) => unquoted(word) === "exec"
+  );
+
 const commandWords = (text: string): ReadonlyArray<string> => {
   let words = Arr.filter(Str.split(/\s+/u)(text), (word) => word !== "");
-  while (ASSIGNMENT.test(words[0] ?? "") || WRAPPERS.has(words[0] ?? ""))
-    words = Arr.drop(words, 1);
+  for (let wrapped = false; ; words = Arr.drop(words, 1)) {
+    const word = words[0] ?? "";
+    if (WRAPPERS.has(unquoted(word))) wrapped = true;
+    else if (!ASSIGNMENT.test(word) && !(wrapped && Str.startsWith("-")(word)))
+      break;
+  }
   return words;
 };
 
@@ -454,10 +473,14 @@ const collect = (text: string, shell: string | undefined) => {
       const command = live[at] ?? "";
       const inner = at > 0 ? insideCompound(command) : command;
       const [name = "", ...args] = commandWords(inner);
+      const builtin = unquoted(name);
       if (command === "" || (closed !== undefined && at === 0)) continue;
       const leaves =
-        name === "exit" || name === "return" || /^exec\s/u.test(inner);
-      const succeeds = leaves && !FAILS.test(inner);
+        builtin === "exit" ||
+        builtin === "return" ||
+        replacesShell(inner) ||
+        (builtin === "eval" && CONTROL.test(unquoted(inner)));
+      const succeeds = leaves && !FAILS.test(Arr.join([builtin, ...args], " "));
       const runs = reachable() && !skipped && !lost && !succeeds;
       const element: Element = {
         start: part.start,
@@ -489,7 +512,7 @@ const collect = (text: string, shell: string | undefined) => {
         }
       }
       top().members.push(element);
-      if (name === "set")
+      if (builtin === "set")
         for (const [i, arg] of args.entries()) {
           const on = Str.startsWith("-")(arg);
           const option = /^[-+][a-z]*o$/u.test(arg) ? args[i + 1] : undefined;
@@ -497,11 +520,11 @@ const collect = (text: string, shell: string | undefined) => {
           if (/^[-+][a-z]*e/u.test(arg) || option === "errexit") errexit = on;
           if (option === "pipefail") pipefail = on;
         }
-      if (name === "trap" && !/exit_[1-9]/u.test(command))
+      if (builtin === "trap" && !/exit_[1-9]/u.test(command))
         root.dead ||= /exit(?:_|$)/u.test(command);
       if (leaves && (operators.length === 0 || succeeds))
         leave(succeeds ? "succeed" : "fail");
-      if (name === "break" || name === "continue")
+      if (builtin === "break" || builtin === "continue")
         leave("loop", 0, loopLevels(args[0]));
       const outcome = conditionOutcome({
         texts: [command],
