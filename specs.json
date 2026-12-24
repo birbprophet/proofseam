@@ -7227,6 +7227,7 @@
         "packages/core/src/witness/obligation-values.ts",
         "packages/core/src/witness/dx.ts",
         "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/obligation-tautology-2.mbt.test.ts",
         "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
@@ -7589,7 +7590,20 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "{ ...outer, frame: { ...frame, predicate: false } }",
           "replace": "outer"
-        },
+        }
+      ]
+    },
+    "packages/core/test/witness/obligation-tautology-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (!X.isOptional(n)) return run();",

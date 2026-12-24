@@ -80,6 +80,7 @@ export default defineConfig({
         test: {
           name: "integration-witness",
           include: ["packages/core/test/witness/**/*.test.ts"],
+          exclude: [splitSuites],
           testTimeout: 30_000,
         },
       },
