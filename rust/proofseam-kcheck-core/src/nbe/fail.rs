@@ -62,6 +62,8 @@ reasons! {
     IncorrectNestedLargeEliminationFlag = "incorrect nested large-elimination flag",
     IncorrectNestedProjectionsFlag = "incorrect nested projections flag",
     IncorrectNestedImpredicativityFlag = "incorrect nested impredicativity flag",
+    NestedMemberFlagFormat = "nested member flag format",
+    IncorrectFamilyFlagFormat = "incorrect family flag format",
     InvalidPrimitiveConstructors = "invalid primitive constructors",
     InvalidPrimitiveFamily = "invalid primitive family",
     MissingRecursors = "missing recursors",

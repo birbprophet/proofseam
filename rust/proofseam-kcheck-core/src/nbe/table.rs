@@ -185,6 +185,11 @@ impl Memo {
         }
     }
 
+    #[cfg(test)]
+    pub fn held(&self) -> usize {
+        self.slots.iter().filter(|slot| slot.0 != EMPTY).count()
+    }
+
     pub fn set(&mut self, key: u64, value: u64) {
         if !self.enabled || key == EMPTY {
             return;

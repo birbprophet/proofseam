@@ -1,0 +1,11 @@
+(def $name () (-> Nat Nat Nat) (\ (x Nat) (y Nat) ((@ Nat.rec 1) (\ (f Nat) (! (p Two) (h (lt (. Pair 0 p) f)) Nat))
+  (\ (p Two) (h (lt (. Pair 0 p) Nat.zero)) Nat.zero)
+  (\ (f Nat) (i (! (p Two) (h (lt (. Pair 0 p) f)) Nat)) (p Two) (h (lt (. Pair 0 p) (Nat.succ f)))
+    ((@ Nat.rec 1) (\ (a Nat) (-> (lt a (Nat.succ f)) Nat)) (\ (_ (lt Nat.zero (Nat.succ f))) $left)
+      (\ (a Nat) (_ (-> (lt a (Nat.succ f)) Nat)) (b (lt (Nat.succ a) (Nat.succ f)))
+        ((@ Nat.rec 1) (\ (_ Nat) Nat) $right
+          (\ (c Nat) (_ Nat) ((\ (r Nat) (Nat.add (Nat.add r r) ($digit (Nat.mod (Nat.succ a) 2) (Nat.mod (Nat.succ c) 2))))
+            (i (two (Nat.div (Nat.succ a) 2) (Nat.div (Nat.succ c) 2)) (halves (Nat.succ a) f b))))
+          (. Pair 1 p)))
+      (. Pair 0 p) h))
+  (gate (Nat.succ x)) (two x y) (gated x))))

@@ -1,3 +1,4 @@
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -369,7 +370,14 @@ impl Terms {
     pub fn params_declared(&self, id: TermId, declared: &[NameId]) -> bool {
         self.known(id)
             .and_then(|term| self.sets.get(index(term.params())))
-            .is_some_and(|set| set.iter().all(|name| declared.contains(name)))
+            .is_some_and(|set| {
+                let declared: BTreeSet<_> = if set.is_empty() {
+                    BTreeSet::new()
+                } else {
+                    declared.iter().collect()
+                };
+                set.iter().all(|name| declared.contains(name))
+            })
     }
 
     pub fn level_list(&mut self, levels: &[LevelId]) -> Result<u32, Code> {
@@ -436,13 +444,12 @@ impl Terms {
 
     fn level_params(&mut self, arena: &LevelArena, level: LevelId) -> Result<u32, Code> {
         let mut todo = vec![level];
-        let mut seen = Vec::new();
+        let mut seen = BTreeSet::new();
         let mut set = Vec::new();
         while let Some(at) = todo.pop() {
-            if seen.contains(&at) {
+            if !seen.insert(at) {
                 continue;
             }
-            seen.push(at);
             match arena.get(at).ok_or(Fail::Invalid)? {
                 Level::Zero => {}
                 Level::Succ(inner) => todo.push(inner),

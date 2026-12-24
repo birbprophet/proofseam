@@ -204,6 +204,14 @@ impl Recall {
         }
     }
 
+    #[cfg(test)]
+    pub fn held(&self) -> usize {
+        let near = self.near.entries.iter().filter(|own| own.key != [0; NEAR]);
+        let wide = self.wide.entries.iter().filter(|own| own.key != [0; WIDE]);
+        let tables = near.count().saturating_add(wide.count());
+        tables.saturating_add(self.cells.held())
+    }
+
     pub fn forget_noted(&mut self) {
         self.near.forget_noted();
         self.wide.forget_noted();
