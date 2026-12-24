@@ -52,6 +52,8 @@ proofseam witness base.lean head.lean --gate --json
 proofseam verify My.Module --project path/to/lake-project --show --json
 proofseam gate boundary boundary.json --json
 proofseam gate stateful-drift stateful.json --json
+proofseam lock --script test
+proofseam lock --check --base-manifest base-lock.json --json
 proofseam trace-diff --ref-cmd ./ref --port-cmd ./candidate --min-ticks 100 --max-ticks 100 --seed 1 --json
 ```
 

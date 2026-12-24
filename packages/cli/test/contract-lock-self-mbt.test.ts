@@ -229,7 +229,11 @@ const EDITS = {
   ignoredJob: {
     find: "    name: static\n",
     replace: "    name: static\n    continue-on-error: true\n",
-    breaks: ["ready-failure-propagation", "job:static"],
+    breaks: [
+      "ready-failure-propagation",
+      "job:static",
+      "unpinned-continue-on-error",
+    ],
   },
   lateFailure: {
     find: "fail-fast: true",
@@ -305,12 +309,12 @@ const EDITS = {
   swallowed: {
     find: "        run: vp run dogfood\n",
     replace: "        run: vp run dogfood || true\n",
-    breaks: ["step:shards/Dogfood"],
+    breaks: ["step:shards/Dogfood", "neutralized-gate-command"],
   },
   ignoredDogfood: {
     find: "        run: vp run dogfood\n",
     replace: "        run: vp run dogfood\n        shell: bash {0} || true\n",
-    breaks: ["step:shards/Dogfood"],
+    breaks: ["step:shards/Dogfood", "unpinned-shell"],
   },
   droppedDogfood: {
     find: "        run: vp run dogfood\n",
@@ -334,7 +338,10 @@ const EDITS = {
     find: "            vp exec toolchain lint\n",
     replace:
       '            touch "$dir/ok"\n            exit 0\n            vp exec toolchain lint\n',
-    breaks: ["step:static/Start lint, guard, and packages checks"],
+    breaks: [
+      "step:static/Start lint, guard, and packages checks",
+      "neutralized-gate-command",
+    ],
   },
   skippedPackages: {
     find: "RUN_PACKAGES: ${{ needs.select.outputs.packages == 'true' }}",
@@ -344,7 +351,7 @@ const EDITS = {
   weakRust: {
     find: "          vp run rust:test\n",
     replace: "          vp run rust:test || true\n",
-    breaks: ["step:static/Check Rust"],
+    breaks: ["step:static/Check Rust", "neutralized-gate-command"],
   },
   weakFormal: {
     find: '              exit "$status"\n',
@@ -1045,9 +1052,9 @@ it.effect(
                   })
                 );
                 const matches =
-                  edit === "timeout" ||
-                  rewrite === "replace" ||
-                  (chosen !== undefined && chosen.invariants.length === 0);
+                  manifest !== "invariants" &&
+                  edit !== "swallowed" &&
+                  (edit === "timeout" || rewrite === "replace");
                 const kept = manifest === "none" && edit === "timeout";
                 const accepted =
                   chosen !== undefined &&
