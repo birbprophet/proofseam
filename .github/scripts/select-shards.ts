@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, realpathSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -358,6 +359,7 @@ export const loadFormalSuites = (
   filePath = "specs.json"
 ): ReadonlyArray<FormalSuite> => parseFormalSuites(readSpecs(filePath));
 
+const MAX_BUFFER = 256 * 1024 * 1024;
 const CODE_FILE = /\.[cm]?[jt]sx?$/u;
 const PRODUCTION_SOURCE = /^packages\/[^/]+\/src\//u;
 const REGEX_PREFIX_WORDS = new Set<string>([
@@ -457,6 +459,7 @@ const tokenizeSource = (source: string): ReadonlyArray<SourceToken> => {
 };
 
 export const parseModuleSpecifiers = (source: string): ReadonlySet<string> => {
+  stripTypeScriptTypes(source);
   const tokens = tokenizeSource(source);
   const found = new Set<string>();
   const is = (index: number, text: string): boolean => {
@@ -631,6 +634,43 @@ export const closeFormalSuites = ({
           if (!PRODUCTION_SOURCE.test(target)) closure.add(target);
     return { ...suite, closure };
   });
+};
+
+const PARSE_MODULES = `
+const { SourceTextModule } = require("node:vm");
+const sources = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+for (const [identifier, source] of sources)
+  new SourceTextModule(source, { identifier });
+`;
+
+const assertModulesParse = ({
+  suites,
+  tree,
+}: {
+  readonly suites: ReadonlyArray<FormalSuite>;
+  readonly tree: SourceTree;
+}): void => {
+  const files = new Set(
+    suites.flatMap(({ inputs, closure }) => [...(closure ?? inputs)])
+  );
+  const sources = [...files]
+    .filter((file) => CODE_FILE.test(file) && !PRODUCTION_SOURCE.test(file))
+    .map((file) => [file, stripTypeScriptTypes(tree.read(file))]);
+  execFileSync(
+    process.execPath,
+    [
+      "--no-warnings",
+      "--experimental-vm-modules",
+      "--input-type=commonjs",
+      "--eval",
+      PARSE_MODULES,
+    ],
+    {
+      input: JSON.stringify(sources),
+      maxBuffer: MAX_BUFFER,
+      stdio: ["pipe", "pipe", "pipe"],
+    }
+  );
 };
 
 export const closeTriggers = ({
@@ -898,14 +938,13 @@ export const buildSelectOutput = ({
   return { matrix, has_shards, packages, rust, payload };
 };
 
-const GIT_MAX_BUFFER = 256 * 1024 * 1024;
 const PROMISOR_KEY = "remote.origin.promisor";
 
 const loadHeadTree = (): SourceTree => {
   const git = (args: ReadonlyArray<string>, input = ""): Buffer =>
     execFileSync("git", [...args], {
       input,
-      maxBuffer: GIT_MAX_BUFFER,
+      maxBuffer: MAX_BUFFER,
       stdio: ["pipe", "pipe", "pipe"],
     });
   const blobs = new Map<string, string>();
@@ -970,7 +1009,7 @@ export const runCli = (
   const git = (args: ReadonlyArray<string>, trim = true): string => {
     const out = execFileSync("git", [...args], {
       encoding: "utf8",
-      maxBuffer: GIT_MAX_BUFFER,
+      maxBuffer: MAX_BUFFER,
       stdio: ["ignore", "pipe", "pipe"],
     });
     return trim ? out.trim() : out;
@@ -998,7 +1037,9 @@ export const runCli = (
         )
           .split("\0")
           .filter((f) => f.length > 0);
-        const closed = closeFormalSuites({ suites, tree: loadHeadTree() });
+        const tree = loadHeadTree();
+        const closed = closeFormalSuites({ suites, tree });
+        assertModulesParse({ suites: closed, tree });
         plan = selectPlan({
           files: changed,
           triggers: closeTriggers({

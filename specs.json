@@ -1130,6 +1130,16 @@
           "file": ".github/scripts/select-shards.ts",
           "find": "if (!PRODUCTION_SOURCE.test(target)) closure.add(target);",
           "replace": "closure.add(target);"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "  stripTypeScriptTypes(source);\n",
+          "replace": ""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "        assertModulesParse({ suites: closed, tree });\n",
+          "replace": ""
         }
       ]
     },

@@ -1321,7 +1321,26 @@ const DECOYS = [
   'const o = { import: "./missing.ts" }; o.import;',
   "export { local }; export const half = (4 / 2) / 1;",
 ] as const;
+const MALFORMED_SOURCES = [
+  "export const value = ;",
+  'import { a b } from "./leaf.ts";',
+  'import { a, , b } from "./leaf.ts";',
+  'import {} {} from "./leaf.ts";',
+  'import a b from "./leaf.ts";',
+  'import * from "./leaf.ts";',
+  'export * as from "./leaf.ts";',
+  'export { a b } from "./leaf.ts";',
+  'import type { , } from "./leaf.ts";',
+] as const;
+const UNLOADABLE_SOURCES = [
+  "export const value = ;",
+  'import { a b } from "./second.ts";',
+  'import "./second.ts" "./second.ts";',
+  "const a = 1 const b = 2;",
+  "export const value;",
+] as const;
 const BAD_SOURCES = [
+  ...MALFORMED_SOURCES,
   'import { a } from "./missing.ts";',
   'export * from "./missing.ts";',
   'export { a } from "./missing.ts";',
@@ -1612,13 +1631,16 @@ it.effect(
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
 
       const suitePath = `${WITNESS}/root.mbt.test.ts`;
-      const closeSource = (source: string) =>
+      const closeSource = (source: string, hops = 0) =>
         closeFormalSuites({
           suites: parseFormalSuites({
             mbt: { [suitePath]: { covers: [suitePath] } },
           }),
           tree: treeOf({
-            [suitePath]: source,
+            [suitePath]: hops === 0 ? source : 'import "./hop1.ts";',
+            [`${WITNESS}/hop1.ts`]:
+              hops === 1 ? source : 'export * from "./hop2.ts";',
+            [`${WITNESS}/hop2.ts`]: source,
             [`${WITNESS}/leaf.ts`]: "export {};",
             [`${PRODUCTION}/leaf.ts`]: 'export * from "./missing.ts";',
             [`${WITNESS}/data.json`]: "{ not code",
@@ -1626,11 +1648,11 @@ it.effect(
           }),
         });
       const badVerdict = yield* exhaustive({
-        axes: { source: BAD_SOURCES },
-        prop: ({ source }) =>
+        axes: { source: BAD_SOURCES, hops: [0, 1, 2] },
+        prop: ({ source, hops }) =>
           Effect.sync(() => {
             assert.throws(
-              () => closeSource(source),
+              () => closeSource(source, hops),
               undefined,
               undefined,
               source
@@ -1797,6 +1819,11 @@ it.effect(
         [`${WITNESS}/cycle.ts`, " ", unscoped("2")],
         [`${WITNESS}/aliased.ts`, " ", unscoped("3")],
         [`${WITNESS}/cycle.ts`, 'import "./missing.ts";', unscoped("1 2 3")],
+        ...Arr.map(
+          UNLOADABLE_SOURCES,
+          (source) =>
+            [`${WITNESS}/cycle.ts`, source, unscoped("1 2 3")] as const
+        ),
         ["docs/a.md", " ", { scoped: true, slots: "1", total: 1 }],
         ["docs/b.md", " ", undefined],
       ] as const;
@@ -1874,7 +1901,7 @@ it.effect(
                 };
               };
               for (const [index, [file, extra, formal]] of cases.entries()) {
-                if (blobless && index % 3 !== 1) continue;
+                if (blobless && index !== 1 && index !== 5) continue;
                 git(origin, "reset", "-q", "--hard", base);
                 fs.appendFileSync(path.join(origin, file), `\n${extra}\n`);
                 git(origin, "commit", "-q", "-a", "-m", "edit");
