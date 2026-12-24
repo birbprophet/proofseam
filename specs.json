@@ -6555,6 +6555,206 @@
         }
       ]
     },
+    "packages/core/test/verifier/axiom-rows.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/contract/receipt.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "compareAxiomTypes({ base, head, baseReport, headReport, violations });",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "        expectedAxioms: report.expectedAxioms,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "checkAxiomRows({ report, side, seen: seenThms, violations });",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "const seen = new Set(input.seen);",
+          "replace": "const seen = new Set<string>();"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "      !seen.has(name) &&\n      Result.isSuccess(closure) &&",
+          "replace": "      Result.isSuccess(closure) &&"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "      C.canonicalJson(Arr.map(closure.success, (d) => d.name)) ===\n        C.canonicalJson([...axiom.closureNames]) &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "      axiom.statementHash ===\n        computeStatementHash({ name, levelParams, rawType }) &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "(evidence) => evidence.axioms\n",
+          "replace": "() => []\n"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "(name) => !KERNEL_AXIOMS.has(name)",
+          "replace": "() => true"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (!kept.has(name)) continue;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (base.specHash !== head.specHash) {\n        refuse(",
+          "replace": "if (false) {\n        refuse("
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (base.specHash !== head.specHash) {\n        refuse(",
+          "replace": "if (true) {\n        refuse("
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "if (before === undefined || after === undefined) {\n",
+          "replace": "if (before === undefined && after === undefined) {\n"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "before.row.statementHash !== after.row.statementHash ||\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "before.row.statementHash !== after.row.statementHash ||\n      before.row.elaboratedType !== after.row.elaboratedType",
+          "replace": "before.row.statementHash !== after.row.statementHash"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "      was.success !== now.success\n    ) {\n      refuse(",
+          "replace": "      false\n    ) {\n      refuse("
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "(axiom) => axiom.name === name",
+          "replace": "() => true"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "                t.module,\n                t.name,\n                t.statementHash,\n                t.transitiveClosureHash,\n",
+          "replace": "                t.name,\n                t.statementHash,\n                t.transitiveClosureHash,\n"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "                t.module,\n                t.name,\n                t.statementHash,\n                t.transitiveClosureHash,\n",
+          "replace": "                t.module,\n                t.name,\n                t.statementHash,\n"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "if (phase === \"axm\" || phase === \"def\")",
+          "replace": "if (phase === \"def\")"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "      if (phase === \"def\")\n        return Result.fail(parseErr(\"spoofing\", \"Out-of-order AXM line\"));\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "STD_AX.has(axiom.name) ||\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "!closureSet.has(axiom.module) ||\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": " ||\n        !axiom.axioms.includes(axiom.name)",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "seenThms.has(axiom.name) || seenAxioms.has(axiom.name)",
+          "replace": "seenThms.has(axiom.name)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "seenThms.has(axiom.name) || seenAxioms.has(axiom.name)",
+          "replace": "seenAxioms.has(axiom.name)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "checkAxioms(`Axiom ${axiom.name}`, axiom.axioms)",
+          "replace": "undefined"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "if (unstated.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "(ax) => !STD_AX.has(ax) && !seenAxioms.has(ax)",
+          "replace": "(ax) => !seenAxioms.has(ax)"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "(t) => !seenAxioms.has(t.name)",
+          "replace": "() => true"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "...(expectedAxioms === undefined ? {} : { expectedAxioms }),\n",
+          "replace": ""
+        }
+      ]
+    },
+    "packages/core/test/verifier/axiom-types.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "        if requested.isEmpty || used.contains c then\n",
+          "replace": "        if !c.isInternal && !isIndAux env c then\n"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "        if requested.isEmpty || used.contains c then\n",
+          "replace": "        if requested.isEmpty then\n"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": " ++ axioms.map ((\"AXM\", ·))",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "  for ms in mods do\n    let some idx := env.getModuleIdx? (parseName ms) | dieCode \"spoofing\" s!\"missing module {ms}\"\n    for c in env",
+          "replace": "  for ms in [targetStr] do\n    let some idx := env.getModuleIdx? (parseName ms) | dieCode \"spoofing\" s!\"missing module {ms}\"\n    for c in env"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "axiomNames.has(thm.name) ? \"axiom\" : \"theorem\"",
+          "replace": "\"theorem\""
+        }
+      ],
+      "timeoutSeconds": 120
+    },
     "packages/core/test/contract/shell-scan.mbt.test.ts": {
       "covers": ["packages/core/src/contract/shell-scan.ts"],
       "breaks": [
