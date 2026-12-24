@@ -162,6 +162,12 @@ fn hash_app(f: Val, a: Val) -> u32 {
     hash1(pair(f.0, a.0))
 }
 
+#[cold]
+#[inline(never)]
+const fn void() -> &'static Slot {
+    &VOID
+}
+
 impl Heap {
     pub(super) fn new(max_nodes: u32, caches: bool, share_locals: bool) -> Self {
         let mut heap = Self {
@@ -211,7 +217,10 @@ impl Heap {
 
     #[inline]
     pub(super) fn slot(&self, at: Val) -> &Slot {
-        self.slots.get(index(at.0)).unwrap_or(&VOID)
+        match self.slots.get(index(at.0)) {
+            Some(slot) => slot,
+            None => void(),
+        }
     }
 
     #[inline]

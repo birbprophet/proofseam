@@ -236,11 +236,7 @@ impl Terms {
 
     #[inline]
     pub(super) fn first_copy(&self, term: TermId) -> TermId {
-        if term.is_base() {
-            self.copies.first(term)
-        } else {
-            term
-        }
+        self.copies.first(term)
     }
 
     pub(super) fn note_copies(&mut self) -> Result<(), Code> {

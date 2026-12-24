@@ -208,9 +208,16 @@ pub(super) struct Fixed {
 impl Fixed {
     #[inline]
     pub(super) fn get(&self, term: TermId) -> Val {
-        let known = term
-            .scratch_index()
-            .map_or_else(|| self.base.get(index(term.0)), |at| self.scratch.get(at));
+        if let Some(&known) = self.base.get(index(term.0)) {
+            return Val(known);
+        }
+        self.outside(term)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn outside(&self, term: TermId) -> Val {
+        let known = term.scratch_index().and_then(|at| self.scratch.get(at));
         Val(known.copied().unwrap_or(0))
     }
 
@@ -608,7 +615,11 @@ impl Core {
 
     #[inline]
     pub(super) const fn tick(&mut self) -> Res<()> {
-        self.spend(1)
+        self.steps = self.steps.wrapping_add(1);
+        if self.steps <= self.ceiling {
+            return Ok(());
+        }
+        Err(self.spent())
     }
 
     #[inline]
@@ -617,11 +628,17 @@ impl Core {
         if self.steps <= self.ceiling {
             return Ok(());
         }
-        Err(if self.steps > self.limits.max_steps {
+        Err(self.spent())
+    }
+
+    #[cold]
+    #[inline(never)]
+    const fn spent(&self) -> Code {
+        if self.steps > self.limits.max_steps {
             Code::STEPS
         } else {
             Code::BUDGET
-        })
+        }
     }
 
     pub(super) fn attempt<T>(
