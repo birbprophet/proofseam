@@ -89,6 +89,7 @@ proofseam verify MODULE --base-receipt receipt.json --base-statements statements
 ```
 
 - Without `--base-statements`, any source change is refused. If the base receipt claims no theorem, any changed spec hash is refused even with `--base-statements`, and a person must approve a new base receipt. `--show` refuses a module when neither it nor its imports have a public theorem. The statements must come from the same module, because they also cover the theorems it imports.
+- `statement-altered` or `closure-altered` on an axiom means its type, or a definition behind it, changed or was never recorded. If the base statements have no `expectedAxioms`, regenerate them from the base revision, never from the head.
 - `budget-raised`, `dependency-altered`, `premise-altered`, and `forbid-dropped` mean the head trusts or assumes more than the base. Report them. Never regenerate the base files to clear them.
 - `--show` accepts `--lean-dep` roots only with a digest.
 - `--forbid-decl NAME` refuses the run if any audited theorem depends on `NAME`. Use it for unproved helpers, axioms, and lowering seams. Naming a structure field also forbids the structure. A name that is not in the closure is refused, so fix the name instead of dropping the flag.

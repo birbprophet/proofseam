@@ -98,6 +98,9 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 **Checked, failing closed:**
 
 - A receipt claims every public theorem in the module's import closure, so the statement report must state all of them. `--show` lists the module's own theorems in `theorems` and those of imported project modules and reused dependencies in `importedTheorems`. A claim that either report leaves out is refused, never skipped. A base report written before `importedTheorems` existed must be regenerated if the module imports theorems.
+- `--show` lists every axiom declared in a project module or reused dependency in `expectedAxioms`, with its elaborated type and all definitions that the type uses, hashed like a theorem statement. This includes axioms that no receipt claims because their names look internal or generated. An axiom that is not expected is refused even if no theorem uses it. With a `--theorem` filter only the axioms that those theorems use are listed and checked.
+- When the spec hash changes, every axiom other than `propext`, `Classical.choice`, and `Quot.sound` that both receipts still claim or depend on must keep its type (`statement-altered`) and every definition behind it (`closure-altered`). Allowlisting an axiom does not lift this. If either side has no recorded type, the change is refused as `statement-altered`. That covers comparisons without `--base-statements`, comparisons by theorem signature, and base reports written before `expectedAxioms` existed, which must be regenerated on the base revision. With an unchanged spec hash, older reports are still accepted.
+- An `expectedAxioms` entry that repeats a name, contradicts its own hashes, or does not match the report digest makes the report invalid.
 - Statement inspection loads external `.olean` files through the same staging, inspection, kernel check, digest pin, and second hash as the audit. `--show` refuses a `--lean-dep` root without a digest.
 - The closure LOC budget may not rise (`budget-raised`). An added module may not exceed the largest budget in the base receipts.
 - The set of reused `.olean` files, recorded by count and digest, may not change (`dependency-altered`). An added module may only reuse a set that some base receipt records.
@@ -112,7 +115,7 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 
 **Not established:**
 
-- Expected axioms are compared by name only. If the base claims a theorem, a changed type of an expected axiom is not detected unless a theorem statement refers to that axiom.
+- An expected axiom's type is compared, not justified. Nothing shows that the axiom is true, or that it is consistent with the other axioms.
 - Base receipts and base statements are inputs. Their digests show that they are consistent, not who produced them.
 - A base receipt without theorems records no `.olean` set, so a head that reuses any is refused.
 - A base receipt without premise lists places no limit on head premises, and an added module does not have to repeat the base's forbidden names.
