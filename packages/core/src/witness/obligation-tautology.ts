@@ -143,6 +143,7 @@ const MATCHERS: ReadonlyMap<string, AssertKind> = new Map([
 const MAX_INLINE = 6;
 const MAX_SETUP_INLINE = 1;
 const MAX_VARIANTS = 64;
+const MAX_ELEMENTS = 4096;
 const DEFAULT_WORK_LIMIT = 20_000_000;
 
 class ObligationBudgetError extends S.TaggedError<
@@ -292,9 +293,10 @@ const evaluateProgram = (
   const newObject = (
     st: State,
     fields: ReadonlyArray<readonly [string, Val]>,
-    complete: boolean
+    complete: boolean,
+    isArray = false
   ): Val => {
-    const v = values.object();
+    const v = values.object(isArray);
     st.heap.set(v, { fields: new Map(fields), complete, escaped: false });
     return v;
   };
@@ -463,7 +465,7 @@ const evaluateProgram = (
     if (va === undefined || vb === undefined) return [out, undef];
     const [ca, cb] = [out.heap.get(va), out.heap.get(vb)];
     if (deep && va !== vb && va.tag === "obj" && vb.tag === "obj" && ca && cb) {
-      const v = values.object();
+      const v = values.object(va.isArray && vb.isArray);
       out.heap.set(v, mergeCells(ca, cb));
       return [out, v];
     }
@@ -800,6 +802,7 @@ const evaluateProgram = (
     if (a === b) return true;
     if (values.truth(values.equal(a, b)) === true) return true;
     if (a.tag !== "obj" || b.tag !== "obj" || depth > 8) return false;
+    if (a.isArray !== b.isArray) return false;
     const [ca, cb] = [st.heap.get(a), st.heap.get(b)];
     if (!ca?.complete || !cb?.complete) return false;
     if (ca.fields.size !== cb.fields.size) return false;
@@ -1147,10 +1150,12 @@ const evaluateProgram = (
   };
 
   const elementsOf = (st: State, v: Val): ReadonlyArray<Val> | undefined => {
+    if (v.tag !== "obj" || !v.isArray) return undefined;
     const cell = st.heap.get(v);
     const size =
       cell?.complete === true ? cell.fields.get("length") : undefined;
     if (size?.tag !== "lit" || typeof size.value !== "number") return undefined;
+    if (size.value > MAX_ELEMENTS) return undefined;
     return A.makeBy(size.value, (i) => read(st, v, String(i))).slice(
       0,
       size.value
@@ -1205,6 +1210,22 @@ const evaluateProgram = (
   };
   const isStated = (items: ReadonlyArray<Item>, count: number): boolean =>
     items.length === 0 || A.every(items.slice(0, count), (item) => !item.open);
+  const isCallable = (v: Val): boolean =>
+    A.some(values.optionsOf(v), (o) => o.tag === "fn" || o.tag === "wrapped");
+  const explicitIn = (
+    st: State,
+    path: string,
+    items: ReadonlyArray<Item>
+  ): ReadonlyArray<Item> =>
+    A.filter(items, ({ open, value }) => {
+      if (open) return false;
+      if (TAPES.has(path)) return isTapeSpec(st, value);
+      return (
+        isCallable(value) ||
+        (EXPLORERS.has(path) &&
+          A.some(values.optionsOf(value), (o) => o.tag === "obj"))
+      );
+    });
   const runObligation = (
     st: State,
     path: string,
@@ -1215,11 +1236,14 @@ const evaluateProgram = (
     for (const variant of variantsOf(st, items)) {
       if (A.some(variant, (item) => item.open)) record("unresolved", call);
       const item = PROPERTIES.has(path) ? variant.at(-1) : variant[0];
-      const value = item?.value ?? undef;
-      if (item?.open === true) continue;
-      if (TAPES.has(path)) runTape(st, value, call);
-      else if (EXPLORERS.has(path)) runModel(st, value, call, stated);
-      else runPredicate(st, value, null, true, call);
+      const slots =
+        item?.open === true ? explicitIn(st, path, variant) : [item];
+      for (const slot of slots) {
+        const value = slot?.value ?? undef;
+        if (TAPES.has(path)) runTape(st, value, call);
+        else if (EXPLORERS.has(path)) runModel(st, value, call, stated);
+        else runPredicate(st, value, null, true, call);
+      }
     }
   };
   const runWrapper = (
@@ -1230,18 +1254,16 @@ const evaluateProgram = (
     const anywhere = A.some(items, (item) => item.open);
     const found = A.map(variantsOf(st, items), (variant) => ({
       open: A.some(variant, (item) => item.open),
-      spec: A.findFirst(anywhere ? variant : variant.slice(0, 1), (item) =>
+      specs: A.filter(anywhere ? variant : variant.slice(0, 1), (item) =>
         isTapeSpec(st, item.value)
       ),
     }));
-    if (!A.some(found, ({ spec }) => spec._tag === "Some")) return;
-    for (const { open, spec } of found) {
+    if (!A.some(found, ({ specs }) => specs.length > 0)) return;
+    for (const { open, specs } of found) {
       if (open) record("unresolved", call);
-      if (spec._tag === "Some") runTape(st, spec.value.value, call);
+      for (const spec of specs) runTape(st, spec.value, call);
     }
   };
-  const isCallable = (v: Val): boolean =>
-    A.some(values.optionsOf(v), (o) => o.tag === "fn" || o.tag === "wrapped");
   const applyApi = (
     st: State,
     env: Env,
@@ -1434,7 +1456,7 @@ const evaluateProgram = (
       A.map(variantsOf(st, items), (variant) => {
         if (A.some(variant, (item) => item.open)) {
           for (const item of variant) escape(st, item.value);
-          return newObject(st, [], false);
+          return newObject(st, [], false, true);
         }
         return newObject(
           st,
@@ -1442,6 +1464,7 @@ const evaluateProgram = (
             ...A.map(variant, (item, i) => [String(i), item.value] as const),
             ["length", lit(variant.length)],
           ],
+          true,
           true
         );
       })
@@ -1677,7 +1700,10 @@ const evaluateProgram = (
       const over = evaluate(st, env, right);
       const cell = st.heap.get(over);
       const empty =
-        cell?.complete === true && cell.fields.get("length") === lit(0);
+        over.tag === "obj" &&
+        over.isArray &&
+        cell?.complete === true &&
+        cell.fields.get("length") === lit(0);
       if (empty) {
         deadBranch(body);
         return;

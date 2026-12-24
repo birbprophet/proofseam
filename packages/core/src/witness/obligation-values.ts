@@ -8,7 +8,7 @@ export type Val =
   | { readonly tag: "lit"; readonly id: number; readonly value: Primitive }
   | { readonly tag: "opaque"; readonly id: number }
   | { readonly tag: "volatile"; readonly id: number }
-  | { readonly tag: "obj"; readonly id: number }
+  | { readonly tag: "obj"; readonly id: number; readonly isArray: boolean }
   | { readonly tag: "api"; readonly id: number; readonly path: string }
   | {
       readonly tag: "choice";
@@ -189,7 +189,7 @@ export const makeValues = () => {
       () => ({ tag: "term", id: id(), op, args })
     );
   const fresh = (): Val => ({ tag: "opaque", id: id() });
-  const object = (): Val => ({ tag: "obj", id: id() });
+  const object = (isArray: boolean): Val => ({ tag: "obj", id: id(), isArray });
   const volatile = (): Val => ({ tag: "volatile", id: id() });
   const closure = (node: AstNode, scope: Scope): FnVal => ({
     tag: "fn",

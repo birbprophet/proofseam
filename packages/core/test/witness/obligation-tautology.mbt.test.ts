@@ -61,6 +61,46 @@ Verify.model({ spec: {
 
 type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
+  [VACUOUS, () => "¶fc.property(fc.integer(), (x) =>\n§x === x, ...imported);"],
+  [
+    UNRESOLVED,
+    () => "§fc.property(fc.integer(), (x) => x === f(x), ...imported);",
+  ],
+  [VACUOUS, () => "¶Verify.model(...imported, { check: (x) =>\n§x === x });"],
+  [
+    UNRESOLVED,
+    () =>
+      "§Verify.model(...imported, { check: (x) => x === 1 }, { maxStates: 3 });",
+  ],
+  [
+    CIRCULAR,
+    (d) => `¶checkTape(...imported, { gen: (t) => t.int(0, 9), prop: (x) => {
+${chain(d, "x")}§assert(${last(d)} === x); } });`,
+  ],
+  [UNRESOLVED, () => "§checkTape(...imported, { runs: 3 });"],
+  [
+    VACUOUS,
+    () => `const tapeOf = (body) => ({ gen: (t) => t.int(0, 9), prop: body });
+¶runs(...imported, tapeOf((x) => { assert(f(x) === x); }), tapeOf((x) => {
+§assert(x === x); }));`,
+  ],
+  [UNRESOLVED, () => "§fc.property(...{ length: 0 }, (x) => x > 0);"],
+  [
+    VACUOUS,
+    () =>
+      "const none = { length: 0 };\n¶fc.property(...none, (x) =>\n§x === x);",
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      "const arbs = flag ? [fc.integer()] : { length: 0 };\n§fc.property(...arbs, (x) => x > 0);",
+  ],
+  [UNRESOLVED, () => "§Verify.model({ properties: { length: 0 } });"],
+  [
+    UNRESOLVED,
+    () =>
+      "const arbs = []; arbs.length = 4000000000;\n§fc.property(...arbs, (x) => x > 0);",
+  ],
   [UNRESOLVED, () => prop("§assert.strictEqual(...imported, imported);")],
   [UNRESOLVED, () => `§fc.property(${MANY_BRANCHES}, (x) => x === f(x));`],
   [VACUOUS, () => `¶fc.property(${MANY_BRANCHES}, (x) =>\n§x === x);`],
@@ -484,6 +524,10 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
 ];
 
 const NEGATIVE: ReadonlyArray<Case> = [
+  () =>
+    "const parts = [fc.integer(), (x) => x === x]; parts.length = 1; fc.property(...parts, (x) => x > 0);",
+  () => prop("for (const key in { length: 0 }) assert(f(key) === other);"),
+  () => prop("assert.deepStrictEqual([], { length: 0 });"),
   () =>
     "const parts = flag ? [fc.integer(), (x) => x === f(x)] : [fc.nat(), fc.nat(), (y) => y > 1]; fc.property(...parts);",
   () => `const arbs = flag ? [fc.integer()] : [fc.nat(), fc.nat()];

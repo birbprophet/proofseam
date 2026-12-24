@@ -5051,7 +5051,12 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (spec._tag === \"Some\") runTape(st, spec.value.value, call);",
+          "find": "for (const spec of specs) runTape(st, spec.value, call);",
+          "replace": "for (const spec of specs.slice(0, 1)) runTape(st, spec.value, call);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "for (const spec of specs) runTape(st, spec.value, call);",
           "replace": ""
         },
         {
@@ -5151,7 +5156,37 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (item?.open === true) continue;",
+          "find": "item?.open === true ? explicitIn(st, path, variant) : [item]",
+          "replace": "item?.open === true ? [] : [item]"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "item?.open === true ? explicitIn(st, path, variant) : [item]",
+          "replace": "[item]"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (TAPES.has(path)) return isTapeSpec(st, value);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (v.tag !== \"obj\" || !v.isArray) return undefined;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (size.value > MAX_ELEMENTS) return undefined;",
+          "replace": "if (size.value > MAX_ELEMENTS) return [];"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (a.isArray !== b.isArray) return false;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "over.isArray &&",
           "replace": ""
         },
         {
