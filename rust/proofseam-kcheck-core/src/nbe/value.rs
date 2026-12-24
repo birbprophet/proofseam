@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use super::fail::{Code, Fail};
 use super::recall::Key;
@@ -12,6 +13,9 @@ const NEAR: u32 = 31;
 const UNKNOWN: u32 = u32::MAX;
 const FAR: u32 = 1 << NEAR;
 const DEEP: u32 = 128;
+const UNOPENED: u64 = 0;
+
+static EPOCHS: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Val(pub(super) u32);
@@ -92,6 +96,7 @@ pub struct Scope {
     pub(super) root: u32,
     pub(super) context: u32,
     pub(super) chain: u32,
+    pub(super) epoch: u64,
 }
 
 impl Scope {
@@ -106,6 +111,7 @@ impl Scope {
             root,
             context: 0,
             chain: 0,
+            epoch: UNOPENED,
         }
     }
 }
@@ -117,8 +123,9 @@ struct Context {
     level: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Heap {
+    epoch: u64,
     pub(super) terms: Terms,
     slots: Vec<Slot>,
     known: Interner,
@@ -176,6 +183,7 @@ impl Heap {
     #[must_use]
     pub fn new(max_nodes: u32, caches: bool, share_locals: bool) -> Self {
         let mut heap = Self {
+            epoch: UNOPENED,
             terms: Terms::new(max_nodes, max_nodes, caches),
             slots: Vec::new(),
             known: Interner::new(),
@@ -194,6 +202,7 @@ impl Heap {
     }
 
     pub fn clear(&mut self) {
+        self.epoch = EPOCHS.fetch_add(1, Relaxed);
         self.terms.clear_scratch();
         self.slots.clear();
         self.known.clear();
@@ -369,9 +378,7 @@ impl Heap {
     }
 
     fn usable(&self, term: TermId, scope: &Scope) -> Result<Term, Code> {
-        if index(scope.root) >= self.roots.len() {
-            return Err(Fail::Invalid.into());
-        }
+        self.live(scope)?;
         let info = self.terms.known(term).ok_or(Fail::Invalid)?;
         Ok(*info)
     }
@@ -381,51 +388,64 @@ impl Heap {
         self.vars.len()
     }
 
+    fn live(&self, scope: &Scope) -> Result<(), Code> {
+        let own = scope.epoch == self.epoch || scope.epoch == UNOPENED && scope.count == 0;
+        let rooted = index(scope.root) < self.roots.len();
+        let linked = scope.context == UNKNOWN || index(scope.context) < self.contexts.len();
+        if own && rooted && linked {
+            Ok(())
+        } else {
+            Err(Fail::Invalid.into())
+        }
+    }
+
     #[inline]
-    pub fn bind(&mut self, scope: &Scope, value: Val) -> Result<Scope, Code> {
+    fn next_count(&self, scope: &Scope, value: Val) -> Result<u32, Code> {
+        self.live(scope)?;
         self.held(value)?;
-        let mut top = self.vars.len();
-        if scope.top != top && scope.count != 0 {
+        let within = scope.top <= self.vars.len() && index(scope.count) <= scope.top;
+        if scope.count != 0 && !within {
+            return Err(Fail::Invalid.into());
+        }
+        scope.count.checked_add(1).ok_or_else(|| Fail::Nodes.into())
+    }
+
+    #[inline]
+    fn push(&mut self, scope: &mut Scope, count: u32, value: Val) {
+        if scope.top != self.vars.len() && scope.count != 0 {
             let start = scope.top.wrapping_sub(index(scope.count));
-            if scope.top > top || start > scope.top {
-                return Err(Fail::Invalid.into());
-            }
             self.vars.extend_from_within(start..scope.top);
-            top = self.vars.len();
         }
         self.vars.push(value);
-        Ok(Scope {
-            top: top.wrapping_add(1),
-            count: scope.count.checked_add(1).ok_or(Fail::Nodes)?,
-            context: UNKNOWN,
-            ..*scope
-        })
+        scope.top = self.vars.len();
+        scope.count = count;
+        scope.context = UNKNOWN;
+        scope.epoch = self.epoch;
+    }
+
+    #[inline]
+    pub fn bind(&mut self, scope: &Scope, value: Val) -> Result<Scope, Code> {
+        let mut inner = *scope;
+        self.extend(&mut inner, value)?;
+        Ok(inner)
     }
 
     #[inline]
     pub fn extend(&mut self, scope: &mut Scope, value: Val) -> Result<(), Code> {
-        self.held(value)?;
-        if scope.top != self.vars.len() && scope.count != 0 {
-            *scope = self.bind(scope, value)?;
-            return Ok(());
-        }
-        self.vars.push(value);
-        scope.top = self.vars.len();
-        scope.count = scope.count.wrapping_add(1);
-        scope.context = UNKNOWN;
-        if scope.count == u32::MAX {
-            return Err(Fail::Nodes.into());
-        }
+        let count = self.next_count(scope, value)?;
+        self.push(scope, count, value);
         Ok(())
     }
 
     pub fn deepen(&mut self, scope: &Scope, value: Val) -> Result<Scope, Code> {
-        let inner = self.bind(scope, value)?;
+        let count = self.next_count(scope, value)?;
         let context = if scope.context == UNKNOWN {
             UNKNOWN
         } else {
             self.link(scope.context, value)?
         };
+        let mut inner = *scope;
+        self.push(&mut inner, count, value);
         Ok(Scope { context, ..inner })
     }
 
@@ -471,7 +491,7 @@ impl Heap {
             (0, info.range())
         };
         for idx in (0..count).rev() {
-            at = self.link(at, self.peek(scope, idx))?;
+            at = self.link(at, self.read(scope, idx))?;
         }
         Ok(at)
     }
@@ -509,12 +529,21 @@ impl Heap {
             } else {
                 0
             },
+            epoch: self.epoch,
         })
     }
 
     #[must_use]
     #[inline]
     pub fn peek(&self, scope: &Scope, idx: u32) -> Val {
+        if self.live(scope).is_err() {
+            return Val::NONE;
+        }
+        self.read(scope, idx)
+    }
+
+    #[inline]
+    fn read(&self, scope: &Scope, idx: u32) -> Val {
         if idx < scope.count {
             let at = scope.top.wrapping_sub(index(idx)).wrapping_sub(1);
             return self.vars.get(at).copied().unwrap_or(Val::NONE);
@@ -565,7 +594,8 @@ impl Heap {
 
     #[inline]
     pub fn lookup(&self, scope: &Scope, idx: u32) -> Result<Val, Code> {
-        self.peek(scope, idx)
+        self.live(scope)?;
+        self.read(scope, idx)
             .some()
             .ok_or_else(|| Fail::Loose.into())
     }
@@ -592,7 +622,7 @@ impl Heap {
                 let at = scope.top.wrapping_sub(1).wrapping_sub(index(idx));
                 self.vars.get(at).copied().unwrap_or(Val::NONE)
             } else if scope.chain != 0 {
-                self.peek(scope, idx)
+                self.read(scope, idx)
             } else {
                 let bit = 1_u32.wrapping_shl(idx.wrapping_sub(scope.count));
                 while near & bit.wrapping_sub(1) != 0 {
@@ -613,7 +643,7 @@ impl Heap {
         }
         if info.uses_far() {
             for idx in NEAR..info.range() {
-                let value = self.peek(scope, idx);
+                let value = self.read(scope, idx);
                 self.note(used, value);
                 used = used.wrapping_add(1);
                 state = step(state, value.0);
@@ -777,7 +807,7 @@ impl Heap {
         }
         let mut mask = info.mask & !FAR;
         while mask != 0 {
-            let value = self.peek(scope, mask.trailing_zeros());
+            let value = self.read(scope, mask.trailing_zeros());
             if value != Val::NONE {
                 level = level.max(self.level(value));
             }
@@ -785,7 +815,7 @@ impl Heap {
         }
         if info.uses_far() {
             for idx in NEAR..info.range() {
-                let value = self.peek(scope, idx);
+                let value = self.read(scope, idx);
                 if value != Val::NONE {
                     level = level.max(self.level(value));
                 }
@@ -813,7 +843,7 @@ impl Heap {
         let mut mask = info.mask & !FAR;
         while mask != 0 {
             at = at.wrapping_add(1);
-            if self.pool.get(at) != Some(&self.peek(scope, mask.trailing_zeros()).0) {
+            if self.pool.get(at) != Some(&self.read(scope, mask.trailing_zeros()).0) {
                 return false;
             }
             mask &= mask.wrapping_sub(1);
@@ -821,7 +851,7 @@ impl Heap {
         !info.uses_far()
             || (NEAR..info.range()).all(|idx| {
                 at = at.wrapping_add(1);
-                self.pool.get(at) == Some(&self.peek(scope, idx).0)
+                self.pool.get(at) == Some(&self.read(scope, idx).0)
             })
     }
 }
@@ -834,7 +864,7 @@ mod tests {
     use super::super::recall::Key;
     use super::super::table::{hash1, pair};
     use super::super::term::{Node, TermId};
-    use super::{Cell, DEEP, Heap, ID_LIMIT, NEAR, Scope, Shape, Val};
+    use super::{Cell, DEEP, Heap, ID_LIMIT, NEAR, Scope, Shape, UNKNOWN, Val};
     use crate::level::{LevelArena, LevelId, NameId};
     use crate::nat::Nat;
 
@@ -1162,6 +1192,164 @@ mod tests {
                 }
             }
             assert_eq!((heap.size(), heap.vars_len()), (size, vars));
+        }
+        Ok(())
+    }
+
+    fn sizes(heap: &Heap) -> [usize; 6] {
+        [
+            heap.slots.len(),
+            heap.pool.len(),
+            heap.vars.len(),
+            heap.roots.len(),
+            heap.contexts.len(),
+            heap.terms.scratch_len(),
+        ]
+    }
+
+    fn check_refused(heap: &mut Heap, scope: &Scope, terms: &[TermId]) {
+        let invalid = Code::from(Fail::Invalid);
+        let before = sizes(heap);
+        for value in [Val::NONE, Val(1)] {
+            assert_eq!(heap.bind(scope, value).err(), Some(invalid));
+            assert_eq!(heap.deepen(scope, value).err(), Some(invalid));
+            assert_eq!(heap.extend(&mut scope.clone(), value), Err(invalid));
+        }
+        for idx in [0, 1, 30, 31, 128, u32::MAX] {
+            assert_eq!(heap.lookup(scope, idx), Err(invalid));
+            assert_eq!(heap.peek(scope, idx), Val::NONE);
+        }
+        for &term in terms {
+            for shape in SHAPES {
+                assert_eq!(heap.close(shape, term, scope), Err(invalid));
+            }
+            assert_eq!(heap.reach(term, scope), Err(invalid));
+            assert_eq!(heap.key(term, scope, &mut Key::EMPTY.clone()), Err(invalid));
+        }
+        assert_eq!(sizes(heap), before);
+        for (id, context) in (0_u32..).zip(&heap.contexts).skip(1) {
+            assert!(context.parent < id && context.level < ID_LIMIT);
+        }
+    }
+
+    #[test]
+    fn a_scope_from_before_a_clear_cannot_link_to_itself() -> Result<(), Code> {
+        let mut heap = Heap::new(1024, true, true);
+        let root = Scope::rooted(0);
+        let first = heap.local(0, Val::NONE)?;
+        let old = heap.deepen(&root, first)?;
+        heap.clear();
+        let second = heap.local(1, Val::NONE)?;
+        heap.bind(&root, second)?;
+        check_refused(&mut heap, &old, &[]);
+        Ok(())
+    }
+
+    #[test]
+    fn scopes_work_only_in_the_heap_and_epoch_that_made_them() -> Result<(), Code> {
+        let levels = LevelArena::new();
+        for count in [1, 2, 31, 32, 129, 160] {
+            for way in 0..6 {
+                let mut heaps = [Heap::new(NODES, true, true), Heap::new(NODES, true, true)];
+                let mut old: Vec<Scope> = Vec::new();
+                for round in 0..5_u32 {
+                    for heap in &mut heaps {
+                        for _ in 0..=round & 1 {
+                            heap.clear();
+                        }
+                        let mut terms = Vec::new();
+                        for uses in [&[][..], &[0], &[count - 1]] {
+                            terms.push(applied(heap, &levels, uses)?);
+                        }
+                        let (scope, values) = filled(heap, count, way)?;
+                        let mut made = Vec::from([scope]);
+                        for &term in &terms {
+                            let at = heap.close(Shape::Lam, term, &scope)?;
+                            let shallow = heap.terms.get(term).range() <= DEEP;
+                            assert_eq!(heap.covers(term, &scope, at), shallow);
+                            for stale in &old {
+                                assert!(!heap.covers(term, stale, at));
+                            }
+                            made.push(heap.opened(at)?);
+                        }
+                        assert_eq!(heap.lookup(&scope, 0).ok(), values.first().copied());
+                        for stale in &old {
+                            check_refused(heap, stale, &terms);
+                        }
+                        for scope in &made {
+                            heap.bind(scope, Val::NONE)?;
+                            heap.deepen(scope, Val::NONE)?;
+                        }
+                        old.extend(made);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn scopes_with_missing_parts_are_refused_and_change_nothing() -> Result<(), Code> {
+        let levels = LevelArena::new();
+        for roots in 0..4_u32 {
+            for count in [1, 31, 129] {
+                let mut heap = Heap::new(NODES, true, true);
+                for params in 0..roots {
+                    heap.root(params, 0)?;
+                }
+                let term = applied(&mut heap, &levels, &[count - 1])?;
+                let (scope, _) = filled(&mut heap, count, 1)?;
+                let contexts = u32::try_from(heap.contexts.len()).map_err(|_| Fail::Nodes)?;
+                for past in [0, 1, 7] {
+                    for root in [roots + 1 + past, u32::MAX - past] {
+                        check_refused(&mut heap, &Scope::rooted(root), &[term]);
+                        check_refused(&mut heap, &Scope { root, ..scope }, &[term]);
+                    }
+                    for context in [contexts + past, UNKNOWN - 1 - past] {
+                        check_refused(&mut heap, &Scope { context, ..scope }, &[term]);
+                    }
+                    let gap = usize::try_from(past).unwrap_or(0);
+                    let before = sizes(&heap);
+                    for bad in [
+                        Scope {
+                            top: heap.vars.len() + 1 + gap,
+                            ..scope
+                        },
+                        Scope { top: 0, ..scope },
+                        Scope {
+                            count: u32::MAX - past,
+                            ..scope
+                        },
+                    ] {
+                        let invalid = Some(Code::from(Fail::Invalid));
+                        assert_eq!(heap.bind(&bad, Val(1)).err(), invalid);
+                        assert_eq!(heap.deepen(&bad, Val(1)).err(), invalid);
+                        assert_eq!(heap.extend(&mut bad.clone(), Val(1)).err(), invalid);
+                    }
+                    assert_eq!(sizes(&heap), before);
+                }
+                for root in 0..=roots {
+                    let value = heap.local(count, Val::NONE)?;
+                    let scope = heap.deepen(&Scope::rooted(root), value)?;
+                    assert_eq!(heap.lookup(&scope, 0), Ok(value));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_heap_refuses_to_deepen_without_binding() -> Result<(), Code> {
+        for room in 2..40 {
+            let mut heap = Heap::new(room, true, true);
+            let value = heap.local(0, Val::NONE)?;
+            let mut scope = Scope::rooted(0);
+            for _ in 1..room {
+                scope = heap.deepen(&scope, value)?;
+            }
+            let before = sizes(&heap);
+            assert_eq!(heap.deepen(&scope, value).err(), Some(Fail::Nodes.into()));
+            assert_eq!(sizes(&heap), before);
         }
         Ok(())
     }
