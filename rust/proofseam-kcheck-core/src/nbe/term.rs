@@ -21,7 +21,7 @@ const SEEN: u32 = 1 << 30;
 const FLAGS: u32 = SHARED | SEEN;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub struct TermId(pub u32);
+pub struct TermId(pub(super) u32);
 
 impl TermId {
     #[must_use]
@@ -317,9 +317,18 @@ impl Terms {
         self.fresh_payload = 0;
     }
 
-    #[must_use]
+    pub(super) fn known(&self, id: TermId) -> Option<&Term> {
+        self.base
+            .get(index(id.0))
+            .or_else(|| self.scratch.get(id.scratch_index()?))
+    }
+
+    pub(super) fn has_levels(&self, id: u32) -> bool {
+        index(id) < self.lists.len()
+    }
+
     #[inline]
-    pub fn get(&self, id: TermId) -> &Term {
+    pub(super) fn get(&self, id: TermId) -> &Term {
         if let Some(found) = self.base.get(index(id.0)) {
             return found;
         }
@@ -334,13 +343,12 @@ impl Terms {
             .unwrap_or(&INVALID)
     }
 
-    #[must_use]
     #[inline]
-    pub fn node(&self, id: TermId) -> Node {
+    pub(super) fn node(&self, id: TermId) -> Node {
         self.get(id).node
     }
 
-    pub fn levels(&self, id: u32) -> &[LevelId] {
+    pub(super) fn levels(&self, id: u32) -> &[LevelId] {
         self.lists.get(index(id)).map_or(&[], Vec::as_slice)
     }
 
@@ -359,8 +367,8 @@ impl Terms {
 
     #[must_use]
     pub fn params_declared(&self, id: TermId, declared: &[NameId]) -> bool {
-        self.sets
-            .get(index(self.get(id).params()))
+        self.known(id)
+            .and_then(|term| self.sets.get(index(term.params())))
             .is_some_and(|set| set.iter().all(|name| declared.contains(name)))
     }
 
@@ -519,9 +527,16 @@ impl Terms {
                     depth: deeper(first.depth, second.depth),
                 }
             }
-            Node::Nat(_) | Node::Str(_) | Node::Bytes(_) => leaf(0),
+            Node::Nat(id) => {
+                self.nat_value(id).ok_or(Fail::Invalid)?;
+                leaf(0)
+            }
+            Node::Str(id) | Node::Bytes(id) => {
+                self.text(id).ok_or(Fail::Invalid)?;
+                leaf(0)
+            }
             Node::Proj { value, .. } => {
-                let info = *self.get(value);
+                let info = *self.known(value).ok_or(Fail::Invalid)?;
                 Term {
                     node,
                     depth: info.level(),
@@ -542,8 +557,8 @@ impl Terms {
     }
 
     fn join(&mut self, node: Node, a: TermId, b: TermId, binds: bool) -> Result<Term, Code> {
-        let first = *self.get(a);
-        let second = *self.get(b);
+        let first = *self.known(a).ok_or(Fail::Invalid)?;
+        let second = *self.known(b).ok_or(Fail::Invalid)?;
         let (mask, range) = if binds {
             (
                 second.mask.wrapping_shr(1) | (second.mask & FAR),
@@ -572,7 +587,7 @@ impl Terms {
     }
 
     #[inline]
-    pub fn append(&mut self, term: Term) -> Result<TermId, Code> {
+    pub(super) fn append(&mut self, term: Term) -> Result<TermId, Code> {
         self.admit(self.exported_len())?;
         let id = self.admit(self.base.len())?;
         self.base.push(term);

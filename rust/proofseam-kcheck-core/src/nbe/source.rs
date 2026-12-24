@@ -61,6 +61,7 @@ impl Terms {
             Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => self.refer(a) && self.refer(b),
             Node::Let(a, b, c) => self.refer(a) && self.refer(b) && self.refer(c),
             Node::Proj { value, .. } => self.refer(value),
+            Node::Nat(id) => TermId(id).is_base(),
             _ => true,
         };
         if !known {
@@ -185,8 +186,9 @@ mod tests {
 
     use super::super::fail::{Code, Fail};
     use super::super::term::{Node, Terms};
-    use crate::expr::{ExportId, ExportNode};
-    use crate::level::LevelArena;
+    use crate::expr::{ConstArgsId, ExportId, ExportNode, LitId, Literal};
+    use crate::level::{LevelArena, NameId};
+    use crate::nat::Nat;
 
     #[test]
     fn exports_match_a_bounded_list_under_every_mix_of_operations() {
@@ -210,7 +212,7 @@ mod tests {
                         .copied();
                     let full = model.len() >= room;
                     let id = u32::try_from(model.len()).unwrap_or(u32::MAX);
-                    match next(4) {
+                    match next(5) {
                         0 => {
                             let wanted = match known {
                                 None => Err(Code::from(Fail::Invalid)),
@@ -235,6 +237,21 @@ mod tests {
                             let added = term.and_then(|term| terms.append(term));
                             assert_eq!(added.is_ok(), !full);
                             model.extend(added);
+                        }
+                        3 => {
+                            let id = LitId(next(8));
+                            for literal in [Literal::Nat(id), Literal::Str(id), Literal::Bytes(id)]
+                            {
+                                let node = ExportNode::Lit(literal);
+                                assert_eq!(terms.push_export(&levels, node), None);
+                            }
+                            let nat = terms.nat(Nat::from_u64(0)).map(LitId);
+                            if let Ok(nat) = nat {
+                                let node = ExportNode::Lit(Literal::Nat(nat));
+                                assert_eq!(terms.push_export(&levels, node), None);
+                            }
+                            let node = ExportNode::Const(NameId(0), ConstArgsId(at + 1));
+                            assert_eq!(terms.push_export(&levels, node), None);
                         }
                         _ => {
                             let added = terms.push_export(&levels, ExportNode::BVar(at));

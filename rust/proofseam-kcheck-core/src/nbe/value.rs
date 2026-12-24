@@ -14,7 +14,7 @@ const FAR: u32 = 1 << NEAR;
 const DEEP: u32 = 128;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct Val(pub u32);
+pub struct Val(pub(super) u32);
 
 impl Val {
     pub const NONE: Self = Self(0);
@@ -254,6 +254,9 @@ impl Heap {
     }
 
     pub fn root(&mut self, params: u32, levels: u32) -> Result<u32, Code> {
+        if !self.terms.has_levels(levels) {
+            return Err(Fail::Invalid.into());
+        }
         let hash = hash1(pair(params, levels));
         let roots = &self.roots;
         if let Some(id) = self
@@ -277,6 +280,9 @@ impl Heap {
         level: u32,
         head: Val,
     ) -> Result<Val, Code> {
+        if level == VOID.level {
+            return Err(Fail::Invalid.into());
+        }
         if self.slots.len() >= self.max_nodes || level >= ID_LIMIT {
             return Err(Fail::Nodes.into());
         }
@@ -315,7 +321,15 @@ impl Heap {
                 return Err(Fail::Invalid.into());
             }
             Cell::Proj { value, .. } | Cell::PiOf(value) => self.level(value),
-            Cell::Const { .. } | Cell::Sort(_) | Cell::Nat(_) | Cell::Str(_) | Cell::Bytes(_) => 0,
+            Cell::Const { levels, .. } => {
+                let known = self.terms.has_levels(levels);
+                known.then_some(0).ok_or(Fail::Invalid)?
+            }
+            Cell::Nat(id) => self.terms.nat_value(id).map(|_| 0).ok_or(Fail::Invalid)?,
+            Cell::Str(id) | Cell::Bytes(id) => {
+                self.terms.text(id).map(|_| 0).ok_or(Fail::Invalid)?
+            }
+            Cell::Sort(_) => 0,
         };
         let hash = hash_cell(cell);
         match self.seek_cell(hash, cell) {
@@ -333,6 +347,7 @@ impl Heap {
     }
 
     pub fn local(&mut self, level: u32, ty: Val) -> Result<Val, Code> {
+        self.held(ty)?;
         let cell = Cell::Local { level, ty };
         let hash = hash_cell(cell);
         let at = match self.seek_cell(hash, cell) {
@@ -344,6 +359,23 @@ impl Heap {
         self.insert(at, hash, cell, next, Val::NONE)
     }
 
+    #[inline]
+    fn held(&self, value: Val) -> Result<(), Code> {
+        if index(value.0) < self.slots.len() {
+            Ok(())
+        } else {
+            Err(Fail::Invalid.into())
+        }
+    }
+
+    fn usable(&self, term: TermId, scope: &Scope) -> Result<Term, Code> {
+        if index(scope.root) >= self.roots.len() {
+            return Err(Fail::Invalid.into());
+        }
+        let info = self.terms.known(term).ok_or(Fail::Invalid)?;
+        Ok(*info)
+    }
+
     #[must_use]
     pub const fn vars_len(&self) -> usize {
         self.vars.len()
@@ -351,6 +383,7 @@ impl Heap {
 
     #[inline]
     pub fn bind(&mut self, scope: &Scope, value: Val) -> Result<Scope, Code> {
+        self.held(value)?;
         let mut top = self.vars.len();
         if scope.top != top && scope.count != 0 {
             let start = scope.top.wrapping_sub(index(scope.count));
@@ -371,6 +404,7 @@ impl Heap {
 
     #[inline]
     pub fn extend(&mut self, scope: &mut Scope, value: Val) -> Result<(), Code> {
+        self.held(value)?;
         if scope.top != self.vars.len() && scope.count != 0 {
             *scope = self.bind(scope, value)?;
             return Ok(());
@@ -387,7 +421,11 @@ impl Heap {
 
     pub fn deepen(&mut self, scope: &Scope, value: Val) -> Result<Scope, Code> {
         let inner = self.bind(scope, value)?;
-        let context = self.link(scope.context, value)?;
+        let context = if scope.context == UNKNOWN {
+            UNKNOWN
+        } else {
+            self.link(scope.context, value)?
+        };
         Ok(Scope { context, ..inner })
     }
 
@@ -585,7 +623,7 @@ impl Heap {
     }
 
     pub fn close(&mut self, shape: Shape, term: TermId, scope: &Scope) -> Result<Val, Code> {
-        let info = *self.terms.get(term);
+        let info = self.usable(term, scope)?;
         let term = self.terms.first_copy(term);
         let (used, state) = if is_deep(&info) {
             let chain = self.chain(&info, scope)?;
@@ -645,6 +683,7 @@ impl Heap {
 
     #[inline]
     pub fn key(&mut self, term: TermId, scope: &Scope, key: &mut Key) -> Result<(), Code> {
+        self.usable(term, scope)?;
         if !self.fill(term, scope, key) {
             key.used = 0;
             key.cell = self.close(Shape::Thunk, term, scope)?;
@@ -730,12 +769,11 @@ impl Heap {
         Some(used)
     }
 
-    #[must_use]
-    pub fn reach(&self, term: TermId, scope: &Scope) -> u32 {
-        let info = self.terms.get(term);
+    pub fn reach(&self, term: TermId, scope: &Scope) -> Result<u32, Code> {
+        let info = self.usable(term, scope)?;
         let mut level = info.level();
-        if is_deep(info) && scope.env == 0 && scope.context != UNKNOWN {
-            return level.max(self.context_level(scope.context));
+        if is_deep(&info) && scope.env == 0 && scope.context != UNKNOWN {
+            return Ok(level.max(self.context_level(scope.context)));
         }
         let mut mask = info.mask & !FAR;
         while mask != 0 {
@@ -753,7 +791,7 @@ impl Heap {
                 }
             }
         }
-        level
+        Ok(level)
     }
 
     #[must_use]
@@ -761,8 +799,10 @@ impl Heap {
         let Some((own, env)) = self.closure(closure) else {
             return false;
         };
-        let info = self.terms.get(term);
-        if own != self.terms.first_copy(term) || is_deep(info) {
+        let Ok(info) = self.usable(term, scope) else {
+            return false;
+        };
+        if own != self.terms.first_copy(term) || is_deep(&info) {
             return false;
         }
         let mut at = index(env);
@@ -791,15 +831,48 @@ mod tests {
     use alloc::vec::Vec;
 
     use super::super::fail::{Code, Fail};
+    use super::super::recall::Key;
+    use super::super::table::{hash1, pair};
     use super::super::term::{Node, TermId};
     use super::{Cell, DEEP, Heap, ID_LIMIT, NEAR, Scope, Shape, Val};
     use crate::level::{LevelArena, LevelId, NameId};
+    use crate::nat::Nat;
 
     const NODES: u32 = 1 << 16;
     const SHAPES: [Shape; 3] = [Shape::Lam, Shape::Pi, Shape::Thunk];
 
+    fn links(way: u32, level: u32) -> bool {
+        match way {
+            0 => false,
+            1 => true,
+            2 => level >= DEEP,
+            3 => level < DEEP,
+            _ => hash1(pair(way, level)) & 1 == 0,
+        }
+    }
+
+    fn step(
+        heap: &mut Heap,
+        scope: &Scope,
+        value: Val,
+        way: u32,
+        level: u32,
+    ) -> Result<Scope, Code> {
+        if links(way, level) {
+            heap.deepen(scope, value)
+        } else {
+            heap.bind(scope, value)
+        }
+    }
+
     fn applied(heap: &mut Heap, levels: &LevelArena, uses: &[u32]) -> Result<TermId, Code> {
-        let mut term = heap.terms.make(levels, Node::Nat(0))?;
+        let mut term = heap.terms.make(
+            levels,
+            Node::Const {
+                name: NameId(0),
+                levels: 0,
+            },
+        )?;
         for &idx in uses {
             let variable = heap.terms.make(levels, Node::BVar(idx))?;
             term = heap.terms.app(term, variable)?;
@@ -807,16 +880,12 @@ mod tests {
         Ok(term)
     }
 
-    fn filled(heap: &mut Heap, count: u32, linked: bool) -> Result<(Scope, Vec<Val>), Code> {
+    fn filled(heap: &mut Heap, count: u32, way: u32) -> Result<(Scope, Vec<Val>), Code> {
         let mut scope = Scope::rooted(0);
         let mut values = Vec::new();
         for level in 0..count {
             let value = heap.local(level, Val::NONE)?;
-            scope = if linked {
-                heap.deepen(&scope, value)?
-            } else {
-                heap.bind(&scope, value)?
-            };
+            scope = step(heap, &scope, value, way, level)?;
             values.insert(0, value);
         }
         Ok((scope, values))
@@ -859,12 +928,12 @@ mod tests {
             u32::try_from(state % u64::from(bound)).unwrap_or(0)
         };
         let edges = [0, 30, 31, 32, 33, 126, 127, 128, 129, 150];
-        for linked in [false, true] {
+        for way in 0..8 {
             for shape in SHAPES {
                 for edge in edges {
                     for extra in 0..4 {
                         let mut heap = Heap::new(NODES, true, true);
-                        let (scope, values) = filled(&mut heap, 160, linked)?;
+                        let (scope, values) = filled(&mut heap, 160, way)?;
                         let mut first = Vec::from([edge]);
                         first.extend((0..extra).map(|_| next(edge + 1)));
                         let second = [next(160), next(160)];
@@ -897,12 +966,12 @@ mod tests {
             state ^= state << 17;
             u32::try_from(state % u64::from(bound)).unwrap_or(0)
         };
-        for linked in [false, true] {
+        for way in 0..8 {
             for edge in [30, 31, 32, 126, 127, 128, 129, 130, 150] {
                 for added in [0, 1, 2, 30, 40] {
                     for past in 0..6 {
                         let mut heap = Heap::new(NODES, true, true);
-                        let (mut scope, mut view) = filled(&mut heap, 160, linked)?;
+                        let (mut scope, mut view) = filled(&mut heap, 160, way)?;
                         let mut last = edge;
                         for round in 0..4 {
                             let uses = [last, next(last + 1)];
@@ -918,11 +987,7 @@ mod tests {
                             for own in 0..added {
                                 let level = 200 + round * 50 + own;
                                 let value = heap.local(level, Val::NONE)?;
-                                scope = if linked {
-                                    heap.deepen(&scope, value)?
-                                } else {
-                                    heap.bind(&scope, value)?
-                                };
+                                scope = step(&mut heap, &scope, value, way, level)?;
                                 view.insert(0, value);
                             }
                             last = (last + added + past).saturating_sub(1);
@@ -999,13 +1064,118 @@ mod tests {
     }
 
     #[test]
+    fn every_mix_of_binding_steps_builds_the_same_closure() -> Result<(), Code> {
+        let levels = LevelArena::new();
+        for count in [1, 31, 32, 127, 128, 129, 130, 131, 160] {
+            let mut heap = Heap::new(NODES, true, true);
+            let uses = [count - 1];
+            let term = applied(&mut heap, &levels, &uses)?;
+            let (scope, _) = filled(&mut heap, count, 0)?;
+            let wanted = heap.close(Shape::Thunk, term, &scope)?;
+            assert!(heap.reach(term, &scope)? <= heap.level(wanted));
+            for way in 0..64 {
+                let (scope, values) = filled(&mut heap, count, way)?;
+                let at = heap.close(Shape::Thunk, term, &scope)?;
+                assert_eq!(at, wanted, "{count} {way}");
+                assert!(heap.reach(term, &scope)? <= heap.level(at));
+                check_reads(&mut heap, &uses, at, &values)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn missing_handles_are_refused_and_add_nothing() -> Result<(), Code> {
+        let levels = LevelArena::new();
+        let invalid = Code::from(Fail::Invalid);
+        for stored in 0..6 {
+            let mut heap = Heap::new(NODES, true, true);
+            let mut terms = Vec::new();
+            for idx in 0..stored {
+                terms.push(heap.terms.make(&levels, Node::BVar(idx * 40))?);
+            }
+            let (mut scope, _) = filled(&mut heap, stored * 40, 1)?;
+            let mut closed = Vec::new();
+            for &term in &terms {
+                closed.push(heap.close(Shape::Pi, term, &scope)?);
+            }
+            let size = heap.size();
+            let vars = heap.vars_len();
+            for past in 0..4_u32 {
+                for bad in [past, (1 << 31) + stored + past, u32::MAX - past].map(TermId) {
+                    for shape in SHAPES {
+                        for scope in [Scope::rooted(0), scope] {
+                            assert_eq!(heap.close(shape, bad, &scope), Err(invalid));
+                        }
+                    }
+                    assert_eq!(heap.key(bad, &scope, &mut Key::EMPTY.clone()), Err(invalid));
+                    assert_eq!(heap.reach(bad, &scope), Err(invalid));
+                    assert!(!heap.terms.params_declared(bad, &[]));
+                    for &at in &closed {
+                        assert!(!heap.covers(bad, &scope, at));
+                    }
+                    for &good in terms.iter().chain([&bad]) {
+                        for node in [
+                            Node::App(bad, good),
+                            Node::App(good, bad),
+                            Node::Lam(bad, good),
+                            Node::Pi(good, bad),
+                            Node::Let(bad, good, good),
+                            Node::Let(good, bad, good),
+                            Node::Let(good, good, bad),
+                            Node::Proj {
+                                name: NameId(0),
+                                idx: 0,
+                                value: bad,
+                            },
+                        ] {
+                            assert_eq!(heap.terms.make(&levels, node), Err(invalid));
+                        }
+                        assert_eq!(heap.terms.app(bad, good), Err(invalid));
+                        assert_eq!(heap.terms.app(good, bad), Err(invalid));
+                    }
+                }
+                let slots = u32::try_from(heap.slots.len()).map_err(|_| Fail::Nodes)?;
+                for bad in [slots + past, u32::MAX - past].map(Val) {
+                    for good in [Val::NONE, Val(1), bad] {
+                        assert_eq!(heap.app(bad, good), Err(invalid));
+                        assert_eq!(heap.app(good, bad), Err(invalid));
+                    }
+                    let proj = Cell::Proj {
+                        name: NameId(0),
+                        idx: 0,
+                        value: bad,
+                    };
+                    assert_eq!(heap.make(proj), Err(invalid));
+                    assert_eq!(heap.make(Cell::PiOf(bad)), Err(invalid));
+                    assert_eq!(heap.local(0, bad), Err(invalid));
+                    assert_eq!(heap.bind(&scope, bad).err(), Some(invalid));
+                    assert_eq!(heap.deepen(&scope, bad).err(), Some(invalid));
+                    assert_eq!(heap.extend(&mut scope, bad), Err(invalid));
+                    assert_eq!(heap.opened(bad).err(), Some(invalid));
+                }
+                assert_eq!(heap.root(0, past + 1), Err(invalid));
+                let unrooted = Scope::rooted(past + 1);
+                for &term in &terms {
+                    assert_eq!(heap.close(Shape::Lam, term, &unrooted), Err(invalid));
+                    assert_eq!(heap.reach(term, &unrooted), Err(invalid));
+                }
+            }
+            assert_eq!((heap.size(), heap.vars_len()), (size, vars));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn only_closures_open_or_cover() -> Result<(), Code> {
         let levels = LevelArena::new();
         for uses in [&[0_u32][..], &[31], &[33], &[0, 40], &[128], &[]] {
             let mut heap = Heap::new(NODES, true, true);
-            let (scope, values) = filled(&mut heap, 160, true)?;
+            let (scope, values) = filled(&mut heap, 160, 1)?;
             let term = applied(&mut heap, &levels, uses)?;
             let mut closed = Vec::new();
+            heap.terms.base_nat(Nat::from_u64(0))?;
+            heap.terms.string("")?;
             for shape in SHAPES {
                 let at = heap.close(shape, term, &scope)?;
                 closed.push(at);
@@ -1050,7 +1220,7 @@ mod tests {
             for order in 0..8_u32 {
                 let mut heap = Heap::new(NODES, true, share);
                 for level in [0, 1, 5, 127, 128, ID_LIMIT - 2] {
-                    let ty = heap.make(Cell::Nat(level))?;
+                    let ty = heap.make(Cell::Sort(LevelId(level)))?;
                     let mut made = Vec::new();
                     for step in 0..3 {
                         made.push(if order.wrapping_shr(step) & 1 == 0 {
@@ -1093,8 +1263,24 @@ mod tests {
     #[test]
     fn cells_are_level_zero_or_refused_when_they_name_no_value() -> Result<(), Code> {
         let mut heap = Heap::new(NODES, true, true);
-        for id in 0..64 {
+        for id in 0..64_u32 {
             let name = NameId(id);
+            let missing = [
+                Cell::Const {
+                    name,
+                    levels: id + 1,
+                },
+                Cell::Nat(id),
+                Cell::Str(id),
+                Cell::Bytes(id),
+            ];
+            for cell in missing {
+                assert_eq!(heap.make(cell), Err(Fail::Invalid.into()));
+            }
+            heap.terms.level_list(&[LevelId(id)])?;
+            heap.terms.base_nat(Nat::from(u64::from(id)))?;
+            heap.terms
+                .string(&"a".repeat(usize::try_from(id).unwrap_or(0)))?;
             for cell in [
                 Cell::Const { name, levels: id },
                 Cell::Sort(LevelId(id)),
