@@ -217,7 +217,10 @@ impl Heap {
 
     #[inline]
     pub(super) fn slot(&self, at: Val) -> &Slot {
-        self.slots.get(index(at.0)).unwrap_or_else(void)
+        if let Some(slot) = self.slots.get(index(at.0)) {
+            return slot;
+        }
+        void()
     }
 
     #[inline]
