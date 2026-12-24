@@ -529,11 +529,11 @@ impl Core {
         let (mut a, mut b) = (a, b);
         while a != b {
             match (self.heap.cell(a), self.heap.cell(b)) {
-                (Cell::App(f, x), Cell::App(g, y)) => {
-                    self.args.push(x);
-                    self.args.push(y);
-                    a = f;
-                    b = g;
+                (Cell::App(first, left), Cell::App(second, right)) => {
+                    self.args.push(left);
+                    self.args.push(right);
+                    a = first;
+                    b = second;
                 }
                 (Cell::App(..), _) | (_, Cell::App(..)) => {
                     self.args.truncate(base);
