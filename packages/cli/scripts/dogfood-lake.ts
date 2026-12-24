@@ -6,6 +6,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
+import { VerifyRefusal } from "../src/cli-shared.ts";
 import { attributeReceipt } from "./dogfood-receipt.ts";
 
 export const LAKE_FIXTURE = "packages/cli/fixtures/lake";
@@ -85,6 +86,7 @@ export interface LakeOutcome {
 }
 
 const Receipts = Schema.fromJsonString(Schema.Array(C.VerificationReceipt));
+const Refusal = Schema.fromJsonString(VerifyRefusal);
 const Verdict = Schema.fromJsonString(V.StatementImmutabilityVerdict);
 
 const judgePinned = (output: string): Result.Result<void, string> => {
@@ -157,9 +159,11 @@ const judgeOutput = (
     });
   const reason =
     name === "unpinned"
-      ? /Unpinned external root upstream: loaded (sha256:[0-9a-f]{64})$/u
-      : /External root upstream digest (sha256:[0-9a-f]{64}) != pinned (sha256:[0-9a-f]{64})$/u;
-  const [, loaded, pin] = reason.exec(output) ?? [];
+      ? /^Unpinned external root upstream: loaded (sha256:[0-9a-f]{64})$/u
+      : /^External root upstream digest (sha256:[0-9a-f]{64}) != pinned (sha256:[0-9a-f]{64})$/u;
+  const refusal = Schema.decodeResult(Refusal)(output);
+  if (Result.isFailure(refusal)) return Result.fail(refusal.failure.message);
+  const [, loaded, pin] = reason.exec(refusal.success.error.message) ?? [];
   const expected =
     name === "unpinned"
       ? loaded === UPSTREAM_PIN

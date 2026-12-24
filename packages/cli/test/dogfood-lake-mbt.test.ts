@@ -79,10 +79,18 @@ const ALTERED = finding("statement-altered", "Fixture.scale_exact");
 const DELETED = finding("theorem-deleted", "Fixture.scale_mono");
 const RENAMED = ["fixture.model::Fixture.scale_monotone"];
 const ZERO = ["fixture.model::Fixture.scale_zero"];
+const refusal = (message: string) =>
+  JSON.stringify({
+    tool: "proofseam",
+    command: "verify",
+    ok: false,
+    moduleName: "fixture",
+    error: { code: "refused", message },
+  });
 const unpinned = (digest: string) =>
-  `verify: Unpinned external root upstream: loaded ${digest}`;
+  refusal(`Unpinned external root upstream: loaded ${digest}`);
 const swapped = (actual: string, pin: string) =>
-  `verify: External root upstream digest ${actual} != pinned ${pin}`;
+  refusal(`External root upstream digest ${actual} != pinned ${pin}`);
 
 const GOOD: Readonly<Record<LakeCase, LakeOutcome>> = {
   pinned: { exitCode: 0, output: receipts(THEOREMS, "propext") },
@@ -98,7 +106,11 @@ const BAD: Readonly<Record<LakeCase, ReadonlyArray<string>>> = {
     receipts(THEOREMS, "custom"),
     "[]",
   ],
-  unpinned: [unpinned(DIGEST), swapped(DIGEST, UPSTREAM_PIN)],
+  unpinned: [
+    unpinned(DIGEST),
+    swapped(DIGEST, UPSTREAM_PIN),
+    `verify: Unpinned external root upstream: loaded ${UPSTREAM_PIN}`,
+  ],
   swapped: [
     swapped(UPSTREAM_PIN, UPSTREAM_PIN),
     swapped(DIGEST, DIGEST),
