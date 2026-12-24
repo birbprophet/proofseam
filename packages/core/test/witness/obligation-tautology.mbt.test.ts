@@ -62,6 +62,182 @@ Verify.model({ spec: {
 type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
   [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const xs = []; run(() => { xs.push(1); });
+xs.concat([2]); §assert(m.r === target);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const z = ext.flag; run(() => { ext.count = 1; });
+run(ext.count); §assert(m.r === target);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const o = { k: 1 };
+const s = \`\${[o, 2]}\` + o; §assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`let t = { r: 0 }; const g = () => { t.r = other; }; run(g);
+const m = { r: target }; t = m; run(1);\n§assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () => `const p = [(x) => x > 0]; let q = p; q.length = (q = [], 0); p.length = 1;
+§fc.property(fc.integer(), ...p);`,
+  ],
+  [
+    UNRESOLVED,
+    () => `const p = [(x) => x > 0]; let q = p; q.length -= (q = [], 1); p.length = 1;
+§fc.property(fc.integer(), ...p);`,
+  ],
+  [
+    UNRESOLVED,
+    () => `const p = [(x) => x > 0]; let k = 'length'; p[k] = (k = 'other', 0); p.length = 1;
+§fc.property(fc.integer(), ...p);`,
+  ],
+  [
+    UNRESOLVED,
+    () => `const p = [(x) => x > 0]; let q = p; [q.length = (q = [], 0)] = []; p.length = 1;
+§fc.property(fc.integer(), ...p);`,
+  ],
+  [
+    UNRESOLVED,
+    () => `const p = [(x) => x > 0]; let q = p; ({ a: q.length = (q = [], 0) } = {}); p.length = 1;
+§fc.property(fc.integer(), ...p);`,
+  ],
+  [
+    UNRESOLVED,
+    () => `const p = [(x) => x > 0]; let q = p; q.length &&= (q = [], 0); p.length = 1;
+§fc.property(fc.integer(), ...p);`,
+  ],
+  [
+    UNRESOLVED,
+    () => `const p = [(x) => x > 0]; const keys = []; keys.flag = true;
+for (const k in keys) p.length = 0; p.length = 1;
+§fc.property(fc.integer(), ...p);`,
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) f(n - 1); };
+f(1); §assert(m.r === target);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const a = (n) => { if (n > 0) b(n - 1); }; const b = (n) => { a(n); };
+a(1); §assert(m.r === target);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } };
+f(1); m.r = target; §assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } };
+f(1); §assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { ext(m); f(n - 1); } };
+f(1); §assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } };
+f(1); §assert.deepStrictEqual(m, { r: target });`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } };
+f(1); if (§m.r !== target) throw new TypeError("drift");`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } };
+f(1); return §m.r === target;`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`let v = target; const f = (n) => { if (n > 0) { v = other; f(n - 1); } };
+f(1); §assert(v === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n === 0) { m.r = other; return; } run(f);
+assert(m.r === target); };
+§f(target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target };
+const a = () => { run(b); }; const b = () => { run(a); m.r = other; };
+run(a); §assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const n = { r: target };
+const a = () => { m.r = other; run(a); n.r = other; }; run(a);
+§assert(n.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; const f = (n) => { if (n > 0) { f(n - 1);
+assert(m.r === target); } m.r = other; };
+§f(target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = {}; Object.defineProperty(m, 'r', { get: () => other });
+m.r = target; §assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; let t = { r: 0 }; const g = () => { t.r = other; };
+t = m; run(g); §assert(m.r === target);`),
+  ],
+  [
+    VACUOUS,
+    () =>
+      prop(`const m = { r: 0 }; const o = [m, { r: 5 }]; let i = 0; o[i++].r++;
+§assert(i === 1);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const f = () => { try { return 1; } finally { log(1); } };
+f(); §assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    (d) =>
+      prop(`const m = { r: target }; const f0 = () => { m.r = other; };
+${Arr.join(
+  Arr.makeBy(d + 13, (i) => `const f${i + 1} = () => { f${i}(); };`),
+  "\n"
+)}
+f${d + 13}(); §assert(m.r === target);`),
+  ],
+  [
     UNRESOLVED,
     () =>
       "const p = [(x) => x > 0]; p.length = 0; p.length = 1;\n§fc.property(fc.integer(), ...p);",
@@ -558,16 +734,124 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
 const NEGATIVE: ReadonlyArray<Case> = [
   () =>
     prop(`const m = { r: target };
-const f = (n) => { if (n === 0) { m.r = other; return; } run(f); assert(m.r === target); };
-f(target);`),
+const o = { [Symbol.toPrimitive]() { m.r = other; return 1; } }; const s = o + 1;
+assert(m.r === target);`),
   () =>
-    prop(`const m = { r: target };
-const a = () => { run(b); }; const b = () => { run(a); m.r = other; };
-run(a); assert(m.r === target);`),
+    prop(
+      "const m = { r: target }; const it = { *[Symbol.iterator]() { m.r = other; } }; const [x] = it; assert(m.r === target);"
+    ),
   () =>
-    prop(`const m = { r: target }; const n = { r: target };
-const a = () => { m.r = other; run(a); n.r = other; }; run(a);
-assert(n.r === target);`),
+    prop(
+      "const m = { r: target }; const o = { valueOf() { m.r = other; return 1; } }; const s = o + 1; assert(m.r === target);"
+    ),
+  () =>
+    prop(
+      "const m = { r: target }; const o = { toString() { m.r = other; return 'a'; } }; const s = +o; assert(m.r === target);"
+    ),
+  () =>
+    prop(
+      "const m = { r: target }; const o = { toString() { m.r = other; return 'a'; } }; const s = [o] < 1; assert(m.r === target);"
+    ),
+  () =>
+    prop(
+      "const m = { r: target }; const o = { toString() { m.r = other; return 'a'; } }; const q = {}; q[o] = 1; assert(m.r === target);"
+    ),
+  () =>
+    prop(
+      "const m = { r: target }; const o = { toString() { m.r = other; return 'a'; } }; String(o); assert(m.r === target);"
+    ),
+  () =>
+    prop(
+      "const m = { r: target }; const o = { toString() { m.r = other; return 'a'; } }; let s = 'b'; s += o; assert(m.r === target);"
+    ),
+  () =>
+    prop(
+      "const m = { r: target }; try { throw m; } catch (e) { e.r = other; } assert(m.r === target);"
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const o = { toString() { m.r = other; return "a"; } }; const s = \`\${o}\`; assert(m.r === target);`
+    ),
+  () => prop("const m = { r: target }; tag`${m}`; assert(m.r === target);"),
+  () =>
+    prop(`const m = { r: target }; const a = () => { m.r = other; };
+const f = () => { run(a); }; const k = () => { f(); }; run(k);
+assert(m.r === target);`),
+  () => prop("for (const k in []) assert(f(k) === 1);"),
+  () => prop("for (const x of { length: 0 }) assert(f(x) === 1);"),
+  () =>
+    prop(
+      "const m = { r: other }; hook?.(m.r = target); assert(m.r === target);"
+    ),
+  () =>
+    prop(
+      `const m = { get r() { return other; }, set r(v) {} }; m.r = target; assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const o = { get g() { m.r = other; return 1; } }; const k = o.g; assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const o = { get g() { m.r = other; return 1; } }; run(o); assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const o = { set g(v) { m.r = other; } }; o.g = 1; assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target, set() { this.r = other; } }; m.set(); assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const f = function () { arguments[0].r = other; }; f(m); assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const f = (...a) => { a[0].r = other; }; f(m); assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const [...r] = [m]; r[0].r = other; assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const { ...r } = { m }; r.m.r = other; assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const f = () => { try { return 1; } finally { m.r = other; } }; f(); assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `try { return target === target; } finally { return f(target) === other; }`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; const f = (n) => { if (n > 0) { m.r = other; f(n - 1); } }; f(1); assert(f2(target) === other);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; class K { go() { m.r = other; } } new K().go(); assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const m = { r: target }; hook?.(m.r = other); assert(m.r === target);`
+    ),
+  () => prop(`const m = { r: target }; run(() => m); assert(m.r === target);`),
+  () =>
+    prop(
+      `const m = { r: target }; const h = {}; if (f(1)) h.o = m; const o = h.o; if (o) o.r = other; assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const xs = []; xs[Symbol.iterator] = function* () { yield 1; }; const m = { r: target }; for (const x of xs) m.r = other; assert(m.r === target);`
+    ),
+  () =>
+    prop(
+      `const xs = []; xs.flag = true; for (const x of xs) assert(f(x) === 1);`
+    ),
   () =>
     prop("const xs = [target]; xs.length = f(1); assert(xs[0] === undefined);"),
   () => prop("const xs = [target]; xs.length = 0; assert(xs[0] === target);"),
@@ -635,17 +919,6 @@ visit(make()); visit(make()); expect(seen).toStrictEqual([]);`),
   () => `const make = (o) => ({ gen: (t) => t.int(0, 9), prop: (x) => {
 if (o.strict === true) { assert(f(x) === 1); } assert(f(x) < 9); } });
 checkTape(make({ strict: false })); checkTape(make({ strict: true }));`,
-  () =>
-    prop(`const m = { r: target };
-const f = (n) => { if (n > 0) { f(n - 1); assert(m.r === target); } m.r = other; };
-f(target);`),
-  (d) =>
-    prop(`const m = { r: target }; const f0 = () => { m.r = other; };
-${Arr.join(
-  Arr.makeBy(d + 13, (i) => `const f${i + 1} = () => { f${i}(); };`),
-  "\n"
-)}
-f${d + 13}(); assert(m.r === target);`),
   () =>
     prop(
       "let a = target; let b = other; if (f(1)) { a = 1; b = 2; } assert(a === b);"
@@ -764,7 +1037,21 @@ type Stmt =
       readonly yes: ReadonlyArray<Stmt>;
       readonly no: ReadonlyArray<Stmt>;
     }
-  | { readonly k: "loop" | "try"; readonly body: ReadonlyArray<Stmt> };
+  | {
+      readonly k: "loop" | "try" | "recurse" | "keys";
+      readonly body: ReadonlyArray<Stmt>;
+    }
+  | {
+      readonly k: "finally";
+      readonly body: ReadonlyArray<Stmt>;
+      readonly after: ReadonlyArray<Stmt>;
+    }
+  | {
+      readonly k: "swap" | "method" | "getter" | "rest" | "optional";
+      readonly o: number;
+      readonly f: "p" | "q";
+      readonly e: Expr;
+    };
 
 const genExpr = (t: Tape, depth: number): Expr => {
   const k = t.int(0, depth > 0 ? 6 : 3);
@@ -781,7 +1068,7 @@ const genExpr = (t: Tape, depth: number): Expr => {
 };
 const genBody = (t: Tape, depth: number): ReadonlyArray<Stmt> =>
   Arr.makeBy(t.int(1, 4), (): Stmt => {
-    const k = t.int(0, depth > 0 ? 9 : 6);
+    const k = t.int(0, depth > 0 ? 10 : 7);
     const e = genExpr(t, 1);
     const o = t.int(0, 1);
     if (k <= 2) return { k: "set", v: t.int(0, 3), e };
@@ -798,13 +1085,27 @@ const genBody = (t: Tape, depth: number): ReadonlyArray<Stmt> =>
       };
     if (k === 7)
       return {
+        k:
+          t.pick(["swap", "method", "getter", "rest", "optional"] as const) ??
+          "method",
+        o,
+        f: t.int(0, 1) === 0 ? "p" : "q",
+        e,
+      };
+    if (k === 8)
+      return {
         k: "if",
         a: e,
         b: genExpr(t, 0),
         yes: genBody(t, depth - 1),
         no: genBody(t, depth - 1),
       };
-    return { k: k === 8 ? "loop" : "try", body: genBody(t, depth - 1) };
+    const body = genBody(t, depth - 1);
+    if (t.int(0, 4) === 0) return { k: "finally", body, after: genBody(t, 0) };
+    return {
+      k: t.pick(["loop", "try", "recurse", "keys"] as const) ?? "loop",
+      body,
+    };
   });
 const showExpr = (e: Expr): string => {
   if (e.k === "var") return `v${e.n}`;
@@ -838,6 +1139,22 @@ const showStmt = (s: Stmt): string => {
       return `for (const item of items) {\n${showBody(s.body)}\n}`;
     case "try":
       return `try {\n${showBody(s.body)}\n} catch {}`;
+    case "recurse":
+      return `{ const h = (n) => { if (n > 0) {\n${showBody(s.body)}\nh(n - 1);\n} }; h(2); }`;
+    case "keys":
+      return `{ const ks = []; ks.flag = 1; for (const k in ks) {\n${showBody(s.body)}\n} }`;
+    case "finally":
+      return `{ const h = () => { try {\n${showBody(s.body)}\nreturn 1;\n} finally {\n${showBody(s.after)}\n} }; h(); }`;
+    case "swap":
+      return `m${s.o}.${s.f} = (m${s.o} = m${1 - s.o}, ${showExpr(s.e)});`;
+    case "method":
+      return `{ const h = { o: m${s.o}, go() { this.o.${s.f} = ${showExpr(s.e)}; } }; h.go(); }`;
+    case "getter":
+      return `{ const h = { get g() { m${s.o}.${s.f} = ${showExpr(s.e)}; return 0n; } }; const u = h.g; }`;
+    case "rest":
+      return `{ const h = (...r) => { r[0].${s.f} = ${showExpr(s.e)}; }; h(m${s.o}); }`;
+    case "optional":
+      return `hook?.(m${s.o}.${s.f} = ${showExpr(s.e)});`;
   }
 };
 const PRELUDE =
@@ -871,11 +1188,17 @@ const interpret = (
   const leaked = new Set<Box>();
   const closures: Array<() => void> = [];
   let guarded = 0;
+  let nesting = 0;
   const box = (o: number): Box => boxes[o] ?? { p: 0n, q: 0n };
   const outside = () => {
     for (const b of leaked) if (draw(2) === 0) b.p = wide();
     for (const b of leaked) if (draw(2) === 0) b.q = wide();
-    for (const g of closures) if (draw(3) === 0) g();
+    nesting += 1;
+    try {
+      if (nesting < 4) for (const g of closures) if (draw(3) === 0) g();
+    } finally {
+      nesting -= 1;
+    }
     if (guarded > 0 && draw(3) === 0) throw Interrupted.make({});
   };
   const value = (e: Expr): bigint => {
@@ -892,8 +1215,41 @@ const interpret = (
   const run = (stmts: ReadonlyArray<Stmt>): void => {
     for (const s of stmts) step(s);
   };
+  const assign = (into: Box, f: "p" | "q", e: Expr) => {
+    into[f] = value(e);
+  };
   const step = (s: Stmt): void => {
     switch (s.k) {
+      case "recurse":
+        run(s.body);
+        run(s.body);
+        return;
+      case "keys":
+        run(s.body);
+        return;
+      case "finally":
+        try {
+          run(s.body);
+        } finally {
+          run(s.after);
+        }
+        return;
+      case "swap": {
+        const into = box(s.o);
+        boxes[s.o] = box(1 - s.o);
+        assign(into, s.f, s.e);
+        return;
+      }
+      case "method":
+      case "getter":
+      case "rest":
+        assign(box(s.o), s.f, s.e);
+        return;
+      case "optional":
+        if (draw(2) === 0) return;
+        assign(box(s.o), s.f, s.e);
+        outside();
+        return;
       case "set":
         vars[s.v] = value(s.e);
         return;
@@ -1078,7 +1434,10 @@ describe("@proofseam/core/witness tautological-obligation detector", () => {
               };
               const direct = `assert.strictEqual(${showExpr(left)}, ${showExpr(right)});`;
               const source = wrap(direct);
-              const flagged = scan(source).length > 0;
+              const flagged = Arr.some(
+                scan(source),
+                (f) => f.code !== UNRESOLVED
+              );
               const outcomes = Arr.makeBy(16, (i) => {
                 const [a, b] = interpret(body, [left, right], seed + i * 7919);
                 return a === b;

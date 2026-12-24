@@ -30,11 +30,20 @@ interface Cell {
   readonly fields: Map<string, Val>;
   complete: boolean;
   escaped: boolean;
+  former: ReadonlyMap<string, Val>;
+  wasComplete: boolean;
+  roams: boolean;
+  dynamic: boolean;
+}
+interface Effects {
+  readonly cells: ReadonlyMap<Val, boolean>;
+  readonly roams: boolean;
 }
 interface State {
   vars: Map<Binding, Val>;
   heap: Map<Val, Cell>;
   dead: boolean;
+  roaming: boolean;
 }
 interface Exit {
   readonly value: Val;
@@ -49,6 +58,7 @@ interface Item {
   readonly node: unknown;
   readonly value: Val;
   readonly open: boolean;
+  readonly ways?: ReadonlyArray<ReadonlyArray<Item>>;
 }
 interface Env {
   readonly scope: Scope;
@@ -78,7 +88,21 @@ const NAMED_APIS = new Set([
   "expect",
 ]);
 const PURE_GLOBALS = new Set(["Boolean", "Number", "String", "BigInt"]);
-const API_ROOTS = new Set(["Verify", "fc", "assert", "Object", "Math"]);
+const API_ROOTS = new Set([
+  "Verify",
+  "fc",
+  "assert",
+  "Object",
+  "Math",
+  "Reflect",
+]);
+const RESHAPERS = new Set([
+  "Object.defineProperty",
+  "Object.defineProperties",
+  "Object.setPrototypeOf",
+  "Reflect.defineProperty",
+  "Reflect.setPrototypeOf",
+]);
 const MODULE_ROOTS = new Set([...API_ROOTS, "Effect"]);
 const EFFECT_FUNCTIONS = new Set([
   "Effect.fn",
@@ -144,8 +168,15 @@ const MAX_INLINE = 6;
 const MAX_SETUP_INLINE = 1;
 const MAX_VARIANTS = 64;
 const MAX_ELEMENTS = 4096;
-const DEFAULT_WORK_LIMIT = 20_000_000;
+const DEFAULT_WORK_LIMIT = 40_000_000;
 
+const NO_FIELDS: ReadonlyMap<string, Val> = new Map();
+const recall = (cell: Cell): void => {
+  if (cell.fields.size === 0 && !cell.complete) return;
+  cell.wasComplete =
+    cell.complete || (cell.wasComplete && cell.fields.size > 0);
+  cell.former = new Map([...cell.former, ...cell.fields]);
+};
 class ObligationBudgetError extends S.TaggedError<
   ObligationBudgetError,
   { readonly brand: unique symbol }
@@ -166,23 +197,17 @@ const copyState = (st: State): State => ({
   heap: new Map(
     A.map(
       [...st.heap],
-      ([k, c]) =>
-        [
-          k,
-          {
-            fields: new Map(c.fields),
-            complete: c.complete,
-            escaped: c.escaped,
-          },
-        ] as const
+      ([k, c]) => [k, { ...c, fields: new Map(c.fields) }] as const
     )
   ),
   dead: st.dead,
+  roaming: st.roaming,
 });
 const adopt = (st: State, from: State): void => {
   st.vars = from.vars;
   st.heap = from.heap;
   st.dead = from.dead;
+  st.roaming = from.roaming;
 };
 const isIndex = (key: string | null): key is string =>
   key !== null && /^\d+$/u.test(key);
@@ -223,12 +248,13 @@ const evaluateProgram = (
   const operands = new Map<AstNode, readonly [Val, Val]>();
   const nestedWrites = new Map<Binding, boolean>();
   const laterMembers = new Map<AstNode, ReadonlySet<string | null>>();
-  const ran = new Map<string, ReadonlySet<Val>>();
+  const ran = new Map<string, Effects>();
   const generic = new Set<string>();
   const executed = new Set<Val>();
   const specialized = new Set<Val>();
   const stack: Array<AstNode> = [];
-  let touched = new Set<Val>();
+  let touched = new Map<Val, boolean>();
+  let roamed = false;
   let active = 0;
   let quiet = 0;
   let inlined = 0;
@@ -267,13 +293,19 @@ const evaluateProgram = (
       ? "constant-obligation"
       : "circular-alias";
 
-  const scoped = <T>(run: () => T): readonly [T, ReadonlySet<Val>] => {
-    const outer = touched;
-    const mine = new Set<Val>();
-    touched = mine;
+  const touch = (v: Val, lost = false) => {
+    touched.set(v, lost || touched.get(v) === true);
+  };
+  const scoped = <T>(run: () => T): readonly [T, Effects] => {
+    const [outer, wandered] = [touched, roamed];
+    const cells = new Map<Val, boolean>();
+    touched = cells;
+    roamed = false;
     const out = run();
+    const mine: Effects = { cells, roams: roamed };
     touched = outer;
-    for (const v of mine) outer.add(v);
+    roamed ||= wandered;
+    for (const [v, lost] of cells) touch(v, lost);
     return [out, mine];
   };
   const quietly = <T>(run: () => T): T => {
@@ -286,7 +318,15 @@ const evaluateProgram = (
   const cellOf = (st: State, base: Val): Cell => {
     const hit = st.heap.get(base);
     if (hit !== undefined) return hit;
-    const made: Cell = { fields: new Map(), complete: false, escaped: true };
+    const made: Cell = {
+      fields: new Map(),
+      complete: false,
+      escaped: true,
+      former: NO_FIELDS,
+      wasComplete: false,
+      roams: base.tag === "opaque" && base.roams,
+      dynamic: false,
+    };
     st.heap.set(base, made);
     return made;
   };
@@ -297,9 +337,27 @@ const evaluateProgram = (
     isArray = false
   ): Val => {
     const v = values.object(isArray);
-    st.heap.set(v, { fields: new Map(fields), complete, escaped: false });
+    st.heap.set(v, {
+      fields: new Map(fields),
+      complete,
+      escaped: false,
+      former: NO_FIELDS,
+      wasComplete: false,
+      roams: !complete,
+      dynamic: false,
+    });
     return v;
   };
+  const arrayOf = (st: State, items: ReadonlyArray<Val>): Val =>
+    newObject(
+      st,
+      [
+        ...A.map(items, (v, i) => [String(i), v] as const),
+        ["length", lit(items.length)],
+      ],
+      true,
+      true
+    );
   const read = (st: State, base: Val, key: string): Val => {
     if (base.tag === "choice") {
       const parts = A.map(base.options, (o) => read(st, o, key));
@@ -325,12 +383,31 @@ const evaluateProgram = (
     }
     const cell = cellOf(st, base);
     const hit = cell.fields.get(key);
-    if (hit !== undefined) return hit.tag === "volatile" ? fresh() : hit;
+    if (hit?.tag === "volatile") {
+      access(st, base, hit);
+      return fresh();
+    }
+    if (hit !== undefined) return hit;
     if (cell.complete && !Str.startsWith("@")(key) && !PROTOTYPE_KEYS.has(key))
       return undef;
-    const made = fresh();
-    cell.fields.set(key, made);
+    const made = fresh(
+      cell.former.get(key),
+      cell.roams &&
+        (isIndex(key) || Str.startsWith("@")(key) || index.mayHold(key))
+    );
+    if (!cell.dynamic) cell.fields.set(key, made);
     return made;
+  };
+  const access = (
+    st: State,
+    base: Val,
+    accessor: Extract<Val, { readonly tag: "volatile" }>
+  ) => {
+    for (const body of accessor.bodies) {
+      escape(st, body);
+      if (body.tag === "fn" && X.usesReceiver(body.node)) escape(st, base);
+    }
+    invalidate(st);
   };
   const dropFields = (cell: Cell, test: (key: string) => boolean): boolean => {
     let dropped = false;
@@ -360,10 +437,32 @@ const evaluateProgram = (
     cell.fields.set("length", length);
     cell.complete &&= size !== undefined;
   };
-  const expose = (cell: Cell) => {
+  const isLocal = (v: Val): boolean =>
+    v.tag === "opaque" ? v.roams : v.tag !== "api";
+  const expose = (cell: Cell, lost = false, roams = false) => {
+    if (lost) recall(cell);
+    else if (cell.fields.size > 0) cell.former = NO_FIELDS;
     cell.fields.clear();
     cell.complete = false;
     cell.escaped = true;
+    cell.roams ||= roams;
+  };
+  const wander = (st: State, key: string | null) => {
+    roamed = true;
+    for (const [v, cell] of st.heap) {
+      touch(v, true);
+      recall(cell);
+      forget(cell, key);
+      cell.roams ||= isLocal(v);
+    }
+  };
+  const exposeEverything = (st: State) => {
+    roamed = true;
+    st.roaming = true;
+    for (const [v, cell] of st.heap) {
+      touch(v, true);
+      expose(cell, true, isLocal(v));
+    }
   };
   const write = (st: State, base: Val, key: string | null, v: Val): void => {
     if (base.tag === "choice") {
@@ -371,8 +470,21 @@ const evaluateProgram = (
       for (const o of base.options) write(st, o, key, fresh());
       return;
     }
+    if (base.tag === "opaque" && base.roams) wander(st, key);
     const cell = cellOf(st, base);
-    touched.add(base);
+    touch(base);
+    const held = key === null ? undefined : cell.fields.get(key);
+    if (held?.tag === "volatile") {
+      escape(st, v);
+      access(st, base, held);
+      return;
+    }
+    if (key === "__proto__") {
+      escape(st, v);
+      recall(cell);
+      cell.dynamic = true;
+      cell.complete = false;
+    }
     if (cell.escaped) {
       escape(st, v);
       for (const [other, c] of st.heap)
@@ -391,12 +503,16 @@ const evaluateProgram = (
     if (!complete && isIndex(key)) cell.fields.delete("length");
     cell.fields.set(key, v);
     if (!Str.startsWith("@")(key)) cell.complete = complete;
+    if (!cell.dynamic) return;
+    recall(cell);
+    cell.fields.delete(key);
   };
-  const invalidate = (st: State) => {
-    for (const c of st.heap.values())
+  const invalidate = (st: State, lost = false) => {
+    if (st.roaming) exposeEverything(st);
+    for (const [v, c] of st.heap)
       if (c.escaped) {
-        c.fields.clear();
-        c.complete = false;
+        expose(c, lost);
+        if (lost) touch(v, true);
       }
     for (const b of st.vars.keys()) {
       let nested = nestedWrites.get(b);
@@ -404,19 +520,22 @@ const evaluateProgram = (
         nested = index.writtenInClosure(b);
         nestedWrites.set(b, nested);
       }
-      if (nested) st.vars.delete(b);
+      if (!nested) continue;
+      if (lost) st.vars.set(b, fresh(st.vars.get(b), index.mayAlias(b)));
+      else st.vars.delete(b);
     }
   };
-  const exposeAll = (st: State, vals: ReadonlySet<Val>) => {
-    for (const v of vals) {
-      touched.add(v);
+  const applyEffects = (st: State, effects: Effects, lost = false) => {
+    for (const [v, gone] of effects.cells) {
+      touch(v, lost || gone);
       const cell = st.heap.get(v);
-      if (cell !== undefined) expose(cell);
+      if (cell !== undefined) expose(cell, lost || gone, isLocal(v));
     }
+    if (effects.roams) exposeEverything(st);
   };
   const escape = (st: State, v: Val): void => {
     if (v.tag === "fn") {
-      exposeAll(st, runDeferred(st, v));
+      applyEffects(st, runDeferred(st, v));
       return;
     }
     if (v.tag === "wrapped") {
@@ -431,10 +550,15 @@ const evaluateProgram = (
       for (const o of v.options) escape(st, o);
       return;
     }
+    if (v.tag === "volatile") {
+      for (const body of v.bodies) escape(st, body);
+      return;
+    }
+    if (values.isRoaming(v)) exposeEverything(st);
     if (v.tag === "term") return;
     const cell = st.heap.get(v);
     if (cell === undefined) return;
-    touched.add(v);
+    touch(v);
     if (cell.escaped && v.tag === "obj") return;
     const inner = [...cell.fields.values()];
     expose(cell);
@@ -451,7 +575,12 @@ const evaluateProgram = (
     if (a.dead) return [b, vb ?? undef];
     if (b.dead) return [a, va ?? undef];
     const memo = new Map<string, Val>();
-    const out: State = { vars: new Map(), heap: new Map(), dead: false };
+    const out: State = {
+      vars: new Map(),
+      heap: new Map(),
+      dead: false,
+      roaming: a.roaming || b.roaming,
+    };
     const phi = (x: Val, y: Val): Val => {
       if (x === y) return x;
       const key = `${String(x.id)}:${String(y.id)}`;
@@ -461,29 +590,39 @@ const evaluateProgram = (
       memo.set(key, made);
       return made;
     };
-    const mergeCells = (x: Cell, y: Cell): Cell => {
+    const mergeCells = (x: Cell, y: Cell, local = true): Cell => {
       const fields = new Map<string, Val>();
-      for (const [k, v] of x.fields) {
-        const w = y.fields.get(k);
-        if (w !== undefined) fields.set(k, phi(v, w));
+      let dropped = false;
+      for (const k of new Set([...x.fields.keys(), ...y.fields.keys()])) {
+        const v = x.fields.get(k) ?? (x.complete ? undef : undefined);
+        const w = y.fields.get(k) ?? (y.complete ? undef : undefined);
+        if (v === undefined || w === undefined) dropped = true;
+        else fields.set(k, mergeFields(v, w));
       }
       return {
         fields,
-        complete:
-          x.complete &&
-          y.complete &&
-          fields.size === x.fields.size &&
-          fields.size === y.fields.size,
+        complete: x.complete && y.complete,
         escaped: x.escaped || y.escaped,
+        former: new Map([...x.former, ...y.former]),
+        wasComplete: x.wasComplete || y.wasComplete,
+        roams: x.roams || y.roams || (dropped && local),
+        dynamic: x.dynamic || y.dynamic,
       };
     };
+    const mergeFields = (v: Val, w: Val): Val =>
+      v !== w && (v.tag === "volatile" || w.tag === "volatile")
+        ? values.volatile([
+            ...(v.tag === "volatile" ? v.bodies : [v]),
+            ...(w.tag === "volatile" ? w.bodies : [w]),
+          ])
+        : phi(v, w);
     for (const [k, v] of a.vars) {
       const w = b.vars.get(k);
       if (w !== undefined) out.vars.set(k, phi(v, w));
     }
     for (const [k, c] of a.heap) {
       const d = b.heap.get(k);
-      if (d !== undefined) out.heap.set(k, mergeCells(c, d));
+      if (d !== undefined) out.heap.set(k, mergeCells(c, d, isLocal(k)));
       else if (k.tag === "obj") out.heap.set(k, c);
     }
     for (const [k, c] of b.heap)
@@ -520,7 +659,7 @@ const evaluateProgram = (
   const readVar = (st: State, b: Binding): Val => {
     const hit = st.vars.get(b);
     if (hit !== undefined) return hit;
-    const made = fresh();
+    const made = fresh(undefined, index.mayAlias(b));
     st.vars.set(b, made);
     return made;
   };
@@ -559,6 +698,90 @@ const evaluateProgram = (
     active -= 1;
   };
 
+  const guardLoss = (
+    test: unknown,
+    v: Val,
+    consequent: unknown,
+    alternate: unknown
+  ) => {
+    if (!values.isLost(v) || !X.comparesValues(test)) return;
+    const known = values.truth(values.restored(v));
+    if (known === undefined) return;
+    const [taken, dead] = known
+      ? [consequent, alternate]
+      : [alternate, consequent];
+    const n = X.unwrap(test);
+    if (!X.isNode(n)) return;
+    if ((X.isNode(dead) && X.hasObligation(dead)) || X.leaves(taken))
+      record("unresolved", n);
+  };
+
+  const placeOf = (
+    st: State,
+    env: Env,
+    pattern: unknown
+  ): ((s: State, v: Val) => void) => {
+    const p = X.unwrap(pattern);
+    if (!X.isNode(p) || X.typeOf(p) !== "MemberExpression")
+      return (s, v) => bindPattern(s, env, p, v, "assign");
+    const base = evaluate(st, env, p["object"]);
+    const key = memberKey(st, env, p);
+    return (s, v) => write(s, base, key, v);
+  };
+  const withDefault = (st: State, env: Env, v: Val, fallback: unknown): Val => {
+    if (v === undef) return evaluate(st, env, fallback);
+    if (v.tag === "lit" || v.tag === "obj" || v.tag === "fn") return v;
+    const other = cloneState(st);
+    const [joined, out] = joinStates(
+      st,
+      other,
+      v,
+      evaluate(other, env, fallback)
+    );
+    adopt(st, joined);
+    return out;
+  };
+  const bindElement = (
+    st: State,
+    env: Env,
+    element: unknown,
+    how: "declare" | "assign",
+    get: () => Val
+  ) => {
+    const p = X.unwrap(element);
+    const hasDefault = X.isNode(p) && X.typeOf(p) === "AssignmentPattern";
+    const inner = hasDefault ? p["left"] : p;
+    if (how === "declare") {
+      const v = get();
+      bindPattern(
+        st,
+        env,
+        inner,
+        hasDefault ? withDefault(st, env, v, p["right"]) : v,
+        how
+      );
+      return;
+    }
+    const place = placeOf(st, env, inner);
+    const v = get();
+    place(st, hasDefault ? withDefault(st, env, v, p["right"]) : v);
+  };
+  const restOf = (st: State, v: Val, taken: ReadonlySet<string>): Val => {
+    const cell = st.heap.get(v);
+    if (v.tag !== "obj" || cell === undefined || cell.escaped) {
+      escape(st, v);
+      return fresh();
+    }
+    const kept = A.filter(
+      [...cell.fields],
+      ([k]) => !taken.has(k) && !(v.isArray && k === "length")
+    );
+    return newObject(
+      st,
+      A.map(kept, ([k]) => [k, read(st, v, k)] as const),
+      cell.complete && !A.some([...taken], (k) => Str.startsWith("@")(k))
+    );
+  };
   const bindPattern = (
     st: State,
     env: Env,
@@ -581,57 +804,78 @@ const evaluateProgram = (
         else globals.delete(name);
         return;
       }
-      case "MemberExpression": {
-        const base = evaluate(st, env, p["object"]);
-        write(st, base, memberKey(st, env, p), v);
+      case "MemberExpression":
+        placeOf(st, env, p)(st, v);
         return;
-      }
-      case "ObjectPattern":
+      case "ObjectPattern": {
+        const taken = new Set<string>();
         for (const x of X.nodesOf(p, "properties")) {
           if (!X.isNode(x)) continue;
           if (X.typeOf(x) !== "Property") {
-            bindPattern(st, env, x["argument"], fresh(), how);
+            bindElement(st, env, x["argument"], how, () =>
+              restOf(st, v, taken)
+            );
             continue;
           }
-          bindPattern(
-            st,
-            env,
-            x["value"],
-            read(st, v, memberKey(st, env, x)),
-            how
-          );
+          const key = memberKey(st, env, x);
+          taken.add(key);
+          bindElement(st, env, x["value"], how, () => read(st, v, key));
         }
-        return;
-      case "ArrayPattern":
-        for (const [i, x] of X.nodesOf(p, "elements").entries()) {
-          if (X.typeOf(x) === "RestElement" && X.isNode(x))
-            bindPattern(st, env, x["argument"], fresh(), how);
-          else bindPattern(st, env, x, read(st, v, String(i)), how);
-        }
-        return;
-      case "AssignmentPattern": {
-        let next = v;
-        if (v === undef) next = evaluate(st, env, p["right"]);
-        else if (v.tag !== "lit" && v.tag !== "obj" && v.tag !== "fn") {
-          const other = cloneState(st);
-          const fallback = evaluate(other, env, p["right"]);
-          const [joined, out] = joinStates(st, other, v, fallback);
-          adopt(st, joined);
-          next = out;
-        }
-        bindPattern(st, env, p["left"], next, how);
         return;
       }
+      case "ArrayPattern":
+        if (values.isTracked(v) && elementsOf(st, v) === undefined)
+          unknownCall(st, [v]);
+        for (const [i, x] of X.nodesOf(p, "elements").entries()) {
+          if (X.typeOf(x) !== "RestElement" || !X.isNode(x)) {
+            bindElement(st, env, x, how, () => read(st, v, String(i)));
+            continue;
+          }
+          bindElement(st, env, x["argument"], how, () => {
+            const known = elementsOf(st, v);
+            if (known !== undefined) return arrayOf(st, known.slice(i));
+            escape(st, v);
+            return fresh();
+          });
+        }
+        return;
+      case "AssignmentPattern":
+        bindPattern(
+          st,
+          env,
+          p["left"],
+          withDefault(st, env, v, p["right"]),
+          how
+        );
+        return;
       case "TSParameterProperty":
         bindPattern(st, env, p["parameter"], v, how);
         return;
       default:
     }
   };
+  const isInertValue = (st: State, v: Val, depth = 0): boolean => {
+    if (v.tag === "choice")
+      return A.every(v.options, (o) => isInertValue(st, o, depth));
+    if (v.tag !== "obj") return true;
+    const cell = st.heap.get(v);
+    if (cell === undefined || !cell.complete || cell.dynamic || depth > 8)
+      return false;
+    if (cell.fields.has("toString") || cell.fields.has("valueOf")) return false;
+    return (
+      !v.isArray ||
+      A.every([...cell.fields.values()], (x) => isInertValue(st, x, depth + 1))
+    );
+  };
+  const convert = (st: State, ...vals: ReadonlyArray<Val>) => {
+    const active = A.filter(vals, (v) => !isInertValue(st, v));
+    if (active.length > 0) unknownCall(st, active);
+  };
   const memberKey = (st: State, env: Env, member: AstNode): string => {
     const known = X.staticKey(member);
     if (known !== null) return known;
     const key = evaluate(st, env, member["property"] ?? member["key"]);
+    convert(st, key);
     return key.tag === "lit" ? String(key.value) : `@${String(key.id)}`;
   };
 
@@ -639,7 +883,8 @@ const evaluateProgram = (
     st: State,
     fn: FnVal,
     args: Args,
-    predicate: boolean
+    predicate: boolean,
+    self?: Val
   ): ReadonlyArray<Exit> => {
     const { node } = fn;
     const frame = makeFrame(predicate);
@@ -648,8 +893,12 @@ const evaluateProgram = (
     executed.add(fn);
     stack.push(node);
     if (X.typeOf(node) !== "ArrowFunctionExpression") {
-      st.vars.set(declare(scope, "this"), fresh());
-      st.vars.set(declare(scope, "arguments"), fresh());
+      const supplied = args !== null && X.usesReceiver(node);
+      st.vars.set(declare(scope, "this"), self ?? fresh());
+      st.vars.set(
+        declare(scope, "arguments"),
+        supplied ? arrayOf(st, args) : fresh()
+      );
       if (X.typeOf(node) === "FunctionExpression")
         for (const name of X.patternNames(node["id"]))
           st.vars.set(declare(scope, name), fresh());
@@ -663,7 +912,13 @@ const evaluateProgram = (
     }
     for (const [i, p] of params.entries()) {
       if (X.typeOf(p) === "RestElement" && X.isNode(p))
-        bindPattern(st, env, p["argument"], fresh(), "declare");
+        bindPattern(
+          st,
+          env,
+          p["argument"],
+          args === null ? fresh() : arrayOf(st, args.slice(i)),
+          "declare"
+        );
       else
         bindPattern(
           st,
@@ -711,6 +966,19 @@ const evaluateProgram = (
       return { state, value };
     });
   };
+  const exposeDeep = (st: State, v: Val, seen = new Set<Val>()): void => {
+    if (seen.has(v)) return;
+    seen.add(v);
+    if (v.tag === "choice") {
+      for (const o of v.options) exposeDeep(st, o, seen);
+      return;
+    }
+    const cell = st.heap.get(v);
+    if (cell === undefined) return;
+    const inner = [...cell.fields.values()];
+    expose(cell);
+    for (const x of inner) exposeDeep(st, x, seen);
+  };
   const deferredState = (
     st: State,
     fnNode: AstNode,
@@ -725,16 +993,16 @@ const evaluateProgram = (
     }
     for (const [b, v] of out.vars) {
       if (index.writtenLater(b, fnNode)) out.vars.delete(b);
-      if (index.sharedLater(b, fnNode))
-        for (const o of values.optionsOf(v)) {
-          const cell = out.heap.get(o);
-          if (cell !== undefined) expose(cell);
-        }
+      if (index.sharedLater(b, fnNode)) exposeDeep(out, v);
     }
     for (const [v, cell] of out.heap) {
       if (args?.includes(v) === true) continue;
       if (cell.escaped) expose(cell);
-      else for (const key of later) forget(cell, key);
+      else
+        for (const key of later) {
+          forget(cell, key);
+          cell.roams = true;
+        }
     }
     return out;
   };
@@ -747,16 +1015,95 @@ const evaluateProgram = (
     [site, inlined, special] = outer;
     return out;
   };
-  const runDeferred = (st: State, fn: FnVal): ReadonlySet<Val> => {
+  const calleeOf = (
+    st: State,
+    fn: FnVal,
+    callee: unknown,
+    locals: ReadonlySet<string>
+  ): Val | undefined => {
+    const c = X.unwrap(callee);
+    if (!X.isNode(c)) return undefined;
+    if (X.typeOf(c) === "Identifier") {
+      const name = X.textOf(c, "name");
+      if (locals.has(name)) return undefined;
+      const b = lookup(fn.scope, name);
+      return b === undefined ? globalVal(name) : st.vars.get(b);
+    }
+    if (X.typeOf(c) !== "MemberExpression") return undefined;
+    const object = X.unwrap(c["object"]);
+    const key = X.staticKey(c);
+    if (key === null || !X.isNode(object)) return undefined;
+    if (X.typeOf(object) === "CallExpression") {
+      const maker = calleeOf(st, fn, object["callee"], locals);
+      return maker?.tag === "api" &&
+        maker.path === "expect" &&
+        MATCHERS.has(key)
+        ? maker
+        : undefined;
+    }
+    const base = calleeOf(st, fn, object, locals);
+    return base?.tag === "api" && API_ROOTS.has(base.path)
+      ? values.api(`${base.path}.${key}`)
+      : undefined;
+  };
+  const isInert = (path: string): boolean =>
+    ASSERTIONS.has(path) ||
+    GUARDS.has(path) ||
+    PURE_GLOBALS.has(path) ||
+    path === "Object.is" ||
+    Str.startsWith("Math.")(path);
+  const cannotMutate = (
+    st: State,
+    fn: FnVal,
+    seen = new Set<AstNode>()
+  ): boolean => {
+    const { node } = fn;
+    if (seen.has(node)) return true;
+    seen.add(node);
+    const locals = X.localNames(node);
+    const isOwn = (pattern: unknown) =>
+      X.patternMembers(pattern).length === 0 &&
+      A.every(X.patternNames(pattern), (name) => locals.has(name));
+    const inert = (n: AstNode): boolean => {
+      charge(1);
+      const type = X.typeOf(n);
+      if (X.IMPURE.has(type) || n["generator"] === true || n["async"] === true)
+        return false;
+      if (type === "AssignmentExpression" && !isOwn(n["left"])) return false;
+      if (type === "UpdateExpression" && !isOwn(n["argument"])) return false;
+      if (type === "UnaryExpression" && n["operator"] === "delete")
+        return false;
+      if (type === "MemberExpression" && index.hasAccessor(X.staticKey(n)))
+        return false;
+      if (type === "CallExpression") {
+        const target = calleeOf(st, fn, n["callee"], locals);
+        const safe =
+          target?.tag === "fn"
+            ? cannotMutate(st, target, seen)
+            : target?.tag === "api" && isInert(target.path);
+        if (!safe) return false;
+      }
+      return A.every(X.childrenOf(n), inert);
+    };
+    return inert(node);
+  };
+  const NOTHING: Effects = { cells: new Map(), roams: false };
+  const runDeferred = (st: State, fn: FnVal): Effects => {
     const key = `${String(fn.id)}:${String(active > 0)}:${String(quiet > 0)}`;
     const hit = ran.get(key);
     if (hit !== undefined) return hit;
-    if (stack.includes(fn.node)) return new Set(st.heap.keys());
+    if (stack.includes(fn.node))
+      return cannotMutate(st, fn)
+        ? NOTHING
+        : {
+            cells: new Map(A.map([...st.heap.keys()], (v) => [v, true])),
+            roams: true,
+          };
     const [, mine] = scoped(() =>
-      isolated(
-        () => runFunction(deferredState(st, fn.node), fn, null, false),
-        fn
-      )
+      isolated(() => {
+        const exits = runFunction(deferredState(st, fn.node), fn, null, false);
+        for (const e of exits) escape(e.state, e.value);
+      }, fn)
     );
     ran.set(key, mine);
     return mine;
@@ -772,26 +1119,56 @@ const evaluateProgram = (
       fn
     );
 
-  const unknownCall = (st: State, parts: ReadonlyArray<Val>): Val => {
+  const unknownCall = (
+    st: State,
+    parts: ReadonlyArray<Val>,
+    lost = false
+  ): Val => {
     live += 1;
-    for (const v of parts) escape(st, v);
-    invalidate(st);
+    if (lost) {
+      const [, mine] = scoped(() => {
+        for (const v of parts) escape(st, v);
+      });
+      applyEffects(st, mine, true);
+    } else for (const v of parts) escape(st, v);
+    invalidate(st, lost);
     return fresh();
+  };
+  const recallEntry = (entry: State, after: State, mine: Effects) => {
+    const erased = (now: Val | undefined, then: Val) =>
+      now === undefined || (now.tag === "opaque" && now !== then);
+    for (const [b, then] of entry.vars)
+      if (index.isWritten(b) && erased(after.vars.get(b), then))
+        after.vars.set(b, fresh(then, index.mayAlias(b)));
+    for (const [v, gone] of mine.cells) {
+      const [then, now] = [entry.heap.get(v), after.heap.get(v)];
+      if (!gone || then === undefined || now === undefined) continue;
+      const former = new Map(now.former);
+      for (const [k, value] of then.fields)
+        if (erased(now.fields.get(k), value)) {
+          now.fields.delete(k);
+          former.set(k, value);
+        }
+      now.former = former;
+      now.wasComplete ||= then.complete;
+    }
   };
   const inline = (
     st: State,
     env: Env,
     fn: FnVal,
     args: Args,
-    call: AstNode
+    call: AstNode,
+    self?: Val
   ): Val => {
     const { node } = fn;
-    if (stack.includes(node)) {
-      exposeAll(st, new Set(st.heap.keys()));
-      return unknownCall(st, args ?? []);
+    const recursive = stack.includes(node);
+    if (recursive || inlined >= (active > 0 ? MAX_INLINE : MAX_SETUP_INLINE)) {
+      if (cannotMutate(st, fn)) return fresh(undefined, true);
+      if (recursive) exposeEverything(st);
+      const given = [...(args ?? []), ...(self === undefined ? [] : [self])];
+      return unknownCall(st, recursive ? given : [fn, ...given], true);
     }
-    if (inlined >= (active > 0 ? MAX_INLINE : MAX_SETUP_INLINE))
-      return unknownCall(st, [fn, ...(args ?? [])]);
     if (active > 0 && quiet === 0) {
       const key = String(fn.id);
       if (!generic.has(key)) {
@@ -806,29 +1183,54 @@ const evaluateProgram = (
     const general = special;
     special ||= args === null || args.length > 0 || specialized.has(fn);
     inlined += 1;
-    const [exits, mine] = scoped(() => runFunction(start, fn, args, false));
+    const [exits, mine] = scoped(() =>
+      runFunction(start, fn, args, false, self)
+    );
     inlined -= 1;
     special = general;
     site = outer;
     if (!direct) {
-      exposeAll(st, mine);
-      return unknownCall(st, args ?? []);
+      applyEffects(st, mine);
+      return unknownCall(st, [
+        ...(args ?? []),
+        ...(self === undefined ? [] : [self]),
+      ]);
     }
     const out = merged(exits, false);
     if (out === undefined) {
       st.dead = true;
       return undef;
     }
+    const lossy =
+      mine.roams || A.some([...mine.cells.values()], (gone) => gone);
+    if (lossy) recallEntry(st, out.state, mine);
     adopt(st, out.state);
     return out.value;
   };
 
-  const deepSame = (st: State, a: Val, b: Val, depth = 0): boolean => {
+  const viewOf = (st: State, v: Val, hopeful: boolean) => {
+    const cell = st.heap.get(v);
+    if (cell === undefined || !hopeful || cell.former.size === 0) return cell;
+    return {
+      fields: new Map([...cell.former, ...cell.fields]),
+      complete: cell.complete || cell.wasComplete,
+    };
+  };
+  const deepSame = (
+    st: State,
+    left: Val,
+    right: Val,
+    hopeful = false,
+    depth = 0
+  ): boolean => {
+    const [a, b] = hopeful
+      ? [values.restored(left), values.restored(right)]
+      : [left, right];
     if (a === b) return true;
     if (values.truth(values.equal(a, b)) === true) return true;
     if (a.tag !== "obj" || b.tag !== "obj" || depth > 8) return false;
     if (a.isArray !== b.isArray) return false;
-    const [ca, cb] = [st.heap.get(a), st.heap.get(b)];
+    const [ca, cb] = [viewOf(st, a, hopeful), viewOf(st, b, hopeful)];
     if (!ca?.complete || !cb?.complete) return false;
     if (ca.fields.size !== cb.fields.size) return false;
     return A.every([...ca.fields], ([k, v]) => {
@@ -837,7 +1239,7 @@ const evaluateProgram = (
         w !== undefined &&
         v.tag !== "volatile" &&
         w.tag !== "volatile" &&
-        deepSame(st, v, w, depth + 1)
+        deepSame(st, v, w, hopeful, depth + 1)
       );
     });
   };
@@ -866,7 +1268,8 @@ const evaluateProgram = (
   const checkConjuncts = (
     condition: unknown,
     wanted: boolean,
-    bareLiteral: boolean
+    bareLiteral: boolean,
+    hopeful = false
   ): boolean => {
     const n = X.unwrap(condition);
     if (!X.isNode(n)) return false;
@@ -877,20 +1280,23 @@ const evaluateProgram = (
     )
       return A.some(
         A.map([n["left"], n["right"]], (side) =>
-          checkConjuncts(side, wanted, false)
+          checkConjuncts(side, wanted, false, hopeful)
         ),
         (hit) => hit
       );
     if (type === "UnaryExpression" && n["operator"] === "!")
-      return checkConjuncts(n["argument"], !wanted, bareLiteral);
-    const v = outcomes.get(n);
-    if (v === undefined || values.truth(v) !== wanted) return false;
+      return checkConjuncts(n["argument"], !wanted, bareLiteral, hopeful);
+    const seen = outcomes.get(n);
+    if (seen === undefined || (hopeful && !values.isLost(seen))) return false;
+    const v = hopeful ? values.restored(seen) : seen;
+    if (values.truth(v) !== wanted) return false;
     if (!bareLiteral && !X.comparesValues(n)) return false;
-    record(kindOf(n), n);
+    record(hopeful ? "unresolved" : kindOf(n), n);
     return true;
   };
   const checkReturn = (argument: unknown) => {
-    checkConjuncts(argument, true, false);
+    if (!checkConjuncts(argument, true, false))
+      checkConjuncts(argument, true, false, true);
   };
   const judge = (
     st: State,
@@ -903,37 +1309,42 @@ const evaluateProgram = (
     const [na, nb] = nodes;
     const [a = undef, b = undef] = vals;
     const asCondition = (wanted: boolean) => {
-      if (!checkConjuncts(na, wanted, true)) live += 1;
+      if (checkConjuncts(na, wanted, true)) return;
+      live += 1;
+      checkConjuncts(na, wanted, true, true);
     };
-    const asPair = (same: boolean) => {
-      if (same) record(pairKind(na, nb, a, b), call);
-      else live += 1;
+    const holds = (hopeful: boolean): boolean => {
+      const [x, y] = hopeful
+        ? [values.restored(a), values.restored(b)]
+        : [a, b];
+      const equal = values.truth(values.equal(x, y));
+      switch (kind) {
+        case "undefined":
+          return negated ? x.tag === "lit" && x !== undef : x === undef;
+        case "differ":
+          return equal === false;
+        case "same":
+          return equal === !negated;
+        case "deep":
+          return negated
+            ? x.tag === "lit" && y.tag === "lit" && equal === false
+            : deepSame(st, a, b, hopeful);
+        case "truthy":
+        case "falsy":
+          return false;
+      }
     };
-    const differs = values.truth(values.equal(a, b)) === false;
-    switch (kind) {
-      case "truthy":
-        return asCondition(!negated);
-      case "falsy":
-        return asCondition(negated);
-      case "undefined":
-        return asPair(negated ? a.tag === "lit" && a !== undef : a === undef);
-      case "differ":
-        return asPair(differs);
-      case "same":
-        if (b.tag === "lit" && typeof b.value === "boolean" && !negated)
-          if (X.comparesValues(na)) return asCondition(b.value);
-        return asPair(
-          negated ? differs : values.truth(values.equal(a, b)) === true
-        );
-      case "deep":
-        if (b.tag === "lit" && typeof b.value === "boolean" && !negated)
-          if (X.comparesValues(na)) return asCondition(b.value);
-        return asPair(
-          negated
-            ? a.tag === "lit" && b.tag === "lit" && differs
-            : deepSame(st, a, b)
-        );
+    const paired = kind === "same" || kind === "deep";
+    if (kind === "truthy") return asCondition(!negated);
+    if (kind === "falsy") return asCondition(negated);
+    if (paired && b.tag === "lit" && typeof b.value === "boolean" && !negated)
+      if (X.comparesValues(na)) return asCondition(b.value);
+    if (holds(false)) {
+      record(pairKind(na, nb, a, b), call);
+      return;
     }
+    live += 1;
+    if (holds(true)) record("unresolved", call);
   };
 
   const runPredicate = (
@@ -955,7 +1366,10 @@ const evaluateProgram = (
       record("unresolved", call);
       return;
     }
-    if (stack.includes(v.node)) return;
+    if (stack.includes(v.node)) {
+      record("unresolved", call);
+      return;
+    }
     const before = live;
     const found = flagged;
     const exits = runCallback(st, v, args, predicate);
@@ -1024,7 +1438,9 @@ const evaluateProgram = (
           return [name, fresh()] as const;
         if (v === w && stable(v)) return [name, v] as const;
         const key = `${String(v.id)}:${String(w.id)}`;
-        const hit = memo.get(key) ?? fresh();
+        const hit =
+          memo.get(key) ??
+          fresh(values.isLost(w) ? values.restored(w) : undefined);
         memo.set(key, hit);
         return [name, hit] as const;
       })
@@ -1212,23 +1628,19 @@ const evaluateProgram = (
       if (X.typeOf(inner) === "ArrayExpression")
         return evalItems(st, env, X.nodesOf(inner, "elements"));
       const value = evaluate(st, env, inner);
-      return spreadItems(st, raw, value);
+      if (value.tag !== "choice") return spreadItems(st, raw, value);
+      const ways = A.map(value.options, (o) => spreadItems(st, raw, o));
+      return [{ node: raw, value, open: true, ways }];
     });
   const variantsOf = (
-    st: State,
     items: ReadonlyArray<Item>
   ): ReadonlyArray<ReadonlyArray<Item>> => {
     let out: ReadonlyArray<ReadonlyArray<Item>> = [[]];
     for (const item of items) {
-      const { node } = item;
-      const options = values.optionsOf(item.value);
+      const options = item.ways ?? [];
       const splits =
-        item.open &&
-        X.isNode(node) &&
-        out.length * options.length <= MAX_VARIANTS;
-      const ways = splits
-        ? A.map(options, (o) => spreadItems(st, node, o))
-        : [[item]];
+        options.length > 0 && out.length * options.length <= MAX_VARIANTS;
+      const ways = splits ? options : [[item]];
       out = A.flatMap(out, (head) => A.map(ways, (way) => [...head, ...way]));
     }
     return out;
@@ -1258,7 +1670,7 @@ const evaluateProgram = (
     items: ReadonlyArray<Item>
   ): void => {
     const stated = EXPLORERS.has(path) && literalChecks(call);
-    for (const variant of variantsOf(st, items)) {
+    for (const variant of variantsOf(items)) {
       if (A.some(variant, (item) => item.open)) record("unresolved", call);
       const item = PROPERTIES.has(path) ? variant.at(-1) : variant[0];
       const slots =
@@ -1277,7 +1689,7 @@ const evaluateProgram = (
     items: ReadonlyArray<Item>
   ): void => {
     const anywhere = A.some(items, (item) => item.open);
-    const found = A.map(variantsOf(st, items), (variant) => ({
+    const found = A.map(variantsOf(items), (variant) => ({
       open: A.some(variant, (item) => item.open),
       specs: A.filter(anywhere ? variant : variant.slice(0, 1), (item) =>
         isTapeSpec(st, item.value)
@@ -1332,6 +1744,8 @@ const evaluateProgram = (
         : values.api(path);
     }
     if (open) return undefined;
+    if (PURE_GLOBALS.has(path) || Str.startsWith("Math.")(path))
+      convert(st, ...vals);
     if (PURE_GLOBALS.has(path) && vals.length === 1)
       return values.coerce(path, first);
     if (Str.startsWith("Math.")(path) && path !== "Math.random")
@@ -1340,7 +1754,19 @@ const evaluateProgram = (
         : values.term(`call:${path}`, vals);
     if (path === "Object.is" && vals.length === 2) {
       operands.set(call, [first, second]);
-      return first === second ? lit(true) : fresh();
+      if (first === second) return lit(true);
+      return values.restored(first) === values.restored(second)
+        ? fresh(lit(true))
+        : fresh();
+    }
+    if (RESHAPERS.has(path)) {
+      unknownCall(st, vals);
+      for (const o of values.optionsOf(first)) {
+        const cell = cellOf(st, o);
+        cell.dynamic = true;
+        touch(o, true);
+      }
+      return first;
     }
     if (path === "Object.freeze") return first;
     if (path === "Object.assign" && first.tag === "obj") {
@@ -1362,10 +1788,10 @@ const evaluateProgram = (
       for (const k of target.fields.keys())
         if (!known.has(k)) target.fields.delete(k);
       target.complete = false;
-      touched.add(into);
+      target.roams = true;
+      touch(into);
     }
-    for (const [k, v] of entries)
-      write(st, into, k, v.tag === "volatile" ? fresh() : v);
+    for (const [k] of entries) write(st, into, k, read(st, from, k));
   };
   const applyNamed = (
     st: State,
@@ -1381,7 +1807,10 @@ const evaluateProgram = (
       if (a === undefined || b === undefined || vals.length > 2)
         return undefined;
       operands.set(call, [a, b]);
-      return deepSame(st, a, b) ? lit(true) : undefined;
+      if (deepSame(st, a, b)) return lit(true);
+      if (!deepSame(st, a, b, true)) return undefined;
+      unknownCall(st, [a, b]);
+      return fresh(lit(true));
     }
     if ((name === "Implies" || name === "implies") && pair[0] && pair[1]) {
       const v = values.logical("or", values.not(pair[0]), pair[1]);
@@ -1405,6 +1834,14 @@ const evaluateProgram = (
   };
   const mayObligate = (v: Val): boolean =>
     v.tag === "api" && OBLIGATIONS.has(v.path);
+  const tentatively = (st: State, n: AstNode, run: () => Val): Val => {
+    if (!X.isOptional(n)) return run();
+    const skipped = cloneState(st);
+    const v = run();
+    const [joined, out] = joinStates(st, skipped, v, undef);
+    adopt(st, joined);
+    return out;
+  };
   const evalCall = (st: State, env: Env, call: AstNode): Val => {
     const callee = X.unwrap(call["callee"]);
     let base: Val | undefined;
@@ -1446,7 +1883,7 @@ const evaluateProgram = (
       if (out !== undefined) return out;
     }
     if (target.tag === "fn")
-      return inline(st, env, target, spread ? null : vals, call);
+      return inline(st, env, target, spread ? null : vals, call, base);
     const named = spread ? undefined : applyNamed(st, key, base, call, vals);
     if (named !== undefined) return named;
     within(() => runWrapper(st, call, items));
@@ -1469,16 +1906,21 @@ const evaluateProgram = (
       }
       const key = memberKey(st, env, p);
       const v = evaluate(st, env, p["value"]);
-      const accessor = p["kind"] === "get" || p["kind"] === "set";
-      write(st, out, key, accessor ? values.volatile() : v);
-      if (key === "__proto__") cellOf(st, out).complete = false;
+      const cell = cellOf(st, out);
+      const held = cell.fields.get(key);
+      cell.fields.delete(key);
+      if (p["kind"] === "get" || p["kind"] === "set") {
+        const bodies = held?.tag === "volatile" ? held.bodies : [];
+        cell.fields.set(key, values.volatile([...bodies, v]));
+        if (Str.startsWith("@")(key)) cell.complete = false;
+      } else write(st, out, key, v);
     }
     return out;
   };
   const evalArray = (st: State, env: Env, node: AstNode): Val => {
     const items = evalItems(st, env, X.nodesOf(node, "elements"));
     return values.either(
-      A.map(variantsOf(st, items), (variant) => {
+      A.map(variantsOf(items), (variant) => {
         if (A.some(variant, (item) => item.open)) {
           for (const item of variant) escape(st, item.value);
           return newObject(st, [], false, true);
@@ -1495,31 +1937,42 @@ const evaluateProgram = (
       })
     );
   };
+  const evalPlace = (
+    st: State,
+    env: Env,
+    pattern: unknown
+  ): readonly [Val, (s: State, v: Val) => void] => {
+    const p = X.unwrap(pattern);
+    if (!X.isNode(p) || X.typeOf(p) !== "MemberExpression")
+      return [evaluate(st, env, p), placeOf(st, env, p)];
+    const base = evaluate(st, env, p["object"]);
+    const key = memberKey(st, env, p);
+    return [read(st, base, key), (s, v) => write(s, base, key, v)];
+  };
   const evalAssign = (st: State, env: Env, node: AstNode): Val => {
     const op = X.textOf(node, "operator");
     const { left, right } = node;
     if (op === "=") {
+      const place = placeOf(st, env, left);
       const v = evaluate(st, env, right);
-      bindPattern(st, env, left, v, "assign");
+      place(st, v);
       return v;
     }
-    const cur = evaluate(st, env, left);
+    const [cur, place] = evalPlace(st, env, left);
     if (op === "&&=" || op === "||=" || op === "??=")
       return branch(
         st,
         () => cur,
         (s) => {
           const v = evaluate(s, env, right);
-          bindPattern(s, env, left, v, "assign");
+          place(s, v);
           return v;
         }
       );
-    const v = values.binary(
-      Str.slice(0, -1)(op),
-      cur,
-      evaluate(st, env, right)
-    );
-    bindPattern(st, env, left, v, "assign");
+    const operand = evaluate(st, env, right);
+    convert(st, cur, operand);
+    const v = values.binary(Str.slice(0, -1)(op), cur, operand);
+    place(st, v);
     return v;
   };
   const nullish = (v: Val): boolean | undefined => {
@@ -1536,6 +1989,9 @@ const evaluateProgram = (
       return left;
     }
     if (known !== undefined) return evaluate(st, env, node["right"]);
+    if (op === "&&") guardLoss(node["left"], left, node["right"], undefined);
+    else if (op === "||")
+      guardLoss(node["left"], left, undefined, node["right"]);
     const other = cloneState(st);
     const right = evaluate(other, env, node["right"]);
     const [joined] = joinStates(st, other);
@@ -1546,7 +2002,10 @@ const evaluateProgram = (
     return values.logical(op === "&&" ? "and" : "or", left, right);
   };
   const evalConditional = (st: State, env: Env, node: AstNode): Val => {
-    const known = values.truth(evaluate(st, env, node["test"]));
+    const test = evaluate(st, env, node["test"]);
+    const known = values.truth(test);
+    if (known === undefined)
+      guardLoss(node["test"], test, node["consequent"], node["alternate"]);
     if (known !== undefined) {
       if (X.comparesValues(node["test"]))
         deadBranch(known ? node["alternate"] : node["consequent"]);
@@ -1559,13 +2018,13 @@ const evaluateProgram = (
     );
   };
   const evalUpdate = (st: State, env: Env, node: AstNode): Val => {
-    const cur = evaluate(st, env, node["argument"]);
+    const [cur, place] = evalPlace(st, env, node["argument"]);
     const op = X.textOf(node, "operator") === "++" ? "+" : "-";
     const one =
       cur.tag === "lit" && typeof cur.value === "bigint" ? lit(1n) : lit(1);
     const next =
       cur.tag === "lit" ? values.binary(op, cur, one) : values.term(op, [cur]);
-    bindPattern(st, env, node["argument"], next, "assign");
+    place(st, next);
     return node["prefix"] === true ? next : cur;
   };
   const evalClass = (st: State, env: Env, node: AstNode): void => {
@@ -1577,16 +2036,20 @@ const evaluateProgram = (
     body.vars.set(declare(scope, "this"), fresh());
     for (const name of X.patternNames(node["id"]))
       body.vars.set(declare(scope, name), fresh());
-    for (const m of X.nodesOf(node["body"], "body")) {
-      if (!X.isNode(m)) continue;
-      if (X.typeOf(m) === "StaticBlock")
-        block(body, { scope: makeScope(scope, m), frame: env.frame }, [
-          ...X.nodesOf(m, "body"),
-        ]);
-      else if (X.isNode(m["value"]))
-        escape(body, evaluate(body, inner, m["value"]));
-      body.dead = false;
-    }
+    const [, mine] = scoped(() => {
+      for (const m of X.nodesOf(node["body"], "body")) {
+        if (!X.isNode(m)) continue;
+        if (m["computed"] === true) evaluate(body, inner, m["key"]);
+        if (X.typeOf(m) === "StaticBlock")
+          block(body, { scope: makeScope(scope, m), frame: env.frame }, [
+            ...X.nodesOf(m, "body"),
+          ]);
+        else if (X.isNode(m["value"]))
+          escape(body, evaluate(body, inner, m["value"]));
+        body.dead = false;
+      }
+    });
+    havoc(st, node, mine);
     invalidate(st);
   };
   const evaluate = (st: State, env: Env, raw: unknown): Val => {
@@ -1620,13 +2083,32 @@ const evaluateProgram = (
         const b = lookup(env.scope, "this");
         return b === undefined ? globalVal("this") : readVar(st, b);
       }
-      case "TemplateLiteral":
+      case "TemplateLiteral": {
+        const parts = A.map(X.nodesOf(n, "expressions"), (e) => {
+          const part = evaluate(st, env, e);
+          convert(st, part);
+          return part;
+        });
         return values.template(
           A.map(X.nodesOf(n, "quasis"), (q) =>
             X.isNode(q) ? X.textOf(q["value"], "cooked") : ""
           ),
-          A.map(X.nodesOf(n, "expressions"), (e) => evaluate(st, env, e))
+          parts
         );
+      }
+      case "TaggedTemplateExpression": {
+        const tag = X.unwrap(n["tag"]);
+        const receiver =
+          X.isNode(tag) && X.typeOf(tag) === "MemberExpression"
+            ? [evaluate(st, env, tag["object"])]
+            : [];
+        const parts = X.nodesOf(n["quasi"], "expressions");
+        return unknownCall(st, [
+          ...receiver,
+          evaluate(st, env, tag),
+          ...A.map(parts, (e) => evaluate(st, env, e)),
+        ]);
+      }
       case "FunctionExpression":
       case "ArrowFunctionExpression":
         return closure(env, n);
@@ -1639,7 +2121,7 @@ const evaluateProgram = (
         return read(st, base, memberKey(st, env, n));
       }
       case "CallExpression":
-        return evalCall(st, env, n);
+        return tentatively(st, n, () => evalCall(st, env, n));
       case "NewExpression": {
         const target = evaluate(st, env, n["callee"]);
         const vals = A.map(
@@ -1653,6 +2135,7 @@ const evaluateProgram = (
         const b = evaluate(st, env, n["right"]);
         const op = X.textOf(n, "operator");
         if (isComparison(op)) operands.set(n, [a, b]);
+        if (op !== "===" && op !== "!==") convert(st, a, b);
         return values.binary(op, a, b);
       }
       case "LogicalExpression":
@@ -1669,7 +2152,9 @@ const evaluateProgram = (
           forget(cellOf(st, base), key);
           return fresh();
         }
-        return values.unary(op, evaluate(st, env, arg));
+        const operand = evaluate(st, env, arg);
+        if (op === "+" || op === "-" || op === "~") convert(st, operand);
+        return values.unary(op, operand);
       }
       case "UpdateExpression":
         return evalUpdate(st, env, n);
@@ -1688,6 +2173,7 @@ const evaluateProgram = (
           return Str.endsWith("Expression")(type) ||
             Str.startsWith("JSX")(type) ||
             type === "Literal" ||
+            type === "TemplateLiteral" ||
             type === "Identifier"
             ? evaluate(st, env, c)
             : undef;
@@ -1697,12 +2183,13 @@ const evaluateProgram = (
     }
   };
 
-  const havoc = (st: State, node: AstNode, mine: ReadonlySet<Val>): void => {
+  const havoc = (st: State, node: AstNode, mine: Effects): void => {
     const { names, keys } = index.mutatedWithin(node);
     for (const b of st.vars.keys()) if (names.has(b.name)) st.vars.delete(b);
     for (const cell of st.heap.values())
       for (const key of keys) if (cell.escaped) forget(cell, key);
-    exposeAll(st, mine);
+    applyEffects(st, { ...mine, roams: false });
+    st.roaming ||= mine.roams;
     if (X.suspends(node)) invalidate(st);
     st.dead = false;
   };
@@ -1725,9 +2212,11 @@ const evaluateProgram = (
       const over = evaluate(st, env, right);
       const cell = st.heap.get(over);
       const empty =
+        type === "ForOfStatement" &&
         over.tag === "obj" &&
         over.isArray &&
         cell?.complete === true &&
+        cell.fields.size === 1 &&
         cell.fields.get("length") === lit(0);
       if (empty) {
         deadBranch(body);
@@ -1748,14 +2237,15 @@ const evaluateProgram = (
         for (const d of X.nodesOf(left, "declarations"))
           if (X.isNode(d)) bindPattern(s, env, d["id"], fresh(), "declare");
       } else if (isEach) bindPattern(s, env, left, fresh(), "assign");
-      if (X.isNode(test) && type !== "DoWhileStatement") evaluate(s, env, test);
+      if (X.isNode(test) && type !== "DoWhileStatement")
+        guardLoss(test, evaluate(s, env, test), body, undefined);
       exec(s, env, body);
       if (s.dead) return;
       if (X.isNode(update)) evaluate(s, env, update);
       if (X.isNode(test) && type === "DoWhileStatement") evaluate(s, env, test);
     };
     const guess = cloneState(st);
-    havoc(guess, n, new Set());
+    havoc(guess, n, NOTHING);
     const exits = env.frame.exits.length;
     const mine = speculate(guess, once);
     env.frame.exits.length = exits;
@@ -1773,7 +2263,9 @@ const evaluateProgram = (
   };
   const execIf = (st: State, env: Env, n: AstNode): void => {
     const { alternate, consequent, test } = n;
-    const known = values.truth(evaluate(st, env, test));
+    const outcome = evaluate(st, env, test);
+    const known = values.truth(outcome);
+    if (known === undefined) guardLoss(test, outcome, consequent, alternate);
     if (known !== undefined) {
       deadBranch(known ? alternate : consequent);
       const taken = known ? consequent : alternate;
@@ -1792,9 +2284,19 @@ const evaluateProgram = (
       }
     );
   };
-  const execTry = (st: State, env: Env, n: AstNode): void => {
+  const completes = (st: State, env: Env, n: AstNode): boolean => {
+    st.dead = false;
+    exec(st, env, n);
+    return !st.dead;
+  };
+  const execTry = (st: State, outer: Env, n: AstNode): void => {
     const { block: body, finalizer, handler } = n;
+    const { frame } = outer;
+    const env: Env = X.leaves(finalizer)
+      ? { ...outer, frame: { ...frame, predicate: false } }
+      : outer;
     const before = cloneState(st);
+    const start = frame.exits.length;
     const [, mine] = scoped(() => exec(st, env, body));
     if (X.isNode(body)) havoc(before, body, mine);
     if (X.isNode(handler)) {
@@ -1807,10 +2309,13 @@ const evaluateProgram = (
       const [joined] = joinStates(st, caught);
       adopt(st, joined);
     }
-    if (X.isNode(finalizer)) {
-      if (st.dead) exec(before, env, finalizer);
-      else exec(st, env, finalizer);
+    if (!X.isNode(finalizer)) return;
+    for (const { state, value } of frame.exits.splice(start)) {
+      const s = cloneState(state);
+      if (completes(s, outer, finalizer)) frame.exits.push({ state: s, value });
     }
+    if (!st.dead) exec(st, outer, finalizer);
+    else exec(before, outer, finalizer);
   };
   const execSwitch = (st: State, env: Env, n: AstNode): void => {
     evaluate(st, env, n["discriminant"]);
@@ -1912,7 +2417,7 @@ const evaluateProgram = (
         return;
       }
       case "ThrowStatement":
-        evaluate(st, env, n["argument"]);
+        escape(st, evaluate(st, env, n["argument"]));
         live += 1;
         st.dead = true;
         return;
@@ -1981,7 +2486,12 @@ const evaluateProgram = (
   const scope = makeScope(null, program);
   const frame = makeFrame(false);
   const env: Env = { scope, frame };
-  const st: State = { vars: new Map(), heap: new Map(), dead: false };
+  const st: State = {
+    vars: new Map(),
+    heap: new Map(),
+    dead: false,
+    roaming: false,
+  };
   for (const name of X.hoistedVars(program))
     st.vars.set(declare(scope, name), undef);
   try {

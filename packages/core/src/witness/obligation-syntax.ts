@@ -17,7 +17,14 @@ interface Site {
 interface MemberWrite extends Site {
   readonly key: string | null;
 }
+interface Source {
+  readonly pos: number;
+  readonly detached: boolean;
+}
 interface MutationIndex {
+  readonly sources: ReadonlyMap<string, ReadonlyArray<Source>>;
+  readonly accessors: ReadonlySet<string | null>;
+  readonly held: ReadonlySet<string | null>;
   readonly writes: ReadonlyMap<string, ReadonlyArray<Site>>;
   readonly bare: ReadonlyMap<string, ReadonlyArray<Site>>;
   readonly members: ReadonlyArray<MemberWrite>;
@@ -213,6 +220,93 @@ export const suspends = (n: AstNode): boolean =>
       typeOf(x) === "YieldExpression" ||
       typeOf(x) === "AwaitExpression"
   );
+export const leaves = (n: unknown): boolean =>
+  isNode(n) &&
+  someNode(
+    n,
+    (x) =>
+      typeOf(x) === "ReturnStatement" ||
+      typeOf(x) === "ThrowStatement" ||
+      typeOf(x) === "BreakStatement" ||
+      typeOf(x) === "ContinueStatement",
+    (x) => !isFunction(x)
+  );
+export const usesReceiver = (n: AstNode): boolean =>
+  someNode(
+    n,
+    (x) =>
+      typeOf(x) === "ThisExpression" ||
+      (typeOf(x) === "Identifier" && textOf(x, "name") === "arguments"),
+    (x) => x === n || typeOf(x) !== "FunctionExpression"
+  );
+export const isOptional = (n: unknown): boolean => {
+  let cur = n;
+  while (isNode(cur)) {
+    if (cur["optional"] === true) return true;
+    const type = typeOf(cur);
+    if (type === "MemberExpression") cur = cur["object"];
+    else if (type === "CallExpression") cur = cur["callee"];
+    else if (type === "TSNonNullExpression") cur = cur["expression"];
+    else return false;
+  }
+  return false;
+};
+const isDetached = (n: unknown): boolean => {
+  const x = unwrap(n);
+  if (!isNode(x)) return true;
+  switch (typeOf(x)) {
+    case "Literal":
+      return x["regex"] === undefined;
+    case "TemplateLiteral":
+    case "BinaryExpression":
+    case "UpdateExpression":
+    case "UnaryExpression":
+    case "AwaitExpression":
+    case "YieldExpression":
+    case "NewExpression":
+      return true;
+    case "Identifier":
+      return textOf(x, "name") === "undefined";
+    case "CallExpression":
+      return typeOf(unwrap(x["callee"])) === "MemberExpression";
+    case "ConditionalExpression":
+      return isDetached(x["consequent"]) && isDetached(x["alternate"]);
+    case "LogicalExpression":
+      return isDetached(x["left"]) && isDetached(x["right"]);
+    default:
+      return false;
+  }
+};
+export const IMPURE = new Set([
+  "NewExpression",
+  "TaggedTemplateExpression",
+  "YieldExpression",
+  "AwaitExpression",
+  "ImportExpression",
+  "ForOfStatement",
+  "SpreadElement",
+  "ClassExpression",
+  "ClassDeclaration",
+]);
+export const localNames = (fn: AstNode): ReadonlySet<string> => {
+  const out = new Set<string>();
+  const visit = (n: AstNode): void => {
+    const type = typeOf(n);
+    const declares =
+      type === "VariableDeclarator" || type === "FunctionDeclaration";
+    if (declares) for (const name of patternNames(n["id"])) out.add(name);
+    if (type === "CatchClause")
+      for (const name of patternNames(n["param"])) out.add(name);
+    if (isFunction(n))
+      for (const p of nodesOf(n, "params"))
+        for (const name of patternNames(p)) out.add(name);
+    for (const c of childrenOf(n)) visit(c);
+  };
+  for (const c of childrenOf(fn)) visit(c);
+  for (const p of nodesOf(fn, "params"))
+    for (const name of patternNames(p)) out.add(name);
+  return out;
+};
 export const mentions = (input: {
   readonly program: AstNode;
   readonly names: ReadonlySet<string>;
@@ -249,7 +343,7 @@ export const patternNames = (pattern: unknown): ReadonlyArray<string> => {
       return [];
   }
 };
-const patternMembers = (pattern: unknown): ReadonlyArray<AstNode> => {
+export const patternMembers = (pattern: unknown): ReadonlyArray<AstNode> => {
   const p = unwrap(pattern);
   if (!isNode(p)) return [];
   switch (typeOf(p)) {
@@ -282,6 +376,15 @@ const collectMutations = (program: AstNode): MutationIndex => {
   const writes = new Map<string, Array<Site>>();
   const bare = new Map<string, Array<Site>>();
   const members: Array<MemberWrite> = [];
+  const sources = new Map<string, Array<Source>>();
+  const accessors = new Set<string | null>();
+  const held = new Set<string | null>();
+  const supply = (pattern: unknown, value: unknown, pos: number) => {
+    const detached =
+      typeOf(unwrap(pattern)) === "Identifier" && isDetached(value);
+    for (const name of patternNames(pattern))
+      sources.set(name, [...(sources.get(name) ?? []), { pos, detached }]);
+  };
   const fnLoops = new Map<AstNode, ReadonlyArray<AstNode>>();
   const fnParents = new Map<AstNode, AstNode | null>();
   const put = (
@@ -307,6 +410,21 @@ const collectMutations = (program: AstNode): MutationIndex => {
         members.push({ ...site, key: staticKey(m) });
     };
     const type = typeOf(n);
+    if (isFunction(n))
+      for (const p of nodesOf(n, "params")) supply(p, n, startOf(p));
+    if (type === "ImportDeclaration")
+      for (const x of nodesOf(n, "specifiers"))
+        if (isNode(x)) supply(x["local"], undefined, site.pos);
+    if (type === "VariableDeclarator") supply(n["id"], n["init"], site.pos);
+    if (type === "AssignmentExpression") {
+      const op = textOf(n, "operator");
+      const copies = op === "=" || op === "||=" || op === "&&=" || op === "??=";
+      supply(n["left"], copies ? n["right"] : undefined, site.pos);
+    }
+    if (type === "Property" || type === "PropertyDefinition")
+      held.add(staticKey(n));
+    if (type === "ClassDeclaration") supply(n["id"], undefined, site.pos);
+    if (n["kind"] === "get" || n["kind"] === "set") accessors.add(staticKey(n));
     if (type === "AssignmentExpression") target(n["left"]);
     else if (
       type === "UpdateExpression" ||
@@ -334,7 +452,16 @@ const collectMutations = (program: AstNode): MutationIndex => {
     for (const c of childrenOf(n)) visit(c, nextFn, nextLoops);
   };
   visit(program, null, []);
-  return { writes, bare, members, fnLoops, fnParents };
+  return {
+    writes,
+    bare,
+    members,
+    fnLoops,
+    fnParents,
+    sources,
+    accessors,
+    held,
+  };
 };
 
 const encloses = (
@@ -375,7 +502,23 @@ export const indexMutations = (program: AstNode) => {
     );
   const keysOf = (sites: ReadonlyArray<MemberWrite>) =>
     new Set(A.map(sites, (w) => w.key));
+  const holders = new Set([
+    ...index.held,
+    ...A.map(index.members, (w) => w.key),
+  ]);
   return {
+    mayHold: (key: string): boolean => holders.has(key) || holders.has(null),
+    hasAccessor: (key: string | null): boolean =>
+      index.accessors.size > 0 &&
+      (key === null || index.accessors.has(null) || index.accessors.has(key)),
+    mayAlias: (b: Binding): boolean => {
+      const known = A.filter(index.sources.get(b.name) ?? [], ({ pos }) =>
+        inside(b.scopeNode, { pos, fnNode: null, loops: [] })
+      );
+      return known.length === 0 || A.some(known, (x) => !x.detached);
+    },
+    isWritten: (b: Binding): boolean =>
+      A.some(index.writes.get(b.name) ?? [], (w) => inside(b.scopeNode, w)),
     writtenInClosure: (b: Binding): boolean =>
       A.some(
         index.writes.get(b.name) ?? [],

@@ -6,8 +6,17 @@ type Primitive = string | number | bigint | boolean | null | undefined;
 
 export type Val =
   | { readonly tag: "lit"; readonly id: number; readonly value: Primitive }
-  | { readonly tag: "opaque"; readonly id: number }
-  | { readonly tag: "volatile"; readonly id: number }
+  | {
+      readonly tag: "opaque";
+      readonly id: number;
+      readonly was: Val | undefined;
+      readonly roams: boolean;
+    }
+  | {
+      readonly tag: "volatile";
+      readonly id: number;
+      readonly bodies: ReadonlyArray<Val>;
+    }
   | { readonly tag: "obj"; readonly id: number; readonly isArray: boolean }
   | { readonly tag: "api"; readonly id: number; readonly path: string }
   | {
@@ -19,6 +28,7 @@ export type Val =
       readonly tag: "term";
       readonly id: number;
       readonly op: string;
+      readonly lost: boolean;
       readonly args: ReadonlyArray<Val>;
     }
   | {
@@ -58,6 +68,8 @@ const MAX_SHIFT = 256;
 const MAX_LEAVES = 64;
 const COMPARISONS = new Set(["===", "!==", "==", "!=", "<", "<=", ">", ">="]);
 const BOOLEAN_OPS = new Set(["eq", "loose", "not", "<", "<="]);
+const SELECTORS = new Set(["and", "or", "??"]);
+const ARITHMETIC = new Set(Str.split(" ")("+ - * / % & | ^ << >> >>> **"));
 const COMMUTATIVE = new Set(["*", "&", "|", "^"]);
 
 export const isComparison = (op: unknown): boolean =>
@@ -158,6 +170,16 @@ const foldOrder = (
   return undefined;
 };
 
+const isLost = (v: Val): boolean => {
+  if (v.tag === "opaque") return v.was !== undefined;
+  if (v.tag === "term") return v.lost;
+  return v.tag === "choice" && Arr.some(v.options, isLost);
+};
+const isRoaming = (v: Val): boolean =>
+  v.tag === "opaque"
+    ? v.roams
+    : v.tag === "term" && SELECTORS.has(v.op) && Arr.some(v.args, isRoaming);
+
 export const makeValues = () => {
   let next = 0;
   const interned = new Map<string, Val>();
@@ -186,11 +208,20 @@ export const makeValues = () => {
         Arr.map(args, (a) => String(a.id)),
         ","
       )}`,
-      () => ({ tag: "term", id: id(), op, args })
+      () => ({ tag: "term", id: id(), op, args, lost: Arr.some(args, isLost) })
     );
-  const fresh = (): Val => ({ tag: "opaque", id: id() });
+  const fresh = (was?: Val, roams = false): Val => ({
+    tag: "opaque",
+    id: id(),
+    was,
+    roams,
+  });
   const object = (isArray: boolean): Val => ({ tag: "obj", id: id(), isArray });
-  const volatile = (): Val => ({ tag: "volatile", id: id() });
+  const volatile = (bodies: ReadonlyArray<Val>): Val => ({
+    tag: "volatile",
+    id: id(),
+    bodies,
+  });
   const closure = (node: AstNode, scope: Scope): FnVal => ({
     tag: "fn",
     id: id(),
@@ -267,7 +298,7 @@ export const makeValues = () => {
     if (only !== undefined && options.length === 1) return only;
     return Arr.some(options, isTracked)
       ? { tag: "choice", id: id(), options }
-      : fresh();
+      : fresh(undefined, Arr.some(options, isRoaming));
   };
   const isIdentity = (v: Val): boolean => v.tag === "obj" || v.tag === "fn";
   const isMutable = (v: Val): boolean => v.tag === "choice" || isIdentity(v);
@@ -343,6 +374,24 @@ export const makeValues = () => {
     }
     return term(`unary:${op}`, [v]);
   };
+  const rebuild = (op: string, args: ReadonlyArray<Val>): Val => {
+    const [a, b] = args;
+    if (a === undefined) return term(op, args);
+    if (op === "not") return not(a);
+    if (Str.startsWith("unary:")(op)) return unary(Str.slice(6)(op), a);
+    if (b === undefined) return term(op, args);
+    if (op === "eq") return equal(a, b);
+    if (op === "loose") return equal(a, b, false);
+    if (op === "and" || op === "or") return logical(op, a, b);
+    return op === "<" || op === "<=" || ARITHMETIC.has(op)
+      ? binary(op, a, b)
+      : term(op, args);
+  };
+  const restored = (v: Val): Val => {
+    if (!isLost(v)) return v;
+    if (v.tag === "opaque") return v.was === undefined ? v : restored(v.was);
+    return v.tag === "term" ? rebuild(v.op, Arr.map(v.args, restored)) : v;
+  };
   const template = (
     texts: ReadonlyArray<string>,
     parts: ReadonlyArray<Val>
@@ -392,6 +441,9 @@ export const makeValues = () => {
     optionsOf,
     isCondition,
     isTracked,
+    isLost,
+    isRoaming,
+    restored,
     truth,
     not,
     logical,
