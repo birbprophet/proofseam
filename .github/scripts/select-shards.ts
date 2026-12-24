@@ -361,6 +361,7 @@ export const loadFormalSuites = (
 
 const MAX_BUFFER = 256 * 1024 * 1024;
 const CODE_FILE = /\.[cm]?[jt]sx?$/u;
+const TYPESCRIPT_FILE = /\.(?:[cm]?ts|tsx)$/u;
 const PRODUCTION_SOURCE = /^packages\/[^/]+\/src\//u;
 const REGEX_PREFIX_WORDS = new Set<string>([
   "await",
@@ -459,7 +460,6 @@ const tokenizeSource = (source: string): ReadonlyArray<SourceToken> => {
 };
 
 export const parseModuleSpecifiers = (source: string): ReadonlySet<string> => {
-  stripTypeScriptTypes(source);
   const tokens = tokenizeSource(source);
   const found = new Set<string>();
   const is = (index: number, text: string): boolean => {
@@ -520,6 +520,11 @@ export interface SourceTree {
   readonly files: ReadonlySet<string>;
   readonly read: (path: string) => string;
 }
+
+const readJavaScript = (tree: SourceTree, file: string): string => {
+  const source = tree.read(file);
+  return TYPESCRIPT_FILE.test(file) ? stripTypeScriptTypes(source) : source;
+};
 
 const readAliases = (
   tree: SourceTree
@@ -619,6 +624,7 @@ export const closeFormalSuites = ({
     if (known !== undefined) return known;
     if (!tree.files.has(importer))
       throw new Error(`missing source file: ${importer}`);
+    readJavaScript(tree, importer);
     const targets = [...parseModuleSpecifiers(tree.read(importer))].flatMap(
       (specifier) =>
         localTarget({ importer, specifier, aliases, files: tree.files }) ?? []
@@ -655,7 +661,7 @@ const assertModulesParse = ({
   );
   const sources = [...files]
     .filter((file) => CODE_FILE.test(file) && !PRODUCTION_SOURCE.test(file))
-    .map((file) => [file, stripTypeScriptTypes(tree.read(file))]);
+    .map((file) => [file, readJavaScript(tree, file)]);
   execFileSync(
     process.execPath,
     [

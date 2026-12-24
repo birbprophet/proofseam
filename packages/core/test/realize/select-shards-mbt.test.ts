@@ -1793,7 +1793,8 @@ it.effect(
         [suite("alias")]: 'import "@proofseam/core/witness/aliased";',
         [`${WITNESS}/direct.ts`]: 'export * from "./second.ts";',
         [`${WITNESS}/second.ts`]: 'import "./cycle.ts"; export const a = 1;',
-        [`${WITNESS}/cycle.ts`]: 'import "./second.ts";',
+        [`${WITNESS}/cycle.ts`]: 'import "./second.ts"; import "./plain.js";',
+        [`${WITNESS}/plain.js`]: "export {};",
         [`${WITNESS}/aliased.ts`]: "export {};",
         "specs.json": JSON.stringify({
           mbt: {
@@ -1824,6 +1825,12 @@ it.effect(
           (source) =>
             [`${WITNESS}/cycle.ts`, source, unscoped("1 2 3")] as const
         ),
+        [`${WITNESS}/plain.js`, " ", unscoped("2")],
+        [
+          `${WITNESS}/plain.js`,
+          "export interface Bad { value: number }",
+          unscoped("1 2 3"),
+        ],
         ["docs/a.md", " ", { scoped: true, slots: "1", total: 1 }],
         ["docs/b.md", " ", undefined],
       ] as const;

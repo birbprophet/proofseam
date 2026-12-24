@@ -1133,13 +1133,18 @@
         },
         {
           "file": ".github/scripts/select-shards.ts",
-          "find": "  stripTypeScriptTypes(source);\n",
+          "find": "    readJavaScript(tree, importer);\n",
           "replace": ""
         },
         {
           "file": ".github/scripts/select-shards.ts",
           "find": "        assertModulesParse({ suites: closed, tree });\n",
           "replace": ""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "return TYPESCRIPT_FILE.test(file) ? stripTypeScriptTypes(source) : source;",
+          "replace": "return stripTypeScriptTypes(source);"
         }
       ]
     },
