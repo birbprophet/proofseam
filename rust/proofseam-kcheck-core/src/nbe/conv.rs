@@ -232,6 +232,12 @@ impl Core {
             hit(Event::ConvDecided);
             return Ok(result);
         }
+        if self.look(a)?.proof == Proof::Always
+            && let Some(result) = self.irrelevant(a, b)?
+        {
+            hit(Event::ConvProof);
+            return Ok(result);
+        }
         if self.aligned(a, b)? {
             hit(Event::ConvAligned);
             return Ok(true);
