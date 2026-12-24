@@ -91,6 +91,50 @@ A time-of-check to time-of-use (TOCTOU) swap replaces an executable after it is 
 
 A digest pin fixes which bytes load. It does not make code in those bytes safe to run next to the audit, so no pin or flag relaxes this list. Meta-programming libraries, including the full Aeneas Lean library, therefore cannot be loaded.
 
+## Base Comparison Boundary
+
+`proofseam verify --base-receipt` compares the head receipt with a receipt of the base revision. With `--base-statements` it also compares elaborated statements, which is what allows a proof or an import to change.
+
+**Checked, failing closed:**
+
+- A receipt claims every public theorem in the module's import closure, so the statement report must state all of them. `--show` lists the module's own theorems in `theorems` and those of imported project modules and reused dependencies in `importedTheorems`. A claim that either report leaves out is refused, never skipped. A base report written before `importedTheorems` existed must be regenerated if the module imports theorems.
+- Statement inspection loads external `.olean` files through the same staging, inspection, kernel check, digest pin, and second hash as the audit. `--show` refuses a `--lean-dep` root without a digest.
+- The closure LOC budget may not rise (`budget-raised`). An added module may not exceed the largest budget in the base receipts.
+- The set of reused `.olean` files, recorded by count and digest, may not change (`dependency-altered`). An added module may only reuse a set that some base receipt records.
+- A theorem may not gain a premise or lose its premise list (`premise-altered`), and a name forbidden for the base must still be forbidden for the head (`forbid-dropped`).
+
+**Consequences:**
+
+- Updating a pinned dependency, importing another module of it, or raising the budget always needs a new base receipt that a person has approved.
+- Setting `--forbid-decl` or `--max-tcb-loc` changes the spec hash, so comparing with a base that used other settings needs `--base-statements`.
+- A base receipt that claims no theorem has no statement to compare. Any changed spec hash is refused, even with `--base-statements`, and needs a new base receipt that a person has approved. This includes a base that claims only expected axioms. `--show` refuses a module when neither it nor its imports have a public theorem, and the comparison refuses a statement report that states none.
+- `--show` keeps its limit of 4,096 constants for all listed statements together, so a module with many imports can be refused.
+
+**Not established:**
+
+- Expected axioms are compared by name only. If the base claims a theorem, a changed type of an expected axiom is not detected unless a theorem statement refers to that axiom.
+- Base receipts and base statements are inputs. Their digests show that they are consistent, not who produced them.
+- A base receipt without theorems records no `.olean` set, so a head that reuses any is refused.
+- A base receipt without premise lists places no limit on head premises, and an added module does not have to repeat the base's forbidden names.
+
+## Premise and Forbidden-Declaration Boundary
+
+**Premises.** Each theorem claim lists the premises that the theorem still assumes. Each entry is one binder of the statement, with its name, its type as Lean prints it, and a digest of its place in the statement, its exact type, and every binder before it. Two premises are never merged, even when they print the same. The claim evidence records `premises=N(sha256:...)`, and a receipt whose list and evidence disagree is invalid.
+
+- The driver unfolds definitions in the statement, so a premise hidden behind a definition is listed. It follows every side of a `∧` conclusion.
+- A premise is a proposition, or a value of a type the driver cannot show to be inhabited, such as a structure with proof fields or `[Inhabited α]`. This is the rule the vacuity gate uses. For `¬ (A ∧ B)`, `A` and `B` are both listed, because refuting one assumes the other. For `¬ A`, `A` is what the theorem refutes and is not listed.
+- The list covers what the statement assumes, whether or not the proof uses it. It does not look inside `∨`, `↔`, or `∃` conclusions, or inside the fields of a structure.
+- The printed type can hide implicit arguments. Only the digest is compared.
+
+**Forbidden declarations.** `--forbid-decl NAME` (`forbiddenDecls`) refuses the run if any theorem that the receipt claims depends on `NAME`.
+
+- The driver follows kernel terms: types, definition values, proofs, and whole inductive blocks, through private lemmas, imported modules, and the toolchain library. Naming a constructor therefore also covers its type. A private declaration can be named as written in the source.
+- A name that matches nothing in the closure is refused, because it could be a typo. The verifier also requires the driver to answer for every name and for exactly the theorems in the receipt.
+- Naming a structure field also forbids its structure, because a proof can take the field out by pattern matching without naming it. A structure with proof fields that is in the closure is therefore always refused: Lean declares each such field as a public theorem about the structure.
+- A forbidden theorem is not counted as depending on itself.
+- The names are part of the spec hash, and the receipt records them in `forbiddenDecls`, even when the module has no theorems. `--show` accepts the flag only to reproduce that spec hash; it does not run the check.
+- The check covers logical dependencies only. It does not see a lemma that `simp` or `rfl` used without leaving it in the proof term, or code reached only at run time.
+
 ## Lean Source Policy Boundary
 
 - **Options:** `set_option` is accepted as a command, term, or tactic only for `autoImplicit false`, `relaxedAutoImplicit false`, and `true` or `false` values of `linter.*`, `pp.*`, and `format.*`. Numeric and string values, escaped names, and every other option are refused, including `debug.*`, `compiler.*`, `warn.*`, `trace.*`, `maxHeartbeats`, and `maxRecDepth`. The Lean driver decides on parsed syntax, so comments and line breaks do not matter. The zygote pool still refuses `set_option` entirely.
@@ -262,6 +306,8 @@ Total runtime-adjacent source at `cd7c445` is `26,487` lines (`25,700` non-blank
 - **Lean statement immutability (`lean/statement-baseline.json`):** the baseline records a digest of every theorem in `lean/proofseam` that covers its statement and the definitions it depends on. Dogfood requires it to match the verified receipts, their sources, and the pinned toolchain through `proofseam gate immutability`, and to keep every statement recorded at the merge base. Modules whose entry differs from the merge base are elaborated again, so an edited entry must match what Lean reports. See [Self-Check Boundary](#self-check-boundary). Checked by `dogfood-statements-mbt.test.ts` and `merge-base-mbt.test.ts`.
 - **Dogfood receipt authentication:** every kernel receipt is signed with a random key made for that run, stored through `proofseam cache put`, and read back through `proofseam cache get`. Later stages use only the receipts that were read back. Each one must also be refused under a different key. Checked by `dogfood-seal-mbt.test.ts`.
 - **Lake dependency fixture (`packages/cli/fixtures/lake`):** dogfood builds two multi-module Lake packages and verifies one against the pinned `.olean` files of the other. It must refuse an unpinned root, a rebuilt dependency with different contents, and a weakened or dropped theorem. Checked by `dogfood-lake-mbt.test.ts`.
+- **Base comparison (`@proofseam/core/verifier`, `@proofseam/cli`):** base and head must state every claimed theorem across the import closure, and a raised budget, changed dependency set, gained premise, or dropped forbidden name is refused. See [Base Comparison Boundary](#base-comparison-boundary). Checked by `immutability-scope.mbt.test.ts`, `statement-closure.mbt.test.ts`, and `base-statements.mbt.test.ts`.
+- **Premises and forbidden declarations (`@proofseam/core/verifier`):** claims list the premises each theorem still assumes, and `--forbid-decl` refuses any theorem that reaches a named declaration. The dependency walk and the premise rows are part of the TCB. See [Premise and Forbidden-Declaration Boundary](#premise-and-forbidden-declaration-boundary). Checked by `premise-enumeration.mbt.test.ts`, `receipt-premises.mbt.test.ts`, `forbidden-closure.mbt.test.ts`, `forbidden-seam.mbt.test.ts`, and `audit-rows.mbt.test.ts`.
 - **Assay dependency options (`@proofseam/core/verifier`):** the Assay gate refuses external modules, and refuses supplied external dependency options even when no module imports them. Checked by `assay-external-flags-mbt.test.ts`.
 - **Executable identity (`@proofseam/core/verifier`, `@proofseam/core/witness`, `@proofseam/core/realize`):** on Linux under `bwrap`, the main executable of each sandboxed verifier command, zygote worker, sandboxed witness command, and realize command runs from the exact bytes that were read and hashed, and one that no longer matches its pinned digest is refused. Lean driver compilation, unsandboxed verifier runs, and macOS are not covered. See [Executable TOCTOU Boundary](#executable-toctou-boundary). Checked by `executable-toctou.mbt.test.ts`, `executable-identity-mbt.test.ts`, `staged-exec.mbt.test.ts`, `zygote-staging.mbt.test.ts`, `witness-staging.mbt.test.ts`, and `proc-staging.mbt.test.ts`.
 - **Receipt authentication (`@proofseam/core/verifier`, `@proofseam/cli`):** the independent-kernel backend derives its receipt with `deriveReceipt`. With `receiptHmacKey` set, the Lean host signs the audited parent, the backend refuses a parent whose tag is missing, malformed, or wrong, and the derived receipt is signed again; a blank key is refused. Without a key, the parent's tag is dropped and never copied. `proofseam watch` shows a cached hit only for an entry that `proofseam cache get` accepts, so with `PROOFSEAM_RECEIPT_HMAC_KEY` set an unauthenticated entry shows as a miss. A tag proves only that its signer held the key. The backend takes its key from its caller, not from that variable. Checked by `receipt-hmac.mbt.test.ts`, `independent-kernel-receipt.mbt.test.ts`, `independent-kernel-signing.mbt.test.ts`, `cache-hmac.mbt.test.ts`, and `watch-cache-hmac.mbt.test.ts`.

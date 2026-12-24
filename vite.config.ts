@@ -90,7 +90,7 @@ export default defineConfig({
           include: [
             "packages/core/test/verifier/**/*.test.ts",
             "packages/cli/test/verify-assay{,-check}-integration-mbt.test.ts",
-            "packages/cli/test/empty-{check,run}.mbt.test.ts",
+            "packages/cli/test/{base-statements,empty-check,empty-run}.mbt.test.ts",
             "packages/cli/test/verify-refusal.mbt.test.ts",
           ],
           exclude: [
@@ -109,7 +109,7 @@ export default defineConfig({
           include: ["packages/cli/test/**/*.test.ts"],
           exclude: [
             "packages/cli/test/verify-assay{,-check}-integration-mbt.test.ts",
-            "packages/cli/test/empty-{check,run}.mbt.test.ts",
+            "packages/cli/test/{base-statements,empty-check,empty-run}.mbt.test.ts",
             "packages/cli/test/verify-refusal.mbt.test.ts",
             splitSuites,
           ],

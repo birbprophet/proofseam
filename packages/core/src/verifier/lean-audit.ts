@@ -20,14 +20,20 @@ import {
   probeMemGuard,
   spawnOk,
 } from "../mem.ts";
+import { forbiddenDigests } from "./forbidden-decls.ts";
 import { OLEAN_INSPECTOR } from "./lean-driver.ts";
 import {
+  bindSpecHash,
+  checkRootPins,
   type DepPolicy,
   policyDigests,
+  recheckStagedOleans,
   refuseProjectShadow,
   resolveDepPolicy,
+  resolveSearchDirs,
   reusedOleanDigest,
 } from "./olean-deps.ts";
+import { makeOleanStage, stageExternalOleans } from "./olean-stage.ts";
 import {
   buildSandboxInvocation,
   compileCachedLeanBin,
@@ -187,6 +193,7 @@ export const scanClosure = ({
   const digests: Array<string> = [
     hexHash(`tc:${TOOLCHAIN}`),
     ...(policy === undefined ? [] : policyDigests(policy)),
+    ...forbiddenDigests(policy?.forbidden ?? []),
   ];
   const [visiting, seen, externals] = [mkSet(), mkSet(), mkSet()];
   let stdRoot = false;
@@ -328,6 +335,20 @@ const buildCompiledDefs = (
   return Arr.sortWith(Arr.map(defs, mapDef), (e) => e.name, Order.String);
 };
 
+const PremiseRows = Schema.fromJsonString(
+  Schema.Array(Schema.Tuple([Schema.String, Schema.String, Schema.String]))
+);
+const decodePremises = Schema.decodeResult(PremiseRows);
+const parsePremises = (raw: string): ReadonlyArray<C.SurvivingPremise> => {
+  const rows = decodePremises(raw);
+  if (Result.isFailure(rows)) spf("Premise provenance spoofing");
+  return Arr.map(rows.success, ([binder, statement, exact]) => ({
+    binder,
+    statement,
+    digest: C.sha256Digest(exact),
+  }));
+};
+
 export const auditReceipt = ({
   req,
   sc,
@@ -337,6 +358,7 @@ export const auditReceipt = ({
   tags: [out, n, sbTag, memTag],
   budgetLoc,
   oleans,
+  forbidden = [],
 }: {
   readonly req: VerifyRequest;
   readonly sc: ReturnType<typeof scanClosure>;
@@ -346,6 +368,7 @@ export const auditReceipt = ({
   readonly tags: readonly [string, string, string, string];
   readonly budgetLoc: number;
   readonly oleans: ReadonlyArray<OleanArtifact>;
+  readonly forbidden?: Args | undefined;
 }): LeanAuditReport => {
   const lines = splitLines(out);
   if (
@@ -357,6 +380,7 @@ export const auditReceipt = ({
   const rowRe = re({
     s: `^${n}:ROW:(${MOD_TOK}):(theorem|axiom|opaque|def|abbrev|instance|inductive|other):(0|1):(\\d+):'(${CONST_SRC})':'(${CONST_SRC})':(${LIST_SRC}):(${LIST_SRC}):(${LIST_SRC}):([^\\n]*)$`,
   });
+  const premRe = re({ s: `^${n}:PREM:(${CONST_SRC}):(\\[.*\\])$` });
   const vacRe = re({
     s: `^${n}:VAC:(${CONST_SRC}):(\\d+):(unconditioned|witnessed|unwitnessed|vacuous):(${CONST_SRC}|):(universal|groundRfl):(0|1):(0|1)$`,
   });
@@ -440,6 +464,10 @@ export const auditReceipt = ({
         atomicAssumptionCount += metric;
       }
       i += 1;
+      const pm = premRe.exec(lines[i] ?? "");
+      if (pm === null || pm[1] !== name) spf("Premise provenance spoofing");
+      const premises = parsePremises(pm[2] ?? "");
+      i += 1;
       const vm = vacRe.exec(lines[i] ?? "");
       if (vm === null || vm[1] !== name) spf("Vacuity provenance spoofing");
       const vStatusRaw = vm[3] ?? "";
@@ -481,7 +509,8 @@ export const auditReceipt = ({
       claims.push({
         name,
         status,
-        evidence: `${base}${vacPart}; mem=${memTag}; sandbox=${sbTag}${reuseTag}`,
+        evidence: `${base}${vacPart}; ${C.premisesEvidence(premises)}; mem=${memTag}; sandbox=${sbTag}${reuseTag}`,
+        premises,
       });
     } else if (kind === "def" || kind === "abbrev" || kind === "instance") {
       i += 1;
@@ -574,6 +603,7 @@ export const auditReceipt = ({
       claims: Arr.sortWith(claims, (c) => c.name, Order.String),
       mode: strictInternal ? "strict" : "diagnostic",
       vacuity: sortedVacuity,
+      ...(forbidden.length === 0 ? {} : { forbiddenDecls: [...forbidden] }),
     },
     metrics: {
       customDefCount,
@@ -707,9 +737,14 @@ export const inspectStatements = ({
         msg: "Invalid memoryMaxMiB",
         code: "invalid-input",
       });
-    const policy = yield* sync(() =>
-      resolveDepPolicy({ maxTcbLoc: c.maxTcbLoc })
-    );
+    if (req.includeImports === true && req.theorems !== undefined)
+      return yield* mkErr({
+        m: mod,
+        msg: "includeImports cannot be combined with a theorems filter",
+        code: "invalid-input",
+      });
+    const policy = yield* sync(() => resolveDepPolicy(c));
+    const searchDirs = yield* sync(() => resolveSearchDirs(policy.searchDirs));
     const requestedTheorems = yield* sync(() => {
       if (req.theorems === undefined) return undefined;
       if (req.theorems.length === 0)
@@ -747,7 +782,7 @@ export const inspectStatements = ({
     const [lean, checker] = yield* sync(() =>
       resolveBins({ c, eh, ep: env.PATH })
     );
-    const sc = yield* sync(() =>
+    const local = yield* sync(() =>
       scanClosure({
         c,
         dir: P.resolve(c.projectDir),
@@ -759,22 +794,22 @@ export const inspectStatements = ({
         },
       })
     );
-    if (
-      req.specHash !== undefined &&
-      req.specHash !== "unpinned" &&
-      req.specHash !== sc.specHash
-    )
-      return yield* mkErr({
-        m: mod,
-        msg: `spec hash ${sc.specHash} != pinned ${req.specHash}`,
-        code: "invalid-input",
-      });
+    const external = local.externals.length > 0;
+    const checkSpecPin = (specHash: C.Sha256Digest) => {
+      if (
+        req.specHash !== undefined &&
+        req.specHash !== "unpinned" &&
+        req.specHash !== specHash
+      )
+        fail({ msg: `spec hash ${specHash} != pinned ${req.specHash}` });
+    };
+    if (!external) yield* sync(() => checkSpecPin(local.specHash));
     const stg = yield* fs.makeTempDirectoryScoped({ prefix: "ps-show-" });
     const tmpDir = yield* fs.makeTempDirectoryScoped({
       prefix: "ps-show-tmp-",
     });
     yield* Effect.forEach(
-      sc.files,
+      local.files,
       ([m, t]: Pair) => {
         const d = P.join(stg, `${Str.replace(/\./g, P.sep)(m)}.lean`);
         return Effect.andThen(
@@ -786,7 +821,10 @@ export const inspectStatements = ({
     );
     const e1 = prepareLeanEnv({ lean, env, eh });
     const [rS, rT] = [realpathSync(stg), realpathSync(tmpDir)];
-    const sEnv = mkSbEnv({ e: e1, s: rS, t: rT });
+    const oleanStage = yield* makeOleanStage({ fs, prefix: "ps-show-dep-" });
+    const { depDir } = oleanStage;
+    const extraLeanPaths = external ? [depDir] : [];
+    const sEnv = mkSbEnv({ e: e1, s: rS, t: rT, extraLeanPaths });
     const sharedDrv =
       c.driverCache !== undefined
         ? (DRIVER_CACHES.get(c.driverCache) ?? getProcessBinCache())
@@ -829,6 +867,7 @@ export const inspectStatements = ({
         tmpDir: rT,
         writableStage: o?.rw,
         driverDir: o?.drv,
+        extraLeanPaths,
         elanHome: eh,
         env: sEnv,
         command,
@@ -846,6 +885,34 @@ export const inspectStatements = ({
       );
     };
     const rnd = () => randomBytes(8).toString("hex");
+    const oleans = external
+      ? yield* stageExternalOleans({
+          spawner,
+          fs,
+          lean,
+          env: e1,
+          sandboxBin: sb[1],
+          guard: mg,
+          timeoutMs: ms,
+          nonce: rnd,
+          run,
+          stage: oleanStage,
+          projectDir: realpathSync(P.resolve(c.projectDir)),
+          dirs: searchDirs,
+          roots: policy.roots,
+          seeds: local.externals,
+        })
+      : [];
+    const sc = external
+      ? {
+          closure: [...Arr.map(oleans, (o) => o.moduleName), ...local.closure],
+          specHash: bindSpecHash({ digests: local.digests, oleans }),
+        }
+      : local;
+    yield* sync(() => {
+      checkRootPins({ roots: policy.roots, oleans });
+      checkSpecPin(sc.specHash);
+    });
     const dn = rnd();
     const dPre =
       drvBin === ""
@@ -854,7 +921,7 @@ export const inspectStatements = ({
     const { out: dOut, err: dErr } = yield* run(
       "lean build",
       drvBin || lean,
-      [...dPre, "build", dn, ...sc.closure],
+      [...dPre, "build", dn, ...local.closure],
       { rw: true, drv: drvDirResolved }
     );
     if (Str.trim(dErr) !== "")
@@ -867,7 +934,7 @@ export const inspectStatements = ({
       parseBuildOutput({
         out: dOut,
         nonce: dn,
-        expectedMods: sc.closure.length,
+        expectedMods: local.closure.length,
         budgetLoc: policy.budgetLoc,
       })
     );
@@ -890,6 +957,7 @@ export const inspectStatements = ({
             req.moduleName,
             String(sc.closure.length),
             ...sc.closure,
+            ...(req.includeImports === true ? ["--imports"] : []),
             ...(requestedTheorems ?? []),
           ],
           { drv: inspectDirResolved }
@@ -903,6 +971,7 @@ export const inspectStatements = ({
         msg: `Stderr: ${err}`,
         code: "process-failed",
       });
+    yield* sync(() => recheckStagedOleans({ stageDir: depDir, oleans }));
     const parsed = parseStatementInspectorOutput({
       output: out,
       nonce,
@@ -914,6 +983,7 @@ export const inspectStatements = ({
       stdAllowedPrefixes: STD_ALLOWED,
       expectedAxioms: c.expectedAxioms,
       requestedTheorems,
+      includeImports: req.includeImports,
       sandbox: SB_TAG[sb[2]],
       memGuard: mg.kind,
     });
