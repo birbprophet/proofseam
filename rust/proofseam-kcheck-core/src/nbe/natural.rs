@@ -21,6 +21,14 @@ fn combined(a: &Nat, b: &Nat, op: impl Fn(u64, u64) -> u64) -> Nat {
     Nat::from_limbs(merged(a.as_limbs(), b.as_limbs(), op))
 }
 
+fn raised(value: Nat, extra: u64) -> Nat {
+    if extra == 0 {
+        value
+    } else {
+        value.add(&Nat::from_u64(extra))
+    }
+}
+
 impl Core {
     pub(super) fn nat_value(&mut self, value: Nat) -> Res<Val> {
         if value.bit_len() > MAX_NAT_BITS {
@@ -57,13 +65,13 @@ impl Core {
         loop {
             self.tick()?;
             if let Some(value) = self.computed(at)? {
-                return Ok(Some(value.add(&Nat::from_u64(extra))));
+                return Ok(Some(raised(value, extra)));
             }
             at = self.whnf(at, Mode::Full)?;
             if let Some(limbs) = self.nat_literal(at).map(|value| value.as_limbs().len()) {
                 self.spend(u64::try_from(limbs.wrapping_shr(3)).unwrap_or(u64::MAX))?;
                 let value = self.nat_literal(at).ok_or(Fail::Invalid)?;
-                return Ok(Some(value.add(&Nat::from_u64(extra))));
+                return Ok(Some(raised(value.clone(), extra)));
             }
             let Some((name, _)) = self.head_const(at) else {
                 return Ok(None);

@@ -463,9 +463,9 @@ fn direct_lanes_agree_with_the_json_reader() {
 
 const STREAMS: [&str; 4] = [
     include_str!("../../tests/annotations.ndjson"),
-    include_str!("../../tests/choices320.ndjson"),
+    include_str!("../../tests/nested-eta320.ndjson"),
     include_str!("../../tests/families.ndjson"),
-    include_str!("../../tests/shift-right.ndjson"),
+    include_str!("../../tests/prop-eta320.ndjson"),
 ];
 
 fn fresh_checker() -> StreamState {
