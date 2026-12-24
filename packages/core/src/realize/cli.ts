@@ -14,13 +14,25 @@ import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
-import { auditRustCrate, CrateAuditReport } from "./crate-audit.ts";
+import {
+  auditRustCrate,
+  CrateAuditReport,
+  formatCrateAllowlist,
+  mergeCrateAllowlists,
+  parseAllowedDepFlag,
+} from "./crate-audit.ts";
 import { lst, writeAtomicFile } from "./proc.ts";
 import { runCrateRustRealization } from "./rust-crate-exec.ts";
 import { LeancheckerReplayReport } from "./rust-crate-lean.ts";
-import { CrateRealizationStage } from "./rust-crate-prepare.ts";
+import {
+  ConformanceVectorPolicy,
+  CrateRealizationStage,
+} from "./rust-crate-prepare.ts";
 import { CrateDiagnostic } from "./rust-diagnostics.ts";
-import { ToolchainProvenance } from "./rust-toolchain.ts";
+import {
+  type ExpectedToolchainPins,
+  VerifiedToolchainProvenance,
+} from "./rust-toolchain.ts";
 import {
   auditTraceSeamCoverage,
   formatTraceAuditMarkdown,
@@ -49,11 +61,20 @@ const fail = (code: RealizeCliError["code"], message: string) =>
 
 export const USAGE = `proofseam-realize audit [CRATE_DIR] [--trim-workspace] [--exclude-cfg-test] [--json | --markdown] [--gate]
   [--config PATH] [--cwd DIR] [--allow-external]
+  [--allow-dep NAME@=X.Y.Z]... [--allow-feature NAME]... [--allow-crate-type cdylib]...
 proofseam-realize verify WORKSPACE_DIR --request PATH [--trim-workspace] [--exclude-cfg-test] [--json | --markdown] [--gate]
-  [--config PATH] [--cwd DIR]
+  [--config PATH] [--cwd DIR] [--expected-charon-commit SHA] [--expected-aeneas-version VERSION]
 audit runs a static no_std crate audit with no Lean, Charon, or Aeneas toolchain.
 Without CRATE_DIR, audit checks every realize.crates entry in proofseam.json.
+audit refuses every external dependency, feature, and extra crate type that is not allowlisted by a flag
+or by allowedNoStdDeps, allowedFeatures, and allowedCrateTypes in the crate's realize.crates entry.
+Registry dependencies must set default-features = false unless NAME/default is an allowed feature.
+Each report records the merged allowlist and its digest; conflicting version pins are an error.
 CRATE_DIR must stay inside --cwd with no symlinked path components unless --allow-external is set.
+verify needs at least one conformance vector unless the request sets "vectorPolicy": "none".
+"vectorPolicy": "kernel" also has the Lean kernel check each expected value against the spec.
+Expected pins also come from realize.toolchainPins in proofseam.json; a flag must agree with the config.
+The Charon pin must be the full 40-character lowercase commit; both pins must match exactly.
 proofseam-realize trace-diff (--ref-trace PATH | --ref-cmd CMD) (--port-trace PATH | --port-cmd CMD) ...
 proofseam-realize trace-audit --manifest PATH [RECEIPT...] [--cwd DIR] [--json | --markdown]
 Exit 0 on success, 1 on usage, IO, or config error, 2 on a blocked gate.
@@ -99,15 +120,26 @@ export const CrateVerifyOutcome = S.Union([
     extractionDigest: S.String,
     crateSpecHash: S.String,
     verifiedFunctions: S.Array(S.String),
-    vectorsChecked: S.Number,
+    vectorsChecked: S.Int.check(S.isGreaterThanOrEqualTo(0)),
+    vectorPolicy: ConformanceVectorPolicy,
+    vectorsDigest: S.optionalKey(C.Sha256Digest),
     coverage: Coverage,
     wasmChecked: S.Boolean,
     kernelVersion: S.String,
     leancheckerModules: S.Array(S.String),
     diagnostics: S.optionalKey(S.Array(CrateDiagnostic)),
-    toolchainProvenance: S.optionalKey(ToolchainProvenance),
+    toolchainProvenance: VerifiedToolchainProvenance,
     replayReport: S.optionalKey(LeancheckerReplayReport),
-  }),
+  }).check(
+    S.makeFilter((o) => {
+      const checked = o.vectorPolicy !== "none";
+      return (
+        (checked === o.vectorsChecked > 0 &&
+          checked === (o.vectorsDigest !== undefined)) ||
+        "vector evidence must match vectorPolicy"
+      );
+    })
+  ),
   S.TaggedStruct("Rejected", {
     stage: CrateRealizationStage,
     reason: S.String,
@@ -196,9 +228,15 @@ const auditMd = (s: CrateAuditSummary) => {
   const iss = A.flatMap(s.crates, (r) =>
     A.map(r.issues, (i) => `- ${code(r.crate)}: ${code(i)}`)
   );
-  return iss.length === 0
-    ? `${head}\n\n${tbl}`
-    : `${head}\n\n${tbl}\n\n**Issues**\n${A.join(iss, "\n")}`;
+  const allow = A.flatMap(s.crates, (r) => {
+    const text = formatCrateAllowlist(r.options.allowlist);
+    return text === ""
+      ? []
+      : [`- ${code(r.crate)}: ${code(text)} (${code(r.allowlistDigest)})`];
+  });
+  const section = (title: string, rows: ReadonlyArray<string>) =>
+    rows.length === 0 ? "" : `\n\n**${title}**\n${A.join(rows, "\n")}`;
+  return `${head}\n\n${tbl}${section("Allowlisted", allow)}${section("Issues", iss)}`;
 };
 const auditTxt = (s: CrateAuditSummary) =>
   A.join(
@@ -207,6 +245,7 @@ const auditTxt = (s: CrateAuditSummary) =>
         `audit: ${r.crate} (${r.crateName ?? "unknown"}) ${r.verdict}`,
         `  edition: ${r.edition ?? "-"} | workspace: ${r.workspaceRoot ?? "-"} | files: ${String(r.fileCount)}`,
         `  target functions: ${String(r.targetFunctions.length)}/${String(r.functions.length)} | excluded: ${r.excludedFunctions.length === 0 ? "-" : A.join(r.excludedFunctions, ", ")}`,
+        `  allowlist: ${formatCrateAllowlist(r.options.allowlist) || "-"} | digest: ${r.allowlistDigest}`,
         ...A.map(r.issues, (i) => `  issue: ${i}`),
       ]),
       `mode: ${s.mode} | ok: ${String(s.ok)} | blocking: ${String(s.blocking)}`,
@@ -371,6 +410,8 @@ const oFlag = (n: string) =>
   Flag.String(n).pipe(Flag.withSchema(S.NonEmptyString), Flag.optional);
 const rFlag = (n: string) =>
   Flag.String(n).pipe(Flag.withSchema(S.NonEmptyString));
+const manyFlag = <X>(n: string, schema: S.Codec<X, string>) =>
+  Flag.String(n).pipe(Flag.withSchema(schema), Flag.atLeast(0));
 const ov = O.getOrUndefined;
 const usageFor = (p: ReadonlyArray<string>) => {
   if (A.contains(p, "trace-diff")) return TRACE_DIFF_USAGE;
@@ -404,6 +445,27 @@ type SetRes = (r: CliResult) => void;
 const useRes = <X>(r: Res.Result<X, string>) =>
   Res.isFailure(r) ? fail("usage", r.failure) : E.succeed(r.success);
 
+export const resolveExpectedPins = (i: {
+  readonly config: ExpectedToolchainPins | undefined;
+  readonly flags: ExpectedToolchainPins;
+}): Res.Result<ExpectedToolchainPins, string> => {
+  const { config, flags } = i;
+  const clash = (a: string | undefined, b: string | undefined) =>
+    a !== undefined && b !== undefined && a !== b;
+  if (clash(config?.charonCommit, flags.charonCommit))
+    return Res.fail(
+      "--expected-charon-commit disagrees with realize.toolchainPins.charonCommit"
+    );
+  if (clash(config?.aeneasVersion, flags.aeneasVersion))
+    return Res.fail(
+      "--expected-aeneas-version disagrees with realize.toolchainPins.aeneasVersion"
+    );
+  return Res.succeed({
+    charonCommit: config?.charonCommit ?? flags.charonCommit,
+    aeneasVersion: config?.aeneasVersion ?? flags.aeneasVersion,
+  });
+};
+
 const auditCmd = (set: SetRes) =>
   Command.make(
     "audit",
@@ -411,6 +473,9 @@ const auditCmd = (set: SetRes) =>
       ...crateFlags,
       crateDir: Argument.String("crateDir").pipe(Argument.optional),
       allowExternal: bFlag("allow-external"),
+      allowDep: manyFlag("allow-dep", S.NonEmptyString),
+      allowFeature: manyFlag("allow-feature", C.AllowedCrateFeature),
+      allowCrateType: manyFlag("allow-crate-type", C.AllowedCrateType),
     },
     (cfg) =>
       E.gen(function* () {
@@ -442,8 +507,25 @@ const auditCmd = (set: SetRes) =>
             "usage",
             "audit needs CRATE_DIR or realize.crates in proofseam.json"
           );
+        const flagAllow = {
+          allowedNoStdDeps: yield* useRes(
+            Res.all(A.map(cfg.allowDep, parseAllowedDepFlag))
+          ),
+          allowedFeatures: cfg.allowFeature,
+          allowedCrateTypes: cfg.allowCrateType,
+        };
+        const planned = yield* useRes(
+          Res.all(
+            A.map(tgts, (t) =>
+              Res.map(
+                mergeCrateAllowlists([t.entry ?? {}, flagAllow]),
+                (allowlist) => ({ ...t, allowlist })
+              )
+            )
+          )
+        );
         const crates = yield* E.forEach(
-          tgts,
+          planned,
           (t) =>
             auditRustCrate({
               cwd,
@@ -454,6 +536,7 @@ const auditCmd = (set: SetRes) =>
                 cfg.excludeCfgTest || t.entry?.excludeCfgTest === true,
               maxFileBytes: t.entry?.maxFileBytes,
               allowExternal: t.ext,
+              allowlist: t.allowlist,
             }).pipe(E.mapError((e) => fail("audit", e.message))),
           { concurrency: 1 }
         );
@@ -485,6 +568,8 @@ const verifyCmd = (set: SetRes) =>
       ...crateFlags,
       workspace: Argument.String("workspace"),
       request: rFlag("request"),
+      expectedCharonCommit: oFlag("expected-charon-commit"),
+      expectedAeneasVersion: oFlag("expected-aeneas-version"),
     },
     (cfg) =>
       E.gen(function* () {
@@ -492,6 +577,15 @@ const verifyCmd = (set: SetRes) =>
         const cwd = path.resolve(ov(cfg.cwd) ?? ".");
         const config = yield* loadCfg(cwd, ov(cfg.config));
         const gate = cfg.gate || config?.mode === "gate";
+        const expectedToolchainPins = yield* useRes(
+          resolveExpectedPins({
+            config: config?.realize?.toolchainPins,
+            flags: {
+              charonCommit: ov(cfg.expectedCharonCommit),
+              aeneasVersion: ov(cfg.expectedAeneasVersion),
+            },
+          })
+        );
         const rawReq = yield* readText(
           path.resolve(cwd, cfg.request),
           "Request"
@@ -506,6 +600,7 @@ const verifyCmd = (set: SetRes) =>
             cfg.trimWorkspace,
             cfg.excludeCfgTest
           ),
+          config: { expectedToolchainPins },
         });
         const outcome = yield* decVerify(raw0).pipe(
           E.mapError((e) => fail("encode", String(e)))

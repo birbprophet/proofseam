@@ -25,7 +25,7 @@ const HOSTILE = {
   axiomatic: ["unexpected-axiom", /Dep\.gift/],
   opaque: ["opaque-declaration", /Dep\.sealed/],
   vacuous: ["vacuous-theorem", /Dep\.hollow/],
-  choosing: ["definition-choice", /Dep\.pick/],
+  choosing: ["definition-choice", /Dep\.ghost/],
   initializer: ["olean-extension", /olean-extension Dep/],
   moduleSystem: ["olean-extension", /module-system/],
   stowaway: ["unaudited-import", /Unaudited external import: Other/],

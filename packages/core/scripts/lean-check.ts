@@ -683,37 +683,45 @@ const runCheckers = async (): Promise<void> => {
     );
 };
 
-const kcheckGoldenPath = join(
-  root,
-  "rust",
-  "proofseam-kcheck",
-  "tests",
-  "conformance.jsonl"
-);
+const kcheckOracles = [
+  {
+    golden: "conformance.jsonl",
+    moduleName: "proofseam.kcheck.conformance",
+    vectors: "Proofseam.KCheck.Conformance.vectors 61",
+  },
+  {
+    golden: "whnf-boundary.jsonl",
+    moduleName: "proofseam.kcheck.whnfconformance",
+    vectors: "Proofseam.KCheck.WhnfConformance.boundaryVectors 174",
+  },
+] as const;
 
-const checkKCheckConformance = async (): Promise<void> => {
-  const expected = readFileSync(kcheckGoldenPath, "utf8");
+const checkKCheckOracle = async ({
+  golden,
+  moduleName,
+  vectors,
+}: (typeof kcheckOracles)[number]): Promise<void> => {
+  const path = `rust/proofseam-kcheck/tests/${golden}`;
+  const expected = readFileSync(join(root, path), "utf8");
   const actual = await capture(
     "lake",
     ["env", "lean", "--stdin"],
-    "import proofseam.kcheck.conformance\n#eval (Proofseam.KCheck.Conformance.vectors 61).forM IO.println\n"
+    `import ${moduleName}\n#eval (${vectors}).forM IO.println\n`
   );
-  if (actual !== expected)
-    fail(
-      "lean:check: rust/proofseam-kcheck/tests/conformance.jsonl drifted from Lean oracle"
-    );
   const count = Arr.length(
     Arr.filter(Str.split("\n")(actual), (line) => line !== "")
   );
+  if (count === 0 || actual !== expected)
+    fail(`lean:check: ${path} drifted from Lean oracle`);
   process.stdout.write(
-    `lean:check: ${String(count)} kcheck conformance vectors matched\n`
+    `lean:check: ${String(count)} ${golden} vectors matched\n`
   );
 };
 
 await Promise.all([
   capture("lake", ["env", "lean", "--stdin"], audit),
   checkRustEmission(),
-  checkKCheckConformance(),
+  ...Arr.map(kcheckOracles, checkKCheckOracle),
   runCheckers(),
 ]);
 process.stdout.write(

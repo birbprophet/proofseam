@@ -8,6 +8,8 @@ import * as C from "@proofseam/core/contract";
 import * as A from "effect/Array";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
+import * as E from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Num from "effect/Number";
 import * as O from "effect/Option";
 import * as R from "effect/Result";
@@ -19,7 +21,11 @@ import * as Head from "effect/ui/Head";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 
-import { DEFAULT_MERKLE_CACHE_DIR, MerkleReceiptCacheEntry } from "./cache.ts";
+import {
+  DEFAULT_MERKLE_CACHE_DIR,
+  getCachedReceipt,
+  readHmacOption,
+} from "./cache.ts";
 import type * as Sh from "./cli-shared.ts";
 
 const THEME = {
@@ -144,9 +150,7 @@ const VIEW_LABELS: Record<TuiView, string> = {
   witness: "2 witness",
   cache: "3 cache",
 };
-const decCache = S.decodeUnknownResult(
-  S.fromJsonString(MerkleReceiptCacheEntry)
-);
+const ENTRY_FILE = /^([0-9a-f]{64})\.json$/u;
 const decRecs = S.decodeUnknownResult(S.Array(C.VerificationReceipt));
 
 const clampIdx = (i: number, len: number) =>
@@ -291,18 +295,20 @@ export const inspectMerkleCache = (i: {
 }): typeof CacheInfo.Type => {
   const bypassed = i.bypassed === true;
   const bySpec = new Map<string, string>();
-  if (fs.existsSync(i.cacheDir)) {
-    for (const d of fs.readdirSync(i.cacheDir, { withFileTypes: true })) {
-      if (!d.isFile() || !T.endsWith(".json")(d.name)) continue;
-      const dec = decCache(
-        fs.readFileSync(path.join(i.cacheDir, d.name), "utf8")
-      );
-      if (R.isSuccess(dec)) {
-        bySpec.set(
-          `${dec.success.receipt.moduleName}:${dec.success.receipt.specHash}`,
-          dec.success.key.cacheKey
-        );
-      }
+  const hmac = E.runSyncExit(readHmacOption);
+  const names = R.try(() => fs.readdirSync(i.cacheDir));
+  if (Exit.isSuccess(hmac) && R.isSuccess(names)) {
+    for (const name of names.success) {
+      const hex = ENTRY_FILE.exec(name)?.[1];
+      if (hex === undefined) continue;
+      const found = getCachedReceipt({
+        cacheDir: i.cacheDir,
+        cacheKey: `sha256:${hex}`,
+        ...hmac.value,
+      });
+      if (R.isFailure(found) || found.success._tag !== "Hit") continue;
+      const { key, receipt } = found.success.entry;
+      bySpec.set(`${receipt.moduleName}:${receipt.specHash}`, key.cacheKey);
     }
   }
   const entries: Array<typeof CacheItem.Type> = [];

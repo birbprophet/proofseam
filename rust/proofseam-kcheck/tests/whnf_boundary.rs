@@ -959,7 +959,7 @@ fn validate_tag(domain: &str, verdict: &str, tag: &str) -> Result<()> {
     let valid = match (domain, verdict) {
         ("whnf", "ok") => matches!(
             tag,
-            "beta" | "combined" | "delta" | "mdata" | "mdata-spine" | "neutral" | "zeta"
+            "beta" | "combined" | "delta" | "mdata" | "mdata-spine" | "neutral" | "redex" | "zeta"
         ),
         ("whnf", "exhausted") => tag == "exhaust",
         ("defeq", "true") => matches!(
@@ -1025,7 +1025,7 @@ fn check_vectors(rows: &str) -> Result<()> {
             (("hint", "false"), 30),
             (("hint", "true"), 18),
             (("whnf", "exhausted"), 6),
-            (("whnf", "ok"), 150),
+            (("whnf", "ok"), 173),
         ])
     );
     assert_eq!(
@@ -1063,7 +1063,7 @@ fn live_oracle() -> Result<Option<String>> {
         .stdout(Stdio::piped())
         .spawn()?;
     child.stdin.take().ok_or("missing Lean stdin")?.write_all(
-        b"import proofseam.kcheck.whnfconformance\n#eval (Proofseam.KCheck.WhnfConformance.vectors 174).forM IO.println\n",
+        b"import proofseam.kcheck.whnfconformance\n#eval (Proofseam.KCheck.WhnfConformance.boundaryVectors 174).forM IO.println\n",
     )?;
     let output = child.wait_with_output()?;
     let rows = String::from_utf8(output.stdout)?;

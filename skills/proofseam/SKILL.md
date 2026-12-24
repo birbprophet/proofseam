@@ -32,8 +32,37 @@ Run the CLI as `proofseam`, or `npx -y @proofseam/cli` when it is not installed.
 | --- | --- | --- |
 | TypeScript and JavaScript | `analyze`, `gate boundary` | Static source and import checks only; neither proves arbitrary runtime effects. |
 | Lean 4 | `analyze`, `witness`, `verify` | Covers Lean proof syntax, base-vs-head spec diffs, and kernel replay of `.olean` modules. |
-| Rust | `realize audit`, `realize verify` | `#![no_std]`, `#![forbid(unsafe_code)]` crates only. `analyze` does not scan `.rs`. |
+| Rust | `realize audit`, `realize verify` | `#![no_std]`, `#![forbid(unsafe_code)]` crates only. `analyze` does not scan `.rs`. `realize verify` refuses an empty vector list unless the request sets `vectorPolicy: "none"`; pin tools with `--expected-charon-commit` (full lowercase commit) and `--expected-aeneas-version`. |
 | Other languages | `trace-diff`, `trace-audit` | Black-box JSONL oracle comparison only; no source-level analysis. |
+
+## Rust allowlists
+
+`realize audit` refuses external dependencies, Cargo features, and extra crate types unless they are listed. Use flags, or the crate's entry in `proofseam.json`; the two are combined.
+
+```sh
+proofseam realize audit crates/a --trim-workspace --gate --allow-dep libm@=0.2.16 --allow-feature default --allow-feature libm/default --allow-crate-type cdylib
+```
+
+```json
+{
+  "version": 1,
+  "realize": {
+    "crates": [
+      {
+        "path": "crates/a",
+        "trimWorkspace": true,
+        "allowedNoStdDeps": [{ "name": "libm", "exactVersion": "=0.2.16" }],
+        "allowedFeatures": ["default", "libm/default"],
+        "allowedCrateTypes": ["cdylib"]
+      }
+    ]
+  }
+}
+```
+
+A registry dependency must set `default-features = false` in `Cargo.toml`, unless `NAME/default` is allowed as above. `[dev-dependencies]` follow the same rules and need `--exclude-cfg-test`. Raw-pointer borrows (`&raw const`, `&raw mut`) are always refused.
+
+A `realize verify` request uses the same three keys in `crateManifest`. Its signatures accept `{ "kind": "array", "element": T, "length": N }` anywhere and `{ "kind": "slice", "element": T }` as a whole parameter type; both take JSON arrays as vector values, with at most 1,024 elements, or 64 under `"vectorPolicy": "kernel"`.
 
 ## Exit codes
 
@@ -46,9 +75,54 @@ Run the CLI as `proofseam`, or `npx -y @proofseam/cli` when it is not installed.
 | `env` | Required tools found | Usage or IO error | Required tool missing |  |
 | `cache` | Hit or valid operation | Usage, IO, schema, or DAG error | Miss or tampered entry |  |
 
+`verify` exits `2` when it audits no authored theorem, unless `--allow-empty` is given. `check` exits `2` when no tier runs, or when `proofseam.json` declares a Lean project or crate list that is missing. `verify --json` prints a refusal with exit `2` as one JSON object on stdout: `ok: false` with `error.message`, alongside the full immutability verdict or Assay report when there is one.
+
 Exit `0` is not a pass for `analyze --preview`, `witness` without `--gate`, or `realize audit` and `realize verify` without `--gate` or gate configuration. These complete successfully even with findings, drift, or a failed verdict.
 
 With `--known-violations`, `gate stateful-drift` exits `0` when every violation is pinned and `2` for a new, changed, or stale entry; `trace-diff` exits `2` for an unmatched, changed, or stale entry.
+
+## `check` configuration
+
+`proofseam.json` selects what `check` runs. List Lake projects outside `lean/`, and ask for full crate realization, explicitly:
+
+```json
+{
+  "version": 1,
+  "mode": "gate",
+  "verifier": { "leanRoots": ["formal/lean"], "checkEmitters": true },
+  "realize": {
+    "check": "verify",
+    "crates": [
+      {
+        "path": "rust/seam",
+        "workspace": "rust",
+        "request": "formal/seam.request.json"
+      }
+    ]
+  }
+}
+```
+
+- `verifier.leanRoots` defaults to `["lean"]`. A listed project without `lakefile.toml` fails, and so does one with a library name or root that is not a plain dotted module name such as `My.Module`.
+- `realize.check` defaults to `audit`. `verify` runs the audit and then `realize verify` for each crate. `request` is required, and its `crateManifest.crateRoot`, taken relative to `workspace` (default `.`), must be `path`.
+- From an npm install, the first Assay run builds pinned libraries. It needs `git`, network access, and the pinned Lean toolchain.
+
+## `verify` against a base
+
+Run the first two commands on the base revision and the third on the head, with the same project, dependency, and policy flags, including `--forbid-decl`:
+
+```sh
+proofseam verify MODULE --json > receipt.json
+proofseam verify MODULE --show --json > statements.json
+proofseam verify MODULE --base-receipt receipt.json --base-statements statements.json
+```
+
+- Without `--base-statements`, any source change is refused. If the base receipt claims no theorem, any changed spec hash is refused even with `--base-statements`, and a person must approve a new base receipt. `--show` refuses a module when neither it nor its imports have a public theorem. The statements must come from the same module, because they also cover the theorems it imports.
+- `statement-altered` or `closure-altered` on an axiom means its type, or a definition behind it, changed or was never recorded. If the base statements have no `expectedAxioms`, regenerate them from the base revision, never from the head.
+- `budget-raised`, `dependency-altered`, `premise-altered`, and `forbid-dropped` mean the head trusts or assumes more than the base. Report them. Never regenerate the base files to clear them.
+- `--show` accepts `--lean-dep` roots only with a digest.
+- `--forbid-decl NAME` refuses the run if any audited theorem depends on `NAME`. Use it for unproved helpers, axioms, and lowering seams. Naming a structure field also forbids the structure. A name that is not in the closure is refused, so fix the name instead of dropping the flag.
+- Each claim's `premises` lists what the theorem still assumes. A `proven` theorem holds only under those premises, so report them with it.
 
 ## `gate boundary` input
 

@@ -47,6 +47,7 @@ export const VerifierDiagnosticCode = Schema.Literals([
   "internal-axiom",
   "budget-exceeded",
   "vacuous-theorem",
+  "forbidden-dependency",
   "timeout",
   "invalid-input",
   "process-failed",
@@ -92,6 +93,7 @@ export interface ElaboratedDefInfo {
   readonly isProp: boolean;
   readonly isType: boolean;
   readonly isDerived: boolean;
+  readonly isChoiceSpec: boolean;
   readonly calls: ReadonlyArray<string>;
 }
 
@@ -100,6 +102,7 @@ export interface ElaboratedTheoremInfo {
   readonly moduleName: string;
   readonly universality: "universal" | "groundRfl";
   readonly isAuxiliary?: boolean | undefined;
+  readonly isDerived: boolean;
   readonly typeRefs: ReadonlyArray<string>;
   readonly valueRefs: ReadonlyArray<string>;
 }
@@ -155,7 +158,11 @@ export interface LeanDependencyConfig {
   readonly maxTcbLoc?: number | undefined;
 }
 
-export interface Lean4VerifierConfig extends LeanDependencyConfig {
+export interface LeanPolicyConfig extends LeanDependencyConfig {
+  readonly forbiddenDecls?: ReadonlyArray<string> | undefined;
+}
+
+export interface Lean4VerifierConfig extends LeanPolicyConfig {
   readonly projectDir: string;
   readonly workspaceDir: string;
   readonly lakeCommand?: string | undefined;
@@ -170,7 +177,7 @@ export interface Lean4VerifierConfig extends LeanDependencyConfig {
   readonly driverCache?: LeanDriverCache | undefined;
 }
 
-export interface StatementInspectConfig {
+export interface StatementInspectConfig extends LeanPolicyConfig {
   readonly projectDir: string;
   readonly workspaceDir: string;
   readonly lakeCommand?: string | undefined;
@@ -180,7 +187,6 @@ export interface StatementInspectConfig {
   readonly timeoutMs?: number | undefined;
   readonly memoryMaxMiB?: number | undefined;
   readonly zeroCache?: boolean | undefined;
-  readonly maxTcbLoc?: number | undefined;
   readonly driverCache?: LeanDriverCache | undefined;
 }
 
@@ -322,9 +328,13 @@ export const DRV_STD = `[${Arr.join(
 export const badAx = isForbiddenKernelAxiom;
 export const MOD_TOK = "[A-Za-z_][A-Za-z0-9_'.]*";
 export const MOD_RE = /^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$/;
-export const CONST_SRC =
-  "[\\p{L}_][\\p{L}\\p{N}_'!?]*(?:\\.[\\p{L}\\p{N}_'!?]+)*";
-export const CONST_RE = re({ s: `^${CONST_SRC}$` });
+export const isAuditableModuleName = (name: string): boolean =>
+  MOD_RE.test(name) && !RES_ROOTS.has(Str.split(".")(name)[0]);
+const NAME_HEAD = "[\\p{L}_][\\p{L}\\p{N}_'!?]*";
+const NAME_PART = "[\\p{L}\\p{N}_'!?]+";
+const HYGIENE_MARK = `(?:_@|«_@»)(?=(?:\\.${NAME_PART})+?\\._hyg\\.\\d+(?![\\p{L}\\p{N}_!?]|'(?!:)))`;
+export const CONST_RE = re({ s: `^${NAME_HEAD}(?:\\.${NAME_PART})*$` });
+export const CONST_SRC = `${NAME_HEAD}(?:\\.(?:${HYGIENE_MARK}|${NAME_PART}))*`;
 export const LIST_SRC = `(?:${CONST_SRC}(?:,${CONST_SRC})*)?`;
 export const SB_TAG = { linux: "bwrap", darwin: "sandbox-exec" } as const;
 

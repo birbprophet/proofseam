@@ -1,4 +1,7 @@
 export { ASSURANCE_RUNGS, AuditSurfaceMetrics } from "./text.ts";
+export { AllowedCrateFeature, AllowedCrateType } from "./text.ts";
+export { AllowedNoStdDep } from "./text.ts";
+export { ExactCrateVersion, RustCrateIdent } from "./text.ts";
 export { BaselineManifest, CompiledDefAuditEntry } from "./text.ts";
 export { CopyEnumStatus, DIAGNOSTIC_REGISTRY, DepNode } from "./text.ts";
 export { DepNodeId, DepNodeKind, DifferentialSummary } from "./text.ts";
@@ -27,7 +30,13 @@ export { KernelAxiom } from "./receipt.ts";
 export { NonVacuityMode, RealizationEvidenceBinding } from "./receipt.ts";
 export { RealizationKind, RealizedArtifact } from "./receipt.ts";
 export { ReceiptProvenance, STANDARD_KERNEL_AXIOMS } from "./receipt.ts";
-export { SurfaceClaim, SurfaceStatus, TheoremSignature } from "./receipt.ts";
+export {
+  premisesEvidence,
+  SurfaceClaim,
+  SurfaceStatus,
+  SurvivingPremise,
+  TheoremSignature,
+} from "./receipt.ts";
 export { TheoremVacuityOutcome, ToolBinaryDigests } from "./receipt.ts";
 export { VacuityReport, VacuityStatus } from "./receipt.ts";
 export { VerificationReceipt, WitnessEnvelope } from "./receipt.ts";
@@ -133,4 +142,6 @@ export {
   PermissionMap,
   WorkflowContractRule,
   WorkflowGateStepRule,
+  WorkflowStepOrderRule,
+  WorkflowStepSelector,
 } from "./contract-lock.ts";

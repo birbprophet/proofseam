@@ -9,7 +9,9 @@ import { parseStrictJson } from "../contract/strict-json.ts";
 import {
   computeStatementHash,
   computeStatementReportDigest,
+  computeTransitiveClosureHash,
   type InspectedTheoremStatement,
+  statementClosure,
   StatementInspectReport,
 } from "./statement-inspect.ts";
 import { isForbiddenKernelAxiom } from "./verdict-axioms.ts";
@@ -34,6 +36,10 @@ export const StatementImmutabilityViolationCode = Lit([
   "axiom-added",
   "forbidden-gap",
   "unverified-digest-pin",
+  "budget-raised",
+  "dependency-altered",
+  "premise-altered",
+  "forbid-dropped",
 ]);
 export type StatementImmutabilityViolationCode =
   typeof StatementImmutabilityViolationCode.Type;
@@ -242,7 +248,11 @@ interface ParsedClaimEvidence {
   readonly statementSignature: string | undefined;
   readonly closureDigest: string | undefined;
   readonly nonVacuity: C.VacuityStatus | undefined;
+  readonly reused: string | undefined;
 }
+
+const REUSED_RE = /^reused-oleans=[1-9]\d*\(sha256:[0-9a-f]{64}\)$/u;
+const REUSED_LOC = "reused-loc=unmeasured";
 
 const KNOWN_KV_PREFIXES = [
   "mem=",
@@ -299,6 +309,7 @@ const parseClaimEvidence = (
       statementSignature: `hash:${parsed.success.theoremDigest}`,
       closureDigest: undefined,
       nonVacuity: undefined,
+      reused: undefined,
     });
   }
   const segments = Arr.map(Str.split(";")(raw), Str.trim);
@@ -324,6 +335,7 @@ const parseClaimEvidence = (
       statementSignature: `expected-axiom:${claim.name}`,
       closureDigest: undefined,
       nonVacuity: undefined,
+      reused: undefined,
     });
   }
   let expectAxioms = false;
@@ -341,6 +353,7 @@ const parseClaimEvidence = (
   let statementSignature: string | undefined;
   let closureDigest: string | undefined;
   let nonVacuity: C.VacuityStatus | undefined;
+  let reused: string | undefined;
 
   for (let i = 1; i < segments.length; i += 1) {
     const seg = segments[i] ?? "";
@@ -426,6 +439,20 @@ const parseClaimEvidence = (
       nonVacuity = val;
       continue;
     }
+    if (REUSED_RE.test(seg)) {
+      i += 1;
+      if (reused !== undefined || segments[i] !== REUSED_LOC)
+        return Result.fail(
+          `Claim ${claim.name} has a malformed reused olean record`
+        );
+      reused = seg;
+      continue;
+    }
+    if (
+      claim.premises !== undefined &&
+      seg === C.premisesEvidence(claim.premises)
+    )
+      continue;
     if (Arr.some(KNOWN_KV_PREFIXES, (p) => Str.startsWith(p)(seg))) continue;
     return Result.fail(
       `Claim ${claim.name} has unrecognized evidence segment: ${seg}`
@@ -444,7 +471,25 @@ const parseClaimEvidence = (
     statementSignature,
     closureDigest,
     nonVacuity,
+    reused,
   });
+};
+
+const NO_REUSE = "no reused oleans";
+
+const reuseRecords = (
+  receipt: C.VerificationReceipt
+): ReadonlyArray<string> => {
+  const parsed = Arr.getSuccesses(
+    Arr.map(
+      Arr.filter(receipt.claims, (claim) => !isPublicExpectedAxiomClaim(claim)),
+      parseClaimEvidence
+    )
+  );
+  const reused = sortUniqueStrings(
+    Arr.map(parsed, (e) => e.reused ?? NO_REUSE)
+  );
+  return reused.length === 0 ? [NO_REUSE] : reused;
 };
 
 type NormalizedStatements =
@@ -462,6 +507,49 @@ type NormalizedStatements =
 
 const isStatementInspectReport = S.is(StatementInspectReport);
 const isTheoremSignature = S.is(C.TheoremSignature);
+
+const checkAxiomRows = (input: {
+  readonly report: StatementInspectReport;
+  readonly side: "base" | "head";
+  readonly seen: ReadonlySet<string>;
+  readonly violations: Array<StatementImmutabilityFinding>;
+}): void => {
+  const { report, side } = input;
+  const seen = new Set(input.seen);
+  const byName = new Map(Arr.map(report.closure, (d) => [d.name, d] as const));
+  for (const axiom of report.expectedAxioms ?? []) {
+    const { name, levelParams, rawType, axioms } = axiom;
+    const closure = statementClosure({
+      directRefs: axiom.directReferences,
+      byName,
+    });
+    const consistent =
+      !seen.has(name) &&
+      Result.isSuccess(closure) &&
+      C.canonicalJson(Arr.map(closure.success, (d) => d.name)) ===
+        C.canonicalJson([...axiom.closureNames]) &&
+      axiom.statementHash ===
+        computeStatementHash({ name, levelParams, rawType }) &&
+      axiom.transitiveClosureHash ===
+        computeTransitiveClosureHash({
+          toolchain: report.toolchain,
+          name,
+          levelParams,
+          rawType,
+          axioms,
+          definitions: closure.success,
+        });
+    if (!consistent) {
+      input.violations.push({
+        code: "invalid-receipt",
+        moduleName: report.moduleName,
+        theoremName: name,
+        message: `${side} statement report entry for expected axiom ${name} is duplicated or contradicts its hashes`,
+      });
+    }
+    seen.add(name);
+  }
+};
 
 const normalizeStatements = (
   raw: ImmutabilityStatementsInput | undefined,
@@ -494,6 +582,8 @@ const normalizeStatements = (
         specHash: report.specHash,
         toolchain: report.toolchain,
         theorems: report.theorems,
+        importedTheorems: report.importedTheorems,
+        expectedAxioms: report.expectedAxioms,
         closure: report.closure,
       });
       if (report.reportDigest !== expectedReportDigest) {
@@ -504,7 +594,15 @@ const normalizeStatements = (
         });
       }
       const seenThms = new Set<string>();
-      for (const thm of report.theorems) {
+      const theorems = [...report.theorems, ...(report.importedTheorems ?? [])];
+      if (theorems.length === 0) {
+        violations.push({
+          code: "invalid-receipt",
+          moduleName: report.moduleName,
+          message: `${side} StatementInspectReport for ${report.moduleName} states no theorem`,
+        });
+      }
+      for (const thm of theorems) {
         if (seenThms.has(thm.name)) {
           violations.push({
             code: "invalid-receipt",
@@ -528,7 +626,8 @@ const normalizeStatements = (
           });
         }
       }
-      byModule.set(report.moduleName, report);
+      checkAxiomRows({ report, side, seen: seenThms, violations });
+      byModule.set(report.moduleName, { ...report, theorems });
     }
     return { kind: "reports", byModule, list: items };
   }
@@ -586,6 +685,93 @@ const statementClosureDefinitionFingerprint = (
       entries,
     ])
   );
+};
+
+const KERNEL_AXIOMS: ReadonlySet<string> = new Set(C.STANDARD_KERNEL_AXIOMS);
+
+const assumedAxioms = (
+  receipt: C.VerificationReceipt,
+  report: StatementInspectReport | undefined
+): ReadonlyArray<string> =>
+  Arr.filter(
+    sortUniqueStrings([
+      ...Arr.flatMap(
+        Arr.getSuccesses(Arr.map(receipt.claims, parseClaimEvidence)),
+        (evidence) => evidence.axioms
+      ),
+      ...Arr.flatMap(report?.theorems ?? [], (t) => t.axioms),
+    ]),
+    (name) => !KERNEL_AXIOMS.has(name)
+  );
+
+const compareAxiomTypes = (input: {
+  readonly base: C.VerificationReceipt;
+  readonly head: C.VerificationReceipt;
+  readonly baseReport: StatementInspectReport | undefined;
+  readonly headReport: StatementInspectReport | undefined;
+  readonly violations: Array<StatementImmutabilityFinding>;
+}): void => {
+  const { base, head, baseReport, headReport } = input;
+  const kept = new Set(assumedAxioms(head, headReport));
+  const refuse = (
+    code: StatementImmutabilityViolationCode,
+    theoremName: string,
+    message: string
+  ) =>
+    input.violations.push({
+      code,
+      moduleName: base.moduleName,
+      theoremName,
+      message,
+    });
+  for (const name of assumedAxioms(base, baseReport)) {
+    if (!kept.has(name)) continue;
+    const [before, after] = Arr.map([baseReport, headReport], (report) => {
+      const row = Arr.findFirst(
+        report?.expectedAxioms ?? [],
+        (axiom) => axiom.name === name
+      );
+      return report === undefined || row._tag === "None"
+        ? undefined
+        : { report, row: row.value };
+    });
+    if (before === undefined || after === undefined) {
+      if (base.specHash !== head.specHash) {
+        refuse(
+          "statement-altered",
+          name,
+          `specHash changed without a type for expected axiom ${name} in the ${before === undefined ? "base" : "head"} statement report`
+        );
+      }
+      continue;
+    }
+    if (
+      before.row.statementHash !== after.row.statementHash ||
+      before.row.elaboratedType !== after.row.elaboratedType
+    ) {
+      refuse(
+        "statement-altered",
+        name,
+        `Type of expected axiom ${name} altered: ${before.row.elaboratedType} -> ${after.row.elaboratedType}`
+      );
+      continue;
+    }
+    const [was, now] = [
+      statementClosureDefinitionFingerprint(before.report, before.row),
+      statementClosureDefinitionFingerprint(after.report, after.row),
+    ];
+    if (
+      Result.isFailure(was) ||
+      Result.isFailure(now) ||
+      was.success !== now.success
+    ) {
+      refuse(
+        "closure-altered",
+        name,
+        `Definition behind the type of expected axiom ${name} altered`
+      );
+    }
+  }
 };
 
 const normalizeReceipts = (
@@ -1128,6 +1314,37 @@ export const compareStatementImmutability = (
         }
       }
 
+      if (head.deBruijnBudgetLoc > base.deBruijnBudgetLoc) {
+        violations.push({
+          code: "budget-raised",
+          moduleName: base.moduleName,
+          message: `Closure LOC budget raised from ${String(base.deBruijnBudgetLoc)} to ${String(head.deBruijnBudgetLoc)}`,
+        });
+      }
+
+      const headRecords = reuseRecords(head);
+      const [baseReuse, headReuse] = [
+        Arr.join(reuseRecords(base), " and "),
+        Arr.join(headRecords, " and "),
+      ];
+      if (baseReuse !== headReuse || headRecords.length > 1) {
+        violations.push({
+          code: "dependency-altered",
+          moduleName: base.moduleName,
+          message: `Reused olean set altered or inconsistent: ${baseReuse} -> ${headReuse}`,
+        });
+      }
+      const stillForbidden = new Set(head.forbiddenDecls ?? []);
+      for (const name of base.forbiddenDecls ?? []) {
+        if (!stillForbidden.has(name)) {
+          violations.push({
+            code: "forbid-dropped",
+            moduleName: base.moduleName,
+            message: `Head receipt no longer forbids dependencies on ${name}`,
+          });
+        }
+      }
+
       const baseVacMap = new Map(
         Arr.map(base.vacuity ?? [], (v) => [v.name, v] as const)
       );
@@ -1212,6 +1429,18 @@ export const compareStatementImmutability = (
       );
 
       const specChanged = base.specHash !== head.specHash;
+      const unclaimed = Arr.every(base.claims, (claim) =>
+        isPublicExpectedAxiomClaim(claim)
+      );
+      if (specChanged && unclaimed) {
+        violations.push({
+          code: "statement-altered",
+          moduleName: base.moduleName,
+          message: `specHash changed for ${base.moduleName}, whose base receipt claims no theorem to compare; a new base receipt must be approved`,
+        });
+      }
+
+      compareAxiomTypes({ base, head, baseReport, headReport, violations });
 
       for (const [name, baseClaim] of baseClaims) {
         const qualName = `${base.moduleName}::${name}`;
@@ -1265,6 +1494,28 @@ export const compareStatementImmutability = (
             theoremName: name,
             message: `Head ${headEv.failure}`,
           });
+        }
+
+        if (baseClaim.premises !== undefined) {
+          const known = new Set(Arr.map(baseClaim.premises, (p) => p.digest));
+          if (headClaim.premises === undefined) {
+            violations.push({
+              code: "premise-altered",
+              moduleName: base.moduleName,
+              theoremName: name,
+              message: `Head claim ${name} dropped its premise enumeration`,
+            });
+          }
+          for (const premise of headClaim.premises ?? []) {
+            if (!known.has(premise.digest)) {
+              violations.push({
+                code: "premise-altered",
+                moduleName: base.moduleName,
+                theoremName: name,
+                message: `Claim ${name} gained premise ${premise.binder} : ${premise.statement}`,
+              });
+            }
+          }
         }
 
         let statementVerified = !specChanged;
@@ -1623,9 +1874,34 @@ export const compareStatementImmutability = (
       }
     }
 
+    const largestBudget = Arr.reduce(baseReceipts, 0, (n, r) =>
+      Math.max(n, r.deBruijnBudgetLoc)
+    );
+    const baseReused = new Set([
+      NO_REUSE,
+      ...Arr.flatMap(baseReceipts, reuseRecords),
+    ]);
     for (const head of headReceipts) {
       if (baseByMod.has(head.moduleName)) continue;
       modulesCompared.push(head.moduleName);
+      if (head.deBruijnBudgetLoc > largestBudget) {
+        violations.push({
+          code: "budget-raised",
+          moduleName: head.moduleName,
+          message: `Additive module closure LOC budget ${String(head.deBruijnBudgetLoc)} exceeds the largest base budget ${String(largestBudget)}`,
+        });
+      }
+      const reused = reuseRecords(head);
+      if (
+        reused.length > 1 ||
+        !Arr.every(reused, (record) => baseReused.has(record))
+      ) {
+        violations.push({
+          code: "dependency-altered",
+          moduleName: head.moduleName,
+          message: `Additive module reuses oleans that no base receipt records: ${Arr.join(reused, " and ")}`,
+        });
+      }
       if (pin?.toolchain !== undefined && head.toolchain !== pin.toolchain) {
         violations.push({
           code: "unmatched-receipt",

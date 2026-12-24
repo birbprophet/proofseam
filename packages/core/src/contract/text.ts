@@ -264,14 +264,51 @@ const RepoPath = NE.check(
 ).pipe(S.brand("RepoRelativePath"));
 export const ProofseamMode = Lit(["advisory", "gate"]);
 export type ProofseamMode = typeof ProofseamMode.Type;
+export const RustCrateIdent = WellFormedString.check(
+  S.isPattern(/^[a-z][a-z0-9_-]{0,63}$/u)
+);
+export const ExactCrateVersion = WellFormedString.check(
+  S.isPattern(/^=\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u)
+);
+export const AllowedNoStdDep = St({
+  name: RustCrateIdent,
+  exactVersion: ExactCrateVersion,
+});
+export type AllowedNoStdDep = typeof AllowedNoStdDep.Type;
+export const AllowedCrateFeature = WellFormedString.check(
+  S.isPattern(/^[a-z][a-z0-9_-]{0,63}(?:\/default)?$/u)
+);
+export const AllowedCrateType = Lit(["cdylib"]);
+export type AllowedCrateType = typeof AllowedCrateType.Type;
 const Crate = St({
   path: RepoPath,
   trimWorkspace: Opt(B),
   excludeCfgTest: Opt(B),
+  allowedNoStdDeps: Opt(A(AllowedNoStdDep)),
+  allowedFeatures: Opt(A(AllowedCrateFeature)),
+  allowedCrateTypes: Opt(A(AllowedCrateType)),
   maxFileBytes: Opt(
     S.Int.check(S.isBetween({ minimum: 1, maximum: MAX_CRATE_FILE_BYTES }))
   ),
+  workspace: Opt(RepoPath),
+  request: Opt(RepoPath),
 });
+const Realize = St({
+  check: Opt(Lit(["audit", "verify"])),
+  crates: A(Crate),
+  toolchainPins: Opt(St({ charonCommit: Opt(NE), aeneasVersion: Opt(NE) })),
+}).check(
+  F(
+    ({ check, crates }) =>
+      Arr.every(
+        crates,
+        ({ request, workspace }) =>
+          (request !== undefined) === (check === "verify") &&
+          (workspace === undefined || check === "verify")
+      ) ||
+      'realize.check "verify" needs a request for every crate; request and workspace need realize.check "verify"'
+  )
+);
 const AssayTargetName = NE.check(
   F((s: string) => Str.trim(s) === s || "whitespace in Assay target")
 );
@@ -288,9 +325,10 @@ export const ProofseamConfig = St({
       theorems: Opt(A(NE)),
     })
   ),
-  realize: Opt(St({ crates: A(Crate) })),
+  realize: Opt(Realize),
   verifier: Opt(
     St({
+      leanRoots: Opt(S.NonEmptyArray(RepoPath)),
       checkEmitters: Opt(B),
       assayTargets: Opt(S.NonEmptyArray(AssayTargetName)),
       assaySamples: Opt(

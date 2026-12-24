@@ -1,0 +1,9 @@
+name = "fixture"
+defaultTargets = ["fixture"]
+
+[[require]]
+name = "upstream"
+path = "../upstream"
+
+[[lean_lib]]
+name = "fixture"

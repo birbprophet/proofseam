@@ -87,12 +87,34 @@ export const SurfaceStatus = Lit([
   "inconclusive",
 ]);
 export type SurfaceStatus = typeof SurfaceStatus.Type;
+export const SurvivingPremise = St({ binder: NE, statement: NE, digest: H });
+export type SurvivingPremise = typeof SurvivingPremise.Type;
 export const SurfaceClaim = St({
   name: NE,
   status: SurfaceStatus,
   evidence: NE,
+  premises: Opt(A(SurvivingPremise)),
 });
 export type SurfaceClaim = typeof SurfaceClaim.Type;
+const PREMISES_PREFIX = "premises=";
+const premiseRows = (ps: ReadonlyArray<SurvivingPremise>) =>
+  Arr.map(ps, (p) => [p.binder, p.statement, p.digest] as const);
+export const premisesEvidence = (ps: ReadonlyArray<SurvivingPremise>) =>
+  ps.length === 0
+    ? `${PREMISES_PREFIX}0`
+    : `${PREMISES_PREFIX}${String(ps.length)}(${digestOf("surviving-premises/1", [premiseRows(ps)])})`;
+const premisesBound = ({ evidence, premises }: SurfaceClaim): boolean => {
+  const tags = Arr.filter(
+    Arr.map(Str.split(";")(evidence), Str.trim),
+    Str.startsWith(PREMISES_PREFIX)
+  );
+  if (premises === undefined) return tags.length === 0;
+  return (
+    uniqueBy(premises, (p) => p.digest) &&
+    tags.length === 1 &&
+    tags[0] === premisesEvidence(premises)
+  );
+};
 export const GitSha = NE.check(S.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
 export type GitSha = typeof GitSha.Type;
 const TOOL_BINARY_NAMES = [
@@ -135,6 +157,7 @@ const ReceiptFields = St({
   rung: Opt(AssuranceRung),
   mode: Opt(ReceiptMode),
   vacuity: Opt(A(TheoremVacuityOutcome)),
+  forbiddenDecls: Opt(A(NE)),
   provenance: Opt(ReceiptProvenance),
   hmacSha256: Opt(HmacSha256Tag),
 });
@@ -143,6 +166,8 @@ const vacuityUnique = (vs: ReadonlyArray<TheoremVacuityOutcome> | undefined) =>
 const vacuityOk = (vs: ReadonlyArray<TheoremVacuityOutcome> | undefined) =>
   vs === undefined ||
   Arr.every(vs, (v) => nonVacuityFailure(v, "refute-vacuous") === undefined);
+const forbiddenDeclsOk = (names: ReadonlyArray<string> | undefined) =>
+  names === undefined || (names.length > 0 && strictlySortedStrings(names));
 export const receiptDischargesAll = (r: typeof ReceiptFields.Type): boolean =>
   r.mode !== "diagnostic" &&
   r.theoremCount >= 1 &&
@@ -155,6 +180,10 @@ export const receiptDischargesAll = (r: typeof ReceiptFields.Type): boolean =>
 export const VerificationReceipt = ReceiptFields.check(
   F((r) => {
     if (!vacuityUnique(r.vacuity)) return "duplicate theorem vacuity entry";
+    if (!Arr.every(r.claims, premisesBound))
+      return "claim premises do not match the claim evidence";
+    if (!forbiddenDeclsOk(r.forbiddenDecls))
+      return "forbidden declarations must be non-empty, sorted, and unique";
     return (
       r.rung === undefined ||
       receiptDischargesAll(r) ||
@@ -522,6 +551,20 @@ const vacuityOrder = Order.Tuple([
   Order.String,
   Order.String,
 ]);
+const premiseOrder = Order.mapInput(
+  Order.Tuple([Order.String, Order.String]),
+  ([name, tag]: readonly [string, string, S.Json]) => [name, tag] as const
+);
+const premisesPart = (
+  claims: ReadonlyArray<SurfaceClaim>
+): ReadonlyArray<S.Json> => {
+  const rows = Arr.flatMap(claims, ({ name, premises }) =>
+    premises === undefined
+      ? []
+      : [[name, premisesEvidence(premises), premiseRows(premises)] as const]
+  );
+  return rows.length === 0 ? [] : [["premises", Arr.sort(rows, premiseOrder)]];
+};
 const provenancePart = (p: ReceiptProvenance): ReadonlyArray<S.Json> => [
   "provenance",
   p.gitSha,
@@ -575,6 +618,10 @@ export const receiptDigest = (r: VerificationReceipt) =>
             ),
           ],
         ]),
+    ...premisesPart(r.claims),
+    ...(r.forbiddenDecls === undefined
+      ? []
+      : [["forbiddenDecls", r.forbiddenDecls]]),
     ...(r.provenance === undefined ? [] : [provenancePart(r.provenance)]),
   ]);
 export type ReceiptHmacError =

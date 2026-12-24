@@ -10,6 +10,7 @@ import {
   isAbsolute,
   join,
   relative,
+  resolve,
   sep,
 } from "node:path";
 
@@ -18,17 +19,38 @@ import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as A from "effect/Array";
 import * as Clock from "effect/Clock";
+import * as Def from "effect/Deferred";
 import * as E from "effect/Effect";
 import { dual } from "effect/Function";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import type * as PE from "effect/PlatformError";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Rec from "effect/Record";
 import * as R from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as S from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
+
+import {
+  bindAround,
+  fillStage,
+  isBelow,
+  isFillable,
+  packStage,
+  pinnedIdentity,
+  readStagedExec,
+  resolveStagedExec,
+  stageArgs,
+  type StagedExec,
+  type StagedExecError,
+  stageInput,
+  type StagePlan,
+  splitAliased,
+} from "../staged-exec.ts";
 
 export const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !A.isArray(v);
@@ -206,6 +228,7 @@ export interface ProcInput {
   readonly envMode?: ProcEnvMode;
   readonly input?: string;
   readonly timeoutMs?: number;
+  readonly identity?: "pinned" | "fresh";
 }
 export interface ProcResult {
   readonly code: number;
@@ -256,8 +279,199 @@ const procEnv = (mode?: ProcEnvMode, env?: Record<string, string>) => {
   return env === undefined ? { ...process.env } : { ...process.env, ...env };
 };
 
-const spawnProc = (i: ProcInput) =>
+const BWRAP = "/usr/bin/bwrap";
+const EXEC_FD = 3;
+const ARGS_FD = 4;
+const INFO_FD = 5;
+const FILL_POLL_MS = 2;
+const DIAGNOSTIC_LIMIT_MS = 1000;
+const STAGE_LIMIT_MS = 30_000;
+const SETUP_LIMIT_MS = STAGE_LIMIT_MS / 3;
+const CROWD_LIMIT = 256;
+const HOST_ALIAS = "/.proofseam-host";
+const SYSTEM_ROOTS = ["/usr", "/lib", "/lib64", "/bin", "/sbin"];
+const bindHost = (path: string) => (path === "/dev" ? "--dev-bind" : "--bind");
+
+const isStr = (v: string | undefined): v is string => v !== undefined;
+const isRunnable = (path: string) =>
+  R.isSuccess(R.try(() => fs.accessSync(path, fs.constants.X_OK))) &&
+  fs.statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+const locateCommand = (i: ProcInput, env: NodeJS.ProcessEnv) => {
+  const cwd = resolve(i.cwd);
+  if (Str.includes("/")(i.cmd)) return resolve(cwd, i.cmd);
+  const dirs = Str.split(delimiter)(env["PATH"] ?? "/usr/bin:/bin");
+  return Option.getOrElse(
+    A.findFirst(
+      A.map(dirs, (d) => resolve(cwd, d, i.cmd)),
+      isRunnable
+    ),
+    () => i.cmd
+  );
+};
+const readCommand = (
+  i: ProcInput,
+  path: string
+): R.Result<StagedExec, StagedExecError> =>
+  i.identity === "fresh"
+    ? resolveStagedExec(path)
+    : R.flatMap(pinnedIdentity(path), (known) =>
+        known === undefined ? resolveStagedExec(path) : readStagedExec(known)
+      );
+
+interface StageRequest {
+  readonly input: ProcInput;
+  readonly env: NodeJS.ProcessEnv;
+}
+export const stagePlan = ({
+  input,
+  env,
+  path,
+  target,
+}: StageRequest & {
+  readonly path: string;
+  readonly target: string;
+}): StagePlan => {
+  const cwd = resolve(input.cwd);
+  const mentions = A.join(
+    [cwd, input.cwd, ...input.args, ...A.filter(Rec.values(env), isStr)],
+    "\n"
+  );
+  const system = A.some(SYSTEM_ROOTS, (root) =>
+    isBelow({ root, path: target })
+  );
+  const top = `/${Str.split("/")(target)[1] ?? ""}`;
+  const inTmp = isBelow({ root: "/tmp", path: target });
+  const above = dirname(target);
+  const sealed =
+    inTmp && above !== "/tmp"
+      ? A.join(A.take(Str.split("/")(above), 3), "/")
+      : undefined;
+  const host = bindAround({
+    root: "/",
+    target: "/",
+    command: system ? top : target,
+    bind: bindHost,
+    crowded: { limit: CROWD_LIMIT, alias: HOST_ALIAS, mentions },
+  });
+  const { kept, links } = splitAliased({ host, alias: HOST_ALIAS });
+  return {
+    setup: [
+      "--die-with-parent",
+      ...(inTmp ? ["--perms", "1777", "--tmpfs", "/tmp"] : []),
+      ...(sealed === undefined ? [] : ["--tmpfs", sealed]),
+      ...A.flatten(kept),
+      ...(system ? [bindHost(top), top, top] : []),
+    ],
+    links,
+    seal: [
+      ...stageArgs({ fd: EXEC_FD, target }),
+      ...(sealed === undefined ? [] : ["--remount-ro", sealed]),
+      "--chdir",
+      cwd,
+      ...(path === target ? [] : ["--argv0", input.cmd]),
+    ],
+    run: [target, ...input.args],
+  };
+};
+export const stageProc = ({ input, env }: StageRequest) => {
+  const path = locateCommand(input, env);
+  return R.flatMap(readCommand(input, path), ({ path: target, bytes }) =>
+    R.map(
+      packStage({
+        plan: stagePlan({ input, env, path, target }),
+        path: target,
+        argsFd: ARGS_FD,
+        infoFd: INFO_FD,
+      }),
+      (packed) => ({ ...packed, bytes })
+    )
+  );
+};
+
+const ChildInfo = S.fromJsonString(
+  S.Struct({ "child-pid": S.Int.check(S.isGreaterThanOrEqualTo(1)) })
+);
+const fillError = (cmd: string) => (cause: unknown) =>
+  ProcExecError.make({
+    message: `Command failed to spawn: ${cmd}: cannot fill its staged view: ${errMsg(cause)}`,
+    cause,
+  });
+const LOST_VIEW = {
+  unreported: "bwrap did not report its process",
+  gone: "bwrap stopped before its view was ready",
+  late: "bwrap did not make its view ready in time",
+} as const;
+export const fillView = (i: {
+  readonly cmd: string;
+  readonly h: ChildProcessSpawner.ChildProcessHandle;
+  readonly links: StagePlan["links"];
+  readonly limitMs?: number;
+}) =>
   E.gen(function* () {
+    const info = yield* i.h
+      .getOutputFd(INFO_FD)
+      .pipe(Stream.decodeText(), Stream.mkString);
+    if (info === "") return yield* E.fail(LOST_VIEW.unreported);
+    const { "child-pid": pid } = yield* S.decodeEffect(ChildInfo)(info);
+    const view = `/proc/${String(pid)}/root/newroot`;
+    const state = E.gen(function* () {
+      if (
+        R.getOrElse(
+          R.try(() => isFillable(view)),
+          () => false
+        )
+      )
+        return "held" as const;
+      return (yield* i.h.isRunning) ? ("waiting" as const) : ("gone" as const);
+    });
+    const reached = yield* state.pipe(
+      E.repeat({
+        until: (now) => now !== "waiting",
+        schedule: Schedule.spaced(FILL_POLL_MS),
+      })
+    );
+    if (reached !== "held") return yield* E.fail(LOST_VIEW.gone);
+    yield* E.acquireUseRelease(
+      E.try(() => fs.openSync(view, OPEN_FLAGS)),
+      (fd) =>
+        E.try(() =>
+          fillStage({ root: `/proc/self/fd/${String(fd)}`, links: i.links })
+        ),
+      (fd) => E.sync(() => fs.closeSync(fd))
+    );
+  }).pipe(
+    E.timeoutOrElse({
+      duration: i.limitMs ?? SETUP_LIMIT_MS,
+      orElse: () => E.fail(LOST_VIEW.late),
+    }),
+    E.mapError(fillError(i.cmd))
+  );
+
+const fmtStage = (cmd: string, err: PE.PlatformError): string =>
+  `Command failed to spawn: ${cmd}: cannot start ${BWRAP} to stage it: ${err.cause instanceof Error ? err.cause.message : err.reason._tag}`;
+
+const spawnProc = (i: ProcInput, staged: Def.Deferred<void>) =>
+  E.gen(function* () {
+    const env = procEnv(i.envMode, i.env);
+    const mapErr = E.mapError((e: PE.PlatformError) =>
+      ProcExecError.make({
+        message: (process.platform === "linux" ? fmtStage : fmtSpawn)(i.cmd, e),
+        cause: e,
+      })
+    );
+    const call =
+      process.platform === "linux"
+        ? yield* E.fromResult(stageProc({ input: i, env })).pipe(
+            E.mapError((e) =>
+              ProcExecError.make({
+                message: `Command failed to spawn: ${i.cmd}: ${e.message}`,
+                cause: e,
+              })
+            )
+          )
+        : undefined;
+    const ready = Def.succeed(staged, undefined);
+    if (call === undefined) yield* ready;
     const sp = yield* ChildProcessSpawner.ChildProcessSpawner;
     const stdin =
       i.input === undefined
@@ -266,9 +480,15 @@ const spawnProc = (i: ProcInput) =>
             stream: Stream.make(Buffer.from(i.input, "utf8")),
             endOnDone: true,
           };
-    const cmd = ChildProcess.make(i.cmd, [...i.args], {
+    const [file, args] =
+      call === undefined ? [i.cmd, i.args] : [BWRAP, call.args];
+    const input = call === undefined ? undefined : stageInput(call.bytes);
+    const links = call?.links ?? [];
+    const filled = Def.makeUnsafe<void>();
+    if (links.length === 0) yield* Def.succeed(filled, undefined);
+    const cmd = ChildProcess.make(file, [...args], {
       cwd: i.cwd,
-      env: procEnv(i.envMode, i.env),
+      env,
       extendEnv: false,
       detached: process.platform !== "win32",
       windowsHide: true,
@@ -277,18 +497,55 @@ const spawnProc = (i: ProcInput) =>
       stdin,
       stdout: "pipe",
       stderr: "pipe",
+      ...(call === undefined || input === undefined
+        ? {}
+        : {
+            additionalFds: {
+              [`fd${EXEC_FD}`]: {
+                ...input,
+                stream: Stream.fromEffectDrain(Def.await(filled)).pipe(
+                  Stream.concat(input.stream),
+                  Stream.onEnd(ready)
+                ),
+              },
+              [`fd${ARGS_FD}`]: stageInput(call.data),
+              ...(links.length === 0
+                ? {}
+                : { [`fd${INFO_FD}`]: { type: "output" as const } }),
+            },
+          }),
     });
-    const mapErr = E.mapError((e: PE.PlatformError) =>
-      ProcExecError.make({ message: fmtSpawn(i.cmd, e), cause: e })
-    );
     const h = yield* sp.spawn(cmd).pipe(mapErr);
+    const printed = Def.makeUnsafe<string>();
+    const fill =
+      links.length === 0
+        ? E.void
+        : fillView({ cmd: i.cmd, h, links }).pipe(
+            E.andThen(Def.succeed(filled, undefined)),
+            E.catch((e) =>
+              Def.await(printed).pipe(
+                E.timeoutOption(DIAGNOSTIC_LIMIT_MS),
+                E.flatMap((text) =>
+                  E.fail(
+                    ProcExecError.make({
+                      message: `${e.message}: ${Str.trim(Option.getOrElse(text, () => ""))}`,
+                      cause: e,
+                    })
+                  )
+                )
+              )
+            )
+          );
     const [stdout, stderr, status] = yield* E.all(
       [
         readStream(h.stdout, "stdout", i.cmd),
-        readStream(h.stderr, "stderr", i.cmd),
+        readStream(h.stderr, "stderr", i.cmd).pipe(
+          E.tap((text) => Def.succeed(printed, text))
+        ),
         h.exitStatus.pipe(mapErr),
+        fill,
       ],
-      { concurrency: 3 }
+      { concurrency: 4 }
     );
     if (status._tag === "Signaled")
       return yield* ProcExecError.make({
@@ -302,22 +559,26 @@ export const runProcAsync = (
 ): E.Effect<
   { readonly code: number; readonly stdout: string; readonly stderr: string },
   ProcExecError
-> => {
-  const ms = i.timeoutMs ?? 90_000;
-  return spawnProc(i).pipe(
-    E.timeoutOrElse({
-      duration: ms,
-      orElse: () =>
+> =>
+  E.suspend(() => {
+    const ms = i.timeoutMs ?? 90_000;
+    const staged = Def.makeUnsafe<void>();
+    const expired = Def.await(staged).pipe(
+      E.timeoutOption(STAGE_LIMIT_MS),
+      E.andThen(E.sleep(ms)),
+      E.andThen(
         E.fail(
           ProcExecError.make({
             message: `Command timed out after ${String(ms)}ms: ${i.cmd}`,
           })
-        ),
-    }),
-    E.provideContext(SPAWN_CTX),
-    E.provideService(Clock.Clock, LIVE_CLOCK)
-  );
-};
+        )
+      )
+    );
+    return E.raceFirst(spawnProc(i, staged), expired).pipe(
+      E.provideContext(SPAWN_CTX),
+      E.provideService(Clock.Clock, LIVE_CLOCK)
+    );
+  });
 
 export const runProcSafe = (i: ProcInput): E.Effect<ProcResult> =>
   runProcAsync(i).pipe(

@@ -11,6 +11,11 @@
     "steps": [
       { "name": "standard", "cmd": "vp", "args": ["exec", "standard"] },
       { "name": "semguard", "cmd": "vp", "args": ["run", "semguard:check"] },
+      {
+        "name": "contract-lock",
+        "cmd": "vp",
+        "args": ["run", "contract:lock"]
+      },
       { "name": "web-check", "cmd": "vp", "args": ["run", "web:check"] },
       { "name": "web-build", "cmd": "vp", "args": ["run", "web:build"] },
       { "name": "web-test", "cmd": "vp", "args": ["run", "web:test"] }
