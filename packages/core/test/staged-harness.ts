@@ -8,6 +8,8 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Str from "effect/String";
 
+import type { PackedStage, StagePlan } from "../src/staged-exec.ts";
+
 export type Leg = "staged" | "direct" | "refused";
 export const LEGS: ReadonlyArray<Leg> =
   process.platform === "linux" ? ["staged", "direct"] : ["direct", "refused"];
@@ -165,6 +167,29 @@ const assertDetached = (
     "--remount-ro",
     "/",
   ]);
+};
+
+export const unframe = (data: Uint8Array): ReadonlyArray<string> => {
+  const out: Array<string> = [];
+  const text = new TextDecoder("utf-8", { fatal: true });
+  for (let at = 0; at < data.length;) {
+    const end = data.indexOf(0, at);
+    assert.isAtLeast(end, at);
+    out.push(text.decode(data.subarray(at, end)));
+    at = end + 1;
+  }
+  return out;
+};
+export const flatPlan = (plan: StagePlan): ReadonlyArray<string> => [
+  ...plan.setup,
+  ...Arr.flatten(plan.links),
+  ...plan.seal,
+  "--",
+  ...plan.run,
+];
+export const unpack = (stage: PackedStage): ReadonlyArray<string> => {
+  assert.deepStrictEqual(stage.args.slice(0, 3), ["--args", "4", "--"]);
+  return [...unframe(stage.data), ...stage.args.slice(2)];
 };
 
 export const hostOps = { write, swapOnceStarted, assertDetached, withLeg };
