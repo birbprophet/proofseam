@@ -606,6 +606,7 @@ export const runTraceCommand = E.fn("Realize.runTraceCommand")(function* (
     args: A.drop(argv, 1),
     cwd: o.cwd,
     env,
+    identity: "fresh",
     timeoutMs: o.timeoutMs ?? DEFAULT_TRACE_COMMAND_TIMEOUT_MS,
   }).pipe(
     E.mapError((e) => err("command", `${o.label} command: ${e.message}`))
