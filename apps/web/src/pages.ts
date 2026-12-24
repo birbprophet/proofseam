@@ -85,7 +85,7 @@ export const SUBPAGES: readonly SubpageDef[] = [
           "Direct source checks cover TypeScript/JavaScript, Lean 4, and #![no_std] Rust. Other languages plug in as black-box JSONL oracles via trace-diff.",
         ],
         bullets: [
-          "TypeScript & JavaScript: analyze flags nondeterminism (Date.now, new Date(), Math.random, crypto.randomUUID) and unsafe code (eval, Function); gate boundary walks transitive imports.",
+          "TypeScript & JavaScript: analyze flags nondeterminism (Date.now, Math.random) and unsafe code (eval, Function); gate boundary walks transitive imports.",
           "Lean 4: witness compares base and head specifications; verify kernel-checks modules; analyze rejects forbidden proof syntax.",
           "Rust: realize audit checks #![no_std], #![forbid(unsafe_code)] crates; realize verify runs native conformance vectors and an optional wasm32 compilation check.",
           "Other languages: compare executable oracles emitting JSONL via trace-diff.",

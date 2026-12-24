@@ -469,7 +469,12 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     const b = yield* decBase(rawBase).pipe(
       E.mapError((e) => fail("schema", `Invalid baseline: ${String(e)}`))
     );
-    const rat = C.ratchetBaseline({ baseline: b, findings: raw, scope });
+    const rat = C.ratchetBaseline({
+      baseline: b,
+      findings: raw,
+      scope,
+      separator: path.sep,
+    });
     const next = yield* E.fromResult(rat.next).pipe(E.mapError(schemaFail));
     const regs = A.map(rat.regressions, (f) => enrich(f, fxLines));
     const wrote = operation === "update" && rat.ok;

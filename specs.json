@@ -8371,6 +8371,26 @@
           "file": "packages/core/src/contract/text.ts",
           "find": "      remaining.push(e);\n      continue;",
           "replace": "      continue;"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "const separator = i.separator ?? \"/\";",
+          "replace": "const separator = \"/\";"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "addCodes(baseMap, toSourcePath({ path: e.file, separator }), e.codes);",
+          "replace": "addCodes(baseMap, e.file, e.codes);"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "addCodes(baseMap, toSourcePath({ path: e.file, separator }), e.codes);",
+          "replace": "baseMap.set(toSourcePath({ path: e.file, separator }), new Set(e.codes));"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "file: toSourcePath({ path: finding.file, separator }),",
+          "replace": "file: finding.file,"
         }
       ]
     },
@@ -8466,8 +8486,8 @@
         },
         {
           "file": "packages/cli/src/analyze.ts",
-          "find": "ratchetBaseline({ baseline: b, findings: raw, scope })",
-          "replace": "ratchetBaseline({ baseline: b, findings: raw })"
+          "find": "      findings: raw,\n      scope,\n",
+          "replace": "      findings: raw,\n"
         },
         {
           "file": "packages/cli/src/analyze.ts",

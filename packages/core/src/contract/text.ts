@@ -16,6 +16,7 @@ import {
   isInSourceScope,
   SourceGlobs,
   type SourceScope,
+  toSourcePath,
 } from "./source-glob.ts";
 
 declare global {
@@ -490,14 +491,20 @@ export const ratchetBaseline = (i: {
   readonly baseline: BaselineManifest;
   readonly findings: ReadonlyArray<DiagnosticFinding>;
   readonly scope?: SourceScope | undefined;
+  readonly separator?: string | undefined;
 }) => {
-  const baseMap = new Map(
-    Arr.map(i.baseline.entries, (e) => [e.file, new Set(e.codes)] as const)
-  );
+  const separator = i.separator ?? "/";
+  const baseMap = new Map<string, Set<ProofseamDiagnosticCode>>();
+  for (const e of i.baseline.entries)
+    addCodes(baseMap, toSourcePath({ path: e.file, separator }), e.codes);
   const foundMap = new Map<string, Set<ProofseamDiagnosticCode>>();
   const regressions: Array<DiagnosticFinding> = [];
   const added = new Set<string>();
-  for (const f of i.findings) {
+  for (const finding of i.findings) {
+    const f = {
+      ...finding,
+      file: toSourcePath({ path: finding.file, separator }),
+    };
     addCodes(foundMap, f.file, [f.code]);
     const allowed = baseMap.get(f.file);
     if (!allowed) added.add(f.file);
@@ -505,7 +512,8 @@ export const ratchetBaseline = (i: {
   }
   const resolved: Array<string> = [];
   const remaining: Array<BaselineEntry> = [];
-  for (const e of i.baseline.entries) {
+  for (const [file, codes] of baseMap) {
+    const e = { file, codes: [...codes] };
     if (!isInSourceScope({ scope: i.scope ?? {}, file: e.file })) {
       remaining.push(e);
       continue;

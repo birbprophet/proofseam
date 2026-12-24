@@ -181,7 +181,7 @@ Names are matched without scope analysis, so a local variable named `Date`, `Mat
 - `--include` and `--exclude`, each repeatable, or `witness.include` and `witness.exclude` in `proofseam.json`, limit the scan. A flag replaces the config list of the same name. `proofseam check` applies the config lists; `proofseam witness analyze` uses only its own flags. Without either, every source file is scanned.
 - Globs are relative to `--cwd` and match the whole path, including dotfiles. `*` and `?` stay within a path segment and `**` spans any number of segments. Absolute paths, `..`, backslashes, empty or `.` segments, brackets, braces, negation, and `**` inside a segment are refused.
 - An include glob that matches no source file is refused, and so is a combination that leaves no file to scan. Both exit `1` before any fix or baseline is written, and there is no option to allow them.
-- Findings, globs, and baseline entries all use `/`, on Windows too. A baseline that an older `proofseam witness analyze` wrote on Windows with backslashes no longer matches and must be regenerated.
+- Findings, globs, and baseline entries all use `/`, on Windows too. On Windows, a stored baseline entry with backslashes counts as the same file, and the next update rewrites it with `/`. Elsewhere a backslash is part of the file name and stays as it is.
 - A scoped run neither resolves nor removes baseline entries outside its scope. JSON and text output both state the scope.
 - A `proofseam.json` that does not decode fails `analyze` with exit `1`.
 - Narrowing the scope hides findings, so review a change to these lists like a change to the baseline. This repository's own seam scan ignores them.

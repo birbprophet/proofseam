@@ -211,9 +211,15 @@ it.effect(
             exclude: globs(),
             sealed: rows(),
             found: rows(),
+            stored: Arr.makeBy(
+              FILES.length * CODES.length,
+              () => t.int(0, 1) === 1
+            ),
+            native: t.int(0, 1) === 1,
+            windows: t.int(0, 1) === 1,
           };
         },
-        prop: ({ include, exclude, sealed, found }) =>
+        prop: ({ include, exclude, sealed, found, stored, native, windows }) =>
           Effect.gen(function* () {
             const scope = { include, exclude };
             const hits = (globs: ReadonlyArray<string>, file: string) =>
@@ -236,7 +242,12 @@ it.effect(
             );
             const key = (r: { file: string; code: string }) =>
               `${r.file} ${r.code}`;
-            const manifest = (rows: typeof sealed) =>
+            const manifest = (
+              rows: ReadonlyArray<{
+                readonly file: string;
+                readonly code: (typeof CODES)[number];
+              }>
+            ) =>
               Effect.fromResult(
                 C.makeBaselineManifest(
                   Arr.map(rows, (r) => ({ file: r.file, codes: [r.code] }))
@@ -244,14 +255,25 @@ it.effect(
               );
             const seen = Arr.filter(found, (r) => inside(r.file));
             const ratchet = C.ratchetBaseline({
-              baseline: yield* manifest(sealed),
+              baseline: yield* manifest(
+                Arr.map(sealed, (r, i) =>
+                  windows && stored[i] === true
+                    ? { ...r, file: Str.replaceAll("/", "\\")(r.file) }
+                    : r
+                )
+              ),
               findings: Arr.map(seen, (r) => ({
                 ...r,
+                file:
+                  windows && native
+                    ? Str.replaceAll("/", "\\")(r.file)
+                    : r.file,
                 severity: "error" as const,
                 line: 1,
                 message: r.code,
               })),
               scope,
+              ...(windows ? { separator: path.win32.sep } : {}),
             });
             const sealedKeys = new Set(Arr.map(sealed, key));
             const seenKeys = new Set(Arr.map(seen, key));
@@ -296,6 +318,38 @@ it.effect(
               C.toSourcePath({ path: odd, separator: path.posix.sep }),
               odd
             );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+it.effect(
+  "keeps a POSIX file whose name holds a backslash apart from a nested file",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          sealed: ["src/a.ts", "src\\a.ts"] as const,
+          found: ["src/a.ts", "src\\a.ts"] as const,
+          separator: [path.posix.sep, path.win32.sep] as const,
+        },
+        prop: ({ sealed, found, separator }) =>
+          Effect.gen(function* () {
+            const code = "PROOFSEAM_NONDETERMINISM" as const;
+            const ratchet = C.ratchetBaseline({
+              baseline: yield* Effect.fromResult(
+                C.makeBaselineManifest([{ file: sealed, codes: [code] }])
+              ),
+              findings: [
+                { code, severity: "error", file: found, message: code },
+              ],
+              separator,
+            });
+            const same = separator === path.win32.sep || sealed === found;
+            assert.strictEqual(ratchet.ok, same);
+            assert.strictEqual(ratchet.resolved.length, same ? 0 : 1);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

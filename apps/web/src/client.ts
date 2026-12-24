@@ -593,21 +593,19 @@ slider.oninput = () => {
   position(+slider.value);
   inspect();
 };
-function sweep(end: number) {
+function sweep(end: number, start: number) {
   inspect();
   cancelAnimationFrame(anim);
   const from = 100 * ratio;
-  let start: number | undefined;
   function move(now: number) {
-    start ??= now;
     let j = paused ? 1 : min(1, (now - start) / 520);
     position(from + (end - from) * (1 - (1 - j) ** 3));
     if (j < 1) anim = requestAnimationFrame(move);
   }
   anim = requestAnimationFrame(move);
 }
-$("#base").onclick = () => sweep(98);
-$("#head").onclick = () => sweep(2);
+$("#base").onclick = (event) => sweep(98, event.timeStamp);
+$("#head").onclick = (event) => sweep(2, event.timeStamp);
 let key: Key = "onlyif";
 const keys: readonly (readonly Key[])[] = groups;
 const cmd = "run",

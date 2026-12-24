@@ -605,6 +605,7 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
       baseline: yield* decB(fs.readFileSync(bf, "utf8")),
       findings: fs0,
       scope,
+      separator: p.sep,
     });
     const nx = yield* E.fromResult(r.next);
     if (operation === "update" && r.ok) yield* wr(bf, `${yield* encB(nx)}\n`);
