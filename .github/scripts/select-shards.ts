@@ -53,7 +53,8 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/cli/test/verify-assay-check-integration-mbt.test.ts", 25],
   ["packages/cli/test/verify-assay-integration-mbt.test.ts", 28],
   ["packages/core/test/realize/sdf-equiv.test.ts", 1.3],
-  ["packages/core/test/realize/select-shards-mbt.test.ts", 2.8],
+  ["packages/core/test/realize/select-shards-imports-mbt.test.ts", 2.6],
+  ["packages/core/test/realize/select-shards-mbt.test.ts", 2.5],
   ["packages/core/test/verifier/anti-theater-mint-mbt.test.ts", 18],
   ["packages/core/test/verifier/assay-discovery-mbt.test.ts", 12],
   ["packages/core/test/verifier/assay-emitter-integration-mbt.test.ts", 32],
@@ -472,6 +473,14 @@ const findSpecifiers = (file: string, source: string): ReadonlySet<string> => {
     : source;
   if (code.length !== source.length)
     throw new Error("type stripping moved the source");
+  for (const { 0: escape, 1: short, 2: long, index } of code.matchAll(
+    /\\u(?:00([0-7][\da-f])|\{0*([0-7]?[\da-f])\})/giu
+  )) {
+    const hex = `\\x${(short ?? long ?? "").padStart(2, "0")}`;
+    const end = index + escape.length;
+    if (!parsesAsModule(`${code.slice(0, index)}${hex}${code.slice(end)}`))
+      throw new Error(`unsupported escaped name at ${index}`);
+  }
   const { moduleRequests } = new vm.SourceTextModule(code);
   const found = new Set(moduleRequests.map(({ specifier }) => specifier));
   for (const { 0: word, index } of source.matchAll(
@@ -615,18 +624,19 @@ const candidateTargets = (input: {
   readonly files: ReadonlySet<string>;
 }): ReadonlyArray<string> => {
   const { importer, specifier, aliases, files } = input;
-  const bare = specifier.replace(/\?.*$/u, "");
-  const aliased = resolveAlias(bare, aliases);
+  const aliased = resolveAlias(specifier, aliases);
   if (
     aliased === undefined &&
-    !/^(?:\.{1,2}(?:\/|$)|[/#]|file:|@proofseam(?:\/|$))/u.test(bare)
+    !/^(?:\.{1,2}(?:\/|$)|[/#]|file:|@proofseam(?:\/|$))/u.test(specifier)
   )
     return [];
+  if (/[?#%\\]/u.test(specifier))
+    throw new Error(`unsupported import path ${specifier} in ${importer}`);
   const base =
     aliased ??
-    (bare.startsWith(".")
-      ? posix.join(posix.dirname(importer), bare).replace(/\/$/u, "")
-      : bare);
+    (specifier.startsWith(".")
+      ? posix.join(posix.dirname(importer), specifier).replace(/\/$/u, "")
+      : specifier);
   if (files.has(`${base}/package.json`))
     throw new Error(`unsupported package import ${specifier} in ${importer}`);
   const [, stem, flavor] = /^(.*)\.([cm]?)jsx?$/u.exec(base) ?? [];
