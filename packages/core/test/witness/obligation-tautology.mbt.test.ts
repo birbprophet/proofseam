@@ -66,6 +66,24 @@ const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
   [
     VACUOUS,
     () =>
+      prop(`const s = {}; if (f(1)) s.a = 1; s.a = 5;
+const w = Object.assign({ a: 7 }, s); §assert(w.a === 5);`),
+  ],
+  [
+    VACUOUS,
+    () =>
+      prop(`const s = {}; if (f(1)) s.length = 1; s.length = 5;
+const w = Object.assign({ length: 7 }, s); §assert(w.length === 5);`),
+  ],
+  [
+    VACUOUS,
+    () =>
+      prop(`const w = { get a() { return 1; }, a: 5 };
+§assert(w.a === 5);`),
+  ],
+  [
+    VACUOUS,
+    () =>
       prop(`const xs = [7]; xs["01"] = 1; xs.length = 0;
 §assert(xs["01"] === 1);`),
   ],
@@ -1380,6 +1398,9 @@ const LOST: ReadonlyArray<string> = [
 ];
 const NEGATIVE: ReadonlyArray<Case> = [
   () =>
+    prop(`const s = {}; if (target) s.a = undefined;
+assert.deepStrictEqual(s, { a: undefined });`),
+  () =>
     prop(`const w = []; const source = { length: 0, ..."x" };
 Object.assign(w, source); return w[0] === "x";`),
   () =>
@@ -2377,6 +2398,48 @@ const READS = [
   "w['@' + '@x']",
   "w['x']",
   "w.length",
+] as const;
+const IF = "if (f(1) === 'a' || f(1) === 'r')";
+const PRESENCE = [
+  `const s = { length: 1 }; ${IF} s[0] = undefined;`,
+  `const s = { b: 1 }; ${IF} s.a = undefined;`,
+  `const s = { b: 1 }; ${IF} s.a = 5;`,
+  `const s = {}; ${IF} s.a = undefined; ${IF} s.a = undefined;`,
+  `const s = { a: 5 }; ${IF} delete s.a;`,
+  `const s = {}; const c = f(1) === 'a' ? s : {}; c.a = 5;`,
+  `const s = { a: 5 }; const c = f(1) === 'a' ? s : { a: 1 }; delete c.a;`,
+  `const s0 = { z: 0 }; ${IF} s0.a = undefined; const { z, ...s } = s0;`,
+  `const s0 = {}; ${IF} s0.a = undefined; const s = { ...s0 };`,
+  `const s = {}; (() => { ${IF} return; s.a = undefined; })();`,
+  "const s = { ...f(1) }; const y = s.a;",
+  "const s = { a: undefined, 0: undefined };",
+];
+const CLONES = [
+  "const w = Object.assign({ a: 7, 0: 7 }, s);",
+  "const w = Object.assign([7], s);",
+  "const w = { a: 7, 0: 7, ...s };",
+  "const w = Object.assign({}, s);",
+] as const;
+const COPIED = [
+  "w.a === undefined",
+  "w[0] === undefined",
+  "w.a === 7",
+  "w.a === 5",
+  "w.a === s.a",
+  "w[0] === s[0]",
+] as const;
+const ARRANGED = [
+  "const s = { a: 1, b: 2 }; s.a = 3;",
+  "const s = { a: 1, b: 2, a: 3 };",
+  "const s = { a: 1, b: 2 }; delete s.a; s.a = 3;",
+  "const s = { b: 1, get a() { return 1; }, b: 3 };",
+  `const s = {}; ${IF} { s.a = 1; s.b = 2; } else { s.b = 2; s.a = 1; }`,
+] as const;
+const OBSERVED = [
+  "const m = { r: 0 }; const w = { set a(v) { m.r = 1; }, set b(v) { m.r = 2; } }; Object.assign(w, s);",
+  "const xs = [0]; const m = { get r() { return xs[0]; } }; const w = { set a(v) { xs[0] = 1; }, set b(v) { xs[0] = 2; } }; Object.assign(w, s);",
+  "const m = { r: Object.keys(s)[0] === 'a' ? 1 : 2 };",
+  "let q = 0; for (const k in s) q = k === 'a' ? 1 : 2; const m = { r: q };",
 ] as const;
 const MEMBERS = [
   "length: 0",
@@ -3600,6 +3663,49 @@ ${body}\n${captured ? `const k = m.r; ${after}` : "const k = target;"}`;
 const m = { r: ${read} }; const k = target;`;
               const { source, claimed } = claimsEnd(program);
               if (claimed) assert.isFalse(falsified(program, 6), source);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "copies a property that may be absent only where JavaScript always copies it",
+    () =>
+      Effect.gen(function* () {
+        const seen = { claimed: 0, falsified: 0 };
+        const verdict = yield* exhaustive({
+          axes: { made: PRESENCE, clone: CLONES, fact: COPIED },
+          prop: ({ made, clone, fact }) =>
+            Effect.sync(() => {
+              const [read, value] = Str.split(" === ")(fact);
+              const program = `${made} ${clone}
+const m = { r: ${read} }; const k = ${value};`;
+              const { source, claimed } = claimsEnd(program);
+              const wrong = falsified(program, 24);
+              assert.isFalse(claimed && wrong, source);
+              if (claimed) seen.claimed += 1;
+              if (wrong) seen.falsified += 1;
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.isAtLeast(Math.min(seen.claimed, seen.falsified), 40);
+      }),
+    30_000
+  );
+
+  it.effect(
+    "assumes no order of named keys that an overwrite, a deletion, or a branch may change",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: { made: ARRANGED, seen: OBSERVED, value: ["0", "1", "2"] },
+          prop: ({ made, seen, value }) =>
+            Effect.sync(() => {
+              const program = `${made} ${seen} const k = ${value};`;
+              const { source, claimed } = claimsEnd(program);
+              if (claimed) assert.isFalse(falsified(program, 24), source);
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

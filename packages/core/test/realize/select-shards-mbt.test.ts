@@ -100,7 +100,7 @@ const SPLIT_SUITES = {
   },
   "packages/core/test/witness/obligation-tautology.mbt.test.ts": {
     suites: 4,
-    breaks: 287,
+    breaks: 299,
   },
 };
 const EXTRACTED_SUITES = {

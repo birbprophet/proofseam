@@ -11260,6 +11260,21 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "/^(?:0|[1-9]\\d*)$/u.test(key)",
           "replace": "/^\\d+$/u.test(key)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "new Set([...x.unsure, ...y.unsure])",
+          "replace": "new Set<string>()"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "cell.unsure.delete(key);\n      } else {",
+          "replace": "} else {"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "adopt(st, joinStates(st, skipped)[0]);",
+          "replace": ""
         }
       ]
     },
@@ -11635,6 +11650,21 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "Number(key) <= MAX_INDEX;",
           "replace": "true;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "unsure: new Set(c.unsure)",
+          "replace": "unsure: c.unsure"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "cell.unsure.delete(key);\n    if (!Str",
+          "replace": "if (!Str"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (cell.unsure.has(k)) cellOf(st, rest).unsure.add(k);",
+          "replace": ""
         }
       ]
     },
@@ -11943,8 +11973,8 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "hides: false,\n      traps: NO_TRAPS,\n      memos: new Map(),\n    });",
-          "replace": "hides: true,\n      traps: NO_TRAPS,\n      memos: new Map(),\n    });"
+          "find": "hides: false,\n      traps: NO_TRAPS,\n      memos: new Map(),\n      unsure: new Set(),\n    });",
+          "replace": "hides: true,\n      traps: NO_TRAPS,\n      memos: new Map(),\n      unsure: new Set(),\n    });"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -12009,6 +12039,21 @@
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (isShaped(base, cell, key)) cell.fields.delete(key);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "cell.unsure.add(key);\n    return either;",
+          "replace": "return either;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "(k) => ca.unsure.has(k) || cb.unsure.has(k)",
+          "replace": "() => false"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (held?.tag === \"volatile\") cell.fields.set(key, undef);",
           "replace": ""
         }
       ]
@@ -12380,6 +12425,21 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "!cell.complete &&\n      !cell.fields.has(\"length\");",
           "replace": "!cell.complete;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (!x.fields.has(k) || !y.fields.has(k)) unsure.add(k);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (key !== null) cellOf(st, o).unsure.add(key);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (!cell.unsure.has(k)) {",
+          "replace": "if (true) {"
         }
       ]
     },

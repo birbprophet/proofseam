@@ -37,6 +37,7 @@ interface Cell {
   hides: boolean;
   traps: ReadonlySet<Val>;
   readonly memos: Map<string, Val>;
+  readonly unsure: Set<string>;
 }
 interface Effects {
   readonly cells: ReadonlyMap<Val, boolean>;
@@ -223,7 +224,12 @@ const copyState = (st: State): State => ({
       ([k, c]) =>
         [
           k,
-          { ...c, fields: new Map(c.fields), memos: new Map(c.memos) },
+          {
+            ...c,
+            fields: new Map(c.fields),
+            memos: new Map(c.memos),
+            unsure: new Set(c.unsure),
+          },
         ] as const
     )
   ),
@@ -379,6 +385,7 @@ const evaluateProgram = (
       hides: false,
       traps: NO_TRAPS,
       memos: new Map(),
+      unsure: new Set(),
     };
     st.heap.set(base, made);
     return made;
@@ -400,6 +407,7 @@ const evaluateProgram = (
       hides: false,
       traps: NO_TRAPS,
       memos: new Map(),
+      unsure: new Set(),
     });
     return v;
   };
@@ -491,6 +499,7 @@ const evaluateProgram = (
     const either =
       rivals.length === 0 ? made : values.either([...rivals, made]);
     if (kept) (rivals.length === 0 ? cell.fields : cell.memos).set(key, either);
+    cell.unsure.add(key);
     return either;
   };
   const reachable = (
@@ -620,6 +629,7 @@ const evaluateProgram = (
       for (const o of base.options) {
         const old = key === null ? undefined : st.heap.get(o)?.fields.get(key);
         write(st, o, key, fresh(undefined, mayAct(old)));
+        if (key !== null) cellOf(st, o).unsure.add(key);
       }
       return;
     }
@@ -658,6 +668,7 @@ const evaluateProgram = (
       if (base.tag === "obj" && !base.isArray) {
         dropComputed(cell);
         cell.fields.set(key, v);
+        cell.unsure.delete(key);
       } else {
         convert(st, v);
         resize(cell, v, base.tag === "obj");
@@ -667,10 +678,12 @@ const evaluateProgram = (
     }
     const grows = isIndex(key) && !(base.tag === "obj" && !base.isArray);
     const complete = cell.complete && !(grows && !cell.fields.has(key));
-    forget(cell, key);
+    if (key === null || isComputed(key)) forget(cell, key);
+    else dropComputed(cell);
     if (key === null) return;
     if (!complete && grows) dropFields(cell, (k) => k === "length");
     cell.fields.set(key, v);
+    cell.unsure.delete(key);
     if (!Str.startsWith("@")(key)) cell.complete = complete;
     if (!isShaped(base, cell, key)) return;
     recall(cell);
@@ -768,6 +781,7 @@ const evaluateProgram = (
     };
     const mergeCells = (x: Cell, y: Cell, local = true): Cell => {
       const fields = new Map<string, Val>();
+      const unsure = new Set([...x.unsure, ...y.unsure]);
       let dropped = false;
       let hides = x.hides || y.hides;
       for (const k of new Set([...x.fields.keys(), ...y.fields.keys()])) {
@@ -777,6 +791,7 @@ const evaluateProgram = (
           dropped = true;
           hides ||= mayAct(v) || mayAct(w);
         } else fields.set(k, mergeFields(v, w));
+        if (!x.fields.has(k) || !y.fields.has(k)) unsure.add(k);
       }
       return {
         fields,
@@ -787,6 +802,7 @@ const evaluateProgram = (
         roams: x.roams || y.roams || (dropped && local),
         hides,
         traps: new Set([...x.traps, ...y.traps]),
+        unsure,
         memos: new Map(
           A.filter([...x.memos], ([k, v]) => y.memos.get(k) === v)
         ),
@@ -960,11 +976,14 @@ const evaluateProgram = (
       [...cell.fields],
       ([k]) => !taken.has(k) && !(v.isArray && k === "length")
     );
-    return newObject(
+    const rest = newObject(
       st,
       A.map(kept, ([k]) => [k, read(st, v, k)] as const),
       cell.complete && !A.some([...taken], (k) => Str.startsWith("@")(k))
     );
+    for (const [k] of kept)
+      if (cell.unsure.has(k)) cellOf(st, rest).unsure.add(k);
+    return rest;
   };
   const bindPattern = (
     st: State,
@@ -1415,6 +1434,7 @@ const evaluateProgram = (
     return {
       fields: new Map([...cell.former, ...cell.fields]),
       complete: cell.complete || cell.wasComplete,
+      unsure: cell.unsure,
     };
   };
   const deepSame = (
@@ -1436,6 +1456,10 @@ const evaluateProgram = (
     const [ca, cb] = [viewOf(st, a, hopeful), viewOf(st, b, hopeful)];
     if (!ca?.complete || !cb?.complete) return false;
     if (ca.fields.size !== cb.fields.size) return false;
+    if (
+      A.some([...ca.fields.keys()], (k) => ca.unsure.has(k) || cb.unsure.has(k))
+    )
+      return false;
     const pair = `${String(a.id)}:${String(b.id)}`;
     if (proven.has(pair)) return true;
     const same = A.every([...ca.fields], ([k, v]) => {
@@ -2067,7 +2091,16 @@ const evaluateProgram = (
       target.roams = true;
       target.hides ||= cell.hides;
     }
-    for (const [k] of entries) write(st, into, k, read(st, from, k));
+    for (const [k] of entries) {
+      const v = read(st, from, k);
+      if (!cell.unsure.has(k)) {
+        write(st, into, k, v);
+        continue;
+      }
+      const skipped = cloneState(st);
+      write(st, into, k, v);
+      adopt(st, joinStates(st, skipped)[0]);
+    }
     if (resizes) write(st, into, null, fresh());
   };
   const applyNamed = (
@@ -2206,7 +2239,7 @@ const evaluateProgram = (
       const v = evaluate(st, env, p["value"]);
       const cell = cellOf(st, out);
       const held = cell.fields.get(key);
-      cell.fields.delete(key);
+      if (held?.tag === "volatile") cell.fields.set(key, undef);
       if (p["kind"] === "get" || p["kind"] === "set") {
         const bodies = held?.tag === "volatile" ? held.bodies : [];
         if (isComputed(key)) forget(cell, key);
