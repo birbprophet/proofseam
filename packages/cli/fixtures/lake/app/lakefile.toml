@@ -1,6 +1,9 @@
 name = "fixture"
 defaultTargets = ["fixture"]
 
+[leanOptions]
+autoImplicit = false
+
 [[require]]
 name = "upstream"
 path = "../upstream"

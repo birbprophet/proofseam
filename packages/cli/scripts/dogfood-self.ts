@@ -352,6 +352,11 @@ const updateStatements = Effect.gen(function* () {
 
 const prepareLake = (root: string) =>
   Effect.gen(function* () {
+    yield* orFail(
+      Lake.requirePatterns(
+        readFileSync(join(ROOT, Lake.LAKE_FIXTURE, Lake.PATTERNS_FILE), "utf8")
+      )
+    );
     for (const variant of Lake.LAKE_VARIANT_NAMES) {
       const dir = join(root, variant);
       cpSync(join(ROOT, Lake.LAKE_FIXTURE), dir, { recursive: true });
@@ -409,39 +414,47 @@ const lakeStage = Effect.gen(function* () {
       dep,
     ]);
   const pin = `upstream=${Lake.UPSTREAM_PIN}`;
-  const files = {
-    receipt: join(root, "receipt.json"),
-    statements: join(root, "statements.json"),
-  };
-  const [receipt, statements] = yield* Effect.all(
-    [
-      verify("exact", "fixture.model", []),
-      verify("exact", "fixture.model", ["--show"]),
-    ],
-    { concurrency: 2 }
-  );
-  yield* ensure(
-    receipt.exitCode === 0 && statements.exitCode === 0,
-    `Lake fixture base: ${receipt.output}${statements.output}`
-  );
-  const [base] = yield* Schema.decodeEffect(Schema.fromJsonString(Receipts))(
-    receipt.output
-  );
-  yield* writeFileAtomic(files.receipt, JSON.stringify(base));
-  yield* writeFileAtomic(files.statements, statements.output);
-  const immutable = (variant: string) =>
-    verify(variant, "fixture.model", [
-      "--base-receipt",
-      files.receipt,
-      "--base-statements",
-      files.statements,
-    ]);
+  const baseline = (moduleName: string) =>
+    Effect.gen(function* () {
+      const files = {
+        receipt: join(root, `${moduleName}.receipt.json`),
+        statements: join(root, `${moduleName}.statements.json`),
+      };
+      const [receipt, statements] = yield* Effect.all(
+        [
+          verify("exact", moduleName, []),
+          verify("exact", moduleName, ["--show"]),
+        ],
+        { concurrency: 2 }
+      );
+      yield* ensure(
+        receipt.exitCode === 0 && statements.exitCode === 0,
+        `Lake fixture base ${moduleName}: ${receipt.output}${statements.output}`
+      );
+      const [base] = yield* Schema.decodeEffect(
+        Schema.fromJsonString(Receipts)
+      )(receipt.output);
+      yield* writeFileAtomic(files.receipt, JSON.stringify(base));
+      yield* writeFileAtomic(files.statements, statements.output);
+      return (variant: string) =>
+        verify(variant, moduleName, [
+          "--base-receipt",
+          files.receipt,
+          "--base-statements",
+          files.statements,
+        ]);
+    });
+  const model = yield* baseline("fixture.model");
+  const patterns = yield* baseline("fixture.patterns");
   const runs = {
     pinned: external("exact", pin),
     unpinned: external("exact", "upstream"),
     swapped: external("swapped", pin),
-    drifted: immutable("drifted"),
-    extended: immutable("extended"),
+    drifted: model("drifted"),
+    extended: model("extended"),
+    weakened: patterns("weakened"),
+    dropped: patterns("dropped"),
+    unbounded: patterns("unbounded"),
   } as const satisfies Record<Lake.LakeCase, unknown>;
   yield* Effect.forEach(
     Lake.LAKE_CASES,
@@ -525,8 +538,9 @@ const program = Effect.gen(function* () {
   const secret = Seal.newReceiptKey();
   const receipts = yield* kernelStage(gitSha.value, gitDirty, lean, secret);
   const statements = yield* statementStage(receipts, secret);
-  const [mints] = yield* Effect.all([mintStage(receipts), lakeStage], {
-    concurrency: 2,
+  const mints = yield* Lake.mintThenLake({
+    mint: mintStage(receipts),
+    lake: lakeStage,
   });
   yield* ensure(
     mints.length === MINT_BINDINGS.length && mints.length > 0,
