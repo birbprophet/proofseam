@@ -328,6 +328,8 @@ export const DRV_STD = `[${Arr.join(
 export const badAx = isForbiddenKernelAxiom;
 export const MOD_TOK = "[A-Za-z_][A-Za-z0-9_'.]*";
 export const MOD_RE = /^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$/;
+export const isAuditableModuleName = (name: string): boolean =>
+  MOD_RE.test(name) && !RES_ROOTS.has(Str.split(".")(name)[0]);
 const NAME_HEAD = "[\\p{L}_][\\p{L}\\p{N}_'!?]*";
 const NAME_PART = "[\\p{L}\\p{N}_'!?]+";
 const HYGIENE_MARK = `(?:_@|«_@»)(?=(?:\\.${NAME_PART})+?\\._hyg\\.\\d+(?![\\p{L}\\p{N}_!?]|'(?!:)))`;
