@@ -9,7 +9,7 @@ use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Shape, Val};
 use crate::level::LevelId;
 
-const FIT_FUEL: u32 = 64;
+const FIT_SIZE: u32 = 9;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Typed {
@@ -271,8 +271,7 @@ impl Core {
         } else if info.closed() {
             self.eval(wanted, scope)? == actual
         } else {
-            let mut fuel = FIT_FUEL;
-            self.fits(wanted, scope, actual, &mut fuel)?
+            info.size() <= FIT_SIZE && self.fits(wanted, scope, actual)?
         };
         if same {
             hit(Event::ExpectFits);
@@ -389,7 +388,7 @@ impl Core {
         Ok(())
     }
 
-    fn fits(&mut self, term: TermId, scope: &Scope, actual: Val, fuel: &mut u32) -> Res<bool> {
+    fn fits(&mut self, term: TermId, scope: &Scope, actual: Val) -> Res<bool> {
         let (mut term, mut actual) = (term, actual);
         loop {
             let info = self.heap.terms.get(term);
@@ -398,15 +397,11 @@ impl Core {
                 return Ok(known == actual);
             }
             let node = info.node;
-            let Some(left) = fuel.checked_sub(1) else {
-                return Ok(false);
-            };
-            *fuel = left;
             match (node, self.heap.cell(actual)) {
                 (Node::App(f, x), Cell::App(g, y)) => {
                     let known = self.leaf(x, scope);
                     let same = if known == Val::NONE {
-                        self.fits(x, scope, y, fuel)?
+                        self.fits(x, scope, y)?
                     } else {
                         known == y
                     };
