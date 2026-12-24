@@ -318,7 +318,9 @@
         "packages/core/src/contract/verdict-lattice.ts",
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/verdict-axioms.ts",
-        "packages/core/src/verifier/vacuity-gate.ts"
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/staged-exec.ts"
       ],
       "breaks": [
         {
@@ -388,7 +390,9 @@
         "packages/core/src/realize/counterexample-replay.ts",
         "packages/core/src/contract/receipt.ts",
         "packages/core/src/witness/repro.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/staged-exec.ts"
       ],
       "breaks": [
         {
@@ -5419,6 +5423,287 @@
           "file": "packages/core/src/realize/rust-crate-prepare.ts",
           "find": "if (R.isSuccess(digest)) return R.succeed(digest.success);",
           "replace": "if (vectors.length === 0 || R.isSuccess(digest)) return R.succeed(undefined);"
+        }
+      ]
+    },
+    "packages/core/test/verifier/staged-exec.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/staged-exec.ts",
+        "packages/core/test/staged-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;",
+          "replace": "constants.O_RDONLY | constants.O_NONBLOCK;"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "exec.sha256 === identity.sha256",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "st.isFile() && (st.mode & 0o111) !== 0",
+          "replace": "st.isFile()"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "PINS.set(command, identity).set(exec.path, identity);",
+          "replace": "PINS.set(exec.path, identity);"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "known === undefined || known.path === path",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "Result.fail(refuseExec({ code: \"unverified\", path: command }))",
+          "replace": "resolveStagedExec(command)"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "if (!isBelow({ root: i.root, path: i.command }))",
+          "replace": "if (true)"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "      if (name === next) continue;\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "return [\"--symlink\", readlinkSync(i.from), i.to];",
+          "replace": "return [`${i.bind(i.from)}-try`, i.from, i.to];"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "!Str.includes(P.join(from, name))(crowd.mentions)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "names.length > i.crowded.limit",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": ": `${i.root}${P.sep}`",
+          "replace": ": i.root"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "(n + 1) * CHUNK_BYTES",
+          "replace": "(n + 1) * CHUNK_BYTES - 1"
+        }
+      ]
+    },
+    "packages/core/test/verifier/zygote-staging.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/zygote-pool.ts",
+        "packages/core/src/staged-exec.ts",
+        "packages/core/test/staged-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/zygote-pool.ts",
+          "find": "readStagedExec(rt.lean.identity)",
+          "replace": "resolveStagedExec(rt.lean.identity.path)"
+        },
+        {
+          "file": "packages/core/src/verifier/zygote-pool.ts",
+          "find": "stageInput(lean.bytes)",
+          "replace": "{ type: \"input\", stream: Stream.fromEffect(Effect.sync(() => readFileSync(lean.path))) }"
+        },
+        {
+          "file": "packages/core/src/verifier/zygote-pool.ts",
+          "find": "!isBelow({ root: root.success, path: lean.success.path })",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/zygote-pool.ts",
+          "find": "command: lean.path,",
+          "replace": "command: root,"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "  \"--remount-ro\",\n  \"/\",\n",
+          "replace": ""
+        }
+      ]
+    },
+    "packages/core/test/realize/proc-staging.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/staged-exec.ts",
+        "packages/core/src/realize/counterexample-replay.ts",
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/rust-guard.ts",
+        "packages/core/test/staged-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "i.identity === \"fresh\"",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "i.identity === \"fresh\"",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "call === undefined ? [i.cmd, i.args] : [BWRAP, call.args]",
+          "replace": "[i.cmd, i.args]"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "    ...(path === target ? [] : [\"--argv0\", input.cmd]),\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "[\"--remount-ro\", sealed]",
+          "replace": "[]"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "command: system ? top : target,",
+          "replace": "command: top,"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "path === \"/dev\" ? \"--dev-bind\" : \"--bind\"",
+          "replace": "\"--bind\""
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "alias: HOST_ALIAS, mentions }",
+          "replace": "alias: HOST_ALIAS, mentions: \"\" }"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "      E.andThen(E.sleep(ms)),\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "      isRunnable\n",
+          "replace": "      () => true\n"
+        },
+        {
+          "file": "packages/core/src/realize/counterexample-replay.ts",
+          "find": "      identity: \"fresh\",\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "    identity: \"fresh\",\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/rust-guard.ts",
+          "find": "R.isSuccess(resolveStagedExec(resolve(p)))",
+          "replace": "true"
+        }
+      ]
+    },
+    "packages/core/test/witness/witness-staging.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/runtime.ts",
+        "packages/core/src/staged-exec.ts",
+        "packages/core/test/staged-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "  for (const n of [\"lean\", \"lake\"]) resolveStagedExec(j(bD, n));\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "E.fromResult(readPinnedExec(cmd))",
+          "replace": "E.fromResult(resolveStagedExec(cmd))"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "!fresh && known !== undefined",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "StagedExecError: identityErr,",
+          "replace": "StagedExecError: () => E.succeed(\"\"),"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "WitnessError: () => E.succeed(\"\"),",
+          "replace": "WitnessError: E.fail,"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "!isBelow({ root: rp(wD), path: exe.path })",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "command: i.command,",
+          "replace": "command: root,"
+        }
+      ]
+    },
+    "packages/core/test/verifier/independent-kernel-receipt.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/independent-kernel.ts",
+        "packages/core/src/contract/receipt.ts",
+        "packages/core/test/contract/receipt-reference.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "                      ...(secret === undefined ? {} : { secret }),\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "if (c.receiptHmacKey !== undefined && !C.isUsableHmacKey(c.receiptHmacKey))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "return host.withReceipt(stage.report, derived.success);",
+          "replace": "return host.withReceipt(stage.report, { ...stage.report.receipt, ...derived.success });"
+        }
+      ]
+    },
+    "packages/core/test/verifier/independent-kernel-signing.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/independent-kernel.ts",
+        "packages/core/test/staged-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "report: signAudit(stage.report, cfg.receiptHmacKey),",
+          "replace": "report: stage.report,"
+        }
+      ]
+    },
+    "packages/cli/test/watch-cache-hmac.mbt.test.ts": {
+      "covers": ["packages/cli/src/tui.ts", "packages/cli/src/cache.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "        ...hmac.value,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "if (R.isFailure(found) || found.success._tag !== \"Hit\") continue;",
+          "replace": "if (R.isFailure(found)) continue;"
         }
       ]
     },
