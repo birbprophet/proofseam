@@ -912,11 +912,13 @@ partial def refutedPremises (todo : List Expr) (xs : Array Expr) (claims : Array
     let isFalse ← literalFalse q
     Meta.withLocalDeclD \`h q fun h =>
       refutedPremises rest (xs.push h) (if isFalse then claims else claims.push h.fvarId!) k
-partial def premiseTelescope (type : Expr) (k : Array Expr → Array FVarId → Meta.MetaM α) (xs : Array Expr := #[]) : Meta.MetaM α := do
+partial def premiseTelescope (type : Expr) (k : Expr → Nat → Array Expr → Array FVarId → Meta.MetaM α) (xs : Array Expr := #[]) : Meta.MetaM α := do
   let t ← Meta.whnfHeadPred type fun e => return !(e.isAppOfArity \`Not 1 || e.isAppOfArity \`Ne 3)
   match t with
   | .forallE n d b bi => Meta.withLocalDecl n bi d fun x => premiseTelescope (b.instantiate1 x) k (xs.push x)
-  | _ => if t.isAppOfArity \`Not 1 then refutedPremises [t.getArg! 0] xs #[] k else k xs #[]
+  | _ =>
+    let k := k t xs.size
+    if t.isAppOfArity \`Not 1 then refutedPremises [t.getArg! 0] xs #[] k else k xs #[]
 def withoutClaim (xs : Array Expr) (claim : FVarId) : Meta.MetaM (Array Expr) := do
   let mut dropped : Array FVarId := #[claim]
   let mut kept : Array Expr := #[]
@@ -952,16 +954,16 @@ partial def fieldPremises (env : Environment) (cSet : Std.HashSet Name) (fields 
   let absurd ← if isClaim then literalFalse q else pure false
   Meta.withLocalDeclD n (if absurd then mkConst \`False else q) fun x =>
     fieldPremises env cSet (b.instantiate1 x) (xs.push x) (if isOpen && !absurd then claims.push x.fvarId! else claims) k
-def withFieldSets (env : Environment) (cSet : Std.HashSet Name) (all : Array Expr) (claims : Array FVarId) (k : List (Array Expr) → Meta.MetaM α) : Meta.MetaM α := do
+def withFieldSets (env : Environment) (cSet : Std.HashSet Name) (conclusion : Expr) (ambientCount : Nat) (all : Array Expr) (claims : Array FVarId) (k : List (Array Expr) → Meta.MetaM α) : Meta.MetaM α := do
   let splits ← claims.anyM fun c => return (← soleConstructor? (← c.getType)).isSome
   if !splits then return ← k []
   let start := (all.findIdx? fun x => claims.contains x.fvarId!).getD all.size
   let fields ← instantiateMVars (← Meta.mkForallFVars (all.extract start all.size) (mkConst \`False))
-  let mut needed := #[fields]
+  let mut needed := #[conclusion, fields]
   let mut ambient : Array Expr := #[]
-  for x in (all.extract 0 start).reverse do
+  for (x, i) in (all.extract 0 start).zipIdx.reverse do
     let xt ← instantiateMVars (← Meta.inferType x)
-    if needed.any (·.containsFVar x.fvarId!) then
+    if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then
       needed := needed.push xt
       ambient := ambient.push x
   fieldPremises env cSet fields ambient.reverse #[] fun xs claims => do k (← premiseSets xs claims)
@@ -1004,7 +1006,7 @@ def buildWitnessType (xs : Array Expr) (hypIdxs : Array Nat) : Meta.MetaM Expr :
       acc ← Meta.mkAppM \`Exists #[lam]
   return acc
 def checkVacuity (env : Environment) (cSet : Std.HashSet Name) (c : Name) (ci : ConstantInfo) : Meta.MetaM (Nat × String × String) := do
-  premiseTelescope ci.type fun all claims => withFieldSets env cSet all claims fun fieldSets => do
+  premiseTelescope ci.type fun conclusion ambientCount all claims => withFieldSets env cSet conclusion ambientCount all claims fun fieldSets => do
     let mut hCount := 0
     let mut witnesses : List Expr := []
     let mut goals : List Expr := []

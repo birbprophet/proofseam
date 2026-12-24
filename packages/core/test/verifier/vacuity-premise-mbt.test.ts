@@ -361,6 +361,36 @@ const SHAPES = {
     (id, c) =>
       `structure ${id}_claim (x y : Nat) : Prop where\n  a : x = ${c}\n  b : y = y\ntheorem ${id} (x y : Nat) (h : x ≠ ${c}) (_u : PLift (h = h)) : ¬ ${id}_claim x y := fun k => h k.a`
   ),
+  witnessMention: vacuous(
+    3,
+    (id, c) =>
+      `structure ${id}_claim (x : Nat) : Prop where\n  a : x = ${c}\n  b : x = x\ntheorem ${id} (x : Nat) (h : x ≠ ${c}) : ¬ ∃ _ : PLift (h = h), ${id}_claim x := fun ⟨_, s⟩ => h s.a`
+  ),
+  witnessNested: vacuous(
+    3,
+    (id, c) =>
+      `structure ${id}_claim (x : Nat) : Prop where\n  a : x = ${c}\n  b : x = x\ntheorem ${id} (x : Nat) (h : x ≠ ${c}) : ¬ ∃ _ : Nat, ∃ _ : PLift (h = h), ${id}_claim x := fun ⟨_, _, s⟩ => h s.a`
+  ),
+  witnessConjoined: vacuous(
+    4,
+    (id, c) =>
+      `structure ${id}_claim (x : Nat) : Prop where\n  a : x = ${c}\n  b : x = x\ntheorem ${id} (x : Nat) (h : x ≠ ${c}) : ¬ (${id}_claim x ∧ ∃ _ : PLift (h = h), True) := fun ⟨s, _⟩ => h s.a`
+  ),
+  witnessCarrier: vacuous(
+    2,
+    (id, c) =>
+      `structure ${id}_claim (x : Nat) : Prop where\n  a : x = ${c}\n  b : x = x\ntheorem ${id} (x : Nat) : ¬ ∃ _ : PLift (x ≠ ${c}), ${id}_claim x := fun ⟨w, s⟩ => w.down s.a`
+  ),
+  witnessAliased: vacuous(
+    2,
+    (id, c) =>
+      `structure ${id}_claim (x : Nat) : Prop where\n  a : x = ${c}\n  b : x = x\ndef ${id}_goal (x : Nat) (_ : x ≠ ${c}) : Prop := ∃ _ : Nat, ${id}_claim x\ntheorem ${id} (x : Nat) (h : x ≠ ${c}) : ¬ ${id}_goal x h := fun ⟨_, s⟩ => h s.a`
+  ),
+  witnessUnrelated: satisfiable(
+    1,
+    (id, c) =>
+      `structure ${id}_claim (x : Nat) : Prop where\n  a : x = ${c}\n  b : x = x\ntheorem ${id} (x : Nat) (h : x ≠ ${c}) : ¬ ∃ _ : Nat, ${id}_claim x := fun ⟨_, s⟩ => h s.a`
+  ),
   idleDependent: open(
     (id, c) =>
       `inductive ${id}_claim (x : Nat) : Prop\n  | mk (i : Fin (x + 1)) (a : x + ${c} < x) : ${id}_claim x\ntheorem ${id} (x : Nat) : ¬ ${id}_claim x := fun ⟨_, a⟩ => by omega`
@@ -454,6 +484,12 @@ const KEYS = [
   "ambientParameter",
   "ambientUnreferenced",
   "ambientUnused",
+  "witnessMention",
+  "witnessNested",
+  "witnessConjoined",
+  "witnessCarrier",
+  "witnessAliased",
+  "witnessUnrelated",
   "idleDependent",
   "idleFamily",
   "emptyType",

@@ -2263,8 +2263,13 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if needed.any (·.containsFVar x.fvarId!) then",
-          "replace": "if !(← Meta.isProp xt) then"
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if needed.any (·.containsFVar x.fvarId!) then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "#[conclusion, fields]",
+          "replace": "#[fields]"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -2293,12 +2298,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if needed.any (·.containsFVar x.fvarId!) then",
-          "replace": "if true then"
-        },
-        {
-          "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if needed.any (·.containsFVar x.fvarId!) then",
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
           "replace": "if !(← Meta.isProp xt) || needed.any (·.containsFVar x.fvarId!) then"
         },
         {
@@ -2335,6 +2335,11 @@
         "packages/core/test/tape-replay.ts"
       ],
       "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if i ≥ ambientCount then"
+        },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "ctor.numFields == 0 || args.size",
