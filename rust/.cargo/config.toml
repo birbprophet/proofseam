@@ -1,2 +1,2 @@
 [target.'cfg(all())']
-rustflags = ["-Cllvm-args=-inline-threshold=1500"]
+rustflags = ["-Cllvm-args=-inline-threshold=2500"]
