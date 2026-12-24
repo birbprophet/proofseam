@@ -101,12 +101,22 @@ const driftOf = (
   `${Str.slice(0, -1)(verdictOf(violations, added))},${Str.slice(1)(JSON.stringify(refusal))}`;
 const finding = (
   code: V.StatementImmutabilityViolationCode,
-  theoremName: string
-) => ({ code, moduleName: "fixture.model", theoremName, message: code });
+  theoremName: string,
+  moduleName = "fixture.model"
+) => ({ code, moduleName, theoremName, message: code });
+const PATTERNS_MODULE = "fixture.patterns";
 const ALTERED = finding("statement-altered", "Fixture.scale_exact");
 const DELETED = finding("theorem-deleted", "Fixture.scale_mono");
-const WEAKENED = finding("statement-altered", "Fixture.chosen_le");
-const DROPPED = finding("theorem-deleted", "Fixture.idle_ready");
+const WEAKENED = finding(
+  "statement-altered",
+  "Fixture.chosen_le",
+  PATTERNS_MODULE
+);
+const DROPPED = finding(
+  "theorem-deleted",
+  "Fixture.idle_ready",
+  PATTERNS_MODULE
+);
 const RENAMED = ["fixture.model::Fixture.scale_monotone"];
 const ZERO = ["fixture.model::Fixture.scale_zero"];
 const refusal = (message: string) =>
@@ -164,6 +174,9 @@ const BAD: Readonly<Record<LakeCase, ReadonlyArray<string>>> = {
     driftOf([ALTERED, DELETED], []),
     driftOf([ALTERED, finding("theorem-deleted", "Other.t")], RENAMED),
     driftOf([], RENAMED),
+    driftOf([{ ...ALTERED, moduleName: PATTERNS_MODULE }, DELETED], RENAMED),
+    driftOf([ALTERED, { ...DELETED, moduleName: PATTERNS_MODULE }], RENAMED),
+    driftOf([ALTERED, DELETED, WEAKENED], RENAMED),
     verdictOf([ALTERED, DELETED], RENAMED),
     driftOf([ALTERED, DELETED], RENAMED, {
       ok: true,
@@ -186,7 +199,13 @@ const BAD: Readonly<Record<LakeCase, ReadonlyArray<string>>> = {
   weakened: [
     driftOf([DROPPED], []),
     driftOf([ALTERED], []),
-    driftOf([finding("theorem-deleted", "Fixture.chosen_le")], []),
+    driftOf(
+      [finding("theorem-deleted", "Fixture.chosen_le", PATTERNS_MODULE)],
+      []
+    ),
+    driftOf([finding("statement-altered", "Fixture.chosen_le")], []),
+    driftOf([WEAKENED, { ...WEAKENED, moduleName: "fixture.model" }], []),
+    driftOf([WEAKENED, DROPPED], []),
     driftOf([WEAKENED], ZERO),
     verdictOf([WEAKENED], []),
     driftOf([WEAKENED], [], UNCODED),
@@ -195,7 +214,13 @@ const BAD: Readonly<Record<LakeCase, ReadonlyArray<string>>> = {
   dropped: [
     driftOf([WEAKENED], []),
     driftOf([DELETED], []),
-    driftOf([finding("statement-altered", "Fixture.idle_ready")], []),
+    driftOf(
+      [finding("statement-altered", "Fixture.idle_ready", PATTERNS_MODULE)],
+      []
+    ),
+    driftOf([finding("theorem-deleted", "Fixture.idle_ready")], []),
+    driftOf([DROPPED, { ...DROPPED, moduleName: "fixture.model" }], []),
+    driftOf([DROPPED, WEAKENED], []),
     driftOf([DROPPED], ZERO),
     verdictOf([DROPPED], []),
     driftOf([DROPPED], [], UNCODED),
@@ -250,6 +275,39 @@ it.effect(
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       assert.strictEqual(seen.size, 2 * LAKE_CASES.length);
+    }),
+  TIMEOUT
+);
+
+it.effect(
+  "refuses every misattributed, extra, or missing finding and tolerates repeats",
+  () =>
+    Effect.gen(function* () {
+      const cases = Arr.flatMap(LAKE_CASES, (name) =>
+        Arr.map(BAD[name], (output) => ({ name, output }))
+      );
+      const verdict = yield* exhaustive({
+        axes: { index: Arr.range(0, cases.length - 1) },
+        prop: ({ index }) =>
+          Effect.sync(() => {
+            const { name, output } = Arr.getUnsafe(cases, index);
+            const { exitCode } = GOOD[name];
+            assert.isTrue(
+              Result.isFailure(judgeLakeCase({ name, exitCode, output })),
+              `${name} ${output}`
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isTrue(
+        Result.isSuccess(
+          judgeLakeCase({
+            name: "weakened",
+            exitCode: 2,
+            output: driftOf([WEAKENED, WEAKENED], []),
+          })
+        )
+      );
     }),
   TIMEOUT
 );

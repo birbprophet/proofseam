@@ -199,13 +199,15 @@ const judgeVerdict = (
   const violations = Arr.dedupe(
     Arr.map(
       verdict.success.violations,
-      (v) => `${v.code} ${v.theoremName ?? ""}`
+      (v) => `${v.moduleName} ${v.code} ${v.theoremName ?? ""}`
     )
   );
   const got = { violations, added: verdict.success.addedTheorems };
   const matches =
     Arr.every(expected.violations, (v) => Arr.contains(violations, v)) &&
     (expected.violations.length > 0 || violations.length === 0) &&
+    (expected.violations.length === 0 ||
+      violations.length === expected.violations.length) &&
     Arr.join(got.added, " ") === Arr.join(expected.added, " ");
   return matches
     ? Result.void
@@ -216,19 +218,19 @@ const DRIFTS = {
   drifted: {
     codes: ["[statement-altered]", "[theorem-deleted]"],
     violations: [
-      "statement-altered Fixture.scale_exact",
-      "theorem-deleted Fixture.scale_mono",
+      "fixture.model statement-altered Fixture.scale_exact",
+      "fixture.model theorem-deleted Fixture.scale_mono",
     ],
     added: ["fixture.model::Fixture.scale_monotone"],
   },
   weakened: {
     codes: ["[statement-altered]"],
-    violations: ["statement-altered Fixture.chosen_le"],
+    violations: ["fixture.patterns statement-altered Fixture.chosen_le"],
     added: [],
   },
   dropped: {
     codes: ["[theorem-deleted]"],
-    violations: ["theorem-deleted Fixture.idle_ready"],
+    violations: ["fixture.patterns theorem-deleted Fixture.idle_ready"],
     added: [],
   },
 } as const;

@@ -5464,12 +5464,12 @@
         },
         {
           "file": "packages/cli/scripts/dogfood-lake.ts",
-          "find": "violations: [\"statement-altered Fixture.chosen_le\"],",
+          "find": "violations: [\"fixture.patterns statement-altered Fixture.chosen_le\"],",
           "replace": "violations: [],"
         },
         {
           "file": "packages/cli/scripts/dogfood-lake.ts",
-          "find": "violations: [\"theorem-deleted Fixture.idle_ready\"],",
+          "find": "violations: [\"fixture.patterns theorem-deleted Fixture.idle_ready\"],",
           "replace": "violations: [],"
         },
         {
@@ -5521,6 +5521,31 @@
           "file": "packages/cli/fixtures/lake/app/fixture/patterns.lean",
           "find": "Classical.choice ⟨⟨0, Nat.zero_le limit⟩⟩",
           "replace": "⟨0, Nat.zero_le limit⟩"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "(expected.violations.length === 0 ||\n      violations.length === expected.violations.length) &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "violations.length === expected.violations.length) &&",
+          "replace": "violations.length >= expected.violations.length) &&"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "`${v.moduleName} ${v.code} ${v.theoremName ?? \"\"}`",
+          "replace": "`${expected.violations[0]?.split(\" \")[0] ?? \"\"} ${v.code} ${v.theoremName ?? \"\"}`"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "\"fixture.patterns statement-altered Fixture.chosen_le\"",
+          "replace": "\"fixture.model statement-altered Fixture.chosen_le\""
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "\"fixture.patterns theorem-deleted Fixture.idle_ready\"",
+          "replace": "\"fixture.model theorem-deleted Fixture.idle_ready\""
         }
       ]
     },
