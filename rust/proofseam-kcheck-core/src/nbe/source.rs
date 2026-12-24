@@ -51,9 +51,6 @@ impl Terms {
 
     #[inline]
     fn export(&mut self, term: Term) -> Option<ExportId> {
-        if self.export_len() >= self.capacity() {
-            return None;
-        }
         let id = u32::try_from(self.export_len()).ok()?;
         self.append(term).ok()?;
         Some(ExportId(id))
@@ -140,14 +137,7 @@ impl Terms {
             ExportNode::App(function, arg) => return self.push_app(function, arg),
             ExportNode::Lam(ty, body) => return self.push_lam(ty, body),
             ExportNode::Forall(ty, body) => return self.push_forall(ty, body),
-            ExportNode::Alias(inner) => {
-                if self.export_len() >= self.capacity() {
-                    return None;
-                }
-                let id = u32::try_from(self.export_len()).ok()?;
-                self.alias(inner.0)?;
-                return Some(ExportId(id));
-            }
+            ExportNode::Alias(inner) => return self.alias(inner.0).ok().map(ExportId),
             ExportNode::Sort(level) => {
                 let term = self.describe(levels, Node::Sort(level)).ok()?;
                 return self.export(term);
@@ -186,5 +176,82 @@ impl Terms {
 
     pub fn intern_text(&mut self, text: &str) -> Option<LitId> {
         self.string(text).ok().map(LitId)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use super::super::fail::{Code, Fail};
+    use super::super::term::{Node, Terms};
+    use crate::expr::{ExportId, ExportNode};
+    use crate::level::LevelArena;
+
+    #[test]
+    fn exports_match_a_bounded_list_under_every_mix_of_operations() {
+        let levels = LevelArena::new();
+        let mut state = 1_u64;
+        let mut next = |bound: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            u32::try_from(state % u64::from(bound)).unwrap_or(0)
+        };
+        for capacity in 0..24 {
+            for _ in 0..16 {
+                let mut terms = Terms::source(capacity, capacity);
+                let mut model = Vec::new();
+                let room = usize::try_from(capacity).unwrap_or(0);
+                for _ in 0..64 {
+                    let at = next(capacity + 2);
+                    let known = model
+                        .get(usize::try_from(at).unwrap_or(usize::MAX))
+                        .copied();
+                    let full = model.len() >= room;
+                    let id = u32::try_from(model.len()).unwrap_or(u32::MAX);
+                    match next(4) {
+                        0 => {
+                            let wanted = match known {
+                                None => Err(Code::from(Fail::Invalid)),
+                                Some(_) if full => Err(Code::from(Fail::Nodes)),
+                                Some(_) => Ok(id),
+                            };
+                            assert_eq!(terms.alias(at), wanted);
+                            if wanted.is_ok() {
+                                model.extend(known);
+                            }
+                        }
+                        1 => {
+                            let added = terms.push_export(&levels, ExportNode::Alias(ExportId(at)));
+                            let fits = known.is_some() && !full;
+                            assert_eq!(added, fits.then_some(ExportId(id)));
+                            if fits {
+                                model.extend(known);
+                            }
+                        }
+                        2 => {
+                            let term = terms.shape(Node::BVar(at));
+                            let added = term.and_then(|term| terms.append(term));
+                            assert_eq!(added.is_ok(), !full);
+                            model.extend(added);
+                        }
+                        _ => {
+                            let added = terms.push_export(&levels, ExportNode::BVar(at));
+                            assert_eq!(added, (!full).then_some(ExportId(id)));
+                            if added.is_some() {
+                                model.extend(terms.exported(id));
+                            }
+                        }
+                    }
+                    assert_eq!(terms.export_len(), model.len());
+                    assert!(terms.base_len() <= terms.export_len());
+                    assert!(terms.export_len() <= room);
+                    for (at, &term) in (0..).zip(&model) {
+                        assert_eq!(terms.exported(at), Some(term));
+                    }
+                }
+            }
+        }
     }
 }

@@ -88,6 +88,7 @@ pub struct Scope {
     pub count: u32,
     pub env: u32,
     pub mask: u32,
+    pub extent: u32,
     pub root: u32,
     pub context: u32,
     pub chain: u32,
@@ -101,6 +102,7 @@ impl Scope {
             count: 0,
             env: 0,
             mask: 0,
+            extent: 0,
             root,
             context: 0,
             chain: 0,
@@ -306,19 +308,19 @@ impl Heap {
     }
 
     pub fn make(&mut self, cell: Cell) -> Result<Val, Code> {
-        if let Cell::App(f, a) = cell {
-            return self.app(f, a);
-        }
+        let level = match cell {
+            Cell::App(f, a) => return self.app(f, a),
+            Cell::Local { level, ty } => return self.local(level, ty),
+            Cell::Void | Cell::Lam { .. } | Cell::Pi { .. } | Cell::Thunk { .. } => {
+                return Err(Fail::Invalid.into());
+            }
+            Cell::Proj { value, .. } | Cell::PiOf(value) => self.level(value),
+            Cell::Const { .. } | Cell::Sort(_) | Cell::Nat(_) | Cell::Str(_) | Cell::Bytes(_) => 0,
+        };
         let hash = hash_cell(cell);
         match self.seek_cell(hash, cell) {
             Ok(id) => Ok(Val(id)),
-            Err(at) => {
-                let level = match cell {
-                    Cell::Proj { value, .. } | Cell::PiOf(value) => self.level(value),
-                    _ => 0,
-                };
-                self.insert(at, hash, cell, level, Val::NONE)
-            }
+            Err(at) => self.insert(at, hash, cell, level, Val::NONE),
         }
     }
 
@@ -448,6 +450,7 @@ impl Heap {
             count: 0,
             env,
             mask: if deep { 0 } else { info.mask },
+            extent: info.range(),
             root: self.pool.get(index(env)).copied().unwrap_or(u32::MAX),
             context: UNKNOWN,
             chain: if deep {
@@ -485,6 +488,9 @@ impl Heap {
     }
 
     fn peek_env(&self, scope: &Scope, idx: u32) -> Val {
+        if idx >= scope.extent {
+            return Val::NONE;
+        }
         if scope.chain != 0 {
             return self.peek_chain(scope.chain, idx);
         }
@@ -761,5 +767,189 @@ impl Heap {
                 at = at.wrapping_add(1);
                 self.pool.get(at) == Some(&self.peek(scope, idx).0)
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use super::super::fail::{Code, Fail};
+    use super::super::term::{Node, TermId};
+    use super::{Cell, DEEP, Heap, ID_LIMIT, NEAR, Scope, Shape, Val};
+    use crate::level::{LevelArena, LevelId, NameId};
+
+    const NODES: u32 = 1 << 16;
+    const SHAPES: [Shape; 3] = [Shape::Lam, Shape::Pi, Shape::Thunk];
+
+    fn applied(heap: &mut Heap, levels: &LevelArena, uses: &[u32]) -> Result<TermId, Code> {
+        let mut term = heap.terms.make(levels, Node::Nat(0))?;
+        for &idx in uses {
+            let variable = heap.terms.make(levels, Node::BVar(idx))?;
+            term = heap.terms.app(term, variable)?;
+        }
+        Ok(term)
+    }
+
+    fn filled(heap: &mut Heap, count: u32, linked: bool) -> Result<(Scope, Vec<Val>), Code> {
+        let mut scope = Scope::rooted(0);
+        let mut values = Vec::new();
+        for level in 0..count {
+            let value = heap.local(level, Val::NONE)?;
+            scope = if linked {
+                heap.deepen(&scope, value)?
+            } else {
+                heap.bind(&scope, value)?
+            };
+            values.insert(0, value);
+        }
+        Ok((scope, values))
+    }
+
+    fn captured(uses: &[u32], idx: u32) -> bool {
+        let range = uses.iter().max().map_or(0, |most| most.saturating_add(1));
+        idx < range && (range > DEEP || idx >= NEAR || uses.contains(&idx))
+    }
+
+    fn check_reads(heap: &mut Heap, uses: &[u32], at: Val, values: &[Val]) -> Result<(), Code> {
+        let (Cell::Lam { term, env } | Cell::Pi { term, env } | Cell::Thunk { term, env }) =
+            heap.cell(at)
+        else {
+            return Err(Fail::Invalid.into());
+        };
+        let mut scope = heap.opened(term, env);
+        for bound in 0..3 {
+            for (idx, &value) in (0..).zip(values) {
+                let wanted = if captured(uses, idx) {
+                    Ok(value)
+                } else {
+                    Err(Code::from(Fail::Loose))
+                };
+                assert_eq!(
+                    heap.lookup(&scope, idx.wrapping_add(bound)),
+                    wanted,
+                    "{uses:?} {idx}"
+                );
+            }
+            assert_eq!(heap.lookup(&scope, 1 << 12), Err(Fail::Loose.into()));
+            heap.extend(&mut scope, Val(1))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn closures_read_only_what_they_captured() -> Result<(), Code> {
+        let levels = LevelArena::new();
+        let mut state = 1_u64;
+        let mut next = |bound: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            u32::try_from(state % u64::from(bound)).unwrap_or(0)
+        };
+        let edges = [0, 30, 31, 32, 33, 126, 127, 128, 129, 150];
+        for linked in [false, true] {
+            for shape in SHAPES {
+                for edge in edges {
+                    for extra in 0..4 {
+                        let mut heap = Heap::new(NODES, true, true);
+                        let (scope, values) = filled(&mut heap, 160, linked)?;
+                        let mut first = Vec::from([edge]);
+                        first.extend((0..extra).map(|_| next(edge + 1)));
+                        let second = [next(160), next(160)];
+                        let mut closed = Vec::new();
+                        for uses in [first.as_slice(), &second] {
+                            let term = applied(&mut heap, &levels, uses)?;
+                            closed.push((uses, heap.close(shape, term, &scope)?));
+                        }
+                        for near in [31, 40, 127] {
+                            let term = applied(&mut heap, &levels, &[near])?;
+                            heap.close(shape, term, &scope)?;
+                        }
+                        for (uses, at) in closed {
+                            check_reads(&mut heap, uses, at, &values)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn locals_have_one_level_however_they_are_made() -> Result<(), Code> {
+        for share in [false, true] {
+            for order in 0..8_u32 {
+                let mut heap = Heap::new(NODES, true, share);
+                for level in [0, 1, 5, 127, 128, ID_LIMIT - 2] {
+                    let ty = heap.make(Cell::Nat(level))?;
+                    let mut made = Vec::new();
+                    for step in 0..3 {
+                        made.push(if order.wrapping_shr(step) & 1 == 0 {
+                            heap.local(level, ty)?
+                        } else {
+                            heap.make(Cell::Local { level, ty })?
+                        });
+                    }
+                    for &at in &made {
+                        assert_eq!(heap.cell(at), Cell::Local { level, ty });
+                        assert_eq!(heap.level(at), level + 1);
+                        assert_eq!(heap.head(at), at);
+                        for cell in [
+                            Cell::PiOf(at),
+                            Cell::App(ty, at),
+                            Cell::Proj {
+                                name: NameId(0),
+                                idx: 0,
+                                value: at,
+                            },
+                        ] {
+                            let outer = heap.make(cell)?;
+                            assert_eq!(heap.level(outer), level + 1);
+                        }
+                    }
+                    made.dedup();
+                    assert_eq!(made.len(), if share { 1 } else { 3 });
+                }
+                for level in [ID_LIMIT - 1, ID_LIMIT, u32::MAX] {
+                    let ty = Val::NONE;
+                    let failed = Err(Fail::Nodes.into());
+                    assert_eq!(heap.make(Cell::Local { level, ty }), failed);
+                    assert_eq!(heap.local(level, ty), failed);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cells_are_level_zero_or_refused_when_they_name_no_value() -> Result<(), Code> {
+        let mut heap = Heap::new(NODES, true, true);
+        for id in 0..64 {
+            let name = NameId(id);
+            for cell in [
+                Cell::Const { name, levels: id },
+                Cell::Sort(LevelId(id)),
+                Cell::Nat(id),
+                Cell::Str(id),
+                Cell::Bytes(id),
+            ] {
+                let at = heap.make(cell)?;
+                assert_eq!((heap.cell(at), heap.level(at)), (cell, 0));
+                assert_eq!(heap.make(cell), Ok(at));
+            }
+            let size = heap.size();
+            let term = TermId(id);
+            for cell in [
+                Cell::Void,
+                Cell::Lam { term, env: id },
+                Cell::Pi { term, env: id },
+                Cell::Thunk { term, env: id },
+            ] {
+                assert_eq!(heap.make(cell), Err(Fail::Invalid.into()));
+            }
+            assert_eq!(heap.size(), size);
+        }
+        Ok(())
     }
 }

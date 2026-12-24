@@ -280,14 +280,14 @@ impl Terms {
         )
     }
 
-    pub fn alias(&mut self, id: u32) -> Option<()> {
-        let at = self.exported(id)?;
-        if self.exports.is_none() {
-            let len = u32::try_from(self.base.len()).ok()?;
-            self.exports = Some((0..len).map(TermId).collect());
-        }
-        self.exports.as_mut()?.push(at);
-        Some(())
+    pub fn alias(&mut self, id: u32) -> Result<u32, Code> {
+        let at = self.exported(id).ok_or(Fail::Invalid)?;
+        let next = self.admit(self.exported_len())?;
+        let len = u32::try_from(self.base.len()).map_err(|_| Fail::Nodes)?;
+        self.exports
+            .get_or_insert_with(|| (0..len).map(TermId).collect())
+            .push(at);
+        Ok(next)
     }
 
     #[must_use]
@@ -573,6 +573,7 @@ impl Terms {
 
     #[inline]
     pub fn append(&mut self, term: Term) -> Result<TermId, Code> {
+        self.admit(self.exported_len())?;
         let id = self.admit(self.base.len())?;
         self.base.push(term);
         if let Some(exports) = &mut self.exports {
@@ -586,11 +587,11 @@ impl Terms {
         self.exports.is_some()
     }
 
-    pub fn lend_base(&mut self) -> Vec<Term> {
+    pub(super) fn lend_base(&mut self) -> Vec<Term> {
         core::mem::take(&mut self.base)
     }
 
-    pub fn return_base(&mut self, base: Vec<Term>) {
+    pub(super) fn return_base(&mut self, base: Vec<Term>) {
         self.base = base;
     }
 
