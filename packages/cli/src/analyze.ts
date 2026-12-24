@@ -121,7 +121,7 @@ const schemaFail = (e: unknown) => fail("schema", String(e));
 const fxKey = (file: string, line: number, code: string) =>
   `${file}:${line}:${code}`;
 const toPosix = (rel: string) =>
-  path.sep === "\\" ? T.replaceAll("\\", "/")(rel) : rel;
+  C.toSourcePath({ path: rel, separator: path.sep });
 
 export const remediationForCode = (code: string): DiagnosticRemediation => {
   const hit = B.explainCliDiagnostic(code);

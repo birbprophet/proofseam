@@ -9,6 +9,12 @@ export const isConfinedPath = (p: string): boolean =>
   !/^[A-Za-z]:/u.test(p) &&
   !Arr.contains(Str.split("/")(p), "..");
 
+export const toSourcePath = (input: {
+  readonly path: string;
+  readonly separator: string;
+}): string =>
+  input.separator === "\\" ? Str.replaceAll("\\", "/")(input.path) : input.path;
+
 const UNSUPPORTED = /[[\]{}|]|^!|[?*+@!]\(/u;
 
 const globProblem = (glob: string): string | undefined => {

@@ -137,7 +137,8 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 
 **Reporting:**
 
-- A theorem named in any violation, or depending on an axiom that was refused, is never listed in `preservedTheorems` or `strengthenedTheorems`.
+- A theorem is listed in at most one of `preservedTheorems`, `strengthenedTheorems`, and `addedTheorems`. One whose status improved or that dropped a non-standard axiom is listed only as strengthened.
+- A theorem named in any violation, or depending on an axiom that was refused, is in none of them. If a module's receipt or statement report is invalid, duplicated, missing, or does not match, none of its theorems is listed. If the inputs as a whole are unusable, no theorem is.
 - Each theorem has at most one violation per code. Distinct causes with the same code, such as two added axioms, are joined with `; ` in one message. Findings about a whole module are not joined.
 
 **Consequences:**
@@ -162,6 +163,7 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 
 - `Date.now`, `Math.random`, `performance.now`, `process.hrtime` (including `process.hrtime.bigint`), `crypto.randomUUID`, and `crypto.getRandomValues`. Obtaining the function is enough: a call, a callback such as `xs.map(Math.random)`, an alias such as `const r = Math.random`, and a destructured binding such as `const { now: t } = performance` are all reported at the line that obtains it, not at later uses.
 - `new Date()`, `new Date`, and `Date(...)` without `new`, which ignores its arguments. `new Date(...xs)` is reported when every argument is a spread, because the list may be empty.
+- Overwriting a source, as in `Math.random = () => 0`, is not reported. Compound assignments such as `+=` and `??=` read the old value and are reported.
 - `new Date(value)` with at least one ordinary argument is not reported. Neither are `Date.parse`, `Date.UTC`, and `instanceof Date`. An argument that itself reads a source, as in `new Date(Date.now())`, is reported for that read.
 
 These are recognized through `globalThis`, `window`, `self`, and `global`; optional chaining, parentheses, type assertions, and constant string keys such as `Math["random"]`; assignments, aliases, nested or rest destructuring, and parameter defaults within one file; and imports, `require`, or `import()` of `crypto`, `perf_hooks`, and `process`, with or without `node:`. Type-only imports are ignored.
@@ -179,6 +181,7 @@ Names are matched without scope analysis, so a local variable named `Date`, `Mat
 - `--include` and `--exclude`, each repeatable, or `witness.include` and `witness.exclude` in `proofseam.json`, limit the scan. A flag replaces the config list of the same name. `proofseam check` applies the config lists; `proofseam witness analyze` uses only its own flags. Without either, every source file is scanned.
 - Globs are relative to `--cwd` and match the whole path, including dotfiles. `*` and `?` stay within a path segment and `**` spans any number of segments. Absolute paths, `..`, backslashes, empty or `.` segments, brackets, braces, negation, and `**` inside a segment are refused.
 - An include glob that matches no source file is refused, and so is a combination that leaves no file to scan. Both exit `1` before any fix or baseline is written, and there is no option to allow them.
+- Findings, globs, and baseline entries all use `/`, on Windows too. A baseline that an older `proofseam witness analyze` wrote on Windows with backslashes no longer matches and must be regenerated.
 - A scoped run neither resolves nor removes baseline entries outside its scope. JSON and text output both state the scope.
 - A `proofseam.json` that does not decode fails `analyze` with exit `1`.
 - Narrowing the scope hides findings, so review a change to these lists like a change to the baseline. This repository's own seam scan ignores them.

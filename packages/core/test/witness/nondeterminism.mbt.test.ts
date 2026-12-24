@@ -318,3 +318,64 @@ it.effect(
     }),
   TIMEOUT
 );
+
+const WRITES: ReadonlyArray<(target: string) => string> = [
+  (t) => `${t} = stub;`,
+  (t) => `(${t} as any) = stub;`,
+  (t) => `({ a: ${t} } = stub);`,
+  (t) => `({ a: ${t} = 1 } = stub);`,
+  (t) => `({ ...${t} } = stub);`,
+  (t) => `[${t}] = stub;`,
+  (t) => `[, [...${t}]] = stub;`,
+  (t) => `for (${t} of stubs) use();`,
+  (t) => `for (${t} in stubs) use();`,
+];
+const READS: ReadonlyArray<(target: string) => string> = [
+  (t) => `held = ${t};`,
+  (t) => `${t} = ${t};`,
+  (t) => `${t} += stub;`,
+  (t) => `${t} ??= stub;`,
+  (t) => `${t} &&= stub;`,
+  (t) => `${t}++;`,
+  (t) => `held[${t}()] = stub;`,
+  (t) => `({ [${t}()]: held } = stub);`,
+  (t) => `({ a: held = ${t}() } = stub);`,
+  (t) => `for (held of ${t}()) use();`,
+];
+
+it.effect(
+  "separates overwriting a source from reading it",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x259_0007,
+        runs: 2_000,
+        gen: (t) =>
+          Arr.makeBy(t.int(1, 6), () => {
+            const read = t.int(0, 1) === 1;
+            return {
+              read,
+              form: t.int(0, (read ? READS : WRITES).length - 1),
+              target: `${t.pick(ROOTS.slice(0, 6)) ?? ""}${t.pick(SOURCES) ?? "Date.now"}`,
+            };
+          }),
+        prop: (rows) =>
+          Effect.sync(() => {
+            const code = Arr.join(
+              Arr.map(
+                rows,
+                (r) => (r.read ? READS : WRITES)[r.form]?.(r.target) ?? ""
+              ),
+              "\n"
+            );
+            assert.deepStrictEqual(
+              linesOf(code),
+              Arr.flatMap(rows, (r, i) => (r.read ? [i + 1] : [])),
+              code
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);

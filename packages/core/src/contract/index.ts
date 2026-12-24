@@ -5,6 +5,7 @@ export {
   SourceGlobs,
   type SourceScope,
   sourceScopeRefusal,
+  toSourcePath,
 } from "./source-glob.ts";
 export { ASSURANCE_RUNGS, AuditSurfaceMetrics } from "./text.ts";
 export { AllowedCrateFeature, AllowedCrateType } from "./text.ts";

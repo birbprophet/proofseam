@@ -176,19 +176,33 @@ const mergeFindings = (
 
 const UNSCOPED_STATEMENTS = "<statements>";
 
+const UNREADABLE_INPUT: ReadonlySet<StatementImmutabilityViolationCode> =
+  new Set(["invalid-receipt", "missing-receipt", "unmatched-receipt"]);
+
 const refusedTheorems = (
   violations: ReadonlyArray<StatementImmutabilityFinding>
 ): ((qualifiedName: string) => boolean) => {
   const named = new Set<string>();
   const anywhere = new Set<string>();
-  for (const { moduleName, theoremName } of violations) {
-    if (theoremName === undefined) continue;
+  const modules = new Set<string>();
+  for (const { code, moduleName, theoremName } of violations) {
+    if (theoremName === undefined) {
+      if (UNREADABLE_INPUT.has(code)) modules.add(moduleName);
+      continue;
+    }
     if (moduleName === UNSCOPED_STATEMENTS) anywhere.add(theoremName);
     else named.add(`${moduleName}::${theoremName}`);
   }
-  return (qualifiedName) =>
-    named.has(qualifiedName) ||
-    anywhere.has(Arr.join(Str.split("::")(qualifiedName).slice(1), "::"));
+  const unscoped = Arr.some([...modules], Str.startsWith("<"));
+  return (qualifiedName) => {
+    const [moduleName, ...theorem] = Str.split("::")(qualifiedName);
+    return (
+      unscoped ||
+      modules.has(moduleName) ||
+      named.has(qualifiedName) ||
+      anywhere.has(Arr.join(theorem, "::"))
+    );
+  };
 };
 
 const buildVerdict = (input: {
@@ -202,15 +216,11 @@ const buildVerdict = (input: {
 }): StatementImmutabilityVerdict => {
   const modulesCompared = sortUniqueStrings(input.modulesCompared);
   const refused = refusedTheorems(input.violations);
-  const preservedTheorems = Arr.filter(
-    sortUniqueStrings(input.preservedTheorems),
-    (name) => !refused(name)
-  );
-  const addedTheorems = sortUniqueStrings(input.addedTheorems);
-  const strengthenedTheorems = Arr.filter(
-    sortUniqueStrings(input.strengthenedTheorems),
-    (name) => !refused(name)
-  );
+  const vouched = (names: ReadonlyArray<string>) =>
+    Arr.filter(sortUniqueStrings(names), (name) => !refused(name));
+  const preservedTheorems = vouched(input.preservedTheorems);
+  const addedTheorems = vouched(input.addedTheorems);
+  const strengthenedTheorems = vouched(input.strengthenedTheorems);
   const violations = mergeFindings(
     Arr.dedupeWith(
       Arr.sort(input.violations, findingOrder),
@@ -1500,6 +1510,17 @@ export const compareStatementImmutability = (
             : []
         )
       );
+      const restsOnRefusedAxiom = (
+        name: string,
+        evidence: Result.Result<ParsedClaimEvidence, string>
+      ): boolean =>
+        Arr.some(
+          [
+            ...(Result.isSuccess(evidence) ? evidence.success.axioms : []),
+            ...(headReportThms.get(name)?.axioms ?? []),
+          ],
+          (axiom) => refusedAxioms.has(axiom)
+        );
 
       for (const [name, baseClaim] of baseClaims) {
         const qualName = `${base.moduleName}::${name}`;
@@ -1863,13 +1884,10 @@ export const compareStatementImmutability = (
             });
         }
 
-        const headAxioms = [
-          ...(Result.isSuccess(headEv) ? headEv.success.axioms : []),
-          ...(headReportThms.get(name)?.axioms ?? []),
-        ];
-        if (Arr.some(headAxioms, (ax) => refusedAxioms.has(ax))) continue;
-        preservedTheorems.push(qualName);
-        if (strengthened) strengthenedTheorems.push(qualName);
+        if (restsOnRefusedAxiom(name, headEv)) continue;
+        (strengthened ? strengthenedTheorems : preservedTheorems).push(
+          qualName
+        );
       }
 
       for (const [name, headClaim] of headClaims) {
@@ -1917,7 +1935,7 @@ export const compareStatementImmutability = (
           allowedStd,
           violations,
         });
-        addedTheorems.push(qualName);
+        if (!restsOnRefusedAxiom(name, headEv)) addedTheorems.push(qualName);
       }
 
       if (baseReport !== undefined) {

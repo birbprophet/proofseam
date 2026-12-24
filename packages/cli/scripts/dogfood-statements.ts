@@ -387,8 +387,9 @@ export const judgeStatements = (input: {
   );
   if (!sameNames(verdict.modulesCompared, modules))
     return Result.fail("statement verdict does not cover every Lean module");
-  const theorems = Arr.reduce(head, 0, (n, r) => n + r.theoremCount);
+  const total = Arr.reduce(head, 0, (n, r) => n + r.theoremCount);
+  const theorems = total - verdict.strengthenedTheorems.length;
   return verdict.preservedTheorems.length === theorems
-    ? Result.succeed(theorems)
+    ? Result.succeed(total)
     : Result.fail("statement verdict does not cover every Lean theorem");
 };

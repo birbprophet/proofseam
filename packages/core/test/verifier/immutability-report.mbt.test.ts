@@ -194,11 +194,13 @@ const coherent = (verdict: V.StatementImmutabilityVerdict) => {
       v.theoremName === undefined ? [] : [`${v.moduleName}::${v.theoremName}`]
     )
   );
-  for (const name of [
+  const listed = [
     ...verdict.preservedTheorems,
     ...verdict.strengthenedTheorems,
-  ])
-    assert.isFalse(refused.has(name), name);
+    ...verdict.addedTheorems,
+  ];
+  assert.strictEqual(new Set(listed).size, listed.length);
+  for (const name of listed) assert.isFalse(refused.has(name), name);
 };
 
 const targetCodes = (change: Change, mode: Mode): ReadonlyArray<string> => {
@@ -397,7 +399,11 @@ it.effect(
                 ? ["Main::other", "Main::target"]
                 : ["Main::target"];
             const detail = JSON.stringify({ fault, result });
-            assert.deepStrictEqual([...result.preservedTheorems], kept, detail);
+            assert.deepStrictEqual(
+              [...result.preservedTheorems],
+              upgraded ? [] : kept,
+              detail
+            );
             assert.deepStrictEqual(
               [...result.strengthenedTheorems],
               upgraded ? kept : [],
@@ -407,6 +413,195 @@ it.effect(
               result.violations.length,
               fault === "dropped-names" ? 2 : 1,
               detail
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const FAULTS = [
+  "none",
+  "report-twice",
+  "receipt-twice",
+  "claim-twice",
+  "other-spec",
+  "one-sided",
+] as const;
+const ADDITIONS = ["none", "sound", "axiom", "unproven", "module"] as const;
+const claimOf = (kind: "sound" | "axiom" | "unproven"): C.SurfaceClaim => ({
+  name: "extra",
+  status: kind === "unproven" ? "assumed" : "proven",
+  evidence: `${kind === "axiom" ? "lean4 kernel proof; axioms: Main.extra" : "lean4 kernel: axiom-free proof"}; mem=systemd; sandbox=bwrap`,
+});
+
+it.effect(
+  "lists each theorem in at most one bucket and vouches for none whose module input is ambiguous",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          fault: FAULTS,
+          side: ["base", "head"] as const,
+          contradictory: [false, true] as const,
+          upgraded: [false, true] as const,
+          addition: ADDITIONS,
+        },
+        prop: ({ fault, side, contradictory, upgraded, addition }) =>
+          Effect.sync(() => {
+            const stated =
+              fault === "report-twice" ||
+              fault === "other-spec" ||
+              fault === "one-sided";
+            if (stated && addition !== "none") return;
+            const made = (moduleName: string, change: Change) =>
+              sideOf({ moduleName, change, mode: "hashes", head: true });
+            const [main, next] = [
+              made("Main", "none"),
+              made("Main.Next", "none"),
+            ];
+            const other = contradictory ? made("Main", "altered") : main;
+            const inputs = (at: "base" | "head") => {
+              const hit = at === side;
+              const claims = [
+                ...Arr.map(main.receipt.claims, (c) => ({
+                  ...c,
+                  status:
+                    upgraded && at === "base" && c.name === "target"
+                      ? ("assumed" as const)
+                      : c.status,
+                })),
+                ...(hit && fault === "claim-twice"
+                  ? Arr.filter(other.receipt.claims, (c) => c.name === "target")
+                  : []),
+                ...(at === "head" &&
+                (addition === "sound" ||
+                  addition === "axiom" ||
+                  addition === "unproven")
+                  ? [claimOf(addition)]
+                  : []),
+              ];
+              const receipt = {
+                ...main.receipt,
+                claims,
+                theoremCount: claims.length,
+              };
+              const reports = [
+                hit && fault === "other-spec"
+                  ? made("Main", "altered").report
+                  : main.report,
+                ...(hit && fault === "report-twice" ? [other.report] : []),
+                next.report,
+              ];
+              return {
+                receipts: [
+                  receipt,
+                  ...(hit && fault === "receipt-twice" ? [other.receipt] : []),
+                  next.receipt,
+                  ...(at === "head" && addition === "module"
+                    ? [made("Main.New", "none").receipt]
+                    : []),
+                ],
+                reports:
+                  stated && !(hit && fault === "one-sided")
+                    ? reports
+                    : undefined,
+              };
+            };
+            const [was, now] = [inputs("base"), inputs("head")];
+            const result = V.compareStatementImmutability({
+              baseReceipt: was.receipts,
+              headReceipt: now.receipts,
+              ...(was.reports === undefined
+                ? {}
+                : { baseStatements: was.reports }),
+              ...(now.reports === undefined
+                ? {}
+                : { headStatements: now.reports }),
+            });
+            coherent(result);
+            const readable = fault === "none";
+            const rest =
+              fault === "one-sided"
+                ? []
+                : ["Main.Next::other", "Main.Next::target"];
+            const detail = JSON.stringify({ fault, side, addition, result });
+            assert.deepStrictEqual(
+              [...result.preservedTheorems],
+              [
+                ...rest,
+                ...(readable ? ["Main::other"] : []),
+                ...(readable && !upgraded ? ["Main::target"] : []),
+              ],
+              detail
+            );
+            assert.deepStrictEqual(
+              [...result.strengthenedTheorems],
+              readable && upgraded ? ["Main::target"] : [],
+              detail
+            );
+            const news = {
+              none: [],
+              sound: readable ? ["Main::extra"] : [],
+              axiom: [],
+              unproven: [],
+              module: ["Main.New::other", "Main.New::target"],
+            }[addition];
+            assert.deepStrictEqual([...result.addedTheorems], news, detail);
+            assert.strictEqual(
+              result.accepted,
+              readable && addition !== "axiom" && addition !== "unproven",
+              detail
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+it.effect(
+  "never lists an added theorem that rests on a refused axiom, allowlisted or not",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          retyped: [false, true] as const,
+          axiom: [GIFT, "propext"] as const,
+        },
+        prop: ({ retyped, axiom }) =>
+          Effect.sync(() => {
+            const at = (head: boolean) =>
+              sideOf({
+                moduleName: "Main",
+                change: "retyped",
+                mode: "hashes",
+                head: head && retyped,
+              }).receipt;
+            const after = at(true);
+            const result = V.compareStatementImmutability({
+              baseReceipt: at(false),
+              headReceipt: {
+                ...after,
+                theoremCount: 3,
+                claims: [
+                  ...after.claims,
+                  {
+                    name: "extra",
+                    status: "proven",
+                    evidence: `lean4 kernel proof; axioms: ${axiom}; mem=systemd; sandbox=bwrap`,
+                  },
+                ],
+              },
+              allowedStandardAxioms: [...C.STANDARD_KERNEL_AXIOMS, GIFT],
+            });
+            coherent(result);
+            assert.strictEqual(result.accepted, !retyped);
+            assert.deepStrictEqual(
+              [...result.addedTheorems],
+              retyped && axiom === GIFT ? [] : ["Main::extra"],
+              JSON.stringify(result)
             );
           }),
       });

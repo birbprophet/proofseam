@@ -1,3 +1,5 @@
+import * as path from "node:path";
+
 import { assert, it } from "@effect/vitest";
 import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
@@ -265,6 +267,34 @@ it.effect(
                   (r) => !inside(r.file) || seenKeys.has(key(r))
                 )
               )
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+it.effect(
+  "names a file the same way on every platform and keeps a POSIX backslash",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x259_0006,
+        runs: 2_000,
+        gen: (t) =>
+          Arr.makeBy(t.int(1, 5), () => t.pick([...NAMES, "a b", "ü"]) ?? "a"),
+        prop: (names) =>
+          Effect.sync(() => {
+            for (const { join, sep } of [path.win32, path.posix])
+              assert.strictEqual(
+                C.toSourcePath({ path: join(...names), separator: sep }),
+                Arr.join(names, "/")
+              );
+            const odd = Arr.join(names, "\\");
+            assert.strictEqual(
+              C.toSourcePath({ path: odd, separator: path.posix.sep }),
+              odd
             );
           }),
       });

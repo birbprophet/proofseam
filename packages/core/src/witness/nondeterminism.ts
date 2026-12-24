@@ -288,6 +288,35 @@ const readsWallClock = (
   );
 };
 
+const writtenMembers = (nodes: ReadonlyArray<Node>): ReadonlySet<Node> => {
+  const written = new Set<Node>();
+  const write = (target: unknown): void => {
+    if (!isNode(target)) return;
+    const type = text(target, "type") ?? "";
+    if (type === "MemberExpression") written.add(target);
+    else if (WRAPPERS.has(type)) write(target["expression"]);
+    else if (type === "AssignmentPattern") write(target["left"]);
+    else if (type === "RestElement") write(target["argument"]);
+    else if (type === "ArrayPattern")
+      for (const element of list(target["elements"])) write(element);
+    else if (type === "ObjectPattern")
+      for (const property of list(target["properties"]))
+        write(
+          text(property, "type") === "RestElement" || !isNode(property)
+            ? property
+            : property["value"]
+        );
+  };
+  for (const node of nodes)
+    if (
+      (node["type"] === "AssignmentExpression" && node["operator"] === "=") ||
+      node["type"] === "ForOfStatement" ||
+      node["type"] === "ForInStatement"
+    )
+      write(node["left"]);
+  return written;
+};
+
 const offsetOf = (node: Node): number =>
   typeof node["start"] === "number" ? node["start"] : 0;
 
@@ -296,11 +325,14 @@ export const nondeterminismOffsets = (
 ): ReadonlyArray<number> => {
   const nodes = collectNodes(program);
   const resolve = makeResolver(collectAliases(nodes));
+  const written = writtenMembers(nodes);
   const offsets: Array<number> = [];
   for (const node of nodes) {
     if (
       readsWallClock(node, resolve) ||
-      (node["type"] === "MemberExpression" && A.some(resolve(node), isSource))
+      (node["type"] === "MemberExpression" &&
+        !written.has(node) &&
+        A.some(resolve(node), isSource))
     )
       offsets.push(offsetOf(node));
     for (const binding of bindingsOf(node, resolve))

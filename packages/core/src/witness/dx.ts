@@ -531,8 +531,7 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
     ? rootReal
     : `${rootReal}${p.sep}`;
   const inRoot = (x: string) => x === rootReal || Str.startsWith(rootPre)(x);
-  const toDisp = (rel: string) =>
-    p.sep === "\\" ? Str.replace(/\\/g, "/")(rel) : rel;
+  const toDisp = (path: string) => C.toSourcePath({ path, separator: p.sep });
   const files: Array<string> = [];
   const ancestors = new Set<string>([rootReal]);
   const walk = (dir: string, rel: string, curReal: string) => {
@@ -568,19 +567,17 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
           continue;
         }
         if (st.isFile() && SRC_RE.test(name) && !SKIP.test(nextRel))
-          files.push(nextRel);
+          files.push(toDisp(nextRel));
         continue;
       }
       if (ent.isFile() && SRC_RE.test(name) && !SKIP.test(nextRel))
-        files.push(nextRel);
+        files.push(toDisp(nextRel));
     }
   };
   walk(root, "", rootReal);
-  const refusal = C.sourceScopeRefusal({ scope, files: A.map(files, toDisp) });
+  const refusal = C.sourceScopeRefusal({ scope, files });
   if (refusal !== undefined) return yield* scopeError(refusal);
-  const scanned = A.filter(files, (file) =>
-    C.isInSourceScope({ scope, file: toDisp(file) })
-  );
+  const scanned = A.filter(files, (file) => C.isInSourceScope({ scope, file }));
   const fs0 = A.flatMap(A.sort(Order.String)(scanned), (file) =>
     collectDiagnostics({
       source: fs.readFileSync(p.resolve(root, file), "utf8"),
