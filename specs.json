@@ -1457,21 +1457,6 @@
         },
         {
           "file": ".github/scripts/select-shards.ts",
-          "find": "triggers: closeTriggers({\n            triggers: loadSpecsTriggers(),\n            suites: closed,\n          }),",
-          "replace": "triggers: loadSpecsTriggers(),"
-        },
-        {
-          "file": ".github/scripts/select-shards.ts",
-          "find": "        suites = closed;\n",
-          "replace": ""
-        },
-        {
-          "file": ".github/scripts/select-shards.ts",
-          "find": "const partial = git([\"config\", \"--default\", \"\", \"--get\", PROMISOR_KEY]);",
-          "replace": "const partial = git([\"version\"]);"
-        },
-        {
-          "file": ".github/scripts/select-shards.ts",
           "find": "const aliased = resolveAlias(specifier, aliases);",
           "replace": "const aliased: string | undefined = undefined;"
         },
@@ -1499,11 +1484,6 @@
           "file": ".github/scripts/select-shards.ts",
           "find": "new Set(moduleRequests.map(({ specifier }) => specifier));",
           "replace": "new Set(moduleRequests.slice(1).map(({ specifier }) => specifier));"
-        },
-        {
-          "file": ".github/scripts/select-shards.ts",
-          "find": "const code = TYPESCRIPT_FILE.test(file)\n    ? stripTypeScriptTypes(source)\n    : source;",
-          "replace": "const code = stripTypeScriptTypes(source);"
         },
         {
           "file": ".github/scripts/select-shards.ts",
@@ -1589,6 +1569,41 @@
           "file": ".github/scripts/select-shards.ts",
           "find": "    for (const input of suite.inputs) refuseSymlink(input, tree.symlinks);\n",
           "replace": ""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "[\\w.+-]+)*$/u;",
+          "replace": "[^\\\\?#%]*)*$/u;"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "part === \"\" || part === \".\" || part === \"..\"",
+          "replace": "part === \"..\""
+        }
+      ]
+    },
+    "packages/core/test/realize/select-shards-git-mbt.test.ts": {
+      "covers": [".github/scripts/select-shards.ts"],
+      "breaks": [
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "triggers: closeTriggers({\n            triggers: loadSpecsTriggers(),\n            suites: closed,\n          }),",
+          "replace": "triggers: loadSpecsTriggers(),"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "        suites = closed;\n",
+          "replace": ""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "const partial = git([\"config\", \"--default\", \"\", \"--get\", PROMISOR_KEY]);",
+          "replace": "const partial = git([\"version\"]);"
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "const code = TYPESCRIPT_FILE.test(file)\n    ? stripTypeScriptTypes(source)\n    : source;",
+          "replace": "const code = stripTypeScriptTypes(source);"
         },
         {
           "file": ".github/scripts/select-shards.ts",

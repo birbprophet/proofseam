@@ -53,6 +53,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/cli/test/verify-assay-check-integration-mbt.test.ts", 25],
   ["packages/cli/test/verify-assay-integration-mbt.test.ts", 28],
   ["packages/core/test/realize/sdf-equiv.test.ts", 1.3],
+  ["packages/core/test/realize/select-shards-git-mbt.test.ts", 4],
   ["packages/core/test/realize/select-shards-imports-mbt.test.ts", 2.6],
   ["packages/core/test/realize/select-shards-mbt.test.ts", 2.5],
   ["packages/core/test/verifier/anti-theater-mint-mbt.test.ts", 18],
@@ -250,12 +251,8 @@ const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
 
 export const isUnsafePath = (f: unknown): boolean =>
   typeof f !== "string" ||
-  f.length === 0 ||
-  f.startsWith("/") ||
-  f.startsWith("./") ||
-  f.includes("\\") ||
-  /[\r\n]/u.test(f) ||
-  f.split("/").includes("..");
+  /[\\\p{Cc}]/u.test(f) ||
+  f.split("/").some((part) => part === "" || part === "." || part === "..");
 
 const checkKeys = (
   obj: Readonly<Record<string, unknown>>,
@@ -390,7 +387,7 @@ const SOURCE_ENDINGS: ReadonlyArray<string> = [
   ".json",
 ];
 const PACKAGE_IMPORT =
-  /^(?:(?:node|bun):)?(?:@[\w.~-]+\/)?[\w~-][\w.~-]*(?:\/[^\\?#%]*)?$/u;
+  /^(?:(?:node|bun):)?(?:@[\w.~-]+\/)?[\w~-][\w.~-]*(?:\/(?!\.{1,2}(?:\/|$))[\w.+-]+)*$/u;
 const PRODUCTION_SOURCE = /^packages\/[^/]+\/src\//u;
 const PARSE_MODULES = "--parse-modules";
 const GAPS: ReadonlyArray<RegExp> = [
@@ -640,7 +637,7 @@ const candidateTargets = (input: {
   if (
     aliased === undefined &&
     PACKAGE_IMPORT.test(specifier) &&
-    !/(?:^@proofseam|\/\.\.?)(?:\/|$)/u.test(specifier)
+    !/^@proofseam(?:\/|$)/u.test(specifier)
   )
     return [];
   if (/[?#%\\]/u.test(specifier))
