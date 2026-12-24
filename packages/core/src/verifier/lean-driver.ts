@@ -932,6 +932,44 @@ def withoutClaim (xs : Array Expr) (claim : FVarId) : Meta.MetaM (Array Expr) :=
   return kept
 def premiseSets (xs : Array Expr) (claims : Array FVarId) : Meta.MetaM (List (Array Expr)) :=
   if claims.isEmpty then pure [xs] else claims.toList.mapM (withoutClaim xs)
+def soleConstructor? (ty : Expr) : Meta.MetaM (Option (Expr × Expr)) := do
+  let w ← Meta.whnf ty
+  let .const n us := w.getAppFn | return none
+  if n == \`Iff then return none
+  let some (.inductInfo ind) := (← getEnv).find? n | return none
+  let [ctorName] := ind.ctors | return none
+  if ind.isRec || ind.numNested != 0 then return none
+  let ctor ← getConstInfoCtor ctorName
+  let args := w.getAppArgs
+  if ctor.numFields == 0 || args.size != ind.numParams then return none
+  let fn := mkAppN (mkConst ctorName us) args
+  return some (fn, ← Meta.inferType fn)
+partial def fieldPremises (env : Environment) (cSet : Std.HashSet Name) (fields : Expr) (xs : Array Expr) (claims : Array FVarId) (k : Array Expr → Array FVarId → Meta.MetaM α) : Meta.MetaM α := do
+  let .forallE n d b _ := fields | k xs claims
+  let q := d.headBeta
+  let isClaim ← Meta.isProp q
+  let isIdle := !b.hasLooseBVars
+  if isClaim || isIdle then
+    if let some (fn, inner) ← soleConstructor? q then
+      let curried ← Meta.forallTelescope inner fun ys _ => Meta.mkForallFVars ys (b.instantiate1 (mkAppN fn ys))
+      return ← fieldPremises env cSet curried xs claims k
+  let absurd ← if isClaim then literalFalse q else pure false
+  let counts ← if isClaim then pure !absurd else if isIdle then (! ·) <$> isKnownInhabited env cSet q else pure false
+  Meta.withLocalDeclD n (if absurd then mkConst \`False else q) fun x =>
+    fieldPremises env cSet (b.instantiate1 x) (xs.push x) (if counts then claims.push x.fvarId! else claims) k
+def withFieldSets (env : Environment) (cSet : Std.HashSet Name) (all : Array Expr) (claims : Array FVarId) (k : List (Array Expr) → Meta.MetaM α) : Meta.MetaM α := do
+  let splits ← claims.anyM fun c => return (← soleConstructor? (← c.getType)).isSome
+  if !splits then return ← k []
+  let start := (all.findIdx? fun x => claims.contains x.fvarId!).getD all.size
+  let fields ← instantiateMVars (← Meta.mkForallFVars (all.extract start all.size) (mkConst \`False))
+  let mut needed := #[fields]
+  let mut ambient : Array Expr := #[]
+  for x in (all.extract 0 start).reverse do
+    let xt ← instantiateMVars (← Meta.inferType x)
+    if !(← Meta.isProp xt) || needed.any (·.containsFVar x.fvarId!) then
+      needed := needed.push xt
+      ambient := ambient.push x
+  fieldPremises env cSet fields ambient.reverse #[] fun xs claims => do k (← premiseSets xs claims)
 def isVacuous (env : Environment) (cSet : Std.HashSet Name) (goal : Expr) : Meta.MetaM Bool := do
   let budget ← IO.mkRef 32
   tryCatchRuntimeEx
@@ -971,11 +1009,11 @@ def buildWitnessType (xs : Array Expr) (hypIdxs : Array Nat) : Meta.MetaM Expr :
       acc ← Meta.mkAppM \`Exists #[lam]
   return acc
 def checkVacuity (env : Environment) (cSet : Std.HashSet Name) (c : Name) (ci : ConstantInfo) : Meta.MetaM (Nat × String × String) := do
-  premiseTelescope ci.type fun all claims => do
+  premiseTelescope ci.type fun all claims => withFieldSets env cSet all claims fun fieldSets => do
     let mut hCount := 0
     let mut witnesses : List Expr := []
     let mut goals : List Expr := []
-    for xs in ← premiseSets all claims do
+    for xs in (← premiseSets all claims) ++ fieldSets do
       let mut hIdxs : Array Nat := #[]
       for i in [:xs.size] do
         let xt ← Meta.inferType xs[i]!
