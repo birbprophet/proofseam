@@ -359,11 +359,11 @@ it.effect(
         axes: {
           production: ["", ...names] as const,
           test: ["", ...names] as const,
-          layout: ["part.rs", "part/mod.rs"] as const,
+          layout: ["part.rs", "part/mod.rs", "part/inner.rs"] as const,
           safe: flag,
         },
         prop: ({ production, test, layout, safe }) => {
-          const use = `${production === "" ? "" : `#[cfg(not(test))]\npub mod ${production};\n`}${test === "" ? "" : `#[cfg(test)]\nmod ${test};\n`}`;
+          const use = `${production === "" ? "" : `#[cfg(not(test))]\npub mod ${production}${layout === "part/inner.rs" ? " { pub mod inner; }" : ";"}\n`}${test === "" ? "" : `#[cfg(test)]\nmod ${test};\n`}`;
           return withFixture({
             files: {
               ...files({ ...SHAPE, use }),
