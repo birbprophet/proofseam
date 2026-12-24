@@ -2263,8 +2263,8 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "|| needed.any (·.containsFVar x.fvarId!) then",
-          "replace": "then"
+          "find": "if needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if !(← Meta.isProp xt) then"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -2293,8 +2293,13 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if !(← Meta.isProp xt) || needed.any (·.containsFVar x.fvarId!) then",
+          "find": "if needed.any (·.containsFVar x.fvarId!) then",
           "replace": "if true then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if !(← Meta.isProp xt) || needed.any (·.containsFVar x.fvarId!) then"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",

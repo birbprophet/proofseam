@@ -356,6 +356,11 @@ const SHAPES = {
     (id, c) =>
       `structure ${id}_claim (x y : Nat) : Prop where\n  a : x = ${c}\n  b : y = y\ntheorem ${id} (x y : Nat) (h : x ≠ ${c}) : ¬ ${id}_claim x y := fun k => h k.a`
   ),
+  ambientUnused: satisfiable(
+    2,
+    (id, c) =>
+      `structure ${id}_claim (x y : Nat) : Prop where\n  a : x = ${c}\n  b : y = y\ntheorem ${id} (x y : Nat) (h : x ≠ ${c}) (_u : PLift (h = h)) : ¬ ${id}_claim x y := fun k => h k.a`
+  ),
   idleDependent: open(
     (id, c) =>
       `inductive ${id}_claim (x : Nat) : Prop\n  | mk (i : Fin (x + 1)) (a : x + ${c} < x) : ${id}_claim x\ntheorem ${id} (x : Nat) : ¬ ${id}_claim x := fun ⟨_, a⟩ => by omega`
@@ -448,6 +453,7 @@ const KEYS = [
   "idleExists",
   "ambientParameter",
   "ambientUnreferenced",
+  "ambientUnused",
   "idleDependent",
   "idleFamily",
   "emptyType",

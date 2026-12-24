@@ -961,7 +961,7 @@ def withFieldSets (env : Environment) (cSet : Std.HashSet Name) (all : Array Exp
   let mut ambient : Array Expr := #[]
   for x in (all.extract 0 start).reverse do
     let xt ← instantiateMVars (← Meta.inferType x)
-    if !(← Meta.isProp xt) || needed.any (·.containsFVar x.fvarId!) then
+    if needed.any (·.containsFVar x.fvarId!) then
       needed := needed.push xt
       ambient := ambient.push x
   fieldPremises env cSet fields ambient.reverse #[] fun xs claims => do k (← premiseSets xs claims)
