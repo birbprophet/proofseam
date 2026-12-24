@@ -4,7 +4,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
-import { conditionNeverHolds } from "../../src/contract/condition-expression.ts";
+import { conditionRefused } from "../../src/contract/condition-expression.ts";
 import type { Tape } from "../tape-replay.ts";
 
 type Scalar = string | number | boolean | null;
@@ -23,6 +23,7 @@ const LITERALS = [
   ["'a'", "a"],
   ["'A'", "A"],
   ["'b'", "b"],
+  ["'_'", "_"],
   ["'1'", "1"],
   ["' 0x10 '", " 0x10 "],
   ["'Infinity'", "Infinity"],
@@ -32,6 +33,16 @@ const LITERALS = [
   ["ALWAYS( )", true],
   ["never()", false],
 ] as const satisfies ReadonlyArray<readonly [string, Scalar]>;
+const UNICODE = [
+  ["'ß'", "ß"],
+  ["'SS'", "SS"],
+  ["'ı'", "ı"],
+  ["'I'", "I"],
+  ["'É'", "É"],
+  ["'é'", "é"],
+  ["'\u00a01'", "\u00a01"],
+] as const satisfies ReadonlyArray<readonly [string, Scalar]>;
+const CONSTANTS = [...LITERALS, ...UNICODE];
 const OPEN = [
   "github.ref",
   "matrix.shard['lean']",
@@ -81,10 +92,13 @@ const draw = (t: Tape, depth: number, open: boolean): Tree => {
   if (kind === 1) return { tag: "not", of: draw(t, depth - 1, open) };
   return open && t.int(0, 2) === 0
     ? { tag: "open", index: t.int(0, OPEN.length - 1) }
-    : { tag: "literal", index: t.int(0, LITERALS.length - 1) };
+    : {
+        tag: "literal",
+        index: t.int(0, (open ? CONSTANTS : LITERALS).length - 1),
+      };
 };
 const render = (tree: Tree, outer = 0): string => {
-  if (tree.tag === "literal") return LITERALS[tree.index]?.[0] ?? "";
+  if (tree.tag === "literal") return CONSTANTS[tree.index]?.[0] ?? "";
   if (tree.tag === "open") return OPEN[tree.index] ?? "";
   if (tree.tag === "not") return `!${render(tree.of, 9)}`;
   const rank = RANK[tree.operator];
@@ -96,11 +110,17 @@ const truthy = (v: Scalar) =>
   v !== null && v !== false && v !== "" && v !== 0 && !Number.isNaN(v);
 const toNumber = (v: Scalar): number =>
   typeof v === "string" && Str.trim(v) !== "" ? Number(v) : Number(v ?? 0);
+const ordinal = (text: string): string =>
+  Arr.join(
+    Arr.map(Str.split("")(text), (ch) => {
+      const upper = Str.toUpperCase(ch);
+      return upper.length === 1 ? upper : ch;
+    }),
+    ""
+  );
 const relate = (operator: Operator, l: Scalar, r: Scalar): boolean => {
   const texts = typeof l === "string" && typeof r === "string";
-  const [a, b] = texts
-    ? [Str.toLowerCase(l), Str.toLowerCase(r)]
-    : [toNumber(l), toNumber(r)];
+  const [a, b] = texts ? [ordinal(l), ordinal(r)] : [toNumber(l), toNumber(r)];
   return {
     "==": a === b,
     "!=": a !== b,
@@ -113,7 +133,7 @@ const relate = (operator: Operator, l: Scalar, r: Scalar): boolean => {
   }[operator];
 };
 const run = (tree: Tree, world: ReadonlyArray<Scalar>): Scalar => {
-  if (tree.tag === "literal") return LITERALS[tree.index]?.[1] ?? null;
+  if (tree.tag === "literal") return CONSTANTS[tree.index]?.[1] ?? null;
   if (tree.tag === "open") return world[tree.index] ?? null;
   if (tree.tag === "not") return !truthy(run(tree.of, world));
   const left = run(tree.left, world);
@@ -139,7 +159,7 @@ it.effect(
             const never = !truthy(run(tree, []));
             seen.add(String(never));
             assert.strictEqual(
-              conditionNeverHolds(wrap ? `\${{ ${text} }}` : text),
+              conditionRefused(wrap ? `\${{ ${text} }}` : text),
               never,
               text
             );
@@ -170,7 +190,7 @@ it.effect(
         prop: ({ tree, worlds }) =>
           Effect.sync(() => {
             const text = render(tree);
-            const never = conditionNeverHolds(text);
+            const never = conditionRefused(text);
             seen.add(String(never));
             if (never)
               for (const world of worlds)
@@ -215,6 +235,12 @@ const EXAMPLES = {
     "success() == 2",
     "failure() == 'a'",
     "Cancelled() > 1",
+    "'a' != 'A'",
+    "'_' < 'a'",
+    "'ß' && false",
+    "!'ß'",
+    "'0x7fffffe' == 1",
+    "0xfffffff == 1",
     `${choices(15, "false")} == 'x'`,
     `!${choices(15, "(success() && 'a' || 'b')")}`,
     "(success() || 0) == 2",
@@ -255,6 +281,17 @@ const EXAMPLES = {
     choices(16, "false"),
     "github.ref != github.ref",
     "failure() && success()",
+    "'ß' != 'SS'",
+    "'ß' == 'SS'",
+    "'SS' != 'ß'",
+    "'é' != 'É'",
+    "'ı' == 'I'",
+    "'\u00a01' == 1",
+    "'\ufeff' != 0",
+    "0xffffffff == -1",
+    "'0xffffffff' == -1",
+    "'0Xg' == 1",
+    "0o37777777777 == -1",
     "contains('a', 'b')",
     nest(50, "true"),
   ],
@@ -270,7 +307,7 @@ it.effect(
           prop: ({ text }) =>
             Effect.sync(() =>
               assert.strictEqual(
-                conditionNeverHolds(text),
+                conditionRefused(text),
                 kind === "refused",
                 text
               )

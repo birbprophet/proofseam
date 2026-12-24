@@ -27,7 +27,7 @@ const oneOf = (values: ReadonlyArray<Literal>): Value => {
   return Arr.every(kept, holds) ? { kind: "truthy" } : UNKNOWN;
 };
 const NUMBER =
-  /^(?:0x[0-9a-fA-F]+|0o[0-7]+|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)$/u;
+  /^(?:0x[0-9a-fA-F]{1,7}|0o[0-7]{1,10}|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)$/u;
 const TOKEN =
   /\s*('(?:[^']|'')*'|&&|\|\||[!=<>]=|[!<>()[\],*]|[-+]?(?:\d|\.\d)[\w.]*(?:(?<=[eE])[-+]\d+)?|[A-Za-z_][\w-]*|\.)/uy;
 const KEYWORDS = new Map<string, Literal>([
@@ -58,22 +58,31 @@ const numberOf = (value: Literal): number => {
     ? Number(text)
     : Number.NaN;
 };
-const relate = (operator: string, left: Literal, right: Literal): boolean => {
+const isPortable = (value: Literal): boolean =>
+  typeof value !== "string" ||
+  (/^[\0-\x7f]*$/u.test(value) &&
+    (NUMBER.test(Str.trim(value)) || !/^\s*[-+]?0[xo]/iu.test(value)));
+const relate = (
+  operator: string,
+  left: Literal,
+  right: Literal
+): ReadonlyArray<boolean> => {
+  if (!isPortable(left) || !isPortable(right)) return [true, false];
   const texts = typeof left === "string" && typeof right === "string";
   const fold = (value: Literal): string | number =>
     texts ? Str.toUpperCase(String(value)) : numberOf(value);
   const [a, b] = [fold(left), fold(right)];
-  if (operator === "==") return a === b;
-  if (operator === "!=") return a !== b;
-  if (operator === "<") return a < b;
-  if (operator === "<=") return a <= b;
-  return operator === ">" ? a > b : a >= b;
+  if (operator === "==") return [a === b];
+  if (operator === "!=") return [a !== b];
+  if (operator === "<") return [a < b];
+  if (operator === "<=") return [a <= b];
+  return [operator === ">" ? a > b : a >= b];
 };
 const compare = (operator: string, left: Value, right: Value): Value => {
   if (left.kind !== "one-of" || right.kind !== "one-of") return BOOLEAN;
   return oneOf(
     Arr.flatMap(left.values, (a) =>
-      Arr.map(right.values, (b) => relate(operator, a, b))
+      Arr.flatMap(right.values, (b) => relate(operator, a, b))
     )
   );
 };
@@ -196,7 +205,7 @@ const evaluate = (
   return fault ?? value;
 };
 
-export const conditionNeverHolds = (condition: string): boolean => {
+export const conditionRefused = (condition: string): boolean => {
   const text = Str.trim(condition);
   const inner = /^\$\{\{([\s\S]*)\}\}$/u.exec(text)?.[1] ?? text;
   if (Str.trim(inner) === "") return true;

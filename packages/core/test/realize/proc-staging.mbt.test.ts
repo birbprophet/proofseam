@@ -1,6 +1,8 @@
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
@@ -8,10 +10,13 @@ import * as R from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { ChildProcess } from "effect/process";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import {
+  fillView,
+  ProcExecError,
   type ProcInput,
   runProcAsync,
   runProcSafe,
@@ -19,10 +24,11 @@ import {
   stageProc,
 } from "../../src/realize/proc.ts";
 import { resolveExecutable } from "../../src/realize/rust-guard.ts";
-import { resolveStagedExec } from "../../src/staged-exec.ts";
+import { type PackedStage, resolveStagedExec } from "../../src/staged-exec.ts";
 import {
   FAULT_KEYS,
   FAULTS,
+  flatPlan,
   hostOps,
   LEGS,
   ORIGINAL,
@@ -31,6 +37,7 @@ import {
   SWAP_KEYS,
   SWAPS,
   TAMPERED,
+  unpack,
   withRoot,
 } from "../staged-harness.ts";
 
@@ -402,6 +409,23 @@ const after = (args: ReadonlyArray<string>, flag: string) =>
     arg === flag ? [args[at + 1] ?? ""] : []
   );
 
+const FILL_GATE = ["--chmod", "0500", "/.proofseam-fill/done"];
+const ungated = (args: ReadonlyArray<string>) => {
+  const at = args.indexOf("--ro-bind-data") + 3;
+  const gated =
+    Arr.join(args.slice(at, at + 3), " ") === Arr.join(FILL_GATE, " ");
+  return gated ? [...args.slice(0, at), ...args.slice(at + 3)] : args;
+};
+const linkedPaths = (stage: PackedStage) => {
+  const args = unpack(stage);
+  return [
+    ...Arr.map(stage.links, (op) => op[2] ?? ""),
+    ...Arr.flatMap(Arr.fromIterable(args.entries()), ([at, arg]) =>
+      arg === "--symlink" ? [args[at + 2] ?? ""] : []
+    ),
+  ];
+};
+
 it.live(
   "plans the same private view on every host without starting a process",
   () =>
@@ -419,12 +443,14 @@ it.live(
         prop: ({ target, linked }) =>
           Effect.sync(() => {
             const cmd = linked ? "./alias" : target;
-            const args = stagePlan({
-              input: { cmd, args: ["-x", "--", "y"], cwd: "/absent/cwd" },
-              env: {},
-              path: linked ? "/absent/cwd/alias" : target,
-              target,
-            });
+            const args = flatPlan(
+              stagePlan({
+                input: { cmd, args: ["-x", "--", "y"], cwd: "/absent/cwd" },
+                env: {},
+                path: linked ? "/absent/cwd/alias" : target,
+                target,
+              })
+            );
             const { open, scratch, sealed } = TARGETS[target];
             assert.deepStrictEqual(after(args, "--tmpfs"), [...scratch]);
             assert.deepStrictEqual(
@@ -456,14 +482,15 @@ it.live(
           fs.mkdirSync(cwd);
           write(path.join(root, "bin", "tool"), ORIGINAL);
           write(path.join(root, "decoy", "tool"), "decoy", 0o644);
-          const { args } = settled(
+          const stage = settled(
             stageProc({
               input: { cmd: "tool", args: [`--in=${root}/cold-7/data`], cwd },
               env: { PATH: `${root}/none:${root}/decoy:../bin` },
             })
           );
+          const args = unpack(stage);
           const target = path.join(root, "bin", "tool");
-          assertDetached(args, { target, fd: 3 });
+          assertDetached(ungated(args), { target, fd: 3 });
           const below = (flag: string) =>
             Arr.filter(after(args, flag), Str.startsWith(`${root}/`));
           assert.sameMembers(below("--bind-try"), [
@@ -472,11 +499,388 @@ it.live(
             `${root}/decoy`,
           ]);
           assert.lengthOf(
-            Arr.filter(after(args, "--symlink"), Str.endsWith("/cold-9")),
+            Arr.filter(linkedPaths(stage), (dest) => dest === `${root}/cold-9`),
             1
           );
         })
       );
+    }),
+  60_000
+);
+
+const BWRAP_CAP = 9000;
+const upTo = <A>(n: number, make: (at: number) => A) =>
+  Arr.take(Arr.makeBy(n, make), n);
+const crowd = (root: string, siblings: number) => {
+  for (const n of Arr.range(1, siblings))
+    fs.writeFileSync(path.join(root, `cold-${String(n)}`), `${String(n)}\n`);
+};
+
+it.live(
+  "moves the links of an oversized directory out of the bwrap arguments and keeps every other mount",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          siblings: [300, 3500, 4200] as const,
+          mentioned: [0, 7] as const,
+        },
+        prop: ({ siblings, mentioned }) =>
+          withRoot((root) =>
+            Effect.sync(() => {
+              crowd(root, siblings);
+              const target = path.join(root, "bin", "tool");
+              const cwd = path.join(root, "work");
+              write(target, ORIGINAL);
+              fs.mkdirSync(cwd);
+              const names = upTo(mentioned, (n) =>
+                path.join(root, `cold-${String(n + 1)}`)
+              );
+              const input = { cmd: target, args: names, cwd };
+              const stage = settled(stageProc({ input, env: {} }));
+              const args = unpack(stage);
+              const plan = stagePlan({
+                input,
+                env: {},
+                path: target,
+                target,
+              });
+              assert.isAtMost(1 + args.length + 2, BWRAP_CAP);
+              const spilled = 1 + flatPlan(plan).length + 2 > BWRAP_CAP;
+              assert.isTrue(spilled || siblings < 3000);
+              assert.strictEqual(stage.links.length > 0, spilled);
+              const linked = linkedPaths(stage);
+              const hot = [
+                ...names,
+                ...(mentioned > 0 ? [path.join(root, "cold-1")] : []),
+              ];
+              const seen = Arr.filter(
+                [...linked, ...after(args, "--bind-try")],
+                Str.startsWith(`${root}/cold-`)
+              );
+              assert.sameMembers(
+                seen,
+                Arr.makeBy(siblings, (n) =>
+                  path.join(root, `cold-${String(n + 1)}`)
+                )
+              );
+              for (const name of hot) assert.notInclude(linked, name);
+              const at = args.indexOf("--ro-bind-data");
+              const rest = args.slice(at + 3);
+              assert.deepStrictEqual(
+                rest.slice(0, spilled ? 5 : 2),
+                spilled
+                  ? [...FILL_GATE, "--remount-ro", "/"]
+                  : ["--remount-ro", "/"]
+              );
+              assertDetached(ungated(args), { target, fd: 3 });
+            })
+          ),
+      });
+      assert.strictEqual(verdict.runs, 6);
+    }),
+  60_000
+);
+
+const CROWDED = `printf '%s\\n' "$0"
+set -- ../cold-*
+echo "$#"
+read -r first < ../cold-2718
+echo "$first"
+if mkdir ../fresh 2>/dev/null; then echo open; else echo sealed; fi
+if ln -s x ../cold-0 2>/dev/null; then echo open; else echo sealed; fi
+echo made > made
+: > started
+while [ ! -e swapped ]; do sleep 0.02; done
+cat
+echo err >&2
+"$0" -c 'echo again'
+exit 7`;
+
+it.live(
+  "runs the verified bytes in one sealed view beside more siblings than bwrap accepts arguments for",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          siblings: [3600, 9100] as const,
+          swap: ["rename", "parent"] as const,
+          leg: LEGS,
+        },
+        prop: ({ siblings, swap, leg }) =>
+          withRoot((root) =>
+            withLeg(
+              leg,
+              Effect.gen(function* () {
+                const shell = path.join(root, "bin", "shell");
+                const cwd = path.join(root, "work");
+                fs.mkdirSync(cwd);
+                const install = (file: string) => {
+                  write(file, '#!/bin/sh\nshift\neval "$1"\n');
+                  if (leg === "staged") fs.copyFileSync("/bin/bash", file);
+                };
+                install(shell);
+                crowd(root, siblings);
+                const input: ProcInput = {
+                  cmd: shell,
+                  args: ["-c", CROWDED],
+                  cwd,
+                  input: "typed\n",
+                  timeoutMs: 20_000,
+                };
+                if (leg === "refused") {
+                  assert.strictEqual((yield* runProcSafe(input)).code, 1);
+                  assert.isFalse(fs.existsSync(path.join(cwd, "made")));
+                  return;
+                }
+                const swapping = yield* Effect.forkChild(
+                  swapOnceStarted(cwd, () => {
+                    if (leg === "staged")
+                      SWAPS[swap](shell, `#!/bin/sh\necho ${TAMPERED}\n`);
+                  })
+                );
+                const out = yield* runProcAsync(input);
+                yield* Fiber.join(swapping);
+                const state = leg === "staged" ? "sealed" : "open";
+                assert.deepStrictEqual(out, {
+                  code: 7,
+                  stdout: `${shell}\n${String(siblings)}\n2718\n${state}\n${state}\ntyped\nagain\n`,
+                  stderr: "err\n",
+                });
+                assert.isTrue(fs.existsSync(path.join(cwd, "made")));
+                assert.strictEqual(
+                  fs.existsSync(path.join(root, "fresh")),
+                  leg === "direct"
+                );
+                if (swap === "parent") return;
+                install(`${shell}2`);
+                const slow = yield* runProcSafe({
+                  cmd: `${shell}2`,
+                  args: ["-c", "sleep 30; : > late"],
+                  cwd,
+                  timeoutMs: 300,
+                });
+                assert.isTrue(slow.timedOut);
+                assert.isFalse(fs.existsSync(path.join(cwd, "late")));
+              })
+            )
+          ),
+      });
+      assert.strictEqual(verdict.runs, 4 * LEGS.length);
+    }),
+  60_000
+);
+
+it.live(
+  "never runs a command whose oversized view was not completely filled",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { sent: ["nothing", "everything"] as const },
+        prop: ({ sent }) =>
+          withRoot((root) =>
+            Effect.gen(function* () {
+              crowd(root, 3500);
+              const tool = path.join(root, "bin", "tool");
+              const cwd = path.join(root, "work");
+              write(tool, marker(ORIGINAL));
+              fs.mkdirSync(cwd);
+              const stage = settled(
+                stageProc({ input: { cmd: tool, args: [], cwd }, env: {} })
+              );
+              assert.isAbove(stage.links.length, 3000);
+              const contents = [
+                sent === "nothing" ? "" : stage.bytes,
+                stage.data,
+                "",
+              ];
+              const fds: Array<number> = [];
+              const out = yield* Effect.sync(() => {
+                for (const [n, content] of contents.entries()) {
+                  const file = path.join(root, `fd-${String(n)}`);
+                  fs.writeFileSync(file, content);
+                  fds.push(fs.openSync(file, n === 2 ? "w" : "r"));
+                }
+                return spawnSync("/usr/bin/bwrap", [...stage.args], {
+                  cwd,
+                  encoding: "utf8",
+                  timeout: 20_000,
+                  stdio: ["ignore", "pipe", "pipe", ...fds],
+                });
+              }).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    for (const fd of fds) fs.closeSync(fd);
+                  })
+                )
+              );
+              if (process.platform === "linux") {
+                assert.isUndefined(out.error, String(out.error));
+                assert.isNull(out.signal);
+                assert.strictEqual(out.status, 1, out.stderr);
+                assert.match(out.stderr, /\/\.proofseam-fill\/done/u);
+              } else assert.match(String(out.error), /ENOENT/u);
+              assert.isFalse(fs.existsSync(path.join(cwd, "ran")));
+            })
+          ),
+      });
+      assert.strictEqual(verdict.runs, 2);
+    }),
+  60_000
+);
+
+const reports = (pid: string, then: string) =>
+  `echo '{"child-pid": '${pid}'}' >&5; exec 5>&-; ${then}`;
+const LIVE = "exec sleep 30";
+const UNUSED = 5_000;
+const LATE = { reason: /did not make its view ready in time/u, limitMs: 300 };
+const BROKEN = {
+  silent: {
+    script: `exec 5>&-; ${LIVE}`,
+    reason: /did not report/u,
+    limitMs: UNUSED,
+  },
+  exited: { script: "exit 0", reason: /did not report/u, limitMs: UNUSED },
+  garbled: {
+    script: `echo nonsense >&5; exec 5>&-; ${LIVE}`,
+    reason: /JSON/u,
+    limitMs: UNUSED,
+  },
+  vanished: {
+    script: reports("$$", "sleep 0.1; exit 7"),
+    reason: /stopped before its view was ready/u,
+    limitMs: UNUSED,
+  },
+  zero: {
+    script: reports("0", LIVE),
+    reason: /child-pid/u,
+    limitMs: UNUSED,
+  },
+  negative: {
+    script: reports("-1", LIVE),
+    reason: /child-pid/u,
+    limitMs: UNUSED,
+  },
+  held: { script: LIVE, ...LATE },
+  partial: { script: `printf '{"child-pid":' >&5; ${LIVE}`, ...LATE },
+  stalled: { script: reports("$$", LIVE), ...LATE },
+} as const;
+const BROKEN_KEYS = [
+  "silent",
+  "exited",
+  "garbled",
+  "vanished",
+  "zero",
+  "negative",
+  "held",
+  "partial",
+  "stalled",
+] as const satisfies ReadonlyArray<keyof typeof BROKEN>;
+
+it.live(
+  "reports a setup without a usable view as a staging error and stops its runner",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { broken: BROKEN_KEYS },
+        prop: ({ broken }) =>
+          Effect.gen(function* () {
+            const { script, reason, limitMs } = BROKEN[broken];
+            const { out, pid } = yield* Effect.scoped(
+              Effect.gen(function* () {
+                const h = yield* ChildProcess.make("/bin/sh", ["-c", script], {
+                  stdin: "ignore",
+                  forceKillAfter: "150 millis",
+                  additionalFds: { fd5: { type: "output" } },
+                });
+                const filled = yield* Effect.result(
+                  fillView({ cmd: "tool", h, links: [], limitMs }).pipe(
+                    Effect.timeout(10_000)
+                  )
+                );
+                return { out: filled, pid: Number(h.pid) };
+              })
+            );
+            assert.throws(() => process.kill(pid, 0), /ESRCH/u);
+            assert.isTrue(Result.isFailure(out), broken);
+            if (Result.isSuccess(out)) return;
+            assert.instanceOf(out.failure, ProcExecError);
+            assert.match(
+              out.failure.message,
+              /^Command failed to spawn: tool: cannot fill its staged view: /u
+            );
+            assert.match(out.failure.message, reason);
+            assert.notMatch(out.failure.message, /timed out/u);
+          }),
+      });
+      assert.strictEqual(verdict.runs, BROKEN_KEYS.length);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000
+);
+
+const PATH_LIMIT = 4095;
+const deepSibling = (root: string) => {
+  let dir = root;
+  while (PATH_LIMIT - dir.length > 280) {
+    dir = path.join(dir, Str.repeat(200)("d"));
+    fs.mkdirSync(dir);
+  }
+  const room = PATH_LIMIT - 1 - dir.length;
+  const pad = path.join(dir, Str.repeat(room - 40)("p"));
+  fs.mkdirSync(pad);
+  fs.writeFileSync(path.join(pad, Str.repeat(36)("s")), "");
+  return path.join(pad, "tool");
+};
+
+it.live(
+  "separates a failed oversized setup from a command that exits with the same code",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          setup: ["complete", "broken"] as const,
+          code: [1, 7] as const,
+          leg: LEGS,
+        },
+        prop: ({ setup, code, leg }) =>
+          withRoot((root) =>
+            withLeg(
+              leg,
+              Effect.gen(function* () {
+                crowd(root, 3500);
+                const broken = setup === "broken" && leg === "staged";
+                const cwd = path.join(root, "work");
+                fs.mkdirSync(cwd);
+                const cmd = broken
+                  ? deepSibling(root)
+                  : path.join(root, "bin", "tool");
+                write(cmd, `#!/bin/sh\n: > ran\nexit ${String(code)}\n`);
+                const out = yield* Effect.result(
+                  runProcAsync({ cmd, args: [], cwd, timeoutMs: 20_000 })
+                );
+                const ran = !broken && leg !== "refused";
+                assert.strictEqual(fs.existsSync(path.join(cwd, "ran")), ran);
+                if (ran) {
+                  assert.deepStrictEqual(
+                    out,
+                    Result.succeed({ code, stdout: "", stderr: "" })
+                  );
+                  return;
+                }
+                assert.isTrue(Result.isFailure(out));
+                if (Result.isSuccess(out)) return;
+                assert.instanceOf(out.failure, ProcExecError);
+                assert.match(
+                  out.failure.message,
+                  broken
+                    ? /cannot fill its staged view: .*stopped before.*: bwrap: /u
+                    : /failed to spawn: .*bwrap/u
+                );
+              })
+            )
+          ),
+      });
+      assert.strictEqual(verdict.runs, 4 * LEGS.length);
     }),
   60_000
 );

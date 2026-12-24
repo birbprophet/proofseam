@@ -221,7 +221,10 @@ const REFUSALS = {
       "run: npm test\n        continue-on-error: true"
     ),
   ],
-  never: ["never runs", Str.replace("github.actor != 'bot'", "false")],
+  never: [
+    "always false or nests too deeply",
+    Str.replace("github.actor != 'bot'", "false"),
+  ],
   noPermissions: [
     "missing explicit permissions",
     Str.replace("permissions: { contents: read }\n", ""),

@@ -5,7 +5,7 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import { conditionNeverHolds } from "./condition-expression.ts";
+import { conditionRefused } from "./condition-expression.ts";
 import { canonicalJson } from "./receipt.ts";
 import { commandEnforced } from "./shell-scan.ts";
 import {
@@ -403,14 +403,13 @@ const checkAllowance = (input: {
   const findings: Array<PinFinding> = [];
   if (
     actual.if !== undefined &&
-    (conditionNeverHolds(actual.if) ||
-      (actual.if !== pin?.if && !input.delegated))
+    (conditionRefused(actual.if) || (actual.if !== pin?.if && !input.delegated))
   )
     findings.push({
       code: "unpinned-condition",
       detail: where,
-      message: conditionNeverHolds(actual.if)
-        ? `${where} never runs: if '${actual.if}'`
+      message: conditionRefused(actual.if)
+        ? `${where} has a condition that is always false or nests too deeply to evaluate: '${actual.if}'`
         : `${where} has a condition that the lock does not pin: '${actual.if}'`,
     });
   if (
