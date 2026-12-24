@@ -3528,7 +3528,8 @@
           "find": "          expectedMods: nMods,\n          budgetLoc: policy.budgetLoc,",
           "replace": "          expectedMods: nMods,"
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/test/verifier/closure-budget-show.mbt.test.ts": {
       "covers": [
@@ -5365,7 +5366,9 @@
     "packages/cli/test/dogfood-lake-mbt.test.ts": {
       "covers": [
         "packages/cli/scripts/dogfood-lake.ts",
+        "packages/cli/scripts/dogfood-self.ts",
         "packages/cli/fixtures/lake/app/fixture/model.lean",
+        "packages/cli/fixtures/lake/app/fixture/patterns.lean",
         "packages/cli/fixtures/lake/upstream/upstream/base.lean"
       ],
       "breaks": [
@@ -5423,6 +5426,126 @@
           "file": "packages/cli/scripts/dogfood-lake.ts",
           "find": "Str.includes(code)(message)",
           "replace": "message !== code"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "Effect.tap(mint, () => lake)",
+          "replace": "Effect.map(Effect.all([mint, lake], { concurrency: 2 }), ([minted]) => minted)"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "Effect.tap(mint, () => lake)",
+          "replace": "Effect.tap(mint, () => Effect.ignore(lake))"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "Effect.tap(mint, () => lake)",
+          "replace": "Effect.tap(mint, () => Effect.void)"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "return missing.length === 0",
+          "replace": "return missing.length < 2"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "const WIDE_CONSTRUCTORS = 10;",
+          "replace": "const WIDE_CONSTRUCTORS = 9;"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "codes: [\"[statement-altered]\"],",
+          "replace": "codes: [],"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "codes: [\"[theorem-deleted]\"],",
+          "replace": "codes: [],"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "violations: [\"fixture.patterns statement-altered Fixture.chosen_le\"],",
+          "replace": "violations: [],"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "violations: [\"fixture.patterns theorem-deleted Fixture.idle_ready\"],",
+          "replace": "violations: [],"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "return unbounded.success.error.message === UNBOUNDED_REFUSAL",
+          "replace": "return unbounded.success.error.message !== \"\""
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "  weakened: 2,\n",
+          "replace": "  weakened: 0,\n"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "  dropped: 2,\n",
+          "replace": "  dropped: 0,\n"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "  unbounded: 2,\n",
+          "replace": "  unbounded: 0,\n"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-self.ts",
+          "find": "  const mints = yield* Lake.mintThenLake({\n    mint: mintStage(receipts),\n    lake: lakeStage,\n  });",
+          "replace": "  const [mints] = yield* Effect.all([mintStage(receipts), lakeStage], {\n    concurrency: 2,\n  });"
+        },
+        {
+          "file": "packages/cli/fixtures/lake/app/fixture/patterns.lean",
+          "find": "set_option autoImplicit false\n\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/fixtures/lake/app/fixture/patterns.lean",
+          "find": "deriving DecidableEq",
+          "replace": "deriving BEq"
+        },
+        {
+          "file": "packages/cli/fixtures/lake/app/fixture/patterns.lean",
+          "find": "  | flushed\n  | sealed (count : Nat) (clean : Bool)\n  | archived\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/fixtures/lake/app/fixture/patterns.lean",
+          "find": "  rename_i ready\n",
+          "replace": "  rename_i\n"
+        },
+        {
+          "file": "packages/cli/fixtures/lake/app/fixture/patterns.lean",
+          "find": "Classical.choice ⟨⟨0, Nat.zero_le limit⟩⟩",
+          "replace": "⟨0, Nat.zero_le limit⟩"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "(expected.violations.length === 0 ||\n      violations.length === expected.violations.length) &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "violations.length === expected.violations.length) &&",
+          "replace": "violations.length >= expected.violations.length) &&"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "`${v.moduleName} ${v.code} ${v.theoremName ?? \"\"}`",
+          "replace": "`${expected.violations[0]?.split(\" \")[0] ?? \"\"} ${v.code} ${v.theoremName ?? \"\"}`"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "\"fixture.patterns statement-altered Fixture.chosen_le\"",
+          "replace": "\"fixture.model statement-altered Fixture.chosen_le\""
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-lake.ts",
+          "find": "\"fixture.patterns theorem-deleted Fixture.idle_ready\"",
+          "replace": "\"fixture.model theorem-deleted Fixture.idle_ready\""
         }
       ]
     },
