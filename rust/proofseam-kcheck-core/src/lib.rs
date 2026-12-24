@@ -10,7 +10,7 @@ pub mod error;
 pub mod expr;
 pub mod inductive;
 pub mod level;
-pub mod limbs;
+mod limbs;
 pub mod limits;
 pub mod nat;
 pub mod nbe;

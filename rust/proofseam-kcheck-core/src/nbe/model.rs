@@ -1,0 +1,1199 @@
+use alloc::collections::BTreeSet;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::Write as _;
+
+extern crate std;
+
+mod script;
+
+use super::fail::{Code, Fail};
+use super::state::{Core, Mode, Switches, Word};
+use super::term::Node;
+use super::value::{Cell, Scope, Val};
+use crate::check::KernelError;
+use crate::env::{Declaration, InductiveFlags};
+use crate::level::{LevelId, NameTable};
+use crate::limits::Limits;
+use script::{
+    LIMITS, Level, Made, Random, Script, Session, Setup, Shape, Verdict, current, expand, renewed,
+    roots,
+};
+
+const FAMILIES: &str = include_str!("model/families.txt");
+const ARITHMETIC: &str = include_str!("model/arithmetic.txt");
+const CHOICES: &str = include_str!("model/choices.txt");
+const DIVISION: &str = include_str!("model/division.txt");
+const BITWISE: &str = include_str!("model/bitwise.txt");
+const BITS: &str = include_str!("model/bits.txt");
+const TEXT: &str = include_str!("model/text.txt");
+const LAWS: &str = include_str!("model/laws.txt");
+const STYLES: [&str; 3] = [
+    "((@ Bool.rec 1) (\\ (t Bool) (-> ((@ Eq 1) Bool (Nat.ble a b) t) Nat)) (\\ (_ ((@ Eq 1) Bool (Nat.ble a b) Bool.false)) n) y (Nat.ble a b) ((@ Eq.refl 1) Bool (Nat.ble a b)))",
+    "((@ Decidable.rec 1) (le a b) (\\ (_ (Decidable (le a b))) Nat) (\\ (_ (-> (le a b) False)) n) y (decide a b))",
+    "((@ Decidable.rec 1) (le a b) (\\ (_ (Decidable (le a b))) Nat) (\\ (_ (-> (le a b) False)) n) y (again a b))",
+];
+const NATIVE: [Word; 15] = [
+    Word::Add,
+    Word::Sub,
+    Word::Mul,
+    Word::Pow,
+    Word::Beq,
+    Word::Ble,
+    Word::Div,
+    Word::ModCore,
+    Word::Mod,
+    Word::Gcd,
+    Word::Land,
+    Word::Lor,
+    Word::Xor,
+    Word::ShiftLeft,
+    Word::ShiftRight,
+];
+const KEPT_ARENAS: u32 = 9;
+const SWITCHES: u32 = 11;
+
+fn arithmetic(style: &str) -> String {
+    let bits = [
+        ("Nat.land", "0", "0", "Nat.mul"),
+        ("Nat.lor", "(. Pair 1 p)", "(. Pair 0 p)", "either"),
+        ("Nat.xor", "(. Pair 1 p)", "(. Pair 0 p)", "differ"),
+    ]
+    .map(|(name, left, right, digit)| {
+        let words = [
+            ("$name", name),
+            ("$left", left),
+            ("$right", right),
+            ("$digit", digit),
+        ];
+        expand(BITS, &words)
+    });
+    let choices = expand(CHOICES, &[("$body", style)]);
+    [ARITHMETIC, &choices, DIVISION, BITWISE, &bits.concat()].concat()
+}
+
+fn library(style: &str) -> Made<Script> {
+    Script::parse(&[FAMILIES, &arithmetic(style)].concat())
+}
+
+fn raw(text: &str) -> String {
+    let functions = [
+        "Nat.add",
+        "Nat.sub",
+        "Nat.mul",
+        "Nat.pow",
+        "Nat.beq",
+        "Nat.ble",
+        "Nat.div",
+        "Nat.mod",
+        "Nat.gcd",
+        "Nat.land",
+        "Nat.lor",
+        "Nat.xor",
+        "Nat.shift",
+        "Nat.pred",
+    ];
+    functions.iter().fold(String::from(text), |text, name| {
+        text.replace(name, &name.replace("Nat.", "Raw."))
+    })
+}
+
+fn without(bit: u32) -> Switches {
+    Switches(u32::MAX ^ (1 << bit))
+}
+
+fn setups() -> Vec<Setup> {
+    let mut setups = Vec::from([Setup::PLAIN]);
+    for switches in (0..SWITCHES).map(without).chain([Switches::NONE]) {
+        setups.push(Setup {
+            switches,
+            ..Setup::PLAIN
+        });
+    }
+    setups.push(Setup {
+        resets: true,
+        ..Setup::PLAIN
+    });
+    setups
+}
+
+fn verdict(script: &Script, setup: Setup) -> Verdict {
+    Verdict::from(&renewed(script, setup))
+}
+
+fn certified(script: &Script, setup: Setup) -> Made<Vec<bool>> {
+    let mut session = Session::open(script, setup).map_err(|err| format!("{err:?}"))?;
+    session.run(script).map_err(|err| format!("{err:?}"))?;
+    let core = session.checker.core();
+    Ok(NATIVE.iter().map(|&word| core.certified(word)).collect())
+}
+
+fn agreed(label: &str, script: &Script, setups: &[Setup]) -> Made<Verdict> {
+    let v320 = setups.first().is_some_and(|setup| setup.v320);
+    let old = current(script, v320).ok_or("not loaded")?;
+    let mut last = Verdict::Limit;
+    for &setup in setups {
+        let new = verdict(script, setup);
+        if !old.agrees(new) || !last.agrees(new) {
+            return Err(format!(
+                "{label}: {old:?} and {last:?} then {new:?} under {setup:?}"
+            ));
+        }
+        if new != Verdict::Limit {
+            last = new;
+        }
+    }
+    Ok(if old == Verdict::Limit { old } else { last })
+}
+
+#[test]
+fn every_setup_accepts_and_certifies_the_whole_library() -> Made<()> {
+    for style in STYLES {
+        let script = library(style)?;
+        assert_eq!(current(&script, false), Some(Verdict::Accept));
+        for setup in setups() {
+            let found = certified(&script, setup)?;
+            assert!(found.iter().all(|&known| known), "{setup:?} {found:?}");
+        }
+        let unnamed = Script::parse(&[FAMILIES, &raw(&arithmetic(style))].concat())?;
+        let found = certified(&unnamed, Setup::PLAIN)?;
+        assert!(!found.iter().any(|&known| known), "{found:?}");
+    }
+    Ok(())
+}
+
+fn law(text: &str) -> String {
+    let words = [
+        ("$eq0", "(@ Eq 0)"),
+        ("$mk", "(@ Pair.mk 0 0) Nat Nat"),
+        ("$refl", "(@ Eq.refl 1)"),
+        (
+            "$size",
+            "(@ Rose.rec 1) (\\ (_ Rose) Nat) (\\ (_ ((@ List 0) Rose)) Nat) (\\ (_ ((@ List 0) Rose)) (i Nat) (Nat.succ i)) 0 (\\ (_ Rose) (_ ((@ List 0) Rose)) (i Nat) (j Nat) (Nat.add i j))",
+        ),
+        ("$two", "((@ Pair 0 0) Nat Nat)"),
+    ];
+    expand(&expand(text, &words), &[("$eq", "(@ Eq 1)")])
+}
+
+fn based() -> Made<Script> {
+    Script::parse(&[FAMILIES, ARITHMETIC, TEXT].concat())
+}
+
+fn renewed_format(script: &Script) -> Script {
+    let mut script = script.clone();
+    for item in &mut script.items {
+        let mut large = false;
+        let mut k = false;
+        let family = item
+            .first()
+            .map_or(0, |decl| decl.header().level_params.len());
+        for decl in item.iter_mut() {
+            if let Declaration::Recursor {
+                header,
+                rules,
+                k: own,
+                ..
+            } = decl
+            {
+                large = header.level_params.len() > family;
+                k = *own;
+                if !large {
+                    rules.clear();
+                }
+            }
+        }
+        if let Some(Declaration::Inductive {
+            header,
+            num_indices,
+            ctors,
+            is_rec,
+            flags,
+            ..
+        }) = item.first_mut()
+        {
+            let is_impredicative = header.name == "Some" || header.name == "t" && !large;
+            let has_projections = ctors.len() == 1 && *num_indices == 0 && !is_impredicative;
+            *flags = InductiveFlags::V320 {
+                is_impredicative,
+                is_k: k,
+                has_projections,
+                has_eta: has_projections && !*is_rec,
+                has_large_elim: large,
+            };
+        }
+    }
+    script
+}
+
+fn laws(v320: bool) -> Made<(usize, usize)> {
+    let base = based()?;
+    let (mut holding, mut failing) = (0_usize, 0_usize);
+    let setups: Vec<Setup> = setups()
+        .into_iter()
+        .map(|own| Setup { v320, ..own })
+        .collect();
+    for line in LAWS.lines() {
+        let (sign, text) = line.split_at_checked(2).ok_or("short law")?;
+        let mut script = base.clone();
+        script.read(&law(text))?;
+        if v320 {
+            script = renewed_format(&script);
+        }
+        let holds = sign == "+ " || sign == "~ " && v320;
+        count(if holds { &mut holding } else { &mut failing });
+        let wanted = if holds {
+            Verdict::Accept
+        } else {
+            Verdict::Reject
+        };
+        for &setup in &setups {
+            assert_eq!(verdict(&script, setup), wanted, "{setup:?} {text}");
+        }
+        assert_eq!(agreed(text, &script, &setups)?, wanted, "{v320} {text}");
+    }
+    Ok((holding, failing))
+}
+
+#[test]
+fn laws_hold_or_fail_the_same_way_in_both_cores_and_formats() -> Made<()> {
+    let (older, newer) = (laws(false)?, laws(true)?);
+    assert!(
+        newer.0 > older.0 && older.0 > 25 && newer.1 > 35,
+        "{older:?} {newer:?}"
+    );
+    Ok(())
+}
+
+const fn count(slot: &mut usize) {
+    *slot = slot.saturating_add(1);
+}
+
+fn universe(random: &mut Random, depth: usize) -> String {
+    match if depth == 0 { 0 } else { random.below(6) } {
+        0 => ["0", "1", "u", "v"]
+            .get(random.below(4))
+            .copied()
+            .unwrap_or("0")
+            .into(),
+        1 | 2 => format!("(s {})", universe(random, depth.saturating_sub(1))),
+        kind => {
+            let (a, b) = (
+                universe(random, depth.saturating_sub(1)),
+                universe(random, depth.saturating_sub(1)),
+            );
+            format!("({} {a} {b})", if kind == 3 { "max" } else { "imax" })
+        }
+    }
+}
+
+fn at(script: &Script, level: usize, u: u32, v: u32) -> Made<u32> {
+    let value = |inner| at(script, inner, u, v);
+    Ok(match script.levels.get(level).ok_or("no level")? {
+        Level::Zero => 0,
+        Level::Succ(inner) => value(*inner)?.saturating_add(1),
+        Level::Max(a, b) => value(*a)?.max(value(*b)?),
+        Level::IMax(a, b) => match value(*b)? {
+            0 => 0,
+            b => value(*a)?.max(b),
+        },
+        Level::Param(name) if name == "u" => u,
+        Level::Param(_) => v,
+    })
+}
+
+fn sorts(script: &Script, item: usize) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut decls = script.items.get(item).cloned().unwrap_or_default();
+    for root in decls.iter_mut().flat_map(roots) {
+        match script.shapes.get(usize::try_from(root.0).unwrap_or(0)) {
+            Some(Shape::Sort(level)) => found.push(*level),
+            Some(Shape::Const(_, levels)) => found.extend(levels),
+            _ => {}
+        }
+    }
+    found
+}
+
+#[test]
+fn universes_match_exactly_when_every_valuation_does() -> Made<()> {
+    let base = based()?;
+    let (mut equal, mut different) = (0, 0);
+    let reset = Setup {
+        resets: true,
+        ..Setup::PLAIN
+    };
+    for seed in 0..700 {
+        let mut random = Random::new(seed);
+        let mut script = base.clone();
+        let mut same = true;
+        for name in 0..=random.below(4) {
+            let (left, right) = (universe(&mut random, 3), universe(&mut random, 3));
+            let right = if random.below(4) == 0 {
+                right
+            } else {
+                left.clone()
+            };
+            let right = match random.below(3) {
+                0 => format!("(max {right} {right})"),
+                1 => format!("(imax 1 {right})"),
+                _ => right,
+            };
+            let value = if random.below(2) == 0 {
+                format!("(@ poly {right})")
+            } else {
+                format!("(S {right})")
+            };
+            script.read(&format!("(def t{name} (u v) (S (s {left})) {value})"))?;
+            let item = script.items.len() - 1;
+            let &[value, ty] = sorts(&script, item).as_slice() else {
+                return Err("expected two levels".into());
+            };
+            for (u, v) in (0..5).flat_map(|u| (0..5).map(move |v| (u, v))) {
+                same &= at(&script, ty, u, v)? == at(&script, value, u, v)? + 1;
+            }
+        }
+        let wanted = if same {
+            equal += 1;
+            Verdict::Accept
+        } else {
+            different += 1;
+            Verdict::Reject
+        };
+        let found = agreed("universe", &script, &[Setup::PLAIN, reset])?;
+        assert_eq!(found, wanted, "{seed} {:?}", script.items.last());
+    }
+    assert!(equal > 150 && different > 150, "{equal} {different}");
+    Ok(())
+}
+
+struct Sum {
+    random: Random,
+    most: u128,
+    leaf: usize,
+}
+
+const fn gcd(mut a: u128, mut b: u128) -> u128 {
+    while let Some(rest) = b.checked_rem(a) {
+        (b, a) = (a, rest);
+    }
+    b
+}
+
+impl Sum {
+    fn leaf(&mut self) -> (String, u128) {
+        let value = u128::try_from(self.random.below(self.leaf)).unwrap_or(0);
+        (format!("{value}"), value)
+    }
+
+    fn binary(&mut self, depth: usize) -> Option<(String, u128)> {
+        let (left, a) = self.term(depth.saturating_sub(1));
+        let (right, b) = self.term(depth.saturating_sub(1));
+        let small = u32::try_from(b).ok();
+        let (name, value) = match self.random.below(12) {
+            0 => ("add", a.checked_add(b)?),
+            1 => ("sub", a.saturating_sub(b)),
+            2 => ("mul", a.checked_mul(b)?),
+            3 => ("div", a.checked_div(b).unwrap_or(0)),
+            4 => ("mod", a.checked_rem(b).unwrap_or(a)),
+            5 => ("gcd", gcd(a, b)),
+            6 => ("land", a & b),
+            7 => ("lor", a | b),
+            8 => ("xor", a ^ b),
+            9 => ("pow", a.checked_pow(small?)?),
+            10 => ("shiftLeft", a.checked_mul(1_u128.checked_shl(small?)?)?),
+            _ => ("shiftRight", a.checked_shr(small?)?),
+        };
+        Some((format!("(Nat.{name} {left} {right})"), value))
+    }
+
+    fn term(&mut self, depth: usize) -> (String, u128) {
+        if depth == 0 {
+            return self.leaf();
+        }
+        let (text, value) = match self.random.below(12) {
+            0 => {
+                let (inner, value) = self.term(depth.saturating_sub(1));
+                (
+                    format!("((\\ (x Nat) (Nat.succ x)) {inner})"),
+                    value.saturating_add(1),
+                )
+            }
+            1 => {
+                let (inner, value) = self.term(depth.saturating_sub(1));
+                (
+                    format!("(let x Nat {inner} (Nat.pred x))"),
+                    value.saturating_sub(1),
+                )
+            }
+            2 => {
+                let ((left, _), (right, b)) = (
+                    self.term(depth.saturating_sub(1)),
+                    self.term(depth.saturating_sub(1)),
+                );
+                (
+                    format!("(. Pair 1 ((@ Pair.mk 0 0) Nat Nat {left} {right}))"),
+                    b,
+                )
+            }
+            3 => {
+                let ((left, a), (right, b)) = (
+                    self.term(depth.saturating_sub(1)),
+                    self.term(depth.saturating_sub(1)),
+                );
+                let (name, holds) = if self.random.below(2) == 0 {
+                    ("beq", a == b)
+                } else {
+                    ("ble", a <= b)
+                };
+                let test = format!("(Nat.{name} {left} {right})");
+                (
+                    format!("((@ Bool.rec 1) (\\ (_ Bool) Nat) 2 3 {test})"),
+                    if holds { 3 } else { 2 },
+                )
+            }
+            _ => match self.binary(depth) {
+                Some(found) => found,
+                None => return self.leaf(),
+            },
+        };
+        if value > self.most {
+            self.leaf()
+        } else {
+            (text, value)
+        }
+    }
+}
+
+fn judged(script: &Script, known: bool) -> Made<Verdict> {
+    if known {
+        agreed("sum", script, &[Setup::PLAIN])
+    } else {
+        Ok(verdict(script, Setup::PLAIN))
+    }
+}
+
+fn sums(seeds: core::ops::Range<u64>, most: u128, leaf: usize, unfolded: bool) -> Made<()> {
+    for seed in seeds {
+        let mut random = Random::new(seed);
+        let style = random.pick(&STYLES)?;
+        let mut sum = Sum { random, most, leaf };
+        let mut text = [FAMILIES, &arithmetic(style)].concat();
+        for name in 0..12 {
+            let (term, value) = sum.term(3);
+            let _ = write!(
+                text,
+                "(thm t{name} () ((@ Eq 1) Nat {term} {value}) ((@ Eq.refl 1) Nat {value}))"
+            );
+        }
+        let (term, value) = sum.term(3);
+        let wrong = match sum.random.below(3) {
+            0 => value ^ 1,
+            1 => value.saturating_add(2),
+            _ => value.saturating_mul(2).saturating_add(1),
+        };
+        let last = format!("(thm t () ((@ Eq 1) Nat {term} {wrong}) ((@ Eq.refl 1) Nat {wrong}))");
+        for raised in [false, true] {
+            if raised && !unfolded {
+                continue;
+            }
+            let turned = |text: &str| if raised { raw(text) } else { text.into() };
+            let mut script = Script::parse(&turned(&text))?;
+            let known = unfolded || style == STYLES[0];
+            assert_eq!(judged(&script, known)?, Verdict::Accept, "{seed} {raised}");
+            script.read(&turned(&last))?;
+            let found = judged(&script, known)?;
+            assert_eq!(found, Verdict::Reject, "{seed} {raised} {last}");
+            assert_ne!(
+                current(&script, false),
+                Some(Verdict::Accept),
+                "{seed} {last}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn small_sums_have_one_value_computed_or_unfolded() -> Made<()> {
+    sums(0..60, 40, 7, true)
+}
+
+#[test]
+fn large_sums_have_the_value_plain_integers_give() -> Made<()> {
+    sums(100..220, 1 << 100, 1 << 40, false)
+}
+
+fn reachable(script: &Script, item: usize) -> Vec<usize> {
+    let mut decls = script.items.get(item).cloned().unwrap_or_default();
+    let mut todo: Vec<u32> = decls
+        .iter_mut()
+        .flat_map(roots)
+        .map(|root| root.0)
+        .collect();
+    let mut seen = BTreeSet::new();
+    while let Some(next) = todo.pop() {
+        let Ok(at) = usize::try_from(next) else {
+            continue;
+        };
+        if !seen.insert(at) {
+            continue;
+        }
+        match script.shapes.get(at) {
+            Some(Shape::App(a, b) | Shape::Lam(a, b) | Shape::Pi(a, b)) => todo.extend([*a, *b]),
+            Some(Shape::Let(a, b, c)) => todo.extend([*a, *b, *c]),
+            Some(Shape::Proj(_, _, a)) => todo.push(*a),
+            _ => {}
+        }
+    }
+    seen.into_iter().collect()
+}
+
+const ALIKE: [&[&str]; 5] = [
+    &["Bool.true", "Bool.false"],
+    &[
+        "Nat.add", "Nat.mul", "Nat.sub", "Nat.pow", "Nat.div", "Nat.mod",
+    ],
+    &["Nat.beq", "Nat.ble"],
+    &["Nat.succ", "Nat.pred"],
+    &["Nat", "Bool", "U", "Ord"],
+];
+
+fn mutate_term(script: &mut Script, random: &mut Random, item: usize) -> Made<()> {
+    let nodes = reachable(script, item);
+    for _ in 0..40 {
+        let at = random.pick(&nodes)?;
+        let old = script.shapes.get(at).cloned().ok_or("no shape")?;
+        let near = u32::try_from(random.pick(&nodes)?).map_err(|_| "far")?;
+        let below = usize::try_from(near).is_ok_and(|near| near < at);
+        let new = match (old.clone(), random.below(4)) {
+            (Shape::Var(idx), 0 | 1) => Shape::Var(idx.saturating_add(1)),
+            (Shape::Var(idx), _) => Shape::Var(idx.saturating_sub(1)),
+            (Shape::Const(name, levels), _) => {
+                let alike = ALIKE.iter().find(|names| names.contains(&name.as_str()));
+                match alike {
+                    Some(names) => Shape::Const(random.pick(names)?.into(), levels),
+                    None if levels.is_empty() => continue,
+                    None => {
+                        let level = random.below(script.levels.len());
+                        Shape::Const(name, levels.iter().map(|_| level).collect())
+                    }
+                }
+            }
+            (Shape::Sort(_), _) => Shape::Sort(random.below(script.levels.len())),
+            (Shape::App(a, b), 0) => Shape::App(b, a),
+            (Shape::App(_, b), 1) if below => Shape::App(near, b),
+            (Shape::App(a, _), _) if below => Shape::App(a, near),
+            (Shape::Lam(_, b), 0) if below => Shape::Lam(near, b),
+            (Shape::Lam(a, _), 1) if below => Shape::Lam(a, near),
+            (Shape::Pi(_, b), 0) if below => Shape::Pi(near, b),
+            (Shape::Pi(a, _), 1) if below => Shape::Pi(a, near),
+            (Shape::Proj(name, idx, value), _) => Shape::Proj(name, idx ^ 1, value),
+            (Shape::Nat(value), _) => Shape::Nat(value.succ()),
+            _ => continue,
+        };
+        if new != old {
+            *script.shapes.get_mut(at).ok_or("no shape")? = new;
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+fn mutate_facts(script: &mut Script, random: &mut Random, item: usize) -> Made<()> {
+    let decls = script.items.get_mut(item).ok_or("no item")?;
+    let at = random.below(decls.len());
+    let choice = random.below(7);
+    let shift = |value: &mut u32| *value ^= 1;
+    match decls.get_mut(at).ok_or("no declaration")? {
+        Declaration::Inductive {
+            header,
+            num_params,
+            num_indices,
+            num_nested,
+            ctors,
+            is_rec,
+            is_reflexive,
+            ..
+        } => match choice {
+            0 => shift(num_params),
+            1 => shift(num_indices),
+            2 => shift(num_nested),
+            3 => ctors.reverse(),
+            4 => *is_rec ^= true,
+            5 => *is_reflexive ^= true,
+            _ => header.level_params.push("w".into()),
+        },
+        Declaration::Constructor {
+            header,
+            cidx,
+            num_params,
+            num_fields,
+            ..
+        } => match choice {
+            0 | 1 => shift(cidx),
+            2 | 3 => shift(num_params),
+            4 | 5 => shift(num_fields),
+            _ => header.level_params.push("w".into()),
+        },
+        Declaration::Recursor {
+            header,
+            num_params,
+            num_motives,
+            num_minors,
+            rules,
+            k,
+            ..
+        } => match choice {
+            0 => shift(num_params),
+            1 => shift(num_motives),
+            2 => shift(num_minors),
+            3 => rules.reverse(),
+            4 => *k ^= true,
+            5 => rules.truncate(rules.len().saturating_sub(1)),
+            _ => header.level_params.reverse(),
+        },
+        decl => {
+            let name = String::from(decl.name());
+            if let Some(header) = script.header_of(item) {
+                header.level_params.push(name);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn mutants(seeds: core::ops::Range<u64>) -> Made<(usize, usize)> {
+    let mut base = library(STYLES[1])?;
+    base.read(TEXT)?;
+    let (mut accepted, mut rejected) = (0, 0);
+    let setups = setups();
+    for seed in seeds {
+        let mut random = Random::new(seed);
+        let mut script = base.clone();
+        let item = random.below(script.items.len());
+        if random.below(4) == 0 {
+            mutate_facts(&mut script, &mut random, item)?;
+        } else {
+            for _ in 0..=random.below(2) {
+                mutate_term(&mut script, &mut random, item)?;
+            }
+        }
+        let other = random.pick(&setups)?;
+        match agreed(&format!("mutant {seed}"), &script, &[Setup::PLAIN, other])? {
+            Verdict::Accept => count(&mut accepted),
+            Verdict::Reject => count(&mut rejected),
+            Verdict::Limit => {}
+        }
+    }
+    Ok((accepted, rejected))
+}
+
+#[test]
+fn mutated_libraries_get_the_same_verdict_from_both_cores() -> Made<()> {
+    let (accepted, rejected) = mutants(0..700)?;
+    assert!(accepted > 20 && rejected > 400, "{accepted} {rejected}");
+    Ok(())
+}
+
+#[test]
+fn more_mutated_libraries_get_the_same_verdict_from_both_cores() -> Made<()> {
+    let (accepted, rejected) = mutants(700..1400)?;
+    assert!(accepted > 20 && rejected > 400, "{accepted} {rejected}");
+    Ok(())
+}
+
+fn copied(script: &mut Script, from: usize, first: u32) -> Made<()> {
+    let count = u32::try_from(script.shapes.len()).map_err(|_| "large")?;
+    let count = count.saturating_sub(first);
+    let start = usize::try_from(first).map_err(|_| "large")?;
+    let shapes: Vec<Shape> = script.shapes.iter().skip(start).cloned().collect();
+    for shape in shapes {
+        let to = |at: u32| at.saturating_add(count);
+        let shape = match shape {
+            Shape::Const(name, levels) => Shape::Const(raw(&name), levels),
+            Shape::App(a, b) => Shape::App(to(a), to(b)),
+            Shape::Lam(a, b) => Shape::Lam(to(a), to(b)),
+            Shape::Pi(a, b) => Shape::Pi(to(a), to(b)),
+            Shape::Let(a, b, c) => Shape::Let(to(a), to(b), to(c)),
+            Shape::Proj(name, idx, value) => Shape::Proj(name, idx, to(value)),
+            shape => shape,
+        };
+        script.shape(shape)?;
+    }
+    for item in from..script.items.len() {
+        let mut item = script.items.get(item).cloned().ok_or("no item")?;
+        for decl in &mut item {
+            for root in roots(decl) {
+                root.0 = root.0.saturating_add(count);
+            }
+        }
+        script.items.push(item);
+        let header = script.header().ok_or("no header")?;
+        let name = raw(&header.name);
+        header.name = if name == header.name {
+            format!("Raw.{name}")
+        } else {
+            name
+        };
+    }
+    Ok(())
+}
+
+fn table(functions: &[&str], most: u32) -> String {
+    let mut text = String::new();
+    for name in functions {
+        let ty = if ["beq", "ble"].contains(name) {
+            "Bool"
+        } else {
+            "Nat"
+        };
+        for (a, b) in (0..=most).flat_map(|a| (0..=most).map(move |b| (a, b))) {
+            let _ = write!(
+                text,
+                "(thm {name}{a}.{b} () ((@ Eq 1) {ty} (Nat.{name} {a} {b}) (Raw.{name} {a} {b})) ((@ Eq.refl 1) {ty} (Nat.{name} {a} {b})))"
+            );
+        }
+    }
+    text
+}
+
+#[test]
+fn a_changed_definition_still_computes_what_it_unfolds_to() -> Made<()> {
+    let functions = [
+        "add",
+        "sub",
+        "mul",
+        "pow",
+        "beq",
+        "ble",
+        "div",
+        "mod",
+        "gcd",
+        "land",
+        "lor",
+        "xor",
+        "shiftLeft",
+        "shiftRight",
+    ];
+    let (mut changed, mut lost, mut whole) = (0, 0, 0);
+    for seed in 0..900 {
+        let mut random = Random::new(seed);
+        let mut script = Script::parse(FAMILIES)?;
+        let from = script.items.len();
+        let first = u32::try_from(script.shapes.len()).map_err(|_| "large")?;
+        script.read(&arithmetic(random.pick(&STYLES)?))?;
+        let item = from + random.below(script.items.len() - from);
+        mutate_term(&mut script, &mut random, item)?;
+        if verdict(&script, Setup::PLAIN) != Verdict::Accept {
+            continue;
+        }
+        changed += 1;
+        let known = certified(&script, Setup::PLAIN)?;
+        lost += usize::from(known.contains(&false));
+        copied(&mut script, from, first)?;
+        script.read(&table(&functions, 3))?;
+        let found = renewed(&script, Setup::PLAIN);
+        assert!(
+            Verdict::from(&found) != Verdict::Reject,
+            "{seed} {item}: {found:?}"
+        );
+        whole += usize::from(found.is_ok());
+    }
+    assert!(whole > 40 && lost > 20, "{changed} {lost} {whole}");
+    Ok(())
+}
+
+const CHEAT: &str = "(axiom cheat () (! (p Prop) p))";
+const DIVIDERS: [(&str, &str); 14] = [
+    ("(choose y x Nat.zero", "(choose y x (Nat.succ Nat.zero)"),
+    ("(choose y x x (", "(choose y x y ("),
+    ("(choose 1 y Nat.zero", "(choose 1 y x"),
+    ("(choose 1 y x", "(choose 1 y Nat.zero"),
+    (
+        "(Nat.succ (i (Nat.sub x y) (Nat.div_rec_fuel_lemma x y f p h b)))",
+        "(i (Nat.sub x y) (Nat.div_rec_fuel_lemma x y f p h b))",
+    ),
+    (
+        "(i (Nat.sub x y) (Nat.div_rec_fuel_lemma x y f p h b))",
+        "(i (Nat.sub y x) (cheat (lt (Nat.sub y x) f)))",
+    ),
+    (
+        "(Nat.succ x) x (Nat.lt_succ_self x)",
+        "x x (cheat (lt x x))",
+    ),
+    (
+        "(Decidable.isFalse (le a b) (refuted a b h))",
+        "(Decidable.isTrue (le a b) (cheat (le a b)))",
+    ),
+    (
+        "(Decidable.isTrue (le a b) h)",
+        "(Decidable.isFalse (le a b) (cheat (-> (le a b) False)))",
+    ),
+    (
+        "(Nat.succ a)) (shrinks (Nat.succ a) (. Pair 1 p) f b)",
+        "a) (cheat (lt (Nat.mod (. Pair 1 p) (Nat.succ a)) f))",
+    ),
+    (
+        "(Nat.mod (. Pair 1 p) (Nat.succ a)) (Nat.succ a)) (shrinks (Nat.succ a) (. Pair 1 p) f b)",
+        "(Nat.sub (. Pair 1 p) (Nat.succ a)) (Nat.succ a)) (cheat (lt (Nat.sub (. Pair 1 p) (Nat.succ a)) f))",
+    ),
+    (
+        "(Nat.div (Nat.succ a) 2) (Nat.div (Nat.succ c) 2)) (halves (Nat.succ a) f b)",
+        "(Nat.div (Nat.succ c) 2) (Nat.div (Nat.succ a) 2)) (cheat (lt (Nat.div (Nat.succ c) 2) f))",
+    ),
+    (
+        "(Nat.div (Nat.succ a) 2) (Nat.div (Nat.succ c) 2)) (halves (Nat.succ a) f b)",
+        "(Nat.div (Nat.succ a) 2) (Nat.div (Nat.succ c) 3)) (halves (Nat.succ a) f b)",
+    ),
+    (
+        "(Nat.add (Nat.add r r)",
+        "(Nat.add (Nat.add r (Nat.succ r))",
+    ),
+];
+
+#[test]
+fn a_changed_recursive_operation_is_never_certified() -> Made<()> {
+    for (own, style) in STYLES.into_iter().enumerate() {
+        for (from, to) in DIVIDERS {
+            let text = arithmetic(style);
+            assert!(text.contains(from), "{from}");
+            if own == 0 && from.contains("Decidable") {
+                continue;
+            }
+            let text = [FAMILIES, CHEAT, &text.replace(from, to)].concat();
+            let mut script = Script::parse(&text)?;
+            let known = certified(&script, Setup::PLAIN)?;
+            assert!(known.contains(&false), "{own} {to}");
+            let start = Script::parse(&[FAMILIES, CHEAT].concat())?;
+            let first = u32::try_from(start.shapes.len()).map_err(|_| "large")?;
+            copied(&mut script, start.items.len(), first)?;
+            script.read(&table(&["div", "mod", "gcd", "land", "lor", "xor"], 5))?;
+            let found = renewed(&script, Setup::PLAIN);
+            assert!(found.is_ok(), "{own} {to}: {found:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn raising_a_limit_never_turns_an_acceptance_into_a_refusal() -> Made<()> {
+    let mut right = library(STYLES[2])?;
+    right.read("(thm t () ((@ Eq 1) Nat (Nat.div 100 7) 14) ((@ Eq.refl 1) Nat 14))")?;
+    let mut wrong = library(STYLES[2])?;
+    wrong.read("(thm t () ((@ Eq 1) Nat (Nat.div 100 7) 15) ((@ Eq.refl 1) Nat 15))")?;
+    let mut limits = Vec::new();
+    for power in 0..22_u32 {
+        for extra in [0, 1, 3] {
+            let size = (1 << power) + extra * ((1 << power) >> 2);
+            limits.push(Limits {
+                max_steps: u64::from(size),
+                ..LIMITS
+            });
+            limits.push(Limits {
+                max_nodes: size,
+                ..LIMITS
+            });
+            limits.push(Limits {
+                max_depth: size.min(LIMITS.max_depth),
+                ..LIMITS
+            });
+        }
+    }
+    for bits in [0, 1 << KEPT_ARENAS, u32::MAX] {
+        let (mut accepted, mut limited) = (0, 0);
+        for &limits in &limits {
+            let setup = Setup {
+                limits,
+                switches: Switches(bits),
+                ..Setup::PLAIN
+            };
+            let found = verdict(&right, setup);
+            assert_ne!(found, Verdict::Reject, "{limits:?} {bits:#x}");
+            assert_ne!(verdict(&wrong, setup), Verdict::Accept, "{limits:?}");
+            count(if found == Verdict::Accept {
+                &mut accepted
+            } else {
+                &mut limited
+            });
+        }
+        assert!(accepted > 20 && limited > 20, "{accepted} {limited}");
+    }
+    Ok(())
+}
+
+#[test]
+fn flags_are_judged_the_same_way_by_both_cores() -> Made<()> {
+    let base = based()?;
+    let mut script = Script {
+        items: Vec::new(),
+        ..base.clone()
+    };
+    let (mut accepted, mut rejected) = (0, 0);
+    for item in &base.items {
+        if !matches!(item.first(), Some(Declaration::Inductive { .. })) {
+            script.items.push(item.clone());
+            continue;
+        }
+        if item.first().is_some_and(|decl| decl.name() == "Rose") {
+            continue;
+        }
+        let mut kept = None;
+        for bits in 0..64_u32 {
+            let has = |bit: u32| bits & (1 << bit) != 0;
+            let mut item = item.clone();
+            for decl in &mut item {
+                match decl {
+                    Declaration::Inductive { flags, .. } => {
+                        *flags = InductiveFlags::V320 {
+                            is_impredicative: has(0),
+                            is_k: has(1),
+                            has_projections: has(2),
+                            has_eta: has(3),
+                            has_large_elim: has(4),
+                        }
+                    }
+                    Declaration::Recursor { rules, .. } if has(5) => rules.clear(),
+                    _ => {}
+                }
+            }
+            let mut script = script.clone();
+            script.items.push(item.clone());
+            let setup = Setup {
+                v320: true,
+                ..Setup::PLAIN
+            };
+            match agreed(&format!("flags {bits:#b}"), &script, &[setup])? {
+                Verdict::Accept => {
+                    accepted += 1;
+                    kept = Some(item);
+                }
+                _ => rejected += 1,
+            }
+        }
+        script.items.extend(kept);
+    }
+    assert!(accepted > 20 && rejected > 500, "{accepted} {rejected}");
+    Ok(())
+}
+
+fn chain(length: usize) -> Made<Script> {
+    let mut script = Script::parse(
+        "(axiom A () Type) (axiom a () A) (axiom b () A) (axiom f () (-> A A)) (axiom P () (-> A Prop))
+        (def first () (-> A A A) (\\ (x A) (y A) x))",
+    )?;
+    let mut ends = Vec::new();
+    for end in ["a", "b"] {
+        let [first, start, end, f, p] = ["first", "a", end, "f", "P"]
+            .map(|name| script.shape(Shape::Const(name.into(), Vec::new())));
+        let ignored = script.shape(Shape::App(f?, end?))?;
+        let (first, mut chain) = (first?, start?);
+        for _ in 0..length {
+            let partial = script.shape(Shape::App(first, chain))?;
+            chain = script.shape(Shape::App(partial, ignored))?;
+        }
+        ends.push(script.shape(Shape::App(p?, chain))?);
+    }
+    let &[from, to] = ends.as_slice() else {
+        return Err("two ends".into());
+    };
+    let ty = script.shape(Shape::Pi(from, to))?;
+    let var = script.shape(Shape::Var(0))?;
+    let value = script.shape(Shape::Lam(from, var))?;
+    script.read("(thm t () Prop Prop)")?;
+    let mut last = script.items.pop().ok_or("no theorem")?;
+    for (root, at) in last.iter_mut().flat_map(roots).zip([value, ty]) {
+        root.0 = at;
+    }
+    script.items.push(last);
+    Ok(script)
+}
+
+#[test]
+fn chains_that_differ_in_ignored_arguments_are_compared_in_bounded_steps() -> Made<()> {
+    let limits = Limits {
+        max_steps: 1 << 24,
+        max_depth: 1 << 15,
+        ..LIMITS
+    };
+    for length in [1, 7, 60, 300, 5_000, 10_000] {
+        let script = chain(length)?;
+        let work = move || {
+            renewed(
+                &script,
+                Setup {
+                    limits,
+                    ..Setup::PLAIN
+                },
+            )
+        };
+        let thread = std::thread::Builder::new().stack_size(1 << 30).spawn(work);
+        let found = thread.map_err(|err| format!("{err}"))?.join();
+        assert!(matches!(found, Ok(Ok(()))), "{length} {found:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_checker_refuses_tables_other_than_its_own() -> Made<()> {
+    let base = library(STYLES[0])?;
+    let mut longer = base.clone();
+    longer.read("(def t () (S 2) (S 1))")?;
+    let last = longer.items.last().cloned().ok_or("no item")?;
+    for change in 0..9 {
+        for resets in [false, true] {
+            let setup = Setup {
+                resets,
+                ..Setup::PLAIN
+            };
+            let mut session = Session::open(&longer, setup).map_err(|err| format!("{err:?}"))?;
+            session.run(&base).map_err(|err| format!("{err:?}"))?;
+            let item = session.own.declarations(&last).ok_or("no item")?;
+            let own = &mut session.own;
+            match change {
+                0 => {}
+                1 => own.names = own.names.clone(),
+                2 => own.levels = own.levels.clone(),
+                3 => own.store = own.store.clone(),
+                4 => own.levels.rollback(1).ok_or("no rollback")?,
+                5 => {
+                    let zero = own.levels.zero();
+                    own.levels.imax(zero, zero).ok_or("no level")?;
+                    let len = own.levels.len();
+                    own.levels.rollback(len).ok_or("no rollback")?;
+                }
+                6 => own.names = NameTable::new(),
+                7 => {
+                    let count = own.names.len();
+                    own.names = NameTable::new();
+                    for name in 0..count {
+                        own.names.intern(&format!("{name}")).ok_or("no name")?;
+                    }
+                }
+                _ => {
+                    let len = own.levels.len().saturating_sub(1);
+                    own.levels.rollback(len).ok_or("no rollback")?;
+                    let name = own.names.intern("other").ok_or("no name")?;
+                    own.levels.param(name).ok_or("no level")?;
+                }
+            }
+            let kept = [0, 1, 2, 5].contains(&change);
+            let mut admit = |checker: &mut super::Checker| {
+                checker.admit(&mut own.names, &mut own.levels, &mut own.store, &item)
+            };
+            let found = admit(&mut session.checker);
+            assert_eq!(found.is_ok(), kept, "{change} {found:?}");
+            assert!(admit(&mut session.checker).is_err(), "{change}");
+        }
+    }
+    Ok(())
+}
+
+fn opened(script: &Script) -> Made<Session> {
+    let mut session = Session::open(script, Setup::PLAIN).map_err(|err| format!("{err:?}"))?;
+    session.run(script).map_err(|err| format!("{err:?}"))?;
+    Ok(session)
+}
+
+fn filled(core: &mut Core) -> Result<(), Code> {
+    let nat = core.named(Word::Nat)?;
+    let zero = core.levels.zero();
+    let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
+    let name = core.word(Word::Eq);
+    let mut found = Vec::new();
+    for level in [zero, one] {
+        let levels = core.heap.terms.level_list(&[level])?;
+        found.push(core.heap.make(Cell::Const { name, levels })?);
+    }
+    for &at in &found {
+        let ty = core.infer(at)?;
+        core.whnf(ty, Mode::Full)?;
+        core.infer(ty)?;
+        core.quote(ty)?;
+    }
+    assert_eq!(
+        found
+            .iter()
+            .map(|&at| core.conv(at, nat))
+            .find(|r| r != &Ok(false)),
+        None
+    );
+    Ok(())
+}
+
+#[test]
+fn clearing_the_heap_empties_every_cache_keyed_by_what_it_held() -> Made<()> {
+    let base = library(STYLES[0])?;
+    let mut session = opened(&base)?;
+    let core = session.checker.core();
+    core::mem::swap(&mut session.own.levels, &mut core.levels);
+    core::mem::swap(&mut session.own.store, &mut core.heap.terms);
+    for pending in [false, true] {
+        for _ in 0..3 {
+            core.steps = 0;
+            if pending {
+                filled(core).map_err(|code| format!("{code:?}"))?;
+                core.caches.begin_pending();
+            }
+            filled(core).map_err(|code| format!("{code:?}"))?;
+            assert!(core.caches.held().iter().sum::<usize>() > 6);
+            assert!(core.heap.root_parts(1).is_some());
+            core.reset();
+            assert_eq!(core.caches.held().iter().sum::<usize>(), 0);
+            assert_eq!(core.heap.root_parts(1), None);
+            if pending {
+                core.caches.end_pending();
+                assert_eq!(core.caches.held().iter().sum::<usize>(), 0);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn handles_outside_the_tables_are_refused_and_store_nothing() -> Made<()> {
+    let base = library(STYLES[0])?;
+    let mut session = opened(&base)?;
+    let core = session.checker.core();
+    core::mem::swap(&mut session.own.levels, &mut core.levels);
+    core::mem::swap(&mut session.own.store, &mut core.heap.terms);
+    let invalid = Code::from(Fail::Invalid);
+    let levels = u32::try_from(core.levels.len()).map_err(|_| "large")?;
+    let params = u32::try_from(core.param_names.len()).map_err(|_| "large")?;
+    let nat = core.named(Word::Nat).map_err(|code| format!("{code:?}"))?;
+    for past in [0, 1, 9, 1 << 20] {
+        let size = core.heap.size();
+        for bad in [levels + past, u32::MAX - past] {
+            assert_eq!(core.sort(LevelId(bad)), Err(invalid));
+        }
+        for bad in [params + past, u32::MAX - past] {
+            assert_eq!(core.root(bad, 0), Err(invalid));
+        }
+        assert_eq!(core.root(0, u32::MAX - past), Err(invalid));
+        assert_eq!(core.heap.size(), size);
+        for id in [nat.0, 0, u32::MAX - past] {
+            let term = core.make(Node::FVar { id, level: 1 });
+            let term = term.map_err(|code| format!("{code:?}"))?;
+            assert_eq!(core.eval(term, &Scope::empty()), Err(invalid));
+        }
+        assert_eq!(core.whnf(Val(u32::MAX - past), Mode::Full), Err(invalid));
+        assert_eq!(core.infer(Val(u32::MAX - past)), Err(invalid));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failed_checker_stays_failed() -> Made<()> {
+    let base = library(STYLES[0])?;
+    for item in 0..base.items.len() {
+        let mut script = base.clone();
+        script.items.truncate(item);
+        let mut session = opened(&script)?;
+        let next = base.items.get(item).cloned().unwrap_or_default();
+        let twice = [next.as_slice(), &next].concat();
+        assert!(session.admit(&twice).is_err());
+        assert_eq!(session.admit(&next), Err(KernelError::InvalidExpr));
+    }
+    Ok(())
+}

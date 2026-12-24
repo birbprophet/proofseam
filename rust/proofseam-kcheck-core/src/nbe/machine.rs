@@ -1,0 +1,569 @@
+use super::fail::{Fail, Res};
+use super::state::{Core, Ctor, Kind, Mode, Proof, Side, Word};
+use super::table::index;
+use super::tally::{Event, hit};
+use super::term::{Node, TermId};
+use super::value::{Cell, Scope, Val};
+use crate::env::QuotKind;
+use crate::level::NameId;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Pick {
+    name: NameId,
+    idx: u32,
+}
+
+pub(super) enum Next {
+    Head(Val),
+    Field(Val),
+}
+
+impl Next {
+    pub(super) const fn value(self) -> Val {
+        match self {
+            Self::Head(value) | Self::Field(value) => value,
+        }
+    }
+}
+
+impl Core {
+    pub(super) fn whnf(&mut self, at: Val, mode: Mode) -> Res<Val> {
+        if self.is_value(at, mode) {
+            return Ok(at);
+        }
+        let side = match mode {
+            Mode::Full => Side::Full,
+            Mode::Core => Side::Core,
+            Mode::Cheap => Side::Cheap,
+        };
+        let mut known = self.caches.get(side, at);
+        if known == Val::NONE && mode == Mode::Cheap {
+            known = self.caches.get(Side::Core, at);
+        }
+        if known != Val::NONE {
+            return Ok(known);
+        }
+        hit(Event::WhnfMiss);
+        let value = self
+            .nested(|core, base| core.run(at, base, mode, None))?
+            .value();
+        self.caches.set(side, at, value);
+        Ok(value)
+    }
+
+    pub(super) fn nested<T>(&mut self, f: impl FnOnce(&mut Self, usize) -> Res<T>) -> Res<T> {
+        self.enter()?;
+        let base = self.args.len();
+        let vars = self.heap.vars_len();
+        let result = f(self, base);
+        self.args.truncate(base);
+        self.heap.vars.truncate(vars);
+        self.leave();
+        result
+    }
+
+    fn is_value(&self, at: Val, mode: Mode) -> bool {
+        let head = self.heap.head(at);
+        let applied = head != at;
+        match self.heap.cell(head) {
+            Cell::Lam { .. } => !applied,
+            Cell::Const { name, .. } => match self.constant(name).map(|c| c.kind) {
+                Some(Kind::Definition { .. } | Kind::Theorem { .. }) => mode != Mode::Full,
+                Some(Kind::Recursor(_) | Kind::Quot(QuotKind::Lift | QuotKind::Ind)) => !applied,
+                Some(Kind::Constructor(_)) => {
+                    !(applied && mode == Mode::Full && self.is(name, Word::Succ))
+                }
+                _ => true,
+            },
+            Cell::Proj { .. } | Cell::Thunk { .. } | Cell::Void => false,
+            _ => true,
+        }
+    }
+
+    pub(super) fn run(
+        &mut self,
+        start: Val,
+        base: usize,
+        mode: Mode,
+        pick: Option<Pick>,
+    ) -> Res<Next> {
+        let mut head = start;
+        let mut origin: Option<(Val, usize)> = None;
+        loop {
+            self.tick()?;
+            match self.heap.cell(head) {
+                Cell::App(f, a) => {
+                    if origin.is_none() {
+                        origin = Some((head, self.args.len()));
+                    }
+                    self.args.push(a);
+                    head = f;
+                }
+                Cell::Lam { term, .. } => {
+                    if self.args.len() <= base {
+                        break;
+                    }
+                    let vars = self.heap.vars_len();
+                    let scope = self.heap.opened(head)?;
+                    let next = self.descend(term, scope, base, pick)?;
+                    self.heap.vars.truncate(vars);
+                    let Next::Head(next) = next else {
+                        return Ok(next);
+                    };
+                    head = next;
+                    origin = None;
+                }
+                Cell::Proj { name, idx, value } => {
+                    let inner = if mode == Mode::Cheap {
+                        Mode::Cheap
+                    } else {
+                        Mode::Full
+                    };
+                    let Some(field) = self.project(head, Pick { name, idx }, value, inner)? else {
+                        break;
+                    };
+                    head = field;
+                    origin = None;
+                }
+                Cell::Const { name, levels } => {
+                    let Some(next) = self.step_const(name, levels, base, mode, pick)? else {
+                        break;
+                    };
+                    let Next::Head(next) = next else {
+                        return Ok(next);
+                    };
+                    head = next;
+                    origin = None;
+                }
+                Cell::Void | Cell::Thunk { .. } => return Err(Fail::Invalid.into()),
+                _ => break,
+            }
+        }
+        if let Some((at, len)) = origin {
+            self.args.truncate(len);
+            head = at;
+        }
+        self.wrap(head, base).map(Next::Head)
+    }
+
+    fn project(&mut self, at: Val, pick: Pick, value: Val, mode: Mode) -> Res<Option<Val>> {
+        if mode != Mode::Full
+            || self.is_value(value, mode)
+            || self.caches.get(Side::Full, value) != Val::NONE
+        {
+            let subject = self.whnf(value, mode)?;
+            return self.field(pick.name, subject, pick.idx);
+        }
+        let known = self.caches.get(Side::Unfold, at);
+        if known != Val::NONE {
+            return Ok(Some(known));
+        }
+        match self.nested(|core, base| core.run(value, base, mode, Some(pick)))? {
+            Next::Field(field) => {
+                self.caches.set(Side::Unfold, at, field);
+                Ok(Some(field))
+            }
+            Next::Head(subject) => {
+                self.caches.set(Side::Full, value, subject);
+                self.field(pick.name, subject, pick.idx)
+            }
+        }
+    }
+
+    fn picked(&self, term: TermId, pick: Pick) -> Option<TermId> {
+        let (mut head, mut count) = (term, 0_usize);
+        while let Node::App(f, _) = self.node(head) {
+            count = count.saturating_add(1);
+            head = f;
+        }
+        let Node::Const { name, .. } = self.node(head) else {
+            return None;
+        };
+        let Kind::Constructor(ctor) = self.constant(name)?.kind else {
+            return None;
+        };
+        let at = index(pick.idx);
+        if ctor.induct != pick.name
+            || at >= ctor.fields
+            || count != ctor.params.saturating_add(ctor.fields)
+        {
+            return None;
+        }
+        let mut at = ctor.fields.saturating_sub(at).saturating_sub(1);
+        let mut term = term;
+        while let Node::App(f, x) = self.node(term) {
+            if at == 0 {
+                return Some(x);
+            }
+            at = at.saturating_sub(1);
+            term = f;
+        }
+        None
+    }
+
+    fn descend(
+        &mut self,
+        term: TermId,
+        scope: Scope,
+        base: usize,
+        pick: Option<Pick>,
+    ) -> Res<Next> {
+        let (mut term, mut scope) = (term, scope);
+        loop {
+            match self.node(term) {
+                Node::App(f, x) => {
+                    if let Some(pick) = pick
+                        && self.args.len() == base
+                        && let Some(field) = self.picked(term, pick)
+                    {
+                        return self.eval(field, &scope).map(Next::Field);
+                    }
+                    let arg = self.eval(x, &scope)?;
+                    self.args.push(arg);
+                    term = f;
+                }
+                Node::Lam(_, body) if self.args.len() > base => {
+                    let arg = self.args.pop().ok_or(Fail::Invalid)?;
+                    self.heap.extend(&mut scope, arg)?;
+                    term = body;
+                }
+                Node::Let(_, value, body) => {
+                    let value = self.eval(value, &scope)?;
+                    self.heap.extend(&mut scope, value)?;
+                    term = body;
+                }
+                _ => return self.eval(term, &scope).map(Next::Head),
+            }
+        }
+    }
+
+    fn step_const(
+        &mut self,
+        name: NameId,
+        levels: u32,
+        base: usize,
+        mode: Mode,
+        pick: Option<Pick>,
+    ) -> Res<Option<Next>> {
+        let kind = self.constant(name).ok_or(Fail::Unknown(name))?.kind;
+        match kind {
+            Kind::Definition {
+                value,
+                native,
+                method,
+                ..
+            } if mode == Mode::Full => {
+                if let Some(native) = native
+                    && self.args.len() == base.saturating_add(2)
+                    && let Some(result) = self.native_step(native, base)?
+                {
+                    self.args.truncate(base);
+                    return Ok(Some(Next::Head(result)));
+                }
+                if method != 0 && self.args.len().saturating_sub(base) >= method {
+                    let mut at = self.heap.make(Cell::Const { name, levels })?;
+                    for _ in 0..method {
+                        let arg = self.args.pop().ok_or(Fail::Invalid)?;
+                        at = self.heap.app(at, arg)?;
+                    }
+                    let head = self.method(at, name, levels, value)?;
+                    return Ok(Some(Next::Head(head)));
+                }
+                self.expand(name, levels, value, base, pick).map(Some)
+            }
+            Kind::Theorem { value } if mode == Mode::Full && !self.v320 => {
+                self.expand(name, levels, value, base, pick).map(Some)
+            }
+            Kind::Recursor(at) => Ok(self.iota(name, levels, at, base)?.map(Next::Head)),
+            Kind::Quot(QuotKind::Lift) => Ok(self.quot_step(5, base)?.map(Next::Head)),
+            Kind::Quot(QuotKind::Ind) => Ok(self.quot_step(4, base)?.map(Next::Head)),
+            Kind::Constructor(_)
+                if mode == Mode::Full
+                    && self.is(name, Word::Succ)
+                    && self.args.len() == base.saturating_add(1) =>
+            {
+                Ok(self.succ_step(base)?.map(Next::Head))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn expand(
+        &mut self,
+        name: NameId,
+        levels: u32,
+        value: TermId,
+        base: usize,
+        pick: Option<Pick>,
+    ) -> Res<Next> {
+        let root = self.const_root(name, levels)?;
+        let vars = self.heap.vars_len();
+        let scope = self.heap.scope(root)?;
+        let head = self.descend(value, scope, base, pick)?;
+        self.heap.vars.truncate(vars);
+        Ok(head)
+    }
+
+    pub(super) fn method(&mut self, at: Val, name: NameId, levels: u32, value: TermId) -> Res<Val> {
+        let known = self.caches.get(Side::Method, at);
+        if known != Val::NONE {
+            return Ok(known);
+        }
+        let result = self
+            .nested(|core, base| {
+                core.spread(at);
+                let head = core.expand(name, levels, value, base, None)?.value();
+                core.run(head, base, Mode::Core, None)
+            })?
+            .value();
+        self.caches.set(Side::Method, at, result);
+        Ok(result)
+    }
+
+    pub(super) fn spread(&mut self, at: Val) -> Val {
+        let mut at = at;
+        while let Cell::App(f, a) = self.heap.cell(at) {
+            self.args.push(a);
+            at = f;
+        }
+        at
+    }
+
+    pub(super) fn head_const(&self, at: Val) -> Option<(NameId, u32)> {
+        match self.heap.cell(self.heap.head(at)) {
+            Cell::Const { name, levels } => Some((name, levels)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn arg(&self, base: usize, end: usize, at: usize) -> Option<Val> {
+        let slot = end.checked_sub(at)?.checked_sub(1)?;
+        if slot < base {
+            return None;
+        }
+        self.args.get(slot).copied()
+    }
+
+    pub(super) fn field(&mut self, name: NameId, subject: Val, idx: u32) -> Res<Option<Val>> {
+        let subject = self.expose_literal(subject)?;
+        let Some(ctor) = self.as_ctor(subject) else {
+            return Ok(None);
+        };
+        if ctor.induct != name || index(idx) >= ctor.fields {
+            return Ok(None);
+        }
+        let total = ctor.params.saturating_add(ctor.fields);
+        let wanted = ctor.fields.saturating_sub(index(idx));
+        let (mut at, mut count, mut found) = (subject, 0_usize, None);
+        while let Cell::App(f, a) = self.heap.cell(at) {
+            count = count.saturating_add(1);
+            if count == wanted {
+                found = Some(a);
+            }
+            at = f;
+        }
+        Ok(found.filter(|_| count == total))
+    }
+
+    pub(super) fn as_ctor(&self, at: Val) -> Option<Ctor> {
+        let (name, _) = self.head_const(at)?;
+        match self.constant(name)?.kind {
+            Kind::Constructor(ctor) => Some(ctor),
+            _ => None,
+        }
+    }
+
+    fn quot_step(&mut self, major: usize, base: usize) -> Res<Option<Val>> {
+        let end = self.args.len();
+        let (Some(subject), Some(function)) = (self.arg(base, end, major), self.arg(base, end, 3))
+        else {
+            return Ok(None);
+        };
+        let subject = self.whnf(subject, Mode::Full)?;
+        let made = self.head_const(subject).is_some_and(|(name, _)| {
+            matches!(
+                self.constant(name).map(|c| c.kind),
+                Some(Kind::Quot(QuotKind::Ctor))
+            )
+        });
+        let Cell::App(_, element) = self.heap.cell(subject) else {
+            return Ok(None);
+        };
+        if !made || self.arity(subject) != 3 {
+            return Ok(None);
+        }
+        self.args
+            .truncate(end.saturating_sub(major).saturating_sub(1));
+        self.args.push(element);
+        Ok(Some(function))
+    }
+
+    pub(super) fn arity(&self, at: Val) -> usize {
+        let (mut at, mut count) = (at, 0_usize);
+        while let Cell::App(f, _) = self.heap.cell(at) {
+            count = count.saturating_add(1);
+            at = f;
+        }
+        count
+    }
+
+    fn iota(&mut self, name: NameId, levels: u32, at: u32, base: usize) -> Res<Option<Val>> {
+        let end = self.args.len();
+        let rec = self.recursors.get(index(at)).ok_or(Fail::Invalid)?;
+        let (major_at, prefix, k, eta, proof, induct, params) = (
+            rec.major, rec.prefix, rec.k, rec.eta, rec.proof, rec.induct, rec.params,
+        );
+        let Some(&first) = rec.rules.first() else {
+            return Ok(None);
+        };
+        let Some(major) = self.arg(base, end, major_at) else {
+            return Ok(None);
+        };
+        let rule = if k {
+            if !self.k_applies(major, induct, first.ctor, params)? {
+                return Ok(None);
+            }
+            first
+        } else {
+            let proven = eta && self.is_proof(major, proof)?;
+            let found = if proven && self.v320 {
+                None
+            } else {
+                let value = self.whnf(major, Mode::Full)?;
+                self.major_fields(value, at)?
+            };
+            match found {
+                Some(rule) => rule,
+                None if eta && (self.v320 || !proven) => {
+                    let count = u32::try_from(first.fields).map_err(|_| Fail::Nodes)?;
+                    for idx in (0..count).rev() {
+                        let field = self.projection(induct, idx, major)?;
+                        self.args.push(field);
+                    }
+                    first
+                }
+                None => return Ok(None),
+            }
+        };
+        let fields = self.args.len().saturating_sub(end);
+        let minor = self.arg(base, end, rule.minor).ok_or(Fail::Invalid)?;
+        let keep = end.saturating_sub(major_at).saturating_sub(1);
+        let (start, calls) = rule.calls;
+        if calls != 0 {
+            let root = self.const_root(name, levels)?;
+            let vars = self.heap.vars_len();
+            let mut scope = self.heap.scope(root)?;
+            for at in 0..prefix {
+                let value = self.arg(base, end, at).ok_or(Fail::Invalid)?;
+                self.heap.extend(&mut scope, value)?;
+            }
+            for at in 0..fields {
+                let value = self
+                    .arg(end, end.saturating_add(fields), at)
+                    .ok_or(Fail::Invalid)?;
+                self.heap.extend(&mut scope, value)?;
+            }
+            let from = self.args.len();
+            for at in (start..start.saturating_add(calls)).rev() {
+                let call = *self.calls.get(at).ok_or(Fail::Invalid)?;
+                let call = self.eval(call, &scope)?;
+                self.args.push(call);
+            }
+            self.args.extend_from_within(end..from);
+            self.heap.vars.truncate(vars);
+            self.args.copy_within(from.., keep);
+            self.args
+                .truncate(keep.saturating_add(fields).saturating_add(calls));
+        } else {
+            self.args.copy_within(end.., keep);
+            self.args.truncate(keep.saturating_add(fields));
+        }
+        Ok(Some(minor))
+    }
+
+    fn is_proof(&mut self, at: Val, known: Proof) -> Res<bool> {
+        match known {
+            Proof::Always => Ok(true),
+            Proof::Never => Ok(false),
+            Proof::Maybe => {
+                let ty = self.infer(at)?;
+                self.is_prop(ty)
+            }
+        }
+    }
+
+    fn major_fields(&mut self, value: Val, at: u32) -> Res<Option<super::state::Rule>> {
+        let value = self.expose_literal(value)?;
+        if let Some(number) = self.nat_literal(value) {
+            let pred = number.pred();
+            let rec = self.recursors.get(index(at)).ok_or(Fail::Invalid)?;
+            if rec.induct != self.word(Word::Nat) {
+                return Ok(None);
+            }
+            let rule = rec.rules.get(usize::from(pred.is_some())).copied();
+            if let Some(pred) = pred {
+                let pred = self.nat_value(pred)?;
+                self.args.push(pred);
+            }
+            return Ok(rule);
+        }
+        let (Some(ctor), Some((name, _))) = (self.as_ctor(value), self.head_const(value)) else {
+            return Ok(None);
+        };
+        let start = self.args.len();
+        self.spread(value);
+        let count = self.args.len().saturating_sub(start);
+        let rec = self.recursors.get(index(at)).ok_or(Fail::Invalid)?;
+        if let Some(rule) = rec.rules.get(index(ctor.cidx)).copied()
+            && rule.ctor == name
+            && rule.fields == ctor.fields
+            && count == ctor.params.saturating_add(ctor.fields)
+        {
+            self.args.truncate(start.saturating_add(ctor.fields));
+            return Ok(Some(rule));
+        }
+        self.args.truncate(start);
+        Ok(None)
+    }
+
+    pub(super) fn projection(&mut self, induct: NameId, idx: u32, subject: Val) -> Res<Val> {
+        self.heap.make(Cell::Proj {
+            name: induct,
+            idx,
+            value: subject,
+        })
+    }
+
+    fn k_applies(&mut self, major: Val, induct: NameId, ctor: NameId, params: usize) -> Res<bool> {
+        let ty = self.infer(major)?;
+        let ty = self.whnf(ty, Mode::Full)?;
+        let Some((name, levels)) = self.head_const(ty) else {
+            return Ok(false);
+        };
+        if name != induct {
+            return Ok(false);
+        }
+        let count = self.arity(ty);
+        if count <= params {
+            return Ok(count == params);
+        }
+        let mut at = ty;
+        for _ in params..count {
+            let Cell::App(f, _) = self.heap.cell(at) else {
+                return Err(Fail::Invalid.into());
+            };
+            at = f;
+        }
+        let made = self.ctor_type(ctor, levels, at)?;
+        self.conv(ty, made)
+    }
+
+    pub(super) fn ctor_type(&mut self, ctor: NameId, levels: u32, family: Val) -> Res<Val> {
+        let head = self.heap.make(Cell::Const { name: ctor, levels })?;
+        let ty = self.infer(head)?;
+        self.nested(|core, base| {
+            core.spread(family);
+            core.apply_type(ty, base)
+        })
+    }
+}
