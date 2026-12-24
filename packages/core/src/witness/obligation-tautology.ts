@@ -34,6 +34,7 @@ interface Cell {
   former: ReadonlyMap<string, Val>;
   wasComplete: boolean;
   roams: boolean;
+  hides: boolean;
 }
 interface Effects {
   readonly cells: ReadonlyMap<Val, boolean>;
@@ -261,6 +262,7 @@ const evaluateProgram = (
   const chosen = new Map<string, Val>();
   const operands = new Map<AstNode, readonly [Val, Val]>();
   const shaped = new Set<Val>();
+  const laden = new Set<Val>();
   let strange = false;
   const nestedWrites = new Map<Binding, boolean>();
   const laterMembers = new Map<AstNode, ReadonlySet<string | null>>();
@@ -347,6 +349,7 @@ const evaluateProgram = (
       former: NO_FIELDS,
       wasComplete: false,
       roams: values.isRoaming(base),
+      hides: false,
     };
     st.heap.set(base, made);
     return made;
@@ -365,6 +368,7 @@ const evaluateProgram = (
       former: NO_FIELDS,
       wasComplete: false,
       roams: !complete,
+      hides: false,
     });
     return v;
   };
@@ -455,23 +459,38 @@ const evaluateProgram = (
     }
     invalidate(st);
   };
+  const mayAct = (v: Val | undefined): boolean =>
+    v !== undefined &&
+    (values.isTracked(v) || v.tag === "volatile" || values.isRoaming(v));
+  const hide = (cell: Cell, v: Val | undefined) => {
+    if (!mayAct(v)) return;
+    cell.hides = true;
+    cell.roams = true;
+  };
   const dropFields = (cell: Cell, test: (key: string) => boolean): boolean => {
     let dropped = false;
-    for (const k of cell.fields.keys())
-      if (test(k)) dropped = cell.fields.delete(k);
+    for (const [k, v] of cell.fields) {
+      if (!test(k)) continue;
+      hide(cell, v);
+      dropped = cell.fields.delete(k);
+    }
     return dropped;
   };
   const dropComputed = (cell: Cell) =>
     dropFields(cell, (k) => Str.startsWith("@")(k));
   const forget = (cell: Cell, key: string | null) => {
     if (key === null || Str.startsWith("@")(key)) {
-      cell.fields.clear();
+      dropFields(cell, () => true);
       cell.complete = false;
       return;
     }
     if (cell.fields.delete(key)) cell.complete = false;
     if (key === "length" && dropFields(cell, isIndex)) cell.complete = false;
     dropComputed(cell);
+  };
+  const lose = (cell: Cell, key: string | null) => {
+    if (key !== null) hide(cell, cell.fields.get(key));
+    forget(cell, key);
   };
   const resize = (cell: Cell, length: Val, isArray: boolean) => {
     const stored = (v: Val): number | undefined => {
@@ -483,7 +502,10 @@ const evaluateProgram = (
     const former = values.isLost(length)
       ? stored(values.restored(length))
       : undefined;
-    dropFields(cell, (k) => isIndex(k) && Number(k) >= (size ?? 0));
+    if (size === undefined) dropFields(cell, isIndex);
+    else
+      for (const k of cell.fields.keys())
+        if (isIndex(k) && Number(k) >= size) cell.fields.delete(k);
     dropComputed(cell);
     const lost = former === undefined ? undefined : lit(former);
     cell.fields.set("length", size === undefined ? fresh(lost) : lit(size));
@@ -494,6 +516,7 @@ const evaluateProgram = (
   const expose = (cell: Cell, lost = false, roams = false) => {
     if (lost) recall(cell);
     else if (cell.fields.size > 0) cell.former = NO_FIELDS;
+    if (!cell.escaped) dropFields(cell, () => true);
     cell.fields.clear();
     cell.complete = false;
     cell.escaped = true;
@@ -504,7 +527,7 @@ const evaluateProgram = (
     for (const [v, cell] of st.heap) {
       touch(v, true);
       recall(cell);
-      forget(cell, key);
+      lose(cell, key);
       cell.roams ||= isLocal(v);
     }
   };
@@ -519,9 +542,13 @@ const evaluateProgram = (
   const write = (st: State, base: Val, key: string | null, v: Val): void => {
     if (base.tag === "choice") {
       escape(st, v);
-      for (const o of base.options) write(st, o, key, fresh());
+      for (const o of base.options) {
+        const old = key === null ? undefined : st.heap.get(o)?.fields.get(key);
+        write(st, o, key, fresh(undefined, mayAct(old)));
+      }
       return;
     }
+    if (mayAct(v)) laden.add(base);
     if (values.isRoaming(base)) wander(st, key);
     const cell = cellOf(st, base);
     touch(base);
@@ -588,7 +615,9 @@ const evaluateProgram = (
     for (const [v, gone] of effects.cells) {
       touch(v, lost || gone);
       const cell = st.heap.get(v);
-      if (cell !== undefined) expose(cell, lost || gone, isLocal(v));
+      if (cell === undefined) continue;
+      expose(cell, lost || gone, isLocal(v));
+      cell.hides ||= laden.has(v);
     }
     if (effects.roams) exposeEverything(st);
   };
@@ -618,8 +647,13 @@ const evaluateProgram = (
     const cell = st.heap.get(v);
     if (cell === undefined) return;
     touch(v);
+    if (cell.hides && v.tag === "obj") {
+      exposeEverything(st);
+      return;
+    }
     if (cell.escaped && v.tag === "obj") return;
     const inner = [...cell.fields.values()];
+    cell.escaped = true;
     expose(cell);
     for (const x of inner) escape(st, x);
   };
@@ -652,11 +686,14 @@ const evaluateProgram = (
     const mergeCells = (x: Cell, y: Cell, local = true): Cell => {
       const fields = new Map<string, Val>();
       let dropped = false;
+      let hides = x.hides || y.hides;
       for (const k of new Set([...x.fields.keys(), ...y.fields.keys()])) {
         const v = x.fields.get(k) ?? (x.complete ? undef : undefined);
         const w = y.fields.get(k) ?? (y.complete ? undef : undefined);
-        if (v === undefined || w === undefined) dropped = true;
-        else fields.set(k, mergeFields(v, w));
+        if (v === undefined || w === undefined) {
+          dropped = true;
+          hides ||= mayAct(v) || mayAct(w);
+        } else fields.set(k, mergeFields(v, w));
       }
       return {
         fields,
@@ -665,6 +702,7 @@ const evaluateProgram = (
         former: new Map([...x.former, ...y.former]),
         wasComplete: x.wasComplete || y.wasComplete,
         roams: x.roams || y.roams || (dropped && local),
+        hides,
       };
     };
     const mergeFields = (v: Val, w: Val): Val =>
@@ -826,7 +864,7 @@ const evaluateProgram = (
   };
   const restOf = (st: State, v: Val, taken: ReadonlySet<string>): Val => {
     const cell = st.heap.get(v);
-    if (v.tag !== "obj" || cell === undefined || cell.escaped) {
+    if (v.tag !== "obj" || cell === undefined || cell.escaped || cell.hides) {
       escape(st, v);
       return fresh();
     }
@@ -920,16 +958,14 @@ const evaluateProgram = (
   ): boolean => {
     if (proven.has(v)) return true;
     charge(1);
-    if (v.tag === "opaque") return false;
+    if (v.tag === "opaque" || v.tag === "fn") return false;
     const cell = st.heap.get(v);
-    if (v.tag === "fn") return cell === undefined;
     let parts = values.sourcesOf(v);
     if (v.tag === "obj") {
       if (cell === undefined || !cell.complete || shaped.has(v) || depth > 8)
         return false;
       if (cell.fields.has("toString") || cell.fields.has("valueOf"))
         return false;
-      if (v.isArray && cell.fields.has("join")) return false;
       parts = v.isArray ? [...cell.fields.values()] : [];
     }
     const inert = A.every(parts, (x) => isInertValue(st, x, proven, depth + 1));
@@ -1045,7 +1081,7 @@ const evaluateProgram = (
     const cell = st.heap.get(v);
     if (cell === undefined) return;
     const inner = [...cell.fields.values()];
-    expose(cell, false, isLocal(v));
+    expose(cell);
     for (const x of inner) exposeDeep(st, x, seen);
   };
   const deferredState = (
@@ -1069,7 +1105,7 @@ const evaluateProgram = (
       if (cell.escaped) expose(cell);
       else
         for (const key of later) {
-          forget(cell, key);
+          lose(cell, key);
           cell.roams = true;
         }
     }
@@ -1917,10 +1953,10 @@ const evaluateProgram = (
     const target = cellOf(st, into);
     if (!cell.complete) {
       const known = new Set(A.map(entries, ([k]) => k));
-      for (const k of target.fields.keys())
-        if (!known.has(k)) target.fields.delete(k);
+      dropFields(target, (k) => !known.has(k));
       target.complete = false;
       target.roams = true;
+      target.hides ||= cell.hides;
       touch(into);
     }
     for (const [k] of entries) write(st, into, k, read(st, from, k));

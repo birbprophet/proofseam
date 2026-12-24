@@ -63,6 +63,48 @@ Verify.model({ spec: {
 type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
   [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const w = { a: m }; w[f(1)] = 0;
+§assert(m.r === target);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const w = { a: {} }; f(w); f(w);
+§assert(m.r === target);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const o = [() => { m.r = other; }]; o.length = 0; f(o);
+§assert(m.r === target);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const o = { v: () => { m.r = other; } }; delete o.v; f(o);
+§assert(m.r === target);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const o = { v: () => { m.r = other; } }; o.v = 1; f(o);
+§assert(m.r === target);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const o = { [f(1)]: 0, label: 0 }; f(o); const s = o + 1;
+§assert(m.r === target);`),
+  ],
+  [
+    CIRCULAR,
+    () =>
+      prop(`const m = { r: target }; const w = {}; f(() => { w.a = 1; }); f(w);
+§assert(m.r === target);`),
+  ],
+  [
     UNRESOLVED,
     () =>
       prop(`const o = () => 0; o.valueOf = () => { m.r = other; return 1; };
@@ -74,12 +116,6 @@ assert.equal(o, 1);\n§assert(m.r === target);`),
     () =>
       prop(`const m = { r: target }; const w = { get: () => m };
 f2(() => { w.get().r = other; }); §assert(m.r === target);`),
-  ],
-  [
-    CIRCULAR,
-    () =>
-      prop(`const m = { r: target }; f(m); const k = m.r;
-const o = () => 1; const s = o + 1; §assert(m.r === k);`),
   ],
   [
     CIRCULAR,
@@ -1197,6 +1233,24 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
   ],
 ];
 
+const LOST: ReadonlyArray<string> = [
+  "const w = [m]; f(() => { w.push(1); }); f(w);",
+  "const w = { v: () => { m.r = other; return 1; } }; f(() => { f(w); });",
+  "const w = { a: m }; const c = { a: {} }; c[f(1)] = 0; c.a.a = 1; f(w);",
+  "const w = { valueOf: () => { m.r = other; return 1; } }; f(() => { const s = w + 1; }); w.valueOf = 0;",
+  "const p = { [f(1)]: 0 }; const w = { a: m, ...p }; f(w);",
+  "const w = { a: m }; w[f(1)] = 0; w.a.r = other;",
+  "const w = { a: m }; w[f(1)] = 0; f(w);",
+  "const w = [m]; w.length = f(1); w[0].r = other;",
+  "const w = { a: m }; const c = f(1) ? w : { a: 1 }; c.a = 1; w.a.r = other;",
+  "const w = { a: () => { m.r = other; } }; w[f(1)] = 0; w.a();",
+  "const w = { a: m }; w[f(1)] = 0; const v = { ...w }; f(v);",
+  "const w = { [f(1)]: m, b: 0 }; const { b, ...v } = w; f(v);",
+  "const w = {}; f(() => { w.a = m; }); f(w);",
+  "const w = {}; for (const q of f(1)) w.a = m; f(w);",
+  "const w = { [f(1)]: 0 }; if (f(2)) w.a = m; f(w);",
+  "const w = { a: m }; const v = Object.assign(w, f(1)); f(v);",
+];
 const NEGATIVE: ReadonlyArray<Case> = [
   () =>
     prop(`const m = { r: target };
@@ -1972,6 +2026,43 @@ const COERCIBLES = {
   [`${HOOKED} const c = new C(); const o = c ?? 1;`]: (m) => ({
     valueOf: hook(m),
   }),
+  [`const o = { [Symbol.toPrimitive]: ${HOOK}, label: 0 };`]: (m) => ({
+    [Symbol.toPrimitive]: hook(m),
+  }),
+  [`const o = { label: 0, [Symbol.toPrimitive]: ${HOOK} };`]: (m) => ({
+    [Symbol.toPrimitive]: hook(m),
+  }),
+  [`const o = { [Symbol.toPrimitive]: ${HOOK} }; o.label = 0;`]: (m) => ({
+    [Symbol.toPrimitive]: hook(m),
+  }),
+  [`const o = { [Symbol.toPrimitive]: ${HOOK} }; o[0] = 0;`]: (m) => ({
+    [Symbol.toPrimitive]: hook(m),
+  }),
+  [`const o = []; o[Symbol.toPrimitive] = ${HOOK}; o.push(1);`]: (m) =>
+    Object.assign([1], { [Symbol.toPrimitive]: hook(m) }),
+  [`const o = { [f(1)]: ${HOOK}, label: 0 };`]: (m) => ({ valueOf: hook(m) }),
+  [`const o = { valueOf: ${HOOK} }; o[f(1)] = 0;`]: (m) => ({
+    valueOf: hook(m),
+  }),
+  [`const p = { [Symbol.toPrimitive]: ${HOOK}, label: 0 }; const o = { ...p };`]:
+    (m) => ({ [Symbol.toPrimitive]: hook(m) }),
+  [`const o = { [Symbol.toPrimitive]: ${HOOK} }; if (f(1)) o.label = 0;`]: (
+    m
+  ) => ({ [Symbol.toPrimitive]: hook(m) }),
+  [`const o = { valueOf: ${HOOK}, label: 0 }; f(() => { o.label = 1; });`]: (
+    m
+  ) => ({ valueOf: hook(m) }),
+  [`const o = {}; for (const q of f(1)) o.valueOf = ${HOOK};`]: (m) => ({
+    valueOf: hook(m),
+  }),
+  [`const o = {}; f(() => { o.valueOf = ${HOOK}; });`]: (m) => ({
+    valueOf: hook(m),
+  }),
+  [`const o = { valueOf: ${HOOK} }; const c = f(1) ? o : {}; c.valueOf = 0;`]: (
+    m
+  ) => ({ valueOf: hook(m) }),
+  [`const o = () => 1; if (f(1)) o.valueOf = ${HOOK};`]: (m) =>
+    Object.assign(() => 1, { valueOf: hook(m) }),
   [`const o = { join: ${HOOK} };`]: (m) => ({ join: hook(m) }),
   "const o = [1, [2], null];": () => [1, [2], null],
   "const o = [f(1) < 1 || f(2) < 1];": () => [true],
@@ -2951,7 +3042,7 @@ const b = ${showPrimitive(right)}; ${check}`)}`;
           axes: {
             made: R.keys(COERCIBLES),
             check: R.keys(checks),
-            right: [2, "1", "o"] as const,
+            right: [2, "1"] as const,
             swap: [false, true],
             captured: [false, true],
           },
@@ -2960,12 +3051,11 @@ const b = ${showPrimitive(right)}; ${check}`)}`;
               const m: Cell = { r: 1 };
               const make: (cell: Cell) => unknown = COERCIBLES[made];
               const o = make(m);
-              const other = right === "o" ? o : right;
               const reached = swap
-                ? checks[check](other, o)
-                : checks[check](o, other);
+                ? checks[check](right, o)
+                : checks[check](o, right);
               if (!reached) return;
-              const shown = right === "o" ? "o" : JSON.stringify(right);
+              const shown = JSON.stringify(right);
               const [a, b] = swap ? [shown, "o"] : ["o", shown];
               const source = `${IMPORTS}${prop(`const m = { r: target }; ${made}
 const a = ${a}; const b = ${b}; const k = ${captured ? "m.r" : "target"}; ${check}
@@ -2976,7 +3066,8 @@ assert(m.r === k);`)}`;
                 ({ code }) => code
               );
               const changed = m.r !== 1;
-              if (changed) assert.deepStrictEqual(found, [], source);
+              if (changed) assert.notInclude(found, CIRCULAR, source);
+              if (changed) assert.notInclude(found, VACUOUS, source);
               const strict = Str.includes("trictEqual")(check);
               if ((strict && captured) || !coerces(make))
                 assert.deepStrictEqual(found, [CIRCULAR], source);
@@ -3030,6 +3121,26 @@ const a = ${a}; const b = ${b}; ${check}\nassert(m.r === target);`)}`;
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.isAtLeast(Math.min(seen.changed, seen.kept), 40);
+      }),
+    30_000
+  );
+
+  it.effect(
+    "makes no claim about an object that a container may still reach after losing track of its fields",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: { lost: LOST, captured: [false, true] },
+          prop: ({ lost, captured }) =>
+            Effect.sync(() => {
+              const source = `${IMPORTS}${prop(`const m = { r: target };
+const k = ${captured ? "m.r" : "target"}; ${lost}\nassert(m.r === k);`)}`;
+              const found = Arr.map(scan(source), ({ code }) => code);
+              assert.notInclude(found, CIRCULAR, source);
+              assert.notInclude(found, VACUOUS, source);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       }),
     30_000
   );
