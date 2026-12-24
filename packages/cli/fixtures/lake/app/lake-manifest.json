@@ -1,0 +1,19 @@
+{
+  "version": "1.3.0",
+  "packagesDir": ".lake/packages",
+  "packages": [
+    {
+      "type": "path",
+      "scope": "",
+      "name": "upstream",
+      "manifestFile": "lake-manifest.json",
+      "inherited": false,
+      "dir": "../upstream",
+      "copy": false,
+      "configFile": "lakefile.toml"
+    }
+  ],
+  "name": "fixture",
+  "lakeDir": ".lake",
+  "fixedToolchain": false
+}

@@ -45,6 +45,10 @@ const BREAKS = Arr.makeBy(40, () => ({
 }));
 const TEST_TIMEOUT_MS = 60_000;
 const SPLIT_SUITES = {
+  "packages/cli/test/contract-lock-self-mbt.test.ts": {
+    suites: 2,
+    breaks: 51,
+  },
   "packages/core/test/verifier/anti-theater-mint-mbt.test.ts": {
     suites: 2,
     breaks: 5,
@@ -107,6 +111,7 @@ const EXTRACTED_SUITES = {
   },
 };
 const UNROUTED_PATHS: ReadonlyArray<string> = [
+  ".github/contract-lock.json",
   "packages/core/src/bun-runtime.ts",
   "scripts/unknown.ts",
 ];
@@ -150,6 +155,7 @@ const FAIL_CLOSED_PATHS = [
   ".github/workflows/deploy-web.yml",
   ".github/workflows/nested/custom.yml",
   ".github/scripts/select-shards.ts",
+  ".github/contract-lock.json",
   "packages/core/src/index.ts",
   "packages/core/src/mem.ts",
   ".semguard/rules/layer-isolation.dl",
@@ -207,6 +213,7 @@ const EXACT_ROUTES = [
   ["deny.toml", ["rust"]],
   ["lean/proofseam.lean", ["lean", "packages", "core-mbt"]],
   ["lean/proofseam/kcheck/session.lean", ["lean", "packages", "core-mbt"]],
+  ["lean/statement-baseline.json", ["lean", "packages", "core-mbt"]],
   ["formal/seam-run.spock", ["formal"]],
   ["formal/notes.json", ["formal"]],
   ["docs/custom.spock", ["formal"]],
@@ -221,6 +228,11 @@ const EXACT_ROUTES = [
   ["packages/core/test/realize/sdf-equiv.test.ts", ["lean"]],
   ["packages/cli/test/package-smoke.test.ts", ["packages"]],
   ["packages/cli/src/cli.ts", ["packages", "core-mbt"]],
+  ["packages/cli/scripts/dogfood-self.ts", ["packages", "core-mbt"]],
+  [
+    "packages/cli/fixtures/lake/upstream/upstream.lean",
+    ["packages", "core-mbt"],
+  ],
   ["packages/core/src/realize/rust-guard.ts", ["packages"]],
   ["packages/core/test/realize/vectors.test.ts", ["packages"]],
   ["packages/core/src/witness/core.ts", ["packages", "core-mbt"]],

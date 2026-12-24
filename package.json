@@ -42,6 +42,8 @@
     "prepare": "vp config --no-agent && effect-tsgo patch --oxlint --tsrs",
     "ready": "vp exec toolchain ready",
     "dogfood": "bun run packages/cli/scripts/dogfood-self.ts",
+    "statements:update": "bun run packages/cli/scripts/dogfood-self.ts --update-statements",
+    "contract:lock": "bun run packages/cli/scripts/contract-lock.ts",
     "semguard:check": "semguard check --no-server",
     "web:build": "cd apps/web && node generate.ts && vp build",
     "web:share-image": "node apps/web/scripts/share-image.ts",

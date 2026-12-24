@@ -1,0 +1,370 @@
+{
+  "schemaVersion": "contract-lock/1",
+  "workflows": [
+    {
+      "id": "ready",
+      "path": ".github/workflows/ready.yml",
+      "maxPermissions": {
+        "contents": "read"
+      },
+      "jobMaxPermissions": {
+        "ready": {
+          "contents": "read"
+        },
+        "select": {
+          "contents": "read"
+        },
+        "shards": {
+          "contents": "read"
+        },
+        "static": {
+          "contents": "read"
+        }
+      },
+      "requireExplicitWorkflowPermissions": true,
+      "requireExplicitJobPermissions": true,
+      "requiredConcurrencyGroupPatterns": [
+        "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+      ],
+      "requireCancelInProgress": "${{ github.event_name == 'pull_request' }}",
+      "requirePinnedActionShas": true,
+      "allowedLocalActions": false,
+      "requiredJobs": ["ready", "select", "shards", "static"],
+      "requiredGateSteps": [
+        {
+          "job": "ready",
+          "stepName": "Confirm all required checks passed",
+          "runIncludes": "exit 1"
+        },
+        {
+          "job": "select",
+          "stepName": "Select affected shards",
+          "runIncludes": "node .github/scripts/select-shards.ts"
+        },
+        {
+          "job": "shards",
+          "stepName": "Check Lean",
+          "runIncludes": "vp run lean:check"
+        },
+        {
+          "job": "shards",
+          "stepName": "Check core MBT",
+          "runIncludes": "--project integration-verifier"
+        },
+        {
+          "job": "shards",
+          "stepName": "Check formal models",
+          "runIncludes": "vp exec formal"
+        },
+        {
+          "job": "shards",
+          "stepName": "Dogfood",
+          "runIncludes": "vp run dogfood"
+        },
+        {
+          "job": "static",
+          "stepName": "Check Rust",
+          "runIncludes": "vp run rust:test"
+        },
+        {
+          "job": "static",
+          "stepName": "Finish lint, guard, and packages checks",
+          "runIncludes": "test -f \"$STATIC_DIR/ok\""
+        },
+        {
+          "job": "static",
+          "stepName": "Start lint, guard, and packages checks",
+          "runIncludes": "vp exec toolchain guard"
+        },
+        {
+          "job": "static",
+          "stepName": "Start lint, guard, and packages checks",
+          "runIncludes": "vp exec toolchain lint"
+        }
+      ]
+    }
+  ],
+  "invariants": [
+    {
+      "id": "check:guard/contract-lock",
+      "category": "workflow",
+      "oracleDigest": "sha256:d80e98016e55d826d46c403109fdd670956652d5f271abb393b1b06c6cc82228",
+      "sourcePath": "toolchain.manifest.json",
+      "minAssertions": 1,
+      "description": "`toolchain guard` runs its contract-lock check with the exact command."
+    },
+    {
+      "id": "check:guard/semguard",
+      "category": "workflow",
+      "oracleDigest": "sha256:96623af65cc0ab5ef78970d5bcf495752ce44f102f7e666b558cbadcf12a2d58",
+      "sourcePath": "toolchain.manifest.json",
+      "minAssertions": 1,
+      "description": "`toolchain guard` runs its semguard check with the exact command."
+    },
+    {
+      "id": "check:guard/standard",
+      "category": "workflow",
+      "oracleDigest": "sha256:43377579ba47f1e36d80842622b023dbdf8834d7a17f42f29ca3229dd658dfd9",
+      "sourcePath": "toolchain.manifest.json",
+      "minAssertions": 1,
+      "description": "`toolchain guard` runs its standard check with the exact command."
+    },
+    {
+      "id": "check:guard/web-build",
+      "category": "workflow",
+      "oracleDigest": "sha256:cb0ee940ae9bde44bf9a522db8856e9394af3c1e784b1072b49465ac9043fac2",
+      "sourcePath": "toolchain.manifest.json",
+      "minAssertions": 1,
+      "description": "`toolchain guard` runs its web-build check with the exact command."
+    },
+    {
+      "id": "check:guard/web-check",
+      "category": "workflow",
+      "oracleDigest": "sha256:30efad1407a93f904643e788315ad1762bfb54e9fc950e9ab4842dfc08d1bb4a",
+      "sourcePath": "toolchain.manifest.json",
+      "minAssertions": 1,
+      "description": "`toolchain guard` runs its web-check check with the exact command."
+    },
+    {
+      "id": "check:guard/web-test",
+      "category": "workflow",
+      "oracleDigest": "sha256:d8dad7eba8cc62c07f41e96cc0e04a07db8036b8f7450fdd9d5ebce0315b694d",
+      "sourcePath": "toolchain.manifest.json",
+      "minAssertions": 1,
+      "description": "`toolchain guard` runs its web-test check with the exact command."
+    },
+    {
+      "id": "check:lint/check",
+      "category": "workflow",
+      "oracleDigest": "sha256:1c20ec1dcaa9c551ebb96d9b18b2a66d9d4c19dec4e927384dd1c0942aaf6fea",
+      "sourcePath": "toolchain.manifest.json",
+      "minAssertions": 1,
+      "description": "`toolchain lint` runs its check check with the exact command."
+    },
+    {
+      "id": "check:lint/knip",
+      "category": "workflow",
+      "oracleDigest": "sha256:ab9023e88f498fcffa1411ae0d40bfea7a56a4ef5ad10fbd047b6599b2ffb553",
+      "sourcePath": "toolchain.manifest.json",
+      "minAssertions": 1,
+      "description": "`toolchain lint` runs its knip check with the exact command."
+    },
+    {
+      "id": "check:lint/no-comments",
+      "category": "workflow",
+      "oracleDigest": "sha256:3d6d950c7d03e8e5d5b80c9d62d106875ac47375f9fa71fe8ecfa173e246a3dc",
+      "sourcePath": "toolchain.manifest.json",
+      "minAssertions": 1,
+      "description": "`toolchain lint` runs its no-comments check with the exact command."
+    },
+    {
+      "id": "job:ready",
+      "category": "workflow",
+      "oracleDigest": "sha256:d7d585efee11e929e3666b139784aa7742dcf00ed049c28221deb5dfa4aab2e0",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Job ready keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
+    },
+    {
+      "id": "job:select",
+      "category": "workflow",
+      "oracleDigest": "sha256:5aa8c7c036a07a7916765fb90464640963dfc7843f247fc021f12e05522b2458",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Job select keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
+    },
+    {
+      "id": "job:shards",
+      "category": "workflow",
+      "oracleDigest": "sha256:4c3201c9429e418e8aba9a0b137e2e18eeea47d3adde4abe3e77973e5a977713",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Job shards keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
+    },
+    {
+      "id": "job:static",
+      "category": "workflow",
+      "oracleDigest": "sha256:c5e8c0203cdf7bf59cc9def9bb7bd08787a714983d74840fd84ff2a6216ba8c7",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Job static keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
+    },
+    {
+      "id": "ready-failure-propagation",
+      "category": "workflow",
+      "oracleDigest": "sha256:92fb830d464c8945d4dd463524e899cd6d8507d984bc3407133379740af3de92",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "The ready job always runs, needs every other job, and reads its result, and no job or step ignores a failure."
+    },
+    {
+      "id": "ready-step-order",
+      "category": "workflow",
+      "oracleDigest": "sha256:978e7074cbbcf374e1a7f16c3020352de95386498d6a0a80144a573c36063f78",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Steps run in order: static: Start installing pinned Rust toolchain -> Finish installing pinned Rust toolchain and tools; static: Finish installing pinned Rust toolchain and tools -> Start lint, guard, and packages checks; static: Start lint, guard, and packages checks -> Finish lint, guard, and packages checks; shards: Start installing pinned Lean and minimal Rust toolchains -> Finish installing pinned Lean and minimal Rust toolchains; shards: Finish installing pinned Lean and minimal Rust toolchains -> Prebuild Assay when the Lean cache misses; shards: Prebuild Assay when the Lean cache misses -> Dogfood; shards: Prebuild Assay when the Lean cache misses -> Check formal models; shards: Prebuild Assay when the Lean cache misses -> Check core MBT; shards: Prebuild Lean workspace -> Check Lean."
+    },
+    {
+      "id": "ready-tests-head",
+      "category": "workflow",
+      "oracleDigest": "sha256:e373d41385e5be40d0ac313e9f4ae417fbc02fbfc9ddcc915d1836cb80c88d15",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Every pull request and push to main runs the workflow on its own head commit, without a default shell or extra workflow variables."
+    },
+    {
+      "id": "ready-unique-steps",
+      "category": "workflow",
+      "oracleDigest": "sha256:b94fa708564c4466bbe8d62d5cac1c8acd5fa1f66474ad134205b628310c4286",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "No job has two steps with the same name."
+    },
+    {
+      "id": "script:contract:lock",
+      "category": "workflow",
+      "oracleDigest": "sha256:cc031f59c3e6b65863eecd4df2c9a4bb8f3dd09dfeda3a110c04863b05fe8036",
+      "sourcePath": "package.json",
+      "minAssertions": 1,
+      "description": "Package script contract:lock keeps its exact command."
+    },
+    {
+      "id": "script:dogfood",
+      "category": "workflow",
+      "oracleDigest": "sha256:4af59409e1bfcbaef512069d021b637cae3106f5d4eef8289fa2c9f92dc3b9d0",
+      "sourcePath": "package.json",
+      "minAssertions": 1,
+      "description": "Package script dogfood keeps its exact command."
+    },
+    {
+      "id": "script:semguard:check",
+      "category": "workflow",
+      "oracleDigest": "sha256:eaf22505ad3aab2e7b672ca87c5bb4f4ae65b1b97d546dc0e80d33b28c7739fc",
+      "sourcePath": "package.json",
+      "minAssertions": 1,
+      "description": "Package script semguard:check keeps its exact command."
+    },
+    {
+      "id": "script:web:build",
+      "category": "workflow",
+      "oracleDigest": "sha256:d4aaa53744b6b8ca717138e5f259865b480636315653e66f25aa5523258f9352",
+      "sourcePath": "package.json",
+      "minAssertions": 1,
+      "description": "Package script web:build keeps its exact command."
+    },
+    {
+      "id": "script:web:check",
+      "category": "workflow",
+      "oracleDigest": "sha256:cdca68a72475b2c77602746de01ed954eaf519522f2aea093b1b30aa89a1a014",
+      "sourcePath": "package.json",
+      "minAssertions": 1,
+      "description": "Package script web:check keeps its exact command."
+    },
+    {
+      "id": "script:web:test",
+      "category": "workflow",
+      "oracleDigest": "sha256:f80b05f06a60dacf20ce12158d25c6cdd9923096e44dec7de6e030af1b891d99",
+      "sourcePath": "package.json",
+      "minAssertions": 1,
+      "description": "Package script web:test keeps its exact command."
+    },
+    {
+      "id": "step:ready/Confirm all required checks passed",
+      "category": "workflow",
+      "oracleDigest": "sha256:f74b94f3690a86f5dc09bad9195fc333d4c35402f5f64898957aef4e73b933b3",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Step \"Confirm all required checks passed\" of job ready keeps its exact command, condition, and environment."
+    },
+    {
+      "id": "step:select/Select affected shards",
+      "category": "workflow",
+      "oracleDigest": "sha256:d120d5d870ed16304914b8dd31b3db831758eea02a869566859583a81f6beff5",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Step \"Select affected shards\" of job select keeps its exact command, condition, and environment."
+    },
+    {
+      "id": "step:shards/Check Lean",
+      "category": "workflow",
+      "oracleDigest": "sha256:78133798321e699d4b2838c656a3498214b390daca2d9658517263381c59c531",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Step \"Check Lean\" of job shards keeps its exact command, condition, and environment."
+    },
+    {
+      "id": "step:shards/Check core MBT",
+      "category": "workflow",
+      "oracleDigest": "sha256:5e750be4dfc77a4c87a142a57054fc14468a24bd0da373d1f55c3a3cafd1d886",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Step \"Check core MBT\" of job shards keeps its exact command, condition, and environment."
+    },
+    {
+      "id": "step:shards/Check formal models",
+      "category": "workflow",
+      "oracleDigest": "sha256:61e8b934e81804721baefde229dd2de34cf9accb596c345c4579c335994dded2",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Step \"Check formal models\" of job shards keeps its exact command, condition, and environment."
+    },
+    {
+      "id": "step:shards/Dogfood",
+      "category": "workflow",
+      "oracleDigest": "sha256:4a45b64e4ecb5d97acfe0d121e38654b2fd9db6e65f2cd5a255372d4a2d61208",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Step \"Dogfood\" of job shards keeps its exact command, condition, and environment."
+    },
+    {
+      "id": "step:static/Check Rust",
+      "category": "workflow",
+      "oracleDigest": "sha256:ff053c14378b29913f1f5d9105668f05d253b5c29494325a1a3ad2ca40167f86",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Step \"Check Rust\" of job static keeps its exact command, condition, and environment."
+    },
+    {
+      "id": "step:static/Finish lint, guard, and packages checks",
+      "category": "workflow",
+      "oracleDigest": "sha256:b206961d414692eca7dc54b888840216acfefcf467bcb5553c4915ca300bf1e0",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Step \"Finish lint, guard, and packages checks\" of job static keeps its exact command, condition, and environment."
+    },
+    {
+      "id": "step:static/Start lint, guard, and packages checks",
+      "category": "workflow",
+      "oracleDigest": "sha256:006064df17a4c743ce63bdb7a73c9bcef6fe90f95b11e640dae889025a86646d",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Step \"Start lint, guard, and packages checks\" of job static keeps its exact command, condition, and environment."
+    },
+    {
+      "id": "task:lean:check",
+      "category": "workflow",
+      "oracleDigest": "sha256:f3a2a0a6b4939141dbad05ac66c1090bdc5420dea8d676d1b3c4bc96d39ceeb6",
+      "sourcePath": "vite.config.ts",
+      "minAssertions": 1,
+      "description": "Task lean:check keeps its exact definition."
+    },
+    {
+      "id": "task:rust:check",
+      "category": "workflow",
+      "oracleDigest": "sha256:38c7f71f99542b556108e150726d9c0e7a3f0196d544a848a4b3495def65024b",
+      "sourcePath": "vite.config.ts",
+      "minAssertions": 1,
+      "description": "Task rust:check keeps its exact definition."
+    },
+    {
+      "id": "task:rust:test",
+      "category": "workflow",
+      "oracleDigest": "sha256:1dc6a934cda47e75130ae10a1ab50f7f26b68aa420486336ebdc79236bac4d8b",
+      "sourcePath": "vite.config.ts",
+      "minAssertions": 1,
+      "description": "Task rust:test keeps its exact definition."
+    }
+  ],
+  "manifestDigest": "sha256:f42daa122972689273fffd1d45f538f603bb49cbadbf74d7b12fe7cbecbca98e"
+}
