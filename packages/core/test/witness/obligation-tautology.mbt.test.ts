@@ -54,6 +54,12 @@ Verify.model({ spec: {
 type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
   [
+    CIRCULAR,
+    (d) => `const arbs = flag ? [fc.integer()] : [fc.nat(), fc.nat()];
+const parts = [...arbs, (x) => {
+${chain(d, "x")}§assert(${last(d)} === x); }]; fc.property(...parts);`,
+  ],
+  [
     VACUOUS,
     () =>
       "const parts = [fc.integer(), flag ? (x) => §x === x : (y) => y === y];\nfc.property(...parts);",
@@ -82,9 +88,71 @@ properties: [flag ? { name: "a", check: (s) => s.x === 1 } : { name: "b", check:
 §s.x === s.x }] } });`,
   ],
   [
+    VACUOUS,
+    () =>
+      "const parts = flag ? [fc.integer(), (x) => §x === x] : [fc.nat(), (y) => y === y];\nfc.property(...parts);",
+  ],
+  [
+    VACUOUS,
+    () =>
+      "const parts = flag ? [fc.integer(), (x) => x === f(x)] : [fc.nat(), fc.nat(), (y, z) =>\n§y === y];\nfc.property(...parts);",
+  ],
+  [
+    VACUOUS,
+    () => `const arbs = flag ? [fc.integer()] : [fc.nat(), fc.nat()];
+const parts = [...arbs, (x) => §x === x]; fc.property(...parts);`,
+  ],
+  [
+    VACUOUS,
+    () => `const tapeOf = (body) => ({ gen: (t) => t.int(0, 9), prop: body });
+runs(...(flag ? [tapeOf((x) => { assert(f(x) === x); })] : [tapeOf((x) => {
+§assert(x === x); })]));`,
+  ],
+  [
+    VACUOUS,
+    () => `Verify.model(...(flag ? [{ check: (s) => s.x === 1 }] : [{ check: (s) =>
+§s.x === s.x }]));`,
+  ],
+  [
     UNRESOLVED,
     () =>
-      "const parts = flag ? [fc.integer(), (x) => x === x] : [fc.nat(), (y) => y === y];\n§fc.property(...parts);",
+      "const parts = flag ? [fc.integer(), (x) => x === f(x)] : imported;\n§fc.property(...parts);",
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      "const parts = flag ? [fc.integer(), (x) => x === f(x)] : [fc.nat(), ...imported];\n§fc.property(...parts);",
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      "const parts = flag ? [fc.integer(), (x) => x === f(x)] : (y) => y === f(y);\n§fc.property(...parts);",
+  ],
+  [
+    UNRESOLVED,
+    () => "§fc.property(...(flag ? [fc.integer(), (x) => x === f(x)] : []));",
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      "§runs(...(flag ? [{ gen: (t) => 1, prop: (x) => { assert(f(x) === 1); } }] : imported));",
+  ],
+  [
+    UNRESOLVED,
+    () => `const parts = [${Arr.join(
+      Arr.makeBy(8, (i) => `...(f(${i}) ? [fc.integer()] : [fc.nat()])`),
+      ", "
+    )}, (x) => x === f(x)];
+§fc.property(...parts);`,
+  ],
+  [UNRESOLVED, () => "§Verify.model({ check: imported });"],
+  [UNRESOLVED, () => "§Verify.model({ spec: { invariant: imported.holds } });"],
+  [UNRESOLVED, () => "§Verify.model({ check: given ?? imported });"],
+  [UNRESOLVED, () => "§Verify.model({ check: given || imported });"],
+  [
+    UNRESOLVED,
+    () =>
+      "const t = pick(); const held = t === t;\n§Verify.model({ assert: held });",
   ],
   [
     UNRESOLVED,
@@ -328,6 +396,13 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
 ];
 
 const NEGATIVE: ReadonlyArray<Case> = [
+  () =>
+    "const parts = flag ? [fc.integer(), (x) => x === f(x)] : [fc.nat(), fc.nat(), (y) => y > 1]; fc.property(...parts);",
+  () => `const arbs = flag ? [fc.integer()] : [fc.nat(), fc.nat()];
+const parts = [...arbs, (x) => x === f(x)]; fc.property(...parts);`,
+  () => "runs(...(flag ? [fc.integer()] : imported));",
+  () => "Verify.model({ check: (s) => s.x === 1 });",
+  () => "const t = pick(); Verify.model({ assert: f(t) === t && t > 1 });",
   () =>
     "const parts = [fc.integer(), flag ? (x) => x === f(x) : (y) => y > 1]; fc.property(...parts);",
   () =>

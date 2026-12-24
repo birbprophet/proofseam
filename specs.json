@@ -5051,13 +5051,13 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (spec._tag === \"Some\")",
-          "replace": "if (false)"
+          "find": "if (spec._tag === \"Some\") runTape(st, spec.value.value, call);\n      else if",
+          "replace": "if"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "A.findFirst(spread ? vals : vals.slice(0, 1), (v) =>",
-          "replace": "A.findFirst(vals.slice(0, 1), (v) =>"
+          "find": "anywhere ? variant : variant.slice(0, 1)",
+          "replace": "variant.slice(0, 1)"
         },
         {
           "file": "packages/core/src/witness/obligation-syntax.ts",
@@ -5146,8 +5146,48 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "within(() => record(\"unresolved\", call));\n    return unknownCall(st, vals);",
-          "replace": "return unknownCall(st, vals);"
+          "find": "if (item?.open === true) record(\"unresolved\", call);\n      else if",
+          "replace": "if"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "const splits =\n        item.open &&",
+          "replace": "const splits =\n        false &&"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "out.length * options.length <= MAX_VARIANTS;",
+          "replace": "true;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "else if (open) record(\"unresolved\", call);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "const item = PROPERTIES.has(path) ? variant.at(-1) : variant[0];",
+          "replace": "const item = variant[0];"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (v !== undef && !(values.isCondition(v) && falsifiable)) check(v);",
+          "replace": "if (values.isTracked(v)) check(v);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "const falsifiable = stated || values.truth(v) !== true;",
+          "replace": "const falsifiable = true;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "Arr.every(leaves(v.op, v), isBoolean));",
+          "replace": "true);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "flagged += 1;\n    if (findings.has(node)) return;",
+          "replace": "if (findings.has(node)) return;\n    flagged += 1;"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",

@@ -68,6 +68,7 @@ const TRIGGERS = new Set([
 const EXPLORERS = new Set(["Verify.model", "exploreModel"]);
 const TAPES = new Set(["checkTape", "checkTapeProof"]);
 const PROPERTIES = new Set(["fc.property", "fc.asyncProperty"]);
+const OBLIGATIONS = new Set([...EXPLORERS, ...TAPES, ...PROPERTIES]);
 const NAMED_APIS = new Set([
   "Verify",
   "exploreModel",
@@ -134,6 +135,7 @@ const MATCHERS: ReadonlyMap<string, AssertKind> = new Map([
 ]);
 const MAX_INLINE = 6;
 const MAX_SETUP_INLINE = 1;
+const MAX_VARIANTS = 64;
 const DEFAULT_WORK_LIMIT = 20_000_000;
 
 class ObligationBudgetError extends S.TaggedError<
@@ -220,6 +222,7 @@ const evaluateProgram = (
   let inlined = 0;
   let special = false;
   let live = 0;
+  let flagged = 0;
   let steps = 0;
   let site: AstNode | null = null;
 
@@ -232,7 +235,9 @@ const evaluateProgram = (
     return copyState(st);
   };
   const record = (kind: ObligationFindingKind, node: AstNode) => {
-    if (active === 0 || quiet > 0 || findings.has(node)) return;
+    if (active === 0 || quiet > 0) return;
+    flagged += 1;
+    if (findings.has(node)) return;
     findings.set(node, { kind, offset: X.startOf(site ?? node) });
   };
   const textAt = (n: AstNode) =>
@@ -913,12 +918,12 @@ const evaluateProgram = (
     }
     if (stack.includes(v.node)) return;
     const before = live;
-    const found = findings.size;
+    const found = flagged;
     const exits = runCallback(st, v, args, predicate);
     const { node } = v;
     if (
       live === before &&
-      findings.size === found &&
+      flagged === found &&
       node["generator"] !== true &&
       node["async"] !== true &&
       A.every(
@@ -1054,9 +1059,14 @@ const evaluateProgram = (
     }
     return undefined;
   };
-  const runModel = (st: State, arg: Val, call: AstNode): void => {
+  const runModel = (
+    st: State,
+    arg: Val,
+    call: AstNode,
+    stated: boolean
+  ): void => {
     if (arg.tag === "choice") {
-      for (const o of arg.options) runModel(st, o, call);
+      for (const o of arg.options) runModel(st, o, call, stated);
       return;
     }
     if (arg.tag === "fn") {
@@ -1069,7 +1079,7 @@ const evaluateProgram = (
     }
     const nested = read(st, arg, "spec");
     if (nested !== undef) {
-      runModel(st, nested, call);
+      runModel(st, nested, call, stated);
       return;
     }
     const parts = quietly(() => isolated(() => inferState(st, arg)));
@@ -1095,23 +1105,29 @@ const evaluateProgram = (
     const properties = read(st, arg, "properties");
     if (properties !== undef) checkAll(properties);
     for (const key of CHECK_KEYS) {
-      const v = cellFields(st, arg).get(key);
-      if (v !== undefined && values.isTracked(v)) check(v);
+      const v = cellFields(st, arg).get(key) ?? undef;
+      const falsifiable = stated || values.truth(v) !== true;
+      if (v !== undef && !(values.isCondition(v) && falsifiable)) check(v);
     }
   };
-  const literalChecks = (call: AstNode) => {
+  const literalChecks = (call: AstNode): boolean => {
+    let hit = false;
     const visit = (n: unknown): void => {
       const x = X.unwrap(n);
       if (!X.isNode(x) || X.typeOf(x) !== "ObjectExpression") return;
       for (const p of X.nodesOf(x, "properties")) {
         if (!X.isNode(p) || X.typeOf(p) !== "Property") continue;
         const key = X.staticKey(p);
-        if (A.some(CHECK_KEYS, (k) => k === key))
-          checkConjuncts(p["value"], true, false);
+        if (
+          A.some(CHECK_KEYS, (k) => k === key) &&
+          checkConjuncts(p["value"], true, false)
+        )
+          hit = true;
         visit(p["value"]);
       }
     };
     for (const a of X.nodesOf(call, "arguments")) visit(a);
+    return hit;
   };
   const within = (run: () => void) => {
     active += 1;
@@ -1129,6 +1145,20 @@ const evaluateProgram = (
       size.value
     );
   };
+  const spreadItems = (
+    st: State,
+    raw: AstNode,
+    value: Val
+  ): ReadonlyArray<Item> => {
+    const known = elementsOf(st, value);
+    return known === undefined
+      ? [{ node: raw, value, open: true }]
+      : A.map(known, (v) => {
+          const node: AstNode = { ...raw };
+          outcomes.set(node, v);
+          return { node, value: v, open: false };
+        });
+  };
   const evalItems = (
     st: State,
     env: Env,
@@ -1141,24 +1171,61 @@ const evaluateProgram = (
       if (X.typeOf(inner) === "ArrayExpression")
         return evalItems(st, env, X.nodesOf(inner, "elements"));
       const value = evaluate(st, env, inner);
-      const known = elementsOf(st, value);
-      return known === undefined
-        ? [{ node: raw, value, open: true }]
-        : A.map(known, (v) => {
-            const node: AstNode = { ...raw };
-            outcomes.set(node, v);
-            return { node, value: v, open: false };
-          });
+      return spreadItems(st, raw, value);
     });
+  const variantsOf = (
+    st: State,
+    items: ReadonlyArray<Item>
+  ): ReadonlyArray<ReadonlyArray<Item>> => {
+    let out: ReadonlyArray<ReadonlyArray<Item>> = [[]];
+    for (const item of items) {
+      const { node } = item;
+      const options = values.optionsOf(item.value);
+      const splits =
+        item.open &&
+        X.isNode(node) &&
+        out.length * options.length <= MAX_VARIANTS;
+      const ways = splits
+        ? A.map(options, (o) => spreadItems(st, node, o))
+        : [[item]];
+      out = A.flatMap(out, (head) => A.map(ways, (way) => [...head, ...way]));
+    }
+    return out;
+  };
   const isStated = (items: ReadonlyArray<Item>, count: number): boolean =>
     items.length === 0 || A.every(items.slice(0, count), (item) => !item.open);
-  const unresolved = (
+  const runObligation = (
+    st: State,
+    path: string,
+    call: AstNode,
+    items: ReadonlyArray<Item>
+  ): void => {
+    const stated = EXPLORERS.has(path) && literalChecks(call);
+    for (const variant of variantsOf(st, items)) {
+      const item = PROPERTIES.has(path) ? variant.at(-1) : variant[0];
+      const value = item?.value ?? undef;
+      if (item?.open === true) record("unresolved", call);
+      else if (TAPES.has(path)) runTape(st, value, call);
+      else if (EXPLORERS.has(path)) runModel(st, value, call, stated);
+      else runPredicate(st, value, null, true, call);
+    }
+  };
+  const runWrapper = (
     st: State,
     call: AstNode,
-    vals: ReadonlyArray<Val>
-  ): Val => {
-    within(() => record("unresolved", call));
-    return unknownCall(st, vals);
+    items: ReadonlyArray<Item>
+  ): void => {
+    const anywhere = A.some(items, (item) => item.open);
+    const found = A.map(variantsOf(st, items), (variant) => ({
+      open: A.some(variant, (item) => item.open),
+      spec: A.findFirst(anywhere ? variant : variant.slice(0, 1), (item) =>
+        isTapeSpec(st, item.value)
+      ),
+    }));
+    if (!A.some(found, ({ spec }) => spec._tag === "Some")) return;
+    for (const { open, spec } of found)
+      if (spec._tag === "Some") runTape(st, spec.value.value, call);
+      else if (open) record("unresolved", call);
   };
   const applyApi = (
     st: State,
@@ -1189,23 +1256,8 @@ const evaluateProgram = (
         X.isNode(nodes[0]) ? nodes[0] : undefined,
         false
       );
-    if ((TAPES.has(path) || EXPLORERS.has(path)) && !isStated(items, 1))
-      return unresolved(st, call, vals);
-    if (TAPES.has(path)) {
-      within(() => runTape(st, first, call));
-      return unknownCall(st, vals);
-    }
-    if (EXPLORERS.has(path)) {
-      within(() => {
-        literalChecks(call);
-        runModel(st, first, call);
-      });
-      return unknownCall(st, vals);
-    }
-    if (PROPERTIES.has(path)) {
-      const last = vals.at(-1);
-      if (last !== undefined)
-        within(() => runPredicate(st, last, null, true, call));
+    if (OBLIGATIONS.has(path)) {
+      within(() => runObligation(st, path, call, items));
       return unknownCall(st, vals);
     }
     if (path === "fc.pre" && !isStated(items, 1)) {
@@ -1289,8 +1341,7 @@ const evaluateProgram = (
     );
   };
   const mayObligate = (v: Val): boolean =>
-    v.tag === "api" &&
-    (TAPES.has(v.path) || EXPLORERS.has(v.path) || PROPERTIES.has(v.path));
+    v.tag === "api" && OBLIGATIONS.has(v.path);
   const evalCall = (st: State, env: Env, call: AstNode): Val => {
     const callee = X.unwrap(call["callee"]);
     let base: Val | undefined;
@@ -1336,10 +1387,7 @@ const evaluateProgram = (
       return inline(st, env, target, spread ? null : vals, call);
     const named = spread ? undefined : applyNamed(st, key, base, call, vals);
     if (named !== undefined) return named;
-    const spec = A.findFirst(spread ? vals : vals.slice(0, 1), (v) =>
-      isTapeSpec(st, v)
-    );
-    if (spec._tag === "Some") within(() => runTape(st, spec.value, call));
+    within(() => runWrapper(st, call, items));
     if (target.tag === "choice" && A.some(target.options, mayObligate))
       within(() => record("unresolved", call));
     const fns = A.filter(vals, (v) =>
@@ -1376,17 +1424,21 @@ const evaluateProgram = (
   };
   const evalArray = (st: State, env: Env, node: AstNode): Val => {
     const items = evalItems(st, env, X.nodesOf(node, "elements"));
-    if (A.some(items, (item) => item.open)) {
-      for (const item of items) escape(st, item.value);
-      return newObject(st, [], false);
-    }
-    return newObject(
-      st,
-      [
-        ...A.map(items, (item, i) => [String(i), item.value] as const),
-        ["length", lit(items.length)],
-      ],
-      true
+    return values.either(
+      A.map(variantsOf(st, items), (variant) => {
+        if (A.some(variant, (item) => item.open)) {
+          for (const item of variant) escape(st, item.value);
+          return newObject(st, [], false);
+        }
+        return newObject(
+          st,
+          [
+            ...A.map(variant, (item, i) => [String(i), item.value] as const),
+            ["length", lit(variant.length)],
+          ],
+          true
+        );
+      })
     );
   };
   const evalAssign = (st: State, env: Env, node: AstNode): Val => {

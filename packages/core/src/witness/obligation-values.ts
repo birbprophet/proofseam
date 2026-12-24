@@ -240,6 +240,11 @@ export const makeValues = () => {
     v.tag === "lit"
       ? typeof v.value === "boolean"
       : v.tag === "term" && BOOLEAN_OPS.has(v.op);
+  const isCondition = (v: Val): boolean =>
+    isBoolean(v) ||
+    (v.tag === "term" &&
+      (v.op === "and" || v.op === "or") &&
+      Arr.every(leaves(v.op, v), isBoolean));
   const not = (v: Val): Val => {
     const known = truth(v);
     if (known !== undefined) return lit(!known);
@@ -391,6 +396,7 @@ export const makeValues = () => {
     expectation,
     either,
     optionsOf,
+    isCondition,
     isTracked,
     truth,
     not,
