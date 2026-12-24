@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import fsp from "node:fs/promises";
 import { homedir } from "node:os";
@@ -188,7 +188,10 @@ export const writeAtomicFile = (arg: {
   readonly data: string | Buffer;
 }) => {
   const { path, data } = arg;
-  const tmp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
+  const tmp = join(
+    dirname(path),
+    `.${basename(path)}.${randomBytes(16).toString("hex")}.tmp`
+  );
   const buf = typeof data === "string" ? Buffer.from(data) : data;
   return E.gen(function* () {
     yield* E.try(() => fs.mkdirSync(dirname(path), { recursive: true }));

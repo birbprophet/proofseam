@@ -519,8 +519,9 @@ it.effect(
         axes: {
           fault: ["none", "module", "theorem"] as const,
           size: [1, 2, 3],
+          improved: [0, 1, 2],
         },
-        prop: ({ fault, size }) =>
+        prop: ({ fault, size, improved }) =>
           Effect.sync(() => {
             const pair = settled(
               statementPair({
@@ -528,7 +529,20 @@ it.effect(
                 secret: SECRET,
               })
             );
-            const full = V.compareStatementImmutability(pair);
+            const compared = V.compareStatementImmutability(pair);
+            const full = {
+              ...compared,
+              preservedTheorems: Arr.dropRight(
+                compared.preservedTheorems,
+                improved
+              ),
+              strengthenedTheorems: Arr.takeRight(
+                compared.preservedTheorems,
+                improved
+              ),
+            };
+            if (fault === "theorem" && full.preservedTheorems.length === 0)
+              return;
             const result = judgeStatements({
               head: pair.headReceipt,
               verdict: {

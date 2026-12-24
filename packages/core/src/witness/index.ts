@@ -45,7 +45,12 @@ import {
   WitnessError,
   WitnessReport,
 } from "./core.ts";
-import { invalidSpecRoot, resolveAnalyzeOperation, runAnalyze } from "./dx.ts";
+import {
+  AnalysisReport,
+  invalidSpecRoot,
+  resolveAnalyzeOperation,
+  runAnalyze,
+} from "./dx.ts";
 import {
   type AmbPlan,
   buildPlan,
@@ -314,9 +319,11 @@ export type {
   SurfaceBVacuityReproInput,
 } from "./repro.ts";
 export {
+  AnalysisReport,
   AnalyzeError,
   collectDiagnostics,
   computeDagWaves,
+  decodeSourceScope,
   invalidSpecRoot,
   isCompilerAuxName,
   isImportOnlyLean,
@@ -432,7 +439,7 @@ export const evaluateSeamDependencies = (input: SeamDepsInput) => {
 
 const HELP = `proofseam-witness BASE HEAD [--project DIR] [--lean-path PATH] [--spec-root PREFIX] [--timeout MS] [--json] [--gate]
   [--pr-title TEXT] [--pr-body TEXT] or --immutability [--theorem NAME]
-proofseam-witness analyze [--cwd DIR] [--preview | --baseline init|update]
+proofseam-witness analyze [--cwd DIR] [--preview | --baseline init|update] [--include GLOB]... [--exclude GLOB]... [--json]
 proofseam-witness explain CODE
 
 Use --base PATH and --head PATH in place of positional paths.
@@ -440,7 +447,7 @@ Exit 0 on success, 1 on error, 2 on a blocked gate or failed analysis.`;
 
 const VALUE_FLAGS = new Set(
   Str.split(" ")(
-    "--base --head --project --pr-title --pr-body --lean-path --theorem --spec-root --baseline --cwd --timeout"
+    "--base --head --project --pr-title --pr-body --lean-path --theorem --spec-root --baseline --cwd --timeout --include --exclude"
   )
 );
 const BOOL_FLAGS = new Set(
@@ -453,6 +460,7 @@ const FREE_FLAGS = new Set(["--pr-title", "--pr-body"]);
 const fail = (message: string) => WitnessError.make({ message });
 const encW = S.encodeEffect(S.fromJsonString(WitnessReport));
 const encI = S.encodeEffect(S.fromJsonString(StatementImmutabilityReport));
+const encA = S.encodeEffect(S.fromJsonString(AnalysisReport));
 const toJ = <X>(f: (x: X) => E.Effect<string, S.SchemaError>, r: X) =>
   f(r).pipe(E.mapError((e) => fail(String(e))));
 const fmtI = (r: StatementImmutabilityReport) => {
@@ -469,6 +477,7 @@ export interface CliResult {
   readonly exitCode: number;
   readonly report?: WitnessReport | undefined;
   readonly immutReport?: StatementImmutabilityReport | undefined;
+  readonly analysis?: AnalysisReport | undefined;
 }
 
 const parseTimeout = (raw?: string): number | string | undefined => {
@@ -541,6 +550,8 @@ const SHARED_FLAGS = {
   leanPath: Flag.String("lean-path").pipe(Flag.atLeast(0)),
   theorem: Flag.String("theorem").pipe(Flag.atLeast(0)),
   specRoot: Flag.String("spec-root").pipe(Flag.atLeast(0)),
+  include: Flag.String("include").pipe(Flag.atLeast(0)),
+  exclude: Flag.String("exclude").pipe(Flag.atLeast(0)),
   baseline: Flag.String("baseline").pipe(Flag.optional),
   cwd: Flag.String("cwd").pipe(Flag.optional),
   timeout: Flag.String("timeout").pipe(Flag.optional),
@@ -610,16 +621,23 @@ export const runCli = E.fn("Witness.runCli")(function* (
         preview: f.preview,
         baselineMode: bm,
       }).pipe(E.mapError((e) => fail(e.message)));
-      state.result = yield* runAnalyze({
+      const ran = yield* runAnalyze({
         cwd: Option.getOrUndefined(f.cwd) ?? ".",
         operation,
+        ...(f.include.length > 0 ? { include: f.include } : {}),
+        ...(f.exclude.length > 0 ? { exclude: f.exclude } : {}),
       }).pipe(E.mapError((e) => fail(String(e))));
+      state.result = f.json
+        ? { ...ran, output: yield* toJ(encA, ran.analysis) }
+        : ran;
     })
   );
 
   const rootCmd = rootParent.pipe(
     Command.withHandler((cfg) =>
       E.gen(function* () {
+        if (cfg.include.length + cfg.exclude.length > 0)
+          return yield* fail("--include and --exclude need analyze");
         const timeoutMs = parseTimeout(Option.getOrUndefined(cfg.timeout));
         if (typeof timeoutMs === "string")
           return yield* fail(`Invalid --timeout: ${timeoutMs}`);

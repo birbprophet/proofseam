@@ -145,26 +145,96 @@ const findingOrder: Order.Order<StatementImmutabilityFinding> = Order.mapInput(
     [f.moduleName, f.theoremName ?? "", f.code, f.message] as const
 );
 
+const sameSubject = (
+  a: StatementImmutabilityFinding,
+  b: StatementImmutabilityFinding
+): boolean =>
+  a.code === b.code &&
+  a.moduleName === b.moduleName &&
+  a.theoremName === b.theoremName;
+
+const mergeFindings = (
+  sorted: ReadonlyArray<StatementImmutabilityFinding>
+): ReadonlyArray<StatementImmutabilityFinding> => {
+  const merged: Array<StatementImmutabilityFinding> = [];
+  for (const finding of sorted) {
+    const last = merged.at(-1);
+    if (
+      last === undefined ||
+      finding.theoremName === undefined ||
+      !sameSubject(last, finding)
+    )
+      merged.push(finding);
+    else
+      merged[merged.length - 1] = {
+        ...last,
+        message: `${last.message}; ${finding.message}`,
+      };
+  }
+  return merged;
+};
+
+const UNSCOPED_STATEMENTS = "<statements>";
+
+const UNREADABLE_INPUT: ReadonlySet<StatementImmutabilityViolationCode> =
+  new Set(["invalid-receipt", "missing-receipt", "unmatched-receipt"]);
+
+const refusedTheorems = (input: {
+  readonly violations: ReadonlyArray<StatementImmutabilityFinding>;
+  readonly axiomsOf: ReadonlyMap<string, ReadonlyArray<string>>;
+}): ((qualifiedName: string) => boolean) => {
+  const { violations, axiomsOf } = input;
+  const named = new Set<string>();
+  const subjects = new Set<string>();
+  const anywhere = new Set<string>();
+  const modules = new Set<string>();
+  for (const { code, moduleName, theoremName } of violations) {
+    if (theoremName === undefined) {
+      if (UNREADABLE_INPUT.has(code)) modules.add(moduleName);
+      continue;
+    }
+    subjects.add(theoremName);
+    if (moduleName === UNSCOPED_STATEMENTS) anywhere.add(theoremName);
+    else named.add(`${moduleName}::${theoremName}`);
+  }
+  const unscoped = Arr.some([...modules], Str.startsWith("<"));
+  return (qualifiedName) => {
+    const [moduleName, ...theorem] = Str.split("::")(qualifiedName);
+    return (
+      unscoped ||
+      modules.has(moduleName) ||
+      named.has(qualifiedName) ||
+      anywhere.has(Arr.join(theorem, "::")) ||
+      Arr.some(axiomsOf.get(qualifiedName) ?? [], (axiom) =>
+        subjects.has(axiom)
+      )
+    );
+  };
+};
+
 const buildVerdict = (input: {
   readonly modulesCompared: ReadonlyArray<string>;
   readonly preservedTheorems: ReadonlyArray<string>;
   readonly addedTheorems: ReadonlyArray<string>;
   readonly strengthenedTheorems: ReadonlyArray<string>;
   readonly violations: ReadonlyArray<StatementImmutabilityFinding>;
+  readonly axiomsOf: ReadonlyMap<string, ReadonlyArray<string>>;
   readonly baseReceiptDigests: ReadonlyArray<C.Sha256Digest>;
   readonly headReceiptDigests: ReadonlyArray<C.Sha256Digest>;
 }): StatementImmutabilityVerdict => {
   const modulesCompared = sortUniqueStrings(input.modulesCompared);
-  const preservedTheorems = sortUniqueStrings(input.preservedTheorems);
-  const addedTheorems = sortUniqueStrings(input.addedTheorems);
-  const strengthenedTheorems = sortUniqueStrings(input.strengthenedTheorems);
-  const violations = Arr.dedupeWith(
-    Arr.sort(input.violations, findingOrder),
-    (a: StatementImmutabilityFinding, b: StatementImmutabilityFinding) =>
-      a.code === b.code &&
-      a.moduleName === b.moduleName &&
-      a.theoremName === b.theoremName &&
-      a.message === b.message
+  const refused = refusedTheorems(input);
+  const vouched = (names: ReadonlyArray<string>) =>
+    Arr.filter(sortUniqueStrings(names), (name) => !refused(name));
+  const preservedTheorems = vouched(input.preservedTheorems);
+  const addedTheorems = vouched(input.addedTheorems);
+  const strengthenedTheorems = vouched(input.strengthenedTheorems);
+  const violations = mergeFindings(
+    Arr.dedupeWith(
+      Arr.sort(input.violations, findingOrder),
+      (a: StatementImmutabilityFinding, b: StatementImmutabilityFinding) =>
+        sameSubject(a, b) && a.message === b.message
+    )
   );
   const baseReceiptDigests = [...input.baseReceiptDigests];
   const headReceiptDigests = [...input.headReceiptDigests];
@@ -218,6 +288,7 @@ const failSingle = (
         message,
       },
     ],
+    axiomsOf: new Map(),
     baseReceiptDigests: [],
     headReceiptDigests: [],
   });
@@ -1798,16 +1869,25 @@ export const compareStatementImmutability = (
         }
 
         if (!statementVerified) {
-          violations.push({
-            code: "statement-altered",
-            moduleName: base.moduleName,
-            theoremName: name,
-            message: `specHash changed without verifiable elaborated statement signature for ${name}`,
-          });
+          const reported = Arr.some(
+            violations,
+            (v) =>
+              v.code === "statement-altered" &&
+              v.moduleName === base.moduleName &&
+              v.theoremName === name
+          );
+          if (!reported)
+            violations.push({
+              code: "statement-altered",
+              moduleName: base.moduleName,
+              theoremName: name,
+              message: `specHash changed without verifiable elaborated statement signature for ${name}`,
+            });
         }
 
-        preservedTheorems.push(qualName);
-        if (strengthened) strengthenedTheorems.push(qualName);
+        (strengthened ? strengthenedTheorems : preservedTheorems).push(
+          qualName
+        );
       }
 
       for (const [name, headClaim] of headClaims) {
@@ -2077,7 +2157,20 @@ export const compareStatementImmutability = (
     }
   }
 
+  const axiomsOf = new Map(
+    Arr.flatMap(headReceipts, ({ moduleName, claims }) =>
+      Arr.map(claims, (claim) => {
+        const evidence = parseClaimEvidence(claim);
+        return [
+          `${moduleName}::${claim.name}`,
+          Result.isSuccess(evidence) ? evidence.success.axioms : [],
+        ] as const;
+      })
+    )
+  );
+
   return buildVerdict({
+    axiomsOf,
     modulesCompared,
     preservedTheorems,
     addedTheorems,

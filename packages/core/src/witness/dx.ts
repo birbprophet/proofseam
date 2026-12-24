@@ -14,6 +14,7 @@ import * as Str from "effect/String";
 import * as C from "../contract/index.ts";
 import { leanAdmitTacticLines } from "./admit-scan.ts";
 import { parseSourceSync } from "./js-parse.ts";
+import { nondeterminismOffsets } from "./nondeterminism.ts";
 import {
   analyzeObligations,
   type ObligationFindingKind,
@@ -378,6 +379,8 @@ export const collectDiagnostics = (i: {
   if (JS_RE.test(i.filename)) {
     const parsed = parseSourceSync({ filename: i.filename, source: i.source });
     const starts = lineOffsets(i.source);
+    for (const offset of nondeterminismOffsets(parsed.program))
+      record(lineForOffset(starts, offset), "PROOFSEAM_NONDETERMINISM");
     walkAst(parsed.program, (node) => {
       const start = typeof node["start"] === "number" ? node["start"] : 0;
       const type = node["type"];
@@ -386,9 +389,7 @@ export const collectDiagnostics = (i: {
         const chain = raw ? stripGlobal(raw) : null;
         if (!chain) return;
         const name = A.join(chain, ".");
-        if (name === "Date.now" || name === "Math.random")
-          record(lineForOffset(starts, start), "PROOFSEAM_NONDETERMINISM");
-        else if (name === "eval" || name === "Function")
+        if (name === "eval" || name === "Function")
           record(lineForOffset(starts, start), "PROOFSEAM_UNSAFE_CODE");
       } else if (type === "NewExpression") {
         const raw = memberChain(node["callee"]);
@@ -438,6 +439,7 @@ const AnalyzeErrorCode = S.Literals([
   "invalid-baseline-mode",
   "invalid-operation",
   "conflicting-operation",
+  "invalid-scope",
 ]);
 type AnalyzeErrorCode = typeof AnalyzeErrorCode.Type;
 export class AnalyzeError extends S.TaggedError<
@@ -445,7 +447,8 @@ export class AnalyzeError extends S.TaggedError<
   { readonly brand: unique symbol }
 >()("AnalyzeError", { code: AnalyzeErrorCode, message: S.String }) {}
 export type AnalyzeOperation = "preview" | "check" | "init" | "update";
-export type RunAnalyzeInput =
+export type RunAnalyzeInput = C.SourceScope & RunAnalyzeOperation;
+type RunAnalyzeOperation =
   | {
       readonly cwd: string;
       readonly operation: "preview";
@@ -520,10 +523,44 @@ export const resolveAnalyzeOperation = (o: {
     );
   return E.succeed(op ?? (preview ? "preview" : (write ?? "check")));
 };
+const SourceScopeInput = S.Struct({
+  include: S.optionalKey(C.SourceGlobs),
+  exclude: S.optionalKey(C.SourceGlobs),
+});
+export const AnalysisReport = S.Struct({
+  tool: S.Literal("proofseam-witness"),
+  command: S.Literal("analyze"),
+  ok: S.Boolean,
+  message: S.String,
+  scannedFiles: S.Int,
+  scope: S.optionalKey(SourceScopeInput),
+  findings: S.Array(
+    S.Struct({
+      code: C.ProofseamDiagnosticCode,
+      severity: S.Literals(["error", "warning"]),
+      file: S.String,
+      line: S.optionalKey(S.Int),
+      message: S.String,
+    })
+  ),
+});
+export type AnalysisReport = typeof AnalysisReport.Type;
+const scopeError = (message: string) =>
+  AnalyzeError.make({ code: "invalid-scope", message });
+export const decodeSourceScope = ({ include, exclude }: C.SourceScope) =>
+  S.decodeUnknownEffect(SourceScopeInput)({
+    ...(include === undefined ? {} : { include }),
+    ...(exclude === undefined ? {} : { exclude }),
+  }).pipe(
+    E.mapError((e) =>
+      scopeError(`Invalid include or exclude glob: ${e.message}`)
+    )
+  );
 export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
   o: RunAnalyzeInput
 ) {
   const operation = yield* resolveAnalyzeOperation(o);
+  const scope = yield* decodeSourceScope(o);
   const root = p.resolve(o.cwd);
   const bf = p.resolve(root, "proofseam-baseline.json");
   const rootReal = fs.realpathSync.native(root);
@@ -531,8 +568,7 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
     ? rootReal
     : `${rootReal}${p.sep}`;
   const inRoot = (x: string) => x === rootReal || Str.startsWith(rootPre)(x);
-  const toDisp = (rel: string) =>
-    p.sep === "\\" ? Str.replace(/\\/g, "/")(rel) : rel;
+  const toDisp = (path: string) => C.toSourcePath({ path, separator: p.sep });
   const files: Array<string> = [];
   const ancestors = new Set<string>([rootReal]);
   const walk = (dir: string, rel: string, curReal: string) => {
@@ -568,54 +604,68 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
           continue;
         }
         if (st.isFile() && SRC_RE.test(name) && !SKIP.test(nextRel))
-          files.push(nextRel);
+          files.push(toDisp(nextRel));
         continue;
       }
       if (ent.isFile() && SRC_RE.test(name) && !SKIP.test(nextRel))
-        files.push(nextRel);
+        files.push(toDisp(nextRel));
     }
   };
   walk(root, "", rootReal);
-  const fs0 = A.flatMap(A.sort(Order.String)(files), (file) =>
+  const refusal = C.sourceScopeRefusal({ scope, files });
+  if (refusal !== undefined) return yield* scopeError(refusal);
+  const scanned = A.filter(files, (file) => C.isInSourceScope({ scope, file }));
+  const fs0 = A.flatMap(A.sort(Order.String)(scanned), (file) =>
     collectDiagnostics({
       source: fs.readFileSync(p.resolve(root, file), "utf8"),
       filename: file,
     })
   );
+  const done = (message: string, exitCode: number) => {
+    const analysis: AnalysisReport = {
+      tool: "proofseam-witness",
+      command: "analyze",
+      ok: exitCode === 0,
+      message,
+      scannedFiles: scanned.length,
+      ...(C.formatSourceScope(scope) === "" ? {} : { scope }),
+      findings: fs0,
+    };
+    return {
+      output: A.join([message, ...C.describeSourceScan(analysis)], "\n"),
+      exitCode,
+      analysis,
+    };
+  };
   if (operation === "init") {
-    if (fs.existsSync(bf))
-      return { output: `Baseline exists: ${bf}`, exitCode: 2 };
+    if (fs.existsSync(bf)) return done(`Baseline exists: ${bf}`, 2);
     const m = yield* E.fromResult(
       C.makeBaselineManifest(
         A.map(fs0, (f) => ({ file: f.file, codes: [f.code] as const }))
       )
     );
     yield* wr(bf, `${yield* encB(m)}\n`);
-    return {
-      output: `Wrote ${bf} (${String(m.entries.length)}).`,
-      exitCode: 0,
-    };
+    return done(`Wrote ${bf} (${String(m.entries.length)}).`, 0);
   }
   const hasB = fs.existsSync(bf);
   if (operation === "update" || (operation === "check" && hasB)) {
-    if (!hasB) return { output: `Baseline not found: ${bf}`, exitCode: 2 };
+    if (!hasB) return done(`Baseline not found: ${bf}`, 2);
     const r = C.ratchetBaseline({
       baseline: yield* decB(fs.readFileSync(bf, "utf8")),
       findings: fs0,
+      scope,
+      separator: p.sep,
     });
     const nx = yield* E.fromResult(r.next);
     if (operation === "update" && r.ok) yield* wr(bf, `${yield* encB(nx)}\n`);
-    return {
-      output: r.ok
+    return done(
+      r.ok
         ? `Ratcheted: ${String(r.resolved.length)} resolved, ${String(nx.entries.length)} remaining.`
         : fmt(r.regressions),
-      exitCode: r.ok ? 0 : 2,
-    };
+      r.ok ? 0 : 2
+    );
   }
-  return {
-    output: fmt(fs0),
-    exitCode: operation === "preview" || fs0.length === 0 ? 0 : 2,
-  };
+  return done(fmt(fs0), operation === "preview" || fs0.length === 0 ? 0 : 2);
 });
 type R = ReadonlyArray<string>;
 const COMP_SFX = new Set(

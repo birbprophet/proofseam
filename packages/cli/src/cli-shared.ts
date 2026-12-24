@@ -27,10 +27,15 @@ export const CLI_VERSION = "1.1.0";
 export const STRICT = { onExcessProperty: "error" } as const;
 export const UNPINNED = "unpinned";
 
-export const ANALYZE_USAGE = `proofseam analyze [--cwd DIR] [--preview] [--fix] [--dry-run] [--baseline init|update] [--json]
+export const ANALYZE_USAGE = `proofseam analyze [--cwd DIR] [--include GLOB]... [--exclude GLOB]... [--preview] [--fix]
+  [--dry-run] [--baseline init|update] [--json]
 Scan source files for PROOFSEAM_* diagnostics, optionally preview or apply safe
 mechanical rewrites (--fix [--dry-run]), or manage the monotonic baseline ratchet
 (proofseam-baseline.json).
+--include and --exclude take globs relative to DIR: * and ? stay inside one path segment,
+** spans any number of segments. Each flag replaces witness.include or witness.exclude from
+proofseam.json. An include glob that matches no source file, or globs that leave none, exit 1.
+A scoped run keeps baseline entries outside the scope.
 --dry-run requires --fix. --preview and --baseline init|update are mutually exclusive.
 --fix and --baseline init|update are mutually exclusive.
 Exit 0 on clean/preview/updated baseline, 1 on usage, IO, or schema error, 2 on findings or regression.`;
@@ -137,6 +142,7 @@ export const TierOutcome = S.Struct({
   ok: S.Boolean,
   exitCode: S.Number,
   summary: S.String,
+  note: S.optionalKey(S.String),
   report: S.optionalKey(S.Unknown),
 });
 export type TierOutcome = typeof TierOutcome.Type;
@@ -378,7 +384,7 @@ export const assayRefusalMessage = (i: {
     : `${i.moduleName} failed the Assay gate: ${formatAssaySummary(i.reports)}`;
 
 const VAL_FLAGS = ws(
-  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --manifest --base-manifest --observed --script --replace"
+  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --manifest --base-manifest --observed --script --replace --include --exclude"
 );
 const VERIFY_VAL_FLAGS = ws(
   "--lean-path --lean-dep --lean-meta-dep --olean-dir --max-tcb-loc --forbid-decl"

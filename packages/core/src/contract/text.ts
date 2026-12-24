@@ -11,6 +11,14 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import {
+  isConfinedPath,
+  isInSourceScope,
+  SourceGlobs,
+  type SourceScope,
+  toSourcePath,
+} from "./source-glob.ts";
+
 declare global {
   interface String {
     isWellFormed(): boolean;
@@ -253,14 +261,8 @@ export const kit = {
 };
 export const PROOFSEAM_CONFIG_FILE = "proofseam.json";
 export const MAX_CRATE_FILE_BYTES = 2_097_152;
-const confined = (p: string) =>
-  !Str.startsWith("/")(p) &&
-  !Str.includes("\\")(p) &&
-  !Str.includes("\0")(p) &&
-  !/^[A-Za-z]:/u.test(p) &&
-  !Arr.contains(Str.split("/")(p), "..");
 const RepoPath = NE.check(
-  F((p: string) => confined(p) || "path escapes repo root")
+  F((p: string) => isConfinedPath(p) || "path escapes repo root")
 ).pipe(S.brand("RepoRelativePath"));
 export const ProofseamMode = Lit(["advisory", "gate"]);
 export type ProofseamMode = typeof ProofseamMode.Type;
@@ -323,6 +325,8 @@ export const ProofseamConfig = St({
       baseline: Opt(RepoPath),
       immutability: Opt(B),
       theorems: Opt(A(NE)),
+      include: Opt(SourceGlobs),
+      exclude: Opt(SourceGlobs),
     })
   ),
   realize: Opt(Realize),
@@ -515,14 +519,21 @@ export const makeBaselineManifest = (entries: ReadonlyArray<BaselineEntry>) => {
 export const ratchetBaseline = (i: {
   readonly baseline: BaselineManifest;
   readonly findings: ReadonlyArray<DiagnosticFinding>;
+  readonly scope?: SourceScope | undefined;
+  readonly separator?: string | undefined;
 }) => {
-  const baseMap = new Map(
-    Arr.map(i.baseline.entries, (e) => [e.file, new Set(e.codes)] as const)
-  );
+  const separator = i.separator ?? "/";
+  const baseMap = new Map<string, Set<ProofseamDiagnosticCode>>();
+  for (const e of i.baseline.entries)
+    addCodes(baseMap, toSourcePath({ path: e.file, separator }), e.codes);
   const foundMap = new Map<string, Set<ProofseamDiagnosticCode>>();
   const regressions: Array<DiagnosticFinding> = [];
   const added = new Set<string>();
-  for (const f of i.findings) {
+  for (const finding of i.findings) {
+    const f = {
+      ...finding,
+      file: toSourcePath({ path: finding.file, separator }),
+    };
     addCodes(foundMap, f.file, [f.code]);
     const allowed = baseMap.get(f.file);
     if (!allowed) added.add(f.file);
@@ -530,7 +541,12 @@ export const ratchetBaseline = (i: {
   }
   const resolved: Array<string> = [];
   const remaining: Array<BaselineEntry> = [];
-  for (const e of i.baseline.entries) {
+  for (const [file, codes] of baseMap) {
+    const e = { file, codes: [...codes] };
+    if (!isInSourceScope({ scope: i.scope ?? {}, file: e.file })) {
+      remaining.push(e);
+      continue;
+    }
     const kept = Arr.filter(
       e.codes,
       (c) => foundMap.get(e.file)?.has(c) ?? false
