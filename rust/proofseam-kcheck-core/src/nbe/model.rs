@@ -1043,7 +1043,7 @@ fn chains_that_differ_in_ignored_arguments_are_compared_in_bounded_steps() -> Ma
 fn tables(names: &[usize], levels: &[Known]) -> Option<Tables> {
     let mut made = Tables::new(LIMITS, LIMITS.max_nodes);
     for name in names {
-        made.intern_name(format!("n{name}").into())?;
+        made.intern_name(&format!("n{name}"))?;
     }
     for &level in levels {
         let len = u32::try_from(made.levels_len()).ok()?;
@@ -1198,7 +1198,7 @@ fn issued_names_and_levels_never_change_meaning() -> Made<()> {
             for _ in 0..4 {
                 let own = &mut session.own.store;
                 let text = format!("n{}", random.below(40));
-                let id = own.intern_name(text.as_str().into()).ok_or("no name")?;
+                let id = own.intern_name(&text).ok_or("no name")?;
                 names.push((id, text));
                 let (a, b) = (random.pick(&levels)?.0, random.pick(&levels)?.0);
                 let level = match random.below(4) {
@@ -1600,6 +1600,11 @@ fn filled(core: &mut Core, random: &mut Random) -> Result<bool, Code> {
                 0 => core.whnf(ty, Mode::Full).map(|_| ())?,
                 1 => core.infer(ty).map(|_| ())?,
                 2 => core.quote(ty).map(|_| ())?,
+                3 => {
+                    if let Some(constant) = core.constant(name) {
+                        core.imported(constant.ty).map(|_| ())?;
+                    }
+                }
                 _ => assert!(!core.conv(at, nat)?),
             }
         }
@@ -1637,6 +1642,8 @@ fn clearing_the_heap_empties_every_cache_whatever_filled_it() -> Made<()> {
                     core.caches.end_pending();
                 }
                 assert_eq!(core.caches.held().iter().sum::<usize>(), 0, "{seed}");
+                assert_eq!(core.quote_map.held(), 0, "{seed}");
+                assert_eq!(core.import_cache.held(), 0, "{seed}");
                 assert_eq!(core.heap.root_parts(1), None);
             }
         }
@@ -1754,6 +1761,83 @@ fn deep_lambdas_in_empty_and_nested_scopes_agree_with_the_tree_checker() -> Made
                 );
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn batched_binder_quoting_and_min_level_pruning_preserve_open_and_shadowed_binders() -> Made<()> {
+    let mut text = String::from(FAMILIES);
+    text.push_str(
+        "(def mixed () (! (n Nat) (_ (Vec n)) (_ Nat) (_ Nat) (-> Nat (Vec n))) (\\ (n Nat) (v (Vec n)) (_ Nat) (_ Nat) (_ Nat) v))\n",
+    );
+    text.push_str(
+        "(def shadow () (! (_ Nat) (_ Nat) (_ Nat) (_ Nat) Nat) (\\ (_ Nat) (_ Nat) (_ Nat) (w Nat) w))\n",
+    );
+    text.push_str(
+        "(def shadow_outer () (! (n Nat) (_ (Vec n)) (_ Nat) (_ Nat) Nat) (\\ (n Nat) (_ (Vec n)) (_ Nat) (_ Nat) n))\n",
+    );
+    let script = Script::parse(&text)?;
+    let all = setups();
+    assert_eq!(agreed("batched_quote", &script, &all)?, Verdict::Accept);
+
+    let broken = Script::parse(&format!(
+        "{text}(def bad () (! (_ Nat) (_ Nat) (n Nat) (_ (Vec n)) (Vec n)) (\\ (a Nat) (_ Nat) (n Nat) (v (Vec n)) (Vec.cons a n v)))\n"
+    ))?;
+    assert_eq!(agreed("batched_quote_bad", &broken, &all)?, Verdict::Reject);
+
+    for switches in [Switches::ALL, without(7), without(8), Switches::NONE] {
+        let setup = Setup {
+            switches,
+            ..Setup::PLAIN
+        };
+        let mut session = Session::open(&script, setup).map_err(|err| format!("{err:?}"))?;
+        session.run(&script).map_err(|err| format!("{err:?}"))?;
+        let own = &mut session.own.store;
+        session
+            .checker
+            .inside(own, |core| {
+                let defs: Vec<_> = core.constants.iter().rev().take(3).copied().collect();
+                for constant in defs {
+                    let imported_a = core.imported(constant.ty);
+                    let imported_b = core.imported(constant.ty);
+                    assert_eq!(imported_a, imported_b, "{switches:?}");
+                    let ty_term = imported_a.unwrap_or(constant.ty);
+                    if let Ok(val) = core.open_term(ty_term)
+                        && let Ok(quoted_term) = core.quote(val)
+                    {
+                        assert_eq!(core.equal(ty_term, quoted_term), Ok(true), "{switches:?}");
+                    }
+                    if let super::state::Kind::Definition { value, .. } = constant.kind {
+                        let val_term = core.imported(value).unwrap_or(value);
+                        if let Ok(val) = core.open_term(val_term) {
+                            let quoted_val = core.quote(val);
+                            assert!(quoted_val.is_ok(), "{switches:?}");
+                            if let Ok(quoted_val) = quoted_val {
+                                assert_eq!(
+                                    core.equal(val_term, quoted_val),
+                                    Ok(true),
+                                    "{switches:?}"
+                                );
+                            }
+                            if let Ok(domain) = core.domain(val)
+                                && let Ok(outer) = core.open_with(&[val], domain)
+                                && let Ok(partial) = core.codomain(val, outer)
+                                && let Ok(quoted_open) = core.quote(partial)
+                                && let Ok(reopened) = core.open_term(quoted_open)
+                            {
+                                assert_eq!(core.conv(partial, reopened), Ok(true), "{switches:?}");
+                                let closed = core.abstracted(quoted_open, &[outer.0]);
+                                assert!(closed.is_ok(), "{switches:?}");
+                            }
+                        }
+                    }
+                    core.reset();
+                    assert_eq!(core.quote_map.held(), 0);
+                    assert_eq!(core.import_cache.held(), 0);
+                }
+            })
+            .map_err(|err| format!("{err:?}"))?;
     }
     Ok(())
 }

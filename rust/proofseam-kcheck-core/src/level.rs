@@ -1,4 +1,3 @@
-use alloc::borrow::Cow;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
@@ -15,9 +14,9 @@ pub struct LevelId(pub u32);
 
 #[derive(Clone, Debug)]
 pub struct NameTable {
-    names: Vec<String>,
+    data: String,
+    offsets: Vec<usize>,
     by_name: InternTable,
-    bytes: usize,
     max_bytes: usize,
 }
 
@@ -36,9 +35,9 @@ impl NameTable {
     #[must_use]
     pub fn with_max_bytes(max_bytes: usize) -> Self {
         let mut table = Self {
-            names: Vec::new(),
+            data: String::new(),
+            offsets: vec![0],
             by_name: InternTable::new(),
-            bytes: 0,
             max_bytes,
         };
         let _ = table.intern("");
@@ -47,18 +46,20 @@ impl NameTable {
 
     #[must_use]
     pub const fn len(&self) -> usize {
-        self.names.len()
+        self.offsets.len().saturating_sub(1)
     }
 
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.names.is_empty()
+        self.len() == 0
     }
 
     #[must_use]
     pub fn get(&self, id: NameId) -> Option<&str> {
         let idx = usize::try_from(id.0).ok()?;
-        self.names.get(idx).map(String::as_str)
+        let start = *self.offsets.get(idx)?;
+        let end = *self.offsets.get(idx.checked_add(1)?)?;
+        self.data.get(start..end)
     }
 
     #[must_use]
@@ -69,23 +70,40 @@ impl NameTable {
     }
 
     pub fn intern(&mut self, name: &str) -> Option<NameId> {
-        self.intern_name(Cow::Borrowed(name))
-    }
-
-    pub fn intern_name(&mut self, name: Cow<'_, str>) -> Option<NameId> {
-        match self.by_name.entry(&self.names, name.as_ref(), hash_name)? {
+        let hash = hash_name(name);
+        let len = self.len();
+        let data = &self.data;
+        let offsets = &self.offsets;
+        let entry = self.by_name.entry_by(len, hash, |id| {
+            let Some(idx) = usize::try_from(id).ok() else {
+                return false;
+            };
+            let Some(&start) = offsets.get(idx) else {
+                return false;
+            };
+            let Some(&end) = idx.checked_add(1).and_then(|next| offsets.get(next)) else {
+                return false;
+            };
+            data.get(start..end) == Some(name)
+        })?;
+        match entry {
             Entry::Occupied(id) => Some(NameId(id)),
             Entry::Vacant(slot) => {
-                let bytes = self.bytes.checked_add(name.len())?;
+                let bytes = self.data.len().checked_add(name.len())?;
                 if bytes > self.max_bytes {
                     return None;
                 }
-                self.bytes = bytes;
-                self.by_name
-                    .insert(slot, &mut self.names, name.into_owned())
-                    .map(NameId)
+                let id = u32::try_from(len).ok()?;
+                self.by_name.occupy(slot, id)?;
+                self.data.push_str(name);
+                self.offsets.push(self.data.len());
+                Some(NameId(id))
             }
         }
+    }
+
+    pub fn intern_name(&mut self, name: &str) -> Option<NameId> {
+        self.intern(name)
     }
 }
 
@@ -1017,5 +1035,69 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn name_table_arena_matches_reference_model_and_enforces_byte_limits() {
+        let pieces = [
+            "",
+            "a",
+            "Nat.add",
+            "0",
+            "18446744073709551615",
+            "αβγ",
+            "π😀中文",
+            "x\\.y\\\\z",
+            "Foo.Bar.Baz.0",
+        ];
+        for cap in [0_usize, 1, 7, 32, 128, 4_096] {
+            let mut table = super::NameTable::with_max_bytes(cap);
+            let mut names = alloc::vec![alloc::string::String::new()];
+            let mut index = alloc::collections::BTreeMap::new();
+            index.insert(alloc::string::String::new(), NameId(0));
+            let mut used = 0_usize;
+            let mut state = 0x517c_c1b7_2722_0a95_u64.wrapping_add(u64::try_from(cap).unwrap_or(0));
+            for step in 0..300_usize {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let a = pieces
+                    .get(usize::try_from(state).unwrap_or(0) % pieces.len())
+                    .copied()
+                    .unwrap_or("");
+                let b = pieces
+                    .get(usize::try_from(state.wrapping_shr(8)).unwrap_or(0) % pieces.len())
+                    .copied()
+                    .unwrap_or("");
+                let candidate = if step % 3 == 0 {
+                    alloc::string::String::from(a)
+                } else {
+                    alloc::format!("{a}.{b}.{step}")
+                };
+                let got = table.intern(&candidate);
+                if let Some(&existing) = index.get(&candidate) {
+                    assert_eq!(got, Some(existing), "cap={cap} step={step}");
+                } else if used.checked_add(candidate.len()).is_some_and(|n| n <= cap) {
+                    let expected = NameId(u32::try_from(names.len()).unwrap_or(u32::MAX));
+                    assert_eq!(got, Some(expected), "cap={cap} step={step}");
+                    used = used.saturating_add(candidate.len());
+                    index.insert(candidate.clone(), expected);
+                    names.push(candidate);
+                } else {
+                    assert_eq!(got, None, "cap={cap} step={step}");
+                }
+                assert_eq!(table.len(), names.len());
+                assert!(!table.is_empty());
+            }
+            for (at, expected) in names.iter().enumerate() {
+                let id = NameId(u32::try_from(at).unwrap_or(u32::MAX));
+                assert_eq!(table.get(id), Some(expected.as_str()));
+                assert_eq!(table.lookup(expected), Some(id));
+            }
+            let end = u32::try_from(names.len()).unwrap_or(u32::MAX);
+            assert_eq!(table.get(NameId(end)), None);
+            assert_eq!(table.get(NameId(end.saturating_add(1))), None);
+            assert_eq!(table.get(NameId(u32::MAX)), None);
+        }
     }
 }

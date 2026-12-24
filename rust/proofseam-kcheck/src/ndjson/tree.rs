@@ -43,7 +43,7 @@ impl Store for Tree {
         self.env.counts()
     }
 
-    fn intern_name(&mut self, name: Cow<'_, str>) -> Option<NameId> {
+    fn intern_name(&mut self, name: &str) -> Option<NameId> {
         self.names.intern_name(name)
     }
 

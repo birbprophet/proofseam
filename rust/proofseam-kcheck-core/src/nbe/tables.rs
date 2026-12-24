@@ -1,5 +1,3 @@
-use alloc::borrow::Cow;
-
 use super::identity::Identity;
 use super::source::Records;
 use super::state::word_bytes;
@@ -42,7 +40,7 @@ impl Tables {
         self.owner == Some(owner.key())
     }
 
-    pub fn intern_name(&mut self, name: Cow<'_, str>) -> Option<NameId> {
+    pub fn intern_name(&mut self, name: &str) -> Option<NameId> {
         self.names.intern_name(name)
     }
 

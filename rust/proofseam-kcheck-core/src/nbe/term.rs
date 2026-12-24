@@ -333,15 +333,12 @@ impl Terms {
         if let Some(found) = self.base.get(index(id.0)) {
             return found;
         }
-        self.outside(id)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn outside(&self, id: TermId) -> &Term {
-        id.scratch_index()
-            .and_then(|at| self.scratch.get(at))
-            .unwrap_or(&INVALID)
+        if let Some(at) = id.scratch_index()
+            && let Some(found) = self.scratch.get(at)
+        {
+            return found;
+        }
+        &INVALID
     }
 
     #[inline]
