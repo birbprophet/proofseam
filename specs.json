@@ -1584,6 +1584,11 @@
           "file": ".github/scripts/select-shards.ts",
           "find": "    throw new Error(`unsupported package path ${specifier} in ${importer}`);\n",
           "replace": ""
+        },
+        {
+          "file": ".github/scripts/select-shards.ts",
+          "find": "/^\\.{1,2}\\//u",
+          "replace": "/^\\.{1,2}(?:\\/|$)/u"
         }
       ]
     },

@@ -640,7 +640,7 @@ const candidateTargets = (input: {
   const { importer, specifier, aliases, tree } = input;
   const { files, symlinks } = tree;
   const aliased = resolveAlias(specifier, aliases);
-  if (aliased === undefined && !/^\.{1,2}(?:\/|$)/u.test(specifier)) {
+  if (aliased === undefined && !/^\.{1,2}\//u.test(specifier)) {
     if (
       PACKAGE_IMPORT.test(specifier) &&
       !/^@proofseam(?:\/|$)/u.test(specifier)

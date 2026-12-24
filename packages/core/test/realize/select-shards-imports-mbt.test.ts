@@ -114,6 +114,11 @@ const ROOT_DECOYS = [
   "caf\u00e9/leaf",
 ] as const;
 const BAD_SOURCES = [
+  ...Arr.flatMap([".", ".."], (specifier) => [
+    `import "${specifier}";`,
+    `export type * from "${specifier}";`,
+    `const later = require("${specifier}");`,
+  ]),
   ...Arr.map(ROOT_DECOYS, (specifier) => `import "${specifier}";`),
   'import "./leaf.ts" "./leaf.ts";',
   "const a = 1 const b = 2;",
@@ -211,6 +216,8 @@ const GOOD_TARGETS = [
   ["@proofseam/core/witness/leaf", [`${WITNESS}/leaf.ts`]],
   ["@proofseam/core/source/leaf", []],
   ["../../src/witness/leaf.ts", []],
+  ["./", [`${WITNESS}/index.ts`]],
+  ["../", ["packages/core/test/index.ts"]],
   ["effect/Array", []],
   ["@effect/platform-node/NodeServices", []],
   ["effect/.hidden/a..b", []],
@@ -574,6 +581,8 @@ it.effect(
             [`${WITNESS}/data.json`]: "{ not code",
             [`${WITNESS}/le%61f.ts`]: "export {};",
             [`${WITNESS}/linked.ts`]: "export {};",
+            [`${WITNESS}/index.ts`]: "export {};",
+            "packages/core/test/index.ts": "export {};",
             ...R.fromEntries(
               Arr.map(ROOT_DECOYS, (specifier) => [
                 `${specifier}.ts`,
