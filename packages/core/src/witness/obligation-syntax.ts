@@ -120,7 +120,7 @@ export const staticKey = (member: AstNode): string | null => {
   const v = isNode(key) ? key["value"] : undefined;
   return typeof v === "string" || typeof v === "number" ? String(v) : null;
 };
-export const calleeName = (call: AstNode): string => {
+const calleeName = (call: AstNode): string => {
   const callee = unwrap(call["callee"]);
   if (typeOf(callee) === "Identifier") return textOf(callee, "name");
   return isNode(callee) && typeOf(callee) === "MemberExpression"

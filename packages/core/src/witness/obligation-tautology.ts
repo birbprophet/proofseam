@@ -79,7 +79,14 @@ const NAMED_APIS = new Set([
 ]);
 const PURE_GLOBALS = new Set(["Boolean", "Number", "String", "BigInt"]);
 const API_ROOTS = new Set(["Verify", "fc", "assert", "Object", "Math"]);
-const EFFECT_FUNCTIONS = new Set(["fn", "fnUntraced", "fnUntracedEager"]);
+const MODULE_ROOTS = new Set([...API_ROOTS, "Effect"]);
+const EFFECT_FUNCTIONS = new Set([
+  "Effect.fn",
+  "Effect.fnUntraced",
+  "Effect.fnUntracedEager",
+]);
+const GUARDS = new Set(["expect", "fc.pre"]);
+const RUNNERS = new Set(["fc.assert", "fc.check"]);
 const CHECK_KEYS = [
   "check",
   "assert",
@@ -188,6 +195,9 @@ const importedApi = (source: string, name: string): string | null => {
     return name === "*" || name === "default" ? "fc" : `fc.${name}`;
   if (Str.endsWith("/FastCheck")(source) && name === "*") return "fc";
   if (name === "FastCheck" || name === "fc") return "fc";
+  if (source === "effect/Effect" && name !== "default")
+    return name === "*" ? "Effect" : `Effect.${name}`;
+  if (source === "effect" && name === "Effect") return "Effect";
   if (/^(?:node:)?assert(?:\/strict)?$/u.test(source))
     return name === "*" || name === "default" || name === "strict"
       ? "assert"
@@ -206,6 +216,7 @@ const evaluateProgram = (
   const undef = lit(undefined);
   const index = X.indexMutations(program);
   const findings = new Map<AstNode, ObligationFinding>();
+  const unresolved = new Map<AstNode, ObligationFinding>();
   const globals = new Map<string, Val>();
   const chosen = new Map<string, Val>();
   const operands = new Map<AstNode, readonly [Val, Val]>();
@@ -237,8 +248,9 @@ const evaluateProgram = (
   const record = (kind: ObligationFindingKind, node: AstNode) => {
     if (active === 0 || quiet > 0) return;
     flagged += 1;
-    if (findings.has(node)) return;
-    findings.set(node, { kind, offset: X.startOf(site ?? node) });
+    const into = kind === "unresolved" ? unresolved : findings;
+    if (into.has(node)) return;
+    into.set(node, { kind, offset: X.startOf(site ?? node) });
   };
   const textAt = (n: AstNode) =>
     Str.slice(X.startOf(n), Number(n["end"]))(source);
@@ -300,7 +312,7 @@ const evaluateProgram = (
     if (base.tag === "api") {
       if (base.path === "ns") {
         if (NAMED_APIS.has(key)) return values.api(key);
-      } else if (API_ROOTS.has(base.path))
+      } else if (MODULE_ROOTS.has(base.path))
         return key === "default" ? base : values.api(`${base.path}.${key}`);
     }
     if (base.tag === "expect" && key === "not")
@@ -380,7 +392,7 @@ const evaluateProgram = (
       return;
     }
     if (v.tag === "wrapped") {
-      for (const f of v.fns) escape(st, f);
+      escape(st, v.body);
       return;
     }
     if (v.tag === "expect") {
@@ -908,8 +920,7 @@ const evaluateProgram = (
       return;
     }
     if (v.tag === "wrapped") {
-      for (const f of v.fns)
-        runPredicate(st, f, v.forwards ? args : null, false, call);
+      runPredicate(st, v.body, args, false, call);
       return;
     }
     if (v.tag !== "fn") {
@@ -1202,10 +1213,11 @@ const evaluateProgram = (
   ): void => {
     const stated = EXPLORERS.has(path) && literalChecks(call);
     for (const variant of variantsOf(st, items)) {
+      if (A.some(variant, (item) => item.open)) record("unresolved", call);
       const item = PROPERTIES.has(path) ? variant.at(-1) : variant[0];
       const value = item?.value ?? undef;
-      if (item?.open === true) record("unresolved", call);
-      else if (TAPES.has(path)) runTape(st, value, call);
+      if (item?.open === true) continue;
+      if (TAPES.has(path)) runTape(st, value, call);
       else if (EXPLORERS.has(path)) runModel(st, value, call, stated);
       else runPredicate(st, value, null, true, call);
     }
@@ -1223,10 +1235,13 @@ const evaluateProgram = (
       ),
     }));
     if (!A.some(found, ({ spec }) => spec._tag === "Some")) return;
-    for (const { open, spec } of found)
+    for (const { open, spec } of found) {
+      if (open) record("unresolved", call);
       if (spec._tag === "Some") runTape(st, spec.value.value, call);
-      else if (open) record("unresolved", call);
+    }
   };
+  const isCallable = (v: Val): boolean =>
+    A.some(values.optionsOf(v), (o) => o.tag === "fn" || o.tag === "wrapped");
   const applyApi = (
     st: State,
     env: Env,
@@ -1237,19 +1252,17 @@ const evaluateProgram = (
     const nodes = A.map(items, (item) => item.node);
     const vals = A.map(items, (item) => item.value);
     const [first = undef, second = undef] = vals;
+    const open = A.some(items, (item) => item.open);
     const assertion = ASSERTIONS.get(path);
+    if (open && (assertion !== undefined || GUARDS.has(path)))
+      record("unresolved", call);
+    if (open && RUNNERS.has(path)) within(() => record("unresolved", call));
     if (assertion !== undefined) {
-      if (!isStated(items, ARITY[assertion])) {
-        record("unresolved", call);
-        return unknownCall(st, vals);
-      }
+      if (!isStated(items, ARITY[assertion])) return unknownCall(st, vals);
       judge(st, assertion, call, nodes, vals, false);
       return undef;
     }
-    if (path === "expect" && !isStated(items, 1)) {
-      record("unresolved", call);
-      return unknownCall(st, vals);
-    }
+    if (GUARDS.has(path) && !isStated(items, 1)) return unknownCall(st, vals);
     if (path === "expect")
       return values.expectation(
         first,
@@ -1260,15 +1273,18 @@ const evaluateProgram = (
       within(() => runObligation(st, path, call, items));
       return unknownCall(st, vals);
     }
-    if (path === "fc.pre" && !isStated(items, 1)) {
-      record("unresolved", call);
-      return unknownCall(st, vals);
-    }
-    if (A.some(items, (item) => item.open)) return undefined;
     if (path === "fc.pre") {
       if (values.truth(first) === false) record("vacuous-guard", call);
       return undef;
     }
+    if (EFFECT_FUNCTIONS.has(path)) {
+      const body = A.findFirst(vals, isCallable);
+      unknownCall(st, vals);
+      return body._tag === "Some"
+        ? values.wrapped(body.value)
+        : values.api(path);
+    }
+    if (open) return undefined;
     if (PURE_GLOBALS.has(path) && vals.length === 1)
       return values.coerce(path, first);
     if (Str.startsWith("Math.")(path) && path !== "Math.random")
@@ -1365,10 +1381,9 @@ const evaluateProgram = (
         live += 1;
         return unknownCall(st, vals);
       }
-      if (ARITY[matcher] > 1 && !isStated(items, 1)) {
-        record("unresolved", call);
+      if (spread) record("unresolved", call);
+      if (ARITY[matcher] > 1 && !isStated(items, 1))
         return unknownCall(st, vals);
-      }
       judge(
         st,
         matcher,
@@ -1390,20 +1405,11 @@ const evaluateProgram = (
     within(() => runWrapper(st, call, items));
     if (target.tag === "choice" && A.some(target.options, mayObligate))
       within(() => record("unresolved", call));
-    const fns = A.filter(vals, (v) =>
-      A.some(values.optionsOf(v), (o) => o.tag === "fn" || o.tag === "wrapped")
-    );
-    let maker = key;
-    if (
-      maker === "" &&
-      X.isNode(callee) &&
-      X.typeOf(callee) === "CallExpression"
-    )
-      maker = X.calleeName(callee);
-    unknownCall(st, [target, ...(base === undefined ? [] : [base]), ...vals]);
-    return fns.length > 0
-      ? values.wrapped(fns, EFFECT_FUNCTIONS.has(maker))
-      : fresh();
+    return unknownCall(st, [
+      target,
+      ...(base === undefined ? [] : [base]),
+      ...vals,
+    ]);
   };
 
   const evalObject = (st: State, env: Env, node: AstNode): Val => {
@@ -1934,7 +1940,7 @@ const evaluateProgram = (
     return [{ kind: "unresolved", offset: 0 }];
   }
   return A.sort(
-    [...findings.values()],
+    [...findings.values(), ...unresolved.values()],
     Order.mapInput(Order.Number, (f: ObligationFinding) => f.offset)
   );
 };

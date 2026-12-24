@@ -8,6 +8,9 @@ import type * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Num from "effect/Number";
+import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
@@ -19,6 +22,11 @@ import { assert, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 `;
 const MARK = "§";
+const OPEN_MARK = "¶";
+const MANY_BRANCHES = Arr.join(
+  Arr.makeBy(8, (i) => `...(f(${i}) ? [fc.integer()] : [fc.nat()])`),
+  ", "
+);
 type Code = C.ProofseamDiagnosticCode;
 const CIRCULAR = "PROOFSEAM_CIRCULAR_OBLIGATION";
 const VACUOUS = "PROOFSEAM_VACUOUS_OBLIGATION";
@@ -53,6 +61,86 @@ Verify.model({ spec: {
 
 type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
+  [UNRESOLVED, () => prop("§assert.strictEqual(...imported, imported);")],
+  [UNRESOLVED, () => `§fc.property(${MANY_BRANCHES}, (x) => x === f(x));`],
+  [VACUOUS, () => `¶fc.property(${MANY_BRANCHES}, (x) =>\n§x === x);`],
+  [UNRESOLVED, () => "§fc.property(...imported, (x) => x === f(x));"],
+  [
+    UNRESOLVED,
+    () =>
+      "§fc.property(...(flag ? [fc.integer()] : imported), (x) => x === f(x));",
+  ],
+  [UNRESOLVED, () => "§fc.property(fc.integer(), ...((x) => x === x));"],
+  [
+    UNRESOLVED,
+    () =>
+      "§checkTape({ gen: (t) => 1, prop: (x) => { assert(f(x) === 1); } }, ...imported);",
+  ],
+  [
+    UNRESOLVED,
+    () => "§Verify.model({ check: (s) => s.x === 1 }, ...imported);",
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      "§runs(...imported, { gen: (t) => 1, prop: (x) => { assert(f(x) === 1); } });",
+  ],
+  [UNRESOLVED, () => "§fc.assert(...imported);"],
+  [UNRESOLVED, () => prop("§assert(f(target) === other, ...notes());")],
+  [UNRESOLVED, () => prop("§assert.strictEqual(...pair(target), target);")],
+  [
+    CIRCULAR,
+    (d) =>
+      prop(
+        `${chain(d, "target")}§¶assert.strictEqual(${last(d)}, target, ...notes());`
+      ),
+  ],
+  [UNRESOLVED, () => prop("§expect(f(target), ...notes()).toBe(1);")],
+  [UNRESOLVED, () => prop("§expect(f(target)).toBe(1, ...notes());")],
+  [UNRESOLVED, () => prop("§expect(f(target) === 1).toBeTruthy(...notes());")],
+  [
+    UNRESOLVED,
+    () => prop("§fc.pre(target > 1, ...notes()); assert(f(target) === 1);"),
+  ],
+  [
+    UNRESOLVED,
+    () => "§Verify.model({ check: importedFactory((x) => x > 0) });",
+  ],
+  [
+    UNRESOLVED,
+    () => "§Verify.model({ check: importedFactory((x) => x === x) });",
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      "const p = importedFactory((x) => x > 0);\n§fc.property(fc.integer(), p);",
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      "§checkTape({ gen: (t) => 1, prop: lib.fnUntraced((x) => { assert(f(x) === 1); }) });",
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      '§checkTape({ gen: (t) => 1, prop: lib.fn("a")((x) => { assert(f(x) === 1); }) });',
+  ],
+  [
+    UNRESOLVED,
+    () => "§checkTape({ gen: (t) => 1, prop: Effect.fn(imported) });",
+  ],
+  [
+    CIRCULAR,
+    (d) =>
+      `checkTape({ gen: (t) => t.int(0, 9), prop: Effect.fn("tape")(function* (x) {
+${chain(d, "x")}§assert(${last(d)} === x); }) });`,
+  ],
+  [
+    VACUOUS,
+    () => `import { fnUntraced } from "effect/Effect"; import { Effect as E } from "effect";
+checkTape({ gen: (t) => 1, prop: fnUntraced(function* (x) {\n§assert(x === x); }) });
+checkTape({ gen: (t) => 1, prop: E.fn(function* (x) { assert(f(x) === 1); }) });`,
+  ],
   [
     CIRCULAR,
     (d) => `const arbs = flag ? [fc.integer()] : [fc.nat(), fc.nat()];
@@ -189,7 +277,7 @@ runs(...(flag ? [tapeOf((x) => { assert(f(x) === x); })] : [tapeOf((x) => {
     () =>
       "const parts = [fc.integer()];\nfc.property(...[...parts, (x) => §x === x]);",
   ],
-  [VACUOUS, () => "fc.assert(fc.property(...arbitraries(), (x) => §x === x));"],
+  [VACUOUS, () => "¶fc.property(...arbitraries(), (x) =>\n§x === x);"],
   [
     CIRCULAR,
     (d) =>
@@ -209,7 +297,7 @@ runs(...(flag ? [tapeOf((x) => { assert(f(x) === x); })] : [tapeOf((x) => {
   [
     VACUOUS,
     () =>
-      "runs(...[...extra(), { gen: (t) => 1, prop: (x) => {\n§assert(x === x); } }]);",
+      "¶runs(...[...extra(), { gen: (t) => 1, prop: (x) => {\n§assert(x === x); } }]);",
   ],
   [
     VACUOUS,
@@ -429,10 +517,8 @@ const a = f(1) ? m : k; const b = f(2) ? m : k; assert(a.r === b.r);`),
     prop(
       "const xs = []; xs[0] = target; if (xs.length === 1) { assert(f(target) === 1); }"
     ),
-  () => "fc.assert(fc.property(...arbitraries(), (x) => x === f(x)));",
   () => "fc.assert(fc.property(...[fc.integer(), (x) => x === f(x)]));",
   () => prop("assert.strictEqual(...[f(target), target]);"),
-  () => prop("assert(f(target) === other, ...notes());"),
   () =>
     prop(
       "const xs = []; xs[0] = target; for (const x of xs) assert(f(x) === 1);"
@@ -549,9 +635,6 @@ const scan = (source: string) =>
     W.collectDiagnostics({ source, filename: "suite.mbt.test.ts" }),
     ({ code, line }) => ({ code, line })
   );
-const lineOf = (source: string, offset: number) =>
-  Str.split("\n")(Str.slice(0, offset)(source)).length;
-
 type Expr =
   | { readonly k: "var"; readonly n: number }
   | { readonly k: "num"; readonly n: number }
@@ -812,13 +895,32 @@ describe("@proofseam/core/witness tautological-obligation detector", () => {
           Effect.sync(() => {
             const [code, make] = entry;
             const marked = `${IMPORTS}${Str.repeat(pad)("\n")}${make(depth)}`;
-            const at = Str.indexOf(MARK)(marked);
-            assert.strictEqual(at._tag, "Some", marked);
-            if (at._tag === "None") return;
-            const source = Str.replace(MARK, "")(marked);
+            const lineAt = (mark: string) =>
+              Arr.findFirstIndex(
+                Str.split("\n")(marked),
+                Str.includes(mark)
+              ).pipe(Option.map(Num.increment));
+            const [at, open] = [lineAt(MARK), lineAt(OPEN_MARK)];
+            const source = Str.replace(
+              OPEN_MARK,
+              ""
+            )(Str.replace(MARK, "")(marked));
+            assert.isTrue(Option.isSome(at), marked);
+            const key = (f: {
+              readonly code: string;
+              readonly line: number | undefined;
+            }) => `${f.code}:${String(f.line)}`;
             assert.deepStrictEqual(
-              scan(source),
-              [{ code, line: lineOf(source, at.value) }],
+              Arr.sort(Arr.map(scan(source), key), Order.String),
+              Arr.sort(
+                [
+                  ...Arr.map(Option.toArray(at), (line) => key({ code, line })),
+                  ...Arr.map(Option.toArray(open), (line) =>
+                    key({ code: UNRESOLVED, line })
+                  ),
+                ],
+                Order.String
+              ),
               source
             );
           }),

@@ -30,8 +30,7 @@ export type Val =
   | {
       readonly tag: "wrapped";
       readonly id: number;
-      readonly fns: ReadonlyArray<Val>;
-      readonly forwards: boolean;
+      readonly body: Val;
     }
   | {
       readonly tag: "expect";
@@ -198,12 +197,7 @@ export const makeValues = () => {
     node,
     scope,
   });
-  const wrapped = (fns: ReadonlyArray<Val>, forwards: boolean): Val => ({
-    tag: "wrapped",
-    id: id(),
-    fns,
-    forwards,
-  });
+  const wrapped = (body: Val): Val => ({ tag: "wrapped", id: id(), body });
   const expectation = (
     subject: Val,
     node: AstNode | undefined,

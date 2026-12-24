@@ -5051,8 +5051,8 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (spec._tag === \"Some\") runTape(st, spec.value.value, call);\n      else if",
-          "replace": "if"
+          "find": "if (spec._tag === \"Some\") runTape(st, spec.value.value, call);",
+          "replace": ""
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -5131,8 +5131,13 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "unknownCall(st, [target, ...(base === undefined ? [] : [base]), ...vals]);",
-          "replace": "unknownCall(st, base === undefined ? vals : [base, ...vals]);"
+          "find": "return unknownCall(st, [\n      target,\n      ...(base === undefined ? [] : [base]),\n      ...vals,\n    ]);",
+          "replace": "return unknownCall(st, base === undefined ? vals : [base, ...vals]);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "return unknownCall(st, [\n      target,\n      ...(base === undefined ? [] : [base]),\n      ...vals,\n    ]);",
+          "replace": "const callback = A.findFirst(vals, isCallable);\n    unknownCall(st, [target, ...vals]);\n    return callback._tag === \"Some\" ? values.wrapped(callback.value) : fresh();"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -5146,8 +5151,38 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (item?.open === true) record(\"unresolved\", call);\n      else if",
-          "replace": "if"
+          "find": "if (item?.open === true) continue;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (A.some(variant, (item) => item.open)) record(\"unresolved\", call);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (open && (assertion !== undefined || GUARDS.has(path)))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (open && RUNNERS.has(path)) within(() => record(\"unresolved\", call));",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (spread) record(\"unresolved\", call);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "const into = kind === \"unresolved\" ? unresolved : findings;",
+          "replace": "const into = findings;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (source === \"effect\" && name === \"Effect\") return \"Effect\";",
+          "replace": "if (false) return \"Effect\";"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -5161,7 +5196,7 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "else if (open) record(\"unresolved\", call);",
+          "find": "if (open) record(\"unresolved\", call);",
           "replace": ""
         },
         {
@@ -5186,8 +5221,8 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "flagged += 1;\n    if (findings.has(node)) return;",
-          "replace": "if (findings.has(node)) return;\n    flagged += 1;"
+          "find": "flagged += 1;\n    const into = kind === \"unresolved\" ? unresolved : findings;\n    if (into.has(node)) return;",
+          "replace": "const into = kind === \"unresolved\" ? unresolved : findings;\n    if (into.has(node)) return;\n    flagged += 1;"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -5256,8 +5291,8 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "v.forwards ? args : null",
-          "replace": "null"
+          "find": "runPredicate(st, v.body, args, false, call);",
+          "replace": "runPredicate(st, v.body, null, false, call);"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
