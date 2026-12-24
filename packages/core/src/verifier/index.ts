@@ -660,9 +660,24 @@ export const makeLean4VerifierLayer = (
     })
   );
 
+type ReceiptKeyConfig = Pick<
+  IndependentKernelOptions<VerifyRequest, VerifierError>,
+  "receiptHmacKey"
+>;
+const signAudit = (
+  report: LeanAuditReport,
+  secret: string | Uint8Array | undefined
+): LeanAuditReport =>
+  secret === undefined
+    ? report
+    : Result.match(C.signReceiptHmac(report.receipt, secret), {
+        onFailure: () => report,
+        onSuccess: (receipt) => ({ ...report, receipt }),
+      });
+
 export const makeIndependentKernelVerifierLayer =
   createIndependentKernelVerifierLayer<
-    Lean4VerifierConfig,
+    Lean4VerifierConfig & ReceiptKeyConfig,
     VerifyRequest,
     C.VerificationReceipt,
     LeanAuditReport,
@@ -703,7 +718,7 @@ export const makeIndependentKernelVerifierLayer =
         return (req, strictInternal, onStage) =>
           makeLeanAuditRunner(cfg, ctx, strictInternal, (stage) =>
             onStage({
-              report: stage.report,
+              report: signAudit(stage.report, cfg.receiptHmacKey),
               leanBin: stage.leanBin,
               run: stage.run,
               runRaw: (driverDir, command, args, env, timeoutMs) => {

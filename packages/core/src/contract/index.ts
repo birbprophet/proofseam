@@ -139,4 +139,6 @@ export {
   PermissionMap,
   WorkflowContractRule,
   WorkflowGateStepRule,
+  WorkflowStepOrderRule,
+  WorkflowStepSelector,
 } from "./contract-lock.ts";
