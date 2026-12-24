@@ -69,6 +69,10 @@ const SPLIT_SUITES = {
     suites: 2,
     breaks: 2,
   },
+  "packages/core/test/verifier/generated-entry.mbt.test.ts": {
+    suites: 3,
+    breaks: 31,
+  },
   "packages/core/test/verifier/kcheck-realize-mbt.test.ts": {
     suites: 8,
     breaks: 88,
@@ -76,6 +80,10 @@ const SPLIT_SUITES = {
   "packages/core/test/verifier/kcheck-rules-mutants.test.ts": {
     suites: 3,
     breaks: 17,
+  },
+  "packages/core/test/verifier/lean-options.mbt.test.ts": {
+    suites: 2,
+    breaks: 11,
   },
   "packages/core/test/verifier/olean-extension-mbt.test.ts": {
     suites: 4,

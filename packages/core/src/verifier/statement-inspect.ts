@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
-import { isSafeLeanOption } from "./lean-driver.ts";
+import { isBoundedLeanOption, isSafeLeanOption } from "./lean-driver.ts";
 import { badAx, joinCsv, sortStr, STD_AX } from "./types.ts";
 
 export { OLEAN_EXTENSIONS } from "./lean-driver.ts";
@@ -212,6 +212,7 @@ const checkIdentToken = (
 const TRIVIA_RE = /[ \t\r\n]+|--[^\n]*/y;
 const OPTION_NAME_RE = /[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*/y;
 const OPTION_VALUE_RE = /(?:true|false)(?![\p{L}\p{N}_'!?.«])/uy;
+const OPTION_NUMBER_RE = /[0-9]+(?![\p{L}\p{N}_'!?.«])/uy;
 const matchAt = (r: RegExp, raw: string, at: number) => {
   r.lastIndex = at;
   return r.exec(raw)?.[0];
@@ -239,6 +240,11 @@ const safeOptionEnd = (raw: string, from: number): number | undefined => {
   if (name === undefined) return undefined;
   const nameEnd = nameAt + name.length;
   const valueAt = skipTrivia(raw, nameEnd);
+  const digits = matchAt(OPTION_NUMBER_RE, raw, valueAt);
+  if (digits !== undefined)
+    return isBoundedLeanOption({ name, digits })
+      ? valueAt + digits.length
+      : undefined;
   const value = matchAt(OPTION_VALUE_RE, raw, valueAt);
   if (value === undefined || valueAt === nameEnd) return undefined;
   return isSafeLeanOption({ name, value: value === "true" })
