@@ -92,6 +92,10 @@ impl Term {
         self.shape & SIZE_MAX
     }
 
+    pub(super) const fn missing(&self) -> bool {
+        self.range == u32::MAX
+    }
+
     pub(super) const fn closed(&self) -> bool {
         self.range == 0
     }

@@ -379,6 +379,9 @@ impl Heap {
 
     pub(super) fn deepen(&mut self, scope: &Scope, value: Val) -> Result<Scope, Code> {
         let inner = self.bind(scope, value)?;
+        if scope.context == UNKNOWN {
+            return Ok(inner);
+        }
         let context = self.link(scope.context, value)?;
         Ok(Scope { context, ..inner })
     }
@@ -566,6 +569,9 @@ impl Heap {
 
     pub(super) fn close(&mut self, shape: Shape, term: TermId, scope: &Scope) -> Result<Val, Code> {
         let info = *self.terms.get(term);
+        if info.missing() {
+            return Err(Fail::Invalid.into());
+        }
         let term = self.terms.first_copy(term);
         let (used, state) = if is_deep(&info) {
             let chain = self.chain(&info, scope)?;

@@ -260,3 +260,64 @@ fn exports_and_aliases_never_pass_the_capacity() {
     }
     assert!(full > 1_000, "{full}");
 }
+
+#[test]
+fn deepening_after_binding_keeps_every_variable_and_level() -> Res<()> {
+    let mut random = Random(0xe703_7ed1_a0b4_28db);
+    let levels = LevelArena::new();
+    let mut mixed = 0_usize;
+    for _ in 0..400_u32 {
+        let mut heap = Heap::new(NODES, true, true);
+        let sort = heap.make(Cell::Sort(levels.zero()))?;
+        let mut scope = Scope::rooted(0);
+        let mut bound = Vec::new();
+        let size = pick(&mut random, &[3_u32, 40, 140])?;
+        for level in 0..size {
+            let value = heap.local(level, sort)?;
+            scope = if random.below(4) == 0 {
+                count(&mut mixed);
+                heap.bind(&scope, value)?
+            } else {
+                heap.deepen(&scope, value)?
+            };
+            bound.push(value);
+        }
+        bound.reverse();
+        let idx = random.below(size);
+        let term = reading(&mut heap, &levels, &[idx]).ok_or(Fail::Nodes)?;
+        let closed = heap.close(Shape::Lam, term, &scope)?;
+        let opened = heap.opened(term, environment(&heap, closed)?);
+        assert_eq!(Some(&heap.peek(&opened, idx)), bound.get(place(idx)));
+        let own = bound.get(place(idx)).map_or(0, |&value| heap.level(value));
+        assert!(
+            (own..=size).contains(&heap.level(closed)),
+            "{idx} of {size}"
+        );
+    }
+    assert!(mixed > 1_000, "{mixed}");
+    Ok(())
+}
+
+#[test]
+fn handles_without_a_term_are_never_closed() -> Res<()> {
+    let mut random = Random(0x8ebc_6af0_9c88_c6e3);
+    let levels = LevelArena::new();
+    for _ in 0..400_u32 {
+        let mut heap = Heap::new(NODES, true, true);
+        let kept = random.below(5);
+        for idx in 0..kept {
+            reading(&mut heap, &levels, &[idx]).ok_or(Fail::Nodes)?;
+        }
+        let sort = heap.make(Cell::Sort(levels.zero()))?;
+        let mut scope = Scope::rooted(0);
+        for _ in 0..8_u32 {
+            scope = heap.deepen(&scope, sort)?;
+        }
+        let at = TermId(random.below(12) | pick(&mut random, &[0, 1 << 31])?);
+        let exists = at.is_base() && at.0 < kept;
+        for shape in [Shape::Lam, Shape::Pi, Shape::Thunk] {
+            assert_eq!(heap.close(shape, at, &scope).is_ok(), exists, "{at:?}");
+        }
+    }
+    Ok(())
+}
