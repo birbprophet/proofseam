@@ -101,14 +101,14 @@ pub struct Scope {
 
 impl Scope {
     #[must_use]
-    pub const fn rooted(root: u32) -> Self {
+    pub const fn empty() -> Self {
         Self {
             top: 0,
             count: 0,
             env: 0,
             mask: 0,
             extent: 0,
-            root,
+            root: 0,
             context: 0,
             chain: 0,
             epoch: UNOPENED,
@@ -280,6 +280,16 @@ impl Heap {
         Ok(id)
     }
 
+    pub fn scope(&self, root: u32) -> Result<Scope, Code> {
+        let scope = Scope {
+            root,
+            epoch: self.epoch,
+            ..Scope::empty()
+        };
+        self.live(&scope)?;
+        Ok(scope)
+    }
+
     #[inline]
     fn insert(
         &mut self,
@@ -389,7 +399,8 @@ impl Heap {
     }
 
     fn live(&self, scope: &Scope) -> Result<(), Code> {
-        let own = scope.epoch == self.epoch || scope.epoch == UNOPENED && scope.count == 0;
+        let own = scope.epoch == self.epoch
+            || scope.epoch == UNOPENED && scope.root == 0 && scope.count == 0;
         let rooted = index(scope.root) < self.roots.len();
         let linked = scope.context == UNKNOWN || index(scope.context) < self.contexts.len();
         if own && rooted && linked {
@@ -864,7 +875,7 @@ mod tests {
     use super::super::recall::Key;
     use super::super::table::{hash1, pair};
     use super::super::term::{Node, TermId};
-    use super::{Cell, DEEP, Heap, ID_LIMIT, NEAR, Scope, Shape, UNKNOWN, Val};
+    use super::{Cell, DEEP, Heap, ID_LIMIT, NEAR, Scope, Shape, UNKNOWN, UNOPENED, Val};
     use crate::level::{LevelArena, LevelId, NameId};
     use crate::nat::Nat;
 
@@ -911,7 +922,7 @@ mod tests {
     }
 
     fn filled(heap: &mut Heap, count: u32, way: u32) -> Result<(Scope, Vec<Val>), Code> {
-        let mut scope = Scope::rooted(0);
+        let mut scope = Scope::empty();
         let mut values = Vec::new();
         for level in 0..count {
             let value = heap.local(level, Val::NONE)?;
@@ -1046,7 +1057,7 @@ mod tests {
         let mut heap = Heap::new(NODES, true, true);
         let mut scopes = Vec::new();
         for changed in [None, Some(31), Some(33), Some(0), Some(40), Some(127)] {
-            let mut scope = Scope::rooted(0);
+            let mut scope = Scope::empty();
             let mut view = Vec::new();
             for idx in (0..160_u32).rev() {
                 let value = if idx == 32 {
@@ -1134,7 +1145,7 @@ mod tests {
             for past in 0..4_u32 {
                 for bad in [past, (1 << 31) + stored + past, u32::MAX - past].map(TermId) {
                     for shape in SHAPES {
-                        for scope in [Scope::rooted(0), scope] {
+                        for scope in [Scope::empty(), scope] {
                             assert_eq!(heap.close(shape, bad, &scope), Err(invalid));
                         }
                     }
@@ -1185,7 +1196,11 @@ mod tests {
                     assert_eq!(heap.opened(bad).err(), Some(invalid));
                 }
                 assert_eq!(heap.root(0, past + 1), Err(invalid));
-                let unrooted = Scope::rooted(past + 1);
+                assert_eq!(heap.scope(past + 1).err(), Some(invalid));
+                let unrooted = Scope {
+                    root: past + 1,
+                    ..heap.scope(0)?
+                };
                 for &term in &terms {
                     assert_eq!(heap.close(Shape::Lam, term, &unrooted), Err(invalid));
                     assert_eq!(heap.reach(term, &unrooted), Err(invalid));
@@ -1235,7 +1250,7 @@ mod tests {
     #[test]
     fn a_scope_from_before_a_clear_cannot_link_to_itself() -> Result<(), Code> {
         let mut heap = Heap::new(1024, true, true);
-        let root = Scope::rooted(0);
+        let root = Scope::empty();
         let first = heap.local(0, Val::NONE)?;
         let old = heap.deepen(&root, first)?;
         heap.clear();
@@ -1289,6 +1304,54 @@ mod tests {
     }
 
     #[test]
+    fn roots_with_equal_ids_do_not_carry_over() -> Result<(), Code> {
+        let mut levels = LevelArena::new();
+        let level = levels.param(NameId(0)).ok_or(Fail::Invalid)?;
+        for count in 1..5_u32 {
+            let mut heaps = [Heap::new(NODES, true, true), Heap::new(NODES, true, true)];
+            let mut old: Vec<(Scope, (u32, u32))> = Vec::new();
+            for round in 0..4_u32 {
+                for (side, heap) in (0_u32..).zip(&mut heaps) {
+                    heap.clear();
+                    let term = heap.terms.make(&levels, Node::Sort(level))?;
+                    heap.make(Cell::Sort(level))?;
+                    let mut fresh = Vec::new();
+                    for id in 1..=count {
+                        let parts = (round * 100 + side * 10 + id, 0);
+                        assert_eq!(heap.root(parts.0, parts.1), Ok(id));
+                        fresh.push((heap.scope(id)?, parts));
+                    }
+                    for (scope, parts) in &fresh {
+                        assert_eq!(heap.root_parts(scope.root), Some(*parts));
+                        let at = heap.close(Shape::Lam, term, scope)?;
+                        assert_eq!(heap.opened(at)?.root, scope.root);
+                        assert!(heap.covers(term, scope, at));
+                        for (stale, parts) in &old {
+                            assert_ne!(heap.root_parts(stale.root), Some(*parts));
+                            assert!(!heap.covers(term, stale, at));
+                        }
+                        let loose = Scope {
+                            epoch: UNOPENED,
+                            ..*scope
+                        };
+                        assert!(!heap.covers(term, &loose, at));
+                        check_refused(heap, &loose, &[term]);
+                    }
+                    for (stale, _) in &old {
+                        check_refused(heap, stale, &[term]);
+                    }
+                    for scope in [Scope::empty(), heap.scope(0)?] {
+                        let inner = heap.bind(&scope, Val(1))?;
+                        assert_eq!(heap.lookup(&inner, 0), Ok(Val(1)));
+                    }
+                    old.extend(fresh);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn scopes_with_missing_parts_are_refused_and_change_nothing() -> Result<(), Code> {
         let levels = LevelArena::new();
         for roots in 0..4_u32 {
@@ -1302,7 +1365,9 @@ mod tests {
                 let contexts = u32::try_from(heap.contexts.len()).map_err(|_| Fail::Nodes)?;
                 for past in [0, 1, 7] {
                     for root in [roots + 1 + past, u32::MAX - past] {
-                        check_refused(&mut heap, &Scope::rooted(root), &[term]);
+                        assert_eq!(heap.scope(root).err(), Some(Fail::Invalid.into()));
+                        let bare = heap.scope(0)?;
+                        check_refused(&mut heap, &Scope { root, ..bare }, &[term]);
                         check_refused(&mut heap, &Scope { root, ..scope }, &[term]);
                     }
                     for context in [contexts + past, UNKNOWN - 1 - past] {
@@ -1330,7 +1395,7 @@ mod tests {
                 }
                 for root in 0..=roots {
                     let value = heap.local(count, Val::NONE)?;
-                    let scope = heap.deepen(&Scope::rooted(root), value)?;
+                    let scope = heap.deepen(&heap.scope(root)?, value)?;
                     assert_eq!(heap.lookup(&scope, 0), Ok(value));
                 }
             }
@@ -1343,7 +1408,7 @@ mod tests {
         for room in 2..40 {
             let mut heap = Heap::new(room, true, true);
             let value = heap.local(0, Val::NONE)?;
-            let mut scope = Scope::rooted(0);
+            let mut scope = Scope::empty();
             for _ in 1..room {
                 scope = heap.deepen(&scope, value)?;
             }
