@@ -95,9 +95,22 @@ pub(super) fn add(core: &mut Core, header: &Header, kind: Kind) -> Res<()> {
 }
 
 fn proof_shape(core: &mut Core, ty: TermId) -> Res<(u64, Proof)> {
-    let mut at = core.open_term(ty)?;
     let mut skip = 0_u64;
     let mut bit = 1_u64;
+    let vars = core.heap.vars_len();
+    let (mut term, mut scope) = (ty, Scope::rooted(0));
+    while let Node::Pi(domain, body) = core.node(term) {
+        let domain = core.eval(domain, &scope)?;
+        if bit != 0 && core.is_prop(domain)? {
+            skip |= bit;
+        }
+        bit = bit.wrapping_shl(1);
+        let local = core.binder_local(term, &scope, body, domain)?;
+        scope = core.heap.deepen(&scope, local)?;
+        term = body;
+    }
+    let mut at = core.eval(term, &scope)?;
+    core.heap.vars.truncate(vars);
     while matches!(core.heap.cell(at), Cell::Pi { .. }) {
         let domain = core.domain(at)?;
         if bit != 0 && core.is_prop(domain)? {

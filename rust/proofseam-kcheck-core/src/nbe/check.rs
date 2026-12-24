@@ -123,13 +123,22 @@ impl Core {
     ) -> Res<(LevelId, Scope)> {
         let used = self.heap.terms.get(body).uses(0);
         let (level, domain) = self.check_sort(ty, scope, used)?;
-        let local = if used {
-            let depth = self.heap.reach(term, scope).max(self.heap.level(domain));
-            self.heap.local(depth, domain)?
-        } else {
-            Val::NONE
-        };
+        let local = self.binder_local(term, scope, body, domain)?;
         Ok((level, self.heap.deepen(scope, local)?))
+    }
+
+    pub(super) fn binder_local(
+        &mut self,
+        term: TermId,
+        scope: &Scope,
+        body: TermId,
+        domain: Val,
+    ) -> Res<Val> {
+        if !self.heap.terms.get(body).uses(0) {
+            return Ok(Val::NONE);
+        }
+        let depth = self.heap.reach(term, scope).max(self.heap.level(domain));
+        self.heap.local(depth, domain)
     }
 
     fn check_body(&mut self, term: TermId, scope: &Scope) -> Res<()> {
