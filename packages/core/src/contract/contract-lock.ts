@@ -94,6 +94,44 @@ export const WorkflowGateStepRule = St({
 );
 export type WorkflowGateStepRule = typeof WorkflowGateStepRule.Type;
 
+export const WorkflowStepSelector = St({
+  stepName: Opt(NE),
+  runIncludes: Opt(NE),
+  usesPrefix: Opt(NE),
+}).check(
+  S.makeFilter(
+    (s) =>
+      s.stepName !== undefined ||
+      s.runIncludes !== undefined ||
+      s.usesPrefix !== undefined ||
+      "workflow step selector requires stepName, runIncludes, or usesPrefix"
+  )
+);
+export type WorkflowStepSelector = typeof WorkflowStepSelector.Type;
+
+const canonicalSelector = (s: WorkflowStepSelector): ReadonlyArray<S.Json> => [
+  s.stepName ?? null,
+  s.runIncludes ?? null,
+  s.usesPrefix ?? null,
+];
+
+const selectorKey = (s: WorkflowStepSelector): string =>
+  canonicalJson(canonicalSelector(s));
+
+export const WorkflowStepOrderRule = St({
+  job: NE,
+  sequence: A(WorkflowStepSelector),
+}).check(
+  S.makeFilter((r) => {
+    if (r.sequence.length < 2)
+      return "step order sequence requires at least two steps";
+    if (!uniqueBy(r.sequence, selectorKey))
+      return "step order sequence repeats a step selector";
+    return undefined;
+  })
+);
+export type WorkflowStepOrderRule = typeof WorkflowStepOrderRule.Type;
+
 export const WorkflowContractRule = St({
   id: NE,
   path: ContractRepoPath,
@@ -107,6 +145,7 @@ export const WorkflowContractRule = St({
   allowedLocalActions: Opt(B),
   requiredJobs: A(NE),
   requiredGateSteps: Opt(A(WorkflowGateStepRule)),
+  requiredStepOrder: Opt(S.NonEmptyArray(WorkflowStepOrderRule)),
 }).check(
   S.makeFilter((w) => {
     if (!strictlySortedStrings(w.requiredJobs))
@@ -146,6 +185,13 @@ const canonicalGateStep = (s: WorkflowGateStepRule): ReadonlyArray<S.Json> => [
 const gateStepKey = (s: WorkflowGateStepRule): string =>
   canonicalJson(canonicalGateStep(s));
 
+const canonicalStepOrder = (
+  r: WorkflowStepOrderRule
+): ReadonlyArray<S.Json> => [r.job, Arr.map(r.sequence, canonicalSelector)];
+
+const stepOrderKey = (r: WorkflowStepOrderRule): string =>
+  canonicalJson(canonicalStepOrder(r));
+
 const canonicalWorkflowRule = (
   w: WorkflowContractRule
 ): ReadonlyArray<S.Json> => [
@@ -166,6 +212,9 @@ const canonicalWorkflowRule = (
   w.allowedLocalActions ?? true,
   [...w.requiredJobs],
   Arr.map(sortBy(w.requiredGateSteps ?? [], gateStepKey), canonicalGateStep),
+  ...(w.requiredStepOrder === undefined
+    ? []
+    : [Arr.map(sortBy(w.requiredStepOrder, stepOrderKey), canonicalStepOrder)]),
 ];
 
 export const computeContractLockDigest = (input: {
@@ -278,6 +327,9 @@ export const ContractLockViolationCode = Lit([
   "unpinned-action-sha",
   "missing-required-job",
   "missing-required-gate",
+  "missing-ordered-step",
+  "duplicate-ordered-step",
+  "step-order-violation",
   "locked-invariant-missing",
   "locked-invariant-failed",
   "locked-invariant-oracle-mismatch",
@@ -532,6 +584,81 @@ const checkPermissionsObject = (input: {
   }
 };
 
+const matchesStep = (step: unknown, sel: WorkflowStepSelector): boolean => {
+  if (!isJsonObj(step)) return false;
+  if (sel.stepName !== undefined && step["name"] !== sel.stepName) return false;
+  if (sel.runIncludes !== undefined) {
+    const run = step["run"];
+    if (typeof run !== "string" || !Str.includes(sel.runIncludes)(run))
+      return false;
+  }
+  if (sel.usesPrefix !== undefined) {
+    const uses = step["uses"];
+    if (typeof uses !== "string" || !Str.startsWith(sel.usesPrefix)(uses))
+      return false;
+  }
+  return true;
+};
+
+const describeSelector = (s: WorkflowStepSelector): string =>
+  Arr.join(
+    [
+      ...(s.stepName === undefined ? [] : [`name '${s.stepName}'`]),
+      ...(s.runIncludes === undefined ? [] : [`run '${s.runIncludes}'`]),
+      ...(s.usesPrefix === undefined ? [] : [`uses '${s.usesPrefix}'`]),
+    ],
+    " and "
+  );
+
+const checkStepOrder = (input: {
+  readonly order: WorkflowStepOrderRule;
+  readonly jobs: S.JsonObject;
+  readonly target: string;
+  readonly path: string;
+  readonly violations: Array<ContractLockFinding>;
+}): void => {
+  const { order, jobs, target, violations } = input;
+  const where = `Workflow ${input.path} job '${order.job}'`;
+  const jobVal = hasOwn(jobs, order.job) ? jobs[order.job] : undefined;
+  const steps = isJsonObj(jobVal) ? jobVal["steps"] : undefined;
+  const listed = Arr.isArray(steps) ? steps : [];
+  let previous: { readonly index: number; readonly label: string } | undefined;
+  for (const selector of order.sequence) {
+    const label = describeSelector(selector);
+    const hits: Array<number> = [];
+    for (const [index, step] of listed.entries())
+      if (matchesStep(step, selector)) hits.push(index);
+    const index = hits[0];
+    if (index === undefined) {
+      violations.push({
+        code: "missing-ordered-step",
+        target,
+        detail: `${order.job}: ${label}`,
+        message: `${where} has no step matching ${label}`,
+      });
+      continue;
+    }
+    if (hits.length > 1) {
+      violations.push({
+        code: "duplicate-ordered-step",
+        target,
+        detail: `${order.job}: ${label}`,
+        message: `${where} has ${String(hits.length)} steps matching ${label}, expected exactly one`,
+      });
+      continue;
+    }
+    if (previous !== undefined && index <= previous.index) {
+      violations.push({
+        code: "step-order-violation",
+        target,
+        detail: `${order.job}: ${label}`,
+        message: `${where} step ${String(index)} matching ${label} must come after step ${String(previous.index)} matching ${previous.label}`,
+      });
+    }
+    previous = { index, label };
+  }
+};
+
 const evaluateWorkflowRule = (input: {
   readonly rule: WorkflowContractRule;
   readonly rawYaml: string | undefined;
@@ -721,26 +848,7 @@ const evaluateWorkflowRule = (input: {
     }
     const steps = jobVal["steps"];
     const matched =
-      Arr.isArray(steps) &&
-      Arr.some(steps, (step) => {
-        if (!isJsonObj(step)) return false;
-        if (gate.stepName !== undefined && step["name"] !== gate.stepName)
-          return false;
-        if (gate.runIncludes !== undefined) {
-          const run = step["run"];
-          if (typeof run !== "string" || !Str.includes(gate.runIncludes)(run))
-            return false;
-        }
-        if (gate.usesPrefix !== undefined) {
-          const uses = step["uses"];
-          if (
-            typeof uses !== "string" ||
-            !Str.startsWith(gate.usesPrefix)(uses)
-          )
-            return false;
-        }
-        return true;
-      });
+      Arr.isArray(steps) && Arr.some(steps, (step) => matchesStep(step, gate));
     if (!matched) {
       violations.push({
         code: "missing-required-gate",
@@ -751,6 +859,21 @@ const evaluateWorkflowRule = (input: {
       });
     }
   }
+
+  for (const order of rule.requiredStepOrder ?? [])
+    checkStepOrder({ order, jobs, target, path: rule.path, violations });
+};
+
+const preservesStepOrder = (
+  base: WorkflowStepOrderRule,
+  head: WorkflowStepOrderRule
+): boolean => {
+  if (base.job !== head.job) return false;
+  const wanted = Arr.map(base.sequence, selectorKey);
+  let matched = 0;
+  for (const selector of head.sequence)
+    if (selectorKey(selector) === wanted[matched]) matched += 1;
+  return matched === wanted.length;
 };
 
 const checkPermissionUpperBoundMonotonic = (input: {
@@ -928,6 +1051,19 @@ export const diffContractLockManifests = (input: {
           target: bw.id,
           detail: gate.job,
           message: `Required gate step dropped from ${bw.id} job ${gate.job}`,
+        });
+      }
+    }
+    for (const order of bw.requiredStepOrder ?? []) {
+      const kept = Arr.some(hw.requiredStepOrder ?? [], (candidate) =>
+        preservesStepOrder(order, candidate)
+      );
+      if (!kept) {
+        violations.push({
+          code: "workflow-lock-weakened",
+          target: bw.id,
+          detail: `${order.job}: ${Arr.join(Arr.map(order.sequence, describeSelector), " -> ")}`,
+          message: `Required step order dropped or weakened in ${bw.id} job ${order.job}`,
         });
       }
     }

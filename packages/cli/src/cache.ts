@@ -25,7 +25,7 @@ proofseam cache put (--key PATH | --dag PATH) --receipt PATH [--cache-dir DIR] [
 proofseam cache get (--key PATH | --dag PATH | --cache-key DIGEST) [--cache-dir DIR] [--json]
 proofseam cache verify (--key PATH | --dag PATH | --cache-key DIGEST) [--cache-dir DIR] [--json]
 Default --cache-dir is ${DEFAULT_MERKLE_CACHE_DIR}.
-When ${RECEIPT_HMAC_KEY_ENV} is set, put, get, and verify require a valid receipt HMAC tag; a blank key is an error.
+When ${RECEIPT_HMAC_KEY_ENV} is set, put, get, and verify require a valid receipt HMAC tag; a blank key is an error. watch shows a hit only for an entry that get accepts.
 Exit 0 on hit/ok, 1 on usage, IO, schema, or DAG error, 2 on cache miss or tampered entry.`;
 
 const HEX_RE = /^sha256:([0-9a-f]{64})$/u;
@@ -668,7 +668,7 @@ const readKeyFile = E.fnUntraced(function* (filePath: string) {
   if (R.isFailure(dec)) return yield* cf("schema", dec.failure.message);
   return dec.success;
 });
-const readHmacOption = E.suspend(
+export const readHmacOption = E.suspend(
   (): E.Effect<ReceiptHmacOption, Sh.ProofseamCliError> =>
     Cfg.option(Cfg.String(RECEIPT_HMAC_KEY_ENV)).pipe(
       E.provideService(
