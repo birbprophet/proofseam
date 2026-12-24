@@ -729,48 +729,91 @@ it.live(
   60_000
 );
 
+const reports = (pid: string, then: string) =>
+  `echo '{"child-pid": '${pid}'}' >&5; exec 5>&-; ${then}`;
+const LIVE = "exec sleep 30";
+const UNUSED = 5_000;
+const LATE = { reason: /did not make its view ready in time/u, limitMs: 300 };
 const BROKEN = {
-  silent: { script: "exec 5>&-; sleep 30", reason: /did not report/u },
-  exited: { script: "exit 0", reason: /did not report/u },
-  garbled: { script: "echo nonsense >&5; exec 5>&-; sleep 30", reason: /./u },
-  vanished: {
-    script: `echo "{\\"child-pid\\": $$}" >&5; exec 5>&-; sleep 0.1; exit 7`,
-    reason: /stopped before its view was ready/u,
+  silent: {
+    script: `exec 5>&-; ${LIVE}`,
+    reason: /did not report/u,
+    limitMs: UNUSED,
   },
+  exited: { script: "exit 0", reason: /did not report/u, limitMs: UNUSED },
+  garbled: {
+    script: `echo nonsense >&5; exec 5>&-; ${LIVE}`,
+    reason: /JSON/u,
+    limitMs: UNUSED,
+  },
+  vanished: {
+    script: reports("$$", "sleep 0.1; exit 7"),
+    reason: /stopped before its view was ready/u,
+    limitMs: UNUSED,
+  },
+  zero: {
+    script: reports("0", LIVE),
+    reason: /child-pid/u,
+    limitMs: UNUSED,
+  },
+  negative: {
+    script: reports("-1", LIVE),
+    reason: /child-pid/u,
+    limitMs: UNUSED,
+  },
+  held: { script: LIVE, ...LATE },
+  partial: { script: `printf '{"child-pid":' >&5; ${LIVE}`, ...LATE },
+  stalled: { script: reports("$$", LIVE), ...LATE },
 } as const;
+const BROKEN_KEYS = [
+  "silent",
+  "exited",
+  "garbled",
+  "vanished",
+  "zero",
+  "negative",
+  "held",
+  "partial",
+  "stalled",
+] as const satisfies ReadonlyArray<keyof typeof BROKEN>;
 
 it.live(
-  "reports a setup that ends without a usable view as a staging error",
+  "reports a setup without a usable view as a staging error and stops its runner",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: { broken: ["silent", "exited", "garbled", "vanished"] as const },
+        axes: { broken: BROKEN_KEYS },
         prop: ({ broken }) =>
-          Effect.scoped(
-            Effect.gen(function* () {
-              const { script, reason } = BROKEN[broken];
-              const h = yield* ChildProcess.make("/bin/sh", ["-c", script], {
-                stdin: "ignore",
-                forceKillAfter: "150 millis",
-                additionalFds: { fd5: { type: "output" } },
-              });
-              const out = yield* Effect.result(
-                fillView({ cmd: "tool", h, links: [] }).pipe(
-                  Effect.timeout(10_000)
-                )
-              );
-              assert.isTrue(Result.isFailure(out), broken);
-              if (Result.isSuccess(out)) return;
-              assert.instanceOf(out.failure, ProcExecError);
-              assert.match(
-                out.failure.message,
-                /^Command failed to spawn: tool: cannot fill its staged view: /u
-              );
-              assert.match(out.failure.message, reason);
-            })
-          ),
+          Effect.gen(function* () {
+            const { script, reason, limitMs } = BROKEN[broken];
+            const { out, pid } = yield* Effect.scoped(
+              Effect.gen(function* () {
+                const h = yield* ChildProcess.make("/bin/sh", ["-c", script], {
+                  stdin: "ignore",
+                  forceKillAfter: "150 millis",
+                  additionalFds: { fd5: { type: "output" } },
+                });
+                const filled = yield* Effect.result(
+                  fillView({ cmd: "tool", h, links: [], limitMs }).pipe(
+                    Effect.timeout(10_000)
+                  )
+                );
+                return { out: filled, pid: Number(h.pid) };
+              })
+            );
+            assert.throws(() => process.kill(pid, 0), /ESRCH/u);
+            assert.isTrue(Result.isFailure(out), broken);
+            if (Result.isSuccess(out)) return;
+            assert.instanceOf(out.failure, ProcExecError);
+            assert.match(
+              out.failure.message,
+              /^Command failed to spawn: tool: cannot fill its staged view: /u
+            );
+            assert.match(out.failure.message, reason);
+            assert.notMatch(out.failure.message, /timed out/u);
+          }),
       });
-      assert.strictEqual(verdict.runs, 4);
+      assert.strictEqual(verdict.runs, BROKEN_KEYS.length);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000
 );

@@ -5813,6 +5813,21 @@
           "file": "packages/core/src/realize/proc.ts",
           "find": "Def.succeed(printed, text)",
           "replace": "Def.succeed(printed, \"\")"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "S.Int.check(S.isGreaterThanOrEqualTo(1))",
+          "replace": "S.Int"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "duration: i.limitMs ?? SETUP_LIMIT_MS,",
+          "replace": "duration: STAGE_LIMIT_MS,"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "orElse: () => E.fail(LOST_VIEW.late),",
+          "replace": "orElse: () => E.void,"
         }
       ]
     },

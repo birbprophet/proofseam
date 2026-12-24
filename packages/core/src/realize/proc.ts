@@ -286,6 +286,7 @@ const INFO_FD = 5;
 const FILL_POLL_MS = 2;
 const DIAGNOSTIC_LIMIT_MS = 1000;
 const STAGE_LIMIT_MS = 30_000;
+const SETUP_LIMIT_MS = STAGE_LIMIT_MS / 3;
 const CROWD_LIMIT = 256;
 const HOST_ALIAS = "/.proofseam-host";
 const SYSTEM_ROOTS = ["/usr", "/lib", "/lib64", "/bin", "/sbin"];
@@ -387,7 +388,9 @@ export const stageProc = ({ input, env }: StageRequest) => {
   );
 };
 
-const ChildInfo = S.fromJsonString(S.Struct({ "child-pid": S.Int }));
+const ChildInfo = S.fromJsonString(
+  S.Struct({ "child-pid": S.Int.check(S.isGreaterThanOrEqualTo(1)) })
+);
 const fillError = (cmd: string) => (cause: unknown) =>
   ProcExecError.make({
     message: `Command failed to spawn: ${cmd}: cannot fill its staged view: ${errMsg(cause)}`,
@@ -396,11 +399,13 @@ const fillError = (cmd: string) => (cause: unknown) =>
 const LOST_VIEW = {
   unreported: "bwrap did not report its process",
   gone: "bwrap stopped before its view was ready",
+  late: "bwrap did not make its view ready in time",
 } as const;
 export const fillView = (i: {
   readonly cmd: string;
   readonly h: ChildProcessSpawner.ChildProcessHandle;
   readonly links: StagePlan["links"];
+  readonly limitMs?: number;
 }) =>
   E.gen(function* () {
     const info = yield* i.h
@@ -434,7 +439,13 @@ export const fillView = (i: {
         ),
       (fd) => E.sync(() => fs.closeSync(fd))
     );
-  }).pipe(E.mapError(fillError(i.cmd)));
+  }).pipe(
+    E.timeoutOrElse({
+      duration: i.limitMs ?? SETUP_LIMIT_MS,
+      orElse: () => E.fail(LOST_VIEW.late),
+    }),
+    E.mapError(fillError(i.cmd))
+  );
 
 const fmtStage = (cmd: string, err: PE.PlatformError): string =>
   `Command failed to spawn: ${cmd}: cannot start ${BWRAP} to stage it: ${err.cause instanceof Error ? err.cause.message : err.reason._tag}`;
