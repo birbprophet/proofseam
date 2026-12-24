@@ -46,7 +46,7 @@ it.effect(
       const seen = new Set<string>();
       const verdict = yield* checkTape({
         seed: 0x218_101,
-        runs: 800,
+        runs: 4_000,
         gen: (t) => ({
           budget: t.int(0, BUDGETS.length - 1),
           deps: Arr.makeBy(t.int(0, 2), () => t.int(0, DEPS.length - 1)),
@@ -59,10 +59,12 @@ it.effect(
           Effect.sync(() => {
             const [raw, value] = BUDGETS[budget] ?? BUDGETS[0];
             const specs = Arr.map(deps, (d) => DEPS[d] ?? DEPS[0]);
-            const external =
-              paths.length + specs.length > 0 || oleanDir || reuseOleans;
+            const unpinned = Arr.some(
+              specs,
+              ([, want]) => want !== null && !("sha256" in want)
+            );
             const faults = {
-              show: show && external,
+              show: show && unpinned,
               pair: oleanDir !== reuseOleans,
               dep: Arr.some(specs, ([, want]) => want === null),
               budget: value === null,
@@ -72,6 +74,8 @@ it.effect(
               (k) => faults[k]
             );
             seen.add(active.length === 0 ? "valid" : Arr.join(active, " "));
+            if (show && active.length === 0 && specs.length > 0)
+              seen.add("shown");
             const result = parseVerifyDeps({
               input: {
                 leanPath: paths,
@@ -115,7 +119,7 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      for (const kind of ["valid", "show", "pair", "dep", "budget"])
+      for (const kind of ["valid", "shown", "show", "pair", "dep", "budget"])
         assert.isTrue(seen.has(kind), kind);
     }),
   TIMEOUT
@@ -129,7 +133,12 @@ const COMMANDS = {
   digest: [["--lean-path", "x", "--lean-dep", "Dep=zz"], /Invalid --lean-dep/],
   reuseAlone: [["--reuse-oleans"], /must be used together/],
   dirAlone: [["--olean-dir", "x"], /must be used together/],
-  show: [["--show", "--lean-path", "x"], /--show does not support/],
+  show: [
+    ["--show", "--lean-path", "x", "--lean-dep", "Dep"],
+    /--show does not support unpinned/,
+  ],
+  forbidEmpty: [["--forbid-decl", "Seam.a,,b"], /Empty name in --forbid-decl/],
+  forbidMissing: [["--forbid-decl"], /Missing value: --forbid-decl/],
 } as const;
 
 it.effect(
@@ -147,6 +156,8 @@ it.effect(
             "reuseAlone",
             "dirAlone",
             "show",
+            "forbidEmpty",
+            "forbidMissing",
           ] as const,
         },
         prop: ({ command }) =>
@@ -177,6 +188,34 @@ it.effect(
         missing.output,
         `does not exist: ${path.join(import.meta.dirname, "absent")}`
       );
+      const forbidden = yield* exhaustive({
+        axes: {
+          show: [false, true] as const,
+          name: ["sorryAx", "Seam.a"] as const,
+        },
+        prop: ({ show, name }) =>
+          Effect.gen(function* () {
+            const label = `${String(show)} ${name}`;
+            const result = yield* runCli([
+              "verify",
+              "Main",
+              "--cwd",
+              import.meta.dirname,
+              "--project",
+              ".",
+              ...(show ? ["--show"] : []),
+              "--forbid-decl",
+              name,
+            ]);
+            assert.strictEqual(result.exitCode, 2, label);
+            assert.strictEqual(
+              Str.includes("Always refused")(result.output),
+              name === "sorryAx",
+              `${label} ${result.output}`
+            );
+          }),
+      });
+      assert.strictEqual(forbidden._tag, "Passed", JSON.stringify(forbidden));
       const help = yield* runCli(["verify", "--help"]);
       for (const flag of [
         "--lean-path",
@@ -184,6 +223,7 @@ it.effect(
         "--olean-dir",
         "--reuse-oleans",
         "--max-tcb-loc",
+        "--forbid-decl",
       ])
         assert.include(help.output, flag);
     }).pipe(Effect.provide(NodeServices.layer)),
