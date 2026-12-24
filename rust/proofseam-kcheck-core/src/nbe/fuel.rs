@@ -8,7 +8,7 @@ use super::term::{Node, TermId};
 
 const FUEL_MEMO_LIMIT: usize = 1 << 17;
 
-struct Loop {
+pub(super) struct Loop {
     head: TermId,
     fixed: Vec<TermId>,
     pair: TermId,
@@ -43,7 +43,7 @@ pub(super) fn fuel_equations(core: &mut Core, word: Word, value: TermId) -> Res<
     bit_step(core, word, &found, step, k, sx, sy)
 }
 
-fn bit_step(
+pub(super) fn bit_step(
     core: &mut Core,
     word: Word,
     found: &Loop,
@@ -153,17 +153,18 @@ fn find_inner(
     min_level: u32,
     seen: &mut Memo,
 ) -> Res<Option<(TermId, TermId)>> {
-    let info = *core.heap.terms.get(term);
-    if info.level() < min_level {
-        return Ok(None);
-    }
     let key = pair(1, term.0);
     if seen.get(key).is_some() {
         return Ok(None);
     }
-    seen.set(key, 1);
     core.tick()?;
     core.enter()?;
+    seen.set(key, 1);
+    let info = *core.heap.terms.get(term);
+    if info.level() < min_level {
+        core.leave();
+        return Ok(None);
+    }
     if info.closed() {
         if is_loop_entry(core, term, head, k) {
             core.leave();
@@ -198,7 +199,7 @@ fn find_inner(
     Ok(found)
 }
 
-fn find_loop(
+pub(super) fn find_loop(
     core: &mut Core,
     value: TermId,
     x: TermId,
@@ -257,7 +258,13 @@ fn supplies(core: &mut Core, fuel: TermId, wanted: TermId) -> Res<bool> {
     nat_equal(core, passed, n)
 }
 
-fn enter_loop(core: &mut Core, found: &Loop, fuel: TermId, a: TermId, b: TermId) -> Res<TermId> {
+pub(super) fn enter_loop(
+    core: &mut Core,
+    found: &Loop,
+    fuel: TermId,
+    a: TermId,
+    b: TermId,
+) -> Res<TermId> {
     let partial = core.apps(found.head, &found.fixed)?;
     let pair = core.apps(found.pair, &[a, b])?;
     let partial = core.apps(partial, &[fuel, pair])?;
@@ -291,15 +298,21 @@ fn continues(
     Ok(core.equal(ty, other)? && core.equal(*pair, expected)?)
 }
 
-fn depends(core: &mut Core, term: TermId, vars: &[TermId]) -> Res<bool> {
+pub(super) fn depends(core: &mut Core, term: TermId, vars: &[TermId]) -> Res<bool> {
     let Some(min_level) = vars
         .iter()
         .map(|&var| core.heap.terms.get(var).level())
         .min()
     else {
+        core.tick()?;
+        core.enter()?;
+        core.leave();
         return Ok(false);
     };
     if core.heap.terms.get(term).level() < min_level {
+        core.tick()?;
+        core.enter()?;
+        core.leave();
         return Ok(false);
     }
     depends_at(
@@ -318,20 +331,23 @@ fn depends_at(
     min_level: u32,
     seen: &mut Memo,
 ) -> Res<bool> {
-    let info = *core.heap.terms.get(term);
-    if info.level() < min_level {
-        return Ok(false);
-    }
-    if vars.contains(&term) {
-        return Ok(true);
-    }
     let key = pair(1, term.0);
     if seen.get(key).is_some() {
         return Ok(false);
     }
-    seen.set(key, 1);
     core.tick()?;
     core.enter()?;
+    let info = *core.heap.terms.get(term);
+    if info.level() < min_level {
+        core.leave();
+        seen.set(key, 1);
+        return Ok(false);
+    }
+    if vars.contains(&term) {
+        core.leave();
+        return Ok(true);
+    }
+    seen.set(key, 1);
     let found = match info.node {
         Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
             depends_at(core, a, vars, min_level, seen)?
@@ -356,16 +372,18 @@ fn replace(
     memo: &mut Memo,
     test: &mut dyn FnMut(&mut Core, TermId) -> Res<Option<TermId>>,
 ) -> Res<TermId> {
-    let info = *core.heap.terms.get(term);
-    if info.level() < min_level {
-        return Ok(term);
-    }
     let key = pair(1, term.0);
     if let Some(known) = memo.get(key) {
         return Ok(TermId(split(known).1));
     }
     core.tick()?;
     core.enter()?;
+    let info = *core.heap.terms.get(term);
+    if info.level() < min_level {
+        core.leave();
+        memo.set(key, pair(0, term.0));
+        return Ok(term);
+    }
     let replaced = if info.closed() {
         test(core, term)?
     } else {

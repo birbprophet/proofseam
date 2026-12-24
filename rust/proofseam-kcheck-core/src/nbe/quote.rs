@@ -130,6 +130,125 @@ fn place_slot(slots: &mut [QuoteSlot], stamp: u32, key: u64, value: u32) -> bool
     false
 }
 
+const INDEX_THRESHOLD: usize = 16;
+
+#[derive(Clone, Copy)]
+struct LocalSlot {
+    id: u32,
+    pos: u32,
+    used: bool,
+}
+
+impl LocalSlot {
+    const EMPTY: Self = Self {
+        id: 0,
+        pos: u32::MAX,
+        used: false,
+    };
+}
+
+struct LocalIndex {
+    slots: Vec<LocalSlot>,
+    prev: Vec<u32>,
+}
+
+impl LocalIndex {
+    fn build(locals: &[u32]) -> Res<Option<Self>> {
+        if locals.len() <= INDEX_THRESHOLD {
+            return Ok(None);
+        }
+        let cap = locals
+            .len()
+            .checked_mul(2)
+            .and_then(usize::checked_next_power_of_two)
+            .ok_or(Fail::Nodes)?;
+        let mut slots = vec![LocalSlot::EMPTY; cap.max(START)];
+        let mut prev = Vec::with_capacity(locals.len());
+        let mask = slots.len().wrapping_sub(1);
+        for (idx, &id) in locals.iter().enumerate() {
+            let pos = u32::try_from(idx).map_err(|_| Fail::Nodes)?;
+            if pos == u32::MAX {
+                return Err(Fail::Nodes.into());
+            }
+            let mut at = index(hash1(u64::from(id))) & mask;
+            loop {
+                let slot = slots.get_mut(at).ok_or(Fail::Invalid)?;
+                if !slot.used || slot.id == id {
+                    let old = if slot.used { slot.pos } else { u32::MAX };
+                    *slot = LocalSlot {
+                        id,
+                        pos,
+                        used: true,
+                    };
+                    prev.push(old);
+                    break;
+                }
+                at = at.wrapping_add(1) & mask;
+            }
+        }
+        Ok(Some(Self { slots, prev }))
+    }
+
+    #[inline]
+    fn find(&self, id: u32, len: usize) -> Option<u32> {
+        let mask = self.slots.len().wrapping_sub(1);
+        let mut at = index(hash1(u64::from(id))) & mask;
+        loop {
+            let slot = self.slots.get(at)?;
+            if !slot.used {
+                return None;
+            }
+            if slot.id == id {
+                if slot.pos == u32::MAX {
+                    return None;
+                }
+                let last = u32::try_from(len.checked_sub(1)?).ok()?;
+                return last.checked_sub(slot.pos);
+            }
+            at = at.wrapping_add(1) & mask;
+        }
+    }
+
+    #[inline]
+    fn pop(&mut self, id: u32) {
+        let Some(old) = self.prev.pop() else {
+            return;
+        };
+        let mask = self.slots.len().wrapping_sub(1);
+        let mut at = index(hash1(u64::from(id))) & mask;
+        while let Some(slot) = self.slots.get_mut(at) {
+            if !slot.used {
+                return;
+            }
+            if slot.id == id {
+                slot.pos = old;
+                return;
+            }
+            at = at.wrapping_add(1) & mask;
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct BinderView<'a> {
+    locals: &'a [u32],
+    min_level: u32,
+    lookup: Option<&'a LocalIndex>,
+}
+
+impl BinderView<'_> {
+    #[inline]
+    fn position(self, id: u32) -> Res<Option<u32>> {
+        if let Some(lookup) = self.lookup {
+            return Ok(lookup.find(id, self.locals.len()));
+        }
+        match self.locals.iter().rev().position(|&l| l == id) {
+            Some(at) => Ok(Some(u32::try_from(at).map_err(|_| Fail::Nodes)?)),
+            None => Ok(None),
+        }
+    }
+}
+
 impl Core {
     pub(super) fn local_term(&mut self, at: Val) -> Res<TermId> {
         let level = self.heap.level(at);
@@ -206,6 +325,7 @@ impl Core {
     ) -> Res<TermId> {
         let mut binders = vec![(first_lam, first_domain)];
         let mut locals = vec![first_local.0];
+        let mut min_levels = vec![self.heap.level(first_local).max(1)];
         loop {
             self.tick()?;
             self.enter()?;
@@ -213,8 +333,15 @@ impl Core {
             let domain = self.domain(cur)?;
             let local = self.open_with(&[cur], domain)?;
             let next = self.codomain(cur, local)?;
+            let local_level = self.heap.level(local).max(1);
+            let next_min = min_levels
+                .last()
+                .copied()
+                .unwrap_or(local_level)
+                .min(local_level);
             binders.push((is_lam, domain));
             locals.push(local.0);
+            min_levels.push(next_min);
             cur = next;
             if self.caches.get(Side::Quote, cur) != Val::NONE
                 || !matches!(
@@ -226,14 +353,38 @@ impl Core {
             }
         }
         let body = self.quote(cur)?;
-        let mut body = self.abstracted(body, &locals)?;
+        let mut lookup = LocalIndex::build(&locals)?;
+        let min_level = min_levels.last().copied().unwrap_or(1);
+        let mut body = self.abstracted_with(
+            body,
+            BinderView {
+                locals: &locals,
+                min_level,
+                lookup: lookup.as_ref(),
+            },
+        )?;
         while let Some((is_lam, domain)) = binders.pop() {
-            locals.pop();
+            if let Some(popped) = locals.pop()
+                && let Some(lookup) = &mut lookup
+            {
+                lookup.pop(popped);
+            }
+            min_levels.pop();
             let ty = self.quote(domain)?;
             if !binders.is_empty() {
                 self.leave();
             }
-            let ty = self.abstracted(ty, &locals)?;
+            let ty = match min_levels.last().copied() {
+                Some(min_level) => self.abstracted_with(
+                    ty,
+                    BinderView {
+                        locals: &locals,
+                        min_level,
+                        lookup: lookup.as_ref(),
+                    },
+                )?,
+                None => ty,
+            };
             body = self.make(if is_lam {
                 Node::Lam(ty, body)
             } else {
@@ -244,26 +395,42 @@ impl Core {
     }
 
     pub(super) fn abstracted(&mut self, term: TermId, locals: &[u32]) -> Res<TermId> {
+        let level = self.heap.terms.get(term).level();
+        if level == 0 || locals.is_empty() {
+            return Ok(term);
+        }
         let Some(min_level) = locals.iter().map(|&id| self.heap.level(Val(id))).min() else {
             return Ok(term);
         };
         let min_level = min_level.max(1);
-        if self.heap.terms.get(term).level() < min_level {
+        if level < min_level {
+            return Ok(term);
+        }
+        let lookup = LocalIndex::build(locals)?;
+        self.quote_map.begin();
+        self.abstract_at(
+            term,
+            BinderView {
+                locals,
+                min_level,
+                lookup: lookup.as_ref(),
+            },
+            0,
+        )
+    }
+
+    fn abstracted_with(&mut self, term: TermId, view: BinderView<'_>) -> Res<TermId> {
+        let level = self.heap.terms.get(term).level();
+        if level == 0 || view.locals.is_empty() || level < view.min_level {
             return Ok(term);
         }
         self.quote_map.begin();
-        self.abstract_at(term, locals, min_level, 0)
+        self.abstract_at(term, view, 0)
     }
 
-    fn abstract_at(
-        &mut self,
-        term: TermId,
-        locals: &[u32],
-        min_level: u32,
-        depth: u32,
-    ) -> Res<TermId> {
+    fn abstract_at(&mut self, term: TermId, view: BinderView<'_>, depth: u32) -> Res<TermId> {
         let info = *self.heap.terms.get(term);
-        if info.level() < min_level {
+        if info.level() < view.min_level {
             return Ok(term);
         }
         let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
@@ -273,16 +440,13 @@ impl Core {
         self.tick()?;
         self.enter()?;
         let result = match info.node {
-            Node::FVar { id, .. } => match locals.iter().rev().position(|&l| l == id) {
-                Some(at) => {
-                    let at = u32::try_from(at).map_err(|_| Fail::Nodes)?;
-                    self.make(Node::BVar(depth.checked_add(at).ok_or(Fail::Nodes)?))?
-                }
+            Node::FVar { id, .. } => match view.position(id)? {
+                Some(at) => self.make(Node::BVar(depth.checked_add(at).ok_or(Fail::Nodes)?))?,
                 None => term,
             },
             Node::App(f, x) => {
-                let f2 = self.abstract_at(f, locals, min_level, depth)?;
-                let x2 = self.abstract_at(x, locals, min_level, depth)?;
+                let f2 = self.abstract_at(f, view, depth)?;
+                let x2 = self.abstract_at(x, view, depth)?;
                 if f2 == f && x2 == x {
                     term
                 } else {
@@ -290,7 +454,7 @@ impl Core {
                 }
             }
             Node::Proj { name, idx, value } => {
-                let next_val = self.abstract_at(value, locals, min_level, depth)?;
+                let next_val = self.abstract_at(value, view, depth)?;
                 if next_val == value {
                     term
                 } else {
@@ -302,8 +466,8 @@ impl Core {
                 }
             }
             Node::Lam(ty, body) => {
-                let ty2 = self.abstract_at(ty, locals, min_level, depth)?;
-                let body2 = self.abstract_at(body, locals, min_level, next)?;
+                let ty2 = self.abstract_at(ty, view, depth)?;
+                let body2 = self.abstract_at(body, view, next)?;
                 if ty2 == ty && body2 == body {
                     term
                 } else {
@@ -311,8 +475,8 @@ impl Core {
                 }
             }
             Node::Pi(ty, body) => {
-                let ty2 = self.abstract_at(ty, locals, min_level, depth)?;
-                let body2 = self.abstract_at(body, locals, min_level, next)?;
+                let ty2 = self.abstract_at(ty, view, depth)?;
+                let body2 = self.abstract_at(body, view, next)?;
                 if ty2 == ty && body2 == body {
                     term
                 } else {
@@ -320,9 +484,9 @@ impl Core {
                 }
             }
             Node::Let(ty, value, body) => {
-                let ty2 = self.abstract_at(ty, locals, min_level, depth)?;
-                let val2 = self.abstract_at(value, locals, min_level, depth)?;
-                let body2 = self.abstract_at(body, locals, min_level, next)?;
+                let ty2 = self.abstract_at(ty, view, depth)?;
+                let val2 = self.abstract_at(value, view, depth)?;
+                let body2 = self.abstract_at(body, view, next)?;
                 if ty2 == ty && val2 == value && body2 == body {
                     term
                 } else {
@@ -592,17 +756,47 @@ impl Core {
 
     pub(super) fn bound(&mut self, vars: &[TermId], body: TermId, lambda: bool) -> Res<TermId> {
         let mut ids = Vec::with_capacity(vars.len());
+        let mut min_levels = Vec::with_capacity(vars.len());
         for &var in vars {
             let Node::FVar { id, .. } = self.node(var) else {
                 return Err(Fail::Invalid.into());
             };
+            let level = self.heap.level(Val(id)).max(1);
+            let next_min = min_levels.last().copied().unwrap_or(level).min(level);
             ids.push(id);
+            min_levels.push(next_min);
         }
-        let mut body = self.abstracted(body, &ids)?;
+        let mut lookup = LocalIndex::build(&ids)?;
+        let mut body = match min_levels.last().copied() {
+            Some(min_level) => self.abstracted_with(
+                body,
+                BinderView {
+                    locals: &ids,
+                    min_level,
+                    lookup: lookup.as_ref(),
+                },
+            )?,
+            None => body,
+        };
         for &var in vars.iter().rev() {
-            ids.pop();
+            if let Some(popped) = ids.pop()
+                && let Some(lookup) = &mut lookup
+            {
+                lookup.pop(popped);
+            }
+            min_levels.pop();
             let ty = self.var_type(var)?;
-            let ty = self.abstracted(ty, &ids)?;
+            let ty = match min_levels.last().copied() {
+                Some(min_level) => self.abstracted_with(
+                    ty,
+                    BinderView {
+                        locals: &ids,
+                        min_level,
+                        lookup: lookup.as_ref(),
+                    },
+                )?,
+                None => ty,
+            };
             body = self.make(if lambda {
                 Node::Lam(ty, body)
             } else {
@@ -649,7 +843,7 @@ mod tests {
     use alloc::collections::BTreeMap;
     use alloc::vec::Vec;
 
-    use super::QuoteMap;
+    use super::{BinderView, LocalIndex, QuoteMap};
     use crate::nbe::term::TermId;
 
     #[test]
@@ -723,5 +917,58 @@ mod tests {
             }
         }
         assert!(map.stamp >= 1 && map.stamp < 16);
+    }
+
+    #[test]
+    fn local_index_matches_reverse_scan_across_shadowed_pops() {
+        let mut state = 0x517c_c1b7_2722_0a95_u64;
+        let mut next = || -> u32 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            u32::try_from(state & u64::from(u32::MAX)).unwrap_or(0)
+        };
+        for len in [0_usize, 1, 16, 17, 32, 64, 192] {
+            for mask in [0_u32, 3, 15, 63] {
+                let mut locals = Vec::with_capacity(len);
+                let mut queries = Vec::from([0_u32, 1, u32::MAX.wrapping_sub(1), u32::MAX]);
+                for _ in 0..len {
+                    let id = next() & mask;
+                    locals.push(id);
+                }
+                for probe in 0..=mask.min(47) {
+                    queries.push(probe);
+                }
+                let built = LocalIndex::build(&locals);
+                assert!(built.is_ok(), "len={len} mask={mask}");
+                let mut lookup = built.ok().flatten();
+                loop {
+                    let view = BinderView {
+                        locals: &locals,
+                        min_level: 1,
+                        lookup: lookup.as_ref(),
+                    };
+                    for &id in &queries {
+                        let expected = locals
+                            .iter()
+                            .rev()
+                            .position(|&entry| entry == id)
+                            .and_then(|at| u32::try_from(at).ok());
+                        assert_eq!(
+                            view.position(id),
+                            Ok(expected),
+                            "len={} mask={mask} id={id}",
+                            locals.len()
+                        );
+                    }
+                    let Some(popped) = locals.pop() else {
+                        break;
+                    };
+                    if let Some(lookup) = &mut lookup {
+                        lookup.pop(popped);
+                    }
+                }
+            }
+        }
     }
 }
