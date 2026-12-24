@@ -9456,6 +9456,169 @@
           "replace": "false"
         }
       ]
+    },
+    "packages/core/test/contract/workflow-yaml-diff.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/workflow-yaml.ts",
+        "packages/core/test/contract/workflow-yaml-oracle.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "const BLOCK_SCALAR_RE = /^([|>])([+-]?)([1-9]?)(?:[ \\t]+#",
+          "replace": "const BLOCK_SCALAR_RE = /^([|>])([+-]?)([1-9]?)(?:\\s+#"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "const BLOCK_SCALAR_ALT_RE = /^([|>])([1-9])([+-]?)(?:[ \\t]+#",
+          "replace": "const BLOCK_SCALAR_ALT_RE = /^([|>])([1-9])([+-]?)(?:\\s+#"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "[\\ufeff\\ufffe\\uffff]/u",
+          "replace": "\\ufeff/u"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (CORE_NUMBER_RE.test(trimmed))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "|0o[0-7]+|0x[0-9a-fA-F]+|",
+          "replace": "|"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "|[-+]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN))$/u",
+          "replace": ")$/u"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (isTypedPlainKey(key))\n          return fail(\"invalid-yaml\", \"Non-string plain key in flow\", line);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (isTypedPlainKey(key))\n        return fail(\"invalid-yaml\", \"Non-string plain mapping key\", line);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "CORE_NAMED_RE.test(key) || CORE_NUMBER_RE.test(key)",
+          "replace": "CORE_NUMBER_RE.test(key)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "CORE_NAMED_RE.test(key) || CORE_NUMBER_RE.test(key)",
+          "replace": "CORE_NAMED_RE.test(key)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (content.length - after.length > MAX_IMPLICIT_KEY_LENGTH)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (i > MAX_IMPLICIT_KEY_LENGTH)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (explicitDigit !== \"\" && parentIndent < 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (blankErr !== undefined) return Result.fail(blankErr);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (endErr !== undefined) return Result.fail(endErr);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (idx === lines.length - 1 && ln.raw === \"\") break;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (deepestBlank > blockIndent)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (DOCUMENT_MARKER_RE.test(ln.raw))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (explicitDigit !== \"\" && /^ +$/u.test(collected.at(-1) ?? \"\"))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (extraSpaces > 0 && Str.startsWith(\"\\t\")(itemContent))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "      if (ln.content === \"\") {\n        if (idx",
+          "replace": "      if (trimBlank(ln.content) === \"\") {\n        if (idx"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "if (previous === undefined) out += Str.repeat(breaks)(\"\\n\");",
+          "replace": "if (previous === undefined) out += \"\";"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "else if (/^[ \\t]/u.test(previous) || /^[ \\t]/u.test(current))",
+          "replace": "else if (/^[ \\t]/u.test(previous))"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "else if (/^[ \\t]/u.test(previous) || /^[ \\t]/u.test(current))",
+          "replace": "else if (/^[ \\t]/u.test(current))"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "out += Str.repeat(breaks + 1)(\"\\n\");",
+          "replace": "out += Str.repeat(Math.max(breaks, 1))(\"\\n\");"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "else out += breaks === 0 ? \" \" : Str.repeat(breaks)(\"\\n\");",
+          "replace": "else out += breaks === 0 ? \" \" : \"\\n\";"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "style === \"|\" ? Arr.join(collected, \"\\n\") : foldLines(collected);",
+          "replace": "Arr.join(collected, \"\\n\");"
+        },
+        {
+          "file": "packages/core/test/contract/workflow-yaml-oracle.ts",
+          "find": "if (node.anchor !== undefined) return refused(\"anchor\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/test/contract/workflow-yaml-oracle.ts",
+          "find": "if (node.tag !== undefined) return refused(\"tag\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/test/contract/workflow-yaml-oracle.ts",
+          "find": "const name = convert(key);\n    if (!name.ok) return name;",
+          "replace": "const name = {\n      ok: true,\n      value: Yaml.isScalar(key) ? key.value : undefined,\n    } as const;"
+        },
+        {
+          "file": "packages/core/test/contract/workflow-yaml-oracle.ts",
+          "find": "if (typeof name.value !== \"string\") return refused(\"non-string key\");",
+          "replace": "if (typeof name.value !== \"string\") continue;"
+        }
+      ]
     }
   }
 }
