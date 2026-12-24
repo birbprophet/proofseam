@@ -67,6 +67,7 @@ const TRIGGERS = new Set([
 ]);
 const EXPLORERS = new Set(["Verify.model", "exploreModel"]);
 const TAPES = new Set(["checkTape", "checkTapeProof"]);
+const PROPERTIES = new Set(["fc.property", "fc.asyncProperty"]);
 const NAMED_APIS = new Set([
   "Verify",
   "exploreModel",
@@ -204,6 +205,7 @@ const evaluateProgram = (
   const index = X.indexMutations(program);
   const findings = new Map<AstNode, ObligationFinding>();
   const globals = new Map<string, Val>();
+  const chosen = new Map<string, Val>();
   const operands = new Map<AstNode, readonly [Val, Val]>();
   const nestedWrites = new Map<Binding, boolean>();
   const laterMembers = new Map<AstNode, ReadonlySet<string | null>>();
@@ -280,6 +282,16 @@ const evaluateProgram = (
     return v;
   };
   const read = (st: State, base: Val, key: string): Val => {
+    if (base.tag === "choice") {
+      const parts = A.map(base.options, (o) => read(st, o, key));
+      const at = `${String(base.id)}:${key}:${A.join(
+        A.map(parts, (p) => String(p.id)),
+        ","
+      )}`;
+      const known = chosen.get(at) ?? values.either(parts);
+      chosen.set(at, known);
+      return known;
+    }
     if (base.tag === "api") {
       if (base.path === "ns") {
         if (NAMED_APIS.has(key)) return values.api(key);
@@ -316,7 +328,12 @@ const evaluateProgram = (
     cell.complete = false;
     cell.escaped = true;
   };
-  const write = (st: State, base: Val, key: string | null, v: Val) => {
+  const write = (st: State, base: Val, key: string | null, v: Val): void => {
+    if (base.tag === "choice") {
+      escape(st, v);
+      for (const o of base.options) write(st, o, key, fresh());
+      return;
+    }
     const cell = cellOf(st, base);
     touched.add(base);
     if (cell.escaped) {
@@ -365,6 +382,10 @@ const evaluateProgram = (
       escape(st, v.subject);
       return;
     }
+    if (v.tag === "choice") {
+      for (const o of v.options) escape(st, o);
+      return;
+    }
     if (v.tag === "term") return;
     const cell = st.heap.get(v);
     if (cell === undefined) return;
@@ -391,7 +412,7 @@ const evaluateProgram = (
       const key = `${String(x.id)}:${String(y.id)}`;
       const hit = memo.get(key);
       if (hit !== undefined) return hit;
-      const made = fresh();
+      const made = values.either([x, y]);
       memo.set(key, made);
       return made;
     };
@@ -659,8 +680,11 @@ const evaluateProgram = (
     }
     for (const [b, v] of out.vars) {
       if (index.writtenLater(b, fnNode)) out.vars.delete(b);
-      const cell = out.heap.get(v);
-      if (cell !== undefined && index.sharedLater(b, fnNode)) expose(cell);
+      if (index.sharedLater(b, fnNode))
+        for (const o of values.optionsOf(v)) {
+          const cell = out.heap.get(o);
+          if (cell !== undefined) expose(cell);
+        }
     }
     for (const [v, cell] of out.heap) {
       if (args?.includes(v) === true) continue;
@@ -871,14 +895,23 @@ const evaluateProgram = (
     st: State,
     v: Val,
     args: Args,
-    predicate: boolean
+    predicate: boolean,
+    call: AstNode
   ): void => {
-    if (v.tag === "wrapped") {
-      for (const f of v.fns)
-        runPredicate(st, f, v.forwards ? args : null, false);
+    if (v.tag === "choice") {
+      for (const o of v.options) runPredicate(st, o, args, predicate, call);
       return;
     }
-    if (v.tag !== "fn" || stack.includes(v.node)) return;
+    if (v.tag === "wrapped") {
+      for (const f of v.fns)
+        runPredicate(st, f, v.forwards ? args : null, false, call);
+      return;
+    }
+    if (v.tag !== "fn") {
+      record("unresolved", call);
+      return;
+    }
+    if (stack.includes(v.node)) return;
     const before = live;
     const found = findings.size;
     const exits = runCallback(st, v, args, predicate);
@@ -909,7 +942,15 @@ const evaluateProgram = (
   const cellFields = (st: State, v: Val): ReadonlyMap<string, Val> =>
     st.heap.get(v)?.fields ?? new Map<string, Val>();
 
-  const runTape = (st: State, spec: Val) => {
+  const runTape = (st: State, spec: Val, call: AstNode): void => {
+    if (spec.tag === "choice") {
+      for (const o of spec.options) runTape(st, o, call);
+      return;
+    }
+    if (spec.tag !== "obj") {
+      record("unresolved", call);
+      return;
+    }
     const [gen, run] = [read(st, spec, "gen"), read(st, spec, "prop")];
     let from = st;
     let arg = fresh();
@@ -923,7 +964,7 @@ const evaluateProgram = (
         arg = out.value;
       }
     }
-    runPredicate(from, run, [arg, fresh(), fresh()], false);
+    runPredicate(from, run, [arg, fresh(), fresh()], false, call);
   };
   type Partition = ReadonlyMap<string, Val>;
   const refine = (
@@ -1013,30 +1054,49 @@ const evaluateProgram = (
     }
     return undefined;
   };
-  const runModel = (st: State, arg: Val) => {
-    if (arg.tag === "fn") {
-      runPredicate(st, arg, null, true);
+  const runModel = (st: State, arg: Val, call: AstNode): void => {
+    if (arg.tag === "choice") {
+      for (const o of arg.options) runModel(st, o, call);
       return;
     }
-    if (arg.tag !== "obj") return;
+    if (arg.tag === "fn") {
+      runPredicate(st, arg, null, true, call);
+      return;
+    }
+    if (arg.tag !== "obj") {
+      record("unresolved", call);
+      return;
+    }
     const nested = read(st, arg, "spec");
-    const spec = nested.tag === "obj" ? nested : arg;
-    const parts = quietly(() => isolated(() => inferState(st, spec)));
+    if (nested !== undef) {
+      runModel(st, nested, call);
+      return;
+    }
+    const parts = quietly(() => isolated(() => inferState(st, arg)));
     const check = (v: Val) => {
       const from = cloneState(st);
       const state =
         parts === undefined ? fresh() : newObject(from, [...parts], false);
-      runPredicate(from, v, [state], true);
+      runPredicate(from, v, [state], true, call);
     };
-    const properties = read(st, spec, "properties");
-    if (properties.tag === "obj")
-      for (const p of cellFields(st, properties).values()) {
-        const v = p.tag === "obj" ? field(st, p, CHECK_KEYS) : p;
-        if (v !== undefined) check(v);
+    const checkProperty = (p: Val): void => {
+      if (p.tag === "choice") for (const o of p.options) checkProperty(o);
+      else check(p.tag === "obj" ? (field(st, p, CHECK_KEYS) ?? undef) : p);
+    };
+    const checkAll = (properties: Val): void => {
+      if (properties.tag === "choice") {
+        for (const o of properties.options) checkAll(o);
+        return;
       }
+      const known = elementsOf(st, properties);
+      if (known === undefined) record("unresolved", call);
+      else for (const p of known) checkProperty(p);
+    };
+    const properties = read(st, arg, "properties");
+    if (properties !== undef) checkAll(properties);
     for (const key of CHECK_KEYS) {
-      const v = read(st, spec, key);
-      if (v.tag === "fn") check(v);
+      const v = cellFields(st, arg).get(key);
+      if (v !== undefined && values.isTracked(v)) check(v);
     }
   };
   const literalChecks = (call: AstNode) => {
@@ -1112,12 +1172,17 @@ const evaluateProgram = (
     const [first = undef, second = undef] = vals;
     const assertion = ASSERTIONS.get(path);
     if (assertion !== undefined) {
-      if (!isStated(items, ARITY[assertion])) return unresolved(st, call, vals);
+      if (!isStated(items, ARITY[assertion])) {
+        record("unresolved", call);
+        return unknownCall(st, vals);
+      }
       judge(st, assertion, call, nodes, vals, false);
       return undef;
     }
-    if (path === "expect" && !isStated(items, 1))
-      return unresolved(st, call, vals);
+    if (path === "expect" && !isStated(items, 1)) {
+      record("unresolved", call);
+      return unknownCall(st, vals);
+    }
     if (path === "expect")
       return values.expectation(
         first,
@@ -1127,24 +1192,26 @@ const evaluateProgram = (
     if ((TAPES.has(path) || EXPLORERS.has(path)) && !isStated(items, 1))
       return unresolved(st, call, vals);
     if (TAPES.has(path)) {
-      if (first.tag === "obj") within(() => runTape(st, first));
+      within(() => runTape(st, first, call));
       return unknownCall(st, vals);
     }
     if (EXPLORERS.has(path)) {
       within(() => {
         literalChecks(call);
-        runModel(st, first);
+        runModel(st, first, call);
       });
       return unknownCall(st, vals);
     }
-    if (path === "fc.property" || path === "fc.asyncProperty") {
-      if (items.at(-1)?.open === true) return unresolved(st, call, vals);
+    if (PROPERTIES.has(path)) {
       const last = vals.at(-1);
-      if (last !== undefined) within(() => runPredicate(st, last, null, true));
+      if (last !== undefined)
+        within(() => runPredicate(st, last, null, true, call));
       return unknownCall(st, vals);
     }
-    if (path === "fc.pre" && !isStated(items, 1))
-      return unresolved(st, call, vals);
+    if (path === "fc.pre" && !isStated(items, 1)) {
+      record("unresolved", call);
+      return unknownCall(st, vals);
+    }
     if (A.some(items, (item) => item.open)) return undefined;
     if (path === "fc.pre") {
       if (values.truth(first) === false) record("vacuous-guard", call);
@@ -1208,13 +1275,22 @@ const evaluateProgram = (
     return undefined;
   };
   const isTapeSpec = (st: State, spec: Val): boolean => {
+    if (spec.tag === "choice")
+      return A.some(spec.options, (o) => isTapeSpec(st, o));
     if (spec.tag !== "obj") return false;
     const fields = cellFields(st, spec);
-    const prop = fields.get("prop")?.tag;
+    const [gen, run] = [fields.get("gen"), fields.get("prop")];
     return (
-      fields.get("gen")?.tag === "fn" && (prop === "fn" || prop === "wrapped")
+      gen !== undefined &&
+      run !== undefined &&
+      (values.isTracked(gen) || values.isTracked(run)) &&
+      run.tag !== "lit" &&
+      run.tag !== "obj"
     );
   };
+  const mayObligate = (v: Val): boolean =>
+    v.tag === "api" &&
+    (TAPES.has(v.path) || EXPLORERS.has(v.path) || PROPERTIES.has(v.path));
   const evalCall = (st: State, env: Env, call: AstNode): Val => {
     const callee = X.unwrap(call["callee"]);
     let base: Val | undefined;
@@ -1238,8 +1314,10 @@ const evaluateProgram = (
         live += 1;
         return unknownCall(st, vals);
       }
-      if (ARITY[matcher] > 1 && !isStated(items, 1))
-        return unresolved(st, call, vals);
+      if (ARITY[matcher] > 1 && !isStated(items, 1)) {
+        record("unresolved", call);
+        return unknownCall(st, vals);
+      }
       judge(
         st,
         matcher,
@@ -1261,8 +1339,12 @@ const evaluateProgram = (
     const spec = A.findFirst(spread ? vals : vals.slice(0, 1), (v) =>
       isTapeSpec(st, v)
     );
-    if (spec._tag === "Some") within(() => runTape(st, spec.value));
-    const fns = A.filter(vals, (v) => v.tag === "fn" || v.tag === "wrapped");
+    if (spec._tag === "Some") within(() => runTape(st, spec.value, call));
+    if (target.tag === "choice" && A.some(target.options, mayObligate))
+      within(() => record("unresolved", call));
+    const fns = A.filter(vals, (v) =>
+      A.some(values.optionsOf(v), (o) => o.tag === "fn" || o.tag === "wrapped")
+    );
     let maker = key;
     if (
       maker === "" &&
@@ -1270,7 +1352,7 @@ const evaluateProgram = (
       X.typeOf(callee) === "CallExpression"
     )
       maker = X.calleeName(callee);
-    unknownCall(st, base === undefined ? vals : [base, ...vals]);
+    unknownCall(st, [target, ...(base === undefined ? [] : [base]), ...vals]);
     return fns.length > 0
       ? values.wrapped(fns, EFFECT_FUNCTIONS.has(maker))
       : fresh();
@@ -1352,6 +1434,8 @@ const evaluateProgram = (
     const right = evaluate(other, env, node["right"]);
     const [joined] = joinStates(st, other);
     adopt(st, joined);
+    if (values.isTracked(left) || values.isTracked(right))
+      return values.either([left, right]);
     if (op === "??") return values.term("??", [left, right]);
     return values.logical(op === "&&" ? "and" : "or", left, right);
   };

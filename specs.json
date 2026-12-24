@@ -5051,8 +5051,8 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (spec._tag === \"Some\") within(() => runTape(st, spec.value));",
-          "replace": ""
+          "find": "if (spec._tag === \"Some\")",
+          "replace": "if (false)"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -5071,6 +5071,71 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "for (const o of v.options) runPredicate(st, o, args, predicate, call);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (v.tag !== \"fn\") {\n      record(\"unresolved\", call);",
+          "replace": "if (v.tag !== \"fn\") {"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (spec.tag !== \"obj\") {\n      record(\"unresolved\", call);",
+          "replace": "if (spec.tag !== \"obj\") {"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (arg.tag !== \"obj\") {\n      record(\"unresolved\", call);",
+          "replace": "if (arg.tag !== \"obj\") {"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "for (const o of spec.options) runTape(st, o, call);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (p.tag === \"choice\") for (const o of p.options) checkProperty(o);",
+          "replace": "if (p.tag === \"choice\") return;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (known === undefined) record(\"unresolved\", call);",
+          "replace": "if (known === undefined) return;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "for (const o of v.options) escape(st, o);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "for (const o of base.options) write(st, o, key, fresh());",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "const known = chosen.get(at) ?? values.either(parts);",
+          "replace": "const known = chosen.get(`${String(base.id)}:${key}`) ?? values.either(parts);\n      chosen.set(`${String(base.id)}:${key}`, known);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "const made = values.either([x, y]);",
+          "replace": "const made = fresh();"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (target.tag === \"choice\" && A.some(target.options, mayObligate))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "unknownCall(st, [target, ...(base === undefined ? [] : [base]), ...vals]);",
+          "replace": "unknownCall(st, base === undefined ? vals : [base, ...vals]);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "return known === undefined",
           "replace": "return true"
         },
@@ -5081,13 +5146,8 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (items.at(-1)?.open === true) return unresolved(st, call, vals);",
-          "replace": ""
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "within(() => record(\"unresolved\", call));",
-          "replace": ""
+          "find": "within(() => record(\"unresolved\", call));\n    return unknownCall(st, vals);",
+          "replace": "return unknownCall(st, vals);"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -5251,6 +5311,11 @@
           "file": "packages/core/src/contract/coverage-drop.ts",
           "find": "if (head === null || isTouched(path)) {",
           "replace": "if (true) {"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "checkRecords(path, was.breaks, now.breaks);",
+          "replace": "if (!isTouched(path)) checkRecords(path, was.breaks, now.breaks);"
         },
         {
           "file": "packages/core/src/contract/coverage-drop.ts",

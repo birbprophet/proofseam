@@ -386,6 +386,35 @@ export const evaluateCoverageDrop = (
   };
 
   const disclosures = [...(input.disclosures ?? [])];
+  const checkRecords = (
+    path: string,
+    was: ReadonlyArray<MutationBreak>,
+    now: ReadonlyArray<MutationBreak>
+  ) => {
+    const pool = [...now];
+    const missing = Arr.filter(
+      was,
+      (b) => !takeFirst(pool, (x) => recordKey(x) === recordKey(b))
+    );
+    for (const b of missing) {
+      const disclosed = takeFirst(
+        disclosures,
+        (d) =>
+          d._tag === "mutationBreak" &&
+          d.file === path &&
+          editKey(d) === editKey(b)
+      );
+      if (disclosed) continue;
+      const weakened = Arr.some(pool, (x) => x.find === b.find);
+      violations.push({
+        code: weakened ? "mutation-break-weakened" : "mutation-break-deleted",
+        target: path,
+        detail: canonicalJson([b.find, b.replace]),
+        message: `Mutation break on ${path} was ${weakened ? "altered" : "deleted"} without disclosure`,
+      });
+    }
+  };
+
   const checked: Array<string> = [];
   const touched: Array<string> = [];
   const unlisted: Array<string> = [];
@@ -405,6 +434,7 @@ export const evaluateCoverageDrop = (
     const now = headCoverage.get(path) ?? EMPTY;
     if (base.exports.length === 0 && (head?.exports.length ?? 0) === 0)
       unlisted.push(path);
+    checkRecords(path, was.breaks, now.breaks);
     if (head === null || isTouched(path)) {
       touched.push(path);
       if (head === null) continue;
@@ -452,29 +482,6 @@ export const evaluateCoverageDrop = (
         target: path,
         message: `Untouched ${path} lists different exported symbols in base and head`,
       });
-
-    const pool = [...now.breaks];
-    const missing = Arr.filter(
-      was.breaks,
-      (b) => !takeFirst(pool, (x) => recordKey(x) === recordKey(b))
-    );
-    for (const b of missing) {
-      const disclosed = takeFirst(
-        disclosures,
-        (d) =>
-          d._tag === "mutationBreak" &&
-          d.file === path &&
-          editKey(d) === editKey(b)
-      );
-      if (disclosed) continue;
-      const weakened = Arr.some(pool, (x) => x.find === b.find);
-      violations.push({
-        code: weakened ? "mutation-break-weakened" : "mutation-break-deleted",
-        target: path,
-        detail: canonicalJson([b.find, b.replace]),
-        message: `Mutation break on untouched ${path} was ${weakened ? "altered" : "deleted"} without disclosure`,
-      });
-    }
   }
 
   const headTests = requiredTests(input.headManifest);

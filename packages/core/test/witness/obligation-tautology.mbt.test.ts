@@ -55,6 +55,60 @@ type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
   [
     VACUOUS,
+    () =>
+      "const parts = [fc.integer(), flag ? (x) => §x === x : (y) => y === y];\nfc.property(...parts);",
+  ],
+  [
+    VACUOUS,
+    () =>
+      "const parts = [fc.integer(), flag ? (x) => x === f(x) :\n(y) => §y === y];\nfc.property(...parts);",
+  ],
+  [
+    VACUOUS,
+    () =>
+      "let check = (x) => x === f(x); if (flag) check = (y) =>\n§y === y;\nfc.property(fc.integer(), check);",
+  ],
+  [
+    VACUOUS,
+    () => `const tapeOf = (body) => ({ gen: (t) => t.int(0, 9), prop: body });
+checkTape(flag ? tapeOf((x) => { assert(f(x) === x); }) : tapeOf((x) => {
+§assert(x === x); }));`,
+  ],
+  [
+    VACUOUS,
+    () => `Verify.model({ spec: { init: () => ({ x: pick() }),
+step: (s, a, out) => { out.x = pick(); return true; },
+properties: [flag ? { name: "a", check: (s) => s.x === 1 } : { name: "b", check: (s) =>
+§s.x === s.x }] } });`,
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      "const parts = flag ? [fc.integer(), (x) => x === x] : [fc.nat(), (y) => y === y];\n§fc.property(...parts);",
+  ],
+  [
+    UNRESOLVED,
+    () => "§fc.property(fc.integer(), flag ? imported : (y) => y === f(y));",
+  ],
+  [UNRESOLVED, () => "§fc.property(fc.integer(), imported);"],
+  [UNRESOLVED, () => "§checkTape(imported);"],
+  [
+    UNRESOLVED,
+    () => "§checkTape({ gen: (t) => t.int(0, 9), prop: imported });",
+  ],
+  [UNRESOLVED, () => "§Verify.model({ spec: imported });"],
+  [
+    UNRESOLVED,
+    () =>
+      "§Verify.model({ spec: { init: () => ({ x: 1 }), step: () => true, properties: imported } });",
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      "§(flag ? checkTape : other)({ gen: (t) => t.int(0, 9), prop: (x) => { assert(f(x) === 1); } });",
+  ],
+  [
+    VACUOUS,
     () => "fc.assert(fc.property(...[fc.integer()], (x) => §x === x));",
   ],
   [
@@ -275,6 +329,28 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
 
 const NEGATIVE: ReadonlyArray<Case> = [
   () =>
+    "const parts = [fc.integer(), flag ? (x) => x === f(x) : (y) => y > 1]; fc.property(...parts);",
+  () =>
+    prop(`const m = { r: target }; const n = f(1) ? m : { r: 0 };
+n.r = other; assert(m.r === target);`),
+  () =>
+    prop(`const m = { r: target }; const n = f(1) ? m : { r: 0 };
+const a = n.r; m.r = other; assert(n.r === a);`),
+  () =>
+    prop(`const m = { r: target };
+const g = f(1) ? () => { m.r = other; } : () => {}; g(); assert(m.r === target);`),
+  () =>
+    prop(`const m = { r: target };
+run(f(1) && (() => { m.r = other; })); assert(m.r === target);`),
+  () =>
+    prop(`const m = { r: target }; const n = f(1) ? m : { r: 1 };
+bump(n); assert(m.r === target);`),
+  () =>
+    prop(`const m = { r: 1 }; const k = { r: 2 };
+const a = f(1) ? m : k; const b = f(2) ? m : k; assert(a.r === b.r);`),
+  () =>
+    `assert.strictEqual(...pair());\n${prop("assert(f(target) === other);")}`,
+  () =>
     prop(
       "const xs = []; xs[0] = target; if (xs.length === 1) { assert(f(target) === 1); }"
     ),
@@ -416,7 +492,7 @@ type Stmt =
       readonly f: "p" | "q";
       readonly e: Expr;
     }
-  | { readonly k: "alias" | "leak"; readonly o: number }
+  | { readonly k: "alias" | "leak" | "maybe"; readonly o: number }
   | {
       readonly k: "closure";
       readonly v: number;
@@ -454,7 +530,7 @@ const genBody = (t: Tape, depth: number): ReadonlyArray<Stmt> =>
     if (k <= 2) return { k: "set", v: t.int(0, 3), e };
     if (k === 3) return { k: "put", o, f: t.int(0, 1) === 0 ? "p" : "q", e };
     if (k === 4) return { k: "alias", o };
-    if (k === 5) return { k: "leak", o };
+    if (k === 5) return { k: t.int(0, 1) === 0 ? "leak" : "maybe", o };
     if (k === 6)
       return {
         k: "closure",
@@ -490,6 +566,8 @@ const showStmt = (s: Stmt): string => {
       return `m${s.o}.${s.f} = ${showExpr(s.e)};`;
     case "alias":
       return `m${1 - s.o} = m${s.o};`;
+    case "maybe":
+      return `m${1 - s.o} = flip() ? m${s.o} : m${1 - s.o};`;
     case "leak":
       return `mutate(m${s.o});`;
     case "closure": {
@@ -569,6 +647,10 @@ const interpret = (
       }
       case "alias":
         boxes[1 - s.o] = box(s.o);
+        return;
+      case "maybe":
+        outside();
+        if (draw(2) === 0) boxes[1 - s.o] = box(s.o);
         return;
       case "leak":
         leaked.add(box(s.o));

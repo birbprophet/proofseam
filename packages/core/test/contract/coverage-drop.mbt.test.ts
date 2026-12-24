@@ -183,6 +183,14 @@ const excuseAll = (w: World, expectCompileError: boolean): World =>
     breaks: Arr.map(s.breaks, (b) => ({ ...b, expectCompileError })),
   }));
 
+const excuseIn = (w: World, file: string): World =>
+  mapSuites(w, (s) => ({
+    ...s,
+    breaks: Arr.map(s.breaks, (b) =>
+      b.file === file ? { ...b, expectCompileError: true } : b
+    ),
+  }));
+
 type Fault = (o: { readonly w: World; readonly file: string }) => {
   readonly input: Input;
   readonly codes: ReadonlyArray<C.CoverageDropViolationCode>;
@@ -232,7 +240,12 @@ const FAULTS = {
   }),
   editedExportMayDrop: ({ w, file }) => ({
     input: withExports(
-      inputOf({ base: w, head: without(w, file), touched: [file] }),
+      inputOf({
+        base: w,
+        head: without(w, file),
+        touched: [file],
+        disclosures: discloseAll(w, file),
+      }),
       file,
       "head",
       Arr.map((e) => ({ ...e, digest: digest("run edited") }))
@@ -241,7 +254,12 @@ const FAULTS = {
   }),
   removedExportMayDrop: ({ w, file }) => ({
     input: withExports(
-      inputOf({ base: w, head: without(w, file), touched: [file] }),
+      inputOf({
+        base: w,
+        head: without(w, file),
+        touched: [file],
+        disclosures: discloseAll(w, file),
+      }),
       file,
       "head",
       () => []
@@ -251,6 +269,7 @@ const FAULTS = {
   unchangedExportInTouchedFile: ({ w, file }) => ({
     input: inputOf({ base: w, head: without(w, file), touched: [file] }),
     codes: [
+      "mutation-break-deleted",
       "symbol-mutation-coverage-dropped",
       "symbol-suite-coverage-dropped",
     ],
@@ -267,7 +286,7 @@ const FAULTS = {
       "head",
       () => []
     ),
-    codes: ["unresolved-symbols"],
+    codes: ["mutation-break-deleted", "unresolved-symbols"],
   }),
   untouchedFileChangedSymbol: ({ w, file }) => ({
     input: withExports(
@@ -279,7 +298,33 @@ const FAULTS = {
     codes: ["unresolved-symbols"],
   }),
   deletedFileMayDrop: ({ w, file }) => ({
+    input: inputOf({
+      base: w,
+      head: without(w, file),
+      deleted: [file],
+      disclosures: discloseAll(w, file),
+    }),
+    codes: [],
+  }),
+  deletedFileUndisclosed: ({ w, file }) => ({
     input: inputOf({ base: w, head: without(w, file), deleted: [file] }),
+    codes: ["mutation-break-deleted"],
+  }),
+  touchedFileKeepsRecordsMayDrop: ({ w, file }) => ({
+    input: inputOf({ base: w, head: w, touched: [file] }),
+    codes: [],
+  }),
+  touchedFileFlagDropped: ({ w, file }) => ({
+    input: inputOf({ base: excuseIn(w, file), head: w, touched: [file] }),
+    codes: ["mutation-break-weakened"],
+  }),
+  touchedFileFlagDisclosed: ({ w, file }) => ({
+    input: inputOf({
+      base: excuseIn(w, file),
+      head: w,
+      touched: [file],
+      disclosures: discloseAll(w, file),
+    }),
     codes: [],
   }),
   allSuitesRemoved: ({ w, file }) => ({
@@ -563,7 +608,7 @@ const FAULTS = {
       ...inputOf({ base: w, head: w, deleted: LIVE }),
       headManifest: {},
     },
-    codes: ["vacuous-head-coverage"],
+    codes: ["mutation-break-deleted", "vacuous-head-coverage"],
   }),
   emptyBase: ({ w }) => ({
     input: { ...inputOf({ base: w, head: w }), baseManifest: {} },
@@ -623,6 +668,8 @@ describe("@proofseam/core/contract coverage-drop gate", () => {
             assert.strictEqual(v.accepted, codes.length === 0);
             const edited =
               Str.endsWith("MayDrop")(name) ||
+              name === "deletedFileUndisclosed" ||
+              Str.startsWith("touchedFileFlag")(name) ||
               name === "unchangedExportInTouchedFile" ||
               name === "touchedFileWithoutSymbols";
             const touched = name === "emptyHead" ? LIVE : [file];
@@ -670,7 +717,7 @@ describe("@proofseam/core/contract coverage-drop gate", () => {
               const suites = (w: World, file: string) =>
                 Arr.filter(w.suites, (s) => s.covers.includes(file)).length;
               const lost = Arr.reduce(
-                kept,
+                LIVE,
                 0,
                 (n, f) => n + count(base, f) - count(head, f)
               );
@@ -685,6 +732,7 @@ describe("@proofseam/core/contract coverage-drop gate", () => {
                 Arr.map(has("suite-coverage-dropped"), (x) => x.target),
                 Arr.filter(kept, (f) => suites(head, f) === 0)
               );
+              assert.isFalse(v.accepted && lost > 0);
               if (v.accepted) seen.accepted += 1;
               else if (has("mutation-coverage-dropped").length > 0)
                 seen.zero += 1;

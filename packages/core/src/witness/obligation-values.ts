@@ -11,6 +11,11 @@ export type Val =
   | { readonly tag: "obj"; readonly id: number }
   | { readonly tag: "api"; readonly id: number; readonly path: string }
   | {
+      readonly tag: "choice";
+      readonly id: number;
+      readonly options: ReadonlyArray<Val>;
+    }
+  | {
       readonly tag: "term";
       readonly id: number;
       readonly op: string;
@@ -249,7 +254,24 @@ export const makeValues = () => {
     if (known !== undefined) return known === (op === "and") ? b : a;
     return a === b ? a : term(op, [a, b]);
   };
+  const optionsOf = (v: Val): ReadonlyArray<Val> =>
+    v.tag === "choice" ? v.options : [v];
+  const isTracked = (v: Val): boolean =>
+    v.tag === "choice" ||
+    v.tag === "obj" ||
+    v.tag === "fn" ||
+    v.tag === "wrapped" ||
+    v.tag === "api";
+  const either = (vals: ReadonlyArray<Val>): Val => {
+    const options = Arr.dedupe(Arr.flatMap(vals, optionsOf));
+    const [only] = options;
+    if (only !== undefined && options.length === 1) return only;
+    return Arr.some(options, isTracked)
+      ? { tag: "choice", id: id(), options }
+      : fresh();
+  };
   const isIdentity = (v: Val): boolean => v.tag === "obj" || v.tag === "fn";
+  const isMutable = (v: Val): boolean => v.tag === "choice" || isIdentity(v);
   const equal = (a: Val, b: Val, strict = true): Val => {
     if (a.tag === "lit" && b.tag === "lit") {
       const known = strict ? a.value === b.value : looseEqual(a.value, b.value);
@@ -296,7 +318,7 @@ export const makeValues = () => {
       case "instanceof":
         return fresh();
       default: {
-        if (isIdentity(a) || isIdentity(b)) return fresh();
+        if (isMutable(a) || isMutable(b)) return fresh();
         if (a.tag === "lit" && b.tag === "lit") {
           const out = foldArithmetic(op, a.value, b.value);
           if (out !== undefined) return lit(out);
@@ -310,7 +332,7 @@ export const makeValues = () => {
   const unary = (op: string, v: Val): Val => {
     if (op === "!") return not(v);
     if (op === "void") return lit(undefined);
-    if (isIdentity(v)) return fresh();
+    if (isMutable(v)) return fresh();
     if (v.tag === "lit") {
       const { value } = v;
       if (op === "typeof") return lit(value === null ? "object" : typeof value);
@@ -326,7 +348,7 @@ export const makeValues = () => {
     texts: ReadonlyArray<string>,
     parts: ReadonlyArray<Val>
   ): Val => {
-    if (Arr.some(parts, isIdentity)) return fresh();
+    if (Arr.some(parts, isMutable)) return fresh();
     let text = texts[0] ?? "";
     let folded = true;
     for (const [i, part] of parts.entries()) {
@@ -338,7 +360,7 @@ export const makeValues = () => {
       : term("template", [...Arr.map(texts, lit), ...parts]);
   };
   const coerce = (name: string, v: Val): Val => {
-    if (isIdentity(v)) return fresh();
+    if (isMutable(v)) return fresh();
     if (name === "Boolean") {
       const known = truth(v);
       return known === undefined ? not(not(v)) : lit(known);
@@ -367,6 +389,9 @@ export const makeValues = () => {
     closure,
     wrapped,
     expectation,
+    either,
+    optionsOf,
+    isTracked,
     truth,
     not,
     logical,
