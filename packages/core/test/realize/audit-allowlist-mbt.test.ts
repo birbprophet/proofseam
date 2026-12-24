@@ -330,7 +330,24 @@ const DECOYS = [
   { text: "const _: &str = stringify!(mod r#part;);\n", expands: false },
   { text: "fn d() { core::m!(mod part;); }\n", expands: false },
   { text: '#[doc = "mod r#part;"]\nfn d() {}\n', expands: false },
+  {
+    text: "#[doc = stringify!(mod r#part;)]\npub fn d() {}\n",
+    expands: false,
+  },
+  {
+    text: "/// text\n#[doc = concat!(stringify!(mod part;))]\npub fn d() {}\n",
+    expands: false,
+  },
   { text: "core::m! { mod r#part; }\n", expands: true },
+  { text: "#[my_attr(mod part;)]\npub fn d() {}\n", expands: true },
+  {
+    text: "#[my_attr(stringify!(mod part;))]\npub fn d() {}\n",
+    expands: true,
+  },
+  {
+    text: "#[doc = stringify!(mod part;)]\n#[my::attr(mod part;)]\nfn d() {}\n",
+    expands: true,
+  },
   { text: "core::m!(pub mod part;);\n", expands: true },
   { text: "#[x(mod r#part;)]\nfn d() {}\n", expands: true },
 ] as const;

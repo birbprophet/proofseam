@@ -245,9 +245,15 @@ const moduleDecls = (
   for (const c of n.namedChildren) moduleDecls(c, out);
   return out;
 };
+const isAttribute = (n: Node): boolean =>
+  n.type === "attribute_item" || n.type === "inner_attribute_item";
+const isNameValue = (n: Node): boolean =>
+  A.some(
+    n.namedChildren,
+    (c) => c.type === "attribute" && c.childForFieldName("value") !== null
+  );
 const isItemMacro = (n: Node): boolean =>
-  n.type === "attribute_item" ||
-  n.type === "inner_attribute_item" ||
+  (isAttribute(n) && !isNameValue(n)) ||
   ((n.parent?.type === "source_file" ||
     n.parent?.type === "declaration_list") &&
     (n.type === "macro_invocation" ||

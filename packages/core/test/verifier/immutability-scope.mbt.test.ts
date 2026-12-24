@@ -425,6 +425,15 @@ it.effect(
               ]),
               JSON.stringify(result)
             );
+            assert.strictEqual(
+              Arr.some(
+                result.violations,
+                (v) =>
+                  v.code === "statement-altered" && v.theoremName === undefined
+              ),
+              changed,
+              JSON.stringify(result)
+            );
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

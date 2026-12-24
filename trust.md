@@ -97,7 +97,7 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 
 - `realize audit` and `realize verify` refuse every external dependency, Cargo feature, and extra crate type that is not allowlisted, in every crate they retain. `realize audit` takes the allowlist from flags and from the crate's `realize.crates` entry in `proofseam.json`; `realize verify` takes it from the request manifest. `[dev-dependencies]` follow the same rules when `excludeCfgTest` is set and are refused otherwise; production code cannot refer to them.
 - Source is checked by tokens after comments, strings, and excluded test items are removed. Every root of a `use` tree must be `core`, `crate`, `self`, `super`, an allowed dependency, or a module declared in the same file, with or without `r#`, and `::name::` paths must start at an allowed crate. A crate declared only in `[dev-dependencies]` is refused as the first segment of any path, even if a local module shares its name, and as any identifier inside macro arguments or attributes. Write `crate::name` for the local module. A module counts as declared only if the parsed source declares it; text inside macro arguments and attributes does not count.
-- With `excludeCfgTest`, the files of a `#[cfg(test)] mod name;` are skipped. That is refused when the same file also declares `name` in production, or names it after `mod` inside a macro or attribute that could expand to a module. Macros used as expressions, such as `stringify!`, cannot.
+- With `excludeCfgTest`, the files of a `#[cfg(test)] mod name;` are skipped. That is refused when the same file also declares `name` in production, or names it after `mod` inside a macro or attribute that could expand to a module. Macros used as expressions, such as `stringify!`, and `#[name = value]` attributes, such as `#[doc = stringify!(mod name;)]`, cannot.
 - `extern crate` is refused, except `alloc` when allowed.
 - An allowlisted dependency needs an exact `=X.Y.Z` version. Two different versions for one crate, a malformed flag, or a malformed config entry stop the audit before it starts.
 - A feature on a path dependency must be allowlisted and declared by that dependency, whether the crate or `[workspace.dependencies]` requests it. Features requested on registry dependencies are always refused.
@@ -113,7 +113,7 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 
 - Raw pointer types such as `*const T` and `core::ptr::addr_of!` are not refused. Dereferencing one needs `unsafe`, which is.
 - Workspace members that are not retained, including a root package, are not checked. Without `--trim-workspace`, only the audited crate is retained.
-- A macro from an allowed dependency can create a module without naming it after `mod`. The audit cannot see that module, or tell that it uses a file skipped as test-only.
+- A macro from an allowed dependency can create a module without naming it after `mod` in its own arguments, for example from the item it is attached to. The audit cannot see that module, or tell that it uses a file skipped as test-only.
 - An allowlist entry is a decision by its author. The source of an allowlisted registry crate is not audited, and may use `unsafe` or `std`.
 - `realize verify` builds a crate that allowlists `cdylib` as `rlib` only, and `stagedSourceHash` covers that rewritten manifest. The shared library itself is never built or checked.
 
@@ -124,6 +124,9 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 **Checked, failing closed:**
 
 - A receipt claims every public theorem in the module's import closure, so the statement report must state all of them. `--show` lists the module's own theorems in `theorems` and those of imported project modules and reused dependencies in `importedTheorems`. A claim that either report leaves out is refused, never skipped. A base report written before `importedTheorems` existed must be regenerated if the module imports theorems.
+- `--show` lists every axiom declared in a project module or reused dependency in `expectedAxioms`, with its elaborated type and all definitions that the type uses, hashed like a theorem statement. This includes axioms that no receipt claims because their names look internal or generated. An axiom that is not expected is refused even if no theorem uses it. With a `--theorem` filter only the axioms that those theorems use are listed and checked.
+- When the spec hash changes, every axiom other than `propext`, `Classical.choice`, and `Quot.sound` that both receipts still claim or depend on must keep its type (`statement-altered`) and every definition behind it (`closure-altered`). Allowlisting an axiom does not lift this. If either side has no recorded type, the change is refused as `statement-altered`. That covers comparisons without `--base-statements`, comparisons by theorem signature, and base reports written before `expectedAxioms` existed, which must be regenerated on the base revision. With an unchanged spec hash, older reports are still accepted.
+- An `expectedAxioms` entry that repeats a name, contradicts its own hashes, or does not match the report digest makes the report invalid.
 - Statement inspection loads external `.olean` files through the same staging, inspection, kernel check, digest pin, and second hash as the audit. `--show` refuses a `--lean-dep` root without a digest.
 - The closure LOC budget may not rise (`budget-raised`). An added module may not exceed the largest budget in the base receipts.
 - The set of reused `.olean` files, recorded by count and digest, may not change (`dependency-altered`). An added module may only reuse a set that some base receipt records.
@@ -138,7 +141,7 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 
 **Not established:**
 
-- Expected axioms are compared by name only. If the base claims a theorem, a changed type of an expected axiom is not detected unless a theorem statement refers to that axiom.
+- An expected axiom's type is compared, not justified. Nothing shows that the axiom is true, or that it is consistent with the other axioms.
 - Base receipts and base statements are inputs. Their digests show that they are consistent, not who produced them.
 - A base receipt without theorems records no `.olean` set, so a head that reuses any is refused.
 - A base receipt without premise lists places no limit on head premises, and an added module does not have to repeat the base's forbidden names.
