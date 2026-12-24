@@ -238,8 +238,21 @@ const adopt = (st: State, from: State): void => {
 };
 const isComputed = (key: string | null): boolean =>
   key !== null && Str.startsWith("@")(key);
+const MAX_INDEX = 4_294_967_294;
 const isIndex = (key: string | null): key is string =>
-  key !== null && /^\d+$/u.test(key);
+  key !== null && /^(?:0|[1-9]\d*)$/u.test(key) && Number(key) <= MAX_INDEX;
+type Entry = readonly [string, Val];
+const byIndex = Order.mapInput(Order.Number, ([k]: Entry) => Number(k));
+const ownEntries = (fields: ReadonlyMap<string, Val>): ReadonlyArray<Entry> => {
+  const entries: ReadonlyArray<Entry> = [...fields];
+  return [
+    ...A.sort(
+      A.filter(entries, ([k]) => isIndex(k)),
+      byIndex
+    ),
+    ...A.filter(entries, ([k]) => !isIndex(k)),
+  ];
+};
 const makeFrame = (predicate: boolean): Frame => ({
   exits: [],
   created: [],
@@ -649,6 +662,7 @@ const evaluateProgram = (
         convert(st, v);
         resize(cell, v, base.tag === "obj");
       }
+      if (isShaped(base, cell, key)) cell.fields.delete(key);
       return;
     }
     const grows = isIndex(key) && !(base.tag === "obj" && !base.isArray);
@@ -2038,9 +2052,15 @@ const evaluateProgram = (
       return;
     }
     const entries = A.filter(
-      [...cell.fields],
+      ownEntries(cell.fields),
       ([k]) => !(from.isArray && k === "length")
     );
+    const resizes =
+      into.tag === "obj" &&
+      into.isArray &&
+      !from.isArray &&
+      !cell.complete &&
+      !cell.fields.has("length");
     const target = cellOf(st, into);
     if (!cell.complete) {
       write(st, into, null, fresh());
@@ -2048,6 +2068,7 @@ const evaluateProgram = (
       target.hides ||= cell.hides;
     }
     for (const [k] of entries) write(st, into, k, read(st, from, k));
+    if (resizes) write(st, into, null, fresh());
   };
   const applyNamed = (
     st: State,

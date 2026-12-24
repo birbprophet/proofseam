@@ -64,6 +64,30 @@ Verify.model({ spec: {
 type Case = (depth: number) => string;
 const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
   [
+    VACUOUS,
+    () =>
+      prop(`const xs = [7]; xs["01"] = 1; xs.length = 0;
+§assert(xs["01"] === 1);`),
+  ],
+  [
+    VACUOUS,
+    () =>
+      prop(`const xs = [7]; xs[4294967295] = 1; xs.length = 0;
+§assert(xs[4294967295] === 1);`),
+  ],
+  [
+    VACUOUS,
+    () =>
+      prop(`const w = Object.assign([], { 2: "b", 0: "a", length: 1 });
+§assert(w[0] === "a");`),
+  ],
+  [
+    VACUOUS,
+    () =>
+      prop(`const w = Object.assign([], { ...f(1), length: 2 });
+§assert(w.length === 2);`),
+  ],
+  [
     CIRCULAR,
     () =>
       prop(`const m = { r: target };
@@ -1309,6 +1333,7 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
 ];
 
 const LOST: ReadonlyArray<string> = [
+  "const w = {}; Object.defineProperty(w, f(1), { set(z) {} }); w.length = 1; if (w.length !== 1) m.r = other;",
   "const w = {}; w.__defineGetter__('a', () => { m.r = other; return 1; }); m.r = target; const x = w.a;",
   "const at = f(1); const w = [{ r: 1 }]; if (f(2)) { w[0] = m; } else { const y = w[at]; } w[at].r = other;",
   "const at = f(1); const w = [{ r: 1 }]; const y = w[at]; w[f(2)] = m; w[at].r = other;",
@@ -1354,6 +1379,12 @@ const LOST: ReadonlyArray<string> = [
   "const w = { a: m }; const v = Object.assign(w, f(1)); f(v);",
 ];
 const NEGATIVE: ReadonlyArray<Case> = [
+  () =>
+    prop(`const w = []; const source = { length: 0, ..."x" };
+Object.assign(w, source); return w[0] === "x";`),
+  () =>
+    prop(`const w = Object.assign([], { length: 0, 0: "x" });
+assert(w[0] === "x");`),
   () =>
     prop(`const p = {}; const w = {};
 for (const u of f(1)) { assert(p.n === undefined); if (w.n === 1) p.n = 1; w.n = 1; }`),
@@ -2270,6 +2301,8 @@ const VALUES = [
   "Object.assign(#v, `ab`, #e)",
   "{ set 0(z) { #a }, ...String(#e) }",
   "Object.freeze({ a: #v })",
+  "Object.assign([], { length: 0, ...'x', 0: #e })",
+  "Object.assign([#v], { a: #e, length: 1, ...f(1) })",
   "(f(1) ? #v : #v)",
   "((z) => { #a return z; })(#v)",
 ] as const;
@@ -2345,7 +2378,32 @@ const READS = [
   "w['x']",
   "w.length",
 ] as const;
+const MEMBERS = [
+  "length: 0",
+  "length: 1",
+  "...'xy'",
+  "0: 'x'",
+  "'01': 'q'",
+  "4294967295: 'z'",
+  "[f(1)]: 'u'",
+  "...f(1)",
+] as const;
+const RECEIVERS = [
+  "const w = Object.assign([], #);",
+  "const c = #; c[0] = 'x'; const w = Object.assign([], c);",
+  "const w = Object.assign([], #); w.length = 1;",
+  "const w = Object.assign({}, #);",
+] as const;
+const FACTS = [
+  "w[0] === 'x'",
+  "w[0] === undefined",
+  "w[1] === 'y'",
+  "w.length === 0",
+  "w.length === 1",
+  "w['01'] === 'q'",
+] as const;
 const SOURCES = [
+  "{ a: 1, 0: 2 }",
   "'x'",
   "'xy'",
   "''",
@@ -2372,6 +2430,7 @@ const COPIES = [
   "const o = { ...#, z: 1 }; Object.assign(w, o);",
 ] as const;
 const SETTERS = [
+  "const w = { set a(v) { m.r = other; }, set 0(v) { m.r = target; } };",
   "const w = { set 0(v) { m.r = other; } };",
   "const w = { set 1(v) { m.r = other; } };",
   "const w = { get [target]() { return 1; }, set 0(v) { m.r = other; } };",
@@ -3544,6 +3603,38 @@ const m = { r: ${read} }; const k = target;`;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "copies fields in the order that JavaScript lists own keys",
+    () =>
+      Effect.gen(function* () {
+        const seen = { claimed: 0 };
+        const verdict = yield* exhaustive({
+          axes: {
+            first: MEMBERS,
+            second: MEMBERS,
+            receiver: RECEIVERS,
+            fact: FACTS,
+          },
+          prop: ({ first, second, receiver, fact }) =>
+            Effect.sync(() => {
+              const [read, value] = Str.split(" === ")(fact);
+              const made = Str.replace(
+                "#",
+                `{ ${first}, ${second} }`
+              )(receiver);
+              const program = `${made}
+const m = { r: ${read} }; const k = ${value};`;
+              const { source, claimed } = claimsEnd(program);
+              if (claimed) assert.isFalse(falsified(program, 8), source);
+              if (claimed) seen.claimed += 1;
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.isAtLeast(seen.claimed, 150);
       }),
     30_000
   );

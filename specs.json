@@ -11255,6 +11255,11 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "write(st, into, null, fresh());\n      target.roams",
           "replace": "target.roams"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "/^(?:0|[1-9]\\d*)$/u.test(key)",
+          "replace": "/^\\d+$/u.test(key)"
         }
       ]
     },
@@ -11620,6 +11625,16 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "for (let i = 0; i < text.length; i += 1)",
           "replace": "for (let i = 0; i < 1; i += 1)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "ownEntries(cell.fields),\n",
+          "replace": "[...cell.fields],\n"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "Number(key) <= MAX_INDEX;",
+          "replace": "true;"
         }
       ]
     },
@@ -11985,6 +12000,16 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "lit(Str.slice(i, i + 1)(text))",
           "replace": "lit(text)"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (resizes) write(st, into, null, fresh());",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (isShaped(base, cell, key)) cell.fields.delete(key);",
+          "replace": ""
         }
       ]
     },
@@ -12350,6 +12375,11 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "write(st, into, null, fresh());\n      hide(",
           "replace": "hide("
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "!cell.complete &&\n      !cell.fields.has(\"length\");",
+          "replace": "!cell.complete;"
         }
       ]
     },
