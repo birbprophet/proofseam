@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -19,10 +20,11 @@ import {
   stageProc,
 } from "../../src/realize/proc.ts";
 import { resolveExecutable } from "../../src/realize/rust-guard.ts";
-import { resolveStagedExec } from "../../src/staged-exec.ts";
+import { type PackedStage, resolveStagedExec } from "../../src/staged-exec.ts";
 import {
   FAULT_KEYS,
   FAULTS,
+  flatPlan,
   hostOps,
   LEGS,
   ORIGINAL,
@@ -31,6 +33,7 @@ import {
   SWAP_KEYS,
   SWAPS,
   TAMPERED,
+  unpack,
   withRoot,
 } from "../staged-harness.ts";
 
@@ -402,6 +405,23 @@ const after = (args: ReadonlyArray<string>, flag: string) =>
     arg === flag ? [args[at + 1] ?? ""] : []
   );
 
+const FILL_GATE = ["--chmod", "0500", "/.proofseam-fill/done"];
+const ungated = (args: ReadonlyArray<string>) => {
+  const at = args.indexOf("--ro-bind-data") + 3;
+  const gated =
+    Arr.join(args.slice(at, at + 3), " ") === Arr.join(FILL_GATE, " ");
+  return gated ? [...args.slice(0, at), ...args.slice(at + 3)] : args;
+};
+const linkedPaths = (stage: PackedStage) => {
+  const args = unpack(stage);
+  return [
+    ...Arr.map(stage.links, (op) => op[2] ?? ""),
+    ...Arr.flatMap(Arr.fromIterable(args.entries()), ([at, arg]) =>
+      arg === "--symlink" ? [args[at + 2] ?? ""] : []
+    ),
+  ];
+};
+
 it.live(
   "plans the same private view on every host without starting a process",
   () =>
@@ -419,12 +439,14 @@ it.live(
         prop: ({ target, linked }) =>
           Effect.sync(() => {
             const cmd = linked ? "./alias" : target;
-            const args = stagePlan({
-              input: { cmd, args: ["-x", "--", "y"], cwd: "/absent/cwd" },
-              env: {},
-              path: linked ? "/absent/cwd/alias" : target,
-              target,
-            });
+            const args = flatPlan(
+              stagePlan({
+                input: { cmd, args: ["-x", "--", "y"], cwd: "/absent/cwd" },
+                env: {},
+                path: linked ? "/absent/cwd/alias" : target,
+                target,
+              })
+            );
             const { open, scratch, sealed } = TARGETS[target];
             assert.deepStrictEqual(after(args, "--tmpfs"), [...scratch]);
             assert.deepStrictEqual(
@@ -456,14 +478,15 @@ it.live(
           fs.mkdirSync(cwd);
           write(path.join(root, "bin", "tool"), ORIGINAL);
           write(path.join(root, "decoy", "tool"), "decoy", 0o644);
-          const { args } = settled(
+          const stage = settled(
             stageProc({
               input: { cmd: "tool", args: [`--in=${root}/cold-7/data`], cwd },
               env: { PATH: `${root}/none:${root}/decoy:../bin` },
             })
           );
+          const args = unpack(stage);
           const target = path.join(root, "bin", "tool");
-          assertDetached(args, { target, fd: 3 });
+          assertDetached(ungated(args), { target, fd: 3 });
           const below = (flag: string) =>
             Arr.filter(after(args, flag), Str.startsWith(`${root}/`));
           assert.sameMembers(below("--bind-try"), [
@@ -472,11 +495,220 @@ it.live(
             `${root}/decoy`,
           ]);
           assert.lengthOf(
-            Arr.filter(after(args, "--symlink"), Str.endsWith("/cold-9")),
+            Arr.filter(linkedPaths(stage), (dest) => dest === `${root}/cold-9`),
             1
           );
         })
       );
+    }),
+  60_000
+);
+
+const BWRAP_CAP = 9000;
+const upTo = <A>(n: number, make: (at: number) => A) =>
+  Arr.take(Arr.makeBy(n, make), n);
+const crowd = (root: string, siblings: number) => {
+  for (const n of Arr.range(1, siblings))
+    fs.writeFileSync(path.join(root, `cold-${String(n)}`), `${String(n)}\n`);
+};
+
+it.live(
+  "moves the links of an oversized directory out of the bwrap arguments and keeps every other mount",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          siblings: [300, 3500, 4200] as const,
+          mentioned: [0, 7] as const,
+        },
+        prop: ({ siblings, mentioned }) =>
+          withRoot((root) =>
+            Effect.sync(() => {
+              crowd(root, siblings);
+              const target = path.join(root, "bin", "tool");
+              const cwd = path.join(root, "work");
+              write(target, ORIGINAL);
+              fs.mkdirSync(cwd);
+              const names = upTo(mentioned, (n) =>
+                path.join(root, `cold-${String(n + 1)}`)
+              );
+              const input = { cmd: target, args: names, cwd };
+              const stage = settled(stageProc({ input, env: {} }));
+              const args = unpack(stage);
+              const plan = stagePlan({
+                input,
+                env: {},
+                path: target,
+                target,
+              });
+              assert.isAtMost(1 + args.length + 2, BWRAP_CAP);
+              const spilled = 1 + flatPlan(plan).length + 2 > BWRAP_CAP;
+              assert.isTrue(spilled || siblings < 3000);
+              assert.strictEqual(stage.links.length > 0, spilled);
+              const linked = linkedPaths(stage);
+              const hot = [
+                ...names,
+                ...(mentioned > 0 ? [path.join(root, "cold-1")] : []),
+              ];
+              const seen = Arr.filter(
+                [...linked, ...after(args, "--bind-try")],
+                Str.startsWith(`${root}/cold-`)
+              );
+              assert.sameMembers(
+                seen,
+                Arr.makeBy(siblings, (n) =>
+                  path.join(root, `cold-${String(n + 1)}`)
+                )
+              );
+              for (const name of hot) assert.notInclude(linked, name);
+              const at = args.indexOf("--ro-bind-data");
+              const rest = args.slice(at + 3);
+              assert.deepStrictEqual(
+                rest.slice(0, spilled ? 5 : 2),
+                spilled
+                  ? [...FILL_GATE, "--remount-ro", "/"]
+                  : ["--remount-ro", "/"]
+              );
+              assertDetached(ungated(args), { target, fd: 3 });
+            })
+          ),
+      });
+      assert.strictEqual(verdict.runs, 6);
+    }),
+  60_000
+);
+
+const CROWDED = `printf '%s\\n' "$0"
+set -- ../cold-*
+echo "$#"
+read -r first < ../cold-2718
+echo "$first"
+if mkdir ../fresh 2>/dev/null; then echo open; else echo sealed; fi
+if ln -s x ../cold-0 2>/dev/null; then echo open; else echo sealed; fi
+echo made > made
+: > started
+while [ ! -e swapped ]; do sleep 0.02; done
+cat
+echo err >&2
+"$0" -c 'echo again'
+exit 7`;
+
+it.live(
+  "runs the verified bytes in one sealed view beside more siblings than bwrap accepts arguments for",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          siblings: [3600, 9100] as const,
+          swap: ["rename", "parent"] as const,
+          leg: LEGS,
+        },
+        prop: ({ siblings, swap, leg }) =>
+          withRoot((root) =>
+            withLeg(
+              leg,
+              Effect.gen(function* () {
+                const shell = path.join(root, "bin", "shell");
+                const cwd = path.join(root, "work");
+                fs.mkdirSync(cwd);
+                const install = (file: string) => {
+                  write(file, '#!/bin/sh\nshift\neval "$1"\n');
+                  if (leg === "staged") fs.copyFileSync("/bin/bash", file);
+                };
+                install(shell);
+                crowd(root, siblings);
+                const input: ProcInput = {
+                  cmd: shell,
+                  args: ["-c", CROWDED],
+                  cwd,
+                  input: "typed\n",
+                  timeoutMs: 20_000,
+                };
+                if (leg === "refused") {
+                  assert.strictEqual((yield* runProcSafe(input)).code, 1);
+                  assert.isFalse(fs.existsSync(path.join(cwd, "made")));
+                  return;
+                }
+                const swapping = yield* Effect.forkChild(
+                  swapOnceStarted(cwd, () => {
+                    if (leg === "staged")
+                      SWAPS[swap](shell, `#!/bin/sh\necho ${TAMPERED}\n`);
+                  })
+                );
+                const out = yield* runProcAsync(input);
+                yield* Fiber.join(swapping);
+                const state = leg === "staged" ? "sealed" : "open";
+                assert.deepStrictEqual(out, {
+                  code: 7,
+                  stdout: `${shell}\n${String(siblings)}\n2718\n${state}\n${state}\ntyped\nagain\n`,
+                  stderr: "err\n",
+                });
+                assert.isTrue(fs.existsSync(path.join(cwd, "made")));
+                assert.strictEqual(
+                  fs.existsSync(path.join(root, "fresh")),
+                  leg === "direct"
+                );
+                if (swap === "parent") return;
+                install(`${shell}2`);
+                const slow = yield* runProcSafe({
+                  cmd: `${shell}2`,
+                  args: ["-c", "sleep 30; : > late"],
+                  cwd,
+                  timeoutMs: 300,
+                });
+                assert.isTrue(slow.timedOut);
+                assert.isFalse(fs.existsSync(path.join(cwd, "late")));
+              })
+            )
+          ),
+      });
+      assert.strictEqual(verdict.runs, 4 * LEGS.length);
+    }),
+  60_000
+);
+
+it.live(
+  "never runs a command whose oversized view was not completely filled",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { sent: ["nothing", "everything"] as const },
+        prop: ({ sent }) =>
+          withRoot((root) =>
+            Effect.sync(() => {
+              crowd(root, 3500);
+              const tool = path.join(root, "bin", "tool");
+              const cwd = path.join(root, "work");
+              write(tool, marker(ORIGINAL));
+              fs.mkdirSync(cwd);
+              const stage = settled(
+                stageProc({ input: { cmd: tool, args: [], cwd }, env: {} })
+              );
+              assert.isAbove(stage.links.length, 3000);
+              const [bytes, data, info] = Arr.map(
+                [sent === "nothing" ? "" : stage.bytes, stage.data, ""],
+                (content, n) => {
+                  const file = path.join(root, `fd-${String(n)}`);
+                  fs.writeFileSync(file, content);
+                  return fs.openSync(file, n === 2 ? "w" : "r");
+                }
+              );
+              const out = spawnSync("/usr/bin/bwrap", [...stage.args], {
+                cwd,
+                encoding: "utf8",
+                timeout: 20_000,
+                stdio: ["ignore", "pipe", "pipe", bytes, data, info],
+              });
+              for (const fd of [bytes, data, info])
+                if (fd !== undefined) fs.closeSync(fd);
+              assert.notStrictEqual(out.status, 0);
+              if (out.error === undefined)
+                assert.match(out.stderr, /\/\.proofseam-fill\/done/u);
+              assert.isFalse(fs.existsSync(path.join(cwd, "ran")));
+            })
+          ),
+      });
+      assert.strictEqual(verdict.runs, 2);
     }),
   60_000
 );

@@ -5517,6 +5517,51 @@
           "file": "packages/core/src/staged-exec.ts",
           "find": "(n + 1) * CHUNK_BYTES",
           "replace": "(n + 1) * CHUNK_BYTES - 1"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "Arr.join(Arr.map(tokens, Str.concat(\"\\0\")), \"\")",
+          "replace": "Arr.join(tokens, \"\\0\")"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "Arr.some([...inline, ...run], Str.includes(\"\\0\"))",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "Arr.some([...inline, ...run], Str.includes(\"\\0\"))",
+          "replace": "Arr.some(inline, Str.includes(\"\\0\"))"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "tokens.length <= ARG_LIMIT",
+          "replace": "tokens.length < ARG_LIMIT"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "1 + args.length + tokens.length",
+          "replace": "args.length + tokens.length"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "    \"--chmod\",\n    \"0500\",\n    FILL_DONE,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "    ...Arr.flatMap(parents, (dir) => [\"--dir\", dir]),\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "flag === \"--symlink\" && isBelow({ root: i.alias, path: source })",
+          "replace": "flag === \"--symlink\""
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "mkdirSync(`${i.root}${FILL_DONE}`);",
+          "replace": "mkdirSync(`${i.root}${FILL_DONE}`, { recursive: true });"
         }
       ]
     },
@@ -5628,6 +5673,31 @@
           "file": "packages/core/src/realize/rust-guard.ts",
           "find": "R.isSuccess(resolveStagedExec(resolve(p)))",
           "replace": "true"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "if (fits(inline))",
+          "replace": "if (true)"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "    \"0500\",\n    FILL_DONE,\n",
+          "replace": "    \"0500\",\n    FILL_DIR,\n"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "    ...seal.slice(at),\n",
+          "replace": "    ...seal.slice(at + 2),\n"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "Stream.fromEffectDrain(Def.await(filled))",
+          "replace": "Stream.empty"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "links: i.links })",
+          "replace": "links: [] })"
         }
       ]
     },
