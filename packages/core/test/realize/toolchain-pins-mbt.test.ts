@@ -11,9 +11,14 @@ import {
   ToolchainProvenance,
   verifyToolchainProvenance,
 } from "@proofseam/core/realize";
-import { resolveExpectedPins, runCli } from "@proofseam/core/realize/cli";
+import {
+  CrateVerifyOutcome,
+  resolveExpectedPins,
+  runCli,
+} from "@proofseam/core/realize/cli";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
@@ -358,6 +363,141 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);
+
+const OUTCOME_KINDS = [
+  "sealed",
+  "sealedWithoutVectors",
+  "missingProvenance",
+  "undefinedProvenance",
+  "driftedProvenance",
+  "incoherent",
+  "issuesOnly",
+  "missingDigest",
+  "malformedDigest",
+  "shortCommit",
+  "upperCommit",
+  "zeroVectors",
+  "negativeVectors",
+  "missingVectorsDigest",
+  "noneWithCount",
+  "noneWithDigest",
+] as const;
+type OutcomeKind = (typeof OUTCOME_KINDS)[number];
+
+type Fields = Readonly<Record<string, unknown>>;
+
+const withoutKey = (key: string) => (record: Fields) =>
+  Rec.filter(record, (_, name) => name !== key);
+
+const outcomeOf = (kind: OutcomeKind, sha: string, at: number): unknown => {
+  const probe = (expected: string) =>
+    verifyToolchainProvenance({
+      leanCommit: "611c117bfaf7",
+      kernelVersion: "leanchecker:test",
+      cargoVersion: "1.98.0",
+      charonVersion: "0.1.328",
+      charonCommit: sha,
+      aeneasVersion: AENEAS,
+      expected: { charonCommit: expected },
+    });
+  const provenance = probe(sha);
+  const digest = sha256Digest(sha);
+  const verified = {
+    _tag: "Verified",
+    crateSourceHash: digest,
+    leanBundleHash: digest,
+    extractionDigest: digest,
+    crateSpecHash: digest,
+    verifiedFunctions: ["pick"],
+    vectorsChecked: at + 1,
+    vectorPolicy: at % 2 === 0 ? "required" : "kernel",
+    vectorsDigest: digest,
+    coverage: {
+      policy: "strict",
+      definedFunctions: ["pick"],
+      provenFunctions: ["pick"],
+      uncoveredFunctions: [],
+      missingProvenFunctions: [],
+    },
+    wasmChecked: false,
+    kernelVersion: "leanchecker:test",
+    leancheckerModules: ["Spec"],
+    toolchainProvenance: provenance,
+  };
+  const claim = (change: Fields) => ({
+    ...verified,
+    toolchainProvenance: { ...provenance, ...change },
+  });
+  const none = { ...verified, vectorPolicy: "none", vectorsChecked: 0 };
+  switch (kind) {
+    case "sealed":
+      return verified;
+    case "sealedWithoutVectors":
+      return withoutKey("vectorsDigest")(none);
+    case "missingProvenance":
+      return withoutKey("toolchainProvenance")(verified);
+    case "undefinedProvenance":
+      return { ...verified, toolchainProvenance: undefined };
+    case "driftedProvenance":
+      return { ...verified, toolchainProvenance: probe(flipAt(sha, at)) };
+    case "incoherent":
+      return claim({ coherent: false });
+    case "issuesOnly":
+      return claim({ issues: ["drift"] });
+    case "missingDigest":
+      return {
+        ...verified,
+        toolchainProvenance: withoutKey("digest")(provenance),
+      };
+    case "malformedDigest":
+      return claim({ digest: "" });
+    case "shortCommit":
+      return claim({ charonCommit: Str.slice(0, 7 + (at % 33))(sha) });
+    case "upperCommit":
+      return claim({ charonCommit: Str.toUpperCase(sha) });
+    case "zeroVectors":
+      return { ...verified, vectorsChecked: 0 };
+    case "negativeVectors":
+      return { ...verified, vectorsChecked: -1 - at };
+    case "missingVectorsDigest":
+      return withoutKey("vectorsDigest")(verified);
+    case "noneWithCount":
+      return withoutKey("vectorsDigest")({ ...none, vectorsChecked: at + 1 });
+    case "noneWithDigest":
+      return none;
+  }
+};
+
+it.effect(
+  "a Verified outcome decodes only with coherent provenance and matching vector evidence",
+  () =>
+    Effect.gen(function* () {
+      const seen = new Set<OutcomeKind>();
+      const decode = Schema.decodeUnknownResult(CrateVerifyOutcome);
+      const verdict = yield* checkTape({
+        seed: 0xc4a2_5ea1,
+        runs: 500,
+        gen: (t) => ({
+          kind: t.pick(OUTCOME_KINDS) ?? "sealed",
+          sha: drawSha(t),
+          at: t.int(0, 39),
+        }),
+        prop: ({ kind, sha, at }) =>
+          Effect.sync(() => {
+            seen.add(kind);
+            const got = decode(outcomeOf(kind, sha, at));
+            assert.strictEqual(
+              Result.isSuccess(got),
+              kind === "sealed" || kind === "sealedWithoutVectors",
+              JSON.stringify({ kind, sha, at, got })
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers([...seen], [...OUTCOME_KINDS]);
     }),
   30_000
 );

@@ -50,7 +50,7 @@ import {
   validateTypedConformanceVector as valVec,
 } from "./rust-ir.ts";
 import type { ConcreteDisagreement } from "./rust-spec.ts";
-import type { ToolchainProvenance } from "./rust-toolchain.ts";
+import type { VerifiedToolchainProvenance } from "./rust-toolchain.ts";
 
 export const TypedConformanceVectorInput = S.Struct({
   caseId: C.CaseId,
@@ -110,7 +110,7 @@ export type CrateRustRealizationOutcome =
       readonly kernelVersion: string;
       readonly leancheckerModules: ReadonlyArray<string>;
       readonly diagnostics: ReadonlyArray<CD>;
-      readonly toolchainProvenance: ToolchainProvenance;
+      readonly toolchainProvenance: VerifiedToolchainProvenance;
       readonly replayReport: LeancheckerReplayReport;
     }
   | {

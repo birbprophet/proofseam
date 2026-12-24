@@ -5161,6 +5161,41 @@
           "file": "packages/core/src/realize/rust-toolchain.ts",
           "find": "!p.coherent || isFullSha(p.charonCommit)",
           "replace": "true"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "toolchainProvenance: VerifiedToolchainProvenance,",
+          "replace": "toolchainProvenance: S.optionalKey(VerifiedToolchainProvenance),"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "coherent: S.Literal(true),",
+          "replace": "coherent: S.Boolean,"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "issues: S.Tuple([]),",
+          "replace": "issues: S.Array(WF),"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "issues: S.Tuple([]),\n  digest: C.Sha256Digest,",
+          "replace": "issues: S.Tuple([]),\n  digest: S.optionalKey(C.Sha256Digest),"
+        },
+        {
+          "file": "packages/core/src/realize/rust-toolchain.ts",
+          "find": "isFullSha(c) || \"expected",
+          "replace": "isPin(c) || \"expected"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "checked === o.vectorsChecked > 0 &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "checked === (o.vectorsDigest !== undefined)",
+          "replace": "true"
         }
       ]
     },

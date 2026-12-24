@@ -32,7 +32,7 @@ export const ProvisionStamp = S.Struct({
 });
 export type ProvisionStamp = typeof ProvisionStamp.Type;
 const isFullSha = (p: string) => /^[0-9a-f]{40}$/u.test(p);
-export const ToolchainProvenance = S.Struct({
+const PROVENANCE_IDENTITY = {
   leanToolchain: WF,
   leanCommit: WF,
   kernelVersion: WF,
@@ -40,6 +40,9 @@ export const ToolchainProvenance = S.Struct({
   charonVersion: WF,
   charonCommit: WF,
   aeneasVersion: WF,
+};
+export const ToolchainProvenance = S.Struct({
+  ...PROVENANCE_IDENTITY,
   coherent: S.Boolean,
   issues: S.Array(WF),
   digest: S.optionalKey(C.Sha256Digest),
@@ -55,6 +58,20 @@ export const ToolchainProvenance = S.Struct({
   })
 );
 export type ToolchainProvenance = typeof ToolchainProvenance.Type;
+export const VerifiedToolchainProvenance = S.Struct({
+  ...PROVENANCE_IDENTITY,
+  charonCommit: WF.check(
+    S.makeFilter(
+      (c: string) => isFullSha(c) || "expected a full lowercase Charon commit"
+    )
+  ),
+  coherent: S.Literal(true),
+  issues: S.Tuple([]),
+  digest: C.Sha256Digest,
+});
+export type VerifiedToolchainProvenance =
+  typeof VerifiedToolchainProvenance.Type;
+const isVerifiedProvenance = S.is(VerifiedToolchainProvenance);
 export interface ExpectedToolchainPins {
   readonly leanCommit?: string | undefined;
   readonly charonCommit?: string | undefined;
@@ -68,7 +85,7 @@ export interface ProbedToolchain {
   readonly charon: string;
   readonly aeneas: string;
   readonly leanPaths: ReadonlyArray<string>;
-  readonly provenance: ToolchainProvenance;
+  readonly provenance: VerifiedToolchainProvenance;
 }
 
 const semVer = (raw: string | undefined) => {
@@ -409,7 +426,7 @@ export const probeToolchain = (i: {
       stampErrors,
       expected: i.cfg.expectedToolchainPins,
     });
-    if (!provenance.coherent)
+    if (!isVerifiedProvenance(provenance))
       return {
         err: `Toolchain provenance drift: ${A.join(provenance.issues, "; ")}`,
       };

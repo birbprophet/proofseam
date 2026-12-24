@@ -25,7 +25,7 @@ import {
 import { CrateDiagnostic } from "./rust-diagnostics.ts";
 import {
   type ExpectedToolchainPins,
-  ToolchainProvenance,
+  VerifiedToolchainProvenance,
 } from "./rust-toolchain.ts";
 import {
   auditTraceSeamCoverage,
@@ -111,15 +111,24 @@ export const CrateVerifyOutcome = S.Union([
     verifiedFunctions: S.Array(S.String),
     vectorsChecked: S.Number,
     vectorPolicy: ConformanceVectorPolicy,
-    vectorsDigest: S.optionalKey(S.String),
+    vectorsDigest: S.optionalKey(C.Sha256Digest),
     coverage: Coverage,
     wasmChecked: S.Boolean,
     kernelVersion: S.String,
     leancheckerModules: S.Array(S.String),
     diagnostics: S.optionalKey(S.Array(CrateDiagnostic)),
-    toolchainProvenance: S.optionalKey(ToolchainProvenance),
+    toolchainProvenance: VerifiedToolchainProvenance,
     replayReport: S.optionalKey(LeancheckerReplayReport),
-  }),
+  }).check(
+    S.makeFilter((o) => {
+      const checked = o.vectorPolicy !== "none";
+      return (
+        (checked === o.vectorsChecked > 0 &&
+          checked === (o.vectorsDigest !== undefined)) ||
+        "vector evidence must match vectorPolicy"
+      );
+    })
+  ),
   S.TaggedStruct("Rejected", {
     stage: CrateRealizationStage,
     reason: S.String,

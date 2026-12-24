@@ -131,6 +131,7 @@ export {
   ProvisionStamp,
   ToolchainProvenance,
   toolchainPinIssues,
+  VerifiedToolchainProvenance,
   verifyToolchainProvenance,
 } from "./rust-toolchain.ts";
 export {
