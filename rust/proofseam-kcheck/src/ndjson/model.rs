@@ -3,6 +3,7 @@ use std::io::BufReader;
 use proofseam_kcheck_core::expr::{BinderInfo, Expr, ExprId};
 use proofseam_kcheck_core::level::NameId;
 use proofseam_kcheck_core::limits::Limits;
+use proofseam_kcheck_core::nbe::Switches;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use super::tests::META;
@@ -458,6 +459,93 @@ fn direct_lanes_agree_with_the_json_reader() {
         "{LANES}: {direct:?}"
     );
     assert!(accepted > 1_000 && refused > 1_000, "{accepted} {refused}");
+}
+
+const STREAMS: [&str; 4] = [
+    include_str!("../../tests/annotations.ndjson"),
+    include_str!("../../tests/choices320.ndjson"),
+    include_str!("../../tests/families.ndjson"),
+    include_str!("../../tests/shift-right.ndjson"),
+];
+
+fn fresh_checker() -> StreamState {
+    StreamState::new(
+        AxiomPolicy::strict(),
+        Limits::DEFAULT,
+        false,
+        super::Engine::Nbe(Switches::ALL, Limits::DEFAULT.max_nodes),
+    )
+}
+
+fn verdict(stream: &str) -> (Result<(), CheckError>, usize, usize) {
+    let mut state = fresh_checker();
+    let outcome = read_stream(&mut stream.as_bytes(), &mut state);
+    let admitted = state.checker.as_ref().map_or(0, super::Checker::len);
+    (outcome, admitted, state.payload.get())
+}
+
+fn renumber(generator: &mut Generator, line: &str) -> String {
+    let marks: Vec<_> = line.match_indices(|c: char| c.is_ascii_digit()).collect();
+    let Some(&(at, digit)) = marks.get(generator.below(marks.len().max(1))) else {
+        return line.into();
+    };
+    let mut line = String::from(line);
+    line.replace_range(
+        at..at.saturating_add(digit.len()),
+        generator.pick("0|1|2|9|12"),
+    );
+    line
+}
+
+#[test]
+fn direct_entries_agree_with_the_json_reader() {
+    let mut generator = Generator(97);
+    let (mut accepted, mut refused) = (0_usize, 0_usize);
+    for round in 0..1_600_usize {
+        let source = STREAMS.get(round % STREAMS.len()).copied().unwrap_or("");
+        let mut lines: Vec<_> = source.lines().map(String::from).collect();
+        let entries: Vec<_> = (0..lines.len())
+            .filter(|&at| {
+                let line = lines.get(at).map_or("", String::as_str);
+                line.starts_with("{\"def\"") || line.starts_with("{\"thm\"")
+            })
+            .collect();
+        if let Some(&first) = entries.first().filter(|_| round < STREAMS.len()) {
+            let (before, after) = lines.split_at(first);
+            let mut state = fresh_checker();
+            let head = before.join("\n") + "\n";
+            assert_eq!(read_stream(&mut head.as_bytes(), &mut state), Ok(()));
+            let rest = after.join("\n") + "\n";
+            let read = state
+                .read_entry(rest.as_bytes(), 0)
+                .map(|read| read.map(<[u8]>::len));
+            let line = after.first().map_or(0, String::len);
+            assert_eq!(
+                read,
+                Some(Ok(rest.len().saturating_sub(line).saturating_sub(1)))
+            );
+        }
+        let chosen = entries.get(generator.below(entries.len())).copied();
+        if let Some(line) = chosen.and_then(|at| lines.get_mut(at)) {
+            *line = match generator.below(5) {
+                0 => line.clone(),
+                1 => generator.mutate(line.clone()),
+                _ => renumber(&mut generator, line),
+            };
+        }
+        let stream = lines.join("\n") + "\n";
+        let spaced = stream.replace("\n{\"def\"", "\n {\"def\"");
+        let spaced = spaced.replace("\n{\"thm\"", "\n {\"thm\"");
+        let (fast, slow) = (verdict(&stream), verdict(&spaced));
+        assert_eq!((&fast.0, fast.1), (&slow.0, slow.1));
+        if fast.0.is_ok() {
+            assert_eq!(fast.2, slow.2);
+            accepted = accepted.saturating_add(1);
+        } else {
+            refused = refused.saturating_add(1);
+        }
+    }
+    assert!(accepted > 200 && refused > 200, "{accepted} {refused}");
 }
 
 #[test]

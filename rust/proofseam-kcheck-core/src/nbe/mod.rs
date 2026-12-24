@@ -20,7 +20,7 @@ pub mod tally;
 mod term;
 mod value;
 
-pub use import::Checker;
+pub use import::{Checker, Entry};
 pub use source::{Binding, Records};
 pub use state::Switches;
 pub use term::Terms;

@@ -370,7 +370,7 @@ fn number_in<const N: usize>(window: &[u8; N], at: usize) -> Option<(u32, usize)
 }
 
 #[inline]
-fn low_half(value: u64) -> u32 {
+const fn low_half(value: u64) -> u32 {
     let [a, b, c, d, ..] = value.to_le_bytes();
     u32::from_le_bytes([a, b, c, d])
 }

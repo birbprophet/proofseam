@@ -14,7 +14,7 @@ use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
 use proofseam_kcheck_core::nat::{Nat, decimal_parse_cost};
 use proofseam_kcheck_core::nbe::tally::{Event, hit, hit_many};
-use proofseam_kcheck_core::nbe::{Binding, Checker, Records, Switches};
+use proofseam_kcheck_core::nbe::{Binding, Checker, Entry, Records, Switches};
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use crate::json::{
@@ -169,6 +169,7 @@ struct StreamState {
     names: NameTable,
     level_ids: Vec<LevelId>,
     level_args: Vec<LevelId>,
+    entry_names: Vec<NameId>,
     next_expr: Decimal,
     free_ids: u32,
     literal_steps: u64,
@@ -197,6 +198,7 @@ impl StreamState {
             names: NameTable::with_max_bytes(payload_limit(export)),
             level_ids: vec![zero],
             level_args: Vec::new(),
+            entry_names: Vec::new(),
             next_expr: Decimal::new(0),
             free_ids: export,
             literal_steps: limits.max_steps,
@@ -555,6 +557,90 @@ impl StreamState {
         };
         let left = self.read_direct(window)?.len();
         bytes.get(window.len().saturating_sub(left)..)
+    }
+
+    fn read_entry<'a>(
+        &mut self,
+        bytes: &'a [u8],
+        line_no: usize,
+    ) -> Option<Result<&'a [u8], CheckError>> {
+        if self.parse_only || self.checker.is_none() || self.format_version.is_none() {
+            return None;
+        }
+        let window = bytes.get(..=MAX_LINE_BYTES).unwrap_or(bytes);
+        let mut at = Cursor(window);
+        let defines = at.skip(b"{\"thm\":{").is_none();
+        if defines {
+            at.skip(b"{\"def\":{")?;
+        }
+        self.entry_names.clear();
+        at.skip(b"\"all\":")?;
+        self.read_names(&mut at)?;
+        self.entry_names.clear();
+        let hints = if defines {
+            at.skip(b",\"hints\":")?;
+            Some(read_hints(&mut at)?)
+        } else {
+            None
+        };
+        at.skip(b",\"levelParams\":")?;
+        self.read_names(&mut at)?;
+        let name = self.name_after(&mut at, b",\"name\":")?;
+        self.charge_name(name)?;
+        if defines {
+            at.skip(b",\"safety\":\"safe\"")?;
+        }
+        let ty = self.closed_after(&mut at, b",\"type\":")?;
+        let value = self.closed_after(&mut at, b",\"value\":")?;
+        at.skip(b"}}\n")?;
+        let read = window.len().checked_sub(at.0.len())?;
+        let rest = bytes.get(read..)?;
+        let entry = Entry {
+            name,
+            params: &self.entry_names,
+            ty,
+            value,
+            hints,
+        };
+        let Store::Shared(terms) = &mut self.exprs else {
+            return None;
+        };
+        let result =
+            self.checker
+                .as_mut()?
+                .admit_entry(&self.names, &mut self.levels, terms, &entry);
+        Some(match result {
+            Ok(()) => Ok(rest),
+            Err(err) => Err(map_kernel_err(line_no, err)),
+        })
+    }
+
+    fn read_names(&mut self, at: &mut Cursor<'_>) -> Option<()> {
+        if at.skip(b"[]").is_some() {
+            return Some(());
+        }
+        let mut name = self.name_after(at, b"[")?;
+        loop {
+            self.charge_name(name)?;
+            self.entry_names.push(name);
+            if at.skip(b"]").is_some() {
+                return Some(());
+            }
+            name = self.name_after(at, b",")?;
+        }
+    }
+
+    fn charge_name(&self, name: NameId) -> Option<()> {
+        self.charge(self.names.get(name)?.len(), 0).ok()
+    }
+
+    fn closed_after<const N: usize>(
+        &self,
+        at: &mut Cursor<'_>,
+        prefix: &[u8; N],
+    ) -> Option<ExportId> {
+        self.expr_after(at, prefix)
+            .filter(|&id| self.exprs.export_is_closed(id))
     }
 
     fn read_direct<'a>(&mut self, bytes: &'a [u8]) -> Option<&'a [u8]> {
@@ -1309,6 +1395,14 @@ fn read_stream<R: BufRead>(reader: &mut R, state: &mut StreamState) -> Result<()
                 line_no = line_no.saturating_add(1);
                 continue;
             }
+            if spill.is_empty()
+                && let Some(next) = state.read_entry(rest, line_no)
+            {
+                hit(Event::ReadDirect);
+                rest = next?;
+                line_no = line_no.saturating_add(1);
+                continue;
+            }
             let line = rest;
             let taken = rest.skip_until(b'\n').unwrap_or(0);
             let line = line.get(..taken).unwrap_or(line);
@@ -1383,6 +1477,18 @@ fn parse_quot_kind(raw: &str, line_no: usize) -> Result<QuotKind, CheckError> {
             format!("invalid quot kind: {raw}"),
         )),
     }
+}
+
+fn read_hints(at: &mut Cursor<'_>) -> Option<ReducibilityHint> {
+    if at.skip(b"\"abbrev\"").is_some() {
+        return Some(ReducibilityHint::Abbrev);
+    }
+    if at.skip(b"\"opaque\"").is_some() {
+        return Some(ReducibilityHint::Opaque);
+    }
+    let height = at.index_after(b"{\"regular\":")?;
+    at.skip(b"}")?;
+    u32::try_from(height).ok().map(ReducibilityHint::Regular)
 }
 
 fn parse_hints(val: &JsonValue<'_>, line_no: usize) -> Result<ReducibilityHint, CheckError> {

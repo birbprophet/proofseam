@@ -7,11 +7,20 @@ use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl, admit_famil
 use super::state::{Core, Switches};
 use super::term::{TermId, Terms};
 use crate::check::KernelError;
-use crate::env::{Declaration, DeclarationHeader, EnvCounts, EnvError, Safety};
-use crate::expr::{ExprId, Proof};
+use crate::env::{Declaration, DeclarationHeader, EnvCounts, EnvError, ReducibilityHint, Safety};
+use crate::expr::{ExportId, ExprId, Proof};
 use crate::level::{LevelArena, NameId, NameTable};
 use crate::limits::Limits;
 use crate::policy::AxiomPolicy;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Entry<'a> {
+    pub name: NameId,
+    pub params: &'a [NameId],
+    pub ty: ExportId,
+    pub value: ExportId,
+    pub hints: Option<ReducibilityHint>,
+}
 
 pub struct Checker {
     core: Core,
@@ -100,13 +109,75 @@ impl Checker {
         if self.failed {
             return Err(KernelError::InvalidExpr);
         }
+        self.borrowing(levels, terms, |own| own.admit_all(names, declarations))
+    }
+
+    pub fn admit_entry(
+        &mut self,
+        names: &NameTable,
+        levels: &mut LevelArena,
+        terms: &mut Terms,
+        entry: &Entry<'_>,
+    ) -> Result<(), KernelError> {
+        if self.failed {
+            return Err(KernelError::InvalidExpr);
+        }
+        self.borrowing(levels, terms, |own| {
+            own.note_copies(names)?;
+            own.admit_known(names, entry)
+                .map_err(|code| describe(names, code.fail(own.core.fault)))?;
+            let count = if entry.hints.is_some() {
+                &mut own.counts.definitions
+            } else {
+                &mut own.counts.theorems
+            };
+            *count = count.saturating_add(1);
+            Ok(())
+        })
+    }
+
+    fn admit_known(&mut self, names: &NameTable, entry: &Entry<'_>) -> Res<()> {
+        let known = |name: NameId| names.get(name).is_some_and(|text| !text.is_empty());
+        if !known(entry.name) || !entry.params.iter().all(|&name| known(name)) {
+            return Err(Fail::Invalid.into());
+        }
+        let term = |id: ExportId| {
+            let found = self.core.heap.terms.resolve_export(id);
+            self.term(found.ok_or(Fail::Invalid)?)
+        };
+        let header = Header {
+            name: entry.name,
+            params: entry.params.to_vec(),
+            ty: term(entry.ty)?,
+        };
+        let value = term(entry.value)?;
+        let body = entry
+            .hints
+            .map_or(Body::Theorem(value), |hints| Body::Definition(value, hints));
+        admit(&mut self.core, &header, body)
+    }
+
+    fn borrowing(
+        &mut self,
+        levels: &mut LevelArena,
+        terms: &mut Terms,
+        work: impl FnOnce(&mut Self) -> Result<(), KernelError>,
+    ) -> Result<(), KernelError> {
         core::mem::swap(levels, &mut self.core.levels);
         core::mem::swap(terms, &mut self.core.heap.terms);
-        let result = self.admit_all(names, declarations);
+        let result = work(self);
         core::mem::swap(levels, &mut self.core.levels);
         core::mem::swap(terms, &mut self.core.heap.terms);
         self.failed = result.is_err();
         result
+    }
+
+    fn note_copies(&mut self, names: &NameTable) -> Result<(), KernelError> {
+        if !self.core.caches.enabled(10) {
+            return Ok(());
+        }
+        let noted = self.core.heap.terms.note_copies();
+        noted.map_err(|code| describe(names, code.fail(0)))
     }
 
     fn admit_all(
@@ -114,13 +185,7 @@ impl Checker {
         names: &mut NameTable,
         declarations: &[Declaration],
     ) -> Result<(), KernelError> {
-        if self.core.caches.enabled(10) {
-            self.core
-                .heap
-                .terms
-                .note_copies()
-                .map_err(|code| describe(names, code.fail(0)))?;
-        }
+        self.note_copies(names)?;
         let mut block = Block::default();
         for decl in declarations {
             if let Some(body) = self.simple(names, decl)? {
