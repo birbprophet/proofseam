@@ -483,29 +483,41 @@ impl Heap {
             .map_or(Val::NONE, |context| context.value)
     }
 
+    #[inline]
     fn peek_env(&self, scope: &Scope, idx: u32) -> Val {
-        if scope.chain != 0 {
-            if idx >= scope.extent {
-                return Val::NONE;
-            }
-            return self.peek_chain(scope.chain, idx);
+        if idx >= NEAR || scope.chain != 0 {
+            return self.peek_far(scope, idx);
         }
-        let before = if idx < NEAR {
-            if scope.mask.wrapping_shr(idx) & 1 == 0 {
-                return Val::NONE;
-            }
-            let below = 1_u32.wrapping_shl(idx).wrapping_sub(1);
-            (scope.mask & below).count_ones()
+        let bit = 1_u32.wrapping_shl(idx);
+        if scope.mask & bit == 0 {
+            return Val::NONE;
+        }
+        let below = bit.wrapping_sub(1);
+        let before = if below & !scope.mask == 0 {
+            idx
         } else {
-            if idx >= scope.extent {
-                return Val::NONE;
-            }
-            (scope.mask & !FAR)
-                .count_ones()
-                .wrapping_add(idx.wrapping_sub(NEAR))
+            (scope.mask & below).count_ones()
         };
+        self.captured(scope, before)
+    }
+
+    #[inline]
+    fn captured(&self, scope: &Scope, before: u32) -> Val {
         let at = index(scope.env).wrapping_add(index(before)).wrapping_add(1);
         self.pool.get(at).copied().map_or(Val::NONE, Val)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn peek_far(&self, scope: &Scope, idx: u32) -> Val {
+        if idx >= scope.extent {
+            return Val::NONE;
+        }
+        if scope.chain != 0 {
+            return self.peek_chain(scope.chain, idx);
+        }
+        let near = (scope.mask & !FAR).count_ones();
+        self.captured(scope, near.wrapping_add(idx.wrapping_sub(NEAR)))
     }
 
     #[inline]
@@ -670,14 +682,11 @@ impl Heap {
         }
         let outer = info.mask & !bound;
         if outer != 0 {
-            let Some(end) = self.fill_outer(outer.wrapping_shr(scope.count), scope, key, used)
-            else {
+            let wanted = outer.wrapping_shr(scope.count);
+            let Some(end) = self.fill_outer(wanted, scope, key, (used, state)) else {
                 return false;
             };
-            for &value in key.words.get(used..end).unwrap_or_default() {
-                state = step(state, value);
-            }
-            used = end;
+            (used, state) = end;
         }
         key.used = used;
         key.hash = hash1(state);
@@ -685,16 +694,24 @@ impl Heap {
     }
 
     #[inline]
-    fn fill_outer(&self, wanted: u32, scope: &Scope, key: &mut Key, used: usize) -> Option<usize> {
-        let (mut wanted, mut used) = (wanted, used);
+    fn fill_outer(
+        &self,
+        wanted: u32,
+        scope: &Scope,
+        key: &mut Key,
+        start: (usize, u64),
+    ) -> Option<(usize, u64)> {
+        let (mut used, mut state) = start;
+        let mut wanted = wanted;
         if scope.chain != 0 {
             while wanted != 0 {
                 let value = self.peek_env(scope, wanted.trailing_zeros());
                 *key.words.get_mut(used)? = value.0;
+                state = step(state, value.0);
                 used = used.wrapping_add(1);
                 wanted &= wanted.wrapping_sub(1);
             }
-            return Some(used);
+            return Some((used, state));
         }
         let mut at = index(scope.env).wrapping_add(1);
         let mut near = scope.mask & !FAR;
@@ -710,10 +727,11 @@ impl Heap {
                 *self.pool.get(at)?
             };
             *key.words.get_mut(used)? = value;
+            state = step(state, value);
             used = used.wrapping_add(1);
             wanted ^= bit;
         }
-        Some(used)
+        Some((used, state))
     }
 
     pub(super) fn reach(&self, term: TermId, scope: &Scope) -> u32 {
