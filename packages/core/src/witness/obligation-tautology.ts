@@ -237,7 +237,7 @@ const evaluateProgram = (
   source: string,
   workLimit: number
 ): ReadonlyArray<ObligationFinding> => {
-  const values = makeValues();
+  const values = makeValues((work) => charge(work));
   const { fresh, lit } = values;
   const undef = lit(undefined);
   const index = X.indexMutations(program);
@@ -318,7 +318,8 @@ const evaluateProgram = (
   };
   const isShaped = (base: Val, cell: Cell, key: string | null): boolean => {
     if (shaped.has(base)) return true;
-    if (base.tag !== "opaque") return strange && cell.escaped;
+    if (base.tag !== "opaque" && base.tag !== "term")
+      return strange && cell.escaped;
     if (strange || (base.roams && shaped.size > 0)) return true;
     return index.hasAccessor(key);
   };
@@ -331,7 +332,7 @@ const evaluateProgram = (
       escaped: true,
       former: NO_FIELDS,
       wasComplete: false,
-      roams: base.tag === "opaque" && base.roams,
+      roams: values.isRoaming(base),
     };
     st.heap.set(base, made);
     return made;
@@ -501,7 +502,7 @@ const evaluateProgram = (
       for (const o of base.options) write(st, o, key, fresh());
       return;
     }
-    if (base.tag === "opaque" && base.roams) wander(st, key);
+    if (values.isRoaming(base)) wander(st, key);
     const cell = cellOf(st, base);
     touch(base);
     const held = key === null ? undefined : cell.fields.get(key);
@@ -888,18 +889,28 @@ const evaluateProgram = (
       default:
     }
   };
-  const isInertValue = (st: State, v: Val, depth = 0): boolean => {
+  const isInertValue = (
+    st: State,
+    v: Val,
+    proven = new Set<Val>(),
+    depth = 0
+  ): boolean => {
+    if (proven.has(v)) return true;
+    charge(1);
     if (v.tag === "choice")
-      return A.every(v.options, (o) => isInertValue(st, o, depth));
+      return A.every(v.options, (o) => isInertValue(st, o, proven, depth));
     if (v.tag !== "obj") return true;
     const cell = st.heap.get(v);
     if (cell === undefined || !cell.complete || shaped.has(v) || depth > 8)
       return false;
     if (cell.fields.has("toString") || cell.fields.has("valueOf")) return false;
-    return (
+    const inert =
       !v.isArray ||
-      A.every([...cell.fields.values()], (x) => isInertValue(st, x, depth + 1))
-    );
+      A.every([...cell.fields.values()], (x) =>
+        isInertValue(st, x, proven, depth + 1)
+      );
+    if (inert) proven.add(v);
+    return inert;
   };
   const convert = (st: State, ...vals: ReadonlyArray<Val>) => {
     const active = A.filter(vals, (v) => !isInertValue(st, v));
@@ -1259,8 +1270,10 @@ const evaluateProgram = (
     left: Val,
     right: Val,
     hopeful = false,
+    proven = new Set<string>(),
     depth = 0
   ): boolean => {
+    charge(1);
     const [a, b] = hopeful
       ? [values.restored(left), values.restored(right)]
       : [left, right];
@@ -1271,15 +1284,19 @@ const evaluateProgram = (
     const [ca, cb] = [viewOf(st, a, hopeful), viewOf(st, b, hopeful)];
     if (!ca?.complete || !cb?.complete) return false;
     if (ca.fields.size !== cb.fields.size) return false;
-    return A.every([...ca.fields], ([k, v]) => {
+    const pair = `${String(a.id)}:${String(b.id)}`;
+    if (proven.has(pair)) return true;
+    const same = A.every([...ca.fields], ([k, v]) => {
       const w = cb.fields.get(k);
       return (
         w !== undefined &&
         v.tag !== "volatile" &&
         w.tag !== "volatile" &&
-        deepSame(st, v, w, hopeful, depth + 1)
+        deepSame(st, v, w, hopeful, proven, depth + 1)
       );
     });
+    if (same) proven.add(pair);
+    return same;
   };
   const kindOf = (condition: unknown): ComparisonKind => {
     const n = X.unwrap(condition);
@@ -2075,7 +2092,7 @@ const evaluateProgram = (
     adopt(st, joined);
     if (values.isTracked(left) || values.isTracked(right))
       return values.either([left, right]);
-    if (op === "??") return values.term("??", [left, right]);
+    if (op === "??") return values.coalesce(left, right);
     return values.logical(op === "&&" ? "and" : "or", left, right);
   };
   const evalLogical = (st: State, env: Env, node: AstNode): Val => {

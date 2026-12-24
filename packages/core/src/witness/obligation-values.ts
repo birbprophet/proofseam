@@ -36,6 +36,8 @@ export type Val =
       readonly op: string;
       readonly lost: boolean;
       readonly boolean: boolean;
+      readonly roams: boolean;
+      readonly known: boolean | undefined;
       readonly args: ReadonlyArray<Val>;
     }
   | {
@@ -72,7 +74,6 @@ export interface Scope {
 
 const MAX_TEXT = 4096;
 const MAX_SHIFT = 256;
-const MAX_LEAVES = 64;
 const COMPARISONS = new Set(["===", "!==", "==", "!=", "<", "<=", ">", ">="]);
 const BOOLEAN_OPS = new Set(["eq", "loose", "not", "<", "<=", "is", "success"]);
 const SELECTORS = new Set(["and", "or", "??"]);
@@ -187,11 +188,14 @@ const isLost = (v: Val): boolean => {
   return v.tag === "choice" && Arr.some(v.options, isLost);
 };
 const isRoaming = (v: Val): boolean =>
-  v.tag === "opaque"
-    ? v.roams
-    : v.tag === "term" && SELECTORS.has(v.op) && Arr.some(v.args, isRoaming);
+  (v.tag === "opaque" || v.tag === "term") && v.roams;
+const truth = (v: Val): boolean | undefined => {
+  if (v.tag === "lit") return Boolean(v.value);
+  if (v.tag === "obj" || v.tag === "fn") return true;
+  return v.tag === "term" ? v.known : undefined;
+};
 
-export const makeValues = () => {
+export const makeValues = (charge: (work: number) => void) => {
   let next = 0;
   const interned = new Map<string, Val>();
   const id = () => {
@@ -223,6 +227,26 @@ export const makeValues = () => {
     intern(`api:${path}`, () => ({ tag: "api", id: id(), path }));
   const plain = (v: Val): Val =>
     v.tag === "lit" && v.compared !== undefined ? lit(v.value) : v;
+  const contradicts = (op: "and" | "or", args: ReadonlyArray<Val>): boolean => {
+    const seen = new Set(args);
+    for (const v of seen) {
+      charge(1);
+      if (v.tag === "term" && v.op === op) for (const a of v.args) seen.add(a);
+    }
+    return Arr.some([...seen], (v) => {
+      const [inner] = v.tag === "term" && v.op === "not" ? v.args : [];
+      return inner !== undefined && seen.has(inner);
+    });
+  };
+  const decide = (
+    op: "and" | "or",
+    args: ReadonlyArray<Val>
+  ): boolean | undefined => {
+    const decisive = op === "or";
+    if (Arr.some(args, (v) => truth(v) === decisive)) return decisive;
+    if (Arr.every(args, (v) => truth(v) === !decisive)) return !decisive;
+    return contradicts(op, args) ? decisive : undefined;
+  };
   const term = (op: string, operands: ReadonlyArray<Val>): Val => {
     const args = Arr.map(operands, plain);
     return intern(
@@ -239,6 +263,8 @@ export const makeValues = () => {
         boolean:
           BOOLEAN_OPS.has(op) ||
           ((op === "and" || op === "or") && Arr.every(args, isBoolean)),
+        roams: SELECTORS.has(op) && Arr.some(args, isRoaming),
+        known: op === "and" || op === "or" ? decide(op, args) : undefined,
       })
     );
   };
@@ -271,32 +297,6 @@ export const makeValues = () => {
     negated: boolean
   ): Val => ({ tag: "expect", id: id(), node, subject, negated });
 
-  const leaves = (op: "and" | "or", root: Val): ReadonlyArray<Val> => {
-    const out: Array<Val> = [];
-    const queue = [root];
-    for (let i = 0; i < queue.length && i < MAX_LEAVES; i += 1) {
-      const v = queue[i];
-      if (v?.tag === "term" && v.op === op) queue.push(...v.args);
-      else if (v !== undefined) out.push(v);
-    }
-    return out;
-  };
-  const truth = (v: Val): boolean | undefined => {
-    if (v.tag === "lit") return Boolean(v.value);
-    if (v.tag === "obj" || v.tag === "fn") return true;
-    if (v.tag !== "term") return undefined;
-    if (v.op !== "and" && v.op !== "or") return undefined;
-    const parts = leaves(v.op, v);
-    const decisive = v.op === "or";
-    if (Arr.some(parts, (p) => truth(p) === decisive)) return decisive;
-    if (Arr.every(parts, (p) => truth(p) === !decisive)) return !decisive;
-    const ids = new Set(Arr.map(parts, (p) => p.id));
-    const clash = Arr.some(
-      parts,
-      (p) => p.tag === "term" && p.op === "not" && ids.has(p.args[0]?.id ?? -1)
-    );
-    return clash ? decisive : undefined;
-  };
   const not = (v: Val): Val => {
     const known = truth(v);
     if (known !== undefined)
@@ -352,7 +352,12 @@ export const makeValues = () => {
     );
   };
   const either = (vals: ReadonlyArray<Val>): Val => {
-    const options = Arr.dedupeWith(Arr.flatMap(vals, optionsOf), isSame);
+    const distinct = new Map<number, Val>();
+    for (const v of Arr.flatMap(vals, optionsOf)) {
+      charge(1);
+      if (!distinct.has(keyOf(v))) distinct.set(keyOf(v), v);
+    }
+    const options = [...distinct.values()];
     const [only] = options;
     if (only !== undefined && options.length === 1) return only;
     if (Arr.some(options, isTracked))
@@ -368,6 +373,11 @@ export const makeValues = () => {
   const nullish = (v: Val): boolean | undefined => {
     if (v.tag === "lit") return v.value === null || v.value === undefined;
     return isIdentity(v) || isBoolean(v) ? false : undefined;
+  };
+  const coalesce = (a: Val, b: Val): Val => {
+    const known = nullish(a);
+    if (known === true) return b;
+    return known === false || isSame(a, b) ? a : term("??", [a, b]);
   };
   const cannotEqual = (a: Val, b: Val): boolean => {
     if (a.tag === "choice" || b.tag === "choice")
@@ -467,8 +477,7 @@ export const makeValues = () => {
     if (op === "not") return not(a);
     if (Str.startsWith("unary:")(op)) return unary(Str.slice(6)(op), a);
     if (b === undefined) return term(op, args);
-    if (op === "??" && nullish(a) !== undefined)
-      return nullish(a) === true ? b : a;
+    if (op === "??") return coalesce(a, b);
     if (op === "eq") return equal(a, b);
     if (op === "is") return sameValue(a, b);
     if (op === "loose") return equal(a, b, false);
@@ -477,10 +486,17 @@ export const makeValues = () => {
       ? binary(op, a, b)
       : term(op, args);
   };
+  const former = new Map<Val, Val>();
   const restored = (v: Val): Val => {
-    if (!isLost(v)) return v;
-    if (v.tag === "opaque") return v.was === undefined ? v : restored(v.was);
-    return v.tag === "term" ? rebuild(v.op, Arr.map(v.args, restored)) : v;
+    if (!isLost(v) || v.tag === "choice") return v;
+    const hit = former.get(v);
+    if (hit !== undefined) return hit;
+    charge(1);
+    let made: Val = v;
+    if (v.tag === "term") made = rebuild(v.op, Arr.map(v.args, restored));
+    else if (v.tag === "opaque" && v.was !== undefined) made = restored(v.was);
+    former.set(v, made);
+    return made;
   };
   const template = (
     texts: ReadonlyArray<string>,
@@ -540,6 +556,7 @@ export const makeValues = () => {
     keyOf,
     sameValue,
     nullish,
+    coalesce,
     success,
     credit,
     chosenBy,

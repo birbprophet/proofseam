@@ -7737,7 +7737,7 @@
         },
         {
           "file": "packages/core/src/witness/obligation-values.ts",
-          "find": "return clash ? decisive : undefined;",
+          "find": "return contradicts(op, args) ? decisive : undefined;",
           "replace": "return undefined;"
         },
         {
@@ -7759,6 +7759,66 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (index.writtenLater(b, fnNode)) out.vars.delete(b);",
           "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (Arr.every(args, (v) => truth(v) === !decisive)) return !decisive;",
+          "replace": "if (Arr.some(args, (v) => truth(v) === !decisive)) return !decisive;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (Arr.some(args, (v) => truth(v) === decisive)) return decisive;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return contradicts(op, args) ? decisive : undefined;",
+          "replace": "return contradicts(op, args) ? !decisive : undefined;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (v.tag === \"term\" && v.op === op) for (const a of v.args) seen.add(a);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "roams: SELECTORS.has(op) && Arr.some(args, isRoaming),",
+          "replace": "roams: false,"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "former.set(v, made);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return known === false || isSame(a, b) ? a : term(\"??\", [a, b]);",
+          "replace": "return known === false ? a : term(\"??\", [a, b]);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (!distinct.has(keyOf(v))) distinct.set(keyOf(v), v);",
+          "replace": "distinct.set(v.id, v);"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (same) proven.add(pair);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (inert) proven.add(v);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (proven.has(pair)) return true;",
+          "replace": "if (proven.size > 0) return true;"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "const values = makeValues((work) => charge(work));",
+          "replace": "const values = makeValues(() => {});"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -7804,11 +7864,6 @@
           "file": "packages/core/src/witness/obligation-values.ts",
           "find": "COMMUTATIVE.has(op) ? ordered(a, b) : [a, b]",
           "replace": "[a, b]"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-values.ts",
-          "find": "Arr.dedupeWith(Arr.flatMap(vals, optionsOf), isSame)",
-          "replace": "Arr.dedupe(Arr.flatMap(vals, optionsOf))"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -8114,7 +8169,20 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "checkConjuncts(argument, true, false, true);",
           "replace": "live += 0;"
-        },
+        }
+      ]
+    },
+    "packages/core/test/witness/obligation-tautology-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "guardLoss(test, outcome, consequent, alternate);",
@@ -8137,22 +8205,14 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (base.tag === \"opaque\" && base.roams) wander(st, key);",
+          "find": "if (values.isRoaming(base)) wander(st, key);",
           "replace": ""
-        }
-      ]
-    },
-    "packages/core/test/witness/obligation-tautology-2.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/witness/obligation-tautology.ts",
-        "packages/core/src/witness/obligation-syntax.ts",
-        "packages/core/src/witness/obligation-values.ts",
-        "packages/core/src/witness/dx.ts",
-        "packages/core/src/witness/js-parse.ts",
-        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
-      ],
-      "breaks": [
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (values.isRoaming(base)) wander(st, key);",
+          "replace": "if (base.tag === \"opaque\" && base.roams) wander(st, key);"
+        },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (effects.roams) exposeEverything(st);",
@@ -8235,8 +8295,8 @@
         },
         {
           "file": "packages/core/src/witness/obligation-values.ts",
-          "find": "return v.was === undefined ? v : restored(v.was);",
-          "replace": "return v;"
+          "find": "made = restored(v.was);",
+          "replace": "made = v;"
         },
         {
           "file": "packages/core/src/witness/obligation-syntax.ts",

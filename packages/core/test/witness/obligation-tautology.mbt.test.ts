@@ -65,6 +65,48 @@ const POSITIVE: ReadonlyArray<readonly [Code, Case]> = [
   [
     UNRESOLVED,
     () =>
+      prop(`const m = { r: target }; let t = { r: 0 }; const z = f2(5);
+const g = () => { (t || z).r = other; }; t = m; run(g);
+§assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; let t = { r: 0 }; const z = f2(5);
+const g = () => { const q = t ?? z; q.r = other; }; t = m; run(g);
+§assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; let t = { r: 0 }; const z = f2(5);
+const g = () => { (t || z).r++; }; t = m; run(g);
+§assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; let t = { r: 0 }; const z = f2(5);
+const g = () => { delete (t || z).r; }; t = m; run(g);
+§assert(m.r === target);`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
+      prop(`const m = { r: target }; let t = { r: 0 }; const z = f2(5);
+const g = () => { f2(t ?? 1); }; t = m; run(g);
+§assert(m.r === target);`),
+  ],
+  [VACUOUS, () => prop("const p = f2(1) < 1;\n§assert(!(p && 1 > 2));")],
+  [
+    VACUOUS,
+    (d) =>
+      prop(`const p = f2(0) < 1; let a = p;
+${steps(d * 20, "a = a && f2(1) < 1;")}\n§assert(!(a && !p));`),
+  ],
+  [
+    UNRESOLVED,
+    () =>
       prop(`const m = { r: target }; Reflect.defineProperty(m, "extra", { value: 1 });
 let ok = m.r === target; ok ||= false; §assert(ok);`),
   ],
@@ -1115,6 +1157,25 @@ return ${last(d)} === x ? Effect.void :\n§Effect.fail("drift"); } });`,
 
 const NEGATIVE: ReadonlyArray<Case> = [
   () =>
+    prop("assert.deepStrictEqual([[target], [target]], [[target], [other]]);"),
+  () =>
+    prop("assert.deepStrictEqual([[target], [1], [2]], [[target], [1], [3]]);"),
+  () =>
+    prop(`const a0 = f(1) < 1; const b0 = f(2) < 1;
+const a1 = a0 && b0; const b1 = b0 && a0; const a2 = a1 && b1; const b2 = b1 && a1; const a3 = a2 && b2; const b3 = b2 && a2; const a4 = a3 && b3; const b4 = b3 && a3; const a5 = a4 && b4; const b5 = b4 && a4; const a6 = a5 && b5; const b6 = b5 && a5; const a7 = a6 && b6; const b7 = b6 && a6;
+assert(a7);`),
+  () =>
+    prop(`const a0 = f(1) < 1; const b0 = f(2) < 1;
+const a1 = a0 || b0; const b1 = b0 || a0; const a2 = a1 || b1; const b2 = b1 || a1; const a3 = a2 || b2; const b3 = b2 || a2; const a4 = a3 || b3; const b4 = b3 || a3; const a5 = a4 || b4; const b5 = b4 || a4; const a6 = a5 || b5; const b6 = b5 || a5; const a7 = a6 || b6; const b7 = b6 || a6;
+assert(!a7);`),
+  () =>
+    prop(`const a0 = f(1) < 1; const b0 = f(2) < 1;
+const a1 = a0 && b0; const b1 = b0 && a0; const a2 = a1 || b1; const b2 = b1 || a1; const a3 = a2 && b2; const b3 = b2 && a2; const a4 = a3 || b3; const b4 = b3 || a3; const a5 = a4 && b4; const b5 = b4 && a4; const a6 = a5 || b5; const b6 = b5 || a5; const a7 = a6 && b6; const b7 = b6 && a6;
+assert(a7);`),
+  (d) =>
+    prop(`let a = f(0) < 1;
+${steps(d * 20, "a = a && f(1) < 1;")}\nassert(a);`),
+  () =>
     prop(`const m = { r: target }; Reflect.defineProperty(m, "extra", { value: 1 });
 let ok = m.r === target; ok &&= f(1) === 2; assert(ok);`),
   () =>
@@ -1577,6 +1638,17 @@ const ORDERS = [
   "flag ok x",
   "ok flag x",
 ] as const;
+const steps = (count: number, step: string) =>
+  Arr.join(Arr.replicate(step, count), "\n");
+const nested = (name: string, width: number) =>
+  `${name} = [${Arr.join(Arr.replicate(name, width), ", ")}];`;
+const GROWTH = {
+  sum: "x = x + x; y = y + y;",
+  product: "x = x * x; y = y * y;",
+  text: "x = `${x}${x}`; y = `${y}${y}`;",
+  fallback: "x = x ?? y; y = y ?? x;",
+  tuple: `${nested("x", 6)} ${nested("y", 6)}`,
+} as const;
 type Operand = number | boolean | string;
 const isFalsy = (a: Operand) => a === false || a === 0 || a === "";
 const looselyEqual = (a: Operand, b: Operand) =>
@@ -2263,6 +2335,160 @@ describe("@proofseam/core/witness tautological-obligation detector", () => {
               assert.strictEqual(found.length, expected ? 1 : 0, source);
               if (expected)
                 assert.include([CIRCULAR, VACUOUS], found[0], source);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "claims a straight-line Boolean program over shared operands only when every input makes it true",
+    () =>
+      Effect.gen(function* () {
+        const names = ["a", "b", "c"] as const;
+        const rows = Arr.makeBy(4, (row) => row);
+        const seen = { claimed: 0, falsifiable: 0 };
+        const verdict = yield* checkTape({
+          seed: 0x0246_0009,
+          runs: 300,
+          gen: (t) => ({
+            body: Arr.flatMap(
+              Arr.makeBy(t.int(1, 8), () => t.int(0, 2)),
+              (into) => {
+                const right = t.int(0, 2);
+                const op = t.pick(["&&", "||", "!"] as const) ?? "&&";
+                const first = { into, left: into, right, op };
+                const second = { into: right, left: right, right: into, op };
+                return Arr.flatten(
+                  Arr.replicate([first, second], t.pick([1, 2, 9]) ?? 1)
+                );
+              }
+            ),
+            shared: t.int(0, 1) === 0,
+            result: t.int(0, 2),
+          }),
+          prop: ({ body, shared, result }) =>
+            Effect.sync(() => {
+              const lines = Arr.map(body, ({ into, left, right, op }) =>
+                op === "!"
+                  ? `${names[into]} = !${names[left]};`
+                  : `${names[into]} = ${names[left]} ${op} ${names[right]};`
+              );
+              const outcomes = Arr.map(rows, (row) => {
+                const first = (row & 1) === 1;
+                const vars = [first, (row & 2) === 2, shared ? !first : true];
+                for (const { into, left, right, op } of body) {
+                  const [x = false, y = false] = [vars[left], vars[right]];
+                  if (op === "!") vars[into] = !x;
+                  else vars[into] = op === "&&" ? x && y : x || y;
+                }
+                return vars[result] === true;
+              });
+              const constant = Arr.every(outcomes, (held) => held);
+              const source = `${IMPORTS}${prop(
+                `const m = { r: target }; const u = ext(1) < 1;
+let a = u; let b = ext(2) < 1; let c = ${shared ? "!u" : "m.r === target"};
+${Arr.join(lines, "\n")}\nassert(${names[result]});`
+              )}`;
+              const claimed = scan(source).length > 0;
+              assert.isFalse(claimed && !constant, source);
+              if (claimed) seen.claimed += 1;
+              if (!constant) seen.falsifiable += 1;
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.isAtLeast(Math.min(seen.claimed, seen.falsifiable), 30);
+      }),
+    30_000
+  );
+
+  it.effect(
+    "resolves values that double in size at every step within a work limit that grows linearly",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* checkTape({
+          seed: 0x0246_000a,
+          runs: 24,
+          gen: (t) => ({
+            growth: t.pick(R.keys(GROWTH)) ?? "sum",
+            count: t.int(30, 80),
+            erase: t.pick(ERASERS) ?? ERASERS[0],
+          }),
+          prop: ({ growth, count, erase }) =>
+            Effect.sync(() => {
+              const tuple = growth === "tuple";
+              const rounds = tuple ? 8 : count;
+              const compare = tuple
+                ? "assert.deepStrictEqual(x, y);"
+                : "assert(x === y);";
+              const check = (
+                setup: string,
+                from: string,
+                workLimit: number
+              ) => {
+                const wrap = tuple ? `[${from}]` : from;
+                const source = `${IMPORTS}${prop(`const m = { r: target }; ${setup}
+let x = ${wrap}; let y = ${tuple ? "[target]" : "target"};
+${steps(rounds, GROWTH[growth])}\n${compare}`)}`;
+                const found = W.detectTautologicalObligations({
+                  filename: "suite.mbt.test.ts",
+                  source,
+                  workLimit,
+                });
+                return {
+                  source,
+                  found: Arr.map(found, (f) => f.kind),
+                  at: found[0]?.offset,
+                };
+              };
+              const limit = 200_000;
+              const erased = check(erase, "m.r", limit);
+              assert.deepStrictEqual(
+                erased.found,
+                ["unresolved"],
+                erased.source
+              );
+              assert.notStrictEqual(erased.at, 0, erased.source);
+              const kept = check("", "m.r", limit);
+              assert.strictEqual(kept.found.length, 1, kept.source);
+              assert.notStrictEqual(kept.found[0], "unresolved", kept.source);
+              const real = check(erase, "ext(1)", limit);
+              assert.deepStrictEqual(real.found, [], real.source);
+              if (tuple) {
+                const converted = W.detectTautologicalObligations({
+                  filename: "suite.mbt.test.ts",
+                  source: `${IMPORTS}${prop(`const m = { r: target }; let x = [1];
+let y = x;\n${steps(rounds, GROWTH.tuple)}\nconst z = x + 1; assert(m.r === target);`)}`,
+                  workLimit: limit,
+                });
+                assert.deepStrictEqual(
+                  Arr.map(converted, (f) => f.kind),
+                  ["circular-alias"]
+                );
+              }
+              const chained = (step: string) =>
+                Arr.map(
+                  W.detectTautologicalObligations({
+                    filename: "suite.mbt.test.ts",
+                    source: `${IMPORTS}${prop(
+                      `let a = ext(0) < 1;\n${steps(count + 70, step)}\nassert(a);`
+                    )}`,
+                    workLimit: 10_000,
+                  }),
+                  (f) => f.kind
+                );
+              assert.deepStrictEqual(chained("a = ext(1) < 1;"), []);
+              assert.deepStrictEqual(chained("a = a && ext(1) < 1;"), [
+                "unresolved",
+              ]);
+              const starved = check(erase, "m.r", 50);
+              assert.deepStrictEqual(
+                starved.found,
+                ["unresolved"],
+                starved.source
+              );
+              assert.strictEqual(starved.at, 0, starved.source);
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
