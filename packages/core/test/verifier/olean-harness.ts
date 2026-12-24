@@ -51,6 +51,23 @@ const FORGERS = {
     { keys := #[.const \`\`Nat 0], proof := mkConst \`Dep.fact, origin := .decl \`Dep.fact, rfl := false })
   writeModule`
   )(forger("`Dep.fact", "True", "True.intro")),
+  misordered: Str.replace(
+    "  writeModule",
+    `  out := Meta.instanceExtension.addEntry out
+    { keys := #[.const \`\`Decidable 1, .const \`\`True 0], val := mkConst \`Dep.fact, priority := 1000,
+      globalName? := \`Dep.fact, synthOrder := #[0], attrKind := .global }
+  writeModule`
+  )(
+    Str.replace(
+      ".thmDecl\n    { name",
+      ".defnDecl\n    { hints := .abbrev, safety := .safe, name"
+    )(
+      Str.replace(
+        "type := mkConst ``Decidable",
+        "type := mkApp (mkConst ``Decidable) (mkConst ``True)"
+      )(forger("`Dep.fact", "Decidable", "instDecidableTrue"))
+    )
+  ),
   misnamed: forger(
     '.num (.str (.str `Dep "a,Main.ok") "_hyg") 1',
     "True",
@@ -97,6 +114,7 @@ const DEPS = {
   },
   misnamed: {},
   misindexed: {},
+  misordered: {},
   hygienic: {},
   initializer: {
     Dep: 'initialize throw (IO.userError "initializer executed")\n',
@@ -144,6 +162,7 @@ const compile = (root: string, dep: Dep) => {
     dep === "forged" ||
     dep === "misnamed" ||
     dep === "misindexed" ||
+    dep === "misordered" ||
     dep === "hygienic"
   ) {
     write(path.join(root, `${dep}.lean`), FORGERS[dep]);
