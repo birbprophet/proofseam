@@ -96,6 +96,34 @@ it.live(
               }),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          const blamed = yield* exhaustive({
+            axes: { broken: ["Graph", "Main"] as const },
+            prop: ({ broken }) =>
+              Effect.gen(function* () {
+                const proof = (m: string) => (m === broken ? "id" : "rfl");
+                refused({
+                  result: yield* audit({
+                    dir: project({
+                      root,
+                      name: `broken-${broken}`,
+                      files: {
+                        "Graph.M0": "theorem Graph.M0.ok : 1 = 1 := rfl\n",
+                        Graph: `import Graph.M0\ntheorem Graph.ok : 1 = 1 := ${proof("Graph")}\n`,
+                        Main: `import Graph\ntheorem Main.ok : 1 = 1 := ${proof("Main")}\n`,
+                      },
+                    }),
+                    cache,
+                  }),
+                  code: "process-failed",
+                  message:
+                    broken === "Graph"
+                      ? /lean build failed in Graph: /
+                      : /lean build failed in Main: /,
+                  label: broken,
+                });
+              }),
+          });
+          assert.strictEqual(blamed._tag, "Passed", JSON.stringify(blamed));
         }),
     }),
   TIMEOUT

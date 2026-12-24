@@ -159,3 +159,16 @@ export const exactReplay = (i: {
     );
   };
 };
+
+export const afterModules =
+  (args: Args) =>
+  (error: unknown): unknown => {
+    const at = args.indexOf("--after");
+    if (at < 0 || typeof error !== "string") return error;
+    const prior = Arr.take(Arr.drop(args, at + 4), Number(args[at + 3]));
+    const rows = Arr.map(
+      prior,
+      (m) => `${Str.repeat(16)("0")}:MODLOC:${m}:0::\n`
+    );
+    return Arr.join([...rows, error], "");
+  };

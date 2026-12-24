@@ -37,7 +37,7 @@ import {
   prepareLeanEnv,
   scanClosure,
 } from "./lean-audit.ts";
-import { buildModules, exactReplay } from "./module-workers.ts";
+import { afterModules, buildModules, exactReplay } from "./module-workers.ts";
 import {
   bindSpecHash,
   checkRootPins,
@@ -368,7 +368,8 @@ const makeLeanAudit = (
           g: mg,
         }).pipe(
           Effect.timeout(Duration.millis(ms)),
-          Effect.mapError(wrapErr({ mod, lbl, ms }))
+          Effect.mapError(afterModules(args)),
+          Effect.mapError(wrapErr({ mod, lbl, ms, closure: local.closure }))
         );
       };
       const rnd = () => randomBytes(8).toString("hex");

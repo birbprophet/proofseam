@@ -51,6 +51,10 @@ it.effect(
         "set_optionautoImplicit false set_option",
         "set_option autoImplicit false set_option maxHeartbeats 0",
         "«set_option» autoImplicit false",
+        "set_option maxHeartbeats -1",
+        "set_option maxHeartbeats200000",
+        "set_option maxHeartbeats 200000.5",
+        "set_option maxRecDepth 1000000000000000000000000000000",
       ])
         assert.isTrue(
           Result.isFailure(scanStatementSource({ raw, path: "Main.lean" })),

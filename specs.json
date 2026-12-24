@@ -4603,7 +4603,8 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/test/verifier/driver-batch.ts",
-        "packages/core/test/verifier/lean-option-corpus.ts"
+        "packages/core/test/verifier/lean-option-corpus.ts",
+        "packages/core/test/verifier/lean-options-2.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -4853,6 +4854,31 @@
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
           "find": "isSafeLeanOption({ name, value: value === \"true\" })",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "/^[1-9][0-9]*$/u.test(digits) &&",
+          "replace": "/^[0-9]+$/u.test(digits) &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(o) => o.name === name && Number(digits) <= o.max",
+          "replace": "(o) => o.name === name"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(o) => o.name === name && Number(digits) <= o.max",
+          "replace": "(o) => Number(digits) <= o.max"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "/[0-9]+(?![\\p{L}\\p{N}_'!?.«])/uy",
+          "replace": "/[0-9]+/uy"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "isBoundedLeanOption({ name, digits })",
           "replace": "true"
         }
       ]
@@ -7230,6 +7256,474 @@
       ],
       "timeoutSeconds": 120
     },
+    "packages/core/test/verifier/lean-options-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/driver-batch.ts",
+        "packages/core/test/verifier/lean-option-corpus.ts",
+        "packages/core/test/verifier/lean-options.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "digits.front != '0' &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "digits.all Char.isDigit &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "option == name && digits.toNat?.any (· <= cap)",
+          "replace": "option == name"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "option == name && digits.toNat?.any (· <= cap)",
+          "replace": "digits.toNat?.any (· <= cap)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "raw.toString == id.toString && boundedOptionOk raw.toString digits",
+          "replace": "boundedOptionOk id.toString digits"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "raw.toString == id.toString && boundedOptionOk raw.toString digits",
+          "replace": "false"
+        }
+      ]
+    },
+    "packages/core/test/verifier/generated-entry.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/generated-entry-2.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-3.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-4.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-5.mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "entry matches .global _ && e.priority",
+          "replace": "e.priority"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "let .global entry := stored | return false",
+          "replace": "let entry := unwrapScoped stored"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "isSafeLocalDef locals g && e.attrKind",
+          "replace": "e.attrKind"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| some (.defnInfo d) => d.safety == .safe",
+          "replace": "| some (.defnInfo _) => true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "&& e.attrKind == .global &&",
+          "replace": "&&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(targetType ci.type).getAppFn.constName?.any decidableClasses.contains &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "decidableClasses.contains &&\n      isKeyConst e.keys[0]? \\`Decidable",
+          "replace": "decidableClasses.contains"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| none => matchesDecidableInst locals e g",
+          "replace": "| none => true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| none => matchesDecidableInst locals e g",
+          "replace": "| none => false"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "entry matches .global _ && e.priority == 1000 &&",
+          "replace": "entry matches .global _ &&"
+        }
+      ]
+    },
+    "packages/core/test/verifier/generated-entry-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/generated-entry.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-3.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-4.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-5.mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "            !isPrivateName g &&\n              e.val",
+          "replace": "            e.val"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "e.val.constName? == some g &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if !n.hasMacroScopes then none",
+          "replace": "if false then none"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "indNames.contains ind && isSafeLocalDef locals n",
+          "replace": "isSafeLocalDef locals n"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "indNames.contains ind && isSafeLocalDef locals n",
+          "replace": "indNames.contains ind"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if isSameCtorHet nm && matchesSameCtor",
+          "replace": "if matchesSameCtor"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "isSameCtorHet nm && matchesSameCtor locals indNames nm then",
+          "replace": "true then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "allowedElims.contains nm || matchesSameCtor locals indNames nm",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "allowedElims.contains nm || matchesSameCtor locals indNames nm",
+          "replace": "allowedElims.contains nm"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "return entry.keys == built.keys && entry.val",
+          "replace": "return entry.val"
+        }
+      ]
+    },
+    "packages/core/test/verifier/generated-entry-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/generated-entry.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-2.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-4.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-5.mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "entry.val == built.val &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "entry.synthOrder == built.synthOrder && entry.attrKind",
+          "replace": "entry.attrKind"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "entry.synthOrder == built.synthOrder && entry.attrKind == built.attrKind",
+          "replace": "entry.synthOrder == built.synthOrder"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "requireSame ext ((unwrapScoped entry).globalName?.getD .anonymous) (rebuildsInstance entry)",
+          "replace": "let _ := entry"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "a.levelParams == b.levelParams && a.type",
+          "replace": "a.type"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "a.type == b.type &&\n        a.value",
+          "replace": "a.value"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "a.value == b.value.replace fun",
+          "replace": "a.value == a.value || a.value == b.value.replace fun"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "return same het probeHet && same base probe",
+          "replace": "return same base probe"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "return same het probeHet && same base probe",
+          "replace": "return same het probeHet"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "else if ext == \\`Lean.Meta.matcherLikeExt || ext == \\`Lean.Elab.Term.elabAsElim then",
+          "replace": "else if ext == \\`Lean.Meta.matcherLikeExt then"
+        }
+      ]
+    },
+    "packages/core/test/verifier/generated-entry-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/generated-entry.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-2.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-3.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-5.mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "else if ext == \\`Lean.Meta.matcherLikeExt || ext == \\`Lean.Elab.Term.elabAsElim then",
+          "replace": "else if ext == \\`Lean.Elab.Term.elabAsElim then"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "unless same matches .ok true do\n      throw <| IO.userError s!\"olean-extension {ms}: {ext} entry",
+          "replace": "unless same matches .ok _ do\n      throw <| IO.userError s!\"olean-extension {ms}: {ext} entry"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "[\"casesOn\", \"ctorIdx\", \"ctorElimType\", \"ctorElim\"].map indName.str",
+          "replace": "[\"ctorIdx\", \"ctorElimType\", \"ctorElim\"].map indName.str"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "[\"casesOn\", \"ctorIdx\", \"ctorElimType\", \"ctorElim\"].map indName.str",
+          "replace": "[\"casesOn\", \"ctorElimType\", \"ctorElim\"].map indName.str"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "[\"casesOn\", \"ctorIdx\", \"ctorElimType\", \"ctorElim\"].map indName.str",
+          "replace": "[\"casesOn\", \"ctorIdx\", \"ctorElim\"].map indName.str"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "[\"casesOn\", \"ctorIdx\", \"ctorElimType\", \"ctorElim\"].map indName.str",
+          "replace": "[\"casesOn\", \"ctorIdx\", \"ctorElimType\"].map indName.str"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "(helpers ++ ind.ctors.map (·.str \"elim\")).all",
+          "replace": "helpers.all"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "a.levelParams == b.levelParams && clone a.type",
+          "replace": "clone a.type"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "clone a.type == b.type &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "clone a.value == b.value &&",
+          "replace": "true &&"
+        }
+      ]
+    },
+    "packages/core/test/verifier/generated-entry-5.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/generated-entry.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-2.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-3.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-4.mbt.test.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "        a.safety == b.safety\n    | _, _ => false",
+          "replace": "        true\n    | _, _ => false"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "        a.safety == b.safety\n    | _, _ => false",
+          "replace": "        a.safety == b.safety\n    | _, _ => true"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "[(het, rebuildsSameCtor ind het), (ind, rebuildsCtorElims ind)]",
+          "replace": "[(het, rebuildsSameCtor ind het)]"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "[(het, rebuildsSameCtor ind het), (ind, rebuildsCtorElims ind)]",
+          "replace": "[(ind, rebuildsCtorElims ind)]"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "[(ctor.induct, rebuildsCtorElims ctor.induct)]",
+          "replace": "[]"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| _, _, _ => [(nm, pure false)]",
+          "replace": "| _, _, _ => []"
+        }
+      ]
+    },
+    "packages/core/test/verifier/refusal-message.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/types.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "SEAM|THM|DEF)",
+          "replace": "SEAM)"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "INSPECT_ERR_RE.exec(detail)?.[1]",
+          "replace": "INSPECT_ERR_RE.exec(c)?.[1]"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "msg: readable(detail), code",
+          "replace": "msg: c, code"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "if (done !== undefined) built.add(done);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "    at += line.length;\n",
+          "replace": "    at += line.length;\n    break;\n"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "(?:START|MOD|MODLOC|OLEAN|ROW|PREM|VAC|DEFMETA|FORBID|SEAM|THM|DEF)",
+          "replace": "(?:MODLOC)"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "PREM|VAC|DEFMETA|FORBID|SEAM",
+          "replace": "VAC|DEFMETA"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "const c = typeof raw === \"string\" ? detail : raw;",
+          "replace": "const c = raw;"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "detail === \"\" ? \"no diagnostic output\" : detail",
+          "replace": "detail"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "msg: readable(c), code: failure.value",
+          "replace": "msg: c, code: failure.value"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "Str.slice(-4000)(readable(c))",
+          "replace": "Str.slice(-4000)(c)"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "Arr.findFirst(closure, (m) => !built.has(m))",
+          "replace": "Arr.head(closure)"
+        }
+      ]
+    },
+    "packages/core/test/verifier/decidable-audit.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/sandbox.ts",
+        "packages/core/test/verifier/olean-harness.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "    checkGeneratedEntries \"input\" part (full.setExporting false)\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "for (ms, data) in inspected do checkGeneratedEntries ms data vacEnv",
+          "replace": "let _ := inspected"
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "wrapErr({ mod, lbl, ms, closure: local.closure })",
+          "replace": "wrapErr({ mod, lbl, ms })"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "wrapInspectErr({ mod, lbl, ms, closure: local.closure })",
+          "replace": "wrapInspectErr({ mod, lbl, ms })"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| none => matchesDecidableInst locals e g",
+          "replace": "| none => e.priority == 0"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if isSameCtorHet nm && matchesSameCtor locals indNames nm then none",
+          "replace": "if vals.isEmpty then none"
+        }
+      ]
+    },
+    "packages/core/test/verifier/olean-parts.mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "for part in parts do inspected := (ms, part) :: inspected",
+          "replace": "inspected := (ms, data) :: inspected"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "  for part in parts do\n    checkSimpEntries \"input\" part",
+          "replace": "  for part in [data] do\n    checkSimpEntries \"input\" part"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "    checkSimpEntries \"input\" part (full.setExporting false)\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "return parts.map (·.1)",
+          "replace": "return #[priv]"
+        }
+      ]
+    },
     "packages/core/test/verifier/meta-policy.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/olean-deps.ts",
@@ -7448,6 +7942,11 @@
           "file": "packages/core/src/verifier/index.ts",
           "find": "driver: (nonce, m) => runD(\"kernel replay\", \"replay\", nonce, [m]),",
           "replace": "driver: (nonce, m) => Effect.succeed(`${nonce}:REPLAYED:${m}\\n`),"
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "Effect.mapError(afterModules(args)),",
+          "replace": ""
         }
       ],
       "timeoutSeconds": 120

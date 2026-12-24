@@ -23,6 +23,7 @@ import {
 import { forbiddenDigests } from "./forbidden-decls.ts";
 import { OLEAN_INSPECTOR } from "./lean-driver.ts";
 import {
+  afterModules,
   buildModules,
   exactReplay,
   type WorkerBuild,
@@ -50,9 +51,11 @@ import {
   getProcessBinCache,
   mkSbEnv,
   pickEnv,
+  readable,
   resolveBins,
   resolveExecutableIdentity,
   resolveSb,
+  splitProtocol,
   wrapErr,
 } from "./sandbox.ts";
 import {
@@ -718,14 +721,16 @@ const OLEAN_ELAB_FLAGS = [
 const INSPECT_ERR_RE =
   /^uncaught exception: (missing-theorem|forbidden-syntax|opaque-declaration|unexpected-axiom|unaudited-import|unresolved-dependency|budget-exceeded|spoofing|invalid-input) /u;
 
-const wrapInspectErr =
-  (mod: string, lbl: string, ms: number) => (c: unknown) => {
+export const wrapInspectErr =
+  ({ mod, lbl, ms, closure }: Parameters<typeof wrapErr>[0]) =>
+  (c: unknown) => {
     if (lbl === "statement-inspect" && typeof c === "string") {
-      const code = INSPECT_ERR_RE.exec(c)?.[1];
+      const { detail } = splitProtocol(c);
+      const code = INSPECT_ERR_RE.exec(detail)?.[1];
       if (code !== undefined && Schema.is(VerifierDiagnosticCode)(code))
-        return mkErr({ m: mod, msg: c, code });
+        return mkErr({ m: mod, msg: readable(detail), code });
     }
-    return wrapErr({ mod, lbl, ms })(c);
+    return wrapErr({ mod, lbl, ms, closure })(c);
   };
 
 export const inspectStatements = ({
@@ -924,7 +929,10 @@ export const inspectStatements = ({
         g: mg,
       }).pipe(
         Effect.timeout(Duration.millis(ms)),
-        Effect.mapError(wrapInspectErr(mod, lbl, ms))
+        Effect.mapError(afterModules(args)),
+        Effect.mapError(
+          wrapInspectErr({ mod, lbl, ms, closure: local.closure })
+        )
       );
     };
     const rnd = () => randomBytes(8).toString("hex");
