@@ -96,7 +96,10 @@ const DECIDABLE_CLASSES = [
 
 const OLEAN_IMPORTS = `import Lean.ScopedEnvExtension
 import Lean.Meta.Instances
+import Lean.Meta.Constructions.CasesOn
 import Lean.Meta.Constructions.CasesOnSameCtor
+import Lean.Meta.Constructions.CtorElim
+import Lean.Meta.Constructions.CtorIdx
 import Lean.Meta.Tactic.Simp.SimpTheorems
 import Lean.Compiler.ImplementedByAttr
 import Lean.Compiler.InlineAttrs
@@ -385,14 +388,13 @@ def matchesSameCtor (locals : NameMap ConstantInfo) (indNames : NameSet) (n : Na
 def isSameCtorHet (n : Name) : Bool :=
   (sameCtorParts n).any fun (_, het) => het == n
 
-def matchesDecidableInst (locals : NameMap ConstantInfo) (entry : ScopedEnvExtension.Entry Meta.InstanceEntry)
-    (g : Name) : Bool :=
-  match entry, locals.find? g with
-  | .global e, some ci =>
+def matchesDecidableInst (locals : NameMap ConstantInfo) (e : Meta.InstanceEntry) (g : Name) : Bool :=
+  match locals.find? g with
+  | some ci =>
     isSafeLocalDef locals g && e.attrKind == .global &&
       (targetType ci.type).getAppFn.constName?.any decidableClasses.contains &&
       isKeyConst e.keys[0]? \`Decidable
-  | _, _ => false
+  | none => false
 
 def refusal (ext : Name) (names : Array Name) (cause : String) : String :=
   s!"{ext} ({cause}: {String.intercalate ", " ((names.toList.take 3).map (·.toString.quote))})"
@@ -444,14 +446,14 @@ unsafe def checkEntriesUnsafe (ms : String) (data : ModuleData) (indData : Modul
       let bad := vals.filterMap fun v =>
         let entry : ScopedEnvExtension.Entry Meta.InstanceEntry := unsafeCast v
         let e := unwrapScoped entry
-        let ok := e.priority == 1000 &&
+        let ok := entry matches .global _ && e.priority == 1000 &&
           match e.globalName? with
           | some g =>
             !isPrivateName g &&
               e.val.constName? == some g &&
               match allowedInsts.find? g with
               | some (cls, indName) => matchesInstKeys e.keys cls indName
-              | none => matchesDecidableInst locals entry g
+              | none => matchesDecidableInst locals e g
           | none => false
         if ok then none else some (e.globalName?.getD .anonymous)
       unless bad.isEmpty do
@@ -535,16 +537,24 @@ def checkEntries (ms : String) (_data : ModuleData) (_indData : ModuleData) : IO
 
 attribute [implemented_by checkEntriesUnsafe] checkEntries
 
-def checkOleanFile (ms : String) (file : System.FilePath) : IO ModuleData := do
+def checkOleanParts (ms : String) (file : System.FilePath) : IO (Array ModuleData) := do
   let (base, _) ← readModuleData file
   if base.isModule then
     let parts ← readModuleDataParts #[file, ⟨file.toString ++ ".server"⟩, ⟨file.toString ++ ".private"⟩]
     let some (priv, _) := parts.back? | throw <| IO.userError s!"olean-extension {ms}: missing private data"
     for (part, _) in parts do checkEntries ms part priv
-    return priv
+    return parts.map (·.1)
   else
     checkEntries ms base base
-    return base
+    return #[base]
+
+def privatePart (ms : String) (parts : Array ModuleData) : IO ModuleData :=
+  match parts.back? with
+  | some data => pure data
+  | none => throw <| IO.userError s!"olean-extension {ms}: missing private data"
+
+def checkOleanFile (ms : String) (file : System.FilePath) : IO ModuleData := do
+  privatePart ms (← checkOleanParts ms file)
 
 def sameSimpTheorem (env : Environment) (stored built : Meta.SimpTheorem) : Bool :=
   let statement (e : Environment) (p : Expr) : Option (List Name × Expr) := match p with
@@ -596,7 +606,47 @@ def rebuildsSameCtor (ind het : Name) : Meta.MetaM Bool := do
     | _, _ => false
   return same het probeHet && same base probe
 
-def rebuildsInstance (entry : Meta.InstanceEntry) : Meta.MetaM Bool := do
+def cloneNames (env : Environment) (ind : InductiveVal) : NameMap Name := Id.run do
+  let fresh := fun (n : Name) => \`_proofseam ++ privateToUserName n
+  let mut names : NameMap Name := {}
+  for member in ind.all do
+    let some (.inductInfo info) := env.find? member | continue
+    for n in member :: info.ctors do names := names.insert n (fresh n)
+    for s in ["rec", "casesOn", "ctorIdx", "ctorElimType", "ctorElim"] do
+      names := names.insert (member.str s) ((fresh member).str s)
+    for ctor in info.ctors do names := names.insert (ctor.str "elim") ((fresh ctor).str "elim")
+  return names
+
+def rebuildsCtorElims (indName : Name) : Meta.MetaM Bool := do
+  let env ← getEnv
+  let some (.inductInfo ind) := env.find? indName | return false
+  let names := cloneNames env ind
+  let cloned := fun (n : Name) => (names.find? n).getD n
+  let clone := fun (e : Expr) => e.replace fun
+    | .const n us => (names.find? n).map (.const · us)
+    | _ => none
+  let types ← ind.all.mapM fun member => do
+    let info ← getConstInfoInduct member
+    let ctors ← info.ctors.mapM fun ctor =>
+      return { name := cloned ctor, type := clone (← getConstInfo ctor).type }
+    return { name := cloned member, type := clone info.type, ctors }
+  addDecl (.inductDecl ind.levelParams ind.numParams types ind.isUnsafe)
+  compileDecls (ind.all.toArray.map cloned)
+  let probe := cloned indName
+  mkCasesOn probe
+  mkCtorIdx probe
+  mkCtorElim probe
+  let built ← getEnv
+  let helpers := ["casesOn", "ctorIdx", "ctorElimType", "ctorElim"].map indName.str
+  return (helpers ++ ind.ctors.map (·.str "elim")).all fun n =>
+    match env.find? n, built.find? (cloned n) with
+    | some (.defnInfo a), some (.defnInfo b) =>
+      a.levelParams == b.levelParams && clone a.type == b.type && clone a.value == b.value &&
+        a.safety == b.safety
+    | _, _ => false
+
+def rebuildsInstance (stored : ScopedEnvExtension.Entry Meta.InstanceEntry) : Meta.MetaM Bool := do
+  let .global entry := stored | return false
   let some g := entry.globalName? | return false
   modifyEnv fun env => Meta.instanceExtension.modifyState env (·.eraseCore g)
   Meta.addInstance g .global 1000
@@ -614,14 +664,19 @@ unsafe def checkGeneratedEntriesUnsafe (ms : String) (data : ModuleData) (env : 
   for (ext, vals) in data.entries do
     if ext == \`Lean.Meta.instanceExtension then
       for v in vals do
-        let e : Meta.InstanceEntry := unwrapScoped (unsafeCast v)
-        requireSame ext (e.globalName?.getD .anonymous) (rebuildsInstance e)
+        let entry : ScopedEnvExtension.Entry Meta.InstanceEntry := unsafeCast v
+        requireSame ext ((unwrapScoped entry).globalName?.getD .anonymous) (rebuildsInstance entry)
     else if ext == \`Lean.Meta.matcherLikeExt || ext == \`Lean.Elab.Term.elabAsElim then
       for v in vals do
-        let some (ind, het) := sameCtorParts (unsafeCast v) | continue
-        if rebuilt.contains het then continue
-        rebuilt := rebuilt.insert het
-        requireSame ext het (rebuildsSameCtor ind het)
+        let nm : Name := unsafeCast v
+        let required := match sameCtorParts nm, nm, env.find? nm.getPrefix with
+          | some (ind, het), _, _ => [(het, rebuildsSameCtor ind het), (ind, rebuildsCtorElims ind)]
+          | none, .str _ "elim", some (.ctorInfo ctor) => [(ctor.induct, rebuildsCtorElims ctor.induct)]
+          | _, _, _ => [(nm, pure false)]
+        for (subject, rebuilds) in required do
+          if rebuilt.contains subject then continue
+          rebuilt := rebuilt.insert subject
+          requireSame ext nm rebuilds
 
 def checkGeneratedEntries (ms : String) (_data : ModuleData) (_env : Environment) : IO Unit :=
   throw <| IO.userError s!"olean-extension {ms}: generated entry inspector unavailable"
@@ -712,15 +767,17 @@ open Lean
 ${OLEAN_CHECKS}
 def main : IO Unit := do
   initSearchPath (← findSysroot)
-  let data ← checkOleanFile "input" "input.olean"
+  let parts ← checkOleanParts "input" "input.olean"
+  let data ← privatePart "input" parts
   let env ← importModules (data.imports.map fun i => { i with importAll := true }) {} (loadExts := false)
   let locals := data.constants.foldl (init := ({} : NameMap ConstantInfo)) fun m c => m.insert c.name c
   discard <| checkDefinitions "input" data fun name => locals.find? name <|> env.find? name
   initSearchPath (← findSysroot) ["."]
   unsafe enableInitializersExecution
   let full ← importModules #[{ module := \`input, importAll := true }] {} (loadExts := true)
-  checkSimpEntries "input" data (full.setExporting false)
-  checkGeneratedEntries "input" data (full.setExporting false)
+  for part in parts do
+    checkSimpEntries "input" part (full.setExporting false)
+    checkGeneratedEntries "input" part (full.setExporting false)
   IO.println s!"OK:{Lean.versionString}"
 `;
 
@@ -1593,8 +1650,9 @@ def main (args : List String) : IO Unit := do
     let mut inspected : List (String × ModuleData) := []
     for ms in mods do
       let file ← findOLean ms.toName
-      let data ← checkOleanFile ms file
-      inspected := (ms, data) :: inspected
+      let parts ← checkOleanParts ms file
+      let data ← privatePart ms parts
+      for part in parts do inspected := (ms, part) :: inspected
       for name in ← checkDefinitions ms data (fun name => env.find? name) do
         choosing := choosing.insert name
     unsafe enableInitializersExecution

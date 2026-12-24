@@ -43,8 +43,10 @@ def main (names : List String) : IO Unit := do
   unsafe enableInitializersExecution
   let env := (← importModules (names.toArray.map fun n => { module := n.toName, importAll := true }) {} (loadExts := true)).setExporting false
   for name in names do
+    let mode ← IO.FS.readFile (name ++ ".mode")
     try
-      let data ← checkOleanFile name (name ++ ".olean")
+      let data ← if mode == "raw" then (·.1) <$> readModuleData (name ++ ".olean")
+        else checkOleanFile name (name ++ ".olean")
       checkGeneratedEntries name data env
       let count (ext : Name) := data.entries.foldl (init := 0) fun n (e, vs) =>
         if e == ext then n + vs.size else n
@@ -88,7 +90,78 @@ const constructors = (binder: string, result: string) =>
     "\n"
   );
 
+const forgeBlock = ({
+  target,
+  change = "{ v with value := .mdata {} v.value }",
+  matcher = false,
+  dropped = "none",
+}: {
+  readonly target?: string;
+  readonly change?: string;
+  readonly matcher?: boolean;
+  readonly dropped?: string;
+}) =>
+  `run_meta
+  let ns ← getCurrNamespace
+  let pair := ns ++ \`Pair
+  let left := pair ++ \`left
+  let right := pair ++ \`right
+  let nat := mkConst \`\`Nat
+  let self := mkConst pair
+  addDecl (.inductDecl [] 0 [{ name := pair, type := .sort 1, ctors := [
+    { name := left, type := .forallE \`n nat self .default },
+    { name := right, type := .forallE \`n nat self .default }] }] false)
+  compileDecls #[pair]
+  let names := [\`casesOn, \`ctorIdx, \`ctorElimType, \`ctorElim, \`left.elim, \`right.elim].map (pair ++ ·)
+  let vals ← withoutModifyingEnv do
+    mkCasesOn pair
+    mkCtorIdx pair
+    mkCtorElim pair
+    names.mapM fun n => do
+      let .defnInfo v ← getConstInfo n | throwError "missing {n}"
+      return v
+  for v in vals do
+    if v.name == pair ++ \`${dropped} then continue
+    let alter (v : DefinitionVal) : DefinitionVal := ${change}
+    addDecl (.defnDecl (if v.name == pair ++ \`${target ?? "none"} then alter v else v))
+${matcher ? "    unless [`ctorIdx, `ctorElimType].any (pair ++ · == v.name) do modifyEnv (markAuxRecursor · v.name)\n    unless v.name == pair ++ `casesOn do compileDecl (.defnDecl v)" : ""}
+${
+  matcher
+    ? `  let base ← withFreshMacroScope (MonadQuotation.addMacroScope (pair.str "match_on_same_ctor"))
+  let het := base.modifyBase (.str · "het")
+  let (hetVal, baseVal) ← withoutModifyingEnv do
+    mkCasesOnSameCtor base pair
+    let .defnInfo h ← getConstInfo het | throwError "missing"
+    let .defnInfo b ← getConstInfo base | throwError "missing"
+    return (h, b)
+  addDecl (.defnDecl hetVal)
+  addDecl (.defnDecl baseVal)
+  modifyEnv (Meta.markMatcherLike · het)`
+    : `  for n in [left, right].map (·.str "elim") do
+    unless (← getEnv).contains n do continue
+    modifyEnv (Elab.Term.elabAsElim.ext.addEntry (asyncDecl := n) · n)`
+}`;
+
 const SAFE = {
+  forgedGenuine: [0, forgeBlock({})],
+  forgedMatcher: [1, forgeBlock({ matcher: true })],
+  recursive: [
+    0,
+    `mutual
+inductive Even where
+  | zero
+  | next (o : Odd)
+inductive Odd where
+  | one
+  | next (e : Even)
+end
+inductive Rose (α : Type u) where
+  | leaf (a : α)
+  | node (kids : List (Rose α))
+inductive Chain (α : Type u) : Nat → Type u where
+  | nil : Chain α 0
+  | cons (x : α) (n : Nat) (rest : Chain α n) : Chain α (n + 1)`,
+  ],
   parametric: [
     1,
     `inductive Param (α : Type) where\n${constructors("(x : α)", "")}\nderiving DecidableEq`,
@@ -129,6 +202,9 @@ instance boxEq : DecidableEq Box := fun ⟨a⟩ ⟨b⟩ =>
   ],
 } as const;
 const SAFE_KEYS = [
+  "forgedGenuine",
+  "forgedMatcher",
+  "recursive",
   "parametric",
   "indexed",
   "enumeration",
@@ -197,11 +273,20 @@ run_meta
     "\n  "
   )}`;
 
+const scopedCopy = (decl: string) =>
+  `${PAIR}
+deriving DecidableEq
+run_meta
+  let some e := (Meta.instanceExtension.getState (← getEnv)).instanceNames.find? ((← getCurrNamespace) ++ \`${decl}) | throwError "missing"
+  Meta.instanceExtension.add e .scoped`;
+const ELIM_USER = `@[elab_as_elim] def pick {motive : Nat → Sort u} (all : ∀ n, motive n) (n : Nat) : motive n := all n`;
+
 type Phase = "structural" | "rebuilt";
 interface Hostile {
   readonly extension: string;
   readonly phase: Phase;
   readonly source: string;
+  readonly mode?: "raw";
 }
 const MDATA_VALUE = "{ v with value := .mdata {} v.value }";
 const HOSTILE = {
@@ -256,6 +341,110 @@ run_meta
     phase: "structural",
     source: forgeInstance("e", ".scoped"),
   },
+  instScopedDerived: {
+    extension: INST,
+    phase: "structural",
+    source: scopedCopy("instDecidableEqPair"),
+  },
+  instScopedSizeOf: {
+    extension: INST,
+    phase: "structural",
+    source: scopedCopy("Pair._sizeOf_inst"),
+  },
+  instScopedDerivedRaw: {
+    extension: INST,
+    phase: "rebuilt",
+    source: scopedCopy("instDecidableEqPair"),
+    mode: "raw",
+  },
+  instScopedSizeOfRaw: {
+    extension: INST,
+    phase: "rebuilt",
+    source: scopedCopy("Pair._sizeOf_inst"),
+    mode: "raw",
+  },
+  elimNamed: {
+    extension: ELIM,
+    phase: "rebuilt",
+    source: `run_meta
+  let pair := (← getCurrNamespace) ++ \`Pair
+  let nat := mkConst \`\`Nat
+  let ctor (s : String) : Constructor := { name := pair.str s, type := .forallE \`n nat (mkConst pair) .default }
+  addDecl (.inductDecl [] 0 [{ name := pair, type := .sort 1, ctors := [ctor "left", ctor "right"] }] false)
+  let n := (pair.str "left").str "elim"
+  addDecl (.defnDecl { name := n, levelParams := [], type := nat, value := mkNatLit 0, hints := .abbrev, safety := .safe })
+  modifyEnv (Elab.Term.elabAsElim.ext.addEntry (asyncDecl := n) · n)`,
+  },
+  elimValue: {
+    extension: ELIM,
+    phase: "rebuilt",
+    source: forgeBlock({ target: "left.elim" }),
+  },
+  elimSibling: {
+    extension: ELIM,
+    phase: "rebuilt",
+    source: forgeBlock({ target: "right.elim" }),
+  },
+  elimMissing: {
+    extension: ELIM,
+    phase: "rebuilt",
+    source: forgeBlock({ dropped: "right.elim" }),
+  },
+  elimType: {
+    extension: ELIM,
+    phase: "rebuilt",
+    source: forgeBlock({
+      target: "left.elim",
+      change: "{ v with type := .mdata {} v.type }",
+    }),
+  },
+  elimLevels: {
+    extension: ELIM,
+    phase: "rebuilt",
+    source: forgeBlock({
+      target: "left.elim",
+      change: "{ v with levelParams := v.levelParams ++ [`extra] }",
+    }),
+  },
+  elimSafety: {
+    extension: ELIM,
+    phase: "rebuilt",
+    source: forgeBlock({
+      target: "left.elim",
+      change: "{ v with safety := .unsafe }",
+    }),
+  },
+  elimCases: {
+    extension: ELIM,
+    phase: "rebuilt",
+    source: forgeBlock({ target: "casesOn" }),
+  },
+  elimIndex: {
+    extension: ELIM,
+    phase: "rebuilt",
+    source: forgeBlock({ target: "ctorIdx" }),
+  },
+  elimMotive: {
+    extension: ELIM,
+    phase: "rebuilt",
+    source: forgeBlock({ target: "ctorElimType" }),
+  },
+  elimShared: {
+    extension: ELIM,
+    phase: "rebuilt",
+    source: forgeBlock({ target: "ctorElim" }),
+  },
+  elimUserRaw: {
+    extension: ELIM,
+    phase: "rebuilt",
+    source: ELIM_USER,
+    mode: "raw",
+  },
+  likeHelper: {
+    extension: LIKE,
+    phase: "rebuilt",
+    source: forgeBlock({ target: "ctorElim", matcher: true }),
+  },
   instKind: {
     extension: INST,
     phase: "structural",
@@ -293,7 +482,7 @@ run_meta
   elimUser: {
     extension: ELIM,
     phase: "structural",
-    source: `@[elab_as_elim] def pick {motive : Nat → Sort u} (all : ∀ n, motive n) (n : Nat) : motive n := all n`,
+    source: ELIM_USER,
   },
   likeUser: {
     extension: LIKE,
@@ -364,6 +553,23 @@ const HOSTILE_KEYS = [
   "instPrivateType",
   "instPriority",
   "instScoped",
+  "instScopedDerived",
+  "instScopedSizeOf",
+  "instScopedDerivedRaw",
+  "instScopedSizeOfRaw",
+  "elimNamed",
+  "elimValue",
+  "elimSibling",
+  "elimMissing",
+  "elimType",
+  "elimLevels",
+  "elimSafety",
+  "elimCases",
+  "elimIndex",
+  "elimMotive",
+  "elimShared",
+  "elimUserRaw",
+  "likeHelper",
   "instKind",
   "instValue",
   "instKeys",
@@ -420,7 +626,7 @@ it.live(
         const drawn = drawTapeRuns({ seed: 0x264, runs: 5, gen: genShape });
         const matchers = ({ fields, classes }: Shape) =>
           `accepted ${String(fields.length >= LINEAR_FROM ? classes.length : 0)}`;
-        const cases: ReadonlyArray<readonly [string, string]> = [
+        const cases: ReadonlyArray<readonly [string, string, "raw"?]> = [
           ...Arr.map(
             drawn,
             ({ value }) => [wide(value), matchers(value)] as const
@@ -430,16 +636,24 @@ it.live(
             (key) => [SAFE[key][1], `accepted ${String(SAFE[key][0])}`] as const
           ),
           ...Arr.map(HOSTILE_KEYS, (key) => {
-            const { extension, phase, source } = HOSTILE[key];
-            return [source, `${phase} ${extension}`] as const;
+            const item: Hostile = HOSTILE[key];
+            const expected = `${item.phase} ${item.extension}`;
+            return item.mode === undefined
+              ? ([item.source, expected] as const)
+              : ([item.source, expected, item.mode] as const);
           }),
         ];
         const names = Arr.map(cases, (_, i) => `Case${String(i)}`);
-        for (const [i, [text]] of cases.entries())
+        for (const [i, [text, , mode]] of cases.entries()) {
+          fs.writeFileSync(
+            path.join(root, `Case${String(i)}.mode`),
+            mode ?? "checked"
+          );
           fs.writeFileSync(
             path.join(root, `Case${String(i)}.lean`),
             `import Lean\nopen Lean\nuniverse u\nnamespace Case${String(i)}\n${text}\nend Case${String(i)}\n`
           );
+        }
         fs.writeFileSync(
           path.join(root, "cases.txt"),
           `${Arr.join(names, "\n")}\n`

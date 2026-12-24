@@ -70,8 +70,8 @@ const SPLIT_SUITES = {
     breaks: 2,
   },
   "packages/core/test/verifier/generated-entry.mbt.test.ts": {
-    suites: 3,
-    breaks: 31,
+    suites: 5,
+    breaks: 46,
   },
   "packages/core/test/verifier/kcheck-realize-mbt.test.ts": {
     suites: 8,
