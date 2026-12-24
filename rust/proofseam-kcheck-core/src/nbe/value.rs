@@ -426,8 +426,12 @@ impl Heap {
         if scope.env == 0 && scope.context != UNKNOWN {
             return Ok(scope.context);
         }
-        let mut at = scope.chain;
-        let count = if at == 0 { info.range() } else { scope.count };
+        let visible = scope.count.saturating_add(scope.extent);
+        let (mut at, count) = if scope.chain != 0 && info.range() <= visible {
+            (scope.chain, scope.count)
+        } else {
+            (0, info.range())
+        };
         for idx in (0..count).rev() {
             at = self.link(at, self.peek(scope, idx))?;
         }
@@ -690,7 +694,7 @@ impl Heap {
         let (mut wanted, mut used) = (wanted, used);
         if scope.chain != 0 {
             while wanted != 0 {
-                let value = self.peek_chain(scope.chain, wanted.trailing_zeros());
+                let value = self.peek_env(scope, wanted.trailing_zeros());
                 *key.words.get_mut(used)? = value.0;
                 used = used.wrapping_add(1);
                 wanted &= wanted.wrapping_sub(1);
@@ -744,9 +748,15 @@ impl Heap {
     }
 
     #[must_use]
-    pub fn covers(&self, term: TermId, scope: &Scope, env: u32) -> bool {
+    pub fn covers(&self, term: TermId, scope: &Scope, closure: Val) -> bool {
+        let (Cell::Lam { term: own, env }
+        | Cell::Pi { term: own, env }
+        | Cell::Thunk { term: own, env }) = self.cell(closure)
+        else {
+            return false;
+        };
         let info = self.terms.get(term);
-        if is_deep(info) {
+        if own != self.terms.first_copy(term) || is_deep(info) {
             return false;
         }
         let mut at = index(env);
@@ -820,7 +830,7 @@ mod tests {
         let mut scope = heap.opened(term, env);
         for bound in 0..3 {
             for (idx, &value) in (0..).zip(values) {
-                let wanted = if captured(uses, idx) {
+                let wanted = if captured(uses, idx) && value != Val::NONE {
                     Ok(value)
                 } else {
                     Err(Code::from(Fail::Loose))
@@ -870,6 +880,120 @@ mod tests {
                             check_reads(&mut heap, uses, at, &values)?;
                         }
                     }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn closures_never_regain_what_an_outer_closure_dropped() -> Result<(), Code> {
+        let levels = LevelArena::new();
+        let mut state = 1_u64;
+        let mut next = |bound: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            u32::try_from(state % u64::from(bound)).unwrap_or(0)
+        };
+        for linked in [false, true] {
+            for edge in [30, 31, 32, 126, 127, 128, 129, 130, 150] {
+                for added in [0, 1, 2, 30, 40] {
+                    for past in 0..6 {
+                        let mut heap = Heap::new(NODES, true, true);
+                        let (mut scope, mut view) = filled(&mut heap, 160, linked)?;
+                        let mut last = edge;
+                        for round in 0..4 {
+                            let uses = [last, next(last + 1)];
+                            let term = applied(&mut heap, &levels, &uses)?;
+                            let at = heap.close(Shape::Thunk, term, &scope)?;
+                            check_reads(&mut heap, &uses, at, &view)?;
+                            let Cell::Thunk { term, env } = heap.cell(at) else {
+                                return Err(Fail::Invalid.into());
+                            };
+                            scope = heap.opened(term, env);
+                            for (idx, value) in (0..).zip(&mut view) {
+                                if !captured(&uses, idx) {
+                                    *value = Val::NONE;
+                                }
+                            }
+                            for own in 0..added {
+                                let level = 200 + round * 50 + own;
+                                let value = heap.local(level, Val::NONE)?;
+                                scope = if linked {
+                                    heap.deepen(&scope, value)?
+                                } else {
+                                    heap.bind(&scope, value)?
+                                };
+                                view.insert(0, value);
+                            }
+                            last = (last + added + past).saturating_sub(1);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn covers_compares_one_closure_with_its_own_captures() -> Result<(), Code> {
+        let levels = LevelArena::new();
+        let sets: [&[u32]; 9] = [
+            &[31],
+            &[33],
+            &[32],
+            &[0],
+            &[0, 31],
+            &[2, 30],
+            &[1, 40],
+            &[127],
+            &[128],
+        ];
+        let mut heap = Heap::new(NODES, true, true);
+        let mut scopes = Vec::new();
+        for changed in [None, Some(31), Some(33), Some(0), Some(40), Some(127)] {
+            let mut scope = Scope::rooted(0);
+            let mut view = Vec::new();
+            for idx in (0..160_u32).rev() {
+                let value = if idx == 32 {
+                    Val::NONE
+                } else if changed == Some(idx) {
+                    heap.local(33, Val::NONE)?
+                } else {
+                    heap.local(idx, Val::NONE)?
+                };
+                scope = heap.deepen(&scope, value)?;
+                view.insert(0, value);
+            }
+            scopes.push((scope, view));
+        }
+        let reads = |uses: &[u32], view: &[Val]| -> Vec<Val> {
+            (0..)
+                .zip(view)
+                .filter(|&(idx, _)| captured(uses, idx))
+                .map(|(_, &value)| value)
+                .collect()
+        };
+        let mut closed = Vec::new();
+        for uses in sets {
+            let term = applied(&mut heap, &levels, uses)?;
+            for (scope, view) in &scopes {
+                let at = heap.close(Shape::Lam, term, scope)?;
+                closed.push((uses, at, reads(uses, view)));
+            }
+        }
+        for uses in sets {
+            let term = applied(&mut heap, &levels, uses)?;
+            for (scope, view) in &scopes {
+                for (own, at, captures) in &closed {
+                    let same = *own == uses && *captures == reads(uses, view);
+                    let shallow = uses.iter().all(|&idx| idx < DEEP);
+                    let found = heap.covers(term, scope, *at);
+                    assert_eq!(found, same && shallow, "{uses:?} {own:?}");
+                }
+                for &value in view {
+                    assert!(!heap.covers(term, scope, value));
                 }
             }
         }
