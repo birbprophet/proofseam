@@ -136,3 +136,15 @@ export {
   WorkflowStepOrderRule,
   WorkflowStepSelector,
 } from "./contract-lock.ts";
+export {
+  lockNotes,
+  lockPackageScript,
+  lockWorkflow,
+  pinWorkflow,
+  type WorkflowSource,
+} from "./lock-author.ts";
+export {
+  type LocalUse,
+  walkLocalActions,
+  WorkflowPins,
+} from "./workflow-pins.ts";

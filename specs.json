@@ -5706,6 +5706,471 @@
           "replace": "if (R.isFailure(found)) continue;"
         }
       ]
+    },
+    "packages/core/test/contract/shell-scan.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/shell-scan.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (operator === \"||\") return !FAILS.test(input.texts[at + 1] ?? \"\");",
+          "replace": "if (operator === \"||\") return false;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (operator === \"&&\") return !input.last;",
+          "replace": "if (operator === \"&&\") return false;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "return operator === \"&\" || !input.pipefail;",
+          "replace": "return operator === \"&\";"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "return operator === \"&\" || !input.pipefail;",
+          "replace": "return !input.pipefail && operator !== \"&\";"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "swallows(flow) || !(errexit || last)",
+          "replace": "swallows(flow)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!INERT.has(nameOf(name))",
+          "replace": "!INERT.has(name)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!INERT.has(nameOf(name))",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!(at === 0 && negated) &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "COLLECTS.test(after)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (lost || top().condition) member.enforced = false;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "top().condition = true;",
+          "replace": "top().condition = false;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "top().dead ||= operators.length === 0 && never.test(rest);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "const never = word === \"until\" ? ALWAYS : NEVER;",
+          "replace": "const never = NEVER;"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (!balanced || frames.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "open(\"(\", negated || operators.length > 0)",
+          "replace": "open(\"(\", negated)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "open(\"(\", negated || operators.length > 0)",
+          "replace": "open(\"(\", operators.length > 0)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "frameOf(kind, lost || inFunction)",
+          "replace": "frameOf(kind, lost)"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (on && (frames.length > 0 || operators.length > 0)) continue;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "root.dead ||= /exit(?:_|$)/u.test(command);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "data[from] === false &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!printed &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!LOOKUP.test(command) &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!VARIABLE.test(name) &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "else source += /[A-Za-z0-9]/u.test(next) ? next : \"_\";",
+          "replace": "else source += \"_\";"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "heredocs.push(heredoc[2] ?? \"\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "return Arr.some(elements, (e) => e.enforced || e.writes);",
+          "replace": "return true;"
+        }
+      ]
+    },
+    "packages/core/test/contract/workflow-pins.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/workflow-pins.ts",
+        "packages/core/src/contract/lock-author.ts",
+        "packages/core/src/contract/contract-lock.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "actual.continueOnError !== pin?.continueOnError",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "(actual.if !== pin?.if && !input.delegated)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "(neverRuns(actual.if) || (",
+          "replace": "(false || ("
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "ignored === undefined || ignored === false",
+          "replace": "ignored !== true"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "input.lockedJobs.length > 0 &&",
+          "replace": "false &&"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (digestTriggers(doc) !== pins.triggersDigest)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (digestContext(doc) !== pins.contextDigest)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "digestJob(job) === pin.digest",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "digestStep(step) !== pin.digest",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "queue.push(need);",
+          "replace": "continue;"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (shell !== undefined && !known)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "byDefault(job) ?? byDefault(doc)",
+          "replace": "byDefault(doc)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "byDefault(job) ?? byDefault(doc)",
+          "replace": "byDefault(job)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "else if (expected !== digest)",
+          "replace": "else if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (expected === undefined)\n",
+          "replace": "if (false)\n"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "for (const { path } of local.missing)",
+          "replace": "for (const { path } of [] as ReadonlyArray<LocalUse>)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "for (const ref of local.refused)",
+          "replace": "for (const ref of [] as ReadonlyArray<string>)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (!Arr.some(local.actions, (action) => action.path === path))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "input.isPinnedRemote?.(uses) === false",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "queue.push({ doc: parsed.success, from: definition });",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "Arr.filter(Rec.keys(files), Str.startsWith(`${use.path}/`))",
+          "replace": "[definition]"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (head === undefined) return [\"pins\"];",
+          "replace": "if (head === undefined) return [];"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "base.triggersDigest === head.triggersDigest",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "base.contextDigest === head.contextDigest",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "...same(base.jobs, head.jobs),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "...same(base.steps, head.steps),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "...added(base.steps, head.steps, stepPinKey),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "same(base.localActions, head.localActions)",
+          "replace": "same(base.localActions, base.localActions)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (!keysSorted(p.jobs, (j) => j.job))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (!keysSorted(p.steps, stepPinKey))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (!keysSorted(p.localActions, (l) => l.path))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "\"workflow step pin requires stepName, runIncludes, or usesPrefix\"",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "...(w.pins === undefined ? [] : [canonicalPins(w.pins)]),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "sourcePath !== undefined && !present.has(sourcePath)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "[...manifest.invariants, ...observed]",
+          "replace": "[...observed]"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "[...manifest.invariants, ...observed]",
+          "replace": "[...manifest.invariants]"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (rule.pins === undefined) unpinnedBase.set(rule.id, rule);",
+          "replace": "continue;"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "i.category === \"workflow\" && i.sourcePath === rule.path",
+          "replace": "i.sourcePath === rule.path"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "i.category === \"workflow\" && i.sourcePath === rule.path",
+          "replace": "i.category === \"workflow\""
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "if (delegatedBefore.has(id) || !Arr.contains(lockedBefore, job)) continue;",
+          "replace": "continue;"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "ignored.length > 0 && source.allowContinueOnError !== true",
+          "replace": "false"
+        }
+      ]
+    },
+    "packages/cli/test/lock-command.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/lock-command.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/core/src/contract/lock-author.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/index.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (!cfg.update && exists)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (rule.pins !== undefined && !replaced) {",
+          "replace": "if (!replaced) {"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (rule.pins !== undefined && !replaced) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (refusals.length === 0)\n",
+          "replace": "if (true)\n"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "!Arr.some(unseen, (i) => i.id === v.target)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "!Arr.some(unseen, (i) => i.id === v.target)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (unknown.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (cfg.check && cfg.update)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (O.isSome(cfg.baseManifest))\n",
+          "replace": "if (false)\n"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "const exitCode = report.ok ? 0 : 2;",
+          "replace": "const exitCode = 0;"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "Arr.filter(given, (o) => !own.has(o.id))",
+          "replace": "[]"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "return R.isSuccess(locked) ? [locked.success.observed] : [];",
+          "replace": "return [];"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "? { baseManifest: base.value.success }",
+          "replace": "? {}"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "(i) => !Arr.contains(cfg.replace, i.id)\n",
+          "replace": "() => true\n"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "localFiles: loadLocalFiles({ cwd, workflows: [...workflows.values()] }),",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "sourcePaths: Arr.filter(named, (file) =>\n      R.isSuccess(readConfinedBytes(cwd, file))\n    ),",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "if (entry.isDirectory()) queue.push(file);",
+          "replace": "if (entry.isDirectory()) continue;"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "else return [];",
+          "replace": "else continue;"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "requirePinnedActionShas: false }",
+          "replace": "requirePinnedActionShas: true }"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "violations.length > 0 || locked === undefined",
+          "replace": "locked === undefined"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "DISCLOSED.has(v.code)",
+          "replace": "false"
+        }
+      ]
     }
   }
 }

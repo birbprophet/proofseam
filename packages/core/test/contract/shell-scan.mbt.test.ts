@@ -1,0 +1,207 @@
+import { spawnSync } from "node:child_process";
+
+import { assert, it } from "@effect/vitest";
+import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as Rec from "effect/Record";
+
+import { commandEnforced } from "../../src/contract/shell-scan.ts";
+
+const GATE = "gate run all";
+const PRELUDE = "gate() { return 7; }\nON=1\n";
+
+const WRAPPERS = {
+  same: (s: string) => s,
+  strict: (s: string) => `set -euo pipefail\n${s}`,
+  before: (s: string) => `cd .\n${s}`,
+  after: (s: string) => `${s}\necho done`,
+  sequence: (s: string) => `${s}; echo done`,
+  failing: (s: string) => `${s} || exit 3`,
+  block: (s: string) => `if [ -n "$ON" ]; then\n${s}\nfi`,
+  otherwise: (s: string) => `if [ -z "$ON" ]; then\n:\nelse\n${s}\nfi`,
+  inline: (s: string) => `if test -n "$ON"; then ${s}\nfi`,
+  subshell: (s: string) => `(\n${s}\n)`,
+  tightSubshell: (s: string) => `(${s})`,
+  group: (s: string) => `{\n${s}\n}`,
+  loop: (s: string) => `for i in 1 2; do\n${s}\ndone`,
+  branch: (s: string) => `case "$ON" in\n1) ${s}\n;;\n*) exit 0 ;;\nesac`,
+  earlyBranch: (s: string) => `if [ -z "$ON" ]; then exit 0; fi\n${s}`,
+  redirect: (s: string) => `${s} > /dev/null 2>&1`,
+  comment: (s: string) => `echo a # don't\n${s}`,
+  heredocBefore: (s: string) => `cat <<'EOF' > /dev/null\ndon't (\nEOF\n${s}`,
+  quoteBefore: (s: string) => `A="x || y; (" B='}'\n${s}`,
+  continued: (s: string) => `cd . \\\n  && cd .\n${s}`,
+  cleanup: (s: string) => `trap 'rm -f /nonexistent/x' EXIT\n${s}`,
+  relaxed: (s: string) => `set +e\nset -e\n${s}`,
+  orTrue: (s: string) => `${s} || true`,
+  orColon: (s: string) => `${s} || :`,
+  orStatus: (s: string) => `${s} || status=$?`,
+  orOther: (s: string) => `${s} || ls > /dev/null`,
+  orBlock: (s: string) => `${s} || { echo no; }`,
+  background: (s: string) => `${s} &`,
+  piped: (s: string) => `${s} | cat`,
+  pipedNextLine: (s: string) => `${s} |\ncat`,
+  and: (s: string) => `${s} && echo ok\n:`,
+  negated: (s: string) => `! ${s}`,
+  ignored: (s: string) => `set +e\n${s}\n:`,
+  ignoredLong: (s: string) => `set +o errexit\n${s}\n:`,
+  echoed: (s: string) => `echo ${s}`,
+  echoedPath: (s: string) => `/bin/echo ${s}`,
+  echoedWrapped: (s: string) => `command echo ${s}`,
+  escapedEcho: (s: string) => `\\echo ${s}`,
+  quotedEcho: (s: string) => `"echo" ${s}`,
+  joinedEcho: (s: string) => `ec'ho' ${s}`,
+  timedEcho: (s: string) => `timeout 5 echo ${s}`,
+  cleanEcho: (s: string) => `env -i echo ${s}`,
+  variableEcho: (s: string) => `E=echo\n"$E" ${s}`,
+  lookedUp: (s: string) => `command -v ${s}`,
+  printed: (s: string) => `printf '%s' ${s}`,
+  quoted: (s: string) => `echo "${s}"`,
+  argued: (s: string) => `test -n "${s}"`,
+  noop: (s: string) => `: ${s}`,
+  assigned: (s: string) => `A='\n${s}\n'`,
+  substituted: (s: string) => `echo $(${s})`,
+  ticked: (s: string) => `echo \`${s}\``,
+  commented: (s: string) => `# ${s}`,
+  document: (s: string) => `cat <<EOF\n${s}\nEOF`,
+  condition: (s: string) => `if ${s}; then echo ok; fi`,
+  splitCondition: (s: string) => `if\n${s}\nthen\n:\nfi`,
+  loopCondition: (s: string) => `while ${s}; do :; done`,
+  never: (s: string) => `if false; then\n${s}\nfi`,
+  notTrue: (s: string) => `if ! true; then\n${s}\nfi`,
+  untilTrue: (s: string) => `until true; do\n${s}\ndone`,
+  shortCircuit: (s: string) => `true || ${s}`,
+  skippedAnd: (s: string) => `false && ${s}\n:`,
+  exited: (s: string) => `exit 0\n${s}`,
+  replaced: (s: string) => `exec true\n${s}`,
+  uncalled: (s: string) => `unused() {\n${s}\n}`,
+  trapped: (s: string) => `trap 'exit 0' EXIT\n${s}`,
+  skippedGroup: (s: string) => `false && {\n${s}\n}\n:`,
+  skippedSubshell: (s: string) => `true || (\n${s}\n)`,
+  skippedLoop: (s: string) => `false && for i in 1; do\n${s}\ndone\n:`,
+  negatedGroup: (s: string) => `! {\n${s}\n}`,
+  negatedSubshell: (s: string) => `! (\n${s}\n)`,
+  groupOr: (s: string) => `{\n${s}\n} || true`,
+  subshellOr: (s: string) => `(\n${s}\n) || true`,
+  blockOr: (s: string) => `if [ -n "$ON" ]; then\n${s}\nfi || true`,
+  loopOr: (s: string) => `for i in 1; do\n${s}\ndone | cat`,
+} as const;
+type Wrapper = keyof typeof WRAPPERS;
+const NAMES = Rec.keys(WRAPPERS) as ReadonlyArray<Wrapper>;
+const PLAIN = Arr.take(NAMES, NAMES.indexOf("orTrue"));
+
+const SHELLS = [undefined, "bash", "sh"] as const;
+type Shell = (typeof SHELLS)[number];
+
+const failsUnder = (run: string, shell: Shell): boolean => {
+  const args = shell === "bash" ? ["-eo", "pipefail"] : ["-e"];
+  const { status } = spawnSync(
+    "bash",
+    ["--noprofile", "--norc", ...args, "-c", `${PRELUDE}${run}`],
+    { stdio: "ignore", timeout: 5000 }
+  );
+  return status !== 0;
+};
+
+it.effect(
+  "the command floor calls a gate enforced only when bash really fails with it",
+  () =>
+    Effect.gen(function* () {
+      const seen = new Set<Wrapper>();
+      const verdicts = new Set<string>();
+      const verdict = yield* checkTape({
+        seed: 0x256_0001,
+        runs: 1500,
+        gen: (t) => ({
+          layers: Arr.makeBy(t.int(1, 4), () => t.pick(NAMES) ?? "same"),
+          shell: t.pick(SHELLS),
+        }),
+        prop: ({ layers, shell }) =>
+          Effect.sync(() => {
+            const run = Arr.reduce(layers, GATE, (s, name) =>
+              WRAPPERS[name](s)
+            );
+            for (const name of layers) seen.add(name);
+            const enforced = commandEnforced({ run, required: GATE, shell });
+            verdicts.add(String(enforced));
+            if (enforced)
+              assert.isTrue(
+                failsUnder(run, shell),
+                JSON.stringify({ layers, shell, run })
+              );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers([...seen], [...NAMES]);
+      assert.sameMembers([...verdicts], ["true", "false"]);
+    }),
+  60_000
+);
+
+it.effect(
+  "the command floor accepts every plain use of a gate and refuses every neutralized one",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { name: NAMES },
+        prop: ({ name }) =>
+          Effect.sync(() => {
+            const run = WRAPPERS[name](GATE);
+            const plain = Arr.contains(PLAIN, name);
+            assert.strictEqual(
+              commandEnforced({ run, required: GATE, shell: undefined }),
+              plain,
+              name
+            );
+            if (plain) assert.isTrue(failsUnder(run, undefined), name);
+            assert.isTrue(
+              commandEnforced({
+                run: `${WRAPPERS.echoed(GATE)}\n${GATE}`,
+                required: GATE,
+                shell: undefined,
+              })
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      for (const run of [
+        `exit 0\nelse\n${GATE}`,
+        `${GATE}\nfi`,
+        `if [ -n "$ON" ]; then\n${GATE}`,
+        `${GATE} "`,
+        `${GATE})`,
+        `(\n${GATE}\n) &`,
+        `set +e\n(\nset -e\n:\n)\n${GATE}\n:`,
+      ])
+        assert.isFalse(
+          commandEnforced({ run, required: GATE, shell: undefined }),
+          run
+        );
+      const collected = `(\n${GATE}\n) &\nwait "$!"`;
+      assert.isTrue(failsUnder(collected, undefined));
+      assert.isTrue(
+        commandEnforced({ run: collected, required: GATE, shell: undefined })
+      );
+      const whole = (run: string) =>
+        commandEnforced({ run, required: undefined, shell: undefined });
+      for (const run of [GATE, `echo a >> "$OUT"`, `echo a\n${GATE}`])
+        assert.isTrue(whole(run), run);
+      for (const run of [
+        "",
+        "echo a",
+        `${GATE} || true`,
+        `echo ${GATE} > /dev/null`,
+        `\\echo ${GATE}`,
+        `"echo" ${GATE}`,
+      ])
+        assert.isFalse(whole(run), run);
+      const piped = `${GATE} | cat`;
+      for (const shell of SHELLS)
+        assert.strictEqual(
+          commandEnforced({ run: piped, required: GATE, shell }),
+          shell === "bash"
+        );
+    }),
+  30_000
+);
