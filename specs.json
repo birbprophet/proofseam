@@ -15291,6 +15291,196 @@
           "replace": ""
         }
       ]
+    },
+    "packages/core/test/contract/revert-persistence-seam.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/revert-persistence-seam.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "return comparison === \"gt\" ? lhs > rhs : lhs >= rhs;",
+          "replace": "return lhs > rhs;"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "!pre.halted &&\n        (step.attemptedTrip || stepBreached || step.kind === \"tripBreaker\")",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (stepBreached)\n          push({\n            ...ctx,\n            field: \"postState.halted\",\n            expected: \"true (persisted across boundary)\",",
+          "replace": "if (false && stepBreached)\n          push({\n            ...ctx,\n            field: \"postState.halted\",\n            expected: \"true (persisted across boundary)\","
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (!statesEqual(pre, post))",
+          "replace": "if (false && !statesEqual(pre, post))"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (step.actionExecuted)\n        push({\n          ...ctx,\n          field: \"actionExecuted\",\n          expected: \"false\",\n          actual: \"true\",\n          code: \"reverted-action-executed\",",
+          "replace": "if (false)\n        push({\n          ...ctx,\n          field: \"actionExecuted\",\n          expected: \"false\",\n          actual: \"true\",\n          code: \"reverted-action-executed\","
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (!post.halted) {\n        latchedBreach = true;",
+          "replace": "if (false && !post.halted) {\n        latchedBreach = true;"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (step.actionExecuted)\n        push({\n          ...ctx,\n          field: \"actionExecuted\",\n          expected: \"false\",\n          actual: \"true\",\n          code: \"trip-executed-guarded-action\",",
+          "replace": "if (false)\n        push({\n          ...ctx,\n          field: \"actionExecuted\",\n          expected: \"false\",\n          actual: \"true\",\n          code: \"trip-executed-guarded-action\","
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (wasLatchedBeforeStep && isGuarded)",
+          "replace": "if (false && wasLatchedBeforeStep && isGuarded)"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (pre.halted && isGuarded)",
+          "replace": "if (false && pre.halted && isGuarded)"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (pre.halted && !post.halted)\n        push({\n          ...ctx,\n          field: \"postState.halted\",\n          expected: \"true\",\n          actual: \"false\",\n          code: \"silent-breaker-clear\",\n          message: `Non-reset ${step.kind} transaction silently cleared halted breaker`,",
+          "replace": "if (false)\n        push({\n          ...ctx,\n          field: \"postState.halted\",\n          expected: \"true\",\n          actual: \"false\",\n          code: \"silent-breaker-clear\",\n          message: `Non-reset ${step.kind} transaction silently cleared halted breaker`,"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "!policy.allowAuthorizedReset ||\n        !policy.resetAuthorities.has(step.actor)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "pre.trippedAtSlot !== undefined &&\n        step.slot - pre.trippedAtSlot < policy.resetCooldownSlots",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "postDrawdownBreached ||\n        postMetricsBreached ||\n        evalDrawdownBreached ||\n        evalMetricsBreached ||\n        step.breachObserved",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (post.peakEquity < pre.peakEquity)",
+          "replace": "if (false && post.peakEquity < pre.peakEquity)"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (!statesEqual(prevState, pre))",
+          "replace": "if (false && !statesEqual(prevState, pre))"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (!initial.halted && (initDrawdownBreached || initMetricsBreached))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (missing.findings.length > 0)\n    return refuseInput(missing.seamId, missing.findings);",
+          "replace": "if (false && missing.findings.length > 0)\n    return refuseInput(missing.seamId, missing.findings);"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (step.actionExecuted && isGuarded)\n          push({\n            ...ctx,\n            field: \"actionExecuted\",\n            expected: \"false\",\n            actual: \"true\",\n            code: \"action-executed-on-breach\",",
+          "replace": "if (false)\n          push({\n            ...ctx,\n            field: \"actionExecuted\",\n            expected: \"false\",\n            actual: \"true\",\n            code: \"action-executed-on-breach\","
+        }
+      ]
+    },
+    "packages/core/test/contract/non-interference-seam.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/non-interference-seam.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (baseOut.amounts.cut !== pertOut.amounts.cut)",
+          "replace": "if (false && baseOut.amounts.cut !== pertOut.amounts.cut)"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (baseOut.amounts.fee !== pertOut.amounts.fee)",
+          "replace": "if (false && baseOut.amounts.fee !== pertOut.amounts.fee)"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (baseExtra[key] !== pertExtra[key])",
+          "replace": "if (false && baseExtra[key] !== pertExtra[key])"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (diff !== undefined)\n      push({\n        code: \"public-state-divergence\",",
+          "replace": "if (false && diff !== undefined)\n      push({\n        code: \"public-state-divergence\","
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (baseOut.events.length !== pertOut.events.length)",
+          "replace": "if (false && baseOut.events.length !== pertOut.events.length)"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (diff !== undefined)\n        push({\n          code: \"event-divergence\",",
+          "replace": "if (false && diff !== undefined)\n        push({\n          code: \"event-divergence\","
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (diff !== undefined)\n      push({\n        code: \"channel-divergence\",",
+          "replace": "if (false && diff !== undefined)\n      push({\n        code: \"channel-divergence\","
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (CORE_CHANNEL_SET.has(ch) || !policy.declaredChannels.has(ch))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (Number.isNaN(value))",
+          "replace": "if (false && Number.isNaN(value))"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "else if (Object.is(value, -0))",
+          "replace": "else if (false && Object.is(value, -0))"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (cls === \"nan\")",
+          "replace": "if (false && cls === \"nan\")"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (dec.success.display !== undefined)",
+          "replace": "if (false && dec.success.display !== undefined)"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (input.runs.length < 2 || baseline === undefined)",
+          "replace": "if (input.runs.length < 1 || baseline === undefined)"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (pubDiff !== undefined)",
+          "replace": "if (false && pubDiff !== undefined)"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (deltaFields.length === 0 || pertPrivateDigest === basePrivateDigest)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (priorRun !== undefined)",
+          "replace": "if (false && priorRun !== undefined)"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (!covered)",
+          "replace": "if (false && !covered)"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "publicOutput: cloneSeamValue(res.success),",
+          "replace": "publicOutput: res.success,"
+        }
+      ]
     }
   }
 }
