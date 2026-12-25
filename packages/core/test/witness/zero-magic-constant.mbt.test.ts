@@ -1624,6 +1624,38 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
   );
 
   it.effect(
+    "refuses a governed value once its alias chain reaches the hop limit",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: { links: [1, 2, 29, 30, 31, 32, 64] as const },
+          prop: ({ links }) =>
+            Effect.sync(() => {
+              const aliases = Arr.makeBy(
+                links,
+                (k) =>
+                  `use ${k === 0 ? "crate::config::FEE" : `a${String(k - 1)}`} as a${String(k)};\n`
+              );
+              const source = `${Arr.join(aliases, "")}fn f(a: u64) -> u64 { a * a${String(links - 1)} }`;
+              const files = [{ path: RS_FILE, source }];
+              const res = runGate(files, {
+                ...singlePolicy(files),
+                governedConfigModules: GOVERNED,
+              });
+              assertValidVerdict(res);
+              assert.deepStrictEqual(
+                codesOf(res),
+                links < 31 ? [] : ["untrusted-config-source"],
+                String(links)
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
     "keeps glob, generic, and call-only trust from vouching for external Rust values",
     () =>
       checkExpectations([
