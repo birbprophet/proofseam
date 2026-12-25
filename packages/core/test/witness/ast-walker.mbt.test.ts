@@ -19,6 +19,7 @@ import {
   jsKind,
   type NodeRole,
   RUST_GRAMMAR,
+  rustChildren,
   rustGenericRole,
   rustRole,
   visitJsPattern,
@@ -42,6 +43,8 @@ const site =
   (render: Site["render"]): Site => ({ file, opaque, render });
 
 const RUST_CONFIG = "use anchor_lang::Clock; fn f(config: Clock) -> u64";
+const RUST_SIZED =
+  "struct S<const M: usize>; impl<const M: usize> S<M> { const N: usize = 1; }";
 const TS_CONFIG =
   'import { config } from "@acme/governed"; export const f = () =>';
 
@@ -56,6 +59,18 @@ const SITES: ReadonlyArray<Site> = [
       (n: string) => `struct A(pub(crate) u64, #[x] u8); const B: u8 = ${n};`,
       (n: string) => `${RUST_CONFIG} { 10u64.pow(config.decimals) * ${n} }`,
       (n: string) => `${RUST_CONFIG} { u64::pow(10, config.decimals) * ${n} }`,
+      (n: string) => `#[fee(${n})] fn f() {}`,
+      (n: string) => `#![fee = ${n}]`,
+      (n: string) =>
+        `#![feature(test)] use a::{test, unix}; #[cfg(any(unix, test))] #[cfg_attr(all(unix, test), derive(Debug), fee(${n}))] fn f() {}`,
+      (n: string) => `fn f(#[fee(${n})] a: u8) { g(S { #[fee(${n})] b: a }); }`,
+      (n: string) =>
+        `struct A(#[fee(${n})] u8); struct B { #[fee(${n})] c: u8 }`,
+      (n: string) => `enum E { #[fee(${n})] A(#[fee(${n})] u8) }`,
+      (n: string) => `fn f(a: u8) { match a { #[fee(${n})] b => {} } }`,
+      (n: string) => `fn f<#[fee(${n})] T>(a: T) {}`,
+      (n: string) => `${RUST_SIZED} type A = [u8; S::<${n}>::N];`,
+      (n: string) => `${RUST_SIZED} fn f(a: [[u8; 32]; S::<${n}>::N]) {}`,
     ],
     site(RS_FILE)
   ),
@@ -81,16 +96,44 @@ const SITES: ReadonlyArray<Site> = [
   site(TSX_FILE)((n) => `const a = <A b={${n}} c='7' {...d}>e{f}<></></A>;`),
   site(CJS_FILE)((n) => `{ a.b(a.c, ${n}); }`),
   site(CJS_FILE, true)((n) => `with (a) { b(${n}); }`),
-  site(
-    TS_FILE,
-    true
-  )((n) => `abstract class A { abstract f({ a = ${n} }: B): void; }`),
+  site(TS_FILE)(
+    (n) => `abstract class A { abstract f({ a = ${n} }: B): void; }`
+  ),
+  site(TS_FILE)(
+    (n) =>
+      `import { b } from "./rates"; declare function f(b: B, { [${n}]: a }: B): void;`
+  ),
+  site(TS_FILE, true)((n) => `type F = ({ [${n}]: a }: B) => void;`),
+];
+
+const TS_BINDINGS: ReadonlyArray<(name: string) => string> = [
+  (k) => `function f({ [${k}]: x }: any): void {}`,
+  (k) => `abstract class A { abstract f({ [${k}]: x }: any): void; }`,
+  (k) => `abstract class A { abstract f([{ a: { [${k}]: x } }]: any): void; }`,
+  (k) => `class A { f({ [${k}]: x }: any): void; f(a: any) {} }`,
+  (k) => `declare class A { f({ [${k}]: x }: any): void; }`,
+  (k) => `declare function f({ [${k}]: x }: any): void;`,
+  (k) => `export declare function f(...[{ [${k}]: x }]: any): void;`,
+  (k) => `declare namespace N { function f({ [${k}]: x }: any): void; }`,
+];
+
+const RUST_PATHS: ReadonlyArray<(path: string) => string> = [
+  (k) => `type A = [u8; ${k}];`,
+  (k) => `fn f(a: &[[u8; ${k}]]) {}`,
+  (k) => `struct A { b: [u8; ${k}] }`,
+  (k) => `fn f() { let a: [u8; ${k}] = b; }`,
+  (k) => `#[fee(${k})] fn f() {}`,
+  (k) => `#[cfg_attr(test, cfg_attr(unix, fee(${k})))] struct A;`,
+  (k) => `enum E { #[fee(${k})] A }`,
 ];
 
 const gate = (file: string, source: string): C.ZeroMagicConstantVerdict =>
   W.evaluateZeroMagicConstantGate({
     schemaVersion: C.ZERO_MAGIC_CONSTANT_SCHEMA_VERSION,
-    policy: { mathPaths: [file], governedConfigModules: ["@acme/governed"] },
+    policy: {
+      mathPaths: [file],
+      governedConfigModules: ["@acme/governed", "crate::config"],
+    },
     files: [{ path: file, source }],
   });
 
@@ -468,7 +511,7 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
               );
               const call = tree.rootNode.descendantsOfType("arguments")[0];
               assert.isDefined(call);
-              assert.strictEqual(RUST_GRAMMAR.childrenOf(call).length, 2);
+              assert.strictEqual(rustChildren(call).length, 2);
               tree.delete();
             }),
         });
@@ -500,6 +543,52 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
+    "judges a name in any binding or type position by the module that supplies it",
+    () =>
+      Effect.gen(function* () {
+        const ts = yield* exhaustive({
+          axes: {
+            render: TS_BINDINGS,
+            module: ["@acme/governed", "./rates"] as const,
+            name: ["RATE", "rate", "config"] as const,
+          },
+          prop: ({ render, module, name }) =>
+            Effect.sync(() => {
+              const source = `import { ${name} } from "${module}"; ${render(name)}`;
+              const { accepted, violations } = gate(TS_FILE, source);
+              assert.strictEqual(
+                accepted,
+                module === "@acme/governed",
+                `${source}: ${JSON.stringify(violations)}`
+              );
+            }),
+        });
+        assert.strictEqual(ts._tag, "Passed", JSON.stringify(ts));
+        const rs = yield* exhaustive({
+          axes: {
+            render: RUST_PATHS,
+            module: ["crate::config", "crate::fees"] as const,
+            imported: [false, true] as const,
+          },
+          prop: ({ render, module, imported }) =>
+            Effect.sync(() => {
+              const source = imported
+                ? `use ${module}::RATE; ${render("RATE")}`
+                : render(`${module}::RATE`);
+              const { accepted, violations } = gate(RS_FILE, source);
+              assert.strictEqual(
+                accepted,
+                module === "crate::config",
+                `${source}: ${JSON.stringify(violations)}`
+              );
+            }),
+        });
+        assert.strictEqual(rs._tag, "Passed", JSON.stringify(rs));
       }),
     TIMEOUT
   );

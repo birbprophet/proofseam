@@ -1,5 +1,4 @@
 import * as A from "effect/Array";
-import * as Rec from "effect/Record";
 import type { Node as RustNode } from "web-tree-sitter";
 
 export type JsNode = Record<string, unknown>;
@@ -45,12 +44,17 @@ const isJsNode = (value: unknown): value is JsNode =>
 export const jsKind = (node: JsNode): string =>
   typeof node["type"] === "string" ? node["type"] : "<untyped>";
 
-export const jsChildren = (node: JsNode): ReadonlyArray<JsNode> =>
-  A.flatMap(Rec.toEntries(node), ([key, value]) =>
-    key === "loc" || key === "extra"
-      ? []
-      : A.filter(A.isArray(value) ? value : [value], isJsNode)
-  );
+export const jsChildren = (node: JsNode): ReadonlyArray<JsNode> => {
+  const out: Array<JsNode> = [];
+  for (const key in node) {
+    if (key === "loc" || key === "extra") continue;
+    const value = node[key];
+    if (A.isArray(value)) {
+      for (const child of value) if (isJsNode(child)) out.push(child);
+    } else if (isJsNode(value)) out.push(value);
+  }
+  return out;
+};
 
 export const JS_TYPE_ONLY: ReadonlySet<string> = new Set([
   "ExportAllDeclaration",
@@ -62,7 +66,6 @@ export const JS_TYPE_ONLY: ReadonlySet<string> = new Set([
   "TSClassImplements",
   "TSConditionalType",
   "TSConstructorType",
-  "TSDeclareFunction",
   "TSFunctionType",
   "TSImportType",
   "TSIndexSignature",
@@ -183,6 +186,7 @@ const JS_STRUCTURAL: ReadonlySet<string> = new Set([
   "TSAbstractMethodDefinition",
   "TSAbstractPropertyDefinition",
   "TSAsExpression",
+  "TSDeclareFunction",
   "TSEmptyBodyFunctionExpression",
   "TSEnumBody",
   "TSEnumDeclaration",
@@ -207,6 +211,11 @@ const JS_STRUCTURAL: ReadonlySet<string> = new Set([
   "YieldExpression",
 ]);
 
+const hidesBinding = (node: JsNode): boolean =>
+  jsKind(node) === "AssignmentPattern" ||
+  (jsKind(node) === "Property" && node["computed"] === true) ||
+  A.some(jsChildren(node), hidesBinding);
+
 const jsRole = (node: JsNode): NodeRole => {
   const kind = jsKind(node);
   if (kind === "Literal")
@@ -214,7 +223,8 @@ const jsRole = (node: JsNode): NodeRole => {
       typeof node["bigint"] === "string"
       ? "value"
       : "inert";
-  if (JS_TYPE_ONLY.has(kind) || JS_LEAVES.has(kind)) return "inert";
+  if (JS_LEAVES.has(kind)) return "inert";
+  if (JS_TYPE_ONLY.has(kind)) return hidesBinding(node) ? "unhandled" : "inert";
   return JS_STRUCTURAL.has(kind) ? "structural" : "unhandled";
 };
 
@@ -278,16 +288,25 @@ const RUST_COMMENTS: ReadonlySet<string> = new Set([
 
 export const rustChildren = (
   node: RustNode | null | undefined
-): ReadonlyArray<RustNode> =>
-  A.filter(
-    node?.namedChildren ?? [],
-    (child) => !RUST_COMMENTS.has(child.type)
-  );
+): ReadonlyArray<RustNode> => {
+  const children = node?.namedChildren ?? [];
+  const isComment = (child: RustNode) => RUST_COMMENTS.has(child.type);
+  return A.some(children, isComment)
+    ? A.filter(children, (child) => !isComment(child))
+    : children;
+};
+
+const RUST_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "attribute_item",
+  "inner_attribute_item",
+]);
+
+export const isRustAttribute = (node: RustNode): boolean =>
+  RUST_ATTRIBUTES.has(node.type);
 
 const RUST_INERT: ReadonlySet<string> = new Set([
   ...RUST_COMMENTS,
   "attribute",
-  "attribute_item",
   "boolean_literal",
   "char_literal",
   "continue_expression",
@@ -302,7 +321,6 @@ const RUST_INERT: ReadonlySet<string> = new Set([
   "fragment_specifier",
   "function_modifiers",
   "identifier",
-  "inner_attribute_item",
   "inner_doc_comment_marker",
   "label",
   "lifetime",
@@ -451,15 +469,23 @@ const RUST_STRUCTURAL: ReadonlySet<string> = new Set([
 ]);
 
 export const rustRole = (kind: string): NodeRole => {
-  if (kind === "float_literal" || kind === "integer_literal") return "value";
+  if (
+    kind === "float_literal" ||
+    kind === "integer_literal" ||
+    RUST_ATTRIBUTES.has(kind)
+  )
+    return "value";
   if (RUST_INERT.has(kind)) return "inert";
   return RUST_STRUCTURAL.has(kind) ? "structural" : "unhandled";
 };
 
 export const RUST_GRAMMAR: Grammar<RustNode> = {
-  childrenOf: rustChildren,
+  childrenOf: (node) => node.namedChildren,
   idOf: (node) => node.id,
-  roleOf: (node) => rustRole(node.type),
+  roleOf: (node) =>
+    isRustAttribute(node) && node.namedChildren[0]?.namedChildCount === 1
+      ? "inert"
+      : rustRole(node.type),
 };
 
 const RUST_GENERIC_INERT: ReadonlySet<string> = new Set([

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { parse, type ParserOptions, type ParserPlugin } from "@babel/parser";
 import * as A from "effect/Array";
+import * as Option from "effect/Option";
 import * as R from "effect/Result";
 import * as Str from "effect/String";
 import {
@@ -19,6 +20,7 @@ import {
   JS_GRAMMAR,
   JS_TYPE_ONLY,
   jsChildren,
+  isRustAttribute,
   jsKind,
   type JsNode as AstNode,
   RUST_GRAMMAR,
@@ -1808,7 +1810,7 @@ const analyzeTsSource = (input: {
       }
       return;
     }
-    if (t === "FunctionDeclaration") {
+    if (t === "FunctionDeclaration" || t === "TSDeclareFunction") {
       const fnName = isRec(stmt["id"]) ? strProp(stmt["id"], "name") : ctxName;
       inspectFunction(stmt, fnName);
       return;
@@ -1851,7 +1853,8 @@ const analyzeTsSource = (input: {
         ) {
           inspectExpr(item["value"], memberName);
         } else if (
-          item["type"] === "MethodDefinition" &&
+          (item["type"] === "MethodDefinition" ||
+            item["type"] === "TSAbstractMethodDefinition") &&
           isRec(item["value"])
         ) {
           inspectFunction(item["value"], memberName);
@@ -2003,12 +2006,23 @@ const analyzeTsSource = (input: {
 const RUST_SKIP_TYPES = new Set([
   "line_comment",
   "block_comment",
-  "attribute_item",
-  "inner_attribute_item",
   "use_declaration",
   "extern_crate_declaration",
   "lifetime",
   "label",
+]);
+
+const RUST_INERT_ATTRIBUTES = new Set([
+  "allow",
+  "cfg",
+  "deny",
+  "derive",
+  "expect",
+  "feature",
+  "forbid",
+  "proc_macro_derive",
+  "repr",
+  "warn",
 ]);
 
 const RUST_LEXICAL_ITEMS = new Set([
@@ -2561,6 +2575,10 @@ const analyzeRustSource = (input: {
       inExpression: boolean
     ): void => {
       if (node === null) return;
+      if (isRustAttribute(node)) {
+        inspectRustAttribute(node, ctxName);
+        return;
+      }
       const role = rustGenericRole(node.type);
       if (role === "inert") return;
       if (role === "constant") {
@@ -2589,10 +2607,7 @@ const analyzeRustSource = (input: {
         const length = node.childForFieldName("length");
         if (
           inExpression ||
-          (length !== null &&
-            length.type !== "integer_literal" &&
-            length.type !== "identifier" &&
-            length.type !== "scoped_identifier")
+          (length !== null && length.type !== "integer_literal")
         )
           inspectRustNode(length, ctxName);
         else settled.add(length?.id);
@@ -2950,6 +2965,52 @@ const analyzeRustSource = (input: {
       }
     };
 
+    const isInertAttribute = (path: ReadonlyArray<string>): boolean =>
+      path.length === 1 &&
+      RUST_INERT_ATTRIBUTES.has(path[0] ?? "") &&
+      !names.isImported(path[0] ?? "");
+
+    const inspectCfgAttr = (
+      tree: RustNode | null,
+      ctxName: string | undefined
+    ): void => {
+      const comma = A.findFirst(tree?.children ?? [], (c) => c.text === ",");
+      const end = Option.isSome(comma) ? comma.value.endIndex : 0;
+      for (const child of rustChildren(tree)) {
+        if (child.startIndex < end) continue;
+        const head = child.type === "token_tree" ? child.previousSibling : null;
+        const path =
+          head?.type === "identifier" ? rustTokenPath(head) : ([] as const);
+        if (isInertAttribute(path)) continue;
+        if (path.length === 1 && path[0] === "cfg_attr")
+          inspectCfgAttr(child, ctxName);
+        else inspectRustNode(child, ctxName);
+      }
+    };
+
+    const inspectRustAttribute = (
+      item: RustNode,
+      ctxName: string | undefined
+    ): void => {
+      settled.add(item.id);
+      const attribute = rustChildren(item)[0];
+      const path = rustPathSegments(rustChildren(attribute)[0] ?? null) ?? [];
+      if (attribute === undefined || isInertAttribute(path)) return;
+      inspectRustNode(attribute.childForFieldName("value"), ctxName);
+      const tokens = attribute.childForFieldName("arguments");
+      if (path.length === 1 && path[0] === "cfg_attr")
+        inspectCfgAttr(tokens, ctxName);
+      else inspectRustNode(tokens, ctxName);
+    };
+
+    const inspectRustAttributes = (
+      owner: RustNode | null,
+      ctxName: string | undefined
+    ): void => {
+      for (const child of rustChildren(owner))
+        if (isRustAttribute(child)) inspectRustAttribute(child, ctxName);
+    };
+
     const inspectRustSignature = (
       node: RustNode,
       ctxName: string | undefined
@@ -2985,6 +3046,10 @@ const analyzeRustSource = (input: {
       ctxName: string | undefined
     ): void => {
       if (node === null || RUST_SKIP_TYPES.has(node.type)) return;
+      if (isRustAttribute(node)) {
+        inspectRustAttribute(node, ctxName);
+        return;
+      }
       if (rustGenericRole(node.type) === "type") {
         inspectRustType(node, ctxName, true);
         return;
@@ -3117,6 +3182,7 @@ const analyzeRustSource = (input: {
         inspectRustNode(value, ctxName);
         for (const arm of rustChildren(node.childForFieldName("body"))) {
           if (arm.type !== "match_arm") continue;
+          inspectRustAttributes(arm, ctxName);
           const pattern = arm.childForFieldName("pattern");
           scopes.push();
           bindRustPattern(pattern, prov);
@@ -3158,6 +3224,8 @@ const analyzeRustSource = (input: {
         const body = node.childForFieldName("body");
         if (body !== null) {
           for (const variant of rustChildren(body)) {
+            if (isRustAttribute(variant))
+              inspectRustAttribute(variant, enumName);
             if (variant.type !== "enum_variant") continue;
             inspectRustNode(variant.childForFieldName("body"), enumName);
             const vName = variant.childForFieldName("name");
@@ -3185,10 +3253,7 @@ const analyzeRustSource = (input: {
 
       if (node.type === "ordered_field_declaration_list") {
         for (const child of rustChildren(node))
-          if (
-            child.type !== "attribute_item" &&
-            child.type !== "visibility_modifier"
-          )
+          if (child.type !== "visibility_modifier")
             inspectRustType(child, ctxName, false);
         return;
       }
@@ -3564,6 +3629,7 @@ const analyzeRustSource = (input: {
 
       if (node.type === "field_initializer") {
         const fieldName = node.childForFieldName("field")?.text;
+        inspectRustAttributes(node, ctxName);
         inspectRustNode(node.childForFieldName("value"), fieldName ?? ctxName);
         return;
       }

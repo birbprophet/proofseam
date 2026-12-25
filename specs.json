@@ -19289,7 +19289,7 @@
         },
         {
           "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "(child) => !RUST_COMMENTS.has(child.type)",
+          "find": "(child) => !isComment(child)",
           "replace": "() => true"
         },
         {
@@ -19353,9 +19353,69 @@
           "replace": ""
         },
         {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "return hidesBinding(node) ? \"unhandled\" : \"inert\";",
+          "replace": "return \"inert\";"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "    RUST_ATTRIBUTES.has(kind)\n",
+          "replace": "    false\n"
+        },
+        {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "child.type !== \"attribute_item\" &&",
-          "replace": "true &&"
+          "find": "item[\"type\"] === \"TSAbstractMethodDefinition\"",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": " || t === \"TSDeclareFunction\"",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "length.type !== \"integer_literal\"",
+          "replace": "length.type !== \"integer_literal\" && length.type !== \"scoped_identifier\""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      inspectRustNode(attribute.childForFieldName(\"value\"), ctxName);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      else inspectRustNode(tokens, ctxName);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        if (isInertAttribute(path)) continue;\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        if (child.startIndex < end) continue;\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectCfgAttr(tokens, ctxName);\n",
+          "replace": "        void 0;\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "          inspectRustAttributes(arm, ctxName);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "              inspectRustAttribute(variant, enumName);\n",
+          "replace": "              void 0;\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectRustAttributes(node, ctxName);\n",
+          "replace": ""
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
