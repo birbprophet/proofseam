@@ -35,6 +35,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
 
+import { parseStrictJson } from "../contract/index.ts";
 import {
   bindAround,
   fillStage,
@@ -418,14 +419,24 @@ export const stageProc = ({ input, env, pin }: StageRequest) => {
   );
 };
 
-const ChildInfo = S.fromJsonString(
-  S.Struct({ "child-pid": S.Int.check(S.isGreaterThanOrEqualTo(1)) })
-);
-const ExitInfo = S.fromJsonString(
-  S.Struct({
-    "exit-code": S.Int.check(S.isBetween({ minimum: 0, maximum: 255 })),
-  })
-);
+const NamespaceId = S.optionalKey(S.Int);
+const ChildInfo = S.Struct({
+  "child-pid": S.Int.check(S.isGreaterThanOrEqualTo(1)),
+  "cgroup-namespace": NamespaceId,
+  "ipc-namespace": NamespaceId,
+  "mnt-namespace": NamespaceId,
+  "net-namespace": NamespaceId,
+  "pid-namespace": NamespaceId,
+  "uts-namespace": NamespaceId,
+});
+const ExitInfo = S.Struct({
+  "exit-code": S.Int.check(S.isBetween({ minimum: 0, maximum: 255 })),
+});
+const readRecord = <A, I>(schema: S.Codec<A, I>, text: string) =>
+  R.flatMap(
+    R.mapError(parseStrictJson(text), (e) => `invalid JSON: ${e.message}`),
+    S.decodeUnknownResult(schema, { onExcessProperty: "error" })
+  );
 type BwrapStatus =
   | "silent"
   | "forked"
@@ -434,10 +445,10 @@ type BwrapStatus =
 export const readStatus = (text: string): BwrapStatus => {
   if (text === "") return "silent";
   const [child, exit, ...rest] = Str.split("\n")(text);
-  if (exit === undefined || R.isFailure(S.decodeResult(ChildInfo)(child)))
+  if (exit === undefined || R.isFailure(readRecord(ChildInfo, child)))
     return "malformed";
   if (exit === "" && rest.length === 0) return "forked";
-  const code = S.decodeResult(ExitInfo)(exit);
+  const code = readRecord(ExitInfo, exit);
   return R.isSuccess(code) && rest.length === 1 && rest[0] === ""
     ? { code: code.success["exit-code"] }
     : "malformed";
@@ -465,7 +476,9 @@ export const fillView = (i: {
       i.h.getOutputFd(INFO_FD).pipe(Stream.decodeText(), Stream.mkString)
     );
     if (info === "") return yield* E.fail(LOST_VIEW.unreported);
-    const { "child-pid": pid } = yield* S.decodeEffect(ChildInfo)(info);
+    const { "child-pid": pid } = yield* E.fromResult(
+      readRecord(ChildInfo, info)
+    );
     const view = `/proc/${String(pid)}/root/newroot`;
     const state = E.gen(function* () {
       if (
@@ -612,9 +625,14 @@ const spawnProc = (
                 const seen = yield* settled(reported).pipe(
                   E.map(Option.map(readStatus))
                 );
+                const exit = yield* h.exitStatus.pipe(
+                  E.timeoutOption(DIAGNOSTIC_LIMIT_MS),
+                  E.orElseSucceed(() => Option.none())
+                );
                 const exited =
-                  e.cause === LOST_VIEW.gone ||
-                  e.cause === LOST_VIEW.unreported;
+                  Option.isSome(exit) &&
+                  (e.cause === LOST_VIEW.gone ||
+                    e.cause === LOST_VIEW.unreported);
                 const unstarted =
                   exited &&
                   Option.isSome(seen) &&

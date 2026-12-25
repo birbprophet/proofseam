@@ -13,6 +13,7 @@ import * as Fiber from "effect/Fiber";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
 
 import {
@@ -1005,7 +1006,28 @@ const STATUSES = {
   repeated: [`${FORKED}${FORKED}`, "malformed"],
   trailing: [`${FORKED}{ "exit-code": 0 }\n{}\n`, "malformed"],
   blank: ["\n", "malformed"],
+  namespaces: [
+    '{ "child-pid": 7, "cgroup-namespace": 1, "ipc-namespace": 2, "mnt-namespace": 3, "net-namespace": 4, "pid-namespace": 5, "uts-namespace": 6 }\n',
+    "forked",
+  ],
 } as const;
+
+const FIELDS = {
+  child: '"child-pid": 7',
+  exit: '"exit-code": 0',
+  "other exit": '"exit-code": 1',
+  "escaped exit": '"exit\\u002dcode": 0',
+  namespace: '"mnt-namespace": 3',
+  unknown: '"started": 1',
+} as const;
+const FIELD_KEYS = [
+  "child",
+  "exit",
+  "other exit",
+  "escaped exit",
+  "namespace",
+  "unknown",
+] as const satisfies ReadonlyArray<keyof typeof FIELDS>;
 
 const spawnedWith = <A, E>(
   use: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>,
@@ -1014,25 +1036,40 @@ const spawnedWith = <A, E>(
   Effect.gen(function* () {
     const real = yield* ChildProcessSpawner.ChildProcessSpawner;
     let launches = 0;
+    const printed: Array<string> = [];
     const out = yield* Effect.result(use).pipe(
       Effect.provideService(
         ChildProcessSpawner.ChildProcessSpawner,
         ChildProcessSpawner.make((cmd) => {
           launches += 1;
+          const at = printed.push("") - 1;
           const shim = script(launches);
-          return real.spawn(
-            shim === undefined || cmd._tag !== "StandardCommand"
-              ? cmd
-              : ChildProcess.make(
-                  "/bin/sh",
-                  ["-c", shim, cmd.command, ...cmd.args],
-                  cmd.options
-                )
-          );
+          return real
+            .spawn(
+              shim === undefined || cmd._tag !== "StandardCommand"
+                ? cmd
+                : ChildProcess.make(
+                    "/bin/sh",
+                    ["-c", shim, cmd.command, ...cmd.args],
+                    cmd.options
+                  )
+            )
+            .pipe(
+              Effect.map((h) =>
+                ChildProcessSpawner.makeHandle({
+                  ...h,
+                  stderr: Stream.tap(h.stderr, (part) =>
+                    Effect.sync(() => {
+                      printed[at] += Buffer.from(part).toString("utf8");
+                    })
+                  ),
+                })
+              )
+            );
         })
       )
     );
-    return { out, launches };
+    return { out, launches, printed };
   }).pipe(Effect.provide(NodeServices.layer));
 
 const FORK_ONLY = `echo '{ "child-pid": '$$' }' >&6; exit 1`;
@@ -1043,6 +1080,18 @@ const SHIMS = {
   "exits after fork": { script: FORK_ONLY, again: true },
   "garbles its fork": {
     script: `printf '{ "child-pid":' >&6; exit 1`,
+    again: false,
+  },
+  "stays alive unreported": {
+    script: "exec 5>&- 6>&- 2>&-; exec sleep 30",
+    again: false,
+  },
+  "forks with an exit": {
+    script: `echo '{ "child-pid": '$$', "exit-code": 0 }' >&6; exit 1`,
+    again: false,
+  },
+  "forks twice at once": {
+    script: `echo '{ "child-pid": 1, "child-pid": '$$' }' >&6; exit 1`,
     again: false,
   },
   "claims an exit it never had": {
@@ -1058,6 +1107,10 @@ const SHIMS = {
     script: rewritten(`echo '{ "exit-code": }' >&6`),
     again: false,
   },
+  "repeats the exit": {
+    script: rewritten(`echo '{ "exit-code": 1, "exit-code": 0 }' >&6`),
+    again: false,
+  },
   "misreports the exit": {
     script: rewritten(`echo '{ "exit-code": 5 }' >&6`),
     again: false,
@@ -1067,10 +1120,14 @@ const SHIM_KEYS = [
   "exits silently",
   "exits after fork",
   "garbles its fork",
+  "stays alive unreported",
+  "forks with an exit",
+  "forks twice at once",
   "claims an exit it never had",
   "loses the exit",
   "truncates the exit",
   "garbles the exit",
+  "repeats the exit",
   "misreports the exit",
 ] as const satisfies ReadonlyArray<keyof typeof SHIMS>;
 const ONCE = `#!/bin/sh\necho ran >> ran\necho ${ORIGINAL}\n`;
@@ -1086,6 +1143,28 @@ it.live(
     Effect.gen(function* () {
       for (const [name, [text, status]] of Rec.toEntries(STATUSES))
         assert.deepStrictEqual(readStatus(text), status, name);
+      const fields = yield* exhaustive({
+        axes: {
+          first: FIELD_KEYS,
+          second: FIELD_KEYS,
+          line: ["fork", "exit"] as const,
+        },
+        prop: ({ first, second, line }) =>
+          Effect.sync(() => {
+            const record = `{ ${FIELDS[first]}, ${FIELDS[second]} }\n`;
+            const legitimate =
+              line === "fork" &&
+              first !== second &&
+              Arr.every([first, second], (key) =>
+                Arr.contains(["child", "namespace"], key)
+              );
+            assert.strictEqual(
+              readStatus(line === "fork" ? record : `${FORKED}${record}`),
+              legitimate ? "forked" : "malformed"
+            );
+          }),
+      });
+      assert.strictEqual(fields.runs, FIELD_KEYS.length ** 2 * 2);
       const verdict = yield* exhaustive({
         axes: { shim: SHIM_KEYS, siblings: [2, 3500] as const },
         prop: ({ shim, siblings }) =>
@@ -1190,6 +1269,18 @@ for (;;) {
   for (const dir of dirs) fs.rmdirSync(dir);
 }`;
 const LAUNCH_CAP = 1000;
+const lostSibling = (root: string) => {
+  const lane = `${root}/lane-`;
+  return (text: string) =>
+    Arr.some(
+      ["0", "1"],
+      (n) =>
+        text ===
+          `bwrap: Can't bind mount /oldroot${lane}${n} on /newroot${lane}${n}: Unable to mount source on destination: No such file or directory\n` ||
+        text ===
+          `bwrap: Can't bind mount /oldroot${lane}${n} on /newroot${lane}${n}: Unable to find "/newroot${lane}${n} (deleted)" in mount table\n`
+    );
+};
 
 it.live(
   "recovers when bwrap loses a sibling that another process deletes during setup",
@@ -1218,14 +1309,17 @@ it.live(
                 ...(identity === "default" ? {} : { identity }),
               };
               let runs = 0;
-              let relaunched = 0;
-              while (relaunched === 0 && runs < LAUNCH_CAP) {
-                const { out, launches } = yield* spawnedWith(
+              let lost = 0;
+              while (lost === 0 && runs < LAUNCH_CAP) {
+                const { out, printed } = yield* spawnedWith(
                   launchProc(input),
                   () => undefined
                 );
                 runs += 1;
-                relaunched += launches - 1;
+                lost += Arr.filter(
+                  printed.slice(0, -1),
+                  lostSibling(root)
+                ).length;
                 assert.deepStrictEqual(
                   out,
                   Result.succeed({
@@ -1236,7 +1330,7 @@ it.live(
                 );
               }
               assert.strictEqual(ranTimes(cwd), Str.repeat(runs)("ran\n"));
-              assert.isAtLeast(relaunched, 1);
+              assert.isAtLeast(lost, 1);
             }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
           ),
       });
