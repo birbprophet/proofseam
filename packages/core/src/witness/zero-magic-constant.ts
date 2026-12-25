@@ -493,9 +493,33 @@ const tsPropertyName = (node: unknown): string | undefined => {
     : strProp(node["property"], "name");
 };
 
+const NODE_MODULE = new Set(["module", "node:module"]);
+const NODE_MODULE_SELF = new Set(["Module", "default", "module.exports"]);
+const LOADER_HOSTS = new Set([
+  "global",
+  "globalThis",
+  "module",
+  "self",
+  "window",
+]);
+
 const loaderNameRole = (name: string | undefined): LoaderRole | undefined => {
   if (name === "createRequire") return "factory";
   return name === "require" ? "loader" : undefined;
+};
+
+const loaderMemberRole = (
+  owner: LoaderRole | undefined,
+  key: string | undefined
+): LoaderRole | undefined => {
+  if (owner !== "namespace") return loaderNameRole(key);
+  if (key === undefined) return "factory";
+  return NODE_MODULE_SELF.has(key) ? "namespace" : loaderNameRole(key);
+};
+
+const loaderModuleRole = (specifier: unknown): LoaderRole | undefined => {
+  const name = tsStaticString(specifier);
+  return name === undefined || NODE_MODULE.has(name) ? "namespace" : undefined;
 };
 
 const tsMemberChain = (node: unknown): ReadonlyArray<string> | undefined => {
@@ -767,15 +791,26 @@ const analyzeTsSource = (input: {
     if (!isRec(cur)) return undefined;
     const t = strProp(cur, "type");
     if (t === "ChainExpression") return loaderRole(cur["expression"]);
+    if (t === "AwaitExpression") return loaderRole(cur["argument"]);
+    if (t === "ImportExpression") return loaderModuleRole(cur["source"]);
     if (t === "Identifier") {
       const name = strProp(cur, "name") ?? "";
       const binding = scopes.get(name);
       return binding?.role ?? loaderNameRole(binding?.path?.at(-1) ?? name);
     }
-    if (t === "MemberExpression") return loaderNameRole(tsPropertyName(cur));
+    if (t === "MemberExpression") {
+      const key = tsPropertyName(cur);
+      const host = strProp(unwrapTs(cur["object"]), "name") ?? "";
+      return key === undefined && LOADER_HOSTS.has(host) && isGlobal(host)
+        ? "loader"
+        : loaderMemberRole(loaderRole(cur["object"]), key);
+    }
     if (t !== "CallExpression") return undefined;
+    if (isRequireCallee(cur["callee"]))
+      return loaderModuleRole(listProp(cur, "arguments")[0]);
     const callee = unwrapTs(cur["callee"]);
     const method = tsPropertyName(callee);
+    if (method === "getBuiltinModule") return "namespace";
     const inner = isRec(callee) ? loaderRole(callee["object"]) : undefined;
     const isForwarded = method === "call" || method === "apply";
     return loaderRole(callee) === "factory" ||
@@ -907,25 +942,28 @@ const analyzeTsSource = (input: {
 
   const patternRoles = (
     pat: unknown,
-    init: unknown
-  ): ReadonlyMap<string, LoaderRole | undefined> => {
-    const name = strProp(pat, "name");
-    if (name !== undefined) return new Map([[name, loaderRole(init)]]);
-    return new Map(
-      A.flatMap(listProp(pat, "properties"), (prop) => {
-        const bound = patternProvenance(prop, "input")[0]?.[0];
-        const key = isRec(prop)
-          ? (tsStaticString(prop["key"]) ?? strProp(prop["key"], "name"))
-          : undefined;
-        return bound === undefined ? [] : [[bound, loaderNameRole(key)]];
-      })
-    );
+    role: LoaderRole | undefined
+  ): ReadonlyArray<readonly [string, LoaderRole | undefined]> => {
+    if (!isRec(pat)) return [];
+    const t = strProp(pat, "type");
+    if (t === "Identifier") return [[strProp(pat, "name") ?? "", role]];
+    if (t === "AssignmentPattern") return patternRoles(pat["left"], role);
+    if (t === "RestElement") return patternRoles(pat["argument"], role);
+    return A.flatMap(listProp(pat, "properties"), (prop) => {
+      if (!isRec(prop)) return [];
+      if (prop["type"] === "RestElement") return patternRoles(prop, role);
+      const key =
+        prop["computed"] === true
+          ? tsStaticString(prop["key"])
+          : (tsStaticString(prop["key"]) ?? strProp(prop["key"], "name"));
+      return patternRoles(prop["value"], loaderMemberRole(role, key));
+    });
   };
 
   const bindPattern = (pat: unknown, init: unknown): boolean => {
     let changed = false;
     const external = isModuleLoad(init);
-    const roles = patternRoles(pat, init);
+    const roles = new Map(patternRoles(pat, loaderRole(init)));
     for (const [name, prov] of patternProvenance(pat, provenanceOf(init)))
       changed =
         scopes.set(name, {
@@ -1217,6 +1255,7 @@ const analyzeTsSource = (input: {
             ? moduleProvenance(tsStaticString(ref["expression"]))
             : "unverified",
           external: true,
+          role: isRec(ref) ? loaderModuleRole(ref["expression"]) : undefined,
           path: [],
         });
       }
@@ -1237,6 +1276,9 @@ const analyzeTsSource = (input: {
     for (const stmt of stmts) {
       if (!isRec(stmt) || stmt["type"] !== "ImportDeclaration") continue;
       const prov = moduleProvenance(tsStaticString(stmt["source"]));
+      const isNodeModule = NODE_MODULE.has(
+        tsStaticString(stmt["source"]) ?? ""
+      );
       for (const spec of listProp(stmt, "specifiers")) {
         if (!isRec(spec)) continue;
         const name = strProp(spec["local"], "name");
@@ -1247,6 +1289,10 @@ const analyzeTsSource = (input: {
           kind: "dynamic",
           prov,
           external: true,
+          role:
+            isNodeModule && NODE_MODULE_SELF.has(imported ?? "default")
+              ? "namespace"
+              : undefined,
           path:
             spec["type"] === "ImportNamespaceSpecifier"
               ? []
@@ -1324,6 +1370,11 @@ const analyzeTsSource = (input: {
     else if (t === "MemberExpression") {
       inspectLoad(cur["object"], ctxName);
       if (cur["computed"] === true) inspectExpr(cur["property"], ctxName);
+      if (
+        loaderRole(cur["object"]) === "namespace" &&
+        tsPropertyName(cur) === undefined
+      )
+        emitExternalLoad(cur, ctxName);
     } else if (t === "CallExpression") {
       inspectCallee(cur["callee"], ctxName);
       for (const arg of listProp(cur, "arguments")) inspectExpr(arg, ctxName);
@@ -1996,6 +2047,18 @@ const RUST_CONST_LITERALS = new Set([
   "unary_expression",
 ]);
 
+const RUST_LEXICAL_ITEMS = new Set([
+  "enum_item",
+  "function_item",
+  "function_signature_item",
+  "impl_item",
+  "mod_item",
+  "struct_item",
+  "trait_item",
+  "type_item",
+  "union_item",
+]);
+
 const RUST_TYPE_CONTAINERS = new Set(["Box", "Option"]);
 const RUST_VALUE_WRAPPERS = new Set(["Err", "Ok", "Some"]);
 const RUST_UNWRAPPERS = new Set(["expect", "unwrap"]);
@@ -2286,7 +2349,7 @@ const analyzeRustSource = (input: {
       }
       if (names.isLocal(segments)) return "input";
       const resolved = names.resolve(segments);
-      if (resolved === undefined || !names.isTrusted(segments))
+      if (resolved === undefined || !names.isTrustedCall(segments))
         return "unverified";
       return isLiveStateCall({ path: resolved, policy }) ? "verified" : "input";
     };
@@ -2932,6 +2995,19 @@ const analyzeRustSource = (input: {
       node: RustNode | null,
       ctxName: string | undefined
     ): void => {
+      if (node === null || !RUST_LEXICAL_ITEMS.has(node.type)) {
+        inspectRustSyntax(node, ctxName);
+        return;
+      }
+      names.enter(node);
+      inspectRustSyntax(node, ctxName);
+      names.leave();
+    };
+
+    const inspectRustSyntax = (
+      node: RustNode | null,
+      ctxName: string | undefined
+    ): void => {
       if (node === null || RUST_SKIP_TYPES.has(node.type)) return;
       if (RUST_TYPE_NODES.has(node.type)) {
         inspectRustType(node, ctxName, true);
@@ -3096,10 +3172,8 @@ const analyzeRustSource = (input: {
         node.type === "impl_item" ||
         node.type === "trait_item"
       ) {
-        names.enter(node);
         inspectRustSignature(node, ctxName);
         inspectRustNode(node.childForFieldName("body"), ctxName);
-        names.leave();
         return;
       }
 
@@ -3495,7 +3569,10 @@ const analyzeRustSource = (input: {
             path.length > 1 ||
             (path.length === 1 &&
               isUnboundRustItem(name) &&
-              (!token || isRustConstantName(name) || names.isImported(name)));
+              (!token ||
+                isRustConstantName(name) ||
+                names.isImported(name) ||
+                names.isReexported(name)));
           if (free && names.isExternalValue(path))
             emitExternalRust(node, ctxName);
         }

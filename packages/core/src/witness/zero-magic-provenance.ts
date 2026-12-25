@@ -7,7 +7,7 @@ import type * as C from "../contract/index.ts";
 export type BindingKind = "trivial" | "magic" | "shadowed-config" | "dynamic";
 export type Provenance = "unset" | "unverified" | "input" | "verified";
 
-export type LoaderRole = "loader" | "factory";
+export type LoaderRole = "loader" | "factory" | "namespace";
 
 export interface Binding {
   readonly kind: BindingKind;
@@ -156,11 +156,15 @@ export const isTrustedTsModule = (input: {
 
 export const isLiveStateCall = (input: {
   readonly path: ReadonlyArray<string>;
+  readonly minSegments?: number | undefined;
   readonly policy: C.ResolvedZeroMagicConstantPolicy;
 }): boolean =>
   A.some([...input.policy.liveStateCalls], (entry) => {
     const want = Str.split(".")(Str.replaceAll("::", ".")(entry));
-    return hasPrefix(input.path.slice(-want.length), want);
+    return (
+      want.length >= (input.minSegments ?? 1) &&
+      hasPrefix(input.path.slice(-want.length), want)
+    );
   });
 
 export const unrawRust = (name: string): string =>
@@ -248,11 +252,13 @@ export interface RustNames {
     path: ReadonlyArray<string>
   ) => ReadonlyArray<string> | undefined;
   readonly isTrusted: (path: ReadonlyArray<string>) => boolean;
+  readonly isTrustedCall: (path: ReadonlyArray<string>) => boolean;
   readonly isLocal: (path: ReadonlyArray<string>) => boolean;
   readonly isExternalValue: (path: ReadonlyArray<string>) => boolean;
   readonly isExternalConstArgument: (path: ReadonlyArray<string>) => boolean;
   readonly takesOnlyTypes: (path: ReadonlyArray<string>) => boolean;
   readonly isImported: (name: string) => boolean;
+  readonly isReexported: (name: string) => boolean;
   readonly hasUntrustedGlob: () => boolean;
 }
 
@@ -266,11 +272,24 @@ interface ModuleScope {
   readonly globs: Array<Path | undefined>;
   readonly children: Map<string, ModuleScope>;
   readonly files: Set<string>;
+  hasMacroItems: boolean;
 }
 
 interface TraitRef {
   readonly scope: ModuleScope;
   readonly path: Path | undefined;
+}
+
+type Generics = ReadonlyMap<string, ReadonlyArray<TraitRef>>;
+
+interface Env {
+  readonly self: Path | undefined;
+  readonly generics: Generics;
+}
+
+interface Context extends Env {
+  readonly scope: ModuleScope;
+  readonly origins: Map<string, Origin>;
 }
 
 interface MemberSource {
@@ -287,16 +306,22 @@ type Origin =
       readonly scope: ModuleScope;
       readonly name: string;
     }
-  | { readonly kind: "generic"; readonly name: string }
+  | { readonly kind: "generic"; readonly traits: ReadonlyArray<TraitRef> }
   | { readonly kind: "member" }
   | {
       readonly kind: "path";
       readonly path: Path;
       readonly globbed?: number | undefined;
     }
-  | { readonly kind: "unknown" };
+  | { readonly kind: "unknown" }
+  | { readonly kind: "absent" };
 
 const UNKNOWN: Origin = { kind: "unknown" };
+const ABSENT: Origin = { kind: "absent" };
+const NO_ENV: Env = { self: undefined, generics: new Map() };
+const GLOB_PROBE = "<glob>";
+const MAX_HOPS = 32;
+const MAX_STEPS = 20_000;
 
 const isLocalType = (origin: Origin): boolean =>
   origin.kind === "local" || origin.kind === "generic";
@@ -309,6 +334,7 @@ const makeScope = (id: string, parent?: ModuleScope): ModuleScope => ({
   globs: [],
   children: new Map(),
   files: new Set(),
+  hasMacroItems: false,
 });
 
 const nameOf = (node: RustNode): string | undefined => {
@@ -326,6 +352,40 @@ const memberNames = (node: RustNode): ReadonlySet<string> =>
       return name === undefined ? [] : [name];
     })
   );
+
+const traitRefs = (
+  node: RustNode | null,
+  scope: ModuleScope
+): ReadonlyArray<TraitRef> =>
+  A.flatMap(childrenOf(node), (bound) =>
+    bound.type === "lifetime" ? [] : [{ scope, path: rustPathSegments(bound) }]
+  );
+
+const genericsWithin = (
+  node: RustNode,
+  scope: ModuleScope,
+  outer: Generics
+): Generics => {
+  const out = new Map(outer);
+  for (const param of childrenOf(node.childForFieldName("type_parameters"))) {
+    const name = nameOf(param);
+    if (name !== undefined && param.type !== "lifetime_parameter")
+      out.set(name, traitRefs(param.childForFieldName("bounds"), scope));
+  }
+  for (const clause of node.namedChildren) {
+    if (clause.type !== "where_clause") continue;
+    for (const predicate of clause.namedChildren) {
+      const name = predicate.childForFieldName("left")?.text ?? "";
+      const known = out.get(name);
+      if (known !== undefined)
+        out.set(name, [
+          ...known,
+          ...traitRefs(predicate.childForFieldName("bounds"), scope),
+        ]);
+    }
+  }
+  return out;
+};
 
 const RUST_DECLARED = new Set([
   "const_item",
@@ -345,7 +405,6 @@ export const collectRustNames = (input: {
   const { root, policy } = input;
   const top = makeScope("");
   const members: Array<MemberSource> = [];
-  const bounds = new Map<string, Array<TraitRef>>();
   const constGenerics = new Set<string>();
 
   const addImport = (
@@ -395,40 +454,6 @@ export const collectRustNames = (input: {
     if (name !== undefined && name !== "_") addImport(scope, name, full);
   };
 
-  const traitRefs = (
-    node: RustNode | null,
-    scope: ModuleScope
-  ): ReadonlyArray<TraitRef> =>
-    A.flatMap(childrenOf(node), (bound) =>
-      bound.type === "lifetime"
-        ? []
-        : [{ scope, path: rustPathSegments(bound) }]
-    );
-
-  const addGenerics = (node: RustNode, scope: ModuleScope): void => {
-    const owner = nameOf(node);
-    for (const param of childrenOf(node.childForFieldName("type_parameters"))) {
-      const name = nameOf(param);
-      if (name === undefined || param.type === "lifetime_parameter") continue;
-      if (param.type === "const_parameter" && owner !== undefined)
-        constGenerics.add(owner);
-      bounds.set(name, [
-        ...(bounds.get(name) ?? []),
-        ...traitRefs(param.childForFieldName("bounds"), scope),
-      ]);
-    }
-    for (const clause of node.namedChildren) {
-      if (clause.type !== "where_clause") continue;
-      for (const predicate of clause.namedChildren) {
-        const name = predicate.childForFieldName("left")?.text ?? "";
-        bounds.set(name, [
-          ...(bounds.get(name) ?? []),
-          ...traitRefs(predicate.childForFieldName("bounds"), scope),
-        ]);
-      }
-    }
-  };
-
   const visitAll = (
     nodes: ReadonlyArray<RustNode>,
     scope: ModuleScope,
@@ -471,10 +496,20 @@ export const collectRustNames = (input: {
       const child =
         scope.children.get(name) ?? makeScope(`${scope.id}::${name}`, scope);
       scope.children.set(name, child);
+      child.hasMacroItems ||= A.some(
+        body.namedChildren,
+        (item) =>
+          item.type === "macro_invocation" ||
+          item.namedChildren[0]?.type === "macro_invocation"
+      );
       visitAll(body.namedChildren, child, false);
       return;
     }
-    addGenerics(node, scope);
+    const hasConstParameter = A.some(
+      childrenOf(node.childForFieldName("type_parameters")),
+      (param) => param.type === "const_parameter"
+    );
+    if (hasConstParameter && name !== undefined) constGenerics.add(name);
     if (!isMember && name !== undefined && RUST_DECLARED.has(node.type)) {
       const alias =
         node.type === "type_item"
@@ -524,11 +559,15 @@ export const collectRustNames = (input: {
       hasPrefix(path, Str.split("::")(entry))
     );
 
-  const contexts: Array<{
-    readonly scope: ModuleScope;
-    readonly self: Path | undefined;
-  }> = [{ scope: top, self: undefined }];
-  const context = () => contexts.at(-1) ?? { scope: top, self: undefined };
+  const makeContext = (scope: ModuleScope, env: Env): Context => ({
+    ...env,
+    scope,
+    origins: new Map(),
+  });
+  const root0 = makeContext(top, NO_ENV);
+  const contexts: Array<Context> = [root0];
+  const context = (): Context => contexts.at(-1) ?? root0;
+  let steps = 0;
 
   const traitHas = (
     traits: ReadonlyArray<TraitRef>,
@@ -537,7 +576,7 @@ export const collectRustNames = (input: {
   ): boolean =>
     A.some(traits, (ref) => {
       if (ref.path === undefined) return false;
-      const origin = walk(ref.scope, ref.path, false, seen);
+      const origin = walk(ref.scope, ref.path, NO_ENV, seen);
       return (
         origin.kind === "local" &&
         hasMember(origin.scope, origin.name, member, seen)
@@ -556,7 +595,7 @@ export const collectRustNames = (input: {
     return A.some(members, (source) => {
       if (!source.names.has(member) && source.traits.length === 0) return false;
       if (source.path === undefined) return false;
-      const owner = walk(source.scope, source.path, false, next);
+      const owner = walk(source.scope, source.path, NO_ENV, next);
       return (
         owner.kind === "local" &&
         owner.scope === scope &&
@@ -575,13 +614,13 @@ export const collectRustNames = (input: {
     if (member === undefined) return origin;
     switch (origin.kind) {
       case "module":
-        return walk(origin.scope, rest, true, seen);
+        return walk(origin.scope, rest, undefined, seen);
       case "local":
         return hasMember(origin.scope, origin.name, member, seen)
           ? { kind: "member" }
           : UNKNOWN;
       case "generic":
-        return traitHas(bounds.get(origin.name) ?? [], member, seen)
+        return traitHas(origin.traits, member, seen)
           ? { kind: "member" }
           : UNKNOWN;
       case "path":
@@ -593,112 +632,176 @@ export const collectRustNames = (input: {
               ? undefined
               : origin.globbed + rest.length,
         };
+      case "absent":
       case "member":
       case "unknown":
         return UNKNOWN;
     }
   };
 
+  const certainty = (origin: Origin): number => {
+    if (origin.kind === "absent") return 0;
+    if (origin.kind === "unknown") return 2;
+    if (origin.kind !== "path") return 3;
+    if (origin.globbed !== undefined) return 1;
+    return isModuleTrusted(origin.path) ? 3 : 4;
+  };
+
+  const throughGlob = (
+    scope: ModuleScope,
+    glob: Path | undefined,
+    path: Path,
+    seen: ReadonlySet<string>
+  ): Origin => {
+    const head = path[0] ?? "";
+    const origin =
+      glob === undefined ? UNKNOWN : walk(scope, glob, NO_ENV, seen);
+    if (origin.kind === "module")
+      return walk(origin.scope, path, undefined, seen);
+    if (origin.kind === "local")
+      return hasMember(origin.scope, origin.name, head, seen)
+        ? { kind: "member" }
+        : ABSENT;
+    if (origin.kind !== "path" || !isModuleTrusted(origin.path)) return UNKNOWN;
+    return path.length === 1 || isUpper(head)
+      ? {
+          kind: "path",
+          path: [...origin.path, ...path],
+          globbed: path.length,
+        }
+      : ABSENT;
+  };
+
   const throughGlobs = (
     scope: ModuleScope,
     path: Path,
     seen: ReadonlySet<string>
-  ): Origin | undefined => {
-    const head = path[0] ?? "";
-    let trusted: Path | undefined;
-    let isOpaque = false;
+  ): Origin => {
+    let best: Origin = ABSENT;
     for (const glob of scope.globs) {
-      const origin =
-        glob === undefined ? UNKNOWN : walk(scope, glob, false, seen);
-      if (origin.kind === "module") {
-        const found = walk(origin.scope, path, true, seen);
-        if (found.kind !== "unknown") return found;
-      } else if (origin.kind === "local") {
-        if (hasMember(origin.scope, origin.name, head, seen))
-          return { kind: "member" };
-      } else if (origin.kind === "path" && isModuleTrusted(origin.path))
-        trusted ??= origin.path;
-      else isOpaque = true;
+      const found = throughGlob(scope, glob, path, seen);
+      if (certainty(found) > certainty(best)) best = found;
     }
-    if (isOpaque) return UNKNOWN;
-    return trusted !== undefined && (path.length === 1 || isUpper(head))
-      ? {
-          kind: "path",
-          path: [...trusted, ...path],
-          globbed: path.length,
-        }
-      : undefined;
+    return best;
   };
+
+  const settle = (origin: Origin): Origin =>
+    origin.kind === "absent" ? UNKNOWN : origin;
 
   const walk = (
     scope: ModuleScope,
     path: Path,
-    isMemberOnly: boolean,
+    env: Env | undefined,
     visited: ReadonlySet<string>
   ): Origin => {
     const [head, ...rest] = path;
     if (head === undefined) return { kind: "module", scope };
-    const key = `${scope.id} ${String(isMemberOnly)} ${A.join(path, "::")}`;
-    if (visited.has(key)) return UNKNOWN;
+    steps += 1;
+    if (visited.size >= MAX_HOPS || steps > MAX_STEPS) return UNKNOWN;
+    const key = `${scope.id} ${String(env === undefined)} ${A.join(path, "::")}`;
+    if (visited.has(key)) return ABSENT;
     const seen = new Set([...visited, key]);
     if (head === "::") return { kind: "path", path: rest };
     if (head === "crate") return { kind: "path", path };
-    if (head === "self") return walk(scope, rest, true, seen);
+    if (head === "self") return settle(walk(scope, rest, undefined, seen));
     if (head === "super")
       return scope.parent === undefined
         ? { kind: "path", path }
-        : walk(scope.parent, rest, true, seen);
+        : settle(walk(scope.parent, rest, undefined, seen));
     if (head === "Self") {
-      const { self } = context();
+      const self = env?.self;
       return self === undefined || self[0] === "Self"
         ? UNKNOWN
-        : extend(walk(scope, self, false, seen), rest, seen);
+        : extend(
+            walk(
+              scope,
+              self,
+              { ...NO_ENV, generics: env?.generics ?? NO_ENV.generics },
+              seen
+            ),
+            rest,
+            seen
+          );
     }
+    const traits = env?.generics.get(head);
+    if (traits !== undefined)
+      return extend({ kind: "generic", traits }, rest, seen);
     const child = scope.children.get(head);
     if (scope.imports.has(head)) {
       const target = scope.imports.get(head);
-      const isAmbiguous = scope.declared.has(head) || bounds.has(head);
-      if (target === undefined || isAmbiguous) return UNKNOWN;
+      if (target === undefined || scope.declared.has(head)) return UNKNOWN;
       if (target[0] !== head)
-        return extend(walk(scope, target, false, seen), rest, seen);
+        return settle(extend(walk(scope, target, NO_ENV, seen), rest, seen));
       if (child === undefined)
         return { kind: "path", path: [...target, ...rest] };
-      return walk(child, [...target.slice(1), ...rest], true, seen);
+      return settle(
+        walk(child, [...target.slice(1), ...rest], undefined, seen)
+      );
     }
     if (scope.files.has(head)) return { kind: "path", path: ["self", ...path] };
-    if (child !== undefined) return walk(child, rest, true, seen);
+    if (child !== undefined) return settle(walk(child, rest, undefined, seen));
     const item = scope.declared.get(head);
     if (item !== undefined)
       return item.alias && rest.length > 0
         ? extend(
             item.path === undefined
               ? UNKNOWN
-              : walk(scope, item.path, false, seen),
+              : walk(scope, item.path, NO_ENV, seen),
             rest,
             seen
           )
         : extend({ kind: "local", scope, name: head }, rest, seen);
-    if (!isMemberOnly && bounds.has(head))
-      return extend({ kind: "generic", name: head }, rest, seen);
-    if (!isMemberOnly && path.length > 1 && isModuleTrusted(path))
+    if (env !== undefined && path.length > 1 && isModuleTrusted(path))
       return { kind: "path", path };
     const globbed = throughGlobs(scope, path, seen);
-    if (globbed !== undefined) return globbed;
-    return isMemberOnly ? UNKNOWN : { kind: "path", path };
+    if (globbed.kind !== "absent") return globbed;
+    if (env !== undefined) return { kind: "path", path };
+    return scope.hasMacroItems ? UNKNOWN : ABSENT;
   };
 
-  const originOf = (path: Path): Origin =>
-    walk(context().scope, path, false, new Set());
+  const originOf = (path: Path): Origin => {
+    const current = context();
+    const key = A.join(path, "::");
+    const cached = current.origins.get(key);
+    if (cached !== undefined) return cached;
+    steps = 0;
+    const found = walk(current.scope, path, current, new Set());
+    const origin = steps > MAX_STEPS ? UNKNOWN : found;
+    current.origins.set(key, origin);
+    return origin;
+  };
+
+  const isBare = (path: Path): boolean => {
+    const origin = originOf(path);
+    return (
+      path.length === 1 &&
+      origin.kind === "path" &&
+      origin.globbed === undefined &&
+      origin.path.length === 1 &&
+      origin.path[0] === path[0] &&
+      !context().scope.imports.has(path[0] ?? "")
+    );
+  };
 
   const isKnown = (origin: Origin): boolean =>
-    origin.kind !== "path" && origin.kind !== "unknown";
+    origin.kind !== "path" &&
+    origin.kind !== "unknown" &&
+    origin.kind !== "absent";
 
   const isTrustedOrigin = (origin: Origin): boolean =>
     origin.kind === "path" &&
     isModuleTrusted(origin.path) &&
-    (origin.globbed === undefined ||
-      origin.globbed === 1 ||
-      isLiveStateCall({ path: origin.path, policy }));
+    (origin.globbed === undefined || origin.globbed === 1);
+
+  const isTrustedCallOrigin = (origin: Origin): boolean =>
+    isTrustedOrigin(origin) ||
+    (origin.kind === "path" &&
+      isModuleTrusted(origin.path) &&
+      isLiveStateCall({
+        path: origin.path,
+        policy,
+        minSegments: origin.globbed,
+      }));
 
   const isStandard = (origin: Origin): boolean =>
     origin.kind === "path" && RUST_STANDARD.has(origin.path[0] ?? "");
@@ -712,14 +815,8 @@ export const collectRustNames = (input: {
     );
   };
 
-  const hasUntrustedGlob = (): boolean => {
-    const { scope } = context();
-    return A.some(scope.globs, (glob) => {
-      const origin =
-        glob === undefined ? UNKNOWN : walk(scope, glob, false, new Set());
-      return !isKnown(origin) && !isTrustedOrigin(origin);
-    });
-  };
+  const hasUntrustedGlob = (): boolean =>
+    originOf([GLOB_PROBE]).kind === "unknown";
 
   const isUngoverned = (path: Path): boolean => {
     const origin = originOf(path);
@@ -733,21 +830,26 @@ export const collectRustNames = (input: {
 
   return {
     enter: (node) => {
-      const { scope } = context();
-      const name = nameOf(node);
-      if (node.type === "mod_item")
-        contexts.push({
-          scope: scope.children.get(name ?? "") ?? scope,
-          self: undefined,
-        });
-      else
-        contexts.push({
-          scope,
-          self:
-            node.type === "trait_item"
-              ? [name ?? ""]
-              : rustPathSegments(node.childForFieldName("type")),
-        });
+      const current = context();
+      const { scope } = current;
+      const name = nameOf(node) ?? "";
+      if (node.type === "mod_item") {
+        contexts.push(makeContext(scope.children.get(name) ?? scope, NO_ENV));
+        return;
+      }
+      const owner =
+        node.type === "impl_item"
+          ? rustPathSegments(node.childForFieldName("type"))
+          : [name];
+      const ownsSelf =
+        node.type !== "function_item" &&
+        node.type !== "function_signature_item";
+      contexts.push(
+        makeContext(scope, {
+          self: ownsSelf ? owner : current.self,
+          generics: genericsWithin(node, scope, current.generics),
+        })
+      );
     },
     leave: () => {
       if (contexts.length > 1) contexts.pop();
@@ -757,24 +859,20 @@ export const collectRustNames = (input: {
       return origin.kind === "path" ? origin.path : undefined;
     },
     isTrusted: (path) => isTrustedOrigin(originOf(path)),
+    isTrustedCall: (path) => isTrustedCallOrigin(originOf(path)),
     isLocal: (path) =>
       isKnown(originOf(path)) ||
       (path.length > 1 && isLocalType(originOf(path.slice(0, -1)))),
     isExternalValue: (path) => {
       const name = path.at(-1) ?? "";
-      const isCandidate =
-        path.length > 1 ||
-        isUpper(name) ||
-        context().scope.imports.has(name) ||
-        hasUntrustedGlob();
+      const isCandidate = path.length > 1 || isUpper(name) || !isBare(path);
       return isCandidate && isUngoverned(path);
     },
     isExternalConstArgument: (path) => {
       const name = path.at(-1) ?? "";
       const isCandidate =
         path.length > 1 ||
-        context().scope.imports.has(name) ||
-        hasUntrustedGlob() ||
+        !isBare(path) ||
         (isScreaming(name) && name.length > 1);
       return (
         isCandidate &&
@@ -798,6 +896,7 @@ export const collectRustNames = (input: {
       );
     },
     isImported: (name) => context().scope.imports.has(name),
+    isReexported: (name) => !isBare([name]) && originOf([name]).kind === "path",
     hasUntrustedGlob,
   };
 };

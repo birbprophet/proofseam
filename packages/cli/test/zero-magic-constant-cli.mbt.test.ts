@@ -227,14 +227,43 @@ describe("@proofseam/cli zero-magic-constant gate & analyze MBT", () => {
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
 
-          const cyclic = path.join(dir, "cyclic");
-          putFile(cyclic)("src/math/clean.ts", CLEAN_TS);
-          putFile(cyclic)("src/shared.ts", DIRTY_TS);
-          fs.symlinkSync("..", path.join(cyclic, "src/math/loop"));
-          const loop = yield* Effect.result(
-            runCli(["analyze", "--cwd", cyclic, "--math-path", "src/math/**"])
-          );
-          assert.isTrue(Result.isFailure(loop));
+          const cycles = yield* exhaustive({
+            axes: {
+              glob: [
+                ["src/math/**", "Symlink cycle"],
+                ["src/math/**/*.rs", "Symlink cycle"],
+                ["src/math/**/*.js", "Symlink cycle"],
+                ["src/math/*/fee.rs", "matches no file"],
+                ["src/*/loop/math/*/*.rs", "Symlink cycle"],
+                ["src/math/loop/math/clean.rs", undefined],
+                ["src/math/*.rs", undefined],
+                ["src/*/clean.rs", undefined],
+                ["src/math/clean.rs", undefined],
+              ] as const,
+            },
+            prop: ({ glob: [glob, refusal] }) =>
+              Effect.gen(function* () {
+                const sub = path.join(
+                  dir,
+                  `cycle-${Str.replaceAll("/", "_")(glob)}`
+                );
+                putFile(sub)("src/math/clean.rs", CLEAN_RS);
+                putFile(sub)("src/math/clean.js", "export const one = 1;\n");
+                fs.symlinkSync("..", path.join(sub, "src/math/loop"));
+                const ran = yield* Effect.result(
+                  runCli(["analyze", "--cwd", sub, "--math-path", glob])
+                );
+                assert.strictEqual(
+                  Result.isFailure(ran),
+                  refusal !== undefined,
+                  glob
+                );
+                if (Result.isFailure(ran))
+                  assert.include(ran.failure.message, refusal ?? "", glob);
+                else assert.strictEqual(ran.success.exitCode, 0, glob);
+              }),
+          });
+          assert.strictEqual(cycles._tag, "Passed", JSON.stringify(cycles));
         })
       ).pipe(Effect.provide(NodeServices.layer)),
     TIMEOUT

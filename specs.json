@@ -17825,7 +17825,7 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "if (target === undefined || isAmbiguous) return UNKNOWN;",
+          "find": "if (target === undefined || scope.declared.has(head)) return UNKNOWN;",
           "replace": "if (target === undefined) return UNKNOWN;"
         },
         {
@@ -17890,12 +17890,12 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "(path.length === 1 || isUpper(head))",
-          "replace": "true"
+          "find": "return path.length === 1 || isUpper(head)",
+          "replace": "return true"
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "        return walk(origin.scope, rest, true, seen);",
+          "find": "        return walk(origin.scope, rest, undefined, seen);",
           "replace": "        return { kind: \"member\" };"
         },
         {
@@ -17940,18 +17940,18 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "return extend(walk(scope, target, false, seen), rest, seen);",
-          "replace": "return { kind: \"member\" };"
+          "find": "extend(walk(scope, target, NO_ENV, seen), rest, seen)",
+          "replace": "({ kind: \"member\" } as Origin)"
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "      origin.globbed === 1 ||\n",
-          "replace": "      origin.globbed >= 1 ||\n"
+          "find": "(origin.globbed === undefined || origin.globbed === 1)",
+          "replace": "(origin.globbed === undefined || origin.globbed >= 1)"
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "if (found.kind !== \"unknown\") return found;",
-          "replace": "return { kind: \"member\" };"
+          "find": "      return walk(origin.scope, path, undefined, seen);",
+          "replace": "      return { kind: \"member\" };"
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
@@ -17960,7 +17960,7 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "return traitHas(bounds.get(origin.name) ?? [], member, seen)",
+          "find": "return traitHas(origin.traits, member, seen)",
           "replace": "return true"
         },
         {
@@ -17980,13 +17980,13 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "return new Map([[name, loaderRole(init)]]);",
-          "replace": "return new Map();"
+          "find": "if (t === \"Identifier\") return [[strProp(pat, \"name\") ?? \"\", role]];",
+          "replace": "if (t === \"Identifier\") return [];"
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "return bound === undefined ? [] : [[bound, loaderNameRole(key)]];",
-          "replace": "return [];"
+          "find": "return patternRoles(prop[\"value\"], loaderMemberRole(role, key));",
+          "replace": "return patternRoles(prop[\"value\"], undefined);"
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
@@ -18022,6 +18022,76 @@
           "file": "packages/core/src/witness/zero-magic-constant.ts",
           "find": "        inspectLoad(stmt[\"expression\"], ctxName);\n",
           "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "path.length > 1 || isUpper(name) || !isBare(path);",
+          "replace": "path.length > 1 || isUpper(name);"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "        !isBare(path) ||\n",
+          "replace": "        false ||\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "const out = new Map(outer);",
+          "replace": "const out = outer as Map<string, ReadonlyArray<TraitRef>>;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "visited.size >= MAX_HOPS || steps > MAX_STEPS",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (origin.kind === \"unknown\") return 2;",
+          "replace": "if (origin.kind === \"unknown\") return 0;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "return scope.hasMacroItems ? UNKNOWN : ABSENT;",
+          "replace": "return ABSENT;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "        minSegments: origin.globbed,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "(origin) &&\n      !isStandard(origin)",
+          "replace": "(origin) && !isTrustedCallOrigin(origin) &&\n      !isStandard(origin)"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "names.isReexported(name)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (key === undefined) return \"factory\";",
+          "replace": "if (key === undefined) return undefined;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "return name === undefined || NODE_MODULE.has(name) ? \"namespace\" : undefined;",
+          "replace": "return undefined;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        loaderRole(cur[\"object\"]) === \"namespace\" &&\n",
+          "replace": "        false &&\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "key === undefined && LOADER_HOSTS.has(host) && isGlobal(host)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (method === \"getBuiltinModule\") return \"namespace\";",
+          "replace": ""
         }
       ]
     },
@@ -18033,7 +18103,8 @@
         "packages/cli/src/index.ts",
         "packages/cli/src/mcp.ts",
         "packages/core/src/contract/text.ts",
-        "packages/core/src/witness/dx.ts"
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/contract/source-glob.ts"
       ],
       "breaks": [
         {
@@ -18113,8 +18184,13 @@
         },
         {
           "file": "packages/cli/src/analyze.ts",
-          "find": "if (matchesAnyMath(path.join(next, \"cycle.ts\")))",
-          "replace": "if (false)"
+          "find": "C.sourceGlobReaches({ glob, directory })",
+          "replace": "C.matchesSourceGlob({ glob, file: `${directory}/cycle.ts` })"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "if (token === \"**\") next.add(i);",
+          "replace": "if (token === \"**\") next.clear();"
         }
       ]
     }

@@ -255,7 +255,12 @@ const collectFiles = E.fnUntraced(function* (
               `Symlinked directory escapes root: ${toPosix(next)}`
             );
           if (anc.has(tgt)) {
-            if (matchesAnyMath(path.join(next, "cycle.ts")))
+            const directory = toPosix(next);
+            if (
+              A.some(mathPaths ?? [], (glob) =>
+                C.sourceGlobReaches({ glob, directory })
+              )
+            )
               throw new Error(
                 `Symlink cycle inside a math path: ${toPosix(next)}`
               );

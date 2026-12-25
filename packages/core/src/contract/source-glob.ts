@@ -84,6 +84,25 @@ export interface SourceScope {
   readonly exclude?: ReadonlyArray<string> | undefined;
 }
 
+export const sourceGlobReaches = (input: {
+  readonly glob: string;
+  readonly directory: string;
+}): boolean => {
+  const pattern = Str.split("/")(input.glob);
+  let reachable = new Set([0]);
+  for (const segment of Str.split("/")(input.directory)) {
+    const next = new Set<number>();
+    for (const i of reachable) {
+      const token = pattern[i];
+      if (token === "**") next.add(i);
+      else if (token !== undefined && matchSegment(token, segment))
+        next.add(i + 1);
+    }
+    reachable = next;
+  }
+  return Arr.some([...reachable], (i) => i < pattern.length);
+};
+
 export const isInSourceScope = (input: {
   readonly scope: SourceScope;
   readonly file: string;

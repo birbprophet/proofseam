@@ -3,6 +3,7 @@ export {
   formatSourceScope,
   isInSourceScope,
   matchesSourceGlob,
+  sourceGlobReaches,
   SourceGlobs,
   type SourceScope,
   sourceScopeRefusal,

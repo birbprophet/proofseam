@@ -237,7 +237,11 @@ The gate reads the syntax of one file at a time. It checks where an imported val
 
 **Refused:**
 
-- An imported value read in a math file, under any local name, unless its module is listed in `governedConfigModules` or is a built-in Solana library. This covers renamed imports, inline `require(...)` and `import(...)`, qualified Rust paths such as `crate::fees::RATE`, and imported enum variants and function references used as values. A trusted Rust glob import vouches only for unqualified names and for the listed live-state calls, such as `Rent::get`. Renames, inline-module re-exports, and `createRequire` loaders in the same file are followed.
+- An imported value read in a math file, under any local name, unless its module is listed in `governedConfigModules` or is a built-in Solana library. This covers renamed imports, inline `require(...)` and `import(...)`, qualified Rust paths such as `crate::fees::RATE`, and imported enum variants and function references used as values. Renames, inline-module re-exports under any casing, and `createRequire` loaders in the same file are followed.
+- A Rust value that only a glob import could supply, unless every glob that could supply it is trusted. A trusted glob vouches for unqualified names. For a path such as `Rent::get` it vouches only when that path is called and `liveStateCalls` lists it with its type. Reading the same path as a value is refused.
+- A Rust name that is still unresolved after 32 hops or 20,000 lookup steps, such as a cycle of re-exports.
+- A computed property that is not a constant string, read from `node:module`, or from a module whose name is not a constant string.
+- A symlink cycle under a directory that a math glob can reach, whatever file type the glob names. `analyze` exits `1`.
 - An imported Rust name passed as a generic argument, because a single file does not show whether it is a type or a constant. Arguments of `Box`, `Option`, `Result`, `Vec`, the built-in Solana library types, and items declared in the same file without const parameters are taken as types.
 - A file that does not parse, has an unsupported type, or needs a parser that is unavailable. `analyze` reports it as `PROOFSEAM_ANALYZER_REFUSAL` and exits `2`, also with `--preview`. A baseline can neither contain nor accept this code.
 
