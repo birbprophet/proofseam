@@ -1850,7 +1850,11 @@ export const evaluateNonInterferenceSeamJson = (
     onFailure: ({ message, offset }) =>
       message === "Non-finite JSON number" ? Str.slice(0, offset)(raw) : "",
   });
-  const inexactNumber = findInexactJsonNumber(scannedPrefix);
+  const inexactNumber = findInexactJsonNumber(
+    Result.isFailure(parsed) && parsed.failure.code === "inexact-json-number"
+      ? Str.slice(0, parsed.failure.offset)(raw)
+      : scannedPrefix
+  );
   if (inexactNumber !== undefined)
     return refuseInput("<input>", "<input>", [
       {

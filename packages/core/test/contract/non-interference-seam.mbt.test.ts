@@ -1225,10 +1225,12 @@ describe("non-interference-seam contract (equity_non_interference MBT)", () => {
             const signedZero = C.evaluateNonInterferenceSeamJson(
               render("0", "-0")
             );
-            assert.deepStrictEqual(codesOf(signedZero), [
-              "non-canonical-public-value",
-              "public-state-divergence",
-            ]);
+            assert.isFalse(signedZero.accepted);
+            assert.deepStrictEqual(codesOf(signedZero), ["invalid-input"]);
+            assert.include(
+              signedZero.witnesses[0]?.message ?? "",
+              "JSON number -0 "
+            );
           }),
       }),
     30_000
