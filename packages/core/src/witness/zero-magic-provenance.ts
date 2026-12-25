@@ -289,6 +289,12 @@ interface ModuleScope {
   readonly module: ModuleScope | undefined;
 }
 
+interface GlobTask {
+  readonly scope: ModuleScope;
+  readonly path: Path;
+  readonly hops: number;
+}
+
 interface TraitRef {
   readonly scope: ModuleScope;
   readonly path: Path | undefined;
@@ -345,6 +351,16 @@ const MAX_FILE_STEPS = 2_000_000;
 
 const isNamedUnknown = (origin: Origin): boolean =>
   origin.kind === "unknown" && origin.named === true;
+
+const append = <T>(
+  index: Map<string, Array<T>>,
+  name: string,
+  item: T
+): void => {
+  const items = index.get(name);
+  if (items === undefined) index.set(name, [item]);
+  else items.push(item);
+};
 
 const isLocalType = (origin: Origin): boolean =>
   origin.kind === "local" || origin.kind === "generic";
@@ -820,53 +836,86 @@ export const collectRustNames = (input: {
   const settle = (origin: Origin): Origin =>
     origin.kind === "absent" ? UNKNOWN : origin;
 
-  const globTarget = (
-    from: ModuleScope,
-    glob: Path
-  ): ModuleScope | undefined => {
-    let scope: ModuleScope | undefined = from;
-    let path = glob;
-    for (let hop = 0; hop < MAX_HOPS && scope !== undefined; hop += 1) {
-      if (isSpent()) return undefined;
-      const [head, ...rest]: Path = path;
-      if (head === undefined) return scope;
-      const target: Path | undefined = scope.imports.get(head);
-      const child: ModuleScope | undefined = scope.children.get(head);
-      if (head === "self" || head === "super") {
-        const owner: ModuleScope = moduleOf(scope);
-        scope = head === "self" ? owner : owner.parent;
-        path = rest;
-      } else if (target !== undefined && target[0] !== head)
-        path = [...target, ...rest];
-      else if (child !== undefined) {
-        scope = child;
-        path = [...(target ?? [head]).slice(1), ...rest];
-      } else scope = scope.outer;
-    }
-    return undefined;
-  };
-
   const reachable = new Map<ModuleScope, ReadonlySet<ModuleScope>>();
-  const reachableFrom = (scope: ModuleScope): ReadonlySet<ModuleScope> => {
-    const known = reachable.get(scope);
+  const reachableFrom = (start: ModuleScope): ReadonlySet<ModuleScope> => {
+    const known = reachable.get(start);
     if (known !== undefined) return known;
     const found = new Set<ModuleScope>();
-    for (let cur = scope.outer; cur !== undefined; cur = cur.outer) {
+    const explored = new Set<ModuleScope>();
+    const visited = new Set<string>();
+    const waiting = new Map<string, Array<GlobTask>>();
+    const suppliers = new Map<string, Array<ModuleScope>>();
+    const tasks: Array<GlobTask> = [];
+    const explore = (scope: ModuleScope): void => {
+      if (explored.has(scope)) return;
+      explored.add(scope);
+      for (const glob of scope.globs) {
+        if (isSpent()) return;
+        if (glob !== undefined) tasks.push({ scope, path: glob, hops: 0 });
+      }
+      for (const name of [...scope.imports.keys(), ...scope.children.keys()]) {
+        if (isSpent()) return;
+        append(suppliers, name, scope);
+        for (const task of waiting.get(name) ?? [])
+          tasks.push({ ...task, scope });
+      }
+    };
+    const step = ({ scope, path, hops }: GlobTask): void => {
+      const [head, ...rest] = path;
+      if (head === undefined) {
+        found.add(scope);
+        explore(scope);
+        return;
+      }
+      if (head === "::") return;
+      const next = hops + 1;
+      if (head === "crate") {
+        for (let k = 0; k <= rest.length; k += 1)
+          tasks.push({ scope: top, path: rest.slice(k), hops: next });
+        return;
+      }
+      if (head === "self" || head === "super") {
+        const owner = moduleOf(scope);
+        const target = head === "self" ? owner : owner.parent;
+        if (target !== undefined)
+          tasks.push({ scope: target, path: rest, hops: next });
+        return;
+      }
+      const target = scope.imports.get(head);
+      const child = scope.children.get(head);
+      if (target !== undefined && target[0] !== head)
+        tasks.push({ scope, path: [...target, ...rest], hops: next });
+      else if (child !== undefined)
+        tasks.push({
+          scope: child,
+          path: [...(target ?? [head]).slice(1), ...rest],
+          hops: next,
+        });
+      else {
+        const task = { scope, path, hops: next };
+        append(waiting, head, task);
+        for (const supplier of suppliers.get(head) ?? [])
+          tasks.push({ ...task, scope: supplier });
+        explore(scope);
+        if (scope.outer !== undefined)
+          tasks.push({ scope: scope.outer, path, hops });
+      }
+    };
+    explore(start);
+    for (let cur = start.outer; cur !== undefined; cur = cur.outer) {
       if (isSpent()) return found;
       found.add(cur);
+      explore(cur);
     }
-    for (let size = -1; size !== found.size;) {
-      ({ size } = found);
-      for (const owner of new Set([scope, ...found]))
-        for (const glob of owner.globs)
-          for (const from of new Set([owner, ...found])) {
-            if (isSpent()) return found;
-            const target =
-              glob === undefined ? undefined : globTarget(from, glob);
-            if (target !== undefined) found.add(target);
-          }
+    for (const task of tasks) {
+      const key = `${task.scope.id} ${A.join(task.path, "::")}`;
+      if (visited.has(key)) continue;
+      visited.add(key);
+      budget.spent ||= task.hops >= MAX_HOPS;
+      if (isSpent()) return found;
+      step(task);
     }
-    reachable.set(scope, found);
+    if (!budget.spent) reachable.set(start, found);
     return found;
   };
 
@@ -985,9 +1034,10 @@ export const collectRustNames = (input: {
   };
 
   const isImported = (name: string): boolean => {
+    startBudget();
     let scope: ModuleScope | undefined = context().scope;
     while (scope !== undefined && !scope.imports.has(name)) {
-      charge();
+      if (isSpent()) return true;
       scope = scope.outer;
     }
     return scope !== undefined;

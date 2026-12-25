@@ -18290,8 +18290,8 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "for (const from of new Set([owner, ...found]))",
-          "replace": "for (const from of new Set([owner]))"
+          "find": "        for (const supplier of suppliers.get(head) ?? [])\n          tasks.push({ ...task, scope: supplier });\n",
+          "replace": ""
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
@@ -18302,6 +18302,41 @@
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
           "find": "hasPrefixIn(origin.path, policy.liveStateModules)",
           "replace": "true"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "      budget.spent ||= task.hops >= MAX_HOPS;\n      if (isSpent()) return found;",
+          "replace": "      if (isSpent() || task.hops >= MAX_HOPS) return found;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "tasks.push({ scope: top, path: rest.slice(k), hops: next });",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "for (let k = 0; k <= rest.length; k += 1)",
+          "replace": "for (let k = 0; k < 1; k += 1)"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "        found.add(scope);\n        explore(scope);",
+          "replace": "        found.add(scope);\n        explored.clear();\n        for (const each of [start, ...found]) explore(each);"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "        for (const task of waiting.get(name) ?? [])\n          tasks.push({ ...task, scope });\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "      if (visited.has(key)) continue;\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "          tasks.push({ ...task, scope: supplier });\n        explore(scope);",
+          "replace": "          tasks.push({ ...task, scope: supplier });"
         }
       ]
     },
