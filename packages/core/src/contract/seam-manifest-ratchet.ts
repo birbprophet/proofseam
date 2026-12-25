@@ -443,40 +443,15 @@ const blank = (s: string) =>
     /[^\n\r\u2028\u2029]/gu,
     " "
   )(Str.replace(/[\u{10000}-\u{10ffff}]/gu, "  ")(s));
-const TS_LINE = /[^\n\r\u2028\u2029]*/uy;
 const RUST_LINE = /[^\n]*/uy;
 const RUST_CHAR = /'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/uy;
 const RUST_STRING = /b?"(?:[^"\\]|\\[\s\S])*"/uy;
 const RUST_RAW = /b?r(#*)"[\s\S]*?"\1(?!#)/uy;
-const TS_STRING =
-  /"(?:[^"\\\n\r]|\\(?:\r\n|[\s\S]))*"|'(?:[^'\\\n\r]|\\(?:\r\n|[\s\S]))*'/uy;
-const TS_REGEX =
-  /\/(?:[^/\\[\n\r\u2028\u2029]|\\.|\[(?:[^\]\\\n\r\u2028\u2029]|\\.)*\])+\/[a-z]*/uy;
-const TS_ESCAPE = /\\u(?:\{[0-9a-fA-F]+\}|[0-9a-fA-F]{4})/uy;
-const TS_TEMPLATE_TEXT = /(?:[^`\\$]|\\[\s\S]|\$(?!\{))*/uy;
 const PART = String.raw`[\p{ID_Continue}$]`;
 const ESCAPE = String.raw`\\u\{[0-9a-fA-F]+\}`;
 const STARTS = String.raw`(?<!${PART}|\\|${ESCAPE})`;
 const ENDS = String.raw`(?!${PART}|\\)`;
 const NAME = String.raw`(?:${PART}|${ESCAPE}|\\)+`;
-const KEYWORD_STARTS = String.raw`${STARTS}(?<!(?<!\.)\.\s*)`;
-const REGEX_AFTER_WORD = new RegExp(
-  String.raw`${KEYWORD_STARTS}(?:return|typeof|case|in|instanceof|void|do|else|throw|delete|new|extends|default)\s*!*\s*$`,
-  "u"
-);
-const REGEX_AFTER_SIGN = /(?:^|[=(,:[!&|?{;+\-*/%~^]|=>)\s*$/u;
-const DIVIDES_AFTER = new RegExp(
-  String.raw`(?:(?<!\+)\+\+|(?<!-)--|(?:${PART}|[)\]"\x60])!+)\s*$`,
-  "u"
-);
-const UNCLEAR_AFTER = new RegExp(
-  String.raw`(?:\}\s*!*|(?<!=)>|${KEYWORD_STARTS}(?:of|await|yield)\s*!*)\s*$`,
-  "u"
-);
-const CONDITION_HEAD = new RegExp(
-  String.raw`${KEYWORD_STARTS}(?:if|while|for|for await|with)\s*$`,
-  "u"
-);
 const WORD_END = /[A-Za-z0-9_]$/u;
 
 const matchAt = (re: RegExp, s: string, at: number): string | undefined => {
@@ -484,11 +459,11 @@ const matchAt = (re: RegExp, s: string, at: number): string | undefined => {
   return re.exec(s)?.[0];
 };
 
-const blockCommentEnd = (raw: string, at: number, nested: boolean): number => {
+const rustCommentEnd = (raw: string, at: number): number => {
   let depth = 0;
   for (let i = at; i < raw.length; i += 1) {
     const two = Str.slice(i, i + 2)(raw);
-    if (two === "/*" && (nested || depth === 0)) {
+    if (two === "/*") {
       depth += 1;
       i += 1;
     } else if (two === "*/") {
@@ -500,92 +475,213 @@ const blockCommentEnd = (raw: string, at: number, nested: boolean): number => {
   return -1;
 };
 
-const scanSource = (path: string, raw: string): ScannedSource | undefined => {
-  const rust = Str.endsWith(".rs")(path);
+const scanRust = (raw: string): ScannedSource | undefined => {
   let text = "";
   let code = "";
-  let tail = "";
   let at = 0;
-  const templates: Array<number> = [];
-  const conditions: Array<boolean> = [];
-  let depth = 0;
-  const emit = (shown: string, executable: string, before = executable) => {
+  const emit = (shown: string, executable: string) => {
     text += shown;
     code += executable;
-    if (/\S/u.test(before)) tail = Str.slice(-40)(tail + before);
-    else if (/\S$/u.test(tail)) tail += " ";
     at += shown.length;
-  };
-  const literal = (token: string) =>
-    emit(token, `"${blank(Str.slice(1, -1)(token))}"`, '"');
-  const template = (): boolean => {
-    const chunk = matchAt(TS_TEMPLATE_TEXT, raw, at) ?? "";
-    emit(chunk, blank(chunk));
-    if (raw[at] === "`") {
-      emit("`", "`");
-      return true;
-    }
-    if (raw[at] !== "$") return false;
-    emit("${", "  ", "(");
-    templates.push(depth);
-    return true;
   };
   while (at < raw.length) {
     const two = Str.slice(at, at + 2)(raw);
-    if (two === "//" || two === "/*" || (two === "#!" && at === 0 && !rust)) {
+    if (two === "//" || two === "/*") {
       const end =
         two === "/*"
-          ? blockCommentEnd(raw, at, rust)
-          : at + (matchAt(rust ? RUST_LINE : TS_LINE, raw, at) ?? "").length;
+          ? rustCommentEnd(raw, at)
+          : at + (matchAt(RUST_LINE, raw, at) ?? "").length;
       if (end < 0) return undefined;
       const comment = blank(Str.slice(at, end)(raw));
       emit(comment, comment);
       continue;
     }
     const ch = raw[at] ?? "";
-    let token: string | undefined;
-    if (rust) {
-      if (!WORD_END.test(tail))
-        token = matchAt(RUST_RAW, raw, at) ?? matchAt(RUST_STRING, raw, at);
-      token ??= matchAt(RUST_CHAR, raw, at);
-      if (token === undefined && ch === '"') return undefined;
-    } else if (ch === "`") {
+    const token =
+      (WORD_END.test(Str.slice(-1)(code))
+        ? undefined
+        : (matchAt(RUST_RAW, raw, at) ?? matchAt(RUST_STRING, raw, at))) ??
+      matchAt(RUST_CHAR, raw, at);
+    if (token !== undefined) emit(token, blank(token));
+    else if (ch === '"') return undefined;
+    else emit(ch, ch);
+  }
+  return { raw, text, code };
+};
+
+const TS_GAP = /\s+|\/\/[^\n\r\u2028\u2029]*|\/\*[\s\S]*?\*\//uy;
+const TS_HASHBANG = /(?<=^\ufeff?)#![^\n\r\u2028\u2029]*/uy;
+const TS_NUMBER =
+  /(?:0[xob][0-9a-f_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:e[+-]?\d[\d_]*)?)n?/iuy;
+const TS_WORD = new RegExp(
+  String.raw`(?:[\p{ID_Start}$_]|\\u[0-9a-fA-F]{4}|${ESCAPE})(?:${PART}|\\u[0-9a-fA-F]{4}|${ESCAPE})*`,
+  "uy"
+);
+const TS_STRING =
+  /"(?:[^"\\\n\r]|\\(?:\r\n|[\s\S]))*"|'(?:[^'\\\n\r]|\\(?:\r\n|[\s\S]))*'/uy;
+const TS_REGEX =
+  /\/(?:[^/\\[\n\r\u2028\u2029]|\\.|\[(?:[^\]\\\n\r\u2028\u2029]|\\.)*\])+\/[a-z]*/uy;
+const TS_TEMPLATE_TEXT = /(?:[^`\\$]|\\[\s\S]|\$(?!\{))*/uy;
+const TS_SIGN = /\.\.\.|=>|<<|!==?|\+\+|--|[=,;:?&|^~%*+<>!.#@-]/uy;
+const HTML_COMMENT = /<!--|-->/uy;
+const REGEX_WORDS: ReadonlySet<string> = new Set(
+  Str.split(" ")(
+    "return typeof case in instanceof do else throw delete new default"
+  )
+);
+const UNCLEAR_WORDS: ReadonlySet<string> = new Set([
+  "of",
+  "await",
+  "yield",
+  "void",
+  "extends",
+]);
+const CONDITION_WORDS: ReadonlySet<string> = new Set([
+  "if",
+  "while",
+  "for",
+  "with",
+]);
+
+type Before = "operator" | "value" | "member" | "unclear";
+
+const afterSign = (sign: string, before: Before, broken: boolean): Before => {
+  if (sign === "." || sign === "#") return "member";
+  if (sign === ">" || sign === "@") return "unclear";
+  if (sign === "++" || sign === "--")
+    return before === "value" && !broken ? "value" : "unclear";
+  if (sign !== "!" || broken) return "operator";
+  return before === "member" ? "unclear" : before;
+};
+
+interface LastToken {
+  before: Before;
+  broken: boolean;
+  word: string | undefined;
+}
+
+const scanTypeScript = (
+  raw: string,
+  mayHoldJsx: boolean
+): ScannedSource | undefined => {
+  let text = "";
+  let code = "";
+  let at = 0;
+  const last: LastToken = {
+    before: "operator",
+    broken: true,
+    word: undefined,
+  };
+  const open: Array<"(" | "condition" | "[" | "{" | "${"> = [];
+  const emit = (shown: string, executable: string) => {
+    text += shown;
+    code += executable;
+    at += shown.length;
+  };
+  const token = (shown: string, executable: string, next: Before) => {
+    emit(shown, executable);
+    last.before = next;
+    last.broken = false;
+    last.word = undefined;
+  };
+  const literal = (shown: string) =>
+    token(shown, `"${blank(Str.slice(1, -1)(shown))}"`, "value");
+  const template = (): boolean => {
+    const chunk = matchAt(TS_TEMPLATE_TEXT, raw, at) ?? "";
+    emit(chunk, blank(chunk));
+    if (raw[at] === "`") {
+      token("`", "`", "value");
+      return true;
+    }
+    if (raw[at] !== "$") return false;
+    token("${", "  ", "operator");
+    open.push("${");
+    return true;
+  };
+  const isOperand = () =>
+    last.before === "value" &&
+    !(last.broken && (open.length === 0 || open.at(-1) === "{"));
+  while (at < raw.length) {
+    const gap = matchAt(TS_GAP, raw, at) ?? matchAt(TS_HASHBANG, raw, at);
+    if (gap !== undefined) {
+      const shown = /\S/u.test(gap) ? blank(gap) : gap;
+      emit(shown, shown);
+      last.broken ||= /[\n\r\u2028\u2029]/u.test(gap);
+      continue;
+    }
+    const number = matchAt(TS_NUMBER, raw, at);
+    if (number !== undefined) {
+      token(number, number, "value");
+      continue;
+    }
+    const name = matchAt(TS_WORD, raw, at);
+    if (name !== undefined) {
+      const { before, word } = last;
+      const awaits = word === "for" && name === "await";
+      let next: Before = "value";
+      if (before !== "member" && UNCLEAR_WORDS.has(name)) next = "unclear";
+      else if (before !== "member" && REGEX_WORDS.has(name))
+        next = word === "as" || word === "satisfies" ? "unclear" : "operator";
+      token(name, name, next);
+      if (before !== "member") last.word = awaits ? word : name;
+      continue;
+    }
+    const string = matchAt(TS_STRING, raw, at);
+    if (string !== undefined) {
+      literal(string);
+      continue;
+    }
+    const ch = raw[at] ?? "";
+    if (ch === "`") {
       emit("`", "`");
       if (!template()) return undefined;
-      continue;
-    } else if (ch === "}" && templates.at(-1) === depth) {
-      templates.pop();
-      emit("}", " ");
-      if (!template()) return undefined;
-      continue;
-    } else if (ch === '"' || ch === "'") {
-      token = matchAt(TS_STRING, raw, at);
-      if (token === undefined) return undefined;
-    } else if (ch === "\\") {
-      const escape = matchAt(TS_ESCAPE, raw, at);
-      if (escape === undefined) return undefined;
-      emit(escape, escape, "a");
-      continue;
     } else if (ch === "/") {
       const regex = matchAt(TS_REGEX, raw, at);
-      if (regex !== undefined && UNCLEAR_AFTER.test(tail)) return undefined;
+      if (raw[at + 1] === "*") return undefined;
+      if (last.before === "operator") {
+        if (regex === undefined) return undefined;
+        literal(regex);
+      } else if (regex !== undefined && !isOperand()) return undefined;
+      else token("/", "/", "operator");
+    } else if (ch === "(") {
+      open.push(CONDITION_WORDS.has(last.word ?? "") ? "condition" : "(");
+      token(ch, ch, "operator");
+    } else if (ch === "[" || ch === "{") {
+      open.push(ch);
+      token(ch, ch, "operator");
+    } else if (ch === ")") {
+      const opened = open.pop();
+      if (opened !== "(" && opened !== "condition") return undefined;
+      token(ch, ch, opened === "(" ? "value" : "operator");
+    } else if (ch === "]") {
+      if (open.pop() !== "[") return undefined;
+      token(ch, ch, "value");
+    } else if (ch === "}") {
+      const opened = open.pop();
+      if (opened === "{") token(ch, ch, "unclear");
+      else if (opened !== "${") return undefined;
+      else {
+        emit(ch, " ");
+        if (!template()) return undefined;
+      }
+    } else {
+      const sign = matchAt(TS_SIGN, raw, at);
       if (
-        REGEX_AFTER_WORD.test(tail) ||
-        (REGEX_AFTER_SIGN.test(tail) && !DIVIDES_AFTER.test(tail))
+        sign === undefined ||
+        matchAt(HTML_COMMENT, raw, at) !== undefined ||
+        (sign === "<" && mayHoldJsx && !isOperand())
       )
-        token = regex;
+        return undefined;
+      token(sign, sign, afterSign(sign, last.before, last.broken));
     }
-    if (token !== undefined) {
-      literal(token);
-      continue;
-    }
-    if (ch === "{") depth += 1;
-    else if (ch === "}") depth -= 1;
-    else if (ch === "(") conditions.push(CONDITION_HEAD.test(tail));
-    emit(ch, ch, ch === ")" && conditions.pop() === true ? ";" : ch);
   }
-  return templates.length === 0 ? { raw, text, code } : undefined;
+  return open.length === 0 ? { raw, text, code } : undefined;
 };
+
+const scanSource = (path: string, raw: string): ScannedSource | undefined =>
+  Str.endsWith(".rs")(path)
+    ? scanRust(raw)
+    : scanTypeScript(raw, !/\.[cm]?ts$/u.test(path));
 
 const TEST_PATH =
   /(?:^|\/)(?:tests?|__tests__)\/|[._](?:test|spec)\.[a-z]+$|(?:^|\/)tests?\.rs$/u;

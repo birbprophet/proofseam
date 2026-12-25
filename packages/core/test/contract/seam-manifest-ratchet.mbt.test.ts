@@ -521,6 +521,18 @@ const FAULTS = {
       ),
     ["unwired-control"],
   ],
+  commentedMarker: [
+    (w, id) =>
+      editFile(
+        w,
+        `rust/tests/${id}.rs`,
+        swap(
+          `println!("proofseam-control ${id}-oracle killed")`,
+          `println!(/* proofseam-control ${id}-oracle killed */ "done")`
+        )
+      ),
+    ["unwired-control"],
+  ],
   formattedMarker: [
     (w, id) =>
       editFile(
@@ -1104,7 +1116,30 @@ const USES: ReadonlyArray<readonly [string, string, ReadonlyArray<Code>]> = [
       `const f = !/"/u.test(y); ${HIDDEN}`,
       `const f = () => /"/u; ${HIDDEN}`,
       `const f = () => { return!/"/u.test(y); }; ${HIDDEN}`,
-      `const f = <b></b>; const s = ${STRING};`,
+      "const f = 1 < /reserve(1)/.source.length;",
+      "const f = 1 << /reserve(1)/.source.length;",
+      "const f = 1 >= /reserve(1)/.source.length;",
+      `declare const x: number; const f = x ! / ${STRING}.length;`,
+      `const f = x /* c */ ! / ${STRING};`,
+      `const f = x ! /* c */ ! / ${STRING};`,
+      `const f = g() ! / ${STRING};`,
+      `const f = x ++ / ${STRING};`,
+      `const f = x /* c */ -- / ${STRING};`,
+      `const f = (x\n  / ${STRING}.length);`,
+      `x\n!/"/u.test(y); ${HIDDEN}`,
+      `x /*\n*/ !/"/u.test(y); ${HIDDEN}`,
+      `if (x) !/"/u.test(y); ${HIDDEN}`,
+      `for await (const a of g()) /"/u.test(a); ${HIDDEN}`,
+      `const f = [.../"/u.source]; ${HIDDEN}`,
+      `const f = a+++/"/u.y; ${HIDDEN}`,
+      `const f = 4. / ${STRING};`,
+      `const f = 0x1e / ${STRING};`,
+      `const f = c\\u0062se / ${STRING};`,
+      `const f = \\u0069n / ${STRING};`,
+      `class A { #in = 4; f() { return this.#in / ${STRING}; } }`,
+      `class A { #if(x) {} f() { return this.#if(1) / ${STRING}; } }`,
+      `const f = o?.in / ${STRING};`,
+      "\ufeff#! reserve(1)\nconst a = 1;",
       "// a\r`\n reserve(1) \n// a\r`",
       "// a\u2028`\n reserve(1) \n// a\u2028`",
       "#! reserve(1)\nconst a = 1;",
@@ -1137,6 +1172,7 @@ const USES: ReadonlyArray<readonly [string, string, ReadonlyArray<Code>]> = [
       'const s = "a\\\r\nb"; reserve(1);',
       "const caf\\u{e9} = `${x\\u{61}}`; reserve(1);",
       "const f = {} / reserve(1);",
+      "const f = o.of / 2 + o.void / reserve(1);",
       ...Arr.map(
         [
           "\n  (1)",
@@ -1175,11 +1211,47 @@ const USES: ReadonlyArray<readonly [string, string, ReadonlyArray<Code>]> = [
       `const f = of / ${STRING};`,
       `const f = await / ${STRING};`,
       `const f = g<a> / ${STRING};`,
+      `const f = x as void / ${STRING};`,
+      `const f = x as extends / ${STRING};`,
+      `const f = x as in / ${STRING};`,
+      `const f = x satisfies do / ${STRING};`,
+      `const f = {}! / ${STRING};`,
+      `const f = of! / ${STRING};`,
+      `function* f() { yield /"/u.x; ${HIDDEN}\n}`,
+      `let x\n/"/u.test(y); ${HIDDEN}`,
+      `let x: number[]\n/"/u.test(y); ${HIDDEN}`,
+      `let x: number // a\n/"/u.test(y); ${HIDDEN}`,
+      `import "m" /*\n*/ /"/u.test(y); ${HIDDEN}`,
+      `for (;;) { break\n/"/u.test(y); ${HIDDEN}\n}`,
+      "reserve(1); const f = 1 <!-- 2",
+      "reserve(1)\n--> 2",
+      "reserve(1); const f = (1];",
+      "reserve(1); const f = [1);",
+      "reserve(1); const f = (1};",
+      "reserve(1); const f = (1;",
+      "reserve(1); const f = 1 + / 2;",
       "reserve(1); const f = \\x;",
     ],
     (text) => ["ts", text, ["unresolved-source"]] as const
   ),
+  ...Arr.map(
+    [
+      `const f = <b></b>; const s = ${STRING};`,
+      'const f = <p>"</p>; const s = " reserve(1) //";',
+      "const f = <p>reserve(1)</p>;",
+      "const f = x &&\n <p title={reserve(1)} />;",
+      "const f = <T,>(x: T) => reserve(1);",
+      "reserve(1); let x\n<p />",
+    ],
+    (text) => ["tsx", text, ["unresolved-source"]] as const
+  ),
+  ["tsx", "const f = g<string>(reserve(1) < 2);", []],
+  ["tsx", "const f = (a\n  < b) && 1 << reserve(1);", []],
+  ["tsx", "const f = 1 < /reserve(1)/.source.length;", ["unwired-entrypoint"]],
+  ["ts", "const f = <T>(x: T) => reserve(1);", []],
+  ["ts", "const f = `${{ a: `${reserve(1)}` }}`;", []],
   ["rs", "// a\r reserve(1)", ["unwired-entrypoint"]],
+  ["rs", "reserve(1); /* open", ["unresolved-source"]],
   ["rs", "#![no_std] fn f() { reserve(1); }", []],
   ["ts", "const reserved = 1; const $reserve = 2;", ["unwired-entrypoint"]],
   ["ts", "const s = `reserve(1)", ["unresolved-source"]],
@@ -1231,7 +1303,6 @@ const EXPECTATIONS: ReadonlyArray<readonly [text: string, live: boolean]> = [
           "case",
           "key in",
           "key instanceof",
-          "for (const key of",
           "key as",
           "key satisfies",
           "!",
@@ -1240,10 +1311,11 @@ const EXPECTATIONS: ReadonlyArray<readonly [text: string, live: boolean]> = [
           "key < 2 && 3 >",
           "key >",
           "() =>",
-          "[...typeof",
         ],
         (operator) => `const unused = ${operator} (${TEXT});`
       ),
+      `const unused = [...typeof (${TEXT})];`,
+      `for (const key of (${TEXT})) run();`,
       `if (ready) (${TEXT});`,
       `while (ready) (${TEXT});`,
       `switch (${TEXT}) {}`,
@@ -1354,9 +1426,24 @@ describe("seam manifest ratchet", () => {
         }),
         prop: ({ w, use: [kind, text, codes] }) =>
           Effect.sync(() => {
+            const path =
+              kind === "rs" ? "rust/src/pool0_app.rs" : `src/pool0-app.${kind}`;
+            const moved = editSeam(w, "pool0", (seam) => ({
+              ...seam,
+              entrypoints: nonEmpty(
+                Arr.map(seam.entrypoints, (e) => ({
+                  ...e,
+                  exercisedBy: nonEmpty(
+                    Arr.map(e.exercisedBy, (p) =>
+                      p === "src/pool0-app.ts" && kind === "tsx" ? path : p
+                    )
+                  ),
+                }))
+              ),
+            }));
             const next = editFile(
-              w,
-              kind === "ts" ? "src/pool0-app.ts" : "rust/src/pool0_app.rs",
+              { ...moved, base: moved.seams },
+              path,
               () => text
             );
             const v = judge(requestOf(next), sourcesOf(next));
