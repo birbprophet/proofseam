@@ -22,6 +22,7 @@ const MEMO_LIMIT: usize = 1 << 17;
 const SIDE_CAP: usize = EPOCH << 1;
 const SIDE_LEAST: usize = 1 << 8;
 const RECENT: usize = 16;
+pub(super) const STRIDE_BITS: u32 = 3;
 const MOST_SPARED: usize = 1 << 13;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -587,6 +588,24 @@ impl<'a> Core<'a> {
             return Ok(());
         }
         Err(self.spent())
+    }
+
+    #[inline]
+    pub(super) fn pay(&mut self, count: usize) -> Res<()> {
+        self.spend(u64::try_from(count).unwrap_or(u64::MAX))
+    }
+
+    #[inline]
+    pub(super) fn walk(&mut self, count: usize) -> Res<()> {
+        self.pay(count.wrapping_shr(STRIDE_BITS))
+    }
+
+    #[inline]
+    pub(super) const fn stride(&mut self, done: usize) -> Res<()> {
+        if done.trailing_zeros() >= STRIDE_BITS {
+            return self.tick();
+        }
+        Ok(())
     }
 
     #[cold]

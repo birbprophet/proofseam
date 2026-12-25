@@ -111,7 +111,7 @@ impl Core<'_> {
                     if origin.is_none() {
                         origin = Some((head, self.args.len()));
                     }
-                    head = self.spread(head);
+                    head = self.unstack(head);
                 }
                 Cell::Lam { term, .. } => {
                     if self.args.len() <= base {
@@ -217,35 +217,36 @@ impl Core<'_> {
         }
     }
 
-    fn picked(&self, term: TermId, pick: Pick) -> Option<TermId> {
+    fn picked(&mut self, term: TermId, pick: Pick) -> Res<Option<TermId>> {
         let (mut head, mut count) = (term, 0_usize);
         while let Node::App(f, _) = self.node(head) {
             count = count.saturating_add(1);
+            self.stride(count)?;
             head = f;
         }
         let Node::Const { name, .. } = self.node(head) else {
-            return None;
+            return Ok(None);
         };
-        let Kind::Constructor(ctor) = self.constant(name)?.kind else {
-            return None;
+        let Some(Kind::Constructor(ctor)) = self.constant(name).map(|c| c.kind) else {
+            return Ok(None);
         };
         let at = index(pick.idx);
         if ctor.induct != pick.name
             || at >= ctor.fields
             || count != ctor.params.saturating_add(ctor.fields)
         {
-            return None;
+            return Ok(None);
         }
         let mut at = ctor.fields.saturating_sub(at).saturating_sub(1);
         let mut term = term;
         while let Node::App(f, x) = self.node(term) {
             if at == 0 {
-                return Some(x);
+                return Ok(Some(x));
             }
             at = at.saturating_sub(1);
             term = f;
         }
-        None
+        Ok(None)
     }
 
     fn descend(
@@ -255,13 +256,17 @@ impl Core<'_> {
         base: usize,
         pick: Option<Pick>,
     ) -> Res<Next> {
-        let (mut term, mut frame) = (term, frame);
+        let (mut term, mut frame, mut passed) = (term, frame, 0_usize);
         loop {
+            if !matches!(self.node(term), Node::Lam(..)) {
+                passed = passed.wrapping_add(1);
+                self.stride(passed)?;
+            }
             match self.node(term) {
                 Node::App(f, x) => {
                     if let Some(pick) = pick
                         && self.args.len() == base
-                        && let Some(field) = self.picked(term, pick)
+                        && let Some(field) = self.picked(term, pick)?
                     {
                         return self.eval(field, frame.scope()).map(Next::Field);
                     }
@@ -355,7 +360,7 @@ impl Core<'_> {
         }
         let result = self
             .nested(|core, base| {
-                core.spread(at);
+                core.spread(at)?;
                 let head = core.expand(name, levels, value, base, None)?.value();
                 core.run(head, base, Mode::Core, None)
             })?
@@ -364,7 +369,12 @@ impl Core<'_> {
         Ok(result)
     }
 
-    pub(super) fn spread(&mut self, at: Val) -> Val {
+    pub(super) fn spread(&mut self, at: Val) -> Res<Val> {
+        self.walk(self.arity(at))?;
+        Ok(self.unstack(at))
+    }
+
+    fn unstack(&mut self, at: Val) -> Val {
         self.args.extend_from_slice(self.heap.args(at));
         self.heap.head(at)
     }
@@ -464,6 +474,7 @@ impl Core<'_> {
                 Some(rule) => rule,
                 None if eta && (self.v320 || !proven) => {
                     let count = u32::try_from(first.fields).map_err(|_| Fail::Nodes)?;
+                    self.walk(first.fields)?;
                     for idx in (0..count).rev() {
                         let field = self.projection(induct, idx, major)?;
                         self.args.push(field);
@@ -539,7 +550,7 @@ impl Core<'_> {
             return Ok(None);
         };
         let start = self.args.len();
-        self.spread(value);
+        self.spread(value)?;
         let count = self.args.len().saturating_sub(start);
         let rec = self.recursor(at).ok_or(Fail::Invalid)?;
         if let Some(rule) = rec.rules.get(index(ctor.cidx)).copied()
@@ -584,7 +595,7 @@ impl Core<'_> {
         let head = self.heap.make(Cell::Const { name: ctor, levels })?;
         let ty = self.infer(head)?;
         self.nested(|core, base| {
-            core.spread(family);
+            core.spread(family)?;
             core.apply_type(ty, base)
         })
     }

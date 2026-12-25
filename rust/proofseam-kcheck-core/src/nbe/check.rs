@@ -199,6 +199,7 @@ impl Core<'_> {
         let mut head = term;
         while let Node::App(f, x) = self.node(head) {
             self.spine.push(x);
+            self.stride(self.spine.len().wrapping_sub(base))?;
             head = f;
         }
         let node = self.node(head);
@@ -417,12 +418,16 @@ impl Core<'_> {
     }
 
     #[inline]
-    fn is_prefix(&self, known: Val, actual: Val, past: usize) -> bool {
+    fn is_prefix(&mut self, known: Val, actual: Val, past: usize) -> Res<bool> {
         if past == 0 {
-            return known == actual;
+            return Ok(known == actual);
         }
-        let rest = self.heap.args(actual).get(past..).unwrap_or_default();
-        self.heap.head(known) == self.heap.head(actual) && self.heap.args(known) == rest
+        let rest = self.arity(actual).saturating_sub(past);
+        if self.heap.head(known) != self.heap.head(actual) || self.arity(known) != rest {
+            return Ok(false);
+        }
+        self.walk(rest)?;
+        Ok(self.heap.args(actual).get(past..) == Some(self.heap.args(known)))
     }
 
     fn fits(&mut self, term: TermId, scope: &Scope, actual: Val) -> Res<bool> {
@@ -431,7 +436,7 @@ impl Core<'_> {
             let info = self.heap.terms.get(term);
             let known = self.leaf_of(info, term, scope);
             if known != Val::NONE {
-                return Ok(self.is_prefix(known, actual, past));
+                return self.is_prefix(known, actual, past);
             }
             let node = info.node;
             if let Some(&arg) = self.heap.args(actual).get(past) {

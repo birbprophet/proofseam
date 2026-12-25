@@ -10,7 +10,7 @@ extern crate std;
 mod script;
 
 use super::fail::{Code, Fail};
-use super::state::{Core, Mode, Switches};
+use super::state::{Core, Mode, STRIDE_BITS, Switches};
 use super::table::index;
 use super::term::Node;
 use super::value::{Cell, Scope, Val};
@@ -2093,6 +2093,252 @@ fn work_on_an_application_costs_a_step_for_each_argument() -> Made<()> {
     let own = &mut session.own.store;
     let result = session.checker.inside(own, work);
     result.map_err(|err| format!("{err:?}"))
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Walk {
+    Evaluate,
+    Extend,
+    Infer,
+    Check,
+    Fit,
+    SharedPrefix,
+    SkippedPrefix,
+    Unfold,
+    StructEta,
+    RecursorEta,
+    Descend,
+    Pick,
+}
+
+const WALKS: [Walk; 12] = [
+    Walk::Evaluate,
+    Walk::Extend,
+    Walk::Infer,
+    Walk::Check,
+    Walk::Fit,
+    Walk::SharedPrefix,
+    Walk::SkippedPrefix,
+    Walk::Unfold,
+    Walk::StructEta,
+    Walk::RecursorEta,
+    Walk::Descend,
+    Walk::Pick,
+];
+
+fn wide(count: usize) -> Made<Script> {
+    let many = |text: &str| format!("{text} ").repeat(count);
+    let numbered = |make: &dyn Fn(usize) -> String| (0..count).map(make).collect::<String>();
+    let fields = numbered(&|at| format!("(x{at} N) "));
+    let names = numbered(&|at| format!("x{at} "));
+    Script::parse(&format!(
+        "(axiom N () Type) (axiom o () N) (axiom P () (-> N Prop)) (axiom Q () Prop)
+        (axiom c () (-> {ns} N)) (def d () (-> {ns} N) c) (axiom q () (-> {qs} N))
+        (def w () (-> N N) (\\ (x N) (c {xs})))
+        (data T () 0 0 0 - Type ((T.mk {count} (-> {ns} T)))
+          ((T.rec (u) n 1 1 ((m (-> T (S u))) (f (! {fields} (m (T.mk {names}))))) (! (t T) (m t))
+            ((T.mk {count} (\\ {fields} (f {names})))))))
+        (def e () (-> N T) (\\ (x N) (T.mk {xs})))",
+        ns = many("N"),
+        qs = many("Q"),
+        xs = many("x"),
+    ))
+}
+
+struct Spine {
+    ty: Val,
+    head: Val,
+    locals: [Val; 3],
+    args: Vec<Val>,
+    whole: Val,
+    function: super::term::TermId,
+    arg: super::term::TermId,
+}
+
+fn named(core: &Core<'_>, text: &str) -> Result<NameId, Code> {
+    core.names
+        .lookup(text)
+        .ok_or_else(|| Code::from(Fail::Invalid))
+}
+
+fn constant(core: &mut Core<'_>, text: &str) -> Result<Val, Code> {
+    let name = named(core, text)?;
+    core.heap.make(Cell::Const { name, levels: 0 })
+}
+
+fn spine(core: &mut Core<'_>, count: usize) -> Result<Spine, Code> {
+    let ty = constant(core, "N")?;
+    let domain = core.quote(ty)?;
+    let mut arrows = domain;
+    for _ in 0..=count {
+        arrows = core.make(Node::Pi(domain, arrows))?;
+    }
+    let arrows = core.open_term(arrows)?;
+    let head = core.heap.local(0, arrows)?;
+    let [first, second, third] = [1, 2, 3].map(|level| core.heap.local(level, ty));
+    let locals = [first?, second?, third?];
+    let args = vec![locals[0]; count];
+    Ok(Spine {
+        ty,
+        head,
+        locals,
+        whole: core.heap.apply(head, &args)?,
+        args,
+        function: core.make(Node::BVar(1))?,
+        arg: core.make(Node::BVar(0))?,
+    })
+}
+
+fn typed(core: &mut Core<'_>, left: Val, right: Val) -> Result<(Val, Val), Code> {
+    core.infer(left)?;
+    core.infer(right)?;
+    Ok((left, right))
+}
+
+fn fitting(core: &mut Core<'_>, own: &Spine) -> Result<(Val, Val), Code> {
+    let (family, last) = (constant(core, "P")?, constant(core, "o")?);
+    let subject = core.heap.app(own.whole, last)?;
+    let claim = core.heap.app(family, subject)?;
+    let proof = core.heap.local(4, claim)?;
+    let (family, last, result) = (core.quote(family)?, core.quote(last)?, core.quote(own.ty)?);
+    let subject = core.heap.terms.app(own.arg, last)?;
+    let claim = core.heap.terms.app(family, subject)?;
+    let arrow = core.make(Node::Pi(claim, result))?;
+    let scope = core.heap.bind(&Scope::empty(), own.whole)?;
+    let arrow = core.eval(arrow, &scope)?;
+    Ok((core.heap.local(5, arrow)?, proof))
+}
+
+fn expanded(core: &mut Core<'_>, own: &Spine, recursor: bool) -> Result<(Val, Val), Code> {
+    let ty = constant(core, "T")?;
+    let subject = core.heap.local(8, ty)?;
+    if recursor {
+        let one = core.levels.succ(core.levels.zero()).ok_or(Fail::Nodes)?;
+        let levels = core.heap.terms.level_list(&[one])?;
+        let name = named(core, "T.rec")?;
+        let head = core.heap.make(Cell::Const { name, levels })?;
+        let args = [subject, own.head, own.locals[1]];
+        return Ok((core.heap.apply(head, &args)?, subject));
+    }
+    let (name, maker) = (named(core, "T")?, constant(core, "T.mk")?);
+    let mut fields = Vec::new();
+    for idx in (0..own.args.len()).rev() {
+        let idx = u32::try_from(idx).map_err(|_| Fail::Nodes)?;
+        fields.push(core.projection(name, idx, subject)?);
+    }
+    let built = core.heap.apply(maker, &fields)?;
+    typed(core, built, subject)
+}
+
+fn goal(core: &mut Core<'_>, walk: Walk, own: &Spine) -> Result<(Val, Val), Code> {
+    let [first, second, third] = own.locals;
+    Ok(match walk {
+        Walk::Evaluate | Walk::Extend | Walk::Check => (own.head, first),
+        Walk::Infer => {
+            let head = constant(core, "c")?;
+            core.infer(head)?;
+            (core.heap.apply(head, &own.args)?, first)
+        }
+        Walk::Fit => fitting(core, own)?,
+        Walk::SharedPrefix => {
+            let left = core.heap.app(own.whole, second)?;
+            let right = core.heap.app(own.whole, third)?;
+            let key = super::table::pair(second.0, third.0);
+            core.caches.conv.set(key, 1);
+            typed(core, left, right)?
+        }
+        Walk::SkippedPrefix => {
+            let (head, claim) = (constant(core, "q")?, constant(core, "Q")?);
+            let proofs = [core.heap.local(6, claim)?, core.heap.local(7, claim)?];
+            let [left, right] = proofs.map(|proof| vec![proof; own.args.len()]);
+            let left = core.heap.apply(head, &left)?;
+            let right = core.heap.apply(head, &right)?;
+            typed(core, left, right)?
+        }
+        Walk::Unfold => {
+            let (defined, head) = (constant(core, "d")?, constant(core, "c")?);
+            let left = core.heap.apply(defined, &own.args)?;
+            let right = core.heap.apply(head, &own.args)?;
+            typed(core, left, right)?
+        }
+        Walk::StructEta | Walk::RecursorEta => {
+            expanded(core, own, matches!(walk, Walk::RecursorEta))?
+        }
+        Walk::Descend => {
+            let head = constant(core, "w")?;
+            (core.heap.app(head, first)?, first)
+        }
+        Walk::Pick => {
+            let head = constant(core, "e")?;
+            let subject = core.heap.app(head, first)?;
+            let name = named(core, "T")?;
+            (core.projection(name, 0, subject)?, first)
+        }
+    })
+}
+
+fn walked(
+    core: &mut Core<'_>,
+    walk: Walk,
+    count: usize,
+    budget: Option<u64>,
+) -> Result<(Result<(), Code>, u64), Code> {
+    core.steps = 0;
+    core.ceiling = core.limits.max_steps;
+    core.reset();
+    let own = spine(core, count)?;
+    let (left, right) = goal(core, walk, &own)?;
+    let times = if matches!(walk, Walk::Fit) { 1 } else { count };
+    let mut term = own.function;
+    for _ in 0..times {
+        term = core.heap.terms.app(term, own.arg)?;
+    }
+    let scope = core.heap.bind(&Scope::empty(), left)?;
+    let scope = core.heap.bind(&scope, right)?;
+    core.steps = 0;
+    core.ceiling = budget.unwrap_or(core.limits.max_steps);
+    let found = match walk {
+        Walk::Evaluate => core.eval(term, &scope).map(|found| found == own.whole),
+        Walk::Extend => {
+            let longer = core.applied(own.whole, right);
+            longer.map(|found| core.arity(found) == count.saturating_add(1))
+        }
+        Walk::Infer => core.infer(left).map(|found| found == own.ty),
+        Walk::Check | Walk::Fit => core.check(term, &scope, false).map(|_| true),
+        Walk::RecursorEta | Walk::Descend => {
+            let found = core.whnf(left, Mode::Full);
+            found.map(|found| core.arity(found) == count)
+        }
+        Walk::Pick => core.whnf(left, Mode::Full).map(|found| found == right),
+        _ => core.conv(left, right),
+    };
+    let found = found.map(|right| assert!(right, "{walk:?} {count}"));
+    Ok((found, core.steps))
+}
+
+#[test]
+fn no_path_walks_arguments_it_has_not_paid_for() -> Made<()> {
+    for count in [8_usize, 9, 63, 64, 120] {
+        let mut session = opened(&wide(count)?)?;
+        let work = |core: &mut Core<'_>| {
+            let least = u64::try_from(count.wrapping_shr(STRIDE_BITS)).unwrap_or(u64::MAX);
+            for walk in WALKS {
+                let free = walked(core, walk, count, None);
+                let whole = free.map_or(0, |(_, whole)| whole);
+                assert_eq!(free, Ok((Ok(()), whole)), "{walk:?} {count}");
+                assert!(whole >= least, "{walk:?} {count} {whole}");
+                assert_eq!(walked(core, walk, count, Some(whole)), Ok((Ok(()), whole)));
+                for budget in (0..least).chain([whole >> 1, whole - 1]) {
+                    let refused = walked(core, walk, count, Some(budget)).map(|found| found.0);
+                    assert_eq!(refused, Ok(Err(Code::BUDGET)), "{walk:?} {count} {budget}");
+                }
+            }
+        };
+        let own = &mut session.own.store;
+        let result = session.checker.inside(own, work);
+        result.map_err(|err| format!("{err:?}"))?;
+    }
+    Ok(())
 }
 
 fn deep_telescope(first: &str, depth: usize, uses: usize) -> String {

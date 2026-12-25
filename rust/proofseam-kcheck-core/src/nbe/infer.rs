@@ -29,7 +29,7 @@ impl Core<'_> {
         self.tick()?;
         match self.heap.cell(at) {
             Cell::App { .. } => {
-                let head = self.spread(at);
+                let head = self.spread(at)?;
                 let ty = self.infer(head)?;
                 self.apply_type(ty, base)
             }

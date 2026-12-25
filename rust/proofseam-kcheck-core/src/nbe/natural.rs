@@ -302,7 +302,7 @@ impl Core<'_> {
             return Ok(None);
         }
         self.nested(|core, base| {
-            core.spread(at);
+            core.spread(at)?;
             core.native_step(native, base)
         })
     }

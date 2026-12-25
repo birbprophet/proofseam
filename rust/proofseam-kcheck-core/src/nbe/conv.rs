@@ -337,7 +337,7 @@ impl Core<'_> {
             let arity = self.arity(at);
             let result = self
                 .nested(|core, base| {
-                    core.spread(at);
+                    core.spread(at)?;
                     let start = if let Kind::Definition { method, .. } = look.kind
                         && method != 0
                         && arity >= method
@@ -366,7 +366,7 @@ impl Core<'_> {
             let args = core.heap.args(at);
             let place = args.iter().position(|&arg| arg == goal);
             let seen = place.unwrap_or(args.len()).saturating_add(1);
-            core.spend(u64::try_from(seen).unwrap_or(u64::MAX))?;
+            core.pay(seen)?;
             if place.is_none() {
                 return Ok(false);
             }
@@ -589,6 +589,7 @@ impl Core<'_> {
         if count != self.arity(b) {
             return Ok(false);
         }
+        self.walk(count)?;
         let mut skip = self.constant(name).map_or(0, |c| c.skip);
         for at in (0..count).rev() {
             let (left, right) = (self.heap.args(a).get(at), self.heap.args(b).get(at));
@@ -723,7 +724,7 @@ impl Core<'_> {
             return Ok(false);
         }
         let base = self.args.len();
-        self.spread(a);
+        self.spread(a)?;
         let args: Vec<Val> = self.args.drain(base..).collect();
         if args.len() != ctor.params.saturating_add(ctor.fields) {
             return Ok(false);

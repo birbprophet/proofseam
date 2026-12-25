@@ -156,6 +156,7 @@ impl Core<'_> {
                 };
             }
             self.args.push(arg);
+            self.stride(self.args.len().wrapping_sub(base))?;
             let info = self.heap.terms.get(head);
             match info.node {
                 Node::App(f, x) if !info.closed() => (head, last) = (f, x),
@@ -198,10 +199,8 @@ impl Core<'_> {
     }
 
     pub(super) fn wrap(&mut self, head: Val, base: usize) -> Res<Val> {
-        if self.args.len() > base
-            && let Cell::App { count, .. } = self.heap.cell(head)
-        {
-            self.spend(u64::from(count))?;
+        if self.args.len() > base && matches!(self.heap.cell(head), Cell::App { .. }) {
+            self.pay(self.arity(head))?;
         }
         let args = self.args.get(base..).unwrap_or_default();
         let value = self.heap.apply(head, args)?;
