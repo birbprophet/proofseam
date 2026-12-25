@@ -56,7 +56,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          vp env exec --node "$(cat .node-version)" node apps/web/scripts/deploy-preflight.ts
+          vp env exec --node "$(cat .node-version)" node --run web:preflight
       - name: Deploy apps/web
         if: inputs.mode == 'deploy'
         env:

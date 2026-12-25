@@ -36,8 +36,9 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           sparse-checkout: |
+            package.json
             specs.json
-            .github/scripts/select-shards.ts
+            packages/ops/src/select-shards.ts
           sparse-checkout-cone-mode: false
           fetch-tags: false
           persist-credentials: false
@@ -47,7 +48,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          node .github/scripts/select-shards.ts
+          node --run select:shards
   static:
     name: static
     needs: [select]
@@ -377,7 +378,7 @@ jobs:
             case "$lower" in
               formal|formal/*|specs.json|*.spock|*.spec.json|\
               bun.lock|toolchain.manifest.json|.node-version|rust-toolchain.toml|rust/cargo.lock|\
-              .github/workflows|.github/workflows/*|.github/scripts/select-shards.ts|.semguard|.semguard/*|\
+              .github/workflows|.github/workflows/*|packages/ops/src/select-shards.ts|.semguard|.semguard/*|\
               lean/lakefile.toml|lean/lake-manifest.json|lean/lean-toolchain|\
               packages/core/src/index.ts|packages/core/src/mem.ts|packages/core/src/contract|packages/core/src/contract/*|\
               package.json|*/package.json|cargo.toml|*/cargo.toml|vite.config.ts|*/vite.config.ts|\
@@ -401,7 +402,7 @@ jobs:
           set -euo pipefail
           vp run lean:check
           vp test run --project integration-sdf --reporter=default --reporter=github-actions
-          bun run packages/core/scripts/kcheck-self-check.ts
+          vp run kcheck:self-check
       - name: Check core MBT
         if: matrix.shard.core_mbt == true
         env:

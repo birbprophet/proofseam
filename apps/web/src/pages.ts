@@ -236,8 +236,8 @@ export const SUBPAGES: readonly SubpageDef[] = [
         paragraphs: ["Repository: https://github.com/birbprophet/proofseam"],
         bullets: [
           "Security policy: https://github.com/birbprophet/proofseam/blob/main/SECURITY.md",
-          "Contributing guide: https://github.com/birbprophet/proofseam/blob/main/CONTRIBUTING.md",
-          "Trust model: https://github.com/birbprophet/proofseam/blob/main/trust.md",
+          "Contributing guide: https://github.com/birbprophet/proofseam/blob/main/README.md#contributing",
+          "Trust model: https://github.com/birbprophet/proofseam/blob/main/SECURITY.md#trust-model",
           "License: Apache-2.0 (https://github.com/birbprophet/proofseam/blob/main/LICENSE)",
         ],
       },

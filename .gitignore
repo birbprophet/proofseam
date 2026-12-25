@@ -16,6 +16,7 @@ apps/web/public/llms-full.txt
 apps/web/public/skills/
 apps/web/public/.well-known/agent-skills/
 apps/web/public/.well-known/agent-card.json
+apps/web/public/.well-known/api-catalog
 apps/web/public/.well-known/mcp.json
 apps/web/public/.well-known/mcp/
 apps/web/public/docs/

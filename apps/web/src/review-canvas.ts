@@ -1,4 +1,4 @@
-import { assertCleanLayout } from "../scripts/verify-layout.ts";
+import { assertCleanLayout } from "./verify-layout.ts";
 export function review() {
   const deck = document.createElement("section");
   document.body.replaceChildren(deck);

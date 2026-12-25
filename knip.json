@@ -7,39 +7,37 @@
       "entry": ["alchemy.run.ts"]
     },
     "packages/*": {
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "project": ["src/**/*.ts!"]
     },
     "packages/core": {
-      "entry": [
-        "scripts/driver-catch-guard.ts",
-        "scripts/eager-import-guard.ts",
-        "scripts/smoke-kernel-quorum.ts",
-        "src/verifier/zygote-pool.ts"
-      ],
-      "ignoreBinaries": ["lean"],
-      "project": ["src/**/*.ts!", "test/**/*.ts", "scripts/**/*.ts"],
+      "entry": ["src/verifier/zygote-pool.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.fake.ts!"],
       "ignoreDependencies": ["tree-sitter-rust"]
     },
     "packages/cli": {
-      "entry": ["scripts/smoke-pack-cli.ts", "scripts/specs-anchor-guard.ts"],
-      "ignoreBinaries": ["lean"],
-      "project": ["src/**/*.ts!", "scripts/**/*.ts"],
-      "ignoreDependencies": ["smol-toml", "tree-sitter-rust", "web-tree-sitter"]
+      "project": ["src/**/*.ts!", "!src/**/*.fake.ts!"],
+      "ignoreDependencies": [
+        "@babel/parser",
+        "smol-toml",
+        "tree-sitter-rust",
+        "web-tree-sitter"
+      ]
     },
     "apps/web": {
       "ignoreBinaries": ["convert", "google-chrome"],
+      "entry": ["src/client.ts!", "src/site.css!", "src/worker.ts!"],
+      "project": ["src/**/*.{ts,css}", "*.ts"]
+    },
+    "packages/ops": {
       "entry": [
-        "src/client.ts!",
-        "src/site.css!",
-        "worker/index.ts!",
-        "scripts/deploy-preflight.ts"
+        "src/driver-catch-guard.ts",
+        "src/eager-import-guard.ts",
+        "src/smoke-kernel-quorum.ts",
+        "src/smoke-pack-cli.ts",
+        "src/specs-anchor-guard.ts"
       ],
-      "project": [
-        "src/**/*.{ts,css}",
-        "scripts/**/*.ts",
-        "worker/**/*.ts",
-        "*.ts"
-      ]
+      "project": ["src/**/*.ts"],
+      "ignoreBinaries": ["lean"]
     }
   }
 }

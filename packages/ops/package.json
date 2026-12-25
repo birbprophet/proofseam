@@ -1,0 +1,25 @@
+{
+  "name": "@proofseam/ops",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Repository guards, dogfood runs, and CI shard selection for Proofseam.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "@babel/parser": "catalog:",
+    "@effect/platform-node": "catalog:",
+    "@milkenjoyer/formal": "catalog:",
+    "@milkenjoyer/lint": "catalog:",
+    "@proofseam/cli": "workspace:*",
+    "@proofseam/core": "workspace:*",
+    "effect": "catalog:",
+    "oxc-parser": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": ">=26.14.0"
+  }
+}

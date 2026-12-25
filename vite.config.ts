@@ -4,7 +4,6 @@ import { TimeSequencer } from "@milkenjoyer/ci-runtime/time-sequencer";
 import { fmt } from "@milkenjoyer/lint/fmt";
 import { lint } from "@milkenjoyer/lint/lint";
 import { defineConfig } from "vite-plus";
-import type { OxlintConfig } from "vite-plus/lint";
 
 const ignores = [
   "**/dist/**",
@@ -16,16 +15,19 @@ const ignores = [
   "lean/.lake/**",
 ];
 
-const sharedLint = lint({ ignores });
-const proofseamLint: OxlintConfig = {
-  ...sharedLint,
-  overrides: (sharedLint.overrides ?? []).map((override) => ({
-    ...override,
-    files: override.files.filter((glob) => glob !== "packages/ops/src/**"),
-  })),
-};
-
-const splitSuites = "packages/*/test/**/*-[0-9]{-mbt,.mbt}.test.ts";
+const splitSuites = "packages/*/src/**/*-[0-9].mbt.test.ts";
+const opsVerifierSuites =
+  "packages/ops/src/{driver-catch-guard,driver-keywords,kcheck-gate,kcheck-realize,step-limit}.mbt.test.ts";
+const opsRealizeSuites =
+  "packages/ops/src/select-shards{,-git,-imports}.mbt.test.ts";
+const opsRustSuites = "packages/ops/src/rust-realize-kcheck.mbt.test.ts";
+const opsPackageSuites = "packages/ops/src/eager-import-guard.mbt.test.ts";
+const cliVerifierSuites = [
+  "packages/cli/src/verify-assay{,-check}-integration.mbt.test.ts",
+  "packages/cli/src/{base-statements,empty-check,empty-run}.mbt.test.ts",
+  "packages/cli/src/verify-refusal.mbt.test.ts",
+  "packages/cli/src/policy-{check,diff,mint}-integration.mbt.test.ts",
+];
 
 const fsModuleCachePath = process.env.VITEST_FS_MODULE_CACHE_PATH;
 
@@ -53,10 +55,9 @@ export default defineConfig({
         test: {
           name: "packages",
           isolate: false,
-          include: ["packages/*/test/**/*.test.ts"],
+          include: ["packages/core/src/**/*.test.ts", opsPackageSuites],
           exclude: [
-            "packages/cli/test/**/*.test.ts",
-            "packages/core/test/{realize,witness,verifier}/**/*.test.ts",
+            "packages/core/src/{realize,witness,verifier}/**/*.test.ts",
           ],
         },
       },
@@ -64,10 +65,10 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-realize",
-          include: ["packages/core/test/realize/**/*.test.ts"],
+          include: ["packages/core/src/realize/**/*.test.ts", opsRealizeSuites],
           exclude: [
-            "packages/core/test/realize/rust-realize*.test.ts",
-            "packages/core/test/realize/sdf-equiv.test.ts",
+            "packages/core/src/realize/rust-realize*.test.ts",
+            "packages/core/src/realize/sdf-equiv.mbt.test.ts",
             splitSuites,
           ],
           testTimeout: 30_000,
@@ -77,7 +78,10 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-realize-rust",
-          include: ["packages/core/test/realize/rust-realize*.test.ts"],
+          include: [
+            "packages/core/src/realize/rust-realize*.test.ts",
+            opsRustSuites,
+          ],
           fileParallelism: false,
           hookTimeout: 30_000,
           testTimeout: 30_000,
@@ -87,7 +91,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-witness",
-          include: ["packages/core/test/witness/**/*.test.ts"],
+          include: ["packages/core/src/witness/**/*.test.ts"],
           exclude: [splitSuites],
           testTimeout: 30_000,
         },
@@ -97,14 +101,12 @@ export default defineConfig({
         test: {
           name: "integration-verifier",
           include: [
-            "packages/core/test/verifier/**/*.test.ts",
-            "packages/cli/test/verify-assay{,-check}-integration-mbt.test.ts",
-            "packages/cli/test/{base-statements,empty-check,empty-run,step-limit}.mbt.test.ts",
-            "packages/cli/test/verify-refusal.mbt.test.ts",
-            "packages/cli/test/policy-{check,diff,mint}-integration-mbt.test.ts",
+            "packages/core/src/verifier/**/*.test.ts",
+            ...cliVerifierSuites,
+            opsVerifierSuites,
           ],
           exclude: [
-            "packages/core/test/verifier/kcheck-*-mutants.test.ts",
+            "packages/core/src/verifier/kcheck-*-mutants.mbt.test.ts",
             splitSuites,
           ],
           hookTimeout: 30_000,
@@ -116,12 +118,13 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-cli",
-          include: ["packages/cli/test/**/*.test.ts"],
+          include: ["packages/{cli,ops}/src/**/*.test.ts"],
           exclude: [
-            "packages/cli/test/verify-assay{,-check}-integration-mbt.test.ts",
-            "packages/cli/test/{base-statements,empty-check,empty-run,step-limit}.mbt.test.ts",
-            "packages/cli/test/verify-refusal.mbt.test.ts",
-            "packages/cli/test/policy-{check,diff,mint}-integration-mbt.test.ts",
+            ...cliVerifierSuites,
+            opsVerifierSuites,
+            opsRealizeSuites,
+            opsRustSuites,
+            opsPackageSuites,
             splitSuites,
           ],
           testTimeout: 30_000,
@@ -141,7 +144,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "web",
-          include: ["apps/web/test/**/*.test.ts"],
+          include: ["apps/web/src/**/*.test.ts"],
           testTimeout: 60_000,
         },
       },
@@ -149,7 +152,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-sdf",
-          include: ["packages/core/test/realize/sdf-equiv.test.ts"],
+          include: ["packages/core/src/realize/sdf-equiv.mbt.test.ts"],
           fileParallelism: false,
           testTimeout: 30_000,
         },
@@ -158,7 +161,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-kcheck-mutants",
-          include: ["packages/core/test/verifier/kcheck-*-mutants.test.ts"],
+          include: ["packages/core/src/verifier/kcheck-*-mutants.mbt.test.ts"],
           fileParallelism: false,
           testTimeout: 60_000,
         },
@@ -179,7 +182,11 @@ export default defineConfig({
         cache: false,
       },
       "lean:check": {
-        command: "bun run packages/core/scripts/lean-check.ts",
+        command: "bun run packages/ops/src/lean-check.ts",
+        cache: false,
+      },
+      "kcheck:self-check": {
+        command: "bun run packages/ops/src/kcheck-self-check.ts",
         cache: false,
       },
       verify: {
@@ -197,5 +204,5 @@ export default defineConfig({
     "*.rs": "rustfmt",
   },
   fmt: fmt({ ignores }),
-  lint: proofseamLint,
+  lint: lint({ ignores }),
 });
