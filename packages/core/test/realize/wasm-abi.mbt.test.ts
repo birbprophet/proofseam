@@ -371,6 +371,8 @@ const global = (type: C.WasmValueType, init: Bytes): Section => [
   6,
   [1, VALUE_CODES[type], 0, ...init],
 ];
+const withCode = (code: Bytes) =>
+  assemble([FUNC_TYPE, [3, [1, 0]], [7, [1, 1, 0x66, 0, 0]], [10, code]]);
 const NEST = Arr.replicate(0x80, 4);
 
 const MALFORMED = {
@@ -408,6 +410,14 @@ const MALFORMED = {
   functionTypeIndex: assemble([FUNC_TYPE, [3, [1, 1]], [10, [1, 2, 0, 0x0b]]]),
   missingBody: assemble([FUNC_TYPE, [3, [1, 0]]]),
   extraBody: assemble([FUNC_TYPE, [10, [1, 2, 0, 0x0b]]]),
+  absentCodeBody: withCode([1]),
+  truncatedCodeBody: withCode([1, 3, 0, 0x0b]),
+  emptyCodeBody: withCode([1, 0]),
+  unterminatedCodeBody: withCode([1, 2, 0, 0]),
+  codeLocalsPastBody: withCode([1, 2, 5, 0x0b]),
+  codeLocalType: withCode([1, 4, 1, 1, 0x40, 0x0b]),
+  trailingCodeByte: withCode([1, 2, 0, 0x0b, 0]),
+  smuggledCodeSection: withCode([1, 2, 0, 0x0b, 0, 1, 0]),
   tableElement: assemble([[4, [1, 0x7f, 0, 0]]]),
   tableLimits: assemble([[4, [1, 0x70, 1, 2, 1]]]),
   memoryLimits: assemble([[5, [1, 1, 2, 1]]]),
@@ -453,6 +463,8 @@ const MALFORMED = {
 } satisfies Readonly<Record<string, Uint8Array>>;
 const ACCEPTED = {
   preamble: assemble([]),
+  codeBody: withCode([1, 2, 0, 0x0b]),
+  codeLocals: withCode([1, 6, 2, 1, 0x7f, 2, 0x7e, 0x0b]),
   extendedConstant: assemble([
     global("i32", [0x41, 2, 0x41, 3, 0x6c, 0x41, 1, 0x6a, 0x0b]),
   ]),

@@ -237,6 +237,23 @@ export const inspectWasmInterface = (
     }
     return undefined;
   };
+  const codeBody = () => {
+    const size = u32();
+    if (size > end - pos) {
+      fail("code body exceeds section");
+      return;
+    }
+    const sectionEnd = end;
+    end = pos + size;
+    vector(() => {
+      u32();
+      valueType();
+    });
+    if (bytes[end - 1] !== 0x0b) fail("unterminated code body");
+    pos = end;
+    end = sectionEnd;
+    bodies += 1;
+  };
   const readers = new Map<number, () => void>([
     [1, () => vector(() => types.push(funcType()))],
     [
@@ -286,13 +303,7 @@ export const inspectWasmInterface = (
           fail("invalid start function");
       },
     ],
-    [
-      10,
-      () => {
-        bodies = u32();
-        pos = end;
-      },
-    ],
+    [10, () => vector(codeBody)],
   ]);
 
   if (!Arr.every(PREAMBLE, (expected) => byte() === expected))

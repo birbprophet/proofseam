@@ -19752,6 +19752,21 @@
           "file": "packages/core/src/realize/rust-crate-exec.ts",
           "find": ": C.decodeWasmAbiSpec(i.wasmAbi);",
           "replace": ": R.succeed(undefined);"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "[10, () => vector(codeBody)],",
+          "replace": "[10, () => { bodies = u32(); pos = end; }],"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (bytes[end - 1] !== 0x0b) fail(\"unterminated code body\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "    vector(() => {\n      u32();\n      valueType();\n    });\n",
+          "replace": ""
         }
       ]
     }
