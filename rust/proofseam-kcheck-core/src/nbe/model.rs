@@ -1000,7 +1000,11 @@ fn chain(length: usize) -> Made<Script> {
         }
         ends.push(script.shape(Shape::App(p?, chain))?);
     }
-    let &[from, to] = ends.as_slice() else {
+    implication(script, &ends)
+}
+
+fn implication(mut script: Script, ends: &[u32]) -> Made<Script> {
+    let &[from, to] = ends else {
         return Err("two ends".into());
     };
     let ty = script.shape(Shape::Pi(from, to))?;
@@ -1036,6 +1040,144 @@ fn chains_that_differ_in_ignored_arguments_are_compared_in_bounded_steps() -> Ma
         let thread = std::thread::Builder::new().stack_size(1 << 30).spawn(work);
         let found = thread.map_err(|err| format!("{err}"))?.join();
         assert!(matches!(found, Ok(Ok(()))), "{length} {found:?}");
+    }
+    Ok(())
+}
+
+fn trees(height: usize, length: usize, end: &str) -> Made<Script> {
+    let mut text = String::from(
+        "(axiom N () Type) (axiom O () N) (axiom left () (-> N N)) (axiom right () (-> N N))
+        (axiom R () Type) (axiom leaf () (-> N R)) (axiom node () (-> R R R)) (axiom P () (-> R Prop))
+        (def same () N O) (def other () N (right O)) (def grow0 () (-> N R) (\\ (p N) (leaf p)))",
+    );
+    for (at, next) in (0..height).zip(1_usize..) {
+        write!(
+            text,
+            "(def grow{next} () (-> N R) (\\ (p N) (node (grow{at} (left p)) (grow{at} (right p)))))"
+        )
+        .map_err(|err| format!("{err}"))?;
+    }
+    let mut script = Script::parse(&text)?;
+    let grow = format!("grow{height}");
+    let mut ends = Vec::new();
+    for end in ["O", end] {
+        let [step, start, grow, holds] = ["left", end, &grow, "P"]
+            .map(|name| script.shape(Shape::Const(name.into(), Vec::new())));
+        let (step, mut chain) = (step?, start?);
+        for _ in 0..length {
+            chain = script.shape(Shape::App(step, chain))?;
+        }
+        let tree = script.shape(Shape::App(grow?, chain))?;
+        ends.push(script.shape(Shape::App(holds?, tree))?);
+    }
+    implication(script, &ends)
+}
+
+#[test]
+fn long_equal_arguments_are_found_before_a_tree_is_unfolded() -> Made<()> {
+    let setup = Setup {
+        limits: Limits {
+            max_steps: 1 << 20,
+            max_depth: 1 << 15,
+            ..LIMITS
+        },
+        ..Setup::PLAIN
+    };
+    for (height, length) in [(0, 3), (3, 40), (12, 600), (12, 5_000)] {
+        for (end, wanted) in [("same", Verdict::Accept), ("other", Verdict::Reject)] {
+            let script = trees(height, length, end)?;
+            let work = move || verdict(&script, setup);
+            let thread = std::thread::Builder::new().stack_size(1 << 30).spawn(work);
+            let found = thread.map_err(|err| format!("{err}"))?.join();
+            let found = found.map_err(|_| "the checker panicked")?;
+            assert!(wanted.agrees(found), "{height} {length} {end} {found:?}");
+            assert!(end == "other" || found == wanted, "{height} {length}");
+        }
+    }
+    Ok(())
+}
+
+const DOUBLING: &str = "(def twice () (-> Nat Nat Nat) (\\ (n Nat) ((@ Nat.rec 1) (\\ (_ Nat) (-> Nat Nat)) (\\ (a Nat) (Nat.add a 1)) (\\ (_ Nat) (i (-> Nat Nat)) (a Nat) (i (i a))) n)))";
+
+#[test]
+fn counts_beyond_the_depth_limit_are_judged_by_unfolding() -> Made<()> {
+    let mut base = library(STYLES[0])?;
+    base.read(DOUBLING)?;
+    let deep = usize::try_from(LIMITS.max_depth).map_err(|err| format!("{err}"))?;
+    let mut beyond = 0;
+    for power in 0..11_u32 {
+        let laws = [
+            ("(Nat.add (twice $n x) 3)", "(Nat.add (twice $n x) 3)", true),
+            (
+                "(Nat.add (twice $n x) 3)",
+                "(Nat.add (twice $n x) 4)",
+                false,
+            ),
+            (
+                "(Nat.add (twice $n 0) 1)",
+                "(Nat.add (twice $n 0) 2)",
+                false,
+            ),
+            (
+                "((@ Bool.rec 1) (\\ (_ Bool) Nat) x x (Nat.beq (twice $n 0) x))",
+                "x",
+                false,
+            ),
+        ];
+        for (left, right, holds) in laws {
+            let text = format!(
+                "(thm t () (! (x Nat) ($eq Nat {left} {right})) (\\ (x Nat) ($refl Nat {right})))"
+            );
+            let text = law(&text).replace("$n", &format!("{power}"));
+            let mut script = base.clone();
+            script.read(&text)?;
+            let wanted = if holds {
+                Verdict::Accept
+            } else {
+                Verdict::Reject
+            };
+            for setup in setups() {
+                let found = verdict(&script, setup);
+                assert!(wanted.agrees(found), "{setup:?} {text}");
+            }
+            assert_eq!(verdict(&script, Setup::PLAIN), wanted, "{text}");
+            if 1_usize << power > deep {
+                beyond += 1;
+            }
+        }
+    }
+    assert!(beyond >= 8, "{beyond}");
+    Ok(())
+}
+
+#[test]
+fn ladders_of_redexes_have_the_sum_of_their_arguments() -> Made<()> {
+    let mut random = Random::new(41);
+    let base = based()?;
+    for length in [1_usize, 2, 9, 40, 100] {
+        let values: Vec<usize> = (0..length).map(|_| random.below(9)).collect();
+        let body = (0..length).fold(String::from("0"), |sum, at| {
+            format!("(Nat.add x{at} {sum})")
+        });
+        let ladder = values
+            .iter()
+            .enumerate()
+            .rev()
+            .fold(body, |body, (at, value)| {
+                format!("((\\ (x{at} Nat) {body}) {value})")
+            });
+        let total: usize = values.iter().sum();
+        for (claim, wanted) in [(total, Verdict::Accept), (total + 1, Verdict::Reject)] {
+            let mut script = base.clone();
+            script.read(&law(&format!(
+                "(thm t () ($eq Nat {ladder} {claim}) ($refl Nat {claim}))"
+            )))?;
+            for setup in setups() {
+                let found = verdict(&script, setup);
+                assert!(wanted.agrees(found), "{setup:?} {length}");
+            }
+            assert_eq!(verdict(&script, Setup::PLAIN), wanted, "{length} {claim}");
+        }
     }
     Ok(())
 }

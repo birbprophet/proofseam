@@ -162,10 +162,11 @@ pub(super) enum Side {
     Method,
     Unit,
     Quote,
+    Body,
 }
 
 impl Side {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Type,
         Self::Cheap,
         Self::Core,
@@ -174,6 +175,7 @@ impl Side {
         Self::Method,
         Self::Unit,
         Self::Quote,
+        Self::Body,
     ];
 
     const fn at(self) -> usize {
@@ -186,12 +188,13 @@ impl Side {
             Self::Unfold => 6,
             Self::Method => 7,
             Self::Unit => 2,
+            Self::Body => 8,
         }
     }
 
     const fn bit(self) -> u32 {
         match self {
-            Self::Type => 0,
+            Self::Type | Self::Body => 0,
             Self::Cheap | Self::Core => 1,
             Self::Full => 2,
             Self::Unfold | Self::Method => 3,
@@ -254,7 +257,7 @@ impl Fixed {
 #[derive(Clone, Debug)]
 pub(super) struct Caches {
     switches: Switches,
-    sides: [Vec<u32>; 8],
+    sides: [Vec<u32>; 9],
     pub(super) conv: Memo,
     pub(super) fits: Memo,
     pub(super) levels: Memo,
@@ -271,7 +274,7 @@ impl Caches {
     const fn new(on: Switches) -> Self {
         Self {
             switches: on,
-            sides: [const { Vec::new() }; 8],
+            sides: [const { Vec::new() }; 9],
             conv: Memo::new(MEMO_LIMIT, on.has(4)),
             fits: Memo::new(MEMO_LIMIT, on.has(0)),
             levels: Memo::new(MEMO_LIMIT, on.has(5)),
@@ -529,6 +532,7 @@ pub struct Core {
     pub(super) ceiling: u64,
     pub(super) wasted: u64,
     pub(super) depth: u32,
+    pub(super) retreats: u32,
     pub(super) fresh_level: u32,
     pub(super) declared: usize,
     pub(super) persist: bool,
@@ -575,6 +579,7 @@ impl Core {
             ceiling: limits.max_steps,
             wasted: 0,
             depth: 0,
+            retreats: 0,
             fresh_level: 0,
             declared: usize::MAX,
             persist: on.has(9),

@@ -10,6 +10,7 @@ use crate::limits::MAX_NAT_BITS;
 use crate::nat::{Nat, NatOp};
 
 const LARGE: usize = 64;
+const MOST_RETREATS: u32 = 4;
 
 fn multiplied(a: &Nat, b: &Nat) -> Nat {
     if a.as_limbs().len() <= 1 && b.as_limbs().len() <= 1 {
@@ -99,6 +100,20 @@ impl Core {
     }
 
     pub(super) fn native_step(&mut self, native: Native, base: usize) -> Res<Option<Val>> {
+        if self.retreats >= MOST_RETREATS {
+            return self.native_result(native, base);
+        }
+        let retreats = core::mem::replace(&mut self.retreats, MOST_RETREATS);
+        let result = self.attempt(u64::MAX, |core| core.native_result(native, base));
+        self.retreats = retreats;
+        let result = result?;
+        if result.is_none() {
+            self.retreats = retreats.saturating_add(1);
+        }
+        Ok(result.flatten())
+    }
+
+    fn native_result(&mut self, native: Native, base: usize) -> Res<Option<Val>> {
         let end = self.args.len();
         let left = self.arg(base, end, 0).ok_or(Fail::Invalid)?;
         let right = self.arg(base, end, 1).ok_or(Fail::Invalid)?;

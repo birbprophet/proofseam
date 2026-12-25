@@ -55,6 +55,7 @@ pub(super) fn begin(core: &mut Core) {
     core.ceiling = core.limits.max_steps;
     core.wasted = 0;
     core.depth = 0;
+    core.retreats = 0;
     core.fresh_level = 0;
     core.levels.refuel(core.limits.max_steps);
     if !core.persist || core.heap.size() > super::state::EPOCH {

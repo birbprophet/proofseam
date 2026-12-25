@@ -57,7 +57,6 @@ reasons! {
     IncorrectEtaFlag = "incorrect eta flag",
     IncorrectKLikeFlag = "incorrect K-like flag",
     IncorrectLargeEliminationFlag = "incorrect large-elimination flag",
-    InconsistentMutualFlags = "inconsistent mutual flags",
     IncorrectNestedKLikeFlag = "incorrect nested K-like flag",
     IncorrectNestedLargeEliminationFlag = "incorrect nested large-elimination flag",
     IncorrectNestedProjectionsFlag = "incorrect nested projections flag",

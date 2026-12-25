@@ -11,7 +11,9 @@ use std::str::FromStr;
 use proofseam_kcheck_core::limits::{DEFAULT_MAX_EXPORT_NODES, Limits};
 use proofseam_kcheck_core::policy::{AxiomPolicy, STANDARD_AXIOMS};
 
-use crate::ndjson::{CheckError, CheckErrorKind, StreamSummary, check_ndjson_stream};
+use crate::ndjson::{
+    CheckError, CheckErrorKind, StreamSummary, check_ndjson_stream, explain_refusal,
+};
 
 struct CliArgs {
     input: String,
@@ -247,13 +249,26 @@ fn check_input(args: &CliArgs) -> Result<StreamSummary, CheckError> {
         message: format!("failed to open {}: {err}", args.input),
     })?;
     let reader = BufReader::with_capacity(READ_BUFFER, file);
-    check_ndjson_stream(
+    let result = check_ndjson_stream(
         reader,
-        policy,
+        policy.clone(),
         args.limits,
         args.max_export,
         args.parse_only,
-    )
+    );
+    match result {
+        Err(refusal) if !args.parse_only => Err(explain_refusal(
+            refusal,
+            policy,
+            args.limits,
+            args.max_export,
+            || {
+                let file = File::open(&args.input).ok()?;
+                Some(BufReader::with_capacity(READ_BUFFER, file))
+            },
+        )),
+        other => other,
+    }
 }
 
 fn report(result: Result<StreamSummary, CheckError>) -> ExitCode {
@@ -283,10 +298,12 @@ fn report(result: Result<StreamSummary, CheckError>) -> ExitCode {
             write_line_stderr(&format!("error: {err}"));
             match err.kind {
                 CheckErrorKind::Io => ExitCode::from(2),
-                CheckErrorKind::Policy => ExitCode::from(3),
-                CheckErrorKind::Parse | CheckErrorKind::TypeCheck | CheckErrorKind::Duplicate => {
-                    ExitCode::from(1)
-                }
+                CheckErrorKind::Policy(_) => ExitCode::from(3),
+                CheckErrorKind::Parse
+                | CheckErrorKind::Exporter
+                | CheckErrorKind::TypeCheck
+                | CheckErrorKind::Limit
+                | CheckErrorKind::Duplicate => ExitCode::from(1),
             }
         }
     }

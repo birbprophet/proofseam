@@ -67,8 +67,11 @@ impl Core {
         match self.node(term) {
             Node::App(..) => self.check_app(term, scope, want),
             Node::Lam(..) => {
-                self.check_body(term, scope)?;
+                let fixed = self.check_body(term, scope)?;
                 let value = self.heap.close(Shape::Lam, term, scope)?;
+                if fixed != Val::NONE && self.heap.level(fixed) <= self.heap.level(value) {
+                    self.caches.set(Side::Body, value, fixed);
+                }
                 let ty = self.heap.make(Cell::PiOf(value))?;
                 Ok(Typed { ty, value })
             }
@@ -148,15 +151,17 @@ impl Core {
         self.heap.local(depth, domain)
     }
 
-    fn check_body(&mut self, term: TermId, scope: &Scope) -> Res<()> {
+    fn check_body(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
         let (mut term, mut scope) = (term, *scope);
+        let mut binders = 0_usize;
         while let Node::Lam(ty, body) = self.node(term) {
             self.tick()?;
             (_, scope) = self.enter_binder(term, &scope, ty, body)?;
             term = body;
+            binders = binders.saturating_add(1);
         }
-        self.check(term, &scope, false)?;
-        Ok(())
+        let found = self.check(term, &scope, false)?;
+        Ok(if binders == 1 { found.ty } else { Val::NONE })
     }
 
     fn check_pi(&mut self, term: TermId, scope: &Scope) -> Res<LevelId> {
