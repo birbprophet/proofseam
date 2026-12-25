@@ -13230,6 +13230,206 @@
           "replace": "WORD.test(text);"
         }
       ]
+    },
+    "packages/core/test/contract/abi-schema-digest.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/abi-schema-digest.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "return (b & (b - 1n)) === 0n;",
+          "replace": "return (n & (n - 1)) === 0;"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "if (requiredSet.size < 2)",
+          "replace": "if (requiredSet.size < 1)"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "else if (f.offset > cursor) {",
+          "replace": "else if (false && f.offset > cursor) {"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "if (cursor < s.totalSize) {",
+          "replace": "if (false && cursor < s.totalSize) {"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "if (f.signedness !== \"none\" && f.size > 1 && f.endianness === \"none\")",
+          "replace": "if (false && f.signedness !== \"none\" && f.size > 1 && f.endianness === \"none\")"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "if (tm.artifactDigest !== cert.digest)",
+          "replace": "if (false && tm.artifactDigest !== cert.digest)"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "if (prior !== undefined && prior !== e.name)",
+          "replace": "if (false && prior !== undefined && prior !== e.name)"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "if (d.tagHex !== undefined && d.tagHex !== derivedHex)",
+          "replace": "if (false && d.tagHex !== undefined && d.tagHex !== derivedHex)"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "if (minCmp === -1 || maxCmp === 1)",
+          "replace": "if (minCmp === -1 && maxCmp === 1)"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "(obs.allowImplicitPadding ?? false) !==\n      (canon.allowImplicitPadding ?? false)",
+          "replace": "false"
+        }
+      ]
+    },
+    "packages/core/test/contract/conservation-outflow-seam.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/conservation-outflow-seam.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (state.vault < requiredBacking)",
+          "replace": "if (false && state.vault < requiredBacking)"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (state.trackedVault < requiredBacking)",
+          "replace": "if (false && state.trackedVault < requiredBacking)"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "settlementNeed >= state.totalStakes ? settlementNeed : state.totalStakes;",
+          "replace": "settlementNeed;"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "settlementNeed >= state.totalStakes ? settlementNeed : state.totalStakes;",
+          "replace": "state.totalStakes;"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "donatedSurplusBefore > 0n &&",
+          "replace": "false && donatedSurplusBefore > 0n &&"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "event.timestampMs - e.timestampMs < policy.rollingWindowMs",
+          "replace": "event.timestampMs - e.timestampMs <= policy.rollingWindowMs"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "walletSpansMidnight &&\n      dayWalletOutflow <= policy.perWalletRollingOutflowCap",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (NEG_INT_RE.test(raw)) {",
+          "replace": "if (false && NEG_INT_RE.test(raw)) {"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (value > MAX_U128) {",
+          "replace": "if (false && value > MAX_U128) {"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (after.vault < expectedVault)",
+          "replace": "if (after.vault + 1n < expectedVault)"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (after.sponsorVault !== prev.sponsorVault) {",
+          "replace": "if (false && after.sponsorVault !== prev.sponsorVault) {"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "(prev.sponsorVault === undefined) !==\n        (after.sponsorVault === undefined)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (sponsorInflow > 0n || sponsorOutflow > 0n)",
+          "replace": "if (false && (sponsorInflow > 0n || sponsorOutflow > 0n))"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "else if (after.sponsorVault > expectedSponsor)",
+          "replace": "else if (false && after.sponsorVault > expectedSponsor)"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (after.sponsorVault < expectedSponsor)",
+          "replace": "if (false && after.sponsorVault < expectedSponsor)"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "S.isGreaterThanOrEqualTo(MIN_ROLLING_WINDOW_MS)",
+          "replace": "S.isGreaterThanOrEqualTo(1)"
+        }
+      ]
+    },
+    "packages/core/test/contract/solana-tx-envelope.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/solana-tx-envelope.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (envelope.feePayer !== policy.expectedFeePayer)",
+          "replace": "if (false && envelope.feePayer !== policy.expectedFeePayer)"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "!allowedAtaPayerSet.has(payerMeta.pubkey)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (pinned === undefined || pinned !== claim.pubkey)",
+          "replace": "if (pinned === undefined)"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (acc.isWritable) {\n          const kind = protectedMap.get(acc.pubkey);",
+          "replace": "if (false && acc.isWritable) {\n          const kind = protectedMap.get(acc.pubkey);"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (acc.isSigner)\n          push({\n            instructionIndex: idx,\n            programId: ix.programId,\n            account: acc.pubkey,\n            code: \"wallet-injection-signer-escalation\",",
+          "replace": "if (false && acc.isSigner)\n          push({\n            instructionIndex: idx,\n            programId: ix.programId,\n            account: acc.pubkey,\n            code: \"wallet-injection-signer-escalation\","
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "for (const cpi of ix.cpiProgramIds ?? [])\n          push({\n            instructionIndex: idx,\n            programId: ix.programId,\n            account: cpi,\n            code: \"wallet-injection-cpi-forbidden\",",
+          "replace": "for (const cpi of [])\n          push({\n            instructionIndex: idx,\n            programId: ix.programId,\n            account: cpi,\n            code: \"wallet-injection-cpi-forbidden\","
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (effectivePriorityFeeLamports > maxPriorityFee)",
+          "replace": "if (false && effectivePriorityFeeLamports > maxPriorityFee)"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (effectiveCuLimit < needed)",
+          "replace": "if (effectiveCuLimit < envelope.estimatedComputeUnits)"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (envelope.instructions.length > 0 && firstCoreIdx === -1)",
+          "replace": "if (false && envelope.instructions.length > 0 && firstCoreIdx === -1)"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (txSignerSet.has(signer))",
+          "replace": "if (false && txSignerSet.has(signer))"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "      if (coreRule === undefined) continue;",
+          "replace": "      continue;"
+        }
+      ]
     }
   }
 }
