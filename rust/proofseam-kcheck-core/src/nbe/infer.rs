@@ -8,7 +8,7 @@ use super::term::Node;
 use super::value::{Cell, Val};
 use crate::level::{LevelId, NameId};
 
-impl Core {
+impl Core<'_> {
     pub(super) fn infer(&mut self, at: Val) -> Res<Val> {
         if let Cell::Local { ty, .. } = self.heap.cell(at) {
             return Ok(ty);

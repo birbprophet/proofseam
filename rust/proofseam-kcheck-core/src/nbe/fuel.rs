@@ -14,7 +14,7 @@ pub(super) struct Loop {
     pair: TermId,
 }
 
-pub(super) fn fuel_equations(core: &mut Core, word: Word, value: TermId) -> Res<bool> {
+pub(super) fn fuel_equations(core: &mut Core<'_>, word: Word, value: TermId) -> Res<bool> {
     let nat = core.word_app(Word::Nat, &[])?;
     let (x, y, k) = (core.var(nat)?, core.var(nat)?, core.var(nat)?);
     let zero = core.word_app(Word::Zero, &[])?;
@@ -44,7 +44,7 @@ pub(super) fn fuel_equations(core: &mut Core, word: Word, value: TermId) -> Res<
 }
 
 pub(super) fn bit_step(
-    core: &mut Core,
+    core: &mut Core<'_>,
     word: Word,
     found: &Loop,
     step: TermId,
@@ -112,7 +112,7 @@ pub(super) fn bit_step(
     Ok(true)
 }
 
-fn is_loop_entry(core: &Core, term: TermId, expected_head: TermId, expected_k: TermId) -> bool {
+fn is_loop_entry(core: &Core<'_>, term: TermId, expected_head: TermId, expected_k: TermId) -> bool {
     let Node::App(f5, _) = core.node(term) else {
         return false;
     };
@@ -137,7 +137,7 @@ fn is_loop_entry(core: &Core, term: TermId, expected_head: TermId, expected_k: T
     head == expected_head
 }
 
-fn is_binary_lam_app(core: &Core, term: TermId) -> bool {
+fn is_binary_lam_app(core: &Core<'_>, term: TermId) -> bool {
     matches!(
         core.node(term),
         Node::App(f1, _)
@@ -146,7 +146,7 @@ fn is_binary_lam_app(core: &Core, term: TermId) -> bool {
 }
 
 fn find_inner(
-    core: &mut Core,
+    core: &mut Core<'_>,
     term: TermId,
     head: TermId,
     k: TermId,
@@ -200,7 +200,7 @@ fn find_inner(
 }
 
 pub(super) fn find_loop(
-    core: &mut Core,
+    core: &mut Core<'_>,
     value: TermId,
     x: TermId,
     y: TermId,
@@ -230,7 +230,7 @@ pub(super) fn find_loop(
     Ok(Some(Loop { head, fixed, pair }))
 }
 
-fn supplies(core: &mut Core, fuel: TermId, wanted: TermId) -> Res<bool> {
+fn supplies(core: &mut Core<'_>, fuel: TermId, wanted: TermId) -> Res<bool> {
     if nat_equal(core, fuel, wanted)? {
         return Ok(true);
     }
@@ -259,7 +259,7 @@ fn supplies(core: &mut Core, fuel: TermId, wanted: TermId) -> Res<bool> {
 }
 
 pub(super) fn enter_loop(
-    core: &mut Core,
+    core: &mut Core<'_>,
     found: &Loop,
     fuel: TermId,
     a: TermId,
@@ -273,7 +273,7 @@ pub(super) fn enter_loop(
 }
 
 fn continues(
-    core: &mut Core,
+    core: &mut Core<'_>,
     found: &Loop,
     term: TermId,
     fuel: TermId,
@@ -298,7 +298,7 @@ fn continues(
     Ok(core.equal(ty, other)? && core.equal(*pair, expected)?)
 }
 
-pub(super) fn depends(core: &mut Core, term: TermId, vars: &[TermId]) -> Res<bool> {
+pub(super) fn depends(core: &mut Core<'_>, term: TermId, vars: &[TermId]) -> Res<bool> {
     let Some(min_level) = vars
         .iter()
         .map(|&var| core.heap.terms.get(var).level())
@@ -325,7 +325,7 @@ pub(super) fn depends(core: &mut Core, term: TermId, vars: &[TermId]) -> Res<boo
 }
 
 fn depends_at(
-    core: &mut Core,
+    core: &mut Core<'_>,
     term: TermId,
     vars: &[TermId],
     min_level: u32,
@@ -366,11 +366,11 @@ fn depends_at(
 }
 
 fn replace(
-    core: &mut Core,
+    core: &mut Core<'_>,
     term: TermId,
     min_level: u32,
     memo: &mut Memo,
-    test: &mut dyn FnMut(&mut Core, TermId) -> Res<Option<TermId>>,
+    test: &mut dyn FnMut(&mut Core<'_>, TermId) -> Res<Option<TermId>>,
 ) -> Res<TermId> {
     let key = pair(1, term.0);
     if let Some(known) = memo.get(key) {

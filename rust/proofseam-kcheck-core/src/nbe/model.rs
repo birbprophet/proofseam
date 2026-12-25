@@ -131,8 +131,8 @@ fn verdict(script: &Script, setup: Setup) -> Verdict {
 fn certified(script: &Script, setup: Setup) -> Made<Vec<bool>> {
     let mut session = Session::open(script, setup).map_err(|err| format!("{err:?}"))?;
     session.run(script).map_err(|err| format!("{err:?}"))?;
-    let core = session.checker.core();
-    Ok(NATIVE.iter().map(|&word| core.certified(word)).collect())
+    let checker = &session.checker;
+    Ok(NATIVE.iter().map(|&word| checker.certified(word)).collect())
 }
 
 fn agreed(label: &str, script: &Script, setups: &[Setup]) -> Made<Verdict> {
@@ -1149,7 +1149,7 @@ fn falling_back_to_unfolding_is_capped_until_the_next_declaration() -> Made<()> 
         return Err("no names".into());
     };
     let mut result = Ok(());
-    let work = |core: &mut Core| {
+    let work = |core: &mut Core<'_>| {
         result = (|| {
             for _ in 0..2 {
                 super::decl::begin(core);
@@ -1241,7 +1241,7 @@ fn counts_beyond_the_depth_limit_are_judged_by_unfolding() -> Made<()> {
     Ok(())
 }
 
-fn outgrown(core: &mut Core, radix: u64, exponent: Nat, literal: u64) -> Result<bool, Code> {
+fn outgrown(core: &mut Core<'_>, radix: u64, exponent: Nat, literal: u64) -> Result<bool, Code> {
     let name = core.word(Word::Pow);
     let kind = core.constant(name).ok_or(Fail::Invalid)?.kind;
     let mut power = core.named(Word::Pow)?;
@@ -1258,7 +1258,7 @@ fn powers_outgrow_only_literals_they_exceed() -> Made<()> {
     let base = library(STYLES[0])?;
     let mut session = opened(&base)?;
     let mut result = Ok(0_usize);
-    let work = |core: &mut Core| {
+    let work = |core: &mut Core<'_>| {
         result = (|| {
             let mut count = 0_usize;
             for radix in 0..5_u64 {
@@ -1673,7 +1673,7 @@ fn families_keep_to_the_format_of_the_checker_and_of_their_members() -> Made<()>
         let mut last = Ok(());
         for (item, own) in script.items.iter().zip([list, rose]) {
             assert_eq!(last, Ok(()));
-            session.checker.core().v320 = own;
+            session.checker.v320 = own;
             last = session.admit(item);
         }
         assert_eq!(last.is_ok(), list == rose, "{list} {rose} {last:?}");
@@ -1699,24 +1699,27 @@ fn families_keep_to_the_format_of_the_checker_and_of_their_members() -> Made<()>
 #[test]
 fn spending_agrees_with_wide_integers_up_to_the_last_step() -> Made<()> {
     let mut session = opened(&Script::parse(FAMILIES)?)?;
-    let core = session.checker.core();
+    let own = &mut session.own.store;
+    session
+        .checker
+        .inside(own, spend_randomly)
+        .map_err(|err| format!("{err:?}"))
+}
+
+fn spend_randomly(core: &mut Core<'_>) {
     let (mut paid, mut refused) = (0, 0);
     for seed in 0..4_000 {
         let mut random = Random::new(seed);
         let mut wide = || {
             let value = u64::try_from(random.below(usize::MAX)).unwrap_or(0) >> random.below(63);
-            if random.below(2) == 0 {
-                value
-            } else {
-                u64::MAX - value
-            }
+            if random.below(2) == 0 { value } else { !value }
         };
         let (steps, limit) = (wide(), if seed % 2 == 0 { u64::MAX } else { wide() });
         core.steps = steps;
         core.limits.max_steps = limit;
         core.ceiling = limit;
         for cost in [wide(), 1, 0, wide()] {
-            let sum = u128::from(core.steps) + u128::from(cost);
+            let sum = u128::from(core.steps).saturating_add(cost.into());
             let fits = sum <= u128::from(limit);
             let found = if cost == 1 {
                 core.tick()
@@ -1732,7 +1735,6 @@ fn spending_agrees_with_wide_integers_up_to_the_last_step() -> Made<()> {
         }
     }
     assert!(paid > 1_000 && refused > 1_000, "{paid} {refused}");
-    Ok(())
 }
 
 fn oversized(random: &mut Random, size: usize) -> Made<Vec<Declaration>> {
@@ -1845,7 +1847,7 @@ fn parameter_lists_are_paid_for_before_they_are_compared() -> Made<()> {
                 let opened = Session::open(&script, setup);
                 let mut session = opened.map_err(|err| format!("{err:?}"))?;
                 let found = session.run(&script);
-                let spent = session.checker.core().steps;
+                let spent = session.checker.steps;
                 let paid = u64::try_from(size).is_ok_and(|size| size <= max_steps);
                 if !paid {
                     assert_eq!(found, Err(KernelError::StepLimitExceeded), "{size}");
@@ -1867,7 +1869,7 @@ fn opened(script: &Script) -> Made<Session> {
     Ok(session)
 }
 
-fn filled(core: &mut Core, random: &mut Random) -> Result<bool, Code> {
+fn filled(core: &mut Core<'_>, random: &mut Random) -> Result<bool, Code> {
     let nat = core.named(Word::Nat)?;
     let name = core.word(Word::Eq);
     let mut found = Vec::new();
@@ -1903,7 +1905,7 @@ fn filled(core: &mut Core, random: &mut Random) -> Result<bool, Code> {
 #[test]
 fn clearing_the_heap_empties_every_cache_whatever_filled_it() -> Made<()> {
     let mut session = opened(&library(STYLES[0])?)?;
-    let work = |core: &mut Core| {
+    let work = |core: &mut Core<'_>| {
         let mut used = 0_usize;
         for seed in 0..400 {
             let mut random = Random::new(seed);
@@ -1945,7 +1947,7 @@ fn clearing_the_heap_empties_every_cache_whatever_filled_it() -> Made<()> {
 #[test]
 fn handles_are_stored_exactly_when_their_table_has_them() -> Made<()> {
     let mut session = opened(&library(STYLES[0])?)?;
-    let work = |core: &mut Core| {
+    let work = |core: &mut Core<'_>| {
         let invalid = Code::from(Fail::Invalid);
         let (mut kept, mut refused) = (0, 0);
         for seed in 0..2_000 {
@@ -1953,7 +1955,7 @@ fn handles_are_stored_exactly_when_their_table_has_them() -> Made<()> {
             core.steps = 0;
             let sizes = [
                 core.levels.len(),
-                core.param_names.len(),
+                core.library.params_len(),
                 core.heap.size(),
                 core.heap.size(),
             ];
@@ -2085,7 +2087,14 @@ fn batched_binder_quoting_and_min_level_pruning_preserve_open_and_shadowed_binde
         session
             .checker
             .inside(own, |core| {
-                let defs: Vec<_> = core.constants.iter().rev().take(3).copied().collect();
+                let defs: Vec<_> = core
+                    .library
+                    .constants
+                    .iter()
+                    .rev()
+                    .take(3)
+                    .copied()
+                    .collect();
                 for constant in defs {
                     let imported_a = core.imported(constant.ty);
                     let imported_b = core.imported(constant.ty);
@@ -2130,7 +2139,7 @@ fn batched_binder_quoting_and_min_level_pruning_preserve_open_and_shadowed_binde
     Ok(())
 }
 
-fn assert_depends_ceilings(core: &mut Core, switches: Switches) -> Made<()> {
+fn assert_depends_ceilings(core: &mut Core<'_>, switches: Switches) -> Made<()> {
     let nat = core
         .word_app(Word::Nat, &[])
         .map_err(|e| format!("{e:?}"))?;
@@ -2220,7 +2229,7 @@ fn assert_depends_ceilings(core: &mut Core, switches: Switches) -> Made<()> {
 }
 
 fn assert_closed_bit_step(
-    core: &mut Core,
+    core: &mut Core<'_>,
     switches: Switches,
     word: Word,
     found_loop: &super::fuel::Loop,
@@ -2268,7 +2277,7 @@ fn assert_closed_bit_step(
 }
 
 fn assert_real_bit_step(
-    core: &mut Core,
+    core: &mut Core<'_>,
     switches: Switches,
     word: Word,
     found_loop: &super::fuel::Loop,
@@ -2337,7 +2346,7 @@ fn assert_real_bit_step(
     core.ceiling = before_ceiling;
 }
 
-fn assert_bit_step_ceilings(core: &mut Core, switches: Switches) -> Made<()> {
+fn assert_bit_step_ceilings(core: &mut Core<'_>, switches: Switches) -> Made<()> {
     let nat = core
         .word_app(Word::Nat, &[])
         .map_err(|e| format!("{e:?}"))?;
@@ -2407,7 +2416,7 @@ fn fuel_depends_and_bit_step_fail_closed_at_exhausted_step_ceilings() -> Made<()
     Ok(())
 }
 
-fn single_binder_quote(core: &mut Core, at: Val) -> super::fail::Res<super::term::TermId> {
+fn single_binder_quote(core: &mut Core<'_>, at: Val) -> super::fail::Res<super::term::TermId> {
     match core.heap.cell(at) {
         cell @ (Cell::Lam { .. } | Cell::Pi { .. } | Cell::PiOf(_)) => {
             let domain = core.domain(at)?;
@@ -2427,7 +2436,7 @@ fn single_binder_quote(core: &mut Core, at: Val) -> super::fail::Res<super::term
 }
 
 fn assert_random_telescope_equivalence(
-    core: &mut Core,
+    core: &mut Core<'_>,
     vec_name: NameId,
     switches: Switches,
 ) -> Made<()> {
@@ -2496,7 +2505,7 @@ fn assert_random_telescope_equivalence(
 }
 
 fn assert_deep_closed_and_outer_telescopes(
-    core: &mut Core,
+    core: &mut Core<'_>,
     vec_name: NameId,
     switches: Switches,
     depth: usize,
@@ -2553,7 +2562,7 @@ fn assert_deep_closed_and_outer_telescopes(
 }
 
 fn assert_deep_inner_telescope(
-    core: &mut Core,
+    core: &mut Core<'_>,
     vec_name: NameId,
     switches: Switches,
     depth: usize,
@@ -2599,7 +2608,11 @@ fn assert_deep_inner_telescope(
     Ok(())
 }
 
-fn assert_bound_matches_single(core: &mut Core, vec_name: NameId, switches: Switches) -> Made<()> {
+fn assert_bound_matches_single(
+    core: &mut Core<'_>,
+    vec_name: NameId,
+    switches: Switches,
+) -> Made<()> {
     core.reset();
     let nat = core
         .word_app(Word::Nat, &[])

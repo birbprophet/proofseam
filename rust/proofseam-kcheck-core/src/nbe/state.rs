@@ -1,16 +1,18 @@
 use alloc::collections::BTreeMap;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::env::QuotKind;
 use crate::level::{LevelArena, LevelId, NameId, NameTable};
 use crate::limits::Limits;
 use crate::nat::Nat;
-use crate::policy::AxiomPolicy;
 
 use super::fail::{Code, Fail, Res};
+use super::library::{Certified, Draft, Library, Own};
 use super::quote::QuoteMap;
 use super::recall::{Found, Key, Recall};
-use super::table::{Memo, index};
+use super::table::{Memo, index, stacked};
+use super::tables::Tables;
 use super::term::{Node, TermId};
 use super::value::{Cell, Heap, Val};
 
@@ -64,7 +66,7 @@ pub(super) enum Native {
     Xor,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Ctor {
     pub(super) induct: NameId,
     pub(super) cidx: u32,
@@ -92,7 +94,7 @@ impl Traits {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Inductive {
     pub(super) params: usize,
     pub(super) indices: usize,
@@ -147,7 +149,7 @@ impl Switches {
     pub const ALL: Self = Self(u32::MAX);
     pub const NONE: Self = Self(0);
 
-    const fn has(self, bit: u32) -> bool {
+    pub(super) const fn has(self, bit: u32) -> bool {
         self.0.wrapping_shr(bit) & 1 != 0
     }
 }
@@ -204,17 +206,33 @@ impl Side {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+const PAGE_BITS: u32 = 8;
+const PAGE: usize = 1 << PAGE_BITS;
+
+#[derive(Clone, Debug)]
 pub(super) struct Fixed {
-    base: Vec<u32>,
+    places: Vec<u32>,
+    pages: Vec<u32>,
+    opened: Vec<usize>,
     scratch: Vec<u32>,
-    touched: Vec<u32>,
 }
 
 impl Fixed {
+    fn new(terms: usize) -> Self {
+        Self {
+            places: vec![0; terms.wrapping_shr(PAGE_BITS).saturating_add(1)],
+            pages: vec![0; PAGE],
+            opened: Vec::new(),
+            scratch: Vec::new(),
+        }
+    }
+
     #[inline]
     pub(super) fn get(&self, term: TermId) -> Val {
-        if let Some(&known) = self.base.get(index(term.0)) {
+        let at = index(term.0);
+        if let Some(&page) = self.places.get(at.wrapping_shr(PAGE_BITS))
+            && let Some(&known) = self.pages.get(index(page) | at & (PAGE - 1))
+        {
             return Val(known);
         }
         self.outside(term)
@@ -228,28 +246,40 @@ impl Fixed {
     }
 
     pub(super) fn set(&mut self, term: TermId, value: Val) {
-        let (list, at) = match term.scratch_index() {
-            None => {
-                self.touched.push(term.0);
-                (&mut self.base, index(term.0))
+        if let Some(at) = term.scratch_index() {
+            if self.scratch.len() <= at {
+                self.scratch.resize(at.saturating_add(1), 0);
             }
-            Some(at) => (&mut self.scratch, at),
-        };
-        if list.len() <= at {
-            list.resize(at.saturating_add(1), 0);
+            if let Some(slot) = self.scratch.get_mut(at) {
+                *slot = value.0;
+            }
+            return;
         }
-        if let Some(slot) = list.get_mut(at) {
+        let at = index(term.0);
+        let place = at.wrapping_shr(PAGE_BITS);
+        let Some(page) = self.places.get_mut(place) else {
+            return;
+        };
+        if *page == 0 {
+            let Ok(next) = u32::try_from(self.pages.len()) else {
+                return;
+            };
+            *page = next;
+            self.opened.push(place);
+            self.pages.resize(self.pages.len().saturating_add(PAGE), 0);
+        }
+        if let Some(slot) = self.pages.get_mut(index(*page) | at & (PAGE - 1)) {
             *slot = value.0;
         }
     }
 
     fn clear(&mut self) {
-        for &term in &self.touched {
-            if let Some(slot) = self.base.get_mut(index(term)) {
-                *slot = 0;
+        for place in self.opened.drain(..) {
+            if let Some(page) = self.places.get_mut(place) {
+                *page = 0;
             }
         }
-        self.touched.clear();
+        self.pages.truncate(PAGE);
         self.scratch.clear();
     }
 }
@@ -436,7 +466,7 @@ macro_rules! known {
         pub(super) const WORDS: &[&str] = &[$($text),*];
 
         impl Word {
-            const fn at(self) -> u32 {
+            pub(super) const fn at(self) -> u32 {
                 match self { $(Self::$name => $at),* }
             }
         }
@@ -507,25 +537,21 @@ pub(super) fn word_bytes() -> usize {
     WORDS.iter().map(|word| word.len()).sum()
 }
 
-pub struct Core {
-    pub(super) heap: Heap,
+pub struct Core<'a> {
+    pub(super) heap: Heap<'a>,
     pub(super) levels: LevelArena,
     pub(super) caches: Caches,
     pub(super) fixed: Fixed,
-    pub(super) constants: Vec<Constant>,
-    pub(super) by_name: Vec<u32>,
-    pub(super) inductives: Vec<Inductive>,
-    pub(super) recursors: Vec<Recursor>,
-    pub(super) calls: Vec<TermId>,
-    pub(super) param_lists: BTreeMap<Vec<NameId>, u32>,
-    pub(super) param_names: Vec<Vec<NameId>>,
-    pub(super) known: Vec<NameId>,
-    pub(super) certified: u64,
+    pub(super) library: &'a Library,
+    pub(super) names: &'a NameTable,
+    pub(super) tables: &'a Tables,
+    pub(super) own: Own,
+    pub(super) visible: usize,
+    pub(super) certified: Certified,
     pub(super) args: Vec<Val>,
     pub(super) spine: Vec<TermId>,
     pub(super) fault: u32,
     pub(super) var_types: BTreeMap<u32, TermId>,
-    pub(super) policy: AxiomPolicy,
     pub(super) limits: Limits,
     pub(super) v320: bool,
     pub(super) steps: u64,
@@ -534,66 +560,80 @@ pub struct Core {
     pub(super) depth: u32,
     pub(super) retreats: u32,
     pub(super) fresh_level: u32,
-    pub(super) declared: usize,
     pub(super) persist: bool,
     pub(super) list_buffer: Vec<LevelId>,
     pub(super) quote_map: QuoteMap,
     pub(super) import_cache: QuoteMap,
 }
 
-impl Core {
+impl<'a> Core<'a> {
     pub(super) fn new(
-        names: &mut NameTable,
-        policy: AxiomPolicy,
+        tables: &'a Tables,
+        library: &'a Library,
         limits: Limits,
         on: Switches,
-    ) -> Res<Self> {
-        let heap = Heap::new(limits.max_nodes, on.has(5), on.has(8));
-        let levels = LevelArena::with_limits(limits);
-        let mut known = Vec::new();
-        for text in WORDS {
-            known.push(names.intern(text).ok_or(Fail::Nodes)?);
-        }
-        Ok(Self {
-            heap,
-            levels,
+        v320: bool,
+    ) -> Self {
+        Self {
+            heap: Heap::new(&tables.terms, limits.max_nodes, on.has(5), on.has(8)),
+            levels: tables.levels.fork(),
             caches: Caches::new(on),
-            fixed: Fixed::default(),
-            constants: Vec::new(),
-            by_name: Vec::new(),
-            inductives: Vec::new(),
-            recursors: Vec::new(),
-            calls: Vec::new(),
+            fixed: Fixed::new(tables.terms.base_len()),
+            library,
+            names: &tables.names,
+            tables,
+            own: Own::default(),
+            visible: 0,
+            certified: library.certified_before(0),
             args: Vec::new(),
             spine: Vec::new(),
             fault: 0,
             var_types: BTreeMap::new(),
-            param_lists: BTreeMap::new(),
-            param_names: Vec::new(),
-            known,
-            certified: 0,
-            policy,
             limits,
-            v320: false,
+            v320,
             steps: 0,
             ceiling: limits.max_steps,
             wasted: 0,
             depth: 0,
             retreats: 0,
             fresh_level: 0,
-            declared: usize::MAX,
             persist: on.has(9),
             list_buffer: Vec::new(),
             quote_map: QuoteMap::new(MEMO_LIMIT),
             import_cache: QuoteMap::new(MEMO_LIMIT),
-        })
+        }
+    }
+
+    pub(super) fn renew(&mut self) {
+        self.reset();
+        self.levels.rewind(self.tables.levels.len());
+        self.heap.terms.forget();
+    }
+
+    pub(super) fn look_back(&mut self, visible: usize) {
+        self.own.clear();
+        self.visible = visible;
+        if visible < self.certified.from || visible >= self.certified.until {
+            let words = self.certified.words;
+            self.certified = self.library.certified_before(visible);
+            if self.certified.words != words {
+                self.reset();
+            }
+        }
+    }
+
+    pub(super) const fn draft(&mut self) -> Draft<'_> {
+        Draft {
+            library: self.library,
+            visible: self.visible,
+            own: &mut self.own,
+            source: &self.tables.terms,
+            levels: &self.levels,
+        }
     }
 
     pub(super) fn word(&self, word: Word) -> NameId {
-        self.known
-            .get(index(word.at()))
-            .copied()
-            .unwrap_or(NameId(u32::MAX))
+        self.library.word(word)
     }
 
     pub(super) fn is(&self, name: NameId, word: Word) -> bool {
@@ -601,27 +641,21 @@ impl Core {
     }
 
     pub(super) const fn certified(&self, word: Word) -> bool {
-        self.certified.wrapping_shr(word.at()) & 1 != 0
-    }
-
-    pub(super) const fn certify(&mut self, word: Word) {
-        self.certified |= 1_u64.wrapping_shl(word.at());
+        self.certified.words.wrapping_shr(word.at()) & 1 != 0
     }
 
     #[inline]
     pub(super) fn constant(&self, name: NameId) -> Option<&Constant> {
-        let &at = self.by_name.get(index(name.0))?;
-        self.constants.get(index(at.checked_sub(1)?))
+        match self.library.place(name) {
+            Some(at) if at < self.visible => self.library.constants.get(at),
+            _ => self.own.constant(name),
+        }
     }
 
     pub(super) fn require_declared(&self, word: Word) -> Res<NameId> {
         let name = self.word(word);
-        let known = self
-            .by_name
-            .get(index(name.0))
-            .and_then(|at| at.checked_sub(1))
-            .is_some_and(|at| index(at) < self.declared);
-        if known {
+        let known = self.library.place(name);
+        if known.is_some_and(|at| at < self.visible) {
             Ok(name)
         } else {
             Err(Fail::Unknown(name).into())
@@ -629,48 +663,24 @@ impl Core {
     }
 
     pub(super) fn inductive(&self, name: NameId) -> Option<&Inductive> {
-        match self.constant(name)?.kind {
-            Kind::Inductive(at) => self.inductives.get(index(at)),
-            _ => None,
-        }
+        let Kind::Inductive(at) = self.constant(name)?.kind else {
+            return None;
+        };
+        stacked(&self.library.inductives, &self.own.inductives, index(at))
     }
 
-    pub(super) fn params_id(&mut self, names: &[NameId]) -> Res<u32> {
-        if let Some(&id) = self.param_lists.get(names) {
-            return Ok(id);
-        }
-        let id = u32::try_from(self.param_names.len()).map_err(|_| Fail::Nodes)?;
-        self.param_names.push(names.to_vec());
-        self.param_lists.insert(names.to_vec(), id);
-        Ok(id)
+    #[inline]
+    pub(super) fn recursor(&self, at: u32) -> Option<&Recursor> {
+        stacked(&self.library.recursors, &self.own.recursors, index(at))
     }
 
     pub(super) fn params(&self, id: u32) -> Res<&[NameId]> {
-        let names = self.param_names.get(index(id)).ok_or(Fail::Invalid)?;
-        Ok(names)
+        self.library.params(id)
     }
 
     pub(super) fn root(&mut self, params: u32, levels: u32) -> Res<u32> {
         self.params(params)?;
         self.heap.root(params, levels)
-    }
-
-    pub(super) fn declare(&mut self, name: NameId, constant: Constant) -> Res<()> {
-        let value = match constant.kind {
-            Kind::Definition { value, .. } | Kind::Theorem { value } => value,
-            _ => constant.ty,
-        };
-        if !self.heap.terms.owns(constant.ty) || !self.heap.terms.owns(value) {
-            return Err(Fail::Invalid.into());
-        }
-        let at = index(name.0);
-        if self.by_name.len() <= at {
-            self.by_name.resize(at.saturating_add(1), 0);
-        }
-        self.constants.push(constant);
-        let id = u32::try_from(self.constants.len()).map_err(|_| Fail::Nodes)?;
-        *self.by_name.get_mut(at).ok_or(Fail::Invalid)? = id;
-        Ok(())
     }
 
     #[inline]

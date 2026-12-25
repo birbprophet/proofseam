@@ -18,7 +18,7 @@ pub(super) struct Typed {
     pub(super) value: Val,
 }
 
-impl Core {
+impl Core<'_> {
     pub(super) fn check(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
         let info = self.heap.terms.get(term);
         match info.node {

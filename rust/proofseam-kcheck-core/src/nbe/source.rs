@@ -1,7 +1,13 @@
-use super::table::index;
-use super::term::{Node, Term, TermId, Terms};
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use super::copies::Copies;
+use super::fail::{Code, Fail};
+use super::table::{Interner, hash1, hash2, index, pair};
+use super::term::{Meta, Node, SCRATCH, Term, TermId, admit};
 use crate::expr::{ConstArgsId, ExportId, ExportNode, ExprId, LitId, Literal};
 use crate::level::{LevelArena, LevelId};
+use crate::limits::payload_limit;
 use crate::nat::Nat;
 
 #[derive(Clone, Copy, Debug)]
@@ -16,20 +22,132 @@ pub trait Records {
     fn binding(&mut self, at: usize) -> Option<Binding>;
 }
 
-impl Terms {
+pub fn hash_nat(value: &Nat) -> u32 {
+    let mut state = 0;
+    for &limb in value.as_limbs() {
+        state = hash2(pair(0, state), limb);
+    }
+    state
+}
+
+fn hash_text(value: &str) -> u32 {
+    let mut state = 0;
+    for byte in value.bytes() {
+        state = hash1(pair(state, u32::from(byte)));
+    }
+    state
+}
+
+#[derive(Clone, Debug)]
+pub struct Source {
+    exports: Option<Vec<TermId>>,
+    copies: Copies,
+    base: Vec<Term>,
+    meta: Meta<'static>,
+    nats: Vec<Nat>,
+    known_nats: Interner,
+    strings: Vec<String>,
+    known_strings: Interner,
+    max_nodes: usize,
+}
+
+impl Source {
     #[must_use]
-    pub fn source(max_export: u32, max_scratch: u32) -> Self {
-        Self::new(max_export, max_scratch, true)
+    pub fn new(max_nodes: u32) -> Self {
+        let most = index(max_nodes.min(SCRATCH - 1));
+        Self {
+            exports: None,
+            copies: Copies::default(),
+            base: Vec::new(),
+            meta: Meta::new(most, payload_limit(max_nodes)),
+            nats: Vec::new(),
+            known_nats: Interner::new(),
+            strings: Vec::new(),
+            known_strings: Interner::new(),
+            max_nodes: most,
+        }
+    }
+
+    #[must_use]
+    pub fn base(&self) -> &[Term] {
+        &self.base
+    }
+
+    #[must_use]
+    pub fn first(&self) -> &[u32] {
+        self.copies.firsts()
+    }
+
+    #[must_use]
+    pub const fn meta(&self) -> &Meta<'static> {
+        &self.meta
+    }
+
+    pub fn note_copies(&mut self) -> Result<(), Code> {
+        self.copies
+            .note(&mut self.base)
+            .ok_or_else(|| Fail::Nodes.into())
+    }
+
+    pub fn settle(&mut self) {
+        self.copies.settle();
     }
 
     #[must_use]
     pub fn owns(&self, at: TermId) -> bool {
-        at.is_base() && index(at.0) < self.base_len()
+        at.is_base() && index(at.0) < self.base.len()
     }
 
     #[must_use]
     pub const fn export_len(&self) -> usize {
-        self.exported_len()
+        match &self.exports {
+            None => self.base.len(),
+            Some(exports) => exports.len(),
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn exported(&self, id: u32) -> Option<TermId> {
+        self.exports.as_ref().map_or_else(
+            || (index(id) < self.base.len()).then_some(TermId(id)),
+            |exports| exports.get(index(id)).copied(),
+        )
+    }
+
+    pub fn alias(&mut self, id: u32) -> Result<u32, Code> {
+        let at = self.exported(id).ok_or(Fail::Invalid)?;
+        let next = self.admit(self.export_len())?;
+        let len = u32::try_from(self.base.len()).map_err(|_| Fail::Nodes)?;
+        self.exports
+            .get_or_insert_with(|| (0..len).map(TermId).collect())
+            .push(at);
+        Ok(next)
+    }
+
+    #[must_use]
+    pub const fn base_len(&self) -> usize {
+        self.base.len()
+    }
+
+    fn admit(&self, len: usize) -> Result<u32, Code> {
+        admit(len, self.max_nodes)
+    }
+
+    #[must_use]
+    pub fn nat_value(&self, id: u32) -> Option<&Nat> {
+        self.nats.get(index(id))
+    }
+
+    #[must_use]
+    pub fn text(&self, id: u32) -> Option<&str> {
+        self.strings.get(index(id)).map(String::as_str)
+    }
+
+    #[must_use]
+    pub fn find_nat(&self, hash: u32, value: &Nat) -> Option<u32> {
+        self.known_nats
+            .find(hash, |id| self.nats.get(index(id)) == Some(value))
     }
 
     #[must_use]
@@ -46,7 +164,20 @@ impl Terms {
 
     #[must_use]
     pub fn export_is_closed(&self, id: ExportId) -> bool {
-        self.exported(id.0).is_some_and(|at| self.get(at).closed())
+        self.exported(id.0)
+            .and_then(|at| self.base.get(index(at.0)))
+            .is_some_and(Term::closed)
+    }
+
+    #[inline]
+    pub(super) fn append(&mut self, term: Term) -> Result<TermId, Code> {
+        self.admit(self.export_len())?;
+        let id = self.admit(self.base.len())?;
+        self.base.push(term);
+        if let Some(exports) = &mut self.exports {
+            exports.push(TermId(id));
+        }
+        Ok(TermId(id))
     }
 
     #[inline]
@@ -56,12 +187,26 @@ impl Terms {
         Some(ExportId(id))
     }
 
+    #[inline]
+    fn refer(&mut self, at: TermId) -> bool {
+        self.base.get_mut(index(at.0)).is_some_and(|term| {
+            term.refer();
+            true
+        })
+    }
+
+    pub(super) fn shape(&mut self, node: Node) -> Result<Term, Code> {
+        let base = &self.base;
+        self.meta.shape(node, |id| base.get(index(id.0)).copied())
+    }
+
     fn keep(&mut self, node: Node) -> Option<ExportId> {
         let known = match node {
             Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => self.refer(a) && self.refer(b),
             Node::Let(a, b, c) => self.refer(a) && self.refer(b) && self.refer(c),
             Node::Proj { value, .. } => self.refer(value),
-            Node::Nat(id) => TermId(id).is_base(),
+            Node::Nat(id) => self.nat_value(id).is_some(),
+            Node::Str(id) | Node::Bytes(id) => self.text(id).is_some(),
             _ => true,
         };
         if !known {
@@ -76,20 +221,38 @@ impl Terms {
         self.keep(Node::App(self.exported(function.0)?, self.exported(arg.0)?))
     }
 
+    #[inline(never)]
+    fn bound_term(&mut self, base: &mut [Term], found: Binding) -> Option<Term> {
+        let domain = base.get_mut(index(found.ty))?;
+        domain.refer();
+        let domain = *domain;
+        let inner = base.get_mut(index(found.body))?;
+        inner.refer();
+        let inner = *inner;
+        let (ty, body) = (TermId(found.ty), TermId(found.body));
+        let node = if found.is_forall {
+            Node::Pi(ty, body)
+        } else {
+            Node::Lam(ty, body)
+        };
+        self.meta.join(node, &domain, &inner, true).ok()
+    }
+
     #[inline]
     pub fn append_run(&mut self, most: usize, records: &mut impl Records) -> Option<usize> {
-        let room = self.capacity().saturating_sub(self.export_len());
+        let room = self.max_nodes.saturating_sub(self.export_len());
         let most = most.min(room);
-        if self.has_exports() {
+        if self.exports.is_some() {
             return self.append_mapped(most, records);
         }
-        let mut base = self.lend_base();
+        let mut base = core::mem::take(&mut self.base);
         let mut count = 0_usize;
         let mut whole = true;
         while count < most {
-            let term = if let Some((f, x)) = records.application(base.len()) {
-                self.applied(&mut base, f, x)
-            } else if let Some(binding) = records.binding(base.len()) {
+            let at = base.len();
+            let term = if let Some((f, x)) = records.application(at) {
+                self.meta.applied(&mut base, f, x)
+            } else if let Some(binding) = records.binding(at) {
                 self.bound_term(&mut base, binding)
             } else {
                 break;
@@ -101,7 +264,7 @@ impl Terms {
             base.push(term);
             count = count.wrapping_add(1);
         }
-        self.return_base(base);
+        self.base = base;
         whole.then_some(count)
     }
 
@@ -167,12 +330,45 @@ impl Terms {
     }
 
     pub fn intern_levels(&mut self, args: &[LevelId]) -> Option<ConstArgsId> {
-        self.level_list(args).ok().map(ConstArgsId)
+        self.meta.level_list(args).ok().map(ConstArgsId)
     }
 
     pub fn intern_nat(&mut self, value: Nat) -> Option<Literal> {
-        let id = self.base_nat(value).ok()?;
+        let id = self.nat(value).ok()?;
         Some(Literal::Nat(LitId(id)))
+    }
+
+    fn nat(&mut self, value: Nat) -> Result<u32, Code> {
+        let hash = hash_nat(&value);
+        if let Some(id) = self.find_nat(hash, &value) {
+            return Ok(id);
+        }
+        self.meta.charge(value.as_limbs().len().saturating_mul(8))?;
+        let id = self.admit(self.nats.len())?;
+        self.nats.push(value);
+        self.known_nats.add(hash, id);
+        Ok(id)
+    }
+
+    fn string(&mut self, value: &str) -> Result<u32, Code> {
+        let hash = hash_text(value);
+        let strings = &self.strings;
+        if let Some(id) = self.known_strings.find(hash, |id| {
+            strings.get(index(id)).is_some_and(|s| s == value)
+        }) {
+            return Ok(id);
+        }
+        self.meta.charge(value.len())?;
+        let id = self.admit(self.strings.len())?;
+        self.strings.push(String::from(value));
+        self.known_strings.add(hash, id);
+        Ok(id)
+    }
+
+    fn describe(&mut self, levels: &LevelArena, node: Node) -> Result<Term, Code> {
+        let base = &self.base;
+        self.meta
+            .describe(levels, node, |id| base.get(index(id.0)).copied())
     }
 
     pub fn intern_text(&mut self, text: &str) -> Option<LitId> {
@@ -185,10 +381,10 @@ mod tests {
     use alloc::vec::Vec;
 
     use super::super::fail::{Code, Fail};
-    use super::super::term::{Node, Terms};
+    use super::super::term::Node;
+    use super::Source;
     use crate::expr::{ConstArgsId, ExportId, ExportNode, LitId, Literal};
     use crate::level::{LevelArena, NameId};
-    use crate::nat::Nat;
 
     #[test]
     fn exports_match_a_bounded_list_under_every_mix_of_operations() {
@@ -202,7 +398,7 @@ mod tests {
         };
         for capacity in 0..24 {
             for _ in 0..16 {
-                let mut terms = Terms::source(capacity, capacity);
+                let mut terms = Source::new(capacity);
                 let mut model = Vec::new();
                 let room = usize::try_from(capacity).unwrap_or(0);
                 for _ in 0..64 {
@@ -245,11 +441,8 @@ mod tests {
                                 let node = ExportNode::Lit(literal);
                                 assert_eq!(terms.push_export(&levels, node), None);
                             }
-                            let nat = terms.nat(Nat::from_u64(0)).map(LitId);
-                            if let Ok(nat) = nat {
-                                let node = ExportNode::Lit(Literal::Nat(nat));
-                                assert_eq!(terms.push_export(&levels, node), None);
-                            }
+                            let fresh = ExportNode::Lit(Literal::Nat(LitId(1 << 31)));
+                            assert_eq!(terms.push_export(&levels, fresh), None);
                             let node = ExportNode::Const(NameId(0), ConstArgsId(at + 1));
                             assert_eq!(terms.push_export(&levels, node), None);
                         }

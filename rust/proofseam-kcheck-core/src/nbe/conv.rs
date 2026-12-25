@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use super::fail::{Code, Fail, Res};
 use super::state::{Core, Kind, Mode, Proof, Side, Traits, Word};
-use super::table::{index, pair};
+use super::table::pair;
 use super::tally::{Event, hit};
 use super::term::Node;
 use super::value::{Cell, Val};
@@ -52,7 +52,7 @@ fn failed_key(a: Val, b: Val) -> u64 {
     }
 }
 
-impl Core {
+impl Core<'_> {
     pub(super) fn conv(&mut self, a: Val, b: Val) -> Res<bool> {
         if a == b {
             return Ok(true);
@@ -787,7 +787,7 @@ impl Core {
                 ctor.params.saturating_add(ctor.fields)
             }
             Some(Kind::Recursor(at)) => {
-                let rec = self.recursors.get(index(at)).ok_or(Fail::Invalid)?;
+                let rec = self.recursor(at).ok_or(Fail::Invalid)?;
                 if !(rec.eta || rec.k) || rec.rules.is_empty() {
                     return Ok(false);
                 }

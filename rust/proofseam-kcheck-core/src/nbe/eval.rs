@@ -1,7 +1,7 @@
 use super::fail::{Fail, Res};
 use super::recall::Key;
 use super::state::{Core, Side};
-use super::table::{index, pair, split};
+use super::table::{pair, split};
 use super::tally::{Event, hit};
 use super::term::{Node, Term, TermId};
 use super::value::{Cell, Scope, Shape, Val};
@@ -9,7 +9,7 @@ use crate::level::{LevelId, NameId};
 
 const LARGE: u32 = 8;
 
-impl Core {
+impl Core<'_> {
     #[inline]
     pub(super) fn eval(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
         let info = self.heap.terms.get(term);
@@ -291,10 +291,10 @@ impl Core {
             return Ok(LevelId(split(known).1));
         }
         let (params, list) = self.heap.root_parts(root).ok_or(Fail::Invalid)?;
-        let names = self.param_names.get(index(params)).ok_or(Fail::Invalid)?;
+        let names = self.library.params(params)?;
         let cost = u64::try_from(names.len()).unwrap_or(u64::MAX);
         self.spend(cost)?;
-        let names = self.param_names.get(index(params)).ok_or(Fail::Invalid)?;
+        let names = self.library.params(params)?;
         let args = self.heap.terms.levels(list);
         let value = self
             .levels

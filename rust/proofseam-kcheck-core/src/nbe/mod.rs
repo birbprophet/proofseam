@@ -9,6 +9,8 @@ mod identity;
 mod import;
 mod inductive;
 mod infer;
+mod layer;
+mod library;
 mod machine;
 #[cfg(test)]
 mod model;
@@ -24,7 +26,7 @@ pub mod tally;
 mod term;
 mod value;
 
-pub use import::{Checker, Entry};
+pub use import::{Checker, Entry, Worker};
 pub use source::{Binding, Records};
 pub use state::Switches;
 pub use tables::Tables;

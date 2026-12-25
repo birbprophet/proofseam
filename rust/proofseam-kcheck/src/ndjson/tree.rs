@@ -12,6 +12,7 @@ use proofseam_kcheck_core::nat::Nat;
 use proofseam_kcheck_core::nbe::{Entry, Records};
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
+use super::pool::Fault;
 use super::store::Store;
 
 pub struct Tree {
@@ -137,5 +138,9 @@ impl Store for Tree {
 
     fn admit_entry(&mut self, _: &Entry<'_>) -> Option<Result<(), KernelError>> {
         None
+    }
+
+    fn settle(&mut self) -> Result<(), Fault> {
+        Ok(())
     }
 }

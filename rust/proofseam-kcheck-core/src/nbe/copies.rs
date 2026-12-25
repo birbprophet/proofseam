@@ -54,15 +54,12 @@ fn ranks(all: u32, left: u32, right: u32) -> u64 {
 
 impl Copies {
     #[must_use]
-    #[inline]
-    pub fn first(&self, term: TermId) -> TermId {
-        self.first
-            .get(index(term.0))
-            .map_or(term, |&first| TermId(first))
+    pub fn firsts(&self) -> &[u32] {
+        &self.first
     }
 
-    pub(super) const fn len(&self) -> usize {
-        self.first.len()
+    pub fn settle(&mut self) {
+        self.slots = Vec::new();
     }
 
     #[inline]
@@ -83,7 +80,8 @@ impl Copies {
     }
 
     pub fn note(&mut self, terms: &mut [Term]) -> Option<()> {
-        self.first.reserve(terms.len().saturating_sub(self.len()));
+        self.first
+            .reserve(terms.len().saturating_sub(self.first.len()));
         while self.slots.len() < MOST && terms.len() >= self.slots.len() {
             self.grow();
         }

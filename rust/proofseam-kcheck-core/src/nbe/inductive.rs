@@ -4,13 +4,14 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::decl::{Header, check_params};
-use super::decl::{add, begin, check_header, check_scope};
+use super::decl::{begin, check_header, check_scope};
 use super::fail::{Fail, Reason, Res};
+use super::library::{Draft, Library};
 use super::state::{Core, Ctor, Inductive, Kind, Proof, Recursor, Rule, Traits, Word};
 use super::table::index;
 use super::term::{Node, TermId};
 use crate::env::InductiveFlags;
-use crate::level::{LevelId, NameId, NameTable};
+use crate::level::{LevelId, NameId};
 
 #[derive(Clone, Debug)]
 pub(super) struct TypeDecl {
@@ -149,67 +150,108 @@ fn count(n: usize) -> Res<u32> {
     u32::try_from(n).map_err(|_| Fail::Nodes.into())
 }
 
-pub(super) fn admit_family(core: &mut Core, names: &mut NameTable, block: &Block) -> Res<()> {
-    begin(core);
-    core.caches.begin_pending();
-    core.declared = core.constants.len();
-    let certified = check_family(core, names, block);
-    core.declared = usize::MAX;
-    core.caches.end_pending();
-    if let Some(word) = certified? {
-        core.certify(word);
-        core.reset();
+fn special(library: &Library, name: NameId) -> bool {
+    [Word::Nat, Word::Bool, Word::Eq, Word::Iff, Word::Nonempty]
+        .into_iter()
+        .any(|word| library.word(word) == name)
+}
+
+fn names(block: &Block) -> impl Iterator<Item = NameId> {
+    let types = block.types.iter().map(|decl| decl.header.name);
+    let ctors = block.ctors.iter().map(|decl| decl.header.name);
+    let recs = block.recs.iter().map(|decl| decl.header.name);
+    types.chain(ctors).chain(recs)
+}
+
+const fn size(block: &Block) -> usize {
+    block
+        .types
+        .len()
+        .saturating_add(block.ctors.len())
+        .saturating_add(block.recs.len())
+}
+
+pub(super) fn foretell(draft: &mut Draft<'_>, block: &Block, v320: bool) -> Res<bool> {
+    let fresh: BTreeSet<NameId> = names(block).collect();
+    let plain = v320
+        && !block.types.is_empty()
+        && fresh.len() == size(block)
+        && block.types.iter().all(|decl| {
+            decl.flags != InductiveFlags::V310 && !special(draft.library, decl.header.name)
+        })
+        && fresh.iter().all(|&name| draft.constant(name).is_none());
+    if !plain {
+        return Ok(false);
     }
+    for decl in &block.types {
+        add(draft, &decl.header, Kind::Pending)?;
+    }
+    for decl in &block.ctors {
+        add(draft, &decl.header, Kind::Constructor(decl.shape()))?;
+    }
+    let shape = Shape {
+        v320,
+        traits: Traits(0),
+    };
+    install(draft, block, shape)?;
+    Ok(true)
+}
+
+fn add(draft: &mut Draft<'_>, header: &Header, kind: Kind) -> Res<()> {
+    let constant = draft.made(&header.params, header.ty, kind)?;
+    draft.own.add(header.name, constant);
     Ok(())
 }
 
-fn check_family(core: &mut Core, names: &mut NameTable, block: &Block) -> Res<Option<Word>> {
+impl CtorDecl {
+    fn shape(&self) -> Ctor {
+        Ctor {
+            induct: self.induct,
+            cidx: self.cidx,
+            params: index(self.params),
+            fields: index(self.fields),
+        }
+    }
+}
+
+pub(super) fn admit_family(core: &mut Core<'_>, block: &Block) -> Res<Option<Word>> {
+    begin(core);
+    core.caches.begin_pending();
+    let certified = check_family(core, block);
+    core.caches.end_pending();
+    certified
+}
+
+fn check_family(core: &mut Core<'_>, block: &Block) -> Res<Option<Word>> {
     let first = block
         .types
         .first()
         .ok_or(Fail::Inductive(Reason::EmptyFamily))?;
-    let fresh: BTreeSet<NameId> = block
-        .types
-        .iter()
-        .map(|t| t.header.name)
-        .chain(block.ctors.iter().map(|c| c.header.name))
-        .chain(block.recs.iter().map(|r| r.header.name))
-        .collect();
-    let total = block
-        .types
-        .len()
-        .saturating_add(block.ctors.len())
-        .saturating_add(block.recs.len());
-    require(fresh.len() == total, Reason::DuplicateDeclaration)?;
+    let fresh: BTreeSet<NameId> = names(block).collect();
+    require(fresh.len() == size(block), Reason::DuplicateDeclaration)?;
     for decl in &block.types {
         check_header(core, &decl.header)?;
     }
     for decl in &block.types {
-        add(core, &decl.header, Kind::Pending)?;
+        add(&mut core.draft(), &decl.header, Kind::Pending)?;
     }
     let mut family = open_family(core, block, first)?;
-    let mut constructors = Vec::new();
     for decl in &block.ctors {
         check_header(core, &decl.header)?;
-        constructors.push(Ctor {
-            induct: decl.induct,
-            cidx: decl.cidx,
-            params: index(decl.params),
-            fields: index(decl.fields),
-        });
     }
-    for (decl, &ctor) in block.ctors.iter().zip(&constructors) {
-        add(core, &decl.header, Kind::Constructor(ctor))?;
+    for decl in &block.ctors {
+        let kind = Kind::Constructor(decl.shape());
+        add(&mut core.draft(), &decl.header, kind)?;
     }
     let recursive = family.cases(core)?;
     let shape = family.shape(core, recursive)?;
     let word = family.primitive(core)?;
-    family.recursors(core, names, shape)?;
-    install(core, block, shape)?;
+    family.recursors(core, shape)?;
+    install(&mut core.draft(), block, shape)?;
     Ok(word)
 }
 
-fn install(core: &mut Core, block: &Block, shape: Shape) -> Res<()> {
+fn install(draft: &mut Draft<'_>, block: &Block, shape: Shape) -> Res<()> {
     for (at, decl) in block.types.iter().enumerate() {
         let traits = match decl.flags {
             InductiveFlags::V320 { .. } => declared(decl.flags),
@@ -221,16 +263,16 @@ fn install(core: &mut Core, block: &Block, shape: Shape) -> Res<()> {
                 ),
         };
         let mut result = decl.header.ty;
-        while let Node::Pi(_, body) = core.node(result) {
+        while let Node::Pi(_, body) = draft.node(result) {
             result = body;
         }
-        let sort = match core.node(result) {
+        let sort = match draft.node(result) {
             Node::Sort(level) => Some(level),
             _ => None,
         };
         let proof = match sort {
-            Some(level) if core.levels.is_always_zero(level) => Proof::Always,
-            Some(level) if core.levels.is_nonzero(level) => Proof::Never,
+            Some(level) if draft.levels.is_always_zero(level) => Proof::Always,
+            Some(level) if draft.levels.is_nonzero(level) => Proof::Never,
             _ => Proof::Maybe,
         };
         let info = Inductive {
@@ -242,31 +284,27 @@ fn install(core: &mut Core, block: &Block, shape: Shape) -> Res<()> {
             v320: shape.v320,
             proof,
         };
-        let id = count(core.inductives.len())?;
-        core.inductives.push(info);
-        let slot = *core
-            .by_name
-            .get(index(decl.header.name.0))
-            .ok_or(Fail::Invalid)?;
-        core.constants
-            .get_mut(index(slot.checked_sub(1).ok_or(Fail::Invalid)?))
-            .ok_or(Fail::Invalid)?
-            .kind = Kind::Inductive(id);
+        let below = draft.library.inductives.len();
+        let id = count(below.saturating_add(draft.own.inductives.len()))?;
+        draft.own.inductives.push(info);
+        let constant = draft.own.constant_mut(decl.header.name);
+        constant.ok_or(Fail::Invalid)?.kind = Kind::Inductive(id);
     }
     for decl in &block.recs {
         let prefix = index(decl.params)
             .saturating_add(index(decl.motives))
             .saturating_add(index(decl.minors));
-        let induct = major_name(core, decl)?;
-        let (eta, proof) = core.inductive(induct).map_or((false, Proof::Maybe), |i| {
+        let induct = major_name(draft, decl)?;
+        let (eta, proof) = draft.inductive(induct).map_or((false, Proof::Maybe), |i| {
             (i.traits.has(Traits::ETA), i.proof)
         });
-        let id = count(core.recursors.len())?;
+        let below = draft.library.recursors.len();
+        let id = count(below.saturating_add(draft.own.recursors.len()))?;
         let mut rules = Vec::with_capacity(decl.rules.len());
         for rule in &decl.rules {
-            rules.push(compile_rule(core, rule, prefix)?);
+            rules.push(compile_rule(draft, rule, prefix)?);
         }
-        core.recursors.push(Recursor {
+        draft.own.recursors.push(Recursor {
             prefix,
             major: prefix.saturating_add(index(decl.indices)),
             params: index(decl.params),
@@ -276,36 +314,40 @@ fn install(core: &mut Core, block: &Block, shape: Shape) -> Res<()> {
             eta,
             proof,
         });
-        add(core, &decl.header, Kind::Recursor(id))?;
+        add(draft, &decl.header, Kind::Recursor(id))?;
     }
     Ok(())
 }
 
-fn compile_rule(core: &mut Core, rule: &RuleDecl, prefix: usize) -> Res<Rule> {
+fn compile_rule(draft: &mut Draft<'_>, rule: &RuleDecl, prefix: usize) -> Res<Rule> {
     let fields = index(rule.fields);
     let total = prefix.saturating_add(fields);
     let mut body = rule.rhs;
     for _ in 0..total {
-        let Node::Lam(_, inner) = core.node(body) else {
+        let Node::Lam(_, inner) = draft.node(body) else {
             return Err(Fail::Invalid.into());
         };
         body = inner;
     }
-    let (head, args) = core.unwind(body);
-    let Node::BVar(minor) = core.node(head) else {
+    let (head, args) = unwind(draft, body);
+    let Node::BVar(minor) = draft.node(head) else {
         return Err(Fail::Invalid.into());
     };
     let (plain, calls) = args.split_at_checked(fields).ok_or(Fail::Invalid)?;
     for (var, idx) in plain.iter().rev().zip(0..) {
-        if core.node(*var) != Node::BVar(idx) {
+        if draft.node(*var) != Node::BVar(idx) {
             return Err(Fail::Invalid.into());
         }
     }
-    let start = core.calls.len();
-    if !calls.iter().all(|&call| core.heap.terms.owns(call)) {
+    let start = draft
+        .library
+        .calls
+        .len()
+        .saturating_add(draft.own.calls.len());
+    if !calls.iter().all(|&call| draft.owns(call)) {
         return Err(Fail::Invalid.into());
     }
-    core.calls.extend(calls);
+    draft.own.calls.extend(calls);
     Ok(Rule {
         ctor: rule.ctor,
         fields,
@@ -318,7 +360,7 @@ fn compile_rule(core: &mut Core, rule: &RuleDecl, prefix: usize) -> Res<Rule> {
     })
 }
 
-fn major_name(core: &Core, decl: &RecDecl) -> Res<NameId> {
+fn major_name(draft: &Draft<'_>, decl: &RecDecl) -> Res<NameId> {
     let skip = decl
         .params
         .saturating_add(decl.motives)
@@ -326,21 +368,31 @@ fn major_name(core: &Core, decl: &RecDecl) -> Res<NameId> {
         .saturating_add(decl.indices);
     let mut ty = decl.header.ty;
     for _ in 0..skip {
-        let Node::Pi(_, body) = core.node(ty) else {
+        let Node::Pi(_, body) = draft.node(ty) else {
             return Err(Fail::Invalid.into());
         };
         ty = body;
     }
-    let Node::Pi(domain, _) = core.node(ty) else {
+    let Node::Pi(domain, _) = draft.node(ty) else {
         return Err(Fail::Invalid.into());
     };
-    match core.node(core.unwind(domain).0) {
+    match draft.node(unwind(draft, domain).0) {
         Node::Const { name, .. } => Ok(name),
         _ => Err(Fail::Invalid.into()),
     }
 }
 
-fn open_family<'a>(core: &mut Core, block: &'a Block, first: &TypeDecl) -> Res<Family<'a>> {
+fn unwind(draft: &Draft<'_>, mut term: TermId) -> (TermId, Vec<TermId>) {
+    let mut args = Vec::new();
+    while let Node::App(f, x) = draft.node(term) {
+        args.push(x);
+        term = f;
+    }
+    args.reverse();
+    (term, args)
+}
+
+fn open_family<'a>(core: &mut Core<'_>, block: &'a Block, first: &TypeDecl) -> Res<Family<'a>> {
     let (params, _) = {
         let ty = core.imported(first.header.ty)?;
         telescope(core, ty, first.params)?
@@ -403,7 +455,7 @@ fn open_family<'a>(core: &mut Core, block: &'a Block, first: &TypeDecl) -> Res<F
     })
 }
 
-fn telescope(core: &mut Core, mut ty: TermId, arity: u32) -> Res<(Vec<TermId>, TermId)> {
+fn telescope(core: &mut Core<'_>, mut ty: TermId, arity: u32) -> Res<(Vec<TermId>, TermId)> {
     let mut vars = Vec::new();
     for _ in 0..arity {
         core.tick()?;
@@ -418,7 +470,7 @@ fn telescope(core: &mut Core, mut ty: TermId, arity: u32) -> Res<(Vec<TermId>, T
     Ok((vars, core.reduce(ty)?))
 }
 
-fn binder(core: &mut Core, mut domain: TermId) -> Res<TermId> {
+fn binder(core: &mut Core<'_>, mut domain: TermId) -> Res<TermId> {
     loop {
         let (head, args) = core.unwind(domain);
         let Node::Const { name, .. } = core.node(head) else {
@@ -437,7 +489,7 @@ fn binder(core: &mut Core, mut domain: TermId) -> Res<TermId> {
     core.var(domain)
 }
 
-fn mentions(core: &mut Core, root: TermId, names: &[NameId]) -> Res<bool> {
+fn mentions(core: &mut Core<'_>, root: TermId, names: &[NameId]) -> Res<bool> {
     let mut todo = Vec::from([root]);
     let mut seen = BTreeSet::new();
     while let Some(term) = todo.pop() {
@@ -465,7 +517,7 @@ fn mentions(core: &mut Core, root: TermId, names: &[NameId]) -> Res<bool> {
     Ok(false)
 }
 
-fn exact(core: &mut Core, actual: TermId, expected: TermId, reason: Reason) -> Res<()> {
+fn exact(core: &mut Core<'_>, actual: TermId, expected: TermId, reason: Reason) -> Res<()> {
     let mut todo = Vec::from([(actual, expected)]);
     let mut seen = BTreeSet::new();
     while let Some((a, b)) = todo.pop() {
@@ -505,14 +557,14 @@ fn exact(core: &mut Core, actual: TermId, expected: TermId, reason: Reason) -> R
 }
 
 impl Family<'_> {
-    fn free(&self, core: &mut Core, term: TermId) -> Res<()> {
+    fn free(&self, core: &mut Core<'_>, term: TermId) -> Res<()> {
         require(
             !mentions(core, term, &self.pending)?,
             Reason::NonPositiveOccurrenceInDomainOrIndex,
         )
     }
 
-    fn split(&self, core: &mut Core, term: TermId) -> Res<(TermId, Vec<TermId>)> {
+    fn split(&self, core: &mut Core<'_>, term: TermId) -> Res<(TermId, Vec<TermId>)> {
         let (head, args) = core.unwind(term);
         let Node::Const { name, .. } = core.node(head) else {
             return Err(Fail::Inductive(Reason::ExpectedInductiveApplication).into());
@@ -535,7 +587,7 @@ impl Family<'_> {
         Ok((core.apps(head, params)?, indices.to_vec()))
     }
 
-    fn cases(&mut self, core: &mut Core) -> Res<bool> {
+    fn cases(&mut self, core: &mut Core<'_>) -> Res<bool> {
         let roots = self.block.types.len();
         let mut at = 0;
         let mut recursive = false;
@@ -573,7 +625,7 @@ impl Family<'_> {
         Ok(recursive)
     }
 
-    fn case(&mut self, core: &mut Core, base: TermId, ctor: NameId) -> Res<Case> {
+    fn case(&mut self, core: &mut Core<'_>, base: TermId, ctor: NameId) -> Res<Case> {
         let (head, params) = core.unwind(base);
         let Node::Const { levels, .. } = core.node(head) else {
             return Err(Fail::Invalid.into());
@@ -629,7 +681,7 @@ impl Family<'_> {
         Ok(case)
     }
 
-    fn call(&mut self, core: &mut Core, field: TermId, domain: TermId) -> Res<Call> {
+    fn call(&mut self, core: &mut Core<'_>, field: TermId, domain: TermId) -> Res<Call> {
         let mut binders = Vec::new();
         let mut ty = core.reduce(domain)?;
         while let Node::Pi(domain, body) = core.node(ty) {
@@ -656,7 +708,7 @@ impl Family<'_> {
         })
     }
 
-    fn discover(&mut self, core: &mut Core, root: TermId) -> Res<()> {
+    fn discover(&mut self, core: &mut Core<'_>, root: TermId) -> Res<()> {
         let mut todo = Vec::from([root]);
         let mut seen = BTreeSet::new();
         while let Some(term) = todo.pop() {
@@ -693,7 +745,7 @@ impl Family<'_> {
         Ok(())
     }
 
-    fn nested(&mut self, core: &mut Core, base: TermId) -> Res<usize> {
+    fn nested(&mut self, core: &mut Core<'_>, base: TermId) -> Res<usize> {
         let (head, params) = core.unwind(base);
         let Node::Const { name, levels } = core.node(head) else {
             return Err(Fail::Invalid.into());
@@ -731,7 +783,7 @@ impl Family<'_> {
 
     fn add_nested(
         &mut self,
-        core: &mut Core,
+        core: &mut Core<'_>,
         name: NameId,
         base: TermId,
         indices: u32,
@@ -782,7 +834,7 @@ impl Family<'_> {
         }
     }
 
-    fn predicative(&self, core: &mut Core) -> Res<bool> {
+    fn predicative(&self, core: &mut Core<'_>) -> Res<bool> {
         for case in self.members.iter().flat_map(|m| &m.cases) {
             for &sort in &case.sorts {
                 if !core.level_leq(sort, self.level)? {
@@ -793,7 +845,7 @@ impl Family<'_> {
         Ok(true)
     }
 
-    fn format(&self, core: &Core, first: &TypeDecl) -> Res<bool> {
+    fn format(&self, core: &Core<'_>, first: &TypeDecl) -> Res<bool> {
         let v320 = first.flags != InductiveFlags::V310;
         require(v320 == core.v320, Reason::IncorrectFamilyFlagFormat)?;
         for member in self.members.iter().skip(self.block.types.len()) {
@@ -803,7 +855,7 @@ impl Family<'_> {
         Ok(v320)
     }
 
-    fn shape(&self, core: &mut Core, recursive: bool) -> Res<Shape> {
+    fn shape(&self, core: &mut Core<'_>, recursive: bool) -> Res<Shape> {
         let first = self.block.types.first().ok_or(Fail::Invalid)?;
         let v320 = self.format(core, first)?;
         let zero = core.level_zero(self.level)?;
@@ -900,7 +952,7 @@ impl Family<'_> {
         Ok(Shape { v320: true, traits })
     }
 
-    fn primitive(&self, core: &mut Core) -> Res<Option<Word>> {
+    fn primitive(&self, core: &mut Core<'_>) -> Res<Option<Word>> {
         let one = core.levels.succ(core.levels.zero()).ok_or(Fail::Nodes)?;
         for member in self.members.iter().take(self.block.types.len()) {
             let nat = core.is(member.name, Word::Nat);
@@ -1000,7 +1052,7 @@ impl Family<'_> {
     }
 
     fn major_type(
-        core: &mut Core,
+        core: &mut Core<'_>,
         member: &Member,
         motive: Option<TermId>,
         sort: TermId,
@@ -1016,7 +1068,7 @@ impl Family<'_> {
         core.bound(&vars, body, false)
     }
 
-    fn recursors(&self, core: &mut Core, names: &mut NameTable, shape: Shape) -> Res<()> {
+    fn recursors(&self, core: &mut Core<'_>, shape: Shape) -> Res<()> {
         let block = self.block;
         let first = block.types.first().ok_or(Fail::Invalid)?;
         let recs = block.recs.first();
@@ -1060,7 +1112,7 @@ impl Family<'_> {
         let mut prefix = self.params.clone();
         prefix.extend(&motives);
         prefix.extend(&minors);
-        let rec_names = self.rec_names(names)?;
+        let rec_names = self.rec_names(core)?;
         let mut functions = Vec::new();
         for &name in &rec_names {
             let head = core.con(name, &levels)?;
@@ -1108,7 +1160,8 @@ impl Family<'_> {
         Ok(())
     }
 
-    fn rec_names(&self, names: &mut NameTable) -> Res<Vec<NameId>> {
+    fn rec_names(&self, core: &Core<'_>) -> Res<Vec<NameId>> {
+        let names = core.names;
         let first = self.block.types.first().ok_or(Fail::Invalid)?.header.name;
         let first = String::from(names.get(first).ok_or(Fail::Invalid)?);
         let mut found = Vec::new();
@@ -1119,7 +1172,7 @@ impl Family<'_> {
                 let extra = at.saturating_sub(self.block.types.len()).saturating_add(1);
                 format!("{first}.rec_{extra}")
             };
-            found.push(names.intern(&text).ok_or(Fail::Nodes)?);
+            found.push(names.lookup(&text).unwrap_or(NameId(u32::MAX)));
         }
         Ok(found)
     }
@@ -1128,7 +1181,7 @@ impl Family<'_> {
 impl Case {
     fn check_rule(
         &self,
-        core: &mut Core,
+        core: &mut Core<'_>,
         rule: &RuleDecl,
         minor: TermId,
         prefix: &[TermId],
@@ -1151,7 +1204,7 @@ impl Case {
 }
 
 impl Call {
-    fn apply(&self, core: &mut Core, functions: &[TermId], lambda: bool) -> Res<TermId> {
+    fn apply(&self, core: &mut Core<'_>, functions: &[TermId], lambda: bool) -> Res<TermId> {
         let head = *functions.get(self.target).ok_or(Fail::Invalid)?;
         let body = core.apps(head, &self.args)?;
         core.bound(&self.binders, body, lambda)

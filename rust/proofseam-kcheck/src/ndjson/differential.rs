@@ -10,7 +10,7 @@ use proofseam_kcheck_core::policy::{AxiomPolicy, STANDARD_AXIOMS};
 use super::store::{Shared, Store};
 use super::tests::META;
 use super::tree::Tree;
-use super::{CheckError, StreamState, StreamSummary, read_stream};
+use super::{CheckError, Pool, StreamState, StreamSummary, read_stream};
 
 const FIXTURES: [&str; 16] = [
     include_str!("../../tests/annotations.ndjson"),
@@ -106,9 +106,28 @@ fn current(stream: &str) -> Verdict {
     verdict(stream, Tree::new(LIMITS), LIMITS, LIMITS.max_nodes)
 }
 
-fn masked(stream: &str, mask: u32) -> Verdict {
-    let store = Shared::new(LIMITS, LIMITS.max_nodes, Switches(mask));
+fn pooled(stream: &str, mask: u32, pool: Pool) -> Verdict {
+    let store = Shared::new(LIMITS, LIMITS.max_nodes, Switches(mask), pool);
     verdict(stream, store, LIMITS, LIMITS.max_nodes)
+}
+
+fn masked(stream: &str, mask: u32) -> Verdict {
+    let alone = pooled(stream, mask, Pool::ALONE);
+    let shared = pooled(
+        stream,
+        mask,
+        Pool {
+            jobs: 4,
+            ..Pool::ALONE
+        },
+    );
+    assert_eq!(alone, shared, "{mask:#x} {stream}");
+    let whole = pooled(stream, mask, Pool::new(1, 0));
+    assert!(
+        alone.agrees(&whole),
+        "{alone:?} {whole:?} {mask:#x} {stream}"
+    );
+    alone
 }
 
 fn compare(label: &str, stream: &str, masks: &[u32]) -> Result<Option<bool>> {
@@ -753,7 +772,7 @@ fn the_export_limit_and_the_session_limit_are_separate() {
             max_nodes,
             ..LIMITS
         };
-        let store = Shared::new(limits, max_export, Switches::ALL);
+        let store = Shared::new(limits, max_export, Switches::ALL, Pool::ALONE);
         verdict(SCALING, store, limits, max_export)
     };
     assert!(matches!(run(5_000, LIMITS.max_nodes), Verdict::Accept(_)));

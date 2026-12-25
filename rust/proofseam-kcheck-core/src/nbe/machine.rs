@@ -26,7 +26,7 @@ impl Next {
     }
 }
 
-impl Core {
+impl Core<'_> {
     pub(super) fn whnf(&mut self, at: Val, mode: Mode) -> Res<Val> {
         if self.is_value(at, mode) {
             return Ok(at);
@@ -409,7 +409,7 @@ impl Core {
 
     fn iota(&mut self, name: NameId, levels: u32, at: u32, base: usize) -> Res<Option<Val>> {
         let end = self.args.len();
-        let rec = self.recursors.get(index(at)).ok_or(Fail::Invalid)?;
+        let rec = self.recursor(at).ok_or(Fail::Invalid)?;
         let (major_at, prefix, k, eta, proof, induct, params) = (
             rec.major, rec.prefix, rec.k, rec.eta, rec.proof, rec.induct, rec.params,
         );
@@ -465,7 +465,7 @@ impl Core {
             }
             let from = self.args.len();
             for at in (start..start.saturating_add(calls)).rev() {
-                let call = *self.calls.get(at).ok_or(Fail::Invalid)?;
+                let call = self.library.call(&self.own, at).ok_or(Fail::Invalid)?;
                 let call = self.eval(call, &scope)?;
                 self.args.push(call);
             }
@@ -496,7 +496,7 @@ impl Core {
         let value = self.expose_literal(value)?;
         if let Some(number) = self.nat_literal(value) {
             let pred = number.pred();
-            let rec = self.recursors.get(index(at)).ok_or(Fail::Invalid)?;
+            let rec = self.recursor(at).ok_or(Fail::Invalid)?;
             if rec.induct != self.word(Word::Nat) {
                 return Ok(None);
             }
@@ -513,7 +513,7 @@ impl Core {
         let start = self.args.len();
         self.spread(value);
         let count = self.args.len().saturating_sub(start);
-        let rec = self.recursors.get(index(at)).ok_or(Fail::Invalid)?;
+        let rec = self.recursor(at).ok_or(Fail::Invalid)?;
         if let Some(rule) = rec.rules.get(index(ctor.cidx)).copied()
             && rule.ctor == name
             && rule.fields == ctor.fields

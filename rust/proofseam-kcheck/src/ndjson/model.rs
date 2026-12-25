@@ -10,7 +10,9 @@ use proofseam_kcheck_core::policy::AxiomPolicy;
 use super::store::{Shared, Store};
 use super::tests::META;
 use super::tree::Tree;
-use super::{CheckError, CheckErrorKind, MAX_LINE_BYTES, StreamState, handle_bytes, read_stream};
+use super::{
+    CheckError, CheckErrorKind, MAX_LINE_BYTES, Pool, StreamState, handle_bytes, read_stream,
+};
 use crate::json::model::{Generator, model};
 use crate::json::{JsonBuffers, JsonObject, JsonValue};
 
@@ -41,7 +43,7 @@ fn tree(limits: Limits) -> StreamState<Tree> {
 }
 
 fn shared(limits: Limits) -> StreamState<Shared> {
-    let store = Shared::new(limits, limits.max_nodes, Switches::ALL);
+    let store = Shared::new(limits, limits.max_nodes, Switches::ALL, Pool::ALONE);
     StreamState::new(
         store,
         AxiomPolicy::strict(),

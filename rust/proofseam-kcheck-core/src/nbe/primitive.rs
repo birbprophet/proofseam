@@ -1,15 +1,13 @@
 use super::decl::Header;
 use super::fail::{Fail, Res};
 use super::fuel::fuel_equations;
+use super::library::Library;
 use super::state::{Core, Native, Word};
 use super::term::{Node, TermId};
+use crate::level::NameId;
 
-pub(super) fn certify_native(
-    core: &mut Core,
-    header: &Header,
-    value: TermId,
-) -> Option<(Word, Option<Native>)> {
-    let (word, native) = [
+pub(super) fn native_word(library: &Library, name: NameId) -> Option<(Word, Option<Native>)> {
+    [
         (Word::Add, Some(Native::Add)),
         (Word::Sub, Some(Native::Sub)),
         (Word::Mul, Some(Native::Mul)),
@@ -27,19 +25,15 @@ pub(super) fn certify_native(
         (Word::ShiftRight, Some(Native::ShiftRight)),
     ]
     .into_iter()
-    .find(|(word, _)| core.is(header.name, *word))?;
-    core.reset();
-    match satisfies(core, word, header, value) {
-        Ok(true) => Some((word, native)),
-        Ok(false) => None,
-        Err(_) => {
-            core.reset();
-            None
-        }
-    }
+    .find(|&(word, _)| library.word(word) == name)
 }
 
-fn satisfies(core: &mut Core, word: Word, header: &Header, value: TermId) -> Res<bool> {
+pub(super) fn satisfies(
+    core: &mut Core<'_>,
+    word: Word,
+    header: &Header,
+    value: TermId,
+) -> Res<bool> {
     if !core.certified(Word::Nat) || !header.params.is_empty() {
         return Ok(false);
     }
@@ -140,19 +134,25 @@ fn satisfies(core: &mut Core, word: Word, header: &Header, value: TermId) -> Res
     }
 }
 
-fn equation(core: &mut Core, value: TermId, x: TermId, y: TermId, expected: TermId) -> Res<bool> {
+fn equation(
+    core: &mut Core<'_>,
+    value: TermId,
+    x: TermId,
+    y: TermId,
+    expected: TermId,
+) -> Res<bool> {
     let actual = core.apps(value, &[x, y])?;
     core.equal(actual, expected)
 }
 
-pub(super) fn nat_equal(core: &mut Core, a: TermId, b: TermId) -> Res<bool> {
+pub(super) fn nat_equal(core: &mut Core<'_>, a: TermId, b: TermId) -> Res<bool> {
     let nat = core.word_app(Word::Nat, &[])?;
     let left = core.type_of(a)?;
     let right = core.type_of(b)?;
     Ok(core.equal(left, nat)? && core.equal(right, nat)? && core.equal(a, b)?)
 }
 
-pub(super) fn proof_argument(core: &mut Core, function: TermId) -> Res<TermId> {
+pub(super) fn proof_argument(core: &mut Core<'_>, function: TermId) -> Res<TermId> {
     let ty = core.type_of(function)?;
     let ty = core.reduce(ty)?;
     let Node::Pi(domain, _) = core.node(ty) else {
@@ -166,7 +166,7 @@ pub(super) fn proof_argument(core: &mut Core, function: TermId) -> Res<TermId> {
 }
 
 fn branches(
-    core: &mut Core,
+    core: &mut Core<'_>,
     body: TermId,
     x: TermId,
     y: TermId,
@@ -215,15 +215,15 @@ fn branches(
     Ok(shown)
 }
 
-fn is_head(core: &Core, head: TermId, word: Word) -> bool {
+fn is_head(core: &Core<'_>, head: TermId, word: Word) -> bool {
     matches!(core.node(head), Node::Const { name, .. } if core.is(name, word))
 }
 
-fn decided(core: &Core, term: TermId, word: Word) -> bool {
+fn decided(core: &Core<'_>, term: TermId, word: Word) -> bool {
     is_head(core, core.unwind(term).0, word)
 }
 
-fn chosen(core: &mut Core, stuck: TermId, word: Word) -> Res<(TermId, TermId)> {
+fn chosen(core: &mut Core<'_>, stuck: TermId, word: Word) -> Res<(TermId, TermId)> {
     let (head, args) = core.unwind(stuck);
     let &[claim, motive, no, yes, _] = args.as_slice() else {
         return Err(Fail::Invalid.into());
@@ -235,7 +235,7 @@ fn chosen(core: &mut Core, stuck: TermId, word: Word) -> Res<(TermId, TermId)> {
     Ok((proof, value))
 }
 
-fn settled(core: &mut Core, term: TermId, test: TermId, holds: bool) -> Res<TermId> {
+fn settled(core: &mut Core<'_>, term: TermId, test: TermId, holds: bool) -> Res<TermId> {
     let mut term = term;
     loop {
         core.tick()?;
@@ -275,7 +275,7 @@ fn settled(core: &mut Core, term: TermId, test: TermId, holds: bool) -> Res<Term
 }
 
 fn division(
-    core: &mut Core,
+    core: &mut Core<'_>,
     word: Word,
     body: TermId,
     x: TermId,

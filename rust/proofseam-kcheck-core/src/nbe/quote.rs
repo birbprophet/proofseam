@@ -249,7 +249,7 @@ impl BinderView<'_> {
     }
 }
 
-impl Core {
+impl Core<'_> {
     pub(super) fn local_term(&mut self, at: Val) -> Res<TermId> {
         let level = self.heap.level(at);
         self.make(Node::FVar { id: at.0, level })

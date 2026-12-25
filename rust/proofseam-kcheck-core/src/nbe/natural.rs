@@ -32,7 +32,7 @@ fn raised(value: Nat, extra: u64) -> Nat {
     }
 }
 
-impl Core {
+impl Core<'_> {
     pub(super) fn nat_value(&mut self, value: Nat) -> Res<Val> {
         if value.bit_len() > MAX_NAT_BITS {
             return Err(Fail::NatSize.into());

@@ -1,7 +1,6 @@
 use super::identity::Identity;
-use super::source::Records;
+use super::source::{Records, Source};
 use super::state::word_bytes;
-use super::term::Terms;
 use crate::expr::{ConstArgsId, ExportId, ExportNode, ExprId, LitId, Literal};
 use crate::level::{Level, LevelArena, LevelId, NameId, NameTable};
 use crate::limits::{Limits, payload_limit};
@@ -12,7 +11,7 @@ pub struct Tables {
     owner: Option<u64>,
     pub(super) names: NameTable,
     pub(super) levels: LevelArena,
-    pub(super) terms: Terms,
+    pub(super) terms: Source,
 }
 
 impl Tables {
@@ -24,7 +23,7 @@ impl Tables {
                 payload_limit(limits.max_nodes).saturating_add(word_bytes()),
             ),
             levels: LevelArena::with_limits(limits),
-            terms: Terms::source(max_export, limits.max_nodes),
+            terms: Source::new(max_export),
         }
     }
 
