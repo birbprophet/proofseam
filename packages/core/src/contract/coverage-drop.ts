@@ -37,11 +37,19 @@ const RepoFile = NE.check(
   )
 );
 
+const nonBlank = (label: string) =>
+  NE.check(
+    S.makeFilter(
+      (text: string) => Str.trim(text) !== "" || `${label} must not be blank`
+    )
+  );
+
 export const MutationBreak = St({
   file: RepoFile,
   find: S.NonEmptyString,
   replace: S.String,
   expectCompileError: Opt(B),
+  killedBy: Opt(nonBlank("killedBy")),
 }).check(
   S.makeFilter((b) => b.find !== b.replace || "mutation break changes nothing")
 );
@@ -97,9 +105,7 @@ export const CoverageFile = St({
 });
 export type CoverageFile = typeof CoverageFile.Type;
 
-const Reason = NE.check(
-  S.makeFilter((r: string) => Str.trim(r) !== "" || "reason must not be blank")
-);
+const Reason = nonBlank("reason");
 export const CoverageDisclosure = S.TaggedUnion({
   mutationBreak: {
     file: RepoFile,

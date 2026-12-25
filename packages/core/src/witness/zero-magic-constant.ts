@@ -2216,14 +2216,18 @@ const rustMutationTarget = (node: RustNode): RustNode | null => {
     : null;
 };
 
+const RUST_MUTATIONS = [
+  "assignment_expression",
+  "compound_assignment_expr",
+  "reference_expression",
+];
+
 const rustMutatedNames = (root: RustNode): ReadonlySet<string> => {
   const out = new Set<string>();
-  const visit = (node: RustNode): void => {
+  for (const node of root.descendantsOfType(RUST_MUTATIONS)) {
     const name = rustPlaceRoot(rustMutationTarget(node));
     if (name !== undefined) out.add(name);
-    for (const child of rustChildren(node)) visit(child);
-  };
-  visit(root);
+  }
   return out;
 };
 

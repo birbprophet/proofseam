@@ -1149,6 +1149,8 @@ const MALFORMED_JSON: ReadonlyArray<(valid: string) => string> = [
   (j) => `{"__proto__":{"polluted":true},${Str.slice(1)(j)}`,
   (j) => `{"constructor":{"polluted":true},${Str.slice(1)(j)}`,
   (j) => `{"prototype":{"polluted":true},${Str.slice(1)(j)}`,
+  Str.replace('"replace":', '"killedBy":" \\t","replace":'),
+  Str.replace('"replace":', '"killedBy":7,"replace":'),
 ];
 
 describe("fault-strength-diff MBT", () => {
@@ -1166,6 +1168,23 @@ describe("fault-strength-diff MBT", () => {
               const reordered = toManifest(reverseOrder(w));
               const same = evaluateBoth(makeInput(base, base));
               assert.isTrue(same.accepted, JSON.stringify(same.findings));
+              const named = toManifest({
+                suites: Arr.map(w.suites, (s) => ({
+                  ...s,
+                  breaks: Arr.map(s.breaks, (b, i) => ({
+                    ...b,
+                    killedBy: `gate refuses case ${i}`,
+                  })),
+                })),
+              });
+              assert.deepStrictEqual(
+                evaluateBoth(makeInput(base, named)),
+                same
+              );
+              assert.deepStrictEqual(
+                evaluateBoth(makeInput(named, base)),
+                same
+              );
               assert.strictEqual(same.waivedFaultCount, 0);
 
               const perm = evaluateBoth(makeInput(base, reordered));

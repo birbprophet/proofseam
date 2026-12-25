@@ -195,6 +195,12 @@ const excuseIn = (w: World, file: string): World =>
     ),
   }));
 
+const nameKillers = (w: World, killedBy: string): World =>
+  mapSuites(w, (s) => ({
+    ...s,
+    breaks: Arr.map(s.breaks, (b) => ({ ...b, killedBy })),
+  }));
+
 type Fault = (o: { readonly w: World; readonly file: string }) => {
   readonly input: Input;
   readonly codes: ReadonlyArray<C.CoverageDropViolationCode>;
@@ -482,6 +488,36 @@ const FAULTS = {
     }),
     codes: ["mutation-break-weakened"],
   }),
+  killerNamed: ({ w }) => ({
+    input: inputOf({ base: w, head: nameKillers(w, "gate refuses") }),
+    codes: [],
+  }),
+  killerRenamed: ({ w }) => ({
+    input: inputOf({
+      base: nameKillers(w, "gate refuses"),
+      head: nameKillers(w, "gate rejects"),
+    }),
+    codes: [],
+  }),
+  killerRemoved: ({ w }) => ({
+    input: inputOf({ base: nameKillers(w, "gate refuses"), head: w }),
+    codes: [],
+  }),
+  killerCannotHideWeakening: ({ w, file }) => ({
+    input: inputOf({
+      base: w,
+      head: nameKillers(
+        mapSuites(w, (s) => ({
+          ...s,
+          breaks: Arr.map(s.breaks, (b) =>
+            b.file === file ? { ...b, replace: `${b.replace} softer` } : b
+          ),
+        })),
+        "gate refuses"
+      ),
+    }),
+    codes: ["mutation-break-weakened"],
+  }),
   compileErrorExcused: ({ w, file }) => ({
     input: inputOf({
       base: w,
@@ -687,6 +723,9 @@ const MALFORMED: ReadonlyArray<(json: string) => string> = [
   Str.replaceAll("src/a.ts", "./src/a.ts"),
   Str.replaceAll("src/b.ts", "src/a.ts"),
   Str.replace(/"replace":"[^"]*"/u, '"replace":7'),
+  Str.replace('"replace":', '"killedBy":"","replace":'),
+  Str.replace('"replace":', '"killedBy":" \\t","replace":'),
+  Str.replace('"replace":', '"killedBy":7,"replace":'),
   Str.replaceAll(
     /"find":"([^"]*)","replace":"[^"]*"/gu,
     '"find":"$1","replace":"$1"'

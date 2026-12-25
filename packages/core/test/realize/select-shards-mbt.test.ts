@@ -271,7 +271,12 @@ const RAW_INVALID_SPECS_JSON = [
   '{"critical":["docs/a.md"]} {}',
   '{"critical":["docs/guide*.md"]}',
   '{"critical":["../escape"]}',
-] as const;
+  ...Arr.map(
+    ['""', '" \\t"', "7", "null", "true", '["gate refuses"]'],
+    (killedBy) =>
+      `{"mbt":{"formal/a.ts":{"covers":["docs/a.md"],"breaks":[{"file":"docs/a.md","find":"a","replace":"b","killedBy":${killedBy}}]}}}`
+  ),
+];
 
 const EXACT_ROUTES = [
   ["rust/proofseam-core/src/lib.rs", ["lean", "rust", "packages", "core-mbt"]],
@@ -659,7 +664,7 @@ it.effect(
         const validSpec = path.join(root, "specs.json");
         fs.writeFileSync(
           validSpec,
-          '{"critical":["docs/a.md"],"mbt":{"formal/x.ts":{"covers":["docs/b.md"]}}}',
+          '{"critical":["docs/a.md"],"mbt":{"formal/x.ts":{"covers":["docs/b.md"],"breaks":[{"file":"docs/b.md","find":"a","replace":"b","killedBy":"gate refuses"}]}}}',
           "utf8"
         );
         assert.deepStrictEqual([...loadSpecsTriggers(validSpec)].sort(), [

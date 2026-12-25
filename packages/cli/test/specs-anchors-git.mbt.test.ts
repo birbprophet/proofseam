@@ -58,6 +58,16 @@ const CHANGES = {
   "change replace": [swapFirst({ replace: "y" }), "mbt one breaks[0]"],
   "change file": [swapFirst({ file: "src/b.ts" }), "mbt one breaks[0]"],
   "add flag": [swapFirst({ expectCompileError: true }), "mbt one breaks[0]"],
+  "name killer": [swapFirst({ killedBy: "gate refuses" }), undefined],
+  "rename killer": [
+    { ...BEFORE, two: [{ ...edit(3), killedBy: "gate rejects" }] },
+    undefined,
+  ],
+  "remove killer": [{ ...BEFORE, two: [edit(3)] }, undefined],
+  "name killer and change replace": [
+    swapFirst({ killedBy: "gate refuses", replace: "y" }),
+    "mbt one breaks[0]",
+  ],
   "move suite": [
     { one: [...FIRST, edit(3)], two: [edit(4)] },
     "mbt two breaks[0]",
