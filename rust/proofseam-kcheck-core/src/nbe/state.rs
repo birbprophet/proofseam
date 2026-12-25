@@ -16,7 +16,7 @@ use super::tables::Tables;
 use super::term::{Node, TermId};
 use super::value::{Cell, Heap, Val};
 
-pub(super) const EPOCH: usize = 1 << 18;
+pub(super) const EPOCH: usize = 1 << 19;
 const MEMO_LIMIT: usize = 1 << 17;
 const SIDE_CAP: usize = EPOCH << 1;
 const RECENT: usize = 16;

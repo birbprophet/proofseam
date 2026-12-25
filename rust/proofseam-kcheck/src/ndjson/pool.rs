@@ -46,8 +46,8 @@ impl Pool {
         Self {
             jobs,
             stack,
-            items: 1 << 11,
-            terms: 1 << 18,
+            items: 1 << 12,
+            terms: 1 << 19,
             block: BLOCK,
         }
     }
