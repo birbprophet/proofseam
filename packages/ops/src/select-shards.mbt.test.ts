@@ -185,6 +185,9 @@ const EXTRACTED_SUITES = {
 const UNROUTED_PATHS: ReadonlyArray<string> = [
   ".github/contract-lock.json",
   "packages/core/src/bun-runtime.ts",
+  "packages/core/src/exhaustive.fake.ts",
+  "packages/ops/src/driver-catch-guard/scan.ts",
+  "packages/ops/src/kcheck-self-check.ts",
   "scripts/unknown.ts",
 ];
 
