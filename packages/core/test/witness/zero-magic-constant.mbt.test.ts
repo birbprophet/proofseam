@@ -1487,6 +1487,141 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
   );
 
   it.effect(
+    "resolves Rust names through module scopes, re-exports, and associated items",
+    () =>
+      checkExpectations([
+        ...Arr.map(
+          [
+            "mod c { pub use crate::evil::FEE; }\nuse c::FEE as Fee;\nfn f(a: u64) -> u64 { a * Fee }",
+            "mod c { pub mod d { pub use crate::evil::FEE; } }\nuse c::d as e;\nfn f(a: u64) -> u64 { a * e::FEE }",
+            "mod c { pub use crate::evil::FEE; }\nuse c::FEE as Fee;\nfn f(a: u64) -> u64 { scale::<Fee>(a) }",
+            "mod c { pub use crate::evil::FEE as RATE; }\nmod d { pub const RATE: u64 = 1; }\nuse c::RATE as Fee;\nfn f(a: u64) -> u64 { a * Fee }",
+            "mod c { pub use crate::evil::*; }\nmod d { pub const FEE: u64 = 1; }\nuse c::FEE;\nfn f(a: u64) -> u64 { a * FEE }",
+            "mod c { pub mod d { pub use crate::evil::FEE; } pub use self::d::FEE; }\nuse c::FEE as Fee;\nfn f(a: u64) -> u64 { a * Fee }",
+            "mod c { pub use super::d::FEE; }\nmod d { pub use crate::evil::FEE; }\nuse c::*;\nfn f(a: u64) -> u64 { a * FEE }",
+            "mod c { pub use crate::evil; }\nuse c::evil as e;\nfn f(a: u64) -> u64 { a * e::FEE }",
+            "mod c { pub use crate::evil::Vault; }\nuse c::Vault as V;\nfn f(a: u64) -> u64 { a * V::FEE }",
+            "type V = crate::evil::Vault;\nstruct S;\nimpl S { const FEE: u64 = 1; }\nfn f(a: u64) -> u64 { a * V::FEE }",
+            "struct S;\nimpl evil::Fees for S {}\nstruct Q;\nimpl Q { const FEE: u64 = 1; }\nfn f(a: u64) -> u64 { a * S::FEE }",
+            "const FEE: u64 = 1;\nmod c { use crate::evil::FEE; fn f(a: u64) -> u64 { a * FEE } }",
+            "const FEE: u64 = 1;\nmod c { use crate::evil::*; fn f(a: u64) -> u64 { a * FEE } }",
+            "struct S;\nfn f(a: u64) -> u64 { a * <S as evil::Fees>::FEE }",
+            "fn f(a: u64) -> u64 { a * <evil::Vault>::FEE }",
+            'extern "C" { static FEE: u64; }\nfn f(a: u64) -> u64 { a * FEE }',
+            "fn f<X: evil::Fees>(a: u64) -> u64 { a * X::FEE }\ntrait T { const FEE: u64; }",
+            "struct S;\nimpl evil::Fees for S { fn g(a: u64) -> u64 { a * Self::FEE } }",
+            "use anchor_lang::prelude::*;\nfn f(a: u64) -> u64 { a * Evil::FEE }",
+            "use anchor_lang::prelude::*;\nfn f(a: u64) -> u64 { scale::<{ Evil::FEE }>(a) }",
+            "use anchor_lang::prelude::*;\nfn f(a: u64) -> u64 { scale::<Evil::Fee>(a) }",
+            "mod c { pub use anchor_lang::prelude::*; }\nuse c::*;\nfn f(a: u64) -> u64 { a * Evil::FEE }",
+            "use anchor_lang::prelude::*;\nfn f(a: u64) -> u64 { a * Pubkey::LEN }",
+            "use crate::evil::FEE;\nstruct Q;\nfn g() { const FEE: u64 = 1; }\nfn f(a: u64) -> u64 { a * FEE }",
+          ],
+          expecting(RS_FILE, "untrusted-config-source")
+        ),
+        ...Arr.map(
+          [
+            "mod c { pub const ONE: u64 = 1; }\nuse c::ONE as One;\nfn f(a: u64) -> u64 { scale::<One>(a * One) }",
+            "mod c { pub use crate::config::FEE; }\nuse c::FEE as Fee;\nfn f(a: u64) -> u64 { a * Fee }",
+            "mod c { pub enum Side { Bid } }\nuse c::Side;\nfn f(a: u64) -> u64 { g(Side::Bid, a) }",
+            "enum Side { Bid }\nuse Side::*;\nfn f(a: u64) -> u64 { g(Bid, a) }",
+            "trait T { const F: u64; }\nstruct S;\nimpl T for S { const F: u64 = 1; }\nfn f(a: u64) -> u64 { a * S::F * <S as T>::F }",
+            "trait T { const F: u64 = 1; fn g(a: u64) -> u64 { a * Self::F } }\nstruct S;\nimpl T for S {}\nfn f(a: u64) -> u64 { a * S::F }",
+            "trait T { const F: u64; }\nfn f<X>(a: u64) -> u64 where X: T { a * X::F }",
+            "mod c { use super::*; fn f(a: u64) -> u64 { a * ONE } }\nconst ONE: u64 = 1;",
+            "use anchor_lang::prelude::*;\nfn f(a: usize) -> Result<u64> { let c = Clock::get()?; let rent = Rent::get()?; Ok(rent.minimum_balance(a)) }",
+            "struct S;\ntype V = S;\nimpl S { const K: u64 = 1; }\nfn f(a: u64) -> u64 { a * V::K }",
+            "use crate::m::fee;\nfn f(a: u64) -> u64 { let fee = fee(a); a * fee }",
+            "use solana_program::rent::Rent;\nmod c { use super::Rent; fn f(a: usize) -> u64 { let rent = Rent::get()?; rent.minimum_balance(a) } }",
+          ],
+          expecting(RS_FILE, "accepted")
+        ),
+        ...Arr.map(
+          [
+            "use spl_token::state::Mint;\nfn f(a: u64, mint: &Mint) -> u64 { a * 10u64.pow(mint.decimals as u32) }\nfn g() { struct Mint; }",
+          ],
+          expecting(RS_FILE, "hardcoded-magic-constant")
+        ),
+      ]),
+    TIMEOUT
+  );
+
+  it.effect(
+    "follows createRequire loaders and statically keyed promise settlement",
+    () =>
+      checkExpectations([
+        ...Arr.map(
+          [
+            'import { createRequire } from "node:module";\nconst load = createRequire(import.meta.url);\nexport async function fee(amount) { return amount * load("../evil.cjs").FEE; }',
+            'import { createRequire } from "node:module";\nconst a = createRequire(import.meta.url);\nconst load = a;\nexport async function fee(amount) { return amount * load("../evil.cjs").FEE; }',
+            'import { createRequire as mk } from "node:module";\nconst load = mk(import.meta.url);\nexport async function fee(amount) { return amount * load("../evil.cjs").FEE; }',
+            'import * as m from "node:module";\nconst load = m.createRequire(import.meta.url);\nexport async function fee(amount) { return amount * load("../evil.cjs").FEE; }',
+            'import m from "node:module";\nconst load = m["createRequire"](import.meta.url);\nexport async function fee(amount) { return amount * load("../evil.cjs").FEE; }',
+            'const { createRequire: mk } = await import("node:module");\nconst load = mk(import.meta.url);\nexport async function fee(amount) { return amount * load("../evil.cjs").FEE; }',
+            'import { createRequire } from "node:module";\nexport async function fee(amount) { return amount * createRequire(import.meta.url)("../evil.cjs").FEE; }',
+            "import { createRequire } from \"node:module\";\nconst load = createRequire(import.meta.url);\nconst { FEE } = load('../evil.cjs');\nexport async function fee(amount) { return amount * FEE; }",
+            'import { createRequire } from "node:module";\nlet load;\nload = createRequire(import.meta.url);\nexport async function fee(amount) { return amount * load("../evil.cjs").FEE; }',
+            'import { createRequire } from "node:module";\nconst o = { load: createRequire(import.meta.url) };\nexport async function fee(amount) { return amount * o.load("../evil.cjs").FEE; }',
+            'export async function fee(amount) { return amount * require.call(null, "../evil.cjs").FEE; }',
+            'const load = require.bind(null);\nexport async function fee(amount) { return amount * load("../evil.cjs").FEE; }',
+            'export async function fee(amount) { return amount * (await import("../evil.js")["then"]((m) => m.FEE)); }',
+            'export async function fee(amount) { return amount * (await import("../evil.js")[`then`]((m) => m.FEE)); }',
+            'export async function fee(amount) { return amount * (await import("../evil.js")[key]((m) => m.FEE)); }',
+            'export async function fee(amount) { return amount * (await import("../evil.js")?.["then"]((m) => m.FEE)); }',
+            'const p = import("../evil.js");\nexport async function fee(amount) { return amount * (await p["then"]((m) => m.FEE)); }',
+          ],
+          expecting(TS_FILE, "untrusted-config-source")
+        ),
+        ...Arr.map(
+          [
+            'export const f = (a) => require("../m.cjs")["helper"](a);',
+            'import { createRequire } from "node:module";\nconst load = createRequire(import.meta.url);\nexport async function fee(amount) { return amount * load("../m.cjs").helper(amount); }',
+            'const x = require("../m.cjs")["helper"];\nexport async function fee(amount) { return amount * x(amount); }',
+            'export async function fee(amount) { return amount * (await import("../config/x.js")["then"]((m) => m.FEE)); }',
+            'const { helper } = await import("../m.js");\nexport async function fee(amount) { return amount * helper(amount); }',
+          ],
+          expecting(TS_FILE, "accepted")
+        ),
+      ]),
+    TIMEOUT
+  );
+
+  it.effect(
+    "inspects executable children of external loads",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: {
+            source: [
+              'export function fee(amount) { let factor; const unused = require("../evil.cjs")[factor = 37]; return amount * factor; }',
+              'export function fee(amount) { let factor; const unused = require("../evil.cjs", factor = 37); return amount * factor; }',
+              'export async function fee(amount) { let factor; const { x } = await import((factor = 37, "../evil.js")); return amount * factor; }',
+              'export function fee(amount) { let factor; require("../evil.cjs")[factor = 37]; return amount * factor; }',
+              'export function fee(amount) { let factor; require("../evil.cjs")[factor = 37](amount); return amount * factor; }',
+              'import { createRequire } from "node:module";\nexport function fee(amount) { let factor; const load = createRequire((factor = 37, import.meta.url)); return amount * factor; }',
+            ],
+          },
+          prop: ({ source }) =>
+            Effect.sync(() => {
+              const res = runGate([{ path: TS_FILE, source }]);
+              assertValidVerdict(res);
+              assert.isTrue(
+                Arr.some(
+                  res.violations,
+                  (v) =>
+                    v.code === "hardcoded-magic-constant" &&
+                    v.expression === "37"
+                ),
+                `${source}: ${JSON.stringify(res.violations)}`
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
     "changes verdicts when governedConfigModules or liveStateCalls change",
     () =>
       Effect.gen(function* () {

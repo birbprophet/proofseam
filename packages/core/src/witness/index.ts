@@ -322,6 +322,7 @@ export {
   AnalysisReport,
   AnalyzeError,
   collectDiagnostics,
+  collectFormulaDiagnostics,
   computeDagWaves,
   decodeSourceScope,
   invalidSpecRoot,

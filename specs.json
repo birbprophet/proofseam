@@ -17795,8 +17795,8 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "        isUnverifiedRoot(name) ||\n",
-          "replace": "        false ||\n"
+          "find": "} else if (isUnverifiedRoot(name)) {",
+          "replace": "} else if (false) {"
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
@@ -17825,8 +17825,8 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "if (head === undefined || declared.has(head)) return undefined;",
-          "replace": "if (head === undefined) return undefined;"
+          "find": "if (target === undefined || isAmbiguous) return UNKNOWN;",
+          "replace": "if (target === undefined) return UNKNOWN;"
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
@@ -17860,7 +17860,7 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "          names.isExternalValue(rustPathSegments(node) ?? [])\n",
+          "find": "          isExternalRustPath(node)\n",
           "replace": "          false\n"
         },
         {
@@ -17870,52 +17870,52 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "      !fileModules.has(head) &&\n",
-          "replace": ""
+          "find": "if (scope.files.has(head)) return { kind: \"path\", path: [\"self\", ...path] };",
+          "replace": "if (scope.files.has(head)) return { kind: \"member\" };"
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "!RUST_STANDARD.has(expand(path)?.[0] ?? \"\")",
+          "find": "      !isStandard(origin)\n",
+          "replace": "      true\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "return isCandidate && isUngoverned(path);",
+          "replace": "return isCandidate && isScreaming(name) && isUngoverned(path);"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "        name !== \"Self\" &&\n",
+          "replace": "        isScreaming(name) &&\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "(path.length === 1 || isUpper(head))",
           "replace": "true"
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "      const candidate =\n        path.length > 1 ||\n        isUpper(name) ||\n        imports.has(name) ||\n        hasUntrustedGlob;",
-          "replace": "      const candidate = path.length > 1 || isScreaming(name);"
+          "find": "        return walk(origin.scope, rest, true, seen);",
+          "replace": "        return { kind: \"member\" };"
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "      const candidate =\n        path.length > 1 ||\n        imports.has(name) ||\n        hasUntrustedGlob ||\n        (isScreaming(name) && name.length > 1);",
-          "replace": "      const candidate = isScreaming(name);"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "(path.length === 1 || (path.length === 2 && isUpper(head)))",
-          "replace": "true"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "(names.length > 1 && imports.has(names.at(-1) ?? \"\"))",
-          "replace": "false"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "if (head === \"::\") return cur.slice(1);",
+          "find": "if (head === \"::\") return { kind: \"path\", path: rest };",
           "replace": ""
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "!(isLocal(path) && (path.length === 1 || values.has(name)))",
-          "replace": "!isLocal(path)"
+          "find": "        return hasMember(origin.scope, origin.name, member, seen)\n          ? { kind: \"member\" }\n          : UNKNOWN;",
+          "replace": "        return { kind: \"member\" };"
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "return !constGenerics.has(name);",
+          "find": "return !constGenerics.has(origin.name);",
           "replace": "return true;"
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "    if (isExternalLoad(node)) {\n      emitExternalLoad(node, ctxName);",
+          "find": "    if (isExternalLoad(node) || loaderRole(node) !== undefined) {\n      emitExternalLoad(node, ctxName);",
           "replace": "    if (false) {\n      emitExternalLoad(node, ctxName);"
         },
         {
@@ -17937,6 +17937,91 @@
           "file": "packages/core/src/contract/text.ts",
           "find": "isBaselinable(code) || \"an analyzer refusal has no baseline\"",
           "replace": "true"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "return extend(walk(scope, target, false, seen), rest, seen);",
+          "replace": "return { kind: \"member\" };"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "      origin.globbed === 1 ||\n",
+          "replace": "      origin.globbed >= 1 ||\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (found.kind !== \"unknown\") return found;",
+          "replace": "return { kind: \"member\" };"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "owner.scope === scope &&\n        owner.name === name &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "return traitHas(bounds.get(origin.name) ?? [], member, seen)",
+          "replace": "return true"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "scopes.get(name)?.item ?? scopes.get(name) === undefined;",
+          "replace": "scopes.get(name) === undefined;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "names.isExternalValue([...part, name])",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "return binding?.role ?? loaderNameRole(binding?.path?.at(-1) ?? name);",
+          "replace": "return loaderNameRole(name);"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "return new Map([[name, loaderRole(init)]]);",
+          "replace": "return new Map();"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "return bound === undefined ? [] : [[bound, loaderNameRole(key)]];",
+          "replace": "return [];"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "    ? tsStaticString(node[\"property\"])\n    : strProp(node[\"property\"], \"name\");",
+          "replace": "    ? undefined\n    : strProp(node[\"property\"], \"name\");"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      isOpaqueKey || (method",
+          "replace": "      (method"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (cur[\"computed\"] === true) inspectExpr(cur[\"property\"], ctxName);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "for (const arg of listProp(cur, \"arguments\")) inspectExpr(arg, ctxName);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      inspectExpr(cur[\"source\"], ctxName);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "            inspectLoad(init, nameHint);\n",
+          "replace": "            void 0;\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectLoad(stmt[\"expression\"], ctxName);\n",
+          "replace": ""
         }
       ]
     },
@@ -18010,6 +18095,26 @@
           "file": "packages/cli/src/analyze.ts",
           "find": "    if (refusals.length > 0)\n",
           "replace": "    if (false)\n"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "    if (matchesAnyMath(rel)) mathFiles.push({ rel: toPosix(rel), real });\n",
+          "replace": "    if (i === undefined && matchesAnyMath(rel))\n      mathFiles.push({ rel: toPosix(rel), real });\n"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "files: A.map([...files, ...mathAliases], (f) => f.rel)",
+          "replace": "files: A.map(files, (f) => f.rel)"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "      W.collectFormulaDiagnostics({ ...f, ...math })\n",
+          "replace": "      W.collectFormulaDiagnostics({ ...f, ...math, mathPaths: [] })\n"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "if (matchesAnyMath(path.join(next, \"cycle.ts\")))",
+          "replace": "if (false)"
         }
       ]
     }

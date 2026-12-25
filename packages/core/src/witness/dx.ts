@@ -359,13 +359,64 @@ const GATE_REFUSALS: ReadonlySet<C.ZeroMagicConstantViolationCode> = new Set([
   "unsupported-target",
 ]);
 
-export const collectDiagnostics = (i: {
+interface DiagnosticInput {
   readonly source: string;
   readonly filename: string;
   readonly mathPaths?: ReadonlyArray<string> | undefined;
   readonly governedConfigModules?: ReadonlyArray<string> | undefined;
   readonly liveStateCalls?: ReadonlyArray<string> | undefined;
-}): ReadonlyArray<C.DiagnosticFinding> => {
+}
+
+export const collectFormulaDiagnostics = (
+  i: DiagnosticInput
+): ReadonlyArray<C.DiagnosticFinding> => {
+  const out: Array<C.DiagnosticFinding> = [];
+  const seen = new Set<string>();
+  if (
+    i.mathPaths === undefined ||
+    !A.isReadonlyArrayNonEmpty(i.mathPaths) ||
+    !C.isMathPathMatch({ mathPaths: i.mathPaths, file: i.filename })
+  )
+    return [];
+  const policy = C.resolveZeroMagicConstantPolicy({
+    mathPaths: i.mathPaths,
+    ...(i.governedConfigModules === undefined
+      ? {}
+      : { governedConfigModules: i.governedConfigModules }),
+    ...(i.liveStateCalls === undefined
+      ? {}
+      : { liveStateCalls: i.liveStateCalls }),
+  });
+  for (const finding of analyzeZeroMagicConstantSource({
+    file: i.filename,
+    source: i.source,
+    policy,
+  })) {
+    const line = finding.line ?? finding.span?.line ?? 1;
+    const exprPart =
+      finding.expression === undefined ? "" : ` (${finding.expression})`;
+    const colPart =
+      finding.column === undefined ? "" : `:${String(finding.column)}`;
+    const msg = `[${finding.code}]${exprPart}${colPart}: ${finding.message}`;
+    const key = `${String(line)}:${String(finding.column ?? 0)}:${finding.code}:${finding.expression ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      code: GATE_REFUSALS.has(finding.code)
+        ? "PROOFSEAM_ANALYZER_REFUSAL"
+        : "PROOFSEAM_MAGIC_CONSTANT",
+      severity: "error",
+      file: i.filename,
+      line,
+      message: msg,
+    });
+  }
+  return out;
+};
+
+export const collectDiagnostics = (
+  i: DiagnosticInput
+): ReadonlyArray<C.DiagnosticFinding> => {
   const out: Array<C.DiagnosticFinding> = [];
   const seen = new Set<string>();
   const record = (line: number, code: C.ProofseamDiagnosticCode) => {
@@ -375,45 +426,7 @@ export const collectDiagnostics = (i: {
     out.push(makeFinding(i.filename, line, code));
   };
   const appendMagic = () => {
-    if (
-      i.mathPaths === undefined ||
-      !A.isReadonlyArrayNonEmpty(i.mathPaths) ||
-      !C.isMathPathMatch({ mathPaths: i.mathPaths, file: i.filename })
-    )
-      return;
-    const policy = C.resolveZeroMagicConstantPolicy({
-      mathPaths: i.mathPaths,
-      ...(i.governedConfigModules === undefined
-        ? {}
-        : { governedConfigModules: i.governedConfigModules }),
-      ...(i.liveStateCalls === undefined
-        ? {}
-        : { liveStateCalls: i.liveStateCalls }),
-    });
-    for (const finding of analyzeZeroMagicConstantSource({
-      file: i.filename,
-      source: i.source,
-      policy,
-    })) {
-      const line = finding.line ?? finding.span?.line ?? 1;
-      const exprPart =
-        finding.expression === undefined ? "" : ` (${finding.expression})`;
-      const colPart =
-        finding.column === undefined ? "" : `:${String(finding.column)}`;
-      const msg = `[${finding.code}]${exprPart}${colPart}: ${finding.message}`;
-      const key = `${String(line)}:${String(finding.column ?? 0)}:${finding.code}:${finding.expression ?? ""}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({
-        code: GATE_REFUSALS.has(finding.code)
-          ? "PROOFSEAM_ANALYZER_REFUSAL"
-          : "PROOFSEAM_MAGIC_CONSTANT",
-        severity: "error",
-        file: i.filename,
-        line,
-        message: msg,
-      });
-    }
+    out.push(...collectFormulaDiagnostics(i));
   };
   if (Str.endsWith(".lean")(i.filename)) {
     const scan = scanLeanTokens(i.source);

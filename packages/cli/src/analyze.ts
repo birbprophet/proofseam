@@ -207,6 +207,7 @@ const collectFiles = E.fnUntraced(function* (
 ) {
   const pre = T.endsWith(path.sep)(root) ? root : `${root}${path.sep}`;
   const files: Array<{ readonly rel: string; readonly sym: boolean }> = [];
+  const mathFiles: Array<{ readonly rel: string; readonly real: string }> = [];
   const anc = new Set([root]);
   const seen = new Map<string, number>();
   const candidates: Array<string> = [];
@@ -220,6 +221,7 @@ const collectFiles = E.fnUntraced(function* (
     if (!C.isInSourceScope({ scope, file: toPosix(rel) })) return;
     const real = fs.realpathSync.native(abs);
     const i = seen.get(real);
+    if (matchesAnyMath(rel)) mathFiles.push({ rel: toPosix(rel), real });
     if (i !== undefined) {
       if (!sym && files[i]?.sym === true)
         files[i] = { rel: toPosix(rel), sym: false };
@@ -252,7 +254,13 @@ const collectFiles = E.fnUntraced(function* (
             throw new Error(
               `Symlinked directory escapes root: ${toPosix(next)}`
             );
-          if (anc.has(tgt)) continue;
+          if (anc.has(tgt)) {
+            if (matchesAnyMath(path.join(next, "cycle.ts")))
+              throw new Error(
+                `Symlink cycle inside a math path: ${toPosix(next)}`
+              );
+            continue;
+          }
           anc.add(tgt);
           walk(full, next, true);
           anc.delete(tgt);
@@ -274,7 +282,7 @@ const collectFiles = E.fnUntraced(function* (
   const refusal = C.sourceScopeRefusal({ scope, files: candidates });
   if (refusal !== undefined) return yield* fail("usage", refusal);
   if (mathPaths !== undefined) {
-    const scopedRels = A.map(files, (f) => f.rel);
+    const scopedRels = A.map(mathFiles, (f) => f.rel);
     const idleMath = C.idleMathPaths({ mathPaths, files: scopedRels });
     if (idleMath.length > 0)
       return yield* fail(
@@ -282,10 +290,18 @@ const collectFiles = E.fnUntraced(function* (
         `Math path glob matches no file in scope: ${A.join(idleMath, ", ")}`
       );
   }
-  return A.sort(
-    files,
-    Ord.mapInput(Ord.String, (x: { readonly rel: string }) => x.rel)
+  const byRel = Ord.mapInput(
+    Ord.String,
+    (x: { readonly rel: string }) => x.rel
   );
+  const retained = new Set(A.map(files, (f) => f.rel));
+  return {
+    files: A.sort(files, byRel),
+    mathAliases: A.sort(
+      A.filter(mathFiles, (f) => !retained.has(f.rel)),
+      byRel
+    ),
+  };
 });
 const writeAtomic = (file: string, data: string, keepMode = false) => {
   const tmp = `${file}.tmp.${randomBytes(6).toString("hex")}`;
@@ -397,11 +413,15 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
   const root = yield* io(() => fs.realpathSync.native(rawCwd));
   const basePath = path.resolve(root, BASE);
   const { scope, math } = yield* resolveScope(root, opts);
-  const files = yield* collectFiles(root, scope, math.mathPaths);
+  const { files, mathAliases } = yield* collectFiles(
+    root,
+    scope,
+    math.mathPaths
+  );
   if (
     W.needsRustAnalyzer({
       mathPaths: math.mathPaths,
-      files: A.map(files, (f) => f.rel),
+      files: A.map([...files, ...mathAliases], (f) => f.rel),
     })
   )
     yield* E.promise(() => W.prepareRustAnalyzer());
@@ -454,13 +474,24 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
   const fxLines = new Set(
     A.map(rem, (e) => fxKey(e.fix.file, e.fix.line, e.fix.code))
   );
-  const raw = A.flatMap(files, (f) =>
-    W.collectDiagnostics({
-      source: src.get(f.rel) ?? "",
+  const aliased = yield* io(() =>
+    A.map(mathAliases, (f) => ({
       filename: f.rel,
-      ...math,
-    })
+      source: fs.readFileSync(f.real, "utf8"),
+    }))
   );
+  const raw = [
+    ...A.flatMap(files, (f) =>
+      W.collectDiagnostics({
+        source: src.get(f.rel) ?? "",
+        filename: f.rel,
+        ...math,
+      })
+    ),
+    ...A.flatMap(aliased, (f) =>
+      W.collectFormulaDiagnostics({ ...f, ...math })
+    ),
+  ];
   const findings = A.map(raw, (f) => enrich(f, fxLines));
   const hasBase = fs.existsSync(basePath);
   const done = (

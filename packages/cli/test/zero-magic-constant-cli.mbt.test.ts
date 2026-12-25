@@ -135,6 +135,19 @@ describe("@proofseam/cli zero-magic-constant gate & analyze MBT", () => {
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
 
+          const linked = path.join(dir, "linked");
+          putFile(linked)("src/shared.ts", "\n");
+          fs.mkdirSync(path.join(linked, "src/math"));
+          fs.symlinkSync("../shared.ts", path.join(linked, "src/math/fee.rs"));
+          const prepared = yield* runCli([
+            "analyze",
+            "--cwd",
+            linked,
+            "--math-path",
+            "src/math/**",
+          ]);
+          assert.strictEqual(prepared.exitCode, 0, prepared.output);
+
           const known = path.join(dir, "known");
           putFile(known)("src/math/fee.rs", DIRTY_RS);
           const args = ["--cwd", known, "--math-path", "src/math/**"];
@@ -147,6 +160,81 @@ describe("@proofseam/cli zero-magic-constant gate & analyze MBT", () => {
           assert.strictEqual(init.exitCode, 0);
           const accepted = yield* runCli(["analyze", ...args]);
           assert.strictEqual(accepted.exitCode, 0);
+        })
+      ).pipe(Effect.provide(NodeServices.layer)),
+    TIMEOUT
+  );
+
+  it.effect(
+    "keeps math scope when a math path is a symlink to a file outside it",
+    () =>
+      withConsumer((dir) =>
+        Effect.gen(function* () {
+          const sources = {
+            rustClean: ["src/shared.rs", CLEAN_RS, 0],
+            clean: ["src/shared.ts", CLEAN_TS, 0],
+            dirty: ["src/shared.ts", DIRTY_TS, 2],
+            broken: ["src/shared.ts", BROKEN_TS, 2],
+            rust: ["src/shared.rs", DIRTY_RS, 2],
+          } as const;
+          const verdict = yield* exhaustive({
+            axes: {
+              state: ["rustClean", "clean", "dirty", "broken", "rust"] as const,
+              link: ["file", "directory", "chain"] as const,
+              sibling: [false, true] as const,
+            },
+            prop: ({ state, link, sibling }) =>
+              Effect.gen(function* () {
+                const [target, source, exitCode] = sources[state];
+                const sub = path.join(
+                  dir,
+                  `link-${state}-${link}-${String(sibling)}`
+                );
+                const ext = path.extname(target);
+                putFile(sub)(target, source);
+                putFile(sub)("src/zz/keep.ts", NON_MATH_TS);
+                const real = path.join(sub, target);
+                if (sibling) putFile(sub)("src/math/clean.ts", CLEAN_TS);
+                if (link === "directory") {
+                  putFile(sub)(`src/common/fee${ext}`, source);
+                  fs.mkdirSync(path.join(sub, "src/math"), { recursive: true });
+                  fs.symlinkSync("../common", path.join(sub, "src/math/dir"));
+                } else {
+                  fs.mkdirSync(path.join(sub, "src/math"), { recursive: true });
+                  const via =
+                    link === "file" ? real : path.join(sub, `src/hop${ext}`);
+                  if (link === "chain") fs.symlinkSync(real, via);
+                  fs.symlinkSync(via, path.join(sub, `src/math/fee${ext}`));
+                }
+                const ran = yield* runCli([
+                  "analyze",
+                  "--cwd",
+                  sub,
+                  "--json",
+                  "--math-path",
+                  "src/math/**",
+                ]);
+                const report = yield* decodeAnalyze(ran.output);
+                assert.strictEqual(ran.exitCode, exitCode, ran.output);
+                assert.strictEqual(
+                  Arr.some(report.findings, (f) =>
+                    Str.startsWith("src/math/")(f.file)
+                  ),
+                  exitCode === 2,
+                  ran.output
+                );
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+          const cyclic = path.join(dir, "cyclic");
+          putFile(cyclic)("src/math/clean.ts", CLEAN_TS);
+          putFile(cyclic)("src/shared.ts", DIRTY_TS);
+          fs.symlinkSync("..", path.join(cyclic, "src/math/loop"));
+          const loop = yield* Effect.result(
+            runCli(["analyze", "--cwd", cyclic, "--math-path", "src/math/**"])
+          );
+          assert.isTrue(Result.isFailure(loop));
         })
       ).pipe(Effect.provide(NodeServices.layer)),
     TIMEOUT
