@@ -20,11 +20,6 @@ const proofseamLint: OxlintConfig = lint({ ignores });
 
 const splitSuites = "packages/*/test/**/*-[0-9]{-mbt,.mbt}.test.ts";
 
-const mutantPool =
-  process.env.FORMAL_MUTANT_PLAN === undefined
-    ? {}
-    : { pool: "threads" as const, isolate: false };
-
 const fsModuleCachePath = process.env.VITEST_FS_MODULE_CACHE_PATH;
 
 export default defineConfig({
@@ -50,7 +45,6 @@ export default defineConfig({
         extends: true,
         test: {
           name: "packages",
-          ...mutantPool,
           isolate: false,
           include: ["packages/*/test/**/*.test.ts"],
           exclude: [
@@ -86,7 +80,6 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-witness",
-          ...mutantPool,
           include: ["packages/core/test/witness/**/*.test.ts"],
           exclude: [splitSuites],
           testTimeout: 30_000,
@@ -131,7 +124,6 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-split-suites",
-          ...mutantPool,
           include: [splitSuites],
           hookTimeout: 30_000,
           maxConcurrency: 3,
