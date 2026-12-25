@@ -1,4 +1,5 @@
 import * as Arr from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
@@ -46,37 +47,40 @@ export const HaircutCurve = St({
 });
 export type HaircutCurve = typeof HaircutCurve.Type;
 
-export const isValidHaircutCurve = ({
-  startBps,
-  maxRateBps,
-}: HaircutCurve): boolean =>
-  Number.isSafeInteger(startBps) &&
-  Number.isSafeInteger(maxRateBps) &&
-  startBps >= 0 &&
-  maxRateBps >= 0 &&
-  startBps < 10_000 &&
-  maxRateBps < 10_000 &&
-  maxRateBps <= 10_000 - startBps;
+const areAmounts = (...values: ReadonlyArray<unknown>): boolean =>
+  Arr.every(values, (value) => typeof value === "bigint" && value >= 0n);
 
-export const utilizationBps = ({
-  lp,
-  reserved,
-}: {
+export const isValidHaircutCurve = (curve: HaircutCurve): boolean => {
+  if (!Predicate.isObject(curve)) return false;
+  const { startBps, maxRateBps } = curve;
+  return (
+    Number.isSafeInteger(startBps) &&
+    Number.isSafeInteger(maxRateBps) &&
+    startBps >= 0 &&
+    maxRateBps >= 0 &&
+    startBps < 10_000 &&
+    maxRateBps < 10_000 &&
+    maxRateBps <= 10_000 - startBps
+  );
+};
+
+export const utilizationBps = (args: {
   readonly lp: bigint;
   readonly reserved: bigint;
 }): bigint => {
-  if (lp < 0n || reserved < 0n) return BPS;
+  if (!Predicate.isObject(args)) return BPS;
+  const { lp, reserved } = args;
+  if (!areAmounts(lp, reserved)) return BPS;
   return lp + reserved === 0n ? 0n : (reserved * BPS) / (lp + reserved);
 };
 
-export const haircutRateBps = ({
-  curve,
-  utilization,
-}: {
+export const haircutRateBps = (args: {
   readonly curve: HaircutCurve;
   readonly utilization: bigint;
 }): bigint => {
-  if (!isValidHaircutCurve(curve) || utilization < 0n) return BPS;
+  if (!Predicate.isObject(args)) return BPS;
+  const { curve, utilization } = args;
+  if (!isValidHaircutCurve(curve) || !areAmounts(utilization)) return BPS;
   const startBps = BigInt(curve.startBps);
   const clamped = utilization < BPS ? utilization : BPS;
   return clamped <= startBps
@@ -84,27 +88,26 @@ export const haircutRateBps = ({
     : (BigInt(curve.maxRateBps) * (clamped - startBps)) / (BPS - startBps);
 };
 
-export const haircutAmount = ({
-  fairBid,
-  rateBps,
-}: {
+export const haircutAmount = (args: {
   readonly fairBid: bigint;
   readonly rateBps: bigint;
 }): bigint => {
-  if (fairBid <= 0n) return 0n;
-  return rateBps < 0n || rateBps > BPS ? fairBid : (fairBid * rateBps) / BPS;
+  if (!Predicate.isObject(args)) return 0n;
+  const { fairBid, rateBps } = args;
+  if (!areAmounts(fairBid)) return 0n;
+  return !areAmounts(rateBps) || rateBps > BPS
+    ? fairBid
+    : (fairBid * rateBps) / BPS;
 };
 
-export const offeredBid = ({
-  fairBid,
-  rateBps,
-  available,
-}: {
+export const offeredBid = (args: {
   readonly fairBid: bigint;
   readonly rateBps: bigint;
   readonly available: bigint;
 }): bigint => {
-  if (fairBid <= 0n || available <= 0n) return 0n;
+  if (!Predicate.isObject(args)) return 0n;
+  const { fairBid, rateBps, available } = args;
+  if (!areAmounts(fairBid, available)) return 0n;
   const afterHaircut = fairBid - haircutAmount({ fairBid, rateBps });
   return afterHaircut < available ? afterHaircut : available;
 };
@@ -1124,6 +1127,17 @@ const PAUSABLE_KINDS: ReadonlyArray<ConservationOpKind> = [
   "deposit",
 ];
 
+const INFLOW_KINDS: ReadonlyArray<ConservationOpKind> = [
+  "open",
+  "deposit",
+  "donateVault",
+];
+const OUTFLOW_KINDS: ReadonlyArray<ConservationOpKind> = [
+  "settle",
+  "cashOut",
+  "claim",
+  "withdrawFee",
+];
 const FROZEN_FIELDS: Readonly<
   Partial<Record<ConservationOpKind, ReadonlyArray<PoolField>>>
 > = {
@@ -1228,10 +1242,13 @@ const checkPoolStep = (
       "invalid-pool-transition",
       "Transition declared terms its kind does not check"
     );
-  if (isLpKind && (outflow > 0n || (inflow > 0n && kind !== "deposit")))
+  if (
+    (inflow > 0n && !INFLOW_KINDS.includes(kind)) ||
+    (outflow > 0n && !OUTFLOW_KINDS.includes(kind))
+  )
     refuse(
       "flow",
-      "no vault flow except deposit inflow",
+      "inflow only on open, deposit or donateVault; outflow only on settle, cashOut, claim or withdrawFee",
       canonicalJson([inflow.toString(), outflow.toString()]),
       "invalid-pool-transition",
       `Operation ${kind} declared a vault flow it cannot make`
@@ -1254,6 +1271,15 @@ const checkPoolStep = (
       ]),
       "pool-conservation-violation",
       `Operation ${kind} must be funded only by released reserve`
+    );
+  if (kind === "open" && after.hardReserve < prev.hardReserve)
+    refuse(
+      "hardReserve",
+      `>= ${prev.hardReserve.toString()}`,
+      after.hardReserve.toString(),
+      "pool-conservation-violation",
+      "Opening a position cannot release reserve",
+      prev.hardReserve - after.hardReserve
     );
   const expected = expectPoolState(step, refuse);
   if (expected === undefined) return;

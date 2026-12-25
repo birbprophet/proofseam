@@ -14122,8 +14122,8 @@
         },
         {
           "file": "packages/core/src/contract/conservation-outflow-seam.ts",
-          "find": "maxRateBps <= 10_000 - startBps;",
-          "replace": "true;"
+          "find": "maxRateBps <= 10_000 - startBps\n",
+          "replace": "true\n"
         },
         {
           "file": "packages/core/src/contract/conservation-outflow-seam.ts",
@@ -14147,8 +14147,8 @@
         },
         {
           "file": "packages/core/src/contract/conservation-outflow-seam.ts",
-          "find": "if (!isValidHaircutCurve(curve) || utilization < 0n) return BPS;",
-          "replace": "if (!isValidHaircutCurve(curve) || utilization < 0n) return 0n;"
+          "find": "if (!isValidHaircutCurve(curve) || !areAmounts(utilization)) return BPS;",
+          "replace": "if (!isValidHaircutCurve(curve) || !areAmounts(utilization)) return 0n;"
         },
         {
           "file": "packages/core/src/contract/conservation-outflow-seam.ts",
@@ -14227,8 +14227,53 @@
         },
         {
           "file": "packages/core/src/contract/conservation-outflow-seam.ts",
-          "find": "if (isLpKind && (outflow > 0n || (inflow > 0n && kind !== \"deposit\")))",
+          "find": "(outflow > 0n && !OUTFLOW_KINDS.includes(kind))",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "(inflow > 0n && !INFLOW_KINDS.includes(kind)) ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "const INFLOW_KINDS: ReadonlyArray<ConservationOpKind> = [\n",
+          "replace": "const INFLOW_KINDS: ReadonlyArray<ConservationOpKind> = [\n  \"settle\",\n"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "const INFLOW_KINDS: ReadonlyArray<ConservationOpKind> = [\n",
+          "replace": "const INFLOW_KINDS: ReadonlyArray<ConservationOpKind> = [\n  \"void\",\n"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "const OUTFLOW_KINDS: ReadonlyArray<ConservationOpKind> = [\n",
+          "replace": "const OUTFLOW_KINDS: ReadonlyArray<ConservationOpKind> = [\n  \"open\",\n"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (kind === \"open\" && after.hardReserve < prev.hardReserve)",
           "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (kind === \"open\" && after.hardReserve < prev.hardReserve)",
+          "replace": "if (kind === \"open\" && inflow === 0n && after.hardReserve < prev.hardReserve)"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (!Predicate.isObject(curve)) return false;",
+          "replace": "if (!Predicate.isObject(curve)) return true;"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (!areAmounts(fairBid, available)) return 0n;",
+          "replace": "if (!areAmounts(available)) return 0n;"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "typeof value === \"bigint\" && value >= 0n",
+          "replace": "typeof value === \"bigint\""
         },
         {
           "file": "packages/core/src/contract/conservation-outflow-seam.ts",

@@ -1637,6 +1637,63 @@ const POOL_REJECTED: ReadonlyArray<
     ["buckets:pool-conservation-violation"],
   ],
   [
+    "openReleasesReserve",
+    poolStep({ kind: "open" }, { peakPayout: 6_000n }, (s) => ({
+      lp: s.lp + 10n,
+      hardReserve: s.hardReserve - 10n,
+    })),
+    ["hardReserve:pool-conservation-violation"],
+  ],
+  [
+    "openReleasesReserveBehindStake",
+    poolStep({ kind: "open", inflow: "50" }, { peakPayout: 6_000n }, (s) => ({
+      ...receive(s, 50n),
+      lp: s.lp + 51n,
+      hardReserve: s.hardReserve - 1n,
+    })),
+    ["hardReserve:pool-conservation-violation"],
+  ],
+  [
+    "openPaysLpOut",
+    poolStep({ kind: "open", outflow: "50" }, {}, (s) => ({
+      ...pay(s, 50n),
+      lp: s.lp - 50n,
+    })),
+    ["flow:invalid-pool-transition"],
+  ],
+  [
+    "voidPaysReserveOut",
+    poolStep({ kind: "void", outflow: "50" }, {}, (s) => ({
+      ...pay(s, 50n),
+      hardReserve: s.hardReserve - 50n,
+      peakPayout: s.peakPayout - 50n,
+    })),
+    ["flow:invalid-pool-transition"],
+  ],
+  ...Arr.flatMap(["settle", "void"] as const, (kind) =>
+    Arr.map(
+      ["owed", "fees", "lp"] as const,
+      (bucket) =>
+        [
+          `externalInflow:${kind}:${bucket}`,
+          poolStep({ kind, inflow: "10" }, {}, (s) => ({
+            ...receive(s, 10n),
+            [bucket]: s[bucket] + 10n,
+          })),
+          ["flow:invalid-pool-transition"],
+        ] as const
+    )
+  ),
+  [
+    "cashOutTakesInflow",
+    poolStep({ ...CASH_OUT, inflow: "10" }, {}, (s) => ({
+      ...cashOut(900n)(s),
+      ...pay(s, 890n),
+      lp: s.lp + 6_110n,
+    })),
+    ["flow:invalid-pool-transition"],
+  ],
+  [
     "mintPricedOnLpOnly",
     poolStep(
       { kind: "deposit", inflow: "1000" },
@@ -1856,6 +1913,21 @@ const INVALID_CURVE_NUMBERS = [
   10_000,
   Number.MAX_SAFE_INTEGER + 1,
 ] as const;
+
+const NON_OBJECTS: ReadonlyArray<unknown> = [
+  null,
+  undefined,
+  0,
+  1n,
+  "curve",
+  true,
+  [],
+  {},
+];
+
+const unchecked = S.decodeUnknownSync(
+  S.declare((_value: unknown): _value is never => true)
+);
 
 const MALFORMED_JSON: ReadonlyArray<(raw: string) => string> = [
   () => "",
@@ -2300,6 +2372,50 @@ describe("Conservation, Netted-Reserve & Rolling-Window Outflow Seam MBT", () =>
                 utilization: -amount,
               }),
               10_000n
+            );
+          }),
+      }),
+    30_000
+  );
+
+  it.effect(
+    "returns fail-closed helper results without throwing on non-object arguments",
+    () =>
+      checkTapeRuns({
+        seed: 0x0303_2006,
+        runs: NON_OBJECTS.length,
+        concurrency: 1,
+        gen: (t, run) => ({
+          bad: Arr.getUnsafe(NON_OBJECTS, run),
+          amount: BigInt(t.int(1, 1_000_000)),
+        }),
+        prop: ({ bad, amount }) =>
+          Effect.sync(() => {
+            assert.isFalse(C.isValidHaircutCurve(unchecked(bad)));
+            assert.strictEqual(C.utilizationBps(unchecked(bad)), 10_000n);
+            assert.strictEqual(C.haircutRateBps(unchecked(bad)), 10_000n);
+            assert.strictEqual(C.haircutAmount(unchecked(bad)), 0n);
+            assert.strictEqual(C.offeredBid(unchecked(bad)), 0n);
+            const rateBps = C.haircutRateBps(
+              unchecked({
+                curve: bad,
+                utilization: 0n,
+              })
+            );
+            assert.strictEqual(rateBps, 10_000n);
+            assert.strictEqual(
+              C.offeredBid(
+                unchecked({
+                  fairBid: amount,
+                  rateBps,
+                  available: amount,
+                })
+              ),
+              0n
+            );
+            assert.strictEqual(
+              C.offeredBid(unchecked({ fairBid: amount, rateBps: 0n })),
+              0n
             );
           }),
       }),
