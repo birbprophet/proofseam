@@ -15308,8 +15308,8 @@
         },
         {
           "file": "packages/core/test/verifier/lean-services.ts",
-          "find": "if (!Str.endsWith(`-${sha256(bytes)}`)(hit))",
-          "replace": "if (false)"
+          "find": "    if (!info.isFile())\n",
+          "replace": "    if (false)\n"
         },
         {
           "file": "packages/core/test/verifier/lean-services.ts",
@@ -15328,18 +15328,18 @@
         },
         {
           "file": "packages/core/test/verifier/lean-services.ts",
-          "find": "      path.isAbsolute(name) ||\n",
+          "find": "      part !== \"\" &&\n",
           "replace": ""
         },
         {
           "file": "packages/core/test/verifier/lean-services.ts",
-          "find": "      path.normalize(name) !== name ||\n",
+          "find": "      part !== \".\" &&\n",
           "replace": ""
         },
         {
           "file": "packages/core/test/verifier/lean-services.ts",
-          "find": "      Str.split(\"/\")(name)[0] === \"..\"\n",
-          "replace": "      false\n"
+          "find": "      part !== \"..\" &&\n",
+          "replace": ""
         },
         {
           "file": "packages/core/test/verifier/lean-services.ts",
@@ -15353,13 +15353,73 @@
         },
         {
           "file": "packages/core/test/verifier/lean-services.ts",
-          "find": "if (!seen.has(name))",
+          "find": "if (output === undefined)",
           "replace": "if (false)"
         },
         {
           "file": "packages/core/test/verifier/lean-services.ts",
-          "find": "bytes?.includes(cwd) === true",
+          "find": "bytes !== undefined && Buffer.from(bytes).includes(cwd)",
           "replace": "false"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "if (!isDirectory(path.dirname(name)))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "else if (output.bytes === undefined)",
+          "replace": "else if (false)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "else if (output.bytes.length === 0)",
+          "replace": "else if (false)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "if (bytes !== undefined && bytes.toString(\"base64\") !== body)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "      !Str.includes(\"\\0\")(part) &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "Buffer.byteLength(part) <= MAX_NAME_BYTES",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "maximum: 0o777",
+          "replace": "maximum: 0o7777"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "const file = snapshot({ entry: path.join(dir, found.value), scratch });",
+          "replace": "const file = path.join(dir, found.value);"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "const bytes = fs.readFileSync(fd);\n    if (bytes.length === 0)",
+          "replace": "const bytes = fs.readFileSync(fd);\n    if (false)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "fs.copyFileSync(file, output, fs.constants.COPYFILE_EXCL);",
+          "replace": "fs.copyFileSync(file, output);"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "  if (bytes.length === 0) return;\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "  if (bytes.includes(path.dirname(compile.output))) return;\n",
+          "replace": ""
         }
       ]
     },

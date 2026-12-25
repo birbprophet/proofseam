@@ -167,7 +167,43 @@ const ownedDir = (dir: string): boolean => {
 const isOlder = (file: string, limitMs: number, now: number): boolean =>
   now - (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) > limitMs;
 
-const stored = (dir: string, key: string, now: number): string | undefined => {
+export const snapshot = ({
+  entry,
+  scratch,
+}: {
+  readonly entry: string;
+  readonly scratch: string;
+}): string => {
+  const fd = fs.openSync(
+    entry,
+    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW
+  );
+  try {
+    const info = fs.fstatSync(fd);
+    if (!info.isFile())
+      throw new Error(`stored output is not a file: ${entry}`);
+    const bytes = fs.readFileSync(fd);
+    if (bytes.length === 0) throw new Error(`stored output is empty: ${entry}`);
+    const file = path.join(fs.mkdtempSync(path.join(scratch, "copy-")), "file");
+    fs.writeFileSync(file, bytes, { flag: "wx" });
+    fs.chmodSync(file, info.mode & 0o777);
+    return file;
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+
+const stored = ({
+  dir,
+  key,
+  now,
+  scratch,
+}: {
+  readonly dir: string;
+  readonly key: string;
+  readonly now: number;
+  readonly scratch: string;
+}): string | undefined => {
   if (!ownedDir(dir)) return undefined;
   const found = Arr.findFirst(
     fs.readdirSync(dir),
@@ -176,32 +212,14 @@ const stored = (dir: string, key: string, now: number): string | undefined => {
       !isOlder(path.join(dir, entry), REUSE_MS, now)
   );
   if (Option.isNone(found)) return undefined;
-  const file = path.join(dir, found.value);
+  const file = snapshot({ entry: path.join(dir, found.value), scratch });
   return `${key}-${sha256(fs.readFileSync(file))}` === found.value
     ? file
     : undefined;
 };
 
-interface Verified {
-  readonly bytes: Uint8Array;
-  readonly mode: number;
-}
-export const readVerified = (hit: string): Verified => {
-  const fd = fs.openSync(hit, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-  try {
-    const { mode } = fs.fstatSync(fd);
-    const bytes = fs.readFileSync(fd);
-    if (!Str.endsWith(`-${sha256(bytes)}`)(hit))
-      throw new Error(`stored output changed after it was checked: ${hit}`);
-    return { bytes, mode: mode & 0o777 };
-  } finally {
-    fs.closeSync(fd);
-  }
-};
-const restore = (hit: string, output: string): void => {
-  const { bytes, mode } = readVerified(hit);
-  fs.writeFileSync(output, bytes);
-  fs.chmodSync(output, mode);
+const restore = (file: string, output: string): void => {
+  fs.copyFileSync(file, output, fs.constants.COPYFILE_EXCL);
 };
 
 const claim = (lock: string, now: number): boolean => {
@@ -218,6 +236,15 @@ const storedOrClaimed = (dir: string, key: string) =>
   Effect.gen(function* () {
     if (!ownedDir(dir)) return undefined;
     const lock = path.join(dir, `${key}.lock`);
+    const scratch = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        fs.mkdtempSync(path.join(os.tmpdir(), "lean-snapshot-"))
+      ),
+      (made) =>
+        Effect.sync(() => {
+          fs.rmSync(made, { force: true, recursive: true });
+        })
+    );
     const claimed = yield* Effect.acquireRelease(
       Effect.sync(() => ({ held: false })),
       ({ held }) =>
@@ -227,10 +254,10 @@ const storedOrClaimed = (dir: string, key: string) =>
     );
     for (let waited = 0; waited < CLAIM_MS; waited += POLL_MS) {
       const now = yield* Clock.currentTimeMillis;
-      const hit = stored(dir, key, now);
+      const hit = stored({ dir, key, now, scratch });
       if (hit !== undefined) return hit;
       claimed.held = claim(lock, now);
-      if (claimed.held) return stored(dir, key, now);
+      if (claimed.held) return stored({ dir, key, now, scratch });
       yield* Effect.sleep(POLL_MS);
     }
     return undefined;
@@ -246,6 +273,9 @@ const store = ({
   readonly now: number;
 }): void => {
   if (!ownedDir(dir)) return;
+  const bytes = fs.readFileSync(compile.output);
+  if (bytes.length === 0) return;
+  if (bytes.includes(path.dirname(compile.output))) return;
   for (const entry of fs.readdirSync(dir)) {
     const file = path.join(dir, entry);
     if (isOlder(file, EXPIRE_MS, now))
@@ -253,8 +283,9 @@ const store = ({
   }
   const drafts = fs.mkdtempSync(path.join(dir, "draft-"));
   const draft = path.join(drafts, "output");
-  fs.copyFileSync(compile.output, draft);
-  const digest = sha256(fs.readFileSync(draft));
+  fs.writeFileSync(draft, bytes, { flag: "wx" });
+  fs.chmodSync(draft, fs.statSync(compile.output).mode & 0o777);
+  const digest = sha256(bytes);
   fs.renameSync(draft, path.join(dir, `${compile.key}-${digest}`));
   fs.rmdirSync(drafts);
 };
@@ -343,7 +374,7 @@ export const Archive = Schema.Struct({
   entries: Schema.Array(
     Schema.Struct({
       name: Schema.String,
-      mode: Schema.Int,
+      mode: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0o777 })),
       body: Schema.NullOr(Schema.String),
     })
   ),
@@ -389,48 +420,78 @@ interface Expected {
   readonly outputs: ReadonlyArray<string>;
 }
 
-const checkArchive = ({
+interface Restored {
+  readonly name: string;
+  readonly mode: number;
+  readonly bytes: Uint8Array | undefined;
+}
+
+const MAX_NAME_BYTES = 255;
+const isConfined = (name: string): boolean =>
+  Arr.every(
+    Str.split("/")(name),
+    (part) =>
+      part !== "" &&
+      part !== "." &&
+      part !== ".." &&
+      !Str.includes("\0")(part) &&
+      Buffer.byteLength(part) <= MAX_NAME_BYTES
+  );
+
+const checkedEntries = ({
   archive: { key, entries },
   expected,
 }: {
   readonly archive: Archive;
   readonly expected: Expected;
-}): void => {
-  const refuse = (why: string) => {
+}): ReadonlyArray<Restored> => {
+  const refuse = (why: string): never => {
     throw new Error(`refused a fixture archive: ${why}`);
   };
   if (key !== expected.key) refuse("it belongs to another build");
   if (entries.length === 0) refuse("it is empty");
-  const seen = new Set<string>();
-  for (const { name } of entries) {
-    if (
-      name === "" ||
-      name === "." ||
-      path.isAbsolute(name) ||
-      path.normalize(name) !== name ||
-      Str.split("/")(name)[0] === ".."
-    )
-      refuse(`${name} leaves the directory`);
+  const seen = new Map<string, Restored>();
+  const isDirectory = (name: string): boolean => {
+    if (name === ".") return true;
+    const made = seen.get(name);
+    return made === undefined
+      ? Str.startsWith("directory ")(expected.before.get(name) ?? "")
+      : made.bytes === undefined;
+  };
+  for (const { name, mode, body } of entries) {
+    if (!isConfined(name)) refuse(`${name} leaves the directory`);
     if (expected.before.has(name)) refuse(`${name} replaces an input`);
     if (seen.has(name)) refuse(`${name} appears twice`);
-    seen.add(name);
+    if (!isDirectory(path.dirname(name)))
+      refuse(`${name} has no parent directory`);
+    const bytes = body === null ? undefined : Buffer.from(body, "base64");
+    if (bytes !== undefined && bytes.toString("base64") !== body)
+      refuse(`${name} is not base64`);
+    seen.set(name, { name, mode, bytes });
   }
-  for (const name of expected.outputs)
-    if (!seen.has(name)) refuse(`it lacks ${name}`);
+  for (const name of expected.outputs) {
+    const output = seen.get(name);
+    if (output === undefined) refuse(`it lacks ${name}`);
+    else if (output.bytes === undefined) refuse(`${name} is not a file`);
+    else if (output.bytes.length === 0) refuse(`${name} has no content`);
+  }
+  return [...seen.values()];
 };
 
-const unpack = (hit: string, cwd: string, expected: Expected): void => {
-  const { bytes } = readVerified(hit);
-  const archive = Schema.decodeSync(Schema.fromJsonString(Archive))(
-    Buffer.from(bytes).toString("utf8")
-  );
-  checkArchive({ archive, expected });
-  for (const { name, mode, body } of archive.entries) {
-    const file = path.join(cwd, name);
-    if (body === null) fs.mkdirSync(file);
-    else fs.writeFileSync(file, body, { encoding: "base64", flag: "wx" });
-    fs.chmodSync(file, mode);
+const unpack = (file: string, cwd: string, expected: Expected): void => {
+  const entries = checkedEntries({
+    archive: Schema.decodeSync(Schema.fromJsonString(Archive))(
+      fs.readFileSync(file, "utf8")
+    ),
+    expected,
+  });
+  for (const { name, bytes } of entries) {
+    const target = path.join(cwd, name);
+    if (bytes === undefined) fs.mkdirSync(target);
+    else fs.writeFileSync(target, bytes, { flag: "wx" });
   }
+  for (const { name, mode } of Arr.reverse(entries))
+    fs.chmodSync(path.join(cwd, name), mode);
 };
 
 const pack = (cwd: string, expected: Expected): string | undefined => {
@@ -438,28 +499,25 @@ const pack = (cwd: string, expected: Expected): string | undefined => {
   for (const [name, digest] of expected.before)
     if (after.get(name) !== digest)
       throw new Error(`the fixture build changed its input ${name}`);
-  const built = Arr.map(
-    Arr.filter([...after.keys()], (name) => !expected.before.has(name)),
-    (name) => {
-      const file = path.join(cwd, name);
-      const info = fs.lstatSync(file);
-      return {
-        name,
-        mode: info.mode & 0o777,
-        bytes: info.isDirectory() ? undefined : fs.readFileSync(file),
-      };
-    }
-  );
   const archive: Archive = {
     key: expected.key,
-    entries: Arr.map(built, ({ name, mode, bytes }) => ({
-      name,
-      mode,
-      body: bytes?.toString("base64") ?? null,
-    })),
+    entries: Arr.map(
+      Arr.filter([...after.keys()], (name) => !expected.before.has(name)),
+      (name) => {
+        const file = path.join(cwd, name);
+        const info = fs.lstatSync(file);
+        return {
+          name,
+          mode: info.mode & 0o777,
+          body: info.isDirectory() ? null : fs.readFileSync(file, "base64"),
+        };
+      }
+    ),
   };
-  checkArchive({ archive, expected });
-  return Arr.some(built, ({ bytes }) => bytes?.includes(cwd) === true)
+  return Arr.some(
+    checkedEntries({ archive, expected }),
+    ({ bytes }) => bytes !== undefined && Buffer.from(bytes).includes(cwd)
+  )
     ? undefined
     : JSON.stringify(archive);
 };

@@ -18,8 +18,8 @@ import { exhaustive } from "../exhaustive.ts";
 import {
   Archive,
   buildFixture,
-  readVerified,
   reusingCompiles,
+  snapshot,
 } from "./lean-services.ts";
 
 const TIMEOUT = 60_000;
@@ -30,6 +30,9 @@ for input; do :; done
 [ "$FLAVOUR" = slow ] && sleep 0.3
 while [ "$1" != -c ] && [ "$1" != -o ]; do shift; done
 { echo "$FLAVOUR"; cat "$input"; } > "$2"
+[ "$FLAVOUR" = empty ] && : > "$2"
+[ "$FLAVOUR" = names ] && pwd >> "$2"
+exit 0
 `;
 
 const CWD = "<cwd>";
@@ -42,7 +45,7 @@ interface Compile {
   readonly variable: string;
   readonly search: string;
   readonly extendEnv: boolean;
-  readonly scratch: "none" | "empty" | "filled";
+  readonly scratch: "none" | "empty" | "filled" | "directory";
 }
 const FIRST: Compile = {
   source: "first",
@@ -62,7 +65,8 @@ const withLab = <A, E, R>(
     readonly runs: () => number;
     readonly compile: (
       tool: Tool,
-      input: Compile
+      input: Compile,
+      prepare?: (output: string) => void
     ) => Effect.Effect<{ readonly code: number; readonly output: string }>;
   }) => Effect.Effect<A, E, R>
 ) =>
@@ -95,7 +99,17 @@ const withLab = <A, E, R>(
             : 0,
         compile: (
           tool,
-          { source, flag, flavour, guard, variable, search, extendEnv, scratch }
+          {
+            source,
+            flag,
+            flavour,
+            guard,
+            variable,
+            search,
+            extendEnv,
+            scratch,
+          },
+          prepare = () => {}
         ) =>
           Effect.gen(function* () {
             const cwd = path.join(
@@ -111,6 +125,7 @@ const withLab = <A, E, R>(
             if (scratch === "filled")
               fs.writeFileSync(path.join(temporary, "file"), "");
             fs.writeFileSync(input, source);
+            prepare(output);
             const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
             const code = yield* Effect.scoped(
               Effect.flatMap(
@@ -132,7 +147,12 @@ const withLab = <A, E, R>(
                         FLAVOUR: placed(flavour),
                         PATH: "/usr/bin:/bin",
                         LEAN_PATH: placed(search),
-                        [variable]: scratch === "none" ? "set" : temporary,
+                        [variable]: {
+                          none: "set",
+                          empty: temporary,
+                          filled: temporary,
+                          directory: cwd,
+                        }[scratch],
                       },
                       extendEnv,
                     }
@@ -215,6 +235,10 @@ const CHANGES = {
     reuses: false,
     first: { flavour: "." },
     next: { flavour: CWD },
+  },
+  "unprinted environment naming a new directory": {
+    reuses: false,
+    first: { scratch: "directory" },
   },
   "environment naming a new directory": {
     reuses: false,
@@ -317,6 +341,7 @@ const CHANGE_KEYS = [
   "filled scratch directory",
   "empty directory under another name",
   "environment naming the directory",
+  "unprinted environment naming a new directory",
   "environment naming a new directory",
   "argument equal to the directory",
   "argument naming the directory",
@@ -574,6 +599,45 @@ const FORGERIES = {
   "missing output": (entries: Entries) => ({
     entries: Arr.filter(entries, ({ body }) => body === null),
   }),
+  "current path": (entries: Entries) => ({
+    entries: [...entries, { name: "./extra", mode: 0o644, body: "" }],
+  }),
+  "null in a name": (entries: Entries) => ({
+    entries: [...entries, { name: "ex\0tra", mode: 0o644, body: "" }],
+  }),
+  "long name": (entries: Entries) => ({
+    entries: [
+      ...entries,
+      { name: Str.repeat(256)("x"), mode: 0o644, body: "" },
+    ],
+  }),
+  "missing parent": (entries: Entries) => ({
+    entries: [
+      ...entries,
+      { name: "missing-parent/extra", mode: 0o644, body: "" },
+    ],
+  }),
+  "file as parent": (entries: Entries) => ({
+    entries: [...entries, { name: "out/built/extra", mode: 0o644, body: "" }],
+  }),
+  "input as parent": (entries: Entries) => ({
+    entries: [...entries, { name: "a.txt/extra", mode: 0o644, body: "" }],
+  }),
+  "directory for an output": (entries: Entries) => ({
+    entries: Arr.map(entries, (entry) => ({ ...entry, body: null })),
+  }),
+  "empty output": (entries: Entries) => ({
+    entries: Arr.map(entries, (entry) => ({
+      ...entry,
+      body: entry.body === null ? null : "",
+    })),
+  }),
+  "not base64": (entries: Entries) => ({
+    entries: [...entries, { name: "extra", mode: 0o644, body: "*" }],
+  }),
+  "special mode": (entries: Entries) => ({
+    entries: [...entries, { name: "extra", mode: 0o4755, body: "" }],
+  }),
   "not an archive": () => ({ entries: "none" }),
   link: (entries: Entries) => ({ entries }),
 } as const;
@@ -588,6 +652,16 @@ const FORGERY_KEYS = [
   "replaced input",
   "repeated entry",
   "missing output",
+  "current path",
+  "null in a name",
+  "long name",
+  "missing parent",
+  "file as parent",
+  "input as parent",
+  "directory for an output",
+  "empty output",
+  "not base64",
+  "special mode",
   "not an archive",
   "link",
 ] as const satisfies ReadonlyArray<keyof typeof FORGERIES>;
@@ -600,6 +674,16 @@ const REFUSALS = {
   "replaced input": /replaces an input/u,
   "repeated entry": /appears twice/u,
   "missing output": /it lacks out\/built/u,
+  "current path": /leaves the directory/u,
+  "null in a name": /leaves the directory/u,
+  "long name": /leaves the directory/u,
+  "missing parent": /has no parent directory/u,
+  "file as parent": /has no parent directory/u,
+  "input as parent": /has no parent directory/u,
+  "directory for an output": /out\/built is not a file/u,
+  "empty output": /out\/built has no content/u,
+  "not base64": /is not base64/u,
+  "special mode": /mode/u,
   "not an archive": /entries/u,
   link: /ELOOP/u,
 } as const satisfies Record<(typeof FORGERY_KEYS)[number], RegExp>;
@@ -669,25 +753,139 @@ it.live(
 );
 
 it.live(
-  "returns stored bytes only when the bytes it read match the name",
+  "copies a stored entry once, and only when it is a regular file with content",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: { length: [0, 1, 4096], forged: [false, true] },
-        prop: ({ length, forged }) =>
+        axes: {
+          kind: ["file", "link", "directory"] as const,
+          length: [0, 1, 4096],
+        },
+        prop: ({ kind, length }) =>
           withLab(({ root }) =>
             Effect.sync(() => {
               const text = Str.repeat(length)("x");
-              const digest = createHash("sha256").update(text).digest("hex");
-              const file = path.join(root, `key-${digest}`);
-              fs.writeFileSync(file, forged ? `${text}y` : text);
-              if (forged)
-                assert.throws(() => readVerified(file), /changed after/u);
-              else
-                assert.strictEqual(
-                  Buffer.from(readVerified(file).bytes).toString("utf8"),
-                  text
+              const target = path.join(root, "target");
+              const entry = kind === "file" ? target : path.join(root, "entry");
+              fs.writeFileSync(target, text, { mode: 0o750 });
+              if (kind === "link") fs.symlinkSync(target, entry);
+              if (kind === "directory") fs.mkdirSync(entry);
+              const copy = () => snapshot({ entry, scratch: root });
+              if (kind === "link") assert.throws(copy, /ELOOP/u);
+              else if (kind === "directory") assert.throws(copy, /not a file/u);
+              else if (length === 0) assert.throws(copy, /is empty/u);
+              else {
+                const file = copy();
+                fs.writeFileSync(target, "changed later");
+                assert.strictEqual(fs.readFileSync(file, "utf8"), text);
+                assert.strictEqual(fs.statSync(file).mode & 0o777, 0o750);
+              }
+            })
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const digestOf = (text: string) =>
+  createHash("sha256").update(text).digest("hex");
+
+it.live(
+  "refuses an unusable stored compile and never writes through an existing destination",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          tool: TOOLS,
+          fault: [
+            "empty entry",
+            "linked entry",
+            "linked destination",
+            "existing destination",
+          ] as const,
+        },
+        prop: ({ tool, fault }) =>
+          withLab(({ root, store, runs, compile }) =>
+            Effect.gen(function* () {
+              yield* compile(tool, FIRST);
+              const [file = ""] = storedFiles(store);
+              const victim = path.join(root, "victim");
+              const written = fs.readFileSync(file, "utf8");
+              fs.writeFileSync(
+                victim,
+                fault === "linked entry" ? written : "victim",
+                { mode: 0o600 }
+              );
+              if (fault === "empty entry") {
+                fs.writeFileSync(
+                  Str.replace(/[0-9a-f]{64}$/u, digestOf(""))(file),
+                  ""
                 );
+                fs.rmSync(file);
+              }
+              if (fault === "linked entry") {
+                fs.rmSync(file);
+                fs.symlinkSync(victim, file);
+              }
+              const exit = yield* Effect.exit(
+                compile(tool, FIRST, (output) => {
+                  if (fault === "linked destination")
+                    fs.symlinkSync(victim, output);
+                  if (fault === "existing destination")
+                    fs.linkSync(victim, output);
+                })
+              );
+              assert.strictEqual(exit._tag, "Failure", fault);
+              if (exit._tag === "Failure")
+                assert.match(
+                  String(Cause.squash(exit.cause)),
+                  {
+                    "empty entry": /stored output is empty/u,
+                    "linked entry": /ELOOP/u,
+                    "linked destination": /EEXIST/u,
+                    "existing destination": /EEXIST/u,
+                  }[fault],
+                  fault
+                );
+              assert.strictEqual(runs(), 1, fault);
+              assert.strictEqual(
+                fs.readFileSync(victim, "utf8"),
+                fault === "linked entry" ? written : "victim"
+              );
+              assert.strictEqual(fs.statSync(victim).mode & 0o777, 0o600);
+            })
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+it.live(
+  "never stores a compile output that is empty or names its own directory",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { tool: TOOLS, flavour: ["plain", "empty", "names"] as const },
+        prop: ({ tool, flavour }) =>
+          withLab(({ store, runs, compile }) =>
+            Effect.gen(function* () {
+              const input = { ...FIRST, flavour };
+              const outputs = {
+                plain: "plain\nfirst",
+                empty: "",
+                names: `names\nfirst${CWD}\n`,
+              };
+              for (const attempt of [1, 2]) {
+                assert.deepStrictEqual(yield* compile(tool, input), {
+                  code: 0,
+                  output: outputs[flavour],
+                });
+                const stores = flavour === "plain";
+                assert.strictEqual(runs(), stores ? 1 : attempt, flavour);
+                assert.lengthOf(storedFiles(store), stores ? 1 : 0, flavour);
+              }
             })
           ),
       });
