@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+
 import { Effect } from "effect";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
@@ -10,6 +12,18 @@ import { SiteView } from "./site.ts";
 import { assertContrast } from "./theme.ts";
 
 assertContrast();
+for (const sheet of ["site.css", "brand.css"]) {
+  const css = readFileSync(new URL(sheet, import.meta.url), "utf8");
+  const sources = Array.from(
+    Str.matchAll(/@source "([^"]+)"/g)(css),
+    ([, source = ""]) => source
+  );
+  if (!Arr.contains(sources, "./generate.ts"))
+    throw new Error(`${sheet} does not scan the page shell`);
+  for (const source of sources)
+    if (!existsSync(new URL(source, import.meta.url)))
+      throw new Error(`${sheet} scans a missing file: ${source}`);
+}
 const button = (name: string) => HtmlLocator.role("button", { name });
 Effect.gen(function* () {
   const scene = yield* HtmlScene.make(LabView.component, {});

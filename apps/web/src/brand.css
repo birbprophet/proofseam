@@ -4,4 +4,4 @@
 @source "./chrome.ts";
 @source "./frames.ts";
 @source "./ui.ts";
-@source "../generate.ts";
+@source "./generate.ts";
