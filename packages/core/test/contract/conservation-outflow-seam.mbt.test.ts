@@ -171,12 +171,13 @@ const genValidScenario = (t: Tape): Input => {
     } else if (pick === 3 && st.owed > 0n) {
       const claimAmt = st.owed > 40_000n ? 40_000n : st.owed;
       const sponsorCost = 2_000n;
+      const sponsorTopUp = t.int(0, 1) === 1 ? BigInt(t.int(1, 5_000)) : 0n;
       st = {
         ...st,
         vault: st.vault - claimAmt,
         trackedVault: st.trackedVault - claimAmt,
         owed: st.owed - claimAmt,
-        sponsorVault: st.sponsorVault - sponsorCost,
+        sponsorVault: st.sponsorVault + sponsorTopUp - sponsorCost,
       };
       transitions.push({
         kind: "claim",
@@ -185,6 +186,9 @@ const genValidScenario = (t: Tape): Input => {
         actor,
         outflow: claimAmt.toString(),
         expectedOutflow: claimAmt.toString(),
+        ...(sponsorTopUp > 0n
+          ? { sponsorInflow: sponsorTopUp.toString() }
+          : {}),
         sponsorOutflow: sponsorCost.toString(),
         after: toRawState(st),
       });
@@ -855,6 +859,184 @@ const ADVERSARIAL_CASES: ReadonlyArray<AdversarialCase> = [
     },
     expectedCodes: ["rounding-dust-leak"],
   },
+  {
+    name: "donationDrainsSponsorVaultCounterexample",
+    build: (t) => {
+      const { state } = makeFreshBase();
+      const startState: SimState = { ...state, sponsorVault: 10n };
+      const donation = BigInt(t.int(1, 50));
+      const afterState: SimState = {
+        ...startState,
+        vault: startState.vault + donation,
+        sponsorVault: 0n,
+      };
+      return {
+        schemaVersion: C.CONSERVATION_OUTFLOW_SCHEMA_VERSION,
+        initialState: toRawState(startState),
+        policy: basePolicy(),
+        transitions: [
+          {
+            kind: "donateVault",
+            slot: 820,
+            timestampMs: BASE_MIDNIGHT_MS + 10_000,
+            actor: "AttackerDonor",
+            inflow: donation.toString(),
+            after: toRawState(afterState),
+          },
+        ],
+      };
+    },
+    expectedCodes: ["donated-vault-accounting-drift"],
+  },
+  {
+    name: "donationDropsOptionalSponsorVault",
+    build: () => {
+      const { state, raw } = makeFreshBase();
+      const afterWithSponsor = toRawState({
+        ...state,
+        vault: state.vault + 1n,
+      });
+      const { sponsorVault: _dropped, ...afterWithoutSponsor } =
+        afterWithSponsor;
+      return {
+        schemaVersion: C.CONSERVATION_OUTFLOW_SCHEMA_VERSION,
+        initialState: raw,
+        policy: basePolicy(),
+        transitions: [
+          {
+            kind: "donateVault",
+            slot: 821,
+            timestampMs: BASE_MIDNIGHT_MS + 10_000,
+            actor: "AttackerDonor",
+            inflow: "1",
+            after: afterWithoutSponsor,
+          },
+        ],
+      };
+    },
+    expectedCodes: ["donated-vault-accounting-drift"],
+  },
+  {
+    name: "sponsorVaultUnexpectedIncrease",
+    build: (t) => {
+      const { state } = makeFreshBase();
+      const startState: SimState = { ...state, sponsorVault: 10n };
+      const bump = BigInt(t.int(1, 25));
+      const afterState: SimState = {
+        ...startState,
+        sponsorVault: startState.sponsorVault + bump,
+      };
+      return {
+        schemaVersion: C.CONSERVATION_OUTFLOW_SCHEMA_VERSION,
+        initialState: toRawState(startState),
+        policy: basePolicy(),
+        transitions: [
+          {
+            kind: "settle",
+            slot: 830,
+            timestampMs: BASE_MIDNIGHT_MS + 10_000,
+            actor: "SponsorInflator",
+            after: toRawState(afterState),
+          },
+        ],
+      };
+    },
+    expectedCodes: ["conservation-violation"],
+  },
+  {
+    name: "sponsorVaultUnexpectedDecrease",
+    build: (t) => {
+      const { state } = makeFreshBase();
+      const startState: SimState = { ...state, sponsorVault: 100n };
+      const leak = BigInt(t.int(1, 25));
+      const afterState: SimState = {
+        ...startState,
+        sponsorVault: startState.sponsorVault - leak,
+      };
+      return {
+        schemaVersion: C.CONSERVATION_OUTFLOW_SCHEMA_VERSION,
+        initialState: toRawState(startState),
+        policy: basePolicy(),
+        transitions: [
+          {
+            kind: "settle",
+            slot: 831,
+            timestampMs: BASE_MIDNIGHT_MS + 10_000,
+            actor: "SponsorSkimmer",
+            after: toRawState(afterState),
+          },
+        ],
+      };
+    },
+    expectedCodes: ["rounding-dust-leak"],
+  },
+  {
+    name: "sponsorVaultDroppedMidTransition",
+    build: () => {
+      const { raw } = makeFreshBase();
+      const { sponsorVault: _dropped, ...afterWithoutSponsor } = raw;
+      return {
+        schemaVersion: C.CONSERVATION_OUTFLOW_SCHEMA_VERSION,
+        initialState: raw,
+        policy: basePolicy(),
+        transitions: [
+          {
+            kind: "settle",
+            slot: 832,
+            timestampMs: BASE_MIDNIGHT_MS + 10_000,
+            actor: "SponsorDropper",
+            after: afterWithoutSponsor,
+          },
+        ],
+      };
+    },
+    expectedCodes: ["conservation-violation"],
+  },
+  {
+    name: "sponsorVaultIntroducedMidTransition",
+    build: () => {
+      const { raw } = makeFreshBase();
+      const { sponsorVault: _absent, ...beforeWithoutSponsor } = raw;
+      return {
+        schemaVersion: C.CONSERVATION_OUTFLOW_SCHEMA_VERSION,
+        initialState: beforeWithoutSponsor,
+        policy: basePolicy(),
+        transitions: [
+          {
+            kind: "settle",
+            slot: 833,
+            timestampMs: BASE_MIDNIGHT_MS + 10_000,
+            actor: "SponsorInjector",
+            after: raw,
+          },
+        ],
+      };
+    },
+    expectedCodes: ["conservation-violation"],
+  },
+  {
+    name: "sponsorFlowWithoutSponsorVaultBalances",
+    build: () => {
+      const { raw } = makeFreshBase();
+      const { sponsorVault: _absent, ...withoutSponsor } = raw;
+      return {
+        schemaVersion: C.CONSERVATION_OUTFLOW_SCHEMA_VERSION,
+        initialState: withoutSponsor,
+        policy: basePolicy(),
+        transitions: [
+          {
+            kind: "closeAta",
+            slot: 834,
+            timestampMs: BASE_MIDNIGHT_MS + 10_000,
+            actor: "PhantomSponsor",
+            sponsorOutflow: "10",
+            after: withoutSponsor,
+          },
+        ],
+      };
+    },
+    expectedCodes: ["conservation-violation"],
+  },
 ];
 
 const MALFORMED_JSON: ReadonlyArray<(raw: string) => string> = [
@@ -981,6 +1163,108 @@ describe("Conservation, Netted-Reserve & Rolling-Window Outflow Seam MBT", () =>
                 ],
               });
               assert.isTrue(expired.accepted, JSON.stringify(expired.findings));
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "refuses rolling windows shorter than 24 hours that would weaken the 24h outflow cap",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* checkTape({
+          seed: 0x0286_2005,
+          runs: 24,
+          gen: (t) => {
+            const mode = t.int(0, 3);
+            let shortWindowMs = t.int(1, UTC_DAY_MS - 1);
+            if (mode === 0) shortWindowMs = 1;
+            else if (mode === 1) shortWindowMs = UTC_DAY_MS - 1;
+            else if (mode === 2) shortWindowMs = 1_000;
+            return {
+              shortWindowMs,
+              leg: BigInt(t.int(600_000, 750_000)),
+            };
+          },
+          prop: ({ shortWindowMs, leg }) =>
+            Effect.sync(() => {
+              const { state, raw } = makeFreshBase();
+              const s1: SimState = {
+                ...state,
+                vault: state.vault - leg,
+                trackedVault: state.trackedVault - leg,
+                owed: state.owed - leg,
+              };
+              const s2: SimState = {
+                ...s1,
+                vault: s1.vault - leg,
+                trackedVault: s1.trackedVault - leg,
+                owed: s1.owed - leg,
+              };
+              const shortInput: Input = {
+                schemaVersion: C.CONSERVATION_OUTFLOW_SCHEMA_VERSION,
+                initialState: raw,
+                policy: basePolicy({
+                  rollingWindowMs: shortWindowMs,
+                  perWalletSlotOutflowCap: "900000",
+                  globalSlotOutflowCap: "1000000",
+                  perWalletRollingOutflowCap: "1000000",
+                  globalRollingOutflowCap: "2000000",
+                  perWalletUtcDayOutflowCap: "2000000",
+                  globalUtcDayOutflowCap: "2000000",
+                }),
+                transitions: [
+                  {
+                    kind: "claim",
+                    slot: 900,
+                    timestampMs: BASE_MIDNIGHT_MS + 10_000,
+                    actor: "WindowShrinkAttacker",
+                    outflow: leg.toString(),
+                    after: toRawState(s1),
+                  },
+                  {
+                    kind: "claim",
+                    slot: 901,
+                    timestampMs: BASE_MIDNIGHT_MS + 11_000,
+                    actor: "WindowShrinkAttacker",
+                    outflow: leg.toString(),
+                    after: toRawState(s2),
+                  },
+                ],
+              };
+              assert.isTrue(
+                Result.isFailure(
+                  S.decodeResult(C.OutflowCapPolicy)(shortInput.policy)
+                )
+              );
+              const vDirect = C.evaluateConservationOutflow(shortInput);
+              assert.isFalse(vDirect.accepted);
+              assert.deepStrictEqual(codesOf(vDirect), ["invalid-input"]);
+              assert.isTrue(
+                Result.isSuccess(
+                  S.decodeResult(C.ConservationOutflowVerdict)(vDirect)
+                )
+              );
+              const vJson = C.evaluateConservationOutflowJson(
+                JSON.stringify(shortInput)
+              );
+              assert.isFalse(vJson.accepted);
+              assert.deepStrictEqual(codesOf(vJson), ["invalid-input"]);
+              const pinned24h = evaluateChecked({
+                ...shortInput,
+                policy: {
+                  ...shortInput.policy,
+                  rollingWindowMs: UTC_DAY_MS,
+                },
+              });
+              assert.isFalse(pinned24h.accepted);
+              assert.isTrue(
+                codesOf(pinned24h).includes(
+                  "per-wallet-rolling-outflow-exceeded"
+                )
+              );
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

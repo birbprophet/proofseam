@@ -707,6 +707,100 @@ const FAULTS: ReadonlyArray<FaultCase> = [
     }),
     expectedCodes: ["duplicate-signer-role"],
   },
+  {
+    name: "computeBudgetAllowedProgramDiscriminatorBypass",
+    mutate: (i) => ({
+      ...i,
+      policy: {
+        ...i.policy,
+        walletInjectionAllowlist: Arr.filter(
+          i.policy.walletInjectionAllowlist,
+          (r) => r.programId !== C.DEFAULT_COMPUTE_BUDGET_PROGRAM_ID
+        ),
+        allowedPrograms: [
+          ...i.policy.allowedPrograms,
+          {
+            programId: C.DEFAULT_COMPUTE_BUDGET_PROGRAM_ID,
+            allowedDiscriminators: ["02"],
+            maxInstructions: 2,
+            maxAccounts: 0,
+          },
+        ],
+      },
+    }),
+    expectedCodes: ["unauthorized-discriminator"],
+  },
+  {
+    name: "computeBudgetAllowedProgramMaxInstructionsExceeded",
+    mutate: (i) => ({
+      ...i,
+      policy: {
+        ...i.policy,
+        walletInjectionAllowlist: Arr.filter(
+          i.policy.walletInjectionAllowlist,
+          (r) => r.programId !== C.DEFAULT_COMPUTE_BUDGET_PROGRAM_ID
+        ),
+        allowedPrograms: [
+          ...i.policy.allowedPrograms,
+          {
+            programId: C.DEFAULT_COMPUTE_BUDGET_PROGRAM_ID,
+            allowedDiscriminators: ["02", "03"],
+            maxInstructions: 1,
+            maxAccounts: 0,
+          },
+        ],
+      },
+    }),
+    expectedCodes: ["program-instruction-limit-exceeded"],
+  },
+  {
+    name: "computeBudgetAllowedProgramStillEnforcesSemanticAndAccountRules",
+    mutate: (i) => ({
+      ...i,
+      policy: {
+        ...i.policy,
+        walletInjectionAllowlist: Arr.filter(
+          i.policy.walletInjectionAllowlist,
+          (r) => r.programId !== C.DEFAULT_COMPUTE_BUDGET_PROGRAM_ID
+        ),
+        allowedPrograms: [
+          ...i.policy.allowedPrograms,
+          {
+            programId: C.DEFAULT_COMPUTE_BUDGET_PROGRAM_ID,
+            allowedDiscriminators: ["02", "03"],
+            maxInstructions: 2,
+            maxAccounts: 0,
+            forbiddenWritableAccounts: [POOL_VAULT],
+          },
+        ],
+        computeBudget: {
+          ...i.policy.computeBudget,
+          maxTotalPriorityFeeLamports: "1",
+        },
+      },
+      envelope: {
+        ...i.envelope,
+        declaredComputeUnitPriceMicroLamports: "50000",
+        instructions: Arr.map(i.envelope.instructions, (ix, idx) => {
+          if (idx === 0)
+            return {
+              ...ix,
+              accounts: [
+                { pubkey: POOL_VAULT, isSigner: false, isWritable: true },
+              ],
+            };
+          if (idx === 1) return { ...ix, dataHex: setCuPriceHex(50_000n) };
+          return ix;
+        }),
+      },
+    }),
+    expectedCodes: [
+      "compute-budget-account-escalation",
+      "priority-fee-cap-exceeded",
+      "program-account-limit-exceeded",
+      "unauthorized-writable-account",
+    ],
+  },
 ];
 
 const MALFORMED_JSON: ReadonlyArray<(raw: string) => string> = [
@@ -774,6 +868,27 @@ describe("Solana Transaction Envelope & Wallet-Injection Allowlist MBT", () => {
               };
               const v2 = evaluateChecked(permuted);
               assert.deepStrictEqual(v1, v2);
+              const cbInAllowed: Input = {
+                ...input,
+                policy: {
+                  ...input.policy,
+                  walletInjectionAllowlist: Arr.filter(
+                    input.policy.walletInjectionAllowlist,
+                    (r) => r.programId !== C.DEFAULT_COMPUTE_BUDGET_PROGRAM_ID
+                  ),
+                  allowedPrograms: [
+                    ...input.policy.allowedPrograms,
+                    {
+                      programId: C.DEFAULT_COMPUTE_BUDGET_PROGRAM_ID,
+                      allowedDiscriminators: ["02", "03"],
+                      maxInstructions: 2,
+                      maxAccounts: 0,
+                    },
+                  ],
+                },
+              };
+              const v3 = evaluateChecked(cbInAllowed);
+              assert.isTrue(v3.accepted, JSON.stringify(v3.findings));
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

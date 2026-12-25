@@ -23,9 +23,14 @@ const { Struct: St, Array: A, Literal: L, Literals: Lit, optionalKey: Opt } = S;
 const { Boolean: B } = S;
 
 const UTC_DAY_MS = 86_400_000;
+const MIN_ROLLING_WINDOW_MS = UTC_DAY_MS;
 const MAX_U128 = (1n << 128n) - 1n;
 const UINT_RE = /^(?:0|[1-9]\d*)$/u;
 const NEG_INT_RE = /^-[1-9]\d*$/u;
+
+const RollingWindowMs = S.Int.check(
+  S.isGreaterThanOrEqualTo(MIN_ROLLING_WINDOW_MS)
+);
 
 export const PoolAccountingState = St({
   vault: NE,
@@ -60,6 +65,7 @@ export const ConservationTransition = St({
   account: Opt(NE),
   inflow: Opt(NE),
   outflow: Opt(NE),
+  sponsorInflow: Opt(NE),
   sponsorOutflow: Opt(NE),
   expectedOutflow: Opt(NE),
   blocked: Opt(B),
@@ -69,7 +75,7 @@ export const ConservationTransition = St({
 export type ConservationTransition = typeof ConservationTransition.Type;
 
 export const OutflowCapPolicy = St({
-  rollingWindowMs: Pos,
+  rollingWindowMs: RollingWindowMs,
   perWalletSlotOutflowCap: NE,
   globalSlotOutflowCap: NE,
   perWalletSlotOpCap: Pos,
@@ -1037,6 +1043,12 @@ export const evaluateConservationOutflow = (
 
     const inflow = parseUintAmount(op.inflow ?? "0", ctx, "inflow", push);
     const outflow = parseUintAmount(op.outflow ?? "0", ctx, "outflow", push);
+    const sponsorInflow = parseUintAmount(
+      op.sponsorInflow ?? "0",
+      ctx,
+      "sponsorInflow",
+      push
+    );
     const sponsorOutflow = parseUintAmount(
       op.sponsorOutflow ?? "0",
       ctx,
@@ -1051,6 +1063,7 @@ export const evaluateConservationOutflow = (
     if (
       inflow === undefined ||
       outflow === undefined ||
+      sponsorInflow === undefined ||
       sponsorOutflow === undefined ||
       (op.expectedOutflow !== undefined && expectedOutflow === undefined) ||
       after === undefined
@@ -1080,6 +1093,7 @@ export const evaluateConservationOutflow = (
       if (
         inflow > 0n ||
         outflow > 0n ||
+        sponsorInflow > 0n ||
         sponsorOutflow > 0n ||
         !statesEqual(prev, after)
       )
@@ -1087,8 +1101,13 @@ export const evaluateConservationOutflow = (
           ...ctx,
           account,
           expected: "unchanged state and zero flows on blocked op",
-          actual: `inflow=${inflow.toString()},outflow=${outflow.toString()},sponsorOutflow=${sponsorOutflow.toString()}`,
-          excess: (inflow + outflow + sponsorOutflow).toString(),
+          actual: `inflow=${inflow.toString()},outflow=${outflow.toString()},sponsorInflow=${sponsorInflow.toString()},sponsorOutflow=${sponsorOutflow.toString()}`,
+          excess: (
+            inflow +
+            outflow +
+            sponsorInflow +
+            sponsorOutflow
+          ).toString(),
           code: "conservation-violation",
           message:
             "Blocked operation mutated balances or reported non-zero flows",
@@ -1109,16 +1128,16 @@ export const evaluateConservationOutflow = (
           code: "invalid-amount",
           message: "External vault donation must have positive inflow",
         });
-      if (outflow > 0n || sponsorOutflow > 0n)
+      if (outflow > 0n || sponsorInflow > 0n || sponsorOutflow > 0n)
         push({
           ...ctx,
           account: "vault",
           expected: "0",
-          actual: (outflow + sponsorOutflow).toString(),
-          excess: (outflow + sponsorOutflow).toString(),
+          actual: (outflow + sponsorInflow + sponsorOutflow).toString(),
+          excess: (outflow + sponsorInflow + sponsorOutflow).toString(),
           code: "donated-vault-accounting-drift",
           message:
-            "External vault donation must not emit vault or sponsor outflows",
+            "External vault donation must not emit vault or sponsor flows",
         });
       const expectedVault = checkedAdd(prev.vault, inflow, ctx, "vault", push);
       if (expectedVault !== undefined && after.vault !== expectedVault)
@@ -1170,6 +1189,30 @@ export const evaluateConservationOutflow = (
           message:
             "External vault donation corrupted tracked vault or reserve accounting",
         });
+      if (after.sponsorVault !== prev.sponsorVault) {
+        let sponsorDiff = 0n;
+        if (prev.sponsorVault !== undefined && after.sponsorVault !== undefined)
+          sponsorDiff =
+            after.sponsorVault > prev.sponsorVault
+              ? after.sponsorVault - prev.sponsorVault
+              : prev.sponsorVault - after.sponsorVault;
+        push({
+          ...ctx,
+          account: "sponsorVault",
+          expected:
+            prev.sponsorVault === undefined
+              ? "<absent>"
+              : prev.sponsorVault.toString(),
+          actual:
+            after.sponsorVault === undefined
+              ? "<absent>"
+              : after.sponsorVault.toString(),
+          excess: sponsorDiff.toString(),
+          code: "donated-vault-accounting-drift",
+          message:
+            "External vault donation mutated or dropped sponsorVault accounting",
+        });
+      }
       totalDonated += inflow;
     } else {
       const vaultPlusIn = checkedAdd(prev.vault, inflow, ctx, "vault", push);
@@ -1314,30 +1357,82 @@ export const evaluateConservationOutflow = (
               "Fee withdrawal did not decrement accrued fees by exact outflow",
           });
       }
-      if (prev.sponsorVault !== undefined && after.sponsorVault !== undefined) {
-        if (sponsorOutflow > prev.sponsorVault)
+      if (
+        (prev.sponsorVault === undefined) !==
+        (after.sponsorVault === undefined)
+      )
+        push({
+          ...ctx,
+          account: "sponsorVault",
+          expected:
+            prev.sponsorVault === undefined
+              ? "<absent>"
+              : prev.sponsorVault.toString(),
+          actual:
+            after.sponsorVault === undefined
+              ? "<absent>"
+              : after.sponsorVault.toString(),
+          excess: "0",
+          code: "conservation-violation",
+          message:
+            "Transition changed optional sponsorVault presence between before and after states",
+        });
+      else if (prev.sponsorVault === undefined) {
+        if (sponsorInflow > 0n || sponsorOutflow > 0n)
           push({
             ...ctx,
             account: "sponsorVault",
-            expected: `<= ${prev.sponsorVault.toString()}`,
-            actual: sponsorOutflow.toString(),
-            excess: (sponsorOutflow - prev.sponsorVault).toString(),
-            code: "sponsor-vault-underflow",
-            message: "Sponsor outflow exceeds sponsorVault balance",
+            expected: "sponsorVault present on before and after states",
+            actual: `sponsorInflow=${sponsorInflow.toString()},sponsorOutflow=${sponsorOutflow.toString()}`,
+            excess: (sponsorInflow + sponsorOutflow).toString(),
+            code: "conservation-violation",
+            message:
+              "Declared sponsor flow requires sponsorVault balance on both before and after states",
           });
-        else {
-          const expectedSponsor = prev.sponsorVault - sponsorOutflow;
-          if (after.sponsorVault < expectedSponsor)
+      } else if (after.sponsorVault !== undefined) {
+        const sponsorPlusIn = checkedAdd(
+          prev.sponsorVault,
+          sponsorInflow,
+          ctx,
+          "sponsorVault",
+          push
+        );
+        if (sponsorPlusIn !== undefined) {
+          if (sponsorOutflow > sponsorPlusIn)
             push({
               ...ctx,
               account: "sponsorVault",
-              expected: expectedSponsor.toString(),
-              actual: after.sponsorVault.toString(),
-              excess: (expectedSponsor - after.sponsorVault).toString(),
-              code: "rounding-dust-leak",
-              message:
-                "Unaccounted sponsorVault loss beyond declared sponsorOutflow",
+              expected: `<= ${sponsorPlusIn.toString()}`,
+              actual: sponsorOutflow.toString(),
+              excess: (sponsorOutflow - sponsorPlusIn).toString(),
+              code: "sponsor-vault-underflow",
+              message: "Sponsor outflow exceeds sponsorVault balance",
             });
+          else {
+            const expectedSponsor = sponsorPlusIn - sponsorOutflow;
+            if (after.sponsorVault < expectedSponsor)
+              push({
+                ...ctx,
+                account: "sponsorVault",
+                expected: expectedSponsor.toString(),
+                actual: after.sponsorVault.toString(),
+                excess: (expectedSponsor - after.sponsorVault).toString(),
+                code: "rounding-dust-leak",
+                message:
+                  "Unaccounted sponsorVault loss beyond declared sponsorOutflow",
+              });
+            else if (after.sponsorVault > expectedSponsor)
+              push({
+                ...ctx,
+                account: "sponsorVault",
+                expected: expectedSponsor.toString(),
+                actual: after.sponsorVault.toString(),
+                excess: (after.sponsorVault - expectedSponsor).toString(),
+                code: "conservation-violation",
+                message:
+                  "Unaccounted sponsorVault increase beyond declared sponsorInflow",
+              });
+          }
         }
       }
       totalOutflow += outflow;

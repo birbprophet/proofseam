@@ -792,12 +792,12 @@ export const evaluateSolanaTxEnvelope = (
             });
         }
       }
-      continue;
+      if (coreRule === undefined) continue;
     }
 
-    nonComputeBudgetCount += 1;
+    if (!isCb) nonComputeBudgetCount += 1;
 
-    if (walletRule !== undefined) {
+    if (!isCb && walletRule !== undefined) {
       walletInjectedCount += 1;
       const nextCount = (walletCounts.get(ix.programId) ?? 0) + 1;
       walletCounts.set(ix.programId, nextCount);

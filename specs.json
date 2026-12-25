@@ -13338,6 +13338,36 @@
           "file": "packages/core/src/contract/conservation-outflow-seam.ts",
           "find": "if (after.vault < expectedVault)",
           "replace": "if (after.vault + 1n < expectedVault)"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (after.sponsorVault !== prev.sponsorVault) {",
+          "replace": "if (false && after.sponsorVault !== prev.sponsorVault) {"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "(prev.sponsorVault === undefined) !==\n        (after.sponsorVault === undefined)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (sponsorInflow > 0n || sponsorOutflow > 0n)",
+          "replace": "if (false && (sponsorInflow > 0n || sponsorOutflow > 0n))"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "else if (after.sponsorVault > expectedSponsor)",
+          "replace": "else if (false && after.sponsorVault > expectedSponsor)"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (after.sponsorVault < expectedSponsor)",
+          "replace": "if (false && after.sponsorVault < expectedSponsor)"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "S.isGreaterThanOrEqualTo(MIN_ROLLING_WINDOW_MS)",
+          "replace": "S.isGreaterThanOrEqualTo(1)"
         }
       ]
     },
@@ -13393,6 +13423,11 @@
           "file": "packages/core/src/contract/solana-tx-envelope.ts",
           "find": "if (txSignerSet.has(signer))",
           "replace": "if (false && txSignerSet.has(signer))"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "      if (coreRule === undefined) continue;",
+          "replace": "      continue;"
         }
       ]
     }
