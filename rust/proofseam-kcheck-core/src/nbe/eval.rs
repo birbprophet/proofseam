@@ -143,23 +143,9 @@ impl Core<'_> {
 
     fn eval_app(&mut self, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
         self.enter()?;
-        let base = self.spine.len();
+        let base = self.args.len();
         let (mut head, mut last) = (f, x);
-        let mut info = self.heap.terms.get(head);
-        while let Node::App(f, x) = info.node
-            && !info.closed()
-        {
-            self.spine.push(last);
-            last = x;
-            head = f;
-            info = self.heap.terms.get(head);
-        }
-        let mut redex = matches!(info.node, Node::BVar(_));
-        let mut value = self.leaf_of(info, head, scope);
-        if value == Val::NONE {
-            value = self.eval_branch(head, scope)?;
-        }
-        loop {
+        let info = loop {
             let own = self.heap.terms.get(last);
             let mut arg = self.leaf_of(own, last, scope);
             if arg == Val::NONE {
@@ -169,29 +155,22 @@ impl Core<'_> {
                     self.eval_node(last, scope)?
                 };
             }
-            if redex && matches!(self.heap.cell(value), Cell::Lam { .. }) {
-                let args = self.args.len();
-                while self.spine.len() > base {
-                    let at = base.wrapping_add(self.args.len().wrapping_sub(args));
-                    let Some(&next) = self.spine.get(at) else {
-                        break;
-                    };
-                    let next = self.eval(next, scope)?;
-                    self.args.push(next);
-                }
-                self.args.push(arg);
-                self.spine.truncate(base);
-                value = self.beta(value, args)?;
-                value = self.wrap(value, args)?;
-                break;
+            self.args.push(arg);
+            let info = self.heap.terms.get(head);
+            match info.node {
+                Node::App(f, x) if !info.closed() => (head, last) = (f, x),
+                _ => break info,
             }
-            redex = false;
-            value = self.heap.app(value, arg)?;
-            if self.spine.len() == base {
-                break;
-            }
-            last = self.spine.pop().ok_or(Fail::Invalid)?;
+        };
+        let redex = matches!(info.node, Node::BVar(_));
+        let mut value = self.leaf_of(info, head, scope);
+        if value == Val::NONE {
+            value = self.eval_branch(head, scope)?;
         }
+        if redex && matches!(self.heap.cell(value), Cell::Lam { .. }) {
+            value = self.beta(value, base)?;
+        }
+        value = self.wrap(value, base)?;
         self.leave();
         Ok(value)
     }
@@ -203,27 +182,25 @@ impl Core<'_> {
         {
             self.tick()?;
             let start = self.heap.vars_len();
-            let mut scope = self.heap.opened(head)?;
+            let mut frame = self.heap.frame(head)?;
             let mut body = term;
             while self.args.len() > base
                 && let Node::Lam(_, inner) = self.node(body)
             {
                 let arg = self.args.pop().ok_or(Fail::Invalid)?;
-                self.heap.extend(&mut scope, arg)?;
+                self.heap.grow(&mut frame, arg)?;
                 body = inner;
             }
-            head = self.eval(body, &scope)?;
+            head = self.eval(body, frame.scope())?;
             self.heap.vars.truncate(start);
         }
         Ok(head)
     }
 
     pub(super) fn wrap(&mut self, head: Val, base: usize) -> Res<Val> {
-        let mut value = head;
-        while self.args.len() > base {
-            let arg = self.args.pop().ok_or(Fail::Invalid)?;
-            value = self.heap.app(value, arg)?;
-        }
+        let args = self.args.get(base..).unwrap_or_default();
+        let value = self.heap.apply(head, args)?;
+        self.args.truncate(base);
         Ok(value)
     }
 

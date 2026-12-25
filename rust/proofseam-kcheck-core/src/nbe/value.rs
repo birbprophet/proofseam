@@ -34,7 +34,7 @@ impl Val {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Cell {
     Void,
-    App(Val, Val),
+    App { start: u32, count: u32 },
     Const { name: NameId, levels: u32 },
     Sort(LevelId),
     Local { level: u32, ty: Val },
@@ -119,6 +119,17 @@ impl Scope {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct Frame(Scope);
+
+impl Frame {
+    #[must_use]
+    #[inline]
+    pub const fn scope(&self) -> &Scope {
+        &self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 struct Context {
     parent: u32,
     value: Val,
@@ -131,6 +142,8 @@ pub struct Spare {
     slots: Vec<Slot>,
     known: Interner,
     pool: Vec<u32>,
+    args: Vec<Val>,
+    joined: Vec<Val>,
     vars: Vec<Val>,
     buffer: Vec<u32>,
     roots: Vec<(u32, u32)>,
@@ -146,6 +159,8 @@ pub struct Heap<'a> {
     slots: Vec<Slot>,
     known: Interner,
     pool: Vec<u32>,
+    args: Vec<Val>,
+    joined: Vec<Val>,
     pub(super) vars: Vec<Val>,
     buffer: Vec<u32>,
     roots: Vec<(u32, u32)>,
@@ -159,7 +174,7 @@ pub struct Heap<'a> {
 fn hash_cell(cell: Cell) -> u32 {
     let (tag, a, b, c) = match cell {
         Cell::Void => (0, 0, 0, 0),
-        Cell::App(f, a) => return hash_app(f, a),
+        Cell::App { start, count } => (1, start, count, 0),
         Cell::Const { name, levels } => (2, name.0, levels, 0),
         Cell::Sort(level) => (3, level.0, 0, 0),
         Cell::Local { level, ty } => (4, level, ty.0, 0),
@@ -181,12 +196,25 @@ const fn is_deep(range: u32) -> bool {
 
 #[inline]
 fn step(state: u64, value: u32) -> u64 {
-    (state.rotate_left(29) ^ u64::from(value)).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    mix(state, u64::from(value))
 }
 
 #[inline]
-fn hash_app(f: Val, a: Val) -> u32 {
-    hash1(pair(f.0, a.0))
+fn hash_app(head: Val, args: &[Val]) -> u32 {
+    let mut state = u64::from(head.0).wrapping_add(1);
+    let (pairs, last) = args.as_chunks();
+    for &[a, b] in pairs {
+        state = mix(state, pair(a.0, b.0));
+    }
+    if let &[a] = last {
+        state = mix(state, u64::from(a.0));
+    }
+    hash1(state)
+}
+
+#[inline]
+const fn mix(state: u64, value: u64) -> u64 {
+    (state.rotate_left(29) ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 
 #[cold]
@@ -216,6 +244,8 @@ impl<'a> Heap<'a> {
             slots: spare.slots,
             known: spare.known,
             pool: spare.pool,
+            args: spare.args,
+            joined: spare.joined,
             vars: spare.vars,
             buffer: spare.buffer,
             roots: spare.roots,
@@ -236,6 +266,8 @@ impl<'a> Heap<'a> {
             slots: self.slots,
             known: self.known,
             pool: self.pool,
+            args: self.args,
+            joined: self.joined,
             vars: self.vars,
             buffer: self.buffer,
             roots: self.roots,
@@ -262,6 +294,8 @@ impl<'a> Heap<'a> {
         self.known.clear();
         self.pool.clear();
         self.pool.shrink_to(EPOCH << 2);
+        self.args.clear();
+        self.args.shrink_to(EPOCH << 2);
         self.vars.clear();
         self.roots.clear();
         self.known_roots.clear();
@@ -282,6 +316,7 @@ impl<'a> Heap<'a> {
         self.slots
             .len()
             .saturating_add(self.pool.len().wrapping_shr(2))
+            .saturating_add(self.args.len().wrapping_shr(2))
             .saturating_add(self.terms.scratch_len())
     }
 
@@ -367,31 +402,110 @@ impl<'a> Heap<'a> {
         Ok(Val(id))
     }
 
+    #[must_use]
     #[inline]
-    pub fn app(&mut self, f: Val, a: Val) -> Result<Val, Code> {
-        hit(Event::AppProbe);
-        let hash = hash_app(f, a);
-        let slots = &self.slots;
-        match self.known.seek(hash, |id| {
-            slots
-                .get(index(id))
-                .is_some_and(|slot| matches!(slot.cell, Cell::App(g, b) if g == f && b == a))
-        }) {
-            Ok(id) => Ok(Val(id)),
-            Err(at) => {
-                hit(Event::AppNew);
-                let function = *self.slot(f);
-                let level = function.level.max(self.level(a));
-                self.insert(at, hash, Cell::App(f, a), level, function.head)
-            }
+    pub fn args(&self, at: Val) -> &[Val] {
+        let Cell::App { start, count } = self.cell(at) else {
+            return &[];
+        };
+        let start = index(start);
+        let end = start.wrapping_add(index(count));
+        self.args.get(start..end).unwrap_or_default()
+    }
+
+    #[inline]
+    pub fn apply(&mut self, function: Val, args: &[Val]) -> Result<Val, Code> {
+        if args.is_empty() {
+            return Ok(function);
         }
+        if matches!(self.cell(function), Cell::App { .. }) {
+            return self.apply_more(function, args);
+        }
+        self.intern_app(function, args)
+    }
+
+    pub fn app(&mut self, f: Val, a: Val) -> Result<Val, Code> {
+        self.apply(f, &[a])
+    }
+
+    #[inline(never)]
+    fn apply_more(&mut self, function: Val, args: &[Val]) -> Result<Val, Code> {
+        let mut whole = core::mem::take(&mut self.joined);
+        whole.clear();
+        whole.extend_from_slice(args);
+        whole.extend_from_slice(self.args(function));
+        let made = self.intern_app(self.head(function), &whole);
+        self.joined = whole;
+        made
+    }
+
+    pub fn prefix(&mut self, at: Val, count: usize) -> Result<Val, Code> {
+        let mut first = core::mem::take(&mut self.joined);
+        let own = self.args(at);
+        let past = own.len().saturating_sub(count);
+        first.clear();
+        first.extend_from_slice(own.get(past..).unwrap_or_default());
+        let made = self.apply(self.head(at), &first);
+        self.joined = first;
+        made
+    }
+
+    fn intern_app(&mut self, head: Val, args: &[Val]) -> Result<Val, Code> {
+        hit(Event::AppProbe);
+        let hash = hash_app(head, args);
+        let (slots, pool) = (&self.slots, &self.args);
+        let count = u32::try_from(args.len()).map_err(|_| Fail::Nodes)?;
+        let found = self.known.seek(hash, |id| {
+            let Some(slot) = slots.get(index(id)) else {
+                return false;
+            };
+            let Cell::App { start, count: own } = slot.cell else {
+                return false;
+            };
+            let start = index(start);
+            slot.head == head
+                && own == count
+                && pool
+                    .get(start..start.wrapping_add(args.len()))
+                    .is_some_and(|own| own.iter().zip(args).all(|(a, b)| a == b))
+        });
+        match found {
+            Ok(id) => Ok(Val(id)),
+            Err(at) => self.new_app(at, hash, head, args, count),
+        }
+    }
+
+    #[inline(never)]
+    fn new_app(
+        &mut self,
+        at: usize,
+        hash: u32,
+        head: Val,
+        args: &[Val],
+        count: u32,
+    ) -> Result<Val, Code> {
+        hit(Event::AppNew);
+        let mut level = self.level(head);
+        for &arg in args {
+            level = level.max(self.level(arg));
+        }
+        let start = u32::try_from(self.args.len()).map_err(|_| Fail::Nodes)?;
+        if self.args.len().saturating_add(args.len()) > self.max_nodes {
+            return Err(Fail::Nodes.into());
+        }
+        let made = self.insert(at, hash, Cell::App { start, count }, level, head)?;
+        self.args.extend_from_slice(args);
+        Ok(made)
     }
 
     pub fn make(&mut self, cell: Cell) -> Result<Val, Code> {
         let level = match cell {
-            Cell::App(f, a) => return self.app(f, a),
             Cell::Local { level, ty } => return self.local(level, ty),
-            Cell::Void | Cell::Lam { .. } | Cell::Pi { .. } | Cell::Thunk { .. } => {
+            Cell::Void
+            | Cell::App { .. }
+            | Cell::Lam { .. }
+            | Cell::Pi { .. }
+            | Cell::Thunk { .. } => {
                 return Err(Fail::Invalid.into());
             }
             Cell::Proj { value, .. } | Cell::PiOf(value) => self.level(value),
@@ -497,10 +611,35 @@ impl<'a> Heap<'a> {
         Ok(inner)
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn extend(&mut self, scope: &mut Scope, value: Val) -> Result<(), Code> {
         let count = self.next_count(scope, value)?;
         self.push(scope, count, value);
+        Ok(())
+    }
+
+    #[inline]
+    pub fn frame(&self, closure: Val) -> Result<Frame, Code> {
+        self.opened(closure).map(Frame)
+    }
+
+    pub fn root_frame(&self, root: u32) -> Result<Frame, Code> {
+        let scope = self.scope(root)?;
+        let top = self.vars.len();
+        Ok(Frame(Scope { top, ..scope }))
+    }
+
+    #[inline]
+    pub fn grow(&mut self, frame: &mut Frame, value: Val) -> Result<(), Code> {
+        let scope = &mut frame.0;
+        if scope.epoch != self.epoch || scope.top != self.vars.len() {
+            return self.extend(scope, value);
+        }
+        self.held(value)?;
+        scope.count = scope.count.checked_add(1).ok_or(Fail::Nodes)?;
+        scope.context = UNKNOWN;
+        self.vars.push(value);
+        scope.top = self.vars.len();
         Ok(())
     }
 
@@ -807,7 +946,7 @@ impl<'a> Heap<'a> {
     pub fn key(&mut self, term: TermId, scope: &Scope, key: &mut Key) -> Result<(), Code> {
         let info = self.usable(term, scope)?;
         let first = self.terms.first_copy(term, &info);
-        if !self.fill(term, first, scope, key) {
+        if !self.fill(&info, first, scope, key) {
             key.used = 0;
             key.cell = self.close(Shape::Thunk, term, scope)?;
         }
@@ -815,8 +954,7 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
-    fn fill(&self, term: TermId, first: TermId, scope: &Scope, key: &mut Key) -> bool {
-        let info = self.terms.get(term);
+    fn fill(&self, info: &Term, first: TermId, scope: &Scope, key: &mut Key) -> bool {
         if info.mask & FAR != 0 {
             return false;
         }
@@ -1535,8 +1673,8 @@ mod tests {
                 closed.push(at);
                 check_reads(&mut heap, uses, at, &values)?;
                 assert_eq!(heap.covers(term, &scope, at), !uses.contains(&128));
+                heap.app(at, at)?;
                 for cell in [
-                    Cell::App(at, at),
                     Cell::PiOf(at),
                     Cell::Proj {
                         name: NameId(0),
@@ -1588,9 +1726,10 @@ mod tests {
                         assert_eq!(heap.cell(at), Cell::Local { level, ty });
                         assert_eq!(heap.level(at), level + 1);
                         assert_eq!(heap.head(at), at);
+                        let applied = heap.app(ty, at)?;
+                        assert_eq!(heap.level(applied), level + 1);
                         for cell in [
                             Cell::PiOf(at),
-                            Cell::App(ty, at),
                             Cell::Proj {
                                 name: NameId(0),
                                 idx: 0,
@@ -1654,6 +1793,7 @@ mod tests {
             let term = TermId(id);
             for cell in [
                 Cell::Void,
+                Cell::App { start: 0, count: 1 },
                 Cell::Lam { term, env: id },
                 Cell::Pi { term, env: id },
                 Cell::Thunk { term, env: id },

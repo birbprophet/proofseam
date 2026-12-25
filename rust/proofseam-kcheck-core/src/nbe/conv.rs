@@ -339,21 +339,16 @@ impl Core<'_> {
             let arity = self.arity(at);
             let result = self
                 .nested(|core, base| {
+                    core.spread(at);
                     let start = if let Kind::Definition { method, .. } = look.kind
                         && method != 0
                         && arity >= method
                     {
-                        let mut prefix = at;
-                        for _ in method..arity {
-                            let Cell::App(f, a) = core.heap.cell(prefix) else {
-                                return Err(Fail::Invalid.into());
-                            };
-                            core.args.push(a);
-                            prefix = f;
-                        }
+                        core.args
+                            .truncate(base.saturating_add(arity.wrapping_sub(method)));
+                        let prefix = core.heap.prefix(at, method)?;
                         core.method(prefix, look.name, look.levels, value)?
                     } else {
-                        core.spread(at);
                         core.expand(look.name, look.levels, value, base, None)?
                             .value()
                     };
@@ -370,16 +365,12 @@ impl Core<'_> {
 
     fn returns(&mut self, at: Val, look: &Look, goal: Val) -> Res<bool> {
         let reached = self.attempt(ALIGN_BUDGET, |core| {
-            let mut rest = at;
-            loop {
-                core.tick()?;
-                let Cell::App(f, arg) = core.heap.cell(rest) else {
-                    return Ok(false);
-                };
-                if arg == goal {
-                    break;
-                }
-                rest = f;
+            let args = core.heap.args(at);
+            let place = args.iter().position(|&arg| arg == goal);
+            let seen = place.unwrap_or(args.len()).saturating_add(1);
+            core.spend(u64::try_from(seen).unwrap_or(u64::MAX))?;
+            if place.is_none() {
+                return Ok(false);
             }
             let (mut next, mut look) = (at, *look);
             for _ in 0..RETURN_UNFOLDS {
@@ -553,9 +544,7 @@ impl Core<'_> {
             self.tick()?;
             let look = self.look(next)?;
             if self.is(look.name, Word::Add)
-                && let Cell::App(inner, right) = self.heap.cell(next)
-                && let Cell::App(head, left) = self.heap.cell(inner)
-                && head == self.heap.head(next)
+                && let &[right, left] = self.heap.args(next)
             {
                 if self.heap.level(right) != 0 {
                     break;
@@ -598,36 +587,17 @@ impl Core<'_> {
     }
 
     fn spines(&mut self, a: Val, b: Val, name: NameId) -> Res<bool> {
-        let base = self.args.len();
-        let (mut a, mut b) = (a, b);
-        while a != b {
-            match (self.heap.cell(a), self.heap.cell(b)) {
-                (Cell::App(first, left), Cell::App(second, right)) => {
-                    self.args.push(left);
-                    self.args.push(right);
-                    a = first;
-                    b = second;
-                }
-                (Cell::App(..), _) | (_, Cell::App(..)) => {
-                    self.args.truncate(base);
-                    return Ok(false);
-                }
-                _ => break,
-            }
+        let count = self.arity(a);
+        if count != self.arity(b) {
+            return Ok(false);
         }
         let mut skip = self.constant(name).map_or(0, |c| c.skip);
-        if skip != 0 {
-            for _ in 0..self.arity(a) {
-                skip = skip.wrapping_shr(1);
-            }
-        }
-        while self.args.len() > base {
-            let right = self.args.pop().ok_or(Fail::Invalid)?;
-            let left = self.args.pop().ok_or(Fail::Invalid)?;
+        for at in (0..count).rev() {
+            let (left, right) = (self.heap.args(a).get(at), self.heap.args(b).get(at));
+            let (&left, &right) = left.zip(right).ok_or(Fail::Invalid)?;
             let skipped = skip & 1 != 0;
             skip = skip.wrapping_shr(1);
-            if !skipped && !self.conv(left, right)? {
-                self.args.truncate(base);
+            if !skipped && left != right && !self.conv(left, right)? {
                 return Ok(false);
             }
         }
