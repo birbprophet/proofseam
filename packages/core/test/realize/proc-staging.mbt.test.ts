@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import * as R from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
@@ -31,6 +31,7 @@ import {
 import { resolveExecutable } from "../../src/realize/rust-guard.ts";
 import { type PackedStage, resolveStagedExec } from "../../src/staged-exec.ts";
 import { exhaustive } from "../exhaustive.ts";
+import { it } from "../split-suite.ts";
 import {
   FAULT_KEYS,
   FAULTS,
@@ -49,6 +50,7 @@ import {
 
 const { write, swapOnceStarted, assertDetached, withLeg } = hostOps;
 
+const SHORT_MS = 100;
 const marker = (tag: string) => `#!/bin/sh\n: > ran\necho ${tag}\n`;
 
 const FRESH = {
@@ -680,12 +682,15 @@ it.live(
                   cmd,
                   args: ["-c", "sleep 30; : > late"],
                   cwd,
-                  timeoutMs: 300,
+                  timeoutMs: SHORT_MS,
                 };
                 const attempt = runProcSafe(late);
                 for (const slow of [yield* attempt, yield* attempt]) {
                   assert.isTrue(slow.timedOut);
-                  assert.match(slow.stderr, /timed out after 300ms/u);
+                  assert.match(
+                    slow.stderr,
+                    new RegExp(`timed out after ${String(SHORT_MS)}ms`, "u")
+                  );
                 }
                 assert.isFalse(fs.existsSync(path.join(cwd, "late")));
               })
@@ -701,7 +706,10 @@ const reports = (pid: string, then: string) =>
   `echo '{"child-pid": '${pid}'}' >&5; exec 5>&-; ${then}`;
 const LIVE = "exec sleep 30";
 const UNUSED = 5_000;
-const LATE = { reason: /did not make its view ready in time/u, limitMs: 300 };
+const LATE = {
+  reason: /did not make its view ready in time/u,
+  limitMs: SHORT_MS,
+};
 const BROKEN = {
   silent: {
     script: `exec 5>&-; ${LIVE}`,
@@ -806,7 +814,7 @@ it.live(
                   cmd: `${shell}2`,
                   args: ["-c", "sleep 30; : > late"],
                   cwd,
-                  timeoutMs: 300,
+                  timeoutMs: SHORT_MS,
                 });
                 assert.isTrue(slow.timedOut);
                 assert.isFalse(fs.existsSync(path.join(cwd, "late")));
