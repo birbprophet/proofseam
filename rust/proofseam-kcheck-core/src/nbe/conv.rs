@@ -12,14 +12,14 @@ use crate::level::NameId;
 use crate::nat::Nat;
 
 #[derive(Clone, Copy)]
-struct Look {
+pub(super) struct Look {
     name: NameId,
     levels: u32,
     kind: Kind,
     proof: Proof,
 }
 
-const ALIGN_BUDGET: u64 = 1 << 12;
+pub(super) const ALIGN_BUDGET: u64 = 1 << 12;
 const SAME_BUDGET: u64 = 1 << 20;
 const HEAVY_STEPS: u64 = ALIGN_BUDGET >> 1;
 const REFUTED: u64 = 0;
@@ -154,7 +154,7 @@ impl Core<'_> {
         self.conv(first, second)
     }
 
-    fn look(&self, at: Val) -> Res<Look> {
+    pub(super) fn look(&self, at: Val) -> Res<Look> {
         let mut look = Look {
             name: NAMELESS,
             levels: 0,
@@ -361,14 +361,16 @@ impl Core<'_> {
         Ok((result, self.look(result)?))
     }
 
-    fn returns(&mut self, at: Val, look: &Look, goal: Val) -> Res<bool> {
+    pub(super) fn returns(&mut self, at: Val, look: &Look, goal: Val) -> Res<bool> {
         let reached = self.attempt(ALIGN_BUDGET, |core| {
-            let args = core.heap.args(at);
-            let place = args.iter().position(|&arg| arg == goal);
-            let seen = place.unwrap_or(args.len()).saturating_add(1);
-            core.pay(seen)?;
-            if place.is_none() {
-                return Ok(false);
+            let mut past = 0_usize;
+            loop {
+                core.tick()?;
+                match core.heap.args(at).get(past) {
+                    None => return Ok(false),
+                    Some(&arg) if arg == goal => break,
+                    Some(_) => past = past.wrapping_add(1),
+                }
             }
             let (mut next, mut look) = (at, *look);
             for _ in 0..RETURN_UNFOLDS {

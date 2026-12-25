@@ -9,6 +9,7 @@ extern crate std;
 
 mod script;
 
+use super::conv::ALIGN_BUDGET;
 use super::fail::{Code, Fail};
 use super::state::{Core, Mode, STRIDE_BITS, Switches};
 use super::table::index;
@@ -2109,9 +2110,11 @@ enum Walk {
     RecursorEta,
     Descend,
     Pick,
+    Search,
+    Family,
 }
 
-const WALKS: [Walk; 12] = [
+const WALKS: [Walk; 14] = [
     Walk::Evaluate,
     Walk::Extend,
     Walk::Infer,
@@ -2124,6 +2127,8 @@ const WALKS: [Walk; 12] = [
     Walk::RecursorEta,
     Walk::Descend,
     Walk::Pick,
+    Walk::Search,
+    Walk::Family,
 ];
 
 fn wide(count: usize) -> Made<Script> {
@@ -2138,7 +2143,10 @@ fn wide(count: usize) -> Made<Script> {
         (data T () 0 0 0 - Type ((T.mk {count} (-> {ns} T)))
           ((T.rec (u) n 1 1 ((m (-> T (S u))) (f (! {fields} (m (T.mk {names}))))) (! (t T) (m t))
             ((T.mk {count} (\\ {fields} (f {names})))))))
-        (def e () (-> N T) (\\ (x N) (T.mk {xs})))",
+        (def e () (-> N T) (\\ (x N) (T.mk {xs})))
+        (data K () {count} 1 0 - (! {fields} (z N) Prop) ((K.mk 0 (! {fields} (K {names} o))))
+          ((K.rec (u) k 1 1 ({fields} (m (! (z N) (h (K {names} z)) (S u))) (f (m o (K.mk {names}))))
+            (! (z N) (h (K {names} z)) (m z h)) ((K.mk 0 f)))))",
         ns = many("N"),
         qs = many("Q"),
         xs = many("x"),
@@ -2268,6 +2276,16 @@ fn goal(core: &mut Core<'_>, walk: Walk, own: &Spine) -> Result<(Val, Val), Code
             let head = constant(core, "w")?;
             (core.heap.app(head, first)?, first)
         }
+        Walk::Search => {
+            let head = constant(core, "d")?;
+            (core.heap.apply(head, &own.args)?, third)
+        }
+        Walk::Family => {
+            let (head, last) = (constant(core, "K")?, constant(core, "o")?);
+            let whole = [&[last], own.args.as_slice()].concat();
+            let claim = core.heap.apply(head, &whole)?;
+            (core.heap.local(4, claim)?, first)
+        }
         Walk::Pick => {
             let head = constant(core, "e")?;
             let subject = core.heap.app(head, first)?;
@@ -2277,12 +2295,19 @@ fn goal(core: &mut Core<'_>, walk: Walk, own: &Spine) -> Result<(Val, Val), Code
     })
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Walked {
+    found: Result<(), Code>,
+    steps: u64,
+    built: usize,
+}
+
 fn walked(
     core: &mut Core<'_>,
     walk: Walk,
     count: usize,
     budget: Option<u64>,
-) -> Result<(Result<(), Code>, u64), Code> {
+) -> Result<Walked, Code> {
     core.steps = 0;
     core.ceiling = core.limits.max_steps;
     core.reset();
@@ -2295,6 +2320,9 @@ fn walked(
     }
     let scope = core.heap.bind(&Scope::empty(), left)?;
     let scope = core.heap.bind(&scope, right)?;
+    let names = [named(core, "K")?, named(core, "K.mk")?];
+    let look = core.look(left)?;
+    let size = core.heap.size();
     core.steps = 0;
     core.ceiling = budget.unwrap_or(core.limits.max_steps);
     let found = match walk {
@@ -2310,10 +2338,15 @@ fn walked(
             found.map(|found| core.arity(found) == count)
         }
         Walk::Pick => core.whnf(left, Mode::Full).map(|found| found == right),
+        Walk::Search => core.returns(left, &look, right).map(|found| !found),
+        Walk::Family => core.k_applies(left, names[0], names[1], count),
         _ => core.conv(left, right),
     };
-    let found = found.map(|right| assert!(right, "{walk:?} {count}"));
-    Ok((found, core.steps))
+    Ok(Walked {
+        found: found.map(|right| assert!(right, "{walk:?} {count}")),
+        steps: core.steps,
+        built: core.heap.size().saturating_sub(size),
+    })
 }
 
 #[test]
@@ -2324,15 +2357,34 @@ fn no_path_walks_arguments_it_has_not_paid_for() -> Made<()> {
             let least = u64::try_from(count.wrapping_shr(STRIDE_BITS)).unwrap_or(u64::MAX);
             for walk in WALKS {
                 let free = walked(core, walk, count, None);
-                let whole = free.map_or(0, |(_, whole)| whole);
-                assert_eq!(free, Ok((Ok(()), whole)), "{walk:?} {count}");
+                let whole = free.map_or(0, |free| free.steps);
+                assert_eq!(free.map(|free| free.found), Ok(Ok(())), "{walk:?} {count}");
                 assert!(whole >= least, "{walk:?} {count} {whole}");
-                assert_eq!(walked(core, walk, count, Some(whole)), Ok((Ok(()), whole)));
+                assert_eq!(walked(core, walk, count, Some(whole)), free);
                 for budget in (0..least).chain([whole >> 1, whole - 1]) {
-                    let refused = walked(core, walk, count, Some(budget)).map(|found| found.0);
-                    assert_eq!(refused, Ok(Err(Code::BUDGET)), "{walk:?} {count} {budget}");
+                    let refused = walked(core, walk, count, Some(budget)).unwrap_or(Walked {
+                        found: Ok(()),
+                        steps: 0,
+                        built: 0,
+                    });
+                    let place = format!("{walk:?} {count} {budget} {refused:?}");
+                    assert_eq!(refused.found, Err(Code::BUDGET), "{place}");
+                    let afforded = usize::try_from(budget + 1).unwrap_or(0) << STRIDE_BITS;
+                    assert!(refused.built <= afforded, "{place}");
+                    if matches!(walk, Walk::Search) {
+                        assert_eq!(refused.steps, budget + 1, "{place}");
+                    }
                 }
             }
+            core.steps = 0;
+            core.ceiling = core.limits.max_steps;
+            let far = spine(core, 50_000).and_then(|own| {
+                let look = core.look(own.whole)?;
+                core.steps = 0;
+                let found = core.returns(own.whole, &look, own.locals[2])?;
+                Ok((found, core.steps))
+            });
+            assert_eq!(far, Ok((false, ALIGN_BUDGET + 1)));
         };
         let own = &mut session.own.store;
         let result = session.checker.inside(own, work);

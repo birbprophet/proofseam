@@ -573,7 +573,13 @@ impl Core<'_> {
         })
     }
 
-    fn k_applies(&mut self, major: Val, induct: NameId, ctor: NameId, params: usize) -> Res<bool> {
+    pub(super) fn k_applies(
+        &mut self,
+        major: Val,
+        induct: NameId,
+        ctor: NameId,
+        params: usize,
+    ) -> Res<bool> {
         let ty = self.infer(major)?;
         let ty = self.whnf(ty, Mode::Full)?;
         let Some((name, levels)) = self.head_const(ty) else {
@@ -586,6 +592,7 @@ impl Core<'_> {
         if count <= params {
             return Ok(count == params);
         }
+        self.walk(params)?;
         let family = self.heap.prefix(ty, params)?;
         let made = self.ctor_type(ctor, levels, family)?;
         self.conv(ty, made)
