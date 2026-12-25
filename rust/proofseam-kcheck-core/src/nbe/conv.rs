@@ -24,7 +24,7 @@ const REFUTED: u64 = 0;
 const HEAVY: u64 = 1;
 const LEAST_BUDGET: u64 = 1 << 8;
 const MOST_WASTED: u64 = 1 << 23;
-const NATIVE_BUDGET: u64 = 1 << 16;
+pub(super) const NATIVE_BUDGET: u64 = 1 << 16;
 const SUM_BUDGET: u64 = 1 << 12;
 const SUM_UNFOLDS: u32 = 4;
 const RETURN_UNFOLDS: u32 = 4;
@@ -440,7 +440,11 @@ impl Core {
                 }
                 match self.attempt(NATIVE_BUDGET, |core| core.native_try(at, look.kind))? {
                     Some(Some(value)) => return self.conv(value, other).map(Step::Decided),
-                    Some(None) => {}
+                    Some(None) => {
+                        if self.outgrows(at, look.kind, other)? {
+                            return Ok(Step::Decided(false));
+                        }
+                    }
                     None => *heavy = true,
                 }
             }

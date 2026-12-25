@@ -20,6 +20,7 @@ use crate::env::{
 use crate::expr::{ExportNode, ExprId};
 use crate::level::{Level as Known, LevelId, NameId};
 use crate::limits::Limits;
+use crate::nat::Nat;
 use crate::policy::AxiomPolicy;
 use script::{
     LIMITS, Level, Made, Random, Script, Session, Setup, Shape, Verdict, current, expand, header,
@@ -1147,6 +1148,61 @@ fn counts_beyond_the_depth_limit_are_judged_by_unfolding() -> Made<()> {
         }
     }
     assert!(beyond >= 8, "{beyond}");
+    Ok(())
+}
+
+fn outgrown(core: &mut Core, radix: u64, exponent: Nat, literal: u64) -> Result<bool, Code> {
+    let name = core.word(Word::Pow);
+    let kind = core.constant(name).ok_or(Fail::Invalid)?.kind;
+    let mut power = core.named(Word::Pow)?;
+    for value in [Nat::from_u64(radix), exponent] {
+        let value = core.nat_value(value)?;
+        power = core.heap.app(power, value)?;
+    }
+    let literal = core.nat_value(Nat::from_u64(literal))?;
+    core.outgrows(power, kind, literal)
+}
+
+#[test]
+fn powers_outgrow_only_literals_they_exceed() -> Made<()> {
+    let base = library(STYLES[0])?;
+    let mut session = opened(&base)?;
+    let mut result = Ok(0_usize);
+    let work = |core: &mut Core| {
+        result = (|| {
+            let mut count = 0_usize;
+            for radix in 0..5_u64 {
+                for literal in 0..140_u64 {
+                    for exponent in 0..12_u32 {
+                        let found = outgrown(core, radix, Nat::from_u64(exponent.into()), literal)?;
+                        let bits = u64::BITS.saturating_sub(literal.leading_zeros());
+                        assert_eq!(found, radix >= 2 && exponent >= bits);
+                        assert!(!found || radix.pow(exponent) > literal);
+                        count = count.saturating_add(usize::from(found));
+                    }
+                    let found = outgrown(core, radix, Nat::ONE.shl(64), literal)?;
+                    assert_eq!(found, radix >= 2, "{radix} {literal}");
+                }
+            }
+            Ok::<usize, Code>(count)
+        })();
+    };
+    let opened = session.checker.inside(&mut session.own.store, work);
+    opened.map_err(|err| format!("{err:?}"))?;
+    assert!(result.map_err(|err| format!("{err:?}"))? > 1000);
+    for (radix, claim, wanted) in [
+        (2, 0, Verdict::Reject),
+        (3, 9, Verdict::Reject),
+        (1, 1, Verdict::Accept),
+        (1, 0, Verdict::Reject),
+        (0, 0, Verdict::Accept),
+    ] {
+        let mut script = base.clone();
+        script.read(&law(&format!(
+            "(thm t () ($eq Nat (Nat.pow {radix} 18446744073709551616) {claim}) ($refl Nat {claim}))"
+        )))?;
+        assert_eq!(verdict(&script, Setup::PLAIN), wanted, "{radix} {claim}");
+    }
     Ok(())
 }
 

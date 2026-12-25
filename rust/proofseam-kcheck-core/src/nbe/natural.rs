@@ -1,5 +1,6 @@
 use alloc::vec::Vec;
 
+use super::conv::NATIVE_BUDGET;
 use super::fail::{Fail, Res};
 use super::state::{Core, Kind, Mode, Native, Side, Word};
 use super::term::{Node, TermId};
@@ -305,6 +306,32 @@ impl Core {
             core.spread(at);
             core.native_step(native, base)
         })
+    }
+
+    pub(super) fn outgrows(&mut self, at: Val, kind: Kind, other: Val) -> Res<bool> {
+        let Kind::Definition {
+            native: Some(Native::Pow),
+            ..
+        } = kind
+        else {
+            return Ok(false);
+        };
+        let Some(bits) = self.nat_literal(other).map(Nat::bit_len) else {
+            return Ok(false);
+        };
+        let (Cell::App(inner, exponent), 0) = (self.heap.cell(at), self.heap.level(at)) else {
+            return Ok(false);
+        };
+        let Cell::App(_, radix) = self.heap.cell(inner) else {
+            return Ok(false);
+        };
+        let bits = Nat::from_u64(u64::try_from(bits).unwrap_or(u64::MAX));
+        let outgrown = self.attempt(NATIVE_BUDGET, |core| {
+            let (radix, exponent) = (core.eval_nat(radix)?, core.eval_nat(exponent)?);
+            Ok(radix.is_some_and(|radix| radix.bit_len() >= 2)
+                && exponent.is_some_and(|exponent| exponent >= bits))
+        })?;
+        Ok(outgrown == Some(true))
     }
 
     pub(super) fn literal_form(&mut self, cell: Cell) -> Res<Val> {
