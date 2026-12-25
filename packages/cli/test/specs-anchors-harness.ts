@@ -31,6 +31,7 @@ export interface Edit {
   readonly find: string;
   readonly replace: string;
   readonly expectCompileError?: boolean;
+  readonly killedBy?: string;
 }
 export type Suites = Readonly<Record<string, ReadonlyArray<Edit>>>;
 
@@ -158,7 +159,10 @@ export const edit = (n: number): Edit => ({
   replace: "x",
 });
 export const FIRST = [edit(0), edit(1), edit(2)];
-export const BEFORE = { one: FIRST, two: [edit(3)] };
+export const BEFORE = {
+  one: FIRST,
+  two: [{ ...edit(3), killedBy: "gate refuses" }],
+};
 export const writeSpecs = ({
   root,
   suites,

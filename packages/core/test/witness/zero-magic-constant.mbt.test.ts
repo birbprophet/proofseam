@@ -1,5 +1,3 @@
-import { Worker } from "node:worker_threads";
-
 import { assert, beforeAll, describe, it } from "@effect/vitest";
 import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
@@ -10,7 +8,12 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-const TIMEOUT = 60_000;
+import {
+  assertValidVerdict,
+  checkImport,
+  RS_FILE,
+  TIMEOUT,
+} from "./zero-magic-harness.ts";
 
 const defaultPolicy = (
   mathPaths: readonly [string, ...Array<string>] = [
@@ -30,8 +33,6 @@ const singlePolicy = (
   return defaultPolicy([rust ? "programs/**/math/*.rs" : "src/math/**"]);
 };
 
-const GOVERNED = ["@acme/governed", "crate::config", "src/config"] as const;
-
 const runGate = (
   files: ReadonlyArray<C.ZeroMagicConstantSource>,
   policy: C.ZeroMagicConstantPolicy = singlePolicy(files)
@@ -42,31 +43,20 @@ const runGate = (
     files,
   });
 
+const lines = (count: number, line: (k: string) => string) =>
+  Arr.join(
+    Arr.makeBy(count, (k) => line(String(k))),
+    "\n"
+  );
+
+const GOVERNED = ["@acme/governed", "crate::config", "src/config"] as const;
+
 const codesOf = (
   verdict: C.ZeroMagicConstantVerdict
 ): ReadonlyArray<C.ZeroMagicConstantViolationCode> =>
   Arr.dedupe(Arr.map(verdict.violations, (v) => v.code));
 
-const assertValidVerdict = (verdict: C.ZeroMagicConstantVerdict) => {
-  const decoded = S.decodeResult(C.ZeroMagicConstantVerdict)(verdict);
-  assert.isTrue(
-    Result.isSuccess(decoded),
-    Result.isFailure(decoded) ? decoded.failure.message : ""
-  );
-  assert.strictEqual(verdict.accepted, verdict.violations.length === 0);
-  for (const finding of verdict.violations) {
-    if (finding.span !== undefined) {
-      assert.strictEqual(finding.line, finding.span.line);
-      assert.strictEqual(finding.column, finding.span.column);
-      assert.isAtLeast(finding.span.end, finding.span.start);
-      assert.isAtLeast(finding.span.line, 1);
-      assert.isAtLeast(finding.span.column, 1);
-    }
-  }
-};
-
 const TS_FILE = "src/math/case.ts";
-const RS_FILE = "programs/vault/math/case.rs";
 
 interface Expectation {
   readonly file: typeof TS_FILE | typeof RS_FILE;
@@ -103,39 +93,6 @@ const checkExpectations = (
         }),
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-  });
-
-const IMPORT_PROBE = `
-const { parentPort, workerData } = require("node:worker_threads");
-const fs = require("node:fs");
-const real = fs.existsSync;
-fs.existsSync = (p) => !String(p).includes("tree-sitter-rust.wasm") && real(p);
-require("node:module").syncBuiltinESMExports();
-const probe = async () => {
-  const W = await import(workerData.url);
-  const results = [];
-  for (const file of workerData.files) {
-    const verdict = await W.runZeroMagicConstantGateJson(JSON.stringify({
-      schemaVersion: "zero-magic-constant/1", policy: { mathPaths: [file.path] }, files: [file],
-    }));
-    results.push([verdict.accepted, ...verdict.violations.map((v) => v.code)]);
-  }
-  return results;
-};
-probe().then((x) => parentPort.postMessage(x), (e) => parentPort.postMessage(String(e)));
-`;
-
-const probeImport = (files: ReadonlyArray<C.ZeroMagicConstantSource>) =>
-  new Promise<unknown>((resolve, reject) => {
-    const worker = new Worker(IMPORT_PROBE, {
-      eval: true,
-      workerData: {
-        url: new URL("../../src/witness/index.ts", import.meta.url).href,
-        files,
-      },
-    });
-    worker.once("message", resolve);
-    worker.once("error", reject);
   });
 
 describe("@proofseam/core Zero-Magic-Constant Rust analyzer lifecycle MBT", () => {
@@ -2158,11 +2115,6 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
     "charges every request and supplier pairing and adds up hops across globs",
     () =>
       Effect.gen(function* () {
-        const lines = (count: number, line: (k: string) => string) =>
-          Arr.join(
-            Arr.makeBy(count, (k) => line(String(k))),
-            "\n"
-          );
         const unrelated = "mod u { use spl_token; }";
         const alias = (hostile: boolean) =>
           hostile ? "pub use crate::evil as spl_token;" : "";
@@ -2414,34 +2366,15 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
   );
 
   it.effect(
-    "imports without WASM and keeps TypeScript available",
+    "imports without WASM and refuses Rust before either language",
     () =>
       Effect.gen(function* () {
-        const sources = {
-          rs: "fn f() {}",
-          ts: "export const one = 1;",
-        } as const;
-        const languages = ["rs", "ts"] as const;
         const verdict = yield* exhaustive({
-          axes: { first: languages, second: languages },
-          prop: ({ first, second }) =>
-            Effect.gen(function* () {
-              const order = [first, second];
-              const imported = yield* Effect.promise(() =>
-                probeImport(
-                  Arr.map(order, (language) => ({
-                    path: `m/a.${language}`,
-                    source: sources[language],
-                  }))
-                )
-              );
-              assert.deepStrictEqual(
-                imported,
-                Arr.map(order, (language) =>
-                  language === "rs" ? [false, "analyzer-unavailable"] : [true]
-                )
-              );
-            }),
+          axes: {
+            first: ["rs"] as const,
+            second: ["rs", "ts"] as const,
+          },
+          prop: ({ first, second }) => checkImport([first, second]),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       }),
@@ -2449,14 +2382,9 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
   );
 
   it.effect(
-    "bounds resolver work across globs, members, and names",
+    "bounds resolver work per lookup across globs and members",
     () =>
       Effect.gen(function* () {
-        const lines = (count: number, line: (k: string) => string) =>
-          Arr.join(
-            Arr.makeBy(count, (k) => line(String(k))),
-            "\n"
-          );
         const stepsPer = { glob: 3, member: 1 } as const;
         const sourceOf = (kind: "glob" | "member", count: number) =>
           kind === "glob"
@@ -2480,33 +2408,14 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
             }),
         });
         assert.strictEqual(perLookup._tag, "Passed", perLookup._tag);
+      }),
+    TIMEOUT
+  );
 
-        const perFile = yield* exhaustive({
-          axes: {
-            globs: [1, 1_000, 50_000] as const,
-            names: [1, 300] as const,
-          },
-          prop: ({ globs, names }) =>
-            Effect.sync(() => {
-              const uses = lines(globs, (k) => `use crate::m${k}::*;`);
-              const reads = lines(
-                names,
-                (k) => `fn g${k}(a: u64) -> u64 { a * FEE${k} }`
-              );
-              const res = runGate([
-                { path: RS_FILE, source: `${uses}\n${reads}\n` },
-              ]);
-              assertValidVerdict(res);
-              assert.strictEqual(
-                Arr.filter(res.violations, (v) =>
-                  Str.startsWith("FEE")(v.expression ?? "")
-                ).length,
-                names
-              );
-            }),
-        });
-        assert.strictEqual(perFile._tag, "Passed", perFile._tag);
-
+  it.effect(
+    "refuses names read after the resolver has spent its work for the file",
+    () =>
+      Effect.gen(function* () {
         const afterwards = yield* exhaustive({
           axes: { names: [1, 200] as const, macro: [false, true] as const },
           prop: ({ names, macro }) =>

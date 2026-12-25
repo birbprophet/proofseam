@@ -77,6 +77,7 @@ export const PlantedFault = St({
   find: SafeText,
   replace: SafeText,
   expectCompileError: Opt(B),
+  killedBy: Opt(NonBlankText),
 });
 export type PlantedFault = typeof PlantedFault.Type;
 

@@ -179,6 +179,12 @@ const MALFORMED = {
   )(GOOD_TEXT),
   "repeated find": Str.replace('"find":', '"find":"gone","find":')(GOOD_TEXT),
   "unknown break key": Str.replace('"find":', '"skip":true,"find":')(GOOD_TEXT),
+  "empty killer": Str.replace('"find":', '"killedBy":"","find":')(GOOD_TEXT),
+  "blank killer": Str.replace(
+    '"find":',
+    '"killedBy":" \\t","find":'
+  )(GOOD_TEXT),
+  "numeric killer": Str.replace('"find":', '"killedBy":7,"find":')(GOOD_TEXT),
   "no breaks": '{"mbt":{"one":{"covers":["src/a.ts"]}}}',
   "empty breaks": '{"mbt":{"one":{"covers":["src/a.ts"],"breaks":[]}}}',
   "no covers": Str.replace('"covers":["src/a.ts"],', "")(GOOD_TEXT),
@@ -218,6 +224,7 @@ const BASE_DEFECTS = [
   "truncated",
   "repeated suite",
   "unknown break key",
+  "blank killer",
   "false covers",
   "fragment break",
   "empty find",
