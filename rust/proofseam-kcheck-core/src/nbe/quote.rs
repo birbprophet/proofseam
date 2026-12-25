@@ -275,6 +275,7 @@ impl Core<'_> {
         let node = match self.heap.cell(at) {
             Cell::App { count, .. } => {
                 let mut term = self.quote(self.heap.head(at))?;
+                self.spend(u64::from(count.saturating_sub(1)))?;
                 for past in (0..index(count)).rev() {
                     let &arg = self.heap.args(at).get(past).ok_or(Fail::Invalid)?;
                     let arg = self.quote(arg)?;

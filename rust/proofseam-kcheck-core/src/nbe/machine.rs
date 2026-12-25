@@ -106,7 +106,8 @@ impl Core<'_> {
                 return Ok(Next::Head(known));
             }
             match self.heap.cell(head) {
-                Cell::App { .. } => {
+                Cell::App { count, .. } => {
+                    self.spend(u64::from(count.saturating_sub(1)))?;
                     if origin.is_none() {
                         origin = Some((head, self.args.len()));
                     }

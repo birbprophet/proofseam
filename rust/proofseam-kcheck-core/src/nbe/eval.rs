@@ -198,6 +198,11 @@ impl Core<'_> {
     }
 
     pub(super) fn wrap(&mut self, head: Val, base: usize) -> Res<Val> {
+        if self.args.len() > base
+            && let Cell::App { count, .. } = self.heap.cell(head)
+        {
+            self.spend(u64::from(count))?;
+        }
         let args = self.args.get(base..).unwrap_or_default();
         let value = self.heap.apply(head, args)?;
         self.args.truncate(base);

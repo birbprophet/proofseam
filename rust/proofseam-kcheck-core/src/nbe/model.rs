@@ -1,6 +1,7 @@
 use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
@@ -2055,6 +2056,45 @@ fn deep_lambdas_in_empty_and_nested_scopes_agree_with_the_tree_checker() -> Made
         }
     }
     Ok(())
+}
+
+#[test]
+fn work_on_an_application_costs_a_step_for_each_argument() -> Made<()> {
+    let mut session = opened(&library(STYLES[0])?)?;
+    let work = |core: &mut Core<'_>| {
+        for count in [1_usize, 2, 3, 7, 64, 1_000, 20_000] {
+            let paid = |core: &mut Core<'_>, work: &dyn Fn(&mut Core<'_>) -> Result<(), Code>| {
+                core.steps = 0;
+                assert_eq!(work(core), Ok(()), "{count}");
+                core.steps
+            };
+            let ty = core.named(Word::Nat).unwrap_or(Val::NONE);
+            let head = core.heap.local(0, ty).unwrap_or(Val::NONE);
+            let own = core.heap.local(1, ty).unwrap_or(Val::NONE);
+            let at = core.heap.apply(head, &vec![own; count]);
+            let at = at.unwrap_or(Val::NONE);
+            assert_eq!(core.arity(at), count);
+            let least = u64::try_from(count).unwrap_or(u64::MAX);
+            let reduce = |core: &mut Core<'_>| {
+                core.run(at, core.args.len(), Mode::Full, None)
+                    .map(|next| assert_eq!(next.value(), at))
+            };
+            let extend = |core: &mut Core<'_>| {
+                let base = core.args.len();
+                core.args.push(own);
+                let longer = core.wrap(at, base)?;
+                assert_eq!(core.arity(longer), count.saturating_add(1));
+                Ok(())
+            };
+            let quote = |core: &mut Core<'_>| core.quote(at).map(|_| ());
+            assert!(paid(core, &reduce) >= least, "{count}");
+            assert!(paid(core, &extend) >= least, "{count}");
+            assert!(paid(core, &quote) >= least, "{count}");
+        }
+    };
+    let own = &mut session.own.store;
+    let result = session.checker.inside(own, work);
+    result.map_err(|err| format!("{err:?}"))
 }
 
 fn deep_telescope(first: &str, depth: usize, uses: usize) -> String {
