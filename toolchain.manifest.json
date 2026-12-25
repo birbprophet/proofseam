@@ -21,6 +21,11 @@
         "cmd": "bun",
         "args": ["run", "packages/core/scripts/driver-catch-guard.ts"]
       },
+      {
+        "name": "specs-anchors",
+        "cmd": "bun",
+        "args": ["run", "packages/cli/scripts/specs-anchor-guard.ts"]
+      },
       { "name": "web-check", "cmd": "vp", "args": ["run", "web:check"] },
       { "name": "web-build", "cmd": "vp", "args": ["run", "web:build"] },
       { "name": "web-test", "cmd": "vp", "args": ["run", "web:test"] }
