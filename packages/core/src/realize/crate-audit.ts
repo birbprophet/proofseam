@@ -43,6 +43,7 @@ import {
   sortCrateDiagnostics as sortD,
 } from "./rust-diagnostics.ts";
 import { isolatedTempRoot } from "./rust-guard.ts";
+import { prepareRustSyntax } from "./rust-syntax.ts";
 
 export const DEFAULT_CRATE_AUDIT_MAX_FILE_BYTES = 262_144;
 const MAX_TOML = 1_048_576;
@@ -167,7 +168,13 @@ export class CrateAuditError extends S.TaggedError<
   CrateAuditError,
   { readonly brand: unique symbol }
 >()("CrateAuditError", {
-  code: S.Literals(["missing-cwd", "missing-crate", "not-directory", "stage"]),
+  code: S.Literals([
+    "missing-cwd",
+    "missing-crate",
+    "not-directory",
+    "parser",
+    "stage",
+  ]),
   message: S.String,
 }) {}
 
@@ -655,6 +662,9 @@ export const auditRustCrate = (
   req: CrateAuditRequest
 ): E.Effect<CrateAuditReport, CrateAuditError> =>
   E.gen(function* () {
+    yield* prepareRustSyntax().pipe(
+      E.mapError((e) => aErr("parser", e.message))
+    );
     const pl = planAudit(req);
     if (Res.isFailure(pl))
       return yield* aErr(pl.failure.code, pl.failure.message);

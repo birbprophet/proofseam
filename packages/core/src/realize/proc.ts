@@ -125,11 +125,17 @@ export const sanitizedEnv = (
 const MAX_BUF = 16 * 1024 * 1024;
 const LIVE_CLOCK = Clock.Clock.defaultValue();
 const SPAWN_CTX = E.runSync(
-  Layer.buildWithScope(
-    NodeChildProcessSpawner.layer.pipe(
-      Layer.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))
-    ),
-    Scope.makeUnsafe()
+  E.cached(
+    E.uninterruptible(
+      E.suspend(() =>
+        Layer.buildWithScope(
+          NodeChildProcessSpawner.layer.pipe(
+            Layer.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))
+          ),
+          Scope.makeUnsafe()
+        )
+      )
+    )
   )
 );
 
@@ -722,8 +728,8 @@ export const runProcAsync = (
   { readonly code: number; readonly stdout: string; readonly stderr: string },
   ProcExecError
 > =>
-  launchProc(i).pipe(
-    E.provideContext(SPAWN_CTX),
+  SPAWN_CTX.pipe(
+    E.flatMap((ctx) => E.provideContext(launchProc(i), ctx)),
     E.provideService(Clock.Clock, LIVE_CLOCK)
   );
 

@@ -12,6 +12,7 @@
     "packages/core": {
       "entry": [
         "scripts/driver-catch-guard.ts",
+        "scripts/eager-import-guard.ts",
         "scripts/smoke-kernel-quorum.ts",
         "src/verifier/zygote-pool.ts"
       ],

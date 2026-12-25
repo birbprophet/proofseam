@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   classifyRustProfile,
+  prepareRustSyntax,
   stripRustCfgTestItems,
   validateCrateRustSource,
 } from "@proofseam/core/realize";
@@ -10,6 +11,8 @@ import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.ts";
 import { HEADER } from "./crate-fixture.ts";
+
+await Effect.runPromise(prepareRustSyntax());
 
 const CONTEXTS = [
   "(@, 1u32)",

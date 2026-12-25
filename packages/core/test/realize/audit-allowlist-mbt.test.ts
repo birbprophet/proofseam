@@ -8,6 +8,7 @@ import {
   type CrateAllowlist,
   mergeCrateAllowlists,
   parseAllowedDepFlag,
+  prepareRustSyntax,
   validateCrateRustSource,
 } from "@proofseam/core/realize";
 import { runCli } from "@proofseam/core/realize/cli";
@@ -21,6 +22,8 @@ import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.ts";
 import { HEADER, packageToml, withFixture } from "./crate-fixture.ts";
+
+await Effect.runPromise(prepareRustSyntax());
 
 const LIBM = { name: "libm", exactVersion: "=0.2.16" };
 const FULL: CrateAllowlist = {

@@ -3,6 +3,7 @@ import {
   computeCrateSpecHash,
   MAX_KERNEL_SEQUENCE_LENGTH,
   MAX_RUST_SEQUENCE_LENGTH,
+  prepareRustSyntax,
   renderAeneasLeanType,
   renderRustLiteral,
   renderRustType,
@@ -20,6 +21,8 @@ import { prepareCrateRealization } from "../../src/realize/rust-crate-prepare.ts
 import { exhaustive } from "../exhaustive.ts";
 import { withFixture } from "./crate-fixture.ts";
 import { SEQUENCE_FILES, sequenceRequest } from "./sequence-fixture.ts";
+
+await Effect.runPromise(prepareRustSyntax());
 
 type Case = {
   readonly type: RustType;

@@ -202,4 +202,8 @@ export {
   formatTraceDiffText,
   toleranceAtLeastAsStrict,
 } from "./trace-audit.ts";
-export { classifyRustProfile } from "./rust-syntax.ts";
+export {
+  classifyRustProfile,
+  prepareRustSyntax,
+  RustSyntaxUnavailable,
+} from "./rust-syntax.ts";

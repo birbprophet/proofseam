@@ -22,6 +22,11 @@
         "args": ["run", "packages/core/scripts/driver-catch-guard.ts"]
       },
       {
+        "name": "eager-import",
+        "cmd": "bun",
+        "args": ["run", "packages/core/scripts/eager-import-guard.ts"]
+      },
+      {
         "name": "specs-anchors",
         "cmd": "bun",
         "args": ["run", "packages/cli/scripts/specs-anchor-guard.ts"]

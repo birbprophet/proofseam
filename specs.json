@@ -18979,6 +18979,261 @@
         }
       ],
       "timeoutSeconds": 120
+    },
+    "packages/core/test/contract/eager-import-guard.mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/eager-import-guard.ts",
+        "packages/core/scripts/eager-import-guard/analyze.ts",
+        "packages/core/scripts/eager-import-guard/check.ts",
+        "packages/core/scripts/eager-import-guard/debt.ts",
+        "packages/core/scripts/eager-import-guard/policy.ts",
+        "packages/core/scripts/eager-import-guard/syntax.ts",
+        "toolchain.manifest.json"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "if (sources.size === 0)",
+          "replace": "if (sources.size < 0)"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "if (known === \"escaped\" || known === site.use) return;",
+          "replace": "if (known !== undefined) return;"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "if (waits && site.top) report(site, node, \"awaits\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "report(site, node, \"imports a module dynamically\");",
+          "replace": "return;"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "report(site, node, \"loads a CommonJS module\");",
+          "replace": "return;"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "      report(site, node, `reads ${labelOf(chain)}`);",
+          "replace": "      return;"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "      report(site, node, `runs an effect through ${label}`);",
+          "replace": "      return;"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "(target.kind === \"value\" || site.use !== \"evaluated\")",
+          "replace": "target.kind === \"value\""
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "if (target.kind === \"binding\") invokeBinding(target.binding, site, node);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "permissionOf(callee, site) === \"defer\"\n",
+          "replace": "permissionOf(callee, site) !== \"run\"\n"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "more.length > 0",
+          "replace": "more.length < 0"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "const kept = permission === \"wrap\" || store ? site.use : \"escaped\";",
+          "replace": "const kept = site.use;"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "const called = site.use === \"evaluated\" ? \"called\" : \"escaped\";",
+          "replace": "const called = \"called\";"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "const use = isImplicit(node) ? \"escaped\" : site.use;\n    if (use === \"evaluated\") return;",
+          "replace": "const use = site.use;\n    if (use === \"evaluated\") return;"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "const use = unwrap(left).type === \"Identifier\" ? site.use : \"escaped\";",
+          "replace": "const use = site.use;"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "visit(operand, { ...site, use: \"escaped\" });",
+          "replace": "visit(operand, site);"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "      report(site, node, `writes ${labelOf(chain)}`);",
+          "replace": "      return;"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "if (bare) report(site, node, `imports ${specifier} for its side effects`);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": ": !isReviewedImport(specifier)",
+          "replace": ": false"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "? resolveFile(module.file, specifier) === undefined",
+          "replace": "? false"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "      invoked.clear();\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "if (target.kind !== \"relative\") return target;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "follow(resolveExport(module, [name], new Set()), site, node, name);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/syntax.ts",
+          "find": "    lookup(name)(value.scope)?.values.push(value);\n",
+          "replace": "    value.scope.names.get(name);\n"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/syntax.ts",
+          "find": "        assigned.push([stored, { node: arg, scope }]);",
+          "replace": "        scopes.get(arg);"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/syntax.ts",
+          "find": "  node[\"declare\"] === true ||\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/policy.ts",
+          "find": "Str.startsWith(\"run\")(member) ? \"run\" : \"defer\"",
+          "replace": "Str.startsWith(\"runSync\")(member) ? \"run\" : \"defer\""
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/policy.ts",
+          "find": "return PROCESS_FACTS.has(member) ? \"allow\" : \"refuse\";",
+          "replace": "return \"allow\";"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/policy.ts",
+          "find": "return GLOBALS.has(root) ? \"allow\" : \"refuse\";",
+          "replace": "return \"allow\";"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/policy.ts",
+          "find": "  [\"fs\", [\"constants\"]],",
+          "replace": "  [\"fs\", EVERY],"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/policy.ts",
+          "find": "if (!EFFECT_PURE.has(module)) return \"refuse\";",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/debt.ts",
+          "find": "(seen.get(key) ?? 0) > (debt.get(key) ?? 0)",
+          "replace": "(seen.get(key) ?? 0) > (debt.get(key) ?? 99)"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/debt.ts",
+          "find": "(seen.get(key) ?? 0) < count",
+          "replace": "count < 0"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/check.ts",
+          "find": "else if (!entry.isFile())",
+          "replace": "else if (entry.isSocket())"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/check.ts",
+          "find": "{ fatal: true }",
+          "replace": "{ fatal: false }"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/check.ts",
+          "find": "exitCode: problems.length === 0 ? 0 : 1",
+          "replace": "exitCode: 0"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard.ts",
+          "find": "process.exitCode = exitCode;",
+          "replace": ""
+        },
+        {
+          "file": "toolchain.manifest.json",
+          "find": "\"args\": [\"run\", \"packages/core/scripts/eager-import-guard.ts\"]",
+          "replace": "\"args\": [\"run\", \"packages/core/scripts/driver-catch-guard.ts\"]"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/realize/rust-syntax-lazy.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-syntax.ts",
+        "packages/core/src/realize/crate-audit.ts",
+        "packages/core/src/realize/rust-crate-exec.ts",
+        "packages/core/src/witness/zero-magic-constant.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "throw unavailable(\"unprepared\", \"run prepareRustSyntax first\");",
+          "replace": "return parser as never;"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "              pending = undefined;\n",
+          "replace": "              pending = pending;\n"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "(pending ??= startParser(load)",
+          "replace": "(pending = startParser(load)"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "    parser === undefined\n      ?",
+          "replace": "    parser !== null\n      ?"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "if (!isRuntimeReady()) await Parser.init({ wasmBinary: runtime });",
+          "replace": "await Parser.init({ wasmBinary: new Uint8Array(runtime.length) });"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "started.setLanguage(await Language.load(grammar));",
+          "replace": "await Language.load(grammar);"
+        },
+        {
+          "file": "packages/core/src/realize/crate-audit.ts",
+          "find": "E.mapError((e) => aErr(\"parser\", e.message))",
+          "replace": "E.mapError((e) => aErr(\"stage\", e.message))"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-exec.ts",
+          "find": "codeDiag({ code: \"CRATE_TOOLCHAIN_UNAVAILABLE\", message }),",
+          "replace": "codeDiag({ code: \"CRATE_INVALID_REQUEST\", message }),"
+        }
+      ],
+      "timeoutSeconds": 120
     }
   }
 }
