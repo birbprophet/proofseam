@@ -1,7 +1,33 @@
 import { defineConfig } from "vite-plus";
 
+const warmSuites = [
+  "test/{contract,witness}/**/!(fault-strength-diff|shell-scan|witness-staging).mbt.test.ts",
+  "test/{contract,witness}/**/*-mbt.test.ts",
+];
+
 export default defineConfig({
   resolve: { tsconfigPaths: true },
+  test: {
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "warm",
+          include: warmSuites,
+          pool: "threads",
+          isolate: false,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "isolated",
+          include: ["test/**/*.test.ts"],
+          exclude: warmSuites,
+        },
+      },
+    ],
+  },
   pack: {
     dts: true,
     entry: [
