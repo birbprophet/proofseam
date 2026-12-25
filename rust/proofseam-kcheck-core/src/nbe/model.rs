@@ -1091,11 +1091,101 @@ fn long_equal_arguments_are_found_before_a_tree_is_unfolded() -> Made<()> {
             let thread = std::thread::Builder::new().stack_size(1 << 30).spawn(work);
             let found = thread.map_err(|err| format!("{err}"))?.join();
             let found = found.map_err(|_| "the checker panicked")?;
-            assert!(wanted.agrees(found), "{height} {length} {end} {found:?}");
-            assert!(end == "other" || found == wanted, "{height} {length}");
+            assert_eq!(found, wanted, "{height} {length} {end}");
         }
     }
     Ok(())
+}
+
+fn aliases(length: usize, count: usize) -> Made<Script> {
+    let spine = " O".repeat(length);
+    let mut text = format!(
+        "(axiom N () Type) (axiom O () N) (axiom R () Type) (axiom P () (-> R Prop))
+        (axiom wide () (->{} R)) (def low () (->{} R) wide) (axiom end () R) (def high0 () R end)",
+        " N".repeat(length),
+        " N".repeat(length)
+    );
+    for (at, next) in (0..count).zip(1_usize..) {
+        write!(text, "(def high{next} () R high{at})").map_err(|err| format!("{err}"))?;
+    }
+    write!(
+        text,
+        "(thm t () (-> (P (low{spine})) (P high{count})) (\\ (h (P (low{spine}))) h))"
+    )
+    .map_err(|err| format!("{err}"))?;
+    Script::parse(&text)
+}
+
+#[test]
+fn every_argument_inspected_while_aliases_unfold_is_paid_for() -> Made<()> {
+    for (length, count) in [(250, 100), (300, 200)] {
+        let script = aliases(length, count)?;
+        let inspected = u64::try_from(length * count).map_err(|err| format!("{err}"))?;
+        for (max_steps, wanted) in [
+            (inspected, Verdict::Limit),
+            (inspected * 3, Verdict::Reject),
+        ] {
+            let limits = Limits {
+                max_steps,
+                ..LIMITS
+            };
+            let setup = Setup {
+                limits,
+                ..Setup::PLAIN
+            };
+            assert_eq!(verdict(&script, setup), wanted, "{length} {count}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn falling_back_to_unfolding_is_capped_until_the_next_declaration() -> Made<()> {
+    let mut script = library(STYLES[0])?;
+    script.read(DOUBLING)?;
+    let mut session = opened(&script)?;
+    let names = ["Nat.add", "twice"].map(|name| session.own.store.intern_name(name));
+    let [Some(add), Some(twice)] = names else {
+        return Err("no names".into());
+    };
+    let mut result = Ok(());
+    let work = |core: &mut Core| {
+        result = (|| {
+            for _ in 0..2 {
+                super::decl::begin(core);
+                core.reset();
+                assert_eq!(core.retreats, 0);
+                let [add, twice] =
+                    [add, twice].map(|name| core.heap.make(Cell::Const { name, levels: 0 }));
+                let (add, twice) = (add?, twice?);
+                let mut deep = twice;
+                for value in [10, 0] {
+                    let value = core.nat_value(Nat::from_u64(value))?;
+                    deep = core.heap.app(deep, value)?;
+                }
+                let partial = core.heap.app(add, deep)?;
+                let mut failed = false;
+                for extra in 1..=8_u64 {
+                    let before = core.retreats;
+                    let extra = core.nat_value(Nat::from_u64(extra))?;
+                    let sum = core.heap.app(partial, extra)?;
+                    let found = core.whnf(sum, Mode::Full);
+                    assert!(core.retreats <= 4);
+                    if before == 4 {
+                        assert_eq!(found, Err(Code::DEPTH));
+                        failed = true;
+                        break;
+                    }
+                    assert!(found.is_ok() && core.retreats > before);
+                }
+                assert!(failed);
+            }
+            Ok::<(), Code>(())
+        })();
+    };
+    let done = session.checker.inside(&mut session.own.store, work);
+    done.map_err(|err| format!("{err:?}"))?;
+    result.map_err(|err| format!("{err:?}"))
 }
 
 const DOUBLING: &str = "(def twice () (-> Nat Nat Nat) (\\ (n Nat) ((@ Nat.rec 1) (\\ (_ Nat) (-> Nat Nat)) (\\ (a Nat) (Nat.add a 1)) (\\ (_ Nat) (i (-> Nat Nat)) (a Nat) (i (i a))) n)))";

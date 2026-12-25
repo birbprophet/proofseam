@@ -366,17 +366,18 @@ impl Core {
     }
 
     fn returns(&mut self, at: Val, look: &Look, goal: Val) -> Res<bool> {
-        let mut rest = at;
-        loop {
-            let Cell::App(f, arg) = self.heap.cell(rest) else {
-                return Ok(false);
-            };
-            if arg == goal {
-                break;
-            }
-            rest = f;
-        }
         let reached = self.attempt(ALIGN_BUDGET, |core| {
+            let mut rest = at;
+            loop {
+                core.tick()?;
+                let Cell::App(f, arg) = core.heap.cell(rest) else {
+                    return Ok(false);
+                };
+                if arg == goal {
+                    break;
+                }
+                rest = f;
+            }
             let (mut next, mut look) = (at, *look);
             for _ in 0..RETURN_UNFOLDS {
                 if core.rank(&look).is_none() {

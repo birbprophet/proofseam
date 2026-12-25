@@ -12,7 +12,7 @@ use proofseam_kcheck_core::limits::{DEFAULT_MAX_EXPORT_NODES, Limits};
 use proofseam_kcheck_core::policy::{AxiomPolicy, STANDARD_AXIOMS};
 
 use crate::ndjson::{
-    CheckError, CheckErrorKind, StreamSummary, check_ndjson_stream, explain_refusal,
+    CheckError, CheckErrorKind, READ_BUFFER, StreamSummary, check_ndjson_file, check_ndjson_stream,
 };
 
 struct CliArgs {
@@ -29,7 +29,6 @@ const LIMITS: Limits = Limits {
     max_depth: 1 << 15,
     ..Limits::DEFAULT
 };
-const READ_BUFFER: usize = 1 << 18;
 const STACK_BASE: usize = 8 << 20;
 const STACK_PER_DEPTH: usize = 8 << 10;
 
@@ -248,27 +247,7 @@ fn check_input(args: &CliArgs) -> Result<StreamSummary, CheckError> {
         line: 0,
         message: format!("failed to open {}: {err}", args.input),
     })?;
-    let reader = BufReader::with_capacity(READ_BUFFER, file);
-    let result = check_ndjson_stream(
-        reader,
-        policy.clone(),
-        args.limits,
-        args.max_export,
-        args.parse_only,
-    );
-    match result {
-        Err(refusal) if !args.parse_only => Err(explain_refusal(
-            refusal,
-            policy,
-            args.limits,
-            args.max_export,
-            || {
-                let file = File::open(&args.input).ok()?;
-                Some(BufReader::with_capacity(READ_BUFFER, file))
-            },
-        )),
-        other => other,
-    }
+    check_ndjson_file(&file, policy, args.limits, args.max_export, args.parse_only)
 }
 
 fn report(result: Result<StreamSummary, CheckError>) -> ExitCode {

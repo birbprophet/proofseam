@@ -1,9 +1,13 @@
+use std::fs::File;
+use std::io::{Seek, SeekFrom};
+
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use super::tests::{META, NODES};
 use super::{
-    CheckError, CheckErrorKind, MAX_EXPLAINED, StreamSummary, check_ndjson_stream, explain_refusal,
+    CheckError, CheckErrorKind, MAX_EXPLAINED, StreamSummary, check_ndjson_file,
+    check_ndjson_stream, explain_refusal,
 };
 
 const FAULTS: [(&str, Option<CheckErrorKind>); 5] = [
@@ -85,4 +89,38 @@ fn a_refused_stream_is_never_accepted_and_only_its_own_faults_are_reported() {
             }
         }
     }
+}
+
+fn check_file(file: &File) -> Option<CheckErrorKind> {
+    let policy = AxiomPolicy::strict();
+    let result = check_ndjson_file(file, policy, Limits::DEFAULT, NODES, false);
+    result.err().map(|err| err.kind)
+}
+
+#[test]
+fn a_refusal_is_explained_only_from_the_opened_file() -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("kcheck-refusal-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let refused = CheckErrorKind::Policy("assumed0".into());
+    let texts = FAULTS.map(|(fault, kind)| (stream("lean4export", 1, fault), kind));
+    let path = dir.join("input.ndjson");
+    let other = dir.join("other.ndjson");
+    for (text, kind) in &texts {
+        let wanted = match kind {
+            Some(CheckErrorKind::TypeCheck | CheckErrorKind::Duplicate) => kind.clone(),
+            _ => Some(refused.clone()),
+        };
+        for (replacement, _) in &texts {
+            std::fs::write(&path, text)?;
+            let file = File::open(&path)?;
+            std::fs::write(&other, replacement)?;
+            std::fs::rename(&other, &path)?;
+            assert_eq!(check_file(&file), wanted);
+        }
+        std::fs::write(&path, format!("\n{text}"))?;
+        let mut moved = File::open(&path)?;
+        moved.seek(SeekFrom::Start(1))?;
+        assert_eq!(check_file(&moved), Some(refused.clone()));
+    }
+    std::fs::remove_dir_all(&dir)
 }

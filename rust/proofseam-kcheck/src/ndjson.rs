@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::fmt;
-use std::io::BufRead;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
 
 use proofseam_kcheck_core::check::KernelError;
 use proofseam_kcheck_core::env::{
@@ -31,6 +32,7 @@ const EXPR_LIMIT: &str = "expression limit exceeded";
 const LEVEL_LIMIT: &str = "universe level limit exceeded";
 const ID_LIMIT: &str = "external id limit exceeded";
 const DECL_LIMIT: &str = "declaration limit exceeded";
+pub const READ_BUFFER: usize = 1 << 18;
 const NAME_BYTES: usize = 24;
 const MAX_EXPLAINED: usize = 4;
 const LITERAL_STEP_LIMIT: &str = "natural literal conversion step limit exceeded";
@@ -1429,8 +1431,7 @@ fn map_kernel_err(line_no: usize, err: KernelError) -> CheckError {
         KernelError::StepLimitExceeded
         | KernelError::DepthLimitExceeded
         | KernelError::ArenaExhausted
-        | KernelError::NatLimitExceeded
-        | KernelError::InvalidExpr => CheckError {
+        | KernelError::NatLimitExceeded => CheckError {
             kind: CheckErrorKind::Limit,
             line: line_no,
             message: err.to_string(),
@@ -1464,12 +1465,36 @@ pub fn check_ndjson_stream<R: BufRead>(
     state.finish()
 }
 
-pub fn explain_refusal<R: BufRead>(
+pub fn check_ndjson_file(
+    mut file: &File,
+    policy: AxiomPolicy,
+    limits: Limits,
+    max_export: u32,
+    parse_only: bool,
+) -> Result<StreamSummary, CheckError> {
+    let replayable = !parse_only
+        && file.metadata().is_ok_and(|found| found.is_file())
+        && file.stream_position().is_ok_and(|at| at == 0);
+    let read = || BufReader::with_capacity(READ_BUFFER, file);
+    let result = check_ndjson_stream(read(), policy.clone(), limits, max_export, parse_only);
+    match result {
+        Err(refusal) if replayable => {
+            Err(explain_refusal(refusal, policy, limits, max_export, || {
+                let mut source = file;
+                source.seek(SeekFrom::Start(0)).ok()?;
+                Some(read())
+            }))
+        }
+        other => other,
+    }
+}
+
+fn explain_refusal<R: BufRead>(
     refusal: CheckError,
     policy: AxiomPolicy,
     limits: Limits,
     max_export: u32,
-    mut reopen: impl FnMut() -> Option<R>,
+    mut replay: impl FnMut() -> Option<R>,
 ) -> CheckError {
     let mut policy = policy;
     let mut found = refusal.clone();
@@ -1481,7 +1506,7 @@ pub fn explain_refusal<R: BufRead>(
             CheckErrorKind::TypeCheck | CheckErrorKind::Duplicate => return found,
             _ => return refusal,
         }
-        let Some(mut reader) = reopen() else {
+        let Some(mut reader) = replay() else {
             return refusal;
         };
         let store = Shared::new(limits, max_export, Switches::ALL);
