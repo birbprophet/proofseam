@@ -544,6 +544,7 @@ impl<'a> Core<'a> {
         self.import_cache.clear();
         self.heap.clear();
         self.args.clear();
+        self.trail.clear();
         self.spine.clear();
         self.var_types.clear();
         self.depth = 0;

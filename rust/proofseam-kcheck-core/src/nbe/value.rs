@@ -398,15 +398,6 @@ impl<'a> Heap<'a> {
         Ok(*info)
     }
 
-    #[inline]
-    fn far_range(&self, term: TermId, info: &Term) -> u32 {
-        if info.uses_far() {
-            self.terms.range(term, info)
-        } else {
-            0
-        }
-    }
-
     #[must_use]
     pub const fn vars_len(&self) -> usize {
         self.vars.len()
@@ -703,7 +694,7 @@ impl<'a> Heap<'a> {
 
     pub fn close(&mut self, shape: Shape, term: TermId, scope: &Scope) -> Result<Val, Code> {
         let info = self.usable(term, scope)?;
-        let range = self.far_range(term, &info);
+        let range = self.terms.range(term, &info);
         let mut level = self.terms.level(term);
         let term = self.terms.first_copy(term, &info);
         let (used, state) = if is_deep(range) {
@@ -852,7 +843,7 @@ impl<'a> Heap<'a> {
     pub fn reach(&self, term: TermId, scope: &Scope) -> Result<u32, Code> {
         let info = self.usable(term, scope)?;
         let mut level = self.terms.level(term);
-        let range = self.far_range(term, &info);
+        let range = self.terms.range(term, &info);
         if is_deep(range) && scope.env == 0 && scope.context != UNKNOWN {
             return Ok(level.max(self.context_level(scope.context)));
         }
@@ -883,7 +874,7 @@ impl<'a> Heap<'a> {
         let Ok(info) = self.usable(term, scope) else {
             return false;
         };
-        let range = self.far_range(term, &info);
+        let range = self.terms.range(term, &info);
         if own != self.terms.first_copy(term, &info) || is_deep(range) {
             return false;
         }
