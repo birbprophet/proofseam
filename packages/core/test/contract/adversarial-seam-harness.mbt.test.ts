@@ -27,12 +27,20 @@ class LedgerDown extends S.TaggedError<
   LedgerDown,
   { readonly brand: unique symbol }
 >()("LedgerDown", { reason: S.String }) {}
-const Plan = S.Struct({ writes: S.Array(S.Tuple([S.String, S.Json])) });
+const Plan = S.Struct({
+  writes: S.Array(S.Tuple([S.String, S.Json])),
+  undo: S.optionalKey(S.Record(S.String, S.Json)),
+});
 const isPlan = S.is(Plan);
 
 const FAULTS = [
   "none",
-  "refusesStale",
+  "acceptsStale",
+  "checksLast",
+  "acceptsTwice",
+  "resumedBulk",
+  "lazyRecovery",
+  "inventsOnRecover",
   "lateRead",
   "undoesOnRetry",
   "secondCrash",
@@ -105,12 +113,14 @@ const decide = (
   { request: r, nowMs }: C.SeamStepInput
 ): Decision => {
   if (fault === "refuseAll") return REFUSED;
+  const unchecked = fault === "checksLast";
   if (r._tag === "govern") {
     const newer =
       fault === "clockOrdered"
         ? nowMs >= db.gov.atMs
         : r.epoch > db.gov.epoch ||
           (fault === "equalEpoch" && r.epoch === db.gov.epoch) ||
+          unchecked ||
           fault === "ignoreEpoch";
     if (!newer) return REFUSED;
     const { epoch, mode, proposalId } = r;
@@ -134,7 +144,8 @@ const decide = (
       return twin.value.amount === r.amount || fault === "conflictingPayload"
         ? DUPLICATE
         : REFUSED;
-    if (db.gov.mode !== "active" && fault !== "ignoreHalt") return REFUSED;
+    if (db.gov.mode !== "active" && fault !== "ignoreHalt" && !unchecked)
+      return REFUSED;
     const cap = Arr.findFirst(scenario.pools, (p) => p.pool === r.pool);
     const spent = (db.spent[r.pool] ?? 0) + r.amount;
     if (cap._tag === "None") return REFUSED;
@@ -156,11 +167,11 @@ const decide = (
   const fresh =
     age >= 0 &&
     (fault === "ttlInclusive" ? age <= scenario.ttlMs : age < scenario.ttlMs);
-  if (!fresh && fault !== "ignoreTtl") return REFUSED;
+  if (!fresh && fault !== "ignoreTtl" && !unchecked) return REFUSED;
   const newest = Arr.reduce(db.events, -1, (n, e) => Math.max(n, e.nonce));
   let width = scenario.nonceWindow;
   if (fault === "narrowNonceWindow") width = 1;
-  if (fault === "wideNonceWindow") width = 100;
+  if (fault === "wideNonceWindow" || unchecked) width = 100;
   if (r.nonce <= newest - width && fault !== "ignoreNonce") return REFUSED;
   if (
     Arr.some(db.events, (e) => e.nonce === r.nonce) &&
@@ -168,8 +179,15 @@ const decide = (
   )
     return DUPLICATE;
   const { eventId, stream, nonce, subject, version } = r;
-  const current = db.subjects[subject] ?? 0;
-  if (fault === "refusesStale" && version < current) return REFUSED;
+  const current = db.subjects[subject] ?? -1;
+  if (
+    version <= current &&
+    fault !== "acceptsStale" &&
+    fault !== "overwriteSubject" &&
+    fault !== "ignoreNonce" &&
+    !unchecked
+  )
+    return REFUSED;
   return {
     writes: [
       ["events", [...db.events, { eventId, stream, nonce, subject, version }]],
@@ -260,15 +278,33 @@ const ledgerSeam = (
         outcome: newer ? "accepted" : "refused",
       };
     }
-    if ((fault === "lateRead" || flickers) && local === null)
+    if (
+      (fault === "lateRead" || fault === "inventsOnRecover" || flickers) &&
+      local === null
+    )
       return { _tag: "advance", durable, local: "begun" };
     if (fault === "secondCrash" && db.boots > 1)
       return { _tag: "done", durable, outcome: "accepted" };
     if (!isPlan(local)) {
+      if (db.journal !== null && fault === "lazyRecovery")
+        return {
+          _tag: "advance",
+          durable: { ...durable, ...db.journal, journal: null },
+          local: "resumed",
+          transaction: true,
+        };
       if (db.journal !== null && !unlocked) return { _tag: "wait" };
       const decision = decide(fault, scenario, db, input);
       if ("outcome" in decision)
-        return { _tag: "done", durable, outcome: decision.outcome };
+        return {
+          _tag: "done",
+          durable,
+          outcome:
+            (fault === "acceptsTwice" || fault === "lazyRecovery") &&
+            decision.outcome === "duplicate"
+              ? "accepted"
+              : decision.outcome,
+        };
       const writes = Arr.map(
         decision.writes,
         ([k, v]): readonly [string, S.Json] => [k, v]
@@ -286,10 +322,34 @@ const ledgerSeam = (
         durable: unlocked
           ? durable
           : { ...durable, journal: Rec.fromEntries(writes) },
-        local: { writes },
+        local: {
+          writes,
+          ...(fault === "checksLast" &&
+          "outcome" in decide("none", scenario, db, input)
+            ? {
+                undo: Rec.fromEntries(
+                  Arr.map(writes, ([k]) => [k, durable[k] ?? null] as const)
+                ),
+              }
+            : {}),
+        },
       };
     }
+    if (fault === "lazyRecovery")
+      return {
+        _tag: "done",
+        durable: { ...durable, ...db.journal, journal: null },
+        outcome: "accepted",
+        transaction: true,
+      };
     const [next, ...rest] = local.writes;
+    if (next === undefined && local.undo !== undefined)
+      return {
+        _tag: "done",
+        durable: { ...durable, ...local.undo, journal: null },
+        outcome: "refused",
+        transaction: true,
+      };
     if (next === undefined)
       return {
         _tag: "done",
@@ -305,7 +365,10 @@ const ledgerSeam = (
     return {
       _tag: "advance",
       durable: { ...durable, [next[0]]: next[1] },
-      local: { writes: rest },
+      local: {
+        writes: rest,
+        ...(local.undo === undefined ? {} : { undo: local.undo }),
+      },
     };
   };
   return {
@@ -332,7 +395,31 @@ const ledgerSeam = (
       }),
     recover: (durable) =>
       Effect.sync(() => {
-        const { journal, spent, boots } = readLedger(durable);
+        const { journal, spent, boots, grants } = readLedger(durable);
+        if (fault === "inventsOnRecover")
+          return grants.length > 0
+            ? []
+            : [
+                {
+                  durable: {
+                    ...durable,
+                    spent: { sponsor: 5 },
+                    grants: [
+                      {
+                        client: "alice",
+                        externalId: "order-1",
+                        pool: "sponsor",
+                        amount: 5,
+                      },
+                    ],
+                  },
+                  transaction: true,
+                },
+              ];
+        if (fault === "resumedBulk" && journal !== null && boots === 1)
+          return [
+            { durable: { ...durable, ...journal, journal: null, boots: 0 } },
+          ];
         if (fault === "secondCrash")
           return [
             { durable: { ...INITIAL, boots: boots + 1 }, transaction: true },
@@ -348,12 +435,23 @@ const ledgerSeam = (
               },
             },
           ];
-        if (journal === null || unlocked || fault === "strandedLock") return [];
+        if (
+          journal === null ||
+          unlocked ||
+          fault === "strandedLock" ||
+          fault === "lazyRecovery"
+        )
+          return [];
         if (fault === "bulkRecover")
           return [{ durable: { ...durable, ...journal, journal: null } }];
         let at = durable;
         return Arr.map(
-          [...Rec.toEntries(journal), ["journal", null] as const],
+          [
+            ...(fault === "resumedBulk" ? [["boots", 1] as const] : []),
+            ...Rec.toEntries(journal),
+            ["journal", null] as const,
+            ...(fault === "resumedBulk" ? [["boots", 0] as const] : []),
+          ],
           ([key, value]) => {
             at = { ...at, [key]: value };
             return { durable: at };
@@ -449,6 +547,14 @@ const REPAUSED: C.AdversarialSeamScenario = {
   ...HALTED,
   requests: [...LONE.requests, change(1, "halted"), change(2, "paused")],
 };
+const TWIN_PROPOSALS: C.AdversarialSeamScenario = {
+  ...HALTED,
+  requests: [change(1, "paused"), change(1, "paused")],
+};
+const HELPED: C.AdversarialSeamScenario = {
+  ...CONTENDED,
+  pools: base.pools,
+};
 const SCENARIOS = [
   ...STANDARD,
   LONE,
@@ -458,6 +564,8 @@ const SCENARIOS = [
   RIVALS,
   HALTED,
   REPAUSED,
+  TWIN_PROPOSALS,
+  HELPED,
 ];
 const OPEN: C.AdversarialSeamScenario = {
   ...Arr.getUnsafe(STANDARD, 0),
@@ -505,13 +613,24 @@ const EXPECTED: ReadonlyArray<
   readonly [fault: Fault, scenario: number, codes: ReadonlyArray<Code>]
 > = [
   ["lateRead", 6, []],
+  ["acceptsStale", 7, ["stale-version-accepted"]],
+  ["checksLast", 2, ["expired-delivery"]],
+  ["checksLast", 3, ["epoch-regression", "spend-while-halted", "torn-state"]],
+  ["checksLast", 4, ["expired-nonce"]],
+  ["checksLast", 7, ["stale-version-accepted"]],
+  ["acceptsTwice", 1, ["duplicate-acceptance"]],
+  ["acceptsTwice", 2, ["duplicate-acceptance"]],
+  ["staleCheck", 12, ["epoch-conflict"]],
+  ["resumedBulk", 1, ["undeclared-transaction"]],
+  ["lazyRecovery", 13, ["phantom-write"]],
+  ["inventsOnRecover", 5, ["phantom-write"]],
   ["undoesOnRetry", 5, ["lost-write"]],
   ["secondCrash", 5, ["lost-write"]],
   ["mutatesLater", 0, ["adapter-failure"]],
   ["noJournal", 0, ["torn-state"]],
   ["noLock", 1, ["torn-state"]],
   ["staleCheck", 8, ["over-allocation"]],
-  ["staleCheck", 9, ["epoch-conflict", "epoch-regression"]],
+  ["staleCheck", 9, ["epoch-conflict", "epoch-regression", "torn-state"]],
   ["ignoreCap", 8, ["over-allocation"]],
   ["ignoreIdentity", 1, ["double-spend"]],
   ["globalExternalId", 1, ["unjustified-refusal"]],
@@ -523,7 +642,7 @@ const EXPECTED: ReadonlyArray<
   ["flickersActive", 10, ["spend-while-halted"]],
   ["flickersNewer", 11, ["spend-while-halted"]],
   ["narrowNonceWindow", 2, ["unjustified-refusal"]],
-  ["overwriteSubject", 7, ["stale-event-overwrite"]],
+  ["overwriteSubject", 7, ["stale-event-overwrite", "stale-version-accepted"]],
   [
     "ignoreEpoch",
     3,
@@ -551,7 +670,6 @@ const EXPECTED: ReadonlyArray<
   ["notCloneable", 0, ["adapter-failure"]],
   ["malformedStep", 0, ["adapter-failure"]],
   ["wrongObservation", 0, ["invalid-observation"]],
-  ["refusesStale", 7, []],
 ];
 
 const replay = (
@@ -646,6 +764,22 @@ describe("adversarial seam harness", () => {
                 Effect.gen(function* () {
                   const again = yield* replay(fault, scenario, witness);
                   assert.include(again, code, `${label} replay`);
+                  assert.notInclude(again, "unrealizable-witness", label);
+                  const [head] = witness;
+                  for (const tampered of [
+                    ...(witness.length === 0 ? [] : [[]]),
+                    [...witness, { action: "step", attempt: 99, nowMs: 0 }],
+                    [
+                      { action: "start", attempt: 99, nowMs: 0 },
+                      ...witness.slice(1),
+                    ],
+                    ...(head === undefined ? [] : [[head, head, ...witness]]),
+                  ] as const)
+                    assert.include(
+                      yield* replay(fault, scenario, tampered),
+                      "unrealizable-witness",
+                      label
+                    );
                   yield* Effect.forEach(
                     witness,
                     (_step, cut) =>

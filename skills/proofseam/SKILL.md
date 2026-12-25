@@ -110,6 +110,7 @@ A seam manifest lists each seam's guarantees, entrypoints, negative controls, an
 
 - Set `anchor` to the manifest from the merge base. Use `bootstrap` only when none exists yet. In CI, pass that manifest as `--base-manifest PATH`; without it, a pull request can choose its own anchor.
 - The gate runs nothing. Run the proofs, tests, and mutants first, then supply their outcomes and logs with the `manifestDigest` and `sourcesDigest` that the verdict prints.
+- Pin `statementHash` on theorems and `invariantDigest` on invariants. Without a pin, only the name is compared.
 - Test logs report with `proofseam-control ID killed` and `proofseam-parity STREAM N vectors M mismatches`.
 - A renamed or changed item needs a `replacements` entry with a reason. Treat one as a boundary change: stop and ask.
 

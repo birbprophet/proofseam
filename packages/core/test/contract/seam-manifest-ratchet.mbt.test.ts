@@ -221,6 +221,28 @@ const replacing = (id: string): C.SeamReplacement => ({
   reason: "renamed",
 });
 
+const pinTo = (
+  w: World,
+  id: string,
+  pins: Pick<C.SeamGuarantee, "statementHash" | "invariantDigest">
+): World =>
+  editEvidence(
+    editSeam(w, id, (s) => ({
+      ...s,
+      guarantees: nonEmpty(
+        Arr.map(s.guarantees, (g) =>
+          g.name === `${id}.capped` ? { ...g, ...pins } : g
+        )
+      ),
+    })),
+    {
+      guarantees: Arr.map(w.evidence.guarantees, (g) =>
+        g.name === `${id}.capped` ? { ...g, ...pins } : g
+      ),
+    }
+  );
+const H1 = C.sha256Digest("n <= 10");
+const H2 = C.sha256Digest("n <= 11");
 type Fault = (w: World, id: string) => World;
 const FAULTS = {
   intact: [(w) => w, []],
@@ -311,6 +333,150 @@ const FAULTS = {
   idleReplacement: [
     (w, id) => ({ ...w, replacements: [replacing(id)] }),
     ["stale-replacement"],
+  ],
+  addedPins: [
+    (w, id) => pinTo(w, id, { statementHash: H1, invariantDigest: H2 }),
+    [],
+  ],
+  addedSecondPin: [
+    (w, id) => ({
+      ...pinTo(w, id, { statementHash: H1, invariantDigest: H2 }),
+      base: pinTo(w, id, { invariantDigest: H2 }).seams,
+    }),
+    [],
+  ],
+  weakenedStatement: [
+    (w, id) => ({
+      ...pinTo(w, id, { statementHash: H2 }),
+      base: pinTo(w, id, { statementHash: H1 }).seams,
+    }),
+    ["item-dropped"],
+  ],
+  weakenedInvariant: [
+    (w, id) => ({
+      ...pinTo(w, id, { statementHash: H1, invariantDigest: H2 }),
+      base: pinTo(w, id, { statementHash: H1, invariantDigest: H1 }).seams,
+    }),
+    ["item-dropped"],
+  ],
+  droppedPin: [
+    (w, id) => ({ ...w, base: pinTo(w, id, { statementHash: H1 }).seams }),
+    ["item-dropped"],
+  ],
+  otherStatementProved: [
+    (w, id) => ({
+      ...pinTo(w, id, { statementHash: H1 }),
+      evidence: pinTo(w, id, { statementHash: H2 }).evidence,
+    }),
+    ["guarantee-unproved"],
+  ],
+  unpinnedProof: [
+    (w, id) => ({
+      ...pinTo(w, id, { invariantDigest: H1 }),
+      evidence: w.evidence,
+    }),
+    ["guarantee-unproved"],
+  ],
+  pinReusedAsReplacement: [
+    (w, id) => ({
+      ...pinTo(w, id, { statementHash: H1 }),
+      base: Arr.map(w.base, (s) =>
+        s.id === id
+          ? {
+              ...s,
+              guarantees: [
+                ...s.guarantees,
+                { kind: "property" as const, name: `${id}.live` },
+              ],
+            }
+          : s
+      ),
+      replacements: [
+        {
+          ...replacing(id),
+          from: `property:${id}.live`,
+          to: `theorem:${id}.capped#statement=${H1}`,
+        },
+      ],
+    }),
+    ["item-dropped", "stale-replacement"],
+  ],
+  unreadableMutation: [
+    (w, id) => editMutation(w, id, { replace: "`" }),
+    ["unwired-control"],
+  ],
+  inertFailure: [
+    (w, id) =>
+      editFile(
+        w,
+        `test/${id}.test.ts`,
+        (s) =>
+          `${swap("caps every reservation", "works")(s)}const label = "caps every reservation";\n`
+      ),
+    ["unwired-control"],
+  ],
+  parenthesizedFailure: [
+    (w, id) =>
+      editFile(
+        w,
+        `test/${id}.test.ts`,
+        (s) =>
+          `${swap("caps every reservation", "works")(s)}if ("caps every reservation") run();\n`
+      ),
+    ["unwired-control"],
+  ],
+  indexedFailure: [
+    (w, id) =>
+      editFile(
+        w,
+        `test/${id}.test.ts`,
+        (s) =>
+          `${swap("caps every reservation", "works")(s)}names["caps every reservation"];\n`
+      ),
+    ["unwired-control"],
+  ],
+  failureAsMessage: [
+    (w, id) =>
+      editFile(
+        w,
+        `test/${id}.test.ts`,
+        (s) =>
+          `${swap("caps every reservation", "works")(s)}assert.isTrue(ok([1, 2]), "caps every reservation");\n`
+      ),
+    [],
+  ],
+  inertMarker: [
+    (w, id) =>
+      editFile(
+        w,
+        `rust/tests/${id}.rs`,
+        swap(
+          `println!("proofseam-control ${id}-oracle killed")`,
+          `let _s = "proofseam-control ${id}-oracle killed"`
+        )
+      ),
+    ["unwired-control"],
+  ],
+  formattedMarker: [
+    (w, id) =>
+      editFile(
+        w,
+        `rust/tests/${id}.rs`,
+        swap(
+          `println!("proofseam-control ${id}-oracle killed")`,
+          `format!("proofseam-control ${id}-oracle killed")`
+        )
+      ),
+    ["unwired-control"],
+  ],
+  wideTextBeforeMarker: [
+    (w, id) =>
+      editFile(
+        w,
+        `rust/tests/${id}.rs`,
+        (s) => `fn z() { let _s = "${Str.repeat(200)("\u{1f512}")}"; }\n${s}`
+      ),
+    [],
   ],
   droppedExerciser: [
     (w, id) =>
@@ -494,7 +660,7 @@ const FAULTS = {
       editFile(
         editMutation(w, id, { testFile: `src/${id}-app.ts` }),
         `src/${id}-app.ts`,
-        (text) => `${text}export const label = "caps every reservation";\n`
+        (text) => `${text}run("caps every reservation");\n`
       ),
     ["unwired-control"],
   ],
@@ -787,6 +953,18 @@ const CORRUPT: ReadonlyArray<(json: string) => string> = [
     '"kind":"theorem","name":"pool0.capped"'
   ),
   swap('"reason":"r"', '"reason":" "'),
+  swap('"minVectors":1,', '"minVectors":1.00000000000000001,'),
+  swap('"minVectors":1,', '"minVectors":1.0,'),
+  swap('"minVectors":1,', '"minVectors":10e-1,'),
+  swap('"minVectors":1,', '"min\\u0056ectors":1.0,'),
+  swap('"exitCode":0,', '"exitCode":1e-400,'),
+  swap('"exitCode":0,', '"exitCode":-0,'),
+  swap('"rust":{"out":0}', '"rust":{"out":9007199254740993}'),
+  swap('"rust":{"out":0}', '"rust":{"out":1.00000000000000001}'),
+  swap(
+    '"kind":"theorem","name":"pool0.capped"',
+    '"kind":"theorem","name":"pool0.capped#statement=x"'
+  ),
 ];
 
 describe("seam manifest ratchet", () => {
@@ -884,6 +1062,27 @@ describe("seam manifest ratchet", () => {
             const json = JSON.stringify(request);
             const plain = C.decodeSeamRatchetRequestJson(json);
             assert.isTrue(Result.isSuccess(plain));
+            for (const exact of ["0.0", "0.1", "1.50", "1e3", "-2.5E-3"])
+              assert.isTrue(
+                Result.isSuccess(
+                  C.decodeSeamRatchetRequestJson(
+                    swap('"rust":{"out":0}', `"rust":{"out":${exact}}`)(json)
+                  )
+                ),
+                exact
+              );
+            const manifest = JSON.stringify(request.manifest);
+            assert.isTrue(Result.isSuccess(C.decodeSeamManifestJson(manifest)));
+            assert.isTrue(
+              Result.isFailure(
+                C.decodeSeamManifestJson(
+                  swap(
+                    '"minVectors":1,',
+                    '"minVectors":1.00000000000000001,'
+                  )(manifest)
+                )
+              )
+            );
             const broken = C.decodeSeamRatchetRequestJson(corrupt(json));
             assert.isTrue(
               Result.isFailure(broken),

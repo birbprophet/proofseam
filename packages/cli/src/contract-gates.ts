@@ -654,6 +654,16 @@ export const executeContractLockGate = ({
     );
   });
 
+const readUnlinkedFile = (filePath: string): R.Result<string, string> => {
+  const abs = path.resolve(filePath);
+  const parent = R.try(() =>
+    fs.lstatSync(path.dirname(abs), { throwIfNoEntry: false })
+  );
+  return R.isSuccess(parent) && parent.success?.isDirectory() === true
+    ? readRegularFile(abs)
+    : R.fail(`Parent is missing or not a real directory: ${filePath}`);
+};
+
 export const evaluateSeamManifestOnDisk = ({
   cwd,
   raw,
@@ -667,7 +677,7 @@ export const evaluateSeamManifestOnDisk = ({
   if (R.isFailure(request)) return C.refuseSeamRatchet(request.failure);
   if (baseManifestPath !== undefined) {
     const base = R.flatMap(
-      readRegularFile(baseManifestPath),
+      readUnlinkedFile(baseManifestPath),
       C.decodeSeamManifestJson
     );
     if (R.isFailure(base))

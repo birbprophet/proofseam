@@ -39,7 +39,15 @@ const Count = S.Int.check(S.isGreaterThanOrEqualTo(0));
 
 export const SeamGuarantee = St({
   kind: Lit(["invariant", "step-property", "property", "theorem"]),
-  name: NE,
+  name: NE.check(
+    S.makeFilter(
+      (n: string) =>
+        !/#(?:statement|invariant)=/u.test(n) ||
+        "guarantee name must not contain a pin suffix"
+    )
+  ),
+  statementHash: Opt(H),
+  invariantDigest: Opt(H),
 });
 export type SeamGuarantee = typeof SeamGuarantee.Type;
 
@@ -80,6 +88,14 @@ export type SeamParityStream = typeof SeamParityStream.Type;
 
 const entrypointKey = (e: SeamEntrypoint) => `${e.file}#${e.symbol}`;
 const guaranteeKey = (g: SeamGuarantee) => `${g.kind}:${g.name}`;
+const pinsOf = (g: SeamGuarantee): ReadonlyArray<string> => [
+  ...(g.statementHash === undefined ? [] : [`#statement=${g.statementHash}`]),
+  ...(g.invariantDigest === undefined
+    ? []
+    : [`#invariant=${g.invariantDigest}`]),
+];
+const pinnedKey = (g: SeamGuarantee) =>
+  `${guaranteeKey(g)}${Arr.join(pinsOf(g), "")}`;
 
 export const SeamManifestEntry = St({
   id: Label,
@@ -338,11 +354,61 @@ export const refuseSeamRatchet = (message: string): SeamRatchetVerdict =>
     ],
   });
 
+const JSON_TOKEN =
+  /"(?:[^"\\]|\\[\s\S])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[\s\S]/gu;
+const NUMBER = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/u;
+const INTEGER = /^(?:0|-?[1-9]\d*)$/u;
+const INTEGER_FIELDS: ReadonlySet<string> = new Set(["minVectors", "exitCode"]);
+
+const decimalOf = (token: string): string => {
+  const [, sign = "", whole = "", part = "", power = "0"] =
+    NUMBER.exec(token) ?? [];
+  const digits = Str.replace(/^0+/u, "")(whole + part);
+  const kept = Str.replace(/0+$/u, "")(digits);
+  const scale =
+    BigInt(power) - BigInt(part.length - (digits.length - kept.length));
+  return kept === "" ? "0" : `${sign}${kept}e${String(scale)}`;
+};
+
+const inexactNumber = (raw: string): string | undefined => {
+  let key: string | undefined;
+  let text: string | undefined;
+  for (const [token] of Str.matchAll(JSON_TOKEN)(raw)) {
+    if (/\s/u.test(token) && token.length === 1) continue;
+    if (token === ":" && text !== undefined) {
+      const name = parseStrictJson(text);
+      key =
+        Result.isSuccess(name) && typeof name.success === "string"
+          ? name.success
+          : undefined;
+      text = undefined;
+      continue;
+    }
+    if (NUMBER.test(token)) {
+      if (decimalOf(token) !== decimalOf(String(Number(token)))) return token;
+      if (key !== undefined && INTEGER_FIELDS.has(key) && !INTEGER.test(token))
+        return token;
+    }
+    text = Str.startsWith('"')(token) ? token : undefined;
+    key = undefined;
+  }
+  return undefined;
+};
+
+const parseExactJson = (raw: string): Result.Result<S.Json, string> => {
+  const parsed = parseStrictJson(raw);
+  if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);
+  const inexact = inexactNumber(raw);
+  return inexact === undefined
+    ? Result.succeed(parsed.success)
+    : Result.fail(`JSON number is not exact: ${inexact}`);
+};
+
 export const decodeSeamManifestJson = (
   raw: string
 ): Result.Result<SeamManifest, string> => {
-  const parsed = parseStrictJson(raw);
-  if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);
+  const parsed = parseExactJson(raw);
+  if (Result.isFailure(parsed)) return Result.fail(parsed.failure);
   return Result.mapError(
     S.decodeUnknownResult(SeamManifest)(parsed.success, strict),
     (e) => `Invalid seam manifest: ${e.message}`
@@ -352,8 +418,8 @@ export const decodeSeamManifestJson = (
 export const decodeSeamRatchetRequestJson = (
   raw: string
 ): Result.Result<SeamRatchetRequest, string> => {
-  const parsed = parseStrictJson(raw);
-  if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);
+  const parsed = parseExactJson(raw);
+  if (Result.isFailure(parsed)) return Result.fail(parsed.failure);
   return Result.mapError(
     S.decodeUnknownResult(SeamRatchetRequest)(parsed.success, strict),
     (e) => `Invalid seam-manifest gate input: ${e.message}`
@@ -366,7 +432,11 @@ interface ScannedSource {
   readonly code: string;
 }
 
-const blank = (s: string) => Str.replace(/[^\n]/gu, " ")(s);
+const blank = (s: string) =>
+  Arr.join(
+    Arr.map(Str.split("\n")(s), (line) => Str.repeat(line.length)(" ")),
+    "\n"
+  );
 const LINE = /[^\n]*/uy;
 const RUST_CHAR = /'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/uy;
 const RUST_STRING = /b?"(?:[^"\\]|\\[\s\S])*"/uy;
@@ -508,6 +578,43 @@ const usesSymbol = (
 
 const CONTROL_MARKER = /proofseam-control ([^\s"'`{}]+) killed/gu;
 
+const OUTPUT_CALL =
+  /(?:\b(?:e?println|e?print)!|\b(?:console|Console)\.(?:log|info|warn|error)|\bprocess\.std(?:out|err)\.write)\s*$/u;
+const CONTROL_FLOW = /\b(?:if|while|for|switch|match|return|catch|with)\s*$/u;
+const CALLEE = /[A-Za-z0-9_$!>)\]]\s*$/u;
+
+const calleesOf = (
+  { text, code }: ScannedSource,
+  wanted: string
+): ReadonlyArray<string> => {
+  const callees: Array<string> = [];
+  const spots = Str.split(wanted)(text);
+  let at = 0;
+  for (const spot of spots.slice(0, -1)) {
+    at += spot.length;
+    let depth = 0;
+    let open = at - 1;
+    for (; open >= 0; open -= 1) {
+      const ch = code[open] ?? "";
+      if (/[)\]}]/u.test(ch)) depth += 1;
+      else if (/[([{]/u.test(ch)) {
+        if (depth === 0) break;
+        depth -= 1;
+      }
+    }
+    if (code[open] === "(") callees.push(Str.slice(0, open)(code));
+    at += wanted.length;
+  }
+  return callees;
+};
+
+const isLiveText = (source: ScannedSource, wanted: string): boolean =>
+  Str.includes(wanted)(source.code) ||
+  Arr.some(
+    calleesOf(source, wanted),
+    (callee) => CALLEE.test(callee) && !CONTROL_FLOW.test(callee)
+  );
+
 const mutationProblem = (
   control: Extract<SeamControl, { readonly _tag: "mutation" }>,
   target: ScannedSource,
@@ -528,13 +635,14 @@ const mutationProblem = (
       Str.slice(first + control.find.length)(target.raw)
   );
   const visible = (s: string) => Str.replace(/\s+/gu, " ")(s);
-  if (mutated !== undefined && visible(mutated.text) === visible(target.text))
+  if (mutated === undefined) return `leaves ${control.targetFile} unreadable`;
+  if (visible(mutated.text) === visible(target.text))
     return `changes no code in ${control.targetFile}`;
   if (!TEST_PATH.test(control.testFile))
     return `test ${control.testFile} is not a test file`;
-  return Str.includes(control.expectedFailure)(test.text)
+  return isLiveText(test, control.expectedFailure)
     ? undefined
-    : `${control.testFile} does not contain the expected failure`;
+    : `${control.testFile} does not use the expected failure`;
 };
 
 type Push = (
@@ -578,7 +686,10 @@ const checkWiring = (
         registered.add(control.id);
         if (
           test !== undefined &&
-          !Str.includes(`proofseam-control ${control.id} killed`)(test.text)
+          !Arr.some(
+            calleesOf(test, `proofseam-control ${control.id} killed`),
+            (callee) => OUTPUT_CALL.test(callee)
+          )
         )
           push(
             "unwired-control",
@@ -654,13 +765,19 @@ const checkWiring = (
 
 const itemsOf = (
   seam: SeamManifestEntry
-): Readonly<Record<SeamRatchetItem, ReadonlyArray<string>>> => ({
-  guarantee: Arr.map(seam.guarantees, guaranteeKey),
-  entrypoint: Arr.map(seam.entrypoints, entrypointKey),
+): Readonly<
+  Record<SeamRatchetItem, ReadonlyArray<readonly [string, ...Array<string>]>>
+> => ({
+  guarantee: Arr.map(seam.guarantees, (g) => {
+    const [first = "", second = ""] = pinsOf(g);
+    const name = guaranteeKey(g);
+    return [pinnedKey(g), name, `${name}${first}`, `${name}${second}`] as const;
+  }),
+  entrypoint: Arr.map(seam.entrypoints, (e) => [entrypointKey(e)] as const),
   exerciser: Arr.flatMap(seam.entrypoints, (e) =>
-    Arr.map(e.exercisedBy, (path) => `${entrypointKey(e)}<-${path}`)
+    Arr.map(e.exercisedBy, (path) => [`${entrypointKey(e)}<-${path}`] as const)
   ),
-  control: Arr.map(seam.controls, seamControlKey),
+  control: Arr.map(seam.controls, (c) => [seamControlKey(c)] as const),
 });
 
 const checkRatchet = (
@@ -690,8 +807,13 @@ const checkRatchet = (
     }
     const [before, after] = [itemsOf(was), itemsOf(now)];
     for (const item of SeamRatchetItem.literals) {
-      const had = new Set(before[item]);
-      const has = new Set(after[item]);
+      const had = new Set(Arr.map(before[item], ([key]) => key));
+      const has = new Set(after[item].flat());
+      const fresh = new Set(
+        Arr.flatMap(after[item], ([key, ...weaker]) =>
+          Arr.some([key, ...weaker], (k) => had.has(k)) ? [] : [key]
+        )
+      );
       for (const key of had) {
         if (has.has(key)) continue;
         const swap = Arr.findFirst(
@@ -700,8 +822,7 @@ const checkRatchet = (
             r.seam === was.id &&
             r.item === item &&
             r.from === key &&
-            has.has(r.to) &&
-            !had.has(r.to) &&
+            fresh.has(r.to) &&
             !spent.has(canonicalJson([was.id, item, r.to]))
         );
         if (swap._tag === "Some") {
@@ -741,7 +862,7 @@ const checkGuarantees = (
       Arr.map(s.guarantees, (g) => canonicalJson([s.id, guaranteeKey(g)]))
     )
   );
-  const seen = new Map<string, string>();
+  const seen = new Map<string, SeamEvidence["guarantees"][number]>();
   for (const g of evidence.guarantees) {
     const key = canonicalJson([g.seam, guaranteeKey(g)]);
     if (!declared.has(key))
@@ -758,11 +879,22 @@ const checkGuarantees = (
         guaranteeKey(g),
         "Guarantee has more than one outcome"
       );
-    seen.set(key, g.outcome);
+    seen.set(key, g);
   }
   for (const seam of manifest.seams)
     for (const g of seam.guarantees) {
-      const outcome = seen.get(canonicalJson([seam.id, guaranteeKey(g)]));
+      const got = seen.get(canonicalJson([seam.id, guaranteeKey(g)]));
+      if (
+        got !== undefined &&
+        Arr.some(pinsOf(g), (pin) => !pinsOf(got).includes(pin))
+      )
+        push(
+          "guarantee-unproved",
+          seam.id,
+          guaranteeKey(g),
+          "Evidence proves a statement other than the pinned one"
+        );
+      const outcome = got?.outcome;
       if (outcome !== "proved")
         push(
           "guarantee-unproved",

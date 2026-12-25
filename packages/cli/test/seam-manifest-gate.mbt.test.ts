@@ -182,10 +182,28 @@ it.effect(
           seams: [{ ...seam, openObligations: [{ id: "o", reason: "r" }] }],
         };
         const bootstrap = { _tag: "bootstrap", reason: "first" };
+        putFile(dir)("folder/same.json", JSON.stringify(MANIFEST));
+        putFile(dir)("same.json", JSON.stringify(MANIFEST));
+        fs.symlinkSync(
+          path.join(dir, "same.json"),
+          path.join(dir, "linked.json")
+        );
+        fs.symlinkSync(
+          path.join(dir, "folder"),
+          path.join(dir, "linkedFolder")
+        );
         const anchored = yield* exhaustive({
           axes: {
             anchor: ["same", "bootstrap", "other"],
-            base: ["none", "same", "absent", "broken"],
+            base: [
+              "none",
+              "same",
+              "absent",
+              "broken",
+              "linked",
+              "folder/same",
+              "linkedFolder/same",
+            ],
           } as const,
           prop: ({ anchor, base }) =>
             Effect.gen(function* () {
@@ -198,7 +216,6 @@ it.effect(
                 "seams.json",
                 JSON.stringify({ ...REQUEST, anchor: chosen })
               );
-              putFile(dir)("same.json", JSON.stringify(MANIFEST));
               putFile(dir)(
                 "broken.json",
                 `{"seams":[],${Str.slice(1)(JSON.stringify(MANIFEST))}`
@@ -214,7 +231,8 @@ it.effect(
                   : ["--base-manifest", path.join(dir, `${base}.json`)]),
               ]);
               const holds =
-                base === "none" || (base === "same" && anchor === "same");
+                base === "none" ||
+                (/^(?:folder\/)?same$/u.test(base) && anchor === "same");
               assert.strictEqual(
                 result.exitCode,
                 holds ? 0 : 2,
@@ -223,6 +241,22 @@ it.effect(
             }),
         });
         assert.strictEqual(anchored._tag, "Passed", JSON.stringify(anchored));
+        putFile(dir)("seams.json", json);
+        yield* withConsumer((outside) =>
+          Effect.gen(function* () {
+            putFile(outside)("base.json", JSON.stringify(MANIFEST));
+            const result = yield* runCli([
+              "gate",
+              "seam-manifest",
+              envelope,
+              "--cwd",
+              dir,
+              "--base-manifest",
+              path.join(outside, "base.json"),
+            ]);
+            assert.strictEqual(result.exitCode, 0, result.output);
+          })
+        );
         const help = yield* runCli(["gate", "--help"]);
         assert.include(help.output, "proofseam gate seam-manifest [INPUT]");
       })

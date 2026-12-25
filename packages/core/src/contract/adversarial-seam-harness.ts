@@ -153,6 +153,9 @@ export const AdversarialSeamViolationCode = Lit([
   "expired-delivery",
   "expired-nonce",
   "stale-event-overwrite",
+  "stale-version-accepted",
+  "duplicate-acceptance",
+  "unrealizable-witness",
   "stale-epoch-accepted",
   "epoch-conflict",
   "epoch-regression",
@@ -234,9 +237,11 @@ interface Attempt {
   readonly local: S.Json;
   readonly nowMs: number;
   readonly steps: number;
-  readonly lostReply: "none" | "barred" | "allowed";
+  readonly wrote: boolean;
+  readonly lost: ReadonlyArray<Breach> | null;
   readonly epochFloor: number;
   readonly nonceFloor: number;
+  readonly versionFloor: number;
   readonly barred: boolean;
   readonly mustAccept: boolean;
   readonly outcome: SeamOutcome | null;
@@ -277,10 +282,11 @@ const PENDING: Attempt = {
   local: null,
   nowMs: 0,
   steps: 0,
-  lostReply: "none",
-
+  wrote: false,
+  lost: null,
   epochFloor: 0,
   nonceFloor: -1,
+  versionFloor: -1,
   barred: false,
   mustAccept: false,
   outcome: null,
@@ -330,16 +336,24 @@ const newestOf = (
     e.stream === stream ? Math.max(n, e.nonce) : n
   );
 
-const newestNonce = (
+const deliveryFloors = (
   scenario: AdversarialSeamScenario,
   node: Node,
   request: SeamRequest
-): number => {
-  if (request._tag !== "deliver") return -1;
+): { readonly nonceFloor: number; readonly versionFloor: number } => {
+  if (request._tag !== "deliver") return { nonceFloor: -1, versionFloor: -1 };
   const accepted = Arr.flatMap(scenario.requests, ({ request: r }, i) =>
     r._tag === "deliver" && node.attempts[i]?.outcome === "accepted" ? [r] : []
   );
-  return newestOf([...node.checked.events, ...accepted], request.stream);
+  const applied = [...node.checked.events, ...accepted];
+  return {
+    nonceFloor: newestOf(applied, request.stream),
+    versionFloor: Arr.reduce(applied, -1, (n, e) =>
+      e.subject === request.subject && !sameEvent(e, request)
+        ? Math.max(n, e.version)
+        : n
+    ),
+  };
 };
 
 const mustAccept = (
@@ -391,29 +405,16 @@ const governanceNow = (
   return top;
 };
 
-const judgeOutcome = (
+const ineligible = (
   scenario: AdversarialSeamScenario,
   attempt: Attempt,
   request: SeamRequest,
-  outcome: SeamOutcome,
   target: string
 ): ReadonlyArray<Breach> => {
   const out: Array<Breach> = [];
-  if (outcome !== "accepted") {
-    if (attempt.mustAccept)
-      out.push(
-        breach(
-          "unjustified-refusal",
-          target,
-          "accepted when run alone",
-          outcome
-        )
-      );
-    return out;
-  }
   if (attempt.barred)
     out.push(
-      breach("spend-while-halted", target, "no spend after a halt", outcome)
+      breach("spend-while-halted", target, "no spend after a halt", "applied")
     );
   if (
     request._tag === "deliver" &&
@@ -439,6 +440,15 @@ const judgeOutcome = (
         `nonce ${String(request.nonce)}`
       )
     );
+  if (request._tag === "deliver" && request.version <= attempt.versionFloor)
+    out.push(
+      breach(
+        "stale-version-accepted",
+        target,
+        `version above ${String(attempt.versionFloor)}`,
+        `version ${String(request.version)}`
+      )
+    );
   if (request._tag === "govern" && request.epoch <= attempt.epochFloor)
     out.push(
       breach(
@@ -449,6 +459,27 @@ const judgeOutcome = (
       )
     );
   return out;
+};
+
+const judgeOutcome = (
+  scenario: AdversarialSeamScenario,
+  attempt: Attempt,
+  request: SeamRequest,
+  outcome: SeamOutcome,
+  target: string
+): ReadonlyArray<Breach> => {
+  if (outcome === "accepted")
+    return ineligible(scenario, attempt, request, target);
+  return attempt.mustAccept
+    ? [
+        breach(
+          "unjustified-refusal",
+          target,
+          "accepted when run alone",
+          outcome
+        ),
+      ]
+    : [];
 };
 
 const judgeState = (
@@ -469,8 +500,45 @@ const judgeState = (
     attempt: attempts[i] ?? PENDING,
     target: `requests[${String(i)}]`,
   }));
-  const mayHaveApplied = (a: Attempt) =>
-    a.lostReply === "allowed" || a.outcome === "accepted";
+  type Call = (typeof calls)[number];
+  const attribute = (
+    matches: (request: SeamRequest) => boolean,
+    unexplained: () => void
+  ) => {
+    const sources = Arr.filter(
+      calls,
+      ({ request, attempt }: Call) =>
+        matches(request) &&
+        (attempt.outcome === "accepted" || attempt.lost !== null)
+    );
+    if (
+      Arr.some(
+        sources,
+        ({ attempt }) =>
+          attempt.outcome === "accepted" || attempt.lost?.length === 0
+      )
+    )
+      return;
+    if (sources.length === 0) unexplained();
+    for (const { attempt } of sources) out.push(...(attempt.lost ?? []));
+  };
+  const acceptedOnce = (
+    matches: (request: SeamRequest) => boolean,
+    target: string
+  ) => {
+    const replies = Arr.filter(
+      calls,
+      ({ request, attempt }) =>
+        attempt.outcome === "accepted" && matches(request)
+    ).length;
+    if (replies > 1)
+      add(
+        "duplicate-acceptance",
+        target,
+        "one accepted reply per applied record",
+        `${String(replies)} accepted replies`
+      );
+  };
   const unique = <T>(
     items: ReadonlyArray<T>,
     key: (item: T) => string,
@@ -488,25 +556,23 @@ const judgeState = (
   unique(now.events, slot, "event-replayed");
   unique(now.events, (e) => e.eventId, "event-replayed");
   for (const g of now.grants) {
-    const sources = Arr.filter(
-      calls,
-      ({ request: r }) => r._tag === "spend" && sameGrant(r, g)
-    );
-    if (Arr.some(sources, (c) => mayHaveApplied(c.attempt))) continue;
-    if (Arr.some(sources, (c) => c.attempt.lostReply === "barred"))
-      add("spend-while-halted", identity(g), "no spend after a halt", "grant");
-    else
-      add("phantom-write", identity(g), "grant from an applied spend", "none");
+    const from = (r: SeamRequest) => r._tag === "spend" && sameGrant(r, g);
+    if (Arr.filter(now.grants, (x) => sameGrant(x, g)).length === 1)
+      acceptedOnce(from, identity(g));
+    if (!Arr.some(before.grants, (x) => sameGrant(x, g)))
+      attribute(from, () =>
+        add("phantom-write", identity(g), "grant from an applied spend", "none")
+      );
   }
-  for (const e of now.events)
-    if (
-      !Arr.some(
-        calls,
-        ({ request: r, attempt }) =>
-          r._tag === "deliver" && sameEvent(r, e) && mayHaveApplied(attempt)
-      )
-    )
-      add("phantom-write", slot(e), "event from an applied delivery", "none");
+  for (const e of now.events) {
+    const from = (r: SeamRequest) => r._tag === "deliver" && sameEvent(r, e);
+    if (Arr.filter(now.events, (x) => sameEvent(x, e)).length === 1)
+      acceptedOnce(from, slot(e));
+    if (!Arr.some(before.events, (x) => sameEvent(x, e)))
+      attribute(from, () =>
+        add("phantom-write", slot(e), "event from an applied delivery", "none")
+      );
+  }
 
   const poolNames = Arr.map(now.pools, (p) => p.pool);
   if (
@@ -591,12 +657,7 @@ const judgeState = (
     r._tag === "govern" && attempt.outcome === "accepted" ? [r] : []
   );
   for (const [i, a] of accepted.entries())
-    if (
-      Arr.some(
-        accepted.slice(0, i),
-        (b) => a.epoch === b.epoch && a.proposalId !== b.proposalId
-      )
-    )
+    if (Arr.some(accepted.slice(0, i), (b) => a.epoch === b.epoch))
       add(
         "epoch-conflict",
         `epoch ${String(a.epoch)}`,
@@ -607,19 +668,18 @@ const judgeState = (
     Math.max(n, r.epoch)
   );
   const { epoch, mode, proposalId } = now.governance;
-  const settled =
-    epoch === before.governance.epoch
-      ? mode === before.governance.mode &&
-        proposalId === before.governance.proposalId
-      : Arr.some(
-          calls,
-          ({ request: r, attempt }) =>
-            r._tag === "govern" &&
-            r.epoch === epoch &&
-            r.mode === mode &&
-            r.proposalId === proposalId &&
-            mayHaveApplied(attempt)
-        );
+  const isCurrent = (r: SeamRequest) =>
+    r._tag === "govern" &&
+    r.epoch === epoch &&
+    r.mode === mode &&
+    r.proposalId === proposalId;
+  const torn = () =>
+    add(
+      "torn-state",
+      "governance",
+      "exactly one applied proposal",
+      canonicalJson([epoch, mode, proposalId])
+    );
   if (epoch < floor)
     add(
       "epoch-regression",
@@ -627,13 +687,15 @@ const judgeState = (
       `epoch at least ${String(floor)}`,
       `epoch ${String(epoch)}`
     );
-  else if (!settled)
-    add(
-      "torn-state",
-      "governance",
-      "exactly one applied proposal",
-      canonicalJson([epoch, mode, proposalId])
-    );
+  else if (epoch === before.governance.epoch) {
+    if (
+      mode !== before.governance.mode ||
+      proposalId !== before.governance.proposalId
+    )
+      torn();
+  } else if (Arr.some(accepted, (r) => r.epoch === epoch)) {
+    if (!Arr.some(accepted, isCurrent)) torn();
+  } else attribute(isCurrent, torn);
   return out;
 };
 
@@ -721,6 +783,7 @@ const explore = Effect.fnUntraced(function* <E, R>(
   >();
   let transactions = 0;
   let breachDepth = Number.POSITIVE_INFINITY;
+  let followed = 0;
   const fail = (b: Breach, witness: ReadonlyArray<SeamWitnessStep>) => {
     if (!findings.has(b.code)) findings.set(b.code, { ...b, witness });
     breachDepth = Math.min(breachDepth, witness.length);
@@ -843,10 +906,33 @@ const explore = Effect.fnUntraced(function* <E, R>(
     > {
       const snapshots = yield* recover(durable);
       if (Result.isFailure(snapshots)) return Result.fail(snapshots.failure);
-      const chain = Arr.map(snapshots.success, (x) => x.durable);
-      const last = chain.at(-1) ?? durable;
+      const last = snapshots.success.at(-1)?.durable ?? durable;
       const seen = yield* observe(last);
       if (Result.isFailure(seen)) return Result.fail(seen.failure);
+      const bulkWrite = (
+        start: SeamDurable,
+        steps: ReadonlyArray<SeamSnapshot>,
+        run: string
+      ): ReadonlyArray<Breach> => {
+        const at = Arr.findFirstIndex(
+          steps,
+          (x, i) =>
+            x.transaction !== true &&
+            changedKeys(steps[i - 1]?.durable ?? start, x.durable) > 1
+        );
+        return at._tag === "None"
+          ? []
+          : [
+              breach(
+                "undeclared-transaction",
+                "recover",
+                "at most one key written per recovery snapshot",
+                `${run} snapshot ${String(at.value)} wrote several`
+              ),
+            ];
+      };
+      const bulk = bulkWrite(durable, snapshots.success, "first");
+      if (bulk[0] !== undefined) return Result.fail(bulk[0]);
       const problems = yield* Effect.forEach(
         snapshots.success,
         Effect.fnUntraced(function* (partial, i): Effect.fn.Return<
@@ -855,17 +941,10 @@ const explore = Effect.fnUntraced(function* <E, R>(
           R
         > {
           if (partial.transaction === true) transactions += 1;
-          else if (changedKeys(chain[i - 1] ?? durable, partial.durable) > 1)
-            return [
-              breach(
-                "undeclared-transaction",
-                "recover",
-                "at most one key written per recovery snapshot",
-                `snapshot ${String(i)} wrote several`
-              ),
-            ];
           const again = yield* recover(partial.durable);
           if (Result.isFailure(again)) return [again.failure];
+          const rerun = bulkWrite(partial.durable, again.success, "resumed");
+          if (rerun.length > 0) return rerun;
           const after = yield* observe(
             again.success.at(-1)?.durable ?? partial.durable
           );
@@ -942,7 +1021,7 @@ const explore = Effect.fnUntraced(function* <E, R>(
         String(node.crashes),
         String(idOf(node.checked)),
         ...Arr.map(node.attempts, (a) =>
-          a.phase === "pending" && a.lostReply === "none"
+          a.phase === "pending"
             ? "-"
             : Arr.join(
                 Arr.map(
@@ -951,9 +1030,10 @@ const explore = Effect.fnUntraced(function* <E, R>(
                     idOf(a.local),
                     a.nowMs,
                     a.steps,
-                    a.lostReply,
+                    a.wrote,
                     a.epochFloor,
                     a.nonceFloor,
+                    a.versionFloor,
                     a.barred,
                     a.mustAccept,
                     a.outcome,
@@ -991,7 +1071,12 @@ const explore = Effect.fnUntraced(function* <E, R>(
       observed.success
     );
     for (const b of breaches) fail(b, pathTo(node));
-    if (breaches.length === 0) push({ ...node, checked: observed.success });
+    if (breaches.length === 0)
+      push({
+        ...node,
+        attempts: Arr.map(node.attempts, (a) => ({ ...a, lost: null })),
+        checked: observed.success,
+      });
   });
   const crash = Effect.fnUntraced(function* (
     node: Node,
@@ -999,20 +1084,22 @@ const explore = Effect.fnUntraced(function* <E, R>(
     durable: SeamDurable
   ): Effect.fn.Return<void, never, R> {
     exercised.crash += 1;
+    followed = node.depth + 1;
     const next: Node = {
       ...node,
       durable,
       crashes: node.crashes + 1,
       depth: node.depth + 1,
-      attempts: Arr.map(node.attempts, (a) =>
-        a.phase === "running"
-          ? {
-              ...PENDING,
-              lostReply:
-                a.barred && a.lostReply !== "allowed" ? "barred" : "allowed",
-            }
-          : a
-      ),
+      attempts: Arr.map(node.attempts, (a, i) => {
+        const request = scenario.requests[i]?.request;
+        if (a.phase !== "running" || request === undefined) return a;
+        return {
+          ...PENDING,
+          lost: a.wrote
+            ? ineligible(scenario, a, request, `requests[${String(i)}]`)
+            : null,
+        };
+      }),
       parent: node,
       via,
     };
@@ -1048,7 +1135,7 @@ const explore = Effect.fnUntraced(function* <E, R>(
             phase: "running",
             nowMs,
             epochFloor: current.epoch,
-            nonceFloor: newestNonce(scenario, node, request),
+            ...deliveryFloors(scenario, node, request),
             barred:
               request._tag === "spend" &&
               !resuming &&
@@ -1099,6 +1186,7 @@ const explore = Effect.fnUntraced(function* <E, R>(
     const step = Result.getOrUndefined(result);
     if (step?._tag === "wait") return false;
     if (!allowed(via) && !allowed(lost)) return true;
+    if (allowed(via)) followed = node.depth + 1;
     if (Result.isFailure(result) || step === undefined) {
       if (Result.isFailure(result))
         fail(result.failure, [...pathTo(node), via]);
@@ -1118,6 +1206,7 @@ const explore = Effect.fnUntraced(function* <E, R>(
       return true;
     }
     const steps = attempt.steps + 1;
+    const wrote = attempt.wrote || idOf(step.durable) !== idOf(node.durable);
     const spinning =
       step._tag === "advance" &&
       idOf(step.durable) === idOf(node.durable) &&
@@ -1142,7 +1231,7 @@ const explore = Effect.fnUntraced(function* <E, R>(
           ...from,
           depth: node.depth + 1,
           durable: step.durable,
-          attempts: replace({ ...attempt, local: step.local, steps }),
+          attempts: replace({ ...attempt, local: step.local, steps, wrote }),
           parent: node,
           via,
         });
@@ -1150,7 +1239,12 @@ const explore = Effect.fnUntraced(function* <E, R>(
     }
     if (node.crashes < scenario.maxCrashes && allowed(lost))
       yield* crash(
-        { ...from, parent: node.parent, via: node.via },
+        {
+          ...from,
+          attempts: replace({ ...attempt, wrote }),
+          parent: node.parent,
+          via: node.via,
+        },
         lost,
         step.durable
       );
@@ -1162,7 +1256,6 @@ const explore = Effect.fnUntraced(function* <E, R>(
       attempts: replace({
         ...PENDING,
         phase: "done",
-        lostReply: attempt.lostReply,
         outcome: step.outcome,
       }),
       parent: node,
@@ -1297,6 +1390,19 @@ const explore = Effect.fnUntraced(function* <E, R>(
       []
     );
 
+  if (
+    follow !== undefined &&
+    (followed !== follow.length || (follow.length === 0 && findings.size === 0))
+  )
+    fail(
+      breach(
+        "unrealizable-witness",
+        "witness",
+        `${String(follow.length)} realizable steps, at least one`,
+        `${String(followed)} followed`
+      ),
+      []
+    );
   if (findings.size === 0 && follow === undefined) {
     for (const fault of scenario.faults)
       if (exercised[fault] === 0)
