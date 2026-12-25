@@ -131,7 +131,7 @@ impl Core<'_> {
         ty: TermId,
         body: TermId,
     ) -> Res<(LevelId, Scope)> {
-        let used = self.heap.terms.get(body).uses(0);
+        let used = self.heap.terms.get(body).uses_bound();
         let (level, domain) = self.check_sort(ty, scope, used)?;
         let local = self.binder_local(term, scope, body, domain)?;
         Ok((level, self.heap.deepen(scope, local)?))
@@ -144,7 +144,7 @@ impl Core<'_> {
         body: TermId,
         domain: Val,
     ) -> Res<Val> {
-        if !self.heap.terms.get(body).uses(0) {
+        if !self.heap.terms.get(body).uses_bound() {
             return Ok(Val::NONE);
         }
         let depth = self.heap.reach(term, scope)?.max(self.heap.level(domain));
@@ -228,7 +228,7 @@ impl Core<'_> {
             {
                 hit(Event::TelescopeBinder);
                 let arg = self.spine.pop().ok_or(Fail::Invalid)?;
-                let used = want || self.heap.terms.get(inner).uses(0);
+                let used = want || self.heap.terms.get(inner).uses_bound();
                 let node = self.node(arg);
                 let found = if matches!(node, Node::Lam(..)) {
                     let expected = self.eval(domain, &frame)?;
@@ -376,8 +376,8 @@ impl Core<'_> {
                 && let Node::Pi(domain, codomain) = self.node(goal)
             {
                 self.tick()?;
-                let used =
-                    self.heap.terms.get(body).uses(0) || self.heap.terms.get(codomain).uses(0);
+                let used = self.heap.terms.get(body).uses_bound()
+                    || self.heap.terms.get(codomain).uses_bound();
                 let (_, own) = self.check_sort(ty, &scope, true)?;
                 self.expect(own, domain, &frame)?;
                 let local = if used {

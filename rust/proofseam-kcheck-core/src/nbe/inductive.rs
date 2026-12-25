@@ -797,7 +797,7 @@ impl Family<'_> {
         )?;
         let closed = core.bound(&self.params, base, true)?;
         require(
-            !core.heap.terms.get(closed).has_local(),
+            core.heap.terms.level(closed) == 0,
             Reason::NestedParameterCapturesALocalField,
         )?;
         core.type_of(base)?;

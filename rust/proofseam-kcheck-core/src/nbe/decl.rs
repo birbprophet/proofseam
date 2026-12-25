@@ -73,8 +73,8 @@ pub(super) fn check_header(core: &mut Core<'_>, header: &Header) -> Res<LevelId>
 
 pub(super) fn check_scope(core: &mut Core<'_>, header: &Header, term: TermId) -> Res<()> {
     charge_params(core, header)?;
-    let info = core.heap.terms.get(term);
-    if !info.closed() || info.has_local() {
+    let closed = core.heap.terms.get(term).closed();
+    if !closed || core.heap.terms.level(term) != 0 {
         return Err(Fail::Loose.into());
     }
     if !core.heap.terms.params_declared(term, &header.params) {

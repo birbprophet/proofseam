@@ -395,7 +395,7 @@ impl Core<'_> {
     }
 
     pub(super) fn abstracted(&mut self, term: TermId, locals: &[u32]) -> Res<TermId> {
-        let level = self.heap.terms.get(term).level();
+        let level = self.heap.terms.level(term);
         if level == 0 || locals.is_empty() {
             return Ok(term);
         }
@@ -420,7 +420,7 @@ impl Core<'_> {
     }
 
     fn abstracted_with(&mut self, term: TermId, view: BinderView<'_>) -> Res<TermId> {
-        let level = self.heap.terms.get(term).level();
+        let level = self.heap.terms.level(term);
         if level == 0 || view.locals.is_empty() || level < view.min_level {
             return Ok(term);
         }
@@ -430,7 +430,7 @@ impl Core<'_> {
 
     fn abstract_at(&mut self, term: TermId, view: BinderView<'_>, depth: u32) -> Res<TermId> {
         let info = *self.heap.terms.get(term);
-        if info.level() < view.min_level {
+        if self.heap.terms.level(term) < view.min_level {
             return Ok(term);
         }
         let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
@@ -629,7 +629,9 @@ impl Core<'_> {
         depth: u32,
     ) -> Res<TermId> {
         let info = *self.heap.terms.get(term);
-        if (value.is_none() || info.range() <= depth) && (root == 0 || info.params() == 0) {
+        if (value.is_none() || self.heap.terms.range(term, &info) <= depth)
+            && (root == 0 || info.params() == 0)
+        {
             return Ok(term);
         }
         let next = depth.checked_add(1).ok_or(Fail::Nodes)?;

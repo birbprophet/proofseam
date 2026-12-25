@@ -245,7 +245,7 @@ pub(super) struct Draft<'a> {
 
 impl Draft<'_> {
     pub(super) fn node(&self, at: TermId) -> Node {
-        let found = self.source.base().get(index(at.0));
+        let found = self.source.base().get(at.0);
         found.map_or(Node::BVar(u32::MAX), |term| term.node)
     }
 

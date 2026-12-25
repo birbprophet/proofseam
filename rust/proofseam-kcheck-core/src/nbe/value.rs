@@ -4,6 +4,7 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use super::fail::{Code, Fail};
 use super::recall::Key;
 use super::source::Source;
+use super::state::EPOCH;
 use super::table::{Interner, hash1, hash2, index, pair};
 use super::tally::{Event, hit};
 use super::term::{Term, TermId, Terms};
@@ -160,8 +161,8 @@ fn hash_cell(cell: Cell) -> u32 {
     hash2(pair(a, b), pair(c, tag))
 }
 
-const fn is_deep(info: &Term) -> bool {
-    info.range() > DEEP
+const fn is_deep(range: u32) -> bool {
+    range > DEEP
 }
 
 #[inline]
@@ -206,8 +207,10 @@ impl<'a> Heap<'a> {
         self.epoch = EPOCHS.fetch_add(1, Relaxed);
         self.terms.clear_scratch();
         self.slots.clear();
+        self.slots.shrink_to(EPOCH << 1);
         self.known.clear();
         self.pool.clear();
+        self.pool.shrink_to(EPOCH << 2);
         self.vars.clear();
         self.roots.clear();
         self.known_roots.clear();
@@ -388,10 +391,20 @@ impl<'a> Heap<'a> {
         }
     }
 
+    #[inline]
     fn usable(&self, term: TermId, scope: &Scope) -> Result<Term, Code> {
         self.live(scope)?;
         let info = self.terms.known(term).ok_or(Fail::Invalid)?;
         Ok(*info)
+    }
+
+    #[inline]
+    fn far_range(&self, term: TermId, info: &Term) -> u32 {
+        if info.uses_far() {
+            self.terms.range(term, info)
+        } else {
+            0
+        }
     }
 
     #[must_use]
@@ -515,15 +528,15 @@ impl<'a> Heap<'a> {
         }
     }
 
-    fn chain(&mut self, info: &Term, scope: &Scope) -> Result<u32, Code> {
+    fn chain(&mut self, range: u32, scope: &Scope) -> Result<u32, Code> {
         if scope.env == 0 && scope.context != UNKNOWN {
             return Ok(scope.context);
         }
         let visible = scope.count.saturating_add(scope.extent);
-        let (mut at, count) = if scope.chain != 0 && info.range() <= visible {
+        let (mut at, count) = if scope.chain != 0 && range <= visible {
             (scope.chain, scope.count)
         } else {
-            (0, info.range())
+            (0, range)
         };
         for idx in (0..count).rev() {
             at = self.link(at, self.read(scope, idx))?;
@@ -549,14 +562,15 @@ impl<'a> Heap<'a> {
     pub fn opened(&self, closure: Val) -> Result<Scope, Code> {
         let (term, env) = self.closure(closure).ok_or(Fail::Invalid)?;
         let info = self.terms.get(term);
-        let deep = is_deep(info);
+        let range = self.terms.range(term, info);
+        let deep = is_deep(range);
         let first = index(env).wrapping_add(1);
         Ok(Scope {
             top: self.vars.len(),
             count: 0,
             env,
             mask: if deep { 0 } else { info.mask },
-            extent: info.range(),
+            extent: range,
             root: self.pool.get(index(env)).copied().unwrap_or(u32::MAX),
             context: if env == 0 { 0 } else { UNKNOWN },
             chain: if deep {
@@ -644,7 +658,7 @@ impl<'a> Heap<'a> {
         }
     }
 
-    fn gather(&mut self, info: &Term, scope: &Scope) -> (usize, u64) {
+    fn gather(&mut self, info: &Term, range: u32, scope: &Scope) -> (usize, u64) {
         let root = if info.params() == 0 { 0 } else { scope.root };
         self.note(0, Val(root));
         let (mut used, mut state) = (1_usize, u64::from(root));
@@ -677,7 +691,7 @@ impl<'a> Heap<'a> {
             mask &= mask.wrapping_sub(1);
         }
         if info.uses_far() {
-            for idx in NEAR..info.range() {
+            for idx in NEAR..range {
                 let value = self.read(scope, idx);
                 self.note(used, value);
                 used = used.wrapping_add(1);
@@ -689,15 +703,17 @@ impl<'a> Heap<'a> {
 
     pub fn close(&mut self, shape: Shape, term: TermId, scope: &Scope) -> Result<Val, Code> {
         let info = self.usable(term, scope)?;
+        let range = self.far_range(term, &info);
+        let mut level = self.terms.level(term);
         let term = self.terms.first_copy(term, &info);
-        let (used, state) = if is_deep(&info) {
-            let chain = self.chain(&info, scope)?;
+        let (used, state) = if is_deep(range) {
+            let chain = self.chain(range, scope)?;
             let root = if info.params() == 0 { 0 } else { scope.root };
             self.note(0, Val(root));
             self.note(1, Val(chain));
             (2, pair(root, chain))
         } else {
-            self.gather(&info, scope)
+            self.gather(&info, range, scope)
         };
         let hash = hash2(pair(shape.tag(), term.0), state);
         let (slots, pool) = (&self.slots, &self.pool);
@@ -733,8 +749,7 @@ impl<'a> Heap<'a> {
             self.pool.extend_from_slice(wanted);
             env
         };
-        let mut level = info.level();
-        if is_deep(&info) {
+        if is_deep(range) {
             level = level.max(wanted.get(1).map_or(u32::MAX, |&at| self.context_level(at)));
         } else {
             for &value in wanted.iter().skip(1) {
@@ -836,8 +851,9 @@ impl<'a> Heap<'a> {
 
     pub fn reach(&self, term: TermId, scope: &Scope) -> Result<u32, Code> {
         let info = self.usable(term, scope)?;
-        let mut level = info.level();
-        if is_deep(&info) && scope.env == 0 && scope.context != UNKNOWN {
+        let mut level = self.terms.level(term);
+        let range = self.far_range(term, &info);
+        if is_deep(range) && scope.env == 0 && scope.context != UNKNOWN {
             return Ok(level.max(self.context_level(scope.context)));
         }
         let mut mask = info.mask & !FAR;
@@ -849,7 +865,7 @@ impl<'a> Heap<'a> {
             mask &= mask.wrapping_sub(1);
         }
         if info.uses_far() {
-            for idx in NEAR..info.range() {
+            for idx in NEAR..range {
                 let value = self.read(scope, idx);
                 if value != Val::NONE {
                     level = level.max(self.level(value));
@@ -867,7 +883,8 @@ impl<'a> Heap<'a> {
         let Ok(info) = self.usable(term, scope) else {
             return false;
         };
-        if own != self.terms.first_copy(term, &info) || is_deep(&info) {
+        let range = self.far_range(term, &info);
+        if own != self.terms.first_copy(term, &info) || is_deep(range) {
             return false;
         }
         let mut at = index(env);
@@ -884,7 +901,7 @@ impl<'a> Heap<'a> {
             mask &= mask.wrapping_sub(1);
         }
         !info.uses_far()
-            || (NEAR..info.range()).all(|idx| {
+            || (NEAR..range).all(|idx| {
                 at = at.wrapping_add(1);
                 self.pool.get(at) == Some(&self.read(scope, idx).0)
             })
@@ -1315,7 +1332,7 @@ mod tests {
                         let mut made = Vec::from([scope]);
                         for &term in &terms {
                             let at = heap.close(Shape::Lam, term, &scope)?;
-                            let shallow = heap.terms.get(term).range() <= DEEP;
+                            let shallow = heap.terms.range(term, heap.terms.get(term)) <= DEEP;
                             assert_eq!(heap.covers(term, &scope, at), shallow);
                             for stale in &old {
                                 assert!(!heap.covers(term, stale, at));

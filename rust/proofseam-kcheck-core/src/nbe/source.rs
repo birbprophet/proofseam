@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use super::fail::{Code, Fail};
 use super::table::{Interner, hash1, hash2, index, pair};
-use super::term::{Meta, Node, SCRATCH, Term, TermId, admit};
+use super::term::{Base, Measured, Meta, Node, SCRATCH, Term, TermId, admit};
 use crate::expr::{ConstArgsId, ExportId, ExportNode, ExprId, LitId, Literal};
 use crate::level::{LevelArena, LevelId};
 use crate::limits::payload_limit;
@@ -40,7 +40,7 @@ fn hash_text(value: &str) -> u32 {
 #[derive(Clone, Debug)]
 pub struct Source {
     exports: Option<Vec<TermId>>,
-    base: Vec<Term>,
+    base: Base,
     meta: Meta<'static>,
     nats: Vec<Nat>,
     known_nats: Interner,
@@ -55,7 +55,7 @@ impl Source {
         let most = index(max_nodes.min(SCRATCH - 1));
         Self {
             exports: None,
-            base: Vec::new(),
+            base: Base::default(),
             meta: Meta::new(most, payload_limit(max_nodes)),
             nats: Vec::new(),
             known_nats: Interner::new(),
@@ -66,7 +66,7 @@ impl Source {
     }
 
     #[must_use]
-    pub fn base(&self) -> &[Term] {
+    pub const fn base(&self) -> &Base {
         &self.base
     }
 
@@ -152,15 +152,15 @@ impl Source {
     #[must_use]
     pub fn export_is_closed(&self, id: ExportId) -> bool {
         self.exported(id.0)
-            .and_then(|at| self.base.get(index(at.0)))
+            .and_then(|at| self.base.get(at.0))
             .is_some_and(Term::closed)
     }
 
     #[inline]
-    pub(super) fn append(&mut self, term: Term) -> Result<TermId, Code> {
+    pub(super) fn append(&mut self, term: Measured) -> Result<TermId, Code> {
         self.admit(self.export_len())?;
         let id = self.admit(self.base.len())?;
-        self.base.push(term);
+        self.base.push(&term).ok_or(Fail::Invalid)?;
         if let Some(exports) = &mut self.exports {
             exports.push(TermId(id));
         }
@@ -168,7 +168,7 @@ impl Source {
     }
 
     #[inline]
-    fn export(&mut self, term: Term) -> Option<ExportId> {
+    fn export(&mut self, term: Measured) -> Option<ExportId> {
         let id = u32::try_from(self.export_len()).ok()?;
         self.append(term).ok()?;
         Some(ExportId(id))
@@ -176,15 +176,12 @@ impl Source {
 
     #[inline]
     fn refer(&mut self, at: TermId) -> bool {
-        self.base.get_mut(index(at.0)).is_some_and(|term| {
-            term.refer();
-            true
-        })
+        self.base.refer(at.0).is_some()
     }
 
-    pub(super) fn shape(&mut self, node: Node) -> Result<Term, Code> {
+    pub(super) fn shape(&mut self, node: Node) -> Result<Measured, Code> {
         let base = &self.base;
-        self.meta.shape(node, |id| base.get(index(id.0)).copied())
+        self.meta.shape(node, |id| base.measured(id.0))
     }
 
     fn keep(&mut self, node: Node) -> Option<ExportId> {
@@ -209,20 +206,17 @@ impl Source {
     }
 
     #[inline(never)]
-    fn bound_term(&mut self, base: &mut [Term], found: Binding) -> Option<Term> {
-        let domain = base.get_mut(index(found.ty))?;
-        domain.refer();
-        let domain = *domain;
-        let inner = base.get_mut(index(found.body))?;
-        inner.refer();
-        let inner = *inner;
+    fn bind(&mut self, base: &mut Base, found: Binding) -> Option<()> {
+        base.refer(found.ty)?;
+        base.refer(found.body)?;
+        let (domain, inner) = (base.measured(found.ty)?, base.measured(found.body)?);
         let (ty, body) = (TermId(found.ty), TermId(found.body));
         let node = if found.is_forall {
             Node::Pi(ty, body)
         } else {
             Node::Lam(ty, body)
         };
-        self.meta.join(node, &domain, &inner, true).ok()
+        base.push(&self.meta.join(node, &domain, &inner, true).ok()?)
     }
 
     #[inline]
@@ -233,25 +227,23 @@ impl Source {
         }
         let mut base = core::mem::take(&mut self.base);
         let mut count = 0_usize;
-        let mut whole = true;
+        let mut whole = Some(());
         while count < most {
             let at = base.len();
-            let term = if let Some((f, x)) = records.application(at) {
-                self.meta.applied(&mut base, f, x)
+            whole = if let Some((f, x)) = records.application(at) {
+                base.apply(&mut self.meta, f, x)
             } else if let Some(binding) = records.binding(at) {
-                self.bound_term(&mut base, binding)
+                self.bind(&mut base, binding)
             } else {
                 break;
             };
-            let Some(term) = term else {
-                whole = false;
+            if whole.is_none() {
                 break;
-            };
-            base.push(term);
+            }
             count = count.wrapping_add(1);
         }
         self.base = base;
-        whole.then_some(count)
+        whole.map(|()| count)
     }
 
     #[inline(never)]
@@ -351,10 +343,9 @@ impl Source {
         Ok(id)
     }
 
-    fn describe(&mut self, levels: &LevelArena, node: Node) -> Result<Term, Code> {
+    fn describe(&mut self, levels: &LevelArena, node: Node) -> Result<Measured, Code> {
         let base = &self.base;
-        self.meta
-            .describe(levels, node, |id| base.get(index(id.0)).copied())
+        self.meta.describe(levels, node, |id| base.measured(id.0))
     }
 
     pub fn intern_text(&mut self, text: &str) -> Option<LitId> {

@@ -260,7 +260,7 @@ impl Core<'_> {
     pub(super) fn uses_bound(&self, at: Val) -> bool {
         match self.heap.cell(at) {
             Cell::Lam { term, .. } | Cell::Pi { term, .. } => match self.node(term) {
-                Node::Lam(_, body) | Node::Pi(_, body) => self.heap.terms.get(body).uses(0),
+                Node::Lam(_, body) | Node::Pi(_, body) => self.heap.terms.get(body).uses_bound(),
                 _ => true,
             },
             _ => true,

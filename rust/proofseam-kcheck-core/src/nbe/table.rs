@@ -49,6 +49,7 @@ pub fn hash2(first: u64, second: u64) -> u32 {
     split(mixed.wrapping_mul(SECOND)).0
 }
 
+const MOST_KEPT: usize = 1 << 20;
 const PAGE_BITS: u32 = 8;
 const PAGE: usize = 1 << PAGE_BITS;
 
@@ -208,10 +209,12 @@ impl Interner {
     }
 
     pub fn clear(&mut self) {
-        if self.len != 0 {
+        if self.slots.len() > MOST_KEPT {
+            self.slots = Vec::new();
+        } else if self.len != 0 {
             self.slots.fill(EMPTY);
-            self.len = 0;
         }
+        self.len = 0;
     }
 }
 

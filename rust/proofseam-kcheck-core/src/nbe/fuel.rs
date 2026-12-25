@@ -60,12 +60,7 @@ pub(super) fn bit_step(
     let open = core.reduce(step)?;
     let target_x = core.word_app(Word::Mod, &[sx, two])?;
     let target_y = core.word_app(Word::Mod, &[sy, two])?;
-    let min_level = core
-        .heap
-        .terms
-        .get(sx)
-        .level()
-        .min(core.heap.terms.get(sy).level());
+    let min_level = core.heap.terms.level(sx).min(core.heap.terms.level(sy));
     let mut memo = Memo::new(FUEL_MEMO_LIMIT, true);
     let open = replace(core, open, min_level, &mut memo, &mut |core, term| {
         let Node::App(prev, _) = core.node(term) else {
@@ -82,7 +77,7 @@ pub(super) fn bit_step(
         }
         Ok(None)
     })?;
-    let k_level = core.heap.terms.get(k).level();
+    let k_level = core.heap.terms.level(k);
     memo.clear();
     let Some((inner, reduced)) = find_inner(core, open, found.head, k, k_level, &mut memo)? else {
         return Ok(false);
@@ -161,7 +156,7 @@ fn find_inner(
     core.enter()?;
     seen.set(key, 1);
     let info = *core.heap.terms.get(term);
-    if info.level() < min_level {
+    if core.heap.terms.level(term) < min_level {
         core.leave();
         return Ok(None);
     }
@@ -247,7 +242,7 @@ fn supplies(core: &mut Core<'_>, fuel: TermId, wanted: TermId) -> Res<bool> {
     let gated = core.app(gate, n)?;
     let gated = core.reduce(gated)?;
     let test = core.word_app(Word::Beq, &[n, n])?;
-    let min_level = core.heap.terms.get(test).level();
+    let min_level = core.heap.terms.level(test);
     let mut memo = Memo::new(FUEL_MEMO_LIMIT, true);
     let open = replace(core, gated, min_level, &mut memo, &mut |_, term| {
         Ok((term == test).then_some(z))
@@ -299,17 +294,13 @@ fn continues(
 }
 
 pub(super) fn depends(core: &mut Core<'_>, term: TermId, vars: &[TermId]) -> Res<bool> {
-    let Some(min_level) = vars
-        .iter()
-        .map(|&var| core.heap.terms.get(var).level())
-        .min()
-    else {
+    let Some(min_level) = vars.iter().map(|&var| core.heap.terms.level(var)).min() else {
         core.tick()?;
         core.enter()?;
         core.leave();
         return Ok(false);
     };
-    if core.heap.terms.get(term).level() < min_level {
+    if core.heap.terms.level(term) < min_level {
         core.tick()?;
         core.enter()?;
         core.leave();
@@ -338,7 +329,7 @@ fn depends_at(
     core.tick()?;
     core.enter()?;
     let info = *core.heap.terms.get(term);
-    if info.level() < min_level {
+    if core.heap.terms.level(term) < min_level {
         core.leave();
         seen.set(key, 1);
         return Ok(false);
@@ -379,7 +370,7 @@ fn replace(
     core.tick()?;
     core.enter()?;
     let info = *core.heap.terms.get(term);
-    if info.level() < min_level {
+    if core.heap.terms.level(term) < min_level {
         core.leave();
         memo.set(key, pair(0, term.0));
         return Ok(term);

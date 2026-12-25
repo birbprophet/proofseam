@@ -132,7 +132,8 @@ impl Core<'_> {
             if !self.conv(domain, expected)? {
                 return Ok(false);
             }
-            let used = self.heap.terms.get(body).uses(0) || self.heap.terms.get(inner).uses(0);
+            let used =
+                self.heap.terms.get(body).uses_bound() || self.heap.terms.get(inner).uses_bound();
             let local = if used {
                 level = level.max(self.heap.level(domain));
                 let local = self.heap.local(level, domain)?;
