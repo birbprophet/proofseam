@@ -5,6 +5,8 @@ const warmSuites = [
   "test/{contract,witness}/**/*-mbt.test.ts",
 ];
 
+const underFormal = process.env["FORMAL_MUTANT_PLAN"] !== undefined;
+
 export default defineConfig({
   resolve: { tsconfigPaths: true },
   test: {
@@ -15,7 +17,7 @@ export default defineConfig({
           name: "warm",
           include: warmSuites,
           pool: "threads",
-          isolate: false,
+          isolate: !underFormal,
         },
       },
       {
