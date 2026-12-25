@@ -1,0 +1,1394 @@
+import * as Arr from "effect/Array";
+import * as Result from "effect/Result";
+import * as S from "effect/Schema";
+import * as Str from "effect/String";
+
+import { canonicalJson } from "./receipt.ts";
+import { parseStrictJson } from "./strict-json.ts";
+import {
+  digestOf,
+  Sha256Digest as H,
+  kit,
+  Nat,
+  WellFormedString as NE,
+  Pos,
+  strict,
+  WellFormedText as Txt,
+} from "./text.ts";
+
+export const CONSERVATION_OUTFLOW_SCHEMA_VERSION =
+  "conservation-outflow-seam/1" as const;
+
+const { Struct: St, Array: A, Literal: L, Literals: Lit, optionalKey: Opt } = S;
+const { Boolean: B } = S;
+
+const UTC_DAY_MS = 86_400_000;
+const MAX_U128 = (1n << 128n) - 1n;
+const UINT_RE = /^(?:0|[1-9]\d*)$/u;
+const NEG_INT_RE = /^-[1-9]\d*$/u;
+
+export const PoolAccountingState = St({
+  vault: NE,
+  trackedVault: NE,
+  hardReserve: NE,
+  owed: NE,
+  fees: NE,
+  peakPayout: NE,
+  cuts: NE,
+  totalStakes: NE,
+  sponsorVault: Opt(NE),
+});
+export type PoolAccountingState = typeof PoolAccountingState.Type;
+
+export const ConservationOpKind = Lit([
+  "open",
+  "settle",
+  "void",
+  "cashOut",
+  "claim",
+  "closeAta",
+  "donateVault",
+  "withdrawFee",
+]);
+export type ConservationOpKind = typeof ConservationOpKind.Type;
+
+export const ConservationTransition = St({
+  kind: ConservationOpKind,
+  slot: Nat,
+  timestampMs: Nat,
+  actor: NE,
+  account: Opt(NE),
+  inflow: Opt(NE),
+  outflow: Opt(NE),
+  sponsorOutflow: Opt(NE),
+  expectedOutflow: Opt(NE),
+  blocked: Opt(B),
+  blockReason: Opt(NE),
+  after: PoolAccountingState,
+});
+export type ConservationTransition = typeof ConservationTransition.Type;
+
+export const OutflowCapPolicy = St({
+  rollingWindowMs: Pos,
+  perWalletSlotOutflowCap: NE,
+  globalSlotOutflowCap: NE,
+  perWalletSlotOpCap: Pos,
+  globalSlotOpCap: Pos,
+  perWalletRollingOutflowCap: NE,
+  globalRollingOutflowCap: NE,
+  perWalletRollingOpCap: Pos,
+  globalRollingOpCap: Pos,
+  perWalletUtcDayOutflowCap: Opt(NE),
+  globalUtcDayOutflowCap: Opt(NE),
+  sponsorPerWalletSlotCap: Opt(NE),
+  sponsorGlobalSlotCap: Opt(NE),
+  sponsorPerWalletRollingCap: Opt(NE),
+  sponsorGlobalRollingCap: Opt(NE),
+});
+export type OutflowCapPolicy = typeof OutflowCapPolicy.Type;
+
+export const ConservationOutflowInput = St({
+  schemaVersion: L(CONSERVATION_OUTFLOW_SCHEMA_VERSION),
+  initialState: PoolAccountingState,
+  policy: OutflowCapPolicy,
+  transitions: A(ConservationTransition),
+});
+export type ConservationOutflowInput = typeof ConservationOutflowInput.Type;
+
+export const ConservationOutflowViolationCode = Lit([
+  "invalid-input",
+  "negative-amount",
+  "integer-overflow",
+  "invalid-amount",
+  "non-monotonic-slot",
+  "non-monotonic-timestamp",
+  "solvency-violation",
+  "donation-subsidized-insolvency",
+  "vault-shortfall",
+  "reserve-dominance-violation",
+  "conservation-violation",
+  "rounding-dust-leak",
+  "donated-vault-accounting-drift",
+  "donated-vault-lock",
+  "sponsor-vault-underflow",
+  "per-wallet-slot-outflow-exceeded",
+  "global-slot-outflow-exceeded",
+  "per-wallet-slot-op-cap-exceeded",
+  "global-slot-op-cap-exceeded",
+  "per-wallet-rolling-outflow-exceeded",
+  "global-rolling-outflow-exceeded",
+  "per-wallet-rolling-op-cap-exceeded",
+  "global-rolling-op-cap-exceeded",
+  "utc-midnight-straddle-outflow-exceeded",
+  "per-wallet-utc-day-outflow-exceeded",
+  "global-utc-day-outflow-exceeded",
+  "sponsor-outflow-cap-exceeded",
+]);
+export type ConservationOutflowViolationCode =
+  typeof ConservationOutflowViolationCode.Type;
+
+export const ConservationOutflowFinding = St({
+  opIndex: S.Int.check(S.isGreaterThanOrEqualTo(-1)),
+  slot: Nat,
+  timestampMs: Nat,
+  actor: NE,
+  account: NE,
+  expected: Txt,
+  actual: Txt,
+  excess: Txt,
+  code: ConservationOutflowViolationCode,
+  message: NE,
+});
+export type ConservationOutflowFinding = typeof ConservationOutflowFinding.Type;
+
+export const ConservationOutflowVerdict = St({
+  schemaVersion: L(CONSERVATION_OUTFLOW_SCHEMA_VERSION),
+  accepted: B,
+  evaluatedOps: Nat,
+  finalState: S.NullOr(PoolAccountingState),
+  totalDonated: NE,
+  totalOutflow: NE,
+  totalSponsorOutflow: NE,
+  findings: A(ConservationOutflowFinding),
+  verdictDigest: H,
+}).check(
+  S.makeFilter((v) =>
+    v.accepted === (v.findings.length === 0)
+      ? undefined
+      : "accepted iff zero findings"
+  )
+);
+export type ConservationOutflowVerdict = typeof ConservationOutflowVerdict.Type;
+
+interface ParsedState {
+  readonly vault: bigint;
+  readonly trackedVault: bigint;
+  readonly hardReserve: bigint;
+  readonly owed: bigint;
+  readonly fees: bigint;
+  readonly peakPayout: bigint;
+  readonly cuts: bigint;
+  readonly totalStakes: bigint;
+  readonly sponsorVault: bigint | undefined;
+}
+
+interface ParsedPolicy {
+  readonly rollingWindowMs: number;
+  readonly perWalletSlotOutflowCap: bigint;
+  readonly globalSlotOutflowCap: bigint;
+  readonly perWalletSlotOpCap: number;
+  readonly globalSlotOpCap: number;
+  readonly perWalletRollingOutflowCap: bigint;
+  readonly globalRollingOutflowCap: bigint;
+  readonly perWalletRollingOpCap: number;
+  readonly globalRollingOpCap: number;
+  readonly perWalletUtcDayOutflowCap: bigint | undefined;
+  readonly globalUtcDayOutflowCap: bigint | undefined;
+  readonly sponsorPerWalletSlotCap: bigint | undefined;
+  readonly sponsorGlobalSlotCap: bigint | undefined;
+  readonly sponsorPerWalletRollingCap: bigint | undefined;
+  readonly sponsorGlobalRollingCap: bigint | undefined;
+}
+
+interface RecordedOutflowEvent {
+  readonly opIndex: number;
+  readonly slot: number;
+  readonly timestampMs: number;
+  readonly utcDay: number;
+  readonly actor: string;
+  readonly outflow: bigint;
+  readonly sponsorOutflow: bigint;
+}
+
+interface FindingContext {
+  readonly opIndex: number;
+  readonly slot: number;
+  readonly timestampMs: number;
+  readonly actor: string;
+}
+
+const utcDayOf = (timestampMs: number): number =>
+  Math.floor(timestampMs / UTC_DAY_MS);
+
+const parseUintAmount = (
+  raw: string,
+  ctx: FindingContext,
+  account: string,
+  push: (f: ConservationOutflowFinding) => void
+): bigint | undefined => {
+  if (NEG_INT_RE.test(raw)) {
+    const magnitude = Str.slice(1)(raw);
+    push({
+      ...ctx,
+      account,
+      expected: ">= 0",
+      actual: raw,
+      excess: magnitude,
+      code: "negative-amount",
+      message: `Negative exact integer amount ${raw} for ${account}`,
+    });
+    return undefined;
+  }
+  if (!UINT_RE.test(raw)) {
+    push({
+      ...ctx,
+      account,
+      expected: "canonical unsigned integer string",
+      actual: raw,
+      excess: "0",
+      code: "invalid-amount",
+      message: `Malformed exact integer amount ${raw} for ${account}`,
+    });
+    return undefined;
+  }
+  if (raw.length > 39) {
+    push({
+      ...ctx,
+      account,
+      expected: `<= ${MAX_U128.toString()}`,
+      actual: raw,
+      excess: "overflow",
+      code: "integer-overflow",
+      message: `Unsigned integer amount exceeds u128 ceiling for ${account}`,
+    });
+    return undefined;
+  }
+  const value = BigInt(raw);
+  if (value > MAX_U128) {
+    push({
+      ...ctx,
+      account,
+      expected: `<= ${MAX_U128.toString()}`,
+      actual: raw,
+      excess: (value - MAX_U128).toString(),
+      code: "integer-overflow",
+      message: `Unsigned integer amount ${raw} exceeds u128 ceiling for ${account}`,
+    });
+    return undefined;
+  }
+  return value;
+};
+
+const checkedAdd = (
+  a: bigint,
+  b: bigint,
+  ctx: FindingContext,
+  account: string,
+  push: (f: ConservationOutflowFinding) => void
+): bigint | undefined => {
+  const sum = a + b;
+  if (sum > MAX_U128) {
+    push({
+      ...ctx,
+      account,
+      expected: `<= ${MAX_U128.toString()}`,
+      actual: sum.toString(),
+      excess: (sum - MAX_U128).toString(),
+      code: "integer-overflow",
+      message: `Exact integer addition overflowed u128 on ${account}`,
+    });
+    return undefined;
+  }
+  return sum;
+};
+
+const parseState = (
+  state: PoolAccountingState,
+  ctx: FindingContext,
+  push: (f: ConservationOutflowFinding) => void
+): ParsedState | undefined => {
+  const vault = parseUintAmount(state.vault, ctx, "vault", push);
+  const trackedVault = parseUintAmount(
+    state.trackedVault,
+    ctx,
+    "trackedVault",
+    push
+  );
+  const hardReserve = parseUintAmount(
+    state.hardReserve,
+    ctx,
+    "hardReserve",
+    push
+  );
+  const owed = parseUintAmount(state.owed, ctx, "owed", push);
+  const fees = parseUintAmount(state.fees, ctx, "fees", push);
+  const peakPayout = parseUintAmount(state.peakPayout, ctx, "peakPayout", push);
+  const cuts = parseUintAmount(state.cuts, ctx, "cuts", push);
+  const totalStakes = parseUintAmount(
+    state.totalStakes,
+    ctx,
+    "totalStakes",
+    push
+  );
+  const sponsorVault =
+    state.sponsorVault === undefined
+      ? undefined
+      : parseUintAmount(state.sponsorVault, ctx, "sponsorVault", push);
+  if (
+    vault === undefined ||
+    trackedVault === undefined ||
+    hardReserve === undefined ||
+    owed === undefined ||
+    fees === undefined ||
+    peakPayout === undefined ||
+    cuts === undefined ||
+    totalStakes === undefined ||
+    (state.sponsorVault !== undefined && sponsorVault === undefined)
+  )
+    return undefined;
+  return {
+    vault,
+    trackedVault,
+    hardReserve,
+    owed,
+    fees,
+    peakPayout,
+    cuts,
+    totalStakes,
+    sponsorVault,
+  };
+};
+
+const parsePolicy = (
+  policy: OutflowCapPolicy,
+  push: (f: ConservationOutflowFinding) => void
+): ParsedPolicy | undefined => {
+  const ctx: FindingContext = {
+    opIndex: -1,
+    slot: 0,
+    timestampMs: 0,
+    actor: "<policy>",
+  };
+  const perWalletSlotOutflowCap = parseUintAmount(
+    policy.perWalletSlotOutflowCap,
+    ctx,
+    "policy.perWalletSlotOutflowCap",
+    push
+  );
+  const globalSlotOutflowCap = parseUintAmount(
+    policy.globalSlotOutflowCap,
+    ctx,
+    "policy.globalSlotOutflowCap",
+    push
+  );
+  const perWalletRollingOutflowCap = parseUintAmount(
+    policy.perWalletRollingOutflowCap,
+    ctx,
+    "policy.perWalletRollingOutflowCap",
+    push
+  );
+  const globalRollingOutflowCap = parseUintAmount(
+    policy.globalRollingOutflowCap,
+    ctx,
+    "policy.globalRollingOutflowCap",
+    push
+  );
+  const perWalletUtcDayOutflowCap =
+    policy.perWalletUtcDayOutflowCap === undefined
+      ? undefined
+      : parseUintAmount(
+          policy.perWalletUtcDayOutflowCap,
+          ctx,
+          "policy.perWalletUtcDayOutflowCap",
+          push
+        );
+  const globalUtcDayOutflowCap =
+    policy.globalUtcDayOutflowCap === undefined
+      ? undefined
+      : parseUintAmount(
+          policy.globalUtcDayOutflowCap,
+          ctx,
+          "policy.globalUtcDayOutflowCap",
+          push
+        );
+  const sponsorPerWalletSlotCap =
+    policy.sponsorPerWalletSlotCap === undefined
+      ? undefined
+      : parseUintAmount(
+          policy.sponsorPerWalletSlotCap,
+          ctx,
+          "policy.sponsorPerWalletSlotCap",
+          push
+        );
+  const sponsorGlobalSlotCap =
+    policy.sponsorGlobalSlotCap === undefined
+      ? undefined
+      : parseUintAmount(
+          policy.sponsorGlobalSlotCap,
+          ctx,
+          "policy.sponsorGlobalSlotCap",
+          push
+        );
+  const sponsorPerWalletRollingCap =
+    policy.sponsorPerWalletRollingCap === undefined
+      ? undefined
+      : parseUintAmount(
+          policy.sponsorPerWalletRollingCap,
+          ctx,
+          "policy.sponsorPerWalletRollingCap",
+          push
+        );
+  const sponsorGlobalRollingCap =
+    policy.sponsorGlobalRollingCap === undefined
+      ? undefined
+      : parseUintAmount(
+          policy.sponsorGlobalRollingCap,
+          ctx,
+          "policy.sponsorGlobalRollingCap",
+          push
+        );
+  if (
+    perWalletSlotOutflowCap === undefined ||
+    globalSlotOutflowCap === undefined ||
+    perWalletRollingOutflowCap === undefined ||
+    globalRollingOutflowCap === undefined ||
+    (policy.perWalletUtcDayOutflowCap !== undefined &&
+      perWalletUtcDayOutflowCap === undefined) ||
+    (policy.globalUtcDayOutflowCap !== undefined &&
+      globalUtcDayOutflowCap === undefined) ||
+    (policy.sponsorPerWalletSlotCap !== undefined &&
+      sponsorPerWalletSlotCap === undefined) ||
+    (policy.sponsorGlobalSlotCap !== undefined &&
+      sponsorGlobalSlotCap === undefined) ||
+    (policy.sponsorPerWalletRollingCap !== undefined &&
+      sponsorPerWalletRollingCap === undefined) ||
+    (policy.sponsorGlobalRollingCap !== undefined &&
+      sponsorGlobalRollingCap === undefined)
+  )
+    return undefined;
+  return {
+    rollingWindowMs: policy.rollingWindowMs,
+    perWalletSlotOutflowCap,
+    globalSlotOutflowCap,
+    perWalletSlotOpCap: policy.perWalletSlotOpCap,
+    globalSlotOpCap: policy.globalSlotOpCap,
+    perWalletRollingOutflowCap,
+    globalRollingOutflowCap,
+    perWalletRollingOpCap: policy.perWalletRollingOpCap,
+    globalRollingOpCap: policy.globalRollingOpCap,
+    perWalletUtcDayOutflowCap,
+    globalUtcDayOutflowCap,
+    sponsorPerWalletSlotCap,
+    sponsorGlobalSlotCap,
+    sponsorPerWalletRollingCap,
+    sponsorGlobalRollingCap,
+  };
+};
+
+const checkStateInvariants = (
+  state: ParsedState,
+  ctx: FindingContext,
+  push: (f: ConservationOutflowFinding) => void
+) => {
+  const hrPlusOwed = checkedAdd(
+    state.hardReserve,
+    state.owed,
+    ctx,
+    "hardReserve+owed",
+    push
+  );
+  const requiredBacking =
+    hrPlusOwed === undefined
+      ? undefined
+      : checkedAdd(hrPlusOwed, state.fees, ctx, "hardReserve+owed+fees", push);
+  if (requiredBacking !== undefined) {
+    if (state.vault < requiredBacking)
+      push({
+        ...ctx,
+        account: "vault",
+        expected: requiredBacking.toString(),
+        actual: state.vault.toString(),
+        excess: (requiredBacking - state.vault).toString(),
+        code: "solvency-violation",
+        message: "Vault balance is below hardReserve + owed + fees",
+      });
+    if (state.trackedVault < requiredBacking)
+      push({
+        ...ctx,
+        account: "trackedVault",
+        expected: requiredBacking.toString(),
+        actual: state.trackedVault.toString(),
+        excess: (requiredBacking - state.trackedVault).toString(),
+        code: "donation-subsidized-insolvency",
+        message:
+          "Tracked vault balance is below hardReserve + owed + fees without relying on unsolicited donations",
+      });
+  }
+  if (state.vault < state.trackedVault)
+    push({
+      ...ctx,
+      account: "vault",
+      expected: state.trackedVault.toString(),
+      actual: state.vault.toString(),
+      excess: (state.trackedVault - state.vault).toString(),
+      code: "vault-shortfall",
+      message: "Actual vault balance fell below tracked ledger vault balance",
+    });
+  const settlementNeed = checkedAdd(
+    state.peakPayout,
+    state.cuts,
+    ctx,
+    "peakPayout+cuts",
+    push
+  );
+  if (settlementNeed !== undefined) {
+    const requiredHardReserve =
+      settlementNeed >= state.totalStakes ? settlementNeed : state.totalStakes;
+    if (state.hardReserve < requiredHardReserve)
+      push({
+        ...ctx,
+        account: "hardReserve",
+        expected: requiredHardReserve.toString(),
+        actual: state.hardReserve.toString(),
+        excess: (requiredHardReserve - state.hardReserve).toString(),
+        code: "reserve-dominance-violation",
+        message:
+          "hardReserve fell below max(peakPayout + cuts, totalStakes) void-vs-settlement dominance bound",
+      });
+  }
+};
+
+const sumBigInt = (xs: ReadonlyArray<bigint>): bigint =>
+  Arr.reduce(xs, 0n, (acc, x) => acc + x);
+
+const findingKey = (f: ConservationOutflowFinding): string =>
+  canonicalJson([
+    f.opIndex,
+    f.slot,
+    f.timestampMs,
+    f.actor,
+    f.account,
+    f.code,
+    f.expected,
+    f.actual,
+    f.excess,
+    f.message,
+  ]);
+
+const canonicalState = (s: PoolAccountingState | null): S.Json =>
+  s === null
+    ? null
+    : [
+        s.vault,
+        s.trackedVault,
+        s.hardReserve,
+        s.owed,
+        s.fees,
+        s.peakPayout,
+        s.cuts,
+        s.totalStakes,
+        s.sponsorVault ?? null,
+      ];
+
+const buildVerdict = (input: {
+  readonly evaluatedOps: number;
+  readonly finalState: PoolAccountingState | null;
+  readonly totalDonated: bigint;
+  readonly totalOutflow: bigint;
+  readonly totalSponsorOutflow: bigint;
+  readonly findings: ReadonlyArray<ConservationOutflowFinding>;
+}): ConservationOutflowVerdict => {
+  const sortedFindings = kit.sortBy(input.findings, findingKey);
+  const findings: Array<ConservationOutflowFinding> = [];
+  let prevKey: string | undefined;
+  for (const f of sortedFindings) {
+    const k = findingKey(f);
+    if (k !== prevKey) {
+      findings.push(f);
+      prevKey = k;
+    }
+  }
+  const accepted = findings.length === 0;
+  const totalDonated = input.totalDonated.toString();
+  const totalOutflow = input.totalOutflow.toString();
+  const totalSponsorOutflow = input.totalSponsorOutflow.toString();
+  return {
+    schemaVersion: CONSERVATION_OUTFLOW_SCHEMA_VERSION,
+    accepted,
+    evaluatedOps: input.evaluatedOps,
+    finalState: input.finalState,
+    totalDonated,
+    totalOutflow,
+    totalSponsorOutflow,
+    findings,
+    verdictDigest: digestOf("conservation-outflow-verdict/1", [
+      CONSERVATION_OUTFLOW_SCHEMA_VERSION,
+      accepted,
+      input.evaluatedOps,
+      canonicalState(input.finalState),
+      totalDonated,
+      totalOutflow,
+      totalSponsorOutflow,
+      Arr.map(findings, (f) => [
+        f.opIndex,
+        f.slot,
+        f.timestampMs,
+        f.actor,
+        f.account,
+        f.expected,
+        f.actual,
+        f.excess,
+        f.code,
+        f.message,
+      ]),
+    ]),
+  };
+};
+
+const refuseInput = (message: string): ConservationOutflowVerdict =>
+  buildVerdict({
+    evaluatedOps: 0,
+    finalState: null,
+    totalDonated: 0n,
+    totalOutflow: 0n,
+    totalSponsorOutflow: 0n,
+    findings: [
+      {
+        opIndex: -1,
+        slot: 0,
+        timestampMs: 0,
+        actor: "<input>",
+        account: "<input>",
+        expected: "valid conservation-outflow-seam/1 payload",
+        actual: "malformed",
+        excess: "0",
+        code: "invalid-input",
+        message,
+      },
+    ],
+  });
+
+const statesEqual = (a: ParsedState, b: ParsedState): boolean =>
+  a.vault === b.vault &&
+  a.trackedVault === b.trackedVault &&
+  a.hardReserve === b.hardReserve &&
+  a.owed === b.owed &&
+  a.fees === b.fees &&
+  a.peakPayout === b.peakPayout &&
+  a.cuts === b.cuts &&
+  a.totalStakes === b.totalStakes &&
+  a.sponsorVault === b.sponsorVault;
+
+const checkOutflowCaps = (
+  event: RecordedOutflowEvent,
+  history: ReadonlyArray<RecordedOutflowEvent>,
+  policy: ParsedPolicy,
+  account: string,
+  push: (f: ConservationOutflowFinding) => void
+) => {
+  const ctx: FindingContext = {
+    opIndex: event.opIndex,
+    slot: event.slot,
+    timestampMs: event.timestampMs,
+    actor: event.actor,
+  };
+  const slotGlobal = Arr.filter(history, (e) => e.slot === event.slot);
+  const slotWallet = Arr.filter(slotGlobal, (e) => e.actor === event.actor);
+  const slotWalletOutflow = sumBigInt(Arr.map(slotWallet, (e) => e.outflow));
+  const slotGlobalOutflow = sumBigInt(Arr.map(slotGlobal, (e) => e.outflow));
+  if (slotWalletOutflow > policy.perWalletSlotOutflowCap)
+    push({
+      ...ctx,
+      account,
+      expected: policy.perWalletSlotOutflowCap.toString(),
+      actual: slotWalletOutflow.toString(),
+      excess: (slotWalletOutflow - policy.perWalletSlotOutflowCap).toString(),
+      code: "per-wallet-slot-outflow-exceeded",
+      message: `Wallet ${event.actor} exceeded single-slot outflow cap at slot ${String(event.slot)}`,
+    });
+  if (slotGlobalOutflow > policy.globalSlotOutflowCap)
+    push({
+      ...ctx,
+      account,
+      expected: policy.globalSlotOutflowCap.toString(),
+      actual: slotGlobalOutflow.toString(),
+      excess: (slotGlobalOutflow - policy.globalSlotOutflowCap).toString(),
+      code: "global-slot-outflow-exceeded",
+      message: `Global single-slot outflow cap exceeded at slot ${String(event.slot)}`,
+    });
+  if (slotWallet.length > policy.perWalletSlotOpCap)
+    push({
+      ...ctx,
+      account,
+      expected: String(policy.perWalletSlotOpCap),
+      actual: String(slotWallet.length),
+      excess: String(slotWallet.length - policy.perWalletSlotOpCap),
+      code: "per-wallet-slot-op-cap-exceeded",
+      message: `Wallet ${event.actor} exceeded single-slot outflow op cap at slot ${String(event.slot)}`,
+    });
+  if (slotGlobal.length > policy.globalSlotOpCap)
+    push({
+      ...ctx,
+      account,
+      expected: String(policy.globalSlotOpCap),
+      actual: String(slotGlobal.length),
+      excess: String(slotGlobal.length - policy.globalSlotOpCap),
+      code: "global-slot-op-cap-exceeded",
+      message: `Global single-slot outflow op cap exceeded at slot ${String(event.slot)}`,
+    });
+
+  const windowGlobal = Arr.filter(
+    history,
+    (e) =>
+      e.timestampMs <= event.timestampMs &&
+      event.timestampMs - e.timestampMs < policy.rollingWindowMs
+  );
+  const windowWallet = Arr.filter(windowGlobal, (e) => e.actor === event.actor);
+  const dayGlobal = Arr.filter(history, (e) => e.utcDay === event.utcDay);
+  const dayWallet = Arr.filter(dayGlobal, (e) => e.actor === event.actor);
+
+  const rollingWalletOutflow = sumBigInt(
+    Arr.map(windowWallet, (e) => e.outflow)
+  );
+  const rollingGlobalOutflow = sumBigInt(
+    Arr.map(windowGlobal, (e) => e.outflow)
+  );
+  const dayWalletOutflow = sumBigInt(Arr.map(dayWallet, (e) => e.outflow));
+  const dayGlobalOutflow = sumBigInt(Arr.map(dayGlobal, (e) => e.outflow));
+  const walletSpansMidnight = Arr.some(
+    windowWallet,
+    (e) => e.utcDay < event.utcDay
+  );
+  const globalSpansMidnight = Arr.some(
+    windowGlobal,
+    (e) => e.utcDay < event.utcDay
+  );
+
+  if (rollingWalletOutflow > policy.perWalletRollingOutflowCap) {
+    const excess = (
+      rollingWalletOutflow - policy.perWalletRollingOutflowCap
+    ).toString();
+    push({
+      ...ctx,
+      account,
+      expected: policy.perWalletRollingOutflowCap.toString(),
+      actual: rollingWalletOutflow.toString(),
+      excess,
+      code: "per-wallet-rolling-outflow-exceeded",
+      message: `Wallet ${event.actor} exceeded rolling-window outflow cap`,
+    });
+    if (
+      walletSpansMidnight &&
+      dayWalletOutflow <= policy.perWalletRollingOutflowCap
+    )
+      push({
+        ...ctx,
+        account,
+        expected: policy.perWalletRollingOutflowCap.toString(),
+        actual: rollingWalletOutflow.toString(),
+        excess,
+        code: "utc-midnight-straddle-outflow-exceeded",
+        message: `Wallet ${event.actor} triggered UTC-midnight rolling-window double-spend`,
+      });
+  }
+  if (rollingGlobalOutflow > policy.globalRollingOutflowCap) {
+    const excess = (
+      rollingGlobalOutflow - policy.globalRollingOutflowCap
+    ).toString();
+    push({
+      ...ctx,
+      account,
+      expected: policy.globalRollingOutflowCap.toString(),
+      actual: rollingGlobalOutflow.toString(),
+      excess,
+      code: "global-rolling-outflow-exceeded",
+      message: "Global rolling-window outflow cap exceeded",
+    });
+    if (
+      globalSpansMidnight &&
+      dayGlobalOutflow <= policy.globalRollingOutflowCap
+    )
+      push({
+        ...ctx,
+        account,
+        expected: policy.globalRollingOutflowCap.toString(),
+        actual: rollingGlobalOutflow.toString(),
+        excess,
+        code: "utc-midnight-straddle-outflow-exceeded",
+        message:
+          "Global outflow triggered UTC-midnight rolling-window double-spend",
+      });
+  }
+  if (windowWallet.length > policy.perWalletRollingOpCap)
+    push({
+      ...ctx,
+      account,
+      expected: String(policy.perWalletRollingOpCap),
+      actual: String(windowWallet.length),
+      excess: String(windowWallet.length - policy.perWalletRollingOpCap),
+      code: "per-wallet-rolling-op-cap-exceeded",
+      message: `Wallet ${event.actor} exceeded rolling-window outflow op cap`,
+    });
+  if (windowGlobal.length > policy.globalRollingOpCap)
+    push({
+      ...ctx,
+      account,
+      expected: String(policy.globalRollingOpCap),
+      actual: String(windowGlobal.length),
+      excess: String(windowGlobal.length - policy.globalRollingOpCap),
+      code: "global-rolling-op-cap-exceeded",
+      message: "Global rolling-window outflow op cap exceeded",
+    });
+
+  if (
+    policy.perWalletUtcDayOutflowCap !== undefined &&
+    dayWalletOutflow > policy.perWalletUtcDayOutflowCap
+  )
+    push({
+      ...ctx,
+      account,
+      expected: policy.perWalletUtcDayOutflowCap.toString(),
+      actual: dayWalletOutflow.toString(),
+      excess: (dayWalletOutflow - policy.perWalletUtcDayOutflowCap).toString(),
+      code: "per-wallet-utc-day-outflow-exceeded",
+      message: `Wallet ${event.actor} exceeded UTC-day outflow cap`,
+    });
+  if (
+    policy.globalUtcDayOutflowCap !== undefined &&
+    dayGlobalOutflow > policy.globalUtcDayOutflowCap
+  )
+    push({
+      ...ctx,
+      account,
+      expected: policy.globalUtcDayOutflowCap.toString(),
+      actual: dayGlobalOutflow.toString(),
+      excess: (dayGlobalOutflow - policy.globalUtcDayOutflowCap).toString(),
+      code: "global-utc-day-outflow-exceeded",
+      message: "Global UTC-day outflow cap exceeded",
+    });
+
+  const slotWalletSponsor = sumBigInt(
+    Arr.map(slotWallet, (e) => e.sponsorOutflow)
+  );
+  const slotGlobalSponsor = sumBigInt(
+    Arr.map(slotGlobal, (e) => e.sponsorOutflow)
+  );
+  const rollingWalletSponsor = sumBigInt(
+    Arr.map(windowWallet, (e) => e.sponsorOutflow)
+  );
+  const rollingGlobalSponsor = sumBigInt(
+    Arr.map(windowGlobal, (e) => e.sponsorOutflow)
+  );
+  const dayWalletSponsor = sumBigInt(
+    Arr.map(dayWallet, (e) => e.sponsorOutflow)
+  );
+  const dayGlobalSponsor = sumBigInt(
+    Arr.map(dayGlobal, (e) => e.sponsorOutflow)
+  );
+
+  if (
+    policy.sponsorPerWalletSlotCap !== undefined &&
+    slotWalletSponsor > policy.sponsorPerWalletSlotCap
+  )
+    push({
+      ...ctx,
+      account: "sponsorVault",
+      expected: policy.sponsorPerWalletSlotCap.toString(),
+      actual: slotWalletSponsor.toString(),
+      excess: (slotWalletSponsor - policy.sponsorPerWalletSlotCap).toString(),
+      code: "sponsor-outflow-cap-exceeded",
+      message: `Wallet ${event.actor} exceeded per-slot sponsor outflow cap`,
+    });
+  if (
+    policy.sponsorGlobalSlotCap !== undefined &&
+    slotGlobalSponsor > policy.sponsorGlobalSlotCap
+  )
+    push({
+      ...ctx,
+      account: "sponsorVault",
+      expected: policy.sponsorGlobalSlotCap.toString(),
+      actual: slotGlobalSponsor.toString(),
+      excess: (slotGlobalSponsor - policy.sponsorGlobalSlotCap).toString(),
+      code: "sponsor-outflow-cap-exceeded",
+      message: "Global per-slot sponsor outflow cap exceeded",
+    });
+  if (
+    policy.sponsorPerWalletRollingCap !== undefined &&
+    rollingWalletSponsor > policy.sponsorPerWalletRollingCap
+  ) {
+    const excess = (
+      rollingWalletSponsor - policy.sponsorPerWalletRollingCap
+    ).toString();
+    push({
+      ...ctx,
+      account: "sponsorVault",
+      expected: policy.sponsorPerWalletRollingCap.toString(),
+      actual: rollingWalletSponsor.toString(),
+      excess,
+      code: "sponsor-outflow-cap-exceeded",
+      message: `Wallet ${event.actor} exceeded rolling-window sponsor outflow cap`,
+    });
+    if (
+      walletSpansMidnight &&
+      dayWalletSponsor <= policy.sponsorPerWalletRollingCap
+    )
+      push({
+        ...ctx,
+        account: "sponsorVault",
+        expected: policy.sponsorPerWalletRollingCap.toString(),
+        actual: rollingWalletSponsor.toString(),
+        excess,
+        code: "utc-midnight-straddle-outflow-exceeded",
+        message: `Wallet ${event.actor} triggered UTC-midnight rolling-window sponsor drain`,
+      });
+  }
+  if (
+    policy.sponsorGlobalRollingCap !== undefined &&
+    rollingGlobalSponsor > policy.sponsorGlobalRollingCap
+  ) {
+    const excess = (
+      rollingGlobalSponsor - policy.sponsorGlobalRollingCap
+    ).toString();
+    push({
+      ...ctx,
+      account: "sponsorVault",
+      expected: policy.sponsorGlobalRollingCap.toString(),
+      actual: rollingGlobalSponsor.toString(),
+      excess,
+      code: "sponsor-outflow-cap-exceeded",
+      message: "Global rolling-window sponsor outflow cap exceeded",
+    });
+    if (
+      globalSpansMidnight &&
+      dayGlobalSponsor <= policy.sponsorGlobalRollingCap
+    )
+      push({
+        ...ctx,
+        account: "sponsorVault",
+        expected: policy.sponsorGlobalRollingCap.toString(),
+        actual: rollingGlobalSponsor.toString(),
+        excess,
+        code: "utc-midnight-straddle-outflow-exceeded",
+        message:
+          "Global sponsor outflow triggered UTC-midnight rolling-window drain",
+      });
+  }
+};
+
+export const evaluateConservationOutflow = (
+  raw: ConservationOutflowInput
+): ConservationOutflowVerdict => {
+  const decoded = S.decodeResult(ConservationOutflowInput)(raw, strict);
+  if (Result.isFailure(decoded)) return refuseInput(decoded.failure.message);
+  const input = decoded.success;
+  const findings: Array<ConservationOutflowFinding> = [];
+  const push = (f: ConservationOutflowFinding) => {
+    findings.push(f);
+  };
+  const policy = parsePolicy(input.policy, push);
+  const initCtx: FindingContext = {
+    opIndex: -1,
+    slot: 0,
+    timestampMs: 0,
+    actor: "<initial>",
+  };
+  const initialParsed = parseState(input.initialState, initCtx, push);
+  if (initialParsed !== undefined)
+    checkStateInvariants(initialParsed, initCtx, push);
+  if (policy === undefined || initialParsed === undefined)
+    return buildVerdict({
+      evaluatedOps: 0,
+      finalState: null,
+      totalDonated: 0n,
+      totalOutflow: 0n,
+      totalSponsorOutflow: 0n,
+      findings,
+    });
+
+  let prev = initialParsed;
+  let finalRaw: PoolAccountingState = input.initialState;
+  let prevSlot: number | undefined;
+  let prevTimestampMs: number | undefined;
+  let totalDonated = 0n;
+  let totalOutflow = 0n;
+  let totalSponsorOutflow = 0n;
+  const history: Array<RecordedOutflowEvent> = [];
+
+  for (const [opIndex, op] of input.transitions.entries()) {
+    const ctx: FindingContext = {
+      opIndex,
+      slot: op.slot,
+      timestampMs: op.timestampMs,
+      actor: op.actor,
+    };
+    const account = op.account ?? "vault";
+    if (prevSlot !== undefined && op.slot < prevSlot)
+      push({
+        ...ctx,
+        account: "slot",
+        expected: `>= ${String(prevSlot)}`,
+        actual: String(op.slot),
+        excess: String(prevSlot - op.slot),
+        code: "non-monotonic-slot",
+        message: `Transition slot ${String(op.slot)} regressed below prior slot ${String(prevSlot)}`,
+      });
+    if (prevTimestampMs !== undefined && op.timestampMs < prevTimestampMs)
+      push({
+        ...ctx,
+        account: "timestampMs",
+        expected: `>= ${String(prevTimestampMs)}`,
+        actual: String(op.timestampMs),
+        excess: String(prevTimestampMs - op.timestampMs),
+        code: "non-monotonic-timestamp",
+        message: `Transition timestamp ${String(op.timestampMs)} regressed below prior timestamp ${String(prevTimestampMs)}`,
+      });
+    prevSlot = op.slot;
+    prevTimestampMs = op.timestampMs;
+
+    const inflow = parseUintAmount(op.inflow ?? "0", ctx, "inflow", push);
+    const outflow = parseUintAmount(op.outflow ?? "0", ctx, "outflow", push);
+    const sponsorOutflow = parseUintAmount(
+      op.sponsorOutflow ?? "0",
+      ctx,
+      "sponsorOutflow",
+      push
+    );
+    const expectedOutflow =
+      op.expectedOutflow === undefined
+        ? undefined
+        : parseUintAmount(op.expectedOutflow, ctx, "expectedOutflow", push);
+    const after = parseState(op.after, ctx, push);
+    if (
+      inflow === undefined ||
+      outflow === undefined ||
+      sponsorOutflow === undefined ||
+      (op.expectedOutflow !== undefined && expectedOutflow === undefined) ||
+      after === undefined
+    )
+      continue;
+
+    checkStateInvariants(after, ctx, push);
+    const donatedSurplusBefore =
+      prev.vault >= prev.trackedVault ? prev.vault - prev.trackedVault : 0n;
+    const prevRequired = prev.hardReserve + prev.owed + prev.fees;
+
+    if (op.blocked === true) {
+      if (
+        donatedSurplusBefore > 0n &&
+        prev.trackedVault >= prevRequired &&
+        op.kind !== "donateVault"
+      )
+        push({
+          ...ctx,
+          account,
+          expected: "unblocked operation despite vault donation surplus",
+          actual: op.blockReason ?? "blocked",
+          excess: donatedSurplusBefore.toString(),
+          code: "donated-vault-lock",
+          message: `Protocol locked ${op.kind} while solvent under external vault donation surplus`,
+        });
+      if (
+        inflow > 0n ||
+        outflow > 0n ||
+        sponsorOutflow > 0n ||
+        !statesEqual(prev, after)
+      )
+        push({
+          ...ctx,
+          account,
+          expected: "unchanged state and zero flows on blocked op",
+          actual: `inflow=${inflow.toString()},outflow=${outflow.toString()},sponsorOutflow=${sponsorOutflow.toString()}`,
+          excess: (inflow + outflow + sponsorOutflow).toString(),
+          code: "conservation-violation",
+          message:
+            "Blocked operation mutated balances or reported non-zero flows",
+        });
+      prev = after;
+      finalRaw = op.after;
+      continue;
+    }
+
+    if (op.kind === "donateVault") {
+      if (inflow === 0n)
+        push({
+          ...ctx,
+          account: "vault",
+          expected: "> 0",
+          actual: "0",
+          excess: "0",
+          code: "invalid-amount",
+          message: "External vault donation must have positive inflow",
+        });
+      if (outflow > 0n || sponsorOutflow > 0n)
+        push({
+          ...ctx,
+          account: "vault",
+          expected: "0",
+          actual: (outflow + sponsorOutflow).toString(),
+          excess: (outflow + sponsorOutflow).toString(),
+          code: "donated-vault-accounting-drift",
+          message:
+            "External vault donation must not emit vault or sponsor outflows",
+        });
+      const expectedVault = checkedAdd(prev.vault, inflow, ctx, "vault", push);
+      if (expectedVault !== undefined && after.vault !== expectedVault)
+        push({
+          ...ctx,
+          account: "vault",
+          expected: expectedVault.toString(),
+          actual: after.vault.toString(),
+          excess: (after.vault > expectedVault
+            ? after.vault - expectedVault
+            : expectedVault - after.vault
+          ).toString(),
+          code: "conservation-violation",
+          message:
+            "Vault balance after donation did not match prev.vault + inflow",
+        });
+      if (
+        after.trackedVault !== prev.trackedVault ||
+        after.hardReserve !== prev.hardReserve ||
+        after.owed !== prev.owed ||
+        after.fees !== prev.fees ||
+        after.peakPayout !== prev.peakPayout ||
+        after.cuts !== prev.cuts ||
+        after.totalStakes !== prev.totalStakes
+      )
+        push({
+          ...ctx,
+          account: "trackedVault",
+          expected: canonicalJson([
+            prev.trackedVault.toString(),
+            prev.hardReserve.toString(),
+            prev.owed.toString(),
+            prev.fees.toString(),
+            prev.peakPayout.toString(),
+            prev.cuts.toString(),
+            prev.totalStakes.toString(),
+          ]),
+          actual: canonicalJson([
+            after.trackedVault.toString(),
+            after.hardReserve.toString(),
+            after.owed.toString(),
+            after.fees.toString(),
+            after.peakPayout.toString(),
+            after.cuts.toString(),
+            after.totalStakes.toString(),
+          ]),
+          excess: "0",
+          code: "donated-vault-accounting-drift",
+          message:
+            "External vault donation corrupted tracked vault or reserve accounting",
+        });
+      totalDonated += inflow;
+    } else {
+      const vaultPlusIn = checkedAdd(prev.vault, inflow, ctx, "vault", push);
+      const trackedPlusIn = checkedAdd(
+        prev.trackedVault,
+        inflow,
+        ctx,
+        "trackedVault",
+        push
+      );
+      if (vaultPlusIn !== undefined) {
+        if (vaultPlusIn < outflow)
+          push({
+            ...ctx,
+            account: "vault",
+            expected: `<= ${vaultPlusIn.toString()}`,
+            actual: outflow.toString(),
+            excess: (outflow - vaultPlusIn).toString(),
+            code: "conservation-violation",
+            message: "Outflow exceeds available vault balance",
+          });
+        else {
+          const expectedVault = vaultPlusIn - outflow;
+          if (after.vault < expectedVault)
+            push({
+              ...ctx,
+              account: "vault",
+              expected: expectedVault.toString(),
+              actual: after.vault.toString(),
+              excess: (expectedVault - after.vault).toString(),
+              code: "rounding-dust-leak",
+              message: "Unaccounted vault balance loss or rounding dust leak",
+            });
+          else if (after.vault > expectedVault)
+            push({
+              ...ctx,
+              account: "vault",
+              expected: expectedVault.toString(),
+              actual: after.vault.toString(),
+              excess: (after.vault - expectedVault).toString(),
+              code: "conservation-violation",
+              message:
+                "Unaccounted vault surplus outside explicit donateVault transition",
+            });
+        }
+      }
+      if (trackedPlusIn !== undefined) {
+        if (trackedPlusIn < outflow)
+          push({
+            ...ctx,
+            account: "trackedVault",
+            expected: `<= ${trackedPlusIn.toString()}`,
+            actual: outflow.toString(),
+            excess: (outflow - trackedPlusIn).toString(),
+            code: "conservation-violation",
+            message: "Outflow exceeds tracked vault balance",
+          });
+        else {
+          const expectedTracked = trackedPlusIn - outflow;
+          if (after.trackedVault < expectedTracked)
+            push({
+              ...ctx,
+              account: "trackedVault",
+              expected: expectedTracked.toString(),
+              actual: after.trackedVault.toString(),
+              excess: (expectedTracked - after.trackedVault).toString(),
+              code: "rounding-dust-leak",
+              message:
+                "Unaccounted tracked vault balance loss or rounding dust leak",
+            });
+          else if (after.trackedVault > expectedTracked)
+            push({
+              ...ctx,
+              account: "trackedVault",
+              expected: expectedTracked.toString(),
+              actual: after.trackedVault.toString(),
+              excess: (after.trackedVault - expectedTracked).toString(),
+              code: "conservation-violation",
+              message:
+                "Tracked vault balance inflated above exact conservation",
+            });
+        }
+      }
+      if (expectedOutflow !== undefined && outflow > expectedOutflow)
+        push({
+          ...ctx,
+          account,
+          expected: expectedOutflow.toString(),
+          actual: outflow.toString(),
+          excess: (outflow - expectedOutflow).toString(),
+          code: "rounding-dust-leak",
+          message: "Actual outflow exceeded exact integer expectedOutflow",
+        });
+      if (op.kind === "claim") {
+        if (outflow > prev.owed)
+          push({
+            ...ctx,
+            account: "owed",
+            expected: `<= ${prev.owed.toString()}`,
+            actual: outflow.toString(),
+            excess: (outflow - prev.owed).toString(),
+            code: "conservation-violation",
+            message: "Claim outflow exceeds owed liability balance",
+          });
+        else if (after.owed !== prev.owed - outflow)
+          push({
+            ...ctx,
+            account: "owed",
+            expected: (prev.owed - outflow).toString(),
+            actual: after.owed.toString(),
+            excess: (after.owed > prev.owed - outflow
+              ? after.owed - (prev.owed - outflow)
+              : prev.owed - outflow - after.owed
+            ).toString(),
+            code: "conservation-violation",
+            message: "Claim did not decrement owed liability by exact outflow",
+          });
+      }
+      if (op.kind === "withdrawFee") {
+        if (outflow > prev.fees)
+          push({
+            ...ctx,
+            account: "fees",
+            expected: `<= ${prev.fees.toString()}`,
+            actual: outflow.toString(),
+            excess: (outflow - prev.fees).toString(),
+            code: "conservation-violation",
+            message: "Fee withdrawal outflow exceeds accrued fees balance",
+          });
+        else if (after.fees !== prev.fees - outflow)
+          push({
+            ...ctx,
+            account: "fees",
+            expected: (prev.fees - outflow).toString(),
+            actual: after.fees.toString(),
+            excess: (after.fees > prev.fees - outflow
+              ? after.fees - (prev.fees - outflow)
+              : prev.fees - outflow - after.fees
+            ).toString(),
+            code: "conservation-violation",
+            message:
+              "Fee withdrawal did not decrement accrued fees by exact outflow",
+          });
+      }
+      if (prev.sponsorVault !== undefined && after.sponsorVault !== undefined) {
+        if (sponsorOutflow > prev.sponsorVault)
+          push({
+            ...ctx,
+            account: "sponsorVault",
+            expected: `<= ${prev.sponsorVault.toString()}`,
+            actual: sponsorOutflow.toString(),
+            excess: (sponsorOutflow - prev.sponsorVault).toString(),
+            code: "sponsor-vault-underflow",
+            message: "Sponsor outflow exceeds sponsorVault balance",
+          });
+        else {
+          const expectedSponsor = prev.sponsorVault - sponsorOutflow;
+          if (after.sponsorVault < expectedSponsor)
+            push({
+              ...ctx,
+              account: "sponsorVault",
+              expected: expectedSponsor.toString(),
+              actual: after.sponsorVault.toString(),
+              excess: (expectedSponsor - after.sponsorVault).toString(),
+              code: "rounding-dust-leak",
+              message:
+                "Unaccounted sponsorVault loss beyond declared sponsorOutflow",
+            });
+        }
+      }
+      totalOutflow += outflow;
+      totalSponsorOutflow += sponsorOutflow;
+      const countsAsOutflowOp =
+        outflow > 0n ||
+        sponsorOutflow > 0n ||
+        op.kind === "cashOut" ||
+        op.kind === "claim" ||
+        op.kind === "closeAta";
+      if (countsAsOutflowOp) {
+        const event: RecordedOutflowEvent = {
+          opIndex,
+          slot: op.slot,
+          timestampMs: op.timestampMs,
+          utcDay: utcDayOf(op.timestampMs),
+          actor: op.actor,
+          outflow,
+          sponsorOutflow,
+        };
+        history.push(event);
+        checkOutflowCaps(event, history, policy, account, push);
+      }
+    }
+
+    prev = after;
+    finalRaw = op.after;
+  }
+
+  return buildVerdict({
+    evaluatedOps: input.transitions.length,
+    finalState: finalRaw,
+    totalDonated,
+    totalOutflow,
+    totalSponsorOutflow,
+    findings,
+  });
+};
+
+export const evaluateConservationOutflowJson = (
+  raw: string
+): ConservationOutflowVerdict => {
+  const parsed = parseStrictJson(raw);
+  if (Result.isFailure(parsed)) return refuseInput(parsed.failure.message);
+  const decoded = S.decodeUnknownResult(ConservationOutflowInput)(
+    parsed.success,
+    strict
+  );
+  return Result.isFailure(decoded)
+    ? refuseInput(
+        `Invalid conservation-outflow seam input: ${decoded.failure.message}`
+      )
+    : evaluateConservationOutflow(decoded.success);
+};
