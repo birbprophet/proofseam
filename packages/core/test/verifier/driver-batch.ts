@@ -9,6 +9,7 @@ import * as Str from "effect/String";
 
 import { DRV_SRC } from "../../src/verifier/lean-driver.ts";
 import { KERNEL_PIN } from "../../src/verifier/types.ts";
+import { reusingCompile } from "./lean-services.ts";
 
 const exec = promisify(execFile);
 const elan = process.env.ELAN_HOME;
@@ -36,16 +37,17 @@ export const runDriverBatch = (cases: ReadonlyArray<DriverCase>) =>
         ),
         (d) => Effect.sync(() => fs.rmSync(d, { recursive: true, force: true }))
       );
+      const env = {
+        PATH: `${path.dirname(LEAN)}:/usr/bin:/bin`,
+        LEAN_PATH: root,
+        LEAN_SYSROOT: path.dirname(path.dirname(LEAN)),
+      };
       const run = (command: string, args: ReadonlyArray<string>) =>
         Effect.tryPromise({
           try: () =>
             exec(command, [...args], {
               cwd: root,
-              env: {
-                PATH: `${path.dirname(LEAN)}:/usr/bin:/bin`,
-                LEAN_PATH: root,
-                LEAN_SYSROOT: path.dirname(path.dirname(LEAN)),
-              },
+              env,
               maxBuffer: 1 << 26,
             }),
           catch: (e) =>
@@ -54,15 +56,25 @@ export const runDriverBatch = (cases: ReadonlyArray<DriverCase>) =>
               : String(e),
         });
       fs.writeFileSync(path.join(root, "Driver.lean"), DRV_SRC);
-      yield* run(LEAN, ["-c", "driver.c", "Driver.lean"]);
-      yield* run(path.join(path.dirname(LEAN), "leanc"), [
+      const compile = (command: string, args: ReadonlyArray<string>) =>
+        reusingCompile({
+          command,
+          args,
+          cwd: root,
+          env,
+          extendEnv: false,
+          run: run(command, args),
+        });
+      const inRoot = (name: string) => path.join(root, name);
+      const driver = inRoot("driver");
+      yield* compile(LEAN, ["-c", inRoot("driver.c"), inRoot("Driver.lean")]);
+      yield* compile(path.join(path.dirname(LEAN), "leanc"), [
         "-O0",
         "-rdynamic",
         "-o",
-        "driver",
-        "driver.c",
+        driver,
+        inRoot("driver.c"),
       ]);
-      const driver = path.join(root, "driver");
       return yield* Effect.forEach(
         cases,
         ({ text, audit, forbid }, i) => {

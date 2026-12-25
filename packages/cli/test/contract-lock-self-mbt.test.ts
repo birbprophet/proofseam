@@ -448,114 +448,42 @@ const brokenBy = (verdict: C.ContractLockVerdict) =>
 const isRule = (id: string) => Str.startsWith("ready-")(id);
 
 it.effect(
-  "locks the checked-in CI contract and names every way of weakening it",
-  () =>
-    Effect.gen(function* () {
-      const real = lock(REAL);
-      assert.deepStrictEqual([...real.violations], []);
-      assert.deepStrictEqual([...real.checkedInvariants], INVARIANTS);
-      assert.isTrue(lock(REAL, MANIFEST, MANIFEST).accepted);
-      const verdict = yield* exhaustive({
-        axes: { name: NAMES },
-        prop: ({ name }) =>
-          Effect.sync(() => {
-            const raw = mutate(REAL, name);
-            assert.isDefined(raw, name);
-            const { breaks } = mutationOf(name);
-            const got = brokenBy(lock(raw));
-            for (const id of breaks) assert.include(got, id, name);
-            const harmless = breaks.length === 0;
-            assert.strictEqual(lock(raw).accepted, harmless, name);
-            if (name !== "renamedJob")
-              assert.sameMembers([...got], [...breaks], name);
-            const changed = Arr.filter(breaks, (id) =>
-              Arr.contains(INVARIANTS, id)
-            );
-            const kept = relock({
-              raw,
-              manifest: MANIFEST,
-              add: [],
-              replace: [],
-            });
-            assert.strictEqual(
-              Result.isSuccess(kept),
-              changed.length === 0,
-              name
-            );
-            if (Result.isSuccess(kept))
-              assert.deepStrictEqual(kept.success, MANIFEST, name);
-            const relocked = relock({
-              raw,
-              manifest: MANIFEST,
-              add: [],
-              replace: changed,
-            });
-            assert.strictEqual(
-              Result.isSuccess(relocked),
-              !SHAPES.has(name) && !Arr.some(breaks, isRule),
-              name
-            );
-            for (const id of changed)
-              assert.isTrue(
-                Result.isFailure(
-                  relock({
-                    raw,
-                    manifest: MANIFEST,
-                    add: [id],
-                    replace: Arr.filter(INVARIANTS, (other) => other !== id),
-                  })
-                ),
-                `${name} ${id}`
-              );
-            if (Result.isFailure(relocked)) return;
-            const replaced = lock(raw, relocked.success, MANIFEST);
-            assert.strictEqual(replaced.accepted, harmless, name);
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }),
-  TIMEOUT
-);
-
-it.effect(
-  "refuses every combination that contains a weakening, even when it is locked again",
+  "reads lock arguments exactly or refuses them",
   () =>
     Effect.gen(function* () {
       const verdict = yield* checkTape({
-        seed: 0x232_0006,
-        runs: 100,
-        gen: (t) => Arr.makeBy(t.int(0, 4), () => t.pick(NAMES) ?? "timeout"),
-        prop: (picked) =>
+        seed: 0x232_0008,
+        runs: 300,
+        gen: (t) =>
+          Arr.makeBy(
+            t.int(0, 5),
+            () =>
+              t.pick(["--write", "--replace", "--force", "job:a", "job:b"]) ??
+              "job:a"
+          ),
+        prop: (args) =>
           Effect.sync(() => {
-            let raw = REAL;
-            const applied: Array<Name> = [];
-            for (const name of Arr.dedupe(picked)) {
-              const next = mutate(raw, name);
-              if (next === undefined) continue;
-              raw = next;
-              applied.push(name);
-            }
-            const harmless = Arr.every(
-              applied,
-              (name) => mutationOf(name).breaks.length === 0
+            const parsed = parseLockArgs(args);
+            const text = Arr.join(args, " ");
+            const valid =
+              /^(?:--write(?: job:[ab])*(?: --replace(?: job:[ab])+)?)?$/u.test(
+                text
+              );
+            assert.strictEqual(Result.isSuccess(parsed), valid, text);
+            if (Result.isFailure(parsed)) return;
+            const cut = args.indexOf("--replace");
+            const ids = (part: ReadonlyArray<string>) =>
+              Arr.filter(part, Str.startsWith("job:"));
+            assert.deepStrictEqual(
+              parsed.success,
+              text === ""
+                ? undefined
+                : {
+                    add: ids(cut < 0 ? args : Arr.take(args, cut)),
+                    replace: ids(cut < 0 ? [] : Arr.drop(args, cut)),
+                  },
+              text
             );
-            const label = Arr.join(applied, ", ");
-            assert.strictEqual(lock(raw).accepted, harmless, label);
-            for (const replace of [[], INVARIANTS]) {
-              const relocked = relock({
-                raw,
-                manifest: MANIFEST,
-                add: [],
-                replace,
-              });
-              if (Result.isSuccess(relocked))
-                assert.strictEqual(
-                  lock(raw, relocked.success, MANIFEST).accepted,
-                  harmless,
-                  label
-                );
-              else assert.isFalse(harmless, label);
-            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -563,11 +491,6 @@ it.effect(
   TIMEOUT
 );
 
-const ADDITIONS = {
-  "check:guard/extra": "addedCheck",
-  "script:extra": "addedScript",
-  "task:extra": "addedTask",
-} as const satisfies Record<string, Name>;
 it.effect(
   "locks new checks, scripts, and tasks, and refuses ids it cannot find",
   () =>
@@ -644,6 +567,81 @@ it.effect(
         assert.isTrue(
           Result.isFailure(observeLock({ raw, manifest: MANIFEST }))
         );
+    }),
+  TIMEOUT
+);
+
+const ADDITIONS = {
+  "check:guard/extra": "addedCheck",
+  "script:extra": "addedScript",
+  "task:extra": "addedTask",
+} as const satisfies Record<string, Name>;
+it.effect(
+  "locks the checked-in CI contract and names every way of weakening it",
+  () =>
+    Effect.gen(function* () {
+      const real = lock(REAL);
+      assert.deepStrictEqual([...real.violations], []);
+      assert.deepStrictEqual([...real.checkedInvariants], INVARIANTS);
+      assert.isTrue(lock(REAL, MANIFEST, MANIFEST).accepted);
+      const verdict = yield* exhaustive({
+        axes: { name: NAMES },
+        prop: ({ name }) =>
+          Effect.sync(() => {
+            const raw = mutate(REAL, name);
+            assert.isDefined(raw, name);
+            const { breaks } = mutationOf(name);
+            const got = brokenBy(lock(raw));
+            for (const id of breaks) assert.include(got, id, name);
+            const harmless = breaks.length === 0;
+            assert.strictEqual(lock(raw).accepted, harmless, name);
+            if (name !== "renamedJob")
+              assert.sameMembers([...got], [...breaks], name);
+            const changed = Arr.filter(breaks, (id) =>
+              Arr.contains(INVARIANTS, id)
+            );
+            const kept = relock({
+              raw,
+              manifest: MANIFEST,
+              add: [],
+              replace: [],
+            });
+            assert.strictEqual(
+              Result.isSuccess(kept),
+              changed.length === 0,
+              name
+            );
+            if (Result.isSuccess(kept))
+              assert.deepStrictEqual(kept.success, MANIFEST, name);
+            const relocked = relock({
+              raw,
+              manifest: MANIFEST,
+              add: [],
+              replace: changed,
+            });
+            assert.strictEqual(
+              Result.isSuccess(relocked),
+              !SHAPES.has(name) && !Arr.some(breaks, isRule),
+              name
+            );
+            for (const id of changed)
+              assert.isTrue(
+                Result.isFailure(
+                  relock({
+                    raw,
+                    manifest: MANIFEST,
+                    add: [id],
+                    replace: Arr.filter(INVARIANTS, (other) => other !== id),
+                  })
+                ),
+                `${name} ${id}`
+              );
+            if (Result.isFailure(relocked)) return;
+            const replaced = lock(raw, relocked.success, MANIFEST);
+            assert.strictEqual(replaced.accepted, harmless, name);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
   TIMEOUT
 );
@@ -750,6 +748,77 @@ const PAIRS = [
   ["shards", "Prebuild Lean workspace", "Check Lean"],
 ] as const;
 
+it.effect(
+  "refuses to rewrite any field of an existing entry unless it is replaced",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          id: [
+            "check:guard/semguard",
+            "job:static",
+            "ready-step-order",
+            "script:dogfood",
+            "step:shards/Dogfood",
+            "task:rust:test",
+          ],
+          field: Rec.keys(METADATA),
+          replace: ["none", "other", "own"] as const,
+        },
+        prop: ({ id, field, replace }) =>
+          Effect.sync(() => {
+            const manifest = remake({
+              invariants: Arr.map(MANIFEST.invariants, (i) =>
+                i.id === id ? { ...i, [field]: METADATA[field] } : i
+              ),
+            });
+            const label = JSON.stringify({ id, field, replace });
+            assert.notDeepEqual(manifest, MANIFEST, label);
+            const next = relock({
+              raw: REAL,
+              manifest,
+              add: [id],
+              replace: {
+                none: [],
+                other: Arr.filter(INVARIANTS, (other) => other !== id),
+                own: [id],
+              }[replace],
+            });
+            if (replace === "own") {
+              assert.deepStrictEqual(settled(next), MANIFEST, label);
+              return;
+            }
+            assert.isTrue(Result.isFailure(next), label);
+            if (Result.isFailure(next))
+              assert.include(
+                next.failure,
+                `already locks another version of ${id}.`,
+                label
+              );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const remake = (
+  edit: Partial<Parameters<typeof C.makeContractLockManifest>[0]>
+) =>
+  settled(
+    C.makeContractLockManifest({
+      workflows: MANIFEST.workflows,
+      invariants: MANIFEST.invariants,
+      ...edit,
+    })
+  );
+const METADATA = {
+  oracleDigest: C.sha256Digest("other"),
+  sourcePath: "other.yml",
+  minAssertions: 2,
+  description: "Other.",
+  category: "security",
+} as const satisfies Partial<C.LockedInvariantEntry>;
 it.effect(
   "refuses every moved step, and never locks one that runs before what it depends on",
   () =>
@@ -910,77 +979,6 @@ it.effect(
   TIMEOUT
 );
 
-const remake = (
-  edit: Partial<Parameters<typeof C.makeContractLockManifest>[0]>
-) =>
-  settled(
-    C.makeContractLockManifest({
-      workflows: MANIFEST.workflows,
-      invariants: MANIFEST.invariants,
-      ...edit,
-    })
-  );
-const METADATA = {
-  oracleDigest: C.sha256Digest("other"),
-  sourcePath: "other.yml",
-  minAssertions: 2,
-  description: "Other.",
-  category: "security",
-} as const satisfies Partial<C.LockedInvariantEntry>;
-it.effect(
-  "refuses to rewrite any field of an existing entry unless it is replaced",
-  () =>
-    Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: {
-          id: [
-            "check:guard/semguard",
-            "job:static",
-            "ready-step-order",
-            "script:dogfood",
-            "step:shards/Dogfood",
-            "task:rust:test",
-          ],
-          field: Rec.keys(METADATA),
-          replace: ["none", "other", "own"] as const,
-        },
-        prop: ({ id, field, replace }) =>
-          Effect.sync(() => {
-            const manifest = remake({
-              invariants: Arr.map(MANIFEST.invariants, (i) =>
-                i.id === id ? { ...i, [field]: METADATA[field] } : i
-              ),
-            });
-            const label = JSON.stringify({ id, field, replace });
-            assert.notDeepEqual(manifest, MANIFEST, label);
-            const next = relock({
-              raw: REAL,
-              manifest,
-              add: [id],
-              replace: {
-                none: [],
-                other: Arr.filter(INVARIANTS, (other) => other !== id),
-                own: [id],
-              }[replace],
-            });
-            if (replace === "own") {
-              assert.deepStrictEqual(settled(next), MANIFEST, label);
-              return;
-            }
-            assert.isTrue(Result.isFailure(next), label);
-            if (Result.isFailure(next))
-              assert.include(
-                next.failure,
-                `already locks another version of ${id}.`,
-                label
-              );
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }),
-  TIMEOUT
-);
-
 const eachWorkflow = (edit: Partial<C.WorkflowContractRule>) =>
   remake({
     workflows: Arr.map(MANIFEST.workflows, (w) => ({ ...w, ...edit })),
@@ -1078,42 +1076,44 @@ it.effect(
 );
 
 it.effect(
-  "reads lock arguments exactly or refuses them",
+  "refuses every combination that contains a weakening, even when it is locked again",
   () =>
     Effect.gen(function* () {
       const verdict = yield* checkTape({
-        seed: 0x232_0008,
-        runs: 300,
-        gen: (t) =>
-          Arr.makeBy(
-            t.int(0, 5),
-            () =>
-              t.pick(["--write", "--replace", "--force", "job:a", "job:b"]) ??
-              "job:a"
-          ),
-        prop: (args) =>
+        seed: 0x232_0006,
+        runs: 100,
+        gen: (t) => Arr.makeBy(t.int(0, 4), () => t.pick(NAMES) ?? "timeout"),
+        prop: (picked) =>
           Effect.sync(() => {
-            const parsed = parseLockArgs(args);
-            const text = Arr.join(args, " ");
-            const valid =
-              /^(?:--write(?: job:[ab])*(?: --replace(?: job:[ab])+)?)?$/u.test(
-                text
-              );
-            assert.strictEqual(Result.isSuccess(parsed), valid, text);
-            if (Result.isFailure(parsed)) return;
-            const cut = args.indexOf("--replace");
-            const ids = (part: ReadonlyArray<string>) =>
-              Arr.filter(part, Str.startsWith("job:"));
-            assert.deepStrictEqual(
-              parsed.success,
-              text === ""
-                ? undefined
-                : {
-                    add: ids(cut < 0 ? args : Arr.take(args, cut)),
-                    replace: ids(cut < 0 ? [] : Arr.drop(args, cut)),
-                  },
-              text
+            let raw = REAL;
+            const applied: Array<Name> = [];
+            for (const name of Arr.dedupe(picked)) {
+              const next = mutate(raw, name);
+              if (next === undefined) continue;
+              raw = next;
+              applied.push(name);
+            }
+            const harmless = Arr.every(
+              applied,
+              (name) => mutationOf(name).breaks.length === 0
             );
+            const label = Arr.join(applied, ", ");
+            assert.strictEqual(lock(raw).accepted, harmless, label);
+            for (const replace of [[], INVARIANTS]) {
+              const relocked = relock({
+                raw,
+                manifest: MANIFEST,
+                add: [],
+                replace,
+              });
+              if (Result.isSuccess(relocked))
+                assert.strictEqual(
+                  lock(raw, relocked.success, MANIFEST).accepted,
+                  harmless,
+                  label
+                );
+              else assert.isFalse(harmless, label);
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

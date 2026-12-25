@@ -145,71 +145,66 @@ const usageError = (args: ReadonlyArray<string>) =>
   );
 
 it.effect(
-  "a generated lock is accepted by its own check and by the gate, and every tampering is refused until replaced",
+  "lock never overwrites a lock by accident and rejects misused options",
   () =>
-    Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: { name: TAMPERS, scripts: [true, false] },
-        prop: ({ name, scripts }) =>
-          inRepo((root) =>
-            Effect.gen(function* () {
-              const label = JSON.stringify({ name, scripts });
-              const created = yield* lock(
-                root,
-                ...(scripts ? ["--script", "test"] : [])
-              );
-              assert.isTrue(created.ok, label);
-              assert.deepStrictEqual([...created.workflows], ["ci"]);
-              assert.deepStrictEqual(
-                [...created.invariants],
-                scripts ? ["script:test"] : []
-              );
-              const manifest = lockOf(root);
-              assert.strictEqual(
-                created.manifestDigest,
-                manifest.manifestDigest
-              );
-              assert.isTrue((yield* lock(root, "--check")).ok, label);
-              assert.strictEqual(yield* gate(root), scripts ? 2 : 0, label);
-
-              tamper(root, name);
-              const onScript = Str.endsWith("script")(Str.toLowerCase(name));
-              const touchesScript = onScript && name !== "actionScript";
-              const holds = name === "none" || (touchesScript && !scripts);
-              const checked = yield* lock(root, "--check");
-              assert.strictEqual(checked.ok, holds, label);
-              const before = lockText(root);
-              const updated = yield* lock(root, "--update");
-              assert.strictEqual(updated.ok, holds, label);
-              assert.strictEqual(lockText(root), before, label);
-
-              const id = touchesScript && scripts ? "script:test" : "ci";
-              const replaced = yield* lock(root, "--update", "--replace", id);
-              const refused =
-                name === "ignored" ||
-                name === "skipped" ||
-                (name === "droppedScript" && scripts);
-              assert.strictEqual(replaced.ok, !refused, label);
-              assert.strictEqual(
-                (yield* lock(root, "--check")).ok,
-                !refused || holds,
-                label
-              );
-              if (refused) assert.strictEqual(lockText(root), before, label);
-              const base = path.join(root, "base.json");
-              fs.writeFileSync(base, before);
-              const weaker = yield* lock(
-                root,
-                "--check",
-                "--base-manifest",
-                base
-              );
-              assert.strictEqual(weaker.ok, holds, label);
-            })
-          ),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }).pipe(Effect.provide(NodeServices.layer)),
+    inRepo((root) =>
+      Effect.gen(function* () {
+        const at = ["--cwd", root];
+        assert.isTrue((yield* lock(root)).ok);
+        const before = lockText(root);
+        const usage = [
+          at,
+          ["--check", "--update", ...at],
+          ["--check", CI, ...at],
+          ["--check", "--script", "test", ...at],
+          ["--check", "--replace", "ci", ...at],
+          ["--check", "--allow-continue-on-error", ...at],
+          ["--update", "--replace", "absent", ...at],
+          ["--update", "--base-manifest", path.join(root, LOCK), ...at],
+          ["--replace", "ci", "--manifest", path.join(root, "new.json"), ...at],
+          [
+            "--observed",
+            LOCK,
+            "--manifest",
+            path.join(root, "new.json"),
+            ...at,
+          ],
+          ["--script"],
+          ["--force"],
+        ];
+        const verdict = yield* exhaustive({
+          axes: { args: usage },
+          prop: ({ args }) =>
+            Effect.map(usageError(args), (code) =>
+              assert.strictEqual(code, "usage", Arr.join(args, " "))
+            ),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.strictEqual(lockText(root), before);
+        assert.isFalse(
+          (yield* lock(root, "--check", "--observed", path.join(root, "no"))).ok
+        );
+        assert.isFalse(
+          (yield* lock(
+            root,
+            "--check",
+            "--base-manifest",
+            path.join(root, "no")
+          )).ok
+        );
+        const elsewhere = path.join(root, "linked.json");
+        fs.symlinkSync(path.join(root, "target.json"), elsewhere);
+        assert.strictEqual(
+          yield* usageError(["--manifest", elsewhere, ...at]),
+          "usage"
+        );
+        fs.rmSync(path.join(root, LOCK));
+        assert.isFalse((yield* lock(root, "--check")).ok);
+        assert.strictEqual(yield* usageError(["--update", ...at]), "io");
+        const help = yield* runCli(["lock", "--help"]);
+        assert.include(help.output, "proofseam lock --check");
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
   60_000
 );
 
@@ -282,6 +277,199 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000
 );
+
+it.effect(
+  "only an entry shaped like a generated script lock is observed or replaced as one",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          custom: Rec.keys(CUSTOM),
+          action: ["update", "replace", "relock", "check"] as const,
+          observed: [true, false],
+        },
+        prop: ({ custom, action, observed }) =>
+          inRepo((root) =>
+            Effect.gen(function* () {
+              const label = JSON.stringify({ custom, action, observed });
+              assert.isTrue((yield* lock(root)).ok, label);
+              const { workflows, manifestDigest } = lockOf(root);
+              const entry = {
+                id: "script:test",
+                oracleDigest: manifestDigest,
+                ...GENUINE,
+                ...CUSTOM[custom],
+              };
+              const made = makeContractLockManifest({
+                workflows,
+                invariants: [entry],
+              });
+              assert.isTrue(Result.isSuccess(made), label);
+              if (Result.isFailure(made)) return;
+              put(root, LOCK, JSON.stringify(made.success));
+              const before = lockText(root);
+              const seen = path.join(root, "observed.json");
+              fs.writeFileSync(
+                seen,
+                JSON.stringify([
+                  {
+                    id: entry.id,
+                    oracleDigest: entry.oracleDigest,
+                    assertions: 2,
+                    passed: true,
+                  },
+                ])
+              );
+              const genuine = custom === "none";
+              const args = [
+                action === "check" ? "--check" : "--update",
+                ...(action === "replace" ? ["--replace", entry.id] : []),
+                ...(action === "relock" ? ["--script", "test"] : []),
+                ...(observed ? ["--observed", seen] : []),
+              ];
+              if (action === "replace" && !genuine) {
+                assert.strictEqual(
+                  yield* usageError([...args, "--cwd", root]),
+                  "usage",
+                  label
+                );
+                assert.strictEqual(lockText(root), before, label);
+                return;
+              }
+              const report = yield* lock(root, ...args);
+              assert.strictEqual(
+                report.ok,
+                genuine
+                  ? action === "replace"
+                  : observed && action !== "relock",
+                label
+              );
+              if (genuine && report.ok) {
+                const [after] = lockOf(root).invariants;
+                assert.notStrictEqual(after?.oracleDigest, entry.oracleDigest);
+                assert.isTrue((yield* lock(root, "--check")).ok, label);
+              } else
+                assert.deepStrictEqual(lockOf(root).invariants, [entry], label);
+              if (!report.ok) assert.strictEqual(lockText(root), before, label);
+            })
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000
+);
+
+it.effect(
+  "the gate reads source files and local actions from disk, whatever the envelope claims",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          source: [
+            "package.json",
+            "absent.ts",
+            "linked.ts",
+            ".github",
+          ] as const,
+          mode: ["flags", "envelope"] as const,
+          action: ["intact", "gutted", "linked"] as const,
+        },
+        prop: ({ source, mode, action }) =>
+          inRepo((root) =>
+            Effect.gen(function* () {
+              assert.isTrue((yield* lock(root)).ok);
+              const { workflows, manifestDigest } = lockOf(root);
+              const locked = makeContractLockManifest({
+                workflows,
+                invariants: [
+                  {
+                    id: "custom",
+                    category: "security",
+                    oracleDigest: manifestDigest,
+                    sourcePath: source,
+                    minAssertions: 1,
+                    description: "Custom.",
+                  },
+                ],
+              });
+              assert.isTrue(Result.isSuccess(locked));
+              if (Result.isFailure(locked)) return;
+              const observedInvariants = [
+                {
+                  id: "custom",
+                  oracleDigest: manifestDigest,
+                  sourcePath: source,
+                  assertions: 1,
+                  passed: true,
+                },
+              ];
+              fs.symlinkSync(
+                path.join(root, "package.json"),
+                path.join(root, "linked.ts")
+              );
+              if (action === "gutted") tamper(root, "actionScript");
+              if (action === "linked")
+                fs.symlinkSync(
+                  path.join(root, "package.json"),
+                  path.join(root, ACTION, "lib/link")
+                );
+              put(root, LOCK, JSON.stringify(locked.success));
+              put(root, "observed.json", JSON.stringify(observedInvariants));
+              put(
+                root,
+                "envelope.json",
+                JSON.stringify({
+                  manifest: locked.success,
+                  observedInvariants,
+                  sourcePaths: [source],
+                  localFiles: Rec.fromEntries(
+                    Arr.filter(Rec.toEntries(FILES), ([file]) =>
+                      Str.startsWith(ACTION)(file)
+                    )
+                  ),
+                })
+              );
+              const exitCode =
+                mode === "flags"
+                  ? yield* gate(
+                      root,
+                      "--observed",
+                      path.join(root, "observed.json")
+                    )
+                  : (yield* runCli([
+                      "gate",
+                      "contract-lock",
+                      path.join(root, "envelope.json"),
+                      "--cwd",
+                      root,
+                      "--json",
+                    ])).exitCode;
+              assert.strictEqual(
+                exitCode,
+                source === "package.json" && action === "intact" ? 0 : 2,
+                JSON.stringify({ source, mode, action })
+              );
+            })
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000
+);
+
+const GENUINE = {
+  category: "workflow",
+  sourcePath: "package.json",
+  minAssertions: 1,
+  description: "Package script test keeps its exact command.",
+} as const;
+const CUSTOM = {
+  none: {},
+  category: { category: "security" },
+  description: { description: "Custom." },
+  minAssertions: { minAssertions: 2 },
+  sourcePath: { sourcePath: CI },
+} as const;
 
 it.effect(
   "update adds workflows, scripts, and first pins without touching other entries",
@@ -396,6 +584,75 @@ it.effect(
 );
 
 it.effect(
+  "a generated lock is accepted by its own check and by the gate, and every tampering is refused until replaced",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { name: TAMPERS, scripts: [true, false] },
+        prop: ({ name, scripts }) =>
+          inRepo((root) =>
+            Effect.gen(function* () {
+              const label = JSON.stringify({ name, scripts });
+              const created = yield* lock(
+                root,
+                ...(scripts ? ["--script", "test"] : [])
+              );
+              assert.isTrue(created.ok, label);
+              assert.deepStrictEqual([...created.workflows], ["ci"]);
+              assert.deepStrictEqual(
+                [...created.invariants],
+                scripts ? ["script:test"] : []
+              );
+              const manifest = lockOf(root);
+              assert.strictEqual(
+                created.manifestDigest,
+                manifest.manifestDigest
+              );
+              assert.isTrue((yield* lock(root, "--check")).ok, label);
+              assert.strictEqual(yield* gate(root), scripts ? 2 : 0, label);
+
+              tamper(root, name);
+              const onScript = Str.endsWith("script")(Str.toLowerCase(name));
+              const touchesScript = onScript && name !== "actionScript";
+              const holds = name === "none" || (touchesScript && !scripts);
+              const checked = yield* lock(root, "--check");
+              assert.strictEqual(checked.ok, holds, label);
+              const before = lockText(root);
+              const updated = yield* lock(root, "--update");
+              assert.strictEqual(updated.ok, holds, label);
+              assert.strictEqual(lockText(root), before, label);
+
+              const id = touchesScript && scripts ? "script:test" : "ci";
+              const replaced = yield* lock(root, "--update", "--replace", id);
+              const refused =
+                name === "ignored" ||
+                name === "skipped" ||
+                (name === "droppedScript" && scripts);
+              assert.strictEqual(replaced.ok, !refused, label);
+              assert.strictEqual(
+                (yield* lock(root, "--check")).ok,
+                !refused || holds,
+                label
+              );
+              if (refused) assert.strictEqual(lockText(root), before, label);
+              const base = path.join(root, "base.json");
+              fs.writeFileSync(base, before);
+              const weaker = yield* lock(
+                root,
+                "--check",
+                "--base-manifest",
+                base
+              );
+              assert.strictEqual(weaker.ok, holds, label);
+            })
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000
+);
+
+it.effect(
   "replacing a workflow or script keeps every other invariant, even one with the same id",
   () =>
     Effect.gen(function* () {
@@ -494,263 +751,6 @@ it.effect(
           assert.strictEqual(lockText(root), before);
         })
       );
-    }).pipe(Effect.provide(NodeServices.layer)),
-  60_000
-);
-
-const GENUINE = {
-  category: "workflow",
-  sourcePath: "package.json",
-  minAssertions: 1,
-  description: "Package script test keeps its exact command.",
-} as const;
-const CUSTOM = {
-  none: {},
-  category: { category: "security" },
-  description: { description: "Custom." },
-  minAssertions: { minAssertions: 2 },
-  sourcePath: { sourcePath: CI },
-} as const;
-
-it.effect(
-  "only an entry shaped like a generated script lock is observed or replaced as one",
-  () =>
-    Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: {
-          custom: Rec.keys(CUSTOM),
-          action: ["update", "replace", "relock", "check"] as const,
-          observed: [true, false],
-        },
-        prop: ({ custom, action, observed }) =>
-          inRepo((root) =>
-            Effect.gen(function* () {
-              const label = JSON.stringify({ custom, action, observed });
-              assert.isTrue((yield* lock(root)).ok, label);
-              const { workflows, manifestDigest } = lockOf(root);
-              const entry = {
-                id: "script:test",
-                oracleDigest: manifestDigest,
-                ...GENUINE,
-                ...CUSTOM[custom],
-              };
-              const made = makeContractLockManifest({
-                workflows,
-                invariants: [entry],
-              });
-              assert.isTrue(Result.isSuccess(made), label);
-              if (Result.isFailure(made)) return;
-              put(root, LOCK, JSON.stringify(made.success));
-              const before = lockText(root);
-              const seen = path.join(root, "observed.json");
-              fs.writeFileSync(
-                seen,
-                JSON.stringify([
-                  {
-                    id: entry.id,
-                    oracleDigest: entry.oracleDigest,
-                    assertions: 2,
-                    passed: true,
-                  },
-                ])
-              );
-              const genuine = custom === "none";
-              const args = [
-                action === "check" ? "--check" : "--update",
-                ...(action === "replace" ? ["--replace", entry.id] : []),
-                ...(action === "relock" ? ["--script", "test"] : []),
-                ...(observed ? ["--observed", seen] : []),
-              ];
-              if (action === "replace" && !genuine) {
-                assert.strictEqual(
-                  yield* usageError([...args, "--cwd", root]),
-                  "usage",
-                  label
-                );
-                assert.strictEqual(lockText(root), before, label);
-                return;
-              }
-              const report = yield* lock(root, ...args);
-              assert.strictEqual(
-                report.ok,
-                genuine
-                  ? action === "replace"
-                  : observed && action !== "relock",
-                label
-              );
-              if (genuine && report.ok) {
-                const [after] = lockOf(root).invariants;
-                assert.notStrictEqual(after?.oracleDigest, entry.oracleDigest);
-                assert.isTrue((yield* lock(root, "--check")).ok, label);
-              } else
-                assert.deepStrictEqual(lockOf(root).invariants, [entry], label);
-              if (!report.ok) assert.strictEqual(lockText(root), before, label);
-            })
-          ),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }).pipe(Effect.provide(NodeServices.layer)),
-  60_000
-);
-
-it.effect(
-  "lock never overwrites a lock by accident and rejects misused options",
-  () =>
-    inRepo((root) =>
-      Effect.gen(function* () {
-        const at = ["--cwd", root];
-        assert.isTrue((yield* lock(root)).ok);
-        const before = lockText(root);
-        const usage = [
-          at,
-          ["--check", "--update", ...at],
-          ["--check", CI, ...at],
-          ["--check", "--script", "test", ...at],
-          ["--check", "--replace", "ci", ...at],
-          ["--check", "--allow-continue-on-error", ...at],
-          ["--update", "--replace", "absent", ...at],
-          ["--update", "--base-manifest", path.join(root, LOCK), ...at],
-          ["--replace", "ci", "--manifest", path.join(root, "new.json"), ...at],
-          [
-            "--observed",
-            LOCK,
-            "--manifest",
-            path.join(root, "new.json"),
-            ...at,
-          ],
-          ["--script"],
-          ["--force"],
-        ];
-        const verdict = yield* exhaustive({
-          axes: { args: usage },
-          prop: ({ args }) =>
-            Effect.map(usageError(args), (code) =>
-              assert.strictEqual(code, "usage", Arr.join(args, " "))
-            ),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.strictEqual(lockText(root), before);
-        assert.isFalse(
-          (yield* lock(root, "--check", "--observed", path.join(root, "no"))).ok
-        );
-        assert.isFalse(
-          (yield* lock(
-            root,
-            "--check",
-            "--base-manifest",
-            path.join(root, "no")
-          )).ok
-        );
-        const elsewhere = path.join(root, "linked.json");
-        fs.symlinkSync(path.join(root, "target.json"), elsewhere);
-        assert.strictEqual(
-          yield* usageError(["--manifest", elsewhere, ...at]),
-          "usage"
-        );
-        fs.rmSync(path.join(root, LOCK));
-        assert.isFalse((yield* lock(root, "--check")).ok);
-        assert.strictEqual(yield* usageError(["--update", ...at]), "io");
-        const help = yield* runCli(["lock", "--help"]);
-        assert.include(help.output, "proofseam lock --check");
-      })
-    ).pipe(Effect.provide(NodeServices.layer)),
-  60_000
-);
-
-it.effect(
-  "the gate reads source files and local actions from disk, whatever the envelope claims",
-  () =>
-    Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: {
-          source: [
-            "package.json",
-            "absent.ts",
-            "linked.ts",
-            ".github",
-          ] as const,
-          mode: ["flags", "envelope"] as const,
-          action: ["intact", "gutted", "linked"] as const,
-        },
-        prop: ({ source, mode, action }) =>
-          inRepo((root) =>
-            Effect.gen(function* () {
-              assert.isTrue((yield* lock(root)).ok);
-              const { workflows, manifestDigest } = lockOf(root);
-              const locked = makeContractLockManifest({
-                workflows,
-                invariants: [
-                  {
-                    id: "custom",
-                    category: "security",
-                    oracleDigest: manifestDigest,
-                    sourcePath: source,
-                    minAssertions: 1,
-                    description: "Custom.",
-                  },
-                ],
-              });
-              assert.isTrue(Result.isSuccess(locked));
-              if (Result.isFailure(locked)) return;
-              const observedInvariants = [
-                {
-                  id: "custom",
-                  oracleDigest: manifestDigest,
-                  sourcePath: source,
-                  assertions: 1,
-                  passed: true,
-                },
-              ];
-              fs.symlinkSync(
-                path.join(root, "package.json"),
-                path.join(root, "linked.ts")
-              );
-              if (action === "gutted") tamper(root, "actionScript");
-              if (action === "linked")
-                fs.symlinkSync(
-                  path.join(root, "package.json"),
-                  path.join(root, ACTION, "lib/link")
-                );
-              put(root, LOCK, JSON.stringify(locked.success));
-              put(root, "observed.json", JSON.stringify(observedInvariants));
-              put(
-                root,
-                "envelope.json",
-                JSON.stringify({
-                  manifest: locked.success,
-                  observedInvariants,
-                  sourcePaths: [source],
-                  localFiles: Rec.fromEntries(
-                    Arr.filter(Rec.toEntries(FILES), ([file]) =>
-                      Str.startsWith(ACTION)(file)
-                    )
-                  ),
-                })
-              );
-              const exitCode =
-                mode === "flags"
-                  ? yield* gate(
-                      root,
-                      "--observed",
-                      path.join(root, "observed.json")
-                    )
-                  : (yield* runCli([
-                      "gate",
-                      "contract-lock",
-                      path.join(root, "envelope.json"),
-                      "--cwd",
-                      root,
-                      "--json",
-                    ])).exitCode;
-              assert.strictEqual(
-                exitCode,
-                source === "package.json" && action === "intact" ? 0 : 2,
-                JSON.stringify({ source, mode, action })
-              );
-            })
-          ),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000
 );

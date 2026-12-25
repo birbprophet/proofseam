@@ -1,4 +1,3 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
@@ -6,6 +5,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as S from "effect/Schema";
 
+import * as LeanServices from "../../core/test/verifier/lean-services.ts";
 import * as Cli from "../src/index.ts";
 import { withTempWorkspace, writeFile } from "./verify-assay-harness.ts";
 
@@ -57,7 +57,7 @@ theorem leakyEmit_pos (flag : Bool) : leakyEmit flag > 0 := by
           "--cwd",
           dir,
           "--json",
-        ]).pipe(Effect.provide(NodeServices.layer));
+        ]).pipe(Effect.provide(LeanServices.layer));
         assert.strictEqual(defaultRes.exitCode, 0);
         const defaultParsed = yield* S.decodeEffect(
           S.fromJsonString(S.Array(C.VerificationReceipt))
@@ -75,7 +75,7 @@ theorem leakyEmit_pos (flag : Bool) : leakyEmit flag > 0 := by
           "--assay-samples",
           "40",
           "--json",
-        ]).pipe(Effect.provide(NodeServices.layer));
+        ]).pipe(Effect.provide(LeanServices.layer));
         assert.strictEqual(passRes.exitCode, 0, passRes.output);
         const passParsed = yield* S.decodeEffect(
           S.fromJsonString(Cli.VerifyAssayReport)
@@ -96,7 +96,7 @@ theorem leakyEmit_pos (flag : Bool) : leakyEmit flag > 0 := by
           "--assay-samples",
           "40",
           "--json",
-        ]).pipe(Effect.provide(NodeServices.layer));
+        ]).pipe(Effect.provide(LeanServices.layer));
         assert.strictEqual(failRes.exitCode, 2, failRes.output);
         const failParsed = yield* S.decodeEffect(
           S.fromJsonString(Cli.VerifyAssayReport)

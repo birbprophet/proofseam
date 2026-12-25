@@ -1,4 +1,3 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as V from "@proofseam/core/verifier";
@@ -7,6 +6,7 @@ import * as Result from "effect/Result";
 
 import { scanClosure } from "../../src/verifier/lean-audit.ts";
 import { resolveDepPolicy } from "../../src/verifier/olean-deps.ts";
+import * as LeanServices from "./lean-services.ts";
 import {
   LINES,
   project,
@@ -29,7 +29,7 @@ const inspect = (dir: string, cache: V.LeanDriverCache, maxTcbLoc?: number) =>
       sourcePath: "Main.lean",
       theorems: ["Main.t0"],
     },
-  }).pipe(Effect.provide(NodeServices.layer), Effect.result);
+  }).pipe(Effect.provide(LeanServices.layer), Effect.result);
 
 it.live(
   "shows statements exactly when its measured lines fit the default or configured budget",

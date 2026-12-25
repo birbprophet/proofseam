@@ -1,12 +1,12 @@
 import * as path from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Effect from "effect/Effect";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import * as LeanServices from "../../core/test/verifier/lean-services.ts";
 import {
   runCli,
   VerifyAssayReport,
@@ -118,7 +118,7 @@ it.live(
         });
         assert.strictEqual(roots._tag, "Passed", JSON.stringify(roots));
       })
-    ).pipe(Effect.provide(NodeServices.layer)),
+    ).pipe(Effect.provide(LeanServices.layer)),
   TIMEOUT
 );
 
@@ -234,6 +234,6 @@ it.live(
         });
         assert.strictEqual(assays._tag, "Passed", JSON.stringify(assays));
       })
-    ).pipe(Effect.provide(NodeServices.layer)),
+    ).pipe(Effect.provide(LeanServices.layer)),
   TIMEOUT
 );

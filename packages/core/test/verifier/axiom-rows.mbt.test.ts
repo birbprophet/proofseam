@@ -203,47 +203,118 @@ const expectedCodes = (input: {
 };
 
 it.effect(
-  "requires one unchanged type and closure for every assumed axiom, claimed or not and allowlisted or not, once sources change",
+  "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: {
-          before: STATES,
-          after: STATES,
-          claimed: [false, true] as const,
-          changed: [false, true] as const,
-          allowed: [false, true] as const,
-          mode: ["reports", "signatures", "none"] as const,
-        },
-        prop: (axes) =>
+        axes: { fault: ROW_KEYS },
+        prop: ({ fault }) =>
           Effect.sync(() => {
-            const { before, after, claimed, changed, allowed, mode } = axes;
-            const base = sideOf("base", before, claimed);
-            const head = sideOf(changed ? "head" : "base", after, claimed);
-            const result = V.compareStatementImmutability({
-              baseReceipt: base.receipt,
-              headReceipt: head.receipt,
-              ...{
-                reports: {
-                  baseStatements: base.report,
-                  headStatements: head.report,
-                },
-                signatures: {
-                  baseStatements: base.signatures,
-                  headStatements: head.signatures,
-                },
-                none: {},
-              }[mode],
-              ...(allowed
-                ? {
-                    allowedStandardAxioms: [...C.STANDARD_KERNEL_AXIOMS, GIFT],
-                  }
-                : {}),
+            const row = (
+              tag: string,
+              name: string,
+              patch: Readonly<Record<string, S.Json>> = {}
+            ) =>
+              `n:${tag}:${JSON.stringify({
+                name,
+                module: "Dep",
+                levelParams: [],
+                elaboratedType: "Main.P",
+                rawType: "C(Main.P,[])",
+                axioms: [name],
+                directReferences: ["Main.P"],
+                ...patch,
+              })}`;
+            const theorem = row("THM", "Main.ok", {
+              module: "Main",
+              axioms: fault === "noAxioms" ? ["propext"] : [GIFT, "propext"],
             });
+            const gift = row("AXM", GIFT);
+            const def = `n:DEF:${JSON.stringify(definition("True"))}`;
+            const rows = {
+              stated: [theorem, gift, def],
+              noAxioms: [theorem, def],
+              missing: [theorem, def],
+              duplicate: [theorem, gift, gift, def],
+              namesTheorem: [
+                theorem,
+                gift,
+                row("AXM", "Main.ok", { axioms: ["Main.ok"] }),
+                def,
+              ],
+              kernelName: [theorem, gift, row("AXM", "propext"), def],
+              foreignModule: [
+                theorem,
+                row("AXM", GIFT, { module: "Other" }),
+                def,
+              ],
+              notItself: [theorem, row("AXM", GIFT, { axioms: [] }), def],
+              malformed: [theorem, row("AXM", GIFT, { rawType: 1 }), def],
+              beforeTheorem: [gift, theorem, def],
+              afterDefinition: [theorem, def, gift],
+              unexpected: [theorem, gift, row("AXM", "Main.stray"), def],
+              forbidden: [
+                theorem,
+                row("AXM", GIFT, { axioms: [GIFT, "sorryAx"] }),
+                def,
+              ],
+              unresolved: [
+                theorem,
+                row("AXM", GIFT, { directReferences: ["Main.gone"] }),
+                def,
+              ],
+            }[fault];
+            const parsed = V.parseStatementInspectorOutput({
+              output: `${Arr.join(
+                ["n:START:v", "n:MOD:Dep", "n:MOD:Main", ...rows, "n:END"],
+                "\n"
+              )}\n`,
+              nonce: "n",
+              expectedVersion: "v",
+              toolchain: TOOLCHAIN,
+              moduleName: "Main",
+              specHash: C.sha256Digest("spec"),
+              closureModules: ["Dep", "Main"],
+              stdAllowedPrefixes: [],
+              expectedAxioms: [GIFT, "Main.ok"],
+              includeImports: true,
+              sandbox: "bwrap",
+              memGuard: "systemd",
+            });
+            const label = JSON.stringify({ fault, parsed });
+            assert.strictEqual(
+              Result.isSuccess(parsed) ? "stated" : parsed.failure.code,
+              ROWS[fault],
+              label
+            );
+            if (Result.isFailure(parsed)) return;
+            const report = parsed.success;
+            assert.strictEqual(
+              "expectedAxioms" in report,
+              fault === "stated",
+              label
+            );
             assert.deepStrictEqual(
-              codesOf(result),
-              expectedCodes(axes),
-              JSON.stringify({ axes, result })
+              Arr.map(report.theorems, (t) => t.name),
+              ["Main.ok"],
+              label
+            );
+            assert.strictEqual("importedTheorems" in report, false, label);
+            const { reportDigest, ...body } = report;
+            assert.strictEqual(
+              reportDigest,
+              V.computeStatementReportDigest(body),
+              label
+            );
+            if (fault !== "stated") return;
+            assert.deepStrictEqual(
+              Arr.map(report.expectedAxioms ?? [], (a) => [
+                a.name,
+                a.module,
+                ...a.closureNames,
+              ]),
+              [[GIFT, "Dep", "Main.P"]],
+              label
             );
           }),
       });
@@ -388,118 +459,47 @@ const ROW_KEYS = [
 ] as const satisfies ReadonlyArray<keyof typeof ROWS>;
 
 it.effect(
-  "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows",
+  "requires one unchanged type and closure for every assumed axiom, claimed or not and allowlisted or not, once sources change",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: { fault: ROW_KEYS },
-        prop: ({ fault }) =>
+        axes: {
+          before: STATES,
+          after: STATES,
+          claimed: [false, true] as const,
+          changed: [false, true] as const,
+          allowed: [false, true] as const,
+          mode: ["reports", "signatures", "none"] as const,
+        },
+        prop: (axes) =>
           Effect.sync(() => {
-            const row = (
-              tag: string,
-              name: string,
-              patch: Readonly<Record<string, S.Json>> = {}
-            ) =>
-              `n:${tag}:${JSON.stringify({
-                name,
-                module: "Dep",
-                levelParams: [],
-                elaboratedType: "Main.P",
-                rawType: "C(Main.P,[])",
-                axioms: [name],
-                directReferences: ["Main.P"],
-                ...patch,
-              })}`;
-            const theorem = row("THM", "Main.ok", {
-              module: "Main",
-              axioms: fault === "noAxioms" ? ["propext"] : [GIFT, "propext"],
+            const { before, after, claimed, changed, allowed, mode } = axes;
+            const base = sideOf("base", before, claimed);
+            const head = sideOf(changed ? "head" : "base", after, claimed);
+            const result = V.compareStatementImmutability({
+              baseReceipt: base.receipt,
+              headReceipt: head.receipt,
+              ...{
+                reports: {
+                  baseStatements: base.report,
+                  headStatements: head.report,
+                },
+                signatures: {
+                  baseStatements: base.signatures,
+                  headStatements: head.signatures,
+                },
+                none: {},
+              }[mode],
+              ...(allowed
+                ? {
+                    allowedStandardAxioms: [...C.STANDARD_KERNEL_AXIOMS, GIFT],
+                  }
+                : {}),
             });
-            const gift = row("AXM", GIFT);
-            const def = `n:DEF:${JSON.stringify(definition("True"))}`;
-            const rows = {
-              stated: [theorem, gift, def],
-              noAxioms: [theorem, def],
-              missing: [theorem, def],
-              duplicate: [theorem, gift, gift, def],
-              namesTheorem: [
-                theorem,
-                gift,
-                row("AXM", "Main.ok", { axioms: ["Main.ok"] }),
-                def,
-              ],
-              kernelName: [theorem, gift, row("AXM", "propext"), def],
-              foreignModule: [
-                theorem,
-                row("AXM", GIFT, { module: "Other" }),
-                def,
-              ],
-              notItself: [theorem, row("AXM", GIFT, { axioms: [] }), def],
-              malformed: [theorem, row("AXM", GIFT, { rawType: 1 }), def],
-              beforeTheorem: [gift, theorem, def],
-              afterDefinition: [theorem, def, gift],
-              unexpected: [theorem, gift, row("AXM", "Main.stray"), def],
-              forbidden: [
-                theorem,
-                row("AXM", GIFT, { axioms: [GIFT, "sorryAx"] }),
-                def,
-              ],
-              unresolved: [
-                theorem,
-                row("AXM", GIFT, { directReferences: ["Main.gone"] }),
-                def,
-              ],
-            }[fault];
-            const parsed = V.parseStatementInspectorOutput({
-              output: `${Arr.join(
-                ["n:START:v", "n:MOD:Dep", "n:MOD:Main", ...rows, "n:END"],
-                "\n"
-              )}\n`,
-              nonce: "n",
-              expectedVersion: "v",
-              toolchain: TOOLCHAIN,
-              moduleName: "Main",
-              specHash: C.sha256Digest("spec"),
-              closureModules: ["Dep", "Main"],
-              stdAllowedPrefixes: [],
-              expectedAxioms: [GIFT, "Main.ok"],
-              includeImports: true,
-              sandbox: "bwrap",
-              memGuard: "systemd",
-            });
-            const label = JSON.stringify({ fault, parsed });
-            assert.strictEqual(
-              Result.isSuccess(parsed) ? "stated" : parsed.failure.code,
-              ROWS[fault],
-              label
-            );
-            if (Result.isFailure(parsed)) return;
-            const report = parsed.success;
-            assert.strictEqual(
-              "expectedAxioms" in report,
-              fault === "stated",
-              label
-            );
             assert.deepStrictEqual(
-              Arr.map(report.theorems, (t) => t.name),
-              ["Main.ok"],
-              label
-            );
-            assert.strictEqual("importedTheorems" in report, false, label);
-            const { reportDigest, ...body } = report;
-            assert.strictEqual(
-              reportDigest,
-              V.computeStatementReportDigest(body),
-              label
-            );
-            if (fault !== "stated") return;
-            assert.deepStrictEqual(
-              Arr.map(report.expectedAxioms ?? [], (a) => [
-                a.name,
-                a.module,
-                ...a.closureNames,
-              ]),
-              [[GIFT, "Dep", "Main.P"]],
-              label
+              codesOf(result),
+              expectedCodes(axes),
+              JSON.stringify({ axes, result })
             );
           }),
       });

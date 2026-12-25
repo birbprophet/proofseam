@@ -110,6 +110,263 @@ const ACQUIRE: ReadonlyArray<(base: string, key: string) => string> = [
 ];
 
 it.effect(
+  "follows Node modules through every import form",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          module: ["crypto", "perf_hooks", "process"] as const,
+          prefix: ["", "node:"] as const,
+          load: Rec.keys(LOADS),
+          broken: [false, true] as const,
+        },
+        prop: ({ module, prefix, load, broken }) =>
+          Effect.sync(() => {
+            const loader: Load = LOADS[load];
+            for (const path of MODULES[module]) {
+              const built = loader(`${prefix}${module}`, path);
+              if (built === undefined) continue;
+              assertMarked(breakLines(built, [broken]));
+              const unrelated = loader(`./${module}.ts`, path);
+              if (module !== "perf_hooks" || unrelated === undefined) {
+                assert.deepStrictEqual(
+                  linesOf(Str.replaceAll("@", "")(unrelated ?? "")),
+                  []
+                );
+              }
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.deepStrictEqual(
+        linesOf(
+          'import { webcrypto as w } from "node:crypto";\nw.randomUUID();\nglobalThis.crypto.webcrypto.getRandomValues(b);'
+        ),
+        [2, 3]
+      );
+    }),
+  TIMEOUT
+);
+
+const DATES = [
+  "Date",
+  "globalThis.Date",
+  "(Date)",
+  'globalThis["Date"]',
+  "D",
+] as const;
+
+it.effect(
+  "ignores a type-only or ambient import and follows the same import at run time",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          form: Arr.range(0, ERASABLE.length - 1),
+          unrelated: Arr.range(0, UNRELATED.length - 1),
+          erased: [false, true] as const,
+          broken: [false, true] as const,
+        },
+        prop: ({ form, unrelated, erased, broken }) =>
+          Effect.sync(() => {
+            const [mark, write] = ERASABLE[form] ?? ["", () => ""];
+            const use = erased
+              ? (UNRELATED[unrelated] ?? "")
+              : "@K.performance.now();";
+            assertMarked(
+              `${write(erased ? mark : "")}\n${breakLines(use, [broken])}`
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const MODULES = {
+  crypto: ["randomUUID", "getRandomValues"],
+  perf_hooks: ["performance.now"],
+  process: ["hrtime"],
+} as const;
+type Load = (module: string, path: string) => string | undefined;
+const LOADS = {
+  namespace: (m, k) => `import * as K from "${m}";\n@K.${k}();`,
+  default: (m, k) => `import K from "${m}";\n@K.${k}();`,
+  namespaceDefault: (m, k) => `import * as K from "${m}";\n@K.default.${k}();`,
+  namedDefault: (m, k) => `import { default as K } from "${m}";\n@K.${k}();`,
+  commonjs: (m, k) => `const K = require("${m}");\n@K.${k}();`,
+  importEquals: (m, k) => `import K = require("${m}");\n@K.${k}();`,
+  qualified: (m, k) => `import K = require("${m}");\nimport @r = K.${k};\nr();`,
+  dynamic: (m, k) => `const K = await import("${m}");\n@K.${k}();`,
+  named: (m, k) => {
+    const [head, tail] = Str.split(".")(k);
+    return tail === undefined
+      ? `import { ${head} as @r } from "${m}";\nr();`
+      : `import { ${head} as r } from "${m}";\n@r.${tail}();`;
+  },
+  stringNamed: (m, k) => {
+    const [head, tail] = Str.split(".")(k);
+    return tail === undefined
+      ? `import { "${head}" as @r } from "${m}";\nr();`
+      : undefined;
+  },
+  reexported: (m, k) =>
+    Str.includes(".")(k)
+      ? undefined
+      : `export { other, @${k}, last } from "${m}";`,
+} satisfies Readonly<Record<string, Load>>;
+
+it.effect(
+  "ignores a local function that only shares the loader's name",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x259_0009,
+        runs: 6_000,
+        gen: (t) => {
+          const kind = t.pick(HEAD_KINDS) ?? "open";
+          return {
+            kind,
+            head: t.pick(Arr.fromIterable<string>(HEADS[kind])) ?? "",
+            layers: Arr.makeBy(t.int(0, 3), () => {
+              const hides = t.int(0, 3) === 0;
+              return {
+                hides,
+                form: t.int(0, (hides ? HIDING : OPEN).length - 1),
+              };
+            }),
+            rebound: t.int(0, 4) === 0,
+          };
+        },
+        prop: ({ kind, head, layers, rebound }) =>
+          Effect.sync(() => {
+            const tracked = rebound || kind === "loader";
+            const uses = (visible: boolean) =>
+              visible || tracked ? `@${USE}` : USE;
+            const after = kind === "open" || kind === "loader";
+            const layered = Arr.reduce(
+              layers,
+              uses(after && !Arr.some(layers, (layer) => layer.hides)),
+              (inner, { hides, form }) =>
+                (hides ? HIDING : OPEN)[form]?.(inner) ?? inner
+            );
+            const declared = Str.replace(
+              / LOAD/u,
+              tracked ? ` @${LOAD}` : ` ${LOAD}`
+            )(Str.replace("@LOAD", `@${LOAD}`)(head));
+            assertMarked(
+              Arr.join(
+                [
+                  uses(kind !== "hidden"),
+                  declared,
+                  uses(after),
+                  layered,
+                  uses(after),
+                  rebound
+                    ? "{ const require = module.createRequire(url); }"
+                    : "",
+                ],
+                "\n"
+              )
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const ERASABLE: ReadonlyArray<readonly [string, (mark: string) => string]> = [
+  ["type ", (t) => `import ${t}K = require("node:perf_hooks");`],
+  ["type ", (t) => `export import ${t}K = require("node:perf_hooks");`],
+  ["type ", (t) => `import ${t}K = globalThis;`],
+  ["type ", (t) => `import ${t}K from "node:perf_hooks";`],
+  ["type ", (t) => `import ${t}* as K from "node:perf_hooks";`],
+  ["type ", (t) => `import ${t}{ default as K } from "node:perf_hooks";`],
+  ["type ", (t) => `import { ${t}default as K } from "node:perf_hooks";`],
+  ["declare ", (t) => `${t}module N { import K = require("perf_hooks"); }`],
+  ["declare ", (t) => `export ${t}namespace N { import K = globalThis; }`],
+  ["declare ", (t) => `${t}namespace N { const K = globalThis; }`],
+];
+const UNRELATED: ReadonlyArray<string> = [
+  "function read(K: Clock) { return K.performance.now(); }",
+  "const read = ({ K }: Clock) => K.performance.now();",
+  "{ const K = stub; K.performance.now(); }",
+  "for (const K of stubs) K.performance.now();",
+  "class C { read(K = stub) { return K.performance.now(); } }",
+];
+
+it.effect(
+  "reports a date exactly when it is called as a function or may be built without a value",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x259_0005,
+        runs: 2_000,
+        gen: (t) => ({
+          date: t.pick(DATES) ?? "Date",
+          built: t.int(0, 3) > 0,
+          args: Arr.makeBy(t.int(0, 3), (i) => ({
+            spread: t.int(0, 1) === 1,
+            text: t.pick(["0", '"2025-01-01"', "epochMs"]) ?? `${i}`,
+          })),
+          bare: t.int(0, 1) === 1,
+        }),
+        prop: ({ date, built, args, bare }) =>
+          Effect.sync(() => {
+            const list = Arr.join(
+              Arr.map(args, (a) => (a.spread ? `...parts` : a.text)),
+              ", "
+            );
+            const call = built && bare && args.length === 0 ? "" : `(${list})`;
+            const code = `const D = Date;\nconst value = ${built ? "new " : ""}${date}${call};`;
+            const mayReadClock = !built || Arr.every(args, (a) => a.spread);
+            assert.deepStrictEqual(
+              linesOf(code),
+              mayReadClock ? [2] : [],
+              code
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const LOADERS = [
+  ["", "require"],
+  ["", "module.require"],
+  ["", "globalThis.process.getBuiltinModule"],
+  ["const { require: first } = module;", "first"],
+  ['import { getBuiltinModule as first } from "process";', "first"],
+  [
+    'import { createRequire as make } from "node:module";',
+    "make(import.meta.url)",
+  ],
+  ['import M = require("module");', "M.createRequire(import.meta.url)"],
+  [
+    'import { Module } from "node:module"; const require = Module.createRequire(import.meta.url);',
+    "require",
+  ],
+  [
+    'const { createRequire: make } = process.getBuiltinModule("module");',
+    "make(import.meta.url)",
+  ],
+  [
+    'import { createRequire } from "module"; const require = createRequire(import.meta.url);',
+    "require",
+  ],
+] as const;
+const LOADED: ReadonlyArray<
+  (call: string, head: string, rest: string) => string
+> = [
+  (c, h, r) => `const K = ${c}; const v = K.${h}; @v${r}();`,
+  (c, h, r) => `const { ${h}: v } = ${c}; @v${r}();`,
+  (c, h, r) => `let K; K = ${c}; @K.${h}${r}();`,
+  (c, h, r) => `@${c}.${h}${r}();`,
+];
+
+it.effect(
   "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it",
   () =>
     Effect.gen(function* () {
@@ -155,268 +412,6 @@ it.effect(
                 )
               )
             );
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }),
-  TIMEOUT
-);
-
-const DATES = [
-  "Date",
-  "globalThis.Date",
-  "(Date)",
-  'globalThis["Date"]',
-  "D",
-] as const;
-
-it.effect(
-  "reports a date exactly when it is called as a function or may be built without a value",
-  () =>
-    Effect.gen(function* () {
-      const verdict = yield* checkTape({
-        seed: 0x259_0005,
-        runs: 2_000,
-        gen: (t) => ({
-          date: t.pick(DATES) ?? "Date",
-          built: t.int(0, 3) > 0,
-          args: Arr.makeBy(t.int(0, 3), (i) => ({
-            spread: t.int(0, 1) === 1,
-            text: t.pick(["0", '"2025-01-01"', "epochMs"]) ?? `${i}`,
-          })),
-          bare: t.int(0, 1) === 1,
-        }),
-        prop: ({ date, built, args, bare }) =>
-          Effect.sync(() => {
-            const list = Arr.join(
-              Arr.map(args, (a) => (a.spread ? `...parts` : a.text)),
-              ", "
-            );
-            const call = built && bare && args.length === 0 ? "" : `(${list})`;
-            const code = `const D = Date;\nconst value = ${built ? "new " : ""}${date}${call};`;
-            const mayReadClock = !built || Arr.every(args, (a) => a.spread);
-            assert.deepStrictEqual(
-              linesOf(code),
-              mayReadClock ? [2] : [],
-              code
-            );
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }),
-  TIMEOUT
-);
-
-const MODULES = {
-  crypto: ["randomUUID", "getRandomValues"],
-  perf_hooks: ["performance.now"],
-  process: ["hrtime"],
-} as const;
-type Load = (module: string, path: string) => string | undefined;
-const LOADS = {
-  namespace: (m, k) => `import * as K from "${m}";\n@K.${k}();`,
-  default: (m, k) => `import K from "${m}";\n@K.${k}();`,
-  namespaceDefault: (m, k) => `import * as K from "${m}";\n@K.default.${k}();`,
-  namedDefault: (m, k) => `import { default as K } from "${m}";\n@K.${k}();`,
-  commonjs: (m, k) => `const K = require("${m}");\n@K.${k}();`,
-  importEquals: (m, k) => `import K = require("${m}");\n@K.${k}();`,
-  qualified: (m, k) => `import K = require("${m}");\nimport @r = K.${k};\nr();`,
-  dynamic: (m, k) => `const K = await import("${m}");\n@K.${k}();`,
-  named: (m, k) => {
-    const [head, tail] = Str.split(".")(k);
-    return tail === undefined
-      ? `import { ${head} as @r } from "${m}";\nr();`
-      : `import { ${head} as r } from "${m}";\n@r.${tail}();`;
-  },
-  stringNamed: (m, k) => {
-    const [head, tail] = Str.split(".")(k);
-    return tail === undefined
-      ? `import { "${head}" as @r } from "${m}";\nr();`
-      : undefined;
-  },
-  reexported: (m, k) =>
-    Str.includes(".")(k)
-      ? undefined
-      : `export { other, @${k}, last } from "${m}";`,
-} satisfies Readonly<Record<string, Load>>;
-
-it.effect(
-  "follows Node modules through every import form",
-  () =>
-    Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: {
-          module: ["crypto", "perf_hooks", "process"] as const,
-          prefix: ["", "node:"] as const,
-          load: Rec.keys(LOADS),
-          broken: [false, true] as const,
-        },
-        prop: ({ module, prefix, load, broken }) =>
-          Effect.sync(() => {
-            const loader: Load = LOADS[load];
-            for (const path of MODULES[module]) {
-              const built = loader(`${prefix}${module}`, path);
-              if (built === undefined) continue;
-              assertMarked(breakLines(built, [broken]));
-              const unrelated = loader(`./${module}.ts`, path);
-              if (module !== "perf_hooks" || unrelated === undefined) {
-                assert.deepStrictEqual(
-                  linesOf(Str.replaceAll("@", "")(unrelated ?? "")),
-                  []
-                );
-              }
-            }
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.deepStrictEqual(
-        linesOf(
-          'import { webcrypto as w } from "node:crypto";\nw.randomUUID();\nglobalThis.crypto.webcrypto.getRandomValues(b);'
-        ),
-        [2, 3]
-      );
-    }),
-  TIMEOUT
-);
-
-const ERASABLE: ReadonlyArray<readonly [string, (mark: string) => string]> = [
-  ["type ", (t) => `import ${t}K = require("node:perf_hooks");`],
-  ["type ", (t) => `export import ${t}K = require("node:perf_hooks");`],
-  ["type ", (t) => `import ${t}K = globalThis;`],
-  ["type ", (t) => `import ${t}K from "node:perf_hooks";`],
-  ["type ", (t) => `import ${t}* as K from "node:perf_hooks";`],
-  ["type ", (t) => `import ${t}{ default as K } from "node:perf_hooks";`],
-  ["type ", (t) => `import { ${t}default as K } from "node:perf_hooks";`],
-  ["declare ", (t) => `${t}module N { import K = require("perf_hooks"); }`],
-  ["declare ", (t) => `export ${t}namespace N { import K = globalThis; }`],
-  ["declare ", (t) => `${t}namespace N { const K = globalThis; }`],
-];
-const UNRELATED: ReadonlyArray<string> = [
-  "function read(K: Clock) { return K.performance.now(); }",
-  "const read = ({ K }: Clock) => K.performance.now();",
-  "{ const K = stub; K.performance.now(); }",
-  "for (const K of stubs) K.performance.now();",
-  "class C { read(K = stub) { return K.performance.now(); } }",
-];
-
-it.effect(
-  "ignores a type-only or ambient import and follows the same import at run time",
-  () =>
-    Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: {
-          form: Arr.range(0, ERASABLE.length - 1),
-          unrelated: Arr.range(0, UNRELATED.length - 1),
-          erased: [false, true] as const,
-          broken: [false, true] as const,
-        },
-        prop: ({ form, unrelated, erased, broken }) =>
-          Effect.sync(() => {
-            const [mark, write] = ERASABLE[form] ?? ["", () => ""];
-            const use = erased
-              ? (UNRELATED[unrelated] ?? "")
-              : "@K.performance.now();";
-            assertMarked(
-              `${write(erased ? mark : "")}\n${breakLines(use, [broken])}`
-            );
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }),
-  TIMEOUT
-);
-
-const LOADERS = [
-  ["", "require"],
-  ["", "module.require"],
-  ["", "globalThis.process.getBuiltinModule"],
-  ["const { require: first } = module;", "first"],
-  ['import { getBuiltinModule as first } from "process";', "first"],
-  [
-    'import { createRequire as make } from "node:module";',
-    "make(import.meta.url)",
-  ],
-  ['import M = require("module");', "M.createRequire(import.meta.url)"],
-  [
-    'import { Module } from "node:module"; const require = Module.createRequire(import.meta.url);',
-    "require",
-  ],
-  [
-    'const { createRequire: make } = process.getBuiltinModule("module");',
-    "make(import.meta.url)",
-  ],
-  [
-    'import { createRequire } from "module"; const require = createRequire(import.meta.url);',
-    "require",
-  ],
-] as const;
-const LOADED: ReadonlyArray<
-  (call: string, head: string, rest: string) => string
-> = [
-  (c, h, r) => `const K = ${c}; const v = K.${h}; @v${r}();`,
-  (c, h, r) => `const { ${h}: v } = ${c}; @v${r}();`,
-  (c, h, r) => `let K; K = ${c}; @K.${h}${r}();`,
-  (c, h, r) => `@${c}.${h}${r}();`,
-];
-
-it.effect(
-  "follows a module loader through any chain of aliases",
-  () =>
-    Effect.gen(function* () {
-      const verdict = yield* checkTape({
-        seed: 0x259_0008,
-        runs: 4_000,
-        gen: (t) => ({
-          loader: t.pick(LOADERS) ?? LOADERS[0],
-          wraps: Arr.makeBy(t.int(0, 2), () => t.int(0, WRAPS.length - 1)),
-          hops: Arr.makeBy(t.int(0, 4), () => t.int(0, CARRY.length - 1)),
-          reversed: t.int(0, 1) === 1,
-          related: t.int(0, 3) > 0,
-          prefix: t.pick(["", "node:"]) ?? "",
-          loaded: t.int(0, LOADED.length - 1),
-          breaks: Arr.makeBy(7, () => t.int(0, 2) === 0),
-        }),
-        prop: ({
-          loader: [setup, start],
-          wraps,
-          hops,
-          reversed,
-          related,
-          prefix,
-          loaded,
-          breaks,
-        }) =>
-          Effect.sync(() => {
-            const wrapped = Arr.reduce(
-              wraps,
-              String(start),
-              (inner, w) => WRAPS[w]?.(inner) ?? inner
-            );
-            const steps = Arr.map(
-              hops,
-              (h, i) =>
-                CARRY[h]?.(`l${i + 1}`, i === 0 ? wrapped : `l${i}`) ?? ""
-            );
-            const held = hops.length === 0 ? wrapped : `l${hops.length}`;
-            const specifier = related
-              ? `${prefix}perf_hooks`
-              : "./perf_hooks.ts";
-            const code = breakLines(
-              Arr.join(
-                [
-                  setup,
-                  ...(reversed ? Arr.reverse(steps) : steps),
-                  LOADED[loaded]?.(
-                    `${held}("${specifier}")`,
-                    "performance",
-                    ".now"
-                  ) ?? "",
-                ],
-                "\n"
-              ),
-              breaks
-            );
-            assertMarked(related ? code : Str.replaceAll("@", "")(code));
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -506,57 +501,34 @@ const LOAD = 'require("node:crypto").randomUUID()';
 const USE = `${LOAD};`;
 
 it.effect(
-  "ignores a local function that only shares the loader's name",
+  "separates overwriting a source from reading it",
   () =>
     Effect.gen(function* () {
       const verdict = yield* checkTape({
-        seed: 0x259_0009,
-        runs: 6_000,
-        gen: (t) => {
-          const kind = t.pick(HEAD_KINDS) ?? "open";
-          return {
-            kind,
-            head: t.pick(Arr.fromIterable<string>(HEADS[kind])) ?? "",
-            layers: Arr.makeBy(t.int(0, 3), () => {
-              const hides = t.int(0, 3) === 0;
-              return {
-                hides,
-                form: t.int(0, (hides ? HIDING : OPEN).length - 1),
-              };
-            }),
-            rebound: t.int(0, 4) === 0,
-          };
-        },
-        prop: ({ kind, head, layers, rebound }) =>
+        seed: 0x259_0007,
+        runs: 2_000,
+        gen: (t) =>
+          Arr.makeBy(t.int(1, 6), () => {
+            const read = t.int(0, 1) === 1;
+            return {
+              read,
+              form: t.int(0, (read ? READS : WRITES).length - 1),
+              target: `${t.pick(ROOTS.slice(0, 6)) ?? ""}${t.pick(SOURCES) ?? "Date.now"}`,
+            };
+          }),
+        prop: (rows) =>
           Effect.sync(() => {
-            const tracked = rebound || kind === "loader";
-            const uses = (visible: boolean) =>
-              visible || tracked ? `@${USE}` : USE;
-            const after = kind === "open" || kind === "loader";
-            const layered = Arr.reduce(
-              layers,
-              uses(after && !Arr.some(layers, (layer) => layer.hides)),
-              (inner, { hides, form }) =>
-                (hides ? HIDING : OPEN)[form]?.(inner) ?? inner
+            const code = Arr.join(
+              Arr.map(
+                rows,
+                (r) => (r.read ? READS : WRITES)[r.form]?.(r.target) ?? ""
+              ),
+              "\n"
             );
-            const declared = Str.replace(
-              / LOAD/u,
-              tracked ? ` @${LOAD}` : ` ${LOAD}`
-            )(Str.replace("@LOAD", `@${LOAD}`)(head));
-            assertMarked(
-              Arr.join(
-                [
-                  uses(kind !== "hidden"),
-                  declared,
-                  uses(after),
-                  layered,
-                  uses(after),
-                  rebound
-                    ? "{ const require = module.createRequire(url); }"
-                    : "",
-                ],
-                "\n"
-              )
+            assert.deepStrictEqual(
+              linesOf(code),
+              Arr.flatMap(rows, (r, i) => (r.read ? [i + 1] : [])),
+              code
             );
           }),
       });
@@ -663,35 +635,63 @@ const READS: ReadonlyArray<(target: string) => string> = [
 ];
 
 it.effect(
-  "separates overwriting a source from reading it",
+  "follows a module loader through any chain of aliases",
   () =>
     Effect.gen(function* () {
       const verdict = yield* checkTape({
-        seed: 0x259_0007,
-        runs: 2_000,
-        gen: (t) =>
-          Arr.makeBy(t.int(1, 6), () => {
-            const read = t.int(0, 1) === 1;
-            return {
-              read,
-              form: t.int(0, (read ? READS : WRITES).length - 1),
-              target: `${t.pick(ROOTS.slice(0, 6)) ?? ""}${t.pick(SOURCES) ?? "Date.now"}`,
-            };
-          }),
-        prop: (rows) =>
+        seed: 0x259_0008,
+        runs: 4_000,
+        gen: (t) => ({
+          loader: t.pick(LOADERS) ?? LOADERS[0],
+          wraps: Arr.makeBy(t.int(0, 2), () => t.int(0, WRAPS.length - 1)),
+          hops: Arr.makeBy(t.int(0, 4), () => t.int(0, CARRY.length - 1)),
+          reversed: t.int(0, 1) === 1,
+          related: t.int(0, 3) > 0,
+          prefix: t.pick(["", "node:"]) ?? "",
+          loaded: t.int(0, LOADED.length - 1),
+          breaks: Arr.makeBy(7, () => t.int(0, 2) === 0),
+        }),
+        prop: ({
+          loader: [setup, start],
+          wraps,
+          hops,
+          reversed,
+          related,
+          prefix,
+          loaded,
+          breaks,
+        }) =>
           Effect.sync(() => {
-            const code = Arr.join(
-              Arr.map(
-                rows,
-                (r) => (r.read ? READS : WRITES)[r.form]?.(r.target) ?? ""
+            const wrapped = Arr.reduce(
+              wraps,
+              String(start),
+              (inner, w) => WRAPS[w]?.(inner) ?? inner
+            );
+            const steps = Arr.map(
+              hops,
+              (h, i) =>
+                CARRY[h]?.(`l${i + 1}`, i === 0 ? wrapped : `l${i}`) ?? ""
+            );
+            const held = hops.length === 0 ? wrapped : `l${hops.length}`;
+            const specifier = related
+              ? `${prefix}perf_hooks`
+              : "./perf_hooks.ts";
+            const code = breakLines(
+              Arr.join(
+                [
+                  setup,
+                  ...(reversed ? Arr.reverse(steps) : steps),
+                  LOADED[loaded]?.(
+                    `${held}("${specifier}")`,
+                    "performance",
+                    ".now"
+                  ) ?? "",
+                ],
+                "\n"
               ),
-              "\n"
+              breaks
             );
-            assert.deepStrictEqual(
-              linesOf(code),
-              Arr.flatMap(rows, (r, i) => (r.read ? [i + 1] : [])),
-              code
-            );
+            assertMarked(related ? code : Str.replaceAll("@", "")(code));
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

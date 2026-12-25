@@ -27,6 +27,55 @@ const digestIn = (message: string) =>
   C.Sha256Digest.make(/sha256:[0-9a-f]{64}/u.exec(message)?.[0] ?? "");
 
 it.live(
+  "refuses a real plain library that reaches Lean through a pinned meta library",
+  () =>
+    withFixture({
+      deps: ["layered"],
+      run: (root, cache) =>
+        Effect.gen(function* () {
+          const verdict = yield* exhaustive({
+            axes: {
+              imported: ["Plain", "Upper"] as const,
+              plain: [false, true],
+            },
+            prop: ({ imported, plain }) =>
+              Effect.gen(function* () {
+                const label = `${imported} ${String(plain)}`;
+                const result = yield* audit({
+                  dir: project({
+                    root,
+                    name: imported,
+                    files: {
+                      Main: `import ${imported}\ntheorem Main.ok : 1 = 1 := rfl\n`,
+                    },
+                  }),
+                  cache,
+                  config: {
+                    leanPaths: [path.join(root, "deps", "layered")],
+                    leanDeps: [
+                      { root: "Dep", meta: true },
+                      { root: "Plain", meta: !plain },
+                      { root: "Upper", meta: !plain },
+                    ],
+                  },
+                });
+                refused({
+                  result,
+                  code: "unaudited-import",
+                  message: plain
+                    ? /Plain external module Plain imports Dep/
+                    : /Unpinned external root/,
+                  label,
+                });
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        }),
+    }),
+  TIMEOUT
+);
+
+it.live(
   "records a changed or relabelled library in receipts that claim no theorem",
   () =>
     withFixture({
@@ -163,55 +212,6 @@ it.live(
             "Passed",
             JSON.stringify(relabelled)
           );
-        }),
-    }),
-  TIMEOUT
-);
-
-it.live(
-  "refuses a real plain library that reaches Lean through a pinned meta library",
-  () =>
-    withFixture({
-      deps: ["layered"],
-      run: (root, cache) =>
-        Effect.gen(function* () {
-          const verdict = yield* exhaustive({
-            axes: {
-              imported: ["Plain", "Upper"] as const,
-              plain: [false, true],
-            },
-            prop: ({ imported, plain }) =>
-              Effect.gen(function* () {
-                const label = `${imported} ${String(plain)}`;
-                const result = yield* audit({
-                  dir: project({
-                    root,
-                    name: imported,
-                    files: {
-                      Main: `import ${imported}\ntheorem Main.ok : 1 = 1 := rfl\n`,
-                    },
-                  }),
-                  cache,
-                  config: {
-                    leanPaths: [path.join(root, "deps", "layered")],
-                    leanDeps: [
-                      { root: "Dep", meta: true },
-                      { root: "Plain", meta: !plain },
-                      { root: "Upper", meta: !plain },
-                    ],
-                  },
-                });
-                refused({
-                  result,
-                  code: "unaudited-import",
-                  message: plain
-                    ? /Plain external module Plain imports Dep/
-                    : /Unpinned external root/,
-                  label,
-                });
-              }),
-          });
-          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         }),
     }),
   TIMEOUT

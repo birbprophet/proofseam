@@ -1,7 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
@@ -12,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import * as LeanServices from "./lean-services.ts";
 import {
   accepted,
   audit,
@@ -200,7 +200,7 @@ it.live(
                   driverCache: cache,
                   leanPaths: [honest],
                   leanDeps: [{ root: "Dep", sha256: pin }],
-                }).pipe(Layer.provide(NodeServices.layer))
+                }).pipe(Layer.provide(LeanServices.layer))
               ),
               Effect.result
             )

@@ -108,12 +108,18 @@ export const unwrap = (n: unknown): unknown => {
   while (isNode(cur) && TRANSPARENT.has(typeOf(cur))) cur = cur["expression"];
   return cur;
 };
-export const childrenOf = (n: AstNode): ReadonlyArray<AstNode> =>
-  A.flatMap(Rec.toEntries(n), ([key, v]) => {
+const CHILDREN = new WeakMap<AstNode, ReadonlyArray<AstNode>>();
+export const childrenOf = (n: AstNode): ReadonlyArray<AstNode> => {
+  const known = CHILDREN.get(n);
+  if (known !== undefined) return known;
+  const children = A.flatMap(Rec.toEntries(n), ([key, v]) => {
     if (TYPE_KEYS.has(key)) return [];
     if (A.isArray(v)) return A.filter(v, isNode);
     return isNode(v) ? [v] : [];
   });
+  CHILDREN.set(n, children);
+  return children;
+};
 export const propertyName = (name: string): string =>
   /^[@#\\]/u.test(name) ? `\\${name}` : name;
 export const staticKey = (member: AstNode): string | null => {
@@ -510,6 +516,7 @@ export const indexMutations = (program: AstNode) => {
     ...index.held,
     ...A.map(index.members, (w) => w.key),
   ]);
+  const written = new WeakMap<Binding, boolean>();
   return {
     mayHold: (key: string): boolean => holders.has(key) || holders.has(null),
     hasAccessor: (key: string | null): boolean =>
@@ -521,8 +528,15 @@ export const indexMutations = (program: AstNode) => {
       );
       return known.length === 0 || A.some(known, (x) => !x.detached);
     },
-    isWritten: (b: Binding): boolean =>
-      A.some(index.writes.get(b.name) ?? [], (w) => inside(b.scopeNode, w)),
+    isWritten: (b: Binding): boolean => {
+      const known = written.get(b);
+      if (known !== undefined) return known;
+      const found = A.some(index.writes.get(b.name) ?? [], (w) =>
+        inside(b.scopeNode, w)
+      );
+      written.set(b, found);
+      return found;
+    },
     writtenInClosure: (b: Binding): boolean =>
       A.some(
         index.writes.get(b.name) ?? [],

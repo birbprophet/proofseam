@@ -2,7 +2,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
@@ -13,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 
 import { drawTapeRuns, replayTapeRuns, type Tape } from "../tape-replay.ts";
+import * as LeanServices from "./lean-services.ts";
 
 interface Shape {
   readonly expected: C.VacuityStatus;
@@ -553,7 +553,7 @@ it.live(
             projectDir: dir,
             workspaceDir: dir,
             sandboxMode: "auto",
-          }).pipe(Layer.provide(NodeServices.layer))
+          }).pipe(Layer.provide(LeanServices.layer))
         );
         const backend = Context.get(services, V.VerifierBackend);
         const report = yield* backend.auditModule({

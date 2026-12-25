@@ -37,7 +37,7 @@ const readPath = execFileSync("bash", ["-c", 'printf %s "$PATH"'], {
 });
 const EMPTY_TRIGGERS = new Set<string>();
 const SUITES = loadFormalSuites(path.join(REPO_ROOT, "specs.json"));
-const LONGEST_SLOT_SECONDS = 105;
+const LONGEST_SLOT_SECONDS = 150;
 const BREAKS = Arr.makeBy(40, () => ({
   file: "docs/a.md",
   find: "a",
@@ -45,26 +45,38 @@ const BREAKS = Arr.makeBy(40, () => ({
 }));
 const TEST_TIMEOUT_MS = 60_000;
 const SPLIT_SUITES = {
-  "packages/cli/test/contract-lock-self-mbt.test.ts": {
-    suites: 2,
-    breaks: 51,
-  },
+  "packages/cli/test/contract-lock-self-mbt.test.ts": { suites: 2, breaks: 51 },
   "packages/cli/test/dogfood-mint-mbt.test.ts": { suites: 2, breaks: 10 },
-  "packages/cli/test/dogfood-statements-mbt.test.ts": {
+  "packages/cli/test/dogfood-statements-mbt.test.ts": { suites: 2, breaks: 32 },
+  "packages/cli/test/empty-run.mbt.test.ts": { suites: 2, breaks: 5 },
+  "packages/cli/test/verify-refusal.mbt.test.ts": { suites: 3, breaks: 7 },
+  "packages/core/test/realize/audit-allowlist-mbt.test.ts": {
     suites: 2,
-    breaks: 32,
+    breaks: 42,
+  },
+  "packages/core/test/realize/proc-staging.mbt.test.ts": {
+    suites: 2,
+    breaks: 24,
   },
   "packages/core/test/verifier/anti-theater-mint-mbt.test.ts": {
     suites: 2,
     breaks: 5,
   },
   "packages/core/test/verifier/assay-emitter-integration-mbt.test.ts": {
-    suites: 3,
+    suites: 4,
     breaks: 6,
   },
   "packages/core/test/verifier/assay-universality-mbt.test.ts": {
     suites: 2,
     breaks: 12,
+  },
+  "packages/core/test/verifier/axiom-closure-mbt.test.ts": {
+    suites: 2,
+    breaks: 7,
+  },
+  "packages/core/test/verifier/axiom-types.mbt.test.ts": {
+    suites: 2,
+    breaks: 5,
   },
   "packages/core/test/verifier/choice-spec.mbt.test.ts": {
     suites: 2,
@@ -74,8 +86,20 @@ const SPLIT_SUITES = {
     suites: 2,
     breaks: 2,
   },
+  "packages/core/test/verifier/decidable-audit.mbt.test.ts": {
+    suites: 2,
+    breaks: 6,
+  },
+  "packages/core/test/verifier/driver-catch-guard.mbt.test.ts": {
+    suites: 4,
+    breaks: 88,
+  },
+  "packages/core/test/verifier/forbidden-closure.mbt.test.ts": {
+    suites: 2,
+    breaks: 8,
+  },
   "packages/core/test/verifier/generated-entry.mbt.test.ts": {
-    suites: 5,
+    suites: 9,
     breaks: 46,
   },
   "packages/core/test/verifier/independent-kernel-receipt.mbt.test.ts": {
@@ -87,28 +111,52 @@ const SPLIT_SUITES = {
     breaks: 88,
   },
   "packages/core/test/verifier/kcheck-rules-mutants.test.ts": {
-    suites: 3,
+    suites: 6,
     breaks: 17,
   },
   "packages/core/test/verifier/lean-options.mbt.test.ts": {
-    suites: 2,
+    suites: 4,
     breaks: 11,
   },
-  "packages/core/test/verifier/meta-deps.mbt.test.ts": { suites: 2, breaks: 7 },
+  "packages/core/test/verifier/meta-compare.mbt.test.ts": {
+    suites: 2,
+    breaks: 6,
+  },
+  "packages/core/test/verifier/meta-deps.mbt.test.ts": { suites: 5, breaks: 7 },
+  "packages/core/test/verifier/meta-source.mbt.test.ts": {
+    suites: 2,
+    breaks: 3,
+  },
   "packages/core/test/verifier/olean-extension-mbt.test.ts": {
     suites: 4,
     breaks: 29,
+  },
+  "packages/core/test/verifier/olean-parts.mbt.test.ts": {
+    suites: 2,
+    breaks: 4,
   },
   "packages/core/test/verifier/olean-reuse.mbt.test.ts": {
     suites: 2,
     breaks: 5,
   },
-  "packages/core/test/verifier/vacuity-premise-mbt.test.ts": {
+  "packages/core/test/verifier/premise-enumeration.mbt.test.ts": {
     suites: 2,
+    breaks: 9,
+  },
+  "packages/core/test/verifier/vacuity-exhaustion.mbt.test.ts": {
+    suites: 2,
+    breaks: 4,
+  },
+  "packages/core/test/verifier/vacuity-premise-mbt.test.ts": {
+    suites: 6,
     breaks: 26,
   },
-  "packages/core/test/witness/obligation-tautology.mbt.test.ts": {
+  "packages/core/test/witness/nondeterminism.mbt.test.ts": {
     suites: 4,
+    breaks: 144,
+  },
+  "packages/core/test/witness/obligation-tautology.mbt.test.ts": {
+    suites: 9,
     breaks: 316,
   },
 };
@@ -346,11 +394,11 @@ const assertHostedChecks = (
       ...(lean ? [{ ...IDLE, id: "lean" as const, lean: true }] : []),
       ...(coreMbt
         ? [
-            ...Arr.map([1, 2], (index) => ({
+            ...Arr.map([1, 2, 3, 4, 5], (index) => ({
               ...IDLE,
               id: `core-${index}` as const,
               core_mbt: true,
-              core_shard: `${index}/2`,
+              core_shard: `${index}/5`,
             })),
             { ...IDLE, id: "dogfood" as const, dogfood: true },
           ]
@@ -998,7 +1046,7 @@ it.effect(
       assertFullFormalShards(mixedOut, "mixed");
       assert.strictEqual(
         mixedOut.matrix.length,
-        packFormalShards(SUITES).length + 3,
+        packFormalShards(SUITES).length + 6,
         "mixed"
       );
       assertHostedChecks(mixedOut, mixedPlan.ids, "mixed");
