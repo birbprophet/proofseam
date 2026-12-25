@@ -19655,8 +19655,8 @@
         },
         {
           "file": "packages/core/src/realize/wasm-abi.ts",
-          "find": "if (value > MAX_U32) fail(\"LEB128 integer exceeds 32 bits\");",
-          "replace": ""
+          "find": "for (let i = 0; i < 5; i += 1) {",
+          "replace": "for (let i = 0; i < 6; i += 1) {"
         },
         {
           "file": "packages/core/src/realize/wasm-abi.ts",
